@@ -132,7 +132,7 @@ jobs:
         run: npm ci
 
       - name: Type-check docs
-        run: ./node_modules/.bin/tsc --noEmit
+        run: ./node_modules/.bin/astro sync && ./node_modules/.bin/tsc --noEmit
 
       - name: Type-check Cloudflare Worker
         run: ./node_modules/.bin/tsc -p tsconfig.worker.json

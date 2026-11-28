@@ -86,9 +86,9 @@ vuln: ## Run govulncheck across all published Go modules
 		govulncheck -C "$$mod" ./... || exit 1; \
 	done
 
-docs-build: ## Type-check Cloudflare Worker, run docs tests, and build Astro site
+docs-build: ## Type-check docs and Cloudflare Worker, run docs tests, and build Astro site
 	@echo "==> docs type-check, test & build"
-	(cd docs && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/tsc -p tsconfig.worker.json)
+	(cd docs && ./node_modules/.bin/astro sync && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/tsc -p tsconfig.worker.json)
 	npm --prefix docs test
 	npm --prefix docs run build
 
