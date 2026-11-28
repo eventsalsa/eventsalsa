@@ -61,6 +61,13 @@
       ],
       "changelog-path": "CHANGELOG.md"
     },
+    "cqrs/persistence/postgres": {
+      "release-type": "go",
+      "component": "cqrs/persistence/postgres",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
     "spectest": {
       "release-type": "go",
       "component": "spectest",
