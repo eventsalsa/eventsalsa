@@ -3,7 +3,7 @@ package persistence
 import "context"
 
 // Decider defines pure state initialization and evolution functions for state type S
-// over domain event type E, matching the function signatures used by cqrs/spectest.
+// over domain event type E, matching the function signatures used by eventsalsa.dev/spectest.
 type Decider[S any, E any] struct {
 	Initial func(id string) S
 	Evolve  func(state S, event E) S

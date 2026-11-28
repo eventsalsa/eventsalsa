@@ -1,6 +1,6 @@
 # Iteration 3 — Protobuf Contracts, ACL, `eventsalsa.dev/cqrs/persistence` Decider & `spectest`
 
-In Iteration 3 of `with-event-sourcing`, external Protobuf contracts (`commands/*.proto`, `queries/*.proto`) and the `command.Func` ACL stay at the boundary, while write-side business rules move to a pure functional **Decider** (`InitialOrder`, `Decide*`, `EvolveOrder`) in `internal/domain` tested with `eventsalsa.dev/cqrs/spectest`.
+In Iteration 3 of `with-event-sourcing`, external Protobuf contracts (`commands/*.proto`, `queries/*.proto`) and the `command.Func` ACL stay at the boundary, while write-side business rules move to a pure functional **Decider** (`InitialOrder`, `Decide*`, `EvolveOrder`) in `internal/domain` tested with `eventsalsa.dev/spectest`.
 
 Rather than maintaining aggregate `Version`/`uncommitted`/`MarkCommitted` plumbing, per-command `internal/application` handler files, or manual `pgx` transaction/store glue, `bootstrap.go` wires [`eventsalsa.dev/cqrs/persistence/postgres`](../../../persistence/postgres/) (`postgres.NewEventRepository` + `postgres.NewEventMapCodec` + narrow-by-default read/write transactions over `eventsalsa/store` and `OrderOverviewProjection`) into [`eventsalsa.dev/cqrs/persistence`](../../../persistence/) (`persistence.FromEventRepository` + `persistence.NewCommandHandler`).
 
@@ -28,7 +28,7 @@ iteration-3/
     │   ├── order.go                             # Order state, InitialOrder, EvolveOrder
     │   ├── place_order.go                       # Internal PlaceOrder command + DecidePlaceOrder
     │   ├── confirm_order.go                     # Internal ConfirmOrder command + DecideConfirmOrder
-    │   ├── decider_test.go                      # Given/When/Then domain specs via cqrs/spectest
+    │   ├── decider_test.go                      # Given/When/Then domain specs via eventsalsa.dev/spectest
     │   └── events/                              # Pure event structs scanned by eventmap-gen
     │       ├── order_placed.go
     │       └── order_confirmed.go

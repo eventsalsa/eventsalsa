@@ -1,5 +1,5 @@
 // Package spectest provides a zero-database, sub-millisecond BDD Given/When/Then
-// specification harness for testing pure Go event-sourced decision and evolution functions.
+// specification harness for testing pure Go decision and state-evolution functions.
 package spectest
 
 import (

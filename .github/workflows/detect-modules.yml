@@ -78,6 +78,8 @@ jobs:
               - 'cqrs/persistence/postgres/**'
             cqrs_examples:
               - 'cqrs/examples/**'
+            spectest:
+              - 'spectest/**'
             docs:
               - 'docs/**'
 
@@ -100,6 +102,7 @@ jobs:
           CQRS_PERSISTENCE_CHANGED: ${{ steps.filter.outputs.cqrs_persistence }}
           CQRS_PERSISTENCE_POSTGRES_CHANGED: ${{ steps.filter.outputs.cqrs_persistence_postgres }}
           CQRS_EXAMPLES_CHANGED: ${{ steps.filter.outputs.cqrs_examples }}
+          SPECTEST_CHANGED: ${{ steps.filter.outputs.spectest }}
         run: |
           all_modules='[
             {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":""},
@@ -112,7 +115,8 @@ jobs:
             {"key":"cqrs","dir":"cqrs","integration":true,"published":true,"gosec_name":"cqrs","gosec_args":"-exclude-dir=examples -exclude-dir=persistence"},
             {"key":"cqrs_persistence","dir":"cqrs/persistence","integration":false,"published":true,"gosec_name":"cqrs-persistence","gosec_args":"-exclude-dir=postgres"},
             {"key":"cqrs_persistence_postgres","dir":"cqrs/persistence/postgres","integration":true,"published":true,"gosec_name":"cqrs-persistence-postgres","gosec_args":""},
-            {"key":"cqrs_examples","dir":"cqrs/examples","integration":false,"published":false,"gosec_name":"cqrs-examples","gosec_args":""}
+            {"key":"cqrs_examples","dir":"cqrs/examples","integration":false,"published":false,"gosec_name":"cqrs-examples","gosec_args":""},
+            {"key":"spectest","dir":"spectest","integration":false,"published":true,"gosec_name":"spectest","gosec_args":""}
           ]'
           root_changed="false"
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$ROOT_SHARED" = "true" ] || { [ "$TARGET" = "ci" ] && [ "$ROOT_CI" = "true" ]; } || { [ "$TARGET" = "security" ] && [ "$ROOT_SECURITY" = "true" ]; }; then
@@ -130,7 +134,8 @@ jobs:
               --arg cqrs "$CQRS_CHANGED" \
               --arg cqrs_persistence "$CQRS_PERSISTENCE_CHANGED" \
               --arg cqrs_persistence_postgres "$CQRS_PERSISTENCE_POSTGRES_CHANGED" \
-              --arg cqrs_examples "$CQRS_EXAMPLES_CHANGED" '
+              --arg cqrs_examples "$CQRS_EXAMPLES_CHANGED" \
+              --arg spectest "$SPECTEST_CHANGED" '
                 [ .[] | select(
                   (.key == "store" and $store == "true") or
                   (.key == "snapshot" and ($snapshot == "true" or $store == "true")) or
@@ -142,7 +147,8 @@ jobs:
                   (.key == "cqrs" and $cqrs == "true") or
                   (.key == "cqrs_persistence" and ($cqrs_persistence == "true" or $cqrs == "true")) or
                   (.key == "cqrs_persistence_postgres" and ($cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true")) or
-                  (.key == "cqrs_examples" and ($cqrs_examples == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true"))
+                  (.key == "cqrs_examples" and ($cqrs_examples == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true" or $spectest == "true")) or
+                  (.key == "spectest" and $spectest == "true")
                 ) ]')
           fi
           if [ "$TARGET" = "security" ]; then
