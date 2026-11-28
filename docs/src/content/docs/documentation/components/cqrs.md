@@ -411,4 +411,4 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 
 Plain `command.Func` and `query.Func` handlers test directly with Go's standard `testing` package by passing fake repositories or in-memory readers.
 
-If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa.dev/spectest`](https://github.com/eventsalsa/eventsalsa/tree/main/spectest) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
+If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa/spectest`](../spectest/) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
