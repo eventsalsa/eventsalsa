@@ -5,8 +5,6 @@ description: Released versions of the current eventsalsa components.
 
 This page summarizes released versions of the current `eventsalsa` components. It is intentionally component-oriented so the notes stay aligned with the published libraries rather than the docs site itself.
 
-> **Monorepo & Vanity Import Cutover:** Starting with `eventsalsa/store` v0.3.0, `eventsalsa/projector` v0.6.0, `eventsalsa/encryption` v0.1.0 (`kek/awskms` v0.0.1, `kek/gcpkms` v0.0.1), and `eventsalsa/snapshot` v0.0.2, all components are developed in `github.com/eventsalsa/eventsalsa` and published under `eventsalsa.dev/*` vanity Go module paths. Historical pre-cutover releases remain archived on their original `github.com/eventsalsa/*` repositories.
-
 ## eventsalsa/store
 
 ### v0.4.0
