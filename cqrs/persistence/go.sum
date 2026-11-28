@@ -1,0 +1,4 @@
+eventsalsa.dev/cqrs v0.0.1 h1:Xxj3YRMMf7u1f1VSJGl1a9U8kISpCXh3W/E0k+O90jE=
+eventsalsa.dev/cqrs v0.0.1/go.mod h1:E4IUg50izHr4xozZT5Ip2q7TDjEWenNUnKOl0vIXkFE=
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
