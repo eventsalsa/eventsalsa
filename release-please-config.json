@@ -46,6 +46,13 @@
       "initial-version": "0.0.1",
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"
+    },
+    "spectest": {
+      "release-type": "go",
+      "component": "spectest",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
     }
   }
 }

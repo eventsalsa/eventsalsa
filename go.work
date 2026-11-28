@@ -12,4 +12,5 @@ use (
 	./cqrs/persistence
 	./cqrs/persistence/postgres
 	./cqrs/examples
+	./spectest
 )

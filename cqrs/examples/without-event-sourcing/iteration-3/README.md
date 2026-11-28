@@ -29,7 +29,7 @@ iteration-3/
     │   ├── order.go                         # Order state, InitialOrder, EvolveOrder
     │   ├── place_order.go                   # Private PlaceOrder command + DecidePlaceOrder
     │   ├── cancel_order.go                  # Private CancelOrder command + DecideCancelOrder
-    │   └── decider_test.go                  # Given/When/Then domain specs via cqrs/spectest
+    │   └── decider_test.go                  # Given/When/Then domain specs via eventsalsa.dev/spectest
     └── infra/
         ├── persistence/                     # MemoryDB implementing persistence.StateRepository[domain.Order]
         │   └── memory_db.go
@@ -46,7 +46,7 @@ iteration-3/
 
 - Eliminates per-command handler boilerplate via [`eventsalsa.dev/cqrs/persistence`](../../../persistence/) (`FromStateRepository`, `NewCommandHandler`).
 - Keeps `internal/domain` 100% pure—no repository interface, no mutating entity methods, and zero persistence imports.
-- Unlocks sub-millisecond `Given / When / Then` domain testing with [`eventsalsa.dev/cqrs/spectest`](../../../spectest/) even over non-event-sourced state storage.
+- Unlocks sub-millisecond `Given / When / Then` domain testing with [`eventsalsa.dev/spectest`](../../../../spectest/) even over non-event-sourced state storage.
 - See [`../iteration-2/`](../iteration-2/) for classic entity methods with explicit `internal/application` orchestration handlers.
 
 ## Run

@@ -36,7 +36,7 @@ iteration-4/
     │   ├── place_order.go
     │   ├── add_order_item.go
     │   ├── confirm_order.go
-    │   ├── decider_test.go                      # Given/When/Then domain specs via cqrs/spectest
+    │   ├── decider_test.go                      # Given/When/Then domain specs via eventsalsa.dev/spectest
     │   └── events/
     │       ├── order_placed.go
     │       ├── order_item_added.go
