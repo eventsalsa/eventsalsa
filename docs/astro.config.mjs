@@ -48,7 +48,13 @@ export default defineConfig({
 					items: [
 						{ label: 'Store', slug: 'documentation/components/store' },
 						{ label: 'Projector', slug: 'documentation/components/projector' },
-						{ label: 'CQRS', slug: 'documentation/components/cqrs' },
+						{
+							label: 'CQRS',
+							items: [
+								{ label: 'Core', slug: 'documentation/components/cqrs' },
+								{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
+							],
+						},
 						{ label: 'Encryption', slug: 'documentation/components/encryption' },
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 					],
