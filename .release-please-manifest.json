@@ -6,5 +6,6 @@
   "encryption/kek/awskms": "0.0.1",
   "encryption/kek/gcpkms": "0.0.1",
   "cqrs": "0.0.1",
-  "spectest": "0.0.1"
+  "spectest": "0.0.1",
+  "cqrs/persistence": "0.0.1"
 }
