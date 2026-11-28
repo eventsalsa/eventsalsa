@@ -6,23 +6,35 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       github-actions-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      github-actions-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
-  # Go module updates (one grouped PR per module directory)
+  # Go module updates (one grouped PR per module directory).
+  # Note: cqrs/persistence and cqrs/persistence/postgres are omitted until cqrs publishes v0.0.1
+  # (they reference eventsalsa.dev/cqrs without local replace directives).
   - package-ecosystem: "gomod"
     directory: "/store"
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       store-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      store-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -31,10 +43,15 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       snapshot-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      snapshot-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -43,10 +60,15 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       projector-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      projector-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -55,10 +77,15 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       encryption-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      encryption-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -67,10 +94,15 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       encryption-awskms-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      encryption-awskms-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -79,10 +111,32 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       encryption-gcpkms-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      encryption-gcpkms-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/encryption/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      encryption-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      encryption-examples-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -91,10 +145,32 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       cqrs-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      cqrs-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/cqrs/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      cqrs-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      cqrs-examples-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -103,10 +179,15 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       spectest-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      spectest-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
 
@@ -116,9 +197,14 @@ updates:
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "fix(deps)"
-      prefix-development: "fix(deps)"
+      prefix: "chore"
+      include: "scope"
     groups:
       docs-npm-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      docs-npm-security:
+        applies-to: "security-updates"
         patterns:
           - "*"
