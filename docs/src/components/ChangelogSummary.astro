@@ -1,0 +1,36 @@
+---
+import { loadAllChangelogs } from '../lib/changelog';
+
+const baseUrl = import.meta.env.BASE_URL;
+const changelogs = loadAllChangelogs(baseUrl);
+---
+
+<section class="cl-summary not-content" aria-label="Published module versions">
+	<div class="cl-summary-grid">
+		{
+			changelogs.map((mod) => (
+				<article class="cl-summary-card">
+					<div class="cl-summary-top">
+						<a class="cl-summary-name" href={`#${mod.anchorId}`}>
+							<code>{mod.importPath}</code>
+						</a>
+						<span class="cl-version-pill">{mod.currentVersion}</span>
+					</div>
+					<div class="cl-summary-meta">
+						{mod.latestDate ? <time datetime={mod.latestDate}>{mod.latestDate}</time> : <span>Released</span>}
+						<span aria-hidden="true">·</span>
+						<span>
+							{mod.releases.length} {mod.releases.length === 1 ? 'release' : 'releases'}
+						</span>
+					</div>
+					<div class="cl-summary-links">
+						{mod.docsHref && <a href={mod.docsHref}>Docs</a>}
+						<a href={mod.pkgHref} target="_blank" rel="noopener noreferrer">
+							pkg.go.dev
+						</a>
+					</div>
+				</article>
+			))
+		}
+	</div>
+</section>

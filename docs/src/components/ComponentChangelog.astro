@@ -1,0 +1,120 @@
+---
+import { loadModuleChangelog, type ChangelogRelease } from '../lib/changelog';
+
+interface Props {
+	component: string;
+}
+
+const { component } = Astro.props;
+const mod = loadModuleChangelog(component, import.meta.env.BASE_URL);
+
+function formatSummaryPills(release: ChangelogRelease): Array<{ label: string; kind: string }> {
+	const pills: Array<{ label: string; kind: string }> = [];
+	if (release.counts.breaking > 0) {
+		pills.push({
+			label: `${release.counts.breaking} breaking`,
+			kind: 'breaking',
+		});
+	}
+	if (release.counts.feat > 0) {
+		pills.push({
+			label: `${release.counts.feat} ${release.counts.feat === 1 ? 'feature' : 'features'}`,
+			kind: 'feat',
+		});
+	}
+	if (release.counts.fix > 0) {
+		pills.push({
+			label: `${release.counts.fix} ${release.counts.fix === 1 ? 'fix' : 'fixes'}`,
+			kind: 'fix',
+		});
+	}
+	if (release.counts.other > 0) {
+		pills.push({
+			label: `${release.counts.other} ${release.counts.other === 1 ? 'change' : 'changes'}`,
+			kind: 'other',
+		});
+	}
+	return pills;
+}
+---
+
+<div class="cl-module not-content">
+	<div class="cl-module-bar">
+		<div class="cl-module-identity">
+			<span class="cl-version-pill">{mod.currentVersion}</span>
+			<code class="cl-import-path">{mod.importPath}</code>
+		</div>
+		<div class="cl-module-links">
+			{mod.docsHref && <a href={mod.docsHref}>Component docs</a>}
+			<a href={mod.pkgHref} target="_blank" rel="noopener noreferrer">
+				Go reference
+			</a>
+			<a href={mod.githubChangelogHref} target="_blank" rel="noopener noreferrer">
+				CHANGELOG.md
+			</a>
+		</div>
+	</div>
+
+	{
+		mod.noteHtml && (
+			<aside class="cl-cutover-note">
+				<p set:html={mod.noteHtml} />
+			</aside>
+		)
+	}
+
+	<div class="cl-releases">
+		{
+			mod.releases.map((release, index) => {
+				const pills = formatSummaryPills(release);
+				return (
+					<details class="cl-release" open={index === 0}>
+						<summary class="cl-release-summary">
+							<svg class="cl-chevron" viewBox="0 0 16 16" aria-hidden="true">
+								<path
+									fill="currentColor"
+									d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"
+								/>
+							</svg>
+							<span class="cl-release-version">{release.displayVersion}</span>
+							{release.date && (
+								<time class="cl-release-date" datetime={release.date}>
+									{release.date}
+								</time>
+							)}
+							{index === 0 && <span class="cl-latest-tag">Latest</span>}
+							<span class="cl-pill-group">
+								{pills.map((pill) => (
+									<span class={`cl-kind-pill cl-kind-pill--${pill.kind}`}>{pill.label}</span>
+								))}
+							</span>
+						</summary>
+						<div class="cl-release-body">
+							{release.compareUrl && (
+								<div class="cl-release-actions">
+									<a href={release.compareUrl} target="_blank" rel="noopener noreferrer">
+										Compare diff on GitHub ↗
+									</a>
+								</div>
+							)}
+							{release.sections.map((section) => (
+								<div class={`cl-section cl-section--${section.kind}`}>
+									<p class="cl-section-title">
+										<span class={`cl-section-badge cl-section-badge--${section.kind}`}>
+											{section.title}
+										</span>
+									</p>
+									<ul class="cl-entry-list">
+										{section.items.map((item) => (
+											<li set:html={item.html} />
+										))}
+									</ul>
+								</div>
+							))}
+						</div>
+					</details>
+				);
+			})
+		}
+	</div>
+</div>

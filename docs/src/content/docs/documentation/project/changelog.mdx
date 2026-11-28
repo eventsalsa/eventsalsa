@@ -1,0 +1,67 @@
+---
+title: Changelog
+description: Release history synchronized automatically from Release Please manifests and per-module CHANGELOG.md files.
+---
+
+import ChangelogSummary from '../../../../components/ChangelogSummary.astro';
+import ComponentChangelog from '../../../../components/ComponentChangelog.astro';
+import UnlistedChangelogs from '../../../../components/UnlistedChangelogs.astro';
+
+Release notes below are generated directly at build time from the monorepo [Release Please manifest](https://github.com/eventsalsa/eventsalsa/blob/main/.release-please-manifest.json) and each module's `CHANGELOG.md`. Every release merged through Release Please updates this page automatically with no manual copy-paste.
+
+<ChangelogSummary />
+
+## eventsalsa/store
+
+<ComponentChangelog component="store" />
+
+## eventsalsa/projector
+
+<ComponentChangelog component="projector" />
+
+## eventsalsa/cqrs
+
+<ComponentChangelog component="cqrs" />
+
+## eventsalsa/cqrs/persistence
+
+<ComponentChangelog component="cqrs/persistence" />
+
+## eventsalsa/cqrs/persistence/postgres
+
+<ComponentChangelog component="cqrs/persistence/postgres" />
+
+## eventsalsa/encryption
+
+<ComponentChangelog component="encryption" />
+
+## eventsalsa/encryption/kek/awskms
+
+<ComponentChangelog component="encryption/kek/awskms" />
+
+## eventsalsa/encryption/kek/gcpkms
+
+<ComponentChangelog component="encryption/kek/gcpkms" />
+
+## eventsalsa/snapshot
+
+<ComponentChangelog component="snapshot" />
+
+## eventsalsa/spectest
+
+<ComponentChangelog component="spectest" />
+
+<UnlistedChangelogs
+	listedKeys={[
+		'store',
+		'projector',
+		'cqrs',
+		'cqrs/persistence',
+		'cqrs/persistence/postgres',
+		'encryption',
+		'encryption/kek/awskms',
+		'encryption/kek/gcpkms',
+		'snapshot',
+		'spectest',
+	]}
+/>

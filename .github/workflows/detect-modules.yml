@@ -82,6 +82,8 @@ jobs:
               - 'spectest/**'
             docs:
               - 'docs/**'
+              - '.release-please-manifest.json'
+              - '**/CHANGELOG.md'
 
       - name: Compute module matrix
         id: matrix
