@@ -8,7 +8,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 `eventsalsa/cqrs` root modules remain completely free of database drivers and event stores. When you are ready to persist domain decisions, two optional submodules connect your pure command logic cleanly to storage:
 
 - **`eventsalsa.dev/cqrs/persistence`**: Database-agnostic `Decider[S, E]`, `StateRepository[S]`, `EventRepository[E]`, `Adapter[S, E]`, and `NewCommandHandler`—zero `pgx` or `store` dependencies.
-- **`eventsalsa.dev/cqrs/persistence/postgres`**: PostgreSQL-native transaction management (`pgx/v5`), `EventRepository` / `TxEventRepository` over [`eventsalsa/store`](../../store/), `eventmap-gen` codec helpers, inline projections, event causation bridging, and snapshotted adapters via [`eventsalsa/snapshot`](../../snapshot/).
+- **`eventsalsa.dev/cqrs/persistence/postgres`**: PostgreSQL-native transaction management (`pgx/v5`), `EventRepository` / `TxEventRepository` over [`eventsalsa/store`](../../store/), `eventmap-gen` codec helpers, inline projections, and snapshotted adapters via [`eventsalsa/snapshot`](../../snapshot/).
 
 You do not have to use these submodules to adopt `eventsalsa/cqrs`—plain `command.Func` and `query.Func` handlers work directly against SQL or `store`. Reach for `cqrs/persistence` when you want uniform optimistic concurrency handling, pure functional `Initial` / `Evolve` / `Decide` logic, and zero per-command repository boilerplate.
 
@@ -168,9 +168,7 @@ Whenever an append or `StateRepository.Save` detects a concurrent modification:
 - `postgres` wraps store conflicts cleanly so **`postgres.IsConcurrencyConflict(err)`** matches both `persistence.ErrConcurrencyConflict` and `store.ErrOptimisticConcurrency`.
 - Mount `command.RetryMiddleware` **outside** `postgres.MustTxMiddleware` (when using wide transactions) and **inside** `command.ObservabilityMiddleware` so retries share one `CommandID` while each retry starts on a fresh rolled-back transaction.
 
-## Inline projections and async causation
-
-### Inline projections inside the append transaction
+## Inline projections inside the append transaction
 
 Normally in Event Sourcing, projections run asynchronously in the background ([`eventsalsa/projector`](../../projector/)), trading immediate visibility for independent scaling (**eventual consistency**). When you need **strong (read-after-write) consistency**, `cqrs/persistence/postgres` executes read-model handlers **inline inside the same write transaction (`tx`)** immediately after `eventStore.Append` succeeds and before `tx.Commit`.
 
@@ -273,18 +271,7 @@ repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]
 
 When both slices are set, `BatchProjections` execute first per appended batch followed by per-event `Projections`. Use `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc` for inline closures, and add `Name() string` plus monotonic `version` guards if you may later move the same struct to an async `projector.Registry`.
 
-### Bridging asynchronous events back into commands
-
-When an asynchronous [`eventsalsa/projector`](../../projector/) worker reacts to a committed `store.PersistedEvent` and dispatches follow-up commands onto a `command.Bus`, preserve the causal chain with `ContextWithEventCausation`:
-
-```go
-dispatchCtx := postgres.ContextWithEventCausation(ctx, persistedEvent)
-if err := commandBus.Dispatch(dispatchCtx, ShipOrder{OrderID: persistedEvent.StreamID}); err != nil {
-	return err
-}
-```
-
-`ContextWithEventCausation` propagates `persistedEvent.TraceID` and sets `CausationID` to `persistedEvent.EventID` so downstream `ObservabilityMiddleware` records exact parent-child event -> command -> event lineage.
+{/* TODO(reactive-policies): Document bridging asynchronous events back into follow-up commands (`postgres.ContextWithEventCausation`) once non-blocking/detached reactive policy semantics and `choreo` are designed and supported. `eventsalsa/projector` currently targets ordered read models only. */}
 
 ## Stream snapshots (`eventsalsa/snapshot`)
 
