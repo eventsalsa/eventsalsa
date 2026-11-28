@@ -131,8 +131,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Type-check docs
+        run: ./node_modules/.bin/tsc --noEmit
+
       - name: Type-check Cloudflare Worker
         run: ./node_modules/.bin/tsc -p tsconfig.worker.json
+
+      - name: Run docs tests
+        run: npm test
 
       - name: Build site
         run: npm run build

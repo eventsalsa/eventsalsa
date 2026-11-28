@@ -1,0 +1,21 @@
+---
+import { loadAllChangelogs } from '../lib/changelog';
+import ComponentChangelog from './ComponentChangelog.astro';
+
+interface Props {
+	listedKeys: string[];
+}
+
+const { listedKeys } = Astro.props;
+const listed = new Set(listedKeys);
+const extraModules = loadAllChangelogs(import.meta.env.BASE_URL).filter((m) => !listed.has(m.key));
+---
+
+{
+	extraModules.map((mod) => (
+		<>
+			<h2 id={mod.anchorId}>{mod.displayName}</h2>
+			<ComponentChangelog component={mod.key} />
+		</>
+	))
+}
