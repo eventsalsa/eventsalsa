@@ -1,5 +1,5 @@
 ---
-title: CQRS Persistence
+title: CQRS and Persistence
 description: Connect pure Deciders to state repositories, PostgreSQL event stores, inline projections, transactions, and snapshots with cqrs/persistence.
 ---
 
@@ -172,7 +172,57 @@ Whenever an append or `StateRepository.Save` detects a concurrent modification:
 
 ### Inline projections inside the append transaction
 
-Pass `Projections: []postgres.Projection{...}` (`Handle(ctx, tx, store.PersistedEvent) error`) or `BatchProjections: []postgres.BatchProjection{...}` to `EventRepositoryConfig` or `TxEventRepositoryConfig` when read models must reflect newly committed events immediately within the same transaction (`ProjectionFunc` and `BatchProjectionFunc` adapt standalone functions inline).
+Normally in Event Sourcing, projections run asynchronously in the background ([`eventsalsa/projector`](../../projector/)), trading immediate visibility for independent scaling (**eventual consistency**). When you need **strong (read-after-write) consistency**, `cqrs/persistence/postgres` lets you update read tables **inline inside the exact same write transaction (`tx`)** immediately after `Append` succeeds.
+
+Because both the appended events and the read-model SQL updates commit (or roll back) atomically in one `pgx.Tx`, any subsequent query after `bus.Dispatch` returns is guaranteed to observe the latest state—with zero lag and no background daemon needed.
+
+**When to reach for inline projections vs. async `eventsalsa/projector`:**
+
+- **Use inline projections** for `1–2` fast PostgreSQL read-model tables in the same database where callers immediately read what they just wrote (for example, `POST /orders` followed immediately by `GET /orders/{id}`), or for write-supporting unique/lookup tables that must stay atomically in sync.
+- **Move to async `eventsalsa/projector`** when projecting to external systems (search indexes, caches, webhooks), running heavy multi-table queries, or maintaining high fan-out read models where a failing projection must never roll back domain writes.
+
+Implement `postgres.Projection` (`Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error`), pass it to `Projections` on `EventRepositoryConfig` or `TxEventRepositoryConfig`, and guard writes monotonically on `StreamVersion`:
+
+```go
+type OrderOverviewProjection struct{}
+
+func (*OrderOverviewProjection) Name() string {
+	return "order_overview_v1"
+}
+
+func (*OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error {
+	ev, err := FromESEvent(pe)
+	if err != nil {
+		return err
+	}
+
+	switch e := ev.(type) {
+	case events.OrderPlaced:
+		_, err = tx.Exec(ctx, `
+			INSERT INTO order_overview_v1 (order_id, customer_id, status, total_cents, version)
+			VALUES ($1, $2, 'PLACED', $3, $4)
+			ON CONFLICT (order_id) DO UPDATE
+			SET customer_id = EXCLUDED.customer_id,
+				status      = EXCLUDED.status,
+				total_cents = EXCLUDED.total_cents,
+				version     = EXCLUDED.version
+			WHERE order_overview_v1.version < EXCLUDED.version
+		`, pe.StreamID, e.CustomerID, e.TotalCents, pe.StreamVersion)
+		return err
+	case events.OrderConfirmed:
+		_, err = tx.Exec(ctx, `
+			UPDATE order_overview_v1
+			SET status = 'CONFIRMED', version = $2
+			WHERE order_id = $1 AND version < $2
+		`, pe.StreamID, pe.StreamVersion)
+		return err
+	default:
+		return nil
+	}
+}
+```
+
+Adding `Name() string` and monotonic `version` guards lets you lift the exact same struct straight into an async `projector.Registry` later if throughput or isolation needs grow. For multi-event batch SQL updates inside one append, implement `postgres.BatchProjection` (`Handle(ctx, tx, []store.PersistedEvent) error`) via `BatchProjections`, or wrap closures directly with `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc`.
 
 ### Bridging asynchronous events back into commands
 

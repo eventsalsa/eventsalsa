@@ -395,7 +395,7 @@ In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary 
 3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa/projector`](../projector/) (for independent scaling and isolation).
 4. **Query execution (`cqrs/query`)**: Read endpoints run lightweight queries via `query.Execute` directly against those projected tables without replaying event streams or invoking write logic.
 
-Continue to **[CQRS Persistence](./persistence/)** for database-agnostic `Decider` wiring (`FromStateRepository`, `FromEventRepository`, `NewCommandHandler`) and PostgreSQL adapters (`eventsalsa.dev/cqrs/persistence/postgres`), or browse the complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
+Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `Decider` wiring (`FromStateRepository`, `FromEventRepository`, `NewCommandHandler`) and PostgreSQL adapters (`eventsalsa.dev/cqrs/persistence/postgres`), or browse the complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
 
 | Example | Storage Model | Architecture Highlights |
 | --- | --- | --- |
@@ -411,4 +411,4 @@ Continue to **[CQRS Persistence](./persistence/)** for database-agnostic `Decide
 
 Plain `command.Func` and `query.Func` handlers test directly with Go's standard `testing` package by passing fake repositories or in-memory readers.
 
-If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS Persistence](./persistence/)**), [`eventsalsa.dev/spectest`](https://github.com/eventsalsa/eventsalsa/tree/main/spectest) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
+If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa.dev/spectest`](https://github.com/eventsalsa/eventsalsa/tree/main/spectest) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
