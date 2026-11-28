@@ -75,10 +75,10 @@ Because the event store holds every committed fact, you can `TRUNCATE TABLE snap
 Initialize `storepostgres.NewStore` and `snapshotpostgres.NewStore` once at startup, then construct a generic `*snapshot.Repository[T]` configured for one `StreamType`:
 
 ```go
-package main
+package persistence
 
 import (
-	"encoding/json"
+	"fmt"
 
 	"eventsalsa.dev/snapshot"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
@@ -92,7 +92,7 @@ type UserState struct {
 	Email string `json:"email"`
 }
 
-func newUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
+func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	snapshotStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
 
@@ -102,18 +102,19 @@ func newUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 		Initializer: func(id string) *UserState {
 			return &UserState{ID: id}
 		},
-		Apply: func(state *UserState, event store.PersistedEvent) (*UserState, error) {
-			switch event.EventType {
-			case "UserCreated":
-				var p struct {
-					Name  string `json:"name"`
-					Email string `json:"email"`
-				}
-				if err := json.Unmarshal(event.Payload, &p); err != nil {
-					return nil, err
-				}
-				state.Name = p.Name
-				state.Email = p.Email
+		Apply: func(state *UserState, pe store.PersistedEvent) (*UserState, error) {
+			event, err := FromESEvent(pe)
+			if err != nil {
+				return nil, err
+			}
+			switch e := event.(type) {
+			case UserCreated:
+				state.Name = e.Name
+				state.Email = e.Email
+			case UserEmailChanged:
+				state.Email = e.Email
+			default:
+				return nil, fmt.Errorf("unexpected user event %T", e)
 			}
 			return state, nil
 		},
@@ -134,10 +135,6 @@ snapshotStore := snapshotpostgres.NewStore(
 ```
 
 Keep `migrations.Config.SnapshotsTable` and `WithSnapshotsTable(...)` aligned when overriding the default table name.
-
-:::tip
-To avoid manual JSON unmarshaling and string type-switches inside `Apply`, generate typed `store` converters with [`eventmap-gen`](../store/#mapping-domain-events-with-eventmap-gen).
-:::
 
 ### 2. Load, append, and evaluate a snapshot policy
 
