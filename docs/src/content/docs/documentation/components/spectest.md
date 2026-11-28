@@ -1,0 +1,196 @@
+---
+title: Spectest
+description: Test pure Go domain decision and state-evolution rules in memory using Given / When / Then specs with eventsalsa/spectest.
+---
+
+`eventsalsa/spectest` provides a zero-dependency BDD `Given / When / Then` test harness for pure Go domain behavior.
+
+It tests your `initial`, `evolve`, and `decide` functions in microseconds using only the Go standard library (`errors`, `reflect`, `testing`)—with zero dependencies on `eventsalsa/cqrs`, `eventsalsa/store`, databases, or message brokers. Because the exact same pure functions back both Event Sourcing and plain relational state storage in [`eventsalsa/cqrs/persistence`](../cqrs/persistence/), your specification tests stay completely storage-agnostic.
+
+## Installation
+
+Add `eventsalsa.dev/spectest` to your Go module (`Go 1.27.4+` required for Go 1.27 generic methods):
+
+```bash
+go get eventsalsa.dev/spectest
+```
+
+No migrations, containers, or third-party dependencies are needed.
+
+## How a spec executes
+
+`spectest` operates on three pure domain functions for state type `S` and event type `E`:
+
+- **`initial(streamID string) S`**: builds the starting state for `streamID`.
+- **`evolve(state S, event E) S`**: folds a single historical or emitted event into `state`.
+- **`decide(state S, cmd C) ([]E, error)`**: evaluates command `cmd` against `state` and returns newly emitted events or a domain error.
+
+When you call `spec.Given(history...).When(streamID, cmd, decide)`:
+
+1. `spectest` initializes state by calling `initial(streamID)`.
+2. Each event in `Given(...)` is folded in order via `evolve`.
+3. `decide(state, cmd)` runs once against the folded state.
+4. Only if `decide` returns `err == nil`, each emitted event is folded through `evolve` so `ThenState` inspects the post-command state.
+5. An `*Outcome[S, E]` is returned with fluent assertion helpers checking emitted events, post-command state, or returned errors.
+
+:::note
+Calling `spec.When(...)` directly without `.Given(...)` starts from `initial(streamID)` with empty history, matching a brand-new stream or record. Returning `(nil, nil)` (or an empty slice) is treated as a valid idempotent no-op decision, verifiable via `ThenNoEvents()` or `Then()`.
+:::
+
+## Quick start
+
+Define your events, commands, state, and pure decision functions, then test every rule inside standard `go test` functions:
+
+```go
+package domain_test
+
+import (
+	"errors"
+	"testing"
+
+	"eventsalsa.dev/spectest"
+)
+
+var (
+	errAlreadyPlaced = errors.New("order already placed")
+	errNotPlaced     = errors.New("order not placed")
+)
+
+type OrderPlaced struct{ CustomerID string }
+type OrderConfirmed struct{}
+
+type PlaceOrder struct{ CustomerID string }
+type ConfirmOrder struct{}
+
+type Order struct {
+	ID         string
+	CustomerID string
+	Placed     bool
+	Confirmed  bool
+}
+
+func initialOrder(id string) Order {
+	return Order{ID: id}
+}
+
+func evolveOrder(o Order, ev any) Order {
+	switch e := ev.(type) {
+	case OrderPlaced:
+		o.CustomerID = e.CustomerID
+		o.Placed = true
+	case OrderConfirmed:
+		o.Confirmed = true
+	}
+	return o
+}
+
+func decidePlaceOrder(o Order, cmd PlaceOrder) ([]any, error) {
+	if o.Placed {
+		return nil, errAlreadyPlaced
+	}
+	return []any{OrderPlaced{CustomerID: cmd.CustomerID}}, nil
+}
+
+func decideConfirmOrder(o Order, _ ConfirmOrder) ([]any, error) {
+	if !o.Placed {
+		return nil, errNotPlaced
+	}
+	if o.Confirmed {
+		return nil, nil // idempotent no-op
+	}
+	return []any{OrderConfirmed{}}, nil
+}
+
+func TestOrderSpecs(t *testing.T) {
+	t.Parallel()
+
+	spec := spectest.For(t, initialOrder, evolveOrder)
+
+	// New stream: PlaceOrder emits OrderPlaced and updates state
+	spec.When("ord-1", PlaceOrder{CustomerID: "cust-42"}, decidePlaceOrder).
+		Then(OrderPlaced{CustomerID: "cust-42"}).
+		ThenState(func(o Order) {
+			if !o.Placed || o.CustomerID != "cust-42" {
+				t.Fatalf("unexpected state: %+v", o)
+			}
+		})
+
+	// Existing stream: duplicate ConfirmOrder is an idempotent no-op
+	spec.Given(
+		OrderPlaced{CustomerID: "cust-42"},
+		OrderConfirmed{},
+	).When("ord-1", ConfirmOrder{}, decideConfirmOrder).
+		ThenNoEvents()
+
+	// Empty stream: confirming before placement returns errNotPlaced
+	spec.Given().
+		When("ord-1", ConfirmOrder{}, decideConfirmOrder).
+		ThenErrorIs(errNotPlaced)
+}
+```
+
+## API and assertion reference
+
+### Harness entrypoints
+
+- **`spectest.For[S, E](t, initial, evolve) *Spec[S, E]`**: creates a specification harness for state type `S` and event type `E` (inferred from `initial` and `evolve`). Panics if `t == nil`; fails immediately via `t.Fatal` if `initial` or `evolve` is `nil`.
+- **`spec.Given(events ...E) *GivenSpec[S, E]`**: sets historical events folded before evaluating `When`.
+- **`spec.When(streamID, cmd, decide)` / `given.When(streamID, cmd, decide)`**: folds state and evaluates `decide(state, cmd)`, returning `*Outcome[S, E]`. Fails via `t.Fatal` if `decide == nil`.
+
+### Fluent outcome assertions
+
+Every assertion method on `*Outcome[S, E]` marks itself with `t.Helper()` and returns `*Outcome[S, E]` so assertions chain naturally:
+
+| Method | Succeeds when |
+| --- | --- |
+| `Then(want ...E)` | `err == nil` and emitted events match `want` via `reflect.DeepEqual` (or `len(events) == 0` when `want` is omitted) |
+| `ThenNoEvents()` | `err == nil` and no events were emitted (`len(events) == 0`) |
+| `ThenState(check func(S))` | `err == nil` (`check` non-nil) and runs custom assertions against post-command `state` |
+| `ThenError()` | `err != nil` (regardless of exact error value) |
+| `ThenErrorIs(target error)` | `err != nil` and `errors.Is(err, target)` holds |
+| `ThenErrorCheck(check func(error))` | `err != nil` (`check` non-nil) and runs custom error assertions (for example `errors.As` or domain helpers) |
+
+:::tip
+Because `Then` compares emitted events using `reflect.DeepEqual`, watch out for non-deterministic fields such as `time.Now()` inside events during specs—inject a fixed timestamp into the command or check timestamp ranges via custom assertions when needed.
+:::
+
+## Subtests and parallel tests
+
+`spectest` holds no shared global state. Inside table-driven or `t.Run` subtests—especially parallel subtests—construct `spectest.For(t, ...)` using the **inner subtest `t`** so failure line numbers and helper calls report against the failing subtest rather than the parent test:
+
+```go
+for _, tc := range cases {
+	t.Run(tc.name, func(t *testing.T) {
+		t.Parallel()
+		spec := spectest.For(t, initialOrder, evolveOrder)
+		// run tc using inner spec...
+	})
+}
+```
+
+## Pairing with `eventsalsa/cqrs/persistence`
+
+`spectest` shares the exact `Initial`, `Evolve`, and `Decide` function shapes used by `persistence.Decider[S, E]` and `persistence.NewCommandHandler` in [`eventsalsa/cqrs/persistence`](../cqrs/persistence/).
+
+```go
+// Domain test (eventsalsa/spectest)
+spec := spectest.For(t, domain.InitialOrder, domain.EvolveOrder)
+spec.When("ord-1", cmd, domain.DecidePlaceOrder).Then(...)
+
+// Runtime wiring (eventsalsa/cqrs/persistence)
+orders := persistence.FromEventRepository(repo, persistence.Decider[domain.Order, any]{
+	Initial: domain.InitialOrder,
+	Evolve:  domain.EvolveOrder,
+})
+placeHandler := persistence.MustNewCommandHandler(orders, idOf, domain.DecidePlaceOrder)
+```
+
+Whether a service stores streams in [`eventsalsa/store`](../store/) (with or without [`eventsalsa/snapshot`](../snapshot/)) or updates relational tables via `StateRepository[S]`, all domain invariant tests stay pure Go unit tests running in microseconds. Keep PostgreSQL integration tests focused on persistence wiring: ACL translation, `eventmap-gen` codecs, optimistic concurrency retries, inline projections, and snapshots.
+
+## Runnable examples
+
+Inspect full domain spec suites paired with `cqrs/persistence` in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
+
+- [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/blob/main/cqrs/examples/without-event-sourcing/iteration-3/internal/domain/decider_test.go): `spectest` specs over a pure `Decider` backed by relational `StateRepository`.
+- [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/blob/main/cqrs/examples/with-event-sourcing/iteration-3/internal/domain/decider_test.go): `spectest` specs over an event-sourced `Order` `Decider`.
+- [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/blob/main/cqrs/examples/with-event-sourcing/iteration-4/internal/domain/decider_test.go): Extends specs with `AddOrderItem`, multi-event state assertions (`ThenState`), and `domain.IsRejection` checks.
