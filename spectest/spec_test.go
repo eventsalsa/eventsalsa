@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"eventsalsa.dev/cqrs/spectest"
+	"eventsalsa.dev/spectest"
 )
 
 var (

@@ -1,9 +1,9 @@
-GO_MODULES := store snapshot projector encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples
+GO_MODULES := store snapshot projector encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest
 SECURITY_MODULES := $(filter-out encryption/examples cqrs/examples,$(GO_MODULES))
 INTEGRATION_MODULES := store snapshot projector encryption cqrs cqrs/persistence/postgres
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
-	check-store check-snapshot check-projector check-encryption check-cqrs
+	check-store check-snapshot check-projector check-encryption check-cqrs check-spectest
 
 help: ## Show available targets
 	@echo 'Usage: make [target]'
@@ -105,3 +105,6 @@ check-encryption: ## Run full Go check suite for encryption and KMS/example subm
 
 check-cqrs: ## Run full Go check suite for cqrs
 	$(MAKE) -C cqrs check
+
+check-spectest: ## Run full Go check suite for spectest
+	$(MAKE) -C spectest check

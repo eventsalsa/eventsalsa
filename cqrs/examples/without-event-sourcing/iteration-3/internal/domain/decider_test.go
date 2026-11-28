@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-3/internal/domain"
-	"eventsalsa.dev/cqrs/spectest"
+	"eventsalsa.dev/spectest"
 )
 
 func TestOrderDeciderSpecs(t *testing.T) {

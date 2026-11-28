@@ -15,10 +15,11 @@ This document defines the architecture, conventions, cross-module development wo
 | `encryption/kek/awskms/` | `eventsalsa.dev/encryption/kek/awskms` — AWS KMS KEK `Wrapper` / `Rewrapper` | `encryption/kek/awskms` |
 | `encryption/kek/gcpkms/` | `eventsalsa.dev/encryption/kek/gcpkms` — Google Cloud KMS KEK `Wrapper` | `encryption/kek/gcpkms` |
 | `encryption/examples/` | `eventsalsa.dev/encryption/examples` — Internal runnable examples (non-published) | *(excluded)* |
-| `cqrs/` | `eventsalsa.dev/cqrs` — Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), `ObservabilityMiddleware`, retry, and `spectest` | `cqrs` |
+| `cqrs/` | `eventsalsa.dev/cqrs` — Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), `ObservabilityMiddleware`, and retry | `cqrs` |
 | `cqrs/persistence/` | `eventsalsa.dev/cqrs/persistence` — DB-agnostic `Decider`, `StateRepository`, `EventRepository`, `Adapter`, and generic `NewCommandHandler` | *(after `cqrs` v0.0.1)* |
 | `cqrs/persistence/postgres/` | `eventsalsa.dev/cqrs/persistence/postgres` — PostgreSQL `pgx/v5` tx scoping, `eventsalsa/store` `EventRepository`, inline projections, and causal event helpers | *(after `cqrs/persistence`)* |
 | `cqrs/examples/` | `eventsalsa.dev/cqrs/examples` — Internal runnable examples (non-published) | *(excluded)* |
+| `spectest/` | `eventsalsa.dev/spectest` — Zero-dependency `Given / When / Then` BDD test harness for pure `initial`, `evolve`, and `decide` functions | `spectest` |
 | `docs/` | Astro + Starlight site deployed to `https://eventsalsa.dev` via Cloudflare Workers (`?go-get=1` handler in `docs/worker/index.ts`) | *(excluded)* |
 
 Module-specific guidelines and historical plans remain inside `<component>/AGENTS.md` and `<component>/.agents/`.
@@ -59,6 +60,7 @@ make check-snapshot
 make check-projector
 make check-encryption
 make check-cqrs
+make check-spectest
 ```
 
-Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).
+Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` in `spectest/` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).

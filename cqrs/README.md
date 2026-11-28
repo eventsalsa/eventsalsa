@@ -6,7 +6,7 @@
 
 `eventsalsa.dev/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go 1.27+.
 
-It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`), propagates observability context (`eventsalsa.dev/cqrs`), and offers in-memory domain behavior testing (`eventsalsa.dev/cqrs/spectest`) while relying only on the Go standard library and `github.com/google/uuid`. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store` and `eventsalsa/projector`.
+It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`) and propagates observability context (`eventsalsa.dev/cqrs`) while relying only on the Go standard library and `github.com/google/uuid`. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store`, `eventsalsa/projector`, and [`eventsalsa/spectest`](../spectest/).
 
 ## Features
 
@@ -16,7 +16,6 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 - **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware` and `command.RetryMiddleware`
 - **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `WithErrorClassifier`) from infrastructure faults with explicit dispatch policies (`maskRejection` default, `WithStrictOpaqueDispatch`, `WithPassthroughErrors`)
 - **Observability** — `cqrs.Observability` propagates `TraceID`, `CommandID`, and `CausationID` across nested commands and reads
-- **Domain testing** — `eventsalsa.dev/cqrs/spectest` runs sub-millisecond `Given / When / Then` specs over pure `initial`, `evolve`, and `decide` functions
 
 ## Package Overview
 
@@ -25,7 +24,6 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 | `eventsalsa.dev/cqrs` | Shared types, context helpers, and common sentinel errors |
 | `eventsalsa.dev/cqrs/command` | Write-side command handling, routing, middlewares, and failure boundary policies |
 | `eventsalsa.dev/cqrs/query` | Read-side query handling, typed execution, routing, and middlewares |
-| `eventsalsa.dev/cqrs/spectest` | In-memory `Given / When / Then` domain testing |
 
 ## Quick Start
 
@@ -140,9 +138,9 @@ func runQueries(ctx context.Context, viewRepo OrderViewReader) (OrderView, error
 }
 ```
 
-### 4. Testing (`cqrs/spectest`)
+### 4. Domain Testing (`eventsalsa/spectest`)
 
-Validate pure state evolution and command decision functions in memory before wiring persistence:
+Validate pure state evolution and command decision functions in memory using the standalone [`eventsalsa.dev/spectest`](../spectest/) module before wiring persistence:
 
 ```go
 spec := spectest.For(t, initialOrder, evolveOrder)
@@ -158,10 +156,10 @@ Runnable samples live in the standalone [`examples/`](./examples/) sub-module:
 
 - **[`examples/without-event-sourcing/iteration-1`](./examples/without-event-sourcing/iteration-1/)** — CQRS without Event Sourcing: exported Go `commands`/`queries` structs, domain invariants, and `internal/application` write handlers
 - **[`examples/without-event-sourcing/iteration-2`](./examples/without-event-sourcing/iteration-2/)** — CQRS without Event Sourcing: Protobuf `commands`/`queries` contracts, `command.Func` ACL adapters in `internal/infra/acl`, internal `internal/application` commands/handlers, and `internal/domain` entity invariants
-- **[`examples/without-event-sourcing/iteration-3`](./examples/without-event-sourcing/iteration-3/)** — CQRS without Event Sourcing: Protobuf contracts, ACL adapters, `eventsalsa.dev/cqrs/persistence` generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC, and a pure `Initial`/`Decide`/`Evolve` Decider tested via `cqrs/spectest`
+- **[`examples/without-event-sourcing/iteration-3`](./examples/without-event-sourcing/iteration-3/)** — CQRS without Event Sourcing: Protobuf contracts, ACL adapters, `eventsalsa.dev/cqrs/persistence` generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC, and a pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`
 - **[`examples/with-event-sourcing/iteration-1`](./examples/with-event-sourcing/iteration-1/)** — CQRS with Event Sourcing using exported Go `commands`/`queries` structs, `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`), `internal/application` handlers, and `eventmap-gen` + `eventsalsa/store` + inline projection in `internal/infra`
 - **[`examples/with-event-sourcing/iteration-2`](./examples/with-event-sourcing/iteration-2/)** — CQRS with Event Sourcing adding compiled Protobuf `commands`/`queries` contracts, `command.Func` ACL translators in `internal/infra/acl`, internal `internal/application` commands, OOP `Order` aggregate & `OrderRepository`, and separated `internal/infra/{persistence,queries}` adapters
-- **[`examples/with-event-sourcing/iteration-3`](./examples/with-event-sourcing/iteration-3/)** — CQRS with Event Sourcing replacing OOP aggregate plumbing and `internal/application` handlers with `eventsalsa.dev/cqrs/persistence` (`FromEventRepository` + `NewCommandHandler`), `eventsalsa.dev/cqrs/persistence/postgres` (`NewEventRepository` + `NewEventMapCodec` + narrow-by-default transactions), and a pure `Initial`/`Decide`/`Evolve` Decider tested via `cqrs/spectest`
+- **[`examples/with-event-sourcing/iteration-3`](./examples/with-event-sourcing/iteration-3/)** — CQRS with Event Sourcing replacing OOP aggregate plumbing and `internal/application` handlers with `eventsalsa.dev/cqrs/persistence` (`FromEventRepository` + `NewCommandHandler`), `eventsalsa.dev/cqrs/persistence/postgres` (`NewEventRepository` + `NewEventMapCodec` + narrow-by-default transactions), and a pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`
 - **[`examples/with-event-sourcing/iteration-4`](./examples/with-event-sourcing/iteration-4/)** — Extends Iteration 3 with `AddOrderItem` commands and compressed PostgreSQL stream snapshots via `eventsalsa.dev/snapshot` + `postgres.NewSnapshotAdapter` (`EveryNEvents(3)` + `Gzip`)
 
 ## Package Layout
@@ -173,7 +171,6 @@ cqrs/
 ├── observability.go        # Shared Observability context (TraceID, CommandID, CausationID)
 ├── command/                # Write-side handlers, bus, middlewares, rejection boundaries
 ├── query/                  # Read-side handlers, bus, typed Execute, middlewares
-├── spectest/               # Given/When/Then pure domain test harness
 ├── persistence/            # Submodule: eventsalsa.dev/cqrs/persistence (Decider, Repositories, Adapter, NewCommandHandler)
 │   └── postgres/           # Submodule: eventsalsa.dev/cqrs/persistence/postgres (pgx tx scoping, EventRepository over store)
 ├── internal/cqrsutil/      # Shared reflection guards, middleware chaining, ID helper
