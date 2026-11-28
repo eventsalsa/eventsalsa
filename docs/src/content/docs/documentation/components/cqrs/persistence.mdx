@@ -37,7 +37,7 @@ Instead of OOP aggregate base structs or manual uncommitted-event tracking, `cqr
 `persistence.NewCommandHandler(adapter, idOf, decide)` binds any `decide` function to an `Adapter[S, E]` and returns a standard `command.Handler[C]` (checking for non-nil context and non-blank `idOf(cmd)` automatically; `MustNewCommandHandler` panics on invalid wiring).
 
 :::tip
-Because `Initial`, `Evolve`, and `Decide` are pure functions with zero database imports, you can spec-test your domain rules in microseconds using [`eventsalsa.dev/spectest`](https://github.com/eventsalsa/eventsalsa/tree/main/spectest) regardless of whether you store events or relational state rows.
+Because `Initial`, `Evolve`, and `Decide` are pure functions with zero database imports, you can spec-test your domain rules in microseconds using [`eventsalsa/spectest`](../../spectest/) regardless of whether you store events or relational state rows.
 :::
 
 ### Choosing a storage adapter
