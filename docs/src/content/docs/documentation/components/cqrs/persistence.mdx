@@ -172,16 +172,18 @@ Whenever an append or `StateRepository.Save` detects a concurrent modification:
 
 ### Inline projections inside the append transaction
 
-Normally in Event Sourcing, projections run asynchronously in the background ([`eventsalsa/projector`](../../projector/)), trading immediate visibility for independent scaling (**eventual consistency**). When you need **strong (read-after-write) consistency**, `cqrs/persistence/postgres` lets you update read tables **inline inside the exact same write transaction (`tx`)** immediately after `Append` succeeds.
+Normally in Event Sourcing, projections run asynchronously in the background ([`eventsalsa/projector`](../../projector/)), trading immediate visibility for independent scaling (**eventual consistency**). When you need **strong (read-after-write) consistency**, `cqrs/persistence/postgres` executes read-model handlers **inline inside the same write transaction (`tx`)** immediately after `eventStore.Append` succeeds and before `tx.Commit`.
 
-Because both the appended events and the read-model SQL updates commit (or roll back) atomically in one `pgx.Tx`, any subsequent query after `bus.Dispatch` returns is guaranteed to observe the latest state—with zero lag and no background daemon needed.
+Because both the appended events and the projected SQL writes commit or roll back atomically in one `pgx.Tx`, any query arriving right after `bus.Dispatch` returns is guaranteed to see the updated view with zero lag and no background daemon.
 
 **When to reach for inline projections vs. async `eventsalsa/projector`:**
 
-- **Use inline projections** for `1–2` fast PostgreSQL read-model tables in the same database where callers immediately read what they just wrote (for example, `POST /orders` followed immediately by `GET /orders/{id}`), or for write-supporting unique/lookup tables that must stay atomically in sync.
-- **Move to async `eventsalsa/projector`** when projecting to external systems (search indexes, caches, webhooks), running heavy multi-table queries, or maintaining high fan-out read models where a failing projection must never roll back domain writes.
+- **Use inline projections** for `1–2` lightweight PostgreSQL read tables in the same database where callers read immediately after writing (for example, `POST /orders` followed by `GET /orders/{id}`), or lookup/uniqueness tables that must stay strictly consistent with writes.
+- **Move to async `eventsalsa/projector`** for external side effects (webhooks, search clusters, caches), heavy multi-table joins, or many projections where a broken projection must not abort domain commands.
 
-Implement `postgres.Projection` (`Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error`), pass it to `Projections` on `EventRepositoryConfig` or `TxEventRepositoryConfig`, and guard writes monotonically on `StreamVersion`:
+#### 1. Implement the projection handler
+
+Implement `postgres.Projection` (`Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error`), always executing SQL against the passed-in `tx`:
 
 ```go
 type OrderOverviewProjection struct{}
@@ -222,7 +224,54 @@ func (*OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, pe store.
 }
 ```
 
-Adding `Name() string` and monotonic `version` guards lets you lift the exact same struct straight into an async `projector.Registry` later if throughput or isolation needs grow. For multi-event batch SQL updates inside one append, implement `postgres.BatchProjection` (`Handle(ctx, tx, []store.PersistedEvent) error`) via `BatchProjections`, or wrap closures directly with `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc`.
+#### 2. Wire it into your repository config (`Projections` / `BatchProjections`)
+
+Attach the projection directly to the `Projections` slice (or `BatchProjections` for batch handlers implementing `Handle(ctx, tx, []store.PersistedEvent) error`) when constructing your repository—the transaction mode decides which `tx` is handed to `Handle`:
+
+<Tabs>
+  <TabItem label="Narrow transaction (NewEventRepository)">
+Pass `Projections` to `postgres.EventRepositoryConfig` (also used inside `SnapshotAdapterConfig.EventRepository`). `EventRepository.Append` starts a short `InTx`, appends the events, calls `projection.Handle(txCtx, tx, pe)` for each persisted event using that same `tx`, and commits both together:
+
+```go
+repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
+	DB:         pool,
+	EventStore: es,
+	StreamType: "Order",
+	Codec:      codec,
+	Projections: []postgres.Projection{
+		&OrderOverviewProjection{},
+	},
+})
+```
+  </TabItem>
+  <TabItem label="Wide transaction (TxEventRepository)">
+Pass `Projections` to `postgres.TxEventRepositoryConfig` (also used inside `TxSnapshotAdapterConfig.TxEventRepository`) and mount `postgres.MustTxMiddleware(pool)` on `command.Bus`. `TxEventRepository.Append` retrieves the active transaction via `RequireTx(ctx)`, appends the events, and calls `projection.Handle(ctx, tx, pe)` inside that shared outer transaction:
+
+```go
+bus, err := command.NewBus(
+	command.WithMiddleware(
+		command.ObservabilityMiddleware(),
+		command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			RetryIf:     postgres.IsConcurrencyConflict,
+		}),
+		postgres.MustTxMiddleware(pool),
+	),
+)
+
+repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]{
+	EventStore: es,
+	StreamType: "Order",
+	Codec:      codec,
+	Projections: []postgres.Projection{
+		&OrderOverviewProjection{},
+	},
+})
+```
+  </TabItem>
+</Tabs>
+
+When both slices are set, `BatchProjections` execute first per appended batch followed by per-event `Projections`. Use `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc` for inline closures, and add `Name() string` plus monotonic `version` guards if you may later move the same struct to an async `projector.Registry`.
 
 ### Bridging asynchronous events back into commands
 
