@@ -87,9 +87,25 @@ import (
 )
 
 type UserState struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Email   string `json:"email"`
+	Version int64  `json:"version"`
+}
+
+// Apply updates domain state from an already-decoded domain event—the same
+// replay method used when loading directly from eventsalsa/store.
+func (u *UserState) Apply(event any) error {
+	switch e := event.(type) {
+	case UserCreated:
+		u.Name = e.Name
+		u.Email = e.Email
+	case UserEmailChanged:
+		u.Email = e.Email
+	default:
+		return fmt.Errorf("unexpected user event %T", e)
+	}
+	return nil
 }
 
 func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
@@ -103,25 +119,34 @@ func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 			return &UserState{ID: id}
 		},
 		Apply: func(state *UserState, pe store.PersistedEvent) (*UserState, error) {
-			event, err := FromESEvent(pe)
+			ev, err := FromESEvent(pe)
 			if err != nil {
 				return nil, err
 			}
-			switch e := event.(type) {
-			case UserCreated:
-				state.Name = e.Name
-				state.Email = e.Email
-			case UserEmailChanged:
-				state.Email = e.Email
-			default:
-				return nil, fmt.Errorf("unexpected user event %T", e)
+			if err := state.Apply(ev); err != nil {
+				return nil, err
 			}
+			state.Version = pe.StreamVersion
 			return state, nil
 		},
 		Codec: snapshot.JSON[*UserState](),
 	})
 }
 ```
+
+#### How `Initializer` and `Apply` relate to aggregate replay
+
+If you are already replaying streams from [`eventsalsa/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.Apply` is not a separate model or second replay implementation**—it is simply the persistence hook where `snapshot.Repository` hands each `store.PersistedEvent` back to your domain replay logic:
+
+1. **Snapshot hit (delta replay):** `Repository.Load` restores the cached `T` saved at version `S`, fetches only events `S + 1 .. head`, and calls `Apply(state, pe)` once per new event in order.
+2. **Snapshot miss or rejected snapshot (full replay):** `Repository.Load` calls `Initializer(id)` to construct a fresh zero-version `T`, reads from version `1`, and folds the stream through that exact same `Apply(state, pe)`.
+
+Because `Apply` decodes `pe` with `FromESEvent(pe)` and delegates straight to `state.Apply(ev)` (or an immutable `Evolve(state, ev)` function), your domain aggregate stays untouched whether rehydrated from a snapshot or from version `1`.
+
+:::note
+- **Value and pointer types:** `Apply` receives `state T` and returns `(T, error)` so it works identically for pointer aggregates updated in place (`*UserState`) and immutable value structs returned by value (`UserState`).
+- **Keep `Apply` deterministic:** `Repository.Load` may run `Apply` across a few delta events or an entire stream on fallback. Avoid generating timestamps, IDs, or side effects inside it.
+:::
 
 If you customize the PostgreSQL table name or attach structured logging, configure `snapshotpostgres.NewStoreConfig(...)`:
 
@@ -272,17 +297,23 @@ By default (`FailOnCorruptSnapshot: false`), if restoring a transformer, finding
 
 Set `FailOnCorruptSnapshot: true` if corrupt payloads should surface as hard errors rather than triggering full replays.
 
-### Cleaning up retired schema versions
+### Managing retired schema versions
 
-Once older application versions are retired, you can reclaim space for old schema versions:
-
-```sql
-DELETE FROM snapshots WHERE schema_version < $1;
-```
+Once older application releases and their rollback windows are retired, think carefully before running broad table-wide cleanup queries:
 
 :::caution
-Deleting rows for older schema versions trades away instant snapshot-assisted rollbacks to those retired releases; if a rollback occurs afterwards, those pods fall back cleanly to full event replay.
+Avoid running unbatched full-table deletes such as `DELETE FROM snapshots WHERE schema_version < ...` in production:
+
+1. Because the primary key is `(stream_type, stream_id, schema_version)`, filtering solely by `schema_version` scans the table without index locality.
+2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa/projector`](../projector/).
+3. Deleting older `schema_version` rows unconditionally also wipes cached state for cold streams that haven't yet written a snapshot under the new `SchemaVersion`, triggering unnecessary full-history replays when those streams next load.
 :::
+
+Safer approaches in production:
+
+- **Roll forward lazily:** In most systems, keeping one older row on inactive streams is modest in storage while active streams overwrite/populate `schema_version = N+1` naturally on traffic.
+- **Prune in small key-bounded batches (or by superseding version):** If storage reclamation is necessary, remove rows in small per-transaction batches (stepping over `(stream_type, stream_id)` ranges or deleting only rows where a newer `schema_version` row already exists for that stream) with short pauses between batches so WAL generation, autovacuum, and `pg_snapshot_xmin` stay healthy.
+- **Planned full reset:** If you intentionally want to rebuild all snapshots after a major schema change in maintenance/staging, `TRUNCATE TABLE snapshots` reclaims space immediately and lets `Repository.Load` regenerate rows cleanly on demand.
 
 ## Event log contiguity and head verification
 
