@@ -45,6 +45,20 @@
       "component": "cqrs",
       "initial-version": "0.0.1",
       "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "cqrs/persistence",
+        "cqrs/examples"
+      ],
+      "changelog-path": "CHANGELOG.md"
+    },
+    "cqrs/persistence": {
+      "release-type": "go",
+      "component": "cqrs/persistence",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "cqrs/persistence/postgres"
+      ],
       "changelog-path": "CHANGELOG.md"
     },
     "spectest": {

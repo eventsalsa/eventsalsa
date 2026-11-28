@@ -19,8 +19,8 @@ updates:
           - "*"
 
   # Go module updates (one grouped PR per module directory).
-  # Note: cqrs/persistence and cqrs/persistence/postgres are omitted until cqrs publishes v0.0.1
-  # (they reference eventsalsa.dev/cqrs without local replace directives).
+  # Note: cqrs/persistence/postgres is omitted until cqrs/persistence publishes v0.0.1
+  # (it references eventsalsa.dev/cqrs/persistence without local replace directives).
   - package-ecosystem: "gomod"
     directory: "/store"
     schedule:
@@ -153,6 +153,23 @@ updates:
         patterns:
           - "*"
       cqrs-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/cqrs/persistence"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      cqrs-persistence-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      cqrs-persistence-security:
         applies-to: "security-updates"
         patterns:
           - "*"
