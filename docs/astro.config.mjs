@@ -50,6 +50,7 @@ export default defineConfig({
 						{ label: 'Projector', slug: 'documentation/components/projector' },
 						{ label: 'CQRS', slug: 'documentation/components/cqrs' },
 						{ label: 'Encryption', slug: 'documentation/components/encryption' },
+						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 					],
 				},
 				{
