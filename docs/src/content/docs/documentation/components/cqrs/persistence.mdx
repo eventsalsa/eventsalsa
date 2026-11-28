@@ -303,7 +303,7 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 
 Two important execution guarantees come built in:
 
-- **Lazy post-commit state folding:** Newly emitted events are folded via `Decider.Evolve` only when `SnapshotConfig.Policy` triggers a save.
+- **Lazy post-append state folding:** Newly emitted events are folded via `Decider.Evolve` only when `SnapshotConfig.Policy` triggers a save (after `Append` and inline projections succeed inside the write transaction, before commit).
 - **Savepoint isolation by default (`FailOnSnapshotSaveError: false`):** Snapshot writes run inside a PostgreSQL savepoint (`tx.Begin`). Transient snapshot or KMS errors invoke `OnSnapshotSaveError` without rolling back valid domain events; set `FailOnSnapshotSaveError: true` if snapshot writes must roll back atomically with the event append.
 
 See the [Snapshot](../../snapshot/) component docs for migration setup, compression/encryption `PayloadTransformer`s, and rolling schema `Upcasters`.

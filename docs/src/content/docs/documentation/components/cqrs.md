@@ -384,7 +384,7 @@ seedCtx := cqrs.WithTraceID(ctx, "http-req-9a1f")
 
 Use `cqrs.ObservabilityFromContext`, `cqrs.TraceIDFromContext`, `cqrs.CommandIDFromContext`, or `cqrs.CausationIDFromContext` inside handlers, loggers, and persistence adapters (for example copying `obs.TraceID` to `store.Event.TraceID` and `obs.CommandID` to `store.Event.CausationID`).
 
-By default, IDs are generated via `github.com/google/uuid` (`uuid.NewString`). Pass `WithIDGenerator(fn)` to either `command.ObservabilityMiddleware` or `query.ObservabilityMiddleware` to use UUIDv7 or deterministic IDs in tests.
+By default, IDs are generated via `github.com/google/uuid` (`uuid.NewString`). Pass `command.WithIDGenerator(fn)` or `query.WithIDGenerator(fn)` to the respective `ObservabilityMiddleware` to use UUIDv7 or deterministic IDs in tests.
 
 ## CQRS with Event Sourcing in eventsalsa
 
