@@ -1,5 +1,5 @@
 ---
-title: CQRS
+title: CQRS Core
 description: Separate write commands from read queries in Go with eventsalsa/cqrs.
 ---
 
@@ -388,14 +388,14 @@ By default, IDs are generated via `github.com/google/uuid` (`uuid.NewString`). P
 
 ## CQRS with Event Sourcing in eventsalsa
 
-In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary alongside [`eventsalsa/store`](../store/) and [`eventsalsa/projector`](../projector/):
+In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary alongside [`eventsalsa/store`](../store/), [`eventsalsa/snapshot`](../snapshot/), and [`eventsalsa/projector`](../projector/):
 
-1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `RetryMiddleware` for `store.ErrOptimisticConcurrency` -> transaction middleware).
-2. **Reconstitution and decision**: Inside the write transaction, the handler reads the aggregate stream from [`eventsalsa/store`](../store/), folds past events (`initial` -> `evolve`) to rebuild decision state, executes pure business rules (`decide`) to emit new facts, and appends them with `store.NoStream()` or `store.Exact(version)`. Fields from `cqrs.ObservabilityFromContext(ctx)` copy onto `store.Event.TraceID` and `store.Event.CausationID`.
+1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `RetryMiddleware` for concurrency conflicts -> optional transaction middleware).
+2. **Reconstitution and decision**: Using [`eventsalsa/cqrs/persistence`](./persistence/), pure domain functions (`Initial`, `Evolve`, `Decide`) load state from `eventsalsa/store` (and optionally `eventsalsa/snapshot`), emit new facts, and append atomically while copying `TraceID` and `CausationID` (`CommandID`) onto `store.Event`.
 3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa/projector`](../projector/) (for independent scaling and isolation).
 4. **Query execution (`cqrs/query`)**: Read endpoints run lightweight queries via `query.Execute` directly against those projected tables without replaying event streams or invoking write logic.
 
-DB-agnostic Decider and repository abstractions live in [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence); PostgreSQL-specific `store`/`snapshot` adapters will follow in `eventsalsa.dev/cqrs/persistence/postgres`. Meanwhile, you can inspect complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
+Continue to **[CQRS Persistence](./persistence/)** for database-agnostic `Decider` wiring (`FromStateRepository`, `FromEventRepository`, `NewCommandHandler`) and PostgreSQL adapters (`eventsalsa.dev/cqrs/persistence/postgres`), or browse the complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
 
 | Example | Storage Model | Architecture Highlights |
 | --- | --- | --- |
@@ -404,99 +404,11 @@ DB-agnostic Decider and repository abstractions live in [`eventsalsa.dev/cqrs/pe
 | [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`. |
 | [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa/store`, and inline projection. |
 | [`with-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-2) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators (`internal/infra/acl`); internal `internal/application` use-case commands; `Order` aggregate & `OrderRepository`; separated `internal/infra/{persistence,queries}` with `eventmap-gen` and Protobuf read views. |
-| [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`; `eventmap-gen` and `eventsalsa/store`. |
-
-<!-- TODO(cqrs/persistence): Hidden until cqrs/persistence introduces initial/evolve/decide.
+| [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; `eventsalsa.dev/cqrs/persistence/postgres` narrow transactions; pure `Decider` tested via `eventsalsa.dev/spectest`. |
+| [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa/snapshot`, `EveryNEvents(3)`, `Gzip`). |
 
 ## Testing
 
-`eventsalsa.dev/spectest` provides an in-memory `Given / When / Then` test harness over pure state folding (`initial`, `evolve`) and command decision (`decide`) functions—verifying domain rules in sub-millisecond unit tests with no database setup:
+Plain `command.Func` and `query.Func` handlers test directly with Go's standard `testing` package by passing fake repositories or in-memory readers.
 
-```go
-package order_test
-
-import (
-	"errors"
-	"testing"
-
-	"eventsalsa.dev/spectest"
-)
-
-var (
-	errAlreadyPlaced = errors.New("order already placed")
-	errNotPlaced     = errors.New("order not placed")
-)
-
-type OrderPlaced struct{ CustomerID string }
-type OrderConfirmed struct{}
-
-type PlaceOrder struct{ CustomerID string }
-type ConfirmOrder struct{}
-
-type Order struct {
-	ID         string
-	CustomerID string
-	Placed     bool
-	Confirmed  bool
-}
-
-func initialOrder(id string) Order {
-	return Order{ID: id}
-}
-
-func evolveOrder(o Order, ev any) Order {
-	switch e := ev.(type) {
-	case OrderPlaced:
-		o.CustomerID = e.CustomerID
-		o.Placed = true
-	case OrderConfirmed:
-		o.Confirmed = true
-	}
-	return o
-}
-
-func decidePlaceOrder(o Order, cmd PlaceOrder) ([]any, error) {
-	if o.Placed {
-		return nil, errAlreadyPlaced
-	}
-	return []any{OrderPlaced{CustomerID: cmd.CustomerID}}, nil
-}
-
-func decideConfirmOrder(o Order, _ ConfirmOrder) ([]any, error) {
-	if !o.Placed {
-		return nil, errNotPlaced
-	}
-	if o.Confirmed {
-		return nil, nil // idempotent no-op
-	}
-	return []any{OrderConfirmed{}}, nil
-}
-
-func TestOrderSpecs(t *testing.T) {
-	t.Parallel()
-
-	spec := spectest.For(t, initialOrder, evolveOrder)
-
-	spec.When("ord-1", PlaceOrder{CustomerID: "cust-42"}, decidePlaceOrder).
-		Then(OrderPlaced{CustomerID: "cust-42"}).
-		ThenState(func(o Order) {
-			if !o.Placed || o.CustomerID != "cust-42" {
-				t.Fatalf("unexpected state: %+v", o)
-			}
-		})
-
-	spec.Given(
-		OrderPlaced{CustomerID: "cust-42"},
-		OrderConfirmed{},
-	).When("ord-1", ConfirmOrder{}, decideConfirmOrder).
-		ThenNoEvents()
-
-	spec.Given().
-		When("ord-1", ConfirmOrder{}, decideConfirmOrder).
-		ThenErrorIs(errNotPlaced)
-}
-```
-
-Use `Then(...)` to assert emitted events (`reflect.DeepEqual`), `ThenNoEvents()` for idempotent no-ops, `ThenState(...)` for resulting state checks, and `ThenError()` / `ThenErrorIs(...)` / `ThenErrorCheck(...)` for expected business rejections.
-
--->
+If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS Persistence](./persistence/)**), [`eventsalsa.dev/spectest`](https://github.com/eventsalsa/eventsalsa/tree/main/spectest) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
