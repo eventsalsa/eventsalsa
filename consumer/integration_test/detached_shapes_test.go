@@ -220,7 +220,7 @@ func TestDetachedProjection_DoesNotHoldAssignmentLockWhileApplying(t *testing.T)
 
 	var owner *uuid.UUID
 	if err := lockTx.QueryRow(ctx,
-		`SELECT instance_id FROM consumer_assignments WHERE projection_name = $1 FOR UPDATE`,
+		`SELECT instance_id FROM consumer_assignments WHERE handler_name = $1 FOR UPDATE`,
 		projection.Name()).Scan(&owner); err != nil {
 		t.Fatalf("assignment row was locked while the detached handler was blocked: %v", err)
 	}
@@ -457,7 +457,7 @@ func TestCheckpointContention_BlocksUntilLockReleased(t *testing.T) {
 	}
 	var locked int64
 	if err := lockTx.QueryRow(ctx,
-		`SELECT last_position FROM consumer_checkpoints WHERE projection_name = $1 FOR UPDATE`,
+		`SELECT last_position FROM consumer_checkpoints WHERE handler_name = $1 FOR UPDATE`,
 		projection.Name()).Scan(&locked); err != nil {
 		t.Fatalf("lock checkpoint row: %v", err)
 	}

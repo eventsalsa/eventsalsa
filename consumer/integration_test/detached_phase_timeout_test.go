@@ -394,7 +394,7 @@ func TestDetachedPhase_CheckpointBlockedByRowLockIsBounded(t *testing.T) {
 	}()
 
 	if _, err := lockTx.Exec(ctx,
-		`SELECT 1 FROM consumer_checkpoints WHERE projection_name = $1 FOR UPDATE`,
+		`SELECT 1 FROM consumer_checkpoints WHERE handler_name = $1 FOR UPDATE`,
 		projection.Name(),
 	); err != nil {
 		t.Fatalf("lock checkpoint row: %v", err)

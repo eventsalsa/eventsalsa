@@ -657,7 +657,7 @@ func TestDetachedProjection_CheckpointMovedDuringApplyDoesNotRegress(t *testing.
 			// Simulate another worker advancing the checkpoint past our target
 			// while the batch is being applied externally.
 			_, err := controlDB.Exec(context.Background(),
-				`UPDATE consumer_checkpoints SET last_transaction_id = $1::text::xid8, last_position = $2, updated_at = NOW() WHERE projection_name = $3`,
+				`UPDATE consumer_checkpoints SET last_transaction_id = $1::text::xid8, last_position = $2, updated_at = NOW() WHERE handler_name = $3`,
 				fmt.Sprintf("%d", movedTarget.TransactionID), movedTarget.GlobalPosition, projection.Name())
 			if err != nil {
 				t.Errorf("advance checkpoint during apply: %v", err)
@@ -707,7 +707,7 @@ func TestDetachedProjection_OwnershipLostBetweenApplyAndCheckpoint(t *testing.T)
 				return
 			}
 			if _, err := controlDB.Exec(ctx,
-				`UPDATE consumer_assignments SET instance_id = $1, updated_at = NOW() WHERE projection_name = $2`,
+				`UPDATE consumer_assignments SET instance_id = $1, updated_at = NOW() WHERE handler_name = $2`,
 				newOwner, projection.Name()); err != nil {
 				t.Errorf("reassign projection: %v", err)
 			}

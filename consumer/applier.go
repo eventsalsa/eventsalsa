@@ -34,7 +34,7 @@ func newTxEventApplier(p TxProjection) applier {
 func (a txEventApplier) apply(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) (int, error) {
 	for i := range events {
 		if err := a.projection.Handle(ctx, tx, events[i]); err != nil {
-			return i, fmt.Errorf("handle event %s for projection %s: %w", events[i].EventID, a.projection.Name(), err)
+			return i, fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, a.projection.Name(), err)
 		}
 	}
 
@@ -54,7 +54,7 @@ func newDetachedEventApplier(p DetachedProjection) applier {
 func (a detachedEventApplier) apply(ctx context.Context, _ pgx.Tx, events []store.PersistedEvent) (int, error) {
 	for i := range events {
 		if err := a.projection.Handle(ctx, events[i]); err != nil {
-			return i, fmt.Errorf("handle event %s for projection %s: %w", events[i].EventID, a.projection.Name(), err)
+			return i, fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, a.projection.Name(), err)
 		}
 	}
 
@@ -73,7 +73,7 @@ func newTxBatchApplier(p TxBatchProjection) applier {
 
 func (a txBatchApplier) apply(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) (int, error) {
 	if err := a.projection.Handle(ctx, tx, events); err != nil {
-		return 0, fmt.Errorf("handle batch for projection %s: %w", a.projection.Name(), err)
+		return 0, fmt.Errorf("handle batch for handler %s: %w", a.projection.Name(), err)
 	}
 
 	return len(events), nil
@@ -91,7 +91,7 @@ func newDetachedBatchApplier(p DetachedBatchProjection) applier {
 
 func (a detachedBatchApplier) apply(ctx context.Context, _ pgx.Tx, events []store.PersistedEvent) (int, error) {
 	if err := a.projection.Handle(ctx, events); err != nil {
-		return 0, fmt.Errorf("handle batch for projection %s: %w", a.projection.Name(), err)
+		return 0, fmt.Errorf("handle batch for handler %s: %w", a.projection.Name(), err)
 	}
 
 	return len(events), nil

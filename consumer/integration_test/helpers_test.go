@@ -979,7 +979,7 @@ func assignProjectionToInstance(t testing.TB, db *pgxpool.Pool, projectionName s
 	_, err := db.Exec(ctx, `
 UPDATE consumer_assignments
 SET instance_id = $1, updated_at = NOW()
-WHERE projection_name = $2
+WHERE handler_name = $2
 `, instanceID, projectionName)
 	if err != nil {
 		t.Fatalf("assign projection %s to instance %s: %v", projectionName, instanceID, err)

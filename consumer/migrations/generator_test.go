@@ -54,6 +54,7 @@ func TestGeneratePostgresSQL(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS consumer_assignments",
 		"CREATE TABLE IF NOT EXISTS consumer_checkpoints",
 		"CREATE TABLE IF NOT EXISTS consumer_leader_leases",
+		"handler_name TEXT PRIMARY KEY",
 		"instance_id UUID PRIMARY KEY",
 		"heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
 		"created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",

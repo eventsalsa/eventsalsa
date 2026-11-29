@@ -38,16 +38,18 @@ go get eventsalsa.dev/consumer@v0.8.0
 | `migrations.DefaultConfig` | `*_init_projector_infrastructure.sql` | `*_init_consumer_infrastructure.sql` |
 | `postgres` defaults & DAL | `DefaultProjectorInstancesTable`, `DefaultProjectionAssignmentsTable`, `DefaultProjectionCheckpointsTable`, `DefaultProjectorLeaderLeasesTable` | `DefaultInstancesTable`, `DefaultAssignmentsTable`, `DefaultCheckpointsTable`, `DefaultLeaderLeasesTable` |
 | | `ProjectionAssignment` (`ProjectionName`), `EnsureProjectionsRegistered` | `HandlerAssignment` (`HandlerName`), `EnsureHandlersRegistered` |
+| PostgreSQL schema | `projector_instances`, `projection_assignments`, `projection_checkpoints`, `projector_leader_leases` | `consumer_instances`, `consumer_assignments`, `consumer_checkpoints`, `consumer_leader_leases` |
+| | `projection_name` column (assignments & checkpoints) | `handler_name` column (assignments & checkpoints) |
 
-### 2. PostgreSQL table migration (`v0.8.0`)
+### 2. PostgreSQL schema migration (`v0.8.0`)
 
-Default table names changed from `projector_instances`, `projection_assignments`, `projection_checkpoints`, and `projector_leader_leases` to **`consumer_instances`**, **`consumer_assignments`**, **`consumer_checkpoints`**, and **`consumer_leader_leases`**.
+Default table names changed from `projector_instances`, `projection_assignments`, `projection_checkpoints`, and `projector_leader_leases` to **`consumer_instances`**, **`consumer_assignments`**, **`consumer_checkpoints`**, and **`consumer_leader_leases`**, and the primary-key column in assignments and checkpoints changed from `projection_name` to **`handler_name`**.
 
 You have two upgrade paths:
 
-#### Path A: Rename tables to `consumer_*` (recommended)
+#### Path A: Rename tables and columns to `consumer_*` / `handler_name` (recommended)
 
-Stop running `v0.7.0` (or earlier) daemons, then run the migration below. Foreign-key references automatically follow `ALTER TABLE ... RENAME TO ...` in PostgreSQL, and existing `projection_name` columns remain unchanged so checkpoints and assignments stay intact.
+Stop running `v0.7.0` (or earlier) daemons, then run the migration below. Foreign-key references automatically follow `ALTER TABLE ... RENAME TO ...` in PostgreSQL, and renaming `projection_name` to `handler_name` preserves existing checkpoints and assignments cleanly.
 
 If you are already on `v0.7.0`:
 
@@ -56,13 +58,16 @@ ALTER TABLE projector_instances RENAME TO consumer_instances;
 ALTER INDEX IF EXISTS idx_projector_instances_heartbeat RENAME TO idx_consumer_instances_heartbeat;
 
 ALTER TABLE projection_assignments RENAME TO consumer_assignments;
+ALTER TABLE consumer_assignments RENAME COLUMN projection_name TO handler_name;
 ALTER INDEX IF EXISTS idx_projection_assignments_instance RENAME TO idx_consumer_assignments_instance;
 
 ALTER TABLE projection_checkpoints RENAME TO consumer_checkpoints;
+ALTER TABLE consumer_checkpoints RENAME COLUMN projection_name TO handler_name;
+
 ALTER TABLE projector_leader_leases RENAME TO consumer_leader_leases;
 ```
 
-If you are upgrading straight from `<= v0.6.0` (before MVCC visibility-horizon checkpoints), run the `v0.6.0` -> `v0.7.0` cursor backfill first, then rename the tables:
+If you are upgrading straight from `<= v0.6.0` (before MVCC visibility-horizon checkpoints), run the `v0.6.0` -> `v0.7.0` cursor backfill first, then rename the tables and columns:
 
 ```sql
 -- 1. Backfill composite MVCC cursor from v0.6.0 schema (requires store v0.4.0+ events table)
@@ -78,20 +83,28 @@ WHERE pc.last_position > 0 AND pc.last_transaction_id = '0'::xid8;
 
 DROP TABLE IF EXISTS projection_gap_skips;
 
--- 2. Rename infrastructure tables and indexes to v0.8.0 defaults
+-- 2. Rename infrastructure tables, columns, and indexes to v0.8.0 defaults
 ALTER TABLE projector_instances RENAME TO consumer_instances;
 ALTER INDEX IF EXISTS idx_projector_instances_heartbeat RENAME TO idx_consumer_instances_heartbeat;
 
 ALTER TABLE projection_assignments RENAME TO consumer_assignments;
+ALTER TABLE consumer_assignments RENAME COLUMN projection_name TO handler_name;
 ALTER INDEX IF EXISTS idx_projection_assignments_instance RENAME TO idx_consumer_assignments_instance;
 
 ALTER TABLE projection_checkpoints RENAME TO consumer_checkpoints;
+ALTER TABLE consumer_checkpoints RENAME COLUMN projection_name TO handler_name;
+
 ALTER TABLE projector_leader_leases RENAME TO consumer_leader_leases;
 ```
 
 #### Path B: Keep existing `projector_*` / `projection_*` table names
 
-If you prefer not to rename tables in PostgreSQL yet (or want zero DDL changes when upgrading from `v0.7.0`), configure the table options explicitly when constructing the daemon:
+If you prefer to keep the legacy table names in PostgreSQL, run the one-time metadata-only column rename on `projection_assignments` and `projection_checkpoints` and pass your table names explicitly when constructing the daemon:
+
+```sql
+ALTER TABLE projection_assignments RENAME COLUMN projection_name TO handler_name;
+ALTER TABLE projection_checkpoints RENAME COLUMN projection_name TO handler_name;
+```
 
 ```go
 daemon := consumer.New(
@@ -105,7 +118,7 @@ daemon := consumer.New(
 )
 ```
 
-*(Note: when upgrading from `<= v0.6.0` under Path B, you must still add and backfill `last_transaction_id xid8` on `projection_checkpoints` as shown above.)*
+*(Note: when upgrading from `<= v0.6.0` under Path B, you must also add and backfill `last_transaction_id xid8` on `projection_checkpoints` as shown above.)*
 
 ---
 

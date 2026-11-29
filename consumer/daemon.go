@@ -245,7 +245,7 @@ func (d *Daemon) initialize(ctx context.Context, registered *bool) error {
 
 	for _, projectionName := range projectionNames {
 		if err := postgres.EnsureCheckpointExists(ctx, d.db, d.checkpointsTable(), projectionName); err != nil {
-			return fmt.Errorf("ensure checkpoint exists for projection %s: %w", projectionName, err)
+			return fmt.Errorf("ensure checkpoint exists for handler %s: %w", projectionName, err)
 		}
 	}
 
@@ -963,7 +963,7 @@ func (d *Daemon) observePoisonSkipped(ctx context.Context, projectionName string
 func (d *Daemon) skipPoisonBatch(ctx context.Context, entry registration, failed *batchError) error {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return fmt.Errorf("begin poison skip transaction for projection %s: %w", entry.name, err)
+		return fmt.Errorf("begin poison skip transaction for handler %s: %w", entry.name, err)
 	}
 
 	committed := false
@@ -979,7 +979,7 @@ func (d *Daemon) skipPoisonBatch(ctx context.Context, entry registration, failed
 
 	assigned, err := d.ensureHandlerOwnership(ctx, tx, entry.name)
 	if err != nil {
-		return fmt.Errorf("check ownership for projection %s: %w", entry.name, err)
+		return fmt.Errorf("check ownership for handler %s: %w", entry.name, err)
 	}
 	if !assigned {
 		return errOwnershipLost
@@ -987,18 +987,18 @@ func (d *Daemon) skipPoisonBatch(ctx context.Context, entry registration, failed
 
 	currentCheckpoint, err := postgres.GetCheckpointForUpdate(ctx, tx, d.checkpointsTable(), entry.name)
 	if err != nil {
-		return fmt.Errorf("get checkpoint for projection %s: %w", entry.name, err)
+		return fmt.Errorf("get checkpoint for handler %s: %w", entry.name, err)
 	}
 	if !currentCheckpoint.Before(failed.target) {
 		return nil
 	}
 
 	if err := postgres.SaveCheckpoint(ctx, tx, d.checkpointsTable(), entry.name, failed.target); err != nil {
-		return fmt.Errorf("save checkpoint for projection %s: %w", entry.name, err)
+		return fmt.Errorf("save checkpoint for handler %s: %w", entry.name, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit poison skip transaction for projection %s: %w", entry.name, err)
+		return fmt.Errorf("commit poison skip transaction for handler %s: %w", entry.name, err)
 	}
 	committed = true
 
@@ -1116,7 +1116,7 @@ func (d *Daemon) probeBatch(
 ) (batchPlan, error) {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("begin batch probe transaction for projection %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("begin batch probe transaction for handler %s: %w", projectionName, err)
 	}
 	defer func() {
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
@@ -1130,13 +1130,13 @@ func (d *Daemon) probeBatch(
 	} else {
 		startCursor, err = postgres.GetCheckpoint(ctx, tx, d.checkpointsTable(), projectionName)
 		if err != nil {
-			return batchPlan{}, fmt.Errorf("get checkpoint for projection %s: %w", projectionName, err)
+			return batchPlan{}, fmt.Errorf("get checkpoint for handler %s: %w", projectionName, err)
 		}
 	}
 
 	rows, err := d.store.ReadEvents(ctx, tx, startCursor, d.config.BatchSize)
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("read events for projection %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("read events for handler %s: %w", projectionName, err)
 	}
 	if len(rows) == 0 {
 		return batchPlan{checkpoint: startCursor, target: startCursor, head: startCursor}, nil
@@ -1147,7 +1147,7 @@ func (d *Daemon) probeBatch(
 	head := target
 	settledHead, err := d.store.GetHead(ctx, tx)
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("query head for projection %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("query head for handler %s: %w", projectionName, err)
 	}
 	if head.Before(settledHead) {
 		head = settledHead
@@ -1189,7 +1189,7 @@ func (d *Daemon) processTxBatch(
 ) (processedBatch, error) {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("begin transaction for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("begin transaction for handler %s: %w", entry.name, err)
 	}
 
 	committed := false
@@ -1205,7 +1205,7 @@ func (d *Daemon) processTxBatch(
 
 	assigned, err := d.ensureHandlerOwnership(ctx, tx, entry.name)
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("check ownership for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("check ownership for handler %s: %w", entry.name, err)
 	}
 	if !assigned {
 		return processedBatch{}, errOwnershipLost
@@ -1213,7 +1213,7 @@ func (d *Daemon) processTxBatch(
 
 	currentCheckpoint, err := postgres.GetCheckpointForUpdate(ctx, tx, d.checkpointsTable(), entry.name)
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("get checkpoint for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("get checkpoint for handler %s: %w", entry.name, err)
 	}
 	if currentCheckpoint != probe.checkpoint {
 		return processedBatch{
@@ -1229,11 +1229,11 @@ func (d *Daemon) processTxBatch(
 	}
 
 	if err := postgres.SaveCheckpoint(ctx, tx, d.checkpointsTable(), entry.name, probe.target); err != nil {
-		return processedBatch{}, fmt.Errorf("save checkpoint for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("save checkpoint for handler %s: %w", entry.name, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return processedBatch{}, fmt.Errorf("commit transaction for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("commit transaction for handler %s: %w", entry.name, err)
 	}
 	committed = true
 
@@ -1350,7 +1350,7 @@ func (d *Daemon) commitDetachedCheckpointAttempt(
 ) (processedBatch, error) {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("begin checkpoint transaction for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("begin checkpoint transaction for handler %s: %w", entry.name, err)
 	}
 
 	committed := false
@@ -1366,7 +1366,7 @@ func (d *Daemon) commitDetachedCheckpointAttempt(
 
 	assigned, err := d.ensureHandlerOwnership(ctx, tx, entry.name)
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("check ownership for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("check ownership for handler %s: %w", entry.name, err)
 	}
 	if !assigned {
 		return processedBatch{}, errOwnershipLost
@@ -1374,7 +1374,7 @@ func (d *Daemon) commitDetachedCheckpointAttempt(
 
 	currentCheckpoint, err := postgres.GetCheckpointForUpdate(ctx, tx, d.checkpointsTable(), entry.name)
 	if err != nil {
-		return processedBatch{}, fmt.Errorf("get checkpoint for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("get checkpoint for handler %s: %w", entry.name, err)
 	}
 	if currentCheckpoint != probe.checkpoint {
 		return processedBatch{
@@ -1385,11 +1385,11 @@ func (d *Daemon) commitDetachedCheckpointAttempt(
 	}
 
 	if err := postgres.SaveCheckpoint(ctx, tx, d.checkpointsTable(), entry.name, probe.target); err != nil {
-		return processedBatch{}, fmt.Errorf("save checkpoint for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("save checkpoint for handler %s: %w", entry.name, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return processedBatch{}, fmt.Errorf("commit checkpoint transaction for projection %s: %w", entry.name, err)
+		return processedBatch{}, fmt.Errorf("commit checkpoint transaction for handler %s: %w", entry.name, err)
 	}
 	committed = true
 
@@ -1769,16 +1769,16 @@ func applyAssignments(ctx context.Context, tx pgx.Tx, assignmentsTable string, a
 	return nil
 }
 
-func (d *Daemon) ensureHandlerOwnership(ctx context.Context, tx pgx.Tx, projectionName string) (bool, error) {
+func (d *Daemon) ensureHandlerOwnership(ctx context.Context, tx pgx.Tx, handlerName string) (bool, error) {
 	var instanceID *uuid.UUID
 	//nolint:gosec // G201: table name comes from trusted configuration
 	query := fmt.Sprintf(`
 		SELECT instance_id
 		FROM %s
-		WHERE projection_name = $1
+		WHERE handler_name = $1
 		FOR UPDATE
 	`, d.assignmentsTable())
-	if err := tx.QueryRow(ctx, query, projectionName).Scan(&instanceID); err != nil {
+	if err := tx.QueryRow(ctx, query, handlerName).Scan(&instanceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}

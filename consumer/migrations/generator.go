@@ -91,7 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_%s_heartbeat
     ON %s (heartbeat_at);
 
 CREATE TABLE IF NOT EXISTS %s (
-    projection_name TEXT PRIMARY KEY,
+    handler_name TEXT PRIMARY KEY,
     instance_id UUID REFERENCES %s(instance_id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -101,7 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_%s_instance
     ON %s (instance_id);
 
 CREATE TABLE IF NOT EXISTS %s (
-    projection_name TEXT PRIMARY KEY,
+    handler_name TEXT PRIMARY KEY,
     last_transaction_id xid8 NOT NULL DEFAULT '0',
     last_position BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

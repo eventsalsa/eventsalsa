@@ -34,9 +34,9 @@ func EnsureHandlersRegistered(ctx context.Context, db DB, table string, handlerN
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
-		INSERT INTO %s (projection_name, instance_id, created_at, updated_at)
+		INSERT INTO %s (handler_name, instance_id, created_at, updated_at)
 		VALUES %s
-		ON CONFLICT (projection_name) DO NOTHING
+		ON CONFLICT (handler_name) DO NOTHING
 	`, table, strings.Join(values, ", "))
 
 	if _, err := db.Exec(ctx, query, args...); err != nil {
@@ -52,9 +52,9 @@ func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignme
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
-		SELECT projection_name, instance_id
+		SELECT handler_name, instance_id
 		FROM %s
-		ORDER BY projection_name ASC
+		ORDER BY handler_name ASC
 	`, table)
 
 	rows, err := db.Query(ctx, query)
@@ -100,12 +100,12 @@ func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments ma
 	query := fmt.Sprintf(`
 		UPDATE %s
 		SET instance_id = $1, updated_at = NOW()
-		WHERE projection_name = $2
+		WHERE handler_name = $2
 	`, table)
 
-	for projectionName, instanceID := range assignments {
-		if _, err := tx.Exec(ctx, query, instanceID, projectionName); err != nil {
-			return fmt.Errorf("set assignment for projection %s: %w", projectionName, err)
+	for handlerName, instanceID := range assignments {
+		if _, err := tx.Exec(ctx, query, instanceID, handlerName); err != nil {
+			return fmt.Errorf("set assignment for handler %s: %w", handlerName, err)
 		}
 	}
 

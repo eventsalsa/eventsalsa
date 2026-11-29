@@ -1300,7 +1300,7 @@ func TestProcessBatch(t *testing.T) {
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "reader"}), store.Cursor{})
-		if err == nil || !strings.Contains(err.Error(), "read events for projection reader: read failed") {
+		if err == nil || !strings.Contains(err.Error(), "read events for handler reader: read failed") {
 			t.Fatalf("processBatch() error = %v, want wrapped read error", err)
 		}
 
@@ -1330,7 +1330,7 @@ func TestProcessBatch(t *testing.T) {
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, registeredProjection), store.Cursor{})
-		if err == nil || !strings.Contains(err.Error(), "handle event") || !strings.Contains(err.Error(), "for projection handler: boom") {
+		if err == nil || !strings.Contains(err.Error(), "handle event") || !strings.Contains(err.Error(), "for handler handler: boom") {
 			t.Fatalf("processBatch() error = %v, want wrapped handler error", err)
 		}
 		if len(registeredProjection.handled) != 0 {
@@ -1362,7 +1362,7 @@ func TestProcessBatch(t *testing.T) {
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "checkpoint"}), store.Cursor{})
-		if err == nil || !strings.Contains(err.Error(), "save checkpoint for projection checkpoint: save checkpoint for projection checkpoint: checkpoint failed") {
+		if err == nil || !strings.Contains(err.Error(), "save checkpoint for handler checkpoint: save checkpoint for handler checkpoint: checkpoint failed") {
 			t.Fatalf("processBatch() error = %v, want wrapped checkpoint error", err)
 		}
 
@@ -1431,9 +1431,9 @@ func TestSaveCheckpointSQL(t *testing.T) {
 	}
 	normalized := strings.Join(strings.Fields(state.execQueries[0]), " ")
 	for _, want := range []string{
-		"INSERT INTO consumer_checkpoints (projection_name, last_transaction_id, last_position",
+		"INSERT INTO consumer_checkpoints (handler_name, last_transaction_id, last_position",
 		"VALUES ($1, $2::xid8, $3::bigint, NOW(), NOW())",
-		"ON CONFLICT (projection_name)",
+		"ON CONFLICT (handler_name)",
 		"WHEN (EXCLUDED.last_transaction_id, EXCLUDED.last_position) > (consumer_checkpoints.last_transaction_id, consumer_checkpoints.last_position)",
 	} {
 		if !strings.Contains(normalized, want) {

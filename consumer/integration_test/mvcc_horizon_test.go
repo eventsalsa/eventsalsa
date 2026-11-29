@@ -997,7 +997,7 @@ VALUES ('upgrade-live-xid', 1, 2, 3, 5000)
 	}
 
 	// Execute the exact upgrade SQL documented in consumer/UPGRADING.md
-	// (covering both legacy v0.6.0 cursor backfill and v0.7.0 -> v0.8.0 table renames).
+	// (covering both legacy v0.6.0 cursor backfill and v0.7.0 -> v0.8.0 table/column renames).
 	upgradeStatements := []string{
 		`ALTER TABLE projection_checkpoints ADD COLUMN IF NOT EXISTS last_transaction_id xid8 NOT NULL DEFAULT '0'`,
 		`UPDATE projection_checkpoints pc
@@ -1010,8 +1010,10 @@ WHERE pc.last_position > 0 AND pc.last_transaction_id = '0'::xid8`,
 		`ALTER TABLE projector_instances RENAME TO consumer_instances`,
 		`ALTER INDEX IF EXISTS idx_projector_instances_heartbeat RENAME TO idx_consumer_instances_heartbeat`,
 		`ALTER TABLE projection_assignments RENAME TO consumer_assignments`,
+		`ALTER TABLE consumer_assignments RENAME COLUMN projection_name TO handler_name`,
 		`ALTER INDEX IF EXISTS idx_projection_assignments_instance RENAME TO idx_consumer_assignments_instance`,
 		`ALTER TABLE projection_checkpoints RENAME TO consumer_checkpoints`,
+		`ALTER TABLE consumer_checkpoints RENAME COLUMN projection_name TO handler_name`,
 		`ALTER TABLE projector_leader_leases RENAME TO consumer_leader_leases`,
 	}
 	for _, stmt := range upgradeStatements {
