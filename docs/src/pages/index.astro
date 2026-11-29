@@ -17,12 +17,12 @@ const featureCards = [
 			'Append-only event storage with optimistic concurrency and a transaction-first API.',
 	},
 	{
-		name: 'eventsalsa/projector',
+		name: 'eventsalsa/consumer',
 		icon: 'hub',
 		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/projector/`,
+		href: `${baseUrl}documentation/components/consumer/`,
 		description:
-			'Run async projections across one or more daemon instances, with PostgreSQL-backed rebalancing.',
+			'Run async projections and event handlers across one or more daemon instances, with PostgreSQL-backed rebalancing.',
 	},
 	{
 		name: 'eventsalsa/cqrs',
@@ -63,7 +63,7 @@ const benefits = [
 		icon: 'extension',
 		title: 'Component-based',
 		description:
-			'Use only the modules you need. The store, projector, and encryption packages can be adopted independently.',
+			'Use only the modules you need. The store, consumer, and encryption packages can be adopted independently.',
 	},
 	{
 		icon: 'account_tree',
@@ -81,7 +81,7 @@ const benefits = [
 		icon: 'database',
 		title: 'PostgreSQL-driven',
 		description:
-			'The store and projector are built on PostgreSQL - no need for a 3rd party message broker.',
+			'The store and consumer daemon are built on PostgreSQL - no need for a 3rd party message broker.',
 	},
 	{
 		icon: 'schema',
@@ -123,7 +123,7 @@ const storeCodeLines = [
 	`}`,
 ];
 
-const projectorCodeLines = [
+const consumerCodeLines = [
 	`type AccountProjection struct{}`,
 	``,
 	`func (p *AccountProjection) <span class="token-function">Name</span>() string {`,
@@ -134,14 +134,15 @@ const projectorCodeLines = [
 	`  <span class="token-keyword">return</span> <span class="token-keyword">nil</span>`,
 	`}`,
 	``,
-	`daemon := projector.<span class="token-function">New</span>(`,
+	`registry := consumer.<span class="token-function">NewRegistry</span>()`,
+	`_ = registry.<span class="token-function">AddTxProjection</span>(&AccountProjection{}, consumer.<span class="token-function">OnStreamTypes</span>(<span class="token-string">"Account"</span>))`,
+	``,
+	`daemon := consumer.<span class="token-function">New</span>(`,
 	`  db,`,
 	`  eventStore,`,
-	`  []projector.Projection{`,
-	`    projector.<span class="token-function">FilterStreamTypes</span>(&AccountProjection{}, <span class="token-string">"Account"</span>),`,
-	`  },`,
-	`  projector.<span class="token-function">WithBatchSize</span>(<span class="token-number">100</span>),`,
-	`  projector.<span class="token-function">WithPollInterval</span>(<span class="token-number">500</span> * time.Millisecond),`,
+	`  registry,`,
+	`  consumer.<span class="token-function">WithBatchSize</span>(<span class="token-number">100</span>),`,
+	`  consumer.<span class="token-function">WithPollInterval</span>(<span class="token-number">500</span> * time.Millisecond),`,
 	`)`,
 	``,
 	`<span class="token-keyword">if</span> err := daemon.<span class="token-function">Start</span>(ctx); err != <span class="token-keyword">nil</span> {`,
@@ -280,9 +281,9 @@ const projectorCodeLines = [
 			</div>
 		</section>
 
-		<section class="section-band section-band--projector">
-			<div class="section quickstart-section quickstart-section--projector">
-				<div class="code-window" aria-label="Example projector usage">
+		<section class="section-band section-band--consumer">
+			<div class="section quickstart-section quickstart-section--consumer">
+				<div class="code-window" aria-label="Example consumer usage">
 					<div class="code-window-header">
 						<div class="window-controls" aria-hidden="true">
 							<span></span>
@@ -291,13 +292,13 @@ const projectorCodeLines = [
 						</div>
 						<span class="code-file">main.go</span>
 					</div>
-					<pre><code>{projectorCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
+					<pre><code>{consumerCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
 				</div>
 				<div class="quickstart-copy">
 					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa/projector</h2>
+						<h2>eventsalsa/consumer</h2>
 						<p>
-							<code>eventsalsa/projector</code> runs async projections across one or
+							<code>eventsalsa/consumer</code> runs async projections and handlers across one or
 							more daemon instances, with PostgreSQL-backed assignment and rebalancing.
 						</p>
 					</div>
@@ -306,20 +307,20 @@ const projectorCodeLines = [
 							<span>Install</span>
 							<span class="material-symbols-outlined">terminal</span>
 						</div>
-						<code>go get eventsalsa.dev/projector</code>
+						<code>go get eventsalsa.dev/consumer</code>
 					</div>
 					<ul class="proof-points">
 						<li>
 							<span class="material-symbols-outlined">check</span>
-							<span>Start with one daemon instance and add more when you want projection assignments distributed.</span>
+							<span>Start with one daemon instance and add more when you want handler assignments distributed.</span>
 						</li>
 						<li>
 							<span class="material-symbols-outlined">check</span>
-							<span>Keep coordination in PostgreSQL while the leader rebalances projections across live instances.</span>
+							<span>Keep coordination in PostgreSQL while the leader rebalances handlers across live instances.</span>
 						</li>
 						<li>
 							<span class="material-symbols-outlined">check</span>
-							<span>Filter stream types with <code>projector.FilterStreamTypes</code> without requiring a separate broker.</span>
+							<span>Filter stream and event types at registration with <code>consumer.OnStreamTypes</code> without requiring a separate broker.</span>
 						</li>
 					</ul>
 				</div>
@@ -505,7 +506,7 @@ const projectorCodeLines = [
 		background: var(--color-surface-low);
 	}
 
-	.section-band--projector {
+	.section-band--consumer {
 		background: var(--color-background);
 	}
 
@@ -904,11 +905,11 @@ const projectorCodeLines = [
 			gap: 2rem;
 		}
 
-		.quickstart-section--projector .code-window {
+		.quickstart-section--consumer .code-window {
 			order: 1;
 		}
 
-		.quickstart-section--projector .quickstart-copy {
+		.quickstart-section--consumer .quickstart-copy {
 			order: 2;
 		}
 	}

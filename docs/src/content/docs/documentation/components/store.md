@@ -54,7 +54,7 @@ If an order stream is currently at stream version `7` and a command appends two 
 :::caution
 Direct SQL consumers and custom readers must **not** tail or checkpoint `events` by raw `global_position` alone. PostgreSQL sequences guarantee uniqueness, not transaction commit order: a concurrent writer holding a lower `global_position` can commit after a higher `global_position` is already visible, and rolled-back transactions leave permanent sequence holes.
 
-Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`)—available directly via `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa/projector`](../projector/).
+Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`)—available directly via `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa/consumer`](../consumer/).
 :::
 
 ### Optimistic concurrency
@@ -318,7 +318,7 @@ Here is what each option controls:
 :::caution
 `WithNotifyChannel(...)` is a good fit when listeners hold real PostgreSQL connections and can safely `LISTEN` on the same database.
 
-If your projector instances connect through PgBouncer in transaction-pooling mode, they should rely on the projector's polling strategy instead of the notify-based wakeup, or connect the listener connection to a session-pooled port or directly to the database.
+If your consumer instances connect through PgBouncer in transaction-pooling mode, they should rely on the consumer's polling strategy instead of the notify-based wakeup, or connect the listener connection to a session-pooled port or directly to the database.
 :::
 
 ## PgBouncer and Transaction Pooling
@@ -346,7 +346,7 @@ To support transaction pooling, you must configure `pgx` to use a query executio
 
 If you enable transaction-level notifications using `WithNotifyChannel(...)`, the `NOTIFY` is emitted using `pg_notify(...)` within the transaction. This is transaction-safe and works under PgBouncer transaction pooling.
 
-However, receiving notifications (`LISTEN`) is a session-level operation. Any process listening for wakeups (such as the notify-based projector dispatcher) must bypass transaction pooling, either by using PgBouncer in session pooling mode or by connecting directly to the database.
+However, receiving notifications (`LISTEN`) is a session-level operation. Any process listening for wakeups (such as the notify-based consumer dispatcher) must bypass transaction pooling, either by using PgBouncer in session pooling mode or by connecting directly to the database.
 
 ## Reading streams
 
@@ -512,7 +512,7 @@ That distinction matters because event streams and read models solve different p
 
 If someone asks for "all confirmed orders from last week", you probably do not want to rebuild every order stream at request time. You want a read model that already has the relevant fields arranged for that query.
 
-In store terms, projections usually consume the global log through `ReadEvents`, either synchronously in the command transaction or asynchronously through [`eventsalsa/projector`](../projector/).
+In store terms, projections usually consume the global log through `ReadEvents`, either synchronously in the command transaction or asynchronously through [`eventsalsa/consumer`](../consumer/).
 
 ### An inline projection
 
@@ -597,7 +597,7 @@ func (p *OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, event s
 The `version` column is what keeps this projection idempotent. If the same event is replayed or retried, the update is ignored once the row has already reached that stream version.
 
 :::tip
-By implementing both `Name() string` and `Handle(ctx, tx, event) error`, this projection handler is already structured to fit directly into [`eventsalsa/projector`](../projector/) if you later choose to run it asynchronously.
+By implementing both `Name() string` and `Handle(ctx, tx, event) error`, this projection handler is already structured to fit directly into [`eventsalsa/consumer`](../consumer/) if you later choose to run it asynchronously.
 :::
 
 ### Strong consistency in the repository
@@ -631,13 +631,13 @@ That is a good fit for read models that are:
 - local to the same database transaction
 - needed immediately by the next request or redirect
 
-### Eventual consistency and `eventsalsa/projector`
+### Eventual consistency and `eventsalsa/consumer`
 
 Not every projection belongs in the write transaction.
 
 When the projection is expensive, touches outside systems, fans out to many destinations, or simply needs to scale separately from the command path, eventual consistency is usually the better choice. In that model, the append commits first and the projection catches up afterward.
 
-That is where [`eventsalsa/projector`](../projector/) comes in. The projection handler logic stays the same, but execution moves out of the request path into an asynchronous background daemon with distributed checkpointing and rebalancing.
+That is where [`eventsalsa/consumer`](../consumer/) comes in. The projection handler logic stays the same, but execution moves out of the request path into an asynchronous background daemon with distributed checkpointing and rebalancing.
 
 As a rule of thumb:
 
@@ -688,7 +688,7 @@ func zapFields(keyvals []interface{}) []zap.Field {
 }
 ```
 
-That is enough for append, read, and concurrency-conflict logs to show up in the same logging pipeline as the rest of the application. For real-time telemetry, lag tracking, and Prometheus metrics on asynchronous projection pipelines, see the [Observability and telemetry](../projector/#observability-and-telemetry) section in the Projector documentation.
+That is enough for append, read, and concurrency-conflict logs to show up in the same logging pipeline as the rest of the application. For real-time telemetry, lag tracking, and Prometheus metrics on asynchronous projection pipelines, see the [Observability and telemetry](../consumer/#observability-and-telemetry) section in the Consumer documentation.
 
 ## Migration generation
 

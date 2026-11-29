@@ -11,9 +11,9 @@ import (
 
 // OrderOverviewProjection maintains order_overview_v1 from persisted events.
 //
-// It implements the eventsalsa/projector Projection signature (Name + Handle(ctx, tx, event))
+// It implements the eventsalsa/consumer TxProjection signature (Name + Handle(ctx, tx, event))
 // so it can either run synchronously inline inside a write transaction (as wired here) or be
-// registered directly with an asynchronous projector daemon without changing projection logic.
+// registered directly with an asynchronous consumer daemon without changing projection logic.
 type OrderOverviewProjection struct{}
 
 // Name returns the projection name used for checkpoint tracking when run asynchronously.
@@ -23,7 +23,7 @@ func (*OrderOverviewProjection) Name() string {
 
 // Handle applies a single persisted event to order_overview_v1 within tx.
 //
-//nolint:gocritic // hugeParam: matches projector.Projection signature
+//nolint:gocritic // hugeParam: matches consumer.TxProjection signature
 func (*OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, ev store.PersistedEvent) error {
 	domainEv, err := FromESEvent(ev)
 	if err != nil {

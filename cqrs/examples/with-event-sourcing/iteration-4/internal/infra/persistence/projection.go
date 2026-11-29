@@ -19,7 +19,7 @@ func (*OrderOverviewProjection) Name() string {
 
 // Handle applies a single persisted event to order_overview_v1 within tx.
 //
-//nolint:gocritic // hugeParam: matches projector.Projection signature
+//nolint:gocritic // hugeParam: matches consumer.TxProjection signature
 func (*OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, ev store.PersistedEvent) error {
 	domainEv, err := FromESEvent(ev)
 	if err != nil {

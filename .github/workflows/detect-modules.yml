@@ -55,8 +55,8 @@ jobs:
               - 'store/**'
             snapshot:
               - 'snapshot/**'
-            projector:
-              - 'projector/**'
+            consumer:
+              - 'consumer/**'
             encryption:
               - 'encryption/**'
               - '!encryption/kek/**'
@@ -95,7 +95,7 @@ jobs:
           ROOT_SECURITY: ${{ steps.filter.outputs.root_security }}
           STORE_CHANGED: ${{ steps.filter.outputs.store }}
           SNAPSHOT_CHANGED: ${{ steps.filter.outputs.snapshot }}
-          PROJECTOR_CHANGED: ${{ steps.filter.outputs.projector }}
+          CONSUMER_CHANGED: ${{ steps.filter.outputs.consumer }}
           ENCRYPTION_CHANGED: ${{ steps.filter.outputs.encryption }}
           AWSKMS_CHANGED: ${{ steps.filter.outputs.encryption_awskms }}
           GCPKMS_CHANGED: ${{ steps.filter.outputs.encryption_gcpkms }}
@@ -109,7 +109,7 @@ jobs:
           all_modules='[
             {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":""},
             {"key":"snapshot","dir":"snapshot","integration":true,"published":true,"gosec_name":"snapshot","gosec_args":""},
-            {"key":"projector","dir":"projector","integration":true,"published":true,"gosec_name":"projector","gosec_args":""},
+            {"key":"consumer","dir":"consumer","integration":true,"published":true,"gosec_name":"consumer","gosec_args":""},
             {"key":"encryption","dir":"encryption","integration":true,"published":true,"gosec_name":"encryption","gosec_args":"-exclude-dir=kek/awskms -exclude-dir=kek/gcpkms -exclude-dir=examples"},
             {"key":"encryption_awskms","dir":"encryption/kek/awskms","integration":false,"published":true,"gosec_name":"encryption-kek-awskms","gosec_args":""},
             {"key":"encryption_gcpkms","dir":"encryption/kek/gcpkms","integration":false,"published":true,"gosec_name":"encryption-kek-gcpkms","gosec_args":""},
@@ -128,7 +128,7 @@ jobs:
             selected=$(printf '%s' "$all_modules" | jq -c \
               --arg store "$STORE_CHANGED" \
               --arg snapshot "$SNAPSHOT_CHANGED" \
-              --arg projector "$PROJECTOR_CHANGED" \
+              --arg consumer "$CONSUMER_CHANGED" \
               --arg encryption "$ENCRYPTION_CHANGED" \
               --arg encryption_awskms "$AWSKMS_CHANGED" \
               --arg encryption_gcpkms "$GCPKMS_CHANGED" \
@@ -141,7 +141,7 @@ jobs:
                 [ .[] | select(
                   (.key == "store" and $store == "true") or
                   (.key == "snapshot" and ($snapshot == "true" or $store == "true")) or
-                  (.key == "projector" and ($projector == "true" or $store == "true")) or
+                  (.key == "consumer" and ($consumer == "true" or $store == "true")) or
                   (.key == "encryption" and $encryption == "true") or
                   (.key == "encryption_awskms" and ($encryption_awskms == "true" or $encryption == "true")) or
                   (.key == "encryption_gcpkms" and ($encryption_gcpkms == "true" or $encryption == "true")) or

@@ -363,7 +363,7 @@ One read middleware ships in `cqrs/query`:
 
 ## Observability
 
-When workflows dispatch nested commands—or record facts in [`eventsalsa/store`](../store/) consumed asynchronously by [`eventsalsa/projector`](../projector/)—tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
+When workflows dispatch nested commands—or record facts in [`eventsalsa/store`](../store/) consumed asynchronously by [`eventsalsa/consumer`](../consumer/)—tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
 
 Root package `cqrs` stores these three identifiers in `cqrs.Observability` on `context.Context`:
 
@@ -388,11 +388,11 @@ By default, IDs are generated via `github.com/google/uuid` (`uuid.NewString`). P
 
 ## CQRS with Event Sourcing in eventsalsa
 
-In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary alongside [`eventsalsa/store`](../store/), [`eventsalsa/snapshot`](../snapshot/), and [`eventsalsa/projector`](../projector/):
+In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary alongside [`eventsalsa/store`](../store/), [`eventsalsa/snapshot`](../snapshot/), and [`eventsalsa/consumer`](../consumer/):
 
 1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `RetryMiddleware` for concurrency conflicts -> optional transaction middleware).
 2. **Reconstitution and decision**: Using [`eventsalsa/cqrs/persistence`](./persistence/), pure domain functions (`Initial`, `Evolve`, `Decide`) load state from `eventsalsa/store` (and optionally `eventsalsa/snapshot`), emit new facts, and append atomically while copying `TraceID` and `CausationID` (`CommandID`) onto `store.Event`.
-3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa/projector`](../projector/) (for independent scaling and isolation).
+3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa/consumer`](../consumer/) (for independent scaling and isolation).
 4. **Query execution (`cqrs/query`)**: Read endpoints run lightweight queries via `query.Execute` directly against those projected tables without replaying event streams or invoking write logic.
 
 Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `Decider` wiring (`FromStateRepository`, `FromEventRepository`, `NewCommandHandler`) and PostgreSQL adapters (`eventsalsa.dev/cqrs/persistence/postgres`), or browse the complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):

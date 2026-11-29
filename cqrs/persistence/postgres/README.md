@@ -95,7 +95,7 @@ func (r *OrderRepo) Save(ctx context.Context, id string, expectedVersion int64, 
 ### Event Causality Bridging
 
 ```go
-// When reacting to a persisted event from eventsalsa/projector:
+// When reacting to a persisted event from eventsalsa/consumer:
 dispatchCtx := postgres.ContextWithEventCausation(ctx, persistedEvent)
 ```
 

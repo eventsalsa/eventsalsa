@@ -568,7 +568,7 @@ That pattern gives you strong consistency: once the transaction commits, both th
 For a first system, that is often the simplest way to introduce projections. You keep the write model explicit, you get a query-friendly table, and you do not need extra infrastructure to understand the pattern.
 
 :::tip
-Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` ensures they can be dropped directly into [`eventsalsa/projector`](../components/projector/) if you later decide to run them asynchronously.
+Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` ensures they can be dropped directly into [`eventsalsa/consumer`](../components/consumer/) if you later decide to run them asynchronously.
 :::
 
 ## Where to go next
@@ -576,7 +576,7 @@ Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` 
 Once the first flow makes sense, the next useful chapters are:
 
 - [Store](../components/store/) for append semantics, event mapping generation, stream reads, projections, configuration, and operational guidance
-- [Projector](../components/projector/) when you want to move projections into an eventually consistent async runtime
+- [Consumer](../components/consumer/) when you want to move projections into an eventually consistent async runtime
 - [Encryption](../components/encryption/) before sensitive payload data starts becoming a liability
 - [CQRS](../components/cqrs/) for write commands (`cqrs/command`), typed reads (`cqrs/query`), observability propagation, and persistence adapters
 - [Spectest](../components/spectest/) for sub-millisecond in-memory `Given / When / Then` domain specification tests

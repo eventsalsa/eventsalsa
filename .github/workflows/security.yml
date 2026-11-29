@@ -115,7 +115,7 @@ jobs:
           build-mode: manual
 
       - name: Build all modules
-        run: go build ./store/... ./snapshot/... ./projector/... ./encryption/... ./encryption/kek/awskms/... ./encryption/kek/gcpkms/... ./cqrs/... ./cqrs/persistence/... ./cqrs/persistence/postgres/... ./spectest/...
+        run: go build ./store/... ./snapshot/... ./consumer/... ./encryption/... ./encryption/kek/awskms/... ./encryption/kek/gcpkms/... ./cqrs/... ./cqrs/persistence/... ./cqrs/persistence/postgres/... ./spectest/...
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4

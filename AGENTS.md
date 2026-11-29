@@ -10,7 +10,7 @@ This document defines the architecture, conventions, cross-module development wo
 | :--- | :--- | :--- |
 | `store/` | `eventsalsa.dev/store` — PostgreSQL event store, migrations, `eventmap-gen` | `store` |
 | `snapshot/` | `eventsalsa.dev/snapshot` — Generic stream snapshotting, codecs, upcasters | `snapshot` |
-| `projector/` | `eventsalsa.dev/projector` — Distributed async projection daemon & MVCC visibility-horizon checkpointing | `projector` |
+| `consumer/` | `eventsalsa.dev/consumer` — Distributed async consumer daemon & MVCC visibility-horizon checkpointing | `consumer` |
 | `encryption/` | `eventsalsa.dev/encryption` — KMS-native envelope encryption, AAD binding, keystore | `encryption` |
 | `encryption/kek/awskms/` | `eventsalsa.dev/encryption/kek/awskms` — AWS KMS KEK `Wrapper` / `Rewrapper` | `encryption/kek/awskms` |
 | `encryption/kek/gcpkms/` | `eventsalsa.dev/encryption/kek/gcpkms` — Google Cloud KMS KEK `Wrapper` | `encryption/kek/gcpkms` |
@@ -28,10 +28,10 @@ Module-specific guidelines and historical plans remain inside `<component>/AGENT
 
 ## 2. Cross-Module Development (`go.work`) & Topological Release Order
 
-1. **No `replace` directives in published modules**: Published library `go.mod` files (`store`, `snapshot`, `projector`, `encryption`, `encryption/kek/awskms`, `encryption/kek/gcpkms`, `cqrs`, `cqrs/persistence`, `cqrs/persistence/postgres`) must **never** carry relative `replace` directives. Only `encryption/examples/go.mod` and `cqrs/examples/go.mod` use local `replace` directives (`=> ../`).
-2. **Local & PR development via root `go.work`**: The committed root `go.work` links all 11 Go modules so edits in `store/`, `encryption/`, `cqrs/`, or `cqrs/persistence/` are immediately exercised by `snapshot/`, `projector/`, `kek/*`, `cqrs/persistence/`, `cqrs/persistence/postgres/`, and `examples/` without temporary `replace` edits, while keeping `cqrs/` standalone.
+1. **No `replace` directives in published modules**: Published library `go.mod` files (`store`, `snapshot`, `consumer`, `encryption`, `encryption/kek/awskms`, `encryption/kek/gcpkms`, `cqrs`, `cqrs/persistence`, `cqrs/persistence/postgres`) must **never** carry relative `replace` directives. Only `encryption/examples/go.mod` and `cqrs/examples/go.mod` use local `replace` directives (`=> ../`).
+2. **Local & PR development via root `go.work`**: The committed root `go.work` links all 11 Go modules so edits in `store/`, `encryption/`, `cqrs/`, or `cqrs/persistence/` are immediately exercised by `snapshot/`, `consumer/`, `kek/*`, `cqrs/persistence/`, `cqrs/persistence/postgres/`, and `examples/` without temporary `replace` edits, while keeping `cqrs/` standalone.
 3. **Topological Release Please workflow**:
-   - When a change spans a dependency (`store` or `encryption`) and a downstream module (`projector`, `snapshot`, `encryption/kek/awskms`, `encryption/kek/gcpkms`), **merge the leaf module's Release Please PR first** so GitHub creates its `<module>/vX.Y.Z` tag.
+   - When a change spans a dependency (`store` or `encryption`) and a downstream module (`consumer`, `snapshot`, `encryption/kek/awskms`, `encryption/kek/gcpkms`), **merge the leaf module's Release Please PR first** so GitHub creates its `<module>/vX.Y.Z` tag.
    - Then run `GOWORK=off go get <dep>@vX.Y.Z && GOWORK=off go mod tidy` inside the downstream module(s), push the dependency bump commit to `main`, and merge the downstream Release Please PR(s).
    - Release Please PRs run an automated `GOWORK=off` standalone check in CI so a dependent module cannot be released against a stale `go.mod` requirement.
 
@@ -40,7 +40,7 @@ Module-specific guidelines and historical plans remain inside `<component>/AGENT
 ## 3. Git Workflow & Commit Conventions
 
 1. **Branching**: Do not work directly on `main` for normal feature/fix tasks; open a conventional branch (`feat/...`, `fix/...`, `chore/...`, `refactor/...`, `docs/...`, `test/...`).
-2. **Conventional Commits**: Format subject lines as `<type>(<scope>): <summary>` or `<type>: <summary>`. Scope with the component name (`store`, `snapshot`, `projector`, `encryption`, `cqrs`, `docs`, `repo`) so Release Please scopes changelogs cleanly.
+2. **Conventional Commits**: Format subject lines as `<type>(<scope>): <summary>` or `<type>: <summary>`. Scope with the component name (`store`, `snapshot`, `consumer`, `encryption`, `cqrs`, `docs`, `repo`) so Release Please scopes changelogs cleanly.
 3. **Multiline Commit Bodies**: Every commit must include a descriptive body after a blank line. Never embed literal `\n` characters inside a single `-m` string; pass multiple `-m` flags (`git commit -m "subject" -m "body paragraph"`).
 
 ---
@@ -57,7 +57,7 @@ make check
 # Targeted module check
 make check-store
 make check-snapshot
-make check-projector
+make check-consumer
 make check-encryption
 make check-cqrs
 make check-spectest

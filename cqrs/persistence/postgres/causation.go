@@ -10,7 +10,7 @@ import (
 )
 
 // ContextWithEventCausation returns a child context carrying trace and causal identity
-// from pe so downstream command dispatches (for example from eventsalsa.dev/projector
+// from pe so downstream command dispatches (for example from eventsalsa.dev/consumer
 // handlers) re-enter pe's causal chain cleanly.
 //
 // It sets TraceID from pe.TraceID when valid and non-empty (falling back to ctx's

@@ -84,7 +84,7 @@ type EventReader interface {
 	// using raw global_position alone. BIGSERIAL sequences guarantee uniqueness, not
 	// commit order, so a lower global_position from an in-flight concurrent transaction can
 	// commit after a higher one. Always tail using store.Cursor behind pg_snapshot_xmin
-	// (via ReadEvents/GetHead or eventsalsa.dev/projector).
+	// (via ReadEvents/GetHead or eventsalsa.dev/consumer).
 	ReadEvents(ctx context.Context, tx pgx.Tx, after Cursor, limit int) ([]PersistedEvent, error)
 }
 

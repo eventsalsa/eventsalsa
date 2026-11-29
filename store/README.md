@@ -239,11 +239,11 @@ head, err := s.GetHead(ctx, tx)
 > permanently skip events. PostgreSQL `BIGSERIAL` sequences guarantee uniqueness, not commit order
 > — an in-flight transaction holding a lower `global_position` can commit after a higher one. Always
 > tail the global log using `store.Cursor` behind `pg_snapshot_xmin` via `ReadEvents` / `GetHead`
-> (or `eventsalsa.dev/projector`, which manages checkpoints automatically).
+> (or `eventsalsa.dev/consumer`, which manages checkpoints automatically).
 
 Scoped async filtering is intentionally a runtime concern rather than a store read primitive.
 If a consumer only acts on specific stream or event types, advance checkpoints using the unscoped
-`store.Cursor` returned for each read window and filter matching events inside the handler (`eventsalsa.dev/projector` does this out of the box).
+`store.Cursor` returned for each read window and filter matching events inside the handler (`eventsalsa.dev/consumer` does this out of the box).
 
 ## PostgreSQL Implementation
 
