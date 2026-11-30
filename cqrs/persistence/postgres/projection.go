@@ -9,7 +9,7 @@ import (
 )
 
 // Projection processes a single persisted event inside the write transaction.
-// Matches eventsalsa.dev/projector.Projection without requiring a projector dependency.
+// Matches eventsalsa.dev/consumer.TxProjection without requiring a consumer dependency.
 type Projection interface {
 	Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error
 }
@@ -25,7 +25,7 @@ func (f ProjectionFunc) Handle(ctx context.Context, tx pgx.Tx, event store.Persi
 }
 
 // BatchProjection processes a batch of persisted events inside the write transaction.
-// Matches eventsalsa.dev/projector.BatchProjection without requiring a projector dependency.
+// Matches eventsalsa.dev/consumer.TxBatchProjection without requiring a consumer dependency.
 type BatchProjection interface {
 	Handle(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) error
 }

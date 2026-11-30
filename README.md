@@ -7,7 +7,7 @@ A component-based, PostgreSQL-native stack for event sourcing in Go — hosted a
 | Component | Import Path | Description |
 | :--- | :--- | :--- |
 | **Store** | `eventsalsa.dev/store` | Append-only event store, authoritative `stream_heads` optimistic concurrency, range partitioning, SQL migrations, and `eventmap-gen` |
-| **Projector** | `eventsalsa.dev/projector` | Horizontally scalable async projection daemon with PostgreSQL MVCC visibility-horizon checkpointing, leader election, and telemetry |
+| **Consumer** | `eventsalsa.dev/consumer` | Horizontally scalable async consumer daemon with PostgreSQL MVCC visibility-horizon checkpointing, leader election, and telemetry |
 | **Snapshot** | `eventsalsa.dev/snapshot` | Generic (`[T any]`) stream state snapshotting with pluggable codecs, payload transformers, and schema upcasters |
 | **Encryption** | `eventsalsa.dev/encryption` | KMS-native envelope encryption (`kek/local`, `kek/awskms`, `kek/gcpkms`), AAD scope binding, GDPR crypto-shredding, and blind indexing |
 | **CQRS** | `eventsalsa.dev/cqrs` | Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), observability middleware, and jittered retries (`0.0.x` pre-release) |
@@ -17,7 +17,7 @@ A component-based, PostgreSQL-native stack for event sourcing in Go — hosted a
 
 ```bash
 go get eventsalsa.dev/store
-go get eventsalsa.dev/projector
+go get eventsalsa.dev/consumer
 go get eventsalsa.dev/snapshot
 go get eventsalsa.dev/encryption
 go get eventsalsa.dev/cqrs
@@ -28,7 +28,7 @@ go get eventsalsa.dev/encryption/kek/awskms
 go get eventsalsa.dev/encryption/kek/gcpkms
 ```
 
-Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `projector`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs` and `eventsalsa.dev/spectest` have zero database dependencies.
+Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `consumer`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs` and `eventsalsa.dev/spectest` have zero database dependencies.
 
 ## Documentation
 
@@ -40,7 +40,7 @@ Full guides, component reference, and architectural documentation live at **[htt
 eventsalsa/
 ├── store/                  # Module: eventsalsa.dev/store
 ├── snapshot/               # Module: eventsalsa.dev/snapshot
-├── projector/              # Module: eventsalsa.dev/projector
+├── consumer/               # Module: eventsalsa.dev/consumer
 ├── encryption/             # Module: eventsalsa.dev/encryption
 │   ├── kek/awskms/         # Module: eventsalsa.dev/encryption/kek/awskms
 │   ├── kek/gcpkms/         # Module: eventsalsa.dev/encryption/kek/gcpkms
@@ -62,7 +62,7 @@ make check
 # Run per-module checks
 make check-store
 make check-snapshot
-make check-projector
+make check-consumer
 make check-encryption
 make check-cqrs
 make check-spectest

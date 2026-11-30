@@ -18,9 +18,10 @@
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"
     },
-    "projector": {
+    "consumer": {
       "release-type": "go",
-      "component": "projector",
+      "component": "consumer",
+      "initial-version": "0.8.0",
       "changelog-path": "CHANGELOG.md"
     },
     "encryption": {

@@ -305,7 +305,7 @@ Once older application releases and their rollback windows are retired, think ca
 Avoid running unbatched full-table deletes such as `DELETE FROM snapshots WHERE schema_version < ...` in production:
 
 1. Because the primary key is `(stream_type, stream_id, schema_version)`, filtering solely by `schema_version` scans the table without index locality.
-2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa/projector`](../projector/).
+2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa/consumer`](../consumer/).
 3. Deleting older `schema_version` rows unconditionally also wipes cached state for cold streams that haven't yet written a snapshot under the new `SchemaVersion`, triggering unnecessary full-history replays when those streams next load.
 :::
 

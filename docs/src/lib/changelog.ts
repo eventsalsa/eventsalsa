@@ -73,11 +73,11 @@ export const KNOWN_MODULES: readonly ModuleMetadata[] = [
 		order: 1,
 	},
 	{
-		key: 'projector',
-		displayName: 'eventsalsa/projector',
-		importPath: 'eventsalsa.dev/projector',
-		anchorId: 'eventsalsaprojector',
-		docsPath: 'documentation/components/projector/',
+		key: 'consumer',
+		displayName: 'eventsalsa/consumer',
+		importPath: 'eventsalsa.dev/consumer',
+		anchorId: 'eventsalsaconsumer',
+		docsPath: 'documentation/components/consumer/',
 		legacyRepo: 'eventsalsa/projector',
 		order: 2,
 	},
@@ -432,7 +432,14 @@ export function loadAllChangelogs(baseUrl = '/', explicitRepoRoot?: string): Mod
 	const manifest = JSON.parse(manifestRaw) as Record<string, string>;
 
 	const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-	const metas = Object.keys(manifest)
+	const keys = new Set(Object.keys(manifest));
+	for (const known of KNOWN_MODULES) {
+		if (!keys.has(known.key) && fs.existsSync(path.join(repoRoot, known.key, 'CHANGELOG.md'))) {
+			keys.add(known.key);
+		}
+	}
+
+	const metas = Array.from(keys)
 		.map(buildModuleMetadata)
 		.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
 

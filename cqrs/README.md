@@ -6,11 +6,11 @@
 
 `eventsalsa.dev/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go 1.27+.
 
-It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`) and propagates observability context (`eventsalsa.dev/cqrs`) while relying only on the Go standard library and `github.com/google/uuid`. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store`, `eventsalsa/projector`, and [`eventsalsa/spectest`](../spectest/).
+It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`) and propagates observability context (`eventsalsa.dev/cqrs`) while relying only on the Go standard library and `github.com/google/uuid`. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store`, `eventsalsa/consumer`, and [`eventsalsa/spectest`](../spectest/).
 
 ## Features
 
-- **Zero database or broker coupling** — no `pgx`, `store`, `projector`, HTTP router, or message-broker dependencies; works with or without Event Sourcing
+- **Zero database or broker coupling** — no `pgx`, `store`, `consumer`, HTTP router, or message-broker dependencies; works with or without Event Sourcing
 - **Clean command/query split** — separate `command` (`error`) and `query` (`(R, error)`) packages with `Bus.Dispatch` and `query.Execute[R]` entrypoints
 - **Direct handlers or central buses** — decorate individual `command.Handler[C]` or `query.Handler[Q, R]` values via `Wrap`, or register handlers centrally on `command.Bus` and `query.Bus`
 - **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware` and `command.RetryMiddleware`

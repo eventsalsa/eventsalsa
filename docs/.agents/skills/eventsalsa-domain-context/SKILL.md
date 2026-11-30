@@ -9,7 +9,7 @@ Use this repository context when a task involves product framing, documentation,
 - Current components:
   - `eventsalsa/store` (`eventsalsa.dev/store`): append-only event store
   - `eventsalsa/snapshot` (`eventsalsa.dev/snapshot`): stream state snapshotting
-  - `eventsalsa/projector` (`eventsalsa.dev/projector`): async projections and distributed daemon
+  - `eventsalsa/consumer` (`eventsalsa.dev/consumer`): async event handlers and distributed daemon
   - `eventsalsa/encryption` (`eventsalsa.dev/encryption`): envelope encryption for PII and secrets, crypto-shredding for GDPR compliance, and HMAC hashing for sensitive lookups
 
 Important constraints:

@@ -47,7 +47,7 @@ export default defineConfig({
 					label: 'Components',
 					items: [
 						{ label: 'Store', slug: 'documentation/components/store' },
-						{ label: 'Projector', slug: 'documentation/components/projector' },
+						{ label: 'Consumer', slug: 'documentation/components/consumer' },
 						{
 							label: 'CQRS',
 							items: [

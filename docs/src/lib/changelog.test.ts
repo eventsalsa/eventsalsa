@@ -17,7 +17,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 
 	assert.deepEqual(keys, [
 		'store',
-		'projector',
+		'consumer',
 		'cqrs',
 		'cqrs/persistence',
 		'cqrs/persistence/postgres',

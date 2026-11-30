@@ -7,7 +7,7 @@ description: Secure event payloads with KMS-native envelope encryption, stateles
 
 In event-sourced architectures, event stores are append-only and immutable. Once sensitive data—such as personally identifiable information (PII) or operational credentials—is written to an event log in cleartext, removing or altering it later requires rewriting history. `eventsalsa/encryption` addresses this challenge with a decoupled two-tier encryption model that supports Cloud KMS and local Key Encryption Keys (KEKs), GDPR crypto-shredding, secret key rotation, batch KEK rewrapping, and deterministic blind indexing.
 
-`eventsalsa/encryption` is completely standalone. It does not depend on `eventsalsa/store` or `eventsalsa/projector`, making it easy to integrate into existing database workflows, event sourcing frameworks, or custom storage layers.
+`eventsalsa/encryption` is completely standalone. It does not depend on `eventsalsa/store` or `eventsalsa/consumer`, making it easy to integrate into existing database workflows, event sourcing frameworks, or custom storage layers.
 
 :::caution
 Decide how sensitive fields will be protected before an event schema is deployed to production. Because event streams are immutable, changing encryption strategies after cleartext data has been persisted is expensive and complex.
@@ -818,7 +818,7 @@ func FindUserByEmailBidx(
 }
 ```
 
-This projection can run synchronously inside the append transaction or asynchronously via `eventsalsa/projector`.
+This projection can run synchronously inside the append transaction or asynchronously via `eventsalsa/consumer`.
 
 ## GDPR crypto-shredding (Right to Erasure)
 
