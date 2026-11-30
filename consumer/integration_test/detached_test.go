@@ -202,7 +202,7 @@ func TestDetachedProjection_ProcessesAndAdvancesCheckpoint(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, defaultProjectorOptions()...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, defaultConsumerOptions()...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 5, "Product")
 	latest := cursorOf(appended)
@@ -238,8 +238,8 @@ func TestDetachedProjection_ApplyErrorDoesNotAdvanceCheckpoint(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 2, "Product")
 	latest := cursorOf(appended)
@@ -278,7 +278,7 @@ func TestDetachedProjection_DoesNotHoldConnectionDuringRemoteIO(t *testing.T) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	gate := make(chan struct{})
 	detached := &gatedDetachedProjection{name: "detached-blocking", gate: gate, entered: make(chan struct{}, 64)}
-	txProjection := newTestProjection("tx-orders", "projector-1", []string{"Tx"})
+	txProjection := newTestProjection("tx-orders", "consumer-1", []string{"Tx"})
 
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddDetachedProjection(detached, consumerpkg.OnStreamTypes("Remote")); err != nil {
@@ -288,7 +288,7 @@ func TestDetachedProjection_DoesNotHoldConnectionDuringRemoteIO(t *testing.T) {
 		t.Fatalf("register tx projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		// The advisory leader strategy pins one pooled connection for its session
 		// lock, which would exhaust a single-connection pool by itself. The lease
@@ -303,7 +303,7 @@ func TestDetachedProjection_DoesNotHoldConnectionDuringRemoteIO(t *testing.T) {
 	pool := openTestDBWithAppName(t, 1, appName)
 	t.Cleanup(pool.Close)
 
-	harness := startTestProjectorWithPool(t, "projector-1", pool, registry, options...)
+	harness := startTestConsumerWithPool(t, "consumer-1", pool, registry, options...)
 
 	appendTestEvents(t, controlDB, eventStore, 1, "Remote")
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -360,14 +360,14 @@ func TestBatchTransactionalProjection_HandlesWindowInOneCall(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := &batchTestProjection{name: "batch-orders", instanceLabel: "projector-1"}
+	projection := &batchTestProjection{name: "batch-orders", instanceLabel: "consumer-1"}
 
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddTxBatchProjection(projection); err != nil {
 		t.Fatalf("register batch projection: %v", err)
 	}
 
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, defaultProjectorOptions()...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, defaultConsumerOptions()...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 5, "Order")
 	latest := cursorOf(appended)
@@ -399,7 +399,7 @@ func TestBatchTransactionalProjection_ErrorRollsBackWholeBatch(t *testing.T) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	projection := &batchTestProjection{
 		name:          "batch-failing",
-		instanceLabel: "projector-1",
+		instanceLabel: "consumer-1",
 		err:           errors.New("bulk import failed"),
 	}
 
@@ -408,8 +408,8 @@ func TestBatchTransactionalProjection_ErrorRollsBackWholeBatch(t *testing.T) {
 		t.Fatalf("register batch projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Order")
 	latest := cursorOf(appended)
@@ -450,14 +450,14 @@ func TestRegistrationEventTypeFilter_AdvancesCheckpointPastSkippedEvents(t *test
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("filtered-by-event-type", "projector-1", nil)
+	projection := newTestProjection("filtered-by-event-type", "consumer-1", nil)
 
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddTxProjection(projection, consumerpkg.OnEventTypes("Order.event.1")); err != nil {
 		t.Fatalf("register filtered projection: %v", err)
 	}
 
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, defaultProjectorOptions()...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, defaultConsumerOptions()...)
 
 	appended := appendTestEventBatches(t, controlDB, eventStore, testEventBatch{StreamType: "Order", Count: 2})
 	latest := cursorOf(appended)
@@ -489,7 +489,7 @@ func TestBatchTimeout_CancelsBlockedHandlerWithoutAdvancingCheckpoint(t *testing
 	gate := make(chan struct{})
 	projection := &gatedTxProjection{
 		name:          "slow-tx",
-		instanceLabel: "projector-1",
+		instanceLabel: "consumer-1",
 		gate:          gate,
 		entered:       make(chan struct{}, 8),
 	}
@@ -499,11 +499,11 @@ func TestBatchTimeout_CancelsBlockedHandlerWithoutAdvancingCheckpoint(t *testing
 		t.Fatalf("register slow projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(300*time.Millisecond),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 1, "Order")
 	latest := cursorOf(appended)

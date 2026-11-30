@@ -39,7 +39,7 @@ func TestComprehensiveScaleUpAndDown(t *testing.T) {
 		return projections
 	}
 
-	activeProjectors := make([]*testProjectorHarness, 0, 7)
+	activeConsumers := make([]*testConsumerHarness, 0, 7)
 	allPositions := make([]int64, 0, 30)
 	var latestCursor store.Cursor
 
@@ -48,9 +48,9 @@ func TestComprehensiveScaleUpAndDown(t *testing.T) {
 
 		time.Sleep(2 * time.Second)
 
-		instanceIDs := instanceIDsFromHarnesses(activeProjectors)
+		instanceIDs := instanceIDsFromHarnesses(activeConsumers)
 		waitForErr(t, defaultWaitTimeout, func() error {
-			if err := checkBalancedAssignments(t, controlDB, len(activeProjectors), len(projectionNames), instanceIDs); err != nil {
+			if err := checkBalancedAssignments(t, controlDB, len(activeConsumers), len(projectionNames), instanceIDs); err != nil {
 				return err
 			}
 			if err := checkFreshHeartbeats(controlDB, instanceIDs, 2*time.Second); err != nil {
@@ -64,7 +64,7 @@ func TestComprehensiveScaleUpAndDown(t *testing.T) {
 			return nil
 		})
 
-		assertBalancedAssignments(t, controlDB, len(activeProjectors), len(projectionNames), instanceIDs)
+		assertBalancedAssignments(t, controlDB, len(activeConsumers), len(projectionNames), instanceIDs)
 	}
 
 	runProcessingStep := func(streamType string, expectedLabels []string) {
@@ -87,52 +87,52 @@ func TestComprehensiveScaleUpAndDown(t *testing.T) {
 		})
 	}
 
-	projector1 := startTestProjector(t, "projector-1", makeProjections("projector-1"), defaultProjectorOptions()...)
-	activeProjectors = append(activeProjectors, projector1)
+	consumer1 := startTestConsumer(t, "consumer-1", makeProjections("consumer-1"), defaultConsumerOptions()...)
+	activeConsumers = append(activeConsumers, consumer1)
 	runRebalanceAssertions()
-	runProcessingStep("ScaleUp01", []string{"projector-1"})
+	runProcessingStep("ScaleUp01", []string{"consumer-1"})
 
-	projector2 := startTestProjector(t, "projector-2", makeProjections("projector-2"), defaultProjectorOptions()...)
-	activeProjectors = append(activeProjectors, projector2)
+	consumer2 := startTestConsumer(t, "consumer-2", makeProjections("consumer-2"), defaultConsumerOptions()...)
+	activeConsumers = append(activeConsumers, consumer2)
 	runRebalanceAssertions()
-	runProcessingStep("ScaleUp02", projectorLabelsFromHarnesses(activeProjectors))
+	runProcessingStep("ScaleUp02", consumerLabelsFromHarnesses(activeConsumers))
 
-	projector3 := startTestProjector(t, "projector-3", makeProjections("projector-3"), defaultProjectorOptions()...)
-	activeProjectors = append(activeProjectors, projector3)
+	consumer3 := startTestConsumer(t, "consumer-3", makeProjections("consumer-3"), defaultConsumerOptions()...)
+	activeConsumers = append(activeConsumers, consumer3)
 	runRebalanceAssertions()
-	runProcessingStep("ScaleUp03", projectorLabelsFromHarnesses(activeProjectors))
+	runProcessingStep("ScaleUp03", consumerLabelsFromHarnesses(activeConsumers))
 
-	projector4 := startTestProjector(t, "projector-4", makeProjections("projector-4"), defaultProjectorOptions()...)
-	projector5 := startTestProjector(t, "projector-5", makeProjections("projector-5"), defaultProjectorOptions()...)
-	activeProjectors = append(activeProjectors, projector4, projector5)
+	consumer4 := startTestConsumer(t, "consumer-4", makeProjections("consumer-4"), defaultConsumerOptions()...)
+	consumer5 := startTestConsumer(t, "consumer-5", makeProjections("consumer-5"), defaultConsumerOptions()...)
+	activeConsumers = append(activeConsumers, consumer4, consumer5)
 	runRebalanceAssertions()
-	runProcessingStep("ScaleUp04", projectorLabelsFromHarnesses(activeProjectors))
+	runProcessingStep("ScaleUp04", consumerLabelsFromHarnesses(activeConsumers))
 
-	projector6 := startTestProjector(t, "projector-6", makeProjections("projector-6"), defaultProjectorOptions()...)
-	projector7 := startTestProjector(t, "projector-7", makeProjections("projector-7"), defaultProjectorOptions()...)
-	activeProjectors = append(activeProjectors, projector6, projector7)
+	consumer6 := startTestConsumer(t, "consumer-6", makeProjections("consumer-6"), defaultConsumerOptions()...)
+	consumer7 := startTestConsumer(t, "consumer-7", makeProjections("consumer-7"), defaultConsumerOptions()...)
+	activeConsumers = append(activeConsumers, consumer6, consumer7)
 	runRebalanceAssertions()
-	runProcessingStep("ScaleUp05", projectorLabelsFromHarnesses(activeProjectors))
+	runProcessingStep("ScaleUp05", consumerLabelsFromHarnesses(activeConsumers))
 
 	waitForErr(t, defaultWaitTimeout, func() error {
-		return checkFreshHeartbeats(controlDB, instanceIDsFromHarnesses(activeProjectors), 2*time.Second)
+		return checkFreshHeartbeats(controlDB, instanceIDsFromHarnesses(activeConsumers), 2*time.Second)
 	})
 
-	projector6.stop(t)
-	projector7.stop(t)
-	activeProjectors = []*testProjectorHarness{projector1, projector2, projector3, projector4, projector5}
+	consumer6.stop(t)
+	consumer7.stop(t)
+	activeConsumers = []*testConsumerHarness{consumer1, consumer2, consumer3, consumer4, consumer5}
 	runRebalanceAssertions()
 
-	projector4.stop(t)
-	projector5.stop(t)
-	activeProjectors = []*testProjectorHarness{projector1, projector2, projector3}
+	consumer4.stop(t)
+	consumer5.stop(t)
+	activeConsumers = []*testConsumerHarness{consumer1, consumer2, consumer3}
 	runRebalanceAssertions()
 
-	projector2.stop(t)
-	projector3.stop(t)
-	activeProjectors = []*testProjectorHarness{projector1}
+	consumer2.stop(t)
+	consumer3.stop(t)
+	activeConsumers = []*testConsumerHarness{consumer1}
 	runRebalanceAssertions()
-	runProcessingStep("ScaleDownFinal", []string{"projector-1"})
+	runProcessingStep("ScaleDownFinal", []string{"consumer-1"})
 
 	if head := latestHead(t, controlDB, eventStore); head != latestCursor {
 		t.Fatalf("latest head=%+v want %+v", head, latestCursor)
@@ -341,18 +341,18 @@ ORDER BY instance_id ASC
 	return nil
 }
 
-func instanceIDsFromHarnesses(projectors []*testProjectorHarness) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(projectors))
-	for _, projector := range projectors {
-		ids = append(ids, projector.daemon.ID())
+func instanceIDsFromHarnesses(consumers []*testConsumerHarness) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(consumers))
+	for _, consumer := range consumers {
+		ids = append(ids, consumer.daemon.ID())
 	}
 	return ids
 }
 
-func projectorLabelsFromHarnesses(projectors []*testProjectorHarness) []string {
-	labels := make([]string, 0, len(projectors))
-	for _, projector := range projectors {
-		labels = append(labels, projector.label)
+func consumerLabelsFromHarnesses(consumers []*testConsumerHarness) []string {
+	labels := make([]string, 0, len(consumers))
+	for _, consumer := range consumers {
+		labels = append(labels, consumer.label)
 	}
 	return labels
 }

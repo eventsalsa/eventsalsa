@@ -636,17 +636,17 @@ func TestDaemonValidate(t *testing.T) {
 			errMsg: ErrNilRegistry.Error(),
 		},
 		{
-			name:   "nil projection",
+			name:   "nil handler",
 			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: nilProjectionRegistry},
 			errMsg: ErrNilHandler.Error(),
 		},
 		{
-			name:   "empty projection name",
+			name:   "empty handler name",
 			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: emptyNameRegistry},
 			errMsg: ErrEmptyHandlerName.Error(),
 		},
 		{
-			name:   "duplicate projection name",
+			name:   "duplicate handler name",
 			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: duplicateRegistry},
 			errMsg: `duplicate handler name: "dup"`,
 		},

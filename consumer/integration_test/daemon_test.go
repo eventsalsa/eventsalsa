@@ -19,18 +19,18 @@ import (
 	consumerpostgres "eventsalsa.dev/consumer/postgres"
 )
 
-func TestProjector_SingleProjectorMultipleProjections(t *testing.T) {
+func TestConsumer_SingleConsumerMultipleProjections(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projectionAll := newTestProjection("projection-all", "projector-1", nil)
-	projectionAccounts := newTestProjection("projection-accounts", "projector-1", []string{"Account"})
-	projectionOrders := newTestProjection("projection-orders", "projector-1", []string{"Order"})
+	projectionAll := newTestProjection("projection-all", "consumer-1", nil)
+	projectionAccounts := newTestProjection("projection-accounts", "consumer-1", []string{"Account"})
+	projectionOrders := newTestProjection("projection-orders", "consumer-1", []string{"Order"})
 
-	projector := startTestProjector(t, "projector-1", []*testProjection{projectionAll, projectionAccounts, projectionOrders}, defaultProjectorOptions()...)
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{projectionAll, projectionAccounts, projectionOrders}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -38,8 +38,8 @@ func TestProjector_SingleProjectorMultipleProjections(t *testing.T) {
 			return fmt.Errorf("expected 3 assignments, got %d", len(assignments))
 		}
 		for _, assignment := range assignments {
-			if !assignment.Assigned || assignment.InstanceID != projector.daemon.ID() {
-				return fmt.Errorf("projection %s not assigned to projector-1 yet", assignment.HandlerName)
+			if !assignment.Assigned || assignment.InstanceID != consumer.daemon.ID() {
+				return fmt.Errorf("projection %s not assigned to consumer-1 yet", assignment.HandlerName)
 			}
 		}
 		return nil
@@ -74,25 +74,25 @@ func TestProjector_SingleProjectorMultipleProjections(t *testing.T) {
 	})
 }
 
-func TestRebalance_ScaleUp_ProjectorsReassignWithoutDuplication(t *testing.T) {
+func TestRebalance_ScaleUp_ConsumersReassignWithoutDuplication(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projector1Projections := []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
-		newTestProjection("projection-3", "projector-1", nil),
-		newTestProjection("projection-4", "projector-1", nil),
+	consumer1Projections := []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
+		newTestProjection("projection-3", "consumer-1", nil),
+		newTestProjection("projection-4", "consumer-1", nil),
 	}
-	projector1 := startTestProjector(t, "projector-1", projector1Projections, defaultProjectorOptions()...)
+	consumer1 := startTestConsumer(t, "consumer-1", consumer1Projections, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector1.daemon.ID()] != 4 {
-			return fmt.Errorf("projector-1 has %d projections, want 4", counts[projector1.daemon.ID()])
+		if counts[consumer1.daemon.ID()] != 4 {
+			return fmt.Errorf("consumer-1 has %d projections, want 4", counts[consumer1.daemon.ID()])
 		}
 		return nil
 	})
@@ -112,20 +112,20 @@ func TestRebalance_ScaleUp_ProjectorsReassignWithoutDuplication(t *testing.T) {
 		return nil
 	})
 
-	projector2Projections := []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
-		newTestProjection("projection-3", "projector-2", nil),
-		newTestProjection("projection-4", "projector-2", nil),
+	consumer2Projections := []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+		newTestProjection("projection-3", "consumer-2", nil),
+		newTestProjection("projection-4", "consumer-2", nil),
 	}
-	projector2 := startTestProjector(t, "projector-2", projector2Projections, defaultProjectorOptions()...)
+	consumer2 := startTestConsumer(t, "consumer-2", consumer2Projections, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
 		if len(counts) != 2 {
-			return fmt.Errorf("expected 2 projectors in assignment map, got %d", len(counts))
+			return fmt.Errorf("expected 2 consumers in assignment map, got %d", len(counts))
 		}
-		values := []int{counts[projector1.daemon.ID()], counts[projector2.daemon.ID()]}
+		values := []int{counts[consumer1.daemon.ID()], counts[consumer2.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("assignment split=%v want [2 2]", values)
@@ -146,36 +146,36 @@ func TestRebalance_ScaleUp_ProjectorsReassignWithoutDuplication(t *testing.T) {
 			}
 		}
 		labels := handledByAfter(t, controlDB, initialLatestPos)
-		if len(labels) != 2 || labels[0] != "projector-1" || labels[1] != "projector-2" {
-			return fmt.Errorf("post-rebalance events handled by %v, want both projectors", labels)
+		if len(labels) != 2 || labels[0] != "consumer-1" || labels[1] != "consumer-2" {
+			return fmt.Errorf("post-rebalance events handled by %v, want both consumers", labels)
 		}
 		return nil
 	})
 }
 
-func TestRebalance_ScaleDown_ProjectorStops_SurvivorOwnsAllProjections(t *testing.T) {
+func TestRebalance_ScaleDown_ConsumerStops_SurvivorOwnsAllProjections(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
-		newTestProjection("projection-3", "projector-1", nil),
-		newTestProjection("projection-4", "projector-1", nil),
-	}, defaultProjectorOptions()...)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
-		newTestProjection("projection-3", "projector-2", nil),
-		newTestProjection("projection-4", "projector-2", nil),
-	}, defaultProjectorOptions()...)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
+		newTestProjection("projection-3", "consumer-1", nil),
+		newTestProjection("projection-4", "consumer-1", nil),
+	}, defaultConsumerOptions()...)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+		newTestProjection("projection-3", "consumer-2", nil),
+		newTestProjection("projection-4", "consumer-2", nil),
+	}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		values := []int{counts[projector1.daemon.ID()], counts[projector2.daemon.ID()]}
+		values := []int{counts[consumer1.daemon.ID()], counts[consumer2.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("assignment split=%v want [2 2]", values)
@@ -194,15 +194,15 @@ func TestRebalance_ScaleDown_ProjectorStops_SurvivorOwnsAllProjections(t *testin
 		return nil
 	})
 
-	projector2.stop(t)
+	consumer2.stop(t)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector1.daemon.ID()] != 4 || len(counts) != 1 {
-			return fmt.Errorf("survivor assignments=%v, want projector-1 => 4", counts)
+		if counts[consumer1.daemon.ID()] != 4 || len(counts) != 1 {
+			return fmt.Errorf("survivor assignments=%v, want consumer-1 => 4", counts)
 		}
-		if projectors := countProjectorRows(t, controlDB); projectors != 1 {
-			return fmt.Errorf("consumer_instances has %d rows, want 1", projectors)
+		if consumers := countInstanceRows(t, controlDB); consumers != 1 {
+			return fmt.Errorf("consumer_instances has %d rows, want 1", consumers)
 		}
 		return nil
 	})
@@ -220,20 +220,20 @@ func TestRebalance_ScaleDown_ProjectorStops_SurvivorOwnsAllProjections(t *testin
 			}
 		}
 		labels := handledByAfter(t, controlDB, firstLatestPos)
-		if len(labels) != 1 || labels[0] != "projector-1" {
-			return fmt.Errorf("post-scale-down events handled by %v, want only projector-1", labels)
+		if len(labels) != 1 || labels[0] != "consumer-1" {
+			return fmt.Errorf("post-scale-down events handled by %v, want only consumer-1", labels)
 		}
 		return nil
 	})
 }
 
-func TestProjectorStartupCleanup_RemovesVeryStaleProjectorRows(t *testing.T) {
+func TestConsumerStartupCleanup_RemovesVeryStaleInstanceRows(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	projection := newTestProjection("projection-cleanup-stale", "projector-1", nil)
+	projection := newTestProjection("projection-cleanup-stale", "consumer-1", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -242,26 +242,26 @@ func TestProjectorStartupCleanup_RemovesVeryStaleProjectorRows(t *testing.T) {
 	}
 
 	staleInstanceID := uuid.New()
-	insertProjectorRow(t, controlDB, staleInstanceID, time.Now().Add(-5*time.Second))
+	insertInstanceRow(t, controlDB, staleInstanceID, time.Now().Add(-5*time.Second))
 	assignProjectionToInstance(t, controlDB, projection.Name(), staleInstanceID)
 
-	projector := startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(), consumerpkg.WithHeartbeatTimeout(2*time.Second))...,
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(), consumerpkg.WithHeartbeatTimeout(2*time.Second))...,
 	)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
-		if projectorRowExists(t, controlDB, staleInstanceID) {
+		if instanceRowExists(t, controlDB, staleInstanceID) {
 			return fmt.Errorf("stale instance row %s still exists", staleInstanceID)
 		}
-		if !projectorRowExists(t, controlDB, projector.daemon.ID()) {
-			return fmt.Errorf("instance row %s not registered yet", projector.daemon.ID())
+		if !instanceRowExists(t, controlDB, consumer.daemon.ID()) {
+			return fmt.Errorf("instance row %s not registered yet", consumer.daemon.ID())
 		}
-		if projectors := countProjectorRows(t, controlDB); projectors != 1 {
-			return fmt.Errorf("consumer_instances has %d rows, want 1", projectors)
+		if consumers := countInstanceRows(t, controlDB); consumers != 1 {
+			return fmt.Errorf("consumer_instances has %d rows, want 1", consumers)
 		}
 
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector.daemon.ID() {
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer.daemon.ID() {
 			return fmt.Errorf("assignments=%v want projection assigned to new instance", assignments)
 		}
 
@@ -269,13 +269,13 @@ func TestProjectorStartupCleanup_RemovesVeryStaleProjectorRows(t *testing.T) {
 	})
 }
 
-func TestProjectorStartupCleanup_PreservesRowsNewerThanCleanupThreshold(t *testing.T) {
+func TestConsumerStartupCleanup_PreservesRowsNewerThanCleanupThreshold(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	projection := newTestProjection("projection-cleanup-preserve", "projector-1", nil)
+	projection := newTestProjection("projection-cleanup-preserve", "consumer-1", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -284,26 +284,26 @@ func TestProjectorStartupCleanup_PreservesRowsNewerThanCleanupThreshold(t *testi
 	}
 
 	staleButRetainedInstanceID := uuid.New()
-	insertProjectorRow(t, controlDB, staleButRetainedInstanceID, time.Now().Add(-3*time.Second))
+	insertInstanceRow(t, controlDB, staleButRetainedInstanceID, time.Now().Add(-3*time.Second))
 	assignProjectionToInstance(t, controlDB, projection.Name(), staleButRetainedInstanceID)
 
-	projector := startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(), consumerpkg.WithHeartbeatTimeout(2*time.Second))...,
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(), consumerpkg.WithHeartbeatTimeout(2*time.Second))...,
 	)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
-		if !projectorRowExists(t, controlDB, staleButRetainedInstanceID) {
+		if !instanceRowExists(t, controlDB, staleButRetainedInstanceID) {
 			return fmt.Errorf("instance row %s was removed, want retained", staleButRetainedInstanceID)
 		}
-		if !projectorRowExists(t, controlDB, projector.daemon.ID()) {
-			return fmt.Errorf("instance row %s not registered yet", projector.daemon.ID())
+		if !instanceRowExists(t, controlDB, consumer.daemon.ID()) {
+			return fmt.Errorf("instance row %s not registered yet", consumer.daemon.ID())
 		}
-		if projectors := countProjectorRows(t, controlDB); projectors != 2 {
-			return fmt.Errorf("consumer_instances has %d rows, want 2", projectors)
+		if consumers := countInstanceRows(t, controlDB); consumers != 2 {
+			return fmt.Errorf("consumer_instances has %d rows, want 2", consumers)
 		}
 
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector.daemon.ID() {
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer.daemon.ID() {
 			return fmt.Errorf("assignments=%v want projection assigned to new instance", assignments)
 		}
 
@@ -318,11 +318,11 @@ func TestDispatcher_WakeupDispatcher_IdleProjectionsWakePromptly(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("projection-idle", "projector-1", nil)
-	projector := startTestProjector(t, "projector-1", []*testProjection{
+	projection := newTestProjection("projection-idle", "consumer-1", nil)
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{
 		projection,
 	},
-		append(defaultProjectorOptions(),
+		append(defaultConsumerOptions(),
 			consumerpkg.WithPollInterval(5*time.Second),
 			consumerpkg.WithMaxPollInterval(5*time.Second),
 		)...,
@@ -330,8 +330,8 @@ func TestDispatcher_WakeupDispatcher_IdleProjectionsWakePromptly(t *testing.T) {
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector.daemon.ID() {
-			return fmt.Errorf("projection not assigned to projector-1 yet")
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer.daemon.ID() {
+			return fmt.Errorf("projection not assigned to consumer-1 yet")
 		}
 		return nil
 	})
@@ -365,13 +365,13 @@ func TestTransactionalIntegrity_MidBatchFailureRollsBackAndRetriesFromCheckpoint
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("projection-fail-once", "projector-1", nil)
-	projector := startTestProjector(t, "projector-1", []*testProjection{projection}, defaultProjectorOptions()...)
+	projection := newTestProjection("projection-fail-once", "consumer-1", nil)
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{projection}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector.daemon.ID() {
-			return fmt.Errorf("projection not assigned to projector-1 yet")
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer.daemon.ID() {
+			return fmt.Errorf("projection not assigned to consumer-1 yet")
 		}
 		return nil
 	})
@@ -420,15 +420,15 @@ func TestCheckpointCorrectness_RestartResumesFromPersistedCheckpoint(t *testing.
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
-	}, defaultProjectorOptions()...)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
+	}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector1.daemon.ID()] != 2 {
-			return fmt.Errorf("projector-1 assignments=%v want 2 projections", counts)
+		if counts[consumer1.daemon.ID()] != 2 {
+			return fmt.Errorf("consumer-1 assignments=%v want 2 projections", counts)
 		}
 		return nil
 	})
@@ -448,20 +448,20 @@ func TestCheckpointCorrectness_RestartResumesFromPersistedCheckpoint(t *testing.
 		return nil
 	})
 
-	projector1.stop(t)
+	consumer1.stop(t)
 
 	second := appendTestEvents(t, controlDB, eventStore, 2, "Shipment")
 	finalLatest := cursorOf(second)
 
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
-	}, defaultProjectorOptions()...)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+	}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector2.daemon.ID()] != 2 || len(counts) != 1 {
-			return fmt.Errorf("projector-2 assignments=%v want all projections", counts)
+		if counts[consumer2.daemon.ID()] != 2 || len(counts) != 1 {
+			return fmt.Errorf("consumer-2 assignments=%v want all projections", counts)
 		}
 		return nil
 	})
@@ -477,8 +477,8 @@ func TestCheckpointCorrectness_RestartResumesFromPersistedCheckpoint(t *testing.
 			}
 		}
 		labels := handledByAfter(t, controlDB, firstLatest.GlobalPosition)
-		if len(labels) != 1 || labels[0] != "projector-2" {
-			return fmt.Errorf("post-restart events handled by %v want only projector-2", labels)
+		if len(labels) != 1 || labels[0] != "consumer-2" {
+			return fmt.Errorf("post-restart events handled by %v want only consumer-2", labels)
 		}
 		return nil
 	})
@@ -491,22 +491,22 @@ func TestLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
-		newTestProjection("projection-3", "projector-1", nil),
-		newTestProjection("projection-4", "projector-1", nil),
-	}, defaultProjectorOptions()...)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
-		newTestProjection("projection-3", "projector-2", nil),
-		newTestProjection("projection-4", "projector-2", nil),
-	}, defaultProjectorOptions()...)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
+		newTestProjection("projection-3", "consumer-1", nil),
+		newTestProjection("projection-4", "consumer-1", nil),
+	}, defaultConsumerOptions()...)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+		newTestProjection("projection-3", "consumer-2", nil),
+		newTestProjection("projection-4", "consumer-2", nil),
+	}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		values := []int{counts[projector1.daemon.ID()], counts[projector2.daemon.ID()]}
+		values := []int{counts[consumer1.daemon.ID()], counts[consumer2.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("assignment split=%v want [2 2]", values)
@@ -514,29 +514,29 @@ func TestLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.T) {
 		return nil
 	})
 
-	projector1.stop(t)
+	consumer1.stop(t)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector2.daemon.ID()] != 4 || len(counts) != 1 {
-			return fmt.Errorf("post-failover assignments=%v want projector-2 => 4", counts)
+		if counts[consumer2.daemon.ID()] != 4 || len(counts) != 1 {
+			return fmt.Errorf("post-failover assignments=%v want consumer-2 => 4", counts)
 		}
 		return nil
 	})
 
-	projector3 := startTestProjector(t, "projector-3", []*testProjection{
-		newTestProjection("projection-1", "projector-3", nil),
-		newTestProjection("projection-2", "projector-3", nil),
-		newTestProjection("projection-3", "projector-3", nil),
-		newTestProjection("projection-4", "projector-3", nil),
-	}, defaultProjectorOptions()...)
+	consumer3 := startTestConsumer(t, "consumer-3", []*testProjection{
+		newTestProjection("projection-1", "consumer-3", nil),
+		newTestProjection("projection-2", "consumer-3", nil),
+		newTestProjection("projection-3", "consumer-3", nil),
+		newTestProjection("projection-4", "consumer-3", nil),
+	}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
 		if len(counts) != 2 {
-			return fmt.Errorf("expected 2 projectors after replacement, got %v", counts)
+			return fmt.Errorf("expected 2 consumers after replacement, got %v", counts)
 		}
-		values := []int{counts[projector2.daemon.ID()], counts[projector3.daemon.ID()]}
+		values := []int{counts[consumer2.daemon.ID()], counts[consumer3.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("replacement split=%v want [2 2]", values)
@@ -558,7 +558,7 @@ func TestLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.T) {
 		}
 		labels := handledByAfter(t, controlDB, 0)
 		if len(labels) != 2 {
-			return fmt.Errorf("handled_by=%v want two active projectors", labels)
+			return fmt.Errorf("handled_by=%v want two active consumers", labels)
 		}
 		return nil
 	})
@@ -571,24 +571,24 @@ func TestLeaseLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	options := append(defaultProjectorOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease))
+	options := append(defaultConsumerOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease))
 
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
-		newTestProjection("projection-3", "projector-1", nil),
-		newTestProjection("projection-4", "projector-1", nil),
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
+		newTestProjection("projection-3", "consumer-1", nil),
+		newTestProjection("projection-4", "consumer-1", nil),
 	}, options...)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
-		newTestProjection("projection-3", "projector-2", nil),
-		newTestProjection("projection-4", "projector-2", nil),
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+		newTestProjection("projection-3", "consumer-2", nil),
+		newTestProjection("projection-4", "consumer-2", nil),
 	}, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		values := []int{counts[projector1.daemon.ID()], counts[projector2.daemon.ID()]}
+		values := []int{counts[consumer1.daemon.ID()], counts[consumer2.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("assignment split=%v want [2 2]", values)
@@ -596,29 +596,29 @@ func TestLeaseLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.
 		return nil
 	})
 
-	projector1.stop(t)
+	consumer1.stop(t)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector2.daemon.ID()] != 4 || len(counts) != 1 {
-			return fmt.Errorf("post-failover assignments=%v want projector-2 => 4", counts)
+		if counts[consumer2.daemon.ID()] != 4 || len(counts) != 1 {
+			return fmt.Errorf("post-failover assignments=%v want consumer-2 => 4", counts)
 		}
 		return nil
 	})
 
-	projector3 := startTestProjector(t, "projector-3", []*testProjection{
-		newTestProjection("projection-1", "projector-3", nil),
-		newTestProjection("projection-2", "projector-3", nil),
-		newTestProjection("projection-3", "projector-3", nil),
-		newTestProjection("projection-4", "projector-3", nil),
+	consumer3 := startTestConsumer(t, "consumer-3", []*testProjection{
+		newTestProjection("projection-1", "consumer-3", nil),
+		newTestProjection("projection-2", "consumer-3", nil),
+		newTestProjection("projection-3", "consumer-3", nil),
+		newTestProjection("projection-4", "consumer-3", nil),
 	}, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
 		if len(counts) != 2 {
-			return fmt.Errorf("expected 2 projectors after replacement, got %v", counts)
+			return fmt.Errorf("expected 2 consumers after replacement, got %v", counts)
 		}
-		values := []int{counts[projector2.daemon.ID()], counts[projector3.daemon.ID()]}
+		values := []int{counts[consumer2.daemon.ID()], counts[consumer3.daemon.ID()]}
 		sort.Ints(values)
 		if values[0] != 2 || values[1] != 2 {
 			return fmt.Errorf("replacement split=%v want [2 2]", values)
@@ -640,7 +640,7 @@ func TestLeaseLeaderFailover_NewLeaderElectedAndRebalancingContinues(t *testing.
 		}
 		labels := handledByAfter(t, controlDB, 0)
 		if len(labels) != 2 {
-			return fmt.Errorf("handled_by=%v want two active projectors", labels)
+			return fmt.Errorf("handled_by=%v want two active consumers", labels)
 		}
 		return nil
 	})
@@ -652,46 +652,46 @@ func TestLeaseLeader_UncleanCrash_SurvivorTakesOver(t *testing.T) {
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease))
+	options := append(defaultConsumerOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease))
 
-	// Start only one projector first, it will become leader
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
-		newTestProjection("projection-2", "projector-1", nil),
+	// Start only one consumer first, it will become leader
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
 	}, options...)
 
-	// Wait for projector1 to become leader
+	// Wait for consumer1 to become leader
 	waitForErr(t, defaultWaitTimeout, func() error {
 		leaderID, _, err := consumerpostgres.GetLease(context.Background(), controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 		if err != nil {
 			return err
 		}
-		if leaderID != projector1.daemon.ID() {
-			return fmt.Errorf("expected projector-1 (%s) to be leader, got %s", projector1.daemon.ID(), leaderID)
+		if leaderID != consumer1.daemon.ID() {
+			return fmt.Errorf("expected consumer-1 (%s) to be leader, got %s", consumer1.daemon.ID(), leaderID)
 		}
 		return nil
 	})
 
-	// Start projector2 (standby)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
-		newTestProjection("projection-2", "projector-2", nil),
+	// Start consumer2 (standby)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
 	}, options...)
 
-	// Confirm projector2 does not become leader (projector1 is still leader)
+	// Confirm consumer2 does not become leader (consumer1 is still leader)
 	time.Sleep(300 * time.Millisecond)
 	leaderID, _, err := consumerpostgres.GetLease(context.Background(), controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 	if err != nil {
 		t.Fatalf("failed to query lease: %v", err)
 	}
-	if leaderID != projector1.daemon.ID() {
-		t.Fatalf("expected projector-1 to remain leader, got %s", leaderID)
+	if leaderID != consumer1.daemon.ID() {
+		t.Fatalf("expected consumer-1 to remain leader, got %s", leaderID)
 	}
 
-	// Now stop projector1. To simulate an unclean crash (where it doesn't release the lease),
+	// Now stop consumer1. To simulate an unclean crash (where it doesn't release the lease),
 	// we will manually overwrite the lease table row to assign it to a fake dead leader
 	// with an active lease expiring in 400ms.
-	projector1.stop(t)
+	consumer1.stop(t)
 
 	fakeLeaderID := uuid.New()
 	ctx := context.Background()
@@ -715,7 +715,7 @@ func TestLeaseLeader_UncleanCrash_SurvivorTakesOver(t *testing.T) {
 		t.Fatalf("failed to inject fake leader lease: %v", err)
 	}
 
-	// Verify projector2 is still not the leader immediately (since the fake lease is still active)
+	// Verify consumer2 is still not the leader immediately (since the fake lease is still active)
 	time.Sleep(100 * time.Millisecond)
 	currentLeader, _, err := consumerpostgres.GetLease(ctx, controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 	if err != nil {
@@ -725,28 +725,28 @@ func TestLeaseLeader_UncleanCrash_SurvivorTakesOver(t *testing.T) {
 		t.Fatalf("expected lease to still be held by fake leader %s, got %s", fakeLeaderID, currentLeader)
 	}
 
-	// Wait for the fake lease to expire and projector2 to take over
+	// Wait for the fake lease to expire and consumer2 to take over
 	waitForErr(t, 2*time.Second, func() error {
 		leader, _, err := consumerpostgres.GetLease(ctx, controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 		if err != nil {
 			return err
 		}
-		if leader != projector2.daemon.ID() {
-			return fmt.Errorf("expected projector-2 (%s) to take over leadership, got %s", projector2.daemon.ID(), leader)
+		if leader != consumer2.daemon.ID() {
+			return fmt.Errorf("expected consumer-2 (%s) to take over leadership, got %s", consumer2.daemon.ID(), leader)
 		}
 		return nil
 	})
 
-	// Once projector2 becomes leader, it should rebalance and assign the projections to itself
+	// Once consumer2 becomes leader, it should rebalance and assign the projections to itself
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector2.daemon.ID()] != 2 || len(counts) != 1 {
-			return fmt.Errorf("expected projector-2 to take all 2 assignments, got %v", counts)
+		if counts[consumer2.daemon.ID()] != 2 || len(counts) != 1 {
+			return fmt.Errorf("expected consumer-2 to take all 2 assignments, got %v", counts)
 		}
 		return nil
 	})
 
-	projector2.stop(t)
+	consumer2.stop(t)
 }
 
 func TestLeaseLeader_CascadingDelete_SchemaConstraint(t *testing.T) {
@@ -849,7 +849,7 @@ func TestLeaseLeader_ReleaseLease_Success(t *testing.T) {
 	}
 }
 
-func TestProjector_SplitBrain_OwnershipLost(t *testing.T) {
+func TestConsumer_SplitBrain_OwnershipLost(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()
 	setupSchema(t, controlDB)
@@ -857,15 +857,15 @@ func TestProjector_SplitBrain_OwnershipLost(t *testing.T) {
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 
-	// 1. Start projector-1 with a projection. Projector-1 will become leader and assign the projection to itself.
-	projection := newTestProjection("projection-split-brain", "projector-1", nil)
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{projection}, defaultProjectorOptions()...)
+	// 1. Start consumer-1 with a projection. Consumer-1 will become leader and assign the projection to itself.
+	projection := newTestProjection("projection-split-brain", "consumer-1", nil)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{projection}, defaultConsumerOptions()...)
 
-	// Wait for projection assignment to projector-1
+	// Wait for projection assignment to consumer-1
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector1.daemon.ID() {
-			return fmt.Errorf("projection not assigned to projector-1 yet")
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer1.daemon.ID() {
+			return fmt.Errorf("projection not assigned to consumer-1 yet")
 		}
 		return nil
 	})
@@ -875,7 +875,7 @@ func TestProjector_SplitBrain_OwnershipLost(t *testing.T) {
 	latestPos := appended[len(appended)-1].GlobalPosition
 	latestCursor := cursorOf(appended)
 
-	// Verify projector-1 processes first event
+	// Verify consumer-1 processes first event
 	waitForErr(t, defaultWaitTimeout, func() error {
 		rows := getHandledRows(t, controlDB, projection.Name())
 		if len(rows) != 1 || rows[0].GlobalPosition != latestPos {
@@ -884,34 +884,34 @@ func TestProjector_SplitBrain_OwnershipLost(t *testing.T) {
 		return nil
 	})
 
-	// Delete projector-1's registration instance row.
-	// This simulates projector-1 being considered dead or dropped by the cluster.
-	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", projector1.daemon.ID())
+	// Delete consumer-1's registration instance row.
+	// This simulates consumer-1 being considered dead or dropped by the cluster.
+	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", consumer1.daemon.ID())
 	if err != nil {
-		t.Fatalf("failed to delete projector-1 registration: %v", err)
+		t.Fatalf("failed to delete consumer-1 registration: %v", err)
 	}
 
 	// Manually reassign ownership in the database to a different instance ID
 	newInstanceID := uuid.New()
-	insertProjectorRow(t, controlDB, newInstanceID, time.Now())
+	insertInstanceRow(t, controlDB, newInstanceID, time.Now())
 	assignProjectionToInstance(t, controlDB, projection.Name(), newInstanceID)
 
 	// Append second event
 	moreAppended := appendTestEvents(t, controlDB, eventStore, 1, "Invoice")
 	moreLatest := cursorOf(moreAppended)
 
-	// Verify that projector-1 does NOT process the second event because it lost ownership
+	// Verify that consumer-1 does NOT process the second event because it lost ownership
 	time.Sleep(1200 * time.Millisecond)
 	rows := getHandledRows(t, controlDB, projection.Name())
 	if len(rows) != 1 {
-		t.Fatalf("expected handled rows to stay at 1, but got %d (projector-1 processed event after losing ownership)", len(rows))
+		t.Fatalf("expected handled rows to stay at 1, but got %d (consumer-1 processed event after losing ownership)", len(rows))
 	}
 	checkpoint := getCheckpoint(t, controlDB, projection.Name())
 	if checkpoint != latestCursor {
 		t.Fatalf("expected checkpoint to stay at %+v, but got %+v (moreLatest=%+v)", latestCursor, checkpoint, moreLatest)
 	}
 
-	projector1.stop(t)
+	consumer1.stop(t)
 }
 
 func TestLeaderFailover_AdvisoryLock_UncleanCrash(t *testing.T) {
@@ -920,23 +920,23 @@ func TestLeaderFailover_AdvisoryLock_UncleanCrash(t *testing.T) {
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory))
+	options := append(defaultConsumerOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory))
 
-	// Start projector-1 (becomes leader)
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
+	// Start consumer-1 (becomes leader)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
 	}, options...)
 
-	// Start projector-2 (standby)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
+	// Start consumer-2 (standby)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
 	}, options...)
 
-	// Wait for projector-1 to be registered as leader
+	// Wait for consumer-1 to be registered as leader
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector1.daemon.ID()] != 1 {
-			return fmt.Errorf("projector-1 assignments=%v want 1", counts)
+		if counts[consumer1.daemon.ID()] != 1 {
+			return fmt.Errorf("consumer-1 assignments=%v want 1", counts)
 		}
 		return nil
 	})
@@ -953,26 +953,26 @@ func TestLeaderFailover_AdvisoryLock_UncleanCrash(t *testing.T) {
 		t.Fatalf("failed to query advisory lock pid: %v", err)
 	}
 
-	// Terminate the database session of projector-1's leader connection (unclean crash)
+	// Terminate the database session of consumer-1's leader connection (unclean crash)
 	_, err = controlDB.Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid)
 	if err != nil {
 		t.Fatalf("failed to terminate leader backend session: %v", err)
 	}
 
-	// Cancel projector1's context to simulate the process dying
-	projector1.cancel()
+	// Cancel consumer1's context to simulate the process dying
+	consumer1.cancel()
 
-	// Verify projector-2 takes over leadership and assignments
+	// Verify consumer-2 takes over leadership and assignments
 	waitForErr(t, defaultWaitTimeout, func() error {
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[projector2.daemon.ID()] != 1 || len(counts) != 1 {
-			return fmt.Errorf("post-crash assignments=%v want projector-2 => 1", counts)
+		if counts[consumer2.daemon.ID()] != 1 || len(counts) != 1 {
+			return fmt.Errorf("post-crash assignments=%v want consumer-2 => 1", counts)
 		}
 		return nil
 	})
 
-	projector1.stop(t)
-	projector2.stop(t)
+	consumer1.stop(t)
+	consumer2.stop(t)
 }
 
 func TestLeaseLeader_HeartbeatRenewalHiccupAndSelfDemotion(t *testing.T) {
@@ -981,54 +981,54 @@ func TestLeaseLeader_HeartbeatRenewalHiccupAndSelfDemotion(t *testing.T) {
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease),
 		consumerpkg.WithHeartbeatInterval(100*time.Millisecond),
 		consumerpkg.WithHeartbeatTimeout(800*time.Millisecond),
 	)
 
-	// Start projector-1 (becomes leader)
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection("projection-1", "projector-1", nil),
+	// Start consumer-1 (becomes leader)
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection("projection-1", "consumer-1", nil),
 	}, options...)
 
-	// Wait for projector-1 to become leader
+	// Wait for consumer-1 to become leader
 	waitForErr(t, defaultWaitTimeout, func() error {
 		leaderID, _, err := consumerpostgres.GetLease(context.Background(), controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 		if err != nil {
 			return err
 		}
-		if leaderID != projector1.daemon.ID() {
-			return fmt.Errorf("expected projector-1 to be leader")
+		if leaderID != consumer1.daemon.ID() {
+			return fmt.Errorf("expected consumer-1 to be leader")
 		}
 		return nil
 	})
 
-	// Start projector-2 (standby)
-	projector2 := startTestProjector(t, "projector-2", []*testProjection{
-		newTestProjection("projection-1", "projector-2", nil),
+	// Start consumer-2 (standby)
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
 	}, options...)
 
-	// Force-delete projector-1 node row. This will cause lease renewal updates to fail due to foreign key constraint violation.
-	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", projector1.daemon.ID())
+	// Force-delete consumer-1 node row. This will cause lease renewal updates to fail due to foreign key constraint violation.
+	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", consumer1.daemon.ID())
 	if err != nil {
-		t.Fatalf("failed to delete projector-1: %v", err)
+		t.Fatalf("failed to delete consumer-1: %v", err)
 	}
 
-	// Verify that projector-2 takes over as leader after the HeartbeatTimeout has elapsed
+	// Verify that consumer-2 takes over as leader after the HeartbeatTimeout has elapsed
 	waitForErr(t, 2*time.Second, func() error {
 		leaderID, _, err := consumerpostgres.GetLease(context.Background(), controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 		if err != nil {
 			return err
 		}
-		if leaderID != projector2.daemon.ID() {
-			return fmt.Errorf("expected projector-2 to take over leadership, got %s", leaderID)
+		if leaderID != consumer2.daemon.ID() {
+			return fmt.Errorf("expected consumer-2 to take over leadership, got %s", leaderID)
 		}
 		return nil
 	})
 
-	projector1.stop(t)
-	projector2.stop(t)
+	consumer1.stop(t)
+	consumer2.stop(t)
 }
 
 func TestDispatcher_NotifyDispatcher_Reconnection(t *testing.T) {
@@ -1038,7 +1038,7 @@ func TestDispatcher_NotifyDispatcher_Reconnection(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("projection-notify-reconnect", "projector-1", nil)
+	projection := newTestProjection("projection-notify-reconnect", "consumer-1", nil)
 
 	// Construct connection string for notifications
 	host := os.Getenv("POSTGRES_HOST")
@@ -1059,11 +1059,11 @@ func TestDispatcher_NotifyDispatcher_Reconnection(t *testing.T) {
 	}
 	dbName := os.Getenv("POSTGRES_DB")
 	if dbName == "" {
-		dbName = "eventsalsa_projector_test"
+		dbName = "eventsalsa_consumer_test"
 	}
 	connStr := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, password, host, port, dbName)
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithDispatcherStrategy(consumerpkg.DispatcherStrategyNotify),
 		consumerpkg.WithNotifyConnectionString(connStr),
 		consumerpkg.WithNotifyChannel("test_events"),
@@ -1071,13 +1071,13 @@ func TestDispatcher_NotifyDispatcher_Reconnection(t *testing.T) {
 		consumerpkg.WithMaxPollInterval(5*time.Second),
 	)
 
-	// Start projector-1
-	projector1 := startTestProjector(t, "projector-1", []*testProjection{projection}, options...)
+	// Start consumer-1
+	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{projection}, options...)
 
 	// Wait for projection assignment
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
-		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != projector1.daemon.ID() {
+		if len(assignments) != 1 || !assignments[0].Assigned || assignments[0].InstanceID != consumer1.daemon.ID() {
 			return fmt.Errorf("projection not assigned yet")
 		}
 		return nil
@@ -1123,5 +1123,5 @@ func TestDispatcher_NotifyDispatcher_Reconnection(t *testing.T) {
 		t.Fatalf("dispatcher reconnection wakeup took %s; expected prompt wakeup after reconnection", elapsed)
 	}
 
-	projector1.stop(t)
+	consumer1.stop(t)
 }

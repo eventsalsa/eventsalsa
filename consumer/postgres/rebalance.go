@@ -6,8 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// ComputeAssignments distributes projections evenly across instances.
-// It sorts projections alphabetically and instances by UUID string before assigning in round-robin order.
+// ComputeAssignments distributes handlers evenly across instances.
+// It sorts handlers alphabetically and instances by UUID string before assigning in round-robin order.
 func ComputeAssignments(handlerNames []string, instanceIDs []uuid.UUID) map[string]uuid.UUID {
 	if len(handlerNames) == 0 || len(instanceIDs) == 0 {
 		return map[string]uuid.UUID{}

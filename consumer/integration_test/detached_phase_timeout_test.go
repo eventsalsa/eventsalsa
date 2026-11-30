@@ -90,12 +90,12 @@ func TestDetachedPhase_BudgetedApplyCommitsOnBothShapes(t *testing.T) {
 		t.Fatalf("register detached batch projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithBatchTimeout(5*time.Second),
 		consumerpkg.WithDetachedApplyTimeout(2*time.Second),
 		consumerpkg.WithCheckpointTimeout(time.Second),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Product")
 	latest := cursorOf(appended)
@@ -144,7 +144,7 @@ func TestDetachedPhase_ApplyOverrunsBatchTimeoutCheckpointStillCommits(t *testin
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(300*time.Millisecond),
 		// One second, less than the total apply time, so the checkpoint budget
@@ -200,14 +200,14 @@ func TestDetachedPhase_ApplyTimeoutCancelsEarlyAndRecovers(t *testing.T) {
 
 	const batchTimeout = 10 * time.Second
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(batchTimeout),
 		consumerpkg.WithDetachedApplyTimeout(200*time.Millisecond),
 		consumerpkg.WithCheckpointTimeout(2*time.Second),
 		consumerpkg.WithObserver(observer),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Product")
 	latest := cursorOf(appended)
@@ -259,7 +259,7 @@ func TestDetachedPhase_CheckpointWriteExceedsCheckpointTimeout(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(20*time.Second),
 		consumerpkg.WithCheckpointTimeout(300*time.Millisecond),
@@ -327,7 +327,7 @@ func TestDetachedPhase_CheckpointBlockedByRowLockIsBounded(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(20*time.Second),
 		consumerpkg.WithCheckpointTimeout(300*time.Millisecond),
@@ -446,12 +446,12 @@ func TestDetachedPhase_EmptyWindowSkipsApplyAndCheckpoint(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(2*time.Second),
 		consumerpkg.WithCheckpointTimeout(time.Second),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)

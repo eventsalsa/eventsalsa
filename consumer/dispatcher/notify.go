@@ -102,7 +102,7 @@ func (d *NotifyDispatcher) validate() error {
 	return nil
 }
 
-// WakeupChan returns the wakeup channel shared with projection goroutines.
+// WakeupChan returns the wakeup channel shared with handler goroutines.
 func (d *NotifyDispatcher) WakeupChan() <-chan struct{} {
 	return d.wakeup.Channel()
 }

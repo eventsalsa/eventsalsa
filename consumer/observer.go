@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// BatchStats contains execution telemetry for a single projection batch.
+// BatchStats contains execution telemetry for a single handler batch.
 type BatchStats struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	HandlerName        string
 	StartTransactionID uint64        // Checkpoint transaction ID prior to batch execution
@@ -18,9 +18,9 @@ type BatchStats struct { //nolint:govet // fieldalignment: readability over marg
 	HeadPosition       int64         // Settled log head position
 	Lag                int64         // Remaining settled events behind HeadPosition
 	EventsRead         int           // Total events read in the batch window
-	EventsHandled      int           // Events applied by the projection after registration filtering
+	EventsHandled      int           // Events applied by the handler after registration filtering
 	Duration           time.Duration // Total batch duration (probe + handle + checkpoint commit)
-	Detached           bool          // True if the projection was applied outside the daemon transaction
+	Detached           bool          // True if the handler ran outside the daemon transaction
 	Error              error         // Non-nil if batch execution failed
 }
 
@@ -51,7 +51,7 @@ type PoisonBatchStats struct { //nolint:govet // fieldalignment: readability ove
 
 // Observer receives runtime telemetry and lifecycle callbacks from a consumer Daemon.
 // All callbacks are executed synchronously on the emitting goroutine; implementations must be
-// thread-safe and return promptly so they do not stall projection progress.
+// thread-safe and return promptly so they do not stall handler progress.
 type Observer interface {
 	// OnBatchProcessed is called after every batch processing attempt (success or error).
 	//nolint:gocritic // hugeParam: pass by value for immutable snapshot
@@ -68,7 +68,7 @@ type Observer interface {
 	// poison handler and the checkpoint advances past the batch.
 	OnPoisonBatchSkipped(ctx context.Context, stats PoisonBatchStats)
 
-	// OnRebalance is called when projection partition assignments are updated.
+	// OnRebalance is called when handler partition assignments are updated.
 	OnRebalance(ctx context.Context, assignments map[string]uuid.UUID)
 }
 

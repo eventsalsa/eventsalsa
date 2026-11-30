@@ -11,7 +11,7 @@ import (
 	"eventsalsa.dev/store"
 )
 
-// GetCheckpoint returns the last processed event cursor for a projection.
+// GetCheckpoint returns the last processed event cursor for a handler.
 // It returns a zero store.Cursor if no checkpoint exists.
 func GetCheckpoint(ctx context.Context, db DB, table, handlerName string) (store.Cursor, error) {
 	table = resolveTableName(table, DefaultCheckpointsTable)
@@ -36,7 +36,7 @@ func GetCheckpoint(ctx context.Context, db DB, table, handlerName string) (store
 }
 
 // GetCheckpointForUpdate returns the last processed event cursor for a
-// projection while locking the checkpoint row for update.
+// handler while locking the checkpoint row for update.
 func GetCheckpointForUpdate(ctx context.Context, tx pgx.Tx, table, handlerName string) (store.Cursor, error) {
 	table = resolveTableName(table, DefaultCheckpointsTable)
 
@@ -60,7 +60,7 @@ func GetCheckpointForUpdate(ctx context.Context, tx pgx.Tx, table, handlerName s
 	return cursor, nil
 }
 
-// SaveCheckpoint upserts the checkpoint cursor monotonically for a projection within the given transaction.
+// SaveCheckpoint upserts the checkpoint cursor monotonically for a handler within the given transaction.
 func SaveCheckpoint(ctx context.Context, tx pgx.Tx, table, handlerName string, cursor store.Cursor) error {
 	table = resolveTableName(table, DefaultCheckpointsTable)
 

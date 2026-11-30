@@ -49,9 +49,9 @@ var (
 	// ErrMissingNotifyChannel indicates that the notify dispatcher was selected without a channel name.
 	ErrMissingNotifyChannel = errors.New("daemon notify dispatcher requires a channel name")
 
-	// ErrConsecutiveFailures indicates that a projection exceeded the maximum allowed
+	// ErrConsecutiveFailures indicates that a handler exceeded the maximum allowed
 	// consecutive batch failures, signaling an infrastructure-level problem.
-	ErrConsecutiveFailures = errors.New("projection exceeded max consecutive failures")
+	ErrConsecutiveFailures = errors.New("handler exceeded max consecutive failures")
 
 	errOwnershipLost = errors.New("handler is no longer assigned to this instance")
 )
@@ -80,7 +80,7 @@ type Daemon struct { //nolint:govet // fieldalignment: readability over marginal
 	processingCancel   context.CancelFunc
 	fatalErrCh         chan error
 	runningHandlers    map[string]context.CancelFunc
-	projectionDone     map[string]chan struct{}
+	handlerDone        map[string]chan struct{}
 	failedHandlers     map[string]error
 	db                 PgxPool
 	leaderConn         *pgxpool.Conn
@@ -104,7 +104,7 @@ type processedBatch struct {
 	fullWindow      bool
 }
 
-// batchError carries the batch that produced a handler failure so the projection
+// batchError carries the batch that produced a handler failure so the handler
 // loop can classify it and, for a Permanent failure, hand the events to a poison
 // handler and advance the checkpoint past them.
 type batchError struct {
@@ -126,8 +126,8 @@ type batchPlan struct {
 }
 
 // New constructs a Daemon with the provided database handle, event store, and
-// projection registry. The registry selects the processing path for each
-// projection from its handler shape.
+// handler registry. The registry selects the processing path for each handler
+// from its shape.
 func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Option) *Daemon {
 	config := applyOptions(opts...)
 
@@ -140,7 +140,7 @@ func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Optio
 		dispatcher:      newDispatcher(db, eventStore, &config),
 		runningHandlers: make(map[string]context.CancelFunc),
 		failedHandlers:  make(map[string]error),
-		projectionDone:  make(map[string]chan struct{}),
+		handlerDone:     make(map[string]chan struct{}),
 	}
 
 	if registry != nil {
@@ -238,14 +238,14 @@ func (d *Daemon) initialize(ctx context.Context, registered *bool) error {
 	*registered = true
 	d.logger().Info(ctx, "instance registered", "instance_id", d.id)
 
-	projectionNames := d.projectionNames()
-	if err := postgres.EnsureHandlersRegistered(ctx, d.db, d.assignmentsTable(), projectionNames); err != nil {
-		return fmt.Errorf("ensure projections registered: %w", err)
+	handlerNames := d.handlerNames()
+	if err := postgres.EnsureHandlersRegistered(ctx, d.db, d.assignmentsTable(), handlerNames); err != nil {
+		return fmt.Errorf("ensure handlers registered: %w", err)
 	}
 
-	for _, projectionName := range projectionNames {
-		if err := postgres.EnsureCheckpointExists(ctx, d.db, d.checkpointsTable(), projectionName); err != nil {
-			return fmt.Errorf("ensure checkpoint exists for handler %s: %w", projectionName, err)
+	for _, handlerName := range handlerNames {
+		if err := postgres.EnsureCheckpointExists(ctx, d.db, d.checkpointsTable(), handlerName); err != nil {
+			return fmt.Errorf("ensure checkpoint exists for handler %s: %w", handlerName, err)
 		}
 	}
 
@@ -289,7 +289,7 @@ func (d *Daemon) shutdown(registered *bool) {
 		}
 	}
 
-	// A stuck projection can keep the overall wait above from completing, but the
+	// A stuck handler can keep the overall wait above from completing, but the
 	// leader loop only needs to stop before the leader connection is released
 	// safely, otherwise releasing it races with an in-flight rebalance.
 	if leaderDone := d.leaderDone; leaderDone != nil {
@@ -373,11 +373,11 @@ func (d *Daemon) validate() error {
 	seen := make(map[string]struct{}, len(d.registrations))
 	for idx, entry := range d.registrations {
 		if strings.TrimSpace(entry.name) == "" {
-			return fmt.Errorf("projection at index %d has empty name", idx)
+			return fmt.Errorf("handler at index %d: %w", idx, ErrEmptyHandlerName)
 		}
 
 		if _, exists := seen[entry.name]; exists {
-			return fmt.Errorf("duplicate projection name %q", entry.name)
+			return fmt.Errorf("%w: %q", ErrDuplicateHandlerName, entry.name)
 		}
 
 		seen[entry.name] = struct{}{}
@@ -594,12 +594,12 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 		return nil
 	}
 
-	projectionNames := make([]string, 0, len(assignments))
+	handlerNames := make([]string, 0, len(assignments))
 	for _, assignment := range assignments {
-		projectionNames = append(projectionNames, assignment.HandlerName)
+		handlerNames = append(handlerNames, assignment.HandlerName)
 	}
 
-	nextAssignments := postgres.ComputeAssignments(projectionNames, liveInstances)
+	nextAssignments := postgres.ComputeAssignments(handlerNames, liveInstances)
 
 	tx, err := conn.Begin(ctx)
 	if err != nil {
@@ -626,7 +626,7 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 	}
 	committed = true
 
-	d.logger().Info(ctx, "projection assignments updated", "instance_id", d.id, "live_instances", len(liveInstances), "projections", len(projectionNames))
+	d.logger().Info(ctx, "handler assignments updated", "instance_id", d.id, "live_instances", len(liveInstances), "handlers", len(handlerNames))
 	if d.config.Observer != nil {
 		d.config.Observer.OnRebalance(ctx, nextAssignments)
 	}
@@ -677,34 +677,34 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 		desired[assignment.HandlerName] = entry
 	}
 
-	type projectionStart struct {
-		projection registration
-		ctx        context.Context
-		done       chan struct{}
+	type handlerStart struct {
+		handler registration
+		ctx     context.Context
+		done    chan struct{}
 	}
 
-	type projectionStop struct {
+	type handlerStop struct {
 		cancel context.CancelFunc
 		name   string
 	}
 
-	var toStart []projectionStart
-	var toStop []projectionStop
+	var toStart []handlerStart
+	var toStop []handlerStop
 
 	d.mu.Lock()
-	for name, assignedProjection := range desired {
+	for name, assignedHandler := range desired {
 		if _, running := d.runningHandlers[name]; running {
 			continue
 		}
 
-		projectionCtx, projectionCancel := context.WithCancel(context.Background()) //nolint:gosec // cancel stored in runningHandlers for later cleanup
+		handlerCtx, handlerCancel := context.WithCancel(context.Background()) //nolint:gosec // cancel stored in runningHandlers for later cleanup
 		done := make(chan struct{})
-		d.runningHandlers[name] = projectionCancel
-		d.projectionDone[name] = done
-		toStart = append(toStart, projectionStart{
-			projection: assignedProjection,
-			ctx:        projectionCtx,
-			done:       done,
+		d.runningHandlers[name] = handlerCancel
+		d.handlerDone[name] = done
+		toStart = append(toStart, handlerStart{
+			handler: assignedHandler,
+			ctx:     handlerCtx,
+			done:    done,
 		})
 	}
 
@@ -713,7 +713,7 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 			continue
 		}
 
-		toStop = append(toStop, projectionStop{
+		toStop = append(toStop, handlerStop{
 			name:   name,
 			cancel: cancel,
 		})
@@ -721,21 +721,21 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 	d.mu.Unlock()
 
 	for _, stopRequest := range toStop {
-		d.logger().Info(ctx, "stopping projection", "instance_id", d.id, "handler", stopRequest.name)
+		d.logger().Info(ctx, "stopping handler", "instance_id", d.id, "handler", stopRequest.name)
 		stopRequest.cancel()
 	}
 
 	for _, startRequest := range toStart {
-		d.logger().Info(ctx, "starting projection", "instance_id", d.id, "handler", startRequest.projection.name)
+		d.logger().Info(ctx, "starting handler", "instance_id", d.id, "handler", startRequest.handler.name)
 
 		d.wg.Add(1)
-		go func(projectionCtx context.Context, done chan struct{}, entry registration) {
+		go func(handlerCtx context.Context, done chan struct{}, entry registration) {
 			defer d.wg.Done()
 			defer close(done)
 			defer d.finishHandler(entry.name, done)
 
-			d.runHandler(ctx, processingCtx, projectionCtx, entry)
-		}(startRequest.ctx, startRequest.done, startRequest.projection)
+			d.runHandler(ctx, processingCtx, handlerCtx, entry)
+		}(startRequest.ctx, startRequest.done, startRequest.handler)
 	}
 
 	return nil
@@ -747,15 +747,15 @@ func (d *Daemon) runHandler(
 	entry registration,
 ) {
 	logger := d.logger()
-	projectionName := entry.name
+	handlerName := entry.name
 	basePollInterval := d.config.PollInterval
 	currentPollInterval := basePollInterval
 	delay := time.Duration(0)
 	consecutiveFailures := 0
 	var firstFailureAt time.Time
 
-	logger.Info(controlCtx, "projection loop started", "instance_id", d.id, "handler", projectionName)
-	defer logger.Info(context.Background(), "projection loop stopped", "instance_id", d.id, "handler", projectionName)
+	logger.Info(controlCtx, "handler loop started", "instance_id", d.id, "handler", handlerName)
+	defer logger.Info(context.Background(), "handler loop stopped", "instance_id", d.id, "handler", handlerName)
 
 	for {
 		if delay > 0 {
@@ -791,7 +791,7 @@ func (d *Daemon) runHandler(
 
 		if err != nil {
 			if errors.Is(err, errOwnershipLost) {
-				logger.Info(controlCtx, "projection ownership lost; stopping projection", "instance_id", d.id, "handler", projectionName)
+				logger.Info(controlCtx, "handler ownership lost; stopping handler", "instance_id", d.id, "handler", handlerName)
 				return
 			}
 
@@ -809,37 +809,37 @@ func (d *Daemon) runHandler(
 
 			switch {
 			case retryable:
-				logger.Error(controlCtx, "projection batch failed; retrying",
-					"instance_id", d.id, "handler", projectionName,
+				logger.Error(controlCtx, "handler batch failed; retrying",
+					"instance_id", d.id, "handler", handlerName,
 					"error", err, "consecutive_failures", consecutiveFailures)
-				d.observeDegraded(controlCtx, projectionName, firstFailureAt, consecutiveFailures, err)
+				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
 				currentPollInterval = nextPollInterval(currentPollInterval, d.config.MaxPollInterval, basePollInterval)
 				delay = currentPollInterval
 
 			case failure.IsPermanent(err):
 				if hasFailedBatch && entry.poison != nil {
-					if poisonErr := entry.poison(controlCtx, projectionName, failedBatch.rows, failedBatch.cause); poisonErr != nil {
-						logger.Error(controlCtx, "poison handler rejected the batch; stopping projection",
-							"instance_id", d.id, "handler", projectionName, "error", poisonErr)
-						d.observeDegraded(controlCtx, projectionName, firstFailureAt, consecutiveFailures, poisonErr)
-						d.markHandlerFailed(projectionName, poisonErr)
+					if poisonErr := entry.poison(controlCtx, handlerName, failedBatch.rows, failedBatch.cause); poisonErr != nil {
+						logger.Error(controlCtx, "poison handler rejected the batch; stopping handler",
+							"instance_id", d.id, "handler", handlerName, "error", poisonErr)
+						d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, poisonErr)
+						d.markHandlerFailed(handlerName, poisonErr)
 						return
 					}
 
 					if skipErr := d.skipPoisonBatch(controlCtx, entry, failedBatch); skipErr != nil {
-						logger.Error(controlCtx, "failed to skip poison batch; stopping projection",
-							"instance_id", d.id, "handler", projectionName, "error", skipErr)
-						d.observeDegraded(controlCtx, projectionName, firstFailureAt, consecutiveFailures, skipErr)
-						d.markHandlerFailed(projectionName, skipErr)
+						logger.Error(controlCtx, "failed to skip poison batch; stopping handler",
+							"instance_id", d.id, "handler", handlerName, "error", skipErr)
+						d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, skipErr)
+						d.markHandlerFailed(handlerName, skipErr)
 						return
 					}
 
-					logger.Error(controlCtx, "projection skipped a poison batch",
-						"instance_id", d.id, "handler", projectionName,
+					logger.Error(controlCtx, "handler skipped a poison batch",
+						"instance_id", d.id, "handler", handlerName,
 						"target_tx_id", failedBatch.target.TransactionID,
 						"target_position", failedBatch.target.GlobalPosition,
 						"event_count", len(failedBatch.rows), "error", failedBatch.cause)
-					d.observePoisonSkipped(controlCtx, projectionName, failedBatch)
+					d.observePoisonSkipped(controlCtx, handlerName, failedBatch)
 
 					consecutiveFailures = 0
 					firstFailureAt = time.Time{}
@@ -847,28 +847,28 @@ func (d *Daemon) runHandler(
 					continue
 				}
 
-				logger.Error(controlCtx, "projection returned a permanent error; stopping projection",
-					"instance_id", d.id, "handler", projectionName, "error", err)
-				d.observeDegraded(controlCtx, projectionName, firstFailureAt, consecutiveFailures, err)
-				d.markHandlerFailed(projectionName, err)
+				logger.Error(controlCtx, "handler returned a permanent error; stopping handler",
+					"instance_id", d.id, "handler", handlerName, "error", err)
+				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
+				d.markHandlerFailed(handlerName, err)
 				return
 
 			case entry.policy == FailurePolicyRetry:
-				logger.Error(controlCtx, "projection batch failed; retrying",
-					"instance_id", d.id, "handler", projectionName,
+				logger.Error(controlCtx, "handler batch failed; retrying",
+					"instance_id", d.id, "handler", handlerName,
 					"error", err, "consecutive_failures", consecutiveFailures)
-				d.observeDegraded(controlCtx, projectionName, firstFailureAt, consecutiveFailures, err)
+				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
 				currentPollInterval = nextPollInterval(currentPollInterval, d.config.MaxPollInterval, basePollInterval)
 				delay = currentPollInterval
 
 			default:
-				logger.Error(controlCtx, "projection batch failed",
-					"instance_id", d.id, "handler", projectionName,
+				logger.Error(controlCtx, "handler batch failed",
+					"instance_id", d.id, "handler", handlerName,
 					"error", err, "consecutive_failures", consecutiveFailures)
 
 				if d.config.MaxConsecutiveFailures > 0 && consecutiveFailures >= d.config.MaxConsecutiveFailures {
-					d.reportFatal(fmt.Errorf("%w: projection %s failed %d times: %w",
-						ErrConsecutiveFailures, projectionName, consecutiveFailures, err))
+					d.reportFatal(fmt.Errorf("%w: handler %s failed %d times: %w",
+						ErrConsecutiveFailures, handlerName, consecutiveFailures, err))
 					return
 				}
 
@@ -917,7 +917,7 @@ func (d *Daemon) handlerFailed(name string) bool {
 	return failed
 }
 
-// markHandlerFailed records that a projection stopped permanently so the
+// markHandlerFailed records that a handler stopped permanently so the
 // assignment loop does not restart it until the daemon restarts.
 func (d *Daemon) markHandlerFailed(name string, err error) {
 	d.mu.Lock()
@@ -930,26 +930,26 @@ func (d *Daemon) markHandlerFailed(name string, err error) {
 	d.failedHandlers[name] = err
 }
 
-func (d *Daemon) observeDegraded(ctx context.Context, projectionName string, firstFailureAt time.Time, consecutive int, err error) {
+func (d *Daemon) observeDegraded(ctx context.Context, handlerName string, firstFailureAt time.Time, consecutive int, err error) {
 	if d.config.Observer == nil {
 		return
 	}
 
 	d.config.Observer.OnHandlerDegraded(ctx, DegradedStats{
-		HandlerName:         projectionName,
+		HandlerName:         handlerName,
 		FirstFailureAt:      firstFailureAt,
 		ConsecutiveFailures: consecutive,
 		LastError:           err,
 	})
 }
 
-func (d *Daemon) observePoisonSkipped(ctx context.Context, projectionName string, failed *batchError) {
+func (d *Daemon) observePoisonSkipped(ctx context.Context, handlerName string, failed *batchError) {
 	if d.config.Observer == nil {
 		return
 	}
 
 	d.config.Observer.OnPoisonBatchSkipped(ctx, PoisonBatchStats{
-		HandlerName:         projectionName,
+		HandlerName:         handlerName,
 		TargetTransactionID: failed.target.TransactionID,
 		TargetPosition:      failed.target.GlobalPosition,
 		EventCount:          len(failed.rows),
@@ -1077,7 +1077,7 @@ func (d *Daemon) processBatch(
 }
 
 func buildBatchStats(
-	projectionName string,
+	handlerName string,
 	startCursor, lastCursor, headCursor store.Cursor,
 	eventsRead, eventsHandled int,
 	duration time.Duration,
@@ -1093,7 +1093,7 @@ func buildBatchStats(
 	}
 
 	return BatchStats{
-		HandlerName:        projectionName,
+		HandlerName:        handlerName,
 		StartTransactionID: startCursor.TransactionID,
 		StartPosition:      startCursor.GlobalPosition,
 		LastTransactionID:  lastCursor.TransactionID,
@@ -1111,16 +1111,16 @@ func buildBatchStats(
 
 func (d *Daemon) probeBatch(
 	ctx context.Context,
-	projectionName string,
+	handlerName string,
 	checkpointOverride ...store.Cursor,
 ) (batchPlan, error) {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("begin batch probe transaction for handler %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("begin batch probe transaction for handler %s: %w", handlerName, err)
 	}
 	defer func() {
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			d.logger().Error(ctx, "batch probe rollback failed", "instance_id", d.id, "handler", projectionName, "error", rollbackErr)
+			d.logger().Error(ctx, "batch probe rollback failed", "instance_id", d.id, "handler", handlerName, "error", rollbackErr)
 		}
 	}()
 
@@ -1128,15 +1128,15 @@ func (d *Daemon) probeBatch(
 	if len(checkpointOverride) > 0 {
 		startCursor = checkpointOverride[0]
 	} else {
-		startCursor, err = postgres.GetCheckpoint(ctx, tx, d.checkpointsTable(), projectionName)
+		startCursor, err = postgres.GetCheckpoint(ctx, tx, d.checkpointsTable(), handlerName)
 		if err != nil {
-			return batchPlan{}, fmt.Errorf("get checkpoint for handler %s: %w", projectionName, err)
+			return batchPlan{}, fmt.Errorf("get checkpoint for handler %s: %w", handlerName, err)
 		}
 	}
 
 	rows, err := d.store.ReadEvents(ctx, tx, startCursor, d.config.BatchSize)
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("read events for handler %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("read events for handler %s: %w", handlerName, err)
 	}
 	if len(rows) == 0 {
 		return batchPlan{checkpoint: startCursor, target: startCursor, head: startCursor}, nil
@@ -1147,7 +1147,7 @@ func (d *Daemon) probeBatch(
 	head := target
 	settledHead, err := d.store.GetHead(ctx, tx)
 	if err != nil {
-		return batchPlan{}, fmt.Errorf("query head for handler %s: %w", projectionName, err)
+		return batchPlan{}, fmt.Errorf("query head for handler %s: %w", handlerName, err)
 	}
 	if head.Before(settledHead) {
 		head = settledHead
@@ -1163,7 +1163,7 @@ func (d *Daemon) probeBatch(
 }
 
 // processProbedBatch applies a probed batch either inside the daemon transaction
-// or, for detached projections, outside it.
+// or, for detached handlers, outside it.
 //
 // ctx is the batch context, bounded by BatchTimeout. parentCtx is the long-lived
 // processing context; the detached checkpoint phase derives its own budget from
@@ -1180,7 +1180,7 @@ func (d *Daemon) processProbedBatch(
 	return d.processTxBatch(ctx, entry, probe)
 }
 
-// processTxBatch applies a batch inside one transaction so the read model
+// processTxBatch applies a batch inside one transaction so the handler state
 // and the checkpoint commit atomically.
 func (d *Daemon) processTxBatch(
 	ctx context.Context,
@@ -1199,7 +1199,7 @@ func (d *Daemon) processTxBatch(
 		}
 
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			d.logger().Error(ctx, "projection transaction rollback failed", "instance_id", d.id, "handler", entry.name, "error", rollbackErr)
+			d.logger().Error(ctx, "handler transaction rollback failed", "instance_id", d.id, "handler", entry.name, "error", rollbackErr)
 		}
 	}()
 
@@ -1296,7 +1296,7 @@ func (d *Daemon) processDetachedBatch(
 	return result, nil
 }
 
-// detachedApplyContext bounds the external apply of a detached projection. It
+// detachedApplyContext bounds the external apply of a detached handler. It
 // derives from the batch context, so the effective budget is
 // min(BatchTimeout, DetachedApplyTimeout).
 func (d *Daemon) detachedApplyContext(base context.Context) (context.Context, context.CancelFunc) {
@@ -1308,7 +1308,7 @@ func (d *Daemon) detachedApplyContext(base context.Context) (context.Context, co
 }
 
 // checkpointContext bounds the post-apply checkpoint phase of a detached
-// projection. It derives from the long-lived processing context rather than the
+// handler. It derives from the long-lived processing context rather than the
 // batch context, and callers must call it after the apply so the budget is
 // measured from the start of the checkpoint phase.
 func (d *Daemon) checkpointContext(base context.Context) (context.Context, context.CancelFunc) {
@@ -1448,8 +1448,8 @@ func (d *Daemon) stopAllHandlers() {
 	cancels := make([]context.CancelFunc, 0, len(d.runningHandlers))
 	for name, cancel := range d.runningHandlers {
 		delete(d.runningHandlers, name)
-		delete(d.projectionDone, name)
-		d.logger().Debug(context.Background(), "canceling projection", "instance_id", d.id, "handler", name)
+		delete(d.handlerDone, name)
+		d.logger().Debug(context.Background(), "canceling handler", "instance_id", d.id, "handler", name)
 		cancels = append(cancels, cancel)
 	}
 	d.mu.Unlock()
@@ -1604,7 +1604,7 @@ func (d *Daemon) logger() store.Logger {
 	return d.config.Logger
 }
 
-func (d *Daemon) projectionNames() []string {
+func (d *Daemon) handlerNames() []string {
 	names := make([]string, 0, len(d.registrations))
 	for _, entry := range d.registrations {
 		names = append(names, entry.name)
@@ -1647,8 +1647,8 @@ func (d *Daemon) finishHandler(name string, done chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if currentDone, ok := d.projectionDone[name]; ok && currentDone == done {
-		delete(d.projectionDone, name)
+	if currentDone, ok := d.handlerDone[name]; ok && currentDone == done {
+		delete(d.handlerDone, name)
 		delete(d.runningHandlers, name)
 	}
 }

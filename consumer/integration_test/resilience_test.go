@@ -158,8 +158,8 @@ func TestHeartbeatRegistrationLossIsFatal(t *testing.T) {
 	setupSchema(t, controlDB)
 	defer cleanupTables(t, controlDB)
 
-	projection := newTestProjection("heartbeat-fatal", "projector-1", nil)
-	harness := startTestProjector(t, "projector-1", []*testProjection{projection}, defaultProjectorOptions()...)
+	projection := newTestProjection("heartbeat-fatal", "consumer-1", nil)
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{projection}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -190,11 +190,11 @@ func TestMaxConsecutiveFailuresIsFatal(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("always-failing", "projector-1", nil)
+	projection := newTestProjection("always-failing", "consumer-1", nil)
 	projection.handleErr = errors.New("projection always fails")
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(2))
-	harness := startTestProjector(t, "projector-1", []*testProjection{projection}, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(2))
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{projection}, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -224,13 +224,13 @@ func TestGracefulShutdownDrainsInFlightBatch(t *testing.T) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	projection := &slowTxProjection{
 		name:    "slow-drain",
-		label:   "projector-1",
+		label:   "consumer-1",
 		delay:   500 * time.Millisecond,
 		entered: make(chan struct{}, 8),
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithShutdownTimeout(5*time.Second))
-	harness := startTestProjectorWithProjections(t, "projector-1", []consumerpkg.TxProjection{projection}, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithShutdownTimeout(5*time.Second))
+	harness := startTestConsumerWithProjections(t, "consumer-1", []consumerpkg.TxProjection{projection}, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -271,7 +271,7 @@ func TestShutdownTimeout_ForceCancelsHandlerThatIgnoresContext(t *testing.T) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	projection := &stubbornTxProjection{
 		name:     "stubborn-projection",
-		label:    "projector-1",
+		label:    "consumer-1",
 		entered:  make(chan struct{}, 8),
 		release:  make(chan struct{}),
 		finished: make(chan struct{}),
@@ -282,8 +282,8 @@ func TestShutdownTimeout_ForceCancelsHandlerThatIgnoresContext(t *testing.T) {
 		t.Fatalf("register projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithShutdownTimeout(300*time.Millisecond))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithShutdownTimeout(300*time.Millisecond))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -358,9 +358,9 @@ FOR EACH ROW EXECUTE FUNCTION cp_fault_40001()`,
 		}
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjector(t, "projector-1", []*testProjection{
-		newTestProjection(name, "projector-1", nil),
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{
+		newTestProjection(name, "consumer-1", nil),
 	}, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -406,9 +406,9 @@ func TestErrgroupPropagatesFatalToSibling(t *testing.T) {
 	projection2 := newTestProjection("errgroup-2", "daemon-2", nil)
 
 	daemon1 := consumerpkg.New(sharedDB, eventStore,
-		consumerpkg.FromHandlers(projection1), defaultProjectorOptions()...)
+		consumerpkg.FromHandlers(projection1), defaultConsumerOptions()...)
 	daemon2 := consumerpkg.New(sharedDB, eventStore,
-		consumerpkg.FromHandlers(projection2), defaultProjectorOptions()...)
+		consumerpkg.FromHandlers(projection2), defaultConsumerOptions()...)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -179,7 +179,7 @@ func (t *faultTx) terminateBackend(ctx context.Context) (pgconn.CommandTag, erro
 	return pgconn.CommandTag{}, errors.New("checkpoint connection terminated by the server")
 }
 
-// faultPool implements projector.PgxPool over a real pool and injects the fault
+// faultPool implements consumer.PgxPool over a real pool and injects the fault
 // into every transaction it hands out.
 type faultPool struct {
 	inner consumerpkg.PgxPool
@@ -465,11 +465,11 @@ func newFaultDaemonHarness(
 	faults *faultState,
 	registry *consumerpkg.Registry,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
 	pool := &faultPool{inner: realDB, state: faults}
-	return startTestProjectorWithPool(t, "projector-1", pool, registry, opts...)
+	return startTestConsumerWithPool(t, "consumer-1", pool, registry, opts...)
 }
 
 func TestDetachedProjection_CheckpointWriteFailureReplaysAfterFailure(t *testing.T) {
@@ -490,7 +490,7 @@ func TestDetachedProjection_CheckpointWriteFailureReplaysAfterFailure(t *testing
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
 	harness := newFaultDaemonHarness(t, realDB, faults, registry, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Product")
@@ -528,7 +528,7 @@ func TestDetachedProjection_CheckpointSerializationRetryAppliesOnce(t *testing.T
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
 	harness := newFaultDaemonHarness(t, realDB, faults, registry, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Product")
@@ -570,7 +570,7 @@ func TestDetachedProjection_CheckpointConnectionDropRecovers(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
 	harness := newFaultDaemonHarness(t, realDB, faults, registry, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Product")
@@ -607,8 +607,8 @@ func TestDetachedBatchProjection_PartialFailureKeepsCheckpointAndRecovers(t *tes
 		t.Fatalf("register detached batch projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 4, "Product")
 	latest := cursorOf(appended)
@@ -670,8 +670,8 @@ func TestDetachedProjection_CheckpointMovedDuringApplyDoesNotRegress(t *testing.
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appendTestEvents(t, controlDB, eventStore, 2, "Product")
 
@@ -719,11 +719,11 @@ func TestDetachedProjection_OwnershipLostBetweenApplyAndCheckpoint(t *testing.T)
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithRebalanceInterval(10*time.Second),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 2, "Product")
 
@@ -759,8 +759,8 @@ func TestDetachedProjection_ShutdownDuringApplyDoesNotAdvanceCheckpoint(t *testi
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(0))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appendTestEvents(t, controlDB, eventStore, 2, "Product")
 
@@ -795,14 +795,14 @@ func TestDetachedProjection_ApplyExceedsBatchTimeoutRecovers(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithBatchTimeout(300*time.Millisecond),
 		// Longer than BatchTimeout on purpose: the apply budget is
 		// min(BatchTimeout, DetachedApplyTimeout), so the batch cap still binds.
 		consumerpkg.WithDetachedApplyTimeout(time.Minute),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 1, "Product")
 	latest := cursorOf(appended)

@@ -81,8 +81,8 @@ func main() {
 The generated migration creates four tables:
 
 - `consumer_instances`: tracks active consumer instances and heartbeats
-- `consumer_assignments`: maps projections to live instances
-- `consumer_checkpoints`: stores each projection's last processed `(last_transaction_id, last_position)` cursor
+- `consumer_assignments`: maps handlers to live instances
+- `consumer_checkpoints`: stores each handler's last processed `(last_transaction_id, last_position)` cursor
 - `consumer_leader_leases`: manages active leader election leases
 
 These tables form the consumer's control plane. They hold coordination state, ownership, and composite checkpoints rather than business domain data. When table names specify PostgreSQL schema prefixes, matching `CREATE SCHEMA IF NOT EXISTS ...` statements are emitted automatically.
@@ -93,7 +93,7 @@ A minimal consumer deployment needs three pieces:
 
 1. a database connection pool (`*pgxpool.Pool`)
 2. an event store reader implementation (`eventsalsa.dev/store/postgres`)
-3. a projection registry (`*consumer.Registry`) containing one or more projections
+3. a handler registry (`*consumer.Registry`) containing one or more handlers
 
 Here is a projection handler. Projections implement `Name()` and `Handle(...)`:
 
@@ -202,23 +202,23 @@ daemon := consumer.New(
 | `WithBatchSize(n)` | `100` | Maximum number of events fetched and processed per batch window. |
 | `WithBatchPause(d)` | `200ms` | Pause between consecutive catch-up batches when a full window was read. |
 | `WithBatchTimeout(d)` | `30s` | Maximum duration for a single batch processing cycle. |
-| `WithDetachedApplyTimeout(d)` | `30s` | Maximum duration for the external apply phase of a detached projection; effective budget is `min(BatchTimeout, DetachedApplyTimeout)`. |
-| `WithCheckpointTimeout(d)` | `5s` | Independent timeout budget for the post-apply checkpoint transaction of a detached projection. |
+| `WithDetachedApplyTimeout(d)` | `30s` | Maximum duration for the external apply phase of a detached handler; effective budget is `min(BatchTimeout, DetachedApplyTimeout)`. |
+| `WithCheckpointTimeout(d)` | `5s` | Independent timeout budget for the post-apply checkpoint transaction of a detached handler. |
 | `WithShutdownTimeout(d)` | `5s` | Maximum duration to wait for graceful daemon shutdown and batch draining. |
 | `WithMaxConsecutiveFailures(n)` | `5` | Fatal threshold for consecutive unclassified batch errors under `FailurePolicyFailFast`. |
-| `WithPollInterval(d)` | `1s` | Base interval for projection polling loops. |
+| `WithPollInterval(d)` | `1s` | Base interval for handler polling loops. |
 | `WithMaxPollInterval(d)` | `30s` | Maximum interval used during adaptive exponential backoff. |
 | `WithDispatcherInterval(d)` | `200ms` | Polling interval used by the wakeup dispatcher. |
 | `WithHeartbeatInterval(d)` | `5s` | How frequently an instance refreshes its liveness heartbeat. |
 | `WithHeartbeatTimeout(d)` | `30s` | Age after which an instance is considered dead by the leader. |
-| `WithRebalanceInterval(d)` | `5s` | How frequently the leader evaluates projection assignment rebalancing. |
+| `WithRebalanceInterval(d)` | `5s` | How frequently the leader evaluates handler assignment rebalancing. |
 | `WithDispatcherStrategy(strategy)` | `poll` | Wakeup strategy: `DispatcherStrategyPoll` or `DispatcherStrategyNotify`. |
 | `WithNotifyConnectionString(connStr)` | empty | Dedicated PostgreSQL connection string for `LISTEN`/`NOTIFY`. |
 | `WithNotifyChannel(channel)` | empty | Notification channel for notify-based dispatching. |
 | `WithLeaderStrategy(strategy)` | `advisory` | Leader coordination: `LeaderStrategyAdvisory` or `LeaderStrategyLease`. |
 | `WithLeaderLeasesTable(name)` | `consumer_leader_leases` | Lease table name for lease-based leader election. |
 | `WithInstancesTable(name)` | `consumer_instances` | Instance registration table name. |
-| `WithAssignmentsTable(name)` | `consumer_assignments` | Projection assignment table name. |
+| `WithAssignmentsTable(name)` | `consumer_assignments` | Handler assignment table name. |
 | `WithCheckpointsTable(name)` | `consumer_checkpoints` | Checkpoint tracking table name. |
 | `WithObserver(observer)` | `nil` | Pluggable telemetry and lifecycle listener. |
 | `WithLogger(logger)` | `store.NoOpLogger{}` | Structured logger integration. |
@@ -609,14 +609,14 @@ func (p *WebhookProjection) Handle(ctx context.Context, event store.PersistedEve
 
 Both functions wrap the original error, preserving `errors.Is` and `errors.As` inspection across error chains.
 
-### Per-projection failure policies
+### Per-handler failure policies
 
-When a handler returns an **unclassified** error, the daemon consults the projection's `FailurePolicy`. Each projection shape gets a sensible default:
+When a handler returns an **unclassified** error, the daemon consults the handler's `FailurePolicy`. Each handler shape gets a sensible default:
 
-- **Transactional projections (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
-- **Detached projections (`DetachedProjection`, `DetachedBatchProjection`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
+- **Transactional handlers (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
+- **Detached handlers (`DetachedProjection`, `DetachedBatchProjection`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
 
-You can override the default policy for any projection at registration time:
+You can override the default policy for any handler at registration time:
 
 ```go
 _ = registry.Add(
@@ -629,9 +629,9 @@ _ = registry.Add(
 | Failure Scenario | Daemon Behavior |
 | :--- | :--- |
 | `failure.Retryable(err)` or context deadline/cancellation | Back off up to `MaxPollInterval`, retry the batch, emit `OnHandlerDegraded` (never fatal). |
-| `failure.Permanent(err)` (no poison handler) | Stop the affected projection and emit `OnHandlerDegraded`; all other projections and leadership continue running. |
+| `failure.Permanent(err)` (no poison handler) | Stop the affected handler and emit `OnHandlerDegraded`; all other handlers and leadership continue running. |
 | `failure.Permanent(err)` (poison handler returns `nil`) | Record the batch via the poison handler, advance the checkpoint past the batch, emit `OnPoisonBatchSkipped`, and continue. |
-| `failure.Permanent(err)` (poison handler returns an error) | Stop the affected projection without advancing the checkpoint. |
+| `failure.Permanent(err)` (poison handler returns an error) | Stop the affected handler without advancing the checkpoint. |
 | Unclassified error + `FailurePolicyFailFast` | Retry up to `MaxConsecutiveFailures`, then stop the daemon with `ErrConsecutiveFailures`. |
 | Unclassified error + `FailurePolicyRetry` | Treated identically to `failure.Retryable(err)`. |
 
@@ -759,7 +759,7 @@ func (p *PrometheusObserver) OnPoisonBatchSkipped(_ context.Context, stats consu
 
 ## Dispatcher strategy
 
-The dispatcher detects when new events are committed so projection loops wake up immediately without waiting for their idle polling interval.
+The dispatcher detects when new events are committed so handler loops wake up immediately without waiting for their idle polling interval.
 
 ### Poll dispatcher
 

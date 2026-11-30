@@ -105,11 +105,11 @@ func TestIntegration_Observer_FullLifecycle(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("projection-observer-lifecycle", "projector-1", nil)
+	projection := newTestProjection("projection-observer-lifecycle", "consumer-1", nil)
 	observer := &testIntegrationObserver{}
 
-	projector := startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(), consumerpkg.WithObserver(observer))...,
+	consumer := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(), consumerpkg.WithObserver(observer))...,
 	)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -155,15 +155,15 @@ func TestIntegration_Observer_FullLifecycle(t *testing.T) {
 		if len(heartbeats) == 0 {
 			return fmt.Errorf("expected heartbeats in observer")
 		}
-		if heartbeats[0].InstanceID != projector.daemon.ID() {
-			return fmt.Errorf("heartbeat InstanceID = %v, want %v", heartbeats[0].InstanceID, projector.daemon.ID())
+		if heartbeats[0].InstanceID != consumer.daemon.ID() {
+			return fmt.Errorf("heartbeat InstanceID = %v, want %v", heartbeats[0].InstanceID, consumer.daemon.ID())
 		}
 		rebalances := observer.Rebalances()
 		if len(rebalances) == 0 {
 			return fmt.Errorf("expected rebalances in observer")
 		}
-		if rebalances[0][projection.Name()] != projector.daemon.ID() {
-			return fmt.Errorf("rebalance mapping for %s = %v, want %v", projection.Name(), rebalances[0][projection.Name()], projector.daemon.ID())
+		if rebalances[0][projection.Name()] != consumer.daemon.ID() {
+			return fmt.Errorf("rebalance mapping for %s = %v, want %v", projection.Name(), rebalances[0][projection.Name()], consumer.daemon.ID())
 		}
 		return nil
 	})
@@ -176,15 +176,15 @@ func TestIntegration_Observer_BacklogCatchupLag(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	// Seed 60 events prior to starting projector
+	// Seed 60 events prior to starting consumer
 	appended := appendTestEvents(t, controlDB, eventStore, 60, "Invoice")
 	latest := cursorOf(appended)
 
-	projection := newTestProjection("projection-observer-lag", "projector-1", nil)
+	projection := newTestProjection("projection-observer-lag", "consumer-1", nil)
 	observer := &testIntegrationObserver{}
 
-	_ = startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(),
+	_ = startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(),
 			consumerpkg.WithBatchSize(20),
 			consumerpkg.WithObserver(observer),
 		)...,
@@ -237,11 +237,11 @@ func TestIntegration_Observer_TransactionIDsAndHeadLag(t *testing.T) {
 	secondTx := appendTestEvents(t, controlDB, eventStore, 3, "Order")
 	latest := cursorOf(secondTx)
 
-	projection := newTestProjection("projection-observer-xid", "projector-1", nil)
+	projection := newTestProjection("projection-observer-xid", "consumer-1", nil)
 	observer := &testIntegrationObserver{}
 
-	harness := startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(),
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(),
 			consumerpkg.WithBatchSize(3),
 			consumerpkg.WithObserver(observer),
 		)...,
@@ -300,11 +300,11 @@ func TestIntegration_Observer_BatchFailureAndRecovery(t *testing.T) {
 	defer cleanupTables(t, controlDB)
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	projection := newTestProjection("projection-observer-retry", "projector-1", nil)
+	projection := newTestProjection("projection-observer-retry", "consumer-1", nil)
 	observer := &testIntegrationObserver{}
 
-	_ = startTestProjector(t, "projector-1", []*testProjection{projection},
-		append(defaultProjectorOptions(), consumerpkg.WithObserver(observer))...,
+	_ = startTestConsumer(t, "consumer-1", []*testProjection{projection},
+		append(defaultConsumerOptions(), consumerpkg.WithObserver(observer))...,
 	)
 
 	appended := appendTestEvents(t, controlDB, eventStore, 3, "Customer")

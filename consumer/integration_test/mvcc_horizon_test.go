@@ -92,8 +92,8 @@ func TestMVCC_ConcurrentOpenWriteAndRollback_AllShapes(t *testing.T) {
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 
-	txEvent := newTestProjection("mvcc-tx-event", "projector-1", nil)
-	txBatch := &batchTestProjection{name: "mvcc-tx-batch", instanceLabel: "projector-1"}
+	txEvent := newTestProjection("mvcc-tx-event", "consumer-1", nil)
+	txBatch := &batchTestProjection{name: "mvcc-tx-batch", instanceLabel: "consumer-1"}
 	detEvent := &scriptedDetachedProjection{name: "mvcc-det-event", entered: make(chan struct{}, 64)}
 	detBatch := &scriptedDetachedBatchProjection{name: "mvcc-det-batch"}
 
@@ -111,12 +111,12 @@ func TestMVCC_ConcurrentOpenWriteAndRollback_AllShapes(t *testing.T) {
 		t.Fatalf("register detached batch projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithPollInterval(50*time.Millisecond),
 		consumerpkg.WithMaxPollInterval(50*time.Millisecond),
 		consumerpkg.WithDispatcherInterval(25*time.Millisecond),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		assignments := getAssignments(t, controlDB)
@@ -250,9 +250,9 @@ func TestMVCC_InvertedSequenceAndXID_BothDeliveredExactlyOnce(t *testing.T) {
 		t.Fatalf("expected posA (%d) > posB (%d)", eventA.GlobalPosition, eventB.GlobalPosition)
 	}
 
-	projection := newTestProjection("inverted-xid-pos", "projector-1", nil)
-	options := append(defaultProjectorOptions(), consumerpkg.WithBatchSize(1))
-	harness := startTestProjector(t, "projector-1", []*testProjection{projection}, options...)
+	projection := newTestProjection("inverted-xid-pos", "consumer-1", nil)
+	options := append(defaultConsumerOptions(), consumerpkg.WithBatchSize(1))
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{projection}, options...)
 
 	wantFinal := cursorOfEvent(eventB)
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -290,7 +290,7 @@ func TestMVCC_MidTransactionBatchSplitAndRestartRecovery(t *testing.T) {
 	const projName = "split-tx-recovery"
 	pauseProj := &splitPauseTxProjection{
 		name:       projName,
-		label:      "projector-1",
+		label:      "consumer-1",
 		pauseAtPos: appended[2].GlobalPosition,
 		paused:     make(chan struct{}),
 		release:    make(chan struct{}),
@@ -302,11 +302,11 @@ func TestMVCC_MidTransactionBatchSplitAndRestartRecovery(t *testing.T) {
 		t.Fatalf("register split projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithBatchSize(2),
 		consumerpkg.WithShutdownTimeout(time.Second),
 	)
-	harness1 := startTestProjectorFromRegistry(t, "projector-1", registry1, 8, options...)
+	harness1 := startTestConsumerFromRegistry(t, "consumer-1", registry1, 8, options...)
 
 	select {
 	case <-pauseProj.paused:
@@ -332,9 +332,9 @@ func TestMVCC_MidTransactionBatchSplitAndRestartRecovery(t *testing.T) {
 	}
 
 	obs2 := &testIntegrationObserver{}
-	resumedProj := newTestProjection(projName, "projector-2", nil)
+	resumedProj := newTestProjection(projName, "consumer-2", nil)
 	opts2 := append(append([]consumerpkg.Option(nil), options...), consumerpkg.WithObserver(obs2))
-	harness2 := startTestProjector(t, "projector-2", []*testProjection{resumedProj}, opts2...)
+	harness2 := startTestConsumer(t, "consumer-2", []*testProjection{resumedProj}, opts2...)
 	finalCursor := cursorOfEvent(appended[4])
 
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -407,8 +407,8 @@ func TestMVCC_SavepointRollbackAndNestedTx(t *testing.T) {
 
 	r4 := appendTestEvents(t, controlDB, eventStore, 1, "Order")
 
-	projection := newTestProjection("savepoint-projection", "projector-1", nil)
-	harness := startTestProjector(t, "projector-1", []*testProjection{projection}, defaultProjectorOptions()...)
+	projection := newTestProjection("savepoint-projection", "consumer-1", nil)
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{projection}, defaultConsumerOptions()...)
 
 	wantFinal := cursorOfEvent(r4[0])
 	waitForErr(t, defaultWaitTimeout, func() error {
@@ -481,12 +481,12 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 	det2B := &scriptedDetachedProjection{name: detEvent2Name, entered: make(chan struct{}, 256)}
 	detBB := &scriptedDetachedBatchProjection{name: detBatchName}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease),
 		consumerpkg.WithBatchSize(7),
 	)
-	daemon1 := startTestProjectorFromRegistry(t, "chaos-1", makeRegistry("chaos-1", det1A, det2A, detBA), 8, options...)
-	daemon2 := startTestProjectorFromRegistry(t, "chaos-2", makeRegistry("chaos-2", det1B, det2B, detBB), 8, options...)
+	daemon1 := startTestConsumerFromRegistry(t, "chaos-1", makeRegistry("chaos-1", det1A, det2A, detBA), 8, options...)
+	daemon2 := startTestConsumerFromRegistry(t, "chaos-2", makeRegistry("chaos-2", det1B, det2B, detBB), 8, options...)
 
 	ctx := context.Background()
 	contendedStreamID := uuid.NewString()
@@ -697,7 +697,7 @@ func TestMVCC_PgBouncerTransactionPoolingSimulation(t *testing.T) {
 	defer bouncerPool.Close()
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyLease),
 		consumerpkg.WithDispatcherStrategy(consumerpkg.DispatcherStrategyPoll),
 	)
@@ -713,8 +713,8 @@ func TestMVCC_PgBouncerTransactionPoolingSimulation(t *testing.T) {
 		return r
 	}
 
-	daemon1 := startTestProjectorWithPool(t, "pgb-1", bouncerPool, makeReg("pgb-1"), options...)
-	daemon2 := startTestProjectorWithPool(t, "pgb-2", bouncerPool, makeReg("pgb-2"), options...)
+	daemon1 := startTestConsumerWithPool(t, "pgb-1", bouncerPool, makeReg("pgb-1"), options...)
+	daemon2 := startTestConsumerWithPool(t, "pgb-2", bouncerPool, makeReg("pgb-2"), options...)
 
 	firstBatch := appendTestEvents(t, controlDB, eventStore, 4, "Order")
 	held := beginControlledAppend(t, controlDB, eventStore, testEventBatch{StreamType: "Order", Count: 1})
@@ -760,9 +760,9 @@ func TestMVCC_DispatcherWakesOnBlockerRollback(t *testing.T) {
 		defer cleanupTables(t, controlDB)
 
 		eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-		projection := newTestProjection("wake-poll-rollback", "projector-1", nil)
-		harness := startTestProjector(t, "projector-1", []*testProjection{projection},
-			append(defaultProjectorOptions(),
+		projection := newTestProjection("wake-poll-rollback", "consumer-1", nil)
+		harness := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+			append(defaultConsumerOptions(),
 				consumerpkg.WithDispatcherStrategy(consumerpkg.DispatcherStrategyPoll),
 				consumerpkg.WithPollInterval(10*time.Second),
 				consumerpkg.WithMaxPollInterval(10*time.Second),
@@ -815,9 +815,9 @@ func TestMVCC_DispatcherWakesOnBlockerRollback(t *testing.T) {
 
 		const notifyChannel = "mvcc_rollback_events"
 		eventStore := storepostgres.NewStore(storepostgres.NewStoreConfig(storepostgres.WithNotifyChannel(notifyChannel)))
-		projection := newTestProjection("wake-notify-rollback", "projector-1", nil)
-		harness := startTestProjector(t, "projector-1", []*testProjection{projection},
-			append(defaultProjectorOptions(),
+		projection := newTestProjection("wake-notify-rollback", "consumer-1", nil)
+		harness := startTestConsumer(t, "consumer-1", []*testProjection{projection},
+			append(defaultConsumerOptions(),
 				consumerpkg.WithDispatcherStrategy(consumerpkg.DispatcherStrategyNotify),
 				consumerpkg.WithNotifyConnectionString(controlDB.Config().ConnString()),
 				consumerpkg.WithNotifyChannel(notifyChannel),
@@ -885,13 +885,13 @@ func TestMVCC_DetachedContentionAndPhaseTimeouts(t *testing.T) {
 		t.Fatalf("register detached projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(),
+	options := append(defaultConsumerOptions(),
 		consumerpkg.WithMaxConsecutiveFailures(0),
 		consumerpkg.WithDetachedApplyTimeout(150*time.Millisecond),
 		consumerpkg.WithCheckpointTimeout(time.Second),
 		consumerpkg.WithPollInterval(50*time.Millisecond),
 	)
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	held := beginControlledAppend(t, controlDB, eventStore, testEventBatch{StreamType: "Product", Count: 1})
 	committed := appendTestEvents(t, controlDB, eventStore, 2, "Product")
@@ -1036,11 +1036,11 @@ WHERE table_schema = current_schema() AND table_name = 'projection_gap_skips'
 	afterUpgrade := appendTestEvents(t, controlDB, eventStore, 2, "Order")
 	finalCursor := cursorOf(afterUpgrade)
 
-	pZero := newTestProjection("upgrade-zero", "projector-1", nil)
-	pLegacy := newTestProjection("upgrade-legacy-xid0", "projector-1", nil)
-	pLive := newTestProjection("upgrade-live-xid", "projector-1", nil)
+	pZero := newTestProjection("upgrade-zero", "consumer-1", nil)
+	pLegacy := newTestProjection("upgrade-legacy-xid0", "consumer-1", nil)
+	pLive := newTestProjection("upgrade-live-xid", "consumer-1", nil)
 
-	harness := startTestProjector(t, "projector-1", []*testProjection{pZero, pLegacy, pLive}, defaultProjectorOptions()...)
+	harness := startTestConsumer(t, "consumer-1", []*testProjection{pZero, pLegacy, pLive}, defaultConsumerOptions()...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		for _, p := range []*testProjection{pZero, pLegacy, pLive} {

@@ -37,8 +37,8 @@ func TestFailurePolicy_RetryableFailureIsNotFatal(t *testing.T) {
 		t.Fatalf("register projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithObserver(observer))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithObserver(observer))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		if len(observer.Degraded()) < 2 {
@@ -75,7 +75,7 @@ func TestFailurePolicy_PermanentStopsProjectionButKeepsDaemonAlive(t *testing.T)
 
 	poisoned := &scriptedDetachedProjection{name: "permanent-policy", entered: make(chan struct{}, 64)}
 	poisoned.failEveryEvent(consumerfailure.Permanent(errors.New("schema mismatch")))
-	healthy := newTestProjection("healthy-policy", "projector-1", []string{"Order"})
+	healthy := newTestProjection("healthy-policy", "consumer-1", []string{"Order"})
 
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddDetachedProjection(poisoned, consumerpkg.OnStreamTypes("Order")); err != nil {
@@ -85,7 +85,7 @@ func TestFailurePolicy_PermanentStopsProjectionButKeepsDaemonAlive(t *testing.T)
 		t.Fatalf("register healthy projection: %v", err)
 	}
 
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, defaultProjectorOptions()...)
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, defaultConsumerOptions()...)
 
 	first := appendTestEvents(t, controlDB, eventStore, 2, "Order")
 
@@ -152,8 +152,8 @@ func TestFailurePolicy_PoisonHandlerSkipsBatchAndAdvancesCheckpoint(t *testing.T
 		t.Fatalf("register projection: %v", err)
 	}
 
-	options := append(defaultProjectorOptions(), consumerpkg.WithObserver(observer))
-	harness := startTestProjectorFromRegistry(t, "projector-1", registry, 8, options...)
+	options := append(defaultConsumerOptions(), consumerpkg.WithObserver(observer))
+	harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
 
 	waitForErr(t, defaultWaitTimeout, func() error {
 		mu.Lock()

@@ -1,11 +1,11 @@
-// Package failure classifies projection errors so the daemon can decide whether
-// to back off and retry or to stop the affected projection.
+// Package failure classifies handler errors so the daemon can decide whether
+// to back off and retry or to stop the affected handler.
 //
-// A handler that hits a transient read-model failure (a network error, a rate
+// A handler that hits a transient destination failure (a network error, a rate
 // limit, a 5xx response) should return failure.Retryable(err). A handler that
 // knows retrying cannot help (a schema mismatch, a malformed document) should
 // return failure.Permanent(err). Any other error is unclassified and follows the
-// projection's configured failure policy.
+// handler's configured failure policy.
 //
 // Use errors.Is or errors.As to inspect classification; both unwrap through
 // fmt.Errorf("%w") wrapping, so the daemon and tests do not need to know how the
@@ -31,7 +31,7 @@ func (e *classifiedError) Error() string { return e.err.Error() }
 
 func (e *classifiedError) Unwrap() error { return e.err }
 
-// Retryable marks err as a transient failure of the read model. The daemon backs
+// Retryable marks err as a transient failure of the destination. The daemon backs
 // off and retries the batch; a retryable failure is never treated as fatal.
 // Retryable(nil) returns nil.
 func Retryable(err error) error {
@@ -43,8 +43,8 @@ func Retryable(err error) error {
 }
 
 // Permanent marks err as a failure that retrying cannot fix. By default the
-// daemon stops the affected projection; if a poison handler is registered, it can
-// record the batch and let the projection advance past it. Permanent(nil)
+// daemon stops the affected handler; if a poison handler is registered, it can
+// record the batch and let the handler advance past it. Permanent(nil)
 // returns nil.
 func Permanent(err error) error {
 	if err == nil {

@@ -46,7 +46,7 @@ func EnsureHandlersRegistered(ctx context.Context, db DB, table string, handlerN
 	return nil
 }
 
-// GetAssignments returns all projection assignments.
+// GetAssignments returns all handler assignments.
 func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignment, error) {
 	table = resolveTableName(table, DefaultAssignmentsTable)
 
@@ -87,7 +87,7 @@ func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignme
 	return assignments, nil
 }
 
-// SetAssignments atomically updates instance_id for the given projection-to-instance mapping.
+// SetAssignments atomically updates instance_id for the given handler-to-instance mapping.
 // This should be called within a transaction by the leader during rebalancing.
 func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments map[string]uuid.UUID) error {
 	if len(assignments) == 0 {

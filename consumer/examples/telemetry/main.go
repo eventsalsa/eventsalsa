@@ -63,7 +63,7 @@ func (l *LoggingObserver) OnHeartbeat(ctx context.Context, stats consumer.Daemon
 }
 
 func (l *LoggingObserver) OnHandlerDegraded(ctx context.Context, stats consumer.DegradedStats) {
-	l.logger.WarnContext(ctx, "projection degraded",
+	l.logger.WarnContext(ctx, "handler degraded",
 		"handler", stats.HandlerName,
 		"consecutive_failures", stats.ConsecutiveFailures,
 		"first_failure_at", stats.FirstFailureAt,
@@ -150,7 +150,7 @@ func run() int {
 
 	registry := consumer.NewRegistry()
 	if err := registry.Add(&ExampleProjection{}, consumer.OnStreamTypes("Order")); err != nil {
-		slog.Error("failed to register projection", "error", err)
+		slog.Error("failed to register handler", "error", err)
 		return 1
 	}
 

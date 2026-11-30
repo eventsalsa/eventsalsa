@@ -56,7 +56,7 @@ The module intentionally favors simple, database-native coordination:
 .
 ├── cmd/migrate-gen/         # Stable CLI for generating consumer infrastructure migrations
 ├── daemon.go / config.go    # Consumer Daemon and configuration
-├── projection.go            # Transactional and detached handler interfaces
+├── handler.go               # Transactional and detached handler interfaces
 ├── registry.go              # Handler registry builder and registration filters
 ├── applier.go               # Handler-shape adapters and internal filter wrapper
 ├── dispatcher/              # PollDispatcher and NotifyDispatcher
@@ -186,7 +186,7 @@ daemon := consumer.New(db, eventStore, registry,
 | Option | Description | Default |
 | --- | --- | --- |
 | `WithBatchSize(n int)` | Maximum size of the probed/handled batch window | `100` |
-| `WithPollInterval(d time.Duration)` | Base projection poll interval | `1s` |
+| `WithPollInterval(d time.Duration)` | Base handler poll interval | `1s` |
 | `WithMaxPollInterval(d time.Duration)` | Maximum adaptive poll backoff | `30s` |
 | `WithDispatcherInterval(d time.Duration)` | Poll dispatcher interval | `200ms` |
 | `WithHeartbeatInterval(d time.Duration)` | Instance heartbeat interval | `5s` |
@@ -194,10 +194,10 @@ daemon := consumer.New(db, eventStore, registry,
 | `WithRebalanceInterval(d time.Duration)` | Leader rebalance check interval | `5s` |
 | `WithBatchPause(d time.Duration)` | Pause between consecutive full batches during catch-up | `200ms` |
 | `WithBatchTimeout(d time.Duration)` | Maximum duration for a single batch processing cycle: the MVCC probe and the detached external apply | `30s` |
-| `WithDetachedApplyTimeout(d time.Duration)` | Maximum duration of the external apply for a detached projection; the effective budget is `min(BatchTimeout, DetachedApplyTimeout)` | `30s` |
+| `WithDetachedApplyTimeout(d time.Duration)` | Maximum duration of the external apply for a detached handler; the effective budget is `min(BatchTimeout, DetachedApplyTimeout)` | `30s` |
 | `WithCheckpointTimeout(d time.Duration)` | Maximum duration of the post-apply detached checkpoint phase, independent of `BatchTimeout` | `5s` |
 | `WithShutdownTimeout(d time.Duration)` | Maximum duration to wait for graceful daemon shutdown | `5s` |
-| `WithMaxConsecutiveFailures(n int)` | Maximum consecutive unclassified failures before a `FailurePolicyFailFast` projection triggers fatal shutdown | `5` |
+| `WithMaxConsecutiveFailures(n int)` | Maximum consecutive unclassified failures before a `FailurePolicyFailFast` handler triggers fatal shutdown | `5` |
 | `WithLogger(l store.Logger)` | Custom logger implementation | `store.NoOpLogger{}` |
 | `WithInstancesTable(name string)` | Override instance registration table name | `consumer_instances` |
 | `WithAssignmentsTable(name string)` | Override assignment table name | `consumer_assignments` |
@@ -223,7 +223,7 @@ daemon := consumer.New(db, eventStore, registry,
 
 #### Poll dispatcher
 
-`consumer.DispatcherStrategyPoll` periodically checks the committed head cursor (`store.HeadReader.GetHead`) and wakes projections when it advances.
+`consumer.DispatcherStrategyPoll` periodically checks the committed head cursor (`store.HeadReader.GetHead`) and wakes handlers when it advances.
 
 Use it when:
 
@@ -237,14 +237,14 @@ Use it when:
 
 Use it when:
 
-- you want lower event-to-projection latency
+- you want lower event-to-consumer latency
 - your store append path emits PostgreSQL notifications
 - you can provide a dedicated notification connection string
 
 When you use notify mode, configure both sides to use the same channel:
 
 - the **store** appends events and emits `NOTIFY`
-- the **consumer** listens on that channel and wakes assigned projections
+- the **consumer** listens on that channel and wakes assigned handlers
 
 Example:
 
@@ -357,7 +357,7 @@ A detached batch cycle can therefore take up to `BatchTimeout + CheckpointTimeou
 
 ### Failure policy
 
-Projection failures are classified so the daemon can decide whether to keep going. Classify an error at the failure site with the `failure` package:
+Handler failures are classified so the daemon can decide whether to keep going. Classify an error at the failure site with the `failure` package:
 
 ```go
 import consumerfailure "eventsalsa.dev/consumer/failure"
@@ -373,12 +373,12 @@ func (p *ProductProjection) Handle(ctx context.Context, event store.PersistedEve
 }
 ```
 
-`Retryable` and `Permanent` wrap the original error, so `errors.Is` and `errors.As` still reach the cause. A classified error always takes precedence over the projection's failure policy.
+`Retryable` and `Permanent` wrap the original error, so `errors.Is` and `errors.As` still reach the cause. A classified error always takes precedence over the handler's failure policy.
 
-Unclassified errors follow the projection's `FailurePolicy`, which defaults by shape:
+Unclassified errors follow the handler's `FailurePolicy`, which defaults by shape:
 
-- transactional projections (same-database read model): `FailurePolicyFailFast`, the historical behavior
-- detached projections (remote read model): `FailurePolicyRetry`
+- transactional handlers (same-database read model): `FailurePolicyFailFast`, the historical behavior
+- detached handlers (external destination): `FailurePolicyRetry`
 
 Override it at registration:
 
@@ -389,20 +389,20 @@ _ = registry.AddDetachedProjection(projection, consumer.WithFailurePolicy(consum
 | Situation | Daemon behavior |
 | --- | --- |
 | `failure.Retryable(err)`, or a context deadline or cancellation | Back off up to `MaxPollInterval`, retry the batch, never fatal, report `OnHandlerDegraded` |
-| `failure.Permanent(err)`, no poison handler | Stop that projection and report `OnHandlerDegraded`; the daemon, its other projections, and its leadership keep running |
+| `failure.Permanent(err)`, no poison handler | Stop that handler and report `OnHandlerDegraded`; the daemon, its other handlers, and its leadership keep running |
 | `failure.Permanent(err)` with a poison handler returning `nil` | Skip the whole batch, advance the checkpoint past it, report `OnPoisonBatchSkipped`, continue |
-| `failure.Permanent(err)` with a poison handler returning an error | Stop that projection |
+| `failure.Permanent(err)` with a poison handler returning an error | Stop that handler |
 | Unclassified, `FailurePolicyFailFast` | `ErrConsecutiveFailures` after `MaxConsecutiveFailures`; `Start` returns the error |
 | Unclassified, `FailurePolicyRetry` | Same as retryable |
 
-A stopped projection stays stopped for the lifetime of the daemon; fix the cause and restart.
+A stopped handler stays stopped for the lifetime of the daemon; fix the cause and restart.
 
 #### Poison handler and dead letters
 
 ```go
 _ = registry.AddDetachedProjection(projection, consumer.WithPoisonHandler(
-    func(ctx context.Context, projectionName string, events []store.PersistedEvent, cause error) error {
-        return myDLQ.Record(ctx, projectionName, events, cause)
+    func(ctx context.Context, handlerName string, events []store.PersistedEvent, cause error) error {
+        return myDLQ.Record(ctx, handlerName, events, cause)
     },
 ))
 ```
@@ -614,8 +614,8 @@ type Observer interface {
 
 - **`BatchStats`**: contains batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), a `Detached` flag, and error status (`Error`).
 - **`DaemonStats`**: contains instance UUID (`InstanceID`) and leadership status (`IsLeader`).
-- **`DegradedStats`**: contains the projection name, the time of the first failure in the current run (`FirstFailureAt`), the consecutive failure count, and the last error, reported for failures that do not stop the daemon.
-- **`PoisonBatchStats`**: contains the projection name, the checkpoint cursor target the batch was skipped to (`TargetTransactionID`, `TargetPosition`), the event count, and the cause, reported after a poison handler records a batch.
+- **`DegradedStats`**: contains the handler name (`HandlerName`), the time of the first failure in the current run (`FirstFailureAt`), the consecutive failure count, and the last error, reported for failures that do not stop the daemon.
+- **`PoisonBatchStats`**: contains the handler name (`HandlerName`), the checkpoint cursor target the batch was skipped to (`TargetTransactionID`, `TargetPosition`), the event count, and the cause, reported after a poison handler records a batch.
 
 ### Convenience utilities
 

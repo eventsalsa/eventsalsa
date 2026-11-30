@@ -32,7 +32,7 @@ var (
 	ErrAlreadyRunning = errors.New("dispatcher already running")
 )
 
-// Dispatcher detects new events and broadcasts wakeup signals to projection goroutines.
+// Dispatcher detects new events and broadcasts wakeup signals to handler goroutines.
 // Implementations must be safe for concurrent use.
 type Dispatcher interface {
 	// Start begins the dispatcher's detection loop. Blocks until ctx is canceled.

@@ -93,7 +93,7 @@ func WithBatchSize(n int) Option {
 	}
 }
 
-// WithPollInterval sets the base interval between projection polls.
+// WithPollInterval sets the base interval between handler polls.
 func WithPollInterval(d time.Duration) Option {
 	return func(c *Config) {
 		c.PollInterval = d
@@ -130,7 +130,7 @@ func WithHeartbeatTimeout(d time.Duration) Option {
 	}
 }
 
-// WithRebalanceInterval sets how often the leader checks whether projection
+// WithRebalanceInterval sets how often the leader checks whether handler
 // assignments need to be recalculated.
 func WithRebalanceInterval(d time.Duration) Option {
 	return func(c *Config) {
@@ -149,7 +149,7 @@ func WithBatchPause(d time.Duration) Option {
 // If a batch (including DB operations and event handling) exceeds this duration,
 // the context is canceled and the batch is rolled back.
 //
-// For detached projections it bounds the initial batch probe and the external apply.
+// For detached handlers it bounds the initial batch probe and the external apply.
 // The post-apply checkpoint phase has its own budget (WithCheckpointTimeout), so a
 // detached batch cycle can take up to BatchTimeout plus CheckpointTimeout.
 func WithBatchTimeout(d time.Duration) Option {
@@ -159,7 +159,7 @@ func WithBatchTimeout(d time.Duration) Option {
 }
 
 // WithDetachedApplyTimeout sets the maximum duration of the external apply for a
-// detached projection. It defaults to the same 30s as BatchTimeout, and the
+// detached handler. It defaults to the same 30s as BatchTimeout, and the
 // effective budget is min(BatchTimeout, DetachedApplyTimeout). Lower it to fail
 // a slow destination sooner than the batch deadline.
 //
@@ -188,9 +188,9 @@ func WithShutdownTimeout(d time.Duration) Option {
 	}
 }
 
-// WithMaxConsecutiveFailures sets how many consecutive batch failures a projection
+// WithMaxConsecutiveFailures sets how many consecutive batch failures a handler
 // tolerates before the daemon triggers a fatal shutdown. This prevents the daemon
-// from appearing healthy (heartbeat alive) while projections make no progress.
+// from appearing healthy (heartbeat alive) while handlers make no progress.
 func WithMaxConsecutiveFailures(n int) Option {
 	return func(c *Config) {
 		c.MaxConsecutiveFailures = n

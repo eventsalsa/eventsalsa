@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 
 	pgContainer, err := postgres.Run(ctx,
 		"postgres:16-alpine",
-		postgres.WithDatabase("eventsalsa_projector_test"),
+		postgres.WithDatabase("eventsalsa_consumer_test"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
 		postgres.BasicWaitStrategies(),
@@ -63,7 +63,7 @@ func TestMain(m *testing.M) {
 	_ = os.Setenv("POSTGRES_PORT", port.Port())
 	_ = os.Setenv("POSTGRES_USER", "postgres")
 	_ = os.Setenv("POSTGRES_PASSWORD", "postgres")
-	_ = os.Setenv("POSTGRES_DB", "eventsalsa_projector_test")
+	_ = os.Setenv("POSTGRES_DB", "eventsalsa_consumer_test")
 
 	code := m.Run()
 
@@ -75,9 +75,9 @@ func TestMain(m *testing.M) {
 }
 
 const (
-	testWaitInterval         = 50 * time.Millisecond
-	defaultWaitTimeout       = 12 * time.Second
-	projectorShutdownTimeout = 10 * time.Second
+	testWaitInterval        = 50 * time.Millisecond
+	defaultWaitTimeout      = 12 * time.Second
+	consumerShutdownTimeout = 10 * time.Second
 )
 
 type testEventBatch struct {
@@ -118,7 +118,7 @@ type testProjectionEventRow struct {
 	AttemptNo      int
 }
 
-type testProjectorHarness struct {
+type testConsumerHarness struct {
 	label       string
 	daemon      *consumerpkg.Daemon
 	cancel      context.CancelFunc
@@ -165,7 +165,7 @@ func openTestDBWithAppName(t testing.TB, maxConns int32, appName string) *pgxpoo
 
 	dbName := os.Getenv("POSTGRES_DB")
 	if dbName == "" {
-		dbName = "eventsalsa_projector_test"
+		dbName = "eventsalsa_consumer_test"
 	}
 
 	connStr := fmt.Sprintf(
@@ -246,10 +246,10 @@ DROP TABLE IF EXISTS events CASCADE;
 		t.Fatalf("execute store migration: %v", err)
 	}
 
-	projectorSQL := generateProjectorSQL(t, tmpDir)
+	consumerSQL := generateConsumerSQL(t, tmpDir)
 
-	if _, err := db.Exec(ctx, string(projectorSQL)); err != nil {
-		t.Fatalf("execute projector migration: %v", err)
+	if _, err := db.Exec(ctx, string(consumerSQL)); err != nil {
+		t.Fatalf("execute consumer migration: %v", err)
 	}
 
 	_, err = db.Exec(ctx, `
@@ -538,7 +538,7 @@ func (c *testProjection) ProcessedCount() int {
 	return len(c.processedEvents)
 }
 
-func startTestProjector(t *testing.T, label string, projections []*testProjection, opts ...consumerpkg.Option) *testProjectorHarness {
+func startTestConsumer(t *testing.T, label string, projections []*testProjection, opts ...consumerpkg.Option) *testConsumerHarness {
 	t.Helper()
 
 	registry := consumerpkg.NewRegistry()
@@ -554,16 +554,16 @@ func startTestProjector(t *testing.T, label string, projections []*testProjectio
 		}
 	}
 
-	return startTestProjectorFromRegistry(t, label, registry, 8, opts...)
+	return startTestConsumerFromRegistry(t, label, registry, 8, opts...)
 }
 
-func startTestProjectorFromRegistry(
+func startTestConsumerFromRegistry(
 	t *testing.T,
 	label string,
 	registry *consumerpkg.Registry,
 	maxConns int32,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
 	db := openTestDBWithMaxConns(t, maxConns)
@@ -571,31 +571,31 @@ func startTestProjectorFromRegistry(
 		db.Close()
 	})
 
-	return startTestProjectorWithPool(t, label, db, registry, opts...)
+	return startTestConsumerWithPool(t, label, db, registry, opts...)
 }
 
-// startTestProjectorWithProjections starts a daemon from already-built
+// startTestConsumerWithProjections starts a daemon from already-built
 // projections, which is how custom (non-testProjection) handlers are wired.
-func startTestProjectorWithProjections(
+func startTestConsumerWithProjections(
 	t *testing.T,
 	label string,
 	projections []consumerpkg.TxProjection,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
-	return startTestProjectorWithTables(t, label, projections, consumerpostgres.DefaultInstancesTable, opts...)
+	return startTestConsumerWithTables(t, label, projections, consumerpostgres.DefaultInstancesTable, opts...)
 }
 
-// startTestProjectorWithTables is startTestProjectorWithProjections with a
+// startTestConsumerWithTables is startTestConsumerWithProjections with a
 // configurable instances table, for schema-qualified configurations.
-func startTestProjectorWithTables(
+func startTestConsumerWithTables(
 	t *testing.T,
 	label string,
 	projections []consumerpkg.TxProjection,
 	instancesTable string,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
 	db := openTestDBWithMaxConns(t, 8)
@@ -609,36 +609,36 @@ func startTestProjectorWithTables(
 		handlers = append(handlers, projection)
 	}
 
-	return startTestProjectorWithPoolAndTable(t, label, db, consumerpkg.FromHandlers(handlers...), instancesTable, opts...)
+	return startTestConsumerWithPoolAndTable(t, label, db, consumerpkg.FromHandlers(handlers...), instancesTable, opts...)
 }
 
-func startTestProjectorWithPool(
+func startTestConsumerWithPool(
 	t *testing.T,
 	label string,
 	pool consumerpkg.PgxPool,
 	registry *consumerpkg.Registry,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
-	return startTestProjectorWithPoolAndTable(t, label, pool, registry, consumerpostgres.DefaultInstancesTable, opts...)
+	return startTestConsumerWithPoolAndTable(t, label, pool, registry, consumerpostgres.DefaultInstancesTable, opts...)
 }
 
-func startTestProjectorWithPoolAndTable(
+func startTestConsumerWithPoolAndTable(
 	t *testing.T,
 	label string,
 	pool consumerpkg.PgxPool,
 	registry *consumerpkg.Registry,
 	instancesTable string,
 	opts ...consumerpkg.Option,
-) *testProjectorHarness {
+) *testConsumerHarness {
 	t.Helper()
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 
 	daemon := consumerpkg.New(pool, eventStore, registry, opts...)
 	ctx, cancel := context.WithCancel(context.Background())
-	harness := &testProjectorHarness{
+	harness := &testConsumerHarness{
 		label:  label,
 		daemon: daemon,
 		cancel: cancel,
@@ -664,7 +664,7 @@ func startTestProjectorWithPoolAndTable(
 			return err
 		}
 		if count != 1 {
-			return fmt.Errorf("projector %s not registered yet", label)
+			return fmt.Errorf("consumer %s not registered yet", label)
 		}
 		return nil
 	})
@@ -672,7 +672,7 @@ func startTestProjectorWithPoolAndTable(
 	return harness
 }
 
-func (h *testProjectorHarness) stop(tb testing.TB) {
+func (h *testConsumerHarness) stop(tb testing.TB) {
 	tb.Helper()
 
 	h.stopOnce.Do(func() {
@@ -684,17 +684,17 @@ func (h *testProjectorHarness) stop(tb testing.TB) {
 			if h.result != nil && !h.exitChecked &&
 				!errors.Is(h.result, context.Canceled) &&
 				!errors.Is(h.result, consumerpostgres.ErrInstanceRegistrationMissing) {
-				tb.Fatalf("projector %s stopped with error: %v", h.label, h.result)
+				tb.Fatalf("consumer %s stopped with error: %v", h.label, h.result)
 			}
-		case <-time.After(projectorShutdownTimeout):
-			tb.Fatalf("timeout waiting for projector %s to stop", h.label)
+		case <-time.After(consumerShutdownTimeout):
+			tb.Fatalf("timeout waiting for consumer %s to stop", h.label)
 		}
 	})
 }
 
 // awaitExit waits for the daemon to return on its own and hands back the error,
 // so tests can assert fatal shutdown paths.
-func (h *testProjectorHarness) awaitExit(tb testing.TB, timeout time.Duration) error {
+func (h *testConsumerHarness) awaitExit(tb testing.TB, timeout time.Duration) error {
 	tb.Helper()
 
 	h.exitChecked = true
@@ -703,12 +703,12 @@ func (h *testProjectorHarness) awaitExit(tb testing.TB, timeout time.Duration) e
 	case <-h.done:
 		return h.result
 	case <-time.After(timeout):
-		tb.Fatalf("timeout waiting for projector %s to exit", h.label)
+		tb.Fatalf("timeout waiting for consumer %s to exit", h.label)
 		return nil
 	}
 }
 
-func defaultProjectorOptions() []consumerpkg.Option {
+func defaultConsumerOptions() []consumerpkg.Option {
 	return []consumerpkg.Option{
 		consumerpkg.WithBatchSize(50),
 		consumerpkg.WithPollInterval(50 * time.Millisecond),
@@ -927,7 +927,7 @@ ORDER BY handled_by ASC
 	return labels
 }
 
-func countProjectorRows(t testing.TB, db *pgxpool.Pool) int {
+func countInstanceRows(t testing.TB, db *pgxpool.Pool) int {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -935,13 +935,13 @@ func countProjectorRows(t testing.TB, db *pgxpool.Pool) int {
 
 	var count int
 	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM consumer_instances`).Scan(&count); err != nil {
-		t.Fatalf("count projector rows: %v", err)
+		t.Fatalf("count instance rows: %v", err)
 	}
 
 	return count
 }
 
-func projectorRowExists(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID) bool {
+func instanceRowExists(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID) bool {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -955,7 +955,7 @@ func projectorRowExists(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID) bo
 	return count == 1
 }
 
-func insertProjectorRow(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID, heartbeatAt time.Time) {
+func insertInstanceRow(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID, heartbeatAt time.Time) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1007,24 +1007,24 @@ func generateStoreSQL(t testing.TB, outputDir string) []byte {
 	return sqlBytes
 }
 
-func generateProjectorSQL(t testing.TB, outputDir string) []byte {
+func generateConsumerSQL(t testing.TB, outputDir string) []byte {
 	t.Helper()
 
 	config := &consumermigrations.Config{
 		OutputFolder:      outputDir,
-		OutputFilename:    "projector.sql",
+		OutputFilename:    "consumer.sql",
 		InstancesTable:    consumerpostgres.DefaultInstancesTable,
 		AssignmentsTable:  consumerpostgres.DefaultAssignmentsTable,
 		CheckpointsTable:  consumerpostgres.DefaultCheckpointsTable,
 		LeaderLeasesTable: consumerpostgres.DefaultLeaderLeasesTable,
 	}
 	if err := consumermigrations.GeneratePostgres(config); err != nil {
-		t.Fatalf("generate projector migration: %v", err)
+		t.Fatalf("generate consumer migration: %v", err)
 	}
 
 	sqlBytes, err := os.ReadFile(fmt.Sprintf("%s/%s", outputDir, config.OutputFilename))
 	if err != nil {
-		t.Fatalf("read projector migration: %v", err)
+		t.Fatalf("read consumer migration: %v", err)
 	}
 
 	return sqlBytes

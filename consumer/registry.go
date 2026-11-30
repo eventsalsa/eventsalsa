@@ -165,7 +165,7 @@ func (r *Registry) add(name string, a applier, opts ...RegistrationOption) error
 }
 
 // resolveFailurePolicy applies the shape-derived default when the caller did not
-// pick a policy: transactional projections fail fast, detached ones retry.
+// pick a policy: transactional handlers fail fast, detached ones retry.
 func resolveFailurePolicy(cfg registrationConfig, a applier) FailurePolicy {
 	if cfg.policySet {
 		return cfg.policy
