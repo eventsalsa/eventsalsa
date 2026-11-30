@@ -4,9 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
 
@@ -169,5 +175,411 @@ func TestBatchErrorCarriesBatchAndClassification(t *testing.T) {
 	}
 	if !errors.Is(wrapped, inner.cause) {
 		t.Fatal("batchError does not unwrap to its cause")
+	}
+}
+
+type trackingCheckpointPool struct {
+	*stubPgxPool
+}
+
+type trackingCheckpointTx struct {
+	*stubPgxTx
+	pending   store.Cursor
+	hasUpdate bool
+}
+
+//nolint:gocritic // hugeParam: implements PgxPool interface
+func (p *trackingCheckpointPool) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := p.stubPgxPool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	stubTx, ok := tx.(*stubPgxTx)
+	if !ok {
+		return nil, fmt.Errorf("unexpected tx type %T", tx)
+	}
+	return &trackingCheckpointTx{stubPgxTx: stubTx}, nil
+}
+
+func (tx *trackingCheckpointTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	tag, err := tx.stubPgxTx.Exec(ctx, sql, arguments...)
+	if err != nil {
+		return tag, err
+	}
+	if strings.Contains(sql, "INSERT INTO consumer_checkpoints") && len(arguments) == 3 {
+		txIDStr, txOK := arguments[1].(string)
+		pos, posOK := arguments[2].(int64)
+		if !txOK || !posOK {
+			return tag, nil
+		}
+		txID, parseErr := strconv.ParseUint(txIDStr, 10, 64)
+		if parseErr == nil {
+			tx.pending = store.Cursor{TransactionID: txID, GlobalPosition: pos}
+			tx.hasUpdate = true
+		}
+	}
+	return tag, nil
+}
+
+func (tx *trackingCheckpointTx) Commit(ctx context.Context) error {
+	if err := tx.stubPgxTx.Commit(ctx); err != nil {
+		return err
+	}
+	if tx.hasUpdate {
+		tx.state.mu.Lock()
+		if tx.state.checkpoint.Before(tx.pending) {
+			tx.state.checkpoint = tx.pending
+		}
+		tx.state.mu.Unlock()
+	}
+	return nil
+}
+
+type cursorFilteredStore struct {
+	events []store.PersistedEvent
+}
+
+func (s *cursorFilteredStore) ReadEvents(_ context.Context, _ pgx.Tx, after store.Cursor, limit int) ([]store.PersistedEvent, error) {
+	var out []store.PersistedEvent
+	for i := range s.events {
+		ev := s.events[i]
+		if !after.Before(cursorOfEvent(ev)) {
+			continue
+		}
+		out = append(out, ev)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (s *cursorFilteredStore) GetHead(_ context.Context, _ pgx.Tx) (store.Cursor, error) {
+	if len(s.events) == 0 {
+		return store.Cursor{}, nil
+	}
+	return cursorOfEvent(s.events[len(s.events)-1]), nil
+}
+
+type scriptedUnitReactor struct {
+	name string
+	mu   sync.Mutex
+	fn   func(event store.PersistedEvent, attempt int) error
+
+	attempts map[int64]int
+}
+
+func (r *scriptedUnitReactor) Name() string { return r.name }
+
+//nolint:gocritic // hugeParam: implements Reactor contract
+func (r *scriptedUnitReactor) React(_ context.Context, event store.PersistedEvent) error {
+	r.mu.Lock()
+	if r.attempts == nil {
+		r.attempts = make(map[int64]int)
+	}
+	r.attempts[event.GlobalPosition]++
+	attempt := r.attempts[event.GlobalPosition]
+	r.mu.Unlock()
+
+	return r.fn(event, attempt)
+}
+
+func (r *scriptedUnitReactor) AttemptCount(pos int64) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.attempts[pos]
+}
+
+func TestRunHandlerBoundedRetries_ReactorExhaustsToPoisonAndContinues(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+	events := []store.PersistedEvent{
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 2, StreamType: "Order"},
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 3, StreamType: "Order"},
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 4, StreamType: "Order"},
+	}
+	eventStore := &cursorFilteredStore{events: events}
+
+	reactor := &scriptedUnitReactor{
+		name: "reactor-poison",
+		fn: func(event store.PersistedEvent, _ int) error {
+			if event.GlobalPosition == 3 {
+				return failure.Retryable(errors.New("webhook 503"))
+			}
+			return nil
+		},
+	}
+
+	var poisonMu sync.Mutex
+	var poisonEvents [][]store.PersistedEvent
+	observer := &recordingObserver{}
+
+	registry := NewRegistry()
+	if err := registry.AddReactor(
+		reactor,
+		WithMaxRetries(2),
+		WithPoisonHandler(func(_ context.Context, _ string, evs []store.PersistedEvent, _ error) error {
+			poisonMu.Lock()
+			defer poisonMu.Unlock()
+			poisonEvents = append(poisonEvents, append([]store.PersistedEvent(nil), evs...))
+			return nil
+		}),
+	); err != nil {
+		t.Fatalf("AddReactor() error = %v", err)
+	}
+
+	d := &Daemon{
+		id:             instanceID,
+		db:             pool,
+		store:          eventStore,
+		dispatcher:     &testDispatcher{},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		config: Config{
+			BatchSize:       10,
+			PollInterval:    2 * time.Millisecond,
+			MaxPollInterval: 5 * time.Millisecond,
+			BatchPause:      time.Millisecond,
+			Logger:          store.NoOpLogger{},
+			Observer:        observer,
+		},
+	}
+
+	controlCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.runHandler(controlCtx, context.Background(), context.Background(), registry.registrations[0])
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state.mu.Lock()
+		cp := state.checkpoint
+		state.mu.Unlock()
+		if cp.GlobalPosition == 4 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	state.mu.Lock()
+	finalCP := state.checkpoint
+	state.mu.Unlock()
+	if finalCP.GlobalPosition != 4 {
+		t.Fatalf("final checkpoint = %+v, want pos 4", finalCP)
+	}
+
+	if got := reactor.AttemptCount(1); got != 1 {
+		t.Fatalf("pos 1 attempts = %d, want 1 (prefix committed)", got)
+	}
+	if got := reactor.AttemptCount(2); got != 1 {
+		t.Fatalf("pos 2 attempts = %d, want 1 (prefix committed)", got)
+	}
+	if got := reactor.AttemptCount(3); got != 3 {
+		t.Fatalf("pos 3 attempts = %d, want 3 (1 initial + 2 retries)", got)
+	}
+	if got := reactor.AttemptCount(4); got != 1 {
+		t.Fatalf("pos 4 attempts = %d, want 1 after poison skip", got)
+	}
+
+	poisonMu.Lock()
+	if len(poisonEvents) != 1 || len(poisonEvents[0]) != 1 || poisonEvents[0][0].GlobalPosition != 3 {
+		t.Fatalf("poisonEvents = %+v, want single isolated event pos 3", poisonEvents)
+	}
+	poisonMu.Unlock()
+
+	poisonStats := observer.PoisonSkipped()
+	if len(poisonStats) != 1 || !poisonStats[0].IsReactor || poisonStats[0].EventCount != 1 || poisonStats[0].TargetPosition != 3 {
+		t.Fatalf("poisonStats = %+v, want single reactor event pos 3", poisonStats)
+	}
+	degraded := observer.Degraded()
+	if len(degraded) != 2 || !degraded[0].IsReactor || degraded[0].ConsecutiveFailures != 1 || degraded[1].ConsecutiveFailures != 2 {
+		t.Fatalf("degraded = %+v, want 2 degraded retry events before retry 2 exhausted on attempt 3", degraded)
+	}
+	select {
+	case fatalErr := <-d.fatalErrCh:
+		t.Fatalf("unexpected fatal daemon error: %v", fatalErr)
+	default:
+	}
+}
+
+func TestRunHandlerBoundedRetries_ExhaustsDeadlineAndUnclassifiedToStopWithoutPoison(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "deadline exceeded", err: context.DeadlineExceeded},
+		{name: "unclassified error", err: errors.New("bad payload")},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			instanceID := uuid.New()
+			state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+			pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+			events := []store.PersistedEvent{
+				{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+				{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 2, StreamType: "Order"},
+			}
+			eventStore := &cursorFilteredStore{events: events}
+
+			reactor := &scriptedUnitReactor{
+				name: "reactor-stop",
+				fn: func(event store.PersistedEvent, _ int) error {
+					if event.GlobalPosition == 2 {
+						return tc.err
+					}
+					return nil
+				},
+			}
+
+			observer := &recordingObserver{}
+			registry := NewRegistry()
+			if err := registry.AddReactor(reactor, WithMaxRetries(2)); err != nil {
+				t.Fatalf("AddReactor() error = %v", err)
+			}
+
+			d := &Daemon{
+				id:             instanceID,
+				db:             pool,
+				store:          eventStore,
+				dispatcher:     &testDispatcher{},
+				fatalErrCh:     make(chan error, 1),
+				failedHandlers: make(map[string]error),
+				config: Config{
+					BatchSize:       10,
+					PollInterval:    2 * time.Millisecond,
+					MaxPollInterval: 5 * time.Millisecond,
+					BatchPause:      time.Millisecond,
+					Logger:          store.NoOpLogger{},
+					Observer:        observer,
+				},
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.runHandler(context.Background(), context.Background(), context.Background(), registry.registrations[0])
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("runHandler did not stop after exhausting max retries without poison handler")
+			}
+
+			if !d.handlerFailed(reactor.Name()) {
+				t.Fatal("handlerFailed = false, want true so assignment loop does not restart stopped handler")
+			}
+			if got := reactor.AttemptCount(1); got != 1 {
+				t.Fatalf("pos 1 attempts = %d, want 1", got)
+			}
+			if got := reactor.AttemptCount(2); got != 3 {
+				t.Fatalf("pos 2 attempts = %d, want 3 (1 initial + 2 retries)", got)
+			}
+
+			state.mu.Lock()
+			cp := state.checkpoint
+			state.mu.Unlock()
+			if cp.GlobalPosition != 1 {
+				t.Fatalf("checkpoint = %+v, want pos 1 (failing pos 2 must not be skipped without poison handler)", cp)
+			}
+
+			degraded := observer.Degraded()
+			if len(degraded) != 3 || !degraded[2].IsReactor || degraded[2].ConsecutiveFailures != 3 {
+				t.Fatalf("degraded = %+v, want 3 events culminating at ConsecutiveFailures=3", degraded)
+			}
+			select {
+			case fatalErr := <-d.fatalErrCh:
+				t.Fatalf("unexpected fatal daemon error: %v", fatalErr)
+			default:
+			}
+		})
+	}
+}
+
+func TestRunHandlerBoundedRetries_BudgetResetsAfterRecovery(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+	events := []store.PersistedEvent{
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 2, StreamType: "Order"},
+	}
+	eventStore := &cursorFilteredStore{events: events}
+
+	reactor := &scriptedUnitReactor{
+		name: "reactor-reset",
+		fn: func(event store.PersistedEvent, attempt int) error {
+			// Pos 1 fails once and recovers; Pos 2 fails once and recovers.
+			// WithMaxRetries(1) permits 1 retry per event cleanly when budget resets.
+			if attempt == 1 {
+				return errors.New("blip")
+			}
+			return nil
+		},
+	}
+
+	registry := NewRegistry()
+	if err := registry.AddReactor(reactor, WithMaxRetries(1)); err != nil {
+		t.Fatalf("AddReactor() error = %v", err)
+	}
+
+	d := &Daemon{
+		id:             instanceID,
+		db:             pool,
+		store:          eventStore,
+		dispatcher:     &testDispatcher{},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		config: Config{
+			BatchSize:       10,
+			PollInterval:    2 * time.Millisecond,
+			MaxPollInterval: 5 * time.Millisecond,
+			BatchPause:      time.Millisecond,
+			Logger:          store.NoOpLogger{},
+		},
+	}
+
+	controlCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.runHandler(controlCtx, context.Background(), context.Background(), registry.registrations[0])
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state.mu.Lock()
+		cp := state.checkpoint
+		state.mu.Unlock()
+		if cp.GlobalPosition == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if d.handlerFailed(reactor.Name()) {
+		t.Fatal("handlerFailed = true, want recovery on both events via fresh per-event retry budget")
+	}
+	if got := reactor.AttemptCount(1); got != 2 {
+		t.Fatalf("pos 1 attempts = %d, want 2", got)
+	}
+	if got := reactor.AttemptCount(2); got != 2 {
+		t.Fatalf("pos 2 attempts = %d, want 2", got)
 	}
 }

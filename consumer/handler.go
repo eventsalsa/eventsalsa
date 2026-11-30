@@ -96,3 +96,30 @@ type DetachedBatchProjection interface {
 	// visibility horizon. It must honor ctx and return when ctx is done.
 	Handle(ctx context.Context, events []store.PersistedEvent) error
 }
+
+// Reactor is a transaction-free handler that reacts asynchronously to settled
+// events to trigger side effects (webhooks, notifications, external dispatches)
+// or internal follow-up commands.
+//
+// Unlike read-model projections, reactors are not safe to truncate and replay
+// indiscriminately from position 0 unless downstream actions are idempotent. When a
+// mid-batch failure occurs on a Reactor, previously succeeded events in that batch
+// commit their checkpoint prefix before the failing event is retried or handed to
+// a poison handler in isolation.
+//
+// Delivery across crashes between React returning nil and checkpoint persistence
+// remains at-least-once; downstream handlers should still enforce idempotency.
+type Reactor interface {
+	// Name returns the unique name of this reactor for checkpointing and assignment.
+	Name() string
+
+	// React processes a single settled event outside any daemon transaction.
+	//
+	// The daemon bounds React with WithDetachedApplyTimeout and cancels ctx when
+	// the budget runs out, so implementations must return promptly once ctx is
+	// done. Implementations opening their own PostgreSQL transactions (for example
+	// via a downstream command bus) run safely without holding daemon locks.
+	//
+	//nolint:gocritic // hugeParam: intentionally pass by value to enforce immutability
+	React(ctx context.Context, event store.PersistedEvent) error
+}

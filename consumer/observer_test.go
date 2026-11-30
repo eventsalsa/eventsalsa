@@ -245,6 +245,8 @@ func TestMultiObserver_Fanout(t *testing.T) {
 		EventsRead:         10,
 		EventsHandled:      10,
 		Duration:           5 * time.Millisecond,
+		Detached:           true,
+		IsReactor:          true,
 		Error:              nil,
 	}
 	daemonStats := DaemonStats{
@@ -254,6 +256,7 @@ func TestMultiObserver_Fanout(t *testing.T) {
 	degraded := DegradedStats{
 		HandlerName:         "proj_test",
 		ConsecutiveFailures: 1,
+		IsReactor:           true,
 		LastError:           errors.New("transient"),
 	}
 	poison := PoisonBatchStats{
@@ -261,6 +264,7 @@ func TestMultiObserver_Fanout(t *testing.T) {
 		TargetTransactionID: 21,
 		TargetPosition:      21,
 		EventCount:          1,
+		IsReactor:           true,
 		Cause:               errors.New("bad event"),
 	}
 	assignments := map[string]uuid.UUID{

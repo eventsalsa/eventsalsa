@@ -104,13 +104,16 @@ type processedBatch struct {
 	fullWindow      bool
 }
 
-// batchError carries the batch that produced a handler failure so the handler
-// loop can classify it and, for a Permanent failure, hand the events to a poison
-// handler and advance the checkpoint past them.
+// batchError carries the failing events, target cursor, and any prefix cursor
+// already committed during a partial-batch apply so the handler loop can retry
+// or escalate to a poison handler without duplicating completed work.
 type batchError struct {
-	cause  error
-	rows   []store.PersistedEvent
-	target store.Cursor
+	cause         error
+	rows          []store.PersistedEvent
+	target        store.Cursor
+	committed     store.Cursor
+	handledBefore int
+	hasCommitted  bool
 }
 
 func (e *batchError) Error() string { return e.cause.Error() }
@@ -795,69 +798,42 @@ func (d *Daemon) runHandler(
 				return
 			}
 
+			var failedBatch *batchError
+			errors.As(err, &failedBatch)
+			if failedBatch != nil && failedBatch.hasCommitted {
+				// Partial prefix checkpoint moved onto a new failing event; start a fresh retry budget.
+				consecutiveFailures = 0
+				firstFailureAt = time.Time{}
+			}
+
 			if firstFailureAt.IsZero() {
 				firstFailureAt = timeNow()
 			}
 			consecutiveFailures++
 
-			var failedBatch *batchError
-			hasFailedBatch := errors.As(err, &failedBatch)
-
 			retryable := failure.IsRetryable(err) ||
 				errors.Is(err, context.DeadlineExceeded) ||
 				errors.Is(err, context.Canceled)
+			permanent := failure.IsPermanent(err)
+			retriesExhausted := (retryable || entry.policy == FailurePolicyRetry) &&
+				entry.maxRetries > 0 &&
+				consecutiveFailures > entry.maxRetries
 
 			switch {
-			case retryable:
-				logger.Error(controlCtx, "handler batch failed; retrying",
-					"instance_id", d.id, "handler", handlerName,
-					"error", err, "consecutive_failures", consecutiveFailures)
-				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
-				currentPollInterval = nextPollInterval(currentPollInterval, d.config.MaxPollInterval, basePollInterval)
-				delay = currentPollInterval
-
-			case failure.IsPermanent(err):
-				if hasFailedBatch && entry.poison != nil {
-					if poisonErr := entry.poison(controlCtx, handlerName, failedBatch.rows, failedBatch.cause); poisonErr != nil {
-						logger.Error(controlCtx, "poison handler rejected the batch; stopping handler",
-							"instance_id", d.id, "handler", handlerName, "error", poisonErr)
-						d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, poisonErr)
-						d.markHandlerFailed(handlerName, poisonErr)
-						return
-					}
-
-					if skipErr := d.skipPoisonBatch(controlCtx, entry, failedBatch); skipErr != nil {
-						logger.Error(controlCtx, "failed to skip poison batch; stopping handler",
-							"instance_id", d.id, "handler", handlerName, "error", skipErr)
-						d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, skipErr)
-						d.markHandlerFailed(handlerName, skipErr)
-						return
-					}
-
-					logger.Error(controlCtx, "handler skipped a poison batch",
-						"instance_id", d.id, "handler", handlerName,
-						"target_tx_id", failedBatch.target.TransactionID,
-						"target_position", failedBatch.target.GlobalPosition,
-						"event_count", len(failedBatch.rows), "error", failedBatch.cause)
-					d.observePoisonSkipped(controlCtx, handlerName, failedBatch)
-
-					consecutiveFailures = 0
-					firstFailureAt = time.Time{}
-					delay = 0
-					continue
+			case permanent || retriesExhausted:
+				if !d.handleTerminalFailure(controlCtx, entry, firstFailureAt, consecutiveFailures, failedBatch, err, permanent) {
+					return
 				}
 
-				logger.Error(controlCtx, "handler returned a permanent error; stopping handler",
-					"instance_id", d.id, "handler", handlerName, "error", err)
-				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
-				d.markHandlerFailed(handlerName, err)
-				return
+				consecutiveFailures = 0
+				firstFailureAt = time.Time{}
+				delay = 0
 
-			case entry.policy == FailurePolicyRetry:
+			case retryable || entry.policy == FailurePolicyRetry:
 				logger.Error(controlCtx, "handler batch failed; retrying",
 					"instance_id", d.id, "handler", handlerName,
 					"error", err, "consecutive_failures", consecutiveFailures)
-				d.observeDegraded(controlCtx, handlerName, firstFailureAt, consecutiveFailures, err)
+				d.observeDegraded(controlCtx, entry, firstFailureAt, consecutiveFailures, err)
 				currentPollInterval = nextPollInterval(currentPollInterval, d.config.MaxPollInterval, basePollInterval)
 				delay = currentPollInterval
 
@@ -908,6 +884,62 @@ func (d *Daemon) runHandler(
 	}
 }
 
+// handleTerminalFailure resolves a Permanent failure or exhausted retry budget
+// by invoking PoisonHandler (if configured) and skipping the failing batch/event,
+// or stopping only the affected handler. It returns true if the failure was
+// skipped and the loop may continue.
+func (d *Daemon) handleTerminalFailure(
+	ctx context.Context,
+	entry registration,
+	firstFailureAt time.Time,
+	consecutiveFailures int,
+	failedBatch *batchError,
+	err error,
+	permanent bool,
+) bool {
+	logger := d.logger()
+	handlerName := entry.name
+
+	if failedBatch != nil && entry.poison != nil {
+		if poisonErr := entry.poison(ctx, handlerName, failedBatch.rows, failedBatch.cause); poisonErr != nil {
+			logger.Error(ctx, "poison handler rejected the batch; stopping handler",
+				"instance_id", d.id, "handler", handlerName, "error", poisonErr)
+			d.observeDegraded(ctx, entry, firstFailureAt, consecutiveFailures, poisonErr)
+			d.markHandlerFailed(handlerName, poisonErr)
+			return false
+		}
+
+		if skipErr := d.skipPoisonBatch(ctx, entry, failedBatch); skipErr != nil {
+			if errors.Is(skipErr, errOwnershipLost) {
+				logger.Info(ctx, "handler ownership lost; stopping handler", "instance_id", d.id, "handler", handlerName)
+				return false
+			}
+			logger.Error(ctx, "failed to skip poison batch; stopping handler",
+				"instance_id", d.id, "handler", handlerName, "error", skipErr)
+			d.observeDegraded(ctx, entry, firstFailureAt, consecutiveFailures, skipErr)
+			d.markHandlerFailed(handlerName, skipErr)
+			return false
+		}
+
+		logger.Error(ctx, "handler skipped a poison batch",
+			"instance_id", d.id, "handler", handlerName,
+			"target_tx_id", failedBatch.target.TransactionID,
+			"target_position", failedBatch.target.GlobalPosition,
+			"event_count", len(failedBatch.rows), "error", failedBatch.cause)
+		d.observePoisonSkipped(ctx, entry, failedBatch)
+		return true
+	}
+
+	stopMsg := "handler exhausted max retries; stopping handler"
+	if permanent {
+		stopMsg = "handler returned a permanent error; stopping handler"
+	}
+	logger.Error(ctx, stopMsg, "instance_id", d.id, "handler", handlerName, "error", err)
+	d.observeDegraded(ctx, entry, firstFailureAt, consecutiveFailures, err)
+	d.markHandlerFailed(handlerName, err)
+	return false
+}
+
 func (d *Daemon) handlerFailed(name string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -930,29 +962,31 @@ func (d *Daemon) markHandlerFailed(name string, err error) {
 	d.failedHandlers[name] = err
 }
 
-func (d *Daemon) observeDegraded(ctx context.Context, handlerName string, firstFailureAt time.Time, consecutive int, err error) {
+func (d *Daemon) observeDegraded(ctx context.Context, entry registration, firstFailureAt time.Time, consecutive int, err error) {
 	if d.config.Observer == nil {
 		return
 	}
 
 	d.config.Observer.OnHandlerDegraded(ctx, DegradedStats{
-		HandlerName:         handlerName,
+		HandlerName:         entry.name,
 		FirstFailureAt:      firstFailureAt,
 		ConsecutiveFailures: consecutive,
+		IsReactor:           entry.isReactor,
 		LastError:           err,
 	})
 }
 
-func (d *Daemon) observePoisonSkipped(ctx context.Context, handlerName string, failed *batchError) {
+func (d *Daemon) observePoisonSkipped(ctx context.Context, entry registration, failed *batchError) {
 	if d.config.Observer == nil {
 		return
 	}
 
 	d.config.Observer.OnPoisonBatchSkipped(ctx, PoisonBatchStats{
-		HandlerName:         handlerName,
+		HandlerName:         entry.name,
 		TargetTransactionID: failed.target.TransactionID,
 		TargetPosition:      failed.target.GlobalPosition,
 		EventCount:          len(failed.rows),
+		IsReactor:           entry.isReactor,
 		Cause:               failed.cause,
 	})
 }
@@ -1025,6 +1059,7 @@ func (d *Daemon) processBatch(
 				HandlerName: entry.name,
 				Duration:    timeNow().Sub(start),
 				Detached:    !entry.applier.transactional(),
+				IsReactor:   entry.isReactor,
 				Error:       err,
 			})
 		}
@@ -1042,15 +1077,21 @@ func (d *Daemon) processBatch(
 	duration := timeNow().Sub(start)
 	if err != nil {
 		if d.config.Observer != nil {
+			lastCursor := probe.checkpoint
+			handledCount := 0
+			var failedBatch *batchError
+			if errors.As(err, &failedBatch) && failedBatch.hasCommitted {
+				lastCursor = failedBatch.committed
+				handledCount = failedBatch.handledBefore
+			}
 			stats := buildBatchStats(
-				entry.name,
+				entry,
 				probe.checkpoint,
-				probe.checkpoint,
+				lastCursor,
 				probe.head,
 				len(probe.rows),
-				0,
+				handledCount,
 				duration,
-				!entry.applier.transactional(),
 				err,
 			)
 			d.config.Observer.OnBatchProcessed(ctx, stats)
@@ -1060,14 +1101,13 @@ func (d *Daemon) processBatch(
 
 	if d.config.Observer != nil {
 		stats := buildBatchStats(
-			entry.name,
+			entry,
 			probe.checkpoint,
 			result.checkpoint,
 			probe.head,
 			len(probe.rows),
 			result.handledCount,
 			duration,
-			!entry.applier.transactional(),
 			nil,
 		)
 		d.config.Observer.OnBatchProcessed(ctx, stats)
@@ -1077,11 +1117,10 @@ func (d *Daemon) processBatch(
 }
 
 func buildBatchStats(
-	handlerName string,
+	entry registration,
 	startCursor, lastCursor, headCursor store.Cursor,
 	eventsRead, eventsHandled int,
 	duration time.Duration,
-	detached bool,
 	err error,
 ) BatchStats {
 	if headCursor.Before(lastCursor) {
@@ -1093,7 +1132,7 @@ func buildBatchStats(
 	}
 
 	return BatchStats{
-		HandlerName:        handlerName,
+		HandlerName:        entry.name,
 		StartTransactionID: startCursor.TransactionID,
 		StartPosition:      startCursor.GlobalPosition,
 		LastTransactionID:  lastCursor.TransactionID,
@@ -1104,7 +1143,8 @@ func buildBatchStats(
 		EventsRead:         eventsRead,
 		EventsHandled:      eventsHandled,
 		Duration:           duration,
-		Detached:           detached,
+		Detached:           !entry.applier.transactional(),
+		IsReactor:          entry.isReactor,
 		Error:              err,
 	}
 }
@@ -1142,8 +1182,7 @@ func (d *Daemon) probeBatch(
 		return batchPlan{checkpoint: startCursor, target: startCursor, head: startCursor}, nil
 	}
 
-	last := rows[len(rows)-1]
-	target := store.Cursor{TransactionID: last.TransactionID, GlobalPosition: last.GlobalPosition}
+	target := cursorOfEvent(rows[len(rows)-1])
 	head := target
 	settledHead, err := d.store.GetHead(ctx, tx)
 	if err != nil {
@@ -1275,7 +1314,7 @@ func (d *Daemon) processDetachedBatch(
 	cancelApply()
 
 	if err != nil {
-		return processedBatch{}, &batchError{cause: err, rows: probe.rows, target: target}
+		return d.handleDetachedApplyError(parentCtx, entry, probe, err)
 	}
 
 	checkpointCtx, cancelCheckpoint := d.checkpointContext(parentCtx)
@@ -1294,6 +1333,77 @@ func (d *Daemon) processDetachedBatch(
 	result.fullWindow = probe.fullWindow
 
 	return result, nil
+}
+
+func (d *Daemon) handleDetachedApplyError(
+	parentCtx context.Context,
+	entry registration,
+	probe *batchPlan,
+	err error,
+) (processedBatch, error) {
+	var pf *partialApplyFailure
+	if !entry.partialCommit || !errors.As(err, &pf) || pf.lastHandledIdx < 0 || pf.lastHandledIdx >= len(probe.rows) {
+		return processedBatch{}, &batchError{
+			cause:  unwrapApplyCause(err),
+			rows:   probe.rows,
+			target: probe.target,
+		}
+	}
+
+	failingEvent := probe.rows[pf.lastHandledIdx]
+	failingRows := []store.PersistedEvent{failingEvent}
+	failingTarget := cursorOfEvent(failingEvent)
+
+	if pf.handledCount <= 0 || pf.lastHandledIdx == 0 {
+		return processedBatch{}, &batchError{
+			cause:  pf.cause,
+			rows:   failingRows,
+			target: failingTarget,
+		}
+	}
+
+	prefixCursor := cursorOfEvent(probe.rows[pf.lastHandledIdx-1])
+	prefixPlan := batchPlan{
+		checkpoint: probe.checkpoint,
+		target:     prefixCursor,
+		fullWindow: probe.fullWindow,
+	}
+
+	checkpointCtx, cancelCheckpoint := d.checkpointContext(parentCtx)
+	defer cancelCheckpoint()
+
+	prefixResult, commitErr := d.commitDetachedCheckpoint(checkpointCtx, entry, &prefixPlan)
+	if commitErr != nil {
+		return processedBatch{}, commitErr
+	}
+	if prefixResult.checkpointMoved {
+		return prefixResult, nil
+	}
+
+	return processedBatch{}, &batchError{
+		cause:         pf.cause,
+		rows:          failingRows,
+		target:        failingTarget,
+		committed:     prefixCursor,
+		hasCommitted:  true,
+		handledBefore: pf.handledCount,
+	}
+}
+
+func unwrapApplyCause(err error) error {
+	var pf *partialApplyFailure
+	if errors.As(err, &pf) && pf.cause != nil {
+		return pf.cause
+	}
+	return err
+}
+
+//nolint:gocritic // hugeParam: reads cursor coordinates from value event
+func cursorOfEvent(event store.PersistedEvent) store.Cursor {
+	return store.Cursor{
+		TransactionID:  event.TransactionID,
+		GlobalPosition: event.GlobalPosition,
+	}
 }
 
 // detachedApplyContext bounds the external apply of a detached handler. It

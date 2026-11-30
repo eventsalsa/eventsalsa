@@ -294,3 +294,321 @@ func TestProcessDetachedBatchSerializationRetryAppliesOnce(t *testing.T) {
 		t.Fatalf("commitCalls = %d, want 2 (one failed and one successful checkpoint commit)", state.commitCalls)
 	}
 }
+
+func TestProcessDetachedBatchPartialCommit_ReactorSavesPrefixAndIsolatesFailingEvent(t *testing.T) {
+	instanceID := uuid.New()
+	startCP := store.Cursor{TransactionID: 9, GlobalPosition: 99}
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true, checkpoint: startCP}
+	failErr := errors.New("webhook timed out")
+	reactor := &stubReactor{
+		name:    "reactor-orders",
+		errByID: map[int64]error{3: failErr},
+	}
+	entry := registrationForTest(t, reactor)
+	daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+	rows := []store.PersistedEvent{
+		{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+		{GlobalPosition: 2, TransactionID: 10, StreamType: "order"},
+		{GlobalPosition: 3, TransactionID: 11, StreamType: "order"},
+		{GlobalPosition: 4, TransactionID: 11, StreamType: "order"},
+	}
+	plan := batchPlan{
+		checkpoint: startCP,
+		target:     store.Cursor{TransactionID: 11, GlobalPosition: 4},
+		rows:       rows,
+	}
+
+	_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+	if !errors.Is(err, failErr) {
+		t.Fatalf("error = %v, want %v", err, failErr)
+	}
+
+	var failedBatch *batchError
+	if !errors.As(err, &failedBatch) {
+		t.Fatalf("expected *batchError, got %T", err)
+	}
+	if !failedBatch.hasCommitted {
+		t.Fatal("hasCommitted = false, want true")
+	}
+	wantCommitted := store.Cursor{TransactionID: 10, GlobalPosition: 2}
+	if failedBatch.committed != wantCommitted {
+		t.Fatalf("committed = %+v, want %+v", failedBatch.committed, wantCommitted)
+	}
+	if failedBatch.handledBefore != 2 {
+		t.Fatalf("handledBefore = %d, want 2", failedBatch.handledBefore)
+	}
+	if len(failedBatch.rows) != 1 || failedBatch.rows[0].GlobalPosition != 3 {
+		t.Fatalf("failedBatch.rows = %+v, want single isolated event pos 3", failedBatch.rows)
+	}
+	if wantTarget := (store.Cursor{TransactionID: 11, GlobalPosition: 3}); failedBatch.target != wantTarget {
+		t.Fatalf("failedBatch.target = %+v, want %+v", failedBatch.target, wantTarget)
+	}
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.commitCalls != 1 {
+		t.Fatalf("commitCalls = %d, want 1 prefix commit", state.commitCalls)
+	}
+	if state.execCalls != 1 || state.execArgs[0][1] != "10" || state.execArgs[0][2] != int64(2) {
+		t.Fatalf("execArgs = %#v, want prefix checkpoint [reactor-orders 10 2]", state.execArgs)
+	}
+}
+
+func TestProcessDetachedBatchPartialCommit_IndexZeroSkipsPrefixCommit(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	failErr := errors.New("boom")
+	reactor := &stubReactor{
+		name:    "reactor-orders",
+		errByID: map[int64]error{1: failErr},
+	}
+	entry := registrationForTest(t, reactor)
+	daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+	plan := batchPlan{
+		checkpoint: store.Cursor{},
+		target:     store.Cursor{TransactionID: 11, GlobalPosition: 2},
+		rows: []store.PersistedEvent{
+			{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+			{GlobalPosition: 2, TransactionID: 11, StreamType: "order"},
+		},
+	}
+
+	_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+	if !errors.Is(err, failErr) {
+		t.Fatalf("error = %v, want %v", err, failErr)
+	}
+
+	var failedBatch *batchError
+	if !errors.As(err, &failedBatch) {
+		t.Fatalf("expected *batchError, got %T", err)
+	}
+	if failedBatch.hasCommitted {
+		t.Fatal("hasCommitted = true, want false when index 0 fails")
+	}
+	if len(failedBatch.rows) != 1 || failedBatch.rows[0].GlobalPosition != 1 {
+		t.Fatalf("failedBatch.rows = %+v, want single event pos 1", failedBatch.rows)
+	}
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.beginCalls != 0 {
+		t.Fatalf("beginCalls = %d, want 0 when no prefix succeeded", state.beginCalls)
+	}
+}
+
+func TestProcessDetachedBatchPartialCommit_FilteredInterleavedRowsMapOrigIndex(t *testing.T) {
+	t.Run("commits through interleaved filtered row before failing event", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		failErr := errors.New("failed order")
+		reactor := &stubReactor{
+			name:    "filtered-reactor",
+			errByID: map[int64]error{12: failErr},
+		}
+		entry := registrationForTest(t, reactor, OnStreamTypes("Order"))
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 23, GlobalPosition: 13},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 10, TransactionID: 20, StreamType: "Order"},
+				{GlobalPosition: 11, TransactionID: 21, StreamType: "User"},
+				{GlobalPosition: 12, TransactionID: 22, StreamType: "Order"},
+				{GlobalPosition: 13, TransactionID: 23, StreamType: "Order"},
+			},
+		}
+
+		_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		if !errors.Is(err, failErr) {
+			t.Fatalf("error = %v, want %v", err, failErr)
+		}
+
+		var failedBatch *batchError
+		if !errors.As(err, &failedBatch) {
+			t.Fatalf("expected *batchError, got %T", err)
+		}
+		if failedBatch.committed != (store.Cursor{TransactionID: 21, GlobalPosition: 11}) {
+			t.Fatalf("committed = %+v, want interleaved User row {21, 11}", failedBatch.committed)
+		}
+		if failedBatch.handledBefore != 1 {
+			t.Fatalf("handledBefore = %d, want 1", failedBatch.handledBefore)
+		}
+		if len(failedBatch.rows) != 1 || failedBatch.rows[0].GlobalPosition != 12 {
+			t.Fatalf("failedBatch.rows = %+v, want isolated Order pos 12", failedBatch.rows)
+		}
+	})
+
+	t.Run("skips prefix tx if first matching event fails after filtered leading rows", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		failErr := errors.New("failed first order")
+		reactor := &stubReactor{
+			name:    "filtered-reactor",
+			errByID: map[int64]error{11: failErr},
+		}
+		entry := registrationForTest(t, reactor, OnStreamTypes("Order"))
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 22, GlobalPosition: 12},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 10, TransactionID: 20, StreamType: "User"},
+				{GlobalPosition: 11, TransactionID: 21, StreamType: "Order"},
+				{GlobalPosition: 12, TransactionID: 22, StreamType: "Order"},
+			},
+		}
+
+		_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		if !errors.Is(err, failErr) {
+			t.Fatalf("error = %v, want %v", err, failErr)
+		}
+
+		var failedBatch *batchError
+		if !errors.As(err, &failedBatch) {
+			t.Fatalf("expected *batchError, got %T", err)
+		}
+		if failedBatch.hasCommitted {
+			t.Fatal("hasCommitted = true, want false when no matching event succeeded")
+		}
+		if len(failedBatch.rows) != 1 || failedBatch.rows[0].GlobalPosition != 11 {
+			t.Fatalf("failedBatch.rows = %+v, want isolated Order pos 11", failedBatch.rows)
+		}
+		if state.beginCalls != 0 {
+			t.Fatalf("beginCalls = %d, want 0", state.beginCalls)
+		}
+	})
+}
+
+func TestProcessDetachedBatchPartialCommit_PrefixRaceOutcomes(t *testing.T) {
+	t.Run("ownership lost during prefix commit", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: false}
+		reactor := &stubReactor{
+			name:    "reactor-race",
+			errByID: map[int64]error{2: errors.New("fail")},
+		}
+		entry := registrationForTest(t, reactor)
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 10, GlobalPosition: 2},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+				{GlobalPosition: 2, TransactionID: 10, StreamType: "order"},
+			},
+		}
+
+		_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		if !errors.Is(err, errOwnershipLost) {
+			t.Fatalf("error = %v, want errOwnershipLost", err)
+		}
+	})
+
+	t.Run("checkpoint moved during prefix commit", func(t *testing.T) {
+		instanceID := uuid.New()
+		moved := store.Cursor{TransactionID: 20, GlobalPosition: 99}
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true, checkpoint: moved}
+		reactor := &stubReactor{
+			name:    "reactor-race",
+			errByID: map[int64]error{2: errors.New("fail")},
+		}
+		entry := registrationForTest(t, reactor)
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 10, GlobalPosition: 2},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+				{GlobalPosition: 2, TransactionID: 10, StreamType: "order"},
+			},
+		}
+
+		res, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		if err != nil {
+			t.Fatalf("error = %v, want nil checkpointMoved", err)
+		}
+		if !res.checkpointMoved || res.checkpoint != moved {
+			t.Fatalf("res = %#v, want checkpointMoved at %+v", res, moved)
+		}
+	})
+}
+
+func TestProcessDetachedBatchPartialCommit_OptInVsDefaultProjection(t *testing.T) {
+	failErr := errors.New("apply failed")
+	proj := &errAtPosDetachedProjection{name: "det-proj", failPos: 2, err: failErr}
+
+	t.Run("default DetachedProjection preserves whole batch error", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		entry := registrationForTest(t, proj)
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 10, GlobalPosition: 2},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+				{GlobalPosition: 2, TransactionID: 10, StreamType: "order"},
+			},
+		}
+
+		_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		var failedBatch *batchError
+		if !errors.As(err, &failedBatch) {
+			t.Fatalf("expected *batchError, got %T", err)
+		}
+		if len(failedBatch.rows) != 2 || failedBatch.hasCommitted {
+			t.Fatalf("default DetachedProjection got rows=%d hasCommitted=%v, want full batch 2 and false", len(failedBatch.rows), failedBatch.hasCommitted)
+		}
+		if state.beginCalls != 0 {
+			t.Fatalf("beginCalls = %d, want 0", state.beginCalls)
+		}
+	})
+
+	t.Run("WithPartialBatchCommit commits prefix cleanly", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		entry := registrationForTest(t, proj, WithPartialBatchCommit())
+		daemon := newDetachedTestDaemon(t, state, &stubConsumerStore{})
+
+		plan := batchPlan{
+			checkpoint: store.Cursor{},
+			target:     store.Cursor{TransactionID: 10, GlobalPosition: 2},
+			rows: []store.PersistedEvent{
+				{GlobalPosition: 1, TransactionID: 10, StreamType: "order"},
+				{GlobalPosition: 2, TransactionID: 10, StreamType: "order"},
+			},
+		}
+
+		_, err := daemon.processDetachedBatch(context.Background(), context.Background(), entry, &plan)
+		var failedBatch *batchError
+		if !errors.As(err, &failedBatch) {
+			t.Fatalf("expected *batchError, got %T", err)
+		}
+		if !failedBatch.hasCommitted || failedBatch.committed.GlobalPosition != 1 || len(failedBatch.rows) != 1 {
+			t.Fatalf("opt-in partial commit got %+v, want committed pos 1 and 1 isolated row", failedBatch)
+		}
+	})
+}
+
+type errAtPosDetachedProjection struct {
+	name    string
+	failPos int64
+	err     error
+}
+
+func (p *errAtPosDetachedProjection) Name() string { return p.name }
+
+//nolint:gocritic // hugeParam: implements DetachedProjection contract
+func (p *errAtPosDetachedProjection) Handle(_ context.Context, event store.PersistedEvent) error {
+	if event.GlobalPosition == p.failPos {
+		return p.err
+	}
+	return nil
+}

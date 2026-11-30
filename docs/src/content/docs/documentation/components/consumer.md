@@ -264,16 +264,17 @@ Events that do not match the filter are skipped cleanly in memory without invoki
 
 In the examples so far, `OrderOverviewProjection` implemented `consumer.TxProjection`, which is **single-event and transaction-attached** (`Handle(ctx, tx, event)`): the daemon calls `Handle` once per event inside the PostgreSQL transaction that also persists the checkpoint.
 
-Depending on where your read model lives and how it ingests writes, `eventsalsa/consumer` supports **three additional projection shapes**:
+Depending on whether your handler maintains a read model or triggers reactive side effects, `eventsalsa/consumer` supports **five handler shapes**:
 
-| Interface | Mode | `Handle` Signature | Best Fit |
+| Interface | Mode | Method Signature | Best Fit |
 | :--- | :--- | :--- | :--- |
-| `TxProjection` | Single-event, transaction-attached | `(ctx, tx, event)` | Standard SQL read models in the same PostgreSQL database. |
-| `TxBatchProjection` | Batched, transaction-attached | `(ctx, tx, events)` | Larger or high-throughput SQL read model updates in the same PostgreSQL database (multi-row upserts, in-memory rollups). |
-| `DetachedBatchProjection` | Batched, transaction-detached | `(ctx, events)` | External search engines and analytical stores with bulk ingestion endpoints (e.g. Typesense, Elasticsearch, ClickHouse). |
-| `DetachedProjection` | Single-event, transaction-detached | `(ctx, event)` | External data stores outside PostgreSQL (e.g. Redis, DynamoDB, MongoDB) where event traffic is low to moderate. |
+| `TxProjection` | Single-event, transaction-attached | `Handle(ctx, tx, event)` | Standard SQL read models in the same PostgreSQL database. |
+| `TxBatchProjection` | Batched, transaction-attached | `Handle(ctx, tx, events)` | Larger or high-throughput SQL read model updates in the same PostgreSQL database (multi-row upserts, in-memory rollups). |
+| `DetachedBatchProjection` | Batched, transaction-detached | `Handle(ctx, events)` | External search engines and analytical stores with bulk ingestion endpoints (e.g. Typesense, Elasticsearch, ClickHouse). |
+| `DetachedProjection` | Single-event, transaction-detached | `Handle(ctx, event)` | External data stores outside PostgreSQL (e.g. Redis, DynamoDB, MongoDB) where event traffic is low to moderate. |
+| `Reactor` | Single-event, reactive / transaction-detached | `React(ctx, event)` | Side effects (webhooks, emails, broker publishes) or intra-service `cqrs/command` dispatches needing prefix progress and single-event isolation. |
 
-Because Go does not allow two `Handle` methods with different signatures on the same type, each struct implements one shape. `registry.Add(...)` and `consumer.FromHandlers(...)` infer the shape automatically, or you can use the explicit typed registration methods (`AddTxProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddDetachedProjection`).
+Because Go does not allow overloaded methods with different signatures on the same type, each projection implements one `Handle` signature, while reactors implement `React`. `registry.Add(...)` and `consumer.FromHandlers(...)` infer the shape automatically, or you can use the explicit typed registration methods (`AddTxProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddDetachedProjection`, `AddReactor`).
 
 ### 1. Transactional batch projections (`TxBatchProjection`)
 
@@ -582,6 +583,41 @@ Follow these guidelines when writing detached handlers:
 2. **Honor context cancellation**: The daemon bounds external apply execution with `WithDetachedApplyTimeout(d)` (default `30s`, capped by `WithBatchTimeout(d)`). Always pass `ctx` to your HTTP/database client so slow requests abort promptly when the deadline expires.
 3. **Independent checkpoint budget**: The post-apply checkpoint transaction uses its own timeout budget (`WithCheckpointTimeout(d)`, default `5s`) rooted in the daemon's lifecycle context rather than inheriting the apply deadline. A slow external destination that finishes just before its deadline will never starve the subsequent PostgreSQL checkpoint write.
 
+### 4. Reactive handlers (`Reactor`) & command dispatch
+
+Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`:
+
+- **Separate transaction lifecycle:** `React` runs outside the daemon's checkpoint transaction, so a downstream `cqrs/persistence/postgres` command bus can open its own transaction cleanly without hitting `ErrTxAlreadyActive`.
+- **Partial-batch prefix commit:** Unlike `DetachedProjection` (which defaults to failing whole batches for idempotent rebuilds), `Reactor` enables prefix checkpointing by default. If event `E2` in `[E0, E1, E2, E3]` fails, `E0` and `E1` advance the checkpoint immediately so they never replay when `E2` retries, and any poison skip isolates `[E2]` alone before resuming at `E3`. (You can opt a `DetachedProjection` into the same behavior with `consumer.WithPartialBatchCommit()`.)
+- **Causal propagation:** When dispatching downstream commands inside the same bounded context, preserve trace and causation IDs with `postgres.ContextWithEventCausation(ctx, event)`:
+
+```go
+type OrderConfirmedReactor struct {
+	bus *command.Bus
+}
+
+func (r *OrderConfirmedReactor) Name() string {
+	return "order_confirmed_notification_reactor"
+}
+
+func (r *OrderConfirmedReactor) React(ctx context.Context, event store.PersistedEvent) error {
+	ctx = cqrspostgres.ContextWithEventCausation(ctx, event)
+	_, err := r.bus.Dispatch(ctx, SendOrderConfirmationCommand{OrderID: event.StreamID})
+	return err
+}
+```
+
+Register reactors with `registry.Add(...)` or `registry.AddReactor(...)`, optionally bounding retries with `consumer.WithMaxRetries(n)`:
+
+```go
+_ = registry.AddReactor(
+	&OrderConfirmedReactor{bus: cmdBus},
+	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithMaxRetries(3),
+	consumer.WithPoisonHandler(dlq.Record),
+)
+```
+
 ## Error classification, failure policies, and poison handlers
 
 Not all projection failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from an external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
@@ -613,31 +649,36 @@ Both functions wrap the original error, preserving `errors.Is` and `errors.As` i
 
 When a handler returns an **unclassified** error, the daemon consults the handler's `FailurePolicy`. Each handler shape gets a sensible default:
 
-- **Transactional handlers (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
-- **Detached handlers (`DetachedProjection`, `DetachedBatchProjection`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
+- **Transactional projections (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
+- **Detached projections & reactors (`DetachedProjection`, `DetachedBatchProjection`, `Reactor`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
 
-You can override the default policy for any handler at registration time:
+You can override the default policy or set a per-event/batch retry cap at registration time:
 
 ```go
-_ = registry.Add(
-	&OrderOverviewProjection{},
-	consumer.OnStreamTypes("Order"),
-	consumer.WithFailurePolicy(consumer.FailurePolicyRetry),
+_ = registry.AddReactor(
+	&OrderConfirmedReactor{bus: commandBus},
+	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithMaxRetries(3),
+	consumer.WithPoisonHandler(dlq.Record),
 )
 ```
 
+`consumer.WithMaxRetries(n)` caps consecutive retryable or unclassified retry failures at `1 + n` failed attempts (1 initial attempt plus `n` retries) before escalating to `PoisonHandler` (if configured) or stopping only that handler (preserving daemon and sibling liveness). Note that `WithMaxRetries(n)` with `n > 0` defaults unspecified `FailurePolicy` to `FailurePolicyRetry` and cannot be combined with `FailurePolicyFailFast` (`ErrConflictingFailurePolicy`).
+
 | Failure Scenario | Daemon Behavior |
 | :--- | :--- |
-| `failure.Retryable(err)` or context deadline/cancellation | Back off up to `MaxPollInterval`, retry the batch, emit `OnHandlerDegraded` (never fatal). |
+| `failure.Retryable(err)` or context deadline/cancellation | Back off up to `MaxPollInterval`, retry up to `WithMaxRetries` (or forever if `0`), emit `OnHandlerDegraded` (never fatal). |
+| `WithMaxRetries(n)` exhausted (poison handler returns `nil`) | Pass the isolated event (or batch for `DetachedBatchProjection`) to `PoisonHandler`, advance checkpoint past it, emit `OnPoisonBatchSkipped`, reset failures, continue. |
+| `WithMaxRetries(n)` exhausted (no poison handler) | Stop only the affected handler and emit `OnHandlerDegraded`; daemon and sibling handlers keep running. |
 | `failure.Permanent(err)` (no poison handler) | Stop the affected handler and emit `OnHandlerDegraded`; all other handlers and leadership continue running. |
-| `failure.Permanent(err)` (poison handler returns `nil`) | Record the batch via the poison handler, advance the checkpoint past the batch, emit `OnPoisonBatchSkipped`, and continue. |
+| `failure.Permanent(err)` (poison handler returns `nil`) | Record the batch (or isolated failing event when partial commit is active) via `PoisonHandler`, advance checkpoint past it, emit `OnPoisonBatchSkipped`, continue. |
 | `failure.Permanent(err)` (poison handler returns an error) | Stop the affected handler without advancing the checkpoint. |
 | Unclassified error + `FailurePolicyFailFast` | Retry up to `MaxConsecutiveFailures`, then stop the daemon with `ErrConsecutiveFailures`. |
 | Unclassified error + `FailurePolicyRetry` | Treated identically to `failure.Retryable(err)`. |
 
 ### Poison handlers (dead-letter queues)
 
-Register a `consumer.WithPoisonHandler(...)` callback to capture and skip batches that fail with `failure.Permanent(err)`:
+Register a `consumer.WithPoisonHandler(...)` callback to capture and skip failures that hit `failure.Permanent(err)` or exhaust `consumer.WithMaxRetries(n)`:
 
 ```go
 _ = registry.AddDetachedBatchProjection(
@@ -649,13 +690,13 @@ _ = registry.AddDetachedBatchProjection(
 		events []store.PersistedEvent,
 		cause error,
 	) error {
-		// Persist the failing batch to your dead-letter table or object store
+		// Persist the failing events to your dead-letter table or object store
 		return dlqStore.RecordBatch(ctx, handlerName, events, cause)
 	}),
 )
 ```
 
-Poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window, and returning `nil` advances the projection's checkpoint past that batch and emits `OnPoisonBatchSkipped`. For transactional projections, the batch transaction was already rolled back prior to invoking the poison handler; for detached projections, some events in the batch may already have been applied to the external store before the error occurred, so downstream consumers of your DLQ should rely on the same idempotency guards as the projection itself.
+For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProjection`, and default `DetachedProjection`), poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window and advances the checkpoint past the whole batch. For `Reactor` (and `DetachedProjection` configured with `consumer.WithPartialBatchCommit()` or `consumer.WithMaxRetries(n)`), succeeded prefix events commit first, `PoisonHandler` receives **only the single failing event**, the checkpoint skips past that event alone, and trailing events in the window continue cleanly on the next cycle.
 
 ## Observability and telemetry
 
@@ -673,10 +714,10 @@ type Observer interface {
 
 ### Telemetry data structures
 
-- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), and error status (`Error`).
+- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), reactor flag (`IsReactor`), and error status (`Error`). When partial-batch commit saves a prefix before an error, `LastTransactionID`/`LastPosition`, `Lag`, and `EventsHandled` reflect the committed prefix progress alongside the non-nil `Error`.
 - **`DaemonStats`**: contains instance UUID (`InstanceID`) and leadership status (`IsLeader`).
-- **`DegradedStats`**: contains handler name (`HandlerName`), timestamp of the first failure in the current run (`FirstFailureAt`), consecutive failure count (`ConsecutiveFailures`), and the latest error (`LastError`), emitted whenever a handler fails without crashing the daemon.
-- **`PoisonBatchStats`**: contains handler name (`HandlerName`), composite checkpoint target skipped to (`TargetTransactionID`, `TargetPosition`), skipped event count (`EventCount`), and the permanent failure cause (`Cause`).
+- **`DegradedStats`**: contains handler name (`HandlerName`), timestamp of the first failure in the current run (`FirstFailureAt`), consecutive failure count (`ConsecutiveFailures`), reactor flag (`IsReactor`), and the latest error (`LastError`), emitted whenever a handler fails without crashing the daemon.
+- **`PoisonBatchStats`**: contains handler name (`HandlerName`), composite checkpoint target skipped to (`TargetTransactionID`, `TargetPosition`), skipped event count (`EventCount`), reactor flag (`IsReactor`), and the failure cause (`Cause`).
 
 ### Convenience utilities
 
