@@ -439,25 +439,25 @@ For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProje
 
 ### Checkpoint semantics
 
-Projection checkpoints track the **composite cursor `(last_transaction_id, last_position)`** (`store.Cursor`) processed within PostgreSQL's MVCC visibility horizon, not the last matching filtered event handled by that projection.
+Handler checkpoints track the **composite cursor `(last_transaction_id, last_position)`** (`store.Cursor`) processed within PostgreSQL's MVCC visibility horizon, not the last matching filtered event handled by that consumer.
 
 That means:
 
-- filtered projections can handle zero events in a batch while the checkpoint still advances
+- filtered handlers can process zero events in a batch while the checkpoint still advances
 - later matching events never define the checkpoint target by themselves
 - concurrent writers with earlier XIDs commit lower `(transaction_id, global_position)` entries before later XIDs can advance visibility
 
 ## Processing model
 
-For each assigned projection, the daemon repeatedly:
+For each assigned handler, the daemon repeatedly:
 
 1. loads the current composite checkpoint cursor `(last_transaction_id, last_position)`
 2. probes committed events satisfying `transaction_id < pg_snapshot_xmin(pg_current_snapshot()) AND (transaction_id, global_position) > ($1::xid8, $2::bigint)` ordered by `(transaction_id, global_position)`
 3. skips the batch if the visibility horizon holds no new events
 4. opens the batch transaction, filters events in memory if configured, calls `Handle`, saves the new composite checkpoint atomically inside `tx`, and commits
-5. for detached projections, executes `Handle` with no transaction held and then persists the monotonic composite checkpoint in a short transaction (retrying up to 3 times on `SQLSTATE 40001` without re-applying side effects)
+5. for detached projections and reactors, runs `Handle` or `React` with no transaction held and then persists the monotonic composite checkpoint in a short transaction (retrying up to 3 times on `SQLSTATE 40001` without re-applying side effects)
 
-That means read-model updates performed through `tx` and checkpoint moves stay atomic with one another for transactional projections. Detached projections give that up in exchange for never holding a pooled connection or the assignment and checkpoint row locks during network I/O; they are at-least-once and require idempotent handlers.
+That means read-model updates performed through `tx` and checkpoint moves stay atomic with one another for transactional projections. Detached projections and reactors give that up in exchange for never holding a pooled connection or the assignment and checkpoint row locks during network I/O or separate command-bus transactions; they are at-least-once and require idempotent handlers.
 
 ### MVCC visibility horizon & out-of-order commits
 
@@ -465,7 +465,7 @@ That means read-model updates performed through `tx` and checkpoint moves stay a
 
 - Every event records PostgreSQL's transaction ID (`transaction_id xid8`).
 - `EventReader.ReadEvents` and `HeadReader.GetHead` filter strictly with `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`. Any concurrent transaction with an older active XID holds `xmin` behind it so newer transactions never bypass an in-flight older commit.
-- Once an older transaction rolls back (or releases a savepoint), `pg_snapshot_xmin` immediately advances past its XID without stalling projections or skipping later events.
+- Once an older transaction rolls back (or releases a savepoint), `pg_snapshot_xmin` immediately advances past its XID without stalling handlers or skipping later events.
 - Ordering by `(transaction_id, global_position)` guarantees late commits with lower `global_position` values are delivered deterministically in commit visibility order.
 
 Keep event-store write transactions short in production because any long-running database transaction holding an XID will pin `pg_snapshot_xmin` across the cluster.
@@ -535,16 +535,16 @@ Each instance will:
 - register itself with a unique instance ID
 - heartbeat into `consumer_instances`
 - observe leader election
-- receive a subset of projection assignments
-- stop processing projections that are reassigned elsewhere
+- receive a subset of handler assignments
+- stop processing handlers that are reassigned elsewhere
 
-This makes scaling operationally simple: add more consumer daemon processes and let PostgreSQL-backed assignment rebalancing distribute the projections.
+This makes scaling operationally simple: add more consumer daemon processes and let PostgreSQL-backed assignment rebalancing distribute the handlers.
 
 On startup, an instance may also prune `consumer_instances` rows whose heartbeats are older than twice the configured heartbeat timeout. That cleanup is best-effort and intentionally more conservative than rebalance liveness detection. If an instance ever loses its own registration row later, it shuts down instead of continuing to run invisibly.
 
 ### Running multiple domain daemons in a single process (`errgroup`)
 
-When building modular monoliths or multi-context services, applications often run multiple independent `Daemon` instances within a single OS process (e.g. separate domain stores like `ledger.events`, `billing.events`, each with dedicated projections, checkpoints, and leases).
+When building modular monoliths or multi-context services, applications often run multiple independent `Daemon` instances within a single OS process (e.g. separate domain stores like `ledger.events`, `billing.events`, each with dedicated handlers, checkpoints, and leases).
 
 The `*consumer.Daemon` is designed to be a seamless citizen in [`golang.org/x/sync/errgroup`](https://pkg.go.dev/golang.org/x/sync/errgroup) workflows:
 
@@ -575,8 +575,8 @@ func main() {
     defer stop()
 
     // 1. Initialize domain daemons with lease leader election.
-    // ledgerProjections and billingProjections are []any, so any handler shape can be registered.
-    ledgerDaemon := consumer.New(db, ledgerStore, consumer.FromHandlers(ledgerProjections...),
+    // ledgerHandlers and billingHandlers are []any, so any handler shape can be registered.
+    ledgerDaemon := consumer.New(db, ledgerStore, consumer.FromHandlers(ledgerHandlers...),
         consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
         consumer.WithLeaderLeasesTable("ledger.consumer_leader_leases"),
         consumer.WithInstancesTable("ledger.consumer_instances"),
@@ -585,7 +585,7 @@ func main() {
         consumer.WithShutdownTimeout(15*time.Second),
     )
 
-    billingDaemon := consumer.New(db, billingStore, consumer.FromHandlers(billingProjections...),
+    billingDaemon := consumer.New(db, billingStore, consumer.FromHandlers(billingHandlers...),
         consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
         consumer.WithLeaderLeasesTable("billing.consumer_leader_leases"),
         consumer.WithInstancesTable("billing.consumer_instances"),
@@ -613,9 +613,9 @@ func main() {
 #### Operational considerations for multi-daemon processes
 
 1. **Connection Pool Sizing:** Ensure your shared `pgxpool.Pool` has sufficient connections for all concurrent daemons:
-   $$\text{PoolSize}_{\text{min}} \ge N_{\text{daemons}} \times (1 + \text{MaxConcurrentProjections}) + \text{Headroom}$$
+   $$\text{PoolSize}_{\text{min}} \ge N_{\text{daemons}} \times (1 + \text{MaxConcurrentHandlers}) + \text{Headroom}$$
 
-   Detached projections do not hold a pooled connection while applying to their read model, so they count toward `MaxConcurrentProjections` only for their short probe and checkpoint transactions. Transactional projections hold one connection for the whole handler loop, and the advisory leader strategy pins one additional connection per daemon.
+   Detached projections and reactors do not hold a pooled connection while running `Handle` or `React`, so they count toward `MaxConcurrentHandlers` only for their short probe and checkpoint transactions (or any downstream PostgreSQL transactions a reactor opens itself). Transactional projections hold one connection for the whole handler loop, and the advisory leader strategy pins one additional connection per daemon.
 2. **Lease Tables vs Advisory Locks:** Multi-daemon deployments sharing a PostgreSQL database should use `consumer.LeaderStrategyLease` with domain-specific lease tables (e.g. `schema.consumer_leader_leases`). `consumer.LeaderStrategyAdvisory` uses a single well-known lock key across the database, which would cause unrelated domain daemons to contend for leadership.
 3. **Distinct NOTIFY Channels:** If using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk.
 
