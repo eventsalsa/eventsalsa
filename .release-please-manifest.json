@@ -7,6 +7,6 @@
   "cqrs": "0.0.2",
   "spectest": "0.0.1",
   "cqrs/persistence": "0.0.2",
-  "cqrs/persistence/postgres": "0.0.1",
+  "cqrs/persistence/postgres": "0.0.2",
   "consumer": "0.8.0"
 }

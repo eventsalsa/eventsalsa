@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/postgres/v0.0.1...cqrs/persistence/postgres/v0.0.2) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** Exported UUID types in store (Event.EventID, PersistedEvent.EventID), consumer (Daemon.ID, DaemonStats.InstanceID, Observer.OnRebalance, postgres DAL types), and cqrs/persistence/postgres (EventRepositoryConfig.IDGen, TxEventRepositoryConfig.IDGen) now use Go 1.27 stdlib uuid.UUID instead of github.com/google/uuid.UUID.
+* **consumer:** renames module eventsalsa.dev/projector to eventsalsa.dev/consumer, removes deprecated FilterStreamTypes/FilterEventTypes, renames Projection/BatchProjection to TxProjection/TxBatchProjection, updates Registry/Observer symbols, and changes default Postgres coordination tables to consumer_*.
+
+### Bug Fixes
+
+* **deps:** bump Wave 3 modules to Wave 1/2 releases and re-enable in release-please ([#67](https://github.com/eventsalsa/eventsalsa/issues/67)) ([6749837](https://github.com/eventsalsa/eventsalsa/commit/67498370362a8c7eb797f2cb8832110719d9e8c6))
+
+
+### Miscellaneous Chores
+
+* **deps:** migrate from github.com/google/uuid to Go 1.27 stdlib uuid ([#62](https://github.com/eventsalsa/eventsalsa/issues/62)) ([58e4f0e](https://github.com/eventsalsa/eventsalsa/commit/58e4f0e98fe7e3a085fc8b39055a812e62b7959e)), closes [#55](https://github.com/eventsalsa/eventsalsa/issues/55)
+
+
+### Code Refactoring
+
+* **consumer:** rename projector to consumer and align handler APIs ([c5e2a7f](https://github.com/eventsalsa/eventsalsa/commit/c5e2a7f6d3a33ca6d0374d641833a42eeb9375d3))
+
 ## 0.0.1 (2026-11-28)
 
 
