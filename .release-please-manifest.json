@@ -1,11 +1,12 @@
 {
   "store": "0.6.0",
-  "snapshot": "0.0.2",
+  "snapshot": "0.0.3",
   "encryption": "0.2.0",
   "encryption/kek/awskms": "0.0.1",
   "encryption/kek/gcpkms": "0.0.1",
   "cqrs": "0.0.2",
   "spectest": "0.0.1",
-  "cqrs/persistence": "0.0.1",
-  "cqrs/persistence/postgres": "0.0.1"
+  "cqrs/persistence": "0.0.2",
+  "cqrs/persistence/postgres": "0.0.1",
+  "consumer": "0.8.0"
 }

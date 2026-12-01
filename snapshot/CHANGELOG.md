@@ -2,6 +2,28 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.2...snapshot/v0.0.3) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** Exported UUID types in store (Event.EventID, PersistedEvent.EventID), consumer (Daemon.ID, DaemonStats.InstanceID, Observer.OnRebalance, postgres DAL types), and cqrs/persistence/postgres (EventRepositoryConfig.IDGen, TxEventRepositoryConfig.IDGen) now use Go 1.27 stdlib uuid.UUID instead of github.com/google/uuid.UUID.
+* **consumer:** renames module eventsalsa.dev/projector to eventsalsa.dev/consumer, removes deprecated FilterStreamTypes/FilterEventTypes, renames Projection/BatchProjection to TxProjection/TxBatchProjection, updates Registry/Observer symbols, and changes default Postgres coordination tables to consumer_*.
+
+### Bug Fixes
+
+* **deps:** bump Wave 2 modules to Wave 1 releases and re-enable in release-please ([#65](https://github.com/eventsalsa/eventsalsa/issues/65)) ([89449d9](https://github.com/eventsalsa/eventsalsa/commit/89449d9c4bfda17aa2190546106a93f7093f97dc))
+
+
+### Miscellaneous Chores
+
+* **deps:** migrate from github.com/google/uuid to Go 1.27 stdlib uuid ([#62](https://github.com/eventsalsa/eventsalsa/issues/62)) ([58e4f0e](https://github.com/eventsalsa/eventsalsa/commit/58e4f0e98fe7e3a085fc8b39055a812e62b7959e)), closes [#55](https://github.com/eventsalsa/eventsalsa/issues/55)
+
+
+### Code Refactoring
+
+* **consumer:** rename projector to consumer and align handler APIs ([c5e2a7f](https://github.com/eventsalsa/eventsalsa/commit/c5e2a7f6d3a33ca6d0374d641833a42eeb9375d3))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.1...snapshot/v0.0.2) (2026-11-19)
 
 

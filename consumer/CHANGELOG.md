@@ -2,6 +2,34 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## 0.8.0 (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** Exported UUID types in store (Event.EventID, PersistedEvent.EventID), consumer (Daemon.ID, DaemonStats.InstanceID, Observer.OnRebalance, postgres DAL types), and cqrs/persistence/postgres (EventRepositoryConfig.IDGen, TxEventRepositoryConfig.IDGen) now use Go 1.27 stdlib uuid.UUID instead of github.com/google/uuid.UUID.
+* **consumer:** renames module eventsalsa.dev/projector to eventsalsa.dev/consumer, removes deprecated FilterStreamTypes/FilterEventTypes, renames Projection/BatchProjection to TxProjection/TxBatchProjection, updates Registry/Observer symbols, and changes default Postgres coordination tables to consumer_*.
+
+### Features
+
+* **consumer:** add initial start position options for handlers ([10b51b7](https://github.com/eventsalsa/eventsalsa/commit/10b51b71672d3d12c5c7c882cf6ab8c6167d8cbf))
+* **consumer:** add Reactor, partial-batch commit, and bounded retries ([a69bffb](https://github.com/eventsalsa/eventsalsa/commit/a69bffbbe055b7de705b8ec01b1b1467d2e574ee))
+
+
+### Bug Fixes
+
+* **deps:** bump Wave 2 modules to Wave 1 releases and re-enable in release-please ([#65](https://github.com/eventsalsa/eventsalsa/issues/65)) ([89449d9](https://github.com/eventsalsa/eventsalsa/commit/89449d9c4bfda17aa2190546106a93f7093f97dc))
+
+
+### Miscellaneous Chores
+
+* **deps:** migrate from github.com/google/uuid to Go 1.27 stdlib uuid ([#62](https://github.com/eventsalsa/eventsalsa/issues/62)) ([58e4f0e](https://github.com/eventsalsa/eventsalsa/commit/58e4f0e98fe7e3a085fc8b39055a812e62b7959e)), closes [#55](https://github.com/eventsalsa/eventsalsa/issues/55)
+
+
+### Code Refactoring
+
+* **consumer:** rename projector to consumer and align handler APIs ([c5e2a7f](https://github.com/eventsalsa/eventsalsa/commit/c5e2a7f6d3a33ca6d0374d641833a42eeb9375d3))
+
 ## [0.7.0](https://github.com/eventsalsa/eventsalsa/compare/projector/v0.6.0...projector/v0.7.0) (2026-11-19)
 
 

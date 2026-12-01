@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.1...cqrs/persistence/v0.0.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump Wave 2 modules to Wave 1 releases and re-enable in release-please ([#65](https://github.com/eventsalsa/eventsalsa/issues/65)) ([89449d9](https://github.com/eventsalsa/eventsalsa/commit/89449d9c4bfda17aa2190546106a93f7093f97dc))
+
 ## 0.0.1 (2026-11-28)
 
 
