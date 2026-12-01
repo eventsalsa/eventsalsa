@@ -10,8 +10,7 @@ import (
 	"sort"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	storepostgres "eventsalsa.dev/store/postgres"
 
@@ -698,7 +697,7 @@ func TestLeaseLeader_UncleanCrash_SurvivorTakesOver(t *testing.T) {
 	_, err = controlDB.Exec(ctx, `
 		INSERT INTO consumer_instances (instance_id, heartbeat_at, created_at, updated_at)
 		VALUES ($1, NOW(), NOW(), NOW())
-	`, fakeLeaderID)
+	`, pgUUID(fakeLeaderID))
 	if err != nil {
 		t.Fatalf("failed to register fake leader: %v", err)
 	}
@@ -710,7 +709,7 @@ func TestLeaseLeader_UncleanCrash_SurvivorTakesOver(t *testing.T) {
 		SET leader_id = EXCLUDED.leader_id,
 		    expires_at = EXCLUDED.expires_at,
 		    updated_at = EXCLUDED.updated_at
-	`, fakeLeaderID)
+	`, pgUUID(fakeLeaderID))
 	if err != nil {
 		t.Fatalf("failed to inject fake leader lease: %v", err)
 	}
@@ -762,7 +761,7 @@ func TestLeaseLeader_CascadingDelete_SchemaConstraint(t *testing.T) {
 	_, err := controlDB.Exec(ctx, `
 		INSERT INTO consumer_instances (instance_id, heartbeat_at, created_at, updated_at)
 		VALUES ($1, NOW(), NOW(), NOW())
-	`, instanceID)
+	`, pgUUID(instanceID))
 	if err != nil {
 		t.Fatalf("failed to insert instance: %v", err)
 	}
@@ -771,7 +770,7 @@ func TestLeaseLeader_CascadingDelete_SchemaConstraint(t *testing.T) {
 	_, err = controlDB.Exec(ctx, `
 		INSERT INTO consumer_leader_leases (lease_key, leader_id, expires_at)
 		VALUES ('leader', $1, NOW() + INTERVAL '1 hour')
-	`, instanceID)
+	`, pgUUID(instanceID))
 	if err != nil {
 		t.Fatalf("failed to insert lease: %v", err)
 	}
@@ -779,17 +778,17 @@ func TestLeaseLeader_CascadingDelete_SchemaConstraint(t *testing.T) {
 	// 3. Delete instance node
 	_, err = controlDB.Exec(ctx, `
 		DELETE FROM consumer_instances WHERE instance_id = $1
-	`, instanceID)
+	`, pgUUID(instanceID))
 	if err != nil {
 		t.Fatalf("failed to delete instance: %v", err)
 	}
 
-	// 4. Get lease and assert it was deleted (which GetLease returns as uuid.Nil because there is no row anymore)
+	// 4. Get lease and assert it was deleted (which GetLease returns as uuid.Nil() because there is no row anymore)
 	leaderID, _, err := consumerpostgres.GetLease(ctx, controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 	if err != nil {
 		t.Fatalf("failed to get lease: %v", err)
 	}
-	if leaderID != uuid.Nil {
+	if leaderID != uuid.Nil() {
 		t.Fatalf("expected leader lease to be cascadingly deleted (GetLease returns uuid.Nil), got %s", leaderID)
 	}
 }
@@ -807,7 +806,7 @@ func TestLeaseLeader_ReleaseLease_Success(t *testing.T) {
 	_, err := controlDB.Exec(ctx, `
 		INSERT INTO consumer_instances (instance_id, heartbeat_at, created_at, updated_at)
 		VALUES ($1, NOW(), NOW(), NOW())
-	`, instanceID)
+	`, pgUUID(instanceID))
 	if err != nil {
 		t.Fatalf("failed to insert instance: %v", err)
 	}
@@ -839,12 +838,12 @@ func TestLeaseLeader_ReleaseLease_Success(t *testing.T) {
 		t.Fatalf("expected leader_id database column to be NULL, but got %q", *leaderIDStr)
 	}
 
-	// 5. GetLease should return uuid.Nil
+	// 5. GetLease should return uuid.Nil()
 	leaderID, _, err := consumerpostgres.GetLease(ctx, controlDB, consumerpostgres.DefaultLeaderLeasesTable)
 	if err != nil {
 		t.Fatalf("failed to get lease: %v", err)
 	}
-	if leaderID != uuid.Nil {
+	if leaderID != uuid.Nil() {
 		t.Fatalf("expected GetLease to return uuid.Nil, got %s", leaderID)
 	}
 }
@@ -886,7 +885,7 @@ func TestConsumer_SplitBrain_OwnershipLost(t *testing.T) {
 
 	// Delete consumer-1's registration instance row.
 	// This simulates consumer-1 being considered dead or dropped by the cluster.
-	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", consumer1.daemon.ID())
+	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", pgUUID(consumer1.daemon.ID()))
 	if err != nil {
 		t.Fatalf("failed to delete consumer-1 registration: %v", err)
 	}
@@ -1010,7 +1009,7 @@ func TestLeaseLeader_HeartbeatRenewalHiccupAndSelfDemotion(t *testing.T) {
 	}, options...)
 
 	// Force-delete consumer-1 node row. This will cause lease renewal updates to fail due to foreign key constraint violation.
-	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", consumer1.daemon.ID())
+	_, err := controlDB.Exec(context.Background(), "DELETE FROM consumer_instances WHERE instance_id = $1", pgUUID(consumer1.daemon.ID()))
 	if err != nil {
 		t.Fatalf("failed to delete consumer-1: %v", err)
 	}

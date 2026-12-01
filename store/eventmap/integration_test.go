@@ -83,10 +83,7 @@ type OrderShipped struct {
 
 go 1.27.4
 
-require (
-	github.com/google/uuid v1.6.0
-	eventsalsa.dev/store v0.0.0
-)
+require eventsalsa.dev/store v0.0.0
 
 replace eventsalsa.dev/store => ` + repoRoot + `
 `
@@ -133,8 +130,8 @@ replace eventsalsa.dev/store => ` + repoRoot + `
 import (
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"eventsalsa.dev/store"
 	"testevents/events/v1"
 	"testevents/events/v2"

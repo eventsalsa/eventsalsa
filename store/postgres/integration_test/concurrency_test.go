@@ -9,8 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 	"eventsalsa.dev/store/postgres"

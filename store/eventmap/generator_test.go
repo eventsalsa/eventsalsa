@@ -184,7 +184,7 @@ func TestGenerator_Generate(t *testing.T) {
 	// Verify imports are present
 	requiredImports := []string{
 		`"encoding/json"`,
-		`"github.com/google/uuid"`,
+		`"uuid"`,
 		`"eventsalsa.dev/store"`,
 	}
 

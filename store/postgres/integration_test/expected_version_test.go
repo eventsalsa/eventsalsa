@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/store"
@@ -335,7 +335,7 @@ func TestExpectedVersion_NoStreamConflictKeepsTxUsable(t *testing.T) {
 	db := openSimpleProtocolTestDB(t)
 	ctx := context.Background()
 	es := postgres.NewStore(postgres.DefaultStoreConfig())
-	streamID := "nostream-" + uuid.NewString()
+	streamID := "nostream-" + uuid.New().String()
 
 	tx1, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -387,7 +387,7 @@ func TestExpectedVersion_MatchesAndConcurrentAnyAppends(t *testing.T) {
 	db := openSimpleProtocolTestDB(t)
 	ctx := context.Background()
 	es := postgres.NewStore(postgres.DefaultStoreConfig())
-	streamID := "any-occ-" + uuid.NewString()
+	streamID := "any-occ-" + uuid.New().String()
 
 	const workers = 8
 	var wg sync.WaitGroup

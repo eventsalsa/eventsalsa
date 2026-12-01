@@ -18,7 +18,6 @@ require (
 	eventsalsa.dev/snapshot v0.0.2
 	eventsalsa.dev/spectest v0.0.0-00010101000000-000000000000
 	eventsalsa.dev/store v0.5.0
-	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	google.golang.org/protobuf v1.36.12
 )

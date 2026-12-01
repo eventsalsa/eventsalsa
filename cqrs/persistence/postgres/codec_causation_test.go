@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"

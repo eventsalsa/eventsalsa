@@ -2,8 +2,7 @@ package postgres
 
 import (
 	"context"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/store"
@@ -33,7 +32,7 @@ func ContextWithEventCausation(ctx context.Context, pe store.PersistedEvent) con
 	}
 
 	var causationID string
-	if pe.EventID != uuid.Nil {
+	if pe.EventID != uuid.Nil() {
 		causationID = pe.EventID.String()
 	} else if pe.CausationID.Valid && pe.CausationID.String != "" {
 		causationID = pe.CausationID.String

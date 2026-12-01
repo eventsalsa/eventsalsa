@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/store"
@@ -212,7 +212,7 @@ func TestStartPosition_StartFromHead_WithFilters(t *testing.T) {
 		}
 		res, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{{
 			StreamType:   streamType,
-			StreamID:     uuid.NewString(),
+			StreamID:     uuid.New().String(),
 			EventID:      uuid.New(),
 			EventType:    eventType,
 			EventVersion: 1,

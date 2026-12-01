@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -95,8 +95,8 @@ func TestNarrowPipeline_CausalChainInlineProjectionsAndQueryReadOnly(t *testing.
 	})
 	command.MustRegister(bus, wrappedCmdHandler)
 
-	streamID := "acc-" + uuid.NewString()
-	traceID := "trace-" + uuid.NewString()
+	streamID := "acc-" + uuid.New().String()
+	traceID := "trace-" + uuid.New().String()
 	reqCtx := cqrs.WithTraceID(ctx, traceID)
 
 	if dispatchErr := bus.Dispatch(reqCtx, creditCmd{id: streamID, amount: 100}); dispatchErr != nil {
@@ -239,7 +239,7 @@ func TestInlineProjectionErrorRollsBackStoreAppend(t *testing.T) {
 		t.Fatalf("NewEventRepository: %v", err)
 	}
 
-	id := "pr-" + uuid.NewString()
+	id := "pr-" + uuid.New().String()
 	if appErr := repo.Append(ctx, id, 0, []any{accountCredited{Amount: 55}}); !errors.Is(appErr, projFail) {
 		t.Fatalf("Append err = %v, want %v", appErr, projFail)
 	}
@@ -324,7 +324,7 @@ func TestStateRepository_PostgresNarrowAndConcurrentOCC(t *testing.T) {
 		},
 	)
 
-	id := "state-" + uuid.NewString()
+	id := "state-" + uuid.New().String()
 	if err := h.Handle(ctx, creditCmd{id: id, amount: 75}); err != nil {
 		t.Fatalf("Handle create: %v", err)
 	}

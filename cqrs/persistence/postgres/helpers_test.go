@@ -6,8 +6,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -315,7 +315,7 @@ func (s *spyStore) Append(
 		ver := curVer + 1 + int64(i)
 		pos := ver * 10
 		eid := events[i].EventID
-		if eid == uuid.Nil {
+		if eid == uuid.Nil() {
 			eid = uuid.New()
 		}
 		persisted[i] = store.PersistedEvent{

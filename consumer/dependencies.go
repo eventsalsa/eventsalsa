@@ -1,11 +1,12 @@
 package consumer
 
 import (
-	"github.com/google/uuid"
+	"uuid"
+
 	"github.com/jackc/pgx/v5"
 )
 
 var (
-	_ = uuid.Nil
+	_ = uuid.Nil()
 	_ = pgx.Tx(nil)
 )

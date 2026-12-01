@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/store"
@@ -1380,7 +1380,7 @@ func TestAppend_ResultNormalizesNullStringsAndEmptyMetadata(t *testing.T) {
 	db := openSimpleProtocolTestDB(t)
 	ctx := context.Background()
 	es := postgres.NewStore(postgres.DefaultStoreConfig())
-	streamID := "norm-" + uuid.NewString()
+	streamID := "norm-" + uuid.New().String()
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

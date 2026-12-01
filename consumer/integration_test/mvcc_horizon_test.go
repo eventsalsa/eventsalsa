@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -222,7 +222,7 @@ func TestMVCC_InvertedSequenceAndXID_BothDeliveredExactlyOnce(t *testing.T) {
 	defer func() { _ = txB.Rollback(ctx) }()
 
 	resB, err := eventStore.Append(ctx, txB, store.NoStream(), []store.Event{
-		makeOrderEvent(uuid.NewString(), "Order.inverted.B", 1),
+		makeOrderEvent(uuid.New().String(), "Order.inverted.B", 1),
 	})
 	if err != nil {
 		t.Fatalf("append txB: %v", err)
@@ -232,7 +232,7 @@ func TestMVCC_InvertedSequenceAndXID_BothDeliveredExactlyOnce(t *testing.T) {
 	}
 
 	resA, err := eventStore.Append(ctx, txA, store.NoStream(), []store.Event{
-		makeOrderEvent(uuid.NewString(), "Order.inverted.A", 2),
+		makeOrderEvent(uuid.New().String(), "Order.inverted.A", 2),
 	})
 	if err != nil {
 		t.Fatalf("append txA: %v", err)
@@ -373,7 +373,7 @@ func TestMVCC_SavepointRollbackAndNestedTx(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	r1, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-		makeOrderEvent(uuid.NewString(), "Order.placed", 1),
+		makeOrderEvent(uuid.New().String(), "Order.placed", 1),
 	})
 	if err != nil {
 		t.Fatalf("append r1: %v", err)
@@ -384,7 +384,7 @@ func TestMVCC_SavepointRollbackAndNestedTx(t *testing.T) {
 	}
 
 	r2, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-		makeOrderEvent(uuid.NewString(), "Order.rolled_back", 2),
+		makeOrderEvent(uuid.New().String(), "Order.rolled_back", 2),
 	})
 	if err != nil {
 		t.Fatalf("append r2: %v", err)
@@ -395,7 +395,7 @@ func TestMVCC_SavepointRollbackAndNestedTx(t *testing.T) {
 	}
 
 	r3, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-		makeOrderEvent(uuid.NewString(), "Order.paid", 3),
+		makeOrderEvent(uuid.New().String(), "Order.paid", 3),
 	})
 	if err != nil {
 		t.Fatalf("append r3: %v", err)
@@ -489,7 +489,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 	daemon2 := startTestConsumerFromRegistry(t, "chaos-2", makeRegistry("chaos-2", det1B, det2B, detBB), 8, options...)
 
 	ctx := context.Background()
-	contendedStreamID := uuid.NewString()
+	contendedStreamID := uuid.New().String()
 
 	var (
 		mu             sync.Mutex
@@ -517,7 +517,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 				case 0:
 					// Savepoint partial rollback plus committed event.
 					e1, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-						makeOrderEvent(uuid.NewString(), "Order.chaos", workerID),
+						makeOrderEvent(uuid.New().String(), "Order.chaos", workerID),
 					})
 					if err != nil {
 						_ = tx.Rollback(ctx)
@@ -528,7 +528,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 						continue
 					}
 					eDrop, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-						makeOrderEvent(uuid.NewString(), "Order.chaos.drop", workerID),
+						makeOrderEvent(uuid.New().String(), "Order.chaos.drop", workerID),
 					})
 					if err != nil {
 						_ = tx.Rollback(ctx)
@@ -539,7 +539,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 						continue
 					}
 					e3, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-						makeOrderEvent(uuid.NewString(), "Order.chaos", workerID),
+						makeOrderEvent(uuid.New().String(), "Order.chaos", workerID),
 					})
 					if err != nil || tx.Commit(ctx) != nil {
 						_ = tx.Rollback(ctx)
@@ -555,7 +555,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 				case 1:
 					// Intentional full transaction rollback.
 					eDrop, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
-						makeOrderEvent(uuid.NewString(), "Order.chaos.abort", workerID),
+						makeOrderEvent(uuid.New().String(), "Order.chaos.abort", workerID),
 					})
 					_ = tx.Rollback(ctx)
 					if err == nil {
@@ -584,7 +584,7 @@ func TestMVCC_HighConcurrencyChaos_TwoDaemonsRebalance(t *testing.T) {
 					mu.Unlock()
 				default:
 					// Multi-event commit in one transaction.
-					sid := uuid.NewString()
+					sid := uuid.New().String()
 					res, err := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
 						makeOrderEvent(sid, "Order.multi.1", workerID),
 						makeOrderEvent(sid, "Order.multi.2", workerID),

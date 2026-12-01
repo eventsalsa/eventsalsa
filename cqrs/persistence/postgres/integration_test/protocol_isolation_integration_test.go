@@ -7,8 +7,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,7 +60,7 @@ func TestSimpleProtocolMode_EndToEnd(t *testing.T) {
 		},
 	))
 
-	id := "simple-" + uuid.NewString()
+	id := "simple-" + uuid.New().String()
 	// First event with trace ID, plus direct Append without trace/causation (NULL columns in SQL).
 	if dispatchErr := bus.Dispatch(cqrs.WithTraceID(ctx, "trace-simple"), creditCmd{id: id, amount: 30}); dispatchErr != nil {
 		t.Fatalf("Dispatch with trace: %v", dispatchErr)

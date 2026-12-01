@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -94,7 +94,7 @@ func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T
 		},
 	)
 
-	id := "snap-" + uuid.NewString()
+	id := "snap-" + uuid.New().String()
 	for i := range 5 {
 		if err := h.Handle(ctx, snapCreditCmd{id: id, amount: 10 * (i + 1)}); err != nil {
 			t.Fatalf("cmd %d: %v", i+1, err)
@@ -173,7 +173,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 		t.Fatalf("codec: %v", err)
 	}
 
-	id := "upcast-" + uuid.NewString()
+	id := "upcast-" + uuid.New().String()
 	narrowRepo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 		DB: pool, EventStore: es, StreamType: "UpcastAccount", Codec: codec,
 	})
@@ -262,7 +262,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 		snapshotpostgres.WithSnapshotsTable("nonexistent_snapshots_table"),
 	))
 	var saveErrHits atomic.Int32
-	bestEffortID := "sp-ok-" + uuid.NewString()
+	bestEffortID := "sp-ok-" + uuid.New().String()
 	bestEffortAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
 		Decider: versionedDecider(),
 		EventRepository: postgres.EventRepositoryConfig[any]{
@@ -336,7 +336,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 	}
 
 	// Atomic mode (FailOnSnapshotSaveError: true) rolls back both event and projection.
-	atomicID := "sp-fail-" + uuid.NewString()
+	atomicID := "sp-fail-" + uuid.New().String()
 	atomicAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
 		Decider: versionedDecider(),
 		EventRepository: postgres.EventRepositoryConfig[any]{
@@ -408,7 +408,7 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 			return []any{accountCredited{Amount: c.amount}}, nil
 		},
 	))
-	if err := badWideBus.Dispatch(ctx, snapCreditCmd{id: "bad-" + uuid.NewString(), amount: 5}); !errors.Is(err, postgres.ErrTxAlreadyActive) {
+	if err := badWideBus.Dispatch(ctx, snapCreditCmd{id: "bad-" + uuid.New().String(), amount: 5}); !errors.Is(err, postgres.ErrTxAlreadyActive) {
 		t.Fatalf("narrow SnapshotAdapter inside TxMiddleware err = %v, want ErrTxAlreadyActive", err)
 	}
 
@@ -459,7 +459,7 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 	command.MustRegister(bus, wideHandler)
 
 	const workers = 8
-	id := "wide-occ-" + uuid.NewString()
+	id := "wide-occ-" + uuid.New().String()
 	var (
 		wg   sync.WaitGroup
 		errs = make(chan error, workers)
