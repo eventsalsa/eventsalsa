@@ -191,19 +191,6 @@ func TestCommandBusWiringAndFlow(t *testing.T) {
 	if _, ok := history[4].(domainevents.OrderFulfillmentRequested); !ok {
 		t.Fatalf("history[4] = %#v, want OrderFulfillmentRequested", history[4])
 	}
-
-	// Policy command bus returns wrapped command.Reject errors directly for Watermill retry skipping.
-	policyBus, err := bootstrap.NewPolicyCommandBus(config.Default().Retry, orders)
-	if err != nil {
-		t.Fatalf("NewPolicyCommandBus: %v", err)
-	}
-	policyErr := policyBus.Dispatch(ctx, &commands.RequestOrderFulfillment{
-		OrderId: "ord-missing",
-		Carrier: "fast-freight",
-	})
-	if !command.IsRejected(policyErr) || !errors.Is(policyErr, domain.ErrNotPlaced) {
-		t.Fatalf("policyBus rejected err = %v, want wrapped command.Reject(ErrNotPlaced)", policyErr)
-	}
 }
 
 func TestBootstrapGuardsAndQueryBus(t *testing.T) {

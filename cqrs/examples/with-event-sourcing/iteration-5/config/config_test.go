@@ -21,15 +21,17 @@ func TestFromEnvAndValidation(t *testing.T) {
 
 	cfg, err := config.FromEnv(func(key string) string {
 		return map[string]string{
-			"DATABASE_URL":               "postgres://app:pw@db:5432/prod",
-			"ORDER_STREAM_TYPE":          "CustomerOrder",
-			"SNAPSHOT_SCHEMA_VERSION":    "2",
-			"SNAPSHOT_EVERY_N_EVENTS":    "10",
-			"SNAPSHOT_COMPRESS":          "false",
-			"COMMAND_RETRY_MAX_ATTEMPTS": "5",
-			"WATERMILL_EVENTS_TOPIC":     "events.custom",
-			"WATERMILL_POISON_TOPIC":     "events.custom.poison",
-			"FULFILLMENT_CARRIER":        "express-post",
+			"DATABASE_URL":                "postgres://app:pw@db:5432/prod",
+			"ORDER_STREAM_TYPE":           "CustomerOrder",
+			"SNAPSHOT_SCHEMA_VERSION":     "2",
+			"SNAPSHOT_EVERY_N_EVENTS":     "10",
+			"SNAPSHOT_COMPRESS":           "false",
+			"COMMAND_RETRY_MAX_ATTEMPTS":  "5",
+			"WATERMILL_DOMAIN_TOPIC":      "orders.dom",
+			"WATERMILL_INTEGRATION_TOPIC": "orders.int",
+			"WATERMILL_PAYMENTS_TOPIC":    "payments.int",
+			"WATERMILL_POISON_TOPIC":      "orders.dlq",
+			"FULFILLMENT_CARRIER":         "express-post",
 		}[key]
 	})
 	if err != nil {
@@ -41,8 +43,10 @@ func TestFromEnvAndValidation(t *testing.T) {
 		cfg.Snapshot.EveryNEvents != 10 ||
 		cfg.Snapshot.Compress ||
 		cfg.Retry.MaxAttempts != 5 ||
-		cfg.Messaging.EventsTopic != "events.custom" ||
-		cfg.Messaging.PoisonTopic != "events.custom.poison" ||
+		cfg.Messaging.DomainTopic != "orders.dom" ||
+		cfg.Messaging.IntegrationTopic != "orders.int" ||
+		cfg.Messaging.PaymentsTopic != "payments.int" ||
+		cfg.Messaging.PoisonTopic != "orders.dlq" ||
 		cfg.Messaging.DefaultCarrier != "express-post" {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
 	}
@@ -74,7 +78,9 @@ func TestFromEnvAndValidation(t *testing.T) {
 		{name: "zero schema version", mutate: func(c *config.Config) { c.Snapshot.SchemaVersion = 0 }, wantErr: config.ErrInvalidSchemaVersion},
 		{name: "zero interval", mutate: func(c *config.Config) { c.Snapshot.EveryNEvents = 0 }, wantErr: config.ErrInvalidEveryNEvents},
 		{name: "zero retries", mutate: func(c *config.Config) { c.Retry.MaxAttempts = 0 }, wantErr: config.ErrInvalidMaxAttempts},
-		{name: "blank events topic", mutate: func(c *config.Config) { c.Messaging.EventsTopic = " " }, wantErr: config.ErrBlankEventsTopic},
+		{name: "blank domain topic", mutate: func(c *config.Config) { c.Messaging.DomainTopic = " " }, wantErr: config.ErrBlankDomainTopic},
+		{name: "blank integration topic", mutate: func(c *config.Config) { c.Messaging.IntegrationTopic = " " }, wantErr: config.ErrBlankIntegrationTopic},
+		{name: "blank payments topic", mutate: func(c *config.Config) { c.Messaging.PaymentsTopic = " " }, wantErr: config.ErrBlankPaymentsTopic},
 		{name: "blank poison topic", mutate: func(c *config.Config) { c.Messaging.PoisonTopic = " " }, wantErr: config.ErrBlankPoisonTopic},
 		{name: "blank carrier", mutate: func(c *config.Config) { c.Messaging.DefaultCarrier = " " }, wantErr: config.ErrBlankCarrier},
 	} {

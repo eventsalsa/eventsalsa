@@ -1,4 +1,4 @@
-// Package bootstrap composes runtime persistence, consumer relay, and Watermill policy routing
+// Package bootstrap composes runtime persistence, consumer relay, and the single Watermill Router
 // for Event-Sourced Iteration 5.
 package bootstrap
 
@@ -45,19 +45,18 @@ func (o *relayReadyObserver) OnRebalance(_ context.Context, assignments map[stri
 	}
 }
 
-// App holds initialized buses, Postgres pool, consumer relay daemon, and Watermill router.
+// App holds initialized buses, Postgres pool, consumer relay daemon, and the shared Watermill router.
 type App struct {
-	Commands       *command.Bus
-	PolicyCommands *command.Bus
-	Queries        *query.Bus
-	PubSub         *gochannel.GoChannel
-	Consumer       *consumer.Daemon
-	Router         *message.Router
-	RelayReady     <-chan struct{}
-	pool           *pgxpool.Pool
+	Commands   *command.Bus
+	Queries    *query.Bus
+	PubSub     *gochannel.GoChannel
+	Consumer   *consumer.Daemon
+	Router     *message.Router
+	RelayReady <-chan struct{}
+	pool       *pgxpool.Pool
 }
 
-// Close shuts down the Watermill router, pubsub, and PostgreSQL connection pool.
+// Close shuts down the consumer daemon, Watermill router/pubsub, and PostgreSQL connection pool.
 func (a *App) Close() error {
 	if a == nil {
 		return nil
@@ -115,11 +114,6 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		pool.Close()
 		return nil, err
 	}
-	policyBus, err := NewPolicyCommandBus(cfg.Retry, orders)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
 	qBus, err := NewQueryBus(pool)
 	if err != nil {
 		pool.Close()
@@ -132,7 +126,7 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		PreserveContext:     false,
 	}, logger)
 
-	app, err := wireMessaging(pool, es, &cfg, cmdBus, policyBus, qBus, pubsub, logger)
+	app, err := wireMessaging(pool, es, &cfg, cmdBus, qBus, pubsub, logger)
 	if err != nil {
 		return nil, errors.Join(err, closeResources(pubsub, pool))
 	}
@@ -155,12 +149,11 @@ func wireMessaging(
 	es *storepostgres.Store,
 	cfg *config.Config,
 	cmdBus *command.Bus,
-	policyBus *command.Bus,
 	qBus *query.Bus,
 	pubsub *gochannel.GoChannel,
 	logger watermill.LoggerAdapter,
 ) (*App, error) {
-	relay, err := messaging.NewOrderEventRelayReactor(pubsub, cfg.Messaging.EventsTopic)
+	relay, err := messaging.NewOrderDomainRelayReactor(pubsub, cfg.Messaging.DomainTopic)
 	if err != nil {
 		return nil, err
 	}
@@ -190,18 +183,20 @@ func wireMessaging(
 		consumer.WithObserver(observer),
 	)
 
-	router, err := messaging.NewFulfillmentPolicyRouter(
+	router, err := messaging.NewRouter(
 		pubsub,
 		pubsub,
-		policyBus,
-		messaging.FulfillmentPolicyConfig{
-			Logger:          logger,
-			EventsTopic:     cfg.Messaging.EventsTopic,
-			PoisonTopic:     cfg.Messaging.PoisonTopic,
-			DefaultCarrier:  cfg.Messaging.DefaultCarrier,
-			MaxRetries:      2,
-			InitialInterval: 5 * time.Millisecond,
-			MaxInterval:     25 * time.Millisecond,
+		cmdBus,
+		messaging.RouterConfig{
+			Logger:           logger,
+			DomainTopic:      cfg.Messaging.DomainTopic,
+			IntegrationTopic: cfg.Messaging.IntegrationTopic,
+			PaymentsTopic:    cfg.Messaging.PaymentsTopic,
+			PoisonTopic:      cfg.Messaging.PoisonTopic,
+			DefaultCarrier:   cfg.Messaging.DefaultCarrier,
+			MaxRetries:       2,
+			InitialInterval:  5 * time.Millisecond,
+			MaxInterval:      25 * time.Millisecond,
 		},
 	)
 	if err != nil {
@@ -209,13 +204,12 @@ func wireMessaging(
 	}
 
 	return &App{
-		Commands:       cmdBus,
-		PolicyCommands: policyBus,
-		Queries:        qBus,
-		PubSub:         pubsub,
-		Consumer:       daemon,
-		Router:         router,
-		RelayReady:     observer.readyCh,
-		pool:           pool,
+		Commands:   cmdBus,
+		Queries:    qBus,
+		PubSub:     pubsub,
+		Consumer:   daemon,
+		Router:     router,
+		RelayReady: observer.readyCh,
+		pool:       pool,
 	}, nil
 }

@@ -1,20 +1,20 @@
-# Iteration 5 — Outbox-Free `consumer.Reactor` Relay & Watermill Reactive Policy
+# Iteration 5 — Outbox-Free `consumer.Reactor` Relay & Watermill Inbound/Outbound ACLs
 
-In Iteration 5 of `with-event-sourcing`, write commands, compressed `eventsalsa/snapshot` state folding, and the inline `OrderOverviewProjection` stay identical to [`../iteration-4/`](../iteration-4/), and are joined by an asynchronous reactive choreography loop powered by **`eventsalsa.dev/consumer`** and **ThreeDotsLabs Watermill**:
+In Iteration 5 of `with-event-sourcing`, commands execute synchronously through `command.Bus` against `postgres.NewSnapshotAdapter` (`store` + `snapshot` + `OrderOverviewProjection`), while **eventsalsa/consumer** and **ThreeDotsLabs Watermill** handle asynchronous messaging without any extra SQL outbox table:
 
-1. **Outbox-free `consumer.Reactor` relay ([`internal/infra/messaging/relay_reactor.go`](./internal/infra/messaging/relay_reactor.go)):**
-   - `OrderEventRelayReactor` implements `consumer.Reactor` and is registered on `consumer.Daemon` with `consumer.WithStartFromHead()`, `consumer.WithMaxRetries(2)`, and `consumer.WithPoisonHandler(...)`.
-   - Each settled `store.PersistedEvent` is translated into a Watermill `*message.Message` with stream partitioning metadata (`eventsalsa_partition_key = ev.StreamID`) and causal trace headers (`eventsalsa_event_id`, `eventsalsa_trace_id`, `eventsalsa_causation_id`).
-   - Failures marked `failure.Permanent` or exhausting `WithMaxRetries` isolate the single failing event into the same Watermill poison topic (`events.orders.poison`) used by downstream Watermill routers.
-2. **Non-blocking Watermill policy worker ([`internal/infra/messaging/policy_worker.go`](./internal/infra/messaging/policy_worker.go)):**
-   - Consumes relayed events from `events.orders`, filtering for `OrderConfirmed`.
-   - `ContextWithMessageEventCausation` rebuilds `cqrs.Observability` with `TraceID` and `CausationID = OrderConfirmed.EventID` (leaving `CommandID` empty so downstream `command.ObservabilityMiddleware` stamps a fresh `CommandID` without breaking event causality).
-   - Dispatches `RequestOrderFulfillment` onto an internal passthrough command bus wrapped in Watermill's `middleware.PoisonQueueWithFilter` + `middleware.Retry.ShouldRetry` (skipping retries on `command.IsRejected(err)`).
+1. **Outbox-Free Domain Relay ([`internal/infra/messaging/domain_relay_reactor.go`](./internal/infra/messaging/domain_relay_reactor.go)) & Shared DLQ ([`poison.go`](./internal/infra/messaging/poison.go)):**
+   - `OrderDomainRelayReactor` (`consumer.Reactor`) tails settled domain events behind PostgreSQL's `pg_snapshot_xmin` horizon (`consumer.WithStartFromHead()`, `consumer.WithMaxRetries(2)`) and publishes them to `orders.domain.events`.
+   - `NewWatermillPoisonHandler` isolates permanently failing relay events onto the same `orders.poison` DLQ topic used by the Watermill router.
+2. **One Shared Watermill Router ([`internal/infra/messaging/router.go`](./internal/infra/messaging/router.go)):**
+   - Mounts shared `PoisonQueueWithFilter`, `Retry.ShouldRetry`, and `Recoverer` middlewares over three focused handlers:
+     - **In-BC Reaction ([`fulfillment_reaction_handler.go`](./internal/infra/messaging/fulfillment_reaction_handler.go)):** Reacts to `OrderConfirmed` by restoring `TraceID` + `CausationID = EventID` (`ContextWithMessageEventCausation`) and dispatching `RequestOrderFulfillment` on `command.Bus`.
+     - **Outbound Integration ACL ([`outbound_integration_handler.go`](./internal/infra/messaging/outbound_integration_handler.go) & [`acl/integration_outbound.go`](./internal/infra/acl/integration_outbound.go)):** Translates milestones (`OrderPlaced`, `OrderConfirmed`, `OrderFulfillmentRequested`) into public `events/*.proto` contracts on `orders.integration.events.v1` while filtering out internal-only events (`OrderItemAdded`).
+     - **Inbound Integration ACL ([`inbound_payments_handler.go`](./internal/infra/messaging/inbound_payments_handler.go) & [`acl/integration_inbound_payments.go`](./internal/infra/acl/integration_inbound_payments.go)):** Subscribes to foreign `payments.PaymentCaptured` Protos on `payments.integration.events.v1` and translates them into native `ConfirmOrder` commands on `command.Bus`.
 
 ## Run
 
 ```bash
-# Run pure Decider specs, Watermill relay/DLQ tests, ACL/OCC tests, and mapping tests without PostgreSQL
+# Run pure Decider specs, ACL/Router/Reactor/Poison tests without PostgreSQL
 go test -race -count=1 ./with-event-sourcing/iteration-5/...
 
 # Regenerate .pb.go contracts and eventmap-gen bindings

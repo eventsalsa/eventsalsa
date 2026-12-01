@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -16,26 +17,34 @@ import (
 // ErrTransientWrite simulates a retryable storage fault.
 var ErrTransientWrite = errors.New("transient database write conflict")
 
-// ErrPersistentOutage simulates an unrecovered storage outage that exhausts retries.
-var ErrPersistentOutage = errors.New("persistent storage outage")
+// OutboxRecord represents one pending row committed atomically alongside aggregate state.
+type OutboxRecord struct {
+	ID          string
+	Topic       string
+	EventName   string
+	OrderID     string
+	TraceID     string
+	CausationID string
+	Payload     []byte
+	Published   bool
+}
 
 type storedOrder struct {
-	obs     cqrs.Observability
 	order   domain.Order
 	version int64
 }
 
 // MemoryDB simulates state-based SQL persistence implementing cqrspersistence.StateRepository[domain.Order]
-// with optimistic concurrency control alongside direct presentation read queries (no event store).
+// alongside a transactional outbox table committed under the same atomic write boundary.
 type MemoryDB struct {
 	orders        map[string]storedOrder
 	customers     map[string]string
+	outbox        []OutboxRecord
 	mu            sync.RWMutex
 	failFirstSave atomic.Bool
-	persistentErr atomic.Bool
 }
 
-// NewMemoryDB constructs a pre-seeded in-memory database.
+// NewMemoryDB constructs a pre-seeded in-memory state + outbox database.
 func NewMemoryDB() *MemoryDB {
 	db := &MemoryDB{
 		orders:    make(map[string]storedOrder),
@@ -43,12 +52,6 @@ func NewMemoryDB() *MemoryDB {
 	}
 	db.failFirstSave.Store(true)
 	return db
-}
-
-// SetPersistentFailure toggles simulated continuous storage failures so outer Watermill
-// retry exhaustion and poison-queue routing can be exercised deterministically.
-func (db *MemoryDB) SetPersistentFailure(enabled bool) {
-	db.persistentErr.Store(enabled)
 }
 
 // Load retrieves stored Order decision state and version, returning cqrspersistence.ErrNotFound when absent.
@@ -62,11 +65,20 @@ func (db *MemoryDB) Load(_ context.Context, orderID string) (domain.Order, int64
 	return rec.order, rec.version, nil
 }
 
-// Save stores folded Order state guarded by expectedVersion OCC, failing once initially to exercise retries.
+// Save stores folded Order state guarded by expectedVersion OCC without extra outbox rows.
 func (db *MemoryDB) Save(ctx context.Context, orderID string, expectedVersion int64, order domain.Order) error {
-	if db.persistentErr.Load() {
-		return ErrPersistentOutage
-	}
+	return db.SaveWithOutbox(ctx, orderID, expectedVersion, order, nil)
+}
+
+// SaveWithOutbox commits folded Order state and transactional outbox rows atomically under one lock.
+// If OCC validation or transient persistence fails, neither state nor outbox rows are modified.
+func (db *MemoryDB) SaveWithOutbox(
+	_ context.Context,
+	orderID string,
+	expectedVersion int64,
+	order domain.Order,
+	records []OutboxRecord,
+) error {
 	if db.failFirstSave.CompareAndSwap(true, false) {
 		return ErrTransientWrite
 	}
@@ -81,24 +93,66 @@ func (db *MemoryDB) Save(ctx context.Context, orderID string, expectedVersion in
 		return cqrspersistence.ErrConcurrencyConflict
 	}
 
-	obs, _ := cqrs.ObservabilityFromContext(ctx)
 	db.orders[orderID] = storedOrder{
-		obs:     obs,
 		order:   order,
 		version: expectedVersion + 1,
+	}
+	for i := range records {
+		cp := records[i]
+		cp.Payload = slices.Clone(cp.Payload)
+		cp.Published = false
+		db.outbox = append(db.outbox, cp)
 	}
 	return nil
 }
 
-// LastObservability returns the cqrs.Observability recorded on the latest Save for orderID.
-func (db *MemoryDB) LastObservability(orderID string) (cqrs.Observability, bool) {
+// PendingOutbox returns unpublished outbox rows in insertion order.
+func (db *MemoryDB) PendingOutbox(limit int) []OutboxRecord {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	rec, ok := db.orders[orderID]
-	if !ok {
-		return cqrs.Observability{}, false
+
+	var pending []OutboxRecord
+	for i := range db.outbox {
+		if db.outbox[i].Published {
+			continue
+		}
+		cp := db.outbox[i]
+		cp.Payload = slices.Clone(cp.Payload)
+		pending = append(pending, cp)
+		if limit > 0 && len(pending) >= limit {
+			break
+		}
 	}
-	return rec.obs, true
+	return pending
+}
+
+// MarkOutboxPublished marks dispatched outbox rows as published after Watermill acks the publish.
+func (db *MemoryDB) MarkOutboxPublished(ids ...string) {
+	if len(ids) == 0 {
+		return
+	}
+	done := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		done[id] = struct{}{}
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	for i := range db.outbox {
+		if _, ok := done[db.outbox[i].ID]; ok {
+			db.outbox[i].Published = true
+		}
+	}
+}
+
+// OutboxObservability extracts cqrs.Observability identifiers recorded on rec.
+func OutboxObservability(rec *OutboxRecord) cqrs.Observability {
+	if rec == nil {
+		return cqrs.Observability{}
+	}
+	return cqrs.Observability{
+		TraceID:     rec.TraceID,
+		CausationID: rec.CausationID,
+	}
 }
 
 // SelectOrderSummary projects a joined read view directly into the Protobuf response contract.

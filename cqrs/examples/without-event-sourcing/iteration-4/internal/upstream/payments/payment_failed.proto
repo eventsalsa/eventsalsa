@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/upstream/payments;payments";
+
+// PaymentFailed represents an external integration event emitted by the Payments bounded context.
+message PaymentFailed {
+  string payment_id = 1;
+  string order_id = 2;
+  string reason = 3;
+}

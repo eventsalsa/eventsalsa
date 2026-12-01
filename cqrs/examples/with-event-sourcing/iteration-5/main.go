@@ -1,6 +1,6 @@
 // Package main runs Event-Sourced Iteration 5: write-side snapshots, an outbox-free
-// eventsalsa/consumer.Reactor relay into Watermill, and an async policy worker dispatching
-// RequestOrderFulfillment with end-to-end causal propagation.
+// consumer.Reactor domain relay, one shared Watermill Router hosting in-BC reactions plus
+// outbound/inbound integration ACLs, and unified causal propagation.
 package main
 
 import (
@@ -11,10 +11,15 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/ThreeDotsLabs/watermill/message"
+	"google.golang.org/protobuf/proto"
+
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/bootstrap"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/commands"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/config"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/messaging"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/upstream/payments"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/queries"
 	"eventsalsa.dev/cqrs/query"
 )
@@ -70,10 +75,50 @@ func waitUntilFulfilled(
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("timed out waiting for async fulfillment projection: %w", ctx.Err())
+			return nil, fmt.Errorf("timed out waiting for fulfillment overview: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+func collectIntegrationNames(ctx context.Context, ch <-chan *message.Message, count int) ([]string, error) {
+	names := make([]string, 0, count)
+	for len(names) < count {
+		select {
+		case msg := <-ch:
+			msg.Ack()
+			names = append(names, msg.Metadata.Get(messaging.HeaderEventType))
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timed out collecting %d integration events (got %v): %w", count, names, ctx.Err())
+		}
+	}
+	return names, nil
+}
+
+func publishPaymentCaptured(
+	pub message.Publisher,
+	paymentsTopic, orderID, traceID string,
+) error {
+	payload, err := proto.Marshal(&payments.PaymentCaptured{
+		PaymentId:   "pay-" + uuid.New().String()[:8],
+		OrderId:     orderID,
+		AmountCents: 16900,
+	})
+	if err != nil {
+		return err
+	}
+	msg := message.NewMessage(uuid.New().String(), payload)
+	msg.Metadata.Set(messaging.HeaderEventID, msg.UUID)
+	msg.Metadata.Set(messaging.HeaderTraceID, traceID)
+	return pub.Publish(paymentsTopic, msg)
+}
+
+func waitErr(ch <-chan error) error {
+	err := <-ch
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func run(ctx context.Context) (retErr error) {
@@ -95,63 +140,57 @@ func run(ctx context.Context) (retErr error) {
 		}
 	}()
 
+	integrationCh, err := app.PubSub.Subscribe(runCtx, cfg.Messaging.IntegrationTopic)
+	if err != nil {
+		return err
+	}
+
 	routerErrCh, daemonErrCh, err := startBackgroundPipelines(runCtx, app)
 	if err != nil {
 		return err
 	}
 
 	orderID := "ord-" + uuid.New().String()[:8]
-	reqCtx := cqrs.WithTraceID(runCtx, "trace-"+uuid.New().String()[:8])
+	traceID := "trace-" + uuid.New().String()[:8]
+	reqCtx := cqrs.WithTraceID(runCtx, traceID)
 
-	if dispatchErr := app.Commands.Dispatch(reqCtx, &commands.PlaceOrder{
-		OrderId:    orderID,
-		CustomerId: "cust-42",
-		TotalCents: 10000,
-	}); dispatchErr != nil {
-		return dispatchErr
-	}
-	if dispatchErr := app.Commands.Dispatch(reqCtx, &commands.AddOrderItem{
-		OrderId:   orderID,
-		Sku:       "sku-salsa",
-		UnitCents: 2500,
-		Quantity:  2,
-	}); dispatchErr != nil {
-		return dispatchErr
-	}
-	if dispatchErr := app.Commands.Dispatch(reqCtx, &commands.AddOrderItem{
-		OrderId:   orderID,
-		Sku:       "sku-chips",
-		UnitCents: 1900,
-		Quantity:  1,
-	}); dispatchErr != nil {
-		return dispatchErr
-	}
-	if dispatchErr := app.Commands.Dispatch(reqCtx, &commands.ConfirmOrder{OrderId: orderID}); dispatchErr != nil {
-		return dispatchErr
+	// 1. Synchronous commands place order and add items (OrderItemAdded stays internal to Orders BC).
+	for _, cmd := range []any{
+		&commands.PlaceOrder{OrderId: orderID, CustomerId: "cust-42", TotalCents: 10000},
+		&commands.AddOrderItem{OrderId: orderID, Sku: "sku-salsa", UnitCents: 2500, Quantity: 2},
+		&commands.AddOrderItem{OrderId: orderID, Sku: "sku-chips", UnitCents: 1900, Quantity: 1},
+	} {
+		if dErr := app.Commands.Dispatch(reqCtx, cmd); dErr != nil {
+			return dErr
+		}
 	}
 
-	// Consumer Reactor relays OrderConfirmed -> Watermill -> fulfillment policy -> RequestOrderFulfillment.
+	// 2. External Payments BC emits PaymentCaptured -> Inbound ACL -> ConfirmOrder -> OrderConfirmed.
+	// 3. consumer.Reactor relays OrderConfirmed -> Router fans out to in-BC fulfillment AND outbound Proto.
+	if pErr := publishPaymentCaptured(app.PubSub, cfg.Messaging.PaymentsTopic, orderID, traceID); pErr != nil {
+		return pErr
+	}
+
 	view, err := waitUntilFulfilled(runCtx, app.Queries, orderID)
 	if err != nil {
 		return err
 	}
+	publishedNames, err := collectIntegrationNames(runCtx, integrationCh, 3)
+	if err != nil {
+		return err
+	}
+
 	fmt.Printf(
-		"Async choreography completed: order_id=%s status=%s item_count=%d total_cents=%d version=%d\n",
+		"Full-circle choreography completed: order_id=%s status=%s total=%d ver=%d outbound_events=%v\n",
 		view.GetOrderId(),
 		view.GetStatus(),
-		view.GetItemCount(),
 		view.GetTotalCents(),
 		view.GetVersion(),
+		publishedNames,
 	)
 
 	cancel()
-	if rErr := <-routerErrCh; rErr != nil && !errors.Is(rErr, context.Canceled) {
-		return rErr
-	}
-	if dErr := <-daemonErrCh; dErr != nil && !errors.Is(dErr, context.Canceled) {
-		return dErr
-	}
-	return nil
+	return errors.Join(waitErr(routerErrCh), waitErr(daemonErrCh))
 }
 
 func main() {

@@ -18,8 +18,12 @@ var (
 	ErrInvalidEveryNEvents = errors.New("config: snapshot every-N-events must be >= 1")
 	// ErrInvalidMaxAttempts indicates Retry.MaxAttempts was less than 1.
 	ErrInvalidMaxAttempts = errors.New("config: retry max attempts must be >= 1")
-	// ErrBlankEventsTopic indicates Messaging.EventsTopic was empty or whitespace.
-	ErrBlankEventsTopic = errors.New("config: watermill events topic must not be blank")
+	// ErrBlankDomainTopic indicates Messaging.DomainTopic was empty or whitespace.
+	ErrBlankDomainTopic = errors.New("config: watermill domain topic must not be blank")
+	// ErrBlankIntegrationTopic indicates Messaging.IntegrationTopic was empty or whitespace.
+	ErrBlankIntegrationTopic = errors.New("config: watermill integration topic must not be blank")
+	// ErrBlankPaymentsTopic indicates Messaging.PaymentsTopic was empty or whitespace.
+	ErrBlankPaymentsTopic = errors.New("config: watermill payments topic must not be blank")
 	// ErrBlankPoisonTopic indicates Messaging.PoisonTopic was empty or whitespace.
 	ErrBlankPoisonTopic = errors.New("config: watermill poison topic must not be blank")
 	// ErrBlankCarrier indicates Messaging.DefaultCarrier was empty or whitespace.
@@ -37,13 +41,6 @@ type Config struct {
 	Retry       RetryConfig
 }
 
-// MessagingConfig tunes Watermill relay topics and policy defaults.
-type MessagingConfig struct {
-	EventsTopic    string
-	PoisonTopic    string
-	DefaultCarrier string
-}
-
 // SnapshotConfig tunes eventsalsa/snapshot behavior for Order streams.
 type SnapshotConfig struct {
 	StreamType    string
@@ -55,6 +52,15 @@ type SnapshotConfig struct {
 // RetryConfig configures optimistic concurrency retries on the command bus.
 type RetryConfig struct {
 	MaxAttempts int
+}
+
+// MessagingConfig configures Watermill topics and outbound integration defaults.
+type MessagingConfig struct {
+	DomainTopic      string
+	IntegrationTopic string
+	PaymentsTopic    string
+	PoisonTopic      string
+	DefaultCarrier   string
 }
 
 // Default returns sensible defaults for local execution.
@@ -71,9 +77,11 @@ func Default() Config {
 			MaxAttempts: 3,
 		},
 		Messaging: MessagingConfig{
-			EventsTopic:    "events.orders",
-			PoisonTopic:    "events.orders.poison",
-			DefaultCarrier: "fast-freight",
+			DomainTopic:      "orders.domain.events",
+			IntegrationTopic: "orders.integration.events.v1",
+			PaymentsTopic:    "payments.integration.events.v1",
+			PoisonTopic:      "orders.poison",
+			DefaultCarrier:   "fast-freight",
 		},
 	}
 }
@@ -133,8 +141,14 @@ func FromEnv(getenv func(string) string) (Config, error) {
 }
 
 func applyMessagingEnv(cfg *MessagingConfig, getenv func(string) string) {
-	if v := strings.TrimSpace(getenv("WATERMILL_EVENTS_TOPIC")); v != "" {
-		cfg.EventsTopic = v
+	if v := strings.TrimSpace(getenv("WATERMILL_DOMAIN_TOPIC")); v != "" {
+		cfg.DomainTopic = v
+	}
+	if v := strings.TrimSpace(getenv("WATERMILL_INTEGRATION_TOPIC")); v != "" {
+		cfg.IntegrationTopic = v
+	}
+	if v := strings.TrimSpace(getenv("WATERMILL_PAYMENTS_TOPIC")); v != "" {
+		cfg.PaymentsTopic = v
 	}
 	if v := strings.TrimSpace(getenv("WATERMILL_POISON_TOPIC")); v != "" {
 		cfg.PoisonTopic = v
@@ -163,13 +177,23 @@ func (c Config) Validate() error {
 	if c.Retry.MaxAttempts < 1 {
 		return ErrInvalidMaxAttempts
 	}
-	if strings.TrimSpace(c.Messaging.EventsTopic) == "" {
-		return ErrBlankEventsTopic
+	return validateMessaging(&c.Messaging)
+}
+
+func validateMessaging(m *MessagingConfig) error {
+	if strings.TrimSpace(m.DomainTopic) == "" {
+		return ErrBlankDomainTopic
 	}
-	if strings.TrimSpace(c.Messaging.PoisonTopic) == "" {
+	if strings.TrimSpace(m.IntegrationTopic) == "" {
+		return ErrBlankIntegrationTopic
+	}
+	if strings.TrimSpace(m.PaymentsTopic) == "" {
+		return ErrBlankPaymentsTopic
+	}
+	if strings.TrimSpace(m.PoisonTopic) == "" {
 		return ErrBlankPoisonTopic
 	}
-	if strings.TrimSpace(c.Messaging.DefaultCarrier) == "" {
+	if strings.TrimSpace(m.DefaultCarrier) == "" {
 		return ErrBlankCarrier
 	}
 	return nil

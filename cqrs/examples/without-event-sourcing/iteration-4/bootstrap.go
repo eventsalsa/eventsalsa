@@ -3,14 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
+	"google.golang.org/protobuf/proto"
 
+	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/commands"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/domain"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/acl"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/messaging"
@@ -21,58 +23,59 @@ import (
 )
 
 type wiredApp struct {
-	edgeCommands *command.Bus
-	workerBus    *command.Bus
-	queries      *query.Bus
-	pubsub       *gochannel.GoChannel
-	router       *message.Router
-	db           *infrapersistence.MemoryDB
+	commands   *command.Bus
+	queries    *query.Bus
+	pubsub     *gochannel.GoChannel
+	router     *message.Router
+	forwarder  *messaging.OutboxForwarder
+	auditStore *messaging.DomainAuditStore
+	db         *infrapersistence.MemoryDB
 }
 
 func (a *wiredApp) Close() error {
+	var err error
 	if a.router != nil {
-		if err := a.router.Close(); err != nil {
-			return err
-		}
+		err = errors.Join(err, a.router.Close())
 	}
 	if a.pubsub != nil {
-		return a.pubsub.Close()
+		err = errors.Join(err, a.pubsub.Close())
 	}
-	return nil
+	return err
 }
 
-func newApp(logger watermill.LoggerAdapter) (*wiredApp, error) {
+func newApp(logger watermill.LoggerAdapter, extraCmdOpts ...command.BusOption) (*wiredApp, error) {
 	if logger == nil {
 		logger = watermill.NopLogger{}
 	}
 
 	db := infrapersistence.NewMemoryDB()
-	workerBus, err := newWorkerCommandBus(db)
+	cmdBus, err := newCommandBus(db, extraCmdOpts...)
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := newQueryBus(db)
 	if err != nil {
 		return nil, err
 	}
 
-	// PreserveContext: false mirrors real network transports so cqrs.Observability must travel
-	// explicitly through Watermill message.Metadata instead of leaking via Go channel contexts.
+	// PreserveContext: false simulates real network pub/sub where cqrs.Observability must flow via Metadata.
 	pubsub := gochannel.NewGoChannel(gochannel.Config{
 		OutputChannelBuffer: 64,
 		PreserveContext:     false,
 	}, logger)
 
-	publisher, err := messaging.NewCommandPublisher(pubsub)
+	forwarder, err := messaging.NewOutboxForwarder(db, pubsub, 10*time.Millisecond)
 	if err != nil {
-		return nil, err
-	}
-	edgeBus, err := newEdgeCommandBus(publisher)
-	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, pubsub.Close())
 	}
 
-	router, err := messaging.NewCommandWorkerRouter(
+	auditStore := messaging.NewDomainAuditStore()
+	router, err := messaging.NewRouter(
 		pubsub,
 		pubsub,
-		workerBus,
-		messaging.WorkerConfig{
+		cmdBus,
+		auditStore,
+		messaging.RouterConfig{
 			Logger:          logger,
 			MaxRetries:      2,
 			InitialInterval: 5 * time.Millisecond,
@@ -80,20 +83,17 @@ func newApp(logger watermill.LoggerAdapter) (*wiredApp, error) {
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, pubsub.Close())
 	}
 
-	qBus, err := newQueryBus(db)
-	if err != nil {
-		return nil, err
-	}
 	return &wiredApp{
-		edgeCommands: edgeBus,
-		workerBus:    workerBus,
-		queries:      qBus,
-		pubsub:       pubsub,
-		router:       router,
-		db:           db,
+		commands:   cmdBus,
+		queries:    qBus,
+		pubsub:     pubsub,
+		router:     router,
+		forwarder:  forwarder,
+		auditStore: auditStore,
+		db:         db,
 	}, nil
 }
 
@@ -114,42 +114,19 @@ func classifyDomainError(err error) error {
 	return err
 }
 
-func newEdgeCommandBus(publisher *messaging.CommandPublisher) (*command.Bus, error) {
-	bus, err := command.NewBus(
-		command.WithMiddleware(command.ObservabilityMiddleware()),
-	)
+func mapOutboundIntegration(orderID string, ev any) (eventName string, msg proto.Message, err error) {
+	mapped, err := acl.MapDomainEventToIntegration(orderID, ev)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	if regErr := command.Register(bus, command.Func[*commands.PlaceOrder](publisher.PlaceOrder)); regErr != nil {
-		return nil, regErr
-	}
-	if regErr := command.Register(bus, command.Func[*commands.CancelOrder](publisher.CancelOrder)); regErr != nil {
-		return nil, regErr
-	}
-	return bus, nil
+	return mapped.EventName, mapped.Message, nil
 }
 
-func errorClassifierMiddleware(fn func(error) error) command.Middleware {
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if err == nil {
-				return nil
-			}
-			return fn(err)
-		}
-	}
-}
-
-func newWorkerCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
-	opts := make([]command.BusOption, 0, 2+len(extraOpts))
+func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
+	opts := make([]command.BusOption, 0, 3+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
-			// Wrap rejections inline because WithErrorClassifier only runs under default masking mode,
-			// whereas this worker sets WithPassthroughErrors so Watermill sees command.IsRejected(err).
-			errorClassifierMiddleware(classifyDomainError),
 			command.RetryMiddleware(command.RetryConfig{
 				MaxAttempts: 3,
 				BaseBackoff: 5 * time.Millisecond,
@@ -157,7 +134,11 @@ func newWorkerCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.Bus
 				RetryIf:     isRetryableError,
 			}),
 		),
-		command.WithPassthroughErrors(),
+		command.WithErrorClassifier(classifyDomainError),
+		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
+			fmt.Printf("Command rejected: trace_id=%s command_type=%T err=%v\n",
+				cqrs.TraceIDFromContext(ctx), rejected, err)
+		}),
 	)
 	opts = append(opts, extraOpts...)
 
@@ -170,7 +151,18 @@ func newWorkerCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.Bus
 		Initial: domain.InitialOrder,
 		Evolve:  domain.EvolveOrder,
 	}
-	orders := persistence.FromStateRepository(db, decider)
+	orders, err := infrapersistence.NewOutboxOrderAdapter(
+		db,
+		decider,
+		infrapersistence.OutboxTopics{
+			DomainEvents:      messaging.TopicDomainEvents,
+			IntegrationEvents: messaging.TopicIntegrationEvents,
+		},
+		mapOutboundIntegration,
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	placeHandler, err := persistence.NewCommandHandler(
 		orders,

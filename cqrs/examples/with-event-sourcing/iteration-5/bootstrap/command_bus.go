@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 
 	"eventsalsa.dev/cqrs/command"
@@ -17,18 +16,6 @@ func classifyCommandError(err error) error {
 		return command.Reject(err)
 	}
 	return err
-}
-
-func errorClassifierMiddleware(fn func(error) error) command.Middleware {
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if err == nil {
-				return nil
-			}
-			return fn(err)
-		}
-	}
 }
 
 // NewCommandBus builds the write-side command bus with observability, OCC retry middleware,
@@ -48,39 +35,6 @@ func NewCommandBus(
 			}),
 		),
 		command.WithErrorClassifier(classifyCommandError),
-	)
-	opts = append(opts, extraOpts...)
-
-	bus, err := command.NewBus(opts...)
-	if err != nil {
-		return nil, err
-	}
-	if regErr := RegisterOrderCommands(bus, orders); regErr != nil {
-		return nil, regErr
-	}
-	return bus, nil
-}
-
-// NewPolicyCommandBus builds an internal bus for Watermill reactive policy workers.
-//
-// Uses WithPassthroughErrors alongside an inline rejection-wrapping middleware so classified
-// domain rejections bypass Watermill backoff retries via ShouldRetry and go straight to PoisonQueue.
-func NewPolicyCommandBus(
-	retryCfg config.RetryConfig,
-	orders persistence.Adapter[domain.Order, any],
-	extraOpts ...command.BusOption,
-) (*command.Bus, error) {
-	opts := make([]command.BusOption, 0, 2+len(extraOpts))
-	opts = append(opts,
-		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			errorClassifierMiddleware(classifyCommandError),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: retryCfg.MaxAttempts,
-				RetryIf:     postgres.IsConcurrencyConflict,
-			}),
-		),
-		command.WithPassthroughErrors(),
 	)
 	opts = append(opts, extraOpts...)
 
