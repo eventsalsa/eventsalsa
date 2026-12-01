@@ -101,6 +101,14 @@ type DetachedBatchProjection interface {
 // events to trigger side effects (webhooks, notifications, external dispatches)
 // or internal follow-up commands.
 //
+// WARNING: By default, a Reactor — like all other consumer handler shapes —
+// starts at cursor (0, 0) (WithStartFromBeginning) when no checkpoint row
+// exists yet. Deploying a new side-effecting Reactor (emails, webhooks, billing
+// calls) against an existing production database without WithStartFromHead or
+// WithStartFromCursor will replay and trigger side effects for every matching
+// historical event in the store. Once a checkpoint row exists, restarts and
+// rebalances resume from that saved checkpoint.
+//
 // Unlike read-model projections, reactors are not safe to truncate and replay
 // indiscriminately from position 0 unless downstream actions are idempotent. When a
 // mid-batch failure occurs on a Reactor, previously succeeded events in that batch

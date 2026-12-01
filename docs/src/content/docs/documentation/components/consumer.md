@@ -260,6 +260,42 @@ _ = registry.Add(&AuditLogProjection{}, consumer.OnEventTypes("UserRegistered", 
 
 Events that do not match the filter are skipped cleanly in memory without invoking `Handle` or `React`, while the handler checkpoint still advances safely to the unscoped batch cursor `(last_transaction_id, last_position)`.
 
+## Initial start positions (`WithStartFrom*`)
+
+When `Daemon.Start` initializes handlers, missing rows in `consumer_checkpoints` are seeded once with `INSERT ... ON CONFLICT (handler_name) DO NOTHING`:
+
+| Option | Behavior when checkpoint row is missing | Existing checkpoint row on restart / rebalance |
+| :--- | :--- | :--- |
+| `WithStartFromBeginning()` *(default)* | Seeds `(0, 0)` and replays all history from the beginning. | Preserved; resumes from stored cursor. |
+| `WithStartFromHead()` | Queries `store.HeadReader.GetHead` behind `pg_snapshot_xmin` and skips prior settled events (seeding `(0, 0)` on an empty store). | Preserved; resumes from stored cursor. |
+| `WithStartFromCursor(cursor)` | Seeds the supplied `store.Cursor` (useful after an offline historical backfill). Requires `TransactionID > 0` and `GlobalPosition >= 0`. | Preserved; resumes from stored cursor. |
+
+:::caution[Every handler shape defaults to `(0, 0)`]
+Read-model projections and **`Reactor`s** both default to `WithStartFromBeginning()`. This protects projections during rebuilds and guarantees brand-new workflow reactors never drop events emitted during rolling deployments before consumer pods finish starting.
+
+However, if you add a new non-idempotent side-effect `Reactor` (emails, webhooks, external notifications) onto a database that already contains historical events, **pass `consumer.WithStartFromHead()`** (or `WithStartFromCursor`) unless historical replay is intended.
+:::
+
+Two important PostgreSQL and operational guarantees apply:
+
+1. **MVCC-safe head lookup:** `WithStartFromHead()` queries `GetHead` inside a read-only transaction before creating checkpoint rows. Any older in-flight write transaction holds `pg_snapshot_xmin` behind itself, so neither uncommitted writes nor concurrent transactions invisible behind `xmin` are skipped.
+2. **Deleting a checkpoint row restarts seeding rules:** Once a row exists in `consumer_checkpoints`, `ON CONFLICT DO NOTHING` guarantees it is never overwritten (even if its cursor is `(0, 0)`). Conversely, manually running `DELETE FROM consumer_checkpoints WHERE handler_name = ...` on a handler configured with `WithStartFromHead()` will cause its next restart to jump forward to the *current* head rather than replaying from `0`.
+
+```go
+// Real-time email reactor deployed on an existing store (skips prior history once).
+_ = registry.AddReactor(
+	&OrderConfirmedEmailReactor{},
+	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithStartFromHead(),
+)
+
+// Backfilled read model seeded separately up to backfillCursor.
+_ = registry.AddTxProjection(
+	&OrderSalesSummaryProjection{},
+	consumer.WithStartFromCursor(backfillCursor),
+)
+```
+
 ## Consumer shapes: projections, batching, and reactors
 
 In the examples so far, `OrderOverviewProjection` implemented `consumer.TxProjection`, which is **single-event and transaction-attached** (`Handle(ctx, tx, event)`): the daemon calls `Handle` once per event inside the PostgreSQL transaction that also persists the checkpoint.
@@ -587,6 +623,10 @@ Follow these guidelines when writing detached handlers:
 
 Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`:
 
+:::danger[New reactors replay from event 0 by default]
+`Reactor` uses the exact same default starting position (`WithStartFromBeginning()`) as every other consumer shape. If you register a new side-effecting `Reactor` on a store that already has historical events and you **do not** pass `consumer.WithStartFromHead()` (or `consumer.WithStartFromCursor(...)`), the first run will execute `React` for **every matching historical event from position 0**.
+:::
+
 - **Separate transaction lifecycle:** `React` runs outside the daemon's checkpoint transaction, so a downstream `cqrs/persistence/postgres` command bus can open its own transaction cleanly without hitting `ErrTxAlreadyActive`.
 - **Partial-batch prefix commit:** Unlike `DetachedProjection` (which defaults to failing whole batches for idempotent rebuilds), `Reactor` enables prefix checkpointing by default. If event `E2` in `[E0, E1, E2, E3]` fails, `E0` and `E1` advance the checkpoint immediately so they never replay when `E2` retries, and any poison skip isolates `[E2]` alone before resuming at `E3`. (You can opt a `DetachedProjection` into the same behavior with `consumer.WithPartialBatchCommit()`.)
 - **Causal propagation:** When dispatching downstream commands inside the same bounded context, preserve trace and causation IDs with `postgres.ContextWithEventCausation(ctx, event)`:
@@ -607,12 +647,13 @@ func (r *OrderConfirmedReactor) React(ctx context.Context, event store.Persisted
 }
 ```
 
-Register reactors with `registry.Add(...)` or `registry.AddReactor(...)`, optionally bounding retries with `consumer.WithMaxRetries(n)`:
+Register reactors with `registry.Add(...)` or `registry.AddReactor(...)`, selecting a start position (`WithStartFromHead()` for live-only side effects on an existing store) and optionally bounding retries with `consumer.WithMaxRetries(n)`:
 
 ```go
 _ = registry.AddReactor(
 	&OrderConfirmedReactor{bus: cmdBus},
 	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithStartFromHead(),
 	consumer.WithMaxRetries(3),
 	consumer.WithPoisonHandler(dlq.Record),
 )
@@ -997,5 +1038,6 @@ If a consumer tailed only by `global_position`, it could permanently miss positi
 
 - **Stable Handler Names**: `Name()` is the handler's identity for checkpoints and distributed assignments. Keep handler names stable across releases.
 - **Choose the Right Consumer Shape**: Use `TxProjection` or `TxBatchProjection` for SQL read models in the same PostgreSQL database so mutations and checkpoints commit atomically; use `DetachedBatchProjection` or `DetachedProjection` for external read models so network I/O never holds PostgreSQL connections or locks; use `Reactor` for side effects or command dispatch needing partial-batch prefix progress and single-event failure isolation.
+- **Set Start Position Explicitly on Live Reactors**: Every consumer defaults to `WithStartFromBeginning()` `(0, 0)`. Pass `WithStartFromHead()` (or `WithStartFromCursor`) when introducing a side-effecting `Reactor` on an existing event store so historical events are not replayed.
 - **Keep Write Transactions Short**: `pg_snapshot_xmin(pg_current_snapshot())` reflects the lowest active XID in the database cluster. Avoid holding open or `idle in transaction` write sessions with assigned XIDs so visibility horizon progression is never pinned. Configure `idle_in_transaction_session_timeout` in PostgreSQL.
 - **Monitor Consumer Lag and Degradation**: Use the `Observer` interface (`OnBatchProcessed`, `OnHandlerDegraded`, `OnPoisonBatchSkipped`) with Prometheus or structured logs to monitor `Lag`, `Duration`, `IsReactor`, and retry loops.

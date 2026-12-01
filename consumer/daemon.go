@@ -241,18 +241,72 @@ func (d *Daemon) initialize(ctx context.Context, registered *bool) error {
 	*registered = true
 	d.logger().Info(ctx, "instance registered", "instance_id", d.id)
 
-	handlerNames := d.handlerNames()
-	if err := postgres.EnsureHandlersRegistered(ctx, d.db, d.assignmentsTable(), handlerNames); err != nil {
+	if err := d.ensureInitialCheckpoints(ctx); err != nil {
+		return err
+	}
+
+	if err := postgres.EnsureHandlersRegistered(ctx, d.db, d.assignmentsTable(), d.handlerNames()); err != nil {
 		return fmt.Errorf("ensure handlers registered: %w", err)
 	}
 
-	for _, handlerName := range handlerNames {
-		if err := postgres.EnsureCheckpointExists(ctx, d.db, d.checkpointsTable(), handlerName); err != nil {
-			return fmt.Errorf("ensure checkpoint exists for handler %s: %w", handlerName, err)
+	return nil
+}
+
+func (d *Daemon) ensureInitialCheckpoints(ctx context.Context) error {
+	needsHead := false
+	for _, entry := range d.registrations {
+		if entry.startPosition == startFromHead {
+			needsHead = true
+			break
+		}
+	}
+
+	var head store.Cursor
+	if needsHead {
+		var err error
+		head, err = d.settledHead(ctx)
+		if err != nil {
+			return fmt.Errorf("resolve head start cursor: %w", err)
+		}
+	}
+
+	for _, entry := range d.registrations {
+		var initial store.Cursor
+		switch entry.startPosition {
+		case startFromBeginning:
+			initial = store.Cursor{}
+		case startFromHead:
+			initial = head
+		case startFromCursor:
+			if entry.startCursor != nil {
+				initial = *entry.startCursor
+			}
+		}
+
+		if err := postgres.EnsureCheckpointExistsAt(ctx, d.db, d.checkpointsTable(), entry.name, initial); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+func (d *Daemon) settledHead(ctx context.Context) (store.Cursor, error) {
+	if d.store == nil {
+		return store.Cursor{}, ErrNilStore
+	}
+
+	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return store.Cursor{}, fmt.Errorf("begin head lookup transaction: %w", err)
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			d.logger().Error(ctx, "initialize head lookup rollback failed", "instance_id", d.id, "error", rollbackErr)
+		}
+	}()
+
+	return d.store.GetHead(ctx, tx)
 }
 
 func (d *Daemon) shutdown(registered *bool) {
@@ -681,9 +735,9 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 	}
 
 	type handlerStart struct {
-		handler registration
 		ctx     context.Context
 		done    chan struct{}
+		handler registration
 	}
 
 	type handlerStop struct {

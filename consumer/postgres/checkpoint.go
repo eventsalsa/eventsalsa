@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -98,16 +99,35 @@ func SaveCheckpoint(ctx context.Context, tx pgx.Tx, table, handlerName string, c
 
 // EnsureCheckpointExists creates a checkpoint row if it does not exist (zero cursor).
 func EnsureCheckpointExists(ctx context.Context, db DB, table, handlerName string) error {
+	return EnsureCheckpointExistsAt(ctx, db, table, handlerName, store.Cursor{})
+}
+
+// EnsureCheckpointExistsAt creates a checkpoint row initialized at cursor if it
+// does not already exist. Existing checkpoint rows are left untouched.
+func EnsureCheckpointExistsAt(ctx context.Context, db DB, table, handlerName string, cursor store.Cursor) error {
+	if db == nil {
+		return errors.New("ensure checkpoint: db is nil")
+	}
+	if strings.TrimSpace(handlerName) == "" {
+		return errors.New("ensure checkpoint: handler name is empty")
+	}
+	if cursor.GlobalPosition < 0 {
+		return fmt.Errorf("ensure checkpoint for handler %s: global position must be non-negative (got %d)", handlerName, cursor.GlobalPosition)
+	}
+	if cursor.TransactionID == 0 && cursor.GlobalPosition > 0 {
+		return fmt.Errorf("ensure checkpoint for handler %s: non-zero global position %d requires non-zero transaction ID", handlerName, cursor.GlobalPosition)
+	}
+
 	table = resolveTableName(table, DefaultCheckpointsTable)
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
 		INSERT INTO %s (handler_name, last_transaction_id, last_position, created_at, updated_at)
-		VALUES ($1, '0'::xid8, 0, NOW(), NOW())
+		VALUES ($1, $2::xid8, $3::bigint, NOW(), NOW())
 		ON CONFLICT (handler_name) DO NOTHING
 	`, table)
 
-	if _, err := db.Exec(ctx, query, handlerName); err != nil {
+	if _, err := db.Exec(ctx, query, handlerName, strconv.FormatUint(cursor.TransactionID, 10), cursor.GlobalPosition); err != nil {
 		return fmt.Errorf("ensure checkpoint for handler %s: %w", handlerName, err)
 	}
 

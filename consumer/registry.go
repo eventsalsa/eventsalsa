@@ -38,17 +38,37 @@ var (
 	// passed for a handler shape that does not process events individually outside
 	// a daemon transaction.
 	ErrUnsupportedPartialCommit = errors.New("partial batch commit is only supported for per-event detached handlers")
+
+	// ErrInvalidStartCursor indicates that WithStartFromCursor was given an
+	// invalid starting cursor (zero TransactionID or negative GlobalPosition).
+	ErrInvalidStartCursor = errors.New("start cursor requires a positive transaction ID and non-negative global position")
+
+	// ErrConflictingStartPosition indicates that distinct start-position options
+	// were combined on the same handler registration.
+	ErrConflictingStartPosition = errors.New("conflicting start position options")
+)
+
+type startPosition uint8
+
+const (
+	startFromBeginning startPosition = iota
+	startFromHead
+	startFromCursor
 )
 
 // registration is a consumer handler bound to the applier that normalizes its shape.
-type registration struct { //nolint:govet // fieldalignment: readability over marginal memory savings
-	name          string
+// Fields are ordered pointer-first and scalar-packed so total size stays under
+// gocritic's hugeParam limit (72 bytes) with zero GC alignment padding.
+type registration struct {
 	applier       applier
+	poison        PoisonHandler
+	startCursor   *store.Cursor
+	name          string
 	policy        FailurePolicy
 	maxRetries    int
 	partialCommit bool
 	isReactor     bool
-	poison        PoisonHandler
+	startPosition startPosition
 }
 
 // Registry collects the consumer handlers for a Daemon and selects the right
@@ -71,12 +91,18 @@ func NewRegistry() *Registry {
 // one's handler shape the same way Add does, so any of the consumer handler
 // shapes can be passed.
 //
+// WARNING: Every handler registered without options (including Reactors) starts
+// from cursor (0, 0) when no checkpoint row exists yet. If you are adding a
+// side-effecting Reactor to an existing database and must not replay historical
+// events, register it with NewRegistry and WithStartFromHead or
+// WithStartFromCursor.
+//
 // The parameter is variadic any, so a typed handler slice cannot be spread into
 // it. Callers that hold such a slice convert it to []any first.
 //
-// It is a convenience for registering handlers that need no filter, failure
-// policy, or poison handler. Handlers that need any of those are registered
-// with NewRegistry and the typed Add* methods.
+// It is a convenience for registering handlers that need no filter, start
+// position, failure policy, or poison handler. Handlers that need any of those
+// are registered with NewRegistry and Add or the typed Add* methods.
 //
 // Registration errors are recorded and surfaced by Daemon.Start.
 func FromHandlers(handlers ...any) *Registry {
@@ -155,6 +181,12 @@ func (r *Registry) AddDetachedBatchProjection(p DetachedBatchProjection, opts ..
 // AddReactor registers a transaction-free reactive handler. Reactors default to
 // FailurePolicyRetry and partial-batch checkpointing so succeeded prefix events
 // never replay when a later event in the batch fails.
+//
+// WARNING: Like all consumer handlers, a Reactor defaults to starting from
+// cursor (0, 0) when no checkpoint row exists yet. When deploying a new
+// side-effecting Reactor (emails, webhooks, external dispatches) onto a database
+// with existing events that must not replay, pass WithStartFromHead or
+// WithStartFromCursor.
 func (r *Registry) AddReactor(reactor Reactor, opts ...RegistrationOption) error {
 	if isNilValue(reactor) {
 		return r.record(ErrNilHandler)
@@ -179,7 +211,7 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 		}
 	}
 
-	if err := validateRegistrationConfig(cfg, a); err != nil {
+	if err := validateRegistrationConfig(&cfg, a); err != nil {
 		return r.record(err)
 	}
 
@@ -187,21 +219,29 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 		(cfg.partialCommitSet && cfg.partialCommit) ||
 		(cfg.maxRetries > 0 && a.supportsPartialCommit())
 
+	var startCursorPtr *store.Cursor
+	if cfg.startPosition == startFromCursor {
+		cur := cfg.startCursor
+		startCursorPtr = &cur
+	}
+
 	r.names[name] = struct{}{}
 	r.registrations = append(r.registrations, registration{
 		name:          name,
 		applier:       wrapFilters(a, cfg.filterSpec),
-		policy:        resolveFailurePolicy(cfg, a),
+		policy:        resolveFailurePolicy(&cfg, a),
 		maxRetries:    cfg.maxRetries,
 		partialCommit: partialCommit,
 		isReactor:     isReactor,
 		poison:        cfg.poison,
+		startPosition: cfg.startPosition,
+		startCursor:   startCursorPtr,
 	})
 
 	return nil
 }
 
-func validateRegistrationConfig(cfg registrationConfig, a applier) error {
+func validateRegistrationConfig(cfg *registrationConfig, a applier) error {
 	if cfg.maxRetriesSet && cfg.maxRetries < 0 {
 		return ErrInvalidMaxRetries
 	}
@@ -211,6 +251,12 @@ func validateRegistrationConfig(cfg registrationConfig, a applier) error {
 	if cfg.partialCommitSet && cfg.partialCommit && !a.supportsPartialCommit() {
 		return ErrUnsupportedPartialCommit
 	}
+	if cfg.startConflict {
+		return ErrConflictingStartPosition
+	}
+	if cfg.invalidStartCursor {
+		return ErrInvalidStartCursor
+	}
 
 	return nil
 }
@@ -218,7 +264,7 @@ func validateRegistrationConfig(cfg registrationConfig, a applier) error {
 // resolveFailurePolicy applies the default failure policy when the caller did
 // not set one: bounded handlers and detached handlers retry; transactional
 // handlers without WithMaxRetries fail fast.
-func resolveFailurePolicy(cfg registrationConfig, a applier) FailurePolicy {
+func resolveFailurePolicy(cfg *registrationConfig, a applier) FailurePolicy {
 	if cfg.policySet {
 		return cfg.policy
 	}
@@ -249,13 +295,31 @@ func (r *Registry) validate() error {
 // registrationConfig is the mutable state the registration options act on.
 type registrationConfig struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	filterSpec
-	policy           FailurePolicy
-	policySet        bool
-	maxRetries       int
-	maxRetriesSet    bool
-	partialCommit    bool
-	partialCommitSet bool
-	poison           PoisonHandler
+	policy             FailurePolicy
+	policySet          bool
+	maxRetries         int
+	maxRetriesSet      bool
+	partialCommit      bool
+	partialCommitSet   bool
+	poison             PoisonHandler
+	startPosition      startPosition
+	startCursor        store.Cursor
+	startPositionSet   bool
+	startConflict      bool
+	invalidStartCursor bool
+}
+
+func (c *registrationConfig) setStartPosition(pos startPosition, cursor store.Cursor) {
+	if pos == startFromCursor && (cursor.TransactionID == 0 || cursor.GlobalPosition < 0) {
+		c.invalidStartCursor = true
+	}
+	if c.startPositionSet && (c.startPosition != pos || (pos == startFromCursor && c.startCursor != cursor)) {
+		c.startConflict = true
+		return
+	}
+	c.startPosition = pos
+	c.startCursor = cursor
+	c.startPositionSet = true
 }
 
 // RegistrationOption configures how a consumer handler is registered.
@@ -351,6 +415,49 @@ func OnStreamTypes(streamTypes ...string) RegistrationOption {
 func OnEventTypes(eventTypes ...string) RegistrationOption {
 	return func(cfg *registrationConfig) {
 		cfg.eventTypes = stringSet(eventTypes)
+	}
+}
+
+// WithStartFromBeginning explicitly configures a handler to initialize its
+// checkpoint at the zero cursor (0, 0) when no checkpoint row exists yet,
+// consuming the full event log from the start. This is the default for all
+// handler shapes (including Reactors). Once a checkpoint row exists, subsequent
+// restarts always resume from that saved checkpoint.
+func WithStartFromBeginning() RegistrationOption {
+	return func(cfg *registrationConfig) {
+		cfg.setStartPosition(startFromBeginning, store.Cursor{})
+	}
+}
+
+// WithStartFromHead configures a handler to initialize its checkpoint at the
+// event store's settled head behind PostgreSQL's MVCC visibility horizon
+// (HeadQuerier.GetHead) at daemon startup when no checkpoint row exists yet.
+//
+// Prior settled events are skipped, while in-flight transactions committed
+// concurrently behind or after the snapshot are still delivered. Once a
+// checkpoint row exists, restarts and rebalances resume from it rather than
+// jumping to head. If the store has no settled events yet, the checkpoint is
+// initialized at (0, 0).
+//
+// WARNING: Manually deleting a handler's checkpoint row from consumer_checkpoints
+// puts it back in the missing-checkpoint state, so the next startup with
+// WithStartFromHead skips forward to the current head instead of rebuilding from 0.
+func WithStartFromHead() RegistrationOption {
+	return func(cfg *registrationConfig) {
+		cfg.setStartPosition(startFromHead, store.Cursor{})
+	}
+}
+
+// WithStartFromCursor configures a handler to initialize its checkpoint at an
+// explicit store.Cursor when no checkpoint row exists yet (for example, cutting
+// over after an offline historical backfill). Once a checkpoint row exists,
+// subsequent restarts resume from that saved checkpoint.
+//
+// Cursor must have a positive TransactionID and non-negative GlobalPosition;
+// use WithStartFromBeginning to start from (0, 0).
+func WithStartFromCursor(cursor store.Cursor) RegistrationOption {
+	return func(cfg *registrationConfig) {
+		cfg.setStartPosition(startFromCursor, cursor)
 	}
 }
 
