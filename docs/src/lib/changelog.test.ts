@@ -30,12 +30,14 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 
 	const store = changelogs.find((c) => c.key === 'store');
 	assert.ok(store);
-	assert.equal(store.currentVersion, 'v0.5.0');
-	assert.equal(store.latestDate, '2026-11-28');
+	assert.match(store.currentVersion, /^v\d+\.\d+\.\d+/);
+	assert.equal(store.latestDate, store.releases[0]?.date);
 	assert.ok(store.noteHtml?.includes('Monorepo Cutover'));
-	assert.equal(store.releases[0]?.displayVersion, 'v0.5.0');
-	assert.equal(store.releases[0]?.counts.breaking, 1);
-	assert.equal(store.releases[0]?.counts.feat, 1);
+	const storeV050 = store.releases.find((r) => r.displayVersion === 'v0.5.0');
+	assert.ok(storeV050, 'expected historical v0.5.0 entry in store changelog');
+	assert.equal(storeV050.date, '2026-11-28');
+	assert.equal(storeV050.counts.breaking, 1);
+	assert.equal(storeV050.counts.feat, 1);
 
 	for (const mod of changelogs) {
 		assert.ok(mod.releases.length > 0, `expected releases in ${mod.key}/CHANGELOG.md`);
@@ -54,8 +56,11 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 test('loadModuleChangelog handles submodules without legacy repo fallback', () => {
 	const pg = loadModuleChangelog('cqrs/persistence/postgres', '/', repoRoot);
 	assert.equal(pg.anchorId, 'eventsalsacqrspersistencepostgres');
-	assert.equal(pg.currentVersion, 'v0.0.1');
-	assert.equal(pg.releases[0]?.sections[0]?.kind, 'feat');
+	assert.match(pg.currentVersion, /^v\d+\.\d+\.\d+/);
+	assert.equal(pg.releases[0]?.displayVersion, pg.currentVersion);
+	const pgV001 = pg.releases.find((r) => r.displayVersion === 'v0.0.1');
+	assert.ok(pgV001, 'expected historical v0.0.1 entry in cqrs/persistence/postgres changelog');
+	assert.equal(pgV001.sections[0]?.kind, 'feat');
 });
 
 test('parseChangelogMarkdown handles legacy version formats and multi-line bullets', () => {
