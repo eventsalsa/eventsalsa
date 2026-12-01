@@ -12,6 +12,18 @@
       "component": "store",
       "changelog-path": "CHANGELOG.md"
     },
+    "snapshot": {
+      "release-type": "go",
+      "component": "snapshot",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "consumer": {
+      "release-type": "go",
+      "component": "consumer",
+      "initial-version": "0.8.0",
+      "changelog-path": "CHANGELOG.md"
+    },
     "encryption": {
       "release-type": "go",
       "component": "encryption",
@@ -37,6 +49,16 @@
       "exclude-paths": [
         "cqrs/persistence",
         "cqrs/examples"
+      ],
+      "changelog-path": "CHANGELOG.md"
+    },
+    "cqrs/persistence": {
+      "release-type": "go",
+      "component": "cqrs/persistence",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "cqrs/persistence/postgres"
       ],
       "changelog-path": "CHANGELOG.md"
     },
