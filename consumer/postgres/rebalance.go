@@ -2,8 +2,7 @@ package postgres
 
 import (
 	"sort"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 // ComputeAssignments distributes handlers evenly across instances.

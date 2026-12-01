@@ -393,8 +393,8 @@ func (g *Generator) generateImports() string {
 	sb.WriteString("\t\"fmt\"\n")
 	sb.WriteString("\t\"reflect\"\n")
 	sb.WriteString("\t\"time\"\n")
+	sb.WriteString("\t\"uuid\"\n")
 	sb.WriteString("\n")
-	sb.WriteString("\t\"github.com/google/uuid\"\n")
 	sb.WriteString("\t\"eventsalsa.dev/store\"\n")
 
 	aliases, paths := g.resolveImportAliases()
@@ -778,8 +778,8 @@ package %s
 import (
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"eventsalsa.dev/store"
 `, g.config.PackageName)
 
@@ -1020,7 +1020,7 @@ func TestToESEvents(t *testing.T) {
 	if esEvent.EventVersion != %d {
 		t.Errorf("EventVersion = %%d, want %%d", esEvent.EventVersion, %d)
 	}
-	if esEvent.EventID == uuid.Nil {
+	if esEvent.EventID == uuid.Nil() {
 		t.Error("EventID should not be nil")
 	}
 	if esEvent.CreatedAt.IsZero() {

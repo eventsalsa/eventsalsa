@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -122,7 +122,7 @@ func TestWideTxMiddleware_MultiStreamAtomicityStrictNonReentrancyAndStress(t *te
 		func(s string) string { return s },
 		func(accountState, string) ([]any, error) { return []any{accountCredited{Amount: 1}}, nil },
 	))
-	mixedID := "mixed-" + uuid.NewString()
+	mixedID := "mixed-" + uuid.New().String()
 	if mixErr := badMixedBus.Dispatch(ctx, mixedID); !errors.Is(mixErr, postgres.ErrTxAlreadyActive) {
 		t.Fatalf("narrow repo inside TxMiddleware err = %v, want ErrTxAlreadyActive", mixErr)
 	}
@@ -131,8 +131,8 @@ func TestWideTxMiddleware_MultiStreamAtomicityStrictNonReentrancyAndStress(t *te
 	}
 
 	// 1. Atomic success: TxEventRepository + AppendTx + SQL audit_log commit in the exact same txid.
-	sA := "wa-" + uuid.NewString()
-	sB := "wb-" + uuid.NewString()
+	sA := "wa-" + uuid.New().String()
+	sB := "wb-" + uuid.New().String()
 	sawAmount := 0
 	if dispatchErr := bus.Dispatch(ctx, wideTransferCmd{
 		streamA:     sA,
@@ -172,16 +172,16 @@ func TestWideTxMiddleware_MultiStreamAtomicityStrictNonReentrancyAndStress(t *te
 	}
 
 	// 2. Handler failure rolls back WalletA, WalletB, and audit_log completely.
-	failA := "wa-fail-" + uuid.NewString()
-	failB := "wb-fail-" + uuid.NewString()
+	failA := "wa-fail-" + uuid.New().String()
+	failB := "wb-fail-" + uuid.New().String()
 	if err := bus.Dispatch(ctx, wideTransferCmd{streamA: failA, streamB: failB, amount: 10, fail: true}); !errors.Is(err, handlerErr) {
 		t.Fatalf("wide fail err = %v, want %v", err, handlerErr)
 	}
 	assertWideRolledBack(ctx, t, pool, narrowRepoA, txRepoB, failA, failB)
 
 	// 3. Handler panic rolls back WalletA, WalletB, and audit_log and propagates panic without leaking conns.
-	panicA := "wa-panic-" + uuid.NewString()
-	panicB := "wb-panic-" + uuid.NewString()
+	panicA := "wa-panic-" + uuid.New().String()
+	panicB := "wb-panic-" + uuid.New().String()
 	didPanic := false
 	func() {
 		defer func() {
@@ -214,7 +214,7 @@ func TestWideTxMiddleware_MultiStreamAtomicityStrictNonReentrancyAndStress(t *te
 	}
 
 	// 6. Mid-flight cancellation & expired deadlines on MaxConns=2 roll back via WithoutCancel cleanly.
-	midStream := "mid-cancel-" + uuid.NewString()
+	midStream := "mid-cancel-" + uuid.New().String()
 	midCtx, midCancel := context.WithCancel(ctx)
 	midErr := postgres.InTx(midCtx, pool, func(txCtx context.Context, tx pgx.Tx) error {
 		if appErr := narrowRepoA.AppendTx(txCtx, tx, midStream, 0, []any{accountCredited{Amount: 99}}); appErr != nil {
@@ -238,13 +238,13 @@ func TestWideTxMiddleware_MultiStreamAtomicityStrictNonReentrancyAndStress(t *te
 	for range 6 {
 		dlCtx, cancel := context.WithTimeout(ctx, time.Nanosecond)
 		time.Sleep(time.Millisecond)
-		if handleErr := cancelBusHandler.Handle(dlCtx, "leak-"+uuid.NewString()); handleErr == nil {
+		if handleErr := cancelBusHandler.Handle(dlCtx, "leak-"+uuid.New().String()); handleErr == nil {
 			cancel()
 			t.Fatal("expected deadline error on expired ctx")
 		}
 		cancel()
 	}
-	if err := cancelBusHandler.Handle(ctx, "healthy-"+uuid.NewString()); err != nil {
+	if err := cancelBusHandler.Handle(ctx, "healthy-"+uuid.New().String()); err != nil {
 		t.Fatalf("pool wedged after canceled cycles: %v", err)
 	}
 }

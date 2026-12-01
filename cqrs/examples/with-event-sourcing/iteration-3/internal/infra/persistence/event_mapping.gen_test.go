@@ -5,9 +5,9 @@ package persistence
 import (
 	"testing"
 	"time"
+	"uuid"
 
 	"eventsalsa.dev/store"
-	"github.com/google/uuid"
 
 	events "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-3/internal/domain/events"
 )
@@ -122,7 +122,7 @@ func TestToESEvents(t *testing.T) {
 	if esEvent.EventVersion != 1 {
 		t.Errorf("EventVersion = %d, want %d", esEvent.EventVersion, 1)
 	}
-	if esEvent.EventID == uuid.Nil {
+	if esEvent.EventID == uuid.Nil() {
 		t.Error("EventID should not be nil")
 	}
 	if esEvent.CreatedAt.IsZero() {

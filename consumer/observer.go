@@ -3,8 +3,7 @@ package consumer
 import (
 	"context"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 // BatchStats contains execution telemetry for a single handler batch.

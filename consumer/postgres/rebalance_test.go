@@ -4,8 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 func TestComputeAssignmentsEvenDistribution(t *testing.T) {

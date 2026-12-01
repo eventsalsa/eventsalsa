@@ -3,8 +3,7 @@ package store
 import (
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 func TestStream_Version(t *testing.T) {

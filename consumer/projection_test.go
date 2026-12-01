@@ -3,8 +3,7 @@ package consumer
 import (
 	"context"
 	"testing"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 )

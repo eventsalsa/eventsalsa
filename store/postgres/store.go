@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"eventsalsa.dev/store"
 )
@@ -177,7 +178,7 @@ func (s *Store) Append(ctx context.Context, tx pgx.Tx, expectedVersion store.Exp
 			event.StreamType,
 			event.StreamID,
 			streamVersion,
-			event.EventID,
+			pgtype.UUID{Bytes: event.EventID, Valid: true},
 			event.EventType,
 			event.EventVersion,
 			event.Payload,

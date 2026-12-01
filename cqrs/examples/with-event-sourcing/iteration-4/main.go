@@ -6,8 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-4/bootstrap"
@@ -29,8 +28,8 @@ func run(ctx context.Context) error {
 	}
 	defer app.Close()
 
-	orderID := "ord-" + uuid.NewString()[:8]
-	reqCtx := cqrs.WithTraceID(ctx, "trace-"+uuid.NewString()[:8])
+	orderID := "ord-" + uuid.New().String()[:8]
+	reqCtx := cqrs.WithTraceID(ctx, "trace-"+uuid.New().String()[:8])
 
 	// v1: OrderPlaced
 	if dispatchErr := app.Commands.Dispatch(reqCtx, &commands.PlaceOrder{

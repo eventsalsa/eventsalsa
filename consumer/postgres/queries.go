@@ -3,9 +3,11 @@ package postgres
 import (
 	"context"
 	"strings"
+	"uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // DB abstracts pgxpool.Pool and pgxpool.Conn for executing queries.
@@ -29,4 +31,8 @@ func resolveTableName(tableName, defaultTableName string) string {
 	}
 
 	return tableName
+}
+
+func pgUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: true}
 }

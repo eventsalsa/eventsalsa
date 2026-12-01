@@ -11,9 +11,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
@@ -314,7 +315,7 @@ func appendTestEventBatches(t testing.TB, db *pgxpool.Pool, eventStore *storepos
 
 		streamID := batch.StreamID
 		if streamID == "" {
-			streamID = uuid.NewString()
+			streamID = uuid.New().String()
 		}
 
 		events := make([]store.Event, 0, batch.Count)
@@ -362,7 +363,7 @@ func beginControlledAppend(t testing.TB, db *pgxpool.Pool, eventStore *storepost
 	ctx := context.Background()
 	streamID := batch.StreamID
 	if streamID == "" {
-		streamID = uuid.NewString()
+		streamID = uuid.New().String()
 	}
 
 	events := make([]store.Event, 0, batch.Count)
@@ -659,7 +660,7 @@ func startTestConsumerWithPoolAndTable(
 		defer cancel()
 
 		var count int
-		err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE instance_id = $1`, instancesTable), daemon.ID()).Scan(&count)
+		err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE instance_id = $1`, instancesTable), pgUUID(daemon.ID())).Scan(&count)
 		if err != nil {
 			return err
 		}
@@ -948,7 +949,7 @@ func instanceRowExists(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID) boo
 	defer cancel()
 
 	var count int
-	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM consumer_instances WHERE instance_id = $1`, instanceID).Scan(&count); err != nil {
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM consumer_instances WHERE instance_id = $1`, pgUUID(instanceID)).Scan(&count); err != nil {
 		t.Fatalf("check instance row %s: %v", instanceID, err)
 	}
 
@@ -964,7 +965,7 @@ func insertInstanceRow(t testing.TB, db *pgxpool.Pool, instanceID uuid.UUID, hea
 	_, err := db.Exec(ctx, `
 INSERT INTO consumer_instances (instance_id, heartbeat_at, created_at, updated_at)
 VALUES ($1, $2, NOW(), NOW())
-`, instanceID, heartbeatAt)
+`, pgUUID(instanceID), heartbeatAt)
 	if err != nil {
 		t.Fatalf("insert instance row %s: %v", instanceID, err)
 	}
@@ -980,7 +981,7 @@ func assignProjectionToInstance(t testing.TB, db *pgxpool.Pool, projectionName s
 UPDATE consumer_assignments
 SET instance_id = $1, updated_at = NOW()
 WHERE handler_name = $2
-`, instanceID, projectionName)
+`, pgUUID(instanceID), projectionName)
 	if err != nil {
 		t.Fatalf("assign projection %s to instance %s: %v", projectionName, instanceID, err)
 	}
@@ -1028,4 +1029,8 @@ func generateConsumerSQL(t testing.TB, outputDir string) []byte {
 	}
 
 	return sqlBytes
+}
+
+func pgUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: true}
 }

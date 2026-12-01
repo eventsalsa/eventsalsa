@@ -8,8 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/persistence"
@@ -66,7 +65,7 @@ func TestConcurrentOCCRetryStorm(t *testing.T) {
 	command.MustRegister(bus, h)
 
 	const workers = 10
-	streamID := "storm-" + uuid.NewString()
+	streamID := "storm-" + uuid.New().String()
 	errs := make(chan error, workers)
 	start := make(chan struct{})
 

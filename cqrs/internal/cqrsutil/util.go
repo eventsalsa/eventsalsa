@@ -5,8 +5,7 @@ package cqrsutil
 import (
 	"fmt"
 	"reflect"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 // Chain composes non-nil middlewares in outermost-first execution order.
@@ -64,7 +63,7 @@ func IsNilMessage(v any) bool {
 }
 
 // NewIDGenerator returns a generator backed by fn when non-nil, falling back to
-// uuid.NewString if fn is nil or returns an empty string.
+// uuid.New().String() if fn is nil or returns an empty string.
 func NewIDGenerator(fn func() string) func() string {
 	return func() string {
 		if fn != nil {
@@ -72,7 +71,7 @@ func NewIDGenerator(fn func() string) func() string {
 				return id
 			}
 		}
-		return uuid.NewString()
+		return uuid.New().String()
 	}
 }
 

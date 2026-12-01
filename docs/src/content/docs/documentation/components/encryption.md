@@ -396,8 +396,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/encryption"
@@ -614,10 +614,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	"uuid"
 
 	"github.com/acme/shop/internal/domain/user"
 	"eventsalsa.dev/store"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -837,8 +837,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/encryption/postgres"

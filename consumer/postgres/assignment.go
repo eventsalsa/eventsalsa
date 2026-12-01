@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -104,7 +104,7 @@ func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments ma
 	`, table)
 
 	for handlerName, instanceID := range assignments {
-		if _, err := tx.Exec(ctx, query, instanceID, handlerName); err != nil {
+		if _, err := tx.Exec(ctx, query, pgUUID(instanceID), handlerName); err != nil {
 			return fmt.Errorf("set assignment for handler %s: %w", handlerName, err)
 		}
 	}

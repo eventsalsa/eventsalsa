@@ -2,8 +2,7 @@ package command
 
 import (
 	"context"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/internal/cqrsutil"
@@ -16,7 +15,7 @@ type observabilityOptions struct {
 // ObservabilityOption configures ObservabilityMiddleware.
 type ObservabilityOption func(*observabilityOptions)
 
-// WithIDGenerator overrides the default uuid.NewString generator used when minting
+// WithIDGenerator overrides the default uuid.New().String() generator used when minting
 // CommandID and missing TraceID values. Nil functions are ignored.
 func WithIDGenerator(fn func() string) ObservabilityOption {
 	return func(o *observabilityOptions) {
@@ -32,7 +31,7 @@ func WithIDGenerator(fn func() string) ObservabilityOption {
 // Mount ObservabilityMiddleware OUTSIDE RetryMiddleware so retries share the same CommandID.
 func ObservabilityMiddleware(opts ...ObservabilityOption) Middleware {
 	cfg := observabilityOptions{
-		idGen: uuid.NewString,
+		idGen: func() string { return uuid.New().String() },
 	}
 	for _, opt := range opts {
 		if opt != nil {

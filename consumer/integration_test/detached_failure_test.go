@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -713,13 +713,13 @@ func TestDetachedProjection_OwnershipLostBetweenApplyAndCheckpoint(t *testing.T)
 			ctx := context.Background()
 			if _, err := controlDB.Exec(ctx,
 				`INSERT INTO consumer_instances (instance_id, heartbeat_at, created_at, updated_at) VALUES ($1, NOW(), NOW(), NOW())`,
-				newOwner); err != nil {
+				pgUUID(newOwner)); err != nil {
 				t.Errorf("insert new owner: %v", err)
 				return
 			}
 			if _, err := controlDB.Exec(ctx,
 				`UPDATE consumer_assignments SET instance_id = $1, updated_at = NOW() WHERE handler_name = $2`,
-				newOwner, projection.Name()); err != nil {
+				pgUUID(newOwner), projection.Name()); err != nil {
 				t.Errorf("reassign projection: %v", err)
 			}
 		})

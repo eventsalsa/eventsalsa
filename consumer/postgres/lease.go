@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // TryAcquireLease attempts to acquire or renew the leadership lease for the instance.
@@ -30,7 +31,7 @@ func TryAcquireLease(ctx context.Context, db DB, table string, instanceID uuid.U
 		   OR target.expires_at < NOW()
 	`, table)
 
-	res, err := db.Exec(ctx, query, instanceID, leaseDuration.Microseconds())
+	res, err := db.Exec(ctx, query, pgUUID(instanceID), leaseDuration.Microseconds())
 	if err != nil {
 		return false, fmt.Errorf("execute acquire lease for %s: %w", instanceID, err)
 	}
@@ -53,7 +54,7 @@ func ReleaseLease(ctx context.Context, db DB, table string, instanceID uuid.UUID
 		WHERE lease_key = 'leader' AND leader_id = $1
 	`, table)
 
-	if _, err := db.Exec(ctx, query, instanceID); err != nil {
+	if _, err := db.Exec(ctx, query, pgUUID(instanceID)); err != nil {
 		return fmt.Errorf("release lease for %s: %w", instanceID, err)
 	}
 
@@ -71,18 +72,18 @@ func GetLease(ctx context.Context, db DB, table string) (uuid.UUID, time.Time, e
 		WHERE lease_key = 'leader'
 	`, table)
 
-	var leaderID uuid.NullUUID
+	var leaderID pgtype.UUID
 	var expiresAt time.Time
 	err := db.QueryRow(ctx, query).Scan(&leaderID, &expiresAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, time.Time{}, nil
+			return uuid.Nil(), time.Time{}, nil
 		}
-		return uuid.Nil, time.Time{}, fmt.Errorf("get lease: %w", err)
+		return uuid.Nil(), time.Time{}, fmt.Errorf("get lease: %w", err)
 	}
 
 	if !leaderID.Valid {
-		return uuid.Nil, expiresAt, nil
+		return uuid.Nil(), expiresAt, nil
 	}
-	return leaderID.UUID, expiresAt, nil
+	return uuid.UUID(leaderID.Bytes), expiresAt, nil
 }

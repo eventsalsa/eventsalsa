@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 // ErrInstanceRegistrationMissing indicates that a heartbeat update targeted an
@@ -23,7 +22,7 @@ func RegisterInstance(ctx context.Context, db DB, table string, instanceID uuid.
 		VALUES ($1, NOW(), NOW(), NOW())
 	`, table)
 
-	if _, err := db.Exec(ctx, query, instanceID); err != nil {
+	if _, err := db.Exec(ctx, query, pgUUID(instanceID)); err != nil {
 		return fmt.Errorf("register instance %s: %w", instanceID, err)
 	}
 
@@ -64,7 +63,7 @@ func UpdateHeartbeat(ctx context.Context, db DB, table string, instanceID uuid.U
 		WHERE instance_id = $1
 	`, table)
 
-	result, err := db.Exec(ctx, query, instanceID)
+	result, err := db.Exec(ctx, query, pgUUID(instanceID))
 	if err != nil {
 		return fmt.Errorf("update heartbeat for instance %s: %w", instanceID, err)
 	}
@@ -121,7 +120,7 @@ func RemoveInstance(ctx context.Context, db DB, table string, instanceID uuid.UU
 		WHERE instance_id = $1
 	`, table)
 
-	if _, err := db.Exec(ctx, query, instanceID); err != nil {
+	if _, err := db.Exec(ctx, query, pgUUID(instanceID)); err != nil {
 		return fmt.Errorf("remove instance %s: %w", instanceID, err)
 	}
 

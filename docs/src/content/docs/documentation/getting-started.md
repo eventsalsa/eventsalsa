@@ -184,8 +184,7 @@ package main
 import (
 	"encoding/json"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 )
@@ -295,8 +294,8 @@ package main
 
 import (
 	"context"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -304,7 +303,7 @@ import (
 )
 
 func createOrder(ctx context.Context, db *pgxpool.Pool, eventStore store.EventStore) error {
-	orderID := uuid.NewString()
+	orderID := uuid.New().String()
 
 	events, err := buildOrderEvents(orderID)
 	if err != nil {

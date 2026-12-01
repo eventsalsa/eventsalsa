@@ -8,8 +8,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 	storepostgres "eventsalsa.dev/store/postgres"

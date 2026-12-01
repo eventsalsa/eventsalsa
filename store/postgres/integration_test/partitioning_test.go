@@ -8,8 +8,7 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 	"eventsalsa.dev/store/migrations"

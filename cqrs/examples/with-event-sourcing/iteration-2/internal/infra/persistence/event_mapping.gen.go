@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"reflect"
 	"time"
+	"uuid"
 
 	"eventsalsa.dev/store"
-	"github.com/google/uuid"
 
 	events "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-2/internal/domain/events"
 )

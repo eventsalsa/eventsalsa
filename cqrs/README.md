@@ -6,7 +6,7 @@
 
 `eventsalsa.dev/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go 1.27+.
 
-It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`) and propagates observability context (`eventsalsa.dev/cqrs`) while relying only on the Go standard library and `github.com/google/uuid`. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store`, `eventsalsa/consumer`, and [`eventsalsa/spectest`](../spectest/).
+It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lightweight UI and reporting queries (`eventsalsa.dev/cqrs/query`) and propagates observability context (`eventsalsa.dev/cqrs`) while relying only on the Go standard library. It works cleanly in standard CRUD applications as well as alongside `eventsalsa/store`, `eventsalsa/consumer`, and [`eventsalsa/spectest`](../spectest/).
 
 ## Features
 

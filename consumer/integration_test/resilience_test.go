@@ -170,7 +170,7 @@ func TestHeartbeatRegistrationLossIsFatal(t *testing.T) {
 	})
 
 	if _, err := controlDB.Exec(context.Background(),
-		`DELETE FROM consumer_instances WHERE instance_id = $1`, harness.daemon.ID()); err != nil {
+		`DELETE FROM consumer_instances WHERE instance_id = $1`, pgUUID(harness.daemon.ID())); err != nil {
 		t.Fatalf("delete registration row: %v", err)
 	}
 
@@ -429,7 +429,7 @@ func TestErrgroupPropagatesFatalToSibling(t *testing.T) {
 	})
 
 	if _, err := controlDB.Exec(context.Background(),
-		`DELETE FROM consumer_instances WHERE instance_id = $1`, daemon1.ID()); err != nil {
+		`DELETE FROM consumer_instances WHERE instance_id = $1`, pgUUID(daemon1.ID())); err != nil {
 		t.Fatalf("delete daemon-1 registration: %v", err)
 	}
 

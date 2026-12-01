@@ -40,6 +40,7 @@ go get eventsalsa.dev/consumer@v0.8.0
 | | `ProjectionAssignment` (`ProjectionName`), `EnsureProjectionsRegistered` | `HandlerAssignment` (`HandlerName`), `EnsureHandlersRegistered` |
 | PostgreSQL schema | `projector_instances`, `projection_assignments`, `projection_checkpoints`, `projector_leader_leases` | `consumer_instances`, `consumer_assignments`, `consumer_checkpoints`, `consumer_leader_leases` |
 | | `projection_name` column (assignments & checkpoints) | `handler_name` column (assignments & checkpoints) |
+| UUID type | `github.com/google/uuid.UUID` | Go 1.27 standard library `uuid.UUID` |
 
 ### 2. PostgreSQL schema migration (`v0.8.0`)
 

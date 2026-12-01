@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/cqrs"
@@ -419,7 +419,7 @@ func (c *eventRepoCore[E]) normalizeEvent(
 	if strings.TrimSpace(se.EventType) == "" {
 		return ErrEmptyEventType
 	}
-	if se.EventID == uuid.Nil {
+	if se.EventID == uuid.Nil() {
 		se.EventID = c.idGen()
 	}
 	if se.EventVersion <= 0 {

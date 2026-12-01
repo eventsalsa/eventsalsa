@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"log"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"eventsalsa.dev/store"
 	v1 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v1"
