@@ -9,27 +9,34 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
-	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/domain"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/acl"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/messaging"
-	infrapersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/persistence"
-	infraqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/queries"
+	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/messaging"
+	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	orderingacl "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/acl"
+	orderingmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/messaging"
+	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
+	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/queries"
+	paymentsdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
+	paymentsacl "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/acl"
+	paymentsmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/messaging"
+	paymentspersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
 
 type wiredApp struct {
-	commands   *command.Bus
-	queries    *query.Bus
-	pubsub     *gochannel.GoChannel
-	router     *message.Router
-	forwarder  *messaging.OutboxForwarder
-	auditStore *messaging.DomainAuditStore
-	db         *infrapersistence.MemoryDB
+	orderingCommands *command.Bus
+	orderingQueries  *query.Bus
+	paymentsCommands *command.Bus
+	orderStore       *orderingpersistence.OrderStore
+	paymentStore     *paymentspersistence.PaymentStore
+	summaryStore     *orderingqueries.SummaryStore
+	orderForwarder   *messaging.OutboxForwarder
+	paymentForwarder *messaging.OutboxForwarder
+	pubsub           *gochannel.GoChannel
+	router           *message.Router
 }
 
 func (a *wiredApp) Close() error {
@@ -43,86 +50,122 @@ func (a *wiredApp) Close() error {
 	return err
 }
 
-func newApp(logger watermill.LoggerAdapter, extraCmdOpts ...command.BusOption) (*wiredApp, error) {
+func newApp(logger watermill.LoggerAdapter, simulateOrderTransientFault bool) (*wiredApp, error) {
 	if logger == nil {
 		logger = watermill.NopLogger{}
 	}
 
-	db := infrapersistence.NewMemoryDB()
-	cmdBus, err := newCommandBus(db, extraCmdOpts...)
+	orderStore := orderingpersistence.NewOrderStore(simulateOrderTransientFault)
+	paymentStore := paymentspersistence.NewPaymentStore()
+	summaryStore := orderingqueries.NewSummaryStore()
+
+	orderingCmds, err := newOrderingCommandBus(orderStore)
 	if err != nil {
 		return nil, err
 	}
-	qBus, err := newQueryBus(db)
+	orderingQs, err := newOrderingQueryBus(summaryStore)
+	if err != nil {
+		return nil, err
+	}
+	paymentsCmds, err := newPaymentsCommandBus(paymentStore)
 	if err != nil {
 		return nil, err
 	}
 
-	// PreserveContext: false simulates real network pub/sub where cqrs.Observability must flow via Metadata.
+	// PreserveContext: false simulates real wire transport where Observability flows via Metadata.
 	pubsub := gochannel.NewGoChannel(gochannel.Config{
 		OutputChannelBuffer: 64,
 		PreserveContext:     false,
 	}, logger)
 
-	forwarder, err := messaging.NewOutboxForwarder(db, pubsub, 10*time.Millisecond)
+	app, err := wireMessaging(pubsub, logger, orderStore, paymentStore, summaryStore, orderingCmds, orderingQs, paymentsCmds)
 	if err != nil {
 		return nil, errors.Join(err, pubsub.Close())
 	}
+	return app, nil
+}
 
-	auditStore := messaging.NewDomainAuditStore()
-	router, err := messaging.NewRouter(
-		pubsub,
-		pubsub,
-		cmdBus,
-		auditStore,
-		messaging.RouterConfig{
-			Logger:          logger,
-			MaxRetries:      2,
-			InitialInterval: 5 * time.Millisecond,
-			MaxInterval:     25 * time.Millisecond,
-		},
-	)
+func wireMessaging(
+	pubsub *gochannel.GoChannel,
+	logger watermill.LoggerAdapter,
+	orderStore *orderingpersistence.OrderStore,
+	paymentStore *paymentspersistence.PaymentStore,
+	summaryStore *orderingqueries.SummaryStore,
+	orderingCmds *command.Bus,
+	orderingQs *query.Bus,
+	paymentsCmds *command.Bus,
+) (*wiredApp, error) {
+	orderFwd, err := messaging.NewOutboxForwarder(orderStore, pubsub, 10*time.Millisecond)
 	if err != nil {
-		return nil, errors.Join(err, pubsub.Close())
+		return nil, err
+	}
+	paymentFwd, err := messaging.NewOutboxForwarder(paymentStore, pubsub, 10*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	projector, err := orderingqueries.NewSummaryProjector(summaryStore)
+	if err != nil {
+		return nil, err
+	}
+
+	router, err := messaging.NewRouter(pubsub, messaging.RouterConfig{
+		Logger:          logger,
+		MaxRetries:      2,
+		InitialInterval: 5 * time.Millisecond,
+		MaxInterval:     25 * time.Millisecond,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if regErr := orderingmessaging.RegisterHandlers(router, pubsub, orderingCmds, projector); regErr != nil {
+		return nil, regErr
+	}
+	if regErr := paymentsmessaging.RegisterHandlers(router, pubsub, paymentsCmds); regErr != nil {
+		return nil, regErr
 	}
 
 	return &wiredApp{
-		commands:   cmdBus,
-		queries:    qBus,
-		pubsub:     pubsub,
-		router:     router,
-		forwarder:  forwarder,
-		auditStore: auditStore,
-		db:         db,
+		orderingCommands: orderingCmds,
+		orderingQueries:  orderingQs,
+		paymentsCommands: paymentsCmds,
+		orderStore:       orderStore,
+		paymentStore:     paymentStore,
+		summaryStore:     summaryStore,
+		orderForwarder:   orderFwd,
+		paymentForwarder: paymentFwd,
+		pubsub:           pubsub,
+		router:           router,
 	}, nil
 }
 
 func isRetryableError(err error) bool {
-	return errors.Is(err, infrapersistence.ErrTransientWrite) ||
+	return errors.Is(err, orderingpersistence.ErrTransientWrite) ||
 		errors.Is(err, persistence.ErrConcurrencyConflict)
 }
 
-func classifyDomainError(err error) error {
-	if errors.Is(err, domain.ErrAlreadyPlaced) ||
-		errors.Is(err, domain.ErrNotPlaced) ||
-		errors.Is(err, domain.ErrAlreadyCanceled) ||
-		errors.Is(err, domain.ErrInvalidOrderTotal) ||
-		errors.Is(err, domain.ErrCancellationReasonRequired) ||
-		errors.Is(err, acl.ErrEmptyCommand) {
+func classifyOrderingError(err error) error {
+	if errors.Is(err, orderingdomain.ErrAlreadyPlaced) ||
+		errors.Is(err, orderingdomain.ErrNotPlaced) ||
+		errors.Is(err, orderingdomain.ErrAlreadyConfirmed) ||
+		errors.Is(err, orderingdomain.ErrAlreadyCanceled) ||
+		errors.Is(err, orderingdomain.ErrInvalidOrderTotal) ||
+		errors.Is(err, orderingdomain.ErrCancellationReasonRequired) ||
+		errors.Is(err, orderingacl.ErrEmptyCommand) {
 		return command.Reject(err)
 	}
 	return err
 }
 
-func mapOutboundIntegration(orderID string, ev any) (eventName string, msg proto.Message, err error) {
-	mapped, err := acl.MapDomainEventToIntegration(orderID, ev)
-	if err != nil {
-		return "", nil, err
+func classifyPaymentError(err error) error {
+	if errors.Is(err, paymentsdomain.ErrAlreadyProcessed) ||
+		errors.Is(err, paymentsdomain.ErrInvalidAmount) ||
+		errors.Is(err, paymentsacl.ErrEmptyCommand) {
+		return command.Reject(err)
 	}
-	return mapped.EventName, mapped.Message, nil
+	return err
 }
 
-func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
+func newOrderingCommandBus(store *orderingpersistence.OrderStore, extraOpts ...command.BusOption) (*command.Bus, error) {
 	opts := make([]command.BusOption, 0, 3+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
@@ -134,9 +177,9 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 				RetryIf:     isRetryableError,
 			}),
 		),
-		command.WithErrorClassifier(classifyDomainError),
+		command.WithErrorClassifier(classifyOrderingError),
 		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
-			fmt.Printf("Command rejected: trace_id=%s command_type=%T err=%v\n",
+			fmt.Printf("Ordering command rejected: trace_id=%s command_type=%T err=%v\n",
 				cqrs.TraceIDFromContext(ctx), rejected, err)
 		}),
 	)
@@ -147,56 +190,111 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 		return nil, err
 	}
 
-	decider := persistence.Decider[domain.Order, any]{
-		Initial: domain.InitialOrder,
-		Evolve:  domain.EvolveOrder,
-	}
-	orders, err := infrapersistence.NewOutboxOrderAdapter(
-		db,
-		decider,
-		infrapersistence.OutboxTopics{
-			DomainEvents:      messaging.TopicDomainEvents,
-			IntegrationEvents: messaging.TopicIntegrationEvents,
+	orders, err := orderingpersistence.NewOrderAdapter(
+		store,
+		persistence.Decider[orderingdomain.Order, any]{
+			Initial: orderingdomain.InitialOrder,
+			Evolve:  orderingdomain.EvolveOrder,
 		},
-		mapOutboundIntegration,
+		orderingacl.MarshalOrderIntegrationEvent,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	placeHandler, err := persistence.NewCommandHandler(
-		orders,
-		func(cmd domain.PlaceOrder) string { return cmd.OrderID },
-		domain.DecidePlaceOrder,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if regErr := command.Register(bus, acl.NewPlaceOrderACL(placeHandler)); regErr != nil {
-		return nil, regErr
-	}
-
-	cancelHandler, err := persistence.NewCommandHandler(
-		orders,
-		func(cmd domain.CancelOrder) string { return cmd.OrderID },
-		domain.DecideCancelOrder,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if regErr := command.Register(bus, acl.NewCancelOrderACL(cancelHandler)); regErr != nil {
+	if regErr := registerOrderingHandlers(bus, orders); regErr != nil {
 		return nil, regErr
 	}
 	return bus, nil
 }
 
-func newQueryBus(db *infrapersistence.MemoryDB) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+func registerOrderingHandlers(bus *command.Bus, orders persistence.Adapter[orderingdomain.Order, any]) error {
+	placeHandler, err := persistence.NewCommandHandler(
+		orders,
+		func(cmd orderingdomain.PlaceOrder) string { return cmd.OrderID },
+		orderingdomain.DecidePlaceOrder,
+	)
+	if err != nil {
+		return err
+	}
+	if regErr := command.Register(bus, orderingacl.NewPlaceOrderACL(placeHandler)); regErr != nil {
+		return regErr
+	}
+
+	confirmHandler, err := persistence.NewCommandHandler(
+		orders,
+		func(cmd orderingdomain.ConfirmOrder) string { return cmd.OrderID },
+		orderingdomain.DecideConfirmOrder,
+	)
+	if err != nil {
+		return err
+	}
+	if regErr := command.Register(bus, orderingacl.NewConfirmOrderACL(confirmHandler)); regErr != nil {
+		return regErr
+	}
+
+	cancelHandler, err := persistence.NewCommandHandler(
+		orders,
+		func(cmd orderingdomain.CancelOrder) string { return cmd.OrderID },
+		orderingdomain.DecideCancelOrder,
+	)
+	if err != nil {
+		return err
+	}
+	return command.Register(bus, orderingacl.NewCancelOrderACL(cancelHandler))
+}
+
+func newPaymentsCommandBus(store *paymentspersistence.PaymentStore) (*command.Bus, error) {
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			command.RetryMiddleware(command.RetryConfig{
+				MaxAttempts: 3,
+				BaseBackoff: 5 * time.Millisecond,
+				MaxBackoff:  25 * time.Millisecond,
+				RetryIf:     isRetryableError,
+			}),
+		),
+		command.WithErrorClassifier(classifyPaymentError),
+	)
 	if err != nil {
 		return nil, err
 	}
-	if regErr := query.Register(qBus, &infraqueries.GetOrderSummaryHandler{DB: db}); regErr != nil {
+
+	payments, err := paymentspersistence.NewPaymentAdapter(
+		store,
+		persistence.Decider[paymentsdomain.Payment, any]{
+			Initial: paymentsdomain.InitialPayment,
+			Evolve:  paymentsdomain.EvolvePayment,
+		},
+		paymentsacl.MarshalPaymentIntegrationEvent,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	processHandler, err := persistence.NewCommandHandler(
+		payments,
+		func(cmd paymentsdomain.ProcessPayment) string { return cmd.OrderID },
+		paymentsdomain.DecideProcessPayment,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if regErr := command.Register(bus, paymentsacl.NewProcessPaymentACL(processHandler)); regErr != nil {
 		return nil, regErr
 	}
-	return qBus, nil
+	return bus, nil
+}
+
+func newOrderingQueryBus(summaryStore *orderingqueries.SummaryStore) (*query.Bus, error) {
+	bus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	if err != nil {
+		return nil, err
+	}
+	summaryHandler := &orderingqueries.GetOrderSummaryHandler{Store: summaryStore}
+	if regErr := query.Register(bus, summaryHandler); regErr != nil {
+		return nil, regErr
+	}
+	return bus, nil
 }

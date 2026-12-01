@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/payments/events;events";
+
+// PaymentFailed is the public integration event emitted when an order payment is declined.
+message PaymentFailed {
+  string payment_id = 1;
+  string order_id = 2;
+  string reason = 3;
+}

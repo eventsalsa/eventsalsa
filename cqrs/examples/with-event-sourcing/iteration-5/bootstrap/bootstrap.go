@@ -1,5 +1,5 @@
-// Package bootstrap composes runtime persistence, consumer relay, and the single Watermill Router
-// for Event-Sourced Iteration 5.
+// Package bootstrap composes PostgreSQL event/snapshot persistence, module command/query buses,
+// consumer relays, and the shared Watermill Router for Ordering and Payments.
 package bootstrap
 
 import (
@@ -17,8 +17,11 @@ import (
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/config"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/messaging"
-	infrapersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/persistence"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/messaging"
+	orderingmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/messaging"
+	orderingpersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	paymentsmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/messaging"
+	paymentspersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/query"
 	"eventsalsa.dev/snapshot"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
@@ -26,37 +29,41 @@ import (
 )
 
 type relayReadyObserver struct {
-	readyCh   chan struct{}
-	relayName string
-	once      sync.Once
+	readyCh  chan struct{}
+	required []string
+	once     sync.Once
 	consumer.NoopObserver
 }
 
-func newRelayReadyObserver(relayName string) *relayReadyObserver {
+func newRelayReadyObserver(relayNames ...string) *relayReadyObserver {
 	return &relayReadyObserver{
-		relayName: relayName,
-		readyCh:   make(chan struct{}),
+		required: relayNames,
+		readyCh:  make(chan struct{}),
 	}
 }
 
 func (o *relayReadyObserver) OnRebalance(_ context.Context, assignments map[string]uuid.UUID) {
-	if _, assigned := assignments[o.relayName]; assigned {
-		o.once.Do(func() { close(o.readyCh) })
+	for _, name := range o.required {
+		if _, ok := assignments[name]; !ok {
+			return
+		}
 	}
+	o.once.Do(func() { close(o.readyCh) })
 }
 
-// App holds initialized buses, Postgres pool, consumer relay daemon, and the shared Watermill router.
+// App holds initialized module buses, consumer daemon, shared Watermill Router, and pool.
 type App struct {
-	Commands   *command.Bus
-	Queries    *query.Bus
-	PubSub     *gochannel.GoChannel
-	Consumer   *consumer.Daemon
-	Router     *message.Router
-	RelayReady <-chan struct{}
-	pool       *pgxpool.Pool
+	OrderingCommands *command.Bus
+	PaymentsCommands *command.Bus
+	Queries          *query.Bus
+	PubSub           *gochannel.GoChannel
+	Consumer         *consumer.Daemon
+	Router           *message.Router
+	RelayReady       <-chan struct{}
+	pool             *pgxpool.Pool
 }
 
-// Close shuts down the consumer daemon, Watermill router/pubsub, and PostgreSQL connection pool.
+// Close shuts down the consumer daemon, Watermill router/pubsub, and PostgreSQL pool.
 func (a *App) Close() error {
 	if a == nil {
 		return nil
@@ -77,7 +84,7 @@ func (a *App) Close() error {
 	return closeErr
 }
 
-// Open validates cfg, initializes schemas/stores/buses, and wires consumer.Reactor -> Watermill.
+// Open validates cfg, installs schemas, and composes Ordering + Payments buses, relays, and router.
 //
 //nolint:gocritic // hugeParam: value config keeps bootstrap.Open ergonomic at call sites
 func Open(ctx context.Context, cfg config.Config) (*App, error) {
@@ -89,32 +96,13 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if schemaErr := infrapersistence.EnsureSchema(ctx, pool); schemaErr != nil {
+	if schemaErr := orderingpersistence.EnsureSchema(ctx, pool); schemaErr != nil {
 		pool.Close()
 		return nil, schemaErr
 	}
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	orders, err := infrapersistence.NewOrderSnapshotAdapter(
-		pool,
-		es,
-		snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig()),
-		infrapersistence.WithStreamType(cfg.Snapshot.StreamType),
-		infrapersistence.WithSchemaVersion(cfg.Snapshot.SchemaVersion),
-		infrapersistence.WithSnapshotPolicy(snapshot.EveryNEvents(cfg.Snapshot.EveryNEvents)),
-		infrapersistence.WithSnapshotCompression(cfg.Snapshot.Compress),
-	)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	cmdBus, err := NewCommandBus(cfg.Retry, orders)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-	qBus, err := NewQueryBus(pool)
+	orderingBus, paymentsBus, qBus, err := wireBuses(pool, es, &cfg)
 	if err != nil {
 		pool.Close()
 		return nil, err
@@ -126,11 +114,49 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		PreserveContext:     false,
 	}, logger)
 
-	app, err := wireMessaging(pool, es, &cfg, cmdBus, qBus, pubsub, logger)
+	app, err := wireMessaging(pool, es, &cfg, orderingBus, paymentsBus, qBus, pubsub, logger)
 	if err != nil {
 		return nil, errors.Join(err, closeResources(pubsub, pool))
 	}
 	return app, nil
+}
+
+func wireBuses(
+	pool *pgxpool.Pool,
+	es *storepostgres.Store,
+	cfg *config.Config,
+) (orderingBus, paymentsBus *command.Bus, qBus *query.Bus, err error) {
+	orders, err := orderingpersistence.NewOrderSnapshotAdapter(
+		pool,
+		es,
+		snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig()),
+		orderingpersistence.WithStreamType(cfg.Snapshot.StreamType),
+		orderingpersistence.WithSchemaVersion(cfg.Snapshot.SchemaVersion),
+		orderingpersistence.WithSnapshotPolicy(snapshot.EveryNEvents(cfg.Snapshot.EveryNEvents)),
+		orderingpersistence.WithSnapshotCompression(cfg.Snapshot.Compress),
+	)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	orderingBus, err = NewOrderingCommandBus(cfg.Retry, orders)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	payments, err := paymentspersistence.NewPaymentAdapter(pool, es, cfg.PaymentsStreamType)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	paymentsBus, err = NewPaymentsCommandBus(cfg.Retry, payments)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	qBus, err = NewQueryBus(pool)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return orderingBus, paymentsBus, qBus, nil
 }
 
 func closeResources(pubsub *gochannel.GoChannel, pool *pgxpool.Pool) error {
@@ -148,12 +174,25 @@ func wireMessaging(
 	pool *pgxpool.Pool,
 	es *storepostgres.Store,
 	cfg *config.Config,
-	cmdBus *command.Bus,
+	orderingBus *command.Bus,
+	paymentsBus *command.Bus,
 	qBus *query.Bus,
 	pubsub *gochannel.GoChannel,
 	logger watermill.LoggerAdapter,
 ) (*App, error) {
-	relay, err := messaging.NewOrderDomainRelayReactor(pubsub, cfg.Messaging.DomainTopic)
+	orderRelay, err := messaging.NewDomainRelayReactor(
+		"ordering_domain_relay",
+		pubsub,
+		cfg.Messaging.OrderingDomainTopic,
+	)
+	if err != nil {
+		return nil, err
+	}
+	paymentRelay, err := messaging.NewDomainRelayReactor(
+		"payments_domain_relay",
+		pubsub,
+		cfg.Messaging.PaymentsDomainTopic,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -163,17 +202,25 @@ func wireMessaging(
 	}
 
 	registry := consumer.NewRegistry()
-	if regErr := registry.AddReactor(
-		relay,
-		consumer.OnStreamTypes(cfg.Snapshot.StreamType),
-		consumer.WithStartFromHead(),
-		consumer.WithMaxRetries(2),
-		consumer.WithPoisonHandler(poisonHandler),
-	); regErr != nil {
-		return nil, regErr
+	for _, spec := range []struct {
+		reactor    consumer.Reactor
+		streamType string
+	}{
+		{reactor: orderRelay, streamType: cfg.Snapshot.StreamType},
+		{reactor: paymentRelay, streamType: cfg.PaymentsStreamType},
+	} {
+		if regErr := registry.AddReactor(
+			spec.reactor,
+			consumer.OnStreamTypes(spec.streamType),
+			consumer.WithStartFromHead(),
+			consumer.WithMaxRetries(2),
+			consumer.WithPoisonHandler(poisonHandler),
+		); regErr != nil {
+			return nil, regErr
+		}
 	}
 
-	observer := newRelayReadyObserver(relay.Name())
+	observer := newRelayReadyObserver(orderRelay.Name(), paymentRelay.Name())
 	daemon := consumer.New(
 		pool,
 		es,
@@ -183,33 +230,51 @@ func wireMessaging(
 		consumer.WithObserver(observer),
 	)
 
-	router, err := messaging.NewRouter(
-		pubsub,
-		pubsub,
-		cmdBus,
-		messaging.RouterConfig{
-			Logger:           logger,
-			DomainTopic:      cfg.Messaging.DomainTopic,
-			IntegrationTopic: cfg.Messaging.IntegrationTopic,
-			PaymentsTopic:    cfg.Messaging.PaymentsTopic,
-			PoisonTopic:      cfg.Messaging.PoisonTopic,
-			DefaultCarrier:   cfg.Messaging.DefaultCarrier,
-			MaxRetries:       2,
-			InitialInterval:  5 * time.Millisecond,
-			MaxInterval:      25 * time.Millisecond,
-		},
-	)
+	router, err := messaging.NewRouter(pubsub, messaging.RouterConfig{
+		Logger:          logger,
+		PoisonTopic:     cfg.Messaging.PoisonTopic,
+		MaxRetries:      2,
+		InitialInterval: 5 * time.Millisecond,
+		MaxInterval:     25 * time.Millisecond,
+	})
 	if err != nil {
 		return nil, err
 	}
 
+	if regErr := orderingmessaging.RegisterHandlers(
+		router,
+		pubsub,
+		pubsub,
+		orderingBus,
+		orderingmessaging.RoutesConfig{
+			DomainTopic:      cfg.Messaging.OrderingDomainTopic,
+			IntegrationTopic: cfg.Messaging.OrderingEventsTopic,
+			PaymentsTopic:    cfg.Messaging.PaymentsEventsTopic,
+			DefaultCarrier:   cfg.Messaging.DefaultCarrier,
+		},
+	); regErr != nil {
+		return nil, regErr
+	}
+	if regErr := paymentsmessaging.RegisterHandlers(
+		router,
+		pubsub,
+		pubsub,
+		paymentsmessaging.RoutesConfig{
+			DomainTopic:      cfg.Messaging.PaymentsDomainTopic,
+			IntegrationTopic: cfg.Messaging.PaymentsEventsTopic,
+		},
+	); regErr != nil {
+		return nil, regErr
+	}
+
 	return &App{
-		Commands:   cmdBus,
-		Queries:    qBus,
-		PubSub:     pubsub,
-		Consumer:   daemon,
-		Router:     router,
-		RelayReady: observer.readyCh,
-		pool:       pool,
+		OrderingCommands: orderingBus,
+		PaymentsCommands: paymentsBus,
+		Queries:          qBus,
+		PubSub:           pubsub,
+		Consumer:         daemon,
+		Router:           router,
+		RelayReady:       observer.readyCh,
+		pool:             pool,
 	}, nil
 }

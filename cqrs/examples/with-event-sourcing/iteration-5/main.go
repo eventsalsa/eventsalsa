@@ -1,6 +1,6 @@
-// Package main runs Event-Sourced Iteration 5: write-side snapshots, an outbox-free
-// consumer.Reactor domain relay, one shared Watermill Router hosting in-BC reactions plus
-// outbound/inbound integration ACLs, and unified causal propagation.
+// Package main runs Event-Sourced Iteration 5: a two-module (Ordering + Payments) modular
+// monolith with eventmap-gen + PostgreSQL event stores, snapshot compression, consumer.Reactor
+// outbox-free relays, unified PoisonQueue DLQ handling, and one shared Watermill Router.
 package main
 
 import (
@@ -12,15 +12,14 @@ import (
 	"uuid"
 
 	"github.com/ThreeDotsLabs/watermill/message"
-	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/bootstrap"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/commands"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/config"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/messaging"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/upstream/payments"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/queries"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/messaging"
+	orderingcommands "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/ordering/commands"
+	orderingqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/ordering/queries"
+	paymentscommands "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/payments/commands"
 	"eventsalsa.dev/cqrs/query"
 )
 
@@ -51,7 +50,7 @@ func startBackgroundPipelines(
 	case dErr := <-dCh:
 		return nil, nil, fmt.Errorf("consumer daemon exited before ready: %w", dErr)
 	case <-ctx.Done():
-		return nil, nil, fmt.Errorf("timed out waiting for consumer relay assignment: %w", ctx.Err())
+		return nil, nil, fmt.Errorf("timed out waiting for consumer relay assignments: %w", ctx.Err())
 	}
 	return rCh, dCh, nil
 }
@@ -60,15 +59,15 @@ func waitUntilFulfilled(
 	ctx context.Context,
 	qBus *query.Bus,
 	orderID string,
-) (*queries.OrderOverview, error) {
+) (*orderingqueries.OrderOverview, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
-		view, err := query.Execute[*queries.OrderOverview](
+		view, err := query.Execute[*orderingqueries.OrderOverview](
 			ctx,
 			qBus,
-			&queries.GetOrderOverview{OrderId: orderID},
+			&orderingqueries.GetOrderOverview{OrderId: orderID},
 		)
 		if err == nil && view.GetStatus() == "FULFILLMENT_REQUESTED" {
 			return view, nil
@@ -81,7 +80,7 @@ func waitUntilFulfilled(
 	}
 }
 
-func collectIntegrationNames(ctx context.Context, ch <-chan *message.Message, count int) ([]string, error) {
+func collectEventNames(ctx context.Context, ch <-chan *message.Message, count int) ([]string, error) {
 	names := make([]string, 0, count)
 	for len(names) < count {
 		select {
@@ -93,24 +92,6 @@ func collectIntegrationNames(ctx context.Context, ch <-chan *message.Message, co
 		}
 	}
 	return names, nil
-}
-
-func publishPaymentCaptured(
-	pub message.Publisher,
-	paymentsTopic, orderID, traceID string,
-) error {
-	payload, err := proto.Marshal(&payments.PaymentCaptured{
-		PaymentId:   "pay-" + uuid.New().String()[:8],
-		OrderId:     orderID,
-		AmountCents: 16900,
-	})
-	if err != nil {
-		return err
-	}
-	msg := message.NewMessage(uuid.New().String(), payload)
-	msg.Metadata.Set(messaging.HeaderEventID, msg.UUID)
-	msg.Metadata.Set(messaging.HeaderTraceID, traceID)
-	return pub.Publish(paymentsTopic, msg)
 }
 
 func waitErr(ch <-chan error) error {
@@ -140,7 +121,7 @@ func run(ctx context.Context) (retErr error) {
 		}
 	}()
 
-	integrationCh, err := app.PubSub.Subscribe(runCtx, cfg.Messaging.IntegrationTopic)
+	integrationCh, err := app.PubSub.Subscribe(runCtx, cfg.Messaging.OrderingEventsTopic)
 	if err != nil {
 		return err
 	}
@@ -154,34 +135,38 @@ func run(ctx context.Context) (retErr error) {
 	traceID := "trace-" + uuid.New().String()[:8]
 	reqCtx := cqrs.WithTraceID(runCtx, traceID)
 
-	// 1. Synchronous commands place order and add items (OrderItemAdded stays internal to Orders BC).
+	// 1. Ordering synchronously places the order and adds line items (OrderItemAdded stays internal).
 	for _, cmd := range []any{
-		&commands.PlaceOrder{OrderId: orderID, CustomerId: "cust-42", TotalCents: 10000},
-		&commands.AddOrderItem{OrderId: orderID, Sku: "sku-salsa", UnitCents: 2500, Quantity: 2},
-		&commands.AddOrderItem{OrderId: orderID, Sku: "sku-chips", UnitCents: 1900, Quantity: 1},
+		&orderingcommands.PlaceOrder{OrderId: orderID, CustomerId: "cust-42", TotalCents: 10000},
+		&orderingcommands.AddOrderItem{OrderId: orderID, Sku: "sku-salsa", UnitCents: 2500, Quantity: 2},
+		&orderingcommands.AddOrderItem{OrderId: orderID, Sku: "sku-chips", UnitCents: 1900, Quantity: 1},
 	} {
-		if dErr := app.Commands.Dispatch(reqCtx, cmd); dErr != nil {
+		if dErr := app.OrderingCommands.Dispatch(reqCtx, cmd); dErr != nil {
 			return dErr
 		}
 	}
 
-	// 2. External Payments BC emits PaymentCaptured -> Inbound ACL -> ConfirmOrder -> OrderConfirmed.
-	// 3. consumer.Reactor relays OrderConfirmed -> Router fans out to in-BC fulfillment AND outbound Proto.
-	if pErr := publishPaymentCaptured(app.PubSub, cfg.Messaging.PaymentsTopic, orderID, traceID); pErr != nil {
-		return pErr
+	// 2. Payments synchronously captures funds -> event store + PaymentRelayReactor -> payments.events.v1.
+	// 3. Ordering translates PaymentCaptured -> ConfirmOrder -> OrderConfirmed -> RequestOrderFulfillment.
+	if dErr := app.PaymentsCommands.Dispatch(reqCtx, &paymentscommands.CapturePayment{
+		PaymentId:   "pay-" + uuid.New().String()[:8],
+		OrderId:     orderID,
+		AmountCents: 16900,
+	}); dErr != nil {
+		return dErr
 	}
 
 	view, err := waitUntilFulfilled(runCtx, app.Queries, orderID)
 	if err != nil {
 		return err
 	}
-	publishedNames, err := collectIntegrationNames(runCtx, integrationCh, 3)
+	publishedNames, err := collectEventNames(runCtx, integrationCh, 3)
 	if err != nil {
 		return err
 	}
 
 	fmt.Printf(
-		"Full-circle choreography completed: order_id=%s status=%s total=%d ver=%d outbound_events=%v\n",
+		"Full-circle choreography completed: order_id=%s status=%s total=%d ver=%d integration_events=%v\n",
 		view.GetOrderId(),
 		view.GetStatus(),
 		view.GetTotalCents(),

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.es.v5.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/ordering/events;events";
+
+// OrderFulfillmentRequested is the public integration event published when fulfillment begins.
+message OrderFulfillmentRequested {
+  string order_id = 1;
+  string carrier = 2;
+}

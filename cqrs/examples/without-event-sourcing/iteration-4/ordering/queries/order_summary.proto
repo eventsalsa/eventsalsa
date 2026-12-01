@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package ordering.queries.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/queries;queries";
+
+// OrderSummary is a denormalized read-model view updated asynchronously from domain events.
+message OrderSummary {
+  string order_id = 1;
+  string customer_name = 2;
+  string status = 3;
+  string display_total = 4;
+  string cancel_reason = 5;
+}

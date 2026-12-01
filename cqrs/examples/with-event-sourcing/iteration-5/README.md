@@ -1,26 +1,31 @@
-# Iteration 5 — Outbox-Free `consumer.Reactor` Relay & Watermill Inbound/Outbound ACLs
+# Iteration 5: Modular Event Sourcing (`Ordering` + `Payments`) with `consumer` & Watermill
 
-In Iteration 5 of `with-event-sourcing`, commands execute synchronously through `command.Bus` against `postgres.NewSnapshotAdapter` (`store` + `snapshot` + `OrderOverviewProjection`), while **eventsalsa/consumer** and **ThreeDotsLabs Watermill** handle asynchronous messaging without any extra SQL outbox table:
+Extends [`iteration-4`](../iteration-4/) into a two-module (`internal/ordering` and `internal/payments`) PostgreSQL event-sourced system using `eventsalsa/consumer` relays and a shared [Watermill](https://watermill.io/) `Router` with zero extra SQL outbox tables.
 
-1. **Outbox-Free Domain Relay ([`internal/infra/messaging/domain_relay_reactor.go`](./internal/infra/messaging/domain_relay_reactor.go)) & Shared DLQ ([`poison.go`](./internal/infra/messaging/poison.go)):**
-   - `OrderDomainRelayReactor` (`consumer.Reactor`) tails settled domain events behind PostgreSQL's `pg_snapshot_xmin` horizon (`consumer.WithStartFromHead()`, `consumer.WithMaxRetries(2)`) and publishes them to `orders.domain.events`.
-   - `NewWatermillPoisonHandler` isolates permanently failing relay events onto the same `orders.poison` DLQ topic used by the Watermill router.
-2. **One Shared Watermill Router ([`internal/infra/messaging/router.go`](./internal/infra/messaging/router.go)):**
-   - Mounts shared `PoisonQueueWithFilter`, `Retry.ShouldRetry`, and `Recoverer` middlewares over three focused handlers:
-     - **In-BC Reaction ([`fulfillment_reaction_handler.go`](./internal/infra/messaging/fulfillment_reaction_handler.go)):** Reacts to `OrderConfirmed` by restoring `TraceID` + `CausationID = EventID` (`ContextWithMessageEventCausation`) and dispatching `RequestOrderFulfillment` on `command.Bus`.
-     - **Outbound Integration ACL ([`outbound_integration_handler.go`](./internal/infra/messaging/outbound_integration_handler.go) & [`acl/integration_outbound.go`](./internal/infra/acl/integration_outbound.go)):** Translates milestones (`OrderPlaced`, `OrderConfirmed`, `OrderFulfillmentRequested`) into public `events/*.proto` contracts on `orders.integration.events.v1` while filtering out internal-only events (`OrderItemAdded`).
-     - **Inbound Integration ACL ([`inbound_payments_handler.go`](./internal/infra/messaging/inbound_payments_handler.go) & [`acl/integration_inbound_payments.go`](./internal/infra/acl/integration_inbound_payments.go)):** Subscribes to foreign `payments.PaymentCaptured` Protos on `payments.integration.events.v1` and translates them into native `ConfirmOrder` commands on `command.Bus`.
+## Module Architecture
 
-## Run
+- **Public module contracts:** `ordering/{commands,events,queries}` and `payments/{commands,events}`.
+- **Private module internals (`internal/ordering` & `internal/payments`):** Each module owns its own `domain/` (`Decider` + `spectest`), `infra/persistence/` (`eventmap-gen` + PostgreSQL store/snapshots), `infra/acl/` (command ACLs, domain-to-integration Protobuf translation, and foreign-event translation in one cohesive package), and `infra/messaging/` route registration. `TestModuleIsolationBoundaries` enforces that modules never import each other's internal packages.
+- **Shared transport (`internal/messaging/`):**
+  - [`DomainRelayReactor`](internal/messaging/domain_relay_reactor.go): reusable outbox-free `consumer.Reactor` publishing settled store events (`ordering_domain_relay` on `"Order"` and `payments_domain_relay` on `"Payment"`) with `consumer.WithStartFromHead()` and [`NewWatermillPoisonHandler`](internal/messaging/poison.go).
+  - [`NewRouter`](internal/messaging/router.go): mounts Ordering and Payments handlers on **one shared Watermill `Router`** with unified `Recoverer`, `Retry` (`ShouldRetry` skipping `command.IsRejected` + `messaging.IsPermanent`), and `PoisonQueueWithFilter` (`eventsalsa.poison`).
+
+## Closed-Loop Workflow
+
+1. Dispatch `PlaceOrder` and `AddOrderItem` on `OrderingCommands`.
+2. Dispatch `CapturePayment` on `PaymentsCommands`; `payments_domain_relay` + `payments_integration_events` emit public `PaymentCaptured` Protobuf onto `payments.events.v1`.
+3. Ordering's `ordering/infra/acl/payment_events.go` translates `PaymentCaptured` -> synchronous `ConfirmOrder` with preserved `TraceID` and `CausationID = EventID`.
+4. `ordering_domain_relay` publishes `OrderConfirmed` -> `NewFulfillmentReactionHandler` dispatches `RequestOrderFulfillment`, while `MarshalOrderIntegrationEvent` emits `OrderPlaced`, `OrderConfirmed`, and `OrderFulfillmentRequested` onto `ordering.events.v1` (keeping internal `OrderItemAdded` encapsulated).
+
+## Running
 
 ```bash
-# Run pure Decider specs, ACL/Router/Reactor/Poison tests without PostgreSQL
+cd cqrs/examples
+
+# Unit tests (no PostgreSQL required)
 go test -race -count=1 ./with-event-sourcing/iteration-5/...
 
-# Regenerate .pb.go contracts and eventmap-gen bindings
-go generate ./with-event-sourcing/iteration-5/...
-
-# Run full PostgreSQL + snapshots + consumer.Daemon + Watermill pipeline
+# Full PostgreSQL end-to-end run
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
   go run ./with-event-sourcing/iteration-5
 ```

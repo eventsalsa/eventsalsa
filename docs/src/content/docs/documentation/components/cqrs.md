@@ -252,19 +252,19 @@ Returning domain rejections to the edge and switching on them (for instance mapp
 
 Because `eventsalsa/cqrs` intentionally stays transport-free, connecting it to **ThreeDotsLabs Watermill** (NATS, Kafka, RabbitMQ, SQL, or `gochannel`) requires only thin boundary adapters rather than an opaque wrapper module:
 
-1. **Keep intra-BC commands synchronous and place Watermill at explicit ACL & event boundaries:**
-   Avoid wrapping local write commands (`PlaceOrder`) in a generic per-method `CommandPublisher` God object or routing internal command dispatches through a queue unless you truly need asynchronous command buffering. Instead, keep commands inside the bounded context synchronous via `command.Bus` and separate **in-BC reactions** from **inter-BC integration**:
-   - **Inbound Integration ACL:** Subscribe to a foreign bounded context's public Protobuf integration event (such as `payments.PaymentCaptured` on `payments.integration.events.v1`), translate it into a native local command, and dispatch synchronously on `command.Bus`.
-   - **Outbound Integration Events & Commands:** Keep internal domain facts (`orders.domain.events`) separate from versioned public Protobuf contracts (`orders.integration.events.v1`) via an Outbound ACL that drops internal-only events (such as `OrderItemAdded`). When commanding another bounded context directly, dispatch that outbound command through a broker publisher at the boundary rather than tunneling internal commands through it.
+1. **Keep intra-module commands synchronous and organize boundaries cleanly per module:**
+   Avoid wrapping local write commands (`PlaceOrder`) in an artificial per-method `CommandPublisher` wrapper or tunneling intra-module writes through a broker unless you explicitly need command buffering. Instead, keep commands inside a bounded context synchronous on `command.Bus`, and organize each module cleanly (`internal/<module>/{domain,infra}`) with ALL contract translation unified inside `internal/<module>/infra/acl/`:
+   - **External event translation:** Subscribe to a sibling context's public Protobuf integration event (for example `payments/events.PaymentCaptured` on `payments.events.v1`), decode and translate it inside the receiving module's `infra/acl/` (`payment_events.go`) into a native command, and dispatch synchronously on `command.Bus`.
+   - **Domain events vs. public integration contracts:** Publish internal domain events onto a module-private topic (e.g., `ordering.domain.events`) for async in-module subscribers (such as read-model projections or fulfillment policies), and translate selected lifecycle milestones via the module's ACL (`order_events.go`) into versioned public Protobuf integration contracts (`ordering/events` on `ordering.events.v1`) while keeping internal facts (`OrderItemAdded`) private.
    - **Without vs. With Event Sourcing:**
-     - *Without Event Sourcing (`without-event-sourcing/iteration-4`):* Append **both** the internal domain event and the Outbound-ACL integration Protobuf in the same atomic transaction alongside folded state updates (dual-append transactional outbox via `persistence.NewAdapter` + `SaveWithOutbox`), relayed by an `OutboxForwarder` into one shared Watermill `Router`.
-     - *With Event Sourcing (`with-event-sourcing/iteration-5`):* Persist domain events once in `eventsalsa/store`, relay committed events outbox-free via a sequential `consumer.Reactor` (`OrderDomainRelayReactor`) onto `orders.domain.events`, and mount in-BC policy reactions, Outbound ACL mapping, and Inbound ACL handlers on **one shared Watermill `Router`**.
+     - *Without Event Sourcing (`without-event-sourcing/iteration-4`):* Append **both** the internal domain event and the ACL-encoded Protobuf integration event in the same atomic transaction alongside folded state (`NewOrderAdapter` + `OrderStore`), relayed by `OutboxForwarder` into one shared Watermill `Router`. Async subscribers inside Ordering (`SummaryProjector`) keep denormalized query views eventual-consistent.
+     - *With Event Sourcing (`with-event-sourcing/iteration-5`):* Persist domain events once in `eventsalsa/store`, relay committed events outbox-free per stream type via `consumer.Reactor` (`DomainRelayReactor`), and mount all module handlers onto **one shared Watermill `Router`**.
 
 2. **Preserve `Observability` across the wire without duplicating `CommandID`:**
-   On the producer side (outbox forwarder or `consumer.Reactor`), copy `TraceID` and the causal event/command ID into `msg.Metadata`. On the Watermill handler side, restore `TraceID` and `CausationID` (`eventsalsa_event_id`, falling back to `eventsalsa_causation_id`) onto `ctx` via `cqrs.WithObservability` while **leaving `CommandID` empty**:
+   On the producer side (`OutboxForwarder` or `DomainRelayReactor`), copy `TraceID` and the causal event/command ID into `msg.Metadata`. On the Watermill handler side, restore `TraceID` and `CausationID` (`eventsalsa_event_id`, falling back to `eventsalsa_causation_id`) onto `ctx` via `cqrs.WithObservability` while **leaving `CommandID` empty**:
 
 ```go
-// Inbound ACL / reaction handler: leave CommandID empty so command.ObservabilityMiddleware
+// Integration/policy handler: leave CommandID empty so command.ObservabilityMiddleware
 // mints a fresh worker CommandID without overwriting the incoming CausationID.
 causationID := msg.Metadata.Get("eventsalsa_event_id")
 if causationID == "" {
@@ -281,12 +281,12 @@ If you restore a non-empty `CommandID` on `ctx` before `cmdBus.Dispatch`, `comma
 
 3. **Connect `command.IsRejected` and permanent ACL errors to Watermill retries and DLQs cleanly:**
    - Default `command.Bus` instances mask marked rejections and return `nil`. In a Watermill handler where permanent domain rejections (like `ErrAlreadyCanceled`) or malformed payloads must land on a dead-letter topic instead of silently acking, configure the bus with `command.WithPassthroughErrors()` and wrap domain rejections inline via a small `command.Middleware` using `command.Reject(err)` (note `command.WithErrorClassifier` **only runs under default rejection masking**).
-   - Pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry` on your shared `Router` so transient infrastructure faults retry while deterministic rejections and decode errors go straight to the poison topic:
+   - Pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry` on your shared `Router` so transient infrastructure faults retry while deterministic rejections and permanent ACL decode errors go straight to the poison topic:
 
 ```go
 poisonMW, err := middleware.PoisonQueueWithFilter(
 	poisonPub,
-	"orders.poison",
+	"eventsalsa.poison",
 	func(err error) bool { return err != nil },
 )
 if err != nil {
@@ -299,19 +299,17 @@ retryMW := middleware.Retry{
 	MaxInterval:     25 * time.Millisecond,
 	Multiplier:      2.0,
 	ShouldRetry: func(params middleware.RetryParams) bool {
-		// Deterministic domain rejections and permanent ACL/decode errors skip broker retries.
-		return !command.IsRejected(params.Err) &&
-			!errors.Is(params.Err, acl.ErrInvalidIntegrationEvent) &&
-			!errors.Is(params.Err, ErrPermanentDecode)
+		// Deterministic domain rejections and permanent decode/contract errors skip retries.
+		return !command.IsRejected(params.Err) && !messaging.IsPermanent(params.Err)
 	},
 }
 
 router.AddMiddleware(poisonMW, retryMW.Middleware, middleware.Recoverer)
 ```
 
-Transient infrastructure faults retry up to `MaxRetries` before entering `PoisonQueue`, while permanent decode failures and deterministic business rejections (`ErrAlreadyCanceled`) skip retries and enter `"orders.poison"` on attempt 1 with `middleware.ReasonForPoisonedKey` attached.
+Transient infrastructure faults retry up to `MaxRetries` before entering `PoisonQueue`, while permanent decode errors (`messaging.Permanent(...)`) and deterministic business rejections (`ErrAlreadyCanceled`) skip retries and enter `"eventsalsa.poison"` on attempt 1 with `middleware.ReasonForPoisonedKey` attached.
 
-See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) for a state-based dual-append transactional outbox with Inbound/Outbound ACLs and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) for outbox-free `consumer.Reactor` relay and full-circle choreography over PostgreSQL.
+See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) for a two-module (`Ordering` + `Payments`) state-based dual-append outbox example and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) for outbox-free `consumer.Reactor` relays and full-circle PostgreSQL choreography.
 
 ### Registration rules
 
@@ -465,12 +463,12 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 | [`without-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-1) | Single in-memory DB | Direct exported Go `commands`/`queries` structs; `internal/domain` invariants; `internal/application` write handlers; `internal/infra` persistence and read handlers. |
 | [`without-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-2) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters in `internal/infra/acl` mapping to `internal/application` use-case commands; `internal/domain` entity invariants. |
 | [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`. |
-| [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) | Single in-memory DB + dual-append outbox | Extends `iteration-3` with synchronous `command.Bus` writes, dual-append transactional outbox (`NewOutboxOrderAdapter` + `MemoryDB.SaveWithOutbox`) emitting internal domain events (`orders.domain.events`) and Outbound-ACL integration Protobufs (`orders.integration.events.v1`), `OutboxForwarder`, Inbound Payments ACL (`TranslatePaymentFailed` -> `CancelOrder`), and one shared Watermill `Router`. |
+| [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) | Modular monolith (Ordering + Payments) + dual-append outbox | Extends `iteration-3` into two isolated modules (`internal/ordering`, `internal/payments`) with synchronous `command.Bus` writes, dual-append transactional outbox (`NewOrderAdapter` + `OrderStore`), async `SummaryProjector` read model, cohesive per-module `infra/acl/` packages, `OutboxForwarder`, and one shared Watermill `Router`. |
 | [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa/store`, and inline projection. |
 | [`with-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-2) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators (`internal/infra/acl`); internal `internal/application` use-case commands; `Order` aggregate & `OrderRepository`; separated `internal/infra/{persistence,queries}` with `eventmap-gen` and Protobuf read views. |
 | [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; `eventsalsa.dev/cqrs/persistence/postgres` narrow transactions; pure `Decider` tested via `eventsalsa.dev/spectest`. |
 | [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa/snapshot`, `EveryNEvents(3)`, `Gzip`). |
-| [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) | Event log + snapshots + `consumer` + Watermill ACLs | Extends `iteration-4` with outbox-free `OrderDomainRelayReactor` (`eventsalsa/consumer.Reactor` + `WithStartFromHead` + `NewWatermillPoisonHandler`), one shared Watermill `Router` hosting in-BC `OrderConfirmed` -> `RequestOrderFulfillment` choreography, Outbound ACL (`events/` Protobufs on `orders.integration.events.v1`), and Inbound Payments ACL (`PaymentCaptured` -> `ConfirmOrder`) with unified `orders.poison` DLQ routing. |
+| [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) | Modular event log + snapshots + `consumer` + Watermill | Extends `iteration-4` into two PostgreSQL event-sourced modules (`internal/ordering`, `internal/payments`) with `DomainRelayReactor` (`eventsalsa/consumer.Reactor` + `WithStartFromHead` + `NewWatermillPoisonHandler`), cohesive per-module `infra/acl/` packages, and one shared Watermill `Router` (`RequestOrderFulfillment`, `PaymentCaptured` -> `ConfirmOrder`, and `eventsalsa.poison` DLQ). |
 
 ## Testing
 

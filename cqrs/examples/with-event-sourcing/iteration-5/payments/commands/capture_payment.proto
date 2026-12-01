@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.es.v5.commands.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/payments/commands;commands";
+
+// CapturePayment records payment authorization and capture for a customer order.
+message CapturePayment {
+  string payment_id = 1;
+  string order_id = 2;
+  int64 amount_cents = 3;
+}

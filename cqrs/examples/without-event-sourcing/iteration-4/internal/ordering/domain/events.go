@@ -1,0 +1,19 @@
+package domain
+
+// OrderPlaced records the initial placement of an order.
+type OrderPlaced struct {
+	OrderID    string `json:"order_id"`
+	CustomerID string `json:"customer_id"`
+	TotalCents int64  `json:"total_cents"`
+}
+
+// OrderConfirmed records successful payment confirmation for an order.
+type OrderConfirmed struct {
+	OrderID string `json:"order_id"`
+}
+
+// OrderCanceled records order cancellation with a domain reason.
+type OrderCanceled struct {
+	OrderID string `json:"order_id"`
+	Reason  string `json:"reason"`
+}

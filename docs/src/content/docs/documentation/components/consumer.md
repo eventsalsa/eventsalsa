@@ -663,18 +663,18 @@ _ = registry.AddReactor(
 
 `eventsalsa/consumer` deliberately does **not** embed an in-process partitioned worker pool, sliding-ack window, or built-in SQL `consumer_dead_letters` table. Each registered handler executes in commit-visibility order so `consumer_checkpoints` remains a clean monotonic high-water mark.
 
-When a downstream pipeline needs **non-blocking execution**, **key-partitioned concurrency** across Kafka/NATS/RabbitMQ partitions, **Inbound/Outbound ACL boundaries**, or **shared broker dead-letter topics**, use a sequential `Reactor` as an outbox-free relay from PostgreSQL directly into **Watermill**:
+When a downstream pipeline needs **non-blocking execution**, **key-partitioned concurrency** across Kafka/NATS/RabbitMQ partitions, **cross-module contract translation**, or **shared broker dead-letter topics**, use a sequential `Reactor` as an outbox-free relay from PostgreSQL directly into **Watermill**:
 
 ```go
-type OrderDomainRelayReactor struct {
+type DomainRelayReactor struct {
 	pub   message.Publisher
 	name  string
 	topic string
 }
 
-func (r *OrderDomainRelayReactor) Name() string { return r.name }
+func (r *DomainRelayReactor) Name() string { return r.name }
 
-func (r *OrderDomainRelayReactor) React(ctx context.Context, ev store.PersistedEvent) error {
+func (r *DomainRelayReactor) React(ctx context.Context, ev store.PersistedEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -693,11 +693,11 @@ func (r *OrderDomainRelayReactor) React(ctx context.Context, ev store.PersistedE
 ```
 
 Wiring `consumer.WithPoisonHandler` alongside **one shared Watermill `Router`** keeps dead-letter operations and bounded-context routing modular without creating a separate router per topic:
-- **Relay failures (`consumer`):** Pair `WithMaxRetries` + `NewWatermillPoisonHandler` (`WithPoisonHandler`) so unrecoverable relay failures publish the single failing `store.PersistedEvent` onto `"orders.poison"` (with `middleware.ReasonForPoisonedKey`, `middleware.PoisonedHandlerKey`, and `eventsalsa_poison_source = "consumer_reactor"`) and advance `consumer_checkpoints` past it. Returning `err` from `PoisonHandler` stops only that handler so broken DLQ infrastructure never silently drops events.
-- **Shared `Router` fan-out & integration boundaries:** Subscribe in-BC policy reactions (`OrderConfirmed` -> `RequestOrderFulfillment`), Outbound ACL translation (mapping public milestones into `events/` Protobufs on `orders.integration.events.v1` while dropping internal events like `OrderItemAdded`), and Inbound ACL subscribers (`payments.integration.events.v1` -> `ConfirmOrder`) on ONE shared `Router` protected by unified `middleware.Recoverer`, `middleware.Retry.ShouldRetry`, and `middleware.PoisonQueueWithFilter` targeting the exact same `"orders.poison"` topic. *(Note: if your external integration relay needs independent checkpoint tracking or backpressure isolation from in-BC handlers, you can register a second dedicated `consumer.Reactor` alongside the domain relay.)*
-- **Causal propagation across hops:** When a Watermill reaction or Inbound ACL handler dispatches follow-up commands into `cqrs/command`, rebuild `cqrs.Observability` with `TraceID` and `CausationID = eventsalsa_event_id` while leaving `CommandID` empty (see [Bridging settled events back into follow-up commands](../cqrs/persistence/#bridging-settled-events-back-into-follow-up-commands)).
+- **Relay failures (`consumer`):** Pair `WithMaxRetries` + `NewWatermillPoisonHandler` (`WithPoisonHandler`) so unrecoverable relay failures publish the single failing `store.PersistedEvent` onto `"eventsalsa.poison"` (with `middleware.ReasonForPoisonedKey`, `middleware.PoisonedHandlerKey`, and `eventsalsa_poison_source = "consumer_reactor"`) and advance `consumer_checkpoints` past it. Returning `err` from `PoisonHandler` stops only that handler so broken DLQ infrastructure never silently drops events.
+- **Shared `Router` fan-out & module ACLs:** Mount each module's handlers (`ordering/infra/messaging`, `payments/infra/messaging`) onto ONE shared `Router` protected by unified `middleware.Recoverer`, `middleware.Retry.ShouldRetry`, and `middleware.PoisonQueueWithFilter` targeting `"eventsalsa.poison"`. All schema mapping between domain events, integration Protobufs, and foreign-event command translations stays cohesive inside `internal/<module>/infra/acl/`. *(Note: if an external integration stream needs independent checkpoint tracking or backpressure isolation from internal subscribers, register a second dedicated `consumer.Reactor` alongside the domain relay.)*
+- **Causal propagation across hops:** When a Watermill handler dispatches follow-up commands into `cqrs/command`, rebuild `cqrs.Observability` with `TraceID` and `CausationID = eventsalsa_event_id` while leaving `CommandID` empty (see [Bridging settled events back into follow-up commands](../cqrs/persistence/#bridging-settled-events-back-into-follow-up-commands)).
 
-Because the `events` log and `consumer_checkpoints` already provide atomic event capture behind PostgreSQL's `pg_snapshot_xmin` horizon, event-sourced services avoid creating or polling a separate Watermill SQL outbox table. Inspect the complete modular implementation in [`cqrs/examples/with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) (and contrast it with the dual-append SQL-style outbox for non-event-sourced services in [`cqrs/examples/without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4)).
+Because the `events` log and `consumer_checkpoints` already provide atomic event capture behind PostgreSQL's `pg_snapshot_xmin` horizon, event-sourced services avoid creating or polling a separate Watermill SQL outbox table. Inspect the complete two-module implementation (`internal/ordering` + `internal/payments`) in [`cqrs/examples/with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) (and contrast it with the dual-append SQL-style outbox for non-event-sourced modules in [`cqrs/examples/without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4)).
 
 ## Error classification, failure policies, and poison handlers
 

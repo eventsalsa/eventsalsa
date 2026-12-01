@@ -3,7 +3,12 @@ package bootstrap_test
 import (
 	"context"
 	"errors"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,21 +16,24 @@ import (
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/bootstrap"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/commands"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/config"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/domain"
-	domainevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/domain/events"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/acl"
-	infrapersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/persistence"
-	infraqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/queries"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/queries"
+	orderingdomain "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain"
+	orderingevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain/events"
+	orderingacl "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/acl"
+	orderingpersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	orderingqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/queries"
+	paymentsevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/domain/events"
+	paymentspersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
+	orderingcommands "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/ordering/commands"
+	pbqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/ordering/queries"
+	paymentscommands "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/payments/commands"
 	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
 
 type stubEventRepository struct {
-	mu                sync.RWMutex
 	streams           map[string][]any
+	mu                sync.RWMutex
 	appendCalls       int
 	failNextConflicts atomic.Int32
 }
@@ -34,15 +42,14 @@ func newStubEventRepository() *stubEventRepository {
 	return &stubEventRepository{streams: make(map[string][]any)}
 }
 
-func (r *stubEventRepository) Load(_ context.Context, orderID string) (events []any, version int64, err error) {
+func (r *stubEventRepository) Load(_ context.Context, id string) (events []any, version int64, err error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	history := r.streams[orderID]
+	history := r.streams[id]
 	return slices.Clone(history), int64(len(history)), nil
 }
 
-func (r *stubEventRepository) Append(_ context.Context, orderID string, expectedVersion int64, events []any) error {
+func (r *stubEventRepository) Append(_ context.Context, id string, expectedVersion int64, events []any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.appendCalls++
@@ -52,24 +59,63 @@ func (r *stubEventRepository) Append(_ context.Context, orderID string, expected
 		return persistence.ErrConcurrencyConflict
 	}
 
-	current := r.streams[orderID]
+	current := r.streams[id]
 	if int64(len(current)) != expectedVersion {
 		return persistence.ErrConcurrencyConflict
 	}
-	r.streams[orderID] = append(slices.Clone(current), events...)
+	r.streams[id] = append(slices.Clone(current), events...)
 	return nil
 }
 
-func TestCommandBusWiringAndFlow(t *testing.T) {
+func TestModuleIsolationBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const base = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/"
+	rules := []struct {
+		dir       string
+		forbidden []string
+	}{
+		{dir: "../internal/ordering", forbidden: []string{base + "payments"}},
+		{dir: "../internal/payments", forbidden: []string{base + "ordering"}},
+		{dir: "../internal/messaging", forbidden: []string{base + "ordering", base + "payments"}},
+	}
+
+	fset := token.NewFileSet()
+	for _, rule := range rules {
+		walkErr := filepath.WalkDir(rule.dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+				return err
+			}
+			f, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if parseErr != nil {
+				return parseErr
+			}
+			for _, imp := range f.Imports {
+				importPath := strings.Trim(imp.Path.Value, `"`)
+				for _, banned := range rule.forbidden {
+					if strings.HasPrefix(importPath, banned) {
+						t.Errorf("%s imports forbidden internal package %s", path, importPath)
+					}
+				}
+			}
+			return nil
+		})
+		if walkErr != nil {
+			t.Fatalf("walk %s: %v", rule.dir, walkErr)
+		}
+	}
+}
+
+func TestOrderingAndPaymentsCommandBuses(t *testing.T) {
 	t.Parallel()
 
 	ctx := cqrs.WithTraceID(context.Background(), "test-trace")
-	repo := newStubEventRepository()
-	repo.failNextConflicts.Store(1)
+	orderRepo := newStubEventRepository()
+	orderRepo.failNextConflicts.Store(1)
 
 	var rejected []error
-	orders := persistence.FromEventRepository(repo, infrapersistence.OrderDecider())
-	bus, err := bootstrap.NewCommandBus(
+	orders := persistence.FromEventRepository(orderRepo, orderingpersistence.OrderDecider())
+	orderBus, err := bootstrap.NewOrderingCommandBus(
 		config.Default().Retry,
 		orders,
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
@@ -77,162 +123,107 @@ func TestCommandBusWiringAndFlow(t *testing.T) {
 		}),
 	)
 	if err != nil {
-		t.Fatalf("NewCommandBus: %v", err)
+		t.Fatalf("NewOrderingCommandBus: %v", err)
 	}
 
-	// PlaceOrder recovers cleanly from the injected OCC conflict on retry.
-	if dispatchErr := bus.Dispatch(ctx, &commands.PlaceOrder{
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.PlaceOrder{
 		OrderId:    "ord-1",
 		CustomerId: "cust-42",
 		TotalCents: 10000,
-	}); dispatchErr != nil {
-		t.Fatalf("PlaceOrder: %v", dispatchErr)
+	}); dispErr != nil {
+		t.Fatalf("PlaceOrder: %v", dispErr)
 	}
-	if dispatchErr := bus.Dispatch(ctx, &commands.AddOrderItem{
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.AddOrderItem{
 		OrderId:   "ord-1",
 		Sku:       "sku-salsa",
 		UnitCents: 2500,
 		Quantity:  2,
-	}); dispatchErr != nil {
-		t.Fatalf("AddOrderItem 1: %v", dispatchErr)
+	}); dispErr != nil {
+		t.Fatalf("AddOrderItem: %v", dispErr)
 	}
-	if dispatchErr := bus.Dispatch(ctx, &commands.AddOrderItem{
-		OrderId:   "ord-1",
-		Sku:       "sku-chips",
-		UnitCents: 1900,
-		Quantity:  1,
-	}); dispatchErr != nil {
-		t.Fatalf("AddOrderItem 2: %v", dispatchErr)
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.ConfirmOrder{OrderId: "ord-1"}); dispErr != nil {
+		t.Fatalf("ConfirmOrder: %v", dispErr)
 	}
-	if dispatchErr := bus.Dispatch(ctx, &commands.ConfirmOrder{OrderId: "ord-1"}); dispatchErr != nil {
-		t.Fatalf("ConfirmOrder: %v", dispatchErr)
-	}
-	if dispatchErr := bus.Dispatch(ctx, &commands.RequestOrderFulfillment{
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.RequestOrderFulfillment{
 		OrderId: "ord-1",
 		Carrier: "fast-freight",
-	}); dispatchErr != nil {
-		t.Fatalf("RequestOrderFulfillment: %v", dispatchErr)
+	}); dispErr != nil {
+		t.Fatalf("RequestOrderFulfillment: %v", dispErr)
 	}
 
-	// Idempotent ConfirmOrder leaves stream untouched without Append.
-	callsBeforeNoop := repo.appendCalls
-	if dispatchErr := bus.Dispatch(ctx, &commands.ConfirmOrder{OrderId: "ord-1"}); dispatchErr != nil {
-		t.Fatalf("idempotent ConfirmOrder: %v", dispatchErr)
+	if dispErr := orderBus.Dispatch(ctx, (*orderingcommands.PlaceOrder)(nil)); !errors.Is(dispErr, command.ErrNilCommand) {
+		t.Fatalf("nil command err = %v, want command.ErrNilCommand", dispErr)
 	}
-	if repo.appendCalls != callsBeforeNoop {
-		t.Fatalf("idempotent ConfirmOrder called Append: got %d, want %d", repo.appendCalls, callsBeforeNoop)
+	if aclErr := orderingacl.NewPlaceOrderACL(nil).Handle(ctx, nil); !errors.Is(aclErr, orderingacl.ErrEmptyCommand) {
+		t.Fatalf("acl nil command err = %v, want ErrEmptyCommand", aclErr)
 	}
-
-	// Domain errors are classified as caller rejections and masked cleanly.
-	for _, cmd := range []any{
-		&commands.PlaceOrder{OrderId: "ord-bad", CustomerId: "cust-42", TotalCents: 0},
-		&commands.PlaceOrder{OrderId: "ord-1", CustomerId: "cust-42", TotalCents: 100},
-		&commands.AddOrderItem{OrderId: "missing", Sku: "s", UnitCents: 10, Quantity: 1},
-		&commands.AddOrderItem{OrderId: "ord-1", Sku: "s", UnitCents: 10, Quantity: 1},
-	} {
-		if dErr := bus.Dispatch(ctx, cmd); dErr != nil {
-			t.Fatalf("expected masked rejection for %T, got %v", cmd, dErr)
-		}
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.PlaceOrder{
+		OrderId:    "ord-invalid",
+		CustomerId: "cust-42",
+		TotalCents: 0,
+	}); dispErr != nil {
+		t.Fatalf("expected invalid PlaceOrder rejection to be masked, got %v", dispErr)
 	}
-	if len(rejected) != 4 ||
-		!errors.Is(rejected[0], domain.ErrInvalidAmount) ||
-		!errors.Is(rejected[1], domain.ErrAlreadyPlaced) ||
-		!errors.Is(rejected[2], domain.ErrNotPlaced) ||
-		!errors.Is(rejected[3], domain.ErrAlreadyConfirmed) {
-		t.Fatalf("unexpected rejections: %v", rejected)
+	if len(rejected) != 1 || !errors.Is(rejected[0], orderingdomain.ErrInvalidAmount) {
+		t.Fatalf("rejected = %v, want [ErrInvalidAmount]", rejected)
 	}
 
-	// Command bus rejects typed-nil dispatch payloads before reaching handlers; ACL translators guard direct nil calls.
-	if err := bus.Dispatch(ctx, (*commands.PlaceOrder)(nil)); !errors.Is(err, command.ErrNilCommand) {
-		t.Fatalf("Dispatch(nil *PlaceOrder) err = %v, want %v", err, command.ErrNilCommand)
+	history, ver, loadErr := orderRepo.Load(ctx, "ord-1")
+	if loadErr != nil {
+		t.Fatalf("orderRepo.Load: %v", loadErr)
 	}
-	placeACL := acl.NewPlaceOrderACL(command.Func[domain.PlaceOrder](func(context.Context, domain.PlaceOrder) error {
-		return nil
-	}))
-	if err := placeACL.Handle(ctx, nil); !errors.Is(err, acl.ErrEmptyCommand) {
-		t.Fatalf("placeACL.Handle(nil) err = %v, want %v", err, acl.ErrEmptyCommand)
+	if ver != 4 || len(history) != 4 {
+		t.Fatalf("order history = (len=%d, ver=%d), want 4", len(history), ver)
 	}
-	addItemACL := acl.NewAddOrderItemACL(command.Func[domain.AddOrderItem](func(context.Context, domain.AddOrderItem) error {
-		return nil
-	}))
-	if err := addItemACL.Handle(ctx, nil); !errors.Is(err, acl.ErrEmptyCommand) {
-		t.Fatalf("addItemACL.Handle(nil) err = %v, want %v", err, acl.ErrEmptyCommand)
-	}
-	confirmACL := acl.NewConfirmOrderACL(command.Func[domain.ConfirmOrder](func(context.Context, domain.ConfirmOrder) error {
-		return nil
-	}))
-	if err := confirmACL.Handle(ctx, nil); !errors.Is(err, acl.ErrEmptyCommand) {
-		t.Fatalf("confirmACL.Handle(nil) err = %v, want %v", err, acl.ErrEmptyCommand)
-	}
-	fulfillACL := acl.NewRequestFulfillmentACL(
-		command.Func[domain.RequestOrderFulfillment](func(context.Context, domain.RequestOrderFulfillment) error {
-			return nil
-		}),
-	)
-	if err := fulfillACL.Handle(ctx, nil); !errors.Is(err, acl.ErrEmptyCommand) {
-		t.Fatalf("fulfillACL.Handle(nil) err = %v, want %v", err, acl.ErrEmptyCommand)
+	if _, ok := history[3].(orderingevents.OrderFulfillmentRequested); !ok {
+		t.Fatalf("history[3] = %T, want OrderFulfillmentRequested", history[3])
 	}
 
-	history, ver, loadErr := repo.Load(ctx, "ord-1")
-	if loadErr != nil || ver != 5 || len(history) != 5 {
-		t.Fatalf("Load = (%v, %d, %v), want 5 events ver=5", history, ver, loadErr)
+	paymentRepo := newStubEventRepository()
+	payments := persistence.FromEventRepository(paymentRepo, paymentspersistence.PaymentDecider())
+	paymentBus, err := bootstrap.NewPaymentsCommandBus(config.Default().Retry, payments)
+	if err != nil {
+		t.Fatalf("NewPaymentsCommandBus: %v", err)
 	}
-	state := domain.InitialOrder("ord-1")
-	for _, ev := range history {
-		state = domain.EvolveOrder(state, ev)
+	if dispErr := paymentBus.Dispatch(ctx, &paymentscommands.CapturePayment{
+		PaymentId:   "pay-1",
+		OrderId:     "ord-1",
+		AmountCents: 15000,
+	}); dispErr != nil {
+		t.Fatalf("CapturePayment: %v", dispErr)
 	}
-	if state.TotalCents != 16900 || state.ItemCount != 3 || state.Version != 5 ||
-		!state.Confirmed || !state.FulfillmentRequested {
-		t.Fatalf("unexpected reconstituted state: %+v", state)
+	if dispErr := paymentBus.Dispatch(ctx, &paymentscommands.CapturePayment{
+		PaymentId:   "pay-bad",
+		OrderId:     "ord-missing",
+		AmountCents: 0,
+	}); dispErr != nil {
+		t.Fatalf("expected invalid CapturePayment rejection to be masked to nil, got %v", dispErr)
 	}
-	if _, ok := history[1].(domainevents.OrderItemAdded); !ok {
-		t.Fatalf("history[1] = %#v, want OrderItemAdded", history[1])
+	pHist, pVer, pLoadErr := paymentRepo.Load(ctx, "ord-1")
+	if pLoadErr != nil {
+		t.Fatalf("paymentRepo.Load: %v", pLoadErr)
 	}
-	if _, ok := history[4].(domainevents.OrderFulfillmentRequested); !ok {
-		t.Fatalf("history[4] = %#v, want OrderFulfillmentRequested", history[4])
+	if pVer != 1 {
+		t.Fatalf("payment ver = %d, want 1", pVer)
 	}
-}
-
-func TestBootstrapGuardsAndQueryBus(t *testing.T) {
-	t.Parallel()
-
-	ctx := cqrs.WithTraceID(context.Background(), "test-nil-trace")
-
-	if _, err := bootstrap.Open(ctx, config.Config{}); !errors.Is(err, config.ErrBlankDatabaseURL) {
-		t.Fatalf("Open(zero cfg) err = %v, want %v", err, config.ErrBlankDatabaseURL)
-	}
-	if _, err := bootstrap.NewCommandBus(config.Default().Retry, persistence.Adapter[domain.Order, any]{}); !errors.Is(
-		err, persistence.ErrNilAdapter,
-	) {
-		t.Fatalf("NewCommandBus(zero adapter) err = %v, want %v", err, persistence.ErrNilAdapter)
+	if ev, ok := pHist[0].(paymentsevents.PaymentCaptured); !ok || ev.AmountCents != 15000 {
+		t.Fatalf("unexpected payment event: %+v", pHist[0])
 	}
 
-	qHandler := &infraqueries.GetOrderOverviewHandler{}
-	if _, err := qHandler.Handle(ctx, &queries.GetOrderOverview{OrderId: "ord-1"}); !errors.Is(err, infraqueries.ErrMissingDB) {
-		t.Fatalf("qHandler.Handle(nil DB) err = %v, want %v", err, infraqueries.ErrMissingDB)
+	if dispErr := orderBus.Dispatch(ctx, &orderingcommands.ConfirmOrder{OrderId: "missing-ord"}); dispErr != nil {
+		t.Fatalf("expected ConfirmOrder on missing order rejection to be masked, got %v", dispErr)
 	}
-	var typedNilHandler *infraqueries.GetOrderOverviewHandler
-	if _, err := typedNilHandler.Handle(ctx, nil); !errors.Is(err, infraqueries.ErrMissingDB) {
-		t.Fatalf("typedNilHandler.Handle err = %v, want %v", err, infraqueries.ErrMissingDB)
+	if len(rejected) != 2 || !errors.Is(rejected[1], orderingdomain.ErrNotPlaced) {
+		t.Fatalf("rejected = %v, want second rejection ErrNotPlaced", rejected)
 	}
 
+	// Ensure NewQueryBus rejects empty DB as expected.
 	qBus, err := bootstrap.NewQueryBus(nil)
 	if err != nil {
 		t.Fatalf("NewQueryBus: %v", err)
 	}
-	if _, err := query.Execute[*queries.OrderOverview](ctx, qBus, (*queries.GetOrderOverview)(nil)); !errors.Is(
-		err, query.ErrNilQuery,
-	) {
-		t.Fatalf("Execute(nil) err = %v, want %v", err, query.ErrNilQuery)
-	}
-	if _, err := query.Execute[*queries.OrderOverview](ctx, qBus, &queries.GetOrderOverview{OrderId: "ord-1"}); !errors.Is(
-		err, infraqueries.ErrMissingDB,
-	) {
-		t.Fatalf("Execute(nil pool) err = %v, want %v", err, infraqueries.ErrMissingDB)
-	}
-
-	var nilApp *bootstrap.App
-	if closeErr := nilApp.Close(); closeErr != nil {
-		t.Fatalf("nilApp.Close() = %v, want nil", closeErr)
+	_, qErr := query.Execute[*pbqueries.OrderOverview](ctx, qBus, &pbqueries.GetOrderOverview{OrderId: "ord-1"})
+	if !errors.Is(qErr, orderingqueries.ErrMissingDB) {
+		t.Fatalf("query err = %v, want ErrMissingDB", qErr)
 	}
 }

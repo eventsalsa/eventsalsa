@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/commands;commands";
+
+// ConfirmOrder marks an order as confirmed once payment is captured.
+message ConfirmOrder {
+  string order_id = 1;
+}

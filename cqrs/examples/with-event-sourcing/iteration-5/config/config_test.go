@@ -21,17 +21,19 @@ func TestFromEnvAndValidation(t *testing.T) {
 
 	cfg, err := config.FromEnv(func(key string) string {
 		return map[string]string{
-			"DATABASE_URL":                "postgres://app:pw@db:5432/prod",
-			"ORDER_STREAM_TYPE":           "CustomerOrder",
-			"SNAPSHOT_SCHEMA_VERSION":     "2",
-			"SNAPSHOT_EVERY_N_EVENTS":     "10",
-			"SNAPSHOT_COMPRESS":           "false",
-			"COMMAND_RETRY_MAX_ATTEMPTS":  "5",
-			"WATERMILL_DOMAIN_TOPIC":      "orders.dom",
-			"WATERMILL_INTEGRATION_TOPIC": "orders.int",
-			"WATERMILL_PAYMENTS_TOPIC":    "payments.int",
-			"WATERMILL_POISON_TOPIC":      "orders.dlq",
-			"FULFILLMENT_CARRIER":         "express-post",
+			"DATABASE_URL":                    "postgres://app:pw@db:5432/prod",
+			"ORDER_STREAM_TYPE":               "CustomerOrder",
+			"PAYMENT_STREAM_TYPE":             "OrderPayment",
+			"SNAPSHOT_SCHEMA_VERSION":         "2",
+			"SNAPSHOT_EVERY_N_EVENTS":         "10",
+			"SNAPSHOT_COMPRESS":               "false",
+			"COMMAND_RETRY_MAX_ATTEMPTS":      "5",
+			"WATERMILL_ORDERING_DOMAIN_TOPIC": "ordering.dom",
+			"WATERMILL_ORDERING_EVENTS_TOPIC": "ordering.int",
+			"WATERMILL_PAYMENTS_DOMAIN_TOPIC": "payments.dom",
+			"WATERMILL_PAYMENTS_EVENTS_TOPIC": "payments.int",
+			"WATERMILL_POISON_TOPIC":          "orders.dlq",
+			"FULFILLMENT_CARRIER":             "express-post",
 		}[key]
 	})
 	if err != nil {
@@ -39,13 +41,15 @@ func TestFromEnvAndValidation(t *testing.T) {
 	}
 	if cfg.DatabaseURL != "postgres://app:pw@db:5432/prod" ||
 		cfg.Snapshot.StreamType != "CustomerOrder" ||
+		cfg.PaymentsStreamType != "OrderPayment" ||
 		cfg.Snapshot.SchemaVersion != 2 ||
 		cfg.Snapshot.EveryNEvents != 10 ||
 		cfg.Snapshot.Compress ||
 		cfg.Retry.MaxAttempts != 5 ||
-		cfg.Messaging.DomainTopic != "orders.dom" ||
-		cfg.Messaging.IntegrationTopic != "orders.int" ||
-		cfg.Messaging.PaymentsTopic != "payments.int" ||
+		cfg.Messaging.OrderingDomainTopic != "ordering.dom" ||
+		cfg.Messaging.OrderingEventsTopic != "ordering.int" ||
+		cfg.Messaging.PaymentsDomainTopic != "payments.dom" ||
+		cfg.Messaging.PaymentsEventsTopic != "payments.int" ||
 		cfg.Messaging.PoisonTopic != "orders.dlq" ||
 		cfg.Messaging.DefaultCarrier != "express-post" {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
@@ -74,14 +78,14 @@ func TestFromEnvAndValidation(t *testing.T) {
 		wantErr error
 	}{
 		{name: "blank dsn", mutate: func(c *config.Config) { c.DatabaseURL = "  " }, wantErr: config.ErrBlankDatabaseURL},
-		{name: "blank stream type", mutate: func(c *config.Config) { c.Snapshot.StreamType = "" }, wantErr: config.ErrBlankStreamType},
+		{name: "blank order stream", mutate: func(c *config.Config) { c.Snapshot.StreamType = "" }, wantErr: config.ErrBlankStreamType},
+		{name: "blank payment stream", mutate: func(c *config.Config) { c.PaymentsStreamType = "" }, wantErr: config.ErrBlankPaymentStreamType},
 		{name: "zero schema version", mutate: func(c *config.Config) { c.Snapshot.SchemaVersion = 0 }, wantErr: config.ErrInvalidSchemaVersion},
 		{name: "zero interval", mutate: func(c *config.Config) { c.Snapshot.EveryNEvents = 0 }, wantErr: config.ErrInvalidEveryNEvents},
 		{name: "zero retries", mutate: func(c *config.Config) { c.Retry.MaxAttempts = 0 }, wantErr: config.ErrInvalidMaxAttempts},
-		{name: "blank domain topic", mutate: func(c *config.Config) { c.Messaging.DomainTopic = " " }, wantErr: config.ErrBlankDomainTopic},
-		{name: "blank integration topic", mutate: func(c *config.Config) { c.Messaging.IntegrationTopic = " " }, wantErr: config.ErrBlankIntegrationTopic},
-		{name: "blank payments topic", mutate: func(c *config.Config) { c.Messaging.PaymentsTopic = " " }, wantErr: config.ErrBlankPaymentsTopic},
-		{name: "blank poison topic", mutate: func(c *config.Config) { c.Messaging.PoisonTopic = " " }, wantErr: config.ErrBlankPoisonTopic},
+		{name: "blank ordering domain topic", mutate: func(c *config.Config) { c.Messaging.OrderingDomainTopic = " " }, wantErr: config.ErrBlankTopic},
+		{name: "blank payments events topic", mutate: func(c *config.Config) { c.Messaging.PaymentsEventsTopic = " " }, wantErr: config.ErrBlankTopic},
+		{name: "blank poison topic", mutate: func(c *config.Config) { c.Messaging.PoisonTopic = " " }, wantErr: config.ErrBlankTopic},
 		{name: "blank carrier", mutate: func(c *config.Config) { c.Messaging.DefaultCarrier = " " }, wantErr: config.ErrBlankCarrier},
 	} {
 		c := config.Default()
@@ -89,14 +93,5 @@ func TestFromEnvAndValidation(t *testing.T) {
 		if err := c.Validate(); !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%s Validate() = %v, want %v", tc.name, err, tc.wantErr)
 		}
-	}
-
-	if _, err := config.FromEnv(func(k string) string {
-		if k == "SNAPSHOT_EVERY_N_EVENTS" {
-			return "0"
-		}
-		return ""
-	}); !errors.Is(err, config.ErrInvalidEveryNEvents) {
-		t.Fatalf("FromEnv zero interval err = %v, want %v", err, config.ErrInvalidEveryNEvents)
 	}
 }

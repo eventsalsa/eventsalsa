@@ -3,7 +3,7 @@ package bootstrap
 import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	infraqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/infra/queries"
+	orderingqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/queries"
 	"eventsalsa.dev/cqrs/query"
 )
 
@@ -13,7 +13,7 @@ func NewQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	if regErr := query.Register(qBus, &infraqueries.GetOrderOverviewHandler{DB: pool}); regErr != nil {
+	if regErr := query.Register(qBus, &orderingqueries.GetOrderOverviewHandler{DB: pool}); regErr != nil {
 		return nil, regErr
 	}
 	return qBus, nil

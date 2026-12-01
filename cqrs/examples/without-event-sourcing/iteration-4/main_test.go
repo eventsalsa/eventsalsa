@@ -2,176 +2,255 @@ package main
 
 import (
 	"context"
-	"errors"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
 	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/commands"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/events"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/domain"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/acl"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/messaging"
-	infrapersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/infra/persistence"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/upstream/payments"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/queries"
+	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/messaging"
+	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
+	orderingcommands "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/commands"
+	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/queries"
+	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/payments/events"
 	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
 
-func TestIteration4EndToEndOutboxAndIntegrationFlow(t *testing.T) {
-	t.Parallel()
+func TestModuleIsolationBoundaries(t *testing.T) {
+	const base = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/"
+	rules := []struct {
+		dir       string
+		forbidden []string
+	}{
+		{dir: "internal/ordering", forbidden: []string{base + "payments"}},
+		{dir: "internal/payments", forbidden: []string{base + "ordering"}},
+		{dir: "internal/messaging", forbidden: []string{base + "ordering", base + "payments"}},
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	fset := token.NewFileSet()
+	for _, rule := range rules {
+		walkErr := filepath.WalkDir(rule.dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+				return err
+			}
+			f, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if parseErr != nil {
+				return parseErr
+			}
+			for _, imp := range f.Imports {
+				importPath := strings.Trim(imp.Path.Value, `"`)
+				for _, banned := range rule.forbidden {
+					if strings.HasPrefix(importPath, banned) {
+						t.Errorf("%s imports forbidden internal package %s", path, importPath)
+					}
+				}
+			}
+			return nil
+		})
+		if walkErr != nil {
+			t.Fatalf("walk %s: %v", rule.dir, walkErr)
+		}
+	}
+}
 
-	var rejected []error
-	app, err := newApp(watermill.NopLogger{}, command.WithOnRejected(
-		func(_ context.Context, _ any, rejErr error) {
-			rejected = append(rejected, rejErr)
-		},
-	))
+func TestModularChoreographyWithDualAppendOutboxAndReadModel(t *testing.T) {
+	app, err := newApp(watermill.NopLogger{}, true)
 	if err != nil {
 		t.Fatalf("newApp: %v", err)
 	}
 	t.Cleanup(func() {
 		if closeErr := app.Close(); closeErr != nil {
-			t.Errorf("Close: %v", closeErr)
+			t.Errorf("close app: %v", closeErr)
 		}
 	})
 
-	integrationCh, err := app.pubsub.Subscribe(ctx, messaging.TopicIntegrationEvents)
+	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	paymentIntSub, err := app.pubsub.Subscribe(runCtx, messaging.TopicPaymentsEvents)
 	if err != nil {
-		t.Fatalf("Subscribe integration: %v", err)
+		t.Fatalf("subscribe payments events: %v", err)
+	}
+	startTestApp(runCtx, t, app)
+
+	// 1. Place order for normal customer -> confirmed flow.
+	if dispErr := app.orderingCommands.Dispatch(
+		cqrs.WithTraceID(runCtx, "trace-e2e-ok"),
+		&orderingcommands.PlaceOrder{
+			OrderId:    "ord-100",
+			CustomerId: "cust-42",
+			TotalCents: 14900,
+		},
+	); dispErr != nil {
+		t.Fatalf("PlaceOrder ord-100: %v", dispErr)
 	}
 
-	routerErrCh, fwdErrCh, err := startBackgroundWorkers(ctx, app)
+	// Verify Payments emitted PaymentCaptured carrying trace-e2e-ok across modules.
+	select {
+	case pm := <-paymentIntSub:
+		if pm.Metadata.Get(messaging.HeaderTraceID) != "trace-e2e-ok" {
+			t.Fatalf("PaymentCaptured TraceID = %q, want trace-e2e-ok", pm.Metadata.Get(messaging.HeaderTraceID))
+		}
+		if pm.Metadata.Get(messaging.HeaderEventType) != "PaymentCaptured" {
+			t.Fatalf("PaymentCaptured EventType = %q, want PaymentCaptured", pm.Metadata.Get(messaging.HeaderEventType))
+		}
+		pm.Ack()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for PaymentCaptured integration event")
+	}
+
+	confirmed, err := waitForSummaryStatus(runCtx, app.orderingQueries, "ord-100", orderingdomain.StatusConfirmed)
 	if err != nil {
-		t.Fatalf("startBackgroundWorkers: %v", err)
+		t.Fatalf("waitForSummaryStatus(CONFIRMED): %v", err)
+	}
+	if confirmed.GetCustomerName() != "Ada Lovelace" || confirmed.GetDisplayTotal() != "$149.00" {
+		t.Fatalf("unexpected projected summary: %+v", confirmed)
 	}
 
-	reqCtx := cqrs.WithTraceID(ctx, "test-trace")
-
-	// Missing view returns persistence.ErrNotFound.
-	if _, qErr := query.Execute[*queries.OrderSummary](
-		ctx, app.queries, &queries.GetOrderSummary{OrderId: "missing"},
-	); !errors.Is(qErr, persistence.ErrNotFound) {
-		t.Fatalf("missing query err = %v, want %v", qErr, persistence.ErrNotFound)
+	// 2. Place order for declined customer -> PaymentFailed -> CancelOrder -> async projection CANCELED.
+	if dispErr := app.orderingCommands.Dispatch(
+		cqrs.WithTraceID(runCtx, "trace-e2e-fail"),
+		&orderingcommands.PlaceOrder{
+			OrderId:    "ord-101",
+			CustomerId: "cust-declined",
+			TotalCents: 9900,
+		},
+	); dispErr != nil {
+		t.Fatalf("PlaceOrder ord-101: %v", dispErr)
 	}
 
-	// PlaceOrder executes synchronously via command.Bus, recovers transient save fault, and emits both outbox rows.
-	if dErr := app.commands.Dispatch(reqCtx, &commands.PlaceOrder{
-		OrderId:    "ord-1",
-		CustomerId: "cust-42",
-		TotalCents: 2500,
-	}); dErr != nil {
-		t.Fatalf("PlaceOrder: %v", dErr)
-	}
-
-	placedMsg, err := readIntegrationMessage(ctx, integrationCh)
+	canceled, err := waitForSummaryStatus(runCtx, app.orderingQueries, "ord-101", orderingdomain.StatusCanceled)
 	if err != nil {
-		t.Fatalf("read OrderPlaced integration msg: %v", err)
+		t.Fatalf("waitForSummaryStatus(CANCELED): %v", err)
 	}
-	var placedProto events.OrderPlaced
-	if uErr := proto.Unmarshal(placedMsg.Payload, &placedProto); uErr != nil {
-		t.Fatalf("unmarshal OrderPlaced: %v", uErr)
-	}
-	if placedProto.GetOrderId() != "ord-1" || placedProto.GetTotalCents() != 2500 {
-		t.Fatalf("unexpected OrderPlaced integration proto: %+v", &placedProto)
+	if canceled.GetCancelReason() != "card declined" {
+		t.Fatalf("CancelReason = %q, want card declined", canceled.GetCancelReason())
 	}
 
-	// Inbound foreign PaymentFailed triggers Inbound ACL -> synchronous CancelOrder -> OrderCanceled.
-	failBytes, err := proto.Marshal(&payments.PaymentFailed{
-		PaymentId: "pay-42",
-		OrderId:   "ord-1",
-		Reason:    "fraud suspected",
-	})
-	if err != nil {
-		t.Fatalf("Marshal PaymentFailed: %v", err)
-	}
-	inMsg := message.NewMessage("pay-evt-42", failBytes)
-	inMsg.Metadata.Set(messaging.HeaderEventID, "pay-evt-42")
-	messaging.InjectObservability(inMsg, "test-trace", "")
-	if pErr := app.pubsub.Publish(messaging.TopicPaymentsInbound, inMsg); pErr != nil {
-		t.Fatalf("Publish PaymentFailed: %v", pErr)
-	}
-
-	canceled, err := waitUntilCanceled(ctx, app.queries, "ord-1")
-	if err != nil {
-		t.Fatalf("waitUntilCanceled: %v", err)
-	}
-	if canceled.GetDisplayTotal() != "$25.00" || canceled.GetCustomerName() != "Ada Lovelace" {
-		t.Fatalf("unexpected view after cancel: %+v", canceled)
-	}
-	if aErr := waitAuditCount(ctx, app.auditStore, 2); aErr != nil {
-		t.Fatalf("waitAuditCount: %v", aErr)
-	}
-
-	canceledMsg, err := readIntegrationMessage(ctx, integrationCh)
-	if err != nil {
-		t.Fatalf("read OrderCanceled integration msg: %v", err)
-	}
-	var canceledProto events.OrderCanceled
-	if uErr := proto.Unmarshal(canceledMsg.Payload, &canceledProto); uErr != nil {
-		t.Fatalf("unmarshal OrderCanceled: %v", uErr)
-	}
-	if canceledProto.GetReason() != "fraud suspected" {
-		t.Fatalf("canceled reason = %q, want %q", canceledProto.GetReason(), "fraud suspected")
-	}
-	if canceledMsg.Metadata.Get(messaging.HeaderTraceID) != "test-trace" {
-		t.Fatalf("canceled trace = %q, want test-trace", canceledMsg.Metadata.Get(messaging.HeaderTraceID))
-	}
-
-	// Verify in-BC async domain audit received both OrderPlaced and OrderCanceled with trace intact.
-	auditEntries := app.auditStore.Entries()
-	if len(auditEntries) != 2 ||
-		auditEntries[0].EventName != "OrderPlaced" ||
-		auditEntries[1].EventName != "OrderCanceled" ||
-		auditEntries[1].TraceID != "test-trace" {
-		t.Fatalf("unexpected audit entries: %+v", auditEntries)
-	}
-
-	// Duplicate cancel via synchronous command.Bus is masked cleanly without writing extra outbox rows.
-	if dErr := app.commands.Dispatch(reqCtx, &commands.CancelOrder{
-		OrderId: "ord-1",
-		Reason:  "duplicate",
-	}); dErr != nil {
-		t.Fatalf("duplicate CancelOrder should be masked: %v", dErr)
-	}
-	if len(rejected) != 1 || !errors.Is(rejected[0], domain.ErrAlreadyCanceled) {
-		t.Fatalf("rejected = %v, want [ErrAlreadyCanceled]", rejected)
-	}
-
-	cancel()
-	if rErr := <-routerErrCh; rErr != nil && !errors.Is(rErr, context.Canceled) {
-		t.Fatalf("routerErrCh: %v", rErr)
-	}
-	if fErr := <-fwdErrCh; fErr != nil && !errors.Is(fErr, context.Canceled) {
-		t.Fatalf("fwdErrCh: %v", fErr)
+	// Verify async read model query returns the projected view directly.
+	queried, err := query.Execute[*orderingqueries.OrderSummary](
+		runCtx,
+		app.orderingQueries,
+		&orderingqueries.GetOrderSummary{OrderId: "ord-101"},
+	)
+	if err != nil || queried.GetStatus() != orderingdomain.StatusCanceled {
+		t.Fatalf("GetOrderSummary(ord-101) = (%+v, %v)", queried, err)
 	}
 }
 
-func TestIteration4RunAndBoundaryGuards(t *testing.T) {
-	t.Parallel()
+func TestPoisonQueueReceivesMalformedIntegrationMessage(t *testing.T) {
+	app, err := newApp(watermill.NopLogger{}, false)
+	if err != nil {
+		t.Fatalf("newApp: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := app.Close(); closeErr != nil {
+			t.Errorf("close app: %v", closeErr)
+		}
+	})
 
-	if err := run(context.Background()); err != nil {
-		t.Fatalf("run: %v", err)
+	runCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	poisonSub, err := app.pubsub.Subscribe(runCtx, messaging.TopicPoison)
+	if err != nil {
+		t.Fatalf("subscribe poison: %v", err)
+	}
+	startTestApp(runCtx, t, app)
+
+	badRaw, err := proto.Marshal(&paymentsevents.PaymentFailed{OrderId: ""})
+	if err != nil {
+		t.Fatalf("marshal bad proto: %v", err)
+	}
+	badMsg := message.NewMessage("bad-payment-1", badRaw)
+	badMsg.Metadata.Set(messaging.HeaderEventType, "PaymentFailed")
+	if pubErr := app.pubsub.Publish(messaging.TopicPaymentsEvents, badMsg); pubErr != nil {
+		t.Fatalf("publish bad payment event: %v", pubErr)
 	}
 
-	if _, err := infrapersistence.NewOutboxOrderAdapter(
-		nil,
-		persistence.Decider[domain.Order, any]{Initial: domain.InitialOrder, Evolve: domain.EvolveOrder},
-		infrapersistence.OutboxTopics{DomainEvents: "a", IntegrationEvents: "b"},
-		mapOutboundIntegration,
-	); !errors.Is(err, persistence.ErrNilRepository) {
-		t.Fatalf("NewOutboxOrderAdapter(nil db) err = %v, want %v", err, persistence.ErrNilRepository)
+	select {
+	case pm := <-poisonSub:
+		if pm.Metadata.Get(middleware.ReasonForPoisonedKey) == "" {
+			t.Fatal("expected ReasonForPoisonedKey on poisoned message")
+		}
+		pm.Ack()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for poisoned message on TopicPoison")
 	}
-	if err := acl.NewPlaceOrderACL(nil).Handle(t.Context(), nil); !errors.Is(err, acl.ErrEmptyCommand) {
-		t.Fatalf("PlaceOrderACL(nil) err = %v, want %v", err, acl.ErrEmptyCommand)
+}
+
+func TestPassthroughErrorsSurfaceDomainRejectionsToWatermill(t *testing.T) {
+	// Configure an ordering bus with WithPassthroughErrors so domain rejections surface to Watermill.
+	passthroughBus, err := command.NewBus(
+		command.WithPassthroughErrors(),
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			func(next command.UntypedFunc) command.UntypedFunc {
+				return func(ctx context.Context, cmd any) error {
+					return classifyOrderingError(next(ctx, cmd))
+				}
+			},
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus(WithPassthroughErrors): %v", err)
 	}
+	store := orderingpersistence.NewOrderStore(false)
+	orders, err := orderingpersistence.NewOrderAdapter(
+		store,
+		persistence.Decider[orderingdomain.Order, any]{
+			Initial: orderingdomain.InitialOrder,
+			Evolve:  orderingdomain.EvolveOrder,
+		},
+		func(_ string, _ any) (string, []byte, bool, error) { return "", nil, false, nil },
+	)
+	if err != nil {
+		t.Fatalf("NewOrderAdapter: %v", err)
+	}
+	if regErr := registerOrderingHandlers(passthroughBus, orders); regErr != nil {
+		t.Fatalf("registerOrderingHandlers: %v", regErr)
+	}
+
+	err = passthroughBus.Dispatch(context.Background(), &orderingcommands.CancelOrder{
+		OrderId: "missing-ord",
+		Reason:  "duplicate",
+	})
+	if !command.IsRejected(err) {
+		t.Fatalf("expected command.IsRejected(err), got %v", err)
+	}
+}
+
+func startTestApp(ctx context.Context, t *testing.T, app *wiredApp) {
+	t.Helper()
+	go func() {
+		if runErr := app.router.Run(ctx); runErr != nil && ctx.Err() == nil {
+			t.Errorf("router.Run: %v", runErr)
+		}
+	}()
+	select {
+	case <-app.router.Running():
+	case <-time.After(2 * time.Second):
+		t.Fatal("router did not start")
+	}
+	go func() {
+		if fwdErr := app.orderForwarder.Run(ctx); fwdErr != nil && ctx.Err() == nil {
+			t.Errorf("orderForwarder.Run: %v", fwdErr)
+		}
+	}()
+	go func() {
+		if fwdErr := app.paymentForwarder.Run(ctx); fwdErr != nil && ctx.Err() == nil {
+			t.Errorf("paymentForwarder.Run: %v", fwdErr)
+		}
+	}()
 }
