@@ -246,7 +246,7 @@ Projections must **never** call `Commit()` or `Rollback()` on the provided `tx`.
 
 ## Stream and Event Filtering
 
-Projections can be scoped at registration time to process only specific streams or events:
+Handlers can be scoped at registration time to process only specific streams or events:
 
 - **`consumer.OnStreamTypes(streamTypes ...string)`**: filters events by `StreamType` (e.g. `"Order"`, `"Payment"`).
 - **`consumer.OnEventTypes(eventTypes ...string)`**: filters events by `EventType` (e.g. `"OrderPlaced"`, `"OrderConfirmed"`).
@@ -258,22 +258,23 @@ _ = registry.Add(&OrderOverviewProjection{}, consumer.OnStreamTypes("Order"))
 _ = registry.Add(&AuditLogProjection{}, consumer.OnEventTypes("UserRegistered", "PasswordReset"))
 ```
 
-Events that do not match the filter are skipped cleanly in memory without invoking `Handle`, while the projection checkpoint still advances safely to the unscoped batch cursor `(last_transaction_id, last_position)`.
+Events that do not match the filter are skipped cleanly in memory without invoking `Handle` or `React`, while the handler checkpoint still advances safely to the unscoped batch cursor `(last_transaction_id, last_position)`.
 
-## Projection shapes: batching and external read models
+## Consumer shapes: projections, batching, and reactors
 
 In the examples so far, `OrderOverviewProjection` implemented `consumer.TxProjection`, which is **single-event and transaction-attached** (`Handle(ctx, tx, event)`): the daemon calls `Handle` once per event inside the PostgreSQL transaction that also persists the checkpoint.
 
-Depending on where your read model lives and how it ingests writes, `eventsalsa/consumer` supports **three additional projection shapes**:
+Depending on whether your handler maintains a read model or triggers reactive side effects, `eventsalsa/consumer` supports **five handler shapes**:
 
-| Interface | Mode | `Handle` Signature | Best Fit |
+| Interface | Mode | Method Signature | Best Fit |
 | :--- | :--- | :--- | :--- |
-| `TxProjection` | Single-event, transaction-attached | `(ctx, tx, event)` | Standard SQL read models in the same PostgreSQL database. |
-| `TxBatchProjection` | Batched, transaction-attached | `(ctx, tx, events)` | Larger or high-throughput SQL read model updates in the same PostgreSQL database (multi-row upserts, in-memory rollups). |
-| `DetachedBatchProjection` | Batched, transaction-detached | `(ctx, events)` | External search engines and analytical stores with bulk ingestion endpoints (e.g. Typesense, Elasticsearch, ClickHouse). |
-| `DetachedProjection` | Single-event, transaction-detached | `(ctx, event)` | External data stores outside PostgreSQL (e.g. Redis, DynamoDB, MongoDB) where event traffic is low to moderate. |
+| `TxProjection` | Single-event, transaction-attached | `Handle(ctx, tx, event)` | Standard SQL read models in the same PostgreSQL database. |
+| `TxBatchProjection` | Batched, transaction-attached | `Handle(ctx, tx, events)` | Larger or high-throughput SQL read model updates in the same PostgreSQL database (multi-row upserts, in-memory rollups). |
+| `DetachedBatchProjection` | Batched, transaction-detached | `Handle(ctx, events)` | External search engines and analytical stores with bulk ingestion endpoints (e.g. Typesense, Elasticsearch, ClickHouse). |
+| `DetachedProjection` | Single-event, transaction-detached | `Handle(ctx, event)` | External data stores outside PostgreSQL (e.g. Redis, DynamoDB, MongoDB) where event traffic is low to moderate. |
+| `Reactor` | Single-event, reactive / transaction-detached | `React(ctx, event)` | Side effects (webhooks, emails, broker publishes) or intra-service `cqrs/command` dispatches needing prefix progress and single-event isolation. |
 
-Because Go does not allow two `Handle` methods with different signatures on the same type, each struct implements one shape. `registry.Add(...)` and `consumer.FromHandlers(...)` infer the shape automatically, or you can use the explicit typed registration methods (`AddTxProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddDetachedProjection`).
+Because Go does not allow overloaded methods with different signatures on the same type, each projection implements one `Handle` signature, while reactors implement `React`. `registry.Add(...)` and `consumer.FromHandlers(...)` infer the shape automatically, or you can use the explicit typed registration methods (`AddTxProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddDetachedProjection`, `AddReactor`).
 
 ### 1. Transactional batch projections (`TxBatchProjection`)
 
@@ -281,7 +282,7 @@ Use `TxBatchProjection` when your read model lives in the **same PostgreSQL data
 
 Typical use cases include:
 - **In-memory pre-aggregation / rollups**: Summing counters, quantities, or ledger deltas across a batch of events in Go memory and flushing one consolidated update per affected row.
-- **Multi-row bulk inserts / upserts**: Writing an entire batch of rows in a single SQL round trip using `UNNEST` or `pgx.Batch` while keeping the read model update atomic with the projection checkpoint.
+- **Multi-row bulk inserts / upserts**: Writing an entire batch of rows in a single SQL round trip using `UNNEST` or `pgx.Batch` while keeping the read model update atomic with the handler checkpoint.
 
 Here is an example that aggregates `OrderLineAdded` events across a batch window in memory and updates a `product_daily_sales_v1` rollup table in a single `UNNEST` upsert inside `tx`:
 
@@ -582,22 +583,57 @@ Follow these guidelines when writing detached handlers:
 2. **Honor context cancellation**: The daemon bounds external apply execution with `WithDetachedApplyTimeout(d)` (default `30s`, capped by `WithBatchTimeout(d)`). Always pass `ctx` to your HTTP/database client so slow requests abort promptly when the deadline expires.
 3. **Independent checkpoint budget**: The post-apply checkpoint transaction uses its own timeout budget (`WithCheckpointTimeout(d)`, default `5s`) rooted in the daemon's lifecycle context rather than inheriting the apply deadline. A slow external destination that finishes just before its deadline will never starve the subsequent PostgreSQL checkpoint write.
 
+### 4. Reactive handlers (`Reactor`) & command dispatch
+
+Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`:
+
+- **Separate transaction lifecycle:** `React` runs outside the daemon's checkpoint transaction, so a downstream `cqrs/persistence/postgres` command bus can open its own transaction cleanly without hitting `ErrTxAlreadyActive`.
+- **Partial-batch prefix commit:** Unlike `DetachedProjection` (which defaults to failing whole batches for idempotent rebuilds), `Reactor` enables prefix checkpointing by default. If event `E2` in `[E0, E1, E2, E3]` fails, `E0` and `E1` advance the checkpoint immediately so they never replay when `E2` retries, and any poison skip isolates `[E2]` alone before resuming at `E3`. (You can opt a `DetachedProjection` into the same behavior with `consumer.WithPartialBatchCommit()`.)
+- **Causal propagation:** When dispatching downstream commands inside the same bounded context, preserve trace and causation IDs with `postgres.ContextWithEventCausation(ctx, event)`:
+
+```go
+type OrderConfirmedReactor struct {
+	bus *command.Bus
+}
+
+func (r *OrderConfirmedReactor) Name() string {
+	return "order_confirmed_notification_reactor"
+}
+
+func (r *OrderConfirmedReactor) React(ctx context.Context, event store.PersistedEvent) error {
+	ctx = cqrspostgres.ContextWithEventCausation(ctx, event)
+	_, err := r.bus.Dispatch(ctx, SendOrderConfirmationCommand{OrderID: event.StreamID})
+	return err
+}
+```
+
+Register reactors with `registry.Add(...)` or `registry.AddReactor(...)`, optionally bounding retries with `consumer.WithMaxRetries(n)`:
+
+```go
+_ = registry.AddReactor(
+	&OrderConfirmedReactor{bus: cmdBus},
+	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithMaxRetries(3),
+	consumer.WithPoisonHandler(dlq.Record),
+)
+```
+
 ## Error classification, failure policies, and poison handlers
 
-Not all projection failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from an external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
+Not all handler failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from a webhook endpoint or external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
 
 ### Classifying errors (`consumer/failure`)
 
 Handlers can classify errors explicitly at the failure site using `eventsalsa.dev/consumer/failure`:
 
-- **`failure.Retryable(err)`**: Marks `err` as a transient failure (network timeout, rate limit, HTTP 5xx). The daemon backs off exponentially up to `MaxPollInterval`, retries the batch, emits `OnHandlerDegraded`, and **never** treats the failure as fatal.
-- **`failure.Permanent(err)`**: Marks `err` as an unrecoverable failure that retrying cannot fix (malformed payload, schema violation). If a poison handler is registered, the batch is handed to the poison handler and skipped; otherwise, the daemon stops only that projection and keeps all other projections running.
+- **`failure.Retryable(err)`**: Marks `err` as a transient failure (network timeout, rate limit, HTTP 5xx). The daemon backs off exponentially up to `MaxPollInterval`, retries the batch (or up to `WithMaxRetries` if configured), emits `OnHandlerDegraded`, and **never** treats the failure as fatal.
+- **`failure.Permanent(err)`**: Marks `err` as an unrecoverable failure that retrying cannot fix (malformed payload, schema violation). If a poison handler is registered, the failing batch or isolated event is handed to the poison handler and skipped; otherwise, the daemon stops only that handler and keeps all other handlers running.
 
 ```go
 import "eventsalsa.dev/consumer/failure"
 
-func (p *WebhookProjection) Handle(ctx context.Context, event store.PersistedEvent) error {
-	if err := p.deliver(ctx, event); err != nil {
+func (r *WebhookReactor) React(ctx context.Context, event store.PersistedEvent) error {
+	if err := r.deliver(ctx, event); err != nil {
 		if isTransientNetworkError(err) {
 			return failure.Retryable(err)
 		}
@@ -613,31 +649,36 @@ Both functions wrap the original error, preserving `errors.Is` and `errors.As` i
 
 When a handler returns an **unclassified** error, the daemon consults the handler's `FailurePolicy`. Each handler shape gets a sensible default:
 
-- **Transactional handlers (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
-- **Detached handlers (`DetachedProjection`, `DetachedBatchProjection`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
+- **Transactional projections (`TxProjection`, `TxBatchProjection`)**: Default to `consumer.FailurePolicyFailFast`. After `WithMaxConsecutiveFailures(n)` (default `5`) consecutive unclassified errors, `daemon.Start(ctx)` returns `consumer.ErrConsecutiveFailures`.
+- **Detached projections & reactors (`DetachedProjection`, `DetachedBatchProjection`, `Reactor`)**: Default to `consumer.FailurePolicyRetry`. Unclassified errors are retried with exponential backoff and reported via `OnHandlerDegraded` without crashing the daemon.
 
-You can override the default policy for any handler at registration time:
+You can override the default policy or set a per-event/batch retry cap at registration time:
 
 ```go
-_ = registry.Add(
-	&OrderOverviewProjection{},
-	consumer.OnStreamTypes("Order"),
-	consumer.WithFailurePolicy(consumer.FailurePolicyRetry),
+_ = registry.AddReactor(
+	&OrderConfirmedReactor{bus: commandBus},
+	consumer.OnEventTypes("OrderConfirmed"),
+	consumer.WithMaxRetries(3),
+	consumer.WithPoisonHandler(dlq.Record),
 )
 ```
 
+`consumer.WithMaxRetries(n)` caps consecutive retryable or unclassified retry failures at `1 + n` failed attempts (1 initial attempt plus `n` retries) before escalating to `PoisonHandler` (if configured) or stopping only that handler (preserving daemon and sibling liveness). Note that `WithMaxRetries(n)` with `n > 0` defaults unspecified `FailurePolicy` to `FailurePolicyRetry` and cannot be combined with `FailurePolicyFailFast` (`ErrConflictingFailurePolicy`).
+
 | Failure Scenario | Daemon Behavior |
 | :--- | :--- |
-| `failure.Retryable(err)` or context deadline/cancellation | Back off up to `MaxPollInterval`, retry the batch, emit `OnHandlerDegraded` (never fatal). |
+| `failure.Retryable(err)` or context deadline/cancellation | Back off up to `MaxPollInterval`, retry up to `WithMaxRetries` (or forever if `0`), emit `OnHandlerDegraded` (never fatal). |
+| `WithMaxRetries(n)` exhausted (poison handler returns `nil`) | Pass the isolated event (or batch for `DetachedBatchProjection`) to `PoisonHandler`, advance checkpoint past it, emit `OnPoisonBatchSkipped`, reset failures, continue. |
+| `WithMaxRetries(n)` exhausted (no poison handler) | Stop only the affected handler and emit `OnHandlerDegraded`; daemon and sibling handlers keep running. |
 | `failure.Permanent(err)` (no poison handler) | Stop the affected handler and emit `OnHandlerDegraded`; all other handlers and leadership continue running. |
-| `failure.Permanent(err)` (poison handler returns `nil`) | Record the batch via the poison handler, advance the checkpoint past the batch, emit `OnPoisonBatchSkipped`, and continue. |
+| `failure.Permanent(err)` (poison handler returns `nil`) | Record the batch (or isolated failing event when partial commit is active) via `PoisonHandler`, advance checkpoint past it, emit `OnPoisonBatchSkipped`, continue. |
 | `failure.Permanent(err)` (poison handler returns an error) | Stop the affected handler without advancing the checkpoint. |
 | Unclassified error + `FailurePolicyFailFast` | Retry up to `MaxConsecutiveFailures`, then stop the daemon with `ErrConsecutiveFailures`. |
 | Unclassified error + `FailurePolicyRetry` | Treated identically to `failure.Retryable(err)`. |
 
 ### Poison handlers (dead-letter queues)
 
-Register a `consumer.WithPoisonHandler(...)` callback to capture and skip batches that fail with `failure.Permanent(err)`:
+Register a `consumer.WithPoisonHandler(...)` callback to capture and skip failures that hit `failure.Permanent(err)` or exhaust `consumer.WithMaxRetries(n)`:
 
 ```go
 _ = registry.AddDetachedBatchProjection(
@@ -649,13 +690,13 @@ _ = registry.AddDetachedBatchProjection(
 		events []store.PersistedEvent,
 		cause error,
 	) error {
-		// Persist the failing batch to your dead-letter table or object store
+		// Persist the failing events to your dead-letter table or object store
 		return dlqStore.RecordBatch(ctx, handlerName, events, cause)
 	}),
 )
 ```
 
-Poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window, and returning `nil` advances the projection's checkpoint past that batch and emits `OnPoisonBatchSkipped`. For transactional projections, the batch transaction was already rolled back prior to invoking the poison handler; for detached projections, some events in the batch may already have been applied to the external store before the error occurred, so downstream consumers of your DLQ should rely on the same idempotency guards as the projection itself.
+For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProjection`, and default `DetachedProjection`), poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window and advances the checkpoint past the whole batch. For `Reactor` (and `DetachedProjection` configured with `consumer.WithPartialBatchCommit()` or `consumer.WithMaxRetries(n)`), succeeded prefix events commit first, `PoisonHandler` receives **only the single failing event**, the checkpoint skips past that event alone, and trailing events in the window continue cleanly on the next cycle.
 
 ## Observability and telemetry
 
@@ -673,10 +714,10 @@ type Observer interface {
 
 ### Telemetry data structures
 
-- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), and error status (`Error`).
+- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), reactor flag (`IsReactor`), and error status (`Error`). When partial-batch commit saves a prefix before an error, `LastTransactionID`/`LastPosition`, `Lag`, and `EventsHandled` reflect the committed prefix progress alongside the non-nil `Error`.
 - **`DaemonStats`**: contains instance UUID (`InstanceID`) and leadership status (`IsLeader`).
-- **`DegradedStats`**: contains handler name (`HandlerName`), timestamp of the first failure in the current run (`FirstFailureAt`), consecutive failure count (`ConsecutiveFailures`), and the latest error (`LastError`), emitted whenever a handler fails without crashing the daemon.
-- **`PoisonBatchStats`**: contains handler name (`HandlerName`), composite checkpoint target skipped to (`TargetTransactionID`, `TargetPosition`), skipped event count (`EventCount`), and the permanent failure cause (`Cause`).
+- **`DegradedStats`**: contains handler name (`HandlerName`), timestamp of the first failure in the current run (`FirstFailureAt`), consecutive failure count (`ConsecutiveFailures`), reactor flag (`IsReactor`), and the latest error (`LastError`), emitted whenever a handler fails without crashing the daemon.
+- **`PoisonBatchStats`**: contains handler name (`HandlerName`), composite checkpoint target skipped to (`TargetTransactionID`, `TargetPosition`), skipped event count (`EventCount`), reactor flag (`IsReactor`), and the failure cause (`Cause`).
 
 ### Convenience utilities
 
@@ -763,7 +804,7 @@ The dispatcher detects when new events are committed so handler loops wake up im
 
 ### Poll dispatcher
 
-`consumer.DispatcherStrategyPoll` is the default. It periodically inspects the committed head cursor (`store.HeadReader.GetHead`) and wakes active projection loops whenever the cursor advances.
+`consumer.DispatcherStrategyPoll` is the default. It periodically inspects the committed head cursor (`store.HeadReader.GetHead`) and wakes active handler loops whenever the cursor advances.
 
 This is recommended for:
 - standard deployments and microservices
@@ -824,7 +865,7 @@ Deploying consumer daemon processes behind connection proxies requires choosing 
 | --- | --- | --- | --- |
 | **Leader Election** | `consumer.LeaderStrategyAdvisory` | `consumer.LeaderStrategyLease` | Compatible only with **Lease-based strategy**. |
 | **Wakeup Dispatcher**| `consumer.DispatcherStrategyNotify` | `consumer.DispatcherStrategyPoll` | Compatible only with **Poll strategy** (or if notify connection bypasses transaction pooling). |
-| **Projection Processing**| N/A | N/A | Fully compatible. Transactional projections run within standard database transactions, and detached projections use short probe and checkpoint transactions. |
+| **Handler Processing**| N/A | N/A | Fully compatible. Transactional projections run within standard database transactions, while detached projections and reactors use short probe and checkpoint transactions. |
 
 To run the daemon in a fully PgBouncer transaction-pooling compatible mode:
 1. Set the leader strategy to `consumer.LeaderStrategyLease`.
@@ -847,23 +888,23 @@ Configure `pgx` with a supported execution mode on `pgxpool.Config.ConnConfig.De
 
 The consumer scaling model is deterministic: each handler is assigned to exactly one live daemon instance at a time.
 
-If you register ten projections and run a single daemon instance, that instance runs all ten. When a second instance starts and registers itself, the leader computes a balanced distribution (sorting projection names and live instance IDs, then assigning round-robin). Each instance then runs approximately five projections.
+If you register ten handlers and run a single daemon instance, that instance runs all ten. When a second instance starts and registers itself, the leader computes a balanced distribution (sorting handler names and live instance IDs, then assigning round-robin). Each instance then runs approximately five handlers.
 
 When an instance joins or leaves:
 
 1. The instance registers and begins heartbeating in `consumer_instances`.
 2. The leader detects the cluster membership change during its rebalance loop.
 3. Updated assignments are written to `consumer_assignments`.
-4. Instances stop projection loops they no longer own and start newly assigned ones.
+4. Instances stop handler loops they no longer own and start newly assigned ones.
 5. If the leader fails or stops heartbeating, another instance assumes leadership and resumes coordination.
 
 ## Running multiple domain daemons (`errgroup`)
 
-When building modular monoliths or multi-context services, applications often run multiple independent `Daemon` instances within a single OS process (for example, separate domain stores like `ledger.events` and `billing.events`, each with dedicated projections, checkpoints, and leases).
+When building modular monoliths or multi-context services, applications often run multiple independent `Daemon` instances within a single OS process (for example, separate domain stores like `ledger.events` and `billing.events`, each with dedicated handlers, checkpoints, and leases).
 
 The `*consumer.Daemon` is designed to be a first-class citizen in [`golang.org/x/sync/errgroup`](https://pkg.go.dev/golang.org/x/sync/errgroup) workflows:
 
-- **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state projection loops and during startup registration), preventing intentional cancellations from polluting `errgroup.Wait()`.
+- **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state handler loops and during startup registration), preventing intentional cancellations from polluting `errgroup.Wait()`.
 - **Fatal failure propagation**: Unrecoverable faults (such as exceeding `WithMaxConsecutiveFailures` under `FailurePolicyFailFast`) return non-nil errors, immediately triggering `errgroup` context cancellation across sibling daemons.
 - **Graceful batch draining**: When `ctx` is canceled, in-flight batches are granted up to `WithShutdownTimeout(d)` (default `5s`) to finish processing and commit before forced cancellation.
 - **State and health inspection**: `daemon.IsRunning()` and `daemon.IsLeader()` allow HTTP readiness, liveness, and status probes (`/healthz`, `/readyz`) to query daemon health directly without executing out-of-band database queries.
@@ -890,11 +931,11 @@ func main() {
 	defer stop()
 
 	// 1. Initialize domain daemons with lease-based leader election.
-	// FromHandlers accepts any of the four projection handler shapes.
+	// FromHandlers accepts any of the five consumer handler shapes.
 	ledgerDaemon := consumer.New(
 		db,
 		ledgerStore,
-		consumer.FromHandlers(ledgerProjections...),
+		consumer.FromHandlers(ledgerHandlers...),
 		consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
 		consumer.WithLeaderLeasesTable("ledger.consumer_leader_leases"),
 		consumer.WithInstancesTable("ledger.consumer_instances"),
@@ -906,7 +947,7 @@ func main() {
 	billingDaemon := consumer.New(
 		db,
 		billingStore,
-		consumer.FromHandlers(billingProjections...),
+		consumer.FromHandlers(billingHandlers...),
 		consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
 		consumer.WithLeaderLeasesTable("billing.consumer_leader_leases"),
 		consumer.WithInstancesTable("billing.consumer_instances"),
@@ -934,8 +975,8 @@ func main() {
 ### Operational considerations for multi-daemon processes
 
 1. **Connection Pool Sizing**: Ensure your shared `*pgxpool.Pool` has sufficient connections for all concurrent daemons:
-   `PoolSize_min >= NumDaemons * (1 + MaxConcurrentProjections) + Headroom`
-   Note that detached projections (`DetachedProjection`, `DetachedBatchProjection`) do not hold a pooled database connection while applying to their external read model—they only acquire connections briefly during their MVCC probe and checkpoint transactions.
+   `PoolSize_min >= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`
+   Note that detached handlers (`DetachedProjection`, `DetachedBatchProjection`, and `Reactor`) do not hold a pooled database connection while executing `Handle` or `React`—they only acquire connections briefly during their MVCC probe and checkpoint transactions (plus any downstream transaction a reactor opens itself).
 2. **Lease Tables vs Advisory Locks**: Multi-daemon deployments sharing a PostgreSQL database must use `consumer.LeaderStrategyLease` with domain-specific lease tables (e.g. `schema.consumer_leader_leases`). `consumer.LeaderStrategyAdvisory` uses a single well-known lock key across the database, which would cause unrelated domain daemons to contend for leadership.
 3. **Distinct NOTIFY Channels**: When using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk between different domain event streams.
 
@@ -954,7 +995,7 @@ If a consumer tailed only by `global_position`, it could permanently miss positi
 
 ## Operational best practices
 
-- **Stable Projection Names**: `Name()` is the projection's identity for checkpoints and distributed assignments. Keep projection names stable across releases.
-- **Choose the Right Projection Shape**: Use `TxProjection` or `TxBatchProjection` when the read model lives in the same PostgreSQL database so mutations and checkpoints commit atomically; use `DetachedBatchProjection` or `DetachedProjection` for external systems so network I/O never holds PostgreSQL connections or locks.
+- **Stable Handler Names**: `Name()` is the handler's identity for checkpoints and distributed assignments. Keep handler names stable across releases.
+- **Choose the Right Consumer Shape**: Use `TxProjection` or `TxBatchProjection` for SQL read models in the same PostgreSQL database so mutations and checkpoints commit atomically; use `DetachedBatchProjection` or `DetachedProjection` for external read models so network I/O never holds PostgreSQL connections or locks; use `Reactor` for side effects or command dispatch needing partial-batch prefix progress and single-event failure isolation.
 - **Keep Write Transactions Short**: `pg_snapshot_xmin(pg_current_snapshot())` reflects the lowest active XID in the database cluster. Avoid holding open or `idle in transaction` write sessions with assigned XIDs so visibility horizon progression is never pinned. Configure `idle_in_transaction_session_timeout` in PostgreSQL.
-- **Monitor Projection Lag and Degradation**: Use the `Observer` interface (`OnBatchProcessed`, `OnHandlerDegraded`, `OnPoisonBatchSkipped`) with Prometheus or structured logs to monitor `Lag`, `Duration`, and retry loops.
+- **Monitor Consumer Lag and Degradation**: Use the `Observer` interface (`OnBatchProcessed`, `OnHandlerDegraded`, `OnPoisonBatchSkipped`) with Prometheus or structured logs to monitor `Lag`, `Duration`, `IsReactor`, and retry loops.

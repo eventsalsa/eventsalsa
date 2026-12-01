@@ -72,6 +72,29 @@ func (p *stubDetachedBatchProjection) Handle(_ context.Context, _ []store.Persis
 	return p.err
 }
 
+type stubReactor struct {
+	name    string
+	handled []store.PersistedEvent
+	err     error
+	errByID map[int64]error
+	ctxErr  error
+}
+
+func (r *stubReactor) Name() string { return r.name }
+
+//nolint:gocritic // hugeParam: implements the Reactor contract
+func (r *stubReactor) React(ctx context.Context, event store.PersistedEvent) error {
+	r.ctxErr = ctx.Err()
+	if err, ok := r.errByID[event.GlobalPosition]; ok {
+		return err
+	}
+	if r.err != nil {
+		return r.err
+	}
+	r.handled = append(r.handled, event)
+	return nil
+}
+
 func unitTestEvent(position int64, streamType string) store.PersistedEvent {
 	return store.PersistedEvent{
 		GlobalPosition: position,
@@ -91,6 +114,7 @@ func TestRegistryAddInfersHandlerShape(t *testing.T) {
 		{"detached per-event", &stubDetachedProjection{name: "b"}, false},
 		{"transactional batch", &stubBatchProjection{name: "c"}, true},
 		{"detached batch", &stubDetachedBatchProjection{name: "d"}, false},
+		{"reactor", &stubReactor{name: "e"}, false},
 	}
 
 	for _, tc := range tests {
@@ -107,6 +131,97 @@ func TestRegistryAddInfersHandlerShape(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRegistryAddReactorAndBoundedRetryOptions(t *testing.T) {
+	t.Run("reactor defaults", func(t *testing.T) {
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "orders-reactor"}); err != nil {
+			t.Fatalf("AddReactor() error = %v", err)
+		}
+
+		reg := registry.registrations[0]
+		if !reg.isReactor {
+			t.Fatal("isReactor = false, want true")
+		}
+		if !reg.partialCommit {
+			t.Fatal("partialCommit = false, want true by default for Reactors")
+		}
+		if reg.policy != FailurePolicyRetry {
+			t.Fatalf("policy = %v, want FailurePolicyRetry", reg.policy)
+		}
+		if reg.maxRetries != 0 {
+			t.Fatalf("maxRetries = %d, want 0 (unlimited by default)", reg.maxRetries)
+		}
+	})
+
+	t.Run("nil reactor rejected", func(t *testing.T) {
+		var nilReactor *stubReactor
+		if err := NewRegistry().AddReactor(nilReactor); !errors.Is(err, ErrNilHandler) {
+			t.Fatalf("AddReactor(nil) error = %v, want %v", err, ErrNilHandler)
+		}
+	})
+
+	t.Run("max retries validation and defaults", func(t *testing.T) {
+		if err := NewRegistry().AddReactor(&stubReactor{name: "neg"}, WithMaxRetries(-1)); !errors.Is(err, ErrInvalidMaxRetries) {
+			t.Fatalf("WithMaxRetries(-1) error = %v, want %v", err, ErrInvalidMaxRetries)
+		}
+
+		if err := NewRegistry().AddReactor(
+			&stubReactor{name: "conflict"},
+			WithMaxRetries(3),
+			WithFailurePolicy(FailurePolicyFailFast),
+		); !errors.Is(err, ErrConflictingFailurePolicy) {
+			t.Fatalf("WithMaxRetries+FailFast error = %v, want %v", err, ErrConflictingFailurePolicy)
+		}
+
+		txReg := NewRegistry()
+		if err := txReg.AddTxProjection(&stubTxProjection{name: "tx-bounded"}, WithMaxRetries(2)); err != nil {
+			t.Fatalf("AddTxProjection(WithMaxRetries) error = %v", err)
+		}
+		if txReg.registrations[0].policy != FailurePolicyRetry {
+			t.Fatalf("tx policy = %v, want FailurePolicyRetry when WithMaxRetries > 0", txReg.registrations[0].policy)
+		}
+		if txReg.registrations[0].partialCommit {
+			t.Fatal("tx partialCommit = true, want false")
+		}
+
+		detReg := NewRegistry()
+		if err := detReg.AddDetachedProjection(&stubDetachedProjection{name: "det-bounded"}, WithMaxRetries(2)); err != nil {
+			t.Fatalf("AddDetachedProjection(WithMaxRetries) error = %v", err)
+		}
+		if !detReg.registrations[0].partialCommit {
+			t.Fatal("detached per-event partialCommit = false, want true when WithMaxRetries > 0")
+		}
+
+		detBatchReg := NewRegistry()
+		if err := detBatchReg.AddDetachedBatchProjection(&stubDetachedBatchProjection{name: "det-batch-bounded"}, WithMaxRetries(2)); err != nil {
+			t.Fatalf("AddDetachedBatchProjection(WithMaxRetries) error = %v", err)
+		}
+		if detBatchReg.registrations[0].partialCommit {
+			t.Fatal("detached batch partialCommit = true, want false")
+		}
+	})
+
+	t.Run("partial batch commit option", func(t *testing.T) {
+		detReg := NewRegistry()
+		if err := detReg.AddDetachedProjection(&stubDetachedProjection{name: "optin"}, WithPartialBatchCommit()); err != nil {
+			t.Fatalf("AddDetachedProjection(WithPartialBatchCommit) error = %v", err)
+		}
+		if !detReg.registrations[0].partialCommit {
+			t.Fatal("partialCommit = false, want true")
+		}
+
+		for name, h := range map[string]any{
+			"tx-event":       &stubTxProjection{name: "tx-e"},
+			"tx-batch":       &stubBatchProjection{name: "tx-b"},
+			"detached-batch": &stubDetachedBatchProjection{name: "det-b"},
+		} {
+			if err := NewRegistry().Add(h, WithPartialBatchCommit()); !errors.Is(err, ErrUnsupportedPartialCommit) {
+				t.Fatalf("%s Add(WithPartialBatchCommit) error = %v, want %v", name, err, ErrUnsupportedPartialCommit)
+			}
+		}
+	})
 }
 
 func TestRegistryRejectsInvalidRegistrations(t *testing.T) {
@@ -202,6 +317,7 @@ func TestFromHandlersInfersEveryHandlerShape(t *testing.T) {
 		{"detached-event", &stubDetachedProjection{name: "detached-event"}, false, FailurePolicyRetry},
 		{"tx-batch", &stubBatchProjection{name: "tx-batch"}, true, FailurePolicyFailFast},
 		{"detached-batch", &stubDetachedBatchProjection{name: "detached-batch"}, false, FailurePolicyRetry},
+		{"reactor", &stubReactor{name: "reactor"}, false, FailurePolicyRetry},
 	}
 
 	projections := make([]any, 0, len(tests))

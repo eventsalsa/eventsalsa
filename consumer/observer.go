@@ -21,6 +21,7 @@ type BatchStats struct { //nolint:govet // fieldalignment: readability over marg
 	EventsHandled      int           // Events applied by the handler after registration filtering
 	Duration           time.Duration // Total batch duration (probe + handle + checkpoint commit)
 	Detached           bool          // True if the handler ran outside the daemon transaction
+	IsReactor          bool          // True if the handler was registered as a Reactor
 	Error              error         // Non-nil if batch execution failed
 }
 
@@ -36,16 +37,19 @@ type DegradedStats struct { //nolint:govet // fieldalignment: readability over m
 	HandlerName         string
 	ConsecutiveFailures int
 	FirstFailureAt      time.Time
+	IsReactor           bool
 	LastError           error
 }
 
-// PoisonBatchStats is reported after a Permanent failure has been recorded by a
-// poison handler and the checkpoint has advanced past the batch.
+// PoisonBatchStats is reported after a Permanent failure or exhausted retries
+// have been recorded by a poison handler and the checkpoint has advanced past
+// the failing events.
 type PoisonBatchStats struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	HandlerName         string
 	TargetTransactionID uint64
 	TargetPosition      int64
 	EventCount          int
+	IsReactor           bool
 	Cause               error
 }
 

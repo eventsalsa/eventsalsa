@@ -2,6 +2,7 @@ package consumer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -9,7 +10,7 @@ import (
 	"eventsalsa.dev/store"
 )
 
-// applier is the daemon's normalized view of a consumer handler. The four
+// applier is the daemon's normalized view of a consumer handler. The five
 // public handler shapes are adapted to this single interface so the batch
 // loop, the executors, and concern decorators never branch on the handler shape.
 type applier interface {
@@ -21,6 +22,42 @@ type applier interface {
 	// transactional reports whether the daemon must hold a transaction open
 	// across apply so the handler state and the checkpoint commit atomically.
 	transactional() bool
+
+	// supportsPartialCommit reports whether apply processes events one at a time
+	// outside a daemon transaction and can therefore commit a succeeded prefix
+	// before failing on a single event.
+	supportsPartialCommit() bool
+}
+
+// partialApplyFailure records the batch-relative failure index and prefix count
+// when a per-event detached handler fails partway through a batch.
+type partialApplyFailure struct {
+	cause          error
+	lastHandledIdx int
+	handledCount   int
+}
+
+func (e *partialApplyFailure) Error() string { return e.cause.Error() }
+
+func (e *partialApplyFailure) Unwrap() error { return e.cause }
+
+func applyDetachedPerEvent(
+	ctx context.Context,
+	events []store.PersistedEvent,
+	handlerName string,
+	invoke func(context.Context, store.PersistedEvent) error,
+) (int, error) {
+	for i := range events {
+		if err := invoke(ctx, events[i]); err != nil {
+			return i, &partialApplyFailure{
+				cause:          fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, handlerName, err),
+				lastHandledIdx: i,
+				handledCount:   i,
+			}
+		}
+	}
+
+	return len(events), nil
 }
 
 type txEventApplier struct {
@@ -43,6 +80,8 @@ func (a txEventApplier) apply(ctx context.Context, tx pgx.Tx, events []store.Per
 
 func (txEventApplier) transactional() bool { return true }
 
+func (txEventApplier) supportsPartialCommit() bool { return false }
+
 type detachedEventApplier struct {
 	handler DetachedProjection
 }
@@ -52,16 +91,28 @@ func newDetachedEventApplier(p DetachedProjection) applier {
 }
 
 func (a detachedEventApplier) apply(ctx context.Context, _ pgx.Tx, events []store.PersistedEvent) (int, error) {
-	for i := range events {
-		if err := a.handler.Handle(ctx, events[i]); err != nil {
-			return i, fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, a.handler.Name(), err)
-		}
-	}
-
-	return len(events), nil
+	return applyDetachedPerEvent(ctx, events, a.handler.Name(), a.handler.Handle)
 }
 
 func (detachedEventApplier) transactional() bool { return false }
+
+func (detachedEventApplier) supportsPartialCommit() bool { return true }
+
+type reactorApplier struct {
+	handler Reactor
+}
+
+func newReactorApplier(r Reactor) applier {
+	return reactorApplier{handler: r}
+}
+
+func (a reactorApplier) apply(ctx context.Context, _ pgx.Tx, events []store.PersistedEvent) (int, error) {
+	return applyDetachedPerEvent(ctx, events, a.handler.Name(), a.handler.React)
+}
+
+func (reactorApplier) transactional() bool { return false }
+
+func (reactorApplier) supportsPartialCommit() bool { return true }
 
 type txBatchApplier struct {
 	handler TxBatchProjection
@@ -81,6 +132,8 @@ func (a txBatchApplier) apply(ctx context.Context, tx pgx.Tx, events []store.Per
 
 func (txBatchApplier) transactional() bool { return true }
 
+func (txBatchApplier) supportsPartialCommit() bool { return false }
+
 type detachedBatchApplier struct {
 	handler DetachedBatchProjection
 }
@@ -98,6 +151,8 @@ func (a detachedBatchApplier) apply(ctx context.Context, _ pgx.Tx, events []stor
 }
 
 func (detachedBatchApplier) transactional() bool { return false }
+
+func (detachedBatchApplier) supportsPartialCommit() bool { return false }
 
 // filterSpec is the resolved form of the registration filter options.
 type filterSpec struct {
@@ -144,9 +199,11 @@ func wrapFilters(inner applier, spec filterSpec) applier {
 
 func (f filteredApplier) apply(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) (int, error) {
 	filtered := make([]store.PersistedEvent, 0, len(events))
+	origIndices := make([]int, 0, len(events))
 	for i := range events {
 		if f.spec.matches(events[i]) {
 			filtered = append(filtered, events[i])
+			origIndices = append(origIndices, i)
 		}
 	}
 
@@ -154,7 +211,17 @@ func (f filteredApplier) apply(ctx context.Context, tx pgx.Tx, events []store.Pe
 		return 0, nil
 	}
 
-	return f.inner.apply(ctx, tx, filtered)
+	handled, err := f.inner.apply(ctx, tx, filtered)
+	if err != nil {
+		var pf *partialApplyFailure
+		if errors.As(err, &pf) && pf.lastHandledIdx >= 0 && pf.lastHandledIdx < len(origIndices) {
+			pf.lastHandledIdx = origIndices[pf.lastHandledIdx]
+		}
+	}
+
+	return handled, err
 }
 
 func (f filteredApplier) transactional() bool { return f.inner.transactional() }
+
+func (f filteredApplier) supportsPartialCommit() bool { return f.inner.supportsPartialCommit() }

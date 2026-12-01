@@ -1948,3 +1948,61 @@ func TestDaemon_Start_CanceledContextReturnsNil(t *testing.T) {
 		t.Fatalf("Start(canceledContext) returned non-nil error: %v, want nil", err)
 	}
 }
+
+func TestDaemonObserver_BatchProcessed_PartialCommitAndReactor(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	observer := &recordingObserver{}
+	failErr := errors.New("downstream error")
+
+	reactor := &stubReactor{
+		name:    "reactor-obs",
+		errByID: map[int64]error{2: failErr},
+	}
+
+	storeStub := &stubConsumerStore{
+		events: []store.PersistedEvent{
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 2, StreamType: "Order"},
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 3, StreamType: "Order"},
+		},
+		head: store.Cursor{TransactionID: 10, GlobalPosition: 5},
+	}
+
+	d := &Daemon{
+		id:     instanceID,
+		db:     openStubDB(t, state),
+		store:  storeStub,
+		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+	}
+
+	entry := registrationForTest(t, reactor)
+	if _, err := d.processBatch(context.Background(), entry); !errors.Is(err, failErr) {
+		t.Fatalf("processBatch() error = %v, want %v", err, failErr)
+	}
+
+	batches := observer.Batches()
+	if len(batches) != 1 {
+		t.Fatalf("observed batches = %d, want 1", len(batches))
+	}
+	b := batches[0]
+	if !b.Detached || !b.IsReactor {
+		t.Fatalf("Detached=%v IsReactor=%v, want true/true", b.Detached, b.IsReactor)
+	}
+	if b.LastPosition != 1 || b.EventsHandled != 1 || b.EventsRead != 3 || b.Lag != 4 {
+		t.Fatalf("partial batch stats = %+v, want LastPosition=1 EventsHandled=1 EventsRead=3 Lag=4", b)
+	}
+	if !errors.Is(b.Error, failErr) {
+		t.Fatalf("stats.Error = %v, want %v", b.Error, failErr)
+	}
+
+	// Clean success pass emits IsReactor: true as well.
+	delete(reactor.errByID, 2)
+	if _, err := d.processBatch(context.Background(), entry); err != nil {
+		t.Fatalf("clean processBatch() error = %v", err)
+	}
+	batches = observer.Batches()
+	if len(batches) != 2 || !batches[1].IsReactor || batches[1].Error != nil {
+		t.Fatalf("second batch stats = %+v, want clean IsReactor=true", batches[1])
+	}
+}

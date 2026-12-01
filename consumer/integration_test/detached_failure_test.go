@@ -226,13 +226,14 @@ type scriptedDetachedProjection struct {
 	delayAttempts int
 	ignoreCtx     bool
 
-	mu        sync.Mutex
-	failures  map[int64]int
-	err       error
-	failAll   error
-	applied   map[int64]int
-	attempts  int
-	delayUsed int
+	mu            sync.Mutex
+	failures      map[int64]int
+	err           error
+	failAll       error
+	applied       map[int64]int
+	attemptsByPos map[int64]int
+	attempts      int
+	delayUsed     int
 }
 
 // nextApplyDelay returns the sleep for this invocation and consumes one from the
@@ -307,6 +308,10 @@ func (p *scriptedDetachedProjection) Handle(ctx context.Context, event store.Per
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts++
+	if p.attemptsByPos == nil {
+		p.attemptsByPos = make(map[int64]int)
+	}
+	p.attemptsByPos[event.GlobalPosition]++
 
 	if p.failAll != nil {
 		return p.failAll
@@ -360,6 +365,12 @@ func (p *scriptedDetachedProjection) Attempts() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.attempts
+}
+
+func (p *scriptedDetachedProjection) attemptsFor(position int64) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.attemptsByPos[position]
 }
 
 // scriptedDetachedBatchProjection is a DetachedBatchProjection that applies its
