@@ -3,6 +3,7 @@ package consumer
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -368,4 +369,248 @@ func TestBatchApplierCallsHandlerOnce(t *testing.T) {
 	if handled != 2 {
 		t.Fatalf("handled = %d, want 2", handled)
 	}
+}
+
+func allHandlerShapeFactories() []struct {
+	label string
+	make  func(name string) any
+} {
+	return []struct {
+		label string
+		make  func(name string) any
+	}{
+		{"tx-event", func(name string) any { return &stubTxProjection{name: name} }},
+		{"detached-event", func(name string) any { return &stubDetachedProjection{name: name} }},
+		{"tx-batch", func(name string) any { return &stubBatchProjection{name: name} }},
+		{"detached-batch", func(name string) any { return &stubDetachedBatchProjection{name: name} }},
+		{"reactor", func(name string) any { return &stubReactor{name: name} }},
+	}
+}
+
+func TestRegistryStartPositionOptions(t *testing.T) {
+	t.Run("all shapes default to startFromBeginning", func(t *testing.T) {
+		for _, factory := range allHandlerShapeFactories() {
+			registry := NewRegistry()
+			if err := registry.Add(factory.make(factory.label)); err != nil {
+				t.Fatalf("%s Add() error = %v", factory.label, err)
+			}
+			reg := registry.registrations[0]
+			if reg.startPosition != startFromBeginning || reg.startCursor != nil {
+				t.Fatalf("%s default start = (%v, %v), want (startFromBeginning, nil)", factory.label, reg.startPosition, reg.startCursor)
+			}
+		}
+
+		fromAll := FromHandlers(
+			&stubTxProjection{name: "tx"},
+			&stubDetachedProjection{name: "det"},
+			&stubBatchProjection{name: "txb"},
+			&stubDetachedBatchProjection{name: "detb"},
+			&stubReactor{name: "react"},
+		)
+		for _, reg := range fromAll.registrations {
+			if reg.startPosition != startFromBeginning || reg.startCursor != nil {
+				t.Fatalf("FromHandlers %s start = (%v, %v), want beginning", reg.name, reg.startPosition, reg.startCursor)
+			}
+		}
+	})
+
+	t.Run("explicit start options work across all handler shapes", func(t *testing.T) {
+		validCursor := store.Cursor{TransactionID: 42, GlobalPosition: 100}
+		boundaryCursor := store.Cursor{TransactionID: 42, GlobalPosition: 0}
+		maxCursor := store.Cursor{TransactionID: ^uint64(0), GlobalPosition: math.MaxInt64}
+
+		for _, factory := range allHandlerShapeFactories() {
+			t.Run(factory.label, func(t *testing.T) {
+				rBegin := NewRegistry()
+				if err := rBegin.Add(factory.make("begin"), WithStartFromBeginning()); err != nil {
+					t.Fatalf("WithStartFromBeginning error = %v", err)
+				}
+				if got := rBegin.registrations[0]; got.startPosition != startFromBeginning || got.startCursor != nil {
+					t.Fatalf("got = (%v, %v), want beginning", got.startPosition, got.startCursor)
+				}
+
+				rHead := NewRegistry()
+				if err := rHead.Add(factory.make("head"), nil, WithStartFromHead()); err != nil {
+					t.Fatalf("WithStartFromHead with nil opt error = %v", err)
+				}
+				if got := rHead.registrations[0]; got.startPosition != startFromHead || got.startCursor != nil {
+					t.Fatalf("got = (%v, %v), want (startFromHead, nil)", got.startPosition, got.startCursor)
+				}
+
+				for name, cur := range map[string]store.Cursor{
+					"positive": validCursor,
+					"tx_zero":  boundaryCursor,
+					"max_vals": maxCursor,
+				} {
+					rCur := NewRegistry()
+					if err := rCur.Add(factory.make("cur-"+name), WithStartFromCursor(cur)); err != nil {
+						t.Fatalf("WithStartFromCursor(%s) error = %v", name, err)
+					}
+					if got := rCur.registrations[0]; got.startPosition != startFromCursor || got.startCursor == nil || *got.startCursor != cur {
+						t.Fatalf("got = (%v, %v), want (startFromCursor, %+v)", got.startPosition, got.startCursor, cur)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("combines cleanly with filters, retries, partial commit, and poison handler", func(t *testing.T) {
+		poison := func(context.Context, string, []store.PersistedEvent, error) error { return nil }
+		reg := NewRegistry()
+		if err := reg.AddReactor(
+			&stubReactor{name: "combo-reactor"},
+			OnStreamTypes("Order"),
+			OnEventTypes("OrderConfirmed"),
+			WithMaxRetries(3),
+			WithPoisonHandler(poison),
+			WithStartFromHead(),
+		); err != nil {
+			t.Fatalf("AddReactor() error = %v", err)
+		}
+		got := reg.registrations[0]
+		if got.startPosition != startFromHead || got.maxRetries != 3 || !got.partialCommit || got.poison == nil {
+			t.Fatalf("unexpected combined registration: %+v", got)
+		}
+
+		detReg := NewRegistry()
+		if err := detReg.AddDetachedProjection(
+			&stubDetachedProjection{name: "combo-det"},
+			WithPartialBatchCommit(),
+			WithStartFromCursor(store.Cursor{TransactionID: 5, GlobalPosition: 10}),
+		); err != nil {
+			t.Fatalf("AddDetachedProjection() error = %v", err)
+		}
+		if !detReg.registrations[0].partialCommit || detReg.registrations[0].startPosition != startFromCursor {
+			t.Fatalf("unexpected detached registration: %+v", detReg.registrations[0])
+		}
+	})
+
+	t.Run("idempotent duplicate start options succeed", func(t *testing.T) {
+		cur := store.Cursor{TransactionID: 9, GlobalPosition: 15}
+		cases := []struct {
+			name string
+			opts []RegistrationOption
+		}{
+			{"beginning twice", []RegistrationOption{WithStartFromBeginning(), WithStartFromBeginning()}},
+			{"head twice", []RegistrationOption{WithStartFromHead(), WithStartFromHead()}},
+			{"identical cursor twice", []RegistrationOption{WithStartFromCursor(cur), WithStartFromCursor(cur)}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if err := NewRegistry().Add(&stubReactor{name: "idem"}, tc.opts...); err != nil {
+					t.Fatalf("Add() error = %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid handlers with start options return handler errors", func(t *testing.T) {
+		if err := NewRegistry().Add(nil, WithStartFromHead()); !errors.Is(err, ErrNilHandler) {
+			t.Fatalf("Add(nil, WithStartFromHead()) = %v, want ErrNilHandler", err)
+		}
+		var typedNil *stubReactor
+		if err := NewRegistry().Add(typedNil, WithStartFromHead()); !errors.Is(err, ErrNilHandler) {
+			t.Fatalf("Add(typed nil) = %v, want ErrNilHandler", err)
+		}
+		if err := NewRegistry().AddReactor(&stubReactor{name: "   \t"}, WithStartFromHead()); !errors.Is(err, ErrEmptyHandlerName) {
+			t.Fatalf("whitespace name = %v, want ErrEmptyHandlerName", err)
+		}
+		if err := NewRegistry().Add(struct{}{}, WithStartFromHead()); !errors.Is(err, ErrUnknownHandlerShape) {
+			t.Fatalf("unknown shape = %v, want ErrUnknownHandlerShape", err)
+		}
+
+		dup := NewRegistry()
+		if err := dup.AddReactor(&stubReactor{name: "dup"}, WithStartFromHead()); err != nil {
+			t.Fatalf("first AddReactor error = %v", err)
+		}
+		if err := dup.AddTxProjection(&stubTxProjection{name: "dup"}, WithStartFromBeginning()); !errors.Is(err, ErrDuplicateHandlerName) {
+			t.Fatalf("duplicate across start modes = %v, want ErrDuplicateHandlerName", err)
+		}
+		if err := dup.validate(); !errors.Is(err, ErrDuplicateHandlerName) {
+			t.Fatalf("validate() = %v, want ErrDuplicateHandlerName", err)
+		}
+	})
+
+	t.Run("invalid start cursors rejected", func(t *testing.T) {
+		badCursors := []struct {
+			name   string
+			cursor store.Cursor
+		}{
+			{"zero cursor", store.Cursor{}},
+			{"zero tx positive position", store.Cursor{TransactionID: 0, GlobalPosition: 5}},
+			{"zero tx negative position", store.Cursor{TransactionID: 0, GlobalPosition: -1}},
+			{"positive tx negative position", store.Cursor{TransactionID: 10, GlobalPosition: -1}},
+			{"positive tx min int64 position", store.Cursor{TransactionID: 10, GlobalPosition: math.MinInt64}},
+		}
+		for _, tc := range badCursors {
+			t.Run(tc.name, func(t *testing.T) {
+				reg := NewRegistry()
+				err := reg.Add(&stubReactor{name: "bad-cur"}, WithStartFromCursor(tc.cursor))
+				if !errors.Is(err, ErrInvalidStartCursor) {
+					t.Fatalf("Add() error = %v, want ErrInvalidStartCursor", err)
+				}
+				if !errors.Is(reg.validate(), ErrInvalidStartCursor) {
+					t.Fatalf("validate() error = %v, want ErrInvalidStartCursor", reg.validate())
+				}
+			})
+		}
+
+		zeroCur := store.Cursor{}
+		if err := NewRegistry().Add(&stubReactor{name: "dup-bad"},
+			WithStartFromCursor(store.Cursor{}),
+			WithStartFromCursor(zeroCur),
+		); !errors.Is(err, ErrInvalidStartCursor) {
+			t.Fatalf("duplicate zero cursor error = %v, want ErrInvalidStartCursor", err)
+		}
+	})
+
+	t.Run("conflicting start options rejected", func(t *testing.T) {
+		c1 := store.Cursor{TransactionID: 10, GlobalPosition: 20}
+		c2 := store.Cursor{TransactionID: 10, GlobalPosition: 21}
+		conflicts := []struct {
+			name string
+			opts []RegistrationOption
+		}{
+			{"beginning + head", []RegistrationOption{WithStartFromBeginning(), WithStartFromHead()}},
+			{"head + beginning", []RegistrationOption{WithStartFromHead(), WithStartFromBeginning()}},
+			{"beginning + cursor", []RegistrationOption{WithStartFromBeginning(), WithStartFromCursor(c1)}},
+			{"head + cursor", []RegistrationOption{WithStartFromHead(), WithStartFromCursor(c1)}},
+			{"cursor + head", []RegistrationOption{WithStartFromCursor(c1), WithStartFromHead()}},
+			{"two distinct cursors", []RegistrationOption{WithStartFromCursor(c1), WithStartFromCursor(c2)}},
+			{"bad cursor + head", []RegistrationOption{WithStartFromCursor(store.Cursor{}), WithStartFromHead()}},
+		}
+		for _, tc := range conflicts {
+			t.Run(tc.name, func(t *testing.T) {
+				reg := NewRegistry()
+				if err := reg.Add(&stubReactor{name: "conflict"}, tc.opts...); !errors.Is(err, ErrConflictingStartPosition) {
+					t.Fatalf("Add() error = %v, want ErrConflictingStartPosition", err)
+				}
+				if !errors.Is(reg.validate(), ErrConflictingStartPosition) {
+					t.Fatalf("validate() error = %v, want ErrConflictingStartPosition", reg.validate())
+				}
+			})
+		}
+	})
+
+	t.Run("sticky first error preserved and surfaced on Daemon.Start", func(t *testing.T) {
+		reg := NewRegistry()
+		if err := reg.Add(&stubReactor{name: "first-bad"}, WithStartFromCursor(store.Cursor{})); !errors.Is(err, ErrInvalidStartCursor) {
+			t.Fatalf("first Add() = %v, want ErrInvalidStartCursor", err)
+		}
+		if err := reg.Add(&stubReactor{name: "second-head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("second Add() = %v, want nil", err)
+		}
+		if err := reg.Add(&stubReactor{name: "third-conflict"}, WithStartFromHead(), WithStartFromBeginning()); !errors.Is(err, ErrConflictingStartPosition) {
+			t.Fatalf("third Add() = %v, want ErrConflictingStartPosition", err)
+		}
+
+		if !errors.Is(reg.validate(), ErrInvalidStartCursor) {
+			t.Fatalf("validate() = %v, want first ErrInvalidStartCursor", reg.validate())
+		}
+
+		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg)
+		if err := d.Start(context.Background()); !errors.Is(err, ErrInvalidStartCursor) {
+			t.Fatalf("Daemon.Start() = %v, want ErrInvalidStartCursor", err)
+		}
+	})
 }

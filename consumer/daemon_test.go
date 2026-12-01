@@ -30,6 +30,7 @@ type stubConsumerStore struct {
 	readBatches [][]store.PersistedEvent
 	head        store.Cursor
 	readCalls   int
+	headCalls   int
 	lastAfter   store.Cursor
 	lastLimit   int
 }
@@ -60,6 +61,7 @@ func (s *stubConsumerStore) ReadEvents(_ context.Context, _ pgx.Tx, after store.
 }
 
 func (s *stubConsumerStore) GetHead(_ context.Context, _ pgx.Tx) (store.Cursor, error) {
+	s.headCalls++
 	if s.headErr != nil {
 		return store.Cursor{}, s.headErr
 	}
@@ -116,6 +118,7 @@ func (d *testDispatcher) WakeupChan() <-chan struct{} {
 type stubDBState struct {
 	beginErr         error
 	execErr          error
+	execErrors       []error
 	execRowsAffected []int64
 	commitErr        error
 	commitErrors     []error
@@ -129,6 +132,7 @@ type stubDBState struct {
 	execCalls        int
 	beginCalls       int
 	beginCtxErrs     []error
+	beginTxOptions   []pgx.TxOptions
 	commitCalls      int
 	rollbackCalls    int
 	queryCalls       int
@@ -142,12 +146,13 @@ type stubPgxPool struct {
 }
 
 //nolint:gocritic // hugeParam: implements PgxPool interface
-func (p *stubPgxPool) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
+func (p *stubPgxPool) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	p.state.mu.Lock()
 	defer p.state.mu.Unlock()
 
 	p.state.beginCalls++
 	p.state.beginCtxErrs = append(p.state.beginCtxErrs, ctx.Err())
+	p.state.beginTxOptions = append(p.state.beginTxOptions, opts)
 	p.state.ops = append(p.state.ops, "begin")
 	if p.state.beginErr != nil {
 		return nil, p.state.beginErr
@@ -168,6 +173,12 @@ func (p *stubPgxPool) Exec(_ context.Context, sql string, arguments ...any) (pgc
 	p.state.ops = append(p.state.ops, "exec")
 	p.state.execQueries = append(p.state.execQueries, sql)
 	p.state.execArgs = append(p.state.execArgs, arguments)
+
+	if len(p.state.execErrors) > 0 && p.state.execCalls <= len(p.state.execErrors) {
+		if err := p.state.execErrors[p.state.execCalls-1]; err != nil {
+			return pgconn.NewCommandTag(""), err
+		}
+	}
 
 	if p.state.execErr != nil {
 		return pgconn.NewCommandTag(""), p.state.execErr
@@ -2005,4 +2016,336 @@ func TestDaemonObserver_BatchProcessed_PartialCommitAndReactor(t *testing.T) {
 	if len(batches) != 2 || !batches[1].IsReactor || batches[1].Error != nil {
 		t.Fatalf("second batch stats = %+v, want clean IsReactor=true", batches[1])
 	}
+}
+
+type recordingInitLogger struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (l *recordingInitLogger) Debug(context.Context, string, ...any) {}
+func (l *recordingInitLogger) Info(context.Context, string, ...any)  {}
+func (l *recordingInitLogger) Warn(context.Context, string, ...any)  {}
+func (l *recordingInitLogger) Error(_ context.Context, msg string, _ ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.messages = append(l.messages, msg)
+}
+
+func TestInitializeStartPositions(t *testing.T) {
+	t.Run("empty registry succeeds with zero checkpoint writes or head queries", func(t *testing.T) {
+		state := &stubDBState{}
+		storeStub := &stubConsumerStore{head: store.Cursor{TransactionID: 99, GlobalPosition: 100}}
+		registry := NewRegistry()
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         storeStub,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v", err)
+		}
+		if !registered || storeStub.headCalls != 0 || state.execCalls != 2 || state.beginCalls != 0 {
+			t.Fatalf("registered=%v headCalls=%d execCalls=%d beginCalls=%d", registered, storeStub.headCalls, state.execCalls, state.beginCalls)
+		}
+	})
+
+	t.Run("beginning and cursor handlers skip head lookup even when store is nil", func(t *testing.T) {
+		state := &stubDBState{}
+		registry := NewRegistry()
+		cur := store.Cursor{TransactionID: 15, GlobalPosition: 30}
+		if err := registry.AddTxProjection(&recordingProjection{name: "alpha"}); err != nil {
+			t.Fatalf("add alpha: %v", err)
+		}
+		if err := registry.AddDetachedProjection(&stubDetachedProjection{name: "beta"}, WithStartFromCursor(cur)); err != nil {
+			t.Fatalf("add beta: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         nil,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v", err)
+		}
+		if state.beginCalls != 0 || state.execCalls != 5 {
+			t.Fatalf("beginCalls=%d execCalls=%d, want 0 and 5", state.beginCalls, state.execCalls)
+		}
+		// exec[0]=cleanup, exec[1]=register instance, exec[2]=checkpoint alpha, exec[3]=checkpoint beta, exec[4]=assignments
+		if !strings.Contains(state.execQueries[2], "INSERT INTO consumer_checkpoints") ||
+			state.execArgs[2][0] != "alpha" || state.execArgs[2][1] != "0" || state.execArgs[2][2] != int64(0) {
+			t.Fatalf("alpha checkpoint query=%q args=%v", state.execQueries[2], state.execArgs[2])
+		}
+		if !strings.Contains(state.execQueries[3], "INSERT INTO consumer_checkpoints") ||
+			state.execArgs[3][0] != "beta" || state.execArgs[3][1] != "15" || state.execArgs[3][2] != int64(30) {
+			t.Fatalf("beta checkpoint query=%q args=%v", state.execQueries[3], state.execArgs[3])
+		}
+		if !strings.Contains(state.execQueries[4], "INSERT INTO consumer_assignments") {
+			t.Fatalf("assignments query=%q, want INSERT INTO consumer_assignments", state.execQueries[4])
+		}
+	})
+
+	t.Run("multiple head handlers resolve GetHead once in read-only tx alongside mixed modes", func(t *testing.T) {
+		state := &stubDBState{}
+		storeStub := &stubConsumerStore{head: store.Cursor{TransactionID: 50, GlobalPosition: 9}}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "head-1"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add head-1: %v", err)
+		}
+		if err := registry.AddDetachedBatchProjection(&stubDetachedBatchProjection{name: "head-2"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add head-2: %v", err)
+		}
+		if err := registry.AddTxProjection(&stubTxProjection{name: "begin-1"}); err != nil {
+			t.Fatalf("add begin-1: %v", err)
+		}
+		if err := registry.AddTxBatchProjection(&stubBatchProjection{name: "cur-1"}, WithStartFromCursor(store.Cursor{TransactionID: 15, GlobalPosition: 30})); err != nil {
+			t.Fatalf("add cur-1: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         storeStub,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v", err)
+		}
+		if storeStub.headCalls != 1 {
+			t.Fatalf("headCalls = %d, want 1", storeStub.headCalls)
+		}
+		if state.beginCalls != 1 || state.rollbackCalls != 1 {
+			t.Fatalf("beginCalls=%d rollbackCalls=%d, want 1 and 1", state.beginCalls, state.rollbackCalls)
+		}
+		if state.beginTxOptions[0].AccessMode != pgx.ReadOnly {
+			t.Fatalf("AccessMode = %v, want pgx.ReadOnly", state.beginTxOptions[0].AccessMode)
+		}
+		// exec[2..5] are checkpoints in registration order.
+		wantArgs := [][]any{
+			{"head-1", "50", int64(9)},
+			{"head-2", "50", int64(9)},
+			{"begin-1", "0", int64(0)},
+			{"cur-1", "15", int64(30)},
+		}
+		for idx, want := range wantArgs {
+			got := state.execArgs[2+idx]
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("checkpoint[%d] args = %v, want %v", idx, got, want)
+			}
+		}
+	})
+
+	t.Run("head handler on empty store seeds zero cursor", func(t *testing.T) {
+		state := &stubDBState{}
+		storeStub := &stubConsumerStore{head: store.Cursor{}}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "empty-head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add empty-head: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         storeStub,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v", err)
+		}
+		if !reflect.DeepEqual(state.execArgs[2], []any{"empty-head", "0", int64(0)}) {
+			t.Fatalf("checkpoint args = %v, want zero cursor", state.execArgs[2])
+		}
+	})
+
+	t.Run("head handler with nil store returns ErrNilStore without tx", func(t *testing.T) {
+		state := &stubDBState{}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "nil-store-head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add nil-store-head: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         nil,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		err := d.initialize(context.Background(), &registered)
+		if !errors.Is(err, ErrNilStore) || state.beginCalls != 0 || !registered {
+			t.Fatalf("err=%v beginCalls=%d registered=%v, want ErrNilStore, 0, true", err, state.beginCalls, registered)
+		}
+	})
+
+	t.Run("BeginTx error during head lookup fails cleanly", func(t *testing.T) {
+		beginErr := errors.New("pool exhausted")
+		state := &stubDBState{beginErr: beginErr}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add head: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         &stubConsumerStore{},
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		err := d.initialize(context.Background(), &registered)
+		if !errors.Is(err, beginErr) || !registered {
+			t.Fatalf("err=%v registered=%v, want %v and true", err, registered, beginErr)
+		}
+	})
+
+	t.Run("GetHead error rolls back tx and skips checkpoint inserts", func(t *testing.T) {
+		headErr := errors.New("head timeout")
+		state := &stubDBState{}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add head: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         &stubConsumerStore{headErr: headErr},
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		err := d.initialize(context.Background(), &registered)
+		if !errors.Is(err, headErr) || state.rollbackCalls != 1 || state.execCalls != 2 {
+			t.Fatalf("err=%v rollbackCalls=%d execCalls=%d, want %v, 1, 2", err, state.rollbackCalls, state.execCalls, headErr)
+		}
+	})
+
+	t.Run("rollback error is logged without masking head lookup while ErrTxClosed is ignored", func(t *testing.T) {
+		rbErr := errors.New("rollback broken")
+		logger := &recordingInitLogger{}
+		state := &stubDBState{rollbackErr: rbErr}
+		registry := NewRegistry()
+		if err := registry.AddReactor(&stubReactor{name: "head"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add head: %v", err)
+		}
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 7, GlobalPosition: 8}},
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: logger},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v, want nil", err)
+		}
+		if len(logger.messages) != 1 || logger.messages[0] != "initialize head lookup rollback failed" {
+			t.Fatalf("logged errors = %v, want rollback warning", logger.messages)
+		}
+
+		closedLogger := &recordingInitLogger{}
+		dClosed := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, &stubDBState{rollbackErr: pgx.ErrTxClosed}),
+			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 7, GlobalPosition: 8}},
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: closedLogger},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+		if err := dClosed.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize(ErrTxClosed) error = %v", err)
+		}
+		if len(closedLogger.messages) != 0 {
+			t.Fatalf("ErrTxClosed should not log error, got %v", closedLogger.messages)
+		}
+	})
+
+	t.Run("checkpoint exec error mid-loop fails mentioning handler name and skips assignments", func(t *testing.T) {
+		insertErr := errors.New("insert denied")
+		state := &stubDBState{
+			// 0: stale cleanup, 1: register instance, 2: 1st checkpoint (ok), 3: 2nd checkpoint (fail)
+			execErrors: []error{nil, nil, nil, insertErr},
+		}
+		registry := NewRegistry()
+		if err := registry.AddTxProjection(&stubTxProjection{name: "first"}); err != nil {
+			t.Fatalf("add first: %v", err)
+		}
+		if err := registry.AddReactor(&stubReactor{name: "second-failing"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add second-failing: %v", err)
+		}
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 12, GlobalPosition: 34}},
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		err := d.initialize(context.Background(), &registered)
+		if !errors.Is(err, insertErr) || !strings.Contains(err.Error(), "second-failing") {
+			t.Fatalf("err = %v, want wrapped %v mentioning second-failing", err, insertErr)
+		}
+		if state.execCalls != 4 {
+			t.Fatalf("execCalls = %d, want 4 (assignments skipped)", state.execCalls)
+		}
+	})
+
+	t.Run("Start returns nil when context canceled during head lookup and cleans registration", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		state := &stubDBState{}
+		storeStub := &stubConsumerStore{headErr: context.Canceled}
+		reg := NewRegistry()
+		if err := reg.AddReactor(&stubReactor{name: "head-canceled"}, WithStartFromHead()); err != nil {
+			t.Fatalf("add reactor: %v", err)
+		}
+
+		d := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+		if err := d.Start(ctx); err != nil {
+			t.Fatalf("Start(canceled during GetHead) = %v, want nil", err)
+		}
+
+		foundDelete := false
+		for _, q := range state.execQueries {
+			if strings.Contains(q, "DELETE FROM consumer_instances") && strings.Contains(q, "WHERE instance_id") {
+				foundDelete = true
+				break
+			}
+		}
+		if !foundDelete {
+			t.Fatalf("expected shutdown RemoveInstance DELETE query, got %v", state.execQueries)
+		}
+	})
 }
