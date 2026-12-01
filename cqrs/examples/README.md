@@ -7,21 +7,24 @@ Runnable examples illustrating how `eventsalsa.dev/cqrs` adapts to different arc
 | [`without-event-sourcing/iteration-1`](./without-event-sourcing/iteration-1/) | Without Event Sourcing | Exported Go structs (`commands/`, `queries/`) | Direct `internal/application` write handlers, `internal/domain` entity invariants, and thin `internal/infra` read handlers. Zero external dependencies. |
 | [`without-event-sourcing/iteration-2`](./without-event-sourcing/iteration-2/) | Without Event Sourcing | Compiled Protobuf (`commands/`, `queries/`) | `command.Func` ACL adapters in `internal/infra/acl`, internal `internal/application` commands & handlers, `internal/domain` entity invariants, and Protobuf read views. |
 | [`without-event-sourcing/iteration-3`](./without-event-sourcing/iteration-3/) | Without Event Sourcing | Compiled Protobuf (`commands/`, `queries/`) | `command.Func` ACL adapters, `eventsalsa.dev/cqrs/persistence` generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC, pure `Initial`/`Decide`/`Evolve` Decider in `internal/domain` tested with `eventsalsa.dev/spectest`, and Protobuf read views. |
+| [`without-event-sourcing/iteration-4`](./without-event-sourcing/iteration-4/) | Without Event Sourcing + Watermill Async Commands | Compiled Protobuf (`commands/`, `queries/`) | Extends `iteration-3` with asynchronous Watermill command dispatch (`GoChannel`), edge-to-worker `cqrs.Observability` header propagation, `WithPassthroughErrors()` + inline rejection wrapping, and `ShouldRetry`/`PoisonQueueWithFilter` DLQ routing. |
 | [`with-event-sourcing/iteration-1`](./with-event-sourcing/iteration-1/) | With `eventsalsa/store` Event Sourcing | Exported Go structs (`commands/`, `queries/`) | `Order` aggregate & `OrderRepository` (`Load`/`Save`) in `internal/domain`, write handlers in `internal/application`, and `internal/infra` PostgreSQL tx + `eventmap-gen` mappings + `eventsalsa/store` + inline projection. |
 | [`with-event-sourcing/iteration-2`](./with-event-sourcing/iteration-2/) | With `eventsalsa/store` Event Sourcing | Compiled Protobuf (`commands/`, `queries/`) | `command.Func` ACL adapters (`internal/infra/acl`), internal `internal/application` use-case commands, OOP `Order` aggregate & `OrderRepository`, `eventmap-gen` + `eventsalsa/store` persistence, and Protobuf read views. |
 | [`with-event-sourcing/iteration-3`](./with-event-sourcing/iteration-3/) | With `eventsalsa/store` Event Sourcing | Compiled Protobuf (`commands/`, `queries/`) | `command.Func` ACL adapters, `eventsalsa.dev/cqrs/persistence` generic `Decider`/`FromEventRepository`/`NewCommandHandler`, `eventsalsa.dev/cqrs/persistence/postgres` (`NewEventRepository` + `NewEventMapCodec` + narrow-by-default transactions), pure `Initial`/`Decide`/`Evolve` Decider tested with `eventsalsa.dev/spectest`, and Protobuf read views. |
 | [`with-event-sourcing/iteration-4`](./with-event-sourcing/iteration-4/) | With `eventsalsa/store` + `eventsalsa/snapshot` | Compiled Protobuf (`commands/`, `queries/`) | Extends `iteration-3` with `AddOrderItem` commands and `postgres.NewSnapshotAdapter` (`snapshotpostgres.NewStore`, `EveryNEvents(3)`, `Gzip`, state version parity check) behind `persistence.Adapter`. |
+| [`with-event-sourcing/iteration-5`](./with-event-sourcing/iteration-5/) | Event Sourcing + `consumer` + Watermill Relay | Compiled Protobuf (`commands/`, `queries/`) | Extends `iteration-4` with `OrderEventRelayReactor` (`eventsalsa/consumer.Reactor` + `WithStartFromHead` + `WithPoisonHandler`), Watermill policy router with causal header restoration, follow-up `RequestOrderFulfillment`, and shared Watermill DLQ topic. |
 
 ## Running the Examples
 
 ```bash
-# CQRS without Event Sourcing (Iterations 1-3)
+# CQRS without Event Sourcing (Iterations 1-4)
 go run ./without-event-sourcing/iteration-1
 go run ./without-event-sourcing/iteration-2
 go run ./without-event-sourcing/iteration-3
+go run ./without-event-sourcing/iteration-4
 go test -race -count=1 ./without-event-sourcing/...
 
-# Pure domain, ACL, and event-mapping unit tests without PostgreSQL
+# Pure domain, Watermill relay/worker, ACL, and event-mapping tests without PostgreSQL
 go test -race -count=1 ./with-event-sourcing/...
 
 # Full PostgreSQL Event Sourcing examples (create schema tables if missing)
@@ -33,4 +36,6 @@ DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=dis
   go run ./with-event-sourcing/iteration-3
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
   go run ./with-event-sourcing/iteration-4
+DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
+  go run ./with-event-sourcing/iteration-5
 ```

@@ -248,7 +248,56 @@ In CQRS, transport edges such as HTTP handlers, CLI commands, or message consume
 Returning domain rejections to the edge and switching on them (for instance mapping internal sentinel errors directly to HTTP status codes) tightly couples outer transport layers to application-core internals. It also gets in the way when switching a command from synchronous in-process execution to asynchronous dispatch, because an asynchronous dispatcher cannot wait on downstream rule evaluation anyway. Masking rejections centrally via `WithOnRejected` while surfacing unexpected infrastructure faults keeps your callers ready for both synchronous and async execution.
 :::
 
-<!-- TODO: Expand on transport boundaries and async command dispatch when messaging and Watermill integration are documented. -->
+### Async transport boundaries (Watermill)
+
+Because `eventsalsa/cqrs` intentionally stays transport-free, connecting it to **ThreeDotsLabs Watermill** (NATS, Kafka, RabbitMQ, SQL, or `gochannel`) takes only a thin message adapter rather than an opaque wrapper module:
+
+1. **Keep the ingress contract identical:** Register thin publishing handlers on an edge `command.Bus` (or wrap a Watermill `message.Publisher` behind `command.Func[C]`) so callers still dispatch `&commands.PlaceOrder{...}` without changing call sites when moving from in-process execution to a queue.
+2. **Preserve `Observability` across the wire without duplicating `CommandID`:** On the producer side, serialize `cqrs.TraceIDFromContext(ctx)` and `CausationID` (`obs.CommandID` if dispatching from an active handler, otherwise `obs.CausationID`) into `msg.Metadata`. On the Watermill worker side, restore `TraceID` and `CausationID` onto `ctx` via `cqrs.WithObservability` while **leaving `CommandID` empty**:
+
+```go
+// Worker side: leave CommandID empty so command.ObservabilityMiddleware mints a fresh
+// worker CommandID without overwriting the incoming CausationID.
+execCtx := cqrs.WithObservability(msg.Context(), cqrs.Observability{
+	TraceID:     msg.Metadata.Get("eventsalsa_trace_id"),
+	CausationID: msg.Metadata.Get("eventsalsa_causation_id"),
+})
+return workerBus.Dispatch(execCtx, cmd)
+```
+
+If you restore a non-empty `CommandID` on `ctx` before `workerBus.Dispatch`, `command.ObservabilityMiddleware` assumes that ID belonged to a parent command and overwrites `CausationID` with it.
+
+3. **Connect `command.IsRejected` to Watermill retries and DLQs cleanly:**
+   - Default `command.Bus` instances mask marked rejections and return `nil`. In a Watermill worker, returning `nil` tells the router to `Ack` the message so rejected commands never enter a dead-letter topic.
+   - Instead, configure the worker bus with `command.WithPassthroughErrors()`, and note that `command.WithErrorClassifier` **only runs under default rejection masking**. When using `WithPassthroughErrors()`, wrap domain rejections inline via a small `command.Middleware` using `command.Reject(err)`, then pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry`:
+
+```go
+poisonMW, err := middleware.PoisonQueueWithFilter(
+	poisonPub,
+	"commands.orders.poison",
+	func(err error) bool { return err != nil },
+)
+if err != nil {
+	return err
+}
+
+retryMW := middleware.Retry{
+	MaxRetries:      2,
+	InitialInterval: 5 * time.Millisecond,
+	MaxInterval:     25 * time.Millisecond,
+	Multiplier:      2.0,
+	ShouldRetry: func(params middleware.RetryParams) bool {
+		// Deterministic domain rejections skip broker retries and land directly on PoisonQueue.
+		return !command.IsRejected(params.Err)
+	},
+}
+
+router.AddMiddleware(poisonMW, retryMW.Middleware, middleware.Recoverer)
+```
+
+Transient infrastructure faults still retry up to `MaxRetries` before entering `PoisonQueue`, while deterministic business rejections (`InsufficientBalance`, `ErrAlreadyCanceled`) go straight to the poison topic on attempt 1 with `middleware.ReasonForPoisonedKey` attached.
+
+See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) for a runnable non-event-sourced Watermill command bus and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) for event-sourced `consumer.Reactor` relay and reactive policy dispatch.
 
 ### Registration rules
 
@@ -402,10 +451,12 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 | [`without-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-1) | Single in-memory DB | Direct exported Go `commands`/`queries` structs; `internal/domain` invariants; `internal/application` write handlers; `internal/infra` persistence and read handlers. |
 | [`without-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-2) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters in `internal/infra/acl` mapping to `internal/application` use-case commands; `internal/domain` entity invariants. |
 | [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`. |
+| [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) | Single in-memory DB + Watermill async commands | Extends `iteration-3` with asynchronous Watermill command dispatch, `cqrs.Observability` header propagation, `WithPassthroughErrors()` + inline rejection wrapping, and `ShouldRetry`/`PoisonQueueWithFilter` DLQ routing. |
 | [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa/store`, and inline projection. |
 | [`with-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-2) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators (`internal/infra/acl`); internal `internal/application` use-case commands; `Order` aggregate & `OrderRepository`; separated `internal/infra/{persistence,queries}` with `eventmap-gen` and Protobuf read views. |
 | [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; `eventsalsa.dev/cqrs/persistence/postgres` narrow transactions; pure `Decider` tested via `eventsalsa.dev/spectest`. |
 | [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa/snapshot`, `EveryNEvents(3)`, `Gzip`). |
+| [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) | Event log + snapshots + `consumer` + Watermill relay | Extends `iteration-4` with `OrderEventRelayReactor` (`eventsalsa/consumer.Reactor` + `WithStartFromHead` + `WithPoisonHandler`), Watermill policy router with causal event restoration, follow-up `RequestOrderFulfillment`, and shared Watermill DLQ topic. |
 
 ## Testing
 

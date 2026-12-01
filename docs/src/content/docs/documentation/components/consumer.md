@@ -659,6 +659,46 @@ _ = registry.AddReactor(
 )
 ```
 
+### Outbox-free Watermill relay and partitioned concurrency
+
+`eventsalsa/consumer` deliberately does **not** embed an in-process partitioned worker pool, sliding-ack window, or built-in SQL `consumer_dead_letters` table. Each registered handler executes in commit-visibility order so `consumer_checkpoints` remains a clean monotonic high-water mark.
+
+When a downstream pipeline needs **non-blocking execution**, **key-partitioned concurrency** across Kafka/NATS/RabbitMQ partitions, or **shared broker dead-letter topics**, use a sequential `Reactor` as an outbox-free relay directly from the `events` table into **Watermill**:
+
+```go
+type EventRelayReactor struct {
+	topic string
+	pub   message.Publisher
+}
+
+func (r *EventRelayReactor) Name() string { return "order_event_relay" }
+
+func (r *EventRelayReactor) React(ctx context.Context, ev store.PersistedEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	msg := message.NewMessage(ev.EventID.String(), slices.Clone(ev.Payload))
+	msg.Metadata.Set("eventsalsa_event_id", ev.EventID.String())
+	msg.Metadata.Set("eventsalsa_stream_id", ev.StreamID)
+	msg.Metadata.Set("eventsalsa_event_type", ev.EventType)
+	msg.Metadata.Set("eventsalsa_partition_key", ev.StreamID)
+	if ev.TraceID.Valid {
+		msg.Metadata.Set("eventsalsa_trace_id", ev.TraceID.String)
+	}
+	if err := r.pub.Publish(r.topic, msg); err != nil {
+		return failure.Retryable(err)
+	}
+	return nil
+}
+```
+
+Wiring `consumer.WithPoisonHandler` on the same Watermill poison topic keeps dead-letter operations unified:
+- **Relay failures (`consumer`):** `WithMaxRetries` + `WithPoisonHandler` passes only the single failing `store.PersistedEvent` so the handler can publish it to `"events.orders.poison"` (setting `middleware.ReasonForPoisonedKey`) and advance `consumer_checkpoints` past it.
+- **Downstream processing failures (Watermill `Router`):** Partitioned Watermill handlers use `middleware.Retry.ShouldRetry` and `middleware.PoisonQueueWithFilter` targeting the exact same `"events.orders.poison"` topic. Returning `err` from `PoisonHandler` stops only that handler without advancing `consumer_checkpoints`, so broken DLQ infrastructure never silently drops events.
+- **Causal propagation across hops:** When a Watermill handler dispatches follow-up commands into `cqrs/command`, rebuild `cqrs.Observability` with `TraceID` and `CausationID = eventsalsa_event_id` while leaving `CommandID` empty (see [Bridging settled events back into follow-up commands](../cqrs/persistence/#bridging-settled-events-back-into-follow-up-commands)).
+
+Because the `events` log and `consumer_checkpoints` already provide atomic event capture behind PostgreSQL's `pg_snapshot_xmin` horizon, you avoid creating or polling a separate Watermill SQL outbox table. Inspect the complete runnable implementation in [`cqrs/examples/with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5).
+
 ## Error classification, failure policies, and poison handlers
 
 Not all handler failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from a webhook endpoint or external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
@@ -738,6 +778,8 @@ _ = registry.AddDetachedBatchProjection(
 ```
 
 For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProjection`, and default `DetachedProjection`), poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window and advances the checkpoint past the whole batch. For `Reactor` (and `DetachedProjection` configured with `consumer.WithPartialBatchCommit()` or `consumer.WithMaxRetries(n)`), succeeded prefix events commit first, `PoisonHandler` receives **only the single failing event**, the checkpoint skips past that event alone, and trailing events in the window continue cleanly on the next cycle.
+
+`PoisonHandler` always runs **outside** the checkpoint transaction (`consumer_checkpoints` row locks are not held across external HTTP or broker I/O). Make custom Postgres or external DLQ sinks idempotent on `EventID` or `(handler_name, transaction_id, global_position)` in case a crash happens between recording the poison item and advancing the checkpoint.
 
 ## Observability and telemetry
 

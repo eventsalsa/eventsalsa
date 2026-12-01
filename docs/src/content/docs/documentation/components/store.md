@@ -870,10 +870,12 @@ CREATE TABLE IF NOT EXISTS events_p0040000001_p0050000000 PARTITION OF events
 
 `eventsalsa` does not currently ship a transactional outbox component. In practice, though, the store works well with that pattern because your append already happens inside a caller-owned SQL transaction.
 
-If you need to publish integration messages atomically with your event-store write, one pragmatic route is to combine the store with Watermill and its SQL-backed forwarder approach. The usual shape is:
+If you need to publish integration messages atomically with your event-store write without running `eventsalsa/consumer`, one pragmatic route is to combine the store with Watermill and its SQL-backed forwarder approach:
 
 1. append your domain events
 2. write an outbox row in the same SQL transaction
 3. let a forwarder publish those rows to the external broker
 
 If you want to explore that pattern, Watermill's forwarder guide is a good starting point: [Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/).
+
+If you already run [`eventsalsa/consumer`](../consumer/), you can avoid a separate outbox table altogether: use a sequential `consumer.Reactor` behind PostgreSQL's `pg_snapshot_xmin` horizon as an **outbox-free relay** publishing directly to Watermill (see [Outbox-free Watermill relay and partitioned concurrency](../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency) and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5)).
