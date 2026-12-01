@@ -3,10 +3,10 @@ module eventsalsa.dev/cqrs/persistence/postgres
 go 1.27.4
 
 require (
-	eventsalsa.dev/cqrs v0.0.1
-	eventsalsa.dev/cqrs/persistence v0.0.1
-	eventsalsa.dev/snapshot v0.0.2
-	eventsalsa.dev/store v0.5.0
+	eventsalsa.dev/cqrs v0.0.2
+	eventsalsa.dev/cqrs/persistence v0.0.2
+	eventsalsa.dev/snapshot v0.0.3
+	eventsalsa.dev/store v0.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 )
@@ -61,8 +61,6 @@ require (
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
-	go.opentelemetry.io/otel/sdk v1.47.0 // indirect
-	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
