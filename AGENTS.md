@@ -20,6 +20,9 @@ This document defines the architecture, conventions, cross-module development wo
 | `cqrs/persistence/postgres/` | `eventsalsa.dev/cqrs/persistence/postgres` — PostgreSQL `pgx/v5` tx scoping, `eventsalsa/store` `EventRepository`, inline projections, and causal event helpers | *(after `cqrs/persistence`)* |
 | `cqrs/examples/` | `eventsalsa.dev/cqrs/examples` — Internal runnable examples (non-published) | *(excluded)* |
 | `spectest/` | `eventsalsa.dev/spectest` — Zero-dependency `Given / When / Then` BDD test harness for pure `initial`, `evolve`, and `decide` functions | `spectest` |
+| `choreo/` | `eventsalsa.dev/choreo` — Pure-stdlib Event Storming trace recorder, canonicalizer, `diff`, interactive `viewer`, and `cmd/choreo` CLI | `choreo` |
+| `choreo/trace/` | `eventsalsa.dev/choreo/trace` — Non-intrusive test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` | *(after `choreo` v0.0.1)* |
+| `choreo/examples/` | `eventsalsa.dev/choreo/examples` — Internal runnable Ordering <-> Payments choreography example (non-published) | *(excluded)* |
 | `docs/` | Astro + Starlight site deployed to `https://eventsalsa.dev` via Cloudflare Workers (`?go-get=1` handler in `docs/worker/index.ts`) | *(excluded)* |
 
 Module-specific guidelines and historical plans remain inside `<component>/AGENTS.md` and `<component>/.agents/`.
@@ -28,8 +31,8 @@ Module-specific guidelines and historical plans remain inside `<component>/AGENT
 
 ## 2. Cross-Module Development (`go.work`) & Topological Release Order
 
-1. **No `replace` directives in published modules**: Published library `go.mod` files (`store`, `snapshot`, `consumer`, `encryption`, `encryption/kek/awskms`, `encryption/kek/gcpkms`, `cqrs`, `cqrs/persistence`, `cqrs/persistence/postgres`) must **never** carry relative `replace` directives. Only `encryption/examples/go.mod` and `cqrs/examples/go.mod` use local `replace` directives (`=> ../`).
-2. **Local & PR development via root `go.work`**: The committed root `go.work` links all 11 Go modules so edits in `store/`, `encryption/`, `cqrs/`, or `cqrs/persistence/` are immediately exercised by `snapshot/`, `consumer/`, `kek/*`, `cqrs/persistence/`, `cqrs/persistence/postgres/`, and `examples/` without temporary `replace` edits, while keeping `cqrs/` standalone.
+1. **No `replace` directives in published modules**: Published library `go.mod` files (`store`, `snapshot`, `consumer`, `encryption`, `encryption/kek/awskms`, `encryption/kek/gcpkms`, `cqrs`, `cqrs/persistence`, `cqrs/persistence/postgres`, `spectest`, `choreo`, `choreo/trace`) must **never** carry relative `replace` directives. Only `encryption/examples/go.mod`, `cqrs/examples/go.mod`, and `choreo/examples/go.mod` use local `replace` directives (`=> ../`).
+2. **Local & PR development via root `go.work`**: The committed root `go.work` links all monorepo Go modules so edits in upstream modules are immediately exercised by downstream dependents and examples without temporary `replace` edits, while keeping published modules standalone.
 3. **Topological Release Please workflow**:
    - When a change spans a dependency (`store` or `encryption`) and a downstream module (`consumer`, `snapshot`, `encryption/kek/awskms`, `encryption/kek/gcpkms`), **merge the leaf module's Release Please PR first** so GitHub creates its `<module>/vX.Y.Z` tag.
    - Then run `GOWORK=off go get <dep>@vX.Y.Z && GOWORK=off go mod tidy` inside the downstream module(s), push the dependency bump commit to `main`, and merge the downstream Release Please PR(s).
@@ -61,6 +64,7 @@ make check-consumer
 make check-encryption
 make check-cqrs
 make check-spectest
+make check-choreo
 ```
 
 Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` in `spectest/` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).

@@ -475,3 +475,5 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 Plain `command.Func` and `query.Func` handlers test directly with Go's standard `testing` package by passing fake repositories or in-memory readers.
 
 If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa/spectest`](../spectest/) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
+
+When running end-to-end integration tests across multiple handlers or bounded contexts, [`eventsalsa/choreo`](../choreo/) wraps `cqrs`, `store`, and `consumer` without modifying domain code to render live Event Storming maps and PR choreography diffs.
