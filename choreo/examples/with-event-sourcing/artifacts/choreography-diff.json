@@ -6,7 +6,7 @@
   "nodes": [
     {
       "metadata": {
-        "commandId": "8691faf0-96ab-42c7-a790-5db9450c6336",
+        "commandId": "ab24bed1-aac9-454d-9f1c-22e814cd66ab",
         "entrypoint": "POST /orders/{id}/items"
       },
       "id": "ordering:command:AddOrderItem:declined-payment:",
@@ -23,7 +23,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order",
         "streamVersion": 2
       },
@@ -41,7 +41,7 @@
     {
       "metadata": {
         "eventType": "OrderItemAdded",
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order"
       },
       "id": "ordering:command:AddOrderItem:declined-payment:/ordering:event:OrderItemAdded:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -59,7 +59,7 @@
     },
     {
       "metadata": {
-        "commandId": "559fb181-ce08-4c5a-8e73-b2ad1626d94d",
+        "commandId": "0c9d1795-15dc-44ec-857d-8e035deb250d",
         "entrypoint": "POST /orders/{id}/items"
       },
       "id": "ordering:command:AddOrderItem:happy-order:",
@@ -76,7 +76,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order",
         "streamVersion": 2
       },
@@ -94,7 +94,7 @@
     {
       "metadata": {
         "eventType": "OrderItemAdded",
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order"
       },
       "id": "ordering:command:AddOrderItem:happy-order:/ordering:event:OrderItemAdded:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -112,7 +112,7 @@
     },
     {
       "metadata": {
-        "commandId": "977f5c75-44d3-4372-9865-ee30ca34b2c1",
+        "commandId": "c63f98e3-44c8-4262-bfee-ef87a77a70ce",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:declined-payment:",
@@ -129,7 +129,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -147,7 +147,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:declined-payment:/ordering:event:OrderCreated:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -165,7 +165,7 @@
     },
     {
       "metadata": {
-        "commandId": "c0ff94d4-a2c7-4403-9b3a-4573cad24be7",
+        "commandId": "54f14175-43f7-442b-9369-93a7d49ec0f9",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:empty-order-rejected:",
@@ -182,7 +182,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-3f10ca9b",
+        "streamID": "ord-687989cd",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -200,7 +200,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-3f10ca9b",
+        "streamID": "ord-687989cd",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:empty-order-rejected:/ordering:event:OrderCreated:empty-order-rejected:/ordering:projection:ordering_order_summaries:empty-order-rejected:",
@@ -218,7 +218,7 @@
     },
     {
       "metadata": {
-        "commandId": "b78500c4-9f34-40b0-a0a5-f20c2a034324",
+        "commandId": "fa9463a5-24fd-4537-9750-6f83b9951027",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:happy-order:",
@@ -235,7 +235,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -253,7 +253,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:happy-order:/ordering:event:OrderCreated:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -271,7 +271,7 @@
     },
     {
       "metadata": {
-        "commandId": "67789c5a-9edc-452c-9a4e-196151827187",
+        "commandId": "1b7eb8d9-bc74-4291-bd12-38619e184bb2",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:",
@@ -288,7 +288,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order",
         "streamVersion": 3
       },
@@ -304,13 +304,13 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
       "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
       "kind": "boundary",
-      "name": "OrderPlaced v1",
+      "name": "OrderPlaced Outbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_placed.v1",
       "mapping": "domain.OrderPlaced -\u003e ordering.integration.order_placed.v1 (Protobuf)",
@@ -319,13 +319,28 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
+      "traceId": "trace-6",
+      "flowKey": "declined-payment",
+      "bc": "ordering",
+      "kind": "boundary",
+      "name": "OrderPlaced v1",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "ordering.integration.order_placed.v1",
+      "mapping": "Published integration contract v1",
+      "boundaryRole": "integration-event",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "payments",
       "kind": "boundary",
-      "name": "OrderPlaced v1",
+      "name": "OrderPlaced Inbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_placed.v1",
       "mapping": "ordering.integration.order_placed.v1 -\u003e payments.CollectPayment",
@@ -334,8 +349,8 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "payments",
@@ -347,10 +362,10 @@
     },
     {
       "metadata": {
-        "commandId": "a0dc198c-3b63-4a79-9448-eeae6de69378"
+        "commandId": "1ebb0bce-678a-4bef-a09f-ab88eb9d8cae"
       },
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "payments",
@@ -363,12 +378,12 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Payment",
         "streamVersion": 1
       },
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "payments",
@@ -379,13 +394,13 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "payments",
       "kind": "boundary",
-      "name": "PaymentDeclined v1",
+      "name": "PaymentDeclined Outbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "payments.integration.payment_declined.v1",
       "mapping": "domain.PaymentDeclined -\u003e payments.integration.payment_declined.v1 (Protobuf)",
@@ -394,13 +409,28 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
+      "traceId": "trace-6",
+      "flowKey": "declined-payment",
+      "bc": "payments",
+      "kind": "boundary",
+      "name": "PaymentDeclined v1",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "payments.integration.payment_declined.v1",
+      "mapping": "Published integration contract v1",
+      "boundaryRole": "integration-event",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
       "kind": "boundary",
-      "name": "PaymentDeclined v1",
+      "name": "PaymentDeclined Inbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "payments.integration.payment_declined.v1",
       "mapping": "payments.integration.payment_declined.v1 -\u003e ordering.CancelOrder",
@@ -409,8 +439,8 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
@@ -422,10 +452,10 @@
     },
     {
       "metadata": {
-        "commandId": "11819928-9a45-472b-a2ac-9fc84e015dbe"
+        "commandId": "4a8ab3ac-1001-41fd-a328-a3b09ec4b618"
       },
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
@@ -438,12 +468,12 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order",
         "streamVersion": 4
       },
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
@@ -454,8 +484,23 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20v1:declined-payment:ordering.integration.order_canceled.v1",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "traceId": "trace-6",
+      "flowKey": "declined-payment",
+      "bc": "ordering",
+      "kind": "boundary",
+      "name": "OrderCanceled Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "ordering.integration.order_canceled.v1",
+      "mapping": "domain.OrderCanceled -\u003e ordering.integration.order_canceled.v1 (Protobuf)",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1/ordering:boundary:OrderCanceled%20v1:declined-payment:ordering.integration.order_canceled.v1",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
@@ -463,7 +508,7 @@
       "name": "OrderCanceled v1",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_canceled.v1",
-      "mapping": "domain.OrderCanceled -\u003e ordering.integration.order_canceled.v1 (Protobuf)",
+      "mapping": "Published integration contract v1",
       "boundaryRole": "integration-event",
       "outcome": "succeeded",
       "status": "unchanged"
@@ -471,11 +516,11 @@
     {
       "metadata": {
         "eventType": "OrderCanceled",
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order"
       },
-      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
-      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
+      "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
       "traceId": "trace-6",
       "flowKey": "declined-payment",
       "bc": "ordering",
@@ -490,7 +535,7 @@
     {
       "metadata": {
         "eventType": "OrderPlaced",
-        "streamID": "ord-e24dc073",
+        "streamID": "ord-3ff050bf",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -508,7 +553,7 @@
     },
     {
       "metadata": {
-        "commandId": "34c80c8e-7660-49ff-8044-80b55960cb36",
+        "commandId": "94dec297-15fd-4454-9b31-1f887efc6594",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:empty-order-rejected:",
@@ -525,7 +570,7 @@
     },
     {
       "metadata": {
-        "commandId": "e286fc72-aebb-4511-97d8-58430ae20bf3",
+        "commandId": "e9a5f288-65ac-4bea-8460-da8b3e837a99",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:happy-order:",
@@ -542,7 +587,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order",
         "streamVersion": 3
       },
@@ -558,13 +603,13 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1",
       "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
       "kind": "boundary",
-      "name": "OrderPlaced v1",
+      "name": "OrderPlaced Outbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_placed.v1",
       "mapping": "domain.OrderPlaced -\u003e ordering.integration.order_placed.v1 (Protobuf)",
@@ -573,13 +618,28 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1",
+      "traceId": "trace-8",
+      "flowKey": "happy-order",
+      "bc": "ordering",
+      "kind": "boundary",
+      "name": "OrderPlaced v1",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "ordering.integration.order_placed.v1",
+      "mapping": "Published integration contract v1",
+      "boundaryRole": "integration-event",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "payments",
       "kind": "boundary",
-      "name": "OrderPlaced v1",
+      "name": "OrderPlaced Inbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_placed.v1",
       "mapping": "ordering.integration.order_placed.v1 -\u003e payments.CollectPayment",
@@ -588,8 +648,8 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "payments",
@@ -601,10 +661,10 @@
     },
     {
       "metadata": {
-        "commandId": "d8be6ace-880e-4091-a70b-b1f6e927fb81"
+        "commandId": "3e774eaa-d80a-4d15-b15d-785a7926b0ab"
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "payments",
@@ -617,12 +677,12 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Payment",
         "streamVersion": 1
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "payments",
@@ -633,13 +693,13 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "payments",
       "kind": "boundary",
-      "name": "PaymentCaptured v1",
+      "name": "PaymentCaptured Outbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "payments.integration.payment_captured.v1",
       "mapping": "domain.PaymentCaptured -\u003e payments.integration.payment_captured.v1 (Protobuf)",
@@ -648,13 +708,28 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1",
+      "traceId": "trace-8",
+      "flowKey": "happy-order",
+      "bc": "payments",
+      "kind": "boundary",
+      "name": "PaymentCaptured v1",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "payments.integration.payment_captured.v1",
+      "mapping": "Published integration contract v1",
+      "boundaryRole": "integration-event",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
       "kind": "boundary",
-      "name": "PaymentCaptured v1",
+      "name": "PaymentCaptured Inbound ACL",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "payments.integration.payment_captured.v1",
       "mapping": "payments.integration.payment_captured.v1 -\u003e ordering.ConfirmOrder",
@@ -663,8 +738,8 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -676,10 +751,10 @@
     },
     {
       "metadata": {
-        "commandId": "9243b7f4-34bd-49ee-9ac0-bfb05d03eb99"
+        "commandId": "578d9eb2-ae13-4b60-8245-3d7bc1c3585d"
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -692,12 +767,12 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order",
         "streamVersion": 4
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -708,8 +783,23 @@
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20v1:happy-order:ordering.integration.order_confirmed.v1",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "traceId": "trace-8",
+      "flowKey": "happy-order",
+      "bc": "ordering",
+      "kind": "boundary",
+      "name": "OrderConfirmed Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "ordering.integration.order_confirmed.v1",
+      "mapping": "domain.OrderConfirmed -\u003e ordering.integration.order_confirmed.v1 (Protobuf)",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1/ordering:boundary:OrderConfirmed%20v1:happy-order:ordering.integration.order_confirmed.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -717,14 +807,14 @@
       "name": "OrderConfirmed v1",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.order_confirmed.v1",
-      "mapping": "domain.OrderConfirmed -\u003e ordering.integration.order_confirmed.v1 (Protobuf)",
+      "mapping": "Published integration contract v1",
       "boundaryRole": "integration-event",
       "outcome": "succeeded",
       "status": "unchanged"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -736,10 +826,10 @@
     },
     {
       "metadata": {
-        "commandId": "677eabe2-08d4-480b-9f74-0732d37ff64c"
+        "commandId": "97ae6fcc-ca71-4964-ae00-89a858038b85"
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -752,12 +842,12 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order",
         "streamVersion": 5
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -768,8 +858,23 @@
       "status": "added"
     },
     {
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20v1:happy-order:ordering.integration.fulfillment_requested.v1",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "traceId": "trace-8",
+      "flowKey": "happy-order",
+      "bc": "ordering",
+      "kind": "boundary",
+      "name": "FulfillmentRequested Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "contract": "ordering.integration.fulfillment_requested.v1",
+      "mapping": "domain.FulfillmentRequested -\u003e ordering.integration.fulfillment_requested.v1 (Protobuf)",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "added"
+    },
+    {
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1/ordering:boundary:FulfillmentRequested%20v1:happy-order:ordering.integration.fulfillment_requested.v1",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -777,7 +882,7 @@
       "name": "FulfillmentRequested v1",
       "timestamp": "1970-01-01T00:00:00.000Z",
       "contract": "ordering.integration.fulfillment_requested.v1",
-      "mapping": "domain.FulfillmentRequested -\u003e ordering.integration.fulfillment_requested.v1 (Protobuf)",
+      "mapping": "Published integration contract v1",
       "boundaryRole": "integration-event",
       "outcome": "succeeded",
       "status": "added"
@@ -785,11 +890,11 @@
     {
       "metadata": {
         "eventType": "FulfillmentRequested",
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order"
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -804,11 +909,11 @@
     {
       "metadata": {
         "eventType": "OrderConfirmed",
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order"
       },
-      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
-      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
+      "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
       "traceId": "trace-8",
       "flowKey": "happy-order",
       "bc": "ordering",
@@ -823,7 +928,7 @@
     {
       "metadata": {
         "eventType": "OrderPlaced",
-        "streamID": "ord-52980ec0",
+        "streamID": "ord-688bf797",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -909,7 +1014,7 @@
     },
     {
       "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
@@ -920,68 +1025,86 @@
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20v1:declined-payment:ordering.integration.order_canceled.v1",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
       "traceId": "trace-6",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
-      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "traceId": "trace-6",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1",
+      "traceId": "trace-6",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
+      "traceId": "trace-6",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1",
+      "to": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:boundary:OrderCanceled%20Outbound%20ACL:declined-payment:ordering.integration.order_canceled.v1/ordering:boundary:OrderCanceled%20v1:declined-payment:ordering.integration.order_canceled.v1",
       "traceId": "trace-6",
       "status": "unchanged"
     },
@@ -993,7 +1116,7 @@
     },
     {
       "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
@@ -1004,98 +1127,122 @@
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20v1:happy-order:ordering.integration.order_confirmed.v1",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "traceId": "trace-8",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1",
+      "traceId": "trace-8",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
       "traceId": "trace-8",
       "status": "added"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
       "traceId": "trace-8",
       "status": "unchanged"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:boundary:OrderConfirmed%20Outbound%20ACL:happy-order:ordering.integration.order_confirmed.v1/ordering:boundary:OrderConfirmed%20v1:happy-order:ordering.integration.order_confirmed.v1",
+      "traceId": "trace-8",
+      "status": "unchanged"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
       "traceId": "trace-8",
       "status": "added"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
       "traceId": "trace-8",
       "status": "added"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20v1:happy-order:ordering.integration.fulfillment_requested.v1",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1",
       "traceId": "trace-8",
       "status": "added"
     },
     {
-      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
-      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
+      "traceId": "trace-8",
+      "status": "added"
+    },
+    {
+      "from": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1",
+      "to": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:boundary:FulfillmentRequested%20Outbound%20ACL:happy-order:ordering.integration.fulfillment_requested.v1/ordering:boundary:FulfillmentRequested%20v1:happy-order:ordering.integration.fulfillment_requested.v1",
       "traceId": "trace-8",
       "status": "added"
     }
@@ -1141,7 +1288,7 @@
       "added": 0,
       "removed": 0,
       "changed": 0,
-      "unchanged": 15
+      "unchanged": 18
     },
     {
       "traceId": "trace-4",
@@ -1208,20 +1355,20 @@
       "name": "PlaceOrder",
       "outcome": "succeeded",
       "status": "changed",
-      "added": 5,
+      "added": 6,
       "removed": 0,
       "changed": 0,
-      "unchanged": 15
+      "unchanged": 18
     }
   ],
   "summary": {
-    "addedNodes": 9,
+    "addedNodes": 10,
     "removedNodes": 0,
     "changedNodes": 0,
-    "unchangedNodes": 42,
-    "addedEdges": 7,
+    "unchangedNodes": 48,
+    "addedEdges": 8,
     "removedEdges": 0,
-    "changedContracts": 1,
+    "changedContracts": 2,
     "removedContracts": 0,
     "touchedFlows": 3
   }

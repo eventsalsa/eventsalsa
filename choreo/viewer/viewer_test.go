@@ -33,13 +33,13 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 		t.Fatalf("RenderSnapshot bundled: %v", err)
 	}
 	bundledStr := string(bundled)
-	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") {
-		t.Fatal("bundled viewer output missing embedded Cytoscape or sticky ACL layout helpers")
+	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) {
+		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, or sticky ACL helpers")
 	}
 	if strings.Contains(bundledStr, "cdn.jsdelivr.net") {
 		t.Fatal("bundled viewer must not emit external CDN URLs")
 	}
-	for _, forbidden := range []string{`"endpoint"`, "SUCCEEDED", "Bridge Labels", "ACL Boundary"} {
+	for _, forbidden := range []string{`"endpoint"`, "SUCCEEDED", "Bridge Labels", "ACL Boundary", `id="mode-badge"`} {
 		if strings.Contains(bundledStr, forbidden) {
 			t.Fatalf("viewer output must not contain removed label %q", forbidden)
 		}

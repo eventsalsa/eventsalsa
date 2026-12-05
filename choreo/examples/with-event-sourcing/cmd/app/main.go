@@ -245,7 +245,7 @@ func isPostBaselineStep(n *choreo.RawNode) bool {
 		return true
 	}
 	switch n.Name {
-	case "FulfillmentPolicy", "RequestFulfillment", "FulfillmentRequested", "FulfillmentRequested v1":
+	case "FulfillmentPolicy", "RequestFulfillment", "FulfillmentRequested", "FulfillmentRequested Outbound ACL", "FulfillmentRequested v1":
 		return true
 	default:
 		return false
