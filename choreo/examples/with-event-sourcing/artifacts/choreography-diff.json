@@ -6,7 +6,7 @@
   "nodes": [
     {
       "metadata": {
-        "commandId": "1313019f-1acf-49ef-a16d-e9b15e5425a2",
+        "commandId": "5fc2853e-d261-426f-afe7-b132be44d061",
         "entrypoint": "POST /orders/{id}/items"
       },
       "id": "ordering:command:AddOrderItem:declined-payment:",
@@ -23,7 +23,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order",
         "streamVersion": 2
       },
@@ -41,7 +41,7 @@
     {
       "metadata": {
         "eventType": "OrderItemAdded",
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order"
       },
       "id": "ordering:command:AddOrderItem:declined-payment:/ordering:event:OrderItemAdded:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -59,7 +59,7 @@
     },
     {
       "metadata": {
-        "commandId": "ee7a165d-5297-455e-b47d-b53218f58641",
+        "commandId": "864e7f33-b805-48c8-bf64-316c68983ec6",
         "entrypoint": "POST /orders/{id}/items"
       },
       "id": "ordering:command:AddOrderItem:happy-order:",
@@ -76,7 +76,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order",
         "streamVersion": 2
       },
@@ -94,7 +94,7 @@
     {
       "metadata": {
         "eventType": "OrderItemAdded",
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order"
       },
       "id": "ordering:command:AddOrderItem:happy-order:/ordering:event:OrderItemAdded:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -112,7 +112,7 @@
     },
     {
       "metadata": {
-        "commandId": "f47234cc-7971-4348-aa8d-2ef4bd78291a",
+        "commandId": "547c03c3-904e-4b66-9a20-4e4ac2767bf6",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:declined-payment:",
@@ -129,7 +129,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -147,7 +147,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:declined-payment:/ordering:event:OrderCreated:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -165,7 +165,7 @@
     },
     {
       "metadata": {
-        "commandId": "0e2f5542-239b-412f-b661-a4d4504ed167",
+        "commandId": "19fbb3d4-68a5-411f-a751-4c20fe1f3f35",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:empty-order-rejected:",
@@ -182,7 +182,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-2256d405",
+        "streamID": "ord-41f79bbc",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -200,7 +200,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-2256d405",
+        "streamID": "ord-41f79bbc",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:empty-order-rejected:/ordering:event:OrderCreated:empty-order-rejected:/ordering:projection:ordering_order_summaries:empty-order-rejected:",
@@ -218,7 +218,7 @@
     },
     {
       "metadata": {
-        "commandId": "1cc70a06-81e7-4ae8-aa29-0fe38329f420",
+        "commandId": "30ee1b56-4e7d-4ef2-ad0f-64276e85fa32",
         "entrypoint": "POST /orders"
       },
       "id": "ordering:command:CreateOrder:happy-order:",
@@ -235,7 +235,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order",
         "streamVersion": 1
       },
@@ -253,7 +253,7 @@
     {
       "metadata": {
         "eventType": "OrderCreated",
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order"
       },
       "id": "ordering:command:CreateOrder:happy-order:/ordering:event:OrderCreated:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -271,7 +271,7 @@
     },
     {
       "metadata": {
-        "commandId": "62788b8c-f725-46ca-997a-77983b0912c3",
+        "commandId": "1f7ee494-ff9f-4a18-b3cc-c9cf9a4c5c31",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:",
@@ -288,7 +288,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order",
         "streamVersion": 3
       },
@@ -362,7 +362,7 @@
     },
     {
       "metadata": {
-        "commandId": "4b42eb52-69d5-4f80-9806-2a8a564e32b1"
+        "commandId": "6edfc6fc-4a87-4ea7-9ead-b4cfcbcacc5e"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:",
       "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:",
@@ -378,7 +378,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Payment",
         "streamVersion": 1
       },
@@ -452,7 +452,7 @@
     },
     {
       "metadata": {
-        "commandId": "901e6d54-2d97-4efe-8b94-b744a47df58c"
+        "commandId": "47b63a0a-02d3-4123-8777-3feb2b298bd3"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:",
       "parentId": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:",
@@ -468,7 +468,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order",
         "streamVersion": 4
       },
@@ -516,7 +516,7 @@
     {
       "metadata": {
         "eventType": "OrderCanceled",
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:boundary:OrderPlaced%20Outbound%20ACL:declined-payment:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:declined-payment:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:declined-payment:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:declined-payment:/payments:command:CollectPayment:declined-payment:/payments:event:PaymentDeclined:declined-payment:/payments:boundary:PaymentDeclined%20Outbound%20ACL:declined-payment:payments.integration.payment_declined.v1/payments:boundary:PaymentDeclined%20v1:declined-payment:payments.integration.payment_declined.v1/ordering:boundary:PaymentDeclined%20Inbound%20ACL:declined-payment:payments.integration.payment_declined.v1/ordering:policy:PaymentPolicy:declined-payment:/ordering:command:CancelOrder:declined-payment:/ordering:event:OrderCanceled:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -535,7 +535,7 @@
     {
       "metadata": {
         "eventType": "OrderPlaced",
-        "streamID": "ord-e1d2709d",
+        "streamID": "ord-f24fb7de",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:declined-payment:/ordering:event:OrderPlaced:declined-payment:/ordering:projection:ordering_order_summaries:declined-payment:",
@@ -553,7 +553,7 @@
     },
     {
       "metadata": {
-        "commandId": "4a65e931-fae4-4233-9dbd-f691f1d4513a",
+        "commandId": "027f0597-615a-4462-a184-e20e7704e087",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:empty-order-rejected:",
@@ -570,7 +570,7 @@
     },
     {
       "metadata": {
-        "commandId": "25713fba-e7d1-4b61-b02b-2a4d0e4fc335",
+        "commandId": "d7504f94-9135-4bde-931e-ea82a93bc1ea",
         "entrypoint": "POST /orders/{id}/place"
       },
       "id": "ordering:command:PlaceOrder:happy-order:",
@@ -587,7 +587,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order",
         "streamVersion": 3
       },
@@ -661,7 +661,7 @@
     },
     {
       "metadata": {
-        "commandId": "ba7bc112-006e-433c-9f44-3cbf48742053"
+        "commandId": "8ae0b54b-e891-4608-9cf5-3cd1aed0dafa"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:",
       "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:",
@@ -677,7 +677,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Payment",
         "streamVersion": 1
       },
@@ -751,7 +751,7 @@
     },
     {
       "metadata": {
-        "commandId": "7e105f55-418c-402c-bf9d-da32c4b067db"
+        "commandId": "8689e7c6-5d18-4d68-aacd-cc82639b1cd2"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:",
       "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:",
@@ -767,7 +767,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order",
         "streamVersion": 4
       },
@@ -826,7 +826,7 @@
     },
     {
       "metadata": {
-        "commandId": "b469c3e7-6f52-46c4-ab3c-07775946a1d5"
+        "commandId": "a509bcce-2ef4-41fa-9744-0fa096d990b3"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:",
       "parentId": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:",
@@ -842,7 +842,7 @@
     {
       "metadata": {
         "eventVersion": 1,
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order",
         "streamVersion": 5
       },
@@ -890,7 +890,7 @@
     {
       "metadata": {
         "eventType": "FulfillmentRequested",
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:policy:FulfillmentPolicy:happy-order:/ordering:command:RequestFulfillment:happy-order:/ordering:event:FulfillmentRequested:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -909,7 +909,7 @@
     {
       "metadata": {
         "eventType": "OrderConfirmed",
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:boundary:OrderPlaced%20Outbound%20ACL:happy-order:ordering.integration.order_placed.v1/ordering:boundary:OrderPlaced%20v1:happy-order:ordering.integration.order_placed.v1/payments:boundary:OrderPlaced%20Inbound%20ACL:happy-order:ordering.integration.order_placed.v1/payments:policy:CollectionPolicy:happy-order:/payments:command:CollectPayment:happy-order:/payments:event:PaymentCaptured:happy-order:/payments:boundary:PaymentCaptured%20Outbound%20ACL:happy-order:payments.integration.payment_captured.v1/payments:boundary:PaymentCaptured%20v1:happy-order:payments.integration.payment_captured.v1/ordering:boundary:PaymentCaptured%20Inbound%20ACL:happy-order:payments.integration.payment_captured.v1/ordering:policy:PaymentPolicy:happy-order:/ordering:command:ConfirmOrder:happy-order:/ordering:event:OrderConfirmed:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
@@ -928,7 +928,7 @@
     {
       "metadata": {
         "eventType": "OrderPlaced",
-        "streamID": "ord-ac8b7153",
+        "streamID": "ord-07ee4e9e",
         "streamType": "Order"
       },
       "id": "ordering:command:PlaceOrder:happy-order:/ordering:event:OrderPlaced:happy-order:/ordering:projection:ordering_order_summaries:happy-order:",
