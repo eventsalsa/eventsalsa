@@ -1,9 +1,9 @@
-GO_MODULES := store snapshot consumer encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest
-SECURITY_MODULES := $(filter-out encryption/examples cqrs/examples,$(GO_MODULES))
-INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres
+GO_MODULES := store snapshot consumer encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples
+SECURITY_MODULES := $(filter-out encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
+INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres choreo/trace choreo/examples
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
-	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest
+	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo
 
 help: ## Show available targets
 	@echo 'Usage: make [target]'
@@ -75,6 +75,8 @@ gosec: ## Run gosec across all published Go modules
 			extra="-exclude-dir=examples -exclude-dir=persistence"; \
 		elif [ "$$mod" = "cqrs/persistence" ]; then \
 			extra="-exclude-dir=postgres"; \
+		elif [ "$$mod" = "choreo" ]; then \
+			extra="-exclude-dir=trace -exclude-dir=examples"; \
 		fi; \
 		(cd "$$mod" && gosec $$extra -fmt sarif -out "$$tmp" ./...) || { rm -f "$$tmp"; exit 1; }; \
 		rm -f "$$tmp"; \
@@ -109,3 +111,6 @@ check-cqrs: ## Run full Go check suite for cqrs
 
 check-spectest: ## Run full Go check suite for spectest
 	$(MAKE) -C spectest check
+
+check-choreo: ## Run full Go check suite for choreo, choreo/trace, and choreo/examples
+	$(MAKE) -C choreo check

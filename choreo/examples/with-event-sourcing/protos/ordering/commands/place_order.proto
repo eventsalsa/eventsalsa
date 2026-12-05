@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/commands;commands";
+
+// PlaceOrder finalizes draft items and submits the order for payment collection.
+message PlaceOrder {
+  string order_id = 1;
+}

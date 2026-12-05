@@ -80,6 +80,14 @@ jobs:
               - 'cqrs/examples/**'
             spectest:
               - 'spectest/**'
+            choreo:
+              - 'choreo/**'
+              - '!choreo/trace/**'
+              - '!choreo/examples/**'
+            choreo_trace:
+              - 'choreo/trace/**'
+            choreo_examples:
+              - 'choreo/examples/**'
             docs:
               - 'docs/**'
               - '.release-please-manifest.json'
@@ -105,6 +113,9 @@ jobs:
           CQRS_PERSISTENCE_POSTGRES_CHANGED: ${{ steps.filter.outputs.cqrs_persistence_postgres }}
           CQRS_EXAMPLES_CHANGED: ${{ steps.filter.outputs.cqrs_examples }}
           SPECTEST_CHANGED: ${{ steps.filter.outputs.spectest }}
+          CHOREO_CHANGED: ${{ steps.filter.outputs.choreo }}
+          CHOREO_TRACE_CHANGED: ${{ steps.filter.outputs.choreo_trace }}
+          CHOREO_EXAMPLES_CHANGED: ${{ steps.filter.outputs.choreo_examples }}
         run: |
           all_modules='[
             {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":""},
@@ -118,7 +129,10 @@ jobs:
             {"key":"cqrs_persistence","dir":"cqrs/persistence","integration":false,"published":true,"gosec_name":"cqrs-persistence","gosec_args":"-exclude-dir=postgres"},
             {"key":"cqrs_persistence_postgres","dir":"cqrs/persistence/postgres","integration":true,"published":true,"gosec_name":"cqrs-persistence-postgres","gosec_args":""},
             {"key":"cqrs_examples","dir":"cqrs/examples","integration":false,"published":false,"gosec_name":"cqrs-examples","gosec_args":""},
-            {"key":"spectest","dir":"spectest","integration":false,"published":true,"gosec_name":"spectest","gosec_args":""}
+            {"key":"spectest","dir":"spectest","integration":false,"published":true,"gosec_name":"spectest","gosec_args":""},
+            {"key":"choreo","dir":"choreo","integration":false,"published":true,"gosec_name":"choreo","gosec_args":"-exclude-dir=trace -exclude-dir=examples"},
+            {"key":"choreo_trace","dir":"choreo/trace","integration":true,"published":true,"gosec_name":"choreo-trace","gosec_args":""},
+            {"key":"choreo_examples","dir":"choreo/examples","integration":true,"published":false,"gosec_name":"choreo-examples","gosec_args":""}
           ]'
           root_changed="false"
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$ROOT_SHARED" = "true" ] || { [ "$TARGET" = "ci" ] && [ "$ROOT_CI" = "true" ]; } || { [ "$TARGET" = "security" ] && [ "$ROOT_SECURITY" = "true" ]; }; then
@@ -137,7 +151,10 @@ jobs:
               --arg cqrs_persistence "$CQRS_PERSISTENCE_CHANGED" \
               --arg cqrs_persistence_postgres "$CQRS_PERSISTENCE_POSTGRES_CHANGED" \
               --arg cqrs_examples "$CQRS_EXAMPLES_CHANGED" \
-              --arg spectest "$SPECTEST_CHANGED" '
+              --arg spectest "$SPECTEST_CHANGED" \
+              --arg choreo "$CHOREO_CHANGED" \
+              --arg choreo_trace "$CHOREO_TRACE_CHANGED" \
+              --arg choreo_examples "$CHOREO_EXAMPLES_CHANGED" '
                 [ .[] | select(
                   (.key == "store" and $store == "true") or
                   (.key == "snapshot" and ($snapshot == "true" or $store == "true")) or
@@ -150,7 +167,10 @@ jobs:
                   (.key == "cqrs_persistence" and ($cqrs_persistence == "true" or $cqrs == "true")) or
                   (.key == "cqrs_persistence_postgres" and ($cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true")) or
                   (.key == "cqrs_examples" and ($cqrs_examples == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true" or $spectest == "true")) or
-                  (.key == "spectest" and $spectest == "true")
+                  (.key == "spectest" and $spectest == "true") or
+                  (.key == "choreo" and $choreo == "true") or
+                  (.key == "choreo_trace" and ($choreo_trace == "true" or $choreo == "true" or $consumer == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true")) or
+                  (.key == "choreo_examples" and ($choreo_examples == "true" or $choreo_trace == "true" or $choreo == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $consumer == "true" or $snapshot == "true" or $store == "true" or $spectest == "true"))
                 ) ]')
           fi
           if [ "$TARGET" = "security" ]; then
