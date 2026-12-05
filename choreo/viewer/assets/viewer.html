@@ -891,7 +891,7 @@
     for (const m of visibleMetas) {
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
-      const dotClass = (f.outcome === "rejected" || f.hasRejectedBranch) ? "flow-dot is-rejected" : "flow-dot";
+      const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
       const epHTML = m.entrypoint
         ? '<span class="flow-endpoint">' + escapeHtml(m.entrypoint) + '</span>'
         : "";
@@ -910,8 +910,6 @@
         let rightTag = '<span class="flow-steps">' + m.stepCount + ' steps</span>';
         if (f.outcome === "rejected") {
           rightTag = '<span class="flow-rejected">rejected</span>';
-        } else if (f.hasRejectedBranch) {
-          rightTag = '<span class="flow-rejected">incl. rejected</span>';
         }
         html +=
           '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
@@ -1780,12 +1778,78 @@
     return node.ancestors('[visualKind = "bc-group"]').some((p) => p.grabbed());
   }
 
+  function handleBcGroupDrag(bcNode) {
+    const children = bcNode.children();
+    if (!children || children.length === 0) return;
+    let bd = bcNode.scratch("_bcDrag");
+    const leadNode = (bd && children.getElementById(bd.leadId).length > 0)
+      ? children.getElementById(bd.leadId)
+      : children[0];
+    const cur = leadNode.position();
+    if (!bd) {
+      bd = {
+        leadId: leadNode.id(),
+        raw: { x: cur.x, y: cur.y },
+        lastWritten: { x: cur.x, y: cur.y }
+      };
+    }
+
+    const deltaX = cur.x - bd.lastWritten.x;
+    const deltaY = cur.y - bd.lastWritten.y;
+    if (deltaX === 0 && deltaY === 0) {
+      bcNode.scratch("_bcDrag", bd);
+      return;
+    }
+    bd.raw.x += deltaX;
+    bd.raw.y += deltaY;
+
+    let netMoved = true;
+    if (snapToGrid) {
+      const snapped = snapPointToGrid(bd.raw);
+      netMoved = snapped.x !== bd.lastWritten.x || snapped.y !== bd.lastWritten.y;
+      const adjX = snapped.x - cur.x;
+      const adjY = snapped.y - cur.y;
+      if (adjX !== 0 || adjY !== 0) {
+        syncingBoundaries = true;
+        try {
+          children.forEach((child) => {
+            const p = child.position();
+            child.position({ x: p.x + adjX, y: p.y + adjY });
+          });
+        } finally {
+          syncingBoundaries = false;
+        }
+      }
+      bd.lastWritten = { x: snapped.x, y: snapped.y };
+    } else {
+      bd.lastWritten = { x: cur.x, y: cur.y };
+    }
+    bcNode.scratch("_bcDrag", bd);
+
+    if (netMoved) {
+      const bcName = bcNode.data("bc");
+      if (bcName) syncAttachedAclsForBc(bcName);
+    }
+  }
+
   function attachBoundaryStickyListeners() {
     if (!cy) return;
 
     // Accumulate true un-snapped cursor travel from grab so grid/perimeter snapping never drops small incremental mouse moves.
     cy.on("grab", "node", (evt) => {
       const node = evt.target;
+      if (node.data("visualKind") === "bc-group") {
+        const children = node.children();
+        if (children.length > 0) {
+          const lp = children[0].position();
+          node.scratch("_bcDrag", {
+            leadId: children[0].id(),
+            raw: { x: lp.x, y: lp.y },
+            lastWritten: { x: lp.x, y: lp.y }
+          });
+        }
+        return;
+      }
       const p = node.position();
       node.scratch("_rawDragPos", { x: p.x, y: p.y });
       node.scratch("_lastWrittenPos", { x: p.x, y: p.y });
@@ -1795,7 +1859,17 @@
       if (syncingBoundaries) return;
       const node = evt.target;
       const vk = node.data("visualKind");
-      if (vk !== "bc-group" && isParentGroupGrabbed(node)) return;
+      if (vk === "bc-group") {
+        handleBcGroupDrag(node);
+        return;
+      }
+      if (isParentGroupGrabbed(node)) {
+        const parentBc = node.ancestors('[visualKind = "bc-group"]')[0];
+        if (parentBc && parentBc.length > 0) {
+          handleBcGroupDrag(parentBc);
+        }
+        return;
+      }
 
       const cur = node.position();
       const prev = node.scratch("_lastWrittenPos") || cur;
@@ -1840,7 +1914,7 @@
         return;
       }
 
-      if (snapToGrid && vk !== "bc-group") {
+      if (snapToGrid) {
         const snapped = snapPointToGrid(raw);
         syncingBoundaries = true;
         try {
@@ -1862,6 +1936,7 @@
       const vk = node.data("visualKind");
       node.removeScratch("_rawDragPos");
       node.removeScratch("_lastWrittenPos");
+      node.removeScratch("_bcDrag");
 
       if (vk === "bc-group") {
         if (!syncingBoundaries && snapToGrid) {
@@ -1924,6 +1999,7 @@
       if (syncingBoundaries) return;
       const node = evt.target;
       if (isPerimeterBoundaryNode(node) || node.data("visualKind") === "contract-boundary") return;
+      if (node.data("visualKind") === "bc-group" || isParentGroupGrabbed(node)) return;
       const bcName = node.data("bc");
       if (bcName) syncAttachedAclsForBc(bcName);
     });
