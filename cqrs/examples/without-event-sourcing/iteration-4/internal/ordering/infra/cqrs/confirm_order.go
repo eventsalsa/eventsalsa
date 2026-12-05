@@ -15,7 +15,8 @@ func NewConfirmOrderHandler(next command.Handler[domain.ConfirmOrder]) command.F
 			return ErrEmptyCommand
 		}
 		return next.Handle(ctx, domain.ConfirmOrder{
-			OrderID: cmd.GetOrderId(),
+			OrderID:         cmd.GetOrderId(),
+			PaidAmountCents: cmd.GetPaidAmountCents(),
 		})
 	}
 }

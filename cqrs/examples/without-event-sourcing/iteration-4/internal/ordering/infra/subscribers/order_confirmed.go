@@ -12,13 +12,16 @@ import (
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 )
 
-// NewOrderConfirmedSubscriber decodes internal OrderConfirmed messages and forwards them to handle.
+// NewOrderConfirmedSubscriber decodes internal OrderConfirmed messages, applies domain.FulfillmentPolicy,
+// and forwards the resulting command to dispatch.
 func NewOrderConfirmedSubscriber(
-	handle func(context.Context, domain.OrderConfirmed) error,
+	dispatch func(context.Context, any) error,
+	defaultCarrier string,
 ) (message.NoPublishHandlerFunc, error) {
-	if handle == nil {
-		return nil, errors.New("ordering subscribers: order confirmed handler cannot be nil")
+	if dispatch == nil {
+		return nil, errors.New("ordering subscribers: dispatch function cannot be nil")
 	}
+	policy := domain.FulfillmentPolicy{DefaultCarrier: defaultCarrier}
 	return func(msg *message.Message) error {
 		var ev domain.OrderConfirmed
 		if err := json.Unmarshal(msg.Payload, &ev); err != nil {
@@ -27,8 +30,11 @@ func NewOrderConfirmedSubscriber(
 		if strings.TrimSpace(ev.OrderID) == "" {
 			return markPermanent(ErrInvalidEvent)
 		}
-
+		cmd, ok := policy.PlanFulfillment(ev)
+		if !ok {
+			return nil
+		}
 		ctx := contextWithEventObservability(msg.Context(), msg)
-		return handle(ctx, ev)
+		return dispatch(ctx, cmd)
 	}, nil
 }

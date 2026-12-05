@@ -106,7 +106,8 @@ func (e *EventEncoder) routeEvent(
 		}, nil
 	case domain.OrderConfirmed:
 		return e.Topics.OrderConfirmedDomain, e.Topics.OrderConfirmedPublic, &orderingevents.OrderConfirmed{
-			OrderId: d.OrderID,
+			OrderId:         d.OrderID,
+			PaidAmountCents: d.PaidAmountCents,
 		}, nil
 	case domain.OrderCanceled:
 		return e.Topics.OrderCanceledDomain, e.Topics.OrderCanceledPublic, &orderingevents.OrderCanceled{

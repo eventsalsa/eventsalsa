@@ -1,7 +1,6 @@
 package messaging
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -10,72 +9,95 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/subscribers"
 )
 
-// Handlers binds Ordering's application policy callbacks without exposing transport details.
-type Handlers struct {
-	OnPaymentCaptured func(context.Context, domain.CapturedPayment) error
-	OnPaymentDeclined func(context.Context, domain.DeclinedPayment) error
-	OnOrderConfirmed  func(context.Context, domain.OrderConfirmed) error
-}
-
-// Config declares Ordering's dedicated event topics and SQL outbox polling interval.
+// Config declares Ordering's dedicated event topics, fulfillment carrier default, and outbox polling.
 type Config struct {
 	Logger                    watermill.LoggerAdapter
 	PaymentCapturedTopic      string
 	PaymentDeclinedTopic      string
 	OrderConfirmedDomainTopic string
+	DefaultCarrier            string
 	PollInterval              time.Duration
 }
 
-// RegisterRoutes attaches Ordering's PostgreSQL outbox forwarder and typed event subscribers onto router.
+// RegisterRoutes attaches Ordering's PostgreSQL outbox forwarder and event subscribers onto router.
 func RegisterRoutes(
 	router *message.Router,
 	pool *pgxpool.Pool,
 	pub message.Publisher,
 	sub message.Subscriber,
-	handlers Handlers,
-	cfg Config,
+	bus *command.Bus,
+	cfg *Config,
 ) error {
-	if router == nil || pool == nil || pub == nil || sub == nil {
+	if err := validateRoutesArgs(router, pool, pub, sub, bus, cfg); err != nil {
+		return err
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = watermill.NopLogger{}
+	}
+
+	if err := registerOutboxForwarder(router, pool, pub, cfg.PollInterval, logger); err != nil {
+		return err
+	}
+	return registerSubscribers(router, sub, bus, cfg)
+}
+
+func validateRoutesArgs(
+	router *message.Router,
+	pool *pgxpool.Pool,
+	pub message.Publisher,
+	sub message.Subscriber,
+	bus *command.Bus,
+	cfg *Config,
+) error {
+	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil || cfg == nil {
 		return errors.New("ordering messaging: dependencies cannot be nil")
 	}
 	if cfg.PaymentCapturedTopic == "" || cfg.PaymentDeclinedTopic == "" || cfg.OrderConfirmedDomainTopic == "" {
 		return errors.New("ordering messaging: subscription topics cannot be empty")
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = watermill.NopLogger{}
-	}
+	return nil
+}
 
-	sqlSub, err := persistence.NewOutboxSubscriber(pool, cfg.PollInterval, cfg.Logger)
+func registerOutboxForwarder(
+	router *message.Router,
+	pool *pgxpool.Pool,
+	pub message.Publisher,
+	pollInterval time.Duration,
+	logger watermill.LoggerAdapter,
+) error {
+	sqlSub, err := persistence.NewOutboxSubscriber(pool, pollInterval, logger)
 	if err != nil {
 		return err
 	}
-	if _, fwdErr := forwarder.NewForwarder(
+	_, err = forwarder.NewForwarder(
 		sqlSub,
 		pub,
-		cfg.Logger,
+		logger,
 		forwarder.Config{
 			ForwarderTopic: persistence.OutboxTopic,
 			HandlerName:    "ordering_outbox_forwarder",
 			Router:         router,
 		},
-	); fwdErr != nil {
-		return fwdErr
-	}
+	)
+	return err
+}
 
-	capturedSub, err := subscribers.NewPaymentCapturedSubscriber(handlers.OnPaymentCaptured)
+func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus, cfg *Config) error {
+	capturedSub, err := subscribers.NewPaymentCapturedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
 	}
-	declinedSub, err := subscribers.NewPaymentDeclinedSubscriber(handlers.OnPaymentDeclined)
+	declinedSub, err := subscribers.NewPaymentDeclinedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
 	}
-	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(handlers.OnOrderConfirmed)
+	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch, cfg.DefaultCarrier)
 	if err != nil {
 		return err
 	}

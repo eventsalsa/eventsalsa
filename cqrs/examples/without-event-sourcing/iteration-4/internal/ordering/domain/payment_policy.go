@@ -16,24 +16,18 @@ type DeclinedPayment struct {
 	Reason    string
 }
 
-// PaymentPolicy determines how Ordering reacts to payment settlement facts.
+// PaymentPolicy translates payment outcome facts into Ordering commands.
 type PaymentPolicy struct{}
 
-// DecideOnCapture confirms an order when captured funds cover its total,
-// or cancels it if the captured amount falls short.
-//
-//nolint:gocritic // hugeParam: value copy keeps pure policy call sites ergonomic
-func (PaymentPolicy) DecideOnCapture(order Order, payment CapturedPayment) (cmd any, ok bool) {
-	if order.Status == "" {
-		return nil, false
+// DecideOnCapture plans ConfirmOrder carrying captured funds for aggregate verification.
+func (PaymentPolicy) DecideOnCapture(payment CapturedPayment) (ConfirmOrder, bool) {
+	if strings.TrimSpace(payment.OrderID) == "" {
+		return ConfirmOrder{}, false
 	}
-	if payment.AmountCents < order.TotalCents {
-		return CancelOrder{
-			OrderID: order.ID,
-			Reason:  "insufficient payment amount",
-		}, true
-	}
-	return ConfirmOrder{OrderID: order.ID}, true
+	return ConfirmOrder{
+		OrderID:         payment.OrderID,
+		PaidAmountCents: payment.AmountCents,
+	}, true
 }
 
 // DecideOnDecline cancels an order when its payment is declined.

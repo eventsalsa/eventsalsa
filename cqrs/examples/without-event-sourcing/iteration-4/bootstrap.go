@@ -14,12 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/cqrs/command"
-	orderingpolicies "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/application/policies"
 	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 	orderingcqrs "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/cqrs"
 	orderingmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/messaging"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
-	paymentspolicies "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/application/policies"
 	paymentsdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
 	paymentscqrs "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/cqrs"
 	paymentsmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/messaging"
@@ -147,23 +145,6 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		return nil, err
 	}
 
-	confirmPolicy, err := orderingpolicies.NewConfirmOnPaymentCaptured(orderRepo, orderingCmds)
-	if err != nil {
-		return nil, err
-	}
-	declinePolicy, err := orderingpolicies.NewCancelOnPaymentDeclined(orderingCmds)
-	if err != nil {
-		return nil, err
-	}
-	fulfillPolicy, err := orderingpolicies.NewRequestFulfillmentOnConfirmation(orderingCmds, defaultCarrier)
-	if err != nil {
-		return nil, err
-	}
-	collectPolicy, err := paymentspolicies.NewCollectOnOrderPlaced(paymentsCmds)
-	if err != nil {
-		return nil, err
-	}
-
 	pubsub := gochannel.NewGoChannel(gochannel.Config{
 		OutputChannelBuffer: 64,
 		PreserveContext:     false,
@@ -179,16 +160,13 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		pool,
 		pubsub,
 		pubsub,
-		orderingmessaging.Handlers{
-			OnPaymentCaptured: confirmPolicy.Handle,
-			OnPaymentDeclined: declinePolicy.Handle,
-			OnOrderConfirmed:  fulfillPolicy.Handle,
-		},
-		orderingmessaging.Config{
+		orderingCmds,
+		&orderingmessaging.Config{
 			Logger:                    logger,
 			PaymentCapturedTopic:      topicPaymentsPaymentCaptured,
 			PaymentDeclinedTopic:      topicPaymentsPaymentDeclined,
 			OrderConfirmedDomainTopic: topicOrderingDomainOrderConfirmed,
+			DefaultCarrier:            defaultCarrier,
 			PollInterval:              25 * time.Millisecond,
 		},
 	); regErr != nil {
@@ -200,10 +178,8 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		pool,
 		pubsub,
 		pubsub,
-		paymentsmessaging.Handlers{
-			OnOrderPlaced: collectPolicy.Handle,
-		},
-		paymentsmessaging.Config{
+		paymentsCmds,
+		&paymentsmessaging.Config{
 			Logger:           logger,
 			OrderPlacedTopic: topicOrderingOrderPlaced,
 			PollInterval:     25 * time.Millisecond,

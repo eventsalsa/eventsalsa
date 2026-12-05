@@ -44,12 +44,6 @@ func NewOrderRepository(
 	}, nil
 }
 
-// Load retrieves committed Order state without taking write locks (for queries/policy evaluation).
-func (r *OrderRepository) Load(ctx context.Context, orderID string) (domain.Order, error) {
-	order, _, err := queryOrder(ctx, r.pool, orderID, false)
-	return order, err
-}
-
 // Adapter wraps OrderRepository into an eventsalsa persistence.Adapter committing state updates
 // and Watermill outbox messages inside a single PostgreSQL transaction.
 func (r *OrderRepository) Adapter(decider cqrspersistence.Decider[domain.Order, any]) cqrspersistence.Adapter[domain.Order, any] {
@@ -131,7 +125,15 @@ type orderRowQuerier interface {
 
 func queryOrder(ctx context.Context, q orderRowQuerier, orderID string, forUpdate bool) (domain.Order, int64, error) {
 	sqlText := `
-		SELECT order_id, customer_id, status, total_cents, cancel_reason, fulfillment_carrier, version
+		SELECT
+			order_id,
+			customer_id,
+			status,
+			total_cents,
+			paid_amount_cents,
+			cancel_reason,
+			fulfillment_carrier,
+			version
 		FROM ordering.orders
 		WHERE order_id = $1
 	`
@@ -146,6 +148,7 @@ func queryOrder(ctx context.Context, q orderRowQuerier, orderID string, forUpdat
 		&o.CustomerID,
 		&o.Status,
 		&o.TotalCents,
+		&o.PaidAmountCents,
 		&o.CancelReason,
 		&o.FulfillmentCarrier,
 		&version,
@@ -163,10 +166,25 @@ func saveOrder(ctx context.Context, tx pgx.Tx, expectedVersion int64, o *domain.
 	if expectedVersion == 0 {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO ordering.orders (
-				order_id, customer_id, status, total_cents, cancel_reason, fulfillment_carrier, version
-			) VALUES ($1, $2, $3, $4, $5, $6, 1)
+				order_id,
+				customer_id,
+				status,
+				total_cents,
+				paid_amount_cents,
+				cancel_reason,
+				fulfillment_carrier,
+				version
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
 			ON CONFLICT (order_id) DO NOTHING
-		`, o.ID, o.CustomerID, o.Status, o.TotalCents, o.CancelReason, o.FulfillmentCarrier)
+		`,
+			o.ID,
+			o.CustomerID,
+			o.Status,
+			o.TotalCents,
+			o.PaidAmountCents,
+			o.CancelReason,
+			o.FulfillmentCarrier,
+		)
 		if err != nil {
 			return err
 		}
@@ -181,11 +199,21 @@ func saveOrder(ctx context.Context, tx pgx.Tx, expectedVersion int64, o *domain.
 		SET customer_id         = $2,
 			status              = $3,
 			total_cents         = $4,
-			cancel_reason       = $5,
-			fulfillment_carrier = $6,
-			version             = $7 + 1
-		WHERE order_id = $1 AND version = $7
-	`, o.ID, o.CustomerID, o.Status, o.TotalCents, o.CancelReason, o.FulfillmentCarrier, expectedVersion)
+			paid_amount_cents   = $5,
+			cancel_reason       = $6,
+			fulfillment_carrier = $7,
+			version             = $8 + 1
+		WHERE order_id = $1 AND version = $8
+	`,
+		o.ID,
+		o.CustomerID,
+		o.Status,
+		o.TotalCents,
+		o.PaidAmountCents,
+		o.CancelReason,
+		o.FulfillmentCarrier,
+		expectedVersion,
+	)
 	if err != nil {
 		return err
 	}

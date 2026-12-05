@@ -1,8 +1,9 @@
 package domain
 
-// ConfirmOrder confirms a placed order after payment capture.
+// ConfirmOrder confirms a placed order with verified captured funds.
 type ConfirmOrder struct {
-	OrderID string
+	OrderID         string
+	PaidAmountCents int64
 }
 
 // DecideConfirmOrder enforces confirmation invariants and emits OrderConfirmed.
@@ -17,6 +18,12 @@ func DecideConfirmOrder(state Order, cmd ConfirmOrder) ([]any, error) {
 	}
 	if state.Status == StatusCanceled {
 		return nil, ErrAlreadyCanceled
+	}
+	if cmd.PaidAmountCents <= 0 {
+		return nil, ErrInvalidPaymentAmount
+	}
+	if cmd.PaidAmountCents < state.TotalCents {
+		return nil, ErrInsufficientPayment
 	}
 	return []any{OrderConfirmed(cmd)}, nil
 }

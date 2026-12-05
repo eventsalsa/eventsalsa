@@ -23,10 +23,11 @@ const (
 
 // ConfirmOrder confirms an order once payment capture covers its total.
 type ConfirmOrder struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	OrderId         string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	PaidAmountCents int64                  `protobuf:"varint,2,opt,name=paid_amount_cents,json=paidAmountCents,proto3" json:"paid_amount_cents,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ConfirmOrder) Reset() {
@@ -66,13 +67,21 @@ func (x *ConfirmOrder) GetOrderId() string {
 	return ""
 }
 
+func (x *ConfirmOrder) GetPaidAmountCents() int64 {
+	if x != nil {
+		return x.PaidAmountCents
+	}
+	return 0
+}
+
 var File_ordering_commands_confirm_order_proto protoreflect.FileDescriptor
 
 const file_ordering_commands_confirm_order_proto_rawDesc = "" +
 	"\n" +
-	"%ordering/commands/confirm_order.proto\x12\x14ordering.commands.v1\")\n" +
+	"%ordering/commands/confirm_order.proto\x12\x14ordering.commands.v1\"U\n" +
 	"\fConfirmOrder\x12\x19\n" +
-	"\border_id\x18\x01 \x01(\tR\aorderIdBlZjeventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands;commandsb\x06proto3"
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12*\n" +
+	"\x11paid_amount_cents\x18\x02 \x01(\x03R\x0fpaidAmountCentsBlZjeventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands;commandsb\x06proto3"
 
 var (
 	file_ordering_commands_confirm_order_proto_rawDescOnce sync.Once

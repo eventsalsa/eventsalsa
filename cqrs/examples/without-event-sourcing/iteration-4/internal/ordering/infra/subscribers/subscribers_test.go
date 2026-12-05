@@ -15,41 +15,30 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-func TestOrderingSubscribersDecodeTypedEventsAndPreserveObservability(t *testing.T) {
+type dispatchedCommand struct {
+	cmd any
+	obs cqrs.Observability
+}
+
+func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) {
 	t.Parallel()
 
-	var (
-		captured    []domain.CapturedPayment
-		declined    []domain.DeclinedPayment
-		confirmed   []domain.OrderConfirmed
-		capturedObs cqrs.Observability
-		declinedObs cqrs.Observability
-		confirmObs  cqrs.Observability
-	)
-
-	capHandler, err := subscribers.NewPaymentCapturedSubscriber(func(ctx context.Context, p domain.CapturedPayment) error {
-		captured = append(captured, p)
-		capturedObs, _ = cqrs.ObservabilityFromContext(ctx)
+	var dispatched []dispatchedCommand
+	record := func(ctx context.Context, cmd any) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		dispatched = append(dispatched, dispatchedCommand{cmd: cmd, obs: obs})
 		return nil
-	})
+	}
+
+	capHandler, err := subscribers.NewPaymentCapturedSubscriber(record)
 	if err != nil {
 		t.Fatalf("NewPaymentCapturedSubscriber: %v", err)
 	}
-
-	decHandler, err := subscribers.NewPaymentDeclinedSubscriber(func(ctx context.Context, p domain.DeclinedPayment) error {
-		declined = append(declined, p)
-		declinedObs, _ = cqrs.ObservabilityFromContext(ctx)
-		return nil
-	})
+	decHandler, err := subscribers.NewPaymentDeclinedSubscriber(record)
 	if err != nil {
 		t.Fatalf("NewPaymentDeclinedSubscriber: %v", err)
 	}
-
-	confHandler, err := subscribers.NewOrderConfirmedSubscriber(func(ctx context.Context, ev domain.OrderConfirmed) error {
-		confirmed = append(confirmed, ev)
-		confirmObs, _ = cqrs.ObservabilityFromContext(ctx)
-		return nil
-	})
+	confHandler, err := subscribers.NewOrderConfirmedSubscriber(record, "fast-freight")
 	if err != nil {
 		t.Fatalf("NewOrderConfirmedSubscriber: %v", err)
 	}
@@ -68,12 +57,6 @@ func TestOrderingSubscribersDecodeTypedEventsAndPreserveObservability(t *testing
 	if hErr := capHandler(msg1); hErr != nil {
 		t.Fatalf("capHandler: %v", hErr)
 	}
-	if len(captured) != 1 || captured[0].OrderID != "ord-100" {
-		t.Fatalf("captured = %+v", captured)
-	}
-	if capturedObs.TraceID != "tr-100" || capturedObs.CausationID != "evt-p1" || capturedObs.CommandID != "" {
-		t.Fatalf("unexpected captured obs: %+v", capturedObs)
-	}
 
 	rawDeclined, err := proto.Marshal(&paymentsevents.PaymentDeclined{
 		PaymentId: "pay-2",
@@ -89,14 +72,11 @@ func TestOrderingSubscribersDecodeTypedEventsAndPreserveObservability(t *testing
 	if hErr := decHandler(msg2); hErr != nil {
 		t.Fatalf("decHandler: %v", hErr)
 	}
-	if len(declined) != 1 || declined[0].Reason != "card declined" {
-		t.Fatalf("declined = %+v", declined)
-	}
-	if declinedObs.TraceID != "tr-101" || declinedObs.CausationID != "evt-p2" || declinedObs.CommandID != "" {
-		t.Fatalf("unexpected declined obs: %+v", declinedObs)
-	}
 
-	rawConfirmed, err := json.Marshal(domain.OrderConfirmed{OrderID: "ord-100"})
+	rawConfirmed, err := json.Marshal(domain.OrderConfirmed{
+		OrderID:         "ord-100",
+		PaidAmountCents: 14900,
+	})
 	if err != nil {
 		t.Fatalf("marshal OrderConfirmed: %v", err)
 	}
@@ -106,11 +86,28 @@ func TestOrderingSubscribersDecodeTypedEventsAndPreserveObservability(t *testing
 	if hErr := confHandler(msg3); hErr != nil {
 		t.Fatalf("confHandler: %v", hErr)
 	}
-	if len(confirmed) != 1 || confirmed[0].OrderID != "ord-100" {
-		t.Fatalf("confirmed = %+v", confirmed)
+
+	want := []dispatchedCommand{
+		{
+			cmd: domain.ConfirmOrder{OrderID: "ord-100", PaidAmountCents: 14900},
+			obs: cqrs.Observability{TraceID: "tr-100", CausationID: "evt-p1"},
+		},
+		{
+			cmd: domain.CancelOrder{OrderID: "ord-101", Reason: "card declined"},
+			obs: cqrs.Observability{TraceID: "tr-101", CausationID: "evt-p2"},
+		},
+		{
+			cmd: domain.RequestFulfillment{OrderID: "ord-100", Carrier: "fast-freight"},
+			obs: cqrs.Observability{TraceID: "tr-100", CausationID: "evt-o1"},
+		},
 	}
-	if confirmObs.CausationID != "evt-o1" || confirmObs.CommandID != "" {
-		t.Fatalf("unexpected confirmed obs: %+v", confirmObs)
+	if len(dispatched) != len(want) {
+		t.Fatalf("dispatched %d commands, want %d: %#v", len(dispatched), len(want), dispatched)
+	}
+	for i := range want {
+		if dispatched[i] != want[i] {
+			t.Fatalf("dispatched[%d] = %#v, want %#v", i, dispatched[i], want[i])
+		}
 	}
 
 	badProto := decHandler(message.NewMessage("bad-proto", []byte{0xff}))

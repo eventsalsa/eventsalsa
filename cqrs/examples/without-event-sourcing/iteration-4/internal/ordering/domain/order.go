@@ -16,6 +16,7 @@ type Order struct {
 	CancelReason       string
 	FulfillmentCarrier string
 	TotalCents         int64
+	PaidAmountCents    int64
 }
 
 // InitialOrder constructs the zero Order decision state for orderID.
@@ -35,6 +36,7 @@ func EvolveOrder(state Order, ev any) Order {
 		state.TotalCents = e.TotalCents
 	case OrderConfirmed:
 		state.Status = StatusConfirmed
+		state.PaidAmountCents = e.PaidAmountCents
 	case OrderCanceled:
 		state.Status = StatusCanceled
 		state.CancelReason = e.Reason

@@ -69,13 +69,23 @@ func TestEventEncoderRoutesEachEventToDedicatedTopics(t *testing.T) {
 		t.Fatalf("unexpected decoded proto: %+v", &pb)
 	}
 
-	confirmedEnvs, err := encoder.Encode("ord-42", domain.OrderConfirmed{OrderID: "ord-42"}, cqrs.Observability{})
+	confirmedEnvs, err := encoder.Encode("ord-42", domain.OrderConfirmed{
+		OrderID:         "ord-42",
+		PaidAmountCents: 14900,
+	}, cqrs.Observability{})
 	if err != nil {
 		t.Fatalf("Encode(OrderConfirmed): %v", err)
 	}
 	if confirmedEnvs[0].Topic != "ordering.domain.order_confirmed" ||
 		confirmedEnvs[1].Topic != "ordering.order_confirmed.v1" {
 		t.Fatalf("unexpected confirmed topics: %q, %q", confirmedEnvs[0].Topic, confirmedEnvs[1].Topic)
+	}
+	var confirmedPB orderingevents.OrderConfirmed
+	if uErr := proto.Unmarshal(confirmedEnvs[1].Message.Payload, &confirmedPB); uErr != nil {
+		t.Fatalf("unmarshal confirmed proto: %v", uErr)
+	}
+	if confirmedPB.GetPaidAmountCents() != 14900 {
+		t.Fatalf("PaidAmountCents = %d, want 14900", confirmedPB.GetPaidAmountCents())
 	}
 
 	if _, badErr := encoder.Encode("ord-42", struct{}{}, cqrs.Observability{}); !errors.Is(badErr, ErrUnsupportedEvent) {

@@ -10,24 +10,29 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-// NewPaymentCapturedSubscriber decodes PaymentCaptured messages from the payment captured topic
-// and forwards domain facts directly to handle.
+// NewPaymentCapturedSubscriber decodes PaymentCaptured messages, applies domain.PaymentPolicy,
+// and forwards the resulting command to dispatch.
 func NewPaymentCapturedSubscriber(
-	handle func(context.Context, domain.CapturedPayment) error,
+	dispatch func(context.Context, any) error,
 ) (message.NoPublishHandlerFunc, error) {
-	if handle == nil {
-		return nil, errors.New("ordering subscribers: payment captured handler cannot be nil")
+	if dispatch == nil {
+		return nil, errors.New("ordering subscribers: dispatch function cannot be nil")
 	}
+	var policy domain.PaymentPolicy
 	return func(msg *message.Message) error {
 		var ev paymentsevents.PaymentCaptured
 		ctx, err := decodeOrderScopedProto(msg, &ev)
 		if err != nil {
 			return err
 		}
-		return handle(ctx, domain.CapturedPayment{
+		cmd, ok := policy.DecideOnCapture(domain.CapturedPayment{
 			PaymentID:   ev.GetPaymentId(),
 			OrderID:     ev.GetOrderId(),
 			AmountCents: ev.GetAmountCents(),
 		})
+		if !ok {
+			return nil
+		}
+		return dispatch(ctx, cmd)
 	}, nil
 }

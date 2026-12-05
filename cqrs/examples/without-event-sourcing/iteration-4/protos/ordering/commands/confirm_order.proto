@@ -7,4 +7,5 @@ option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iterati
 // ConfirmOrder confirms an order once payment capture covers its total.
 message ConfirmOrder {
   string order_id = 1;
+  int64 paid_amount_cents = 2;
 }

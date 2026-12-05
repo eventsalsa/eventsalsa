@@ -79,10 +79,14 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, logger watermill.Logg
 			customer_id         TEXT NOT NULL,
 			status              TEXT NOT NULL,
 			total_cents         BIGINT NOT NULL,
+			paid_amount_cents   BIGINT NOT NULL DEFAULT 0,
 			cancel_reason       TEXT NOT NULL DEFAULT '',
 			fulfillment_carrier TEXT NOT NULL DEFAULT '',
 			version             BIGINT NOT NULL
 		);
+
+		ALTER TABLE ordering.orders
+			ADD COLUMN IF NOT EXISTS paid_amount_cents BIGINT NOT NULL DEFAULT 0;
 	`)
 	if err != nil {
 		return fmt.Errorf("ordering schema DDL: %w", err)

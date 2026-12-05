@@ -9,7 +9,8 @@ type OrderPlaced struct {
 
 // OrderConfirmed records successful payment confirmation for an order.
 type OrderConfirmed struct {
-	OrderID string `json:"order_id"`
+	OrderID         string `json:"order_id"`
+	PaidAmountCents int64  `json:"paid_amount_cents"`
 }
 
 // OrderCanceled records order cancellation with a domain reason.

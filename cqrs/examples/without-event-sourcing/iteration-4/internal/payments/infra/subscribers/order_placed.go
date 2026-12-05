@@ -13,14 +13,15 @@ import (
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
 )
 
-// NewOrderPlacedSubscriber decodes OrderPlaced integration events from the order placed topic
-// and forwards translated order facts directly to handle.
+// NewOrderPlacedSubscriber decodes OrderPlaced integration events, applies domain.CollectionPolicy,
+// and forwards the resulting command to dispatch.
 func NewOrderPlacedSubscriber(
-	handle func(context.Context, domain.PlacedOrderNotice) error,
+	dispatch func(context.Context, any) error,
 ) (message.NoPublishHandlerFunc, error) {
-	if handle == nil {
-		return nil, errors.New("payments subscribers: order placed handler cannot be nil")
+	if dispatch == nil {
+		return nil, errors.New("payments subscribers: dispatch function cannot be nil")
 	}
+	var policy domain.CollectionPolicy
 	return func(msg *message.Message) error {
 		var ev orderingevents.OrderPlaced
 		if err := proto.Unmarshal(msg.Payload, &ev); err != nil {
@@ -30,11 +31,15 @@ func NewOrderPlacedSubscriber(
 			return markPermanent(ErrInvalidEvent)
 		}
 
-		ctx := contextWithEventObservability(msg.Context(), msg)
-		return handle(ctx, domain.PlacedOrderNotice{
+		cmd, ok := policy.OnOrderPlaced(domain.PlacedOrderNotice{
 			OrderID:    ev.GetOrderId(),
 			CustomerID: ev.GetCustomerId(),
 			TotalCents: ev.GetTotalCents(),
 		})
+		if !ok {
+			return nil
+		}
+		ctx := contextWithEventObservability(msg.Context(), msg)
+		return dispatch(ctx, cmd)
 	}, nil
 }

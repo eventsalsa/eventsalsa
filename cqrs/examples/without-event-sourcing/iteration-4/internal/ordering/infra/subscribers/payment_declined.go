@@ -10,24 +10,26 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-// NewPaymentDeclinedSubscriber decodes PaymentDeclined messages from the payment declined topic
-// and forwards domain facts directly to handle.
+// NewPaymentDeclinedSubscriber decodes PaymentDeclined messages, applies domain.PaymentPolicy,
+// and forwards the resulting command to dispatch.
 func NewPaymentDeclinedSubscriber(
-	handle func(context.Context, domain.DeclinedPayment) error,
+	dispatch func(context.Context, any) error,
 ) (message.NoPublishHandlerFunc, error) {
-	if handle == nil {
-		return nil, errors.New("ordering subscribers: payment declined handler cannot be nil")
+	if dispatch == nil {
+		return nil, errors.New("ordering subscribers: dispatch function cannot be nil")
 	}
+	var policy domain.PaymentPolicy
 	return func(msg *message.Message) error {
 		var ev paymentsevents.PaymentDeclined
 		ctx, err := decodeOrderScopedProto(msg, &ev)
 		if err != nil {
 			return err
 		}
-		return handle(ctx, domain.DeclinedPayment{
+		cmd := policy.DecideOnDecline(domain.DeclinedPayment{
 			PaymentID: ev.GetPaymentId(),
 			OrderID:   ev.GetOrderId(),
 			Reason:    ev.GetReason(),
 		})
+		return dispatch(ctx, cmd)
 	}, nil
 }

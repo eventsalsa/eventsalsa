@@ -40,17 +40,6 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			forbidden: []string{
 				base + "ordering/infra",
 				base + "ordering/public",
-				base + "ordering/application",
-				base + "payments",
-				"github.com/ThreeDotsLabs/watermill",
-				"github.com/jackc/pgx",
-				"google.golang.org/protobuf",
-			},
-		},
-		{
-			dir: "internal/ordering/application",
-			forbidden: []string{
-				base + "ordering/infra",
 				base + "payments",
 				"github.com/ThreeDotsLabs/watermill",
 				"github.com/jackc/pgx",
@@ -61,7 +50,6 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			dir: "internal/ordering",
 			forbidden: []string{
 				base + "payments/domain",
-				base + "payments/application",
 				base + "payments/infra",
 			},
 		},
@@ -70,17 +58,6 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			forbidden: []string{
 				base + "payments/infra",
 				base + "payments/public",
-				base + "payments/application",
-				base + "ordering",
-				"github.com/ThreeDotsLabs/watermill",
-				"github.com/jackc/pgx",
-				"google.golang.org/protobuf",
-			},
-		},
-		{
-			dir: "internal/payments/application",
-			forbidden: []string{
-				base + "payments/infra",
 				base + "ordering",
 				"github.com/ThreeDotsLabs/watermill",
 				"github.com/jackc/pgx",
@@ -91,7 +68,6 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			dir: "internal/payments",
 			forbidden: []string{
 				base + "ordering/domain",
-				base + "ordering/application",
 				base + "ordering/infra",
 			},
 		},

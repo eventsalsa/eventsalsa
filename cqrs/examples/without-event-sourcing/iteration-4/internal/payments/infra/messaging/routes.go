@@ -1,7 +1,6 @@
 package messaging
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -10,15 +9,10 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
+	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/subscribers"
 )
-
-// Handlers binds Payments' application policy callbacks without exposing transport details.
-type Handlers struct {
-	OnOrderPlaced func(context.Context, domain.PlacedOrderNotice) error
-}
 
 // Config declares Payments' dedicated event topic subscriptions and SQL outbox polling interval.
 type Config struct {
@@ -27,33 +21,34 @@ type Config struct {
 	PollInterval     time.Duration
 }
 
-// RegisterRoutes attaches Payments' PostgreSQL outbox forwarder and typed event subscriber onto router.
+// RegisterRoutes attaches Payments' PostgreSQL outbox forwarder and event subscriber onto router.
 func RegisterRoutes(
 	router *message.Router,
 	pool *pgxpool.Pool,
 	pub message.Publisher,
 	sub message.Subscriber,
-	handlers Handlers,
-	cfg Config,
+	bus *command.Bus,
+	cfg *Config,
 ) error {
-	if router == nil || pool == nil || pub == nil || sub == nil {
+	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil || cfg == nil {
 		return errors.New("payments messaging: dependencies cannot be nil")
 	}
 	if cfg.OrderPlacedTopic == "" {
 		return errors.New("payments messaging: subscription topics cannot be empty")
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = watermill.NopLogger{}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = watermill.NopLogger{}
 	}
 
-	sqlSub, err := persistence.NewOutboxSubscriber(pool, cfg.PollInterval, cfg.Logger)
+	sqlSub, err := persistence.NewOutboxSubscriber(pool, cfg.PollInterval, logger)
 	if err != nil {
 		return err
 	}
 	if _, fwdErr := forwarder.NewForwarder(
 		sqlSub,
 		pub,
-		cfg.Logger,
+		logger,
 		forwarder.Config{
 			ForwarderTopic: persistence.OutboxTopic,
 			HandlerName:    "payments_outbox_forwarder",
@@ -63,7 +58,7 @@ func RegisterRoutes(
 		return fwdErr
 	}
 
-	orderSub, err := subscribers.NewOrderPlacedSubscriber(handlers.OnOrderPlaced)
+	orderSub, err := subscribers.NewOrderPlacedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
 	}

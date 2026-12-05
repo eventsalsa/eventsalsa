@@ -21,6 +21,10 @@ var (
 	ErrCancellationReasonRequired = errors.New("ordering: cancellation reason is required")
 	// ErrEmptyCarrier indicates fulfillment carrier was empty or blank.
 	ErrEmptyCarrier = errors.New("ordering: fulfillment carrier is required")
+	// ErrInvalidPaymentAmount indicates confirmed payment amount was non-positive.
+	ErrInvalidPaymentAmount = errors.New("ordering: paid amount must be positive")
+	// ErrInsufficientPayment indicates captured funds fell short of order total.
+	ErrInsufficientPayment = errors.New("ordering: captured payment is less than order total")
 )
 
 // IsRejection reports whether err represents a deterministic business rule violation.
@@ -33,5 +37,7 @@ func IsRejection(err error) bool {
 		errors.Is(err, ErrAlreadyFulfillmentRequested) ||
 		errors.Is(err, ErrInvalidOrderTotal) ||
 		errors.Is(err, ErrCancellationReasonRequired) ||
-		errors.Is(err, ErrEmptyCarrier)
+		errors.Is(err, ErrEmptyCarrier) ||
+		errors.Is(err, ErrInvalidPaymentAmount) ||
+		errors.Is(err, ErrInsufficientPayment)
 }

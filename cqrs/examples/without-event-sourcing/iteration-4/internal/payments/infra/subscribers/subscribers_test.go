@@ -14,16 +14,18 @@ import (
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/subscribers"
 )
 
-func TestOrderPlacedSubscriberDecodesTypedEventAndPreservesObservability(t *testing.T) {
+type dispatchedCommand struct {
+	cmd any
+	obs cqrs.Observability
+}
+
+func TestOrderPlacedSubscriberAppliesCollectionPolicyAndPreservesObservability(t *testing.T) {
 	t.Parallel()
 
-	var (
-		notices []domain.PlacedOrderNotice
-		obs     cqrs.Observability
-	)
-	handler, err := subscribers.NewOrderPlacedSubscriber(func(ctx context.Context, notice domain.PlacedOrderNotice) error {
-		notices = append(notices, notice)
-		obs, _ = cqrs.ObservabilityFromContext(ctx)
+	var dispatched []dispatchedCommand
+	handler, err := subscribers.NewOrderPlacedSubscriber(func(ctx context.Context, cmd any) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		dispatched = append(dispatched, dispatchedCommand{cmd: cmd, obs: obs})
 		return nil
 	})
 	if err != nil {
@@ -45,11 +47,32 @@ func TestOrderPlacedSubscriberDecodesTypedEventAndPreservesObservability(t *test
 	if hErr := handler(msg); hErr != nil {
 		t.Fatalf("handler(OrderPlaced): %v", hErr)
 	}
-	if len(notices) != 1 || notices[0].OrderID != "ord-100" {
-		t.Fatalf("notices = %+v", notices)
+
+	zeroRaw, err := proto.Marshal(&orderingevents.OrderPlaced{
+		OrderId:    "ord-zero",
+		CustomerId: "cust-42",
+		TotalCents: 0,
+	})
+	if err != nil {
+		t.Fatalf("marshal zero OrderPlaced: %v", err)
 	}
-	if obs.TraceID != "tr-1" || obs.CausationID != "evt-1" || obs.CommandID != "" {
-		t.Fatalf("unexpected obs: %+v", obs)
+	if hErr := handler(message.NewMessage("evt-2", zeroRaw)); hErr != nil {
+		t.Fatalf("handler(zero OrderPlaced): %v", hErr)
+	}
+
+	if len(dispatched) != 1 {
+		t.Fatalf("dispatched %d commands, want 1: %#v", len(dispatched), dispatched)
+	}
+	want := domain.CollectPayment{
+		OrderID:     "ord-100",
+		CustomerID:  "cust-42",
+		AmountCents: 14900,
+	}
+	if dispatched[0].cmd != want {
+		t.Fatalf("got %#v, want %#v", dispatched[0].cmd, want)
+	}
+	if dispatched[0].obs.TraceID != "tr-1" || dispatched[0].obs.CausationID != "evt-1" || dispatched[0].obs.CommandID != "" {
+		t.Fatalf("unexpected obs: %+v", dispatched[0].obs)
 	}
 
 	badProto := handler(message.NewMessage("bad", []byte{0xff}))
