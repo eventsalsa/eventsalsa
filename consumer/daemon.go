@@ -43,6 +43,10 @@ var (
 	// ErrAlreadyStarted indicates that Start was called while the daemon is already running.
 	ErrAlreadyStarted = errors.New("daemon already started")
 
+	// ErrStoppedBeforeReady indicates that Start exited or Stop was called before
+	// startup initialization completed.
+	ErrStoppedBeforeReady = errors.New("daemon stopped before becoming ready")
+
 	// ErrMissingNotifyConnectionString indicates that the notify dispatcher was selected without a connection string.
 	ErrMissingNotifyConnectionString = errors.New("daemon notify dispatcher requires a connection string")
 
@@ -85,6 +89,8 @@ type Daemon struct { //nolint:govet // fieldalignment: readability over marginal
 	db                 PgxPool
 	leaderConn         *pgxpool.Conn
 	leaderDone         chan struct{}
+	startup            *startupState
+	assignmentWakeup   chan struct{}
 	registry           *Registry
 	registrations      []registration
 	registrationByName map[string]registration
@@ -94,6 +100,16 @@ type Daemon struct { //nolint:govet // fieldalignment: readability over marginal
 	lastLeaderSuccess  time.Time
 	isLeader           bool
 	started            bool
+}
+
+type startupState struct {
+	done    chan struct{}
+	err     error
+	settled bool
+}
+
+func newStartupState() *startupState {
+	return &startupState{done: make(chan struct{})}
 }
 
 type processedBatch struct {
@@ -135,15 +151,17 @@ func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Optio
 	config := applyOptions(opts...)
 
 	daemon := &Daemon{
-		id:              uuid.New(),
-		db:              db,
-		store:           eventStore,
-		registry:        registry,
-		config:          config,
-		dispatcher:      newDispatcher(db, eventStore, &config),
-		runningHandlers: make(map[string]context.CancelFunc),
-		failedHandlers:  make(map[string]error),
-		handlerDone:     make(map[string]chan struct{}),
+		id:               uuid.New(),
+		db:               db,
+		store:            eventStore,
+		registry:         registry,
+		config:           config,
+		dispatcher:       newDispatcher(db, eventStore, &config),
+		runningHandlers:  make(map[string]context.CancelFunc),
+		failedHandlers:   make(map[string]error),
+		handlerDone:      make(map[string]chan struct{}),
+		startup:          newStartupState(),
+		assignmentWakeup: make(chan struct{}, 1),
 	}
 
 	if registry != nil {
@@ -162,16 +180,53 @@ func (d *Daemon) ID() uuid.UUID {
 	return d.id
 }
 
+// WaitReady blocks until the daemon completes startup initialization (instance
+// registration, initial checkpoint seeding including WithStartFromHead, handler
+// registration, and background loop launch), fails before becoming ready, exits
+// due to pre-ready cancellation/Stop (returning ErrStoppedBeforeReady), or ctx is
+// canceled.
+//
+// It is safe to call WaitReady concurrently from multiple goroutines, including
+// before the goroutine running Start begins executing.
+func (d *Daemon) WaitReady(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("wait ready: nil context")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	d.mu.Lock()
+	state := d.ensureStartupLocked()
+	done := state.done
+	settled := state.settled
+	err := state.err
+	d.mu.Unlock()
+
+	if settled {
+		return err
+	}
+
+	select {
+	case <-done:
+		return state.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Start registers the instance, starts its background loops, and blocks until the
 // provided context is canceled or a fatal internal error occurs.
-func (d *Daemon) Start(parent context.Context) (err error) {
-	if err := d.validate(); err != nil {
-		return err
+func (d *Daemon) Start(parent context.Context) error {
+	if valErr := d.validate(); valErr != nil {
+		d.settleValidationFailure(valErr)
+		return valErr
 	}
 
 	controlCtx, controlCancel := context.WithCancel(parent)
 	processingCtx, processingCancel := context.WithCancel(context.Background())
-	if err := d.markStarted(controlCancel, processingCancel); err != nil {
+	startup, err := d.markStarted(controlCancel, processingCancel)
+	if err != nil {
 		controlCancel()
 		processingCancel()
 		return err
@@ -184,11 +239,13 @@ func (d *Daemon) Start(parent context.Context) (err error) {
 		d.shutdown(&registered)
 	}()
 
-	if err := d.initialize(controlCtx, &registered); err != nil {
-		if controlCtx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, controlCtx.Err())) {
+	if initErr := d.initialize(controlCtx, &registered); initErr != nil {
+		if controlCtx.Err() != nil && (errors.Is(initErr, context.Canceled) || errors.Is(initErr, context.DeadlineExceeded) || errors.Is(initErr, controlCtx.Err())) {
+			d.settleStartup(startup, fmt.Errorf("%w: %w", ErrStoppedBeforeReady, controlCtx.Err()))
 			return nil
 		}
-		return err
+		d.settleStartup(startup, initErr)
+		return initErr
 	}
 
 	d.fatalErrCh = make(chan error, 1)
@@ -207,6 +264,8 @@ func (d *Daemon) Start(parent context.Context) (err error) {
 			d.reportFatal(fmt.Errorf("start dispatcher: %w", runErr))
 		}
 	})
+
+	d.settleStartup(startup, nil)
 
 	select {
 	case runErr := <-d.fatalErrCh:
@@ -443,18 +502,70 @@ func (d *Daemon) validate() error {
 	return nil
 }
 
-func (d *Daemon) markStarted(cancel, processingCancel context.CancelFunc) error {
+func (d *Daemon) ensureStartupLocked() *startupState {
+	if d.startup == nil {
+		d.startup = newStartupState()
+	}
+
+	return d.startup
+}
+
+func (d *Daemon) settleValidationFailure(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	if d.started {
-		return ErrAlreadyStarted
+		return
+	}
+
+	state := d.ensureStartupLocked()
+	if state.settled {
+		return
+	}
+
+	state.settled = true
+	state.err = err
+	close(state.done)
+}
+
+func (d *Daemon) settleStartup(state *startupState, err error) {
+	if state == nil {
+		return
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if state.settled {
+		return
+	}
+
+	state.settled = true
+	state.err = err
+	close(state.done)
+}
+
+func (d *Daemon) markStarted(cancel, processingCancel context.CancelFunc) (*startupState, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.started {
+		return nil, ErrAlreadyStarted
+	}
+
+	state := d.ensureStartupLocked()
+	if state.settled {
+		state = newStartupState()
+		d.startup = state
+	}
+	if d.assignmentWakeup == nil {
+		d.assignmentWakeup = make(chan struct{}, 1)
 	}
 
 	d.cancel = cancel
 	d.processingCancel = processingCancel
 	d.started = true
-	return nil
+	return state, nil
 }
 
 func (d *Daemon) markStopped() {
@@ -684,16 +795,33 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 	committed = true
 
 	d.logger().Info(ctx, "handler assignments updated", "instance_id", d.id, "live_instances", len(liveInstances), "handlers", len(handlerNames))
+	d.notifyAssignmentLoop()
 	if d.config.Observer != nil {
 		d.config.Observer.OnRebalance(ctx, nextAssignments)
 	}
 	return nil
 }
 
-func (d *Daemon) runAssignmentLoop(ctx, processingCtx context.Context) {
-	if err := d.syncAssignments(ctx, processingCtx); err != nil && ctx.Err() == nil {
-		d.logger().Error(ctx, "assignment sync failed", "instance_id", d.id, "error", err)
+func (d *Daemon) notifyAssignmentLoop() {
+	d.mu.Lock()
+	ch := d.assignmentWakeup
+	d.mu.Unlock()
+	if ch == nil {
+		return
 	}
+
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) runAssignmentLoop(ctx, processingCtx context.Context) {
+	d.syncAndLogAssignments(ctx, processingCtx)
+
+	d.mu.Lock()
+	assignmentWakeup := d.assignmentWakeup
+	d.mu.Unlock()
 
 	ticker := time.NewTicker(d.assignmentPollInterval())
 	defer ticker.Stop()
@@ -702,11 +830,17 @@ func (d *Daemon) runAssignmentLoop(ctx, processingCtx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-assignmentWakeup:
+			d.syncAndLogAssignments(ctx, processingCtx)
 		case <-ticker.C:
-			if err := d.syncAssignments(ctx, processingCtx); err != nil && ctx.Err() == nil {
-				d.logger().Error(ctx, "assignment sync failed", "instance_id", d.id, "error", err)
-			}
+			d.syncAndLogAssignments(ctx, processingCtx)
 		}
+	}
+}
+
+func (d *Daemon) syncAndLogAssignments(ctx, processingCtx context.Context) {
+	if err := d.syncAssignments(ctx, processingCtx); err != nil && ctx.Err() == nil {
+		d.logger().Error(ctx, "assignment sync failed", "instance_id", d.id, "error", err)
 	}
 }
 

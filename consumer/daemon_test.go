@@ -29,6 +29,7 @@ type stubConsumerStore struct {
 	events      []store.PersistedEvent
 	readBatches [][]store.PersistedEvent
 	head        store.Cursor
+	onHead      func(context.Context) error
 	readCalls   int
 	headCalls   int
 	lastAfter   store.Cursor
@@ -60,8 +61,13 @@ func (s *stubConsumerStore) ReadEvents(_ context.Context, _ pgx.Tx, after store.
 	return append([]store.PersistedEvent(nil), events...), nil
 }
 
-func (s *stubConsumerStore) GetHead(_ context.Context, _ pgx.Tx) (store.Cursor, error) {
+func (s *stubConsumerStore) GetHead(ctx context.Context, _ pgx.Tx) (store.Cursor, error) {
 	s.headCalls++
+	if s.onHead != nil {
+		if err := s.onHead(ctx); err != nil {
+			return store.Cursor{}, err
+		}
+	}
 	if s.headErr != nil {
 		return store.Cursor{}, s.headErr
 	}
@@ -116,6 +122,7 @@ func (d *testDispatcher) WakeupChan() <-chan struct{} {
 }
 
 type stubDBState struct {
+	acquireErr       error
 	beginErr         error
 	execErr          error
 	execErrors       []error
@@ -162,6 +169,10 @@ func (p *stubPgxPool) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, 
 }
 
 func (p *stubPgxPool) Acquire(_ context.Context) (*pgxpool.Conn, error) {
+	if p.state != nil && p.state.acquireErr != nil {
+		return nil, p.state.acquireErr
+	}
+
 	return nil, nil
 }
 
@@ -2414,5 +2425,211 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	)
 	if got := zeroOverrideDaemon.leaderLockKey(); got != 0 {
 		t.Fatalf("zero override daemon leaderLockKey = %d, want 0", got)
+	}
+}
+
+func TestDaemon_WaitReady(t *testing.T) {
+	t.Run("rejects nil context", func(t *testing.T) {
+		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		var nilCtx context.Context
+		if err := d.WaitReady(nilCtx); err == nil {
+			t.Fatal("WaitReady(nil) = nil, want error")
+		}
+	})
+
+	t.Run("returns ErrAlreadyCanceled context error when wait context is canceled", func(t *testing.T) {
+		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := d.WaitReady(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WaitReady(canceled) = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("validation failure settles WaitReady with exact error without hanging", func(t *testing.T) {
+		d := New(nil, &stubConsumerStore{}, NewRegistry())
+		startErrCh := make(chan error, 1)
+		go func() {
+			startErrCh <- d.Start(context.Background())
+		}()
+
+		waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		waitErr := d.WaitReady(waitCtx)
+		if !errors.Is(waitErr, ErrNilDB) {
+			t.Fatalf("WaitReady error = %v, want ErrNilDB", waitErr)
+		}
+		if startErr := <-startErrCh; !errors.Is(startErr, ErrNilDB) {
+			t.Fatalf("Start error = %v, want ErrNilDB", startErr)
+		}
+	})
+
+	t.Run("initialize failure propagates to WaitReady and does not hang", func(t *testing.T) {
+		initErr := errors.New("checkpoint table missing")
+		state := &stubDBState{
+			acquireErr: errors.New("stub acquire disabled"),
+			execErrors: []error{nil, nil, initErr},
+		}
+		reg := NewRegistry()
+		if err := reg.AddReactor(&stubReactor{name: "init-fail"}); err != nil {
+			t.Fatalf("register reactor: %v", err)
+		}
+		d := New(openStubDB(t, state), &stubConsumerStore{}, reg, WithLogger(store.NoOpLogger{}))
+
+		startErrCh := make(chan error, 1)
+		go func() {
+			startErrCh <- d.Start(context.Background())
+		}()
+
+		waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := d.WaitReady(waitCtx); !errors.Is(err, initErr) {
+			t.Fatalf("WaitReady error = %v, want %v", err, initErr)
+		}
+		if err := <-startErrCh; !errors.Is(err, initErr) {
+			t.Fatalf("Start error = %v, want %v", err, initErr)
+		}
+	})
+
+	t.Run("pre-ready parent cancellation returns ErrStoppedBeforeReady from WaitReady while Start returns nil", func(t *testing.T) {
+		var headOnce sync.Once
+		headEntered := make(chan struct{})
+		releaseHead := make(chan struct{})
+		state := &stubDBState{acquireErr: errors.New("stub acquire disabled")}
+		storeStub := &stubConsumerStore{
+			onHead: func(ctx context.Context) error {
+				headOnce.Do(func() { close(headEntered) })
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-releaseHead:
+					return nil
+				}
+			},
+		}
+		reg := NewRegistry()
+		if err := reg.AddReactor(&stubReactor{name: "cancel-during-init"}, WithStartFromHead()); err != nil {
+			t.Fatalf("register reactor: %v", err)
+		}
+		d := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+
+		parentCtx, cancelParent := context.WithCancel(context.Background())
+		startErrCh := make(chan error, 1)
+		go func() {
+			startErrCh <- d.Start(parentCtx)
+		}()
+
+		<-headEntered
+		cancelParent()
+
+		waitCtx, cancelWait := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelWait()
+		if err := d.WaitReady(waitCtx); !errors.Is(err, ErrStoppedBeforeReady) {
+			t.Fatalf("WaitReady error = %v, want ErrStoppedBeforeReady", err)
+		}
+		close(releaseHead)
+		if err := <-startErrCh; err != nil {
+			t.Fatalf("Start error = %v, want nil on clean cancel", err)
+		}
+	})
+
+	t.Run("concurrent waiters and waiter timeout before head unblocks", func(t *testing.T) {
+		var headOnce sync.Once
+		headEntered := make(chan struct{})
+		releaseHead := make(chan struct{})
+		state := &stubDBState{
+			acquireErr: errors.New("stub acquire disabled"),
+			queryValues: []any{
+				[]any{}, // GetAssignments
+			},
+		}
+		storeStub := &stubConsumerStore{
+			head: store.Cursor{TransactionID: 7, GlobalPosition: 11},
+			onHead: func(ctx context.Context) error {
+				headOnce.Do(func() { close(headEntered) })
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-releaseHead:
+					return nil
+				}
+			},
+		}
+		reg := NewRegistry()
+		if err := reg.AddReactor(&stubReactor{name: "head-wait"}, WithStartFromHead()); err != nil {
+			t.Fatalf("register reactor: %v", err)
+		}
+		d := New(
+			openStubDB(t, state),
+			storeStub,
+			reg,
+			WithLogger(store.NoOpLogger{}),
+			WithHeartbeatInterval(time.Hour),
+			WithRebalanceInterval(time.Hour),
+			WithDispatcherInterval(time.Hour),
+		)
+
+		preStartReady := make(chan error, 1)
+		go func() {
+			waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			preStartReady <- d.WaitReady(waitCtx)
+		}()
+
+		parentCtx, cancelParent := context.WithCancel(context.Background())
+		defer cancelParent()
+		startErrCh := make(chan error, 1)
+		go func() {
+			startErrCh <- d.Start(parentCtx)
+		}()
+
+		<-headEntered
+
+		shortCtx, shortCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		defer shortCancel()
+		if err := d.WaitReady(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("short WaitReady error = %v, want context.DeadlineExceeded", err)
+		}
+
+		// Redundant Start must fail without breaking active WaitReady state.
+		if err := d.Start(context.Background()); !errors.Is(err, ErrAlreadyStarted) {
+			t.Fatalf("second Start error = %v, want ErrAlreadyStarted", err)
+		}
+
+		close(releaseHead)
+
+		if err := <-preStartReady; err != nil {
+			t.Fatalf("preStart WaitReady error = %v, want nil", err)
+		}
+		afterCtx, afterCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer afterCancel()
+		if err := d.WaitReady(afterCtx); err != nil {
+			t.Fatalf("post-ready WaitReady error = %v, want nil", err)
+		}
+
+		cancelParent()
+		if err := <-startErrCh; err != nil {
+			t.Fatalf("Start exit error = %v, want nil", err)
+		}
+	})
+}
+
+func TestDaemon_RebalanceWakesAssignmentLoop(t *testing.T) {
+	d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+	d.notifyAssignmentLoop()
+
+	select {
+	case <-d.assignmentWakeup:
+	default:
+		t.Fatal("expected assignmentWakeup signal after notifyAssignmentLoop")
+	}
+
+	// Non-blocking when buffer already full.
+	d.notifyAssignmentLoop()
+	d.notifyAssignmentLoop()
+	select {
+	case <-d.assignmentWakeup:
+	default:
+		t.Fatal("expected buffered assignmentWakeup signal")
 	}
 }

@@ -584,12 +584,14 @@ func TestStartPosition_ConcurrentTwoDaemonsColdBoot(t *testing.T) {
 	}
 	defer stopBoth()
 
-	waitForErr(t, defaultWaitTimeout, func() error {
-		if count := countInstanceRows(t, controlDB); count != 2 {
-			return fmt.Errorf("live instances = %d, want 2", count)
-		}
-		return nil
-	})
+	readyCtx, readyCancel := context.WithTimeout(context.Background(), defaultWaitTimeout)
+	defer readyCancel()
+	if err := daemonA.WaitReady(readyCtx); err != nil {
+		t.Fatalf("daemonA WaitReady: %v", err)
+	}
+	if err := daemonB.WaitReady(readyCtx); err != nil {
+		t.Fatalf("daemonB WaitReady: %v", err)
+	}
 
 	live := appendTestEvents(t, controlDB, eventStore, 4, "Order")
 	latest := cursorOf(live)
@@ -682,7 +684,7 @@ func TestStartPosition_LeaseSchemaAndInvalidRegistryStartup(t *testing.T) {
 	)
 	daemonDB := openTestDBWithMaxConns(t, 8)
 	t.Cleanup(daemonDB.Close)
-	harness := startTestConsumerWithPoolAndTable(t, "consumer-1", daemonDB, validRegistry, customSchema+".consumer_instances", options...)
+	harness := startTestConsumerWithPool(t, "consumer-1", daemonDB, validRegistry, options...)
 
 	histHead := cursorOf(historical)
 	waitForErr(t, defaultWaitTimeout, func() error {
