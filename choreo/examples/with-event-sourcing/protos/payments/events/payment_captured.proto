@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.events.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/public/events;events";
+
+// PaymentCaptured is emitted once funds settlement succeeds for an order.
+message PaymentCaptured {
+  string payment_id = 1;
+  string order_id = 2;
+  int64 amount_cents = 3;
+}

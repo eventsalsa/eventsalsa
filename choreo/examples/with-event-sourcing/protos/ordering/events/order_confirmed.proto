@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.events.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events;events";
+
+// OrderConfirmed is published once payment capture confirms an order.
+message OrderConfirmed {
+  string order_id = 1;
+  int64 paid_amount_cents = 2;
+}

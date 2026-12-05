@@ -223,6 +223,57 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "gomod"
+    directory: "/choreo"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      choreo-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      choreo-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/choreo/trace"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      choreo-trace-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      choreo-trace-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/choreo/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      choreo-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      choreo-examples-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
   # Astro documentation site npm updates (grouped into a single PR)
   - package-ecosystem: "npm"
     directory: "/docs"

@@ -12,6 +12,7 @@ A component-based, PostgreSQL-native stack for event sourcing in Go — hosted a
 | **Encryption** | `eventsalsa.dev/encryption` | KMS-native envelope encryption (`kek/local`, `kek/awskms`, `kek/gcpkms`), AAD scope binding, GDPR crypto-shredding, and blind indexing |
 | **CQRS** | `eventsalsa.dev/cqrs` | Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), observability middleware, and jittered retries (`0.0.x` pre-release) |
 | **Spectest** | `eventsalsa.dev/spectest` | Zero-dependency `Given / When / Then` BDD test harness for pure `initial`, `evolve`, and `decide` domain functions (`0.0.x` pre-release) |
+| **Choreo** | `eventsalsa.dev/choreo` | Interactive Event Storming choreography graphs, `diff` PR summaries & contract gates, and non-intrusive `choreo/trace` test decorators (`0.0.x` pre-release) |
 
 ## Installation
 
@@ -22,13 +23,15 @@ go get eventsalsa.dev/snapshot
 go get eventsalsa.dev/encryption
 go get eventsalsa.dev/cqrs
 go get eventsalsa.dev/spectest
+go get eventsalsa.dev/choreo
+go get eventsalsa.dev/choreo/trace
 
 # Optional Cloud KMS providers (isolated Go sub-modules)
 go get eventsalsa.dev/encryption/kek/awskms
 go get eventsalsa.dev/encryption/kek/gcpkms
 ```
 
-Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `consumer`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs` and `eventsalsa.dev/spectest` have zero database dependencies.
+Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `consumer`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs`, `eventsalsa.dev/spectest`, and core `eventsalsa.dev/choreo` have zero database dependencies.
 
 ## Documentation
 
@@ -50,6 +53,9 @@ eventsalsa/
 │   │   └── postgres/       # Module: eventsalsa.dev/cqrs/persistence/postgres
 │   └── examples/           # Non-published runnable examples
 ├── spectest/               # Module: eventsalsa.dev/spectest
+├── choreo/                 # Module: eventsalsa.dev/choreo (+ cmd/choreo, diff, viewer)
+│   ├── trace/              # Module: eventsalsa.dev/choreo/trace (test wrappers)
+│   └── examples/           # Non-published runnable Ordering <-> Payments example
 └── docs/                   # Astro + Starlight website & Go vanity endpoint
 ```
 
@@ -66,6 +72,7 @@ make check-consumer
 make check-encryption
 make check-cqrs
 make check-spectest
+make check-choreo
 ```
 
 ## License

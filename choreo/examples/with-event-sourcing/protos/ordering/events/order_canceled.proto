@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.events.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events;events";
+
+// OrderCanceled is published when an order is canceled.
+message OrderCanceled {
+  string order_id = 1;
+  string reason = 2;
+}

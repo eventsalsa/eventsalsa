@@ -1,0 +1,520 @@
+// Package diff computes semantic structural diffs between baseline and head Choreography
+// snapshots, generates GitHub Pull Request Markdown summaries, and enforces CI contract gates.
+package diff
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+
+	"eventsalsa.dev/choreo"
+)
+
+// Status classifies an element in a semantic choreography diff.
+type Status string
+
+const (
+	// StatusUnchanged indicates identical structure and semantic fields across base and head.
+	StatusUnchanged Status = "unchanged"
+	// StatusAdded indicates an element introduced in head.
+	StatusAdded Status = "added"
+	// StatusRemoved indicates an element present in base that disappeared in head.
+	StatusRemoved Status = "removed"
+	// StatusChanged indicates an element present in both snapshots whose semantic fields differ.
+	StatusChanged Status = "changed"
+)
+
+// FieldChange captures a before/after diff on one semantic attribute of a node.
+type FieldChange struct {
+	Field  string `json:"field"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+}
+
+// DiffNode carries the canonical node payload annotated with diff Status and field changes.
+type DiffNode struct { //nolint:revive,govet // DiffNode clarity; fieldalignment: embedded schema order
+	choreo.Node
+	ChangedFields []FieldChange `json:"changedFields,omitempty"`
+	Status        Status        `json:"status"`
+}
+
+// DiffEdge carries a directed edge annotated with Status.
+type DiffEdge struct { //nolint:revive // exported DiffEdge name is clearer across choreo/diff callers
+	choreo.Edge
+	Status Status `json:"status"`
+}
+
+// DiffFlow summarizes change counts within one root workflow or scenario.
+type DiffFlow struct { //nolint:revive // exported DiffFlow name is clearer across choreo/diff callers
+	TraceID      string          `json:"traceId"`
+	AnchorNodeID string          `json:"anchorNodeId"`
+	FlowKey      string          `json:"flowKey,omitempty"`
+	BC           string          `json:"bc"`
+	Kind         choreo.NodeKind `json:"kind"`
+	Name         string          `json:"name"`
+	Outcome      choreo.Outcome  `json:"outcome"`
+	Status       Status          `json:"status"`
+	Added        int             `json:"added"`
+	Removed      int             `json:"removed"`
+	Changed      int             `json:"changed"`
+	Unchanged    int             `json:"unchanged"`
+}
+
+// Summary aggregates snapshot-wide diff totals.
+type Summary struct {
+	AddedNodes       int `json:"addedNodes"`
+	RemovedNodes     int `json:"removedNodes"`
+	ChangedNodes     int `json:"changedNodes"`
+	UnchangedNodes   int `json:"unchangedNodes"`
+	AddedEdges       int `json:"addedEdges"`
+	RemovedEdges     int `json:"removedEdges"`
+	ChangedContracts int `json:"changedContracts"`
+	RemovedContracts int `json:"removedContracts"`
+	TouchedFlows     int `json:"touchedFlows"`
+}
+
+// ChoreographyDiff holds the full semantic comparison between base and head snapshots.
+type ChoreographyDiff struct {
+	Version     string     `json:"version"`
+	BaseRef     string     `json:"baseRef,omitempty"`
+	HeadRef     string     `json:"headRef,omitempty"`
+	GeneratedAt string     `json:"generatedAt"`
+	Nodes       []DiffNode `json:"nodes"`
+	Edges       []DiffEdge `json:"edges"`
+	Flows       []DiffFlow `json:"flows"`
+	Summary     Summary    `json:"summary"`
+}
+
+type compareConfig struct {
+	baseRef string
+	headRef string
+}
+
+// CompareOption configures Compare metadata labels.
+type CompareOption func(*compareConfig)
+
+// WithRefs labels baseRef and headRef on the resulting ChoreographyDiff.
+func WithRefs(baseRef, headRef string) CompareOption {
+	return func(cfg *compareConfig) {
+		cfg.baseRef = strings.TrimSpace(baseRef)
+		cfg.headRef = strings.TrimSpace(headRef)
+	}
+}
+
+// Compare computes the semantic graph diff between base and head snapshots, retaining all
+// node kinds (including boundary and projection nodes) for interactive inspection.
+func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyDiff, error) {
+	if base == nil {
+		base = &choreo.Snapshot{Version: choreo.SnapshotVersion, GeneratedAt: choreo.DefaultCanonicalTimestamp}
+	}
+	if head == nil {
+		return nil, errors.New("choreo/diff: head snapshot cannot be nil")
+	}
+	var cfg compareConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	diffNodes, summary := diffNodesMap(base.Nodes, head.Nodes)
+	diffEdges, addedEdges, removedEdges := diffEdgesMap(base.Edges, head.Edges)
+	summary.AddedEdges = addedEdges
+	summary.RemovedEdges = removedEdges
+
+	diffFlows, touched := diffFlowsList(base.Flows, head.Flows, diffNodes)
+	summary.TouchedFlows = touched
+
+	genAt := head.GeneratedAt
+	if genAt == "" {
+		genAt = choreo.DefaultCanonicalTimestamp
+	}
+
+	return &ChoreographyDiff{
+		Nodes:       diffNodes,
+		Edges:       diffEdges,
+		Flows:       diffFlows,
+		Version:     choreo.SnapshotVersion,
+		BaseRef:     cfg.baseRef,
+		HeadRef:     cfg.headRef,
+		GeneratedAt: genAt,
+		Summary:     summary,
+	}, nil
+}
+
+func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
+	baseByID := make(map[string]choreo.Node, len(baseNodes))
+	for i := range baseNodes {
+		baseByID[baseNodes[i].ID] = baseNodes[i]
+	}
+	headByID := make(map[string]choreo.Node, len(headNodes))
+	for i := range headNodes {
+		headByID[headNodes[i].ID] = headNodes[i]
+	}
+
+	seen := make(map[string]struct{}, len(baseNodes)+len(headNodes))
+	allIDs := make([]string, 0, len(baseNodes)+len(headNodes))
+	for i := range headNodes {
+		seen[headNodes[i].ID] = struct{}{}
+		allIDs = append(allIDs, headNodes[i].ID)
+	}
+	for i := range baseNodes {
+		if _, ok := seen[baseNodes[i].ID]; !ok {
+			allIDs = append(allIDs, baseNodes[i].ID)
+		}
+	}
+	sort.Strings(allIDs)
+
+	var sum Summary
+	out := make([]DiffNode, 0, len(allIDs))
+	for _, id := range allIDs {
+		bNode, inBase := baseByID[id]
+		hNode, inHead := headByID[id]
+
+		switch {
+		case !inBase && inHead:
+			sum.AddedNodes++
+			if isContractNode(&hNode) {
+				sum.ChangedContracts++
+			}
+			out = append(out, DiffNode{Node: hNode, Status: StatusAdded})
+		case inBase && !inHead:
+			sum.RemovedNodes++
+			if isContractNode(&bNode) {
+				sum.RemovedContracts++
+				sum.ChangedContracts++
+			}
+			out = append(out, DiffNode{Node: bNode, Status: StatusRemoved})
+		default:
+			changes := compareNodeFields(&bNode, &hNode)
+			st := StatusUnchanged
+			if len(changes) > 0 {
+				st = StatusChanged
+				sum.ChangedNodes++
+				if hasContractFieldChange(changes) {
+					sum.ChangedContracts++
+				}
+			} else {
+				sum.UnchangedNodes++
+			}
+			out = append(out, DiffNode{
+				Node:          hNode,
+				Status:        st,
+				ChangedFields: changes,
+			})
+		}
+	}
+	return out, sum
+}
+
+func compareNodeFields(b, h *choreo.Node) []FieldChange {
+	var changes []FieldChange
+	appendField := func(name, bv, hv string) {
+		if bv != hv {
+			changes = append(changes, FieldChange{Field: name, Before: bv, After: hv})
+		}
+	}
+	appendField("bc", b.BC, h.BC)
+	appendField("kind", string(b.Kind), string(h.Kind))
+	appendField("name", b.Name, h.Name)
+	appendField("contract", b.Contract, h.Contract)
+	appendField("mapping", b.Mapping, h.Mapping)
+	appendField("boundaryRole", string(b.BoundaryRole), string(h.BoundaryRole))
+	appendField("readModel", b.ReadModel, h.ReadModel)
+	appendField("operation", b.Operation, h.Operation)
+	appendField("outcome", string(b.Outcome), string(h.Outcome))
+	appendField("error", b.Error, h.Error)
+
+	if !reflect.DeepEqual(b.Metadata, h.Metadata) {
+		changes = append(changes, FieldChange{
+			Field:  "metadata",
+			Before: marshalCompact(b.Metadata),
+			After:  marshalCompact(h.Metadata),
+		})
+	}
+	return changes
+}
+
+func marshalCompact(v any) string {
+	if v == nil {
+		return ""
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%v", v)
+	}
+	return string(raw)
+}
+
+func isContractNode(n *choreo.Node) bool {
+	return n.Kind == choreo.KindBoundary || strings.TrimSpace(n.Contract) != ""
+}
+
+func hasContractFieldChange(changes []FieldChange) bool {
+	for _, c := range changes {
+		if c.Field == "contract" || c.Field == "mapping" || c.Field == "boundaryRole" {
+			return true
+		}
+	}
+	return false
+}
+
+type edgeKey struct {
+	from string
+	to   string
+}
+
+func diffEdgesMap(baseEdges, headEdges []choreo.Edge) (edges []DiffEdge, added, removed int) {
+	baseMap := make(map[edgeKey]choreo.Edge, len(baseEdges))
+	for i := range baseEdges {
+		baseMap[edgeKey{from: baseEdges[i].From, to: baseEdges[i].To}] = baseEdges[i]
+	}
+	headMap := make(map[edgeKey]choreo.Edge, len(headEdges))
+	for i := range headEdges {
+		headMap[edgeKey{from: headEdges[i].From, to: headEdges[i].To}] = headEdges[i]
+	}
+
+	keysMap := make(map[edgeKey]struct{}, len(baseMap)+len(headMap))
+	for k := range headMap {
+		keysMap[k] = struct{}{}
+	}
+	for k := range baseMap {
+		keysMap[k] = struct{}{}
+	}
+
+	keys := make([]edgeKey, 0, len(keysMap))
+	for k := range keysMap {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].from != keys[j].from {
+			return keys[i].from < keys[j].from
+		}
+		return keys[i].to < keys[j].to
+	})
+
+	out := make([]DiffEdge, 0, len(keys))
+	for _, k := range keys {
+		bEdge, inBase := baseMap[k]
+		hEdge, inHead := headMap[k]
+		switch {
+		case !inBase && inHead:
+			added++
+			out = append(out, DiffEdge{Edge: hEdge, Status: StatusAdded})
+		case inBase && !inHead:
+			removed++
+			out = append(out, DiffEdge{Edge: bEdge, Status: StatusRemoved})
+		default:
+			out = append(out, DiffEdge{Edge: hEdge, Status: StatusUnchanged})
+		}
+	}
+	return out, added, removed
+}
+
+func diffFlowsList(
+	baseFlows, headFlows []choreo.Flow,
+	diffNodes []DiffNode,
+) (flows []DiffFlow, touched int) {
+	baseByKey := indexFlowsByIdentity(baseFlows)
+	headByKey := indexFlowsByIdentity(headFlows)
+	flowStats := collectFlowStatusCounts(baseFlows, headFlows, diffNodes)
+	allKeys := collectSortedFlowKeys(baseByKey, headByKey)
+
+	out := make([]DiffFlow, 0, len(allKeys))
+	for _, k := range allKeys {
+		df := buildDiffFlowEntry(k, baseByKey, headByKey, flowStats)
+		if df.Status != StatusUnchanged {
+			touched++
+		}
+		out = append(out, df)
+	}
+	return out, touched
+}
+
+func indexFlowsByIdentity(flows []choreo.Flow) map[string]choreo.Flow {
+	out := make(map[string]choreo.Flow, len(flows))
+	for i := range flows {
+		out[flowIdentity(&flows[i])] = flows[i]
+	}
+	return out
+}
+
+func collectFlowStatusCounts(
+	baseFlows, headFlows []choreo.Flow,
+	diffNodes []DiffNode,
+) map[string][4]int {
+	baseTraceToKey := make(map[string]string, len(baseFlows))
+	for i := range baseFlows {
+		baseTraceToKey[baseFlows[i].TraceID] = flowIdentity(&baseFlows[i])
+	}
+	headTraceToKey := make(map[string]string, len(headFlows))
+	for i := range headFlows {
+		headTraceToKey[headFlows[i].TraceID] = flowIdentity(&headFlows[i])
+	}
+
+	stats := make(map[string][4]int) // [added, removed, changed, unchanged]
+	for i := range diffNodes {
+		n := &diffNodes[i]
+		key := headTraceToKey[n.TraceID]
+		if n.Status == StatusRemoved {
+			key = baseTraceToKey[n.TraceID]
+		}
+		if key == "" {
+			continue
+		}
+		st := stats[key]
+		switch n.Status {
+		case StatusAdded:
+			st[0]++
+		case StatusRemoved:
+			st[1]++
+		case StatusChanged:
+			st[2]++
+		case StatusUnchanged:
+			st[3]++
+		}
+		stats[key] = st
+	}
+	return stats
+}
+
+func collectSortedFlowKeys(a, b map[string]choreo.Flow) []string {
+	merged := make(map[string]struct{}, len(a)+len(b))
+	for k := range b {
+		merged[k] = struct{}{}
+	}
+	for k := range a {
+		merged[k] = struct{}{}
+	}
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func buildDiffFlowEntry(
+	k string,
+	baseByKey, headByKey map[string]choreo.Flow,
+	flowStats map[string][4]int,
+) DiffFlow {
+	bf, inBase := baseByKey[k]
+	hf, inHead := headByKey[k]
+	active := hf
+	if !inHead {
+		active = bf
+	}
+	counts := flowStats[k]
+	status := resolveFlowDiffStatus(inBase, inHead, bf.Outcome, hf.Outcome, counts)
+
+	return DiffFlow{
+		TraceID:      active.TraceID,
+		AnchorNodeID: active.AnchorNodeID,
+		FlowKey:      active.FlowKey,
+		BC:           active.BC,
+		Kind:         active.Kind,
+		Name:         active.Name,
+		Outcome:      active.Outcome,
+		Status:       status,
+		Added:        counts[0],
+		Removed:      counts[1],
+		Changed:      counts[2],
+		Unchanged:    counts[3],
+	}
+}
+
+func resolveFlowDiffStatus(
+	inBase, inHead bool,
+	baseOutcome, headOutcome choreo.Outcome,
+	counts [4]int,
+) Status {
+	switch {
+	case !inBase && inHead:
+		return StatusAdded
+	case inBase && !inHead:
+		return StatusRemoved
+	case counts[0] > 0 || counts[1] > 0 || counts[2] > 0 || baseOutcome != headOutcome:
+		return StatusChanged
+	default:
+		return StatusUnchanged
+	}
+}
+
+func flowIdentity(f *choreo.Flow) string {
+	return f.FlowKey + "|" + f.AnchorNodeID
+}
+
+// CheckConfig controls policy validation performed by Check.
+type CheckConfig struct {
+	FailOnRemovedContracts bool
+	FailOnRemovedNodes     bool
+}
+
+// Check evaluates policy gates against d and returns a descriptive error on violation.
+func Check(d *ChoreographyDiff, cfg CheckConfig) error {
+	if d == nil {
+		return errors.New("choreo/diff: diff cannot be nil")
+	}
+	if cfg.FailOnRemovedContracts {
+		var removed []string
+		for i := range d.Nodes {
+			n := &d.Nodes[i]
+			if n.Status == StatusRemoved && isContractNode(&n.Node) {
+				removed = append(removed, fmt.Sprintf("%s %s (%s)", n.BC, n.Name, n.Contract))
+			}
+		}
+		if len(removed) > 0 {
+			sort.Strings(removed)
+			return fmt.Errorf("choreo check failed: %d removed contract(s): %s", len(removed), strings.Join(removed, ", "))
+		}
+	}
+	if cfg.FailOnRemovedNodes && d.Summary.RemovedNodes > 0 {
+		return fmt.Errorf("choreo check failed: %d node(s) removed", d.Summary.RemovedNodes)
+	}
+	return nil
+}
+
+// WriteDiffFile writes d as formatted JSON to path.
+func WriteDiffFile(path string, d *ChoreographyDiff) error {
+	if d == nil {
+		return errors.New("choreo/diff: diff cannot be nil")
+	}
+	if strings.TrimSpace(path) == "" {
+		return errors.New("choreo/diff: output path cannot be empty")
+	}
+	clean := filepath.Clean(path)
+	// #nosec G703 -- caller-supplied diff artifact output path
+	//nolint:gosec // G703: caller-supplied diff artifact output path
+	if mkErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkErr != nil {
+		return fmt.Errorf("create diff dir: %w", mkErr)
+	}
+	raw, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal diff: %w", err)
+	}
+	raw = append(raw, '\n')
+	// #nosec G304,G703 -- caller-supplied diff artifact path
+	//nolint:gosec // G304,G703: caller-supplied diff artifact path
+	return os.WriteFile(clean, raw, 0o600)
+}
+
+// ReadDiffFile loads a ChoreographyDiff JSON file from path.
+func ReadDiffFile(path string) (*ChoreographyDiff, error) {
+	// #nosec G304 -- caller-supplied diff artifact path
+	//nolint:gosec // G304: caller-supplied diff artifact path
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read diff %s: %w", path, err)
+	}
+	var d ChoreographyDiff
+	if unmErr := json.Unmarshal(raw, &d); unmErr != nil {
+		return nil, fmt.Errorf("decode diff %s: %w", path, unmErr)
+	}
+	return &d, nil
+}
