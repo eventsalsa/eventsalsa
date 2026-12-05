@@ -73,7 +73,7 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 		}
 	}
 	sub := fmt.Sprintf("%d public intention flows · %d bounded contexts", len(snap.Flows), len(bcs))
-	return executeTemplate(title, "Map", sub, jsonPayload{
+	return executeTemplate(title, "", sub, jsonPayload{
 		Mode:     "map",
 		Snapshot: snap,
 	}, opts.BundleAssets)

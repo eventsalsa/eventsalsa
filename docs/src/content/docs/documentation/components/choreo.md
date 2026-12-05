@@ -3,13 +3,13 @@ title: Choreo
 description: Visualize live event choreography across bounded contexts and review architectural PR diffs in Go with eventsalsa/choreo.
 ---
 
-In an event-sourced or message-driven system, business behavior no longer lives in one call stack. An HTTP request dispatches a command, which appends a domain event, which triggers an inline projection in the same transaction, an async consumer relay, a message broker policy in another bounded context, and a follow-up reaction—spread across dozens of files and packages.
+When software grows around domain events, one action often sets off a chain of reactions across different parts of an application. The real behavior no longer lives in one function—it spans dozens of files—making it hard to understand the big picture or notice when a change alters an important flow.
 
-`eventsalsa/choreo` lets you **see the whole choreography** directly from your integration tests, and **review structural changes on every pull request** before merging:
+`eventsalsa/choreo` turns your existing test runs into a living visual map of how your application collaborates, and highlights structural changes on every pull request:
 
-- **Explore how your system actually collaborates:** Generate a self-contained interactive dark-mode Event Storming map (`choreography-map.html`) showing public commands (with HTTP entrypoint metadata), domain events, read models, outbound/inbound ACL hexagons pinned along bounded-context borders, integration contracts, async policies, and rejected paths.
-- **Review pull requests with semantic choreography diffs (`choreo/diff`):** Compare `main` vs. a feature branch to highlight added workflows, changed reactive policies, newly introduced rejections, and removed integration contracts—directly in HTML (`choreography-diff.html`), GitHub PR Markdown summaries with Mermaid previews, and CI contract gates.
-- **Zero production baggage:** Tracing attaches strictly in tests or bootstrap composition without changing domain functions (`decide`, `evolve`), event schemas, or PostgreSQL tables.
+- **See the whole story at a glance:** Generate an interactive dark-mode Event Storming map (`choreography-map.html`) directly from tests so your architecture diagrams stay accurate instead of drifting out of date.
+- **Review pull requests by behavior, not just line diffs:** Compare your branch against `main` (`choreo/diff`) to spotlight newly added flows, modified reactions, rejected paths, and dropped integration contracts—via an interactive diff viewer (`choreography-diff.html`), a Markdown PR summary, and automated CI checks.
+- **Zero production baggage:** Tracing attaches strictly in tests or startup composition without changing domain functions (`decide`, `evolve`), event schemas, or database tables.
 
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
@@ -32,9 +32,9 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 </div>
 
 1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`choreo.HTTPMiddleware`, `trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder`. Your domain handlers and `store.Event.Metadata` remain completely untouched.
-2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill) or HTTP calls, linking `outbound-acl` / `inbound-acl` adapters and `integration-event` contracts across bounded contexts even when async workers run in separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
+2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill) or HTTP calls, linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
-4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to switch between vertical (`TB`) and horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping perimeter ACLs snapped to their walls, isolate or highlight individual flows, or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
+4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to switch between vertical (`TB`) and horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons gripped to their walls (with published Integration Events floating between or outside boundaries), isolate or highlight individual flows, or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
 ## Reviewing pull requests with `choreo/diff`
 
@@ -42,20 +42,21 @@ Reading line diffs across five packages rarely tells a reviewer whether a PR acc
 
 ![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment and Validation flows](../../../../assets/diagrams/choreo-diff-preview.png)
 
-Switching on **Touched Only** filters out untouched flows so reviewers focus solely on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
+The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
 
 ```markdown
 ## Choreography Diff Summary
 
 **Comparison:** `main` -> `feat/fulfillment`
 
-- **Nodes:** +9 added / -0 removed / ~0 changed / 42 unchanged
-- **Edges:** +7 added / -0 removed
-- **Contracts:** 1 changed (0 removed)
+- **Nodes:** +10 added / -0 removed / ~0 changed / 48 unchanged
+- **Edges:** +8 added / -0 removed
+- **Contracts:** 2 changed (0 removed)
 - **Touched flows:** 3 of 8
 
 ### Contract & Node Changes
 
+- **Added** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
 - **Added** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
 ```
 
@@ -136,7 +137,7 @@ req.Header.Set(choreo.HeaderFlow, "happy-order")
 `eventsalsa/choreo` keeps both `choreo` and `choreo/trace` free of broker dependencies. When modules communicate over an external bus like Watermill, a compact edge wrapper at composition time preserves `TraceState` and records `BoundaryOutboundACL` / `BoundaryIntegrationEvent` publisher steps, `BoundaryInboundACL` consumer translations, and downstream `KindPolicy` steps:
 
 ```go
-// Outbound publisher wrapper: record ACL/integration boundary step & inject metadata headers.
+// Outbound publisher wrapper: record Outbound ACL + published Integration Event & inject metadata headers.
 func (p *tracePublisher) Publish(topic string, messages ...*message.Message) error {
 	for _, msg := range messages {
 		if msg == nil {
@@ -149,10 +150,17 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 		if spec, ok := outboundBoundarySpec(topic); ok {
 			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
-				BoundaryRole: spec.role,
-				Name:         spec.name,
+				BoundaryRole: choreo.BoundaryOutboundACL,
+				Name:         spec.outboundACLName,
 				Contract:     topic,
-				Mapping:      spec.mapping,
+				Mapping:      spec.aclMapping,
+			})
+			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Name:         spec.eventName,
+				Contract:     topic,
+				Mapping:      spec.eventMapping,
 			})
 		}
 		injectTraceMetadata(ctx, msg) // writes X-Choreo-Trace-Id, X-Choreo-Parent-Id, X-Choreo-Flow

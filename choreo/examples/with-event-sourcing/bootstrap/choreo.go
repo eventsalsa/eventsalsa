@@ -47,9 +47,10 @@ func wrapWatermillPublisher(rec *choreo.Recorder, bc string, pub message.Publish
 }
 
 type boundarySpec struct {
-	role    choreo.BoundaryRole
-	name    string
-	mapping string
+	outboundACLName string
+	aclMapping      string
+	eventName       string
+	eventMapping    string
 }
 
 func (p *tracePublisher) Publish(topic string, messages ...*message.Message) error {
@@ -64,10 +65,17 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 		if spec, isContract := outboundBoundarySpec(topic); isContract {
 			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
-				BoundaryRole: spec.role,
-				Name:         spec.name,
+				BoundaryRole: choreo.BoundaryOutboundACL,
+				Name:         spec.outboundACLName,
 				Contract:     topic,
-				Mapping:      spec.mapping,
+				Mapping:      spec.aclMapping,
+			})
+			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Name:         spec.eventName,
+				Contract:     topic,
+				Mapping:      spec.eventMapping,
 			})
 		}
 		injectTraceMetadata(ctx, msg)
@@ -83,39 +91,45 @@ func outboundBoundarySpec(topic string) (boundarySpec, bool) {
 	switch topic {
 	case orderingevents.OrderPlacedTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryOutboundACL,
-			name:    "OrderPlaced v1",
-			mapping: "domain.OrderPlaced -> ordering.integration.order_placed.v1 (Protobuf)",
+			outboundACLName: "OrderPlaced Outbound ACL",
+			aclMapping:      "domain.OrderPlaced -> ordering.integration.order_placed.v1 (Protobuf)",
+			eventName:       "OrderPlaced v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	case orderingevents.OrderConfirmedTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryIntegrationEvent,
-			name:    "OrderConfirmed v1",
-			mapping: "domain.OrderConfirmed -> ordering.integration.order_confirmed.v1 (Protobuf)",
+			outboundACLName: "OrderConfirmed Outbound ACL",
+			aclMapping:      "domain.OrderConfirmed -> ordering.integration.order_confirmed.v1 (Protobuf)",
+			eventName:       "OrderConfirmed v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	case orderingevents.OrderCanceledTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryIntegrationEvent,
-			name:    "OrderCanceled v1",
-			mapping: "domain.OrderCanceled -> ordering.integration.order_canceled.v1 (Protobuf)",
+			outboundACLName: "OrderCanceled Outbound ACL",
+			aclMapping:      "domain.OrderCanceled -> ordering.integration.order_canceled.v1 (Protobuf)",
+			eventName:       "OrderCanceled v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	case orderingevents.FulfillmentRequestedTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryIntegrationEvent,
-			name:    "FulfillmentRequested v1",
-			mapping: "domain.FulfillmentRequested -> ordering.integration.fulfillment_requested.v1 (Protobuf)",
+			outboundACLName: "FulfillmentRequested Outbound ACL",
+			aclMapping:      "domain.FulfillmentRequested -> ordering.integration.fulfillment_requested.v1 (Protobuf)",
+			eventName:       "FulfillmentRequested v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	case paymentsevents.PaymentCapturedTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryOutboundACL,
-			name:    "PaymentCaptured v1",
-			mapping: "domain.PaymentCaptured -> payments.integration.payment_captured.v1 (Protobuf)",
+			outboundACLName: "PaymentCaptured Outbound ACL",
+			aclMapping:      "domain.PaymentCaptured -> payments.integration.payment_captured.v1 (Protobuf)",
+			eventName:       "PaymentCaptured v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	case paymentsevents.PaymentDeclinedTopic:
 		return boundarySpec{
-			role:    choreo.BoundaryOutboundACL,
-			name:    "PaymentDeclined v1",
-			mapping: "domain.PaymentDeclined -> payments.integration.payment_declined.v1 (Protobuf)",
+			outboundACLName: "PaymentDeclined Outbound ACL",
+			aclMapping:      "domain.PaymentDeclined -> payments.integration.payment_declined.v1 (Protobuf)",
+			eventName:       "PaymentDeclined v1",
+			eventMapping:    "Published integration contract v1",
 		}, true
 	default:
 		return boundarySpec{}, false
@@ -150,21 +164,21 @@ var watermillPolicySpecs = map[string]routerPolicySpec{
 	"payments_order_placed": {
 		bc:             "payments",
 		policy:         "CollectionPolicy",
-		inboundName:    "OrderPlaced v1",
+		inboundName:    "OrderPlaced Inbound ACL",
 		inboundTopic:   orderingevents.OrderPlacedTopic,
 		inboundMapping: "ordering.integration.order_placed.v1 -> payments.CollectPayment",
 	},
 	"ordering_payment_captured": {
 		bc:             "ordering",
 		policy:         "PaymentPolicy",
-		inboundName:    "PaymentCaptured v1",
+		inboundName:    "PaymentCaptured Inbound ACL",
 		inboundTopic:   paymentsevents.PaymentCapturedTopic,
 		inboundMapping: "payments.integration.payment_captured.v1 -> ordering.ConfirmOrder",
 	},
 	"ordering_payment_declined": {
 		bc:             "ordering",
 		policy:         "PaymentPolicy",
-		inboundName:    "PaymentDeclined v1",
+		inboundName:    "PaymentDeclined Inbound ACL",
 		inboundTopic:   paymentsevents.PaymentDeclinedTopic,
 		inboundMapping: "payments.integration.payment_declined.v1 -> ordering.CancelOrder",
 	},

@@ -119,27 +119,36 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 	// Verify both bounded contexts, public root commands with HTTP entrypoint metadata, domain events,
 	// projections, outbound/inbound ACLs, integration events, async policies, and rejected branch are captured.
 	wantNodes := map[string]bool{
-		"CreateOrder":              false,
-		"AddOrderItem":             false,
-		"PlaceOrder":               false,
-		"OrderPlaced":              false,
-		"OrderPlaced v1":           false,
-		"OrderConfirmed v1":        false,
-		"OrderCanceled v1":         false,
-		"FulfillmentRequested v1":  false,
-		"CollectionPolicy":         false,
-		"CollectPayment":           false,
-		"PaymentCaptured":          false,
-		"PaymentCaptured v1":       false,
-		"PaymentDeclined":          false,
-		"PaymentDeclined v1":       false,
-		"PaymentPolicy":            false,
-		"ConfirmOrder":             false,
-		"CancelOrder":              false,
-		"FulfillmentPolicy":        false,
-		"RequestFulfillment":       false,
-		"FulfillmentRequested":     false,
-		"ordering_order_summaries": false,
+		"CreateOrder":                       false,
+		"AddOrderItem":                      false,
+		"PlaceOrder":                        false,
+		"OrderPlaced":                       false,
+		"OrderPlaced Outbound ACL":          false,
+		"OrderPlaced v1":                    false,
+		"OrderPlaced Inbound ACL":           false,
+		"OrderConfirmed Outbound ACL":       false,
+		"OrderConfirmed v1":                 false,
+		"OrderCanceled Outbound ACL":        false,
+		"OrderCanceled v1":                  false,
+		"FulfillmentRequested Outbound ACL": false,
+		"FulfillmentRequested v1":           false,
+		"CollectionPolicy":                  false,
+		"CollectPayment":                    false,
+		"PaymentCaptured":                   false,
+		"PaymentCaptured Outbound ACL":      false,
+		"PaymentCaptured v1":                false,
+		"PaymentCaptured Inbound ACL":       false,
+		"PaymentDeclined":                   false,
+		"PaymentDeclined Outbound ACL":      false,
+		"PaymentDeclined v1":                false,
+		"PaymentDeclined Inbound ACL":       false,
+		"PaymentPolicy":                     false,
+		"ConfirmOrder":                      false,
+		"CancelOrder":                       false,
+		"FulfillmentPolicy":                 false,
+		"RequestFulfillment":                false,
+		"FulfillmentRequested":              false,
+		"ordering_order_summaries":          false,
 	}
 	var sawOutboundACL, sawInboundACL, sawIntegrationEvent bool
 	entrypointsSeen := map[string]bool{}
@@ -214,6 +223,7 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 				n.Name == "FulfillmentPolicy" ||
 				n.Name == "RequestFulfillment" ||
 				n.Name == "FulfillmentRequested" ||
+				n.Name == "FulfillmentRequested Outbound ACL" ||
 				n.Name == "FulfillmentRequested v1" ||
 				dropped[n.ParentID] {
 				dropped[n.ID] = true

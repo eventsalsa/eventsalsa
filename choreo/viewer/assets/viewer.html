@@ -178,11 +178,19 @@
   aside.flow-browser {
     background: var(--panel);
     border-right: 1px solid var(--panel-border);
-    padding: 14px;
-    overflow-y: auto;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .flow-top {
+    padding: 14px 14px 10px;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--panel-border);
   }
   .flow-header {
     display: flex;
@@ -207,6 +215,16 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+  }
+  .flow-footer {
+    flex-shrink: 0;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--panel-border);
+    background: #0b1220;
   }
   .flow-item {
     text-align: left;
@@ -420,7 +438,7 @@
     <div class="title-group">
       <div class="title-line">
         <h1>{{.Title}}</h1>
-        <span id="mode-badge" class="mode-badge">{{.ModeLabel}}</span>
+        {{if .ModeLabel}}<span id="mode-badge" class="mode-badge">{{.ModeLabel}}</span>{{end}}
       </div>
       <p id="subtitle">{{.Subtitle}}</p>
     </div>
@@ -450,15 +468,18 @@
 
   <div id="main-grid" class="main">
     <aside class="flow-browser">
-      <div class="flow-header">
-        <h2 id="flow-heading">Public Intention Flows</h2>
-        <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
-        <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: Off</button>
+      <div class="flow-top">
+        <div class="flow-header">
+          <h2 id="flow-heading">Public Intention Flows</h2>
+          <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
+          <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: On</button>
+        </div>
+        <p id="flow-subtitle" class="flow-subtitle">
+          Flows start at <strong>public commands</strong> entering a Bounded Context. Internal reactions, ACLs, and read models follow downstream.
+        </p>
       </div>
-      <p id="flow-subtitle" class="flow-subtitle">
-        Flows start at <strong>public commands</strong> entering a Bounded Context. Internal reactions, ACLs, and read models follow downstream.
-      </p>
       <div id="flowList" class="flow-list"></div>
+      <div id="flowFooter" class="flow-footer"></div>
     </aside>
 
     <div class="canvas-wrap">
@@ -496,7 +517,7 @@
 
   let rankDir = "TB";
   let flowMode = "isolate";
-  let touchedOnly = false;
+  let touchedOnly = isDiff;
   let selectedFlowTraceId = "ALL";
   let searchQuery = "";
   let cy = null;
@@ -513,11 +534,15 @@
   };
 
   if (isDiff) {
-    document.getElementById("mode-badge").classList.add("is-diff");
+    const modeBadge = document.getElementById("mode-badge");
+    if (modeBadge) modeBadge.classList.add("is-diff");
     document.getElementById("diff-legend-chips").style.display = "inline-flex";
     document.getElementById("flow-heading").textContent = "Flows in Diff";
     document.getElementById("toggleFlowMode").style.display = "none";
-    document.getElementById("toggleTouchedOnly").style.display = "inline-flex";
+    const touchedBtn = document.getElementById("toggleTouchedOnly");
+    touchedBtn.style.display = "inline-flex";
+    touchedBtn.classList.add("is-active");
+    touchedBtn.textContent = "Touched Only: On";
     document.getElementById("flow-subtitle").textContent =
       "Review added, modified, or removed flows across bounded contexts.";
     document.getElementById("inspector-title").textContent = "Diff Inspector";
@@ -581,6 +606,10 @@
     if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
     if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
       return toRole === "outbound-acl" ? "translates" : "publishes";
+    }
+    if (fromNode.kind === "boundary" && toNode.kind === "boundary") {
+      if (toRole === "integration-event") return "publishes";
+      if (toRole === "inbound-acl") return "delivers";
     }
     if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
     if (fromNode.kind === "boundary" && toNode.kind === "command") {
@@ -657,26 +686,13 @@
 
   function renderFlowBrowser() {
     const container = document.getElementById("flowList");
+    const footer = document.getElementById("flowFooter");
     const metas = computeFlowMeta();
     const visibleMetas = isDiff && touchedOnly
       ? metas.filter((m) => m.flow.status !== "unchanged")
       : metas;
 
     let html = "";
-    if (isDiff) {
-      html +=
-        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
-        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Diff)</span></div>' +
-        '<div class="flow-counts"><span>+' + diff.summary.addedNodes + '</span><span>~' + diff.summary.changedNodes + '</span><span>-' + diff.summary.removedNodes + '</span></div>' +
-        '</button>';
-    } else {
-      html +=
-        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
-        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Map)</span></div>' +
-        '<div class="flow-meta"><span>' + metas.length + ' public intentions</span><span>Full choreography</span></div>' +
-        '</button>';
-    }
-
     for (const m of visibleMetas) {
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
@@ -711,8 +727,23 @@
       }
     }
 
+    const footerHtml = isDiff
+      ? (
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Diff)</span></div>' +
+        '<div class="flow-counts"><span>+' + diff.summary.addedNodes + '</span><span>~' + diff.summary.changedNodes + '</span><span>-' + diff.summary.removedNodes + '</span></div>' +
+        '</button>'
+      )
+      : (
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Map)</span></div>' +
+        '<div class="flow-meta"><span>' + metas.length + ' public intentions</span><span>Full choreography</span></div>' +
+        '</button>'
+      );
+
     container.innerHTML = html;
-    container.querySelectorAll("[data-flow-trace]").forEach((btn) => {
+    footer.innerHTML = footerHtml;
+    document.querySelectorAll(".flow-browser [data-flow-trace]").forEach((btn) => {
       btn.addEventListener("click", () => {
         selectedFlowTraceId = btn.getAttribute("data-flow-trace") || "ALL";
         renderFlowBrowser();
@@ -799,7 +830,9 @@
       const fromNode = nodeById.get(e.from);
       const toNode = nodeById.get(e.to);
       if (!fromNode || !toNode) continue;
-      if (fromNode.kind === "boundary" && toNode.kind === "boundary" && fromNode.bc !== toNode.bc) {
+      // Fallback synthesis only for legacy traces where Outbound ACL connects directly to Inbound ACL without an explicit Integration Event node.
+      if (fromNode.kind === "boundary" && toNode.kind === "boundary" && fromNode.bc !== toNode.bc &&
+          getBoundaryRole(fromNode) === "outbound-acl" && getBoundaryRole(toNode) === "inbound-acl") {
         bridgedPairs.add(fromNode.id + "->" + toNode.id);
         if (!visibleKinds["contract-boundary"]) continue;
         const contractName = getContract(fromNode) || getContract(toNode) || fromNode.name;
@@ -919,13 +952,14 @@
       const fromNode = nodeById.get(e.from);
       const toNode = nodeById.get(e.to);
       const crossBC = fromNode && toNode && fromNode.bc && toNode.bc && fromNode.bc !== toNode.bc;
+      const contractHop = fromNode && toNode && ((fromNode.kind === "boundary" && toNode.kind === "boundary") || crossBC);
       elements.push({
         group: "edges",
         data: {
           id: "edge:" + e.from + ":" + e.to,
           source: e.from,
           target: e.to,
-          edgeKind: crossBC ? "cross-bc" : ((fromNode && fromNode.kind === "boundary") || (toNode && toNode.kind === "boundary") ? "boundary" : "local"),
+          edgeKind: contractHop ? "cross-bc" : ((fromNode && fromNode.kind === "boundary") || (toNode && toNode.kind === "boundary") ? "boundary" : "local"),
           diffStatus: e.status || "unchanged",
           label: getEdgeLabel(fromNode, toNode)
         }
@@ -1111,10 +1145,11 @@
           "color": "#fef3c7",
           "label": "data(label)",
           "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "right",
-          "text-margin-x": 10,
+          "text-max-width": "185px",
+          "text-valign": "bottom",
+          "text-halign": "center",
+          "text-margin-x": 0,
+          "text-margin-y": 6,
           "font-size": "10px",
           "font-weight": "bold",
           "text-background-color": "#0f172a",
@@ -1124,16 +1159,6 @@
           "width": "74px",
           "height": "56px",
           "z-index": 20
-        }
-      },
-      {
-        selector: 'node[?isCrossBridge]',
-        style: {
-          "text-valign": "bottom",
-          "text-halign": "center",
-          "text-margin-x": 0,
-          "text-margin-y": 6,
-          "text-max-width": "180px"
         }
       },
       {
@@ -1267,32 +1292,49 @@
   }
 
   function applyAclLabelSide(aclNode, wall) {
-    if (wall === "left") {
-      aclNode.style({ "text-halign": "left", "text-valign": "center", "text-margin-x": -10, "text-margin-y": 0 });
-    } else if (wall === "top") {
-      aclNode.style({ "text-halign": "center", "text-valign": "top", "text-margin-x": 0, "text-margin-y": -8 });
-    } else if (wall === "bottom") {
+    if (wall === "bottom") {
       aclNode.style({ "text-halign": "center", "text-valign": "bottom", "text-margin-x": 0, "text-margin-y": 8 });
-    } else {
-      aclNode.style({ "text-halign": "right", "text-valign": "center", "text-margin-x": 10, "text-margin-y": 0 });
+      return;
     }
+    // Keep ACL labels centered right above the hexagon so horizontal wires to external Integration Events stay unobstructed.
+    aclNode.style({ "text-halign": "center", "text-valign": "top", "text-margin-x": 0, "text-margin-y": -8 });
   }
 
   function isPerimeterBoundaryNode(n) {
     const vk = n.data("visualKind");
-    if (vk === "outbound-acl" || vk === "inbound-acl") return true;
-    return vk === "contract-boundary" && !n.data("isCrossBridge");
+    return vk === "outbound-acl" || vk === "inbound-acl";
   }
 
-  function recenterCrossBridgeNodes() {
+  function positionFloatingIntegrationEvents() {
     if (!cy) return;
-    cy.nodes('[?isCrossBridge]').forEach((cNode) => {
+    cy.nodes('[visualKind = "contract-boundary"]').forEach((cNode) => {
+      if (cNode.scratch("_manualMoved")) return;
       const incomers = cNode.incomers('node[visualKind != "bc-group"]');
       const outgoers = cNode.outgoers('node[visualKind != "bc-group"]');
-      if (incomers.length === 1 && outgoers.length === 1) {
+
+      if (incomers.length >= 1 && outgoers.length >= 1) {
         const p1 = incomers[0].position();
         const p2 = outgoers[0].position();
         cNode.position({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+        return;
+      }
+
+      if (incomers.length >= 1) {
+        const src = incomers[0];
+        const srcPos = src.position();
+        let anchor = src.scratch("_wallAnchor");
+        if (!anchor) {
+          const bcNode = cy.getElementById("bc:" + src.data("bc"));
+          if (bcNode && bcNode.length > 0) {
+            const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            anchor = nearestPointAndAnchor(srcPos, box);
+          }
+        }
+        const wall = anchor ? anchor.wall : "right";
+        if (wall === "left") cNode.position({ x: srcPos.x - 165, y: srcPos.y });
+        else if (wall === "top") cNode.position({ x: srcPos.x, y: srcPos.y - 120 });
+        else if (wall === "bottom") cNode.position({ x: srcPos.x, y: srcPos.y + 120 });
+        else cNode.position({ x: srcPos.x + 165, y: srcPos.y });
       }
     });
   }
@@ -1352,7 +1394,7 @@
     let peerBc = null;
     const neighbors = aclNode.neighborhood('node[visualKind != "bc-group"]');
     neighbors.forEach((nbr) => {
-      if (nbr.data("isCrossBridge")) {
+      if (nbr.data("visualKind") === "contract-boundary") {
         nbr.neighborhood('node[visualKind != "bc-group"]').forEach((hop2) => {
           const hop2Bc = hop2.data("bc");
           if (hop2Bc && hop2Bc !== ownBc && !peerBc) peerBc = hop2Bc;
@@ -1441,7 +1483,7 @@
         const span = (wall === "top" || wall === "bottom")
           ? Math.max(1, items[0].box.x2 - items[0].box.x1)
           : Math.max(1, items[0].box.y2 - items[0].box.y1);
-        const minDeltaT = Math.min((maxT - minT) / Math.max(1, items.length - 1), 108 / span);
+        const minDeltaT = Math.min((maxT - minT) / Math.max(1, items.length - 1), 124 / span);
         for (let k = 1; k < items.length; k++) {
           if (items[k].t - items[k - 1].t < minDeltaT) {
             items[k].t = Math.min(maxT, items[k - 1].t + minDeltaT);
@@ -1459,7 +1501,7 @@
         }
       });
 
-      recenterCrossBridgeNodes();
+      positionFloatingIntegrationEvents();
     } finally {
       syncingBoundaries = false;
     }
@@ -1482,7 +1524,7 @@
         aclNode.position(pointForWallAnchor(anchor, box));
         applyAclLabelSide(aclNode, anchor.wall);
       });
-      recenterCrossBridgeNodes();
+      positionFloatingIntegrationEvents();
     } finally {
       syncingBoundaries = false;
     }
@@ -1495,6 +1537,10 @@
     cy.on("drag", "node", (evt) => {
       if (syncingBoundaries) return;
       const node = evt.target;
+      if (node.data("visualKind") === "contract-boundary") {
+        node.scratch("_manualMoved", true);
+        return;
+      }
       if (isPerimeterBoundaryNode(node)) {
         const bcName = node.data("bc");
         const bcNode = cy.getElementById("bc:" + bcName);
@@ -1506,7 +1552,7 @@
           node.position({ x: snapped.x, y: snapped.y });
           node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
           applyAclLabelSide(node, snapped.wall);
-          recenterCrossBridgeNodes();
+          positionFloatingIntegrationEvents();
         } finally {
           syncingBoundaries = false;
         }
@@ -1518,7 +1564,7 @@
     cy.on("position", "node", (evt) => {
       if (syncingBoundaries) return;
       const node = evt.target;
-      if (isPerimeterBoundaryNode(node) || node.data("isCrossBridge")) return;
+      if (isPerimeterBoundaryNode(node) || node.data("visualKind") === "contract-boundary") return;
       const bcName = node.data("bc");
       if (bcName) syncAttachedAclsForBc(bcName);
     });
