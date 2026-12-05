@@ -1,5 +1,5 @@
 ---
-title: Choreo
+title: Choreography
 description: Visualize live event choreography across bounded contexts and review architectural PR diffs in Go with eventsalsa/choreo.
 ---
 
@@ -13,7 +13,7 @@ When software grows around domain events, one action often sets off a chain of r
 
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
-*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), highlighting the end-to-end `PlaceOrder (happy-order)` flow across `ordering` and `payments`.*
+*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into three unique public flows across `ordering` and `payments`.*
 
 ## How it works
 
@@ -34,7 +34,7 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`choreo.HTTPMiddleware`, `trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder`. Your domain handlers and `store.Event.Metadata` remain completely untouched.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill) or HTTP calls, linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
-4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to switch between vertical (`TB`) and horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons gripped to their walls (with published Integration Events floating between or outside boundaries), isolate or highlight individual flows, or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
+4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons snapped along their walls on the grid (with Integration Events floating between or outside boundaries), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
 ## Reviewing pull requests with `choreo/diff`
 
@@ -49,10 +49,10 @@ The diff viewer opens in **Touched Only** mode by default so reviewers focus imm
 
 **Comparison:** `main` -> `feat/fulfillment`
 
-- **Nodes:** +10 added / -0 removed / ~0 changed / 48 unchanged
-- **Edges:** +8 added / -0 removed
+- **Nodes:** +7 added / -0 removed / ~0 changed / 51 unchanged
+- **Edges:** +6 added / -0 removed
 - **Contracts:** 2 changed (0 removed)
-- **Touched flows:** 3 of 8
+- **Touched flows:** 2 of 8
 
 ### Contract & Node Changes
 

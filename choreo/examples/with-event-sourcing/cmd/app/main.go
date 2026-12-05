@@ -241,7 +241,7 @@ func filterBaselineRawNodes(raw []choreo.RawNode) []choreo.RawNode {
 }
 
 func isPostBaselineStep(n *choreo.RawNode) bool {
-	if n.FlowKey == "empty-order-rejected" {
+	if n.FlowKey == "empty-order-rejected" && n.Name == "PlaceOrder" {
 		return true
 	}
 	switch n.Name {
