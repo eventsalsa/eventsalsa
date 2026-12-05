@@ -1,15 +1,17 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
+	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 
 	"eventsalsa.dev/cqrs/command"
+	orderingmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/messaging"
+	paymentsmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/messaging"
 )
 
 const topicPoison = "eventsalsa.poison"
@@ -53,22 +55,19 @@ func NewRouter(poisonPub message.Publisher, logger watermill.LoggerAdapter) (*me
 	return router, nil
 }
 
+func registerMessagingRoutes(
+	router *message.Router,
+	pubsub *gochannel.GoChannel,
+	orderingCmds *command.Bus,
+	paymentsCmds *command.Bus,
+) error {
+	if regErr := orderingmessaging.RegisterRoutes(router, pubsub, orderingCmds); regErr != nil {
+		return regErr
+	}
+	return paymentsmessaging.RegisterRoutes(router, pubsub, paymentsCmds)
+}
+
 func isPermanent(err error) bool {
 	var p interface{ IsPermanent() bool }
 	return errors.As(err, &p) && p.IsPermanent()
-}
-
-func rejectionClassifierMiddleware(classify func(error) error) command.Middleware {
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if err == nil {
-				return nil
-			}
-			if mapped := classify(err); mapped != nil {
-				return mapped
-			}
-			return err
-		}
-	}
 }

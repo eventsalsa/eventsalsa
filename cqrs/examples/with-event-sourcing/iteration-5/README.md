@@ -4,7 +4,7 @@ Extends [`iteration-4`](../iteration-4/) into two schema-isolated event-sourced 
 
 ## Architecture
 
-- **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`, using `daemon.WaitReady(ctx)`) paired with modular runtime composition (`bootstrap/app.go`, `router.go`, `ordering_bus.go`, `payments_bus.go`, `bootstrap_test.go`).
+- **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`, using `daemon.WaitReady(ctx)`) paired with modular runtime composition (`bootstrap/app.go`, `cqrs.go`, `messaging.go`, `consumers.go`, `bootstrap_test.go`).
 - **`protos/`:** Contains `.proto` contracts only under `ordering/{commands,events,queries}` and `payments/{commands,events}`. `go generate` compiles them directly into `internal/{ordering,payments}/public/`.
 - **`internal/ordering/` & `internal/payments/`:** Vertical modules sharing zero `internal/messaging` or boilerplate `internal/application` layers:
   - `public/`: Generated `*.pb.go` contracts (`--go_opt=module=...`) plus immutable integration topic constants in `public/events/topics.go`.
@@ -12,7 +12,7 @@ Extends [`iteration-4`](../iteration-4/) into two schema-isolated event-sourced 
   - `infra/cqrs/`: Split command adapters (one file per Protobuf command) plus `GetOrderSummaryHandler` querying `ordering.order_summaries` JOIN `ordering.customers`.
   - `infra/persistence/`: Schema-isolated DDL (`ordering.*` and `payments.*` for `events`, `stream_heads`, `snapshots`, `consumer_*`, `order_summaries`), `eventmap-gen` codecs, `NewOrderAdapter` (`EveryNEvents(3)`, `Gzip`, `Version` check, accepting injected inline projections), `NewPaymentAdapter`, and `event_encoder.go` translating settled `store.PersistedEvent` rows via `FromESEvent` onto `.internal.` and `.integration.*.v1` topics while skipping private facts (`OrderCreated`, `OrderItemAdded`).
   - `infra/projections/`: Read-model projections (`OrderSummaryProjection` in Ordering, maintaining `ordering.order_summaries` inline inside the write transaction).
-  - `infra/reactors/`: Outbox-free `EventRelay` (`consumer.Reactor` with `WithStartFromHead`, `WithMaxRetries(3)`, `NewPoisonHandler` -> `eventsalsa.poison`) and `NewRelayDaemon` configured with `consumer.WithLeaderStrategy(consumer.LeaderStrategyAdvisory)` (deriving schema-scoped PostgreSQL advisory locks from each module's `consumer_*` tables so daemons coordinate independently).
+  - `infra/reactors/`: Outbox-free `EventRelay` (`consumer.Reactor` with `WithStartFromHead`, `WithMaxRetries(3)`, `NewPoisonHandler` -> `eventsalsa.poison`), hosted by consumer daemons wired in `bootstrap/consumers.go` with `consumer.WithLeaderStrategy(consumer.LeaderStrategyAdvisory)` (deriving schema-scoped PostgreSQL advisory locks from each module's `consumer_*` tables so daemons coordinate independently).
   - `infra/subscribers/`: Async Watermill handlers decoding one topic/event per file, restoring `cqrs.Observability` (`TraceID`, `CausationID = event_id`, empty `CommandID`), invoking the pure domain policy, and dispatching onto `*command.Bus`.
   - `infra/messaging/`: Watermill route registration (`RegisterRoutes`) mounting each bounded context's typed subscribers onto the shared router.
 

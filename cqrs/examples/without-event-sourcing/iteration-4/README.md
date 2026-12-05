@@ -4,7 +4,7 @@ Extends [`iteration-3`](../iteration-3/) into a two-module (`ordering` and `paym
 
 ## Architecture
 
-- **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`) paired with modular runtime composition (`bootstrap/app.go`, `router.go`, `ordering_bus.go`, `payments_bus.go`, `bootstrap_test.go`).
+- **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`) paired with modular runtime composition (`bootstrap/app.go`, `cqrs.go`, `messaging.go`, `bootstrap_test.go`).
 - **`protos/`:** Contains `.proto` schema definitions only under `ordering/{commands,events,queries}` and `payments/{commands,events}`. `go generate` compiles them directly into `internal/{ordering,payments}/public/`.
 - **`internal/ordering/` & `internal/payments/`:** Vertical bounded-context modules with no horizontal `internal/messaging` package and no boilerplate `internal/application` layer (like `iteration-3`):
   - `public/`: Generated `*.pb.go` contracts (`--go_opt=module=...`).

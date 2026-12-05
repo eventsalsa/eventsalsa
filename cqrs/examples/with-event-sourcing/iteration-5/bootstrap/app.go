@@ -1,4 +1,4 @@
-// Package bootstrap composes the event-sourced module adapters, projections, reactors, buses, and Watermill router.
+// Package bootstrap composes the event-sourced module adapters, projections, buses, consumers, and Watermill router.
 package bootstrap
 
 import (
@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
@@ -15,13 +14,9 @@ import (
 
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
-	orderingmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/messaging"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
 	orderingprojections "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/projections"
-	orderingreactors "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/reactors"
-	paymentsmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/messaging"
 	paymentspersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
-	paymentsreactors "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/reactors"
 	"eventsalsa.dev/cqrs/query"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
 	storepostgres "eventsalsa.dev/store/postgres"
@@ -40,7 +35,7 @@ func DatabaseURL() string {
 	return DefaultDatabaseURL
 }
 
-// App holds the initialized module buses, relay daemons, Watermill router, and backing database pool.
+// App holds the initialized module buses, consumer daemons, Watermill router, and backing database pool.
 type App struct {
 	OrderingCommands *command.Bus
 	OrderingQueries  *query.Bus
@@ -147,39 +142,16 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		return nil, errors.Join(err, pubsub.Close())
 	}
 
-	if regErr := orderingmessaging.RegisterRoutes(router, pubsub, orderingCmds); regErr != nil {
-		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
-	}
-	if regErr := paymentsmessaging.RegisterRoutes(router, pubsub, paymentsCmds); regErr != nil {
+	if regErr := registerMessagingRoutes(router, pubsub, orderingCmds, paymentsCmds); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
 	}
 
-	orderingDaemon, err := orderingreactors.NewRelayDaemon(
-		pool,
-		orderingStore,
-		pubsub,
-		orderingreactors.RelayConfig{
-			PoisonTopic:       topicPoison,
-			PollInterval:      25 * time.Millisecond,
-			RebalanceInterval: 50 * time.Millisecond,
-			HeartbeatInterval: 500 * time.Millisecond,
-		},
-	)
+	orderingDaemon, err := newOrderingConsumerDaemon(pool, orderingStore, pubsub)
 	if err != nil {
 		return nil, errors.Join(err, router.Close(), pubsub.Close())
 	}
 
-	paymentsDaemon, err := paymentsreactors.NewRelayDaemon(
-		pool,
-		paymentsStore,
-		pubsub,
-		paymentsreactors.RelayConfig{
-			PoisonTopic:       topicPoison,
-			PollInterval:      25 * time.Millisecond,
-			RebalanceInterval: 50 * time.Millisecond,
-			HeartbeatInterval: 500 * time.Millisecond,
-		},
-	)
+	paymentsDaemon, err := newPaymentsConsumerDaemon(pool, paymentsStore, pubsub)
 	if err != nil {
 		return nil, errors.Join(err, router.Close(), pubsub.Close())
 	}

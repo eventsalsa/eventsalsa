@@ -10,6 +10,9 @@ import (
 	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 	orderingcqrs "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/cqrs"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
+	paymentsdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
+	paymentscqrs "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/cqrs"
+	paymentspersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
@@ -18,15 +21,8 @@ func isRetryablePersistenceErr(err error) bool {
 	return errors.Is(err, persistence.ErrConcurrencyConflict)
 }
 
-func classifyOrderingError(err error) error {
-	if orderingdomain.IsRejection(err) || errors.Is(err, orderingcqrs.ErrEmptyCommand) {
-		return command.Reject(err)
-	}
-	return err
-}
-
-func newOrderingCommandBus(repo *orderingpersistence.OrderRepository) (*command.Bus, error) {
-	bus, err := command.NewBus(
+func newCommandBus(classify func(error) error) (*command.Bus, error) {
+	return command.NewBus(
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			command.RetryMiddleware(command.RetryConfig{
@@ -36,8 +32,26 @@ func newOrderingCommandBus(repo *orderingpersistence.OrderRepository) (*command.
 				RetryIf:     isRetryablePersistenceErr,
 			}),
 		),
-		command.WithErrorClassifier(classifyOrderingError),
+		command.WithErrorClassifier(classify),
 	)
+}
+
+func classifyOrderingError(err error) error {
+	if orderingdomain.IsRejection(err) || errors.Is(err, orderingcqrs.ErrEmptyCommand) {
+		return command.Reject(err)
+	}
+	return err
+}
+
+func classifyPaymentError(err error) error {
+	if paymentsdomain.IsRejection(err) || errors.Is(err, paymentscqrs.ErrEmptyCommand) {
+		return command.Reject(err)
+	}
+	return err
+}
+
+func newOrderingCommandBus(repo *orderingpersistence.OrderRepository) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyOrderingError)
 	if err != nil {
 		return nil, err
 	}
@@ -118,4 +132,28 @@ func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 		return nil, regErr
 	}
 	return bus, nil
+}
+
+func newPaymentsCommandBus(repo *paymentspersistence.PaymentRepository) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyPaymentError)
+	if err != nil {
+		return nil, err
+	}
+
+	adapter := repo.Adapter(persistence.Decider[paymentsdomain.Payment, any]{
+		Initial: paymentsdomain.InitialPayment,
+		Evolve:  paymentsdomain.EvolvePayment,
+	})
+	collectHandler, err := persistence.NewCommandHandler(
+		adapter,
+		func(cmd paymentsdomain.CollectPayment) string { return cmd.OrderID },
+		paymentsdomain.DecideCollectPayment,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if regErr := command.Register(bus, paymentscqrs.NewCollectPaymentHandler(collectHandler)); regErr != nil {
+		return nil, regErr
+	}
+	return bus, command.Register(bus, collectHandler)
 }

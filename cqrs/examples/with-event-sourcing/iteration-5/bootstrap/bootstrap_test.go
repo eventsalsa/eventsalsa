@@ -16,8 +16,11 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
+	storepostgres "eventsalsa.dev/store/postgres"
 )
 
 type sampleRejectCmd struct{}
@@ -194,5 +197,51 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 	}
 	if attempts.Load() != 1 {
 		t.Fatalf("attempts = %d, want 1 (rejected command must not retry)", attempts.Load())
+	}
+}
+
+func TestNewRelayConsumerDaemonValidation(t *testing.T) {
+	t.Parallel()
+
+	ps := gochannel.NewGoChannel(gochannel.Config{}, watermill.NopLogger{})
+	defer func() { _ = ps.Close() }()
+
+	if _, err := newRelayConsumerDaemon(nil); err == nil {
+		t.Fatal("expected error for nil relayDaemonSpec")
+	}
+	if _, err := newRelayConsumerDaemon(&relayDaemonSpec{}); err == nil {
+		t.Fatal("expected error for empty relayDaemonSpec")
+	}
+
+	constructors := []struct {
+		name string
+		fn   func(*pgxpool.Pool, *storepostgres.Store, message.Publisher) (*consumer.Daemon, error)
+	}{
+		{name: "ordering", fn: newOrderingConsumerDaemon},
+		{name: "payments", fn: newPaymentsConsumerDaemon},
+	}
+
+	for _, tc := range constructors {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := tc.fn(nil, new(storepostgres.Store), ps); err == nil {
+				t.Fatal("expected error for nil pool")
+			}
+			if _, err := tc.fn(new(pgxpool.Pool), nil, ps); err == nil {
+				t.Fatal("expected error for nil eventStore")
+			}
+			if _, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), nil); err == nil {
+				t.Fatal("expected error for nil publisher")
+			}
+
+			daemon, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), ps)
+			if err != nil {
+				t.Fatalf("unexpected error constructing daemon: %v", err)
+			}
+			if daemon == nil {
+				t.Fatal("expected non-nil consumer daemon")
+			}
+		})
 	}
 }

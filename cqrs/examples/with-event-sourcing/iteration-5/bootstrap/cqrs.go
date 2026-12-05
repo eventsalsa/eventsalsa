@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -9,23 +10,33 @@ import (
 	"eventsalsa.dev/cqrs/command"
 	orderingdomain "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain"
 	orderingcqrs "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/cqrs"
+	paymentsdomain "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/domain"
+	paymentscqrs "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/cqrs"
 	"eventsalsa.dev/cqrs/persistence"
 	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
 	"eventsalsa.dev/cqrs/query"
 )
 
-func classifyOrderingError(err error) error {
-	if orderingdomain.IsRejection(err) || errors.Is(err, orderingcqrs.ErrEmptyCommand) {
-		return command.Reject(err)
+func rejectionClassifierMiddleware(classify func(error) error) command.Middleware {
+	return func(next command.UntypedFunc) command.UntypedFunc {
+		return func(ctx context.Context, cmd any) error {
+			err := next(ctx, cmd)
+			if err == nil {
+				return nil
+			}
+			if mapped := classify(err); mapped != nil {
+				return mapped
+			}
+			return err
+		}
 	}
-	return err
 }
 
-func newOrderingCommandBus(orders persistence.Adapter[orderingdomain.Order, any]) (*command.Bus, error) {
-	bus, err := command.NewBus(
+func newCommandBus(classify func(error) error) (*command.Bus, error) {
+	return command.NewBus(
 		command.WithPassthroughErrors(),
 		command.WithMiddleware(
-			rejectionClassifierMiddleware(classifyOrderingError),
+			rejectionClassifierMiddleware(classify),
 			command.ObservabilityMiddleware(),
 			command.RetryMiddleware(command.RetryConfig{
 				MaxAttempts: 3,
@@ -35,6 +46,24 @@ func newOrderingCommandBus(orders persistence.Adapter[orderingdomain.Order, any]
 			}),
 		),
 	)
+}
+
+func classifyOrderingError(err error) error {
+	if orderingdomain.IsRejection(err) || errors.Is(err, orderingcqrs.ErrEmptyCommand) {
+		return command.Reject(err)
+	}
+	return err
+}
+
+func classifyPaymentError(err error) error {
+	if paymentsdomain.IsRejection(err) || errors.Is(err, paymentscqrs.ErrEmptyCommand) {
+		return command.Reject(err)
+	}
+	return err
+}
+
+func newOrderingCommandBus(orders persistence.Adapter[orderingdomain.Order, any]) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyOrderingError)
 	if err != nil {
 		return nil, err
 	}
@@ -134,4 +163,24 @@ func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 		return nil, regErr
 	}
 	return bus, nil
+}
+
+func newPaymentsCommandBus(payments persistence.Adapter[paymentsdomain.Payment, any]) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyPaymentError)
+	if err != nil {
+		return nil, err
+	}
+
+	collectH, err := persistence.NewCommandHandler(
+		payments,
+		func(cmd paymentsdomain.CollectPayment) string { return cmd.OrderID },
+		paymentsdomain.DecideCollectPayment,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if regErr := command.Register(bus, paymentscqrs.NewCollectPaymentHandler(collectH)); regErr != nil {
+		return nil, regErr
+	}
+	return bus, command.Register(bus, collectH)
 }

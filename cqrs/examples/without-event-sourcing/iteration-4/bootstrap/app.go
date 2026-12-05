@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
@@ -14,9 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/cqrs/command"
-	orderingmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/messaging"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
-	paymentsmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/messaging"
 	paymentspersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
@@ -122,31 +119,7 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		return nil, errors.Join(err, pubsub.Close())
 	}
 
-	if regErr := orderingmessaging.RegisterRoutes(
-		router,
-		pool,
-		pubsub,
-		pubsub,
-		orderingCmds,
-		orderingmessaging.Config{
-			Logger:       logger,
-			PollInterval: 25 * time.Millisecond,
-		},
-	); regErr != nil {
-		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
-	}
-
-	if regErr := paymentsmessaging.RegisterRoutes(
-		router,
-		pool,
-		pubsub,
-		pubsub,
-		paymentsCmds,
-		paymentsmessaging.Config{
-			Logger:       logger,
-			PollInterval: 25 * time.Millisecond,
-		},
-	); regErr != nil {
+	if regErr := registerMessagingRoutes(router, pool, pubsub, orderingCmds, paymentsCmds, logger); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
 	}
 
