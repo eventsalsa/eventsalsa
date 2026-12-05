@@ -16,10 +16,10 @@ Extends [`iteration-3`](../iteration-3/) into a two-module (`ordering` and `paym
 ## Flow
 
 1. Client dispatches `PlaceOrder` onto Ordering's `command.Bus`.
-2. `ordering.OrderRepository` saves `ordering.orders` and inserts `OrderPlaced` onto internal topic `ordering.domain.order_placed` and public Protobuf topic `ordering.order_placed.v1` inside `ordering.outbox_messages` in the same PostgreSQL transaction.
-3. Watermill's SQL forwarder relays `ordering.order_placed.v1` -> Payments' `OrderPlacedSubscriber` -> `domain.CollectionPolicy` -> `CollectPayment`, writing `PaymentCaptured` or `PaymentDeclined` to `payments.outbox_messages`.
-4. Watermill's SQL forwarder relays `payments.payment_captured.v1` / `payments.payment_declined.v1` -> Ordering's `PaymentCapturedSubscriber` / `PaymentDeclinedSubscriber` -> `domain.PaymentPolicy` -> `ConfirmOrder{OrderID, PaidAmountCents}` (verified atomically inside `DecideConfirmOrder`) or `CancelOrder`.
-5. `OrderConfirmed` on `ordering.domain.order_confirmed` triggers `OrderConfirmedSubscriber` -> `domain.FulfillmentPolicy` -> `RequestFulfillment`, advancing the order to `FULFILLMENT_REQUESTED`.
+2. `ordering.OrderRepository` saves `ordering.orders` and inserts `OrderPlaced` onto integration topic `ordering.integration.order_placed.v1` inside `ordering.outbox_messages` in the same PostgreSQL transaction.
+3. Watermill's SQL forwarder relays `ordering.integration.order_placed.v1` -> Payments' `OrderPlacedSubscriber` -> `domain.CollectionPolicy` -> `CollectPayment`, writing `PaymentCaptured` or `PaymentDeclined` to `payments.outbox_messages`.
+4. Watermill's SQL forwarder relays `payments.integration.payment_captured.v1` / `payments.integration.payment_declined.v1` -> Ordering's `PaymentCapturedSubscriber` / `PaymentDeclinedSubscriber` -> `domain.PaymentPolicy` -> `ConfirmOrder{OrderID, PaidAmountCents}` (verified atomically inside `DecideConfirmOrder`) or `CancelOrder`.
+5. `OrderConfirmed` on `ordering.internal.order_confirmed` triggers `OrderConfirmedSubscriber` -> `domain.FulfillmentPolicy` -> `RequestFulfillment`, advancing the order to `FULFILLMENT_REQUESTED`.
 
 ## Running
 

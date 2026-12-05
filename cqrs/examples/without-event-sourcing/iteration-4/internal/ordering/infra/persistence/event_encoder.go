@@ -14,13 +14,8 @@ import (
 	orderingevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/events"
 )
 
-// Internal domain event topics published inside Ordering's outbox.
-const (
-	DomainOrderPlacedTopic          = "ordering.domain.order_placed"
-	DomainOrderConfirmedTopic       = "ordering.domain.order_confirmed"
-	DomainOrderCanceledTopic        = "ordering.domain.order_canceled"
-	DomainFulfillmentRequestedTopic = "ordering.domain.fulfillment_requested"
-)
+// InternalOrderConfirmedTopic carries private OrderConfirmed notifications for Ordering subscribers.
+const InternalOrderConfirmedTopic = "ordering.internal.order_confirmed"
 
 // ErrUnsupportedEvent indicates an emitted Order domain event has no registered outbox encoder.
 var ErrUnsupportedEvent = errors.New("ordering persistence: unsupported domain event")
@@ -31,10 +26,10 @@ type OutboxEnvelope struct {
 	Topic   string
 }
 
-// EncodeEvent serializes ev into its dedicated internal domain topic message and dedicated public
-// Protobuf topic message, propagating trace and causation metadata.
+// EncodeEvent serializes ev onto its target internal and/or public integration topics,
+// propagating trace and causation metadata.
 func EncodeEvent(orderID string, ev any, obs cqrs.Observability) ([]OutboxEnvelope, error) {
-	domainTopic, publicTopic, integrationProto, err := routeEvent(orderID, ev)
+	internalTopic, integrationTopic, integrationProto, err := routeEvent(orderID, ev)
 	if err != nil {
 		return nil, err
 	}
@@ -44,22 +39,28 @@ func EncodeEvent(orderID string, ev any, obs cqrs.Observability) ([]OutboxEnvelo
 		causationID = obs.CausationID
 	}
 
-	domainRaw, err := json.Marshal(ev)
-	if err != nil {
-		return nil, fmt.Errorf("marshal domain event %T: %w", ev, err)
+	var envelopes []OutboxEnvelope
+	if internalTopic != "" {
+		raw, mErr := json.Marshal(ev)
+		if mErr != nil {
+			return nil, fmt.Errorf("marshal internal event %T: %w", ev, mErr)
+		}
+		envelopes = append(envelopes, OutboxEnvelope{
+			Topic:   internalTopic,
+			Message: newOutboxMessage(raw, orderID, obs.TraceID, causationID),
+		})
 	}
-	domainMsg := newOutboxMessage(domainRaw, orderID, obs.TraceID, causationID)
-
-	integrationRaw, err := proto.Marshal(integrationProto)
-	if err != nil {
-		return nil, fmt.Errorf("marshal public proto %T: %w", ev, err)
+	if integrationTopic != "" {
+		raw, mErr := proto.Marshal(integrationProto)
+		if mErr != nil {
+			return nil, fmt.Errorf("marshal integration proto %T: %w", ev, mErr)
+		}
+		envelopes = append(envelopes, OutboxEnvelope{
+			Topic:   integrationTopic,
+			Message: newOutboxMessage(raw, orderID, obs.TraceID, causationID),
+		})
 	}
-	integrationMsg := newOutboxMessage(integrationRaw, orderID, obs.TraceID, causationID)
-
-	return []OutboxEnvelope{
-		{Topic: domainTopic, Message: domainMsg},
-		{Topic: publicTopic, Message: integrationMsg},
-	}, nil
+	return envelopes, nil
 }
 
 func newOutboxMessage(payload []byte, orderID, traceID, causationID string) *message.Message {
@@ -80,26 +81,26 @@ func newOutboxMessage(payload []byte, orderID, traceID, causationID string) *mes
 func routeEvent(
 	orderID string,
 	ev any,
-) (domainTopic, publicTopic string, pb proto.Message, err error) {
+) (internalTopic, integrationTopic string, pb proto.Message, err error) {
 	switch d := ev.(type) {
 	case domain.OrderPlaced:
-		return DomainOrderPlacedTopic, orderingevents.OrderPlacedTopic, &orderingevents.OrderPlaced{
+		return "", orderingevents.OrderPlacedTopic, &orderingevents.OrderPlaced{
 			OrderId:    d.OrderID,
 			CustomerId: d.CustomerID,
 			TotalCents: d.TotalCents,
 		}, nil
 	case domain.OrderConfirmed:
-		return DomainOrderConfirmedTopic, orderingevents.OrderConfirmedTopic, &orderingevents.OrderConfirmed{
+		return InternalOrderConfirmedTopic, orderingevents.OrderConfirmedTopic, &orderingevents.OrderConfirmed{
 			OrderId:         d.OrderID,
 			PaidAmountCents: d.PaidAmountCents,
 		}, nil
 	case domain.OrderCanceled:
-		return DomainOrderCanceledTopic, orderingevents.OrderCanceledTopic, &orderingevents.OrderCanceled{
+		return "", orderingevents.OrderCanceledTopic, &orderingevents.OrderCanceled{
 			OrderId: d.OrderID,
 			Reason:  d.Reason,
 		}, nil
 	case domain.FulfillmentRequested:
-		return DomainFulfillmentRequestedTopic,
+		return "",
 			orderingevents.FulfillmentRequestedTopic,
 			&orderingevents.FulfillmentRequested{
 				OrderId: d.OrderID,

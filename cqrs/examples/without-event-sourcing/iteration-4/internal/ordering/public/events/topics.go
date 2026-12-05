@@ -2,8 +2,8 @@ package events
 
 // Public Protobuf integration event topics owned by Ordering.
 const (
-	OrderPlacedTopic          = "ordering.order_placed.v1"
-	OrderConfirmedTopic       = "ordering.order_confirmed.v1"
-	OrderCanceledTopic        = "ordering.order_canceled.v1"
-	FulfillmentRequestedTopic = "ordering.fulfillment_requested.v1"
+	OrderPlacedTopic          = "ordering.integration.order_placed.v1"
+	OrderConfirmedTopic       = "ordering.integration.order_confirmed.v1"
+	OrderCanceledTopic        = "ordering.integration.order_canceled.v1"
+	FulfillmentRequestedTopic = "ordering.integration.fulfillment_requested.v1"
 )

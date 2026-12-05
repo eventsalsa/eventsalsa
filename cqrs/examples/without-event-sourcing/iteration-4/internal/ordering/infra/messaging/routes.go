@@ -90,7 +90,7 @@ func registerSubscribers(router *message.Router, sub message.Subscriber, bus *co
 	}{
 		{name: "ordering_payment_captured", topic: paymentsevents.PaymentCapturedTopic, handler: capturedSub},
 		{name: "ordering_payment_declined", topic: paymentsevents.PaymentDeclinedTopic, handler: declinedSub},
-		{name: "ordering_order_confirmed", topic: persistence.DomainOrderConfirmedTopic, handler: confirmedSub},
+		{name: "ordering_order_confirmed", topic: persistence.InternalOrderConfirmedTopic, handler: confirmedSub},
 	}
 	for _, rt := range routes {
 		router.AddConsumerHandler(rt.name, rt.topic, sub, rt.handler)

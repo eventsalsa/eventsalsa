@@ -15,7 +15,7 @@ import (
 func TestEncodeEventRoutesEachEventToDedicatedTopics(t *testing.T) {
 	t.Parallel()
 
-	envelopes, err := EncodeEvent("ord-42", domain.OrderPlaced{
+	placedEnvs, err := EncodeEvent("ord-42", domain.OrderPlaced{
 		OrderID:    "ord-42",
 		CustomerID: "cust-42",
 		TotalCents: 14900,
@@ -26,32 +26,21 @@ func TestEncodeEventRoutesEachEventToDedicatedTopics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeEvent(OrderPlaced): %v", err)
 	}
-	if len(envelopes) != 2 {
-		t.Fatalf("len(envelopes) = %d, want 2", len(envelopes))
+	if len(placedEnvs) != 1 || placedEnvs[0].Topic != orderingevents.OrderPlacedTopic {
+		t.Fatalf("unexpected OrderPlaced envelopes: %+v", placedEnvs)
 	}
-	if envelopes[0].Topic != DomainOrderPlacedTopic || envelopes[1].Topic != orderingevents.OrderPlacedTopic {
-		t.Fatalf("unexpected topics: %q, %q", envelopes[0].Topic, envelopes[1].Topic)
-	}
-	if envelopes[1].Message.Metadata.Get("trace_id") != "tr-1" ||
-		envelopes[1].Message.Metadata.Get("causation_id") != "cmd-1" ||
-		envelopes[1].Message.Metadata.Get("aggregate_id") != "ord-42" {
-		t.Fatalf("unexpected integration metadata: %+v", envelopes[1].Message.Metadata)
+	if placedEnvs[0].Message.Metadata.Get("trace_id") != "tr-1" ||
+		placedEnvs[0].Message.Metadata.Get("causation_id") != "cmd-1" ||
+		placedEnvs[0].Message.Metadata.Get("aggregate_id") != "ord-42" {
+		t.Fatalf("unexpected integration metadata: %+v", placedEnvs[0].Message.Metadata)
 	}
 
-	var dom domain.OrderPlaced
-	if uErr := json.Unmarshal(envelopes[0].Message.Payload, &dom); uErr != nil {
-		t.Fatalf("unmarshal domain json: %v", uErr)
-	}
-	if dom.OrderID != "ord-42" || dom.TotalCents != 14900 {
-		t.Fatalf("unexpected domain event: %+v", dom)
-	}
-
-	var pb orderingevents.OrderPlaced
-	if uErr := proto.Unmarshal(envelopes[1].Message.Payload, &pb); uErr != nil {
+	var placedPB orderingevents.OrderPlaced
+	if uErr := proto.Unmarshal(placedEnvs[0].Message.Payload, &placedPB); uErr != nil {
 		t.Fatalf("unmarshal public proto: %v", uErr)
 	}
-	if pb.GetOrderId() != "ord-42" || pb.GetTotalCents() != 14900 {
-		t.Fatalf("unexpected decoded proto: %+v", &pb)
+	if placedPB.GetOrderId() != "ord-42" || placedPB.GetTotalCents() != 14900 {
+		t.Fatalf("unexpected decoded proto: %+v", &placedPB)
 	}
 
 	confirmedEnvs, err := EncodeEvent("ord-42", domain.OrderConfirmed{
@@ -61,16 +50,48 @@ func TestEncodeEventRoutesEachEventToDedicatedTopics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeEvent(OrderConfirmed): %v", err)
 	}
-	if confirmedEnvs[0].Topic != DomainOrderConfirmedTopic ||
+	if len(confirmedEnvs) != 2 ||
+		confirmedEnvs[0].Topic != InternalOrderConfirmedTopic ||
 		confirmedEnvs[1].Topic != orderingevents.OrderConfirmedTopic {
-		t.Fatalf("unexpected confirmed topics: %q, %q", confirmedEnvs[0].Topic, confirmedEnvs[1].Topic)
+		t.Fatalf("unexpected confirmed envelopes: %+v", confirmedEnvs)
 	}
+
+	var dom domain.OrderConfirmed
+	if uErr := json.Unmarshal(confirmedEnvs[0].Message.Payload, &dom); uErr != nil {
+		t.Fatalf("unmarshal internal json: %v", uErr)
+	}
+	if dom.OrderID != "ord-42" || dom.PaidAmountCents != 14900 {
+		t.Fatalf("unexpected internal event: %+v", dom)
+	}
+
 	var confirmedPB orderingevents.OrderConfirmed
 	if uErr := proto.Unmarshal(confirmedEnvs[1].Message.Payload, &confirmedPB); uErr != nil {
 		t.Fatalf("unmarshal confirmed proto: %v", uErr)
 	}
 	if confirmedPB.GetPaidAmountCents() != 14900 {
 		t.Fatalf("PaidAmountCents = %d, want 14900", confirmedPB.GetPaidAmountCents())
+	}
+
+	canceledEnvs, err := EncodeEvent("ord-42", domain.OrderCanceled{
+		OrderID: "ord-42",
+		Reason:  "card declined",
+	}, cqrs.Observability{})
+	if err != nil {
+		t.Fatalf("EncodeEvent(OrderCanceled): %v", err)
+	}
+	if len(canceledEnvs) != 1 || canceledEnvs[0].Topic != orderingevents.OrderCanceledTopic {
+		t.Fatalf("unexpected OrderCanceled envelopes: %+v", canceledEnvs)
+	}
+
+	fulfilledEnvs, err := EncodeEvent("ord-42", domain.FulfillmentRequested{
+		OrderID: "ord-42",
+		Carrier: "fast-freight",
+	}, cqrs.Observability{})
+	if err != nil {
+		t.Fatalf("EncodeEvent(FulfillmentRequested): %v", err)
+	}
+	if len(fulfilledEnvs) != 1 || fulfilledEnvs[0].Topic != orderingevents.FulfillmentRequestedTopic {
+		t.Fatalf("unexpected FulfillmentRequested envelopes: %+v", fulfilledEnvs)
 	}
 
 	if _, badErr := EncodeEvent("ord-42", struct{}{}, cqrs.Observability{}); !errors.Is(badErr, ErrUnsupportedEvent) {
