@@ -35,6 +35,7 @@ type Config struct { //nolint:govet // fieldalignment: readability over marginal
 	AssignmentsTable       string
 	CheckpointsTable       string
 	LeaderStrategy         LeaderStrategy
+	LeaderLockKey          *int64
 	LeaderLeasesTable      string
 	DispatcherStrategy     DispatcherStrategy
 	NotifyConnectionString string
@@ -251,6 +252,17 @@ func WithNotifyChannel(channel string) Option {
 func WithLeaderStrategy(strategy LeaderStrategy) Option {
 	return func(c *Config) {
 		c.LeaderStrategy = strategy
+	}
+}
+
+// WithLeaderLockKey overrides the PostgreSQL advisory lock key used when
+// LeaderStrategyAdvisory is active. When nil (default), the daemon derives a
+// deterministic lock key scoped to the configured consumer metadata tables
+// (preserving postgres.LeaderLockKey when all default tables are used).
+func WithLeaderLockKey(key int64) Option {
+	return func(c *Config) {
+		k := key
+		c.LeaderLockKey = &k
 	}
 }
 

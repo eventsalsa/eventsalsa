@@ -64,6 +64,9 @@ func TestDefaultConfig(t *testing.T) {
 	if config.LeaderLeasesTable != postgres.DefaultLeaderLeasesTable {
 		t.Fatalf("LeaderLeasesTable = %q, want %q", config.LeaderLeasesTable, postgres.DefaultLeaderLeasesTable)
 	}
+	if config.LeaderLockKey != nil {
+		t.Fatalf("LeaderLockKey = %v, want nil", *config.LeaderLockKey)
+	}
 	if config.NotifyChannel != "" {
 		t.Fatalf("NotifyChannel = %q, want empty", config.NotifyChannel)
 	}
@@ -95,6 +98,7 @@ func TestApplyOptionsComposesMultipleOptions(t *testing.T) {
 		WithAssignmentsTable("custom_assignments"),
 		WithCheckpointsTable("custom_checkpoints"),
 		WithLeaderLeasesTable("custom_leases"),
+		WithLeaderLockKey(42),
 		WithLogger(logger),
 		WithObserver(&recordingObserver{}),
 	)
@@ -147,6 +151,9 @@ func TestApplyOptionsComposesMultipleOptions(t *testing.T) {
 	if config.LeaderLeasesTable != "custom_leases" {
 		t.Fatalf("LeaderLeasesTable = %q, want %q", config.LeaderLeasesTable, "custom_leases")
 	}
+	if config.LeaderLockKey == nil || *config.LeaderLockKey != 42 {
+		t.Fatalf("LeaderLockKey = %v, want 42", config.LeaderLockKey)
+	}
 	if config.Logger != logger {
 		t.Fatalf("Logger = %v, want %v", config.Logger, logger)
 	}
@@ -176,6 +183,7 @@ func TestOptionFunctions(t *testing.T) {
 	WithAssignmentsTable("custom_assignments")(&config)
 	WithCheckpointsTable("custom_checkpoints")(&config)
 	WithLeaderLeasesTable("custom_leases")(&config)
+	WithLeaderLockKey(0)(&config)
 	WithLogger(logger)(&config)
 	WithObserver(obs)(&config)
 
@@ -226,6 +234,9 @@ func TestOptionFunctions(t *testing.T) {
 	}
 	if config.LeaderLeasesTable != "custom_leases" {
 		t.Fatalf("LeaderLeasesTable = %q, want %q", config.LeaderLeasesTable, "custom_leases")
+	}
+	if config.LeaderLockKey == nil || *config.LeaderLockKey != 0 {
+		t.Fatalf("LeaderLockKey = %v, want 0", config.LeaderLockKey)
 	}
 	if config.Logger != logger {
 		t.Fatalf("Logger = %v, want %v", config.Logger, logger)
