@@ -585,20 +585,6 @@ func startTestConsumerWithProjections(
 ) *testConsumerHarness {
 	t.Helper()
 
-	return startTestConsumerWithTables(t, label, projections, consumerpostgres.DefaultInstancesTable, opts...)
-}
-
-// startTestConsumerWithTables is startTestConsumerWithProjections with a
-// configurable instances table, for schema-qualified configurations.
-func startTestConsumerWithTables(
-	t *testing.T,
-	label string,
-	projections []consumerpkg.TxProjection,
-	instancesTable string,
-	opts ...consumerpkg.Option,
-) *testConsumerHarness {
-	t.Helper()
-
 	db := openTestDBWithMaxConns(t, 8)
 	t.Cleanup(func() {
 		db.Close()
@@ -610,7 +596,7 @@ func startTestConsumerWithTables(
 		handlers = append(handlers, projection)
 	}
 
-	return startTestConsumerWithPoolAndTable(t, label, db, consumerpkg.FromHandlers(handlers...), instancesTable, opts...)
+	return startTestConsumerWithPool(t, label, db, consumerpkg.FromHandlers(handlers...), opts...)
 }
 
 func startTestConsumerWithPool(
@@ -618,19 +604,6 @@ func startTestConsumerWithPool(
 	label string,
 	pool consumerpkg.PgxPool,
 	registry *consumerpkg.Registry,
-	opts ...consumerpkg.Option,
-) *testConsumerHarness {
-	t.Helper()
-
-	return startTestConsumerWithPoolAndTable(t, label, pool, registry, consumerpostgres.DefaultInstancesTable, opts...)
-}
-
-func startTestConsumerWithPoolAndTable(
-	t *testing.T,
-	label string,
-	pool consumerpkg.PgxPool,
-	registry *consumerpkg.Registry,
-	instancesTable string,
 	opts ...consumerpkg.Option,
 ) *testConsumerHarness {
 	t.Helper()
@@ -655,20 +628,11 @@ func startTestConsumerWithPoolAndTable(
 		harness.stop(t)
 	})
 
-	waitForErr(t, defaultWaitTimeout, func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-
-		var count int
-		err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE instance_id = $1`, instancesTable), pgUUID(daemon.ID())).Scan(&count)
-		if err != nil {
-			return err
-		}
-		if count != 1 {
-			return fmt.Errorf("consumer %s not registered yet", label)
-		}
-		return nil
-	})
+	readyCtx, readyCancel := context.WithTimeout(context.Background(), defaultWaitTimeout)
+	defer readyCancel()
+	if err := daemon.WaitReady(readyCtx); err != nil {
+		t.Fatalf("wait for consumer %s ready: %v", label, err)
+	}
 
 	return harness
 }

@@ -83,9 +83,8 @@ func TestSchemaQualifiedConsumerTables(t *testing.T) {
 		consumerpkg.WithCheckpointsTable(infraSchema+".consumer_checkpoints"),
 		consumerpkg.WithLeaderLeasesTable(infraSchema+".consumer_leader_leases"),
 	)
-	harness := startTestConsumerWithTables(t, "consumer-1",
+	harness := startTestConsumerWithProjections(t, "consumer-1",
 		[]consumerpkg.TxProjection{projection},
-		infraSchema+".consumer_instances",
 		options...,
 	)
 
@@ -151,14 +150,12 @@ func TestMultiSchemaAdvisoryLeaderIsolation(t *testing.T) {
 		consumerpkg.WithLeaderLeasesTable("ctx_b.consumer_leader_leases"),
 	)
 
-	harnessA := startTestConsumerWithTables(t, "consumer-a",
+	harnessA := startTestConsumerWithProjections(t, "consumer-a",
 		[]consumerpkg.TxProjection{projA},
-		"ctx_a.consumer_instances",
 		optsA...,
 	)
-	harnessB := startTestConsumerWithTables(t, "consumer-b",
+	harnessB := startTestConsumerWithProjections(t, "consumer-b",
 		[]consumerpkg.TxProjection{projB},
-		"ctx_b.consumer_instances",
 		optsB...,
 	)
 
@@ -225,9 +222,8 @@ func TestMultiSchemaAdvisoryLeaderIsolation(t *testing.T) {
 		consumerpkg.WithAssignmentsTable("ctx_a.consumer_assignments"),
 		consumerpkg.WithCheckpointsTable("ctx_a.consumer_checkpoints"),
 	)
-	harnessCustom := startTestConsumerWithTables(t, "consumer-custom",
+	harnessCustom := startTestConsumerWithProjections(t, "consumer-custom",
 		[]consumerpkg.TxProjection{projCustom},
-		"ctx_a.consumer_instances",
 		optsCustom...,
 	)
 

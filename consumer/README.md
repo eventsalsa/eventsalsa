@@ -159,7 +159,7 @@ func main() {
 ```
 
 > [!NOTE]
-> `(*consumer.Daemon).Start` blocks until the context is canceled or a fatal runtime error occurs.
+> `(*consumer.Daemon).Start` blocks until the context is canceled or a fatal runtime error occurs. When launching `go daemon.Start(ctx)` alongside producers or HTTP readiness probes, call `daemon.WaitReady(ctx)` before seeding live traffic so initialization (instance registration, initial checkpoints including `WithStartFromHead()`, handler registration, and background loops) is guaranteed to have completed first.
 
 ## Configuration
 
@@ -581,6 +581,7 @@ The `*consumer.Daemon` is designed to be a seamless citizen in [`golang.org/x/sy
 - **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state processing and during startup registration), preventing canceled contexts from polluting `errgroup.Wait()`.
 - **Fatal failure propagation**: Fatal faults (e.g. `ErrConsecutiveFailures`) return non-nil errors, immediately triggering `errgroup` context cancellation for sibling daemons.
 - **Graceful batch draining**: When `ctx` is canceled, in-flight batches are granted up to `WithShutdownTimeout(d)` (default 5s) to commit before forced cancellation.
+- **Startup readiness barrier (`WaitReady`)**: Callers invoking `go daemon.Start(ctx)` can await `daemon.WaitReady(readyCtx)` before appending live events so `consumer_instances`, initial `WithStartFromHead()` checkpoints, handler registrations, and background loops are guaranteed to exist without polling `consumer_instances`. If startup fails validation/initialization or stops before becoming ready, `WaitReady` unblocks immediately with that error (or `ErrStoppedBeforeReady` on pre-ready cancellation/`Stop`).
 - **State inspection**: `daemon.IsRunning()` and `daemon.IsLeader()` allow HTTP readiness and health probes (`/healthz`, `/readyz`) to query status without out-of-band queries.
 
 #### Example: Multi-Daemon worker process
@@ -633,6 +634,14 @@ func main() {
             return d.Start(gCtx)
         })
     }
+
+    // Optional: block until every daemon has finished initialization (including
+    // WithStartFromHead checkpoints) before opening HTTP routes or producers.
+    // for _, d := range daemons {
+    //     if err := d.WaitReady(gCtx); err != nil {
+    //         log.Fatalf("consumer worker failed startup readiness: %v", err)
+    //     }
+    // }
 
     if err := g.Wait(); err != nil {
         log.Fatalf("consumer worker exited with fatal error: %v", err)

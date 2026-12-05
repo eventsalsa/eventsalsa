@@ -417,16 +417,14 @@ func TestErrgroupPropagatesFatalToSibling(t *testing.T) {
 	g.Go(func() error { return daemon1.Start(gCtx) })
 	g.Go(func() error { return daemon2.Start(gCtx) })
 
-	waitForErr(t, defaultWaitTimeout, func() error {
-		var count int
-		if err := controlDB.QueryRow(context.Background(), `SELECT COUNT(*) FROM consumer_instances`).Scan(&count); err != nil {
-			return err
-		}
-		if count != 2 {
-			return fmt.Errorf("registered instances=%d, want 2", count)
-		}
-		return nil
-	})
+	readyCtx, readyCancel := context.WithTimeout(context.Background(), defaultWaitTimeout)
+	defer readyCancel()
+	if err := daemon1.WaitReady(readyCtx); err != nil {
+		t.Fatalf("daemon1 WaitReady: %v", err)
+	}
+	if err := daemon2.WaitReady(readyCtx); err != nil {
+		t.Fatalf("daemon2 WaitReady: %v", err)
+	}
 
 	if _, err := controlDB.Exec(context.Background(),
 		`DELETE FROM consumer_instances WHERE instance_id = $1`, pgUUID(daemon1.ID())); err != nil {
