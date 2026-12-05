@@ -18,6 +18,7 @@ func NewOrderAdapter(
 	db postgres.TxBeginner,
 	eventStore store.EventStore,
 	snapStore snapshot.Store,
+	inlineProjections ...postgres.Projection,
 ) (persistence.Adapter[domain.Order, any], error) {
 	codec, err := postgres.NewEventMapCodec(MarshalEvent, FromESEventAs[any])
 	if err != nil {
@@ -34,7 +35,7 @@ func NewOrderAdapter(
 			EventStore:  eventStore,
 			StreamType:  StreamType,
 			Codec:       codec,
-			Projections: []postgres.Projection{&OrderSummaryProjection{}},
+			Projections: inlineProjections,
 		},
 		Snapshot: postgres.SnapshotConfig[domain.Order]{
 			Store:         snapStore,

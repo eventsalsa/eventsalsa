@@ -1,4 +1,4 @@
-package messaging
+package reactors
 
 import (
 	"context"
@@ -26,7 +26,7 @@ type EventRelay struct {
 // NewEventRelay constructs Ordering's consumer.Reactor publishing onto pub.
 func NewEventRelay(pub message.Publisher) (*EventRelay, error) {
 	if pub == nil {
-		return nil, errors.New("ordering messaging: publisher cannot be nil")
+		return nil, errors.New("ordering reactors: publisher cannot be nil")
 	}
 	return &EventRelay{pub: pub}, nil
 }

@@ -1,4 +1,4 @@
-package messaging_test
+package reactors_test
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 
 	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain/events"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/messaging"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/reactors"
 	orderingevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/events"
 	"eventsalsa.dev/store"
 )
@@ -47,7 +47,7 @@ func TestEventRelayPublishesAndClassifiesFailures(t *testing.T) {
 		t.Fatalf("subscribe integration: %v", err)
 	}
 
-	relay, err := messaging.NewEventRelay(ps)
+	relay, err := reactors.NewEventRelay(ps)
 	if err != nil {
 		t.Fatalf("NewEventRelay: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestEventRelayPublishesAndClassifiesFailures(t *testing.T) {
 		t.Fatalf("unknown event err = %v, want failure.Permanent", permErr)
 	}
 
-	retryRelay, err := messaging.NewEventRelay(errPublisher{err: errors.New("broker down")})
+	retryRelay, err := reactors.NewEventRelay(errPublisher{err: errors.New("broker down")})
 	if err != nil {
 		t.Fatalf("NewEventRelay(errPublisher): %v", err)
 	}
@@ -115,7 +115,7 @@ func TestPoisonHandlerPublishesRawPersistedEvent(t *testing.T) {
 		t.Fatalf("subscribe poison: %v", err)
 	}
 
-	handler := messaging.NewPoisonHandler(ps, "eventsalsa.poison")
+	handler := reactors.NewPoisonHandler(ps, "eventsalsa.poison")
 	ev := store.PersistedEvent{
 		StreamType: persistence.StreamType,
 		StreamID:   "ord-99",

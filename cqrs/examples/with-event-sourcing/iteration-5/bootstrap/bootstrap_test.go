@@ -51,6 +51,15 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			},
 		},
 		{
+			dir: filepath.Join("..", "internal", "ordering", "infra", "persistence"),
+			forbidden: []string{
+				base + "ordering/infra/projections",
+				base + "ordering/infra/reactors",
+				base + "ordering/infra/messaging",
+				base + "ordering/infra/subscribers",
+			},
+		},
+		{
 			dir: filepath.Join("..", "internal", "ordering"),
 			forbidden: []string{
 				base + "payments/domain",

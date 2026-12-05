@@ -1,4 +1,4 @@
-package persistence
+package projections
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain/events"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
 	"eventsalsa.dev/store"
 )
 
@@ -22,7 +23,7 @@ func (*OrderSummaryProjection) Name() string {
 //
 //nolint:gocritic // hugeParam: matches postgres.Projection contract
 func (*OrderSummaryProjection) Handle(ctx context.Context, tx pgx.Tx, ev store.PersistedEvent) error {
-	domainEv, err := FromESEvent(ev)
+	domainEv, err := persistence.FromESEvent(ev)
 	if err != nil {
 		return err
 	}
@@ -52,7 +53,7 @@ func (*OrderSummaryProjection) Handle(ctx context.Context, tx pgx.Tx, ev store.P
 	case events.OrderPlaced:
 		_, execErr := tx.Exec(ctx, `
 			UPDATE ordering.order_summaries
-			SET status     = $2,
+			SET status      = $2,
 				total_cents = $3,
 				version     = $4
 			WHERE order_id = $1 AND version < $4

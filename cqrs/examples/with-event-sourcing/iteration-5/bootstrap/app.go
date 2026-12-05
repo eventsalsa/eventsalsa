@@ -1,4 +1,4 @@
-// Package bootstrap composes the event-sourced module adapters, buses, relays, and Watermill router.
+// Package bootstrap composes the event-sourced module adapters, projections, reactors, buses, and Watermill router.
 package bootstrap
 
 import (
@@ -6,9 +6,7 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"sync"
 	"time"
-	"uuid"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
@@ -19,8 +17,11 @@ import (
 	"eventsalsa.dev/cqrs/command"
 	orderingmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/messaging"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	orderingprojections "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/projections"
+	orderingreactors "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/reactors"
 	paymentsmessaging "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/messaging"
 	paymentspersistence "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
+	paymentsreactors "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/reactors"
 	"eventsalsa.dev/cqrs/query"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
 	storepostgres "eventsalsa.dev/store/postgres"
@@ -39,22 +40,6 @@ func DatabaseURL() string {
 	return DefaultDatabaseURL
 }
 
-type rebalanceReadyObserver struct {
-	consumer.NoopObserver
-	ready chan struct{}
-	once  sync.Once
-}
-
-func newRebalanceReadyObserver() *rebalanceReadyObserver {
-	return &rebalanceReadyObserver{ready: make(chan struct{})}
-}
-
-func (o *rebalanceReadyObserver) OnRebalance(_ context.Context, assignments map[string]uuid.UUID) {
-	if len(assignments) > 0 {
-		o.once.Do(func() { close(o.ready) })
-	}
-}
-
 // App holds the initialized module buses, relay daemons, Watermill router, and backing database pool.
 type App struct {
 	OrderingCommands *command.Bus
@@ -63,8 +48,6 @@ type App struct {
 	Router           *message.Router
 	OrderingDaemon   *consumer.Daemon
 	PaymentsDaemon   *consumer.Daemon
-	OrderingReady    <-chan struct{}
-	PaymentsReady    <-chan struct{}
 	pubsub           *gochannel.GoChannel
 	pool             *pgxpool.Pool
 }
@@ -125,7 +108,12 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
 	))
-	orderAdapter, err := orderingpersistence.NewOrderAdapter(pool, orderingStore, orderingSnaps)
+	orderAdapter, err := orderingpersistence.NewOrderAdapter(
+		pool,
+		orderingStore,
+		orderingSnaps,
+		&orderingprojections.OrderSummaryProjection{},
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -166,13 +154,11 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
 	}
 
-	orderingObs := newRebalanceReadyObserver()
-	orderingDaemon, err := orderingmessaging.NewRelayDaemon(
+	orderingDaemon, err := orderingreactors.NewRelayDaemon(
 		pool,
 		orderingStore,
 		pubsub,
-		orderingmessaging.RelayConfig{
-			Observer:          orderingObs,
+		orderingreactors.RelayConfig{
 			PoisonTopic:       topicPoison,
 			PollInterval:      25 * time.Millisecond,
 			RebalanceInterval: 50 * time.Millisecond,
@@ -183,13 +169,11 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		return nil, errors.Join(err, router.Close(), pubsub.Close())
 	}
 
-	paymentsObs := newRebalanceReadyObserver()
-	paymentsDaemon, err := paymentsmessaging.NewRelayDaemon(
+	paymentsDaemon, err := paymentsreactors.NewRelayDaemon(
 		pool,
 		paymentsStore,
 		pubsub,
-		paymentsmessaging.RelayConfig{
-			Observer:          paymentsObs,
+		paymentsreactors.RelayConfig{
 			PoisonTopic:       topicPoison,
 			PollInterval:      25 * time.Millisecond,
 			RebalanceInterval: 50 * time.Millisecond,
@@ -207,8 +191,6 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		Router:           router,
 		OrderingDaemon:   orderingDaemon,
 		PaymentsDaemon:   paymentsDaemon,
-		OrderingReady:    orderingObs.ready,
-		PaymentsReady:    paymentsObs.ready,
 		pubsub:           pubsub,
 		pool:             pool,
 	}, nil

@@ -118,24 +118,37 @@ func waitReady(
 	app *bootstrap.App,
 	routerErrCh, orderingErrCh, paymentsErrCh <-chan error,
 ) error {
-	waitOne := func(name string, ready <-chan struct{}, errCh <-chan error) error {
-		select {
-		case <-ready:
-			return nil
-		case err := <-errCh:
-			return fmt.Errorf("%s exited early: %w", name, err)
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for %s ready: %w", name, ctx.Err())
-		}
+	select {
+	case <-app.Router.Running():
+	case err := <-routerErrCh:
+		return fmt.Errorf("watermill router exited early: %w", err)
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for watermill router ready: %w", ctx.Err())
 	}
 
-	if err := waitOne("watermill router", app.Router.Running(), routerErrCh); err != nil {
+	if err := waitDaemonReady(ctx, "ordering consumer daemon", app.OrderingDaemon.WaitReady, orderingErrCh); err != nil {
 		return err
 	}
-	if err := waitOne("ordering consumer daemon", app.OrderingReady, orderingErrCh); err != nil {
-		return err
+	return waitDaemonReady(ctx, "payments consumer daemon", app.PaymentsDaemon.WaitReady, paymentsErrCh)
+}
+
+func waitDaemonReady(
+	ctx context.Context,
+	name string,
+	waitFn func(context.Context) error,
+	errCh <-chan error,
+) error {
+	if err := waitFn(ctx); err != nil {
+		select {
+		case runErr := <-errCh:
+			if runErr != nil {
+				return fmt.Errorf("%s exited early: %w", name, runErr)
+			}
+		default:
+		}
+		return fmt.Errorf("waiting for %s ready: %w", name, err)
 	}
-	return waitOne("payments consumer daemon", app.PaymentsReady, paymentsErrCh)
+	return nil
 }
 
 func awaitShutdown(routerErrCh, orderingErrCh, paymentsErrCh <-chan error) error {

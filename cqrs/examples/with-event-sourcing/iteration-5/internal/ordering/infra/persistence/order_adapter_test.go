@@ -67,4 +67,12 @@ func TestNewOrderAdapterValidation(t *testing.T) {
 	) {
 		t.Fatalf("missing SnapshotStore err = %v, want %v", err, postgres.ErrNilSnapshotStore)
 	}
+	if _, err := persistence.NewOrderAdapter(
+		stubTxBeginner{},
+		stubStoreAndReader{},
+		stubSnapshotStore{},
+		postgres.ProjectionFunc(func(context.Context, pgx.Tx, store.PersistedEvent) error { return nil }),
+	); err != nil {
+		t.Fatalf("NewOrderAdapter with inline projection failed: %v", err)
+	}
 }

@@ -165,7 +165,7 @@ func main() {
 
 If your projections do not need registration options, you can also build the registry in one call with `consumer.FromHandlers(&OrderOverviewProjection{})`.
 
-`(*consumer.Daemon).Start(...)` blocks until the context is canceled or a fatal internal error occurs. This makes the daemon the main entrypoint for a background consumer daemon binary or service.
+`(*consumer.Daemon).Start(...)` blocks until the context is canceled or a fatal internal error occurs. When starting a daemon in a background goroutine alongside producers or readiness probes, call `daemon.WaitReady(ctx)` before seeding live traffic so initialization (instance registration, initial checkpoints including `WithStartFromHead()`, handler registration, and background loops) is guaranteed to have completed first.
 
 ## Full configuration
 
@@ -991,6 +991,7 @@ The `*consumer.Daemon` is designed to be a first-class citizen in [`golang.org/x
 - **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state handler loops and during startup registration), preventing intentional cancellations from polluting `errgroup.Wait()`.
 - **Fatal failure propagation**: Unrecoverable faults (such as exceeding `WithMaxConsecutiveFailures` under `FailurePolicyFailFast`) return non-nil errors, immediately triggering `errgroup` context cancellation across sibling daemons.
 - **Graceful batch draining**: When `ctx` is canceled, in-flight batches are granted up to `WithShutdownTimeout(d)` (default `5s`) to finish processing and commit before forced cancellation.
+- **Startup readiness barrier (`WaitReady`)**: After calling `go daemon.Start(ctx)`, invoke `daemon.WaitReady(readyCtx)` before accepting live writes or opening readiness checks so `consumer_instances`, initial `WithStartFromHead()` checkpoints, handler registrations, and background loops are guaranteed to exist. If startup fails or exits early due to pre-ready cancellation/`Stop()`, `WaitReady` returns that error (or `consumer.ErrStoppedBeforeReady`).
 - **State and health inspection**: `daemon.IsRunning()` and `daemon.IsLeader()` allow HTTP readiness, liveness, and status probes (`/healthz`, `/readyz`) to query daemon health directly without executing out-of-band database queries.
 
 ### Example: Multi-Daemon worker process
@@ -1049,6 +1050,13 @@ func main() {
 			return d.Start(gCtx)
 		})
 	}
+
+	// Optional: await initialization (including WithStartFromHead checkpoints) before starting producers.
+	// for _, d := range daemons {
+	// 	if err := d.WaitReady(gCtx); err != nil {
+	// 		log.Fatalf("consumer worker failed startup readiness: %v", err)
+	// 	}
+	// }
 
 	if err := g.Wait(); err != nil {
 		log.Fatalf("consumer worker exited with fatal error: %v", err)

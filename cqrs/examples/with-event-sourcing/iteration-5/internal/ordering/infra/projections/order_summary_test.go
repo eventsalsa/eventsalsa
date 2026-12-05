@@ -1,18 +1,18 @@
-package persistence_test
+package projections_test
 
 import (
 	"context"
 	"errors"
 	"testing"
 
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/projections"
 	"eventsalsa.dev/store"
 )
 
 func TestOrderSummaryProjectionMetadataAndInvalidEvents(t *testing.T) {
 	t.Parallel()
 
-	proj := &persistence.OrderSummaryProjection{}
+	proj := &projections.OrderSummaryProjection{}
 	if proj.Name() != "ordering_order_summaries" {
 		t.Fatalf("Name = %q, want ordering_order_summaries", proj.Name())
 	}

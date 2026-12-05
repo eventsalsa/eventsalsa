@@ -1,4 +1,4 @@
-package messaging_test
+package reactors_test
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 
 	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/domain/events"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/messaging"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/reactors"
 	paymentsevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/public/events"
 	"eventsalsa.dev/store"
 )
@@ -42,7 +42,7 @@ func TestPaymentRelayPublishesAndClassifiesFailures(t *testing.T) {
 		t.Fatalf("subscribe captured: %v", err)
 	}
 
-	relay, err := messaging.NewEventRelay(ps)
+	relay, err := reactors.NewEventRelay(ps)
 	if err != nil {
 		t.Fatalf("NewEventRelay: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestPaymentRelayPublishesAndClassifiesFailures(t *testing.T) {
 		t.Fatalf("unknown event err = %v, want failure.Permanent", permErr)
 	}
 
-	retryRelay, err := messaging.NewEventRelay(errPublisher{err: errors.New("broker down")})
+	retryRelay, err := reactors.NewEventRelay(errPublisher{err: errors.New("broker down")})
 	if err != nil {
 		t.Fatalf("NewEventRelay(errPublisher): %v", err)
 	}
