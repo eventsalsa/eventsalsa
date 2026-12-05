@@ -12,7 +12,7 @@ Extends [`iteration-4`](../iteration-4/) into two schema-isolated event-sourced 
   - `infra/cqrs/`: Split command adapters (one file per Protobuf command) plus `GetOrderSummaryHandler` querying `ordering.order_summaries` JOIN `ordering.customers`.
   - `infra/persistence/`: Schema-isolated DDL (`ordering.*` and `payments.*` for `events`, `stream_heads`, `snapshots`, `consumer_*`, `order_summaries`), `eventmap-gen` codecs, `OrderSummaryProjection` inline tx projection, `NewOrderAdapter` (`EveryNEvents(3)`, `Gzip`, `Version` check), `NewPaymentAdapter`, and `event_encoder.go` translating settled `store.PersistedEvent` rows via `FromESEvent` onto `.internal.` and `.integration.*.v1` topics while skipping private facts (`OrderCreated`, `OrderItemAdded`).
   - `infra/subscribers/`: Async Watermill handlers decoding one topic/event per file, restoring `cqrs.Observability` (`TraceID`, `CausationID = event_id`, empty `CommandID`), invoking the pure domain policy, and dispatching onto `*command.Bus`.
-  - `infra/messaging/`: Outbox-free `EventRelay` (`consumer.Reactor` with `WithStartFromHead`, `WithMaxRetries(3)`, `NewPoisonHandler` -> `eventsalsa.poison`), `RegisterRoutes`, and `NewRelayDaemon` configured with `consumer.WithLeaderStrategy(consumer.LeaderStrategyLease)` so each schema's daemon coordinates independently inside PostgreSQL.
+  - `infra/messaging/`: Outbox-free `EventRelay` (`consumer.Reactor` with `WithStartFromHead`, `WithMaxRetries(3)`, `NewPoisonHandler` -> `eventsalsa.poison`), `RegisterRoutes`, and `NewRelayDaemon` configured with `consumer.WithLeaderStrategy(consumer.LeaderStrategyAdvisory)` (deriving schema-scoped PostgreSQL advisory locks from each module's `consumer_*` tables so daemons coordinate independently).
 
 ## Flow
 

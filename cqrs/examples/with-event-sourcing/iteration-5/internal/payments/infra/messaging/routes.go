@@ -88,13 +88,12 @@ func NewRelayDaemon(
 		consumer.WithDispatcherInterval(cfg.PollInterval),
 		consumer.WithRebalanceInterval(cfg.RebalanceInterval),
 		consumer.WithHeartbeatInterval(cfg.HeartbeatInterval),
-		// Lease leadership scopes coordination to payments.consumer_leader_leases instead of
-		// sharing the global LeaderLockKey advisory lock with Ordering's daemon on the same DB.
-		consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
+		// Advisory leadership automatically derives a schema-scoped lock key from
+		// payments.consumer_* tables so Payments and Ordering coordinate independently.
+		consumer.WithLeaderStrategy(consumer.LeaderStrategyAdvisory),
 		consumer.WithInstancesTable(persistence.InstancesTable),
 		consumer.WithAssignmentsTable(persistence.AssignmentsTable),
 		consumer.WithCheckpointsTable(persistence.CheckpointsTable),
-		consumer.WithLeaderLeasesTable(persistence.LeaderLeasesTable),
 	}
 	if cfg.Observer != nil {
 		opts = append(opts, consumer.WithObserver(cfg.Observer))
