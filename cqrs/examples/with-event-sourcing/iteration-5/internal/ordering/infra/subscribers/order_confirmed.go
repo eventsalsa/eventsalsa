@@ -17,12 +17,11 @@ import (
 // and forwards the resulting command to dispatch.
 func NewOrderConfirmedSubscriber(
 	dispatch func(context.Context, any) error,
-	defaultCarrier string,
 ) (message.NoPublishHandlerFunc, error) {
 	if dispatch == nil {
 		return nil, errors.New("ordering subscribers: dispatch function cannot be nil")
 	}
-	policy := domain.FulfillmentPolicy{DefaultCarrier: defaultCarrier}
+	var policy domain.FulfillmentPolicy
 	return func(msg *message.Message) error {
 		orderID := strings.TrimSpace(msg.Metadata.Get("aggregate_id"))
 		if orderID == "" {

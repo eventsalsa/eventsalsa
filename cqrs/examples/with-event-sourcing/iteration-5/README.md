@@ -4,6 +4,7 @@ Extends [`iteration-4`](../iteration-4/) into two schema-isolated event-sourced 
 
 ## Architecture
 
+- **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`) paired with modular runtime composition (`bootstrap/app.go`, `router.go`, `ordering_bus.go`, `payments_bus.go`, `bootstrap_test.go`).
 - **`protos/`:** Contains `.proto` contracts only under `ordering/{commands,events,queries}` and `payments/{commands,events}`. `go generate` compiles them directly into `internal/{ordering,payments}/public/`.
 - **`internal/ordering/` & `internal/payments/`:** Vertical modules sharing zero `internal/messaging` or boilerplate `internal/application` layers:
   - `public/`: Generated `*.pb.go` contracts (`--go_opt=module=...`) plus immutable integration topic constants in `public/events/topics.go`.
@@ -32,5 +33,5 @@ go test -race -count=1 ./with-event-sourcing/iteration-5/...
 
 # Full PostgreSQL end-to-end run
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
-  go run ./with-event-sourcing/iteration-5
+  go run ./with-event-sourcing/iteration-5/cmd/app
 ```

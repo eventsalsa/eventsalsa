@@ -280,7 +280,7 @@ func (r *OrderConfirmedPolicy) React(ctx context.Context, pe store.PersistedEven
 	ctx = cqrspostgres.ContextWithEventCausation(ctx, pe)
 	return r.bus.Dispatch(ctx, &commands.RequestOrderFulfillment{
 		OrderId: pe.StreamID,
-		Carrier: "fast-freight",
+		Carrier: "express-courier",
 	})
 }
 ```

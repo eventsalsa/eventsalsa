@@ -1,4 +1,5 @@
-package main
+// Package iteration5 hosts top-level contract generation directives for Event-Sourced Iteration 5.
+package iteration5
 
 //go:generate protoc -I protos --go_out=. --go_opt=module=eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5 protos/ordering/commands/create_order.proto
 //go:generate protoc -I protos --go_out=. --go_opt=module=eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5 protos/ordering/commands/add_order_item.proto

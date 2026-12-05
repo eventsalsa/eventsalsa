@@ -1,6 +1,5 @@
-// Package main runs Iteration 4 (Without Event Sourcing): PostgreSQL state persistence with
-// Watermill SQL transactional outboxes (ordering.outbox_messages / payments.outbox_messages)
-// integrating Ordering and Payments via domain policies and a shared Watermill Router.
+// Command app runs Iteration 4 (Without Event Sourcing): PostgreSQL state persistence with
+// Watermill SQL transactional outboxes integrating Ordering and Payments via domain policies.
 package main
 
 import (
@@ -14,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 
 	"eventsalsa.dev/cqrs"
+	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/bootstrap"
 	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 	orderingcommands "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands"
 	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/queries"
@@ -24,7 +24,7 @@ func run(ctx context.Context) (retErr error) {
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	app, err := openApp(runCtx, databaseURL(), watermill.NopLogger{})
+	app, err := bootstrap.Open(runCtx, bootstrap.DatabaseURL(), watermill.NopLogger{})
 	if err != nil {
 		return err
 	}
@@ -36,10 +36,10 @@ func run(ctx context.Context) (retErr error) {
 
 	routerErrCh := make(chan error, 1)
 	go func() {
-		routerErrCh <- app.router.Run(runCtx)
+		routerErrCh <- app.Router.Run(runCtx)
 	}()
 	select {
-	case <-app.router.Running():
+	case <-app.Router.Running():
 	case rErr := <-routerErrCh:
 		return fmt.Errorf("watermill router exited early: %w", rErr)
 	case <-runCtx.Done():
@@ -49,7 +49,7 @@ func run(ctx context.Context) (retErr error) {
 	// 1. Happy path: PlaceOrder -> Payments CollectPayment -> PaymentCaptured -> ConfirmOrder -> RequestFulfillment.
 	happyID := "ord-" + uuid.New().String()[:8]
 	reqCtx := cqrs.WithTraceID(runCtx, "trace-"+happyID)
-	if dispErr := app.orderingCommands.Dispatch(reqCtx, &orderingcommands.PlaceOrder{
+	if dispErr := app.OrderingCommands.Dispatch(reqCtx, &orderingcommands.PlaceOrder{
 		OrderId:    happyID,
 		CustomerId: "cust-42",
 		TotalCents: 14900,
@@ -57,7 +57,7 @@ func run(ctx context.Context) (retErr error) {
 		return fmt.Errorf("place %s: %w", happyID, dispErr)
 	}
 
-	fulfilled, err := waitForSummaryStatus(runCtx, app.orderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
 	if err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func run(ctx context.Context) (retErr error) {
 	// 2. Declined card path: PlaceOrder -> Payments PaymentDeclined -> Ordering PaymentPolicy -> CancelOrder.
 	declinedID := "ord-" + uuid.New().String()[:8]
 	declineCtx := cqrs.WithTraceID(runCtx, "trace-"+declinedID)
-	if dispErr := app.orderingCommands.Dispatch(declineCtx, &orderingcommands.PlaceOrder{
+	if dispErr := app.OrderingCommands.Dispatch(declineCtx, &orderingcommands.PlaceOrder{
 		OrderId:    declinedID,
 		CustomerId: "cust-declined",
 		TotalCents: 9900,
@@ -80,7 +80,7 @@ func run(ctx context.Context) (retErr error) {
 		return fmt.Errorf("place %s: %w", declinedID, dispErr)
 	}
 
-	canceled, err := waitForSummaryStatus(runCtx, app.orderingQueries, declinedID, orderingdomain.StatusCanceled)
+	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
 	if err != nil {
 		return err
 	}

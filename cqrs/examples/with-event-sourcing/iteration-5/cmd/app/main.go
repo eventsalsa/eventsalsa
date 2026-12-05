@@ -1,4 +1,4 @@
-// Package main runs Iteration 5 (With Event Sourcing): Ordering and Payments persisted into
+// Command app runs Iteration 5 (With Event Sourcing): Ordering and Payments persisted into
 // isolated PostgreSQL schemas with snapshots, outbox-free consumer.Reactor relays, domain policies,
 // and one shared Watermill Router.
 package main
@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 
 	"eventsalsa.dev/cqrs"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/bootstrap"
 	orderingdomain "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain"
 	orderingcommands "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/commands"
 	orderingqueries "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/queries"
@@ -24,7 +25,7 @@ func run(ctx context.Context) (retErr error) {
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	app, err := openApp(runCtx, databaseURL(), watermill.NopLogger{})
+	app, err := bootstrap.Open(runCtx, bootstrap.DatabaseURL(), watermill.NopLogger{})
 	if err != nil {
 		return err
 	}
@@ -36,17 +37,17 @@ func run(ctx context.Context) (retErr error) {
 
 	routerErrCh := make(chan error, 1)
 	go func() {
-		routerErrCh <- app.router.Run(runCtx)
+		routerErrCh <- app.Router.Run(runCtx)
 	}()
 
 	orderingErrCh := make(chan error, 1)
 	go func() {
-		orderingErrCh <- app.orderingDaemon.Start(runCtx)
+		orderingErrCh <- app.OrderingDaemon.Start(runCtx)
 	}()
 
 	paymentsErrCh := make(chan error, 1)
 	go func() {
-		paymentsErrCh <- app.paymentsDaemon.Start(runCtx)
+		paymentsErrCh <- app.PaymentsDaemon.Start(runCtx)
 	}()
 
 	if readyErr := waitReady(runCtx, app, routerErrCh, orderingErrCh, paymentsErrCh); readyErr != nil {
@@ -63,12 +64,12 @@ func run(ctx context.Context) (retErr error) {
 		&orderingcommands.AddOrderItem{OrderId: happyID, Sku: "SKU-SOCK", UnitCents: 2450, Quantity: 2},
 		&orderingcommands.PlaceOrder{OrderId: happyID},
 	} {
-		if dispErr := app.orderingCommands.Dispatch(reqCtx, cmd); dispErr != nil {
+		if dispErr := app.OrderingCommands.Dispatch(reqCtx, cmd); dispErr != nil {
 			return fmt.Errorf("dispatch %T (%s): %w", cmd, happyID, dispErr)
 		}
 	}
 
-	fulfilled, err := waitForSummaryStatus(runCtx, app.orderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
 	if err != nil {
 		return err
 	}
@@ -90,12 +91,12 @@ func run(ctx context.Context) (retErr error) {
 		&orderingcommands.AddOrderItem{OrderId: declinedID, Sku: "SKU-COAT", UnitCents: 9900, Quantity: 1},
 		&orderingcommands.PlaceOrder{OrderId: declinedID},
 	} {
-		if dispErr := app.orderingCommands.Dispatch(declineCtx, cmd); dispErr != nil {
+		if dispErr := app.OrderingCommands.Dispatch(declineCtx, cmd); dispErr != nil {
 			return fmt.Errorf("dispatch %T (%s): %w", cmd, declinedID, dispErr)
 		}
 	}
 
-	canceled, err := waitForSummaryStatus(runCtx, app.orderingQueries, declinedID, orderingdomain.StatusCanceled)
+	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
 	if err != nil {
 		return err
 	}
@@ -114,7 +115,7 @@ func run(ctx context.Context) (retErr error) {
 
 func waitReady(
 	ctx context.Context,
-	app *wiredApp,
+	app *bootstrap.App,
 	routerErrCh, orderingErrCh, paymentsErrCh <-chan error,
 ) error {
 	waitOne := func(name string, ready <-chan struct{}, errCh <-chan error) error {
@@ -128,13 +129,13 @@ func waitReady(
 		}
 	}
 
-	if err := waitOne("watermill router", app.router.Running(), routerErrCh); err != nil {
+	if err := waitOne("watermill router", app.Router.Running(), routerErrCh); err != nil {
 		return err
 	}
-	if err := waitOne("ordering consumer daemon", app.orderingReady, orderingErrCh); err != nil {
+	if err := waitOne("ordering consumer daemon", app.OrderingReady, orderingErrCh); err != nil {
 		return err
 	}
-	return waitOne("payments consumer daemon", app.paymentsReady, paymentsErrCh)
+	return waitOne("payments consumer daemon", app.PaymentsReady, paymentsErrCh)
 }
 
 func awaitShutdown(routerErrCh, orderingErrCh, paymentsErrCh <-chan error) error {

@@ -15,11 +15,10 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-// Config declares Ordering's fulfillment carrier default and SQL outbox polling interval.
+// Config declares Ordering's SQL outbox polling interval and logger.
 type Config struct {
-	Logger         watermill.LoggerAdapter
-	DefaultCarrier string
-	PollInterval   time.Duration
+	Logger       watermill.LoggerAdapter
+	PollInterval time.Duration
 }
 
 // RegisterRoutes attaches Ordering's PostgreSQL outbox forwarder and event subscribers onto router.
@@ -42,7 +41,7 @@ func RegisterRoutes(
 	if err := registerOutboxForwarder(router, pool, pub, cfg.PollInterval, logger); err != nil {
 		return err
 	}
-	return registerSubscribers(router, sub, bus, cfg.DefaultCarrier)
+	return registerSubscribers(router, sub, bus)
 }
 
 func registerOutboxForwarder(
@@ -69,7 +68,7 @@ func registerOutboxForwarder(
 	return err
 }
 
-func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus, defaultCarrier string) error {
+func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus) error {
 	capturedSub, err := subscribers.NewPaymentCapturedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
@@ -78,7 +77,7 @@ func registerSubscribers(router *message.Router, sub message.Subscriber, bus *co
 	if err != nil {
 		return err
 	}
-	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch, defaultCarrier)
+	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
 	}

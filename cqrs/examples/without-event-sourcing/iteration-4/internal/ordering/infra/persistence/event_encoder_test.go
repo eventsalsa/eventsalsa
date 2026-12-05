@@ -85,7 +85,7 @@ func TestEncodeEventRoutesEachEventToDedicatedTopics(t *testing.T) {
 
 	fulfilledEnvs, err := EncodeEvent("ord-42", domain.FulfillmentRequested{
 		OrderID: "ord-42",
-		Carrier: "fast-freight",
+		Carrier: domain.DefaultCarrier,
 	}, cqrs.Observability{})
 	if err != nil {
 		t.Fatalf("EncodeEvent(FulfillmentRequested): %v", err)

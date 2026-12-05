@@ -38,7 +38,7 @@ func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewPaymentDeclinedSubscriber: %v", err)
 	}
-	confHandler, err := subscribers.NewOrderConfirmedSubscriber(record, "fast-freight")
+	confHandler, err := subscribers.NewOrderConfirmedSubscriber(record)
 	if err != nil {
 		t.Fatalf("NewOrderConfirmedSubscriber: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) 
 			obs: cqrs.Observability{TraceID: "tr-101", CausationID: "evt-p2"},
 		},
 		{
-			cmd: domain.RequestFulfillment{OrderID: "ord-100", Carrier: "fast-freight"},
+			cmd: domain.RequestFulfillment{OrderID: "ord-100", Carrier: domain.DefaultCarrier},
 			obs: cqrs.Observability{TraceID: "tr-100", CausationID: "evt-o1"},
 		},
 	}

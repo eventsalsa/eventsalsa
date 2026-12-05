@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"context"
@@ -36,7 +36,7 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 		forbidden []string
 	}{
 		{
-			dir: "internal/ordering/domain",
+			dir: filepath.Join("..", "internal", "ordering", "domain"),
 			forbidden: []string{
 				base + "ordering/infra",
 				base + "ordering/public",
@@ -51,14 +51,14 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			},
 		},
 		{
-			dir: "internal/ordering",
+			dir: filepath.Join("..", "internal", "ordering"),
 			forbidden: []string{
 				base + "payments/domain",
 				base + "payments/infra",
 			},
 		},
 		{
-			dir: "internal/payments/domain",
+			dir: filepath.Join("..", "internal", "payments", "domain"),
 			forbidden: []string{
 				base + "payments/infra",
 				base + "payments/public",
@@ -73,7 +73,7 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			},
 		},
 		{
-			dir: "internal/payments",
+			dir: filepath.Join("..", "internal", "payments"),
 			forbidden: []string{
 				base + "ordering/domain",
 				base + "ordering/infra",
@@ -137,9 +137,9 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("Register: %v", regErr)
 	}
 
-	router, err := newRouter(ps, watermill.NopLogger{})
+	router, err := NewRouter(ps, watermill.NopLogger{})
 	if err != nil {
-		t.Fatalf("newRouter: %v", err)
+		t.Fatalf("NewRouter: %v", err)
 	}
 	router.AddConsumerHandler("test_handler", "test.topic", ps, func(msg *message.Message) error {
 		if string(msg.Payload) == "malformed" {

@@ -2,6 +2,9 @@ package domain
 
 import "strings"
 
+// DefaultCarrier is Ordering's standard delivery carrier selected on confirmation.
+const DefaultCarrier = "express-courier"
+
 // OrderConfirmedNotice carries order confirmation facts from Ordering's internal topic.
 type OrderConfirmedNotice struct {
 	OrderID         string
@@ -9,17 +12,15 @@ type OrderConfirmedNotice struct {
 }
 
 // FulfillmentPolicy determines shipment dispatch upon order confirmation.
-type FulfillmentPolicy struct {
-	DefaultCarrier string
-}
+type FulfillmentPolicy struct{}
 
-// PlanFulfillment produces RequestFulfillment when a confirmed order is eligible.
-func (p FulfillmentPolicy) PlanFulfillment(ev OrderConfirmedNotice) (RequestFulfillment, bool) {
-	if strings.TrimSpace(ev.OrderID) == "" || strings.TrimSpace(p.DefaultCarrier) == "" {
+// PlanFulfillment produces RequestFulfillment using Ordering's domain default carrier.
+func (FulfillmentPolicy) PlanFulfillment(ev OrderConfirmedNotice) (RequestFulfillment, bool) {
+	if strings.TrimSpace(ev.OrderID) == "" {
 		return RequestFulfillment{}, false
 	}
 	return RequestFulfillment{
 		OrderID: ev.OrderID,
-		Carrier: p.DefaultCarrier,
+		Carrier: DefaultCarrier,
 	}, true
 }

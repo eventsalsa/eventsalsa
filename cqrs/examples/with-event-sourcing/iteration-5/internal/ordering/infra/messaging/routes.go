@@ -15,11 +15,6 @@ import (
 	storepostgres "eventsalsa.dev/store/postgres"
 )
 
-// RoutesConfig declares fulfillment defaults for Ordering's Watermill consumers.
-type RoutesConfig struct {
-	DefaultCarrier string
-}
-
 // RelayConfig configures Ordering's schema-isolated consumer.Daemon relay.
 type RelayConfig struct {
 	Observer          consumer.Observer
@@ -34,7 +29,6 @@ func RegisterRoutes(
 	router *message.Router,
 	sub message.Subscriber,
 	bus *command.Bus,
-	cfg RoutesConfig,
 ) error {
 	if router == nil || sub == nil || bus == nil {
 		return errors.New("ordering messaging: router dependencies cannot be nil")
@@ -48,7 +42,7 @@ func RegisterRoutes(
 	if err != nil {
 		return err
 	}
-	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch, cfg.DefaultCarrier)
+	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
 	}

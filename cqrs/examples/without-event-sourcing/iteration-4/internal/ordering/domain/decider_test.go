@@ -56,14 +56,14 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		domain.OrderConfirmed{OrderID: "ord-1", PaidAmountCents: 14900},
 	).When("ord-1", domain.RequestFulfillment{
 		OrderID: "ord-1",
-		Carrier: "fast-freight",
+		Carrier: domain.DefaultCarrier,
 	}, domain.DecideRequestFulfillment).
 		Then(domain.FulfillmentRequested{
 			OrderID: "ord-1",
-			Carrier: "fast-freight",
+			Carrier: domain.DefaultCarrier,
 		}).
 		ThenState(func(o domain.Order) {
-			if o.Status != domain.StatusFulfillmentRequested || o.FulfillmentCarrier != "fast-freight" {
+			if o.Status != domain.StatusFulfillmentRequested || o.FulfillmentCarrier != domain.DefaultCarrier {
 				t.Fatalf("unexpected fulfilled state: %+v", o)
 			}
 		})
@@ -94,11 +94,11 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		t.Fatalf("DecideOnDecline = %+v", cancelCmd)
 	}
 
-	fPolicy := domain.FulfillmentPolicy{DefaultCarrier: "fast-freight"}
+	var fPolicy domain.FulfillmentPolicy
 	if fCmd, ok := fPolicy.PlanFulfillment(domain.OrderConfirmed{
 		OrderID:         "ord-1",
 		PaidAmountCents: 14900,
-	}); !ok || fCmd.Carrier != "fast-freight" {
+	}); !ok || fCmd.Carrier != domain.DefaultCarrier {
 		t.Fatalf("PlanFulfillment = (%+v, %v)", fCmd, ok)
 	}
 }

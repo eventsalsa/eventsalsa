@@ -22,7 +22,7 @@ go run ./without-event-sourcing/iteration-1
 go run ./without-event-sourcing/iteration-2
 go run ./without-event-sourcing/iteration-3
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
-  go run ./without-event-sourcing/iteration-4
+  go run ./without-event-sourcing/iteration-4/cmd/app
 go test -race -count=1 ./without-event-sourcing/...
 
 # Pure domain, outbox, Watermill subscriber/router, and event-mapping tests without PostgreSQL
@@ -38,5 +38,5 @@ DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=dis
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
   go run ./with-event-sourcing/iteration-4
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable" \
-  go run ./with-event-sourcing/iteration-5
+  go run ./with-event-sourcing/iteration-5/cmd/app
 ```
