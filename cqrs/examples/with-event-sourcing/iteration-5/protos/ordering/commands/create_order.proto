@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/commands;commands";
+
+// CreateOrder initializes a new draft order before line items are added.
+message CreateOrder {
+  string order_id = 1;
+  string customer_id = 2;
+}

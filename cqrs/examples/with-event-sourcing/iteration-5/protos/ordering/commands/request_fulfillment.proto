@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/commands;commands";
+
+// RequestFulfillment initiates carrier dispatch for a confirmed order.
+message RequestFulfillment {
+  string order_id = 1;
+  string carrier = 2;
+}
