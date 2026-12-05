@@ -1,102 +1,102 @@
-// Package main runs a modular-monolith CQRS example without Event Sourcing where Ordering and
-// Payments communicate via dual-append transactional outboxes, ACLs, and one shared Watermill Router.
+// Package main runs Iteration 4 (Without Event Sourcing): PostgreSQL state persistence with
+// Watermill SQL transactional outboxes (ordering.outbox_messages / payments.outbox_messages)
+// integrating Ordering and Payments via domain policies and a shared Watermill Router.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
+	"os"
 	"time"
+	"uuid"
 
 	"github.com/ThreeDotsLabs/watermill"
 
 	"eventsalsa.dev/cqrs"
-	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
-	orderingcommands "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/commands"
-	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/ordering/queries"
+	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	orderingcommands "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands"
+	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/queries"
 	"eventsalsa.dev/cqrs/query"
 )
 
-func run(ctx context.Context) error {
-	app, err := newApp(watermill.NopLogger{}, true)
+func run(ctx context.Context) (retErr error) {
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	app, err := openApp(runCtx, databaseURL(), watermill.NopLogger{})
 	if err != nil {
-		return fmt.Errorf("init app: %w", err)
+		return err
 	}
 	defer func() {
 		if closeErr := app.Close(); closeErr != nil {
-			log.Printf("close app: %v", closeErr)
+			retErr = errors.Join(retErr, closeErr)
 		}
 	}()
 
-	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	startRuntime(runCtx, app)
-
-	// 1. Happy path: synchronous Ordering PlaceOrder -> dual outbox -> Payments captures -> Ordering confirms.
-	reqCtx := cqrs.WithTraceID(runCtx, "req-iteration4-1")
-	if dispErr := app.orderingCommands.Dispatch(reqCtx, &orderingcommands.PlaceOrder{
-		OrderId:    "ord-100",
-		CustomerId: "cust-42",
-		TotalCents: 14900,
-	}); dispErr != nil {
-		return fmt.Errorf("place ord-100: %w", dispErr)
-	}
-
-	confirmed, err := waitForSummaryStatus(runCtx, app.orderingQueries, "ord-100", domain.StatusConfirmed)
-	if err != nil {
-		return fmt.Errorf("await ord-100 confirmation: %w", err)
-	}
-	fmt.Printf("Order confirmed: id=%s customer=%q status=%s total=%s\n",
-		confirmed.GetOrderId(), confirmed.GetCustomerName(), confirmed.GetStatus(), confirmed.GetDisplayTotal())
-
-	// 2. Declined path: Ordering PlaceOrder -> Payments emits PaymentFailed -> Ordering cancels -> async projection.
-	declineCtx := cqrs.WithTraceID(runCtx, "req-iteration4-2")
-	if dispErr := app.orderingCommands.Dispatch(declineCtx, &orderingcommands.PlaceOrder{
-		OrderId:    "ord-101",
-		CustomerId: "cust-declined",
-		TotalCents: 9900,
-	}); dispErr != nil {
-		return fmt.Errorf("place ord-101: %w", dispErr)
-	}
-
-	canceled, err := waitForSummaryStatus(runCtx, app.orderingQueries, "ord-101", domain.StatusCanceled)
-	if err != nil {
-		return fmt.Errorf("await ord-101 cancellation: %w", err)
-	}
-	fmt.Printf("Order canceled: id=%s customer=%q status=%s reason=%q\n",
-		canceled.GetOrderId(), canceled.GetCustomerName(), canceled.GetStatus(), canceled.GetCancelReason())
-	return nil
-}
-
-func main() {
-	if err := run(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func startRuntime(ctx context.Context, app *wiredApp) {
+	routerErrCh := make(chan error, 1)
 	go func() {
-		if err := app.router.Run(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("router stopped: %v", err)
-		}
+		routerErrCh <- app.router.Run(runCtx)
 	}()
 	select {
 	case <-app.router.Running():
-	case <-ctx.Done():
-		log.Fatal("timed out waiting for Watermill router")
+	case rErr := <-routerErrCh:
+		return fmt.Errorf("watermill router exited early: %w", rErr)
+	case <-runCtx.Done():
+		return runCtx.Err()
 	}
 
-	go func() {
-		if err := app.orderForwarder.Run(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("ordering forwarder stopped: %v", err)
-		}
-	}()
-	go func() {
-		if err := app.paymentForwarder.Run(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("payments forwarder stopped: %v", err)
-		}
-	}()
+	// 1. Happy path: PlaceOrder -> Payments CollectPayment -> PaymentCaptured -> ConfirmOrder -> RequestFulfillment.
+	happyID := "ord-" + uuid.New().String()[:8]
+	reqCtx := cqrs.WithTraceID(runCtx, "trace-"+happyID)
+	if dispErr := app.orderingCommands.Dispatch(reqCtx, &orderingcommands.PlaceOrder{
+		OrderId:    happyID,
+		CustomerId: "cust-42",
+		TotalCents: 14900,
+	}); dispErr != nil {
+		return fmt.Errorf("place %s: %w", happyID, dispErr)
+	}
+
+	fulfilled, err := waitForSummaryStatus(runCtx, app.orderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Order fulfilled: id=%s customer=%q status=%s carrier=%s total=%s\n",
+		fulfilled.GetOrderId(),
+		fulfilled.GetCustomerName(),
+		fulfilled.GetStatus(),
+		fulfilled.GetFulfillmentCarrier(),
+		fulfilled.GetDisplayTotal(),
+	)
+
+	// 2. Declined card path: PlaceOrder -> Payments PaymentDeclined -> Ordering PaymentPolicy -> CancelOrder.
+	declinedID := "ord-" + uuid.New().String()[:8]
+	declineCtx := cqrs.WithTraceID(runCtx, "trace-"+declinedID)
+	if dispErr := app.orderingCommands.Dispatch(declineCtx, &orderingcommands.PlaceOrder{
+		OrderId:    declinedID,
+		CustomerId: "cust-declined",
+		TotalCents: 9900,
+	}); dispErr != nil {
+		return fmt.Errorf("place %s: %w", declinedID, dispErr)
+	}
+
+	canceled, err := waitForSummaryStatus(runCtx, app.orderingQueries, declinedID, orderingdomain.StatusCanceled)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Order canceled:  id=%s customer=%q status=%s reason=%q total=%s\n",
+		canceled.GetOrderId(),
+		canceled.GetCustomerName(),
+		canceled.GetStatus(),
+		canceled.GetCancelReason(),
+		canceled.GetDisplayTotal(),
+	)
+
+	cancel()
+	if rErr := <-routerErrCh; rErr != nil && !errors.Is(rErr, context.Canceled) {
+		return rErr
+	}
+	return nil
 }
 
 func waitForSummaryStatus(
@@ -104,7 +104,7 @@ func waitForSummaryStatus(
 	qBus *query.Bus,
 	orderID, wantStatus string,
 ) (*orderingqueries.OrderSummary, error) {
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
@@ -121,5 +121,12 @@ func waitForSummaryStatus(
 			return nil, fmt.Errorf("order %s did not reach status %s: %w", orderID, wantStatus, ctx.Err())
 		case <-ticker.C:
 		}
+	}
+}
+
+func main() {
+	if err := run(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 }

@@ -1,17 +1,17 @@
 package domain
 
-// Payment lifecycle states.
+// Payment statuses stored in payments.payments.
 const (
 	StatusCaptured = "CAPTURED"
-	StatusFailed   = "FAILED"
+	StatusDeclined = "DECLINED"
 )
 
-// Payment holds the write-side decision state for one order's payment attempt.
+// Payment holds the write-side decision state for an order's payment record.
 type Payment struct {
 	OrderID       string
 	PaymentID     string
 	Status        string
-	FailureReason string
+	DeclineReason string
 	AmountCents   int64
 }
 
@@ -20,7 +20,7 @@ func InitialPayment(orderID string) Payment {
 	return Payment{OrderID: orderID}
 }
 
-// EvolvePayment folds one payment domain event into Payment state.
+// EvolvePayment folds one payment domain event into Payment state without side effects.
 func EvolvePayment(state Payment, ev any) Payment {
 	switch e := ev.(type) {
 	case PaymentCaptured:
@@ -28,11 +28,11 @@ func EvolvePayment(state Payment, ev any) Payment {
 		state.OrderID = e.OrderID
 		state.AmountCents = e.AmountCents
 		state.Status = StatusCaptured
-	case PaymentFailed:
+	case PaymentDeclined:
 		state.PaymentID = e.PaymentID
 		state.OrderID = e.OrderID
-		state.Status = StatusFailed
-		state.FailureReason = e.Reason
+		state.Status = StatusDeclined
+		state.DeclineReason = e.Reason
 	}
 	return state
 }

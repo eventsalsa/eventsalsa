@@ -13,7 +13,6 @@ replace (
 )
 
 require (
-	eventsalsa.dev/consumer v0.8.0
 	eventsalsa.dev/cqrs v0.0.2
 	eventsalsa.dev/cqrs/persistence v0.0.2
 	eventsalsa.dev/cqrs/persistence/postgres v0.0.0-00010101000000-000000000000
@@ -21,6 +20,7 @@ require (
 	eventsalsa.dev/spectest v0.0.0-00010101000000-000000000000
 	eventsalsa.dev/store v0.6.0
 	github.com/ThreeDotsLabs/watermill v1.5.3
+	github.com/ThreeDotsLabs/watermill-sql/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0
 	google.golang.org/protobuf v1.36.12
 )

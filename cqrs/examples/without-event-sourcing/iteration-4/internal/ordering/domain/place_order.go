@@ -1,13 +1,15 @@
 package domain
 
-// PlaceOrder is the internal domain command creating a new order.
+// PlaceOrder creates a new customer order.
 type PlaceOrder struct {
 	OrderID    string
 	CustomerID string
 	TotalCents int64
 }
 
-// DecidePlaceOrder validates creation invariants against current state and emits OrderPlaced.
+// DecidePlaceOrder enforces creation invariants and emits OrderPlaced.
+//
+//nolint:gocritic // hugeParam: matches persistence.NewCommandHandler value signature
 func DecidePlaceOrder(state Order, cmd PlaceOrder) ([]any, error) {
 	if state.Status != "" {
 		return nil, ErrAlreadyPlaced

@@ -7,16 +7,16 @@ import (
 	"eventsalsa.dev/spectest"
 )
 
-func TestPaymentDeciderSpecs(t *testing.T) {
+func TestPaymentDeciderAndPolicy(t *testing.T) {
 	t.Parallel()
 
 	spec := spectest.For(t, domain.InitialPayment, domain.EvolvePayment)
 
-	spec.When("ord-1", domain.ProcessPayment{
+	spec.When("ord-1", domain.CollectPayment{
 		OrderID:     "ord-1",
 		CustomerID:  "cust-42",
 		AmountCents: 14900,
-	}, domain.DecideProcessPayment).
+	}, domain.DecideCollectPayment).
 		Then(domain.PaymentCaptured{
 			PaymentID:   "pay-ord-1",
 			OrderID:     "ord-1",
@@ -28,19 +28,19 @@ func TestPaymentDeciderSpecs(t *testing.T) {
 			}
 		})
 
-	spec.When("ord-1", domain.ProcessPayment{
-		OrderID:     "ord-1",
+	spec.When("ord-2", domain.CollectPayment{
+		OrderID:     "ord-2",
 		CustomerID:  "cust-declined",
 		AmountCents: 9900,
-	}, domain.DecideProcessPayment).
-		Then(domain.PaymentFailed{
-			PaymentID: "pay-ord-1",
-			OrderID:   "ord-1",
+	}, domain.DecideCollectPayment).
+		Then(domain.PaymentDeclined{
+			PaymentID: "pay-ord-2",
+			OrderID:   "ord-2",
 			Reason:    "card declined",
 		}).
 		ThenState(func(p domain.Payment) {
-			if p.Status != domain.StatusFailed {
-				t.Fatalf("status = %q, want FAILED", p.Status)
+			if p.Status != domain.StatusDeclined || p.DeclineReason != "card declined" {
+				t.Fatalf("unexpected declined state: %+v", p)
 			}
 		})
 
@@ -48,10 +48,20 @@ func TestPaymentDeciderSpecs(t *testing.T) {
 		PaymentID:   "pay-ord-1",
 		OrderID:     "ord-1",
 		AmountCents: 14900,
-	}).When("ord-1", domain.ProcessPayment{
+	}).When("ord-1", domain.CollectPayment{
 		OrderID:     "ord-1",
 		CustomerID:  "cust-42",
 		AmountCents: 14900,
-	}, domain.DecideProcessPayment).
-		ThenErrorIs(domain.ErrAlreadyProcessed)
+	}, domain.DecideCollectPayment).
+		ThenErrorIs(domain.ErrAlreadyCollected)
+
+	policy := domain.CollectionPolicy{}
+	cmd, ok := policy.OnOrderPlaced(domain.PlacedOrderNotice{
+		OrderID:    "ord-1",
+		CustomerID: "cust-42",
+		TotalCents: 14900,
+	})
+	if !ok || cmd.OrderID != "ord-1" || cmd.AmountCents != 14900 {
+		t.Fatalf("OnOrderPlaced = (%+v, %v)", cmd, ok)
+	}
 }

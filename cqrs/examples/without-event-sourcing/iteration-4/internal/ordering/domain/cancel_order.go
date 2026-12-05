@@ -2,18 +2,20 @@ package domain
 
 import "strings"
 
-// CancelOrder is the internal domain command canceling a placed order.
+// CancelOrder cancels an unconfirmed order with an explicit business reason.
 type CancelOrder struct {
 	OrderID string
 	Reason  string
 }
 
-// DecideCancelOrder enforces cancellation invariants against current state and emits OrderCanceled.
+// DecideCancelOrder enforces cancellation invariants and emits OrderCanceled.
+//
+//nolint:gocritic // hugeParam: matches persistence.NewCommandHandler value signature
 func DecideCancelOrder(state Order, cmd CancelOrder) ([]any, error) {
 	if state.Status == "" {
 		return nil, ErrNotPlaced
 	}
-	if state.Status == StatusConfirmed {
+	if state.Status == StatusConfirmed || state.Status == StatusFulfillmentRequested {
 		return nil, ErrAlreadyConfirmed
 	}
 	if state.Status == StatusCanceled {

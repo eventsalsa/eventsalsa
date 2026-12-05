@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands;commands";
+
+// ConfirmOrder confirms an order once payment capture covers its total.
+message ConfirmOrder {
+  string order_id = 1;
+}
