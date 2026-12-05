@@ -271,7 +271,23 @@ repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]
 
 When both slices are set, `BatchProjections` execute first per appended batch followed by per-event `Projections`. Use `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc` for inline closures, and add `Name() string` plus monotonic `version` guards if you may later move the same struct to an async `consumer.Registry`.
 
-{/* TODO(reactive-policies): Document bridging asynchronous events back into follow-up commands (`postgres.ContextWithEventCausation`) once non-blocking/detached reactive policy semantics and `choreo` are designed and supported. `eventsalsa/consumer` currently targets ordered read models only. */}
+### Bridging settled events back into follow-up commands
+
+When an asynchronous handler in [`eventsalsa/consumer`](../../consumer/) triggers a downstream command inside `command.Bus`, preserve distributed lineage (`TraceID` and `CausationID`) with `postgres.ContextWithEventCausation`:
+
+```go
+func (r *OrderConfirmedPolicy) React(ctx context.Context, pe store.PersistedEvent) error {
+	ctx = cqrspostgres.ContextWithEventCausation(ctx, pe)
+	return r.bus.Dispatch(ctx, &commands.RequestOrderFulfillment{
+		OrderId: pe.StreamID,
+		Carrier: "express-courier",
+	})
+}
+```
+
+`postgres.ContextWithEventCausation` copies `pe.TraceID` onto `ctx`, sets `CausationID` to `pe.EventID` (falling back to `pe.CausationID`), and **clears any prior `CommandID`** so `command.ObservabilityMiddleware` mints a fresh `CommandID` for the downstream command without overwriting `CausationID = pe.EventID`. New events appended by that command store `TraceID` and that new command's `CommandID` as their own `CausationID` (`Cmd1 -> Evt1 -> Cmd2 -> Evt2`).
+
+If your `consumer.Reactor` relays committed events onto a **Watermill** topic for non-blocking execution, key-partitioned concurrency, or cross-module contract translation before dispatching follow-up commands, apply the exact same causal contract across `Message.Metadata`: preserve `event_id` and `trace_id` when publishing in the reactor, and restore `cqrs.WithObservability(ctx, cqrs.Observability{TraceID: ..., CausationID: eventID})` (leaving `CommandID` empty) inside your shared Watermill `Router` handlers before calling `cmdBus.Dispatch`. See [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) (two schema-isolated event-sourced modules with compacted snapshots, `consumer.Reactor` relays, and shared `Router`) and [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) (two PostgreSQL modules communicating via `watermill-sql/v4` outboxes, pure domain policies, topic-per-event subscribers, and direct SQL queries), plus the [Consumer Watermill relay guide](../../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency).
 
 ## Stream snapshots (`eventsalsa/snapshot`)
 
@@ -313,5 +329,7 @@ See the [Snapshot](../../snapshot/) component docs for migration setup, compress
 Inspect complete runnable services wiring Protobuf boundary contracts, ACL translators, unit tests, and PostgreSQL schemas in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
 
 - [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3): Relational in-memory `StateRepository` + pure `Decider` + `FromStateRepository` + `eventsalsa/spectest`.
+- [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4): Two isolated PostgreSQL modules (`internal/ordering`, `internal/payments`) with `watermill-sql/v4` + `forwarder` outboxes, pure domain policies (`PaymentPolicy`, `FulfillmentPolicy`, `CollectionPolicy`), split `infra/cqrs/` adapters + SQL join queries, topic-per-event `infra/subscribers/`, and one shared Watermill `Router`.
 - [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3): Narrow-transaction PostgreSQL `NewEventRepository` + `FromEventRepository` + `OrderOverviewProjection`.
 - [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4): Adds `config/`, `bootstrap/`, functional-option `NewOrderSnapshotAdapter`, `snapshot.EveryNEvents(3)`, and gzip compression.
+- [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5): Two schema-isolated modules (`internal/ordering`, `internal/payments`) with `ordering.*` / `payments.*` tables, `OrderSummaryProjection`, compacted snapshots (`CreateOrder` -> `AddOrderItem` -> `PlaceOrder`), outbox-free `consumer.Reactor` relays (`LeaderStrategyAdvisory` scoped per schema), pure domain policies, topic-per-event `infra/subscribers/`, and `eventsalsa.poison` DLQ.

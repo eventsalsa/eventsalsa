@@ -868,12 +868,8 @@ CREATE TABLE IF NOT EXISTS events_p0040000001_p0050000000 PARTITION OF events
 
 ## Transactional outbox
 
-`eventsalsa` does not currently ship a transactional outbox component. In practice, though, the store works well with that pattern because your append already happens inside a caller-owned SQL transaction.
+`eventsalsa` does not currently ship a standalone transactional outbox module. Depending on whether you use Event Sourcing and `eventsalsa/consumer`, two clean patterns apply:
 
-If you need to publish integration messages atomically with your event-store write, one pragmatic route is to combine the store with Watermill and its SQL-backed forwarder approach. The usual shape is:
-
-1. append your domain events
-2. write an outbox row in the same SQL transaction
-3. let a forwarder publish those rows to the external broker
-
-If you want to explore that pattern, Watermill's forwarder guide is a good starting point: [Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/).
+- **Without Event Sourcing (state-based CQRS):** When mutating folded state rows without an event store, write aggregate state and outbox messages inside the same PostgreSQL transaction (for example via `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher`), then relay pending outbox rows to Watermill via `forwarder.NewForwarder`. See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4).
+- **With Event Sourcing without `eventsalsa/consumer`:** Your append already runs inside a caller-owned SQL transaction, so you can write outbox rows in that same transaction and publish them with Watermill's forwarder pattern ([Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/)).
+- **With Event Sourcing + [`eventsalsa/consumer`](../consumer/):** Avoid a separate outbox table altogether. Use sequential `consumer.Reactor` instances behind PostgreSQL's `pg_snapshot_xmin` horizon as **outbox-free relays** publishing settled events directly onto a shared Watermill `Router` across modules (see [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) and [Outbox-free Watermill relay and partitioned concurrency](../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency)).

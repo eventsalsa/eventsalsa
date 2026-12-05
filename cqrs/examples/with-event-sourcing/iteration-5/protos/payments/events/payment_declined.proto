@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/public/events;events";
+
+// PaymentDeclined is emitted when payment authorization is refused for an order.
+message PaymentDeclined {
+  string payment_id = 1;
+  string order_id = 2;
+  string reason = 3;
+}

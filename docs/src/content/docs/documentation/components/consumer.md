@@ -165,7 +165,7 @@ func main() {
 
 If your projections do not need registration options, you can also build the registry in one call with `consumer.FromHandlers(&OrderOverviewProjection{})`.
 
-`(*consumer.Daemon).Start(...)` blocks until the context is canceled or a fatal internal error occurs. This makes the daemon the main entrypoint for a background consumer daemon binary or service.
+`(*consumer.Daemon).Start(...)` blocks until the context is canceled or a fatal internal error occurs. When starting a daemon in a background goroutine alongside producers or readiness probes, call `daemon.WaitReady(ctx)` before seeding live traffic so initialization (instance registration, initial checkpoints including `WithStartFromHead()`, handler registration, and background loops) is guaranteed to have completed first.
 
 ## Full configuration
 
@@ -216,6 +216,7 @@ daemon := consumer.New(
 | `WithNotifyConnectionString(connStr)` | empty | Dedicated PostgreSQL connection string for `LISTEN`/`NOTIFY`. |
 | `WithNotifyChannel(channel)` | empty | Notification channel for notify-based dispatching. |
 | `WithLeaderStrategy(strategy)` | `advisory` | Leader coordination: `LeaderStrategyAdvisory` or `LeaderStrategyLease`. |
+| `WithLeaderLockKey(key)` | derived per table namespace | Explicit advisory lock key override for `LeaderStrategyAdvisory` (`postgres.LeaderLockKey` for default tables). |
 | `WithLeaderLeasesTable(name)` | `consumer_leader_leases` | Lease table name for lease-based leader election. |
 | `WithInstancesTable(name)` | `consumer_instances` | Instance registration table name. |
 | `WithAssignmentsTable(name)` | `consumer_assignments` | Handler assignment table name. |
@@ -659,6 +660,46 @@ _ = registry.AddReactor(
 )
 ```
 
+### Outbox-free Watermill relay and partitioned concurrency
+
+`eventsalsa/consumer` deliberately does **not** embed an in-process partitioned worker pool, sliding-ack window, or built-in SQL `consumer_dead_letters` table. Each registered handler executes in commit-visibility order so `consumer_checkpoints` remains a clean monotonic high-water mark.
+
+When a downstream pipeline needs **non-blocking execution**, **key-partitioned concurrency** across Kafka/NATS/RabbitMQ partitions, **cross-module contract translation**, or **shared broker dead-letter topics**, use a sequential `Reactor` as an outbox-free relay from PostgreSQL directly into **Watermill**:
+
+```go
+type DomainRelayReactor struct {
+	pub   message.Publisher
+	name  string
+	topic string
+}
+
+func (r *DomainRelayReactor) Name() string { return r.name }
+
+func (r *DomainRelayReactor) React(ctx context.Context, ev store.PersistedEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	msg, err := MessageFromPersistedEvent(ev)
+	if err != nil {
+		return failure.Permanent(err)
+	}
+	if pubErr := r.pub.Publish(r.topic, msg); pubErr != nil {
+		if failure.IsPermanent(pubErr) {
+			return pubErr
+		}
+		return failure.Retryable(pubErr)
+	}
+	return nil
+}
+```
+
+Wiring `consumer.WithPoisonHandler` alongside **one shared Watermill `Router`** keeps dead-letter operations and bounded-context routing modular without creating a separate router per topic:
+- **Relay failures (`consumer`):** Pair `WithMaxRetries` + `NewWatermillPoisonHandler` (`WithPoisonHandler`) so unrecoverable relay failures publish the single failing `store.PersistedEvent` onto `"eventsalsa.poison"` (with `middleware.ReasonForPoisonedKey`, `middleware.PoisonedHandlerKey`, and `eventsalsa_poison_source = "consumer_reactor"`) and advance `consumer_checkpoints` past it. Returning `err` from `PoisonHandler` stops only that handler so broken DLQ infrastructure never silently drops events.
+- **Shared `Router` fan-out & module subscribers:** Mount each module's handlers (`ordering/infra/messaging`, `payments/infra/messaging`) onto ONE shared `Router` protected by unified `middleware.Recoverer`, `middleware.Retry.ShouldRetry`, and `middleware.PoisonQueueWithFilter` targeting `"eventsalsa.poison"`, keeping wire decoders isolated in `internal/<module>/infra/subscribers/`. *(Note: if an external integration stream needs independent checkpoint tracking or backpressure isolation from internal subscribers, register a second dedicated `consumer.Reactor` alongside the domain relay.)*
+- **Causal propagation across hops:** When a Watermill handler dispatches follow-up commands into `cqrs/command`, rebuild `cqrs.Observability` with `TraceID` and `CausationID = eventsalsa_event_id` while leaving `CommandID` empty (see [Bridging settled events back into follow-up commands](../cqrs/persistence/#bridging-settled-events-back-into-follow-up-commands)).
+
+Because the `events` log and `consumer_checkpoints` already provide atomic event capture behind PostgreSQL's `pg_snapshot_xmin` horizon, event-sourced services avoid creating or polling a separate Watermill SQL outbox table. Inspect the complete schema-isolated two-module implementation (`internal/ordering` + `internal/payments`) in [`cqrs/examples/with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) (and contrast it with `watermill-sql/v4` outbox tables per module in [`cqrs/examples/without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4)).
+
 ## Error classification, failure policies, and poison handlers
 
 Not all handler failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from a webhook endpoint or external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
@@ -738,6 +779,8 @@ _ = registry.AddDetachedBatchProjection(
 ```
 
 For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProjection`, and default `DetachedProjection`), poison handling operates at the **whole-batch** level: the callback receives every event in the failing batch window and advances the checkpoint past the whole batch. For `Reactor` (and `DetachedProjection` configured with `consumer.WithPartialBatchCommit()` or `consumer.WithMaxRetries(n)`), succeeded prefix events commit first, `PoisonHandler` receives **only the single failing event**, the checkpoint skips past that event alone, and trailing events in the window continue cleanly on the next cycle.
+
+`PoisonHandler` always runs **outside** the checkpoint transaction (`consumer_checkpoints` row locks are not held across external HTTP or broker I/O). Make custom Postgres or external DLQ sinks idempotent on `EventID` or `(handler_name, transaction_id, global_position)` in case a crash happens between recording the poison item and advancing the checkpoint.
 
 ## Observability and telemetry
 
@@ -948,6 +991,7 @@ The `*consumer.Daemon` is designed to be a first-class citizen in [`golang.org/x
 - **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state handler loops and during startup registration), preventing intentional cancellations from polluting `errgroup.Wait()`.
 - **Fatal failure propagation**: Unrecoverable faults (such as exceeding `WithMaxConsecutiveFailures` under `FailurePolicyFailFast`) return non-nil errors, immediately triggering `errgroup` context cancellation across sibling daemons.
 - **Graceful batch draining**: When `ctx` is canceled, in-flight batches are granted up to `WithShutdownTimeout(d)` (default `5s`) to finish processing and commit before forced cancellation.
+- **Startup readiness barrier (`WaitReady`)**: After calling `go daemon.Start(ctx)`, invoke `daemon.WaitReady(readyCtx)` before accepting live writes or opening readiness checks so `consumer_instances`, initial `WithStartFromHead()` checkpoints, handler registrations, and background loops are guaranteed to exist. If startup fails or exits early due to pre-ready cancellation/`Stop()`, `WaitReady` returns that error (or `consumer.ErrStoppedBeforeReady`).
 - **State and health inspection**: `daemon.IsRunning()` and `daemon.IsLeader()` allow HTTP readiness, liveness, and status probes (`/healthz`, `/readyz`) to query daemon health directly without executing out-of-band database queries.
 
 ### Example: Multi-Daemon worker process
@@ -1007,6 +1051,13 @@ func main() {
 		})
 	}
 
+	// Optional: await initialization (including WithStartFromHead checkpoints) before starting producers.
+	// for _, d := range daemons {
+	// 	if err := d.WaitReady(gCtx); err != nil {
+	// 		log.Fatalf("consumer worker failed startup readiness: %v", err)
+	// 	}
+	// }
+
 	if err := g.Wait(); err != nil {
 		log.Fatalf("consumer worker exited with fatal error: %v", err)
 	}
@@ -1018,7 +1069,7 @@ func main() {
 1. **Connection Pool Sizing**: Ensure your shared `*pgxpool.Pool` has sufficient connections for all concurrent daemons:
    `PoolSize_min >= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`
    Note that detached handlers (`DetachedProjection`, `DetachedBatchProjection`, and `Reactor`) do not hold a pooled database connection while executing `Handle` or `React`—they only acquire connections briefly during their MVCC probe and checkpoint transactions (plus any downstream transaction a reactor opens itself).
-2. **Lease Tables vs Advisory Locks**: Multi-daemon deployments sharing a PostgreSQL database must use `consumer.LeaderStrategyLease` with domain-specific lease tables (e.g. `schema.consumer_leader_leases`). `consumer.LeaderStrategyAdvisory` uses a single well-known lock key across the database, which would cause unrelated domain daemons to contend for leadership.
+2. **Advisory Lock Namespacing & Lease Tables**: When `consumer.LeaderStrategyAdvisory` runs with schema-qualified or custom consumer tables (e.g. `ledger.consumer_*` and `billing.consumer_*`), each daemon automatically derives a deterministic FNV-1a advisory lock key from its table namespace (preserving `postgres.LeaderLockKey` only for default unqualified/`public` tables). Use `consumer.WithLeaderLockKey(key)` to override the lock key explicitly, or use `consumer.LeaderStrategyLease` with domain-specific lease tables when running behind PgBouncer in transaction pooling mode.
 3. **Distinct NOTIFY Channels**: When using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk between different domain event streams.
 
 ## MVCC visibility horizon and composite cursors

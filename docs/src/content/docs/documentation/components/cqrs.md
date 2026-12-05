@@ -248,7 +248,68 @@ In CQRS, transport edges such as HTTP handlers, CLI commands, or message consume
 Returning domain rejections to the edge and switching on them (for instance mapping internal sentinel errors directly to HTTP status codes) tightly couples outer transport layers to application-core internals. It also gets in the way when switching a command from synchronous in-process execution to asynchronous dispatch, because an asynchronous dispatcher cannot wait on downstream rule evaluation anyway. Masking rejections centrally via `WithOnRejected` while surfacing unexpected infrastructure faults keeps your callers ready for both synchronous and async execution.
 :::
 
-<!-- TODO: Expand on transport boundaries and async command dispatch when messaging and Watermill integration are documented. -->
+### Async transport boundaries (Watermill)
+
+Because `eventsalsa/cqrs` intentionally stays transport-free, connecting it to **ThreeDotsLabs Watermill** (NATS, Kafka, RabbitMQ, SQL, or `gochannel`) requires only thin boundary adapters rather than an opaque wrapper module:
+
+1. **Keep intra-module commands synchronous and organize boundaries cleanly per module:**
+   Avoid wrapping local write commands (`PlaceOrder`) in an artificial per-method `CommandPublisher` wrapper or tunneling intra-module writes through a broker unless you explicitly need command buffering. Instead, keep commands inside a bounded context synchronous on `command.Bus`, and organize each module vertically under `internal/<module>/` (`public/`, `domain/`, `infra/{cqrs,persistence,projections,reactors,subscribers,messaging}`):
+   - **External event translation:** Subscribe to a dedicated topic carrying a sibling context's public Protobuf integration event (for example `payments/public/events.PaymentCaptured` on `payments.integration.payment_captured.v1`), decode it inside `internal/<module>/infra/subscribers/` (`payment_captured.go`), invoke the pure domain policy (`domain.PaymentPolicy`), and dispatch the resulting native command synchronously on `command.Bus` (let the target aggregate validate payment amounts inside its own `FOR UPDATE` / optimistic transaction rather than pre-loading state outside the write boundary).
+   - **Internal vs. integration topics:** Route internal reaction events via `infra/persistence/event_encoder.go` onto a dedicated internal topic (e.g., `ordering.internal.order_confirmed`) and public contracts onto versioned integration topics (`ordering.integration.order_placed.v1`) while keeping internal-only domain events private. Topic-per-event routing lets each subscriber unmarshal one concrete contract without unsafe `event_type` header switching.
+   - **Without vs. With Event Sourcing:**
+     - *Without Event Sourcing (`without-event-sourcing/iteration-4`):* Write aggregate state updates into PostgreSQL (`ordering.*`, `payments.*`) alongside `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher` inside the exact same `pgx.Tx`, and relay outbox rows via `forwarder.NewForwarder` into one shared Watermill `Router`. Serve read queries (`GetOrderSummaryHandler`) via direct SQL joins against normalized tables (`ordering.orders` JOIN `ordering.customers`).
+     - *With Event Sourcing (`with-event-sourcing/iteration-5`):* Persist domain events once in schema-isolated `eventsalsa/store` tables (`ordering.events`, `payments.events`), maintain read tables in `infra/projections/` (`OrderSummaryProjection`), relay settled lifecycle events outbox-free via `infra/reactors/` (`consumer.Reactor` with `LeaderStrategyAdvisory` scoped per schema and `WaitReady`), and mount typed single-event `infra/subscribers/` via `infra/messaging/` onto **one shared Watermill `Router`**.
+
+2. **Preserve `Observability` across the wire without duplicating `CommandID`:**
+   On the producer side (`OutboxForwarder` or `DomainRelayReactor`), copy `TraceID` and the causal event/command ID into `msg.Metadata`. On the Watermill handler side, restore `TraceID` and `CausationID` (`eventsalsa_event_id`, falling back to `eventsalsa_causation_id`) onto `ctx` via `cqrs.WithObservability` while **leaving `CommandID` empty**:
+
+```go
+// Integration/policy handler: leave CommandID empty so command.ObservabilityMiddleware
+// mints a fresh worker CommandID without overwriting the incoming CausationID.
+causationID := msg.Metadata.Get("eventsalsa_event_id")
+if causationID == "" {
+	causationID = msg.Metadata.Get("eventsalsa_causation_id")
+}
+execCtx := cqrs.WithObservability(msg.Context(), cqrs.Observability{
+	TraceID:     msg.Metadata.Get("eventsalsa_trace_id"),
+	CausationID: causationID,
+})
+return cmdBus.Dispatch(execCtx, cmd)
+```
+
+If you restore a non-empty `CommandID` on `ctx` before `cmdBus.Dispatch`, `command.ObservabilityMiddleware` assumes that ID belonged to a parent command and overwrites `CausationID` with it.
+
+3. **Connect `command.IsRejected` and permanent ACL errors to Watermill retries and DLQs cleanly:**
+   - Default `command.Bus` instances mask marked rejections and return `nil`. In a Watermill handler where permanent domain rejections (like `ErrAlreadyCanceled`) or malformed payloads must land on a dead-letter topic instead of silently acking, configure the bus with `command.WithPassthroughErrors()` and wrap domain rejections inline via a small `command.Middleware` using `command.Reject(err)` (note `command.WithErrorClassifier` **only runs under default rejection masking**).
+   - Pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry` on your shared `Router` so transient infrastructure faults retry while deterministic rejections and permanent ACL decode errors go straight to the poison topic:
+
+```go
+poisonMW, err := middleware.PoisonQueueWithFilter(
+	poisonPub,
+	"eventsalsa.poison",
+	func(err error) bool { return err != nil },
+)
+if err != nil {
+	return err
+}
+
+retryMW := middleware.Retry{
+	MaxRetries:      2,
+	InitialInterval: 5 * time.Millisecond,
+	MaxInterval:     25 * time.Millisecond,
+	Multiplier:      2.0,
+	ShouldRetry: func(params middleware.RetryParams) bool {
+		// Deterministic domain rejections and permanent decode/contract errors skip retries.
+		return !command.IsRejected(params.Err) && !messaging.IsPermanent(params.Err)
+	},
+}
+
+router.AddMiddleware(poisonMW, retryMW.Middleware, middleware.Recoverer)
+```
+
+Transient infrastructure faults retry up to `MaxRetries` before entering `PoisonQueue`, while permanent decode errors (`messaging.Permanent(...)`) and deterministic business rejections (`ErrAlreadyCanceled`) skip retries and enter `"eventsalsa.poison"` on attempt 1 with `middleware.ReasonForPoisonedKey` attached.
+
+See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) for a two-module (`Ordering` + `Payments`) PostgreSQL example using schema-isolated `watermill-sql/v4` outboxes, and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) for schema-isolated event logs, compacted snapshots, outbox-free `consumer.Reactor` relays, and shared-Router choreography.
 
 ### Registration rules
 
@@ -402,10 +463,12 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 | [`without-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-1) | Single in-memory DB | Direct exported Go `commands`/`queries` structs; `internal/domain` invariants; `internal/application` write handlers; `internal/infra` persistence and read handlers. |
 | [`without-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-2) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters in `internal/infra/acl` mapping to `internal/application` use-case commands; `internal/domain` entity invariants. |
 | [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`. |
+| [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) | PostgreSQL schemas + `watermill-sql/v4` outbox | Extends `iteration-3` into two isolated modules (`internal/ordering`, `internal/payments`) backed by PostgreSQL (`ordering.*`, `payments.*`), transactional `TxFromPgx` + `forwarder` outboxes, pure domain policies (`PaymentPolicy`, `FulfillmentPolicy`, `CollectionPolicy`), split `infra/cqrs/` adapters + SQL queries, topic-per-event `infra/subscribers/`, and one shared Watermill `Router`. |
 | [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa/store`, and inline projection. |
 | [`with-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-2) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators (`internal/infra/acl`); internal `internal/application` use-case commands; `Order` aggregate & `OrderRepository`; separated `internal/infra/{persistence,queries}` with `eventmap-gen` and Protobuf read views. |
 | [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; `eventsalsa.dev/cqrs/persistence/postgres` narrow transactions; pure `Decider` tested via `eventsalsa.dev/spectest`. |
 | [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa/snapshot`, `EveryNEvents(3)`, `Gzip`). |
+| [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) | Schema-isolated event logs + snapshots + `consumer` + Watermill | Extends `iteration-4` into two PostgreSQL modules (`internal/ordering`, `internal/payments`) with `ordering.*` / `payments.*` schemas, compacted snapshots, inline `infra/projections/`, outbox-free `infra/reactors/` (`consumer.Reactor` + `LeaderStrategyAdvisory`), pure domain policies, split `infra/cqrs/`, topic-per-event `infra/subscribers/`, and `eventsalsa.poison` DLQ. |
 
 ## Testing
 

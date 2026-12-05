@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package ordering.queries.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/queries;queries";
+
+// OrderSummary is the read view combining projected order state and customer identity.
+message OrderSummary {
+  string order_id = 1;
+  string customer_name = 2;
+  string status = 3;
+  string display_total = 4;
+  int64 item_count = 5;
+  string cancel_reason = 6;
+  string fulfillment_carrier = 7;
+  int64 version = 8;
+}

@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package ordering.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/events;events";
+
+// OrderPlaced is published when a customer order is placed.
+message OrderPlaced {
+  string order_id = 1;
+  string customer_id = 2;
+  int64 total_cents = 3;
+}

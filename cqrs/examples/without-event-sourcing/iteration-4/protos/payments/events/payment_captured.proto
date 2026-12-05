@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package payments.events.v1;
+
+option go_package = "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events;events";
+
+// PaymentCaptured is published when payment authorization succeeds.
+message PaymentCaptured {
+  string payment_id = 1;
+  string order_id = 2;
+  int64 amount_cents = 3;
+}
