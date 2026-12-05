@@ -66,7 +66,14 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 	if title == "" {
 		title = "Choreography Map — eventsalsa/choreo"
 	}
-	return executeTemplate(title, "Map", fmt.Sprintf("%d nodes · %d flows", len(snap.Nodes), len(snap.Flows)), jsonPayload{
+	bcs := make(map[string]struct{})
+	for i := range snap.Nodes {
+		if bc := strings.TrimSpace(snap.Nodes[i].BC); bc != "" {
+			bcs[bc] = struct{}{}
+		}
+	}
+	sub := fmt.Sprintf("%d public intention flows · %d bounded contexts", len(snap.Flows), len(bcs))
+	return executeTemplate(title, "Map", sub, jsonPayload{
 		Mode:     "map",
 		Snapshot: snap,
 	}, opts.BundleAssets)
@@ -81,7 +88,7 @@ func RenderDiff(d *diff.ChoreographyDiff, opts Options) ([]byte, error) {
 	if title == "" {
 		title = "Choreography Diff — eventsalsa/choreo"
 	}
-	sub := fmt.Sprintf("+%d / -%d / ~%d nodes", d.Summary.AddedNodes, d.Summary.RemovedNodes, d.Summary.ChangedNodes)
+	sub := fmt.Sprintf("+%d added · ~%d changed · -%d removed", d.Summary.AddedNodes, d.Summary.ChangedNodes, d.Summary.RemovedNodes)
 	if d.BaseRef != "" || d.HeadRef != "" {
 		sub = fmt.Sprintf("%s -> %s · %s", fallback(d.BaseRef, "base"), fallback(d.HeadRef, "head"), sub)
 	}

@@ -101,6 +101,9 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 	emptyID := "ord-" + uuid.New().String()[:8]
 	dispatchHTTPOrder(ctx, t, srv.Client(), srv.URL, "empty-order-rejected", emptyID, "cust-7", false)
 
+	// Wait for the async Ordering relay daemon to publish terminal integration contracts before stopping daemons.
+	awaitRawSteps(ctx, t, rec, "FulfillmentRequested v1", "OrderCanceled v1")
+
 	stopDaemons()
 	for range 3 {
 		if rErr := <-errCh; rErr != nil && !errors.Is(rErr, context.Canceled) {
@@ -113,19 +116,23 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 		t.Fatalf("Compile: %v", err)
 	}
 
-	// Verify both bounded contexts, HTTP endpoints, domain events, projections,
-	// integration contracts, async policies, and rejected branch are captured cleanly.
+	// Verify both bounded contexts, public root commands with HTTP entrypoint metadata, domain events,
+	// projections, outbound/inbound ACLs, integration events, async policies, and rejected branch are captured.
 	wantNodes := map[string]bool{
-		"POST /orders":             false,
-		"POST /orders/{id}/items":  false,
-		"POST /orders/{id}/place":  false,
 		"CreateOrder":              false,
+		"AddOrderItem":             false,
+		"PlaceOrder":               false,
 		"OrderPlaced":              false,
 		"OrderPlaced v1":           false,
+		"OrderConfirmed v1":        false,
+		"OrderCanceled v1":         false,
+		"FulfillmentRequested v1":  false,
 		"CollectionPolicy":         false,
 		"CollectPayment":           false,
 		"PaymentCaptured":          false,
+		"PaymentCaptured v1":       false,
 		"PaymentDeclined":          false,
+		"PaymentDeclined v1":       false,
 		"PaymentPolicy":            false,
 		"ConfirmOrder":             false,
 		"CancelOrder":              false,
@@ -134,15 +141,43 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 		"FulfillmentRequested":     false,
 		"ordering_order_summaries": false,
 	}
+	var sawOutboundACL, sawInboundACL, sawIntegrationEvent bool
+	entrypointsSeen := map[string]bool{}
 	for _, n := range snapHead.Nodes {
+		if n.Kind == "endpoint" {
+			t.Fatalf("unexpected legacy endpoint node: %+v", n)
+		}
 		if _, ok := wantNodes[n.Name]; ok {
 			wantNodes[n.Name] = true
+		}
+		if n.PublicCommand {
+			if ep, ok := n.Metadata["entrypoint"].(string); ok && ep != "" {
+				entrypointsSeen[ep] = true
+			}
+		}
+		switch n.BoundaryRole {
+		case choreo.BoundaryOutboundACL:
+			sawOutboundACL = true
+		case choreo.BoundaryInboundACL:
+			sawInboundACL = true
+		case choreo.BoundaryIntegrationEvent:
+			sawIntegrationEvent = true
+		default:
 		}
 	}
 	for name, seen := range wantNodes {
 		if !seen {
 			t.Fatalf("missing expected choreography node %q", name)
 		}
+	}
+	for _, wantEP := range []string{"POST /orders", "POST /orders/{id}/items", "POST /orders/{id}/place"} {
+		if !entrypointsSeen[wantEP] {
+			t.Fatalf("missing HTTP entrypoint metadata %q on public commands (got %+v)", wantEP, entrypointsSeen)
+		}
+	}
+	if !sawOutboundACL || !sawInboundACL || !sawIntegrationEvent {
+		t.Fatalf("expected outbound-acl (%v), inbound-acl (%v), and integration-event (%v) boundary nodes",
+			sawOutboundACL, sawInboundACL, sawIntegrationEvent)
 	}
 	if len(snapHead.Flows) != 8 {
 		t.Fatalf("expected 8 entrypoint flows across 3 scenarios, got %d (%+v)", len(snapHead.Flows), snapHead.Flows)
@@ -201,8 +236,8 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diff.Compare: %v", err)
 	}
-	if d.Summary.AddedNodes == 0 || d.Summary.TouchedFlows == 0 {
-		t.Fatalf("expected non-empty PR diff summary, got %+v", d.Summary)
+	if d.Summary.AddedNodes == 0 || d.Summary.RemovedNodes != 0 || d.Summary.TouchedFlows == 0 {
+		t.Fatalf("expected pure-additive PR diff summary, got %+v", d.Summary)
 	}
 	if err := diff.Check(d, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
 		t.Fatalf("diff.Check: %v", err)
@@ -322,6 +357,35 @@ func awaitOrderStatus(
 		select {
 		case <-ctx.Done():
 			t.Fatalf("order %s did not reach status %s: %v", orderID, wantStatus, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func awaitRawSteps(ctx context.Context, t *testing.T, rec *choreo.Recorder, names ...string) {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		raw := rec.RawNodes()
+		seen := make(map[string]bool, len(names))
+		for i := range raw {
+			seen[raw[i].Name] = true
+		}
+		allSeen := true
+		for _, name := range names {
+			if !seen[name] {
+				allSeen = false
+				break
+			}
+		}
+		if allSeen {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for choreography steps %v: %v", names, ctx.Err())
 		case <-ticker.C:
 		}
 	}

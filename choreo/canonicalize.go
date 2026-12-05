@@ -439,8 +439,7 @@ func materializeTraceGroup(
 	var edges []Edge
 
 	for _, r := range g.roots {
-		hasEndpointRoot := r.raw.Kind == KindEndpoint
-		w := walkForestNode(r, "", "", traceAlias, hasEndpointRoot, false, usedIDs, cfg)
+		w := walkForestNode(r, "", "", traceAlias, false, usedIDs, cfg)
 		walkedRoots = append(walkedRoots, w)
 		collectWalked(&w, &nodes, &edges)
 	}
@@ -454,18 +453,17 @@ func walkForestNode(
 	actualParentID string,
 	keyBaseParent string,
 	traceAlias string,
-	hasEndpointRoot bool,
 	hasDomainAncestor bool,
 	usedIDs map[string]int,
 	cfg *compileConfig,
 ) walkedNode {
 	raw := fn.raw
-	isPublic := raw.PublicCommand || (!hasDomainAncestor && raw.Kind == KindCommand && hasEndpointRoot)
+	isPublic := raw.PublicCommand || (!hasDomainAncestor && raw.Kind == KindCommand)
 
-	// Endpoint Parent Invariance: public commands under endpoints or ingress boundaries
-	// anchor canonical IDs from root ("") while retaining visual parentId links.
+	// Ingress Boundary Invariance: public commands anchored directly or via an inbound
+	// boundary keep canonical IDs rooted cleanly while retaining visual parentId links.
 	effectiveBase := keyBaseParent
-	if !hasDomainAncestor && raw.Kind == KindCommand && (isPublic || hasEndpointRoot) {
+	if !hasDomainAncestor && raw.Kind == KindCommand && isPublic {
 		effectiveBase = ""
 	}
 
@@ -473,7 +471,6 @@ func walkForestNode(
 	node := materializeNode(raw, finalID, actualParentID, traceAlias, isPublic, cfg)
 
 	nextHasDomain := hasDomainAncestor || isDomainStepKind(raw.Kind)
-	nextEndpointRoot := hasEndpointRoot && !nextHasDomain
 
 	children := make([]walkedNode, 0, len(fn.children))
 	for _, child := range fn.children {
@@ -482,7 +479,6 @@ func walkForestNode(
 			finalID,
 			finalID,
 			traceAlias,
-			nextEndpointRoot,
 			nextHasDomain,
 			usedIDs,
 			cfg,
@@ -613,7 +609,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 		if roots[i].node.Kind == KindCommand && roots[i].node.PublicCommand {
 			return &roots[i].node
 		}
-		if roots[i].node.Kind == KindEndpoint || roots[i].node.Kind == KindBoundary {
+		if roots[i].node.Kind == KindBoundary {
 			queue = append(queue, &roots[i])
 		}
 	}
@@ -626,7 +622,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 			if child.node.Kind == KindCommand && child.node.PublicCommand {
 				return &child.node
 			}
-			if child.node.Kind == KindEndpoint || child.node.Kind == KindBoundary {
+			if child.node.Kind == KindBoundary {
 				queue = append(queue, child)
 			}
 		}
@@ -644,10 +640,10 @@ func findPreDomainRejection(roots []walkedNode) *Node {
 		curr := queue[0]
 		queue = queue[1:]
 		if curr.node.Outcome == OutcomeRejected &&
-			(curr.node.Kind == KindEndpoint || curr.node.Kind == KindBoundary || curr.node.PublicCommand) {
+			(curr.node.Kind == KindBoundary || curr.node.PublicCommand) {
 			return &curr.node
 		}
-		if curr.node.Kind == KindEndpoint || curr.node.Kind == KindBoundary {
+		if curr.node.Kind == KindBoundary {
 			for i := range curr.children {
 				queue = append(queue, &curr.children[i])
 			}

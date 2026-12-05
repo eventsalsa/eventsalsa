@@ -13,22 +13,14 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 	t.Helper()
 	raw := []choreo.RawNode{
 		{
-			ID:      "ep-1",
-			TraceID: "t1",
-			FlowKey: "place-order",
-			BC:      "ordering",
-			Kind:    choreo.KindEndpoint,
-			Name:    "POST /orders",
-		},
-		{
 			ID:            "cmd-1",
-			ParentID:      "ep-1",
 			TraceID:       "t1",
 			FlowKey:       "place-order",
 			BC:            "ordering",
 			Kind:          choreo.KindCommand,
 			Name:          "PlaceOrder",
 			PublicCommand: true,
+			Metadata:      map[string]any{"entrypoint": "POST /orders"},
 		},
 		{
 			ID:       "evt-1",
@@ -90,7 +82,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 	return snap
 }
 
-func TestCompare_RetainsEndpointsProjectionsAndComputesFieldDiffs(t *testing.T) {
+func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 	t.Parallel()
 
 	base := sampleSnapshot(t, true, true, false)
@@ -111,11 +103,13 @@ func TestCompare_RetainsEndpointsProjectionsAndComputesFieldDiffs(t *testing.T) 
 		t.Fatalf("touchedFlows = %d, want 1", d.Summary.TouchedFlows)
 	}
 
-	var sawEndpoint, sawProjection, sawRemoved, sawChanged bool
+	var sawCommand, sawProjection, sawRemoved, sawChanged bool
 	for _, n := range d.Nodes {
 		switch n.Kind {
-		case choreo.KindEndpoint:
-			sawEndpoint = true
+		case choreo.KindCommand:
+			if n.PublicCommand {
+				sawCommand = true
+			}
 		case choreo.KindProjection:
 			sawProjection = true
 		case choreo.KindBoundary:
@@ -125,11 +119,11 @@ func TestCompare_RetainsEndpointsProjectionsAndComputesFieldDiffs(t *testing.T) 
 			if n.Status == diff.StatusChanged && len(n.ChangedFields) == 1 && n.ChangedFields[0].Field == "mapping" {
 				sawChanged = true
 			}
-		case choreo.KindCommand, choreo.KindEvent, choreo.KindPolicy:
+		case choreo.KindEvent, choreo.KindPolicy:
 		}
 	}
-	if !sawEndpoint || !sawProjection {
-		t.Fatalf("diff must retain endpoint (%v) and projection (%v) nodes", sawEndpoint, sawProjection)
+	if !sawCommand || !sawProjection {
+		t.Fatalf("diff must retain command (%v) and projection (%v) nodes", sawCommand, sawProjection)
 	}
 	if !sawRemoved || !sawChanged {
 		t.Fatalf("expected removed (%v) and changed (%v) boundaries", sawRemoved, sawChanged)

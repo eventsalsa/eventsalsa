@@ -1,5 +1,5 @@
 // Command app runs the traced Event-Sourced Ordering + Payments example against PostgreSQL,
-// exercises HTTP endpoints, async Watermill relays/policies, and projection updates, and writes
+// exercises HTTP commands, async Watermill relays/policies, and projection updates, and writes
 // choreography-trace.json, choreography-map.html, and PR diff artifacts into CHOREO_OUT_DIR.
 package main
 
@@ -93,6 +93,10 @@ func run(ctx context.Context) (retErr error) {
 		return err
 	}
 
+	if err := awaitRawSteps(runCtx, rec, "FulfillmentRequested v1", "OrderCanceled v1"); err != nil {
+		return err
+	}
+
 	cancel()
 	if err := awaitShutdown(routerErrCh, orderingErrCh, paymentsErrCh); err != nil {
 		return err
@@ -100,7 +104,7 @@ func run(ctx context.Context) (retErr error) {
 
 	outDir := strings.TrimSpace(os.Getenv("CHOREO_OUT_DIR"))
 	if outDir == "" {
-		outDir = "out"
+		outDir = "artifacts"
 	}
 	return writeChoreoArtifacts(rec, outDir)
 }
@@ -315,6 +319,34 @@ func waitForSummaryStatus(
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("order %s did not reach status %s: %w", orderID, wantStatus, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func awaitRawSteps(ctx context.Context, rec *choreo.Recorder, names ...string) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		raw := rec.RawNodes()
+		seen := make(map[string]bool, len(names))
+		for i := range raw {
+			seen[raw[i].Name] = true
+		}
+		allSeen := true
+		for _, name := range names {
+			if !seen[name] {
+				allSeen = false
+				break
+			}
+		}
+		if allSeen {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for choreography steps %v: %w", names, ctx.Err())
 		case <-ticker.C:
 		}
 	}

@@ -15,12 +15,12 @@ import (
 	"eventsalsa.dev/choreo"
 )
 
-func TestRecorder_EndpointParentInvarianceAndDeterminism(t *testing.T) {
+func TestRecorder_HTTPEntrypointMetadataAndDeterminism(t *testing.T) {
 	t.Parallel()
 
 	fixed := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
-	buildWithEndpoint := func() *choreo.Snapshot {
+	buildWithHTTP := func() *choreo.Snapshot {
 		rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time { return fixed }))
 		mux := http.NewServeMux()
 		mux.HandleFunc("POST /orders/{id}/place", func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func TestRecorder_EndpointParentInvarianceAndDeterminism(t *testing.T) {
 		return snap
 	}
 
-	withHTTP := buildWithEndpoint()
+	withHTTP := buildWithHTTP()
 	direct := buildDirect()
 
 	findByName := func(nodes []choreo.Node, name string) (choreo.Node, bool) {
@@ -101,13 +101,16 @@ func TestRecorder_EndpointParentInvarianceAndDeterminism(t *testing.T) {
 		t.Fatal("missing PlaceOrder in direct snapshot")
 	}
 	if httpCmd.ID != directCmd.ID {
-		t.Fatalf("endpoint parent invariance violated: %q != %q", httpCmd.ID, directCmd.ID)
+		t.Fatalf("HTTP entrypoint invariance violated: %q != %q", httpCmd.ID, directCmd.ID)
 	}
 	if !httpCmd.PublicCommand {
-		t.Fatal("expected PlaceOrder under endpoint to have PublicCommand = true")
+		t.Fatal("expected PlaceOrder from HTTP to have PublicCommand = true")
 	}
-	if httpCmd.ParentID == "" {
-		t.Fatal("expected visual ParentID edge from HTTP endpoint to PlaceOrder")
+	if httpCmd.ParentID != "" {
+		t.Fatalf("expected public root command without transport node parent, got %q", httpCmd.ParentID)
+	}
+	if got := httpCmd.Metadata["entrypoint"]; got != "POST /orders/{id}/place" {
+		t.Fatalf("expected entrypoint metadata %q, got %#v", "POST /orders/{id}/place", got)
 	}
 	if _, leaked := httpCmd.Metadata["messageId"]; leaked {
 		t.Fatal("expected messageId to be scrubbed")
@@ -179,18 +182,20 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 
 	raw := []choreo.RawNode{
 		{
-			ID:      "ep-1",
-			TraceID: "t-async",
-			FlowKey: "async-reject",
-			BC:      "gateway",
-			Kind:    choreo.KindEndpoint,
-			Name:    "POST /orders/{id}/pay",
-			Outcome: choreo.OutcomeSucceeded,
+			ID:           "edge-1",
+			TraceID:      "t-async",
+			FlowKey:      "async-reject",
+			BC:           "gateway",
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryIntegrationEvent,
+			Contract:     "gateway.payment_requested.v1",
+			Name:         "PaymentRequestedWebhook",
+			Outcome:      choreo.OutcomeSucceeded,
 		},
 		{
 			ID:               "in-1",
 			ParentID:         "missing-outbox-node",
-			FallbackParentID: "ep-1",
+			FallbackParentID: "edge-1",
 			TraceID:          "t-async",
 			FlowKey:          "async-reject",
 			BC:               "payments",
@@ -266,8 +271,8 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 	if byName["CancelOrder"].PublicCommand {
 		t.Fatal("downstream reactive command must remain PublicCommand = false")
 	}
-	if byName["OrderPlacedInbound"].ParentID != byName["POST /orders/{id}/pay"].ID {
-		t.Fatalf("expected FallbackParentID attachment onto endpoint, got parent %q", byName["OrderPlacedInbound"].ParentID)
+	if byName["OrderPlacedInbound"].ParentID != byName["PaymentRequestedWebhook"].ID {
+		t.Fatalf("expected FallbackParentID attachment onto webhook boundary, got parent %q", byName["OrderPlacedInbound"].ParentID)
 	}
 }
 

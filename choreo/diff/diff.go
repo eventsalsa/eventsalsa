@@ -107,7 +107,7 @@ func WithRefs(baseRef, headRef string) CompareOption {
 }
 
 // Compare computes the semantic graph diff between base and head snapshots, retaining all
-// node kinds (including endpoint and projection nodes) for interactive inspection.
+// node kinds (including boundary and projection nodes) for interactive inspection.
 func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyDiff, error) {
 	if base == nil {
 		base = &choreo.Snapshot{Version: choreo.SnapshotVersion, GeneratedAt: choreo.DefaultCanonicalTimestamp}

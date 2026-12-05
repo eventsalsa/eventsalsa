@@ -106,7 +106,6 @@ func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) c
 					TraceID:       traceID,
 					CurrentStepID: state.CurrentStepID,
 					FlowKey:       flowKey,
-					IsEndpoint:    state.IsEndpoint,
 				})
 			}
 
