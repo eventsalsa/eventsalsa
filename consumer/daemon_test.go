@@ -2349,3 +2349,70 @@ func TestInitializeStartPositions(t *testing.T) {
 		}
 	})
 }
+
+func TestDaemon_LeaderLockKey(t *testing.T) {
+	defaultDaemon := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "default"}),
+	)
+	if got := defaultDaemon.leaderLockKey(); got != consumerpostgres.LeaderLockKey {
+		t.Fatalf("default daemon leaderLockKey = %d, want %d", got, consumerpostgres.LeaderLockKey)
+	}
+
+	orderingDaemon := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "ordering"}),
+		WithInstancesTable("ordering.consumer_instances"),
+		WithAssignmentsTable("ordering.consumer_assignments"),
+		WithCheckpointsTable("ordering.consumer_checkpoints"),
+	)
+	orderingReplica := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "ordering"}),
+		WithInstancesTable("ordering.consumer_instances"),
+		WithAssignmentsTable("ordering.consumer_assignments"),
+		WithCheckpointsTable("ordering.consumer_checkpoints"),
+	)
+	paymentsDaemon := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "payments"}),
+		WithInstancesTable("payments.consumer_instances"),
+		WithAssignmentsTable("payments.consumer_assignments"),
+		WithCheckpointsTable("payments.consumer_checkpoints"),
+	)
+	if orderingDaemon.leaderLockKey() == consumerpostgres.LeaderLockKey {
+		t.Fatalf("ordering daemon reused default LeaderLockKey %d", consumerpostgres.LeaderLockKey)
+	}
+	if orderingDaemon.leaderLockKey() != orderingReplica.leaderLockKey() {
+		t.Fatalf("ordering replicas got different leader lock keys: %d vs %d", orderingDaemon.leaderLockKey(), orderingReplica.leaderLockKey())
+	}
+	if orderingDaemon.leaderLockKey() == paymentsDaemon.leaderLockKey() {
+		t.Fatalf("ordering and payments daemons collided on leader lock key %d", orderingDaemon.leaderLockKey())
+	}
+
+	overrideKey := int64(9876543210987654)
+	overrideDaemon := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "override"}),
+		WithInstancesTable("ordering.consumer_instances"),
+		WithLeaderLockKey(overrideKey),
+	)
+	if got := overrideDaemon.leaderLockKey(); got != overrideKey {
+		t.Fatalf("override daemon leaderLockKey = %d, want %d", got, overrideKey)
+	}
+
+	zeroOverrideDaemon := New(
+		openStubDB(t, &stubDBState{}),
+		&stubConsumerStore{},
+		FromHandlers(&recordingProjection{name: "zero"}),
+		WithLeaderLockKey(0),
+	)
+	if got := zeroOverrideDaemon.leaderLockKey(); got != 0 {
+		t.Fatalf("zero override daemon leaderLockKey = %d, want 0", got)
+	}
+}

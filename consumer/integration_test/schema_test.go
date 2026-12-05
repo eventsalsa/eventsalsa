@@ -109,3 +109,146 @@ func TestSchemaQualifiedConsumerTables(t *testing.T) {
 
 	harness.stop(t)
 }
+
+func TestMultiSchemaAdvisoryLeaderIsolation(t *testing.T) {
+	controlDB := openTestDB(t)
+	defer controlDB.Close()
+	setupSchema(t, controlDB)
+	defer cleanupTables(t, controlDB)
+
+	ctx := context.Background()
+	schemas := []string{"ctx_a", "ctx_b"}
+	for _, schema := range schemas {
+		if _, err := controlDB.Exec(ctx, fmt.Sprintf(`DROP SCHEMA IF EXISTS %s CASCADE`, schema)); err != nil {
+			t.Fatalf("drop %s schema: %v", schema, err)
+		}
+		schemaName := schema
+		t.Cleanup(func() {
+			_, _ = controlDB.Exec(context.Background(), fmt.Sprintf(`DROP SCHEMA IF EXISTS %s CASCADE`, schemaName))
+		})
+
+		ddl := generateConsumerSQLForSchema(t, t.TempDir(), schema)
+		if _, err := controlDB.Exec(ctx, string(ddl)); err != nil {
+			t.Fatalf("execute %s consumer migration: %v", schema, err)
+		}
+	}
+
+	projA := newTestProjection("proj-a", "consumer-a", []string{"OrderA"})
+	projB := newTestProjection("proj-b", "consumer-b", []string{"OrderB"})
+
+	optsA := append(defaultConsumerOptions(),
+		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory),
+		consumerpkg.WithInstancesTable("ctx_a.consumer_instances"),
+		consumerpkg.WithAssignmentsTable("ctx_a.consumer_assignments"),
+		consumerpkg.WithCheckpointsTable("ctx_a.consumer_checkpoints"),
+		consumerpkg.WithLeaderLeasesTable("ctx_a.consumer_leader_leases"),
+	)
+	optsB := append(defaultConsumerOptions(),
+		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory),
+		consumerpkg.WithInstancesTable("ctx_b.consumer_instances"),
+		consumerpkg.WithAssignmentsTable("ctx_b.consumer_assignments"),
+		consumerpkg.WithCheckpointsTable("ctx_b.consumer_checkpoints"),
+		consumerpkg.WithLeaderLeasesTable("ctx_b.consumer_leader_leases"),
+	)
+
+	harnessA := startTestConsumerWithTables(t, "consumer-a",
+		[]consumerpkg.TxProjection{projA},
+		"ctx_a.consumer_instances",
+		optsA...,
+	)
+	harnessB := startTestConsumerWithTables(t, "consumer-b",
+		[]consumerpkg.TxProjection{projB},
+		"ctx_b.consumer_instances",
+		optsB...,
+	)
+
+	keyA := consumerpostgres.DeriveLeaderLockKey("ctx_a.consumer_instances", "ctx_a.consumer_assignments", "ctx_a.consumer_checkpoints")
+	keyB := consumerpostgres.DeriveLeaderLockKey("ctx_b.consumer_instances", "ctx_b.consumer_assignments", "ctx_b.consumer_checkpoints")
+	if keyA == keyB {
+		t.Fatalf("derived lock keys unexpectedly equal: %d", keyA)
+	}
+
+	waitForErr(t, defaultWaitTimeout, func() error {
+		if !harnessA.daemon.IsLeader() || !harnessB.daemon.IsLeader() {
+			return fmt.Errorf("leaders not both elected: a=%v b=%v", harnessA.daemon.IsLeader(), harnessB.daemon.IsLeader())
+		}
+		var lockCount int
+		if err := controlDB.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM pg_locks
+			WHERE locktype = 'advisory'
+			  AND ((classid::bigint << 32) | objid::bigint) IN ($1, $2)
+		`, keyA, keyB).Scan(&lockCount); err != nil {
+			return err
+		}
+		if lockCount != 2 {
+			return fmt.Errorf("advisory lock count=%d, want 2 distinct keys (%d, %d)", lockCount, keyA, keyB)
+		}
+		return nil
+	})
+
+	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+	appended := appendTestEventBatches(t, controlDB, eventStore,
+		testEventBatch{StreamType: "OrderA", Count: 2},
+		testEventBatch{StreamType: "OrderB", Count: 3},
+	)
+	latest := cursorOf(appended)
+
+	waitForErr(t, defaultWaitTimeout, func() error {
+		cpA, err := consumerpostgres.GetCheckpoint(ctx, controlDB, "ctx_a.consumer_checkpoints", projA.Name())
+		if err != nil {
+			return err
+		}
+		if cpA != latest {
+			return fmt.Errorf("ctx_a checkpoint=%+v want %+v", cpA, latest)
+		}
+		cpB, err := consumerpostgres.GetCheckpoint(ctx, controlDB, "ctx_b.consumer_checkpoints", projB.Name())
+		if err != nil {
+			return err
+		}
+		if cpB != latest {
+			return fmt.Errorf("ctx_b checkpoint=%+v want %+v", cpB, latest)
+		}
+		return nil
+	})
+
+	harnessA.stop(t)
+	harnessB.stop(t)
+
+	// Verify explicit WithLeaderLockKey override acquires that exact PostgreSQL advisory lock key.
+	const customLockKey int64 = 9876543210987654
+	projCustom := newTestProjection("proj-custom", "consumer-custom", []string{"OrderA"})
+	optsCustom := append(defaultConsumerOptions(),
+		consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory),
+		consumerpkg.WithLeaderLockKey(customLockKey),
+		consumerpkg.WithInstancesTable("ctx_a.consumer_instances"),
+		consumerpkg.WithAssignmentsTable("ctx_a.consumer_assignments"),
+		consumerpkg.WithCheckpointsTable("ctx_a.consumer_checkpoints"),
+	)
+	harnessCustom := startTestConsumerWithTables(t, "consumer-custom",
+		[]consumerpkg.TxProjection{projCustom},
+		"ctx_a.consumer_instances",
+		optsCustom...,
+	)
+
+	waitForErr(t, defaultWaitTimeout, func() error {
+		if !harnessCustom.daemon.IsLeader() {
+			return fmt.Errorf("custom key daemon not leader yet")
+		}
+		var count int
+		if err := controlDB.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM pg_locks
+			WHERE locktype = 'advisory'
+			  AND ((classid::bigint << 32) | objid::bigint) = $1
+		`, customLockKey).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("custom advisory lock count=%d, want 1", count)
+		}
+		return nil
+	})
+
+	harnessCustom.stop(t)
+}

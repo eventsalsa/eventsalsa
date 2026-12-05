@@ -563,7 +563,7 @@ func (d *Daemon) leaderCycle(ctx context.Context) error {
 		return d.rebalance(ctx, conn)
 	}
 
-	acquired, err := tryAcquireLeaderLock(ctx, conn)
+	acquired, err := postgres.TryAcquireLeaderLockWithKey(ctx, conn, d.leaderLockKey())
 	if err != nil {
 		d.logger().Error(ctx, "failed to acquire leader lock", "instance_id", d.id, "error", err)
 		d.dropLeaderConnection(ctx)
@@ -1686,7 +1686,7 @@ func (d *Daemon) releaseLeaderConnection(ctx context.Context) error {
 		conn.Release()
 	}()
 
-	if err := releaseLeaderLock(ctx, conn); err != nil {
+	if err := postgres.ReleaseLeaderLockWithKey(ctx, conn, d.leaderLockKey()); err != nil {
 		return err
 	}
 	unlocked = true
@@ -1892,8 +1892,15 @@ func applyOptions(opts ...Option) Config { //nolint:gocyclo // sequential valida
 	if config.LeaderLeasesTable == "" {
 		config.LeaderLeasesTable = defaults.LeaderLeasesTable
 	}
+	if config.LeaderStrategy == "" {
+		config.LeaderStrategy = defaults.LeaderStrategy
+	}
 	if config.DispatcherStrategy == "" {
 		config.DispatcherStrategy = defaults.DispatcherStrategy
+	}
+	if config.LeaderLockKey != nil {
+		k := *config.LeaderLockKey
+		config.LeaderLockKey = &k
 	}
 
 	return config
@@ -1980,23 +1987,10 @@ func resolvedTableName(tableName, defaultTableName string) string {
 	return tableName
 }
 
-func tryAcquireLeaderLock(ctx context.Context, conn *pgxpool.Conn) (bool, error) {
-	var acquired bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", postgres.LeaderLockKey).Scan(&acquired); err != nil {
-		return false, fmt.Errorf("acquire leader advisory lock: %w", err)
+func (d *Daemon) leaderLockKey() int64 {
+	if d.config.LeaderLockKey != nil {
+		return *d.config.LeaderLockKey
 	}
 
-	return acquired, nil
-}
-
-func releaseLeaderLock(ctx context.Context, conn *pgxpool.Conn) error {
-	var released bool
-	if err := conn.QueryRow(ctx, "SELECT pg_advisory_unlock($1)", postgres.LeaderLockKey).Scan(&released); err != nil {
-		return fmt.Errorf("release leader advisory lock: %w", err)
-	}
-	if !released {
-		return fmt.Errorf("release leader advisory lock: lock not held")
-	}
-
-	return nil
+	return postgres.DeriveLeaderLockKey(d.instancesTable(), d.assignmentsTable(), d.checkpointsTable())
 }

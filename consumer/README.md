@@ -209,6 +209,7 @@ daemon := consumer.New(db, eventStore, registry,
 | `WithNotifyConnectionString(connStr string)` | PostgreSQL connection string used by the notify dispatcher | empty |
 | `WithNotifyChannel(channel string)` | PostgreSQL notification channel for the notify dispatcher | empty (`""`) |
 | `WithLeaderStrategy(strategy)` | Leader election strategy: `consumer.LeaderStrategyAdvisory` or `consumer.LeaderStrategyLease` | `consumer.LeaderStrategyAdvisory` |
+| `WithLeaderLockKey(key int64)` | Explicit advisory lock key override for `LeaderStrategyAdvisory` | derived per consumer table namespace |
 | `WithObserver(observer Observer)` | Telemetry and lifecycle observer | `nil` |
 
 ### Leader election strategies
@@ -645,7 +646,7 @@ func main() {
    $$\text{PoolSize}_{\text{min}} \ge N_{\text{daemons}} \times (1 + \text{MaxConcurrentHandlers}) + \text{Headroom}$$
 
    Detached projections and reactors do not hold a pooled connection while running `Handle` or `React`, so they count toward `MaxConcurrentHandlers` only for their short probe and checkpoint transactions (or any downstream PostgreSQL transactions a reactor opens itself). Transactional projections hold one connection for the whole handler loop, and the advisory leader strategy pins one additional connection per daemon.
-2. **Lease Tables vs Advisory Locks:** Multi-daemon deployments sharing a PostgreSQL database should use `consumer.LeaderStrategyLease` with domain-specific lease tables (e.g. `schema.consumer_leader_leases`). `consumer.LeaderStrategyAdvisory` uses a single well-known lock key across the database, which would cause unrelated domain daemons to contend for leadership.
+2. **Advisory Lock Namespacing & Lease Tables:** When `consumer.LeaderStrategyAdvisory` runs with schema-qualified or custom consumer tables (such as `ordering.consumer_*` and `payments.consumer_*`), each daemon automatically derives a deterministic FNV-1a advisory lock key from its metadata table namespace (preserving `postgres.LeaderLockKey` only for default unqualified/`public` tables). Override it explicitly with `consumer.WithLeaderLockKey(key)` when daemons need custom lock isolation, or switch to `consumer.LeaderStrategyLease` with domain-specific lease tables when running behind PgBouncer in transaction pooling mode.
 3. **Distinct NOTIFY Channels:** If using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk.
 
 ## Observability and telemetry
