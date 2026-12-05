@@ -13,12 +13,8 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-var (
-	// ErrUnsupportedEvent indicates an emitted Payment domain event has no registered outbox encoder.
-	ErrUnsupportedEvent = errors.New("payments persistence: unsupported domain event")
-	// ErrMissingTopic indicates EventEncoder was not configured with a topic for an emitted event.
-	ErrMissingTopic = errors.New("payments persistence: event topic cannot be empty")
-)
+// ErrUnsupportedEvent indicates an emitted Payment domain event has no registered outbox encoder.
+var ErrUnsupportedEvent = errors.New("payments persistence: unsupported domain event")
 
 // OutboxEnvelope pairs a target broker topic with its ready-to-publish Watermill message.
 type OutboxEnvelope struct {
@@ -26,26 +22,12 @@ type OutboxEnvelope struct {
 	Topic   string
 }
 
-// Topics configures dedicated public Protobuf topics per Payments event type.
-type Topics struct {
-	PaymentCapturedPublic string
-	PaymentDeclinedPublic string
-}
-
-// EventEncoder converts Payment domain events into dedicated-topic public integration envelopes.
-type EventEncoder struct {
-	Topics Topics
-}
-
-// Encode serializes ev as a Watermill Protobuf integration message onto its dedicated topic,
-// propagating trace and causation metadata without type-switching headers.
-func (e *EventEncoder) Encode(orderID string, ev any, obs cqrs.Observability) ([]OutboxEnvelope, error) {
-	topic, integrationProto, err := e.routeEvent(ev)
+// EncodeEvent serializes ev as a Watermill Protobuf integration message onto its dedicated topic,
+// propagating trace and causation metadata.
+func EncodeEvent(orderID string, ev any, obs cqrs.Observability) ([]OutboxEnvelope, error) {
+	topic, integrationProto, err := routeEvent(ev)
 	if err != nil {
 		return nil, err
-	}
-	if topic == "" {
-		return nil, fmt.Errorf("%w: %T", ErrMissingTopic, ev)
 	}
 
 	causationID := obs.CommandID
@@ -75,16 +57,16 @@ func (e *EventEncoder) Encode(orderID string, ev any, obs cqrs.Observability) ([
 	}, nil
 }
 
-func (e *EventEncoder) routeEvent(ev any) (topic string, pb proto.Message, err error) {
+func routeEvent(ev any) (topic string, pb proto.Message, err error) {
 	switch d := ev.(type) {
 	case domain.PaymentCaptured:
-		return e.Topics.PaymentCapturedPublic, &paymentsevents.PaymentCaptured{
+		return paymentsevents.PaymentCapturedTopic, &paymentsevents.PaymentCaptured{
 			PaymentId:   d.PaymentID,
 			OrderId:     d.OrderID,
 			AmountCents: d.AmountCents,
 		}, nil
 	case domain.PaymentDeclined:
-		return e.Topics.PaymentDeclinedPublic, &paymentsevents.PaymentDeclined{
+		return paymentsevents.PaymentDeclinedTopic, &paymentsevents.PaymentDeclined{
 			PaymentId: d.PaymentID,
 			OrderId:   d.OrderID,
 			Reason:    d.Reason,

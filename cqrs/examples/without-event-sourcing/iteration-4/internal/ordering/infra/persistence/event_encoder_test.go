@@ -12,25 +12,10 @@ import (
 	orderingevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/events"
 )
 
-func testTopics() Topics {
-	return Topics{
-		OrderPlacedDomain:          "ordering.domain.order_placed",
-		OrderConfirmedDomain:       "ordering.domain.order_confirmed",
-		OrderCanceledDomain:        "ordering.domain.order_canceled",
-		FulfillmentRequestedDomain: "ordering.domain.fulfillment_requested",
-		OrderPlacedPublic:          "ordering.order_placed.v1",
-		OrderConfirmedPublic:       "ordering.order_confirmed.v1",
-		OrderCanceledPublic:        "ordering.order_canceled.v1",
-		FulfillmentRequestedPublic: "ordering.fulfillment_requested.v1",
-	}
-}
-
-func TestEventEncoderRoutesEachEventToDedicatedTopics(t *testing.T) {
+func TestEncodeEventRoutesEachEventToDedicatedTopics(t *testing.T) {
 	t.Parallel()
 
-	encoder := EventEncoder{Topics: testTopics()}
-
-	envelopes, err := encoder.Encode("ord-42", domain.OrderPlaced{
+	envelopes, err := EncodeEvent("ord-42", domain.OrderPlaced{
 		OrderID:    "ord-42",
 		CustomerID: "cust-42",
 		TotalCents: 14900,
@@ -39,12 +24,12 @@ func TestEventEncoderRoutesEachEventToDedicatedTopics(t *testing.T) {
 		CommandID: "cmd-1",
 	})
 	if err != nil {
-		t.Fatalf("Encode(OrderPlaced): %v", err)
+		t.Fatalf("EncodeEvent(OrderPlaced): %v", err)
 	}
 	if len(envelopes) != 2 {
 		t.Fatalf("len(envelopes) = %d, want 2", len(envelopes))
 	}
-	if envelopes[0].Topic != "ordering.domain.order_placed" || envelopes[1].Topic != "ordering.order_placed.v1" {
+	if envelopes[0].Topic != DomainOrderPlacedTopic || envelopes[1].Topic != orderingevents.OrderPlacedTopic {
 		t.Fatalf("unexpected topics: %q, %q", envelopes[0].Topic, envelopes[1].Topic)
 	}
 	if envelopes[1].Message.Metadata.Get("trace_id") != "tr-1" ||
@@ -69,15 +54,15 @@ func TestEventEncoderRoutesEachEventToDedicatedTopics(t *testing.T) {
 		t.Fatalf("unexpected decoded proto: %+v", &pb)
 	}
 
-	confirmedEnvs, err := encoder.Encode("ord-42", domain.OrderConfirmed{
+	confirmedEnvs, err := EncodeEvent("ord-42", domain.OrderConfirmed{
 		OrderID:         "ord-42",
 		PaidAmountCents: 14900,
 	}, cqrs.Observability{})
 	if err != nil {
-		t.Fatalf("Encode(OrderConfirmed): %v", err)
+		t.Fatalf("EncodeEvent(OrderConfirmed): %v", err)
 	}
-	if confirmedEnvs[0].Topic != "ordering.domain.order_confirmed" ||
-		confirmedEnvs[1].Topic != "ordering.order_confirmed.v1" {
+	if confirmedEnvs[0].Topic != DomainOrderConfirmedTopic ||
+		confirmedEnvs[1].Topic != orderingevents.OrderConfirmedTopic {
 		t.Fatalf("unexpected confirmed topics: %q, %q", confirmedEnvs[0].Topic, confirmedEnvs[1].Topic)
 	}
 	var confirmedPB orderingevents.OrderConfirmed
@@ -88,12 +73,7 @@ func TestEventEncoderRoutesEachEventToDedicatedTopics(t *testing.T) {
 		t.Fatalf("PaidAmountCents = %d, want 14900", confirmedPB.GetPaidAmountCents())
 	}
 
-	if _, badErr := encoder.Encode("ord-42", struct{}{}, cqrs.Observability{}); !errors.Is(badErr, ErrUnsupportedEvent) {
+	if _, badErr := EncodeEvent("ord-42", struct{}{}, cqrs.Observability{}); !errors.Is(badErr, ErrUnsupportedEvent) {
 		t.Fatalf("err = %v, want ErrUnsupportedEvent", badErr)
-	}
-
-	emptyEnc := EventEncoder{}
-	if _, missErr := emptyEnc.Encode("ord-42", domain.OrderConfirmed{OrderID: "ord-42"}, cqrs.Observability{}); !errors.Is(missErr, ErrMissingTopic) {
-		t.Fatalf("err = %v, want ErrMissingTopic", missErr)
 	}
 }

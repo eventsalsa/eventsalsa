@@ -17,30 +17,21 @@ import (
 
 // PaymentRepository manages transactional Payment state and outbox writes inside payments.*.
 type PaymentRepository struct {
-	pool    *pgxpool.Pool
-	logger  watermill.LoggerAdapter
-	encoder *EventEncoder
+	pool   *pgxpool.Pool
+	logger watermill.LoggerAdapter
 }
 
-// NewPaymentRepository constructs a Payments repository backed by pool and outbox encoder.
-func NewPaymentRepository(
-	pool *pgxpool.Pool,
-	encoder *EventEncoder,
-	logger watermill.LoggerAdapter,
-) (*PaymentRepository, error) {
+// NewPaymentRepository constructs a Payments repository backed by pool.
+func NewPaymentRepository(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*PaymentRepository, error) {
 	if pool == nil {
 		return nil, cqrspersistence.ErrNilRepository
-	}
-	if encoder == nil {
-		return nil, errors.New("payments persistence: event encoder cannot be nil")
 	}
 	if logger == nil {
 		logger = watermill.NopLogger{}
 	}
 	return &PaymentRepository{
-		pool:    pool,
-		encoder: encoder,
-		logger:  logger,
+		pool:   pool,
+		logger: logger,
 	}, nil
 }
 
@@ -107,7 +98,7 @@ func (r *PaymentRepository) publishOutbox(
 
 	obs, _ := cqrs.ObservabilityFromContext(ctx)
 	for i := range emitted {
-		envelopes, encErr := r.encoder.Encode(orderID, emitted[i], obs)
+		envelopes, encErr := EncodeEvent(orderID, emitted[i], obs)
 		if encErr != nil {
 			return encErr
 		}

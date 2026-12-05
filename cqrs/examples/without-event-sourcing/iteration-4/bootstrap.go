@@ -27,19 +27,6 @@ import (
 )
 
 const (
-	topicOrderingDomainOrderPlaced          = "ordering.domain.order_placed"
-	topicOrderingDomainOrderConfirmed       = "ordering.domain.order_confirmed"
-	topicOrderingDomainOrderCanceled        = "ordering.domain.order_canceled"
-	topicOrderingDomainFulfillmentRequested = "ordering.domain.fulfillment_requested"
-
-	topicOrderingOrderPlaced          = "ordering.order_placed.v1"
-	topicOrderingOrderConfirmed       = "ordering.order_confirmed.v1"
-	topicOrderingOrderCanceled        = "ordering.order_canceled.v1"
-	topicOrderingFulfillmentRequested = "ordering.fulfillment_requested.v1"
-
-	topicPaymentsPaymentCaptured = "payments.payment_captured.v1"
-	topicPaymentsPaymentDeclined = "payments.payment_declined.v1"
-
 	topicPoison    = "eventsalsa.poison"
 	defaultCarrier = "fast-freight"
 
@@ -107,18 +94,7 @@ func openApp(ctx context.Context, dsn string, logger watermill.LoggerAdapter) (*
 }
 
 func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredApp, error) {
-	orderRepo, err := orderingpersistence.NewOrderRepository(pool, &orderingpersistence.EventEncoder{
-		Topics: orderingpersistence.Topics{
-			OrderPlacedDomain:          topicOrderingDomainOrderPlaced,
-			OrderConfirmedDomain:       topicOrderingDomainOrderConfirmed,
-			OrderCanceledDomain:        topicOrderingDomainOrderCanceled,
-			FulfillmentRequestedDomain: topicOrderingDomainFulfillmentRequested,
-			OrderPlacedPublic:          topicOrderingOrderPlaced,
-			OrderConfirmedPublic:       topicOrderingOrderConfirmed,
-			OrderCanceledPublic:        topicOrderingOrderCanceled,
-			FulfillmentRequestedPublic: topicOrderingFulfillmentRequested,
-		},
-	}, logger)
+	orderRepo, err := orderingpersistence.NewOrderRepository(pool, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +107,7 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		return nil, err
 	}
 
-	paymentRepo, err := paymentspersistence.NewPaymentRepository(pool, &paymentspersistence.EventEncoder{
-		Topics: paymentspersistence.Topics{
-			PaymentCapturedPublic: topicPaymentsPaymentCaptured,
-			PaymentDeclinedPublic: topicPaymentsPaymentDeclined,
-		},
-	}, logger)
+	paymentRepo, err := paymentspersistence.NewPaymentRepository(pool, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +132,10 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		pubsub,
 		pubsub,
 		orderingCmds,
-		&orderingmessaging.Config{
-			Logger:                    logger,
-			PaymentCapturedTopic:      topicPaymentsPaymentCaptured,
-			PaymentDeclinedTopic:      topicPaymentsPaymentDeclined,
-			OrderConfirmedDomainTopic: topicOrderingDomainOrderConfirmed,
-			DefaultCarrier:            defaultCarrier,
-			PollInterval:              25 * time.Millisecond,
+		orderingmessaging.Config{
+			Logger:         logger,
+			DefaultCarrier: defaultCarrier,
+			PollInterval:   25 * time.Millisecond,
 		},
 	); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
@@ -179,10 +147,9 @@ func composeModules(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*wiredA
 		pubsub,
 		pubsub,
 		paymentsCmds,
-		&paymentsmessaging.Config{
-			Logger:           logger,
-			OrderPlacedTopic: topicOrderingOrderPlaced,
-			PollInterval:     25 * time.Millisecond,
+		paymentsmessaging.Config{
+			Logger:       logger,
+			PollInterval: 25 * time.Millisecond,
 		},
 	); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())

@@ -10,15 +10,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/cqrs/command"
+	orderingevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/events"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/subscribers"
 )
 
-// Config declares Payments' dedicated event topic subscriptions and SQL outbox polling interval.
+// Config declares Payments' SQL outbox polling tuning.
 type Config struct {
-	Logger           watermill.LoggerAdapter
-	OrderPlacedTopic string
-	PollInterval     time.Duration
+	Logger       watermill.LoggerAdapter
+	PollInterval time.Duration
 }
 
 // RegisterRoutes attaches Payments' PostgreSQL outbox forwarder and event subscriber onto router.
@@ -28,13 +28,10 @@ func RegisterRoutes(
 	pub message.Publisher,
 	sub message.Subscriber,
 	bus *command.Bus,
-	cfg *Config,
+	cfg Config,
 ) error {
-	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil || cfg == nil {
+	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil {
 		return errors.New("payments messaging: dependencies cannot be nil")
-	}
-	if cfg.OrderPlacedTopic == "" {
-		return errors.New("payments messaging: subscription topics cannot be empty")
 	}
 	logger := cfg.Logger
 	if logger == nil {
@@ -65,7 +62,7 @@ func RegisterRoutes(
 
 	router.AddConsumerHandler(
 		"payments_order_placed",
-		cfg.OrderPlacedTopic,
+		orderingevents.OrderPlacedTopic,
 		sub,
 		orderSub,
 	)

@@ -12,16 +12,14 @@ import (
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/subscribers"
+	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-// Config declares Ordering's dedicated event topics, fulfillment carrier default, and outbox polling.
+// Config declares Ordering's fulfillment carrier default and SQL outbox polling interval.
 type Config struct {
-	Logger                    watermill.LoggerAdapter
-	PaymentCapturedTopic      string
-	PaymentDeclinedTopic      string
-	OrderConfirmedDomainTopic string
-	DefaultCarrier            string
-	PollInterval              time.Duration
+	Logger         watermill.LoggerAdapter
+	DefaultCarrier string
+	PollInterval   time.Duration
 }
 
 // RegisterRoutes attaches Ordering's PostgreSQL outbox forwarder and event subscribers onto router.
@@ -31,10 +29,10 @@ func RegisterRoutes(
 	pub message.Publisher,
 	sub message.Subscriber,
 	bus *command.Bus,
-	cfg *Config,
+	cfg Config,
 ) error {
-	if err := validateRoutesArgs(router, pool, pub, sub, bus, cfg); err != nil {
-		return err
+	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil {
+		return errors.New("ordering messaging: dependencies cannot be nil")
 	}
 	logger := cfg.Logger
 	if logger == nil {
@@ -44,24 +42,7 @@ func RegisterRoutes(
 	if err := registerOutboxForwarder(router, pool, pub, cfg.PollInterval, logger); err != nil {
 		return err
 	}
-	return registerSubscribers(router, sub, bus, cfg)
-}
-
-func validateRoutesArgs(
-	router *message.Router,
-	pool *pgxpool.Pool,
-	pub message.Publisher,
-	sub message.Subscriber,
-	bus *command.Bus,
-	cfg *Config,
-) error {
-	if router == nil || pool == nil || pub == nil || sub == nil || bus == nil || cfg == nil {
-		return errors.New("ordering messaging: dependencies cannot be nil")
-	}
-	if cfg.PaymentCapturedTopic == "" || cfg.PaymentDeclinedTopic == "" || cfg.OrderConfirmedDomainTopic == "" {
-		return errors.New("ordering messaging: subscription topics cannot be empty")
-	}
-	return nil
+	return registerSubscribers(router, sub, bus, cfg.DefaultCarrier)
 }
 
 func registerOutboxForwarder(
@@ -88,7 +69,7 @@ func registerOutboxForwarder(
 	return err
 }
 
-func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus, cfg *Config) error {
+func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus, defaultCarrier string) error {
 	capturedSub, err := subscribers.NewPaymentCapturedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
@@ -97,7 +78,7 @@ func registerSubscribers(router *message.Router, sub message.Subscriber, bus *co
 	if err != nil {
 		return err
 	}
-	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch, cfg.DefaultCarrier)
+	confirmedSub, err := subscribers.NewOrderConfirmedSubscriber(bus.Dispatch, defaultCarrier)
 	if err != nil {
 		return err
 	}
@@ -107,9 +88,9 @@ func registerSubscribers(router *message.Router, sub message.Subscriber, bus *co
 		name    string
 		topic   string
 	}{
-		{name: "ordering_payment_captured", topic: cfg.PaymentCapturedTopic, handler: capturedSub},
-		{name: "ordering_payment_declined", topic: cfg.PaymentDeclinedTopic, handler: declinedSub},
-		{name: "ordering_order_confirmed", topic: cfg.OrderConfirmedDomainTopic, handler: confirmedSub},
+		{name: "ordering_payment_captured", topic: paymentsevents.PaymentCapturedTopic, handler: capturedSub},
+		{name: "ordering_payment_declined", topic: paymentsevents.PaymentDeclinedTopic, handler: declinedSub},
+		{name: "ordering_order_confirmed", topic: persistence.DomainOrderConfirmedTopic, handler: confirmedSub},
 	}
 	for _, rt := range routes {
 		router.AddConsumerHandler(rt.name, rt.topic, sub, rt.handler)
