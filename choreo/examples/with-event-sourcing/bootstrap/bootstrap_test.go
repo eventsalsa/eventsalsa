@@ -18,8 +18,8 @@ import (
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/choreo"
-	orderingevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events"
+	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
+	paymentsreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/reactors"
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
 	storepostgres "eventsalsa.dev/store/postgres"
@@ -40,6 +40,14 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 		dir       string
 		forbidden []string
 	}{
+		{
+			dir: ".",
+			forbidden: []string{
+				"eventsalsa.dev/choreo/diff",
+				"eventsalsa.dev/choreo/trace",
+				"eventsalsa.dev/choreo/viewer",
+			},
+		},
 		{
 			dir: filepath.Join("..", "internal", "ordering", "domain"),
 			forbidden: []string{
@@ -113,7 +121,9 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 			}
 			for _, imp := range f.Imports {
 				importPath := strings.Trim(imp.Path.Value, `"`)
-				if importPath == "eventsalsa.dev/choreo" && strings.Contains(path, string(filepath.Separator)+"internal"+string(filepath.Separator)) {
+				if importPath == "eventsalsa.dev/choreo" &&
+					(strings.Contains(path, string(filepath.Separator)+"internal"+string(filepath.Separator)) ||
+						rule.dir == ".") {
 					t.Errorf("%s imports forbidden package %s", path, importPath)
 				}
 				for _, banned := range rule.forbidden {
@@ -143,7 +153,7 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		}
 	})
 
-	poisonCh, err := ps.Subscribe(context.Background(), topicPoison)
+	poisonCh, err := ps.Subscribe(context.Background(), TopicPoison)
 	if err != nil {
 		t.Fatalf("subscribe poison: %v", err)
 	}
@@ -160,7 +170,7 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("Register: %v", regErr)
 	}
 
-	router, err := NewRouter(ps, watermill.NopLogger{}, nil)
+	router, err := NewRouter(ps, watermill.NopLogger{})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
@@ -224,29 +234,46 @@ func TestNewRelayConsumerDaemonValidation(t *testing.T) {
 		t.Fatal("expected error for empty relayDaemonSpec")
 	}
 
+	orderingRelay, err := orderingreactors.NewEventRelay(ps)
+	if err != nil {
+		t.Fatalf("NewEventRelay ordering: %v", err)
+	}
+	orderingPoison := orderingreactors.NewPoisonHandler(ps, TopicPoison)
+
+	paymentsRelay, err := paymentsreactors.NewEventRelay(ps)
+	if err != nil {
+		t.Fatalf("NewEventRelay payments: %v", err)
+	}
+	paymentsPoison := paymentsreactors.NewPoisonHandler(ps, TopicPoison)
+
 	constructors := []struct {
-		name string
-		fn   func(*pgxpool.Pool, *storepostgres.Store, message.Publisher, *choreo.Recorder) (*consumer.Daemon, error)
+		name    string
+		fn      func(*pgxpool.Pool, *storepostgres.Store, consumer.Reactor, consumer.PoisonHandler) (*consumer.Daemon, error)
+		reactor consumer.Reactor
+		poison  consumer.PoisonHandler
 	}{
-		{name: "ordering", fn: newOrderingConsumerDaemon},
-		{name: "payments", fn: newPaymentsConsumerDaemon},
+		{name: "ordering", fn: NewOrderingConsumerDaemon, reactor: orderingRelay, poison: orderingPoison},
+		{name: "payments", fn: NewPaymentsConsumerDaemon, reactor: paymentsRelay, poison: paymentsPoison},
 	}
 
 	for _, tc := range constructors {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := tc.fn(nil, new(storepostgres.Store), ps, nil); err == nil {
+			if _, err := tc.fn(nil, new(storepostgres.Store), tc.reactor, tc.poison); err == nil {
 				t.Fatal("expected error for nil pool")
 			}
-			if _, err := tc.fn(new(pgxpool.Pool), nil, ps, nil); err == nil {
+			if _, err := tc.fn(new(pgxpool.Pool), nil, tc.reactor, tc.poison); err == nil {
 				t.Fatal("expected error for nil eventStore")
 			}
-			if _, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), nil, nil); err == nil {
-				t.Fatal("expected error for nil publisher")
+			if _, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), nil, tc.poison); err == nil {
+				t.Fatal("expected error for nil reactor")
+			}
+			if _, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), tc.reactor, nil); err == nil {
+				t.Fatal("expected error for nil poisonHandler")
 			}
 
-			daemon, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), ps, nil)
+			daemon, err := tc.fn(new(pgxpool.Pool), new(storepostgres.Store), tc.reactor, tc.poison)
 			if err != nil {
 				t.Fatalf("unexpected error constructing daemon: %v", err)
 			}
@@ -254,93 +281,5 @@ func TestNewRelayConsumerDaemonValidation(t *testing.T) {
 				t.Fatal("expected non-nil consumer daemon")
 			}
 		})
-	}
-}
-
-func TestWatermillChoreoBridgePropagatesTraceMetadataAndPolicy(t *testing.T) {
-	t.Parallel()
-
-	rec := choreo.NewRecorder()
-	ps := gochannel.NewGoChannel(gochannel.Config{
-		OutputChannelBuffer: 4,
-		PreserveContext:     false,
-	}, watermill.NopLogger{})
-	t.Cleanup(func() {
-		if err := ps.Close(); err != nil {
-			t.Errorf("close pubsub: %v", err)
-		}
-	})
-
-	router, err := NewRouter(ps, watermill.NopLogger{}, rec)
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
-	done := make(chan choreo.TraceState, 1)
-	router.AddConsumerHandler(
-		"payments_order_placed",
-		orderingevents.OrderPlacedTopic,
-		ps,
-		func(msg *message.Message) error {
-			if st, ok := choreo.TraceStateFromContext(msg.Context()); ok {
-				done <- st
-			}
-			return nil
-		},
-	)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		if runErr := router.Run(ctx); runErr != nil && ctx.Err() == nil {
-			t.Errorf("router.Run: %v", runErr)
-		}
-	}()
-	select {
-	case <-router.Running():
-	case <-time.After(2 * time.Second):
-		t.Fatal("router did not start")
-	}
-
-	pub := wrapWatermillPublisher(rec, "ordering", ps)
-	evCtx, _ := rec.BoundedContext("ordering").RecordStepCtx(
-		choreo.WithFlowKey(ctx, "bridge-unit"),
-		&choreo.Step{Kind: choreo.KindEvent, Name: "OrderPlaced"},
-	)
-	msg := message.NewMessage("msg-1", []byte(`{}`))
-	msg.SetContext(evCtx)
-	if pubErr := pub.Publish(orderingevents.OrderPlacedTopic, msg); pubErr != nil {
-		t.Fatalf("Publish: %v", pubErr)
-	}
-
-	select {
-	case st := <-done:
-		if st.FlowKey != "bridge-unit" || st.TraceID == "" || st.CurrentStepID == "" {
-			t.Fatalf("incomplete propagated TraceState: %+v", st)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for bridged message")
-	}
-
-	snap, err := rec.Compile()
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	if len(snap.Nodes) != 5 {
-		t.Fatalf("expected 5 nodes (event -> outbound-acl -> integration-event -> inbound-acl -> policy), got %+v", snap.Nodes)
-	}
-	var sawOutbound, sawIntegration, sawInbound bool
-	for _, n := range snap.Nodes {
-		switch n.BoundaryRole {
-		case choreo.BoundaryOutboundACL:
-			sawOutbound = true
-		case choreo.BoundaryIntegrationEvent:
-			sawIntegration = true
-		case choreo.BoundaryInboundACL:
-			sawInbound = true
-		default:
-		}
-	}
-	if !sawOutbound || !sawIntegration || !sawInbound {
-		t.Fatalf("expected outbound-acl, integration-event, and inbound-acl nodes, got %+v", snap.Nodes)
 	}
 }

@@ -4,15 +4,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/choreo"
 	orderingpersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
-	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
 	paymentspersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/persistence"
-	paymentsreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/reactors"
-	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/consumer"
 	storepostgres "eventsalsa.dev/store/postgres"
 )
@@ -59,26 +54,18 @@ func newRelayConsumerDaemon(spec *relayDaemonSpec) (*consumer.Daemon, error) {
 	), nil
 }
 
-func newOrderingConsumerDaemon(
+// NewOrderingConsumerDaemon constructs the ordering stream relay daemon for reactor and poisonHandler.
+func NewOrderingConsumerDaemon(
 	pool *pgxpool.Pool,
 	eventStore *storepostgres.Store,
-	pub message.Publisher,
-	rec *choreo.Recorder,
+	reactor consumer.Reactor,
+	poisonHandler consumer.PoisonHandler,
 ) (*consumer.Daemon, error) {
-	tracedPub := wrapWatermillPublisher(rec, "ordering", pub)
-	relay, err := orderingreactors.NewEventRelay(tracedPub)
-	if err != nil {
-		return nil, err
-	}
-	var reactor consumer.Reactor = relay
-	if rec != nil {
-		reactor = trace.WrapReactor(rec, "ordering", relay, trace.WithReactorAsRelay())
-	}
 	return newRelayConsumerDaemon(&relayDaemonSpec{
 		pool:             pool,
 		eventStore:       eventStore,
 		reactor:          reactor,
-		poisonHandler:    orderingreactors.NewPoisonHandler(tracedPub, topicPoison),
+		poisonHandler:    poisonHandler,
 		streamType:       orderingpersistence.StreamType,
 		instancesTable:   orderingpersistence.InstancesTable,
 		assignmentsTable: orderingpersistence.AssignmentsTable,
@@ -86,26 +73,18 @@ func newOrderingConsumerDaemon(
 	})
 }
 
-func newPaymentsConsumerDaemon(
+// NewPaymentsConsumerDaemon constructs the payments stream relay daemon for reactor and poisonHandler.
+func NewPaymentsConsumerDaemon(
 	pool *pgxpool.Pool,
 	eventStore *storepostgres.Store,
-	pub message.Publisher,
-	rec *choreo.Recorder,
+	reactor consumer.Reactor,
+	poisonHandler consumer.PoisonHandler,
 ) (*consumer.Daemon, error) {
-	tracedPub := wrapWatermillPublisher(rec, "payments", pub)
-	relay, err := paymentsreactors.NewEventRelay(tracedPub)
-	if err != nil {
-		return nil, err
-	}
-	var reactor consumer.Reactor = relay
-	if rec != nil {
-		reactor = trace.WrapReactor(rec, "payments", relay, trace.WithReactorAsRelay())
-	}
 	return newRelayConsumerDaemon(&relayDaemonSpec{
 		pool:             pool,
 		eventStore:       eventStore,
 		reactor:          reactor,
-		poisonHandler:    paymentsreactors.NewPoisonHandler(tracedPub, topicPoison),
+		poisonHandler:    poisonHandler,
 		streamType:       paymentspersistence.StreamType,
 		instancesTable:   paymentspersistence.InstancesTable,
 		assignmentsTable: paymentspersistence.AssignmentsTable,

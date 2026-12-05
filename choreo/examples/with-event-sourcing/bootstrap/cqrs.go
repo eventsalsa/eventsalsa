@@ -7,12 +7,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/choreo"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 	orderingcqrs "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/cqrs"
 	paymentsdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/domain"
 	paymentscqrs "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/cqrs"
-	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/persistence"
 	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
@@ -34,13 +32,15 @@ func rejectionClassifierMiddleware(classify func(error) error) command.Middlewar
 	}
 }
 
-func newCommandBus(rec *choreo.Recorder, bc string, classify func(error) error) (*command.Bus, error) {
+func newCommandBus(classify func(error) error, innerMiddleware ...command.Middleware) (*command.Bus, error) {
 	middlewares := []command.Middleware{
 		rejectionClassifierMiddleware(classify),
 		command.ObservabilityMiddleware(),
 	}
-	if rec != nil {
-		middlewares = append(middlewares, trace.CommandMiddleware(rec, bc))
+	for _, mw := range innerMiddleware {
+		if mw != nil {
+			middlewares = append(middlewares, mw)
+		}
 	}
 	middlewares = append(middlewares, command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
@@ -68,8 +68,12 @@ func classifyPaymentError(err error) error {
 	return err
 }
 
-func newOrderingCommandBus(orders persistence.Adapter[orderingdomain.Order, any], rec *choreo.Recorder) (*command.Bus, error) {
-	bus, err := newCommandBus(rec, "ordering", classifyOrderingError)
+// NewOrderingCommandBus registers ordering handlers and mounts optional middleware between observability and retries.
+func NewOrderingCommandBus(
+	orders persistence.Adapter[orderingdomain.Order, any],
+	innerMiddleware ...command.Middleware,
+) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyOrderingError, innerMiddleware...)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +164,8 @@ func registerOrderingHandlers(bus *command.Bus, orders persistence.Adapter[order
 	return command.Register(bus, fulfillH)
 }
 
-func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
+// NewOrderingQueryBus constructs the ordering query bus backed by pool.
+func NewOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	bus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
 	if err != nil {
 		return nil, err
@@ -171,8 +176,12 @@ func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	return bus, nil
 }
 
-func newPaymentsCommandBus(payments persistence.Adapter[paymentsdomain.Payment, any], rec *choreo.Recorder) (*command.Bus, error) {
-	bus, err := newCommandBus(rec, "payments", classifyPaymentError)
+// NewPaymentsCommandBus registers payments handlers and mounts optional middleware between observability and retries.
+func NewPaymentsCommandBus(
+	payments persistence.Adapter[paymentsdomain.Payment, any],
+	innerMiddleware ...command.Middleware,
+) (*command.Bus, error) {
+	bus, err := newCommandBus(classifyPaymentError, innerMiddleware...)
 	if err != nil {
 		return nil, err
 	}

@@ -1,12 +1,17 @@
-package bootstrap
+package witheventsourcing_test
 
 import (
 	"context"
 	"strings"
+	"testing"
+	"time"
 
+	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
 	orderingevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events"
 	paymentsevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/public/events"
 )
@@ -17,33 +22,17 @@ const (
 	metaChoreoFlow    = "x-choreo-flow"
 )
 
-// Option customizes composition in Open (for example attaching test-time choreography tracing).
-type Option func(*openConfig)
-
-type openConfig struct {
-	recorder *choreo.Recorder
-}
-
-// WithRecorder attaches an optional test-time choreo.Recorder to all application boundaries
-// (HTTP routes, CQRS command bus, PostgreSQL event stores, inline projections, consumer relays,
-// and Watermill router handlers) without modifying domain or module handler code.
-func WithRecorder(rec *choreo.Recorder) Option {
-	return func(cfg *openConfig) {
-		cfg.recorder = rec
-	}
-}
-
 type tracePublisher struct {
-	rec   *choreo.Recorder
-	inner message.Publisher
-	bc    string
+	rec    *choreo.Recorder
+	inner  message.Publisher
+	module string
 }
 
-func wrapWatermillPublisher(rec *choreo.Recorder, bc string, pub message.Publisher) message.Publisher {
+func wrapWatermillPublisher(rec *choreo.Recorder, module string, pub message.Publisher) message.Publisher {
 	if rec == nil || pub == nil {
 		return pub
 	}
-	return &tracePublisher{rec: rec, inner: pub, bc: bc}
+	return &tracePublisher{rec: rec, inner: pub, module: module}
 }
 
 type boundarySpec struct {
@@ -63,14 +52,14 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 			continue
 		}
 		if spec, isContract := outboundBoundarySpec(topic); isContract {
-			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryOutboundACL,
 				Name:         spec.outboundACLName,
 				Contract:     topic,
 				Mapping:      spec.aclMapping,
 			})
-			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryIntegrationEvent,
 				Name:         spec.eventName,
@@ -153,7 +142,7 @@ func injectTraceMetadata(ctx context.Context, msg *message.Message) {
 }
 
 type routerPolicySpec struct {
-	bc             string
+	module         string
 	policy         string
 	inboundName    string
 	inboundTopic   string
@@ -162,28 +151,28 @@ type routerPolicySpec struct {
 
 var watermillPolicySpecs = map[string]routerPolicySpec{
 	"payments_order_placed": {
-		bc:             "payments",
+		module:         "payments",
 		policy:         "CollectionPolicy",
 		inboundName:    "OrderPlaced Inbound ACL",
 		inboundTopic:   orderingevents.OrderPlacedTopic,
 		inboundMapping: "ordering.integration.order_placed.v1 -> payments.CollectPayment",
 	},
 	"ordering_payment_captured": {
-		bc:             "ordering",
+		module:         "ordering",
 		policy:         "PaymentPolicy",
 		inboundName:    "PaymentCaptured Inbound ACL",
 		inboundTopic:   paymentsevents.PaymentCapturedTopic,
 		inboundMapping: "payments.integration.payment_captured.v1 -> ordering.ConfirmOrder",
 	},
 	"ordering_payment_declined": {
-		bc:             "ordering",
+		module:         "ordering",
 		policy:         "PaymentPolicy",
 		inboundName:    "PaymentDeclined Inbound ACL",
 		inboundTopic:   paymentsevents.PaymentDeclinedTopic,
 		inboundMapping: "payments.integration.payment_declined.v1 -> ordering.CancelOrder",
 	},
 	"ordering_order_confirmed": {
-		bc:     "ordering",
+		module: "ordering",
 		policy: "FulfillmentPolicy",
 	},
 }
@@ -201,7 +190,7 @@ func traceRouterMiddleware(rec *choreo.Recorder) message.HandlerMiddleware {
 			}
 			ctx := restoreTraceState(msg)
 			if spec.inboundTopic != "" {
-				ctx, _ = rec.BoundedContext(spec.bc).RecordStepCtx(ctx, &choreo.Step{
+				ctx, _ = rec.BoundedContext(spec.module).RecordStepCtx(ctx, &choreo.Step{
 					Kind:         choreo.KindBoundary,
 					BoundaryRole: choreo.BoundaryInboundACL,
 					Name:         spec.inboundName,
@@ -210,7 +199,7 @@ func traceRouterMiddleware(rec *choreo.Recorder) message.HandlerMiddleware {
 				})
 			}
 			var produced []*message.Message
-			err := rec.BoundedContext(spec.bc).RunInStep(ctx, &choreo.Step{
+			err := rec.BoundedContext(spec.module).RunInStep(ctx, &choreo.Step{
 				Kind: choreo.KindPolicy,
 				Name: spec.policy,
 			}, func(stepCtx context.Context) error {
@@ -252,4 +241,94 @@ func restoreTraceState(msg *message.Message) context.Context {
 		CurrentStepID: parentID,
 		FlowKey:       flowKey,
 	})
+}
+
+func TestWatermillChoreoBridgePropagatesTraceMetadataAndPolicy(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	ps := gochannel.NewGoChannel(gochannel.Config{
+		OutputChannelBuffer: 4,
+		PreserveContext:     false,
+	}, watermill.NopLogger{})
+	t.Cleanup(func() {
+		if err := ps.Close(); err != nil {
+			t.Errorf("close pubsub: %v", err)
+		}
+	})
+
+	router, err := bootstrap.NewRouter(ps, watermill.NopLogger{})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	router.AddMiddleware(traceRouterMiddleware(rec))
+
+	done := make(chan choreo.TraceState, 1)
+	router.AddConsumerHandler(
+		"payments_order_placed",
+		orderingevents.OrderPlacedTopic,
+		ps,
+		func(msg *message.Message) error {
+			if st, ok := choreo.TraceStateFromContext(msg.Context()); ok {
+				done <- st
+			}
+			return nil
+		},
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		if runErr := router.Run(ctx); runErr != nil && ctx.Err() == nil {
+			t.Errorf("router.Run: %v", runErr)
+		}
+	}()
+	select {
+	case <-router.Running():
+	case <-time.After(2 * time.Second):
+		t.Fatal("router did not start")
+	}
+
+	pub := wrapWatermillPublisher(rec, "ordering", ps)
+	evCtx, _ := rec.BoundedContext("ordering").RecordStepCtx(
+		choreo.WithFlowKey(ctx, "bridge-unit"),
+		&choreo.Step{Kind: choreo.KindEvent, Name: "OrderPlaced"},
+	)
+	msg := message.NewMessage("msg-1", []byte(`{}`))
+	msg.SetContext(evCtx)
+	if pubErr := pub.Publish(orderingevents.OrderPlacedTopic, msg); pubErr != nil {
+		t.Fatalf("Publish: %v", pubErr)
+	}
+
+	select {
+	case st := <-done:
+		if st.FlowKey != "bridge-unit" || st.TraceID == "" || st.CurrentStepID == "" {
+			t.Fatalf("incomplete propagated TraceState: %+v", st)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for bridged message")
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(snap.Nodes) != 5 {
+		t.Fatalf("expected 5 nodes (event -> outbound-acl -> integration-event -> inbound-acl -> policy), got %+v", snap.Nodes)
+	}
+	var sawOutbound, sawIntegration, sawInbound bool
+	for _, n := range snap.Nodes {
+		switch n.BoundaryRole {
+		case choreo.BoundaryOutboundACL:
+			sawOutbound = true
+		case choreo.BoundaryIntegrationEvent:
+			sawIntegration = true
+		case choreo.BoundaryInboundACL:
+			sawInbound = true
+		default:
+		}
+	}
+	if !sawOutbound || !sawIntegration || !sawInbound {
+		t.Fatalf("expected outbound-acl, integration-event, and inbound-acl nodes, got %+v", snap.Nodes)
+	}
 }
