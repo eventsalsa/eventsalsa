@@ -9,7 +9,7 @@ When software grows around domain events, one action often sets off a chain of r
 
 - **See the whole story at a glance:** Generate an interactive dark-mode Event Storming map (`choreography-map.html`) directly from tests so your architecture diagrams stay accurate instead of drifting out of date.
 - **Review pull requests by behavior, not just line diffs:** Compare your branch against `main` (`choreo/diff`) to spotlight newly added flows, modified reactions, rejected paths, and dropped integration contracts—via an interactive diff viewer (`choreography-diff.html`), a Markdown PR summary, and automated CI checks.
-- **Zero production baggage:** Tracing attaches strictly in tests or startup composition without changing domain functions (`decide`, `evolve`), event schemas, or database tables.
+- **Zero production baggage:** Tracing attaches strictly inside integration tests without polluting domain logic, application infrastructure packages, or event schemas.
 
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
@@ -85,17 +85,17 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`) for CI workflows and local inspection |
 
-## Quick start: instrumenting an application
+## Wiring integration tests (keeping app code clean)
 
-The typical setup wraps dependencies in your test or app bootstrap helper without touching domain packages:
+`eventsalsa/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, or production bootstrap packages. Good dependency hygiene makes integration easy: when your application wires persistence adapters, command buses, inline projections, consumer relays, broker routers, and HTTP handlers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before running test scenarios:
 
 ```go
 rec := choreo.NewRecorder()
 
 // 1. Wrap HTTP ingress to mint/propagate TraceState and attach entrypoint metadata to public commands:
-httpHandler := choreo.HTTPMiddleware(rec, "ordering", mux)
+httpHandler := choreo.HTTPMiddleware(rec, "ordering", appHTTPHandler)
 
-// 2. Attach test-time decorators onto existing buses, stores, projections, and reactors:
+// 2. Wrap persistence stores, inline projections, command buses, and consumer relays in your test setup:
 orderStore := trace.WrapEventStore(rec, "ordering", rawOrderStore)
 orderSummaryProj := trace.WrapInlineProjection(
 	rec,
@@ -104,12 +104,9 @@ orderSummaryProj := trace.WrapInlineProjection(
 	&orderingprojections.OrderSummaryProjection{},
 )
 
-cmdBus, err := command.NewBus(
-	command.WithPassthroughErrors(),
-	command.WithMiddleware(
-		command.ObservabilityMiddleware(),
-		trace.CommandMiddleware(rec, "ordering"),
-	),
+cmdBus, err := bootstrap.NewOrderingCommandBus(
+	orderAdapter,
+	trace.CommandMiddleware(rec, "ordering"), // mounted between ObservabilityMiddleware and RetryMiddleware
 )
 if err != nil {
 	return err
@@ -119,6 +116,9 @@ if err != nil {
 // to downstream integration publishers without adding extra synthetic noise nodes:
 relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactorAsRelay())
 ```
+
+> [!TIP]
+> Ensure your command bus constructs `command.ObservabilityMiddleware()` outside `trace.CommandMiddleware` (so `obs.CommandID` already exists on `ctx`) and `command.RetryMiddleware` inside it (so retries stay nested under one command step).
 
 ### Labeling test scenarios cleanly
 
@@ -132,12 +132,12 @@ if err != nil {
 req.Header.Set(choreo.HeaderFlow, "happy-order")
 ```
 
-### Connecting external brokers (for example Watermill)
+### Connecting external brokers (for example Watermill) in tests
 
-`eventsalsa/choreo` keeps both `choreo` and `choreo/trace` free of broker dependencies. When modules communicate over an external bus like Watermill, a compact edge wrapper at composition time preserves `TraceState` and records `BoundaryOutboundACL` / `BoundaryIntegrationEvent` publisher steps, `BoundaryInboundACL` consumer translations, and downstream `KindPolicy` steps:
+`eventsalsa/choreo` intentionally stays free of third-party broker dependencies. When modules communicate over an external bus like Watermill, keep a compact publisher wrapper and router middleware **inside your integration test** to forward `TraceState`, map published integration contracts (`BoundaryOutboundACL` + `BoundaryIntegrationEvent`), and trace inbound consumers (`BoundaryInboundACL` + `KindPolicy`):
 
 ```go
-// Outbound publisher wrapper: record Outbound ACL + published Integration Event & inject metadata headers.
+// Integration-test publisher wrapper: record Outbound ACL + Integration Event & inject metadata headers.
 func (p *tracePublisher) Publish(topic string, messages ...*message.Message) error {
 	for _, msg := range messages {
 		if msg == nil {
@@ -148,14 +148,14 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 			continue
 		}
 		if spec, ok := outboundBoundarySpec(topic); ok {
-			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryOutboundACL,
 				Name:         spec.outboundACLName,
 				Contract:     topic,
 				Mapping:      spec.aclMapping,
 			})
-			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
+			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryIntegrationEvent,
 				Name:         spec.eventName,
@@ -163,13 +163,13 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 				Mapping:      spec.eventMapping,
 			})
 		}
-		injectTraceMetadata(ctx, msg) // writes X-Choreo-Trace-Id, X-Choreo-Parent-Id, X-Choreo-Flow
+		injectTraceMetadata(ctx, msg) // writes x-choreo-trace-id, x-choreo-parent-id, x-choreo-flow
 	}
 	return p.inner.Publish(topic, messages...)
 }
 ```
 
-And on the router side, a thin `message.HandlerMiddleware` restores `TraceState` from `msg.Metadata`, records any cross-context `BoundaryInboundACL` translation, and runs the subscriber inside `rec.BoundedContext(bc).RunInStep(ctx, &choreo.Step{Kind: choreo.KindPolicy, Name: policyName}, ...)` before dispatching the follow-up command. See the complete working implementation in [`choreo/examples/with-event-sourcing/bootstrap/choreo.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/bootstrap/choreo.go).
+And on the consumer side in the integration test, attach `router.AddMiddleware(traceRouterMiddleware(rec))` before `router.Run` to restore `TraceState` from `msg.Metadata`, record any cross-module `BoundaryInboundACL` translation, and run the subscriber inside `rec.BoundedContext(module).RunInStep(ctx, &choreo.Step{Kind: choreo.KindPolicy, Name: policyName}, ...)` before dispatching the follow-up command. See the full test helper in [`choreo/examples/with-event-sourcing/choreo_bridge_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/choreo_bridge_test.go).
 
 ### Compiling snapshots, maps, and PR diffs
 

@@ -1,5 +1,5 @@
 // Package bootstrap composes the event-sourced module adapters, projections, buses, consumers,
-// HTTP router, and Watermill router with optional test-time eventsalsa/choreo tracing.
+// HTTP router, and Watermill router.
 package bootstrap
 
 import (
@@ -16,13 +16,13 @@ import (
 
 	orderingpersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
 	orderingprojections "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/projections"
+	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
 	paymentspersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/persistence"
-	"eventsalsa.dev/choreo/trace"
+	paymentsreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/reactors"
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/query"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
-	"eventsalsa.dev/store"
 	storepostgres "eventsalsa.dev/store/postgres"
 )
 
@@ -76,18 +76,8 @@ func (a *App) Close() error {
 	return err
 }
 
-// Open connects to PostgreSQL, ensures module schemas exist, and composes the application.
-func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter, opts ...Option) (*App, error) {
-	if logger == nil {
-		logger = watermill.NopLogger{}
-	}
-	var cfg openConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-
+// OpenPool connects to PostgreSQL and ensures both ordering and payments schemas exist.
+func OpenPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
@@ -100,8 +90,32 @@ func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter, opts 
 		pool.Close()
 		return nil, schemaErr
 	}
+	return pool, nil
+}
 
-	app, err := compose(pool, logger, cfg)
+// NewPubSub constructs the in-memory Watermill pub/sub bus shared by event relays and subscribers.
+func NewPubSub(logger watermill.LoggerAdapter) *gochannel.GoChannel {
+	if logger == nil {
+		logger = watermill.NopLogger{}
+	}
+	return gochannel.NewGoChannel(gochannel.Config{
+		OutputChannelBuffer: 64,
+		PreserveContext:     false,
+	}, logger)
+}
+
+// Open connects to PostgreSQL, ensures module schemas exist, and composes the application.
+func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter) (*App, error) {
+	if logger == nil {
+		logger = watermill.NopLogger{}
+	}
+
+	pool, err := OpenPool(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+
+	app, err := compose(pool, logger)
 	if err != nil {
 		pool.Close()
 		return nil, err
@@ -109,76 +123,74 @@ func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter, opts 
 	return app, nil
 }
 
-func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter, cfg openConfig) (*App, error) {
-	rec := cfg.recorder
-
-	orderingRawStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
-	var orderingEventStore store.EventStore = orderingRawStore
-	if rec != nil {
-		orderingEventStore = trace.WrapEventStore(rec, "ordering", orderingRawStore)
-	}
+func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
+	orderingStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
 	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
 	))
-	orderSummaryProj := trace.WrapInlineProjection(
-		rec,
-		"ordering",
-		"ordering.order_summaries",
-		&orderingprojections.OrderSummaryProjection{},
-	)
 	orderAdapter, err := orderingpersistence.NewOrderAdapter(
 		pool,
-		orderingEventStore,
+		orderingStore,
 		orderingSnaps,
-		orderSummaryProj,
+		&orderingprojections.OrderSummaryProjection{},
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	orderingCmds, err := newOrderingCommandBus(orderAdapter, rec)
+	orderingCmds, err := NewOrderingCommandBus(orderAdapter)
 	if err != nil {
 		return nil, err
 	}
-	orderingQs, err := newOrderingQueryBus(pool)
-	if err != nil {
-		return nil, err
-	}
-
-	paymentsRawStore := storepostgres.NewStore(paymentspersistence.NewStoreConfig())
-	var paymentsEventStore store.EventStore = paymentsRawStore
-	if rec != nil {
-		paymentsEventStore = trace.WrapEventStore(rec, "payments", paymentsRawStore)
-	}
-	paymentAdapter, err := paymentspersistence.NewPaymentAdapter(pool, paymentsEventStore)
-	if err != nil {
-		return nil, err
-	}
-	paymentsCmds, err := newPaymentsCommandBus(paymentAdapter, rec)
+	orderingQs, err := NewOrderingQueryBus(pool)
 	if err != nil {
 		return nil, err
 	}
 
-	pubsub := gochannel.NewGoChannel(gochannel.Config{
-		OutputChannelBuffer: 64,
-		PreserveContext:     false,
-	}, logger)
+	paymentsStore := storepostgres.NewStore(paymentspersistence.NewStoreConfig())
+	paymentAdapter, err := paymentspersistence.NewPaymentAdapter(pool, paymentsStore)
+	if err != nil {
+		return nil, err
+	}
+	paymentsCmds, err := NewPaymentsCommandBus(paymentAdapter)
+	if err != nil {
+		return nil, err
+	}
 
-	router, err := NewRouter(pubsub, logger, rec)
+	pubsub := NewPubSub(logger)
+	router, err := NewRouter(pubsub, logger)
 	if err != nil {
 		return nil, errors.Join(err, pubsub.Close())
 	}
 
-	if regErr := registerMessagingRoutes(router, pubsub, orderingCmds, paymentsCmds); regErr != nil {
+	if regErr := RegisterMessagingRoutes(router, pubsub, orderingCmds, paymentsCmds); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
 	}
 
-	orderingDaemon, err := newOrderingConsumerDaemon(pool, orderingRawStore, pubsub, rec)
+	orderingRelay, err := orderingreactors.NewEventRelay(pubsub)
+	if err != nil {
+		return nil, errors.Join(err, router.Close(), pubsub.Close())
+	}
+	orderingDaemon, err := NewOrderingConsumerDaemon(
+		pool,
+		orderingStore,
+		orderingRelay,
+		orderingreactors.NewPoisonHandler(pubsub, TopicPoison),
+	)
 	if err != nil {
 		return nil, errors.Join(err, router.Close(), pubsub.Close())
 	}
 
-	paymentsDaemon, err := newPaymentsConsumerDaemon(pool, paymentsRawStore, pubsub, rec)
+	paymentsRelay, err := paymentsreactors.NewEventRelay(pubsub)
+	if err != nil {
+		return nil, errors.Join(err, router.Close(), pubsub.Close())
+	}
+	paymentsDaemon, err := NewPaymentsConsumerDaemon(
+		pool,
+		paymentsStore,
+		paymentsRelay,
+		paymentsreactors.NewPoisonHandler(pubsub, TopicPoison),
+	)
 	if err != nil {
 		return nil, errors.Join(err, router.Close(), pubsub.Close())
 	}
@@ -187,7 +199,7 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter, cfg openConfig)
 		OrderingCommands: orderingCmds,
 		OrderingQueries:  orderingQs,
 		PaymentsCommands: paymentsCmds,
-		HTTPHandler:      newHTTPHandler(rec, orderingCmds, orderingQs),
+		HTTPHandler:      NewHTTPHandler(orderingCmds, orderingQs),
 		Router:           router,
 		OrderingDaemon:   orderingDaemon,
 		PaymentsDaemon:   paymentsDaemon,

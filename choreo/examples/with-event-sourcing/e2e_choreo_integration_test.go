@@ -17,16 +17,182 @@ import (
 	"uuid"
 
 	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
+	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
+	orderingpersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
+	orderingprojections "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/projections"
+	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
+	orderingevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events"
 	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
+	paymentspersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/persistence"
+	paymentsreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/reactors"
+	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/choreo/viewer"
+	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/query"
+	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
+	storepostgres "eventsalsa.dev/store/postgres"
 )
+
+type tracedTestApp struct {
+	orderingQueries *query.Bus
+	httpHandler     http.Handler
+	router          *message.Router
+	orderingDaemon  *consumer.Daemon
+	paymentsDaemon  *consumer.Daemon
+	pubsub          *gochannel.GoChannel
+	pool            *pgxpool.Pool
+}
+
+func (a *tracedTestApp) Close() error {
+	if a.orderingDaemon != nil {
+		a.orderingDaemon.Stop()
+	}
+	if a.paymentsDaemon != nil {
+		a.paymentsDaemon.Stop()
+	}
+	var err error
+	if a.router != nil {
+		err = errors.Join(err, a.router.Close())
+	}
+	if a.pubsub != nil {
+		err = errors.Join(err, a.pubsub.Close())
+	}
+	if a.pool != nil {
+		a.pool.Close()
+	}
+	return err
+}
+
+func openTracedTestApp(ctx context.Context, t *testing.T, dsn string, rec *choreo.Recorder) *tracedTestApp {
+	t.Helper()
+
+	pool, err := bootstrap.OpenPool(ctx, dsn)
+	if err != nil {
+		t.Fatalf("OpenPool: %v", err)
+	}
+
+	orderingRawStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
+	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
+	))
+	orderAdapter, err := orderingpersistence.NewOrderAdapter(
+		pool,
+		trace.WrapEventStore(rec, "ordering", orderingRawStore),
+		orderingSnaps,
+		trace.WrapInlineProjection(
+			rec,
+			"ordering",
+			"ordering.order_summaries",
+			&orderingprojections.OrderSummaryProjection{},
+		),
+	)
+	if err != nil {
+		pool.Close()
+		t.Fatalf("NewOrderAdapter: %v", err)
+	}
+	orderingCmds, err := bootstrap.NewOrderingCommandBus(orderAdapter, trace.CommandMiddleware(rec, "ordering"))
+	if err != nil {
+		pool.Close()
+		t.Fatalf("NewOrderingCommandBus: %v", err)
+	}
+	orderingQs, err := bootstrap.NewOrderingQueryBus(pool)
+	if err != nil {
+		pool.Close()
+		t.Fatalf("NewOrderingQueryBus: %v", err)
+	}
+
+	paymentsRawStore := storepostgres.NewStore(paymentspersistence.NewStoreConfig())
+	paymentAdapter, err := paymentspersistence.NewPaymentAdapter(
+		pool,
+		trace.WrapEventStore(rec, "payments", paymentsRawStore),
+	)
+	if err != nil {
+		pool.Close()
+		t.Fatalf("NewPaymentAdapter: %v", err)
+	}
+	paymentsCmds, err := bootstrap.NewPaymentsCommandBus(paymentAdapter, trace.CommandMiddleware(rec, "payments"))
+	if err != nil {
+		pool.Close()
+		t.Fatalf("NewPaymentsCommandBus: %v", err)
+	}
+
+	logger := watermill.NopLogger{}
+	pubsub := bootstrap.NewPubSub(logger)
+	router, err := bootstrap.NewRouter(pubsub, logger)
+	if err != nil {
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("NewRouter: %v", err)
+	}
+	router.AddMiddleware(traceRouterMiddleware(rec))
+	if regErr := bootstrap.RegisterMessagingRoutes(router, pubsub, orderingCmds, paymentsCmds); regErr != nil {
+		_ = router.Close()
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("RegisterMessagingRoutes: %v", regErr)
+	}
+
+	orderingPub := wrapWatermillPublisher(rec, "ordering", pubsub)
+	orderingRelay, err := orderingreactors.NewEventRelay(orderingPub)
+	if err != nil {
+		_ = router.Close()
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("ordering NewEventRelay: %v", err)
+	}
+	orderingDaemon, err := bootstrap.NewOrderingConsumerDaemon(
+		pool,
+		orderingRawStore,
+		trace.WrapReactor(rec, "ordering", orderingRelay, trace.WithReactorAsRelay()),
+		orderingreactors.NewPoisonHandler(orderingPub, bootstrap.TopicPoison),
+	)
+	if err != nil {
+		_ = router.Close()
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("NewOrderingConsumerDaemon: %v", err)
+	}
+
+	paymentsPub := wrapWatermillPublisher(rec, "payments", pubsub)
+	paymentsRelay, err := paymentsreactors.NewEventRelay(paymentsPub)
+	if err != nil {
+		_ = router.Close()
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("payments NewEventRelay: %v", err)
+	}
+	paymentsDaemon, err := bootstrap.NewPaymentsConsumerDaemon(
+		pool,
+		paymentsRawStore,
+		trace.WrapReactor(rec, "payments", paymentsRelay, trace.WithReactorAsRelay()),
+		paymentsreactors.NewPoisonHandler(paymentsPub, bootstrap.TopicPoison),
+	)
+	if err != nil {
+		_ = router.Close()
+		_ = pubsub.Close()
+		pool.Close()
+		t.Fatalf("NewPaymentsConsumerDaemon: %v", err)
+	}
+
+	return &tracedTestApp{
+		orderingQueries: orderingQs,
+		httpHandler:     choreo.HTTPMiddleware(rec, "ordering", bootstrap.NewHTTPHandler(orderingCmds, orderingQs)),
+		router:          router,
+		orderingDaemon:  orderingDaemon,
+		paymentsDaemon:  paymentsDaemon,
+		pubsub:          pubsub,
+		pool:            pool,
+	}
+}
 
 func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -54,55 +220,62 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 	}
 
 	rec := choreo.NewRecorder()
-	app, err := bootstrap.Open(ctx, dsn, watermill.NopLogger{}, bootstrap.WithRecorder(rec))
-	if err != nil {
-		t.Fatalf("bootstrap.Open: %v", err)
-	}
+	app := openTracedTestApp(ctx, t, dsn, rec)
 	defer func() {
 		if cErr := app.Close(); cErr != nil {
 			t.Errorf("app.Close: %v", cErr)
 		}
 	}()
 
-	srv := httptest.NewServer(app.HTTPHandler)
+	fulfilledCh, err := app.pubsub.Subscribe(ctx, orderingevents.FulfillmentRequestedTopic)
+	if err != nil {
+		t.Fatalf("subscribe fulfillment requested: %v", err)
+	}
+	canceledCh, err := app.pubsub.Subscribe(ctx, orderingevents.OrderCanceledTopic)
+	if err != nil {
+		t.Fatalf("subscribe order canceled: %v", err)
+	}
+
+	srv := httptest.NewServer(app.httpHandler)
 	defer srv.Close()
 
 	daemonCtx, stopDaemons := context.WithCancel(ctx)
 	defer stopDaemons()
 
 	errCh := make(chan error, 3)
-	go func() { errCh <- app.Router.Run(daemonCtx) }()
-	go func() { errCh <- app.OrderingDaemon.Start(daemonCtx) }()
-	go func() { errCh <- app.PaymentsDaemon.Start(daemonCtx) }()
+	go func() { errCh <- app.router.Run(daemonCtx) }()
+	go func() { errCh <- app.orderingDaemon.Start(daemonCtx) }()
+	go func() { errCh <- app.paymentsDaemon.Start(daemonCtx) }()
 
 	select {
-	case <-app.Router.Running():
+	case <-app.router.Running():
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for Watermill router")
 	}
-	if wErr := app.OrderingDaemon.WaitReady(ctx); wErr != nil {
-		t.Fatalf("OrderingDaemon.WaitReady: %v", wErr)
+	if wErr := app.orderingDaemon.WaitReady(ctx); wErr != nil {
+		t.Fatalf("orderingDaemon.WaitReady: %v", wErr)
 	}
-	if wErr := app.PaymentsDaemon.WaitReady(ctx); wErr != nil {
-		t.Fatalf("PaymentsDaemon.WaitReady: %v", wErr)
+	if wErr := app.paymentsDaemon.WaitReady(ctx); wErr != nil {
+		t.Fatalf("paymentsDaemon.WaitReady: %v", wErr)
 	}
 
 	// 1. Happy fulfilled order across Ordering -> Payments -> Ordering.
 	happyID := "ord-" + uuid.New().String()[:8]
 	dispatchHTTPOrder(ctx, t, srv.Client(), srv.URL, "happy-order", happyID, "cust-42", true)
-	awaitOrderStatus(ctx, t, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	awaitOrderStatus(ctx, t, app.orderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
 
 	// 2. Payment declined path across Ordering -> Payments -> Ordering CancelOrder.
 	declinedID := "ord-" + uuid.New().String()[:8]
 	dispatchHTTPOrder(ctx, t, srv.Client(), srv.URL, "declined-payment", declinedID, "cust-declined", true)
-	awaitOrderStatus(ctx, t, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
+	awaitOrderStatus(ctx, t, app.orderingQueries, declinedID, orderingdomain.StatusCanceled)
 
 	// 3. Domain validation rejection: PlaceOrder on an empty order.
 	emptyID := "ord-" + uuid.New().String()[:8]
 	dispatchHTTPOrder(ctx, t, srv.Client(), srv.URL, "empty-order-rejected", emptyID, "cust-7", false)
 
-	// Wait for the async Ordering relay daemon to publish terminal integration contracts before stopping daemons.
-	awaitRawSteps(ctx, t, rec, "FulfillmentRequested v1", "OrderCanceled v1")
+	// Verify outbound broker delivery for async terminal events before stopping daemons.
+	awaitOrderIntegrationEvent(ctx, t, fulfilledCh, &orderingevents.FulfillmentRequested{}, happyID)
+	awaitOrderIntegrationEvent(ctx, t, canceledCh, &orderingevents.OrderCanceled{}, declinedID)
 
 	stopDaemons()
 	for range 3 {
@@ -372,31 +545,35 @@ func awaitOrderStatus(
 	}
 }
 
-func awaitRawSteps(ctx context.Context, t *testing.T, rec *choreo.Recorder, names ...string) {
+type orderScopedProto interface {
+	proto.Message
+	GetOrderId() string
+}
+
+func awaitOrderIntegrationEvent(
+	ctx context.Context,
+	t *testing.T,
+	ch <-chan *message.Message,
+	dst orderScopedProto,
+	wantOrderID string,
+) {
 	t.Helper()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
 
 	for {
-		raw := rec.RawNodes()
-		seen := make(map[string]bool, len(names))
-		for i := range raw {
-			seen[raw[i].Name] = true
-		}
-		allSeen := true
-		for _, name := range names {
-			if !seen[name] {
-				allSeen = false
-				break
-			}
-		}
-		if allSeen {
-			return
-		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("timed out waiting for choreography steps %v: %v", names, ctx.Err())
-		case <-ticker.C:
+			t.Fatalf("timed out waiting for %T for order %s: %v", dst, wantOrderID, ctx.Err())
+		case msg, ok := <-ch:
+			if !ok {
+				t.Fatalf("subscription closed while waiting for %T for order %s", dst, wantOrderID)
+			}
+			msg.Ack()
+			if err := proto.Unmarshal(msg.Payload, dst); err != nil {
+				t.Fatalf("unmarshal %T: %v", dst, err)
+			}
+			if dst.GetOrderId() == wantOrderID {
+				return
+			}
 		}
 	}
 }

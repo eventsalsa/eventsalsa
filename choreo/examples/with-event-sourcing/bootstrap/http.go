@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"eventsalsa.dev/choreo"
 	orderingcommands "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/commands"
 	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
 	"eventsalsa.dev/cqrs/command"
@@ -25,13 +24,14 @@ type addItemRequest struct {
 	Quantity  int64  `json:"quantity"`
 }
 
-func newHTTPHandler(rec *choreo.Recorder, cmds *command.Bus, qs *query.Bus) http.Handler {
+// NewHTTPHandler constructs the HTTP router exposing ordering command and query endpoints.
+func NewHTTPHandler(cmds *command.Bus, qs *query.Bus) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", handleCreateOrder(cmds))
 	mux.HandleFunc("POST /orders/{id}/items", handleAddOrderItem(cmds))
 	mux.HandleFunc("POST /orders/{id}/place", handlePlaceOrder(cmds))
 	mux.HandleFunc("GET /orders/{id}", handleGetOrder(qs))
-	return choreo.HTTPMiddleware(rec, "ordering", mux)
+	return mux
 }
 
 func handleCreateOrder(cmds *command.Bus) http.HandlerFunc {

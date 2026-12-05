@@ -7,22 +7,20 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
-	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 
-	"eventsalsa.dev/choreo"
 	orderingmessaging "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/messaging"
 	paymentsmessaging "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/messaging"
 	"eventsalsa.dev/cqrs/command"
 )
 
-const topicPoison = "eventsalsa.poison"
+// TopicPoison receives messages after permanent or exhausted handler failures.
+const TopicPoison = "eventsalsa.poison"
 
 // NewRouter constructs the shared Watermill Router with poison-queue dead-lettering,
-// bounded retries, panic recovery, and optional test-time choreography tracing.
+// bounded retries, and panic recovery.
 func NewRouter(
 	poisonPub message.Publisher,
 	logger watermill.LoggerAdapter,
-	rec *choreo.Recorder,
 ) (*message.Router, error) {
 	if logger == nil {
 		logger = watermill.NopLogger{}
@@ -34,7 +32,7 @@ func NewRouter(
 
 	poisonMW, err := middleware.PoisonQueueWithFilter(
 		poisonPub,
-		topicPoison,
+		TopicPoison,
 		func(err error) bool { return err != nil },
 	)
 	if err != nil {
@@ -57,22 +55,20 @@ func NewRouter(
 		retryMW.Middleware,
 		middleware.Recoverer,
 	)
-	if rec != nil {
-		router.AddMiddleware(traceRouterMiddleware(rec))
-	}
 	return router, nil
 }
 
-func registerMessagingRoutes(
+// RegisterMessagingRoutes attaches ordering and payments message routes to router.
+func RegisterMessagingRoutes(
 	router *message.Router,
-	pubsub *gochannel.GoChannel,
+	sub message.Subscriber,
 	orderingCmds *command.Bus,
 	paymentsCmds *command.Bus,
 ) error {
-	if regErr := orderingmessaging.RegisterRoutes(router, pubsub, orderingCmds); regErr != nil {
+	if regErr := orderingmessaging.RegisterRoutes(router, sub, orderingCmds); regErr != nil {
 		return regErr
 	}
-	return paymentsmessaging.RegisterRoutes(router, pubsub, paymentsCmds)
+	return paymentsmessaging.RegisterRoutes(router, sub, paymentsCmds)
 }
 
 func isPermanent(err error) bool {

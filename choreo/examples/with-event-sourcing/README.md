@@ -1,17 +1,17 @@
 # With Event Sourcing: Ordering + Payments + Choreography Tracing
 
-This example builds directly on the `eventsalsa/cqrs` [Iteration 5](../../../cqrs/examples/with-event-sourcing/iteration-5/) two-bounded-context architecture (`ordering` and `payments`) running on PostgreSQL (`store/postgres`, `snapshot/postgres`, `consumer`) and Watermill, and shows how `eventsalsa/choreo` captures full causal choreography graphs and PR diffs with **zero changes inside `internal/`**.
+This example builds directly on the `eventsalsa/cqrs` [Iteration 5](../../../cqrs/examples/with-event-sourcing/iteration-5/) Ordering + Payments architecture running on PostgreSQL (`store/postgres`, `snapshot/postgres`, `consumer`) and Watermill, demonstrating how `eventsalsa/choreo` attaches **strictly inside tests** without polluting `internal/`, `bootstrap/`, or `cmd/app/`.
 
-## What Stays Pure vs. What Attaches Tracing
+## Clean Boundary Between App Code and Test Tracing
 
-- **`internal/ordering/...` and `internal/payments/...`**: untouched production domain logic, deciders, policies, inline projections, consumer relays, and subscribers (`TestModuleIsolationBoundaries` enforces that `internal/` never imports `eventsalsa.dev/choreo`).
-- **[`bootstrap/choreo.go`](./bootstrap/choreo.go)**: attaches optional `bootstrap.WithRecorder(rec)` wiring at startup (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, `trace.WrapReactor(..., trace.WithReactorAsRelay())`, `choreo.HTTPMiddleware`) plus a compact Watermill publisher/router middleware forwarding `choreo.TraceState` across async broker topics.
-- **[`e2e_choreo_integration_test.go`](./e2e_choreo_integration_test.go)** & **[`cmd/app/main.go`](./cmd/app/main.go)**: exercise happy fulfillment, declined payment cancellation, and empty-order rejection flows over HTTP + PostgreSQL + Watermill, compile `choreography-trace.json`, compute a baseline-vs-head PR diff (`choreography-diff.json`, `choreography-diff.md`), and render interactive dark-mode HTML maps (`choreography-map.html`, `choreography-diff.html`).
+- **`internal/ordering/...` and `internal/payments/...`**: untouched production domain logic, deciders, policies, inline projections, consumer relays, and subscribers.
+- **[`bootstrap/`](./bootstrap/)** & **[`cmd/app/`](./cmd/app/)**: pure application composition and executable with **zero** `eventsalsa.dev/choreo` imports (`TestModuleIsolationBoundaries` asserts that neither `internal/` nor `bootstrap/` imports `choreo`). Clean DI helpers allow tests to wrap stores, inline projections, command buses, relays, routers, and HTTP handlers from the outside.
+- **[`choreo_bridge_test.go`](./choreo_bridge_test.go)** & **[`e2e_choreo_integration_test.go`](./e2e_choreo_integration_test.go)**: compose the traced app around `choreo.NewRecorder()`, forward `TraceState` across Watermill handlers, exercise happy fulfillment, declined payment cancellation, and empty-order rejection over HTTP + PostgreSQL + Watermill, verify outbound integration events, compile `choreography-trace.json`, compute a baseline-vs-head PR diff (`choreography-diff.json`, `choreography-diff.md`), and render offline dark-mode HTML maps (`choreography-map.html`, `choreography-diff.html`).
 - **[`artifacts/`](./artifacts/)**: pre-generated choreography snapshot, interactive HTML map, baseline-vs-head JSON/Markdown PR diff, and HTML diff map produced directly by the integration suite.
 
 ## Running
 
-Unit tests (including isolation boundaries and the Watermill bridge):
+Unit tests (including isolation boundaries and the Watermill test bridge):
 
 ```bash
 go test -race -count=1 ./with-event-sourcing/...
