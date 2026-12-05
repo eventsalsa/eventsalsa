@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.events.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events;events";
+
+// FulfillmentRequested is published once carrier dispatch begins.
+message FulfillmentRequested {
+  string order_id = 1;
+  string carrier = 2;
+}

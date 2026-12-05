@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package ordering.events.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events;events";
+
+// OrderPlaced is published once a draft order is finalized for payment collection.
+message OrderPlaced {
+  string order_id = 1;
+  string customer_id = 2;
+  int64 total_cents = 3;
+}

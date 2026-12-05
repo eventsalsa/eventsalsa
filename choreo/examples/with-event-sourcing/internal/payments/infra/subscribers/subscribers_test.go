@@ -1,0 +1,67 @@
+package subscribers_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/ThreeDotsLabs/watermill/message"
+	"google.golang.org/protobuf/proto"
+
+	orderingevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events"
+	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/domain"
+	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/subscribers"
+	"eventsalsa.dev/cqrs"
+)
+
+type dispatchedCommand struct {
+	cmd any
+	obs cqrs.Observability
+}
+
+func TestOrderPlacedSubscriberAppliesCollectionPolicyAndPreservesObservability(t *testing.T) {
+	t.Parallel()
+
+	var dispatched []dispatchedCommand
+	handler, err := subscribers.NewOrderPlacedSubscriber(func(ctx context.Context, cmd any) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		dispatched = append(dispatched, dispatchedCommand{cmd: cmd, obs: obs})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("NewOrderPlacedSubscriber: %v", err)
+	}
+
+	raw, err := proto.Marshal(&orderingevents.OrderPlaced{
+		OrderId:    "ord-100",
+		CustomerId: "cust-42",
+		TotalCents: 14900,
+	})
+	if err != nil {
+		t.Fatalf("marshal OrderPlaced: %v", err)
+	}
+	msg := message.NewMessage("evt-1", raw)
+	msg.Metadata.Set("event_id", "evt-1")
+	msg.Metadata.Set("trace_id", "tr-1")
+
+	if hErr := handler(msg); hErr != nil {
+		t.Fatalf("handler(OrderPlaced): %v", hErr)
+	}
+
+	if len(dispatched) != 1 || dispatched[0].cmd != (domain.CollectPayment{
+		OrderID:     "ord-100",
+		CustomerID:  "cust-42",
+		AmountCents: 14900,
+	}) {
+		t.Fatalf("dispatched = %+v", dispatched)
+	}
+	if dispatched[0].obs.TraceID != "tr-1" || dispatched[0].obs.CausationID != "evt-1" || dispatched[0].obs.CommandID != "" {
+		t.Fatalf("unexpected obs: %+v", dispatched[0].obs)
+	}
+
+	badProto := handler(message.NewMessage("bad", []byte{0xff}))
+	var perm interface{ IsPermanent() bool }
+	if !errors.Is(badProto, subscribers.ErrInvalidEvent) || !errors.As(badProto, &perm) || !perm.IsPermanent() {
+		t.Fatalf("badProto err = %v, want permanent ErrInvalidEvent", badProto)
+	}
+}

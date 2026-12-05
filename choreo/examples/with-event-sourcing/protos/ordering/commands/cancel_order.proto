@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/commands;commands";
+
+// CancelOrder cancels a placed order with an explicit business reason.
+message CancelOrder {
+  string order_id = 1;
+  string reason = 2;
+}
