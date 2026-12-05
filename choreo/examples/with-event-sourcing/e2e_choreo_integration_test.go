@@ -219,7 +219,7 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 			if dropped[n.ID] {
 				continue
 			}
-			if n.FlowKey == "empty-order-rejected" ||
+			if (n.FlowKey == "empty-order-rejected" && n.Name == "PlaceOrder") ||
 				n.Name == "FulfillmentPolicy" ||
 				n.Name == "RequestFulfillment" ||
 				n.Name == "FulfillmentRequested" ||

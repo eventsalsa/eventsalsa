@@ -445,6 +445,7 @@
     <div class="controls">
       <input id="search-box" class="search-input" type="search" placeholder="Search commands, events, BCs..." />
       <button id="toggleDir" type="button">Direction: TB</button>
+      <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
       <button id="fitBtn" type="button">Fit View</button>
       <button id="resetBtn" type="button">All Flows</button>
       <button id="exportPngBtn" type="button">Export PNG</button>
@@ -471,11 +472,14 @@
       <div class="flow-top">
         <div class="flow-header">
           <h2 id="flow-heading">Public Intention Flows</h2>
-          <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
-          <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: On</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="toggleFlowGrouping" type="button" class="is-active" title="Collapse repeated test runs by unique root entrypoint, or inspect each test trace individually">Flows: Unique</button>
+            <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
+            <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: On</button>
+          </div>
         </div>
         <p id="flow-subtitle" class="flow-subtitle">
-          Flows start at <strong>public commands</strong> entering a Bounded Context. Internal reactions, ACLs, and read models follow downstream.
+          Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.
         </p>
       </div>
       <div id="flowList" class="flow-list"></div>
@@ -515,7 +519,10 @@
     contractBoundary: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Crect%20x%3D%2210%22%20y%3D%2214%22%20width%3D%2264%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23fbbf24%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%2F%3E%3Cpath%20d%3D%22M12%2017%20L42%2036%20L72%2017%22%20fill%3D%22none%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M13%2047%20L31%2032%20M71%2047%20L53%2032%22%20fill%3D%22none%22%20stroke%3D%22%23d97706%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2242%22%20cy%3D%2236%22%20r%3D%226%22%20fill%3D%22%23fef3c7%22%20stroke%3D%22%2392400e%22%20stroke-width%3D%221.8%22%2F%3E%3Cpath%20d%3D%22M39.5%2036%20L41.5%2038%20L45%2034%22%20fill%3D%22none%22%20stroke%3D%22%2378350f%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"
   };
 
+  const GRID_SIZE = 24;
   let rankDir = "TB";
+  let snapToGrid = true;
+  let flowGrouping = "unique";
   let flowMode = "isolate";
   let touchedOnly = isDiff;
   let selectedFlowTraceId = "ALL";
@@ -644,14 +651,201 @@
     });
   }
 
-  function computeFlowMeta() {
-    const nodeById = new Map(rawNodes.map((n) => [n.id, n]));
-    const childrenByFrom = new Map();
+  function mergeDiffStatuses(statuses) {
+    const uniq = Array.from(new Set(statuses.map((s) => s || "unchanged")));
+    if (uniq.length === 1) return uniq[0];
+    return "changed";
+  }
+
+  function buildUniqueRootDataset() {
+    const rawById = new Map(rawNodes.map((n) => [n.id, n]));
+    const flowByTrace = new Map(rawFlows.map((f) => [f.traceId, f]));
+    const rootKeyForFlow = (f) => {
+      if (!f) return "root:unknown";
+      const anchor = rawById.get(f.anchorNodeId);
+      const ep = getEntrypoint(anchor) || "";
+      return "root:" + [f.bc || "", f.kind || "", f.name || "", ep].join("|");
+    };
+
+    const sibCount = new Map();
+    const sibOrdinal = new Map();
+    for (const n of rawNodes) {
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|");
+      const sibKey = (n.traceId || "") + "|" + (n.parentId || "") + "|" + seg;
+      const ord = (sibCount.get(sibKey) || 0) + 1;
+      sibCount.set(sibKey, ord);
+      sibOrdinal.set(n.id, ord);
+    }
+
+    const archIdCache = new Map();
+    const archIdForNode = (n) => {
+      if (archIdCache.has(n.id)) return archIdCache.get(n.id);
+      const f = flowByTrace.get(n.traceId);
+      const rootKey = f ? rootKeyForFlow(f) : ("root:" + (n.traceId || n.id));
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|") + "#" + (sibOrdinal.get(n.id) || 1);
+      let res;
+      if (!n.parentId || !rawById.has(n.parentId) || (f && n.id === f.anchorNodeId)) {
+        res = rootKey + "::" + seg;
+      } else {
+        res = archIdForNode(rawById.get(n.parentId)) + "/" + seg;
+      }
+      archIdCache.set(n.id, res);
+      return res;
+    };
+
+    const groupedNodes = new Map();
+    const nodeOrder = [];
+    for (const n of rawNodes) {
+      const aid = archIdForNode(n);
+      if (!groupedNodes.has(aid)) {
+        groupedNodes.set(aid, []);
+        nodeOrder.push(aid);
+      }
+      groupedNodes.get(aid).push(n);
+    }
+
+    const nodes = nodeOrder.map((aid) => {
+      const list = groupedNodes.get(aid);
+      const first = list[0];
+      const f = flowByTrace.get(first.traceId);
+      const rootKey = f ? rootKeyForFlow(f) : ("root:" + (first.traceId || first.id));
+      const parentRaw = first.parentId ? rawById.get(first.parentId) : null;
+      const archParent = parentRaw && !(f && first.id === f.anchorNodeId) ? archIdForNode(parentRaw) : "";
+
+      const flowKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
+      const rejectionErrors = Array.from(new Set(list.map((x) => x.error).filter(Boolean)));
+      const allRejected = list.every((x) => x.outcome === "rejected");
+      const anyRejected = list.some((x) => x.outcome === "rejected");
+      const status = mergeDiffStatuses(list.map((x) => x.status));
+
+      const changedFields = [];
+      const seenChange = new Set();
+      for (const x of list) {
+        if (!Array.isArray(x.changedFields)) continue;
+        for (const cf of x.changedFields) {
+          const key = [cf.field, cf.before, cf.after].join("|");
+          if (!seenChange.has(key)) {
+            seenChange.add(key);
+            changedFields.push(cf);
+          }
+        }
+      }
+      if (isDiff && anyRejected && list.some((x) => x.outcome === "rejected" && x.status === "added") && list.some((x) => x.status === "unchanged")) {
+        for (const errMsg of rejectionErrors) {
+          const key = "rejectedBranch|(none)|" + errMsg;
+          if (!seenChange.has(key)) {
+            seenChange.add(key);
+            changedFields.push({ field: "rejectedBranch", before: "(none)", after: errMsg });
+          }
+        }
+      }
+
+      return {
+        ...first,
+        id: aid,
+        parentId: archParent,
+        traceId: rootKey,
+        flowKey: flowKeys.length <= 1 ? (flowKeys[0] || first.flowKey || "") : (flowKeys.length + " scenarios (" + flowKeys.join(", ") + ")"),
+        outcome: allRejected ? "rejected" : "succeeded",
+        hasRejectedBranch: !allRejected && anyRejected,
+        rejectionErrors: rejectionErrors,
+        error: rejectionErrors.join("; "),
+        status: status,
+        changedFields: changedFields,
+        runCount: list.length
+      };
+    });
+
+    const edgeBuckets = new Map();
+    const edgeOrder = [];
     for (const e of rawEdges) {
+      const s = rawById.get(e.from);
+      const d = rawById.get(e.to);
+      if (!s || !d) continue;
+      const fromId = archIdForNode(s);
+      const toId = archIdForNode(d);
+      if (fromId === toId) continue;
+      const key = fromId + "->" + toId;
+      if (!edgeBuckets.has(key)) {
+        edgeBuckets.set(key, []);
+        edgeOrder.push(key);
+      }
+      edgeBuckets.get(key).push({ from: fromId, to: toId, traceId: rootKeyForFlow(flowByTrace.get(s.traceId)), status: e.status || "unchanged" });
+    }
+    const edges = edgeOrder.map((key) => {
+      const list = edgeBuckets.get(key);
+      return {
+        from: list[0].from,
+        to: list[0].to,
+        traceId: list[0].traceId,
+        status: mergeDiffStatuses(list.map((x) => x.status))
+      };
+    });
+
+    const flowBuckets = new Map();
+    const flowOrder = [];
+    for (const f of rawFlows) {
+      const rk = rootKeyForFlow(f);
+      if (!flowBuckets.has(rk)) {
+        flowBuckets.set(rk, []);
+        flowOrder.push(rk);
+      }
+      flowBuckets.get(rk).push(f);
+    }
+
+    const flows = flowOrder.map((rk) => {
+      const list = flowBuckets.get(rk);
+      const first = list[0];
+      const fNodes = nodes.filter((n) => n.traceId === rk);
+      let added = 0, removed = 0, changed = 0, unchanged = 0;
+      for (const fn of fNodes) {
+        if (fn.status === "added") added++;
+        else if (fn.status === "removed") removed++;
+        else if (fn.status === "changed") changed++;
+        else unchanged++;
+      }
+      const allAdd = added > 0 && removed === 0 && changed === 0 && unchanged === 0;
+      const allRem = removed > 0 && added === 0 && changed === 0 && unchanged === 0;
+      const flowStatus = (added + removed + changed === 0) ? "unchanged" : (allAdd ? "added" : (allRem ? "removed" : "changed"));
+      const anchorRaw = rawById.get(first.anchorNodeId);
+      const allRej = list.every((x) => x.outcome === "rejected");
+      const anyRej = list.some((x) => x.outcome === "rejected");
+      const scenarioKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
+      return {
+        ...first,
+        traceId: rk,
+        anchorNodeId: anchorRaw ? archIdForNode(anchorRaw) : (fNodes[0] ? fNodes[0].id : first.anchorNodeId),
+        flowKey: scenarioKeys.length <= 1 ? (scenarioKeys[0] || first.bc) : (list.length + " test runs"),
+        outcome: allRej ? "rejected" : "succeeded",
+        hasRejectedBranch: !allRej && anyRej,
+        runCount: list.length,
+        status: isDiff ? flowStatus : first.status,
+        added,
+        removed,
+        changed,
+        unchanged
+      };
+    });
+
+    return { nodes, edges, flows };
+  }
+
+  function getActiveDataset() {
+    if (flowGrouping === "per-test") {
+      return { nodes: rawNodes, edges: rawEdges, flows: rawFlows };
+    }
+    return buildUniqueRootDataset();
+  }
+
+  function computeFlowMeta() {
+    const ds = getActiveDataset();
+    const nodeById = new Map(ds.nodes.map((n) => [n.id, n]));
+    const childrenByFrom = new Map();
+    for (const e of ds.edges) {
       if (!childrenByFrom.has(e.from)) childrenByFrom.set(e.from, []);
       childrenByFrom.get(e.from).push(e.to);
     }
-    return rawFlows.map((f) => {
+    return ds.flows.map((f) => {
       const anchor = nodeById.get(f.anchorNodeId);
       const visited = new Set();
       const bcs = [];
@@ -685,6 +879,7 @@
   }
 
   function renderFlowBrowser() {
+    const ds = getActiveDataset();
     const container = document.getElementById("flowList");
     const footer = document.getElementById("flowFooter");
     const metas = computeFlowMeta();
@@ -696,7 +891,7 @@
     for (const m of visibleMetas) {
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
-      const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
+      const dotClass = (f.outcome === "rejected" || f.hasRejectedBranch) ? "flow-dot is-rejected" : "flow-dot";
       const epHTML = m.entrypoint
         ? '<span class="flow-endpoint">' + escapeHtml(m.entrypoint) + '</span>'
         : "";
@@ -712,9 +907,12 @@
           '<div class="flow-counts"><span>+' + (f.added || 0) + '</span><span>~' + (f.changed || 0) + '</span><span>-' + (f.removed || 0) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
           '</button>';
       } else {
-        const rightTag = f.outcome === "rejected"
-          ? '<span class="flow-rejected">rejected</span>'
-          : '<span class="flow-steps">' + m.stepCount + ' steps</span>';
+        let rightTag = '<span class="flow-steps">' + m.stepCount + ' steps</span>';
+        if (f.outcome === "rejected") {
+          rightTag = '<span class="flow-rejected">rejected</span>';
+        } else if (f.hasRejectedBranch) {
+          rightTag = '<span class="flow-rejected">incl. rejected</span>';
+        }
         html +=
           '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
           '<div class="flow-title-row">' +
@@ -727,22 +925,38 @@
       }
     }
 
+    let sumAdd = 0, sumChg = 0, sumRem = 0;
+    for (const n of ds.nodes) {
+      if (n.status === "added") sumAdd++;
+      else if (n.status === "changed") sumChg++;
+      else if (n.status === "removed") sumRem++;
+    }
+
     const footerHtml = isDiff
       ? (
         '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
         '<div class="flow-title-row"><span class="flow-name">All Flows (Full Diff)</span></div>' +
-        '<div class="flow-counts"><span>+' + diff.summary.addedNodes + '</span><span>~' + diff.summary.changedNodes + '</span><span>-' + diff.summary.removedNodes + '</span></div>' +
+        '<div class="flow-counts"><span>+' + sumAdd + '</span><span>~' + sumChg + '</span><span>-' + sumRem + '</span></div>' +
         '</button>'
       )
       : (
         '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
         '<div class="flow-title-row"><span class="flow-name">All Flows (Full Map)</span></div>' +
-        '<div class="flow-meta"><span>' + metas.length + ' public intentions</span><span>Full choreography</span></div>' +
+        '<div class="flow-meta"><span>' + metas.length + (flowGrouping === "unique" ? ' unique roots' : ' test traces') + '</span><span>Full choreography</span></div>' +
         '</button>'
       );
 
     container.innerHTML = html;
     footer.innerHTML = footerHtml;
+    if (!isDiff) {
+      const bcsCount = new Set(ds.nodes.map((n) => n.bc).filter(Boolean)).size;
+      const subEl = document.getElementById("subtitle");
+      if (subEl) {
+        subEl.textContent = flowGrouping === "unique"
+          ? (metas.length + " unique public flows (" + rawFlows.length + " test runs) · " + bcsCount + " bounded contexts")
+          : (metas.length + " tested flow runs · " + bcsCount + " bounded contexts");
+      }
+    }
     document.querySelectorAll(".flow-browser [data-flow-trace]").forEach((btn) => {
       btn.addEventListener("click", () => {
         selectedFlowTraceId = btn.getAttribute("data-flow-trace") || "ALL";
@@ -760,7 +974,8 @@
     if (!cy) return;
     cy.elements().removeClass("highlighted dimmed");
     if (selectedFlowTraceId === "ALL") return;
-    const f = rawFlows.find((item) => item.traceId === selectedFlowTraceId);
+    const ds = getActiveDataset();
+    const f = ds.flows.find((item) => item.traceId === selectedFlowTraceId);
     if (!f) return;
     const matched = cy.nodes().filter((n) => n.data("traceId") === selectedFlowTraceId);
     const parents = matched.parents();
@@ -771,7 +986,8 @@
   }
 
   function buildElements() {
-    const flowNodes = rawNodes.filter((n) => {
+    const ds = getActiveDataset();
+    const flowNodes = ds.nodes.filter((n) => {
       if (selectedFlowTraceId !== "ALL" && (isDiff || flowMode === "isolate")) {
         if (n.traceId !== selectedFlowTraceId) return false;
       }
@@ -782,16 +998,8 @@
     });
 
     const nodeById = new Map(flowNodes.map((n) => [n.id, n]));
-    const fullById = new Map(rawNodes.map((n) => [n.id, n]));
     const childrenAll = new Map();
-    for (const e of rawEdges) {
-      if (isDiff && touchedOnly) {
-        const s = fullById.get(e.from);
-        const d = fullById.get(e.to);
-        if (!s || !d || ((!s.status || s.status === "unchanged") && (!d.status || d.status === "unchanged") && (!e.status || e.status === "unchanged"))) {
-          continue;
-        }
-      }
+    for (const e of ds.edges) {
       if (!childrenAll.has(e.from)) childrenAll.set(e.from, []);
       childrenAll.get(e.from).push(e);
     }
@@ -1256,16 +1464,22 @@
     ];
   }
 
-  function nearestPointAndAnchor(pos, box) {
+  function nearestPointAndAnchor(pos, box, useGrid) {
     const w = Math.max(1, box.x2 - box.x1);
     const h = Math.max(1, box.y2 - box.y1);
     const clampedX = Math.max(box.x1, Math.min(box.x2, pos.x));
     const clampedY = Math.max(box.y1, Math.min(box.y2, pos.y));
+    const gridX = useGrid
+      ? Math.max(box.x1, Math.min(box.x2, Math.round(clampedX / GRID_SIZE) * GRID_SIZE))
+      : clampedX;
+    const gridY = useGrid
+      ? Math.max(box.y1, Math.min(box.y2, Math.round(clampedY / GRID_SIZE) * GRID_SIZE))
+      : clampedY;
     const candidates = [
-      { wall: "top", x: clampedX, y: box.y1, t: (clampedX - box.x1) / w },
-      { wall: "bottom", x: clampedX, y: box.y2, t: (clampedX - box.x1) / w },
-      { wall: "left", x: box.x1, y: clampedY, t: (clampedY - box.y1) / h },
-      { wall: "right", x: box.x2, y: clampedY, t: (clampedY - box.y1) / h }
+      { wall: "top", x: gridX, y: box.y1, t: (gridX - box.x1) / w },
+      { wall: "bottom", x: gridX, y: box.y2, t: (gridX - box.x1) / w },
+      { wall: "left", x: box.x1, y: gridY, t: (gridY - box.y1) / h },
+      { wall: "right", x: box.x2, y: gridY, t: (gridY - box.y1) / h }
     ];
     let best = candidates[0];
     let bestDist = Infinity;
@@ -1281,14 +1495,18 @@
     return best;
   }
 
-  function pointForWallAnchor(anchor, box) {
+  function pointForWallAnchor(anchor, box, useGrid) {
     const w = Math.max(1, box.x2 - box.x1);
     const h = Math.max(1, box.y2 - box.y1);
     const t = Math.max(0, Math.min(1, anchor.t));
-    if (anchor.wall === "top") return { x: box.x1 + t * w, y: box.y1 };
-    if (anchor.wall === "bottom") return { x: box.x1 + t * w, y: box.y2 };
-    if (anchor.wall === "left") return { x: box.x1, y: box.y1 + t * h };
-    return { x: box.x2, y: box.y1 + t * h };
+    if (anchor.wall === "top" || anchor.wall === "bottom") {
+      let x = box.x1 + t * w;
+      if (useGrid) x = Math.max(box.x1, Math.min(box.x2, Math.round(x / GRID_SIZE) * GRID_SIZE));
+      return { x, y: anchor.wall === "top" ? box.y1 : box.y2 };
+    }
+    let y = box.y1 + t * h;
+    if (useGrid) y = Math.max(box.y1, Math.min(box.y2, Math.round(y / GRID_SIZE) * GRID_SIZE));
+    return { x: anchor.wall === "left" ? box.x1 : box.x2, y };
   }
 
   function applyAclLabelSide(aclNode, wall) {
@@ -1305,17 +1523,42 @@
     return vk === "outbound-acl" || vk === "inbound-acl";
   }
 
+  function snapPointToGrid(p) {
+    return {
+      x: Math.round(p.x / GRID_SIZE) * GRID_SIZE,
+      y: Math.round(p.y / GRID_SIZE) * GRID_SIZE
+    };
+  }
+
+  function snapFreeNodesToGrid() {
+    if (!cy || !snapToGrid) return;
+    syncingBoundaries = true;
+    try {
+      cy.nodes().forEach((n) => {
+        const vk = n.data("visualKind");
+        if (vk === "bc-group" || isPerimeterBoundaryNode(n)) return;
+        n.position(snapPointToGrid(n.position()));
+      });
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
   function positionFloatingIntegrationEvents() {
     if (!cy) return;
+    const placePoint = (p) => (snapToGrid ? snapPointToGrid(p) : p);
     cy.nodes('[visualKind = "contract-boundary"]').forEach((cNode) => {
-      if (cNode.scratch("_manualMoved")) return;
+      if (cNode.scratch("_manualMoved")) {
+        if (snapToGrid) cNode.position(snapPointToGrid(cNode.position()));
+        return;
+      }
       const incomers = cNode.incomers('node[visualKind != "bc-group"]');
       const outgoers = cNode.outgoers('node[visualKind != "bc-group"]');
 
       if (incomers.length >= 1 && outgoers.length >= 1) {
         const p1 = incomers[0].position();
         const p2 = outgoers[0].position();
-        cNode.position({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+        cNode.position(placePoint({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }));
         return;
       }
 
@@ -1331,10 +1574,10 @@
           }
         }
         const wall = anchor ? anchor.wall : "right";
-        if (wall === "left") cNode.position({ x: srcPos.x - 165, y: srcPos.y });
-        else if (wall === "top") cNode.position({ x: srcPos.x, y: srcPos.y - 120 });
-        else if (wall === "bottom") cNode.position({ x: srcPos.x, y: srcPos.y + 120 });
-        else cNode.position({ x: srcPos.x + 165, y: srcPos.y });
+        if (wall === "left") cNode.position(placePoint({ x: srcPos.x - 165, y: srcPos.y }));
+        else if (wall === "top") cNode.position(placePoint({ x: srcPos.x, y: srcPos.y - 120 }));
+        else if (wall === "bottom") cNode.position(placePoint({ x: srcPos.x, y: srcPos.y + 120 }));
+        else cNode.position(placePoint({ x: srcPos.x + 165, y: srcPos.y }));
       }
     });
   }
@@ -1463,14 +1706,15 @@
         const box = bcBoxes.get(bc);
         if (!box) return;
         const choice = chooseInitialWallAndT(aclNode, bc, box, bcBoxes);
-        const pt = pointForWallAnchor(choice, box);
-        aclNode.position(pt);
-        aclNode.scratch("_wallAnchor", choice);
-        applyAclLabelSide(aclNode, choice.wall);
+        const pt = pointForWallAnchor(choice, box, snapToGrid);
+        const aligned = nearestPointAndAnchor(pt, box, snapToGrid);
+        aclNode.position({ x: aligned.x, y: aligned.y });
+        aclNode.scratch("_wallAnchor", { wall: aligned.wall, t: aligned.t });
+        applyAclLabelSide(aclNode, aligned.wall);
 
-        const wallKey = bc + ":" + choice.wall;
+        const wallKey = bc + ":" + aligned.wall;
         if (!byWall.has(wallKey)) byWall.set(wallKey, []);
-        byWall.get(wallKey).push({ node: aclNode, box: box, wall: choice.wall, t: choice.t });
+        byWall.get(wallKey).push({ node: aclNode, box: box, wall: aligned.wall, t: aligned.t });
       });
 
       // Keep multiple boundary nodes on the same BC edge cleanly spaced apart without crowding corners.
@@ -1495,9 +1739,10 @@
           }
         }
         for (const item of items) {
-          const anchor = { wall: item.wall, t: item.t };
-          item.node.scratch("_wallAnchor", anchor);
-          item.node.position(pointForWallAnchor(anchor, item.box));
+          const pt = pointForWallAnchor({ wall: item.wall, t: item.t }, item.box, snapToGrid);
+          const aligned = nearestPointAndAnchor(pt, item.box, snapToGrid);
+          item.node.scratch("_wallAnchor", { wall: aligned.wall, t: aligned.t });
+          item.node.position({ x: aligned.x, y: aligned.y });
         }
       });
 
@@ -1517,11 +1762,12 @@
       cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bcName).forEach((aclNode) => {
         let anchor = aclNode.scratch("_wallAnchor");
         if (!anchor) {
-          const snapped = nearestPointAndAnchor(aclNode.position(), box);
+          const snapped = nearestPointAndAnchor(aclNode.position(), box, snapToGrid);
           anchor = { wall: snapped.wall, t: snapped.t };
           aclNode.scratch("_wallAnchor", anchor);
         }
-        aclNode.position(pointForWallAnchor(anchor, box));
+        const pt = pointForWallAnchor(anchor, box, snapToGrid);
+        aclNode.position(pt);
         applyAclLabelSide(aclNode, anchor.wall);
       });
       positionFloatingIntegrationEvents();
@@ -1530,17 +1776,51 @@
     }
   }
 
+  function isParentGroupGrabbed(node) {
+    return node.ancestors('[visualKind = "bc-group"]').some((p) => p.grabbed());
+  }
+
   function attachBoundaryStickyListeners() {
     if (!cy) return;
 
-    // Sliding an ACL manually keeps it glued along the 4 edges of its owning BC box.
+    // Accumulate true un-snapped cursor travel from grab so grid/perimeter snapping never drops small incremental mouse moves.
+    cy.on("grab", "node", (evt) => {
+      const node = evt.target;
+      const p = node.position();
+      node.scratch("_rawDragPos", { x: p.x, y: p.y });
+      node.scratch("_lastWrittenPos", { x: p.x, y: p.y });
+    });
+
     cy.on("drag", "node", (evt) => {
       if (syncingBoundaries) return;
       const node = evt.target;
-      if (node.data("visualKind") === "contract-boundary") {
+      const vk = node.data("visualKind");
+      if (vk !== "bc-group" && isParentGroupGrabbed(node)) return;
+
+      const cur = node.position();
+      const prev = node.scratch("_lastWrittenPos") || cur;
+      const raw = node.scratch("_rawDragPos") || { x: cur.x, y: cur.y };
+      raw.x += cur.x - prev.x;
+      raw.y += cur.y - prev.y;
+      node.scratch("_rawDragPos", raw);
+
+      if (vk === "contract-boundary") {
         node.scratch("_manualMoved", true);
+        if (snapToGrid) {
+          const snapped = snapPointToGrid(raw);
+          syncingBoundaries = true;
+          try {
+            node.position(snapped);
+          } finally {
+            syncingBoundaries = false;
+          }
+          node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
+        } else {
+          node.scratch("_lastWrittenPos", { x: cur.x, y: cur.y });
+        }
         return;
       }
+
       if (isPerimeterBoundaryNode(node)) {
         const bcName = node.data("bc");
         const bcNode = cy.getElementById("bc:" + bcName);
@@ -1548,8 +1828,9 @@
         syncingBoundaries = true;
         try {
           const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
-          const snapped = nearestPointAndAnchor(node.position(), box);
+          const snapped = nearestPointAndAnchor(raw, box, snapToGrid);
           node.position({ x: snapped.x, y: snapped.y });
+          node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
           node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
           applyAclLabelSide(node, snapped.wall);
           positionFloatingIntegrationEvents();
@@ -1557,6 +1838,84 @@
           syncingBoundaries = false;
         }
         return;
+      }
+
+      if (snapToGrid && vk !== "bc-group") {
+        const snapped = snapPointToGrid(raw);
+        syncingBoundaries = true;
+        try {
+          node.position(snapped);
+        } finally {
+          syncingBoundaries = false;
+        }
+        node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
+        const bcName = node.data("bc");
+        if (bcName) syncAttachedAclsForBc(bcName);
+        return;
+      }
+
+      node.scratch("_lastWrittenPos", { x: cur.x, y: cur.y });
+    });
+
+    cy.on("free", "node", (evt) => {
+      const node = evt.target;
+      const vk = node.data("visualKind");
+      node.removeScratch("_rawDragPos");
+      node.removeScratch("_lastWrittenPos");
+
+      if (vk === "bc-group") {
+        if (!syncingBoundaries && snapToGrid) {
+          const children = node.children();
+          if (children.length > 0) {
+            const firstPos = children[0].position();
+            const snappedFirst = snapPointToGrid(firstPos);
+            const dx = snappedFirst.x - firstPos.x;
+            const dy = snappedFirst.y - firstPos.y;
+            if (dx !== 0 || dy !== 0) {
+              syncingBoundaries = true;
+              try {
+                children.forEach((child) => {
+                  const p = child.position();
+                  child.position({ x: p.x + dx, y: p.y + dy });
+                });
+              } finally {
+                syncingBoundaries = false;
+              }
+            }
+          }
+          syncAttachedAclsForBc(node.data("bc"));
+        }
+        return;
+      }
+
+      if (isParentGroupGrabbed(node) || syncingBoundaries || !snapToGrid) return;
+      if (isPerimeterBoundaryNode(node)) {
+        const bcNode = cy.getElementById("bc:" + node.data("bc"));
+        if (bcNode && bcNode.length > 0) {
+          syncingBoundaries = true;
+          try {
+            const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const snapped = nearestPointAndAnchor(node.position(), box, true);
+            node.position({ x: snapped.x, y: snapped.y });
+            node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
+            applyAclLabelSide(node, snapped.wall);
+            positionFloatingIntegrationEvents();
+          } finally {
+            syncingBoundaries = false;
+          }
+        }
+        return;
+      }
+      const snapped = snapPointToGrid(node.position());
+      syncingBoundaries = true;
+      try {
+        node.position(snapped);
+      } finally {
+        syncingBoundaries = false;
+      }
+      if (vk !== "contract-boundary") {
+        const bcName = node.data("bc");
+        if (bcName) syncAttachedAclsForBc(bcName);
       }
     });
 
@@ -1583,6 +1942,7 @@
     });
     layout.on("layoutstop", () => {
       separateOverlappingBcBoxes();
+      snapFreeNodesToGrid();
       snapAclsToBoundaries();
       cy.fit(undefined, 36);
     });
@@ -1634,6 +1994,9 @@
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
     if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
     if (raw.error) html += '<div class="k">Error</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.error) + '</div>';
+    if (raw.hasRejectedBranch && Array.isArray(raw.rejectionErrors) && raw.rejectionErrors.length > 0 && !raw.error) {
+      html += '<div class="k">Rejections</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
+    }
     for (const [k, v] of Object.entries(raw.metadata || {})) {
       if (k === "entrypoint") continue;
       html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
@@ -1718,6 +2081,28 @@
     rankDir = rankDir === "TB" ? "LR" : "TB";
     e.currentTarget.textContent = "Direction: " + rankDir;
     runLayout();
+  });
+
+  document.getElementById("toggleSnapGrid").addEventListener("click", (e) => {
+    snapToGrid = !snapToGrid;
+    e.currentTarget.classList.toggle("is-active", snapToGrid);
+    e.currentTarget.textContent = "Snap Grid: " + (snapToGrid ? "On" : "Off");
+    if (snapToGrid && cy) {
+      snapFreeNodesToGrid();
+      cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
+    }
+  });
+
+  document.getElementById("toggleFlowGrouping").addEventListener("click", (e) => {
+    flowGrouping = flowGrouping === "unique" ? "per-test" : "unique";
+    e.currentTarget.classList.toggle("is-active", flowGrouping === "unique");
+    e.currentTarget.textContent = "Flows: " + (flowGrouping === "unique" ? "Unique" : "Per Test");
+    document.getElementById("flow-subtitle").innerHTML = flowGrouping === "unique"
+      ? 'Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
+      : 'Showing each individual test trace separately across scenario runs.';
+    selectedFlowTraceId = "ALL";
+    renderFlowBrowser();
+    renderGraph();
   });
 
   document.getElementById("toggleFlowMode").addEventListener("click", (e) => {

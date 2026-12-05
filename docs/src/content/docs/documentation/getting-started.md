@@ -579,6 +579,6 @@ Once the first flow makes sense, the next useful chapters are:
 - [Encryption](../components/encryption/) before sensitive payload data starts becoming a liability
 - [CQRS](../components/cqrs/) for write commands (`cqrs/command`), typed reads (`cqrs/query`), observability propagation, and persistence adapters
 - [Spectest](../components/spectest/) for sub-millisecond in-memory `Given / When / Then` domain specification tests
-- [Choreo](../components/choreo/) for visualizing multi-context event choreography and reviewing PR flow diffs from integration tests
+- [Choreography](../components/choreo/) for visualizing multi-context event choreography and reviewing PR flow diffs from integration tests
 
 That sequence tends to match how real systems grow: first get the write model right, then scale the read side, then harden the event payload story before it becomes painful to change.
