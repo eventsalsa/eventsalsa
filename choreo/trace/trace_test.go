@@ -159,12 +159,15 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	if len(snap.Nodes) != 4 {
+	if len(snap.Nodes) != 3 {
 		b, marshalErr := json.MarshalIndent(snap, "", "  ")
 		if marshalErr != nil {
-			t.Fatalf("expected 4 nodes, got %d (marshal err: %v)", len(snap.Nodes), marshalErr)
+			t.Fatalf("expected 3 nodes, got %d (marshal err: %v)", len(snap.Nodes), marshalErr)
 		}
-		t.Fatalf("expected 4 nodes (endpoint, command, event, projection), got %d:\n%s", len(snap.Nodes), b)
+		t.Fatalf("expected 3 nodes (command, event, projection), got %d:\n%s", len(snap.Nodes), b)
+	}
+	if snap.Nodes[0].Metadata["entrypoint"] != "POST /orders/{id}" {
+		t.Fatalf("expected HTTP entrypoint metadata on command, got %+v", snap.Nodes[0].Metadata)
 	}
 }
 

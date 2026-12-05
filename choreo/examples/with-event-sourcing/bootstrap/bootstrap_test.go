@@ -325,7 +325,21 @@ func TestWatermillChoreoBridgePropagatesTraceMetadataAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	if len(snap.Nodes) != 3 {
-		t.Fatalf("expected 3 nodes (event -> integration-event -> policy), got %+v", snap.Nodes)
+	if len(snap.Nodes) != 4 {
+		t.Fatalf("expected 4 nodes (event -> outbound-acl -> inbound-acl -> policy), got %+v", snap.Nodes)
+	}
+	var sawOutbound, sawInbound bool
+	for _, n := range snap.Nodes {
+		switch n.BoundaryRole {
+		case choreo.BoundaryOutboundACL:
+			sawOutbound = true
+		case choreo.BoundaryInboundACL:
+			sawInbound = true
+		case choreo.BoundaryIntegrationEvent:
+		default:
+		}
+	}
+	if !sawOutbound || !sawInbound {
+		t.Fatalf("expected both outbound-acl and inbound-acl nodes, got %+v", snap.Nodes)
 	}
 }

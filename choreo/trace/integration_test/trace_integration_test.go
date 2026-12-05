@@ -259,7 +259,6 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 		t.Fatalf("rec.Compile: %v", err)
 	}
 	wantNames := map[string]bool{
-		"POST /orders/{id}":  false,
 		"placeCmd":           false,
 		"OrderPlaced":        false,
 		"AutoConfirmReactor": false,

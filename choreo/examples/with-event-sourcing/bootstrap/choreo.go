@@ -46,6 +46,12 @@ func wrapWatermillPublisher(rec *choreo.Recorder, bc string, pub message.Publish
 	return &tracePublisher{rec: rec, inner: pub, bc: bc}
 }
 
+type boundarySpec struct {
+	role    choreo.BoundaryRole
+	name    string
+	mapping string
+}
+
 func (p *tracePublisher) Publish(topic string, messages ...*message.Message) error {
 	for _, msg := range messages {
 		if msg == nil {
@@ -55,12 +61,13 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 		if _, ok := choreo.TraceStateFromContext(ctx); !ok {
 			continue
 		}
-		if name, isContract := outboundIntegrationName(topic); isContract {
+		if spec, isContract := outboundBoundarySpec(topic); isContract {
 			ctx, _ = p.rec.BoundedContext(p.bc).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
-				BoundaryRole: choreo.BoundaryIntegrationEvent,
-				Name:         name,
+				BoundaryRole: spec.role,
+				Name:         spec.name,
 				Contract:     topic,
+				Mapping:      spec.mapping,
 			})
 		}
 		injectTraceMetadata(ctx, msg)
@@ -72,22 +79,46 @@ func (p *tracePublisher) Close() error {
 	return p.inner.Close()
 }
 
-func outboundIntegrationName(topic string) (string, bool) {
+func outboundBoundarySpec(topic string) (boundarySpec, bool) {
 	switch topic {
 	case orderingevents.OrderPlacedTopic:
-		return "OrderPlaced v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryOutboundACL,
+			name:    "OrderPlaced v1",
+			mapping: "domain.OrderPlaced -> ordering.integration.order_placed.v1 (Protobuf)",
+		}, true
 	case orderingevents.OrderConfirmedTopic:
-		return "OrderConfirmed v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryIntegrationEvent,
+			name:    "OrderConfirmed v1",
+			mapping: "domain.OrderConfirmed -> ordering.integration.order_confirmed.v1 (Protobuf)",
+		}, true
 	case orderingevents.OrderCanceledTopic:
-		return "OrderCanceled v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryIntegrationEvent,
+			name:    "OrderCanceled v1",
+			mapping: "domain.OrderCanceled -> ordering.integration.order_canceled.v1 (Protobuf)",
+		}, true
 	case orderingevents.FulfillmentRequestedTopic:
-		return "FulfillmentRequested v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryIntegrationEvent,
+			name:    "FulfillmentRequested v1",
+			mapping: "domain.FulfillmentRequested -> ordering.integration.fulfillment_requested.v1 (Protobuf)",
+		}, true
 	case paymentsevents.PaymentCapturedTopic:
-		return "PaymentCaptured v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryOutboundACL,
+			name:    "PaymentCaptured v1",
+			mapping: "domain.PaymentCaptured -> payments.integration.payment_captured.v1 (Protobuf)",
+		}, true
 	case paymentsevents.PaymentDeclinedTopic:
-		return "PaymentDeclined v1", true
+		return boundarySpec{
+			role:    choreo.BoundaryOutboundACL,
+			name:    "PaymentDeclined v1",
+			mapping: "domain.PaymentDeclined -> payments.integration.payment_declined.v1 (Protobuf)",
+		}, true
 	default:
-		return "", false
+		return boundarySpec{}, false
 	}
 }
 
@@ -108,15 +139,39 @@ func injectTraceMetadata(ctx context.Context, msg *message.Message) {
 }
 
 type routerPolicySpec struct {
-	bc     string
-	policy string
+	bc             string
+	policy         string
+	inboundName    string
+	inboundTopic   string
+	inboundMapping string
 }
 
 var watermillPolicySpecs = map[string]routerPolicySpec{
-	"payments_order_placed":     {bc: "payments", policy: "CollectionPolicy"},
-	"ordering_payment_captured": {bc: "ordering", policy: "PaymentPolicy"},
-	"ordering_payment_declined": {bc: "ordering", policy: "PaymentPolicy"},
-	"ordering_order_confirmed":  {bc: "ordering", policy: "FulfillmentPolicy"},
+	"payments_order_placed": {
+		bc:             "payments",
+		policy:         "CollectionPolicy",
+		inboundName:    "OrderPlaced v1",
+		inboundTopic:   orderingevents.OrderPlacedTopic,
+		inboundMapping: "ordering.integration.order_placed.v1 -> payments.CollectPayment",
+	},
+	"ordering_payment_captured": {
+		bc:             "ordering",
+		policy:         "PaymentPolicy",
+		inboundName:    "PaymentCaptured v1",
+		inboundTopic:   paymentsevents.PaymentCapturedTopic,
+		inboundMapping: "payments.integration.payment_captured.v1 -> ordering.ConfirmOrder",
+	},
+	"ordering_payment_declined": {
+		bc:             "ordering",
+		policy:         "PaymentPolicy",
+		inboundName:    "PaymentDeclined v1",
+		inboundTopic:   paymentsevents.PaymentDeclinedTopic,
+		inboundMapping: "payments.integration.payment_declined.v1 -> ordering.CancelOrder",
+	},
+	"ordering_order_confirmed": {
+		bc:     "ordering",
+		policy: "FulfillmentPolicy",
+	},
 }
 
 func traceRouterMiddleware(rec *choreo.Recorder) message.HandlerMiddleware {
@@ -131,6 +186,15 @@ func traceRouterMiddleware(rec *choreo.Recorder) message.HandlerMiddleware {
 				return next(msg)
 			}
 			ctx := restoreTraceState(msg)
+			if spec.inboundTopic != "" {
+				ctx, _ = rec.BoundedContext(spec.bc).RecordStepCtx(ctx, &choreo.Step{
+					Kind:         choreo.KindBoundary,
+					BoundaryRole: choreo.BoundaryInboundACL,
+					Name:         spec.inboundName,
+					Contract:     spec.inboundTopic,
+					Mapping:      spec.inboundMapping,
+				})
+			}
 			var produced []*message.Message
 			err := rec.BoundedContext(spec.bc).RunInStep(ctx, &choreo.Step{
 				Kind: choreo.KindPolicy,

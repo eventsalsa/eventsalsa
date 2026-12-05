@@ -13,8 +13,6 @@ const DefaultMaxCausalDepth = 64
 type NodeKind string
 
 const (
-	// KindEndpoint represents an inbound transport entrypoint (for example an HTTP handler).
-	KindEndpoint NodeKind = "endpoint"
 	// KindCommand represents a domain command intention handled by a bounded context.
 	KindCommand NodeKind = "command"
 	// KindEvent represents an emitted or persisted domain fact.
@@ -67,7 +65,6 @@ type Step struct {
 	Outcome          Outcome
 	Error            string
 	PublicCommand    bool
-	IsEndpoint       bool
 }
 
 // RawNode stores an uncanonicalized execution span emitted at test runtime or loaded from JSONL.

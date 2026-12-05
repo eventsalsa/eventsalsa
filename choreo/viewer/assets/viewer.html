@@ -2,601 +2,1719 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{{.Title}}</title>
 <style>
   :root {
-    --bg: #f4f6fb;
-    --panel: #ffffff;
-    --panel-alt: #f8fafc;
-    --border: #e2e8f0;
-    --text: #0f172a;
-    --muted: #64748b;
-    --accent: #2563eb;
-    --cmd-bg: #dbeafe; --cmd-bd: #2563eb;
-    --evt-bg: #ffedd5; --evt-bd: #ea580c;
-    --pol-bg: #ede9fe; --pol-bd: #7c3aed;
-    --prj-bg: #d1fae5; --prj-bd: #059669;
-    --ep-bg:  #ccfbf1; --ep-bd:  #0f766e;
-    --bnd-bg: #fce7f3; --bnd-bd: #db2777;
-    --int-bg: #fef3c7; --int-bd: #d97706;
-    --rej-bg: #fee2e2; --rej-bd: #dc2626; --rej-fg: #b91c1c;
-    --ok-bg:  #dcfce7; --ok-fg:  #15803d;
-  }
-  [data-theme="dark"] {
-    --bg: #0f1419;
-    --panel: #161d24;
-    --panel-alt: #1c252e;
-    --border: #2a3542;
-    --text: #e2e8f0;
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-border: #334155;
+    --text: #f1f5f9;
     --muted: #94a3b8;
-    --accent: #60a5fa;
+    --blue: #3b82f6;
+    --orange: #fb923c;
+    --lilac: #d8b4fe;
+    --acl: #14b8a6;
+    --boundary: #fbbf24;
+    --added: #22c55e;
+    --removed: #ef4444;
+    --changed: #eab308;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  .shell { display: grid; grid-template-rows: 52px 1fr; height: 100vh; overflow: hidden; }
-  .topbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
   }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; letter-spacing: -0.01em; }
+  .layout {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    height: 100vh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+    flex-wrap: wrap;
+  }
+  .title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .title-group h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
   .mode-badge {
-    font-size: 11px; font-weight: 600; text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
-    background: var(--cmd-bg); color: #1d4ed8;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(59, 130, 246, 0.22);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.45);
   }
-  .mode-badge.is-diff { background: #fef3c7; color: #b45309; }
-  .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .btn, .search-input {
-    border: 1px solid var(--border); background: var(--panel-alt); color: var(--text);
-    border-radius: 7px; font-size: 12px; padding: 5px 10px;
+  .mode-badge.is-diff {
+    background: rgba(234, 179, 8, 0.18);
+    color: #fde047;
+    border-color: rgba(234, 179, 8, 0.45);
   }
-  .btn { cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s, border-color 0.15s; }
-  .btn:hover { background: var(--border); }
-  .btn.is-active { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
-  .search-input { width: 190px; outline: none; }
-  .main { display: grid; grid-template-columns: 270px 1fr 310px; min-height: 0; }
-  .main.no-inspector { grid-template-columns: 270px 1fr; }
-  .sidebar, .inspector {
-    background: var(--panel); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px;
+  .title-group p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--muted);
   }
-  .sidebar { border-right: 1px solid var(--border); }
-  .inspector { border-left: 1px solid var(--border); }
-  .main.no-inspector .inspector { display: none; }
-  .section-title {
-    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
-    margin: 0 0 6px;
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
-  .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-  .stat-card {
-    background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+  button, select, input.search-input {
+    background: #0f172a;
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 500;
   }
-  .stat-val { font-size: 16px; font-weight: 700; line-height: 1.2; }
-  .stat-lbl { font-size: 11px; color: var(--muted); }
-  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .legend-pill {
-    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
-    padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-alt);
-    color: var(--text); cursor: pointer; opacity: 1; transition: opacity 0.15s;
+  button, select {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
-  .legend-pill.is-off { opacity: 0.42; text-decoration: line-through; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .flow-list { display: flex; flex-direction: column; gap: 6px; }
-  .flow-card {
-    text-align: left; width: 100%; border: 1px solid var(--border); background: var(--panel-alt);
-    color: var(--text); border-radius: 8px; padding: 8px 9px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  button:hover, select:hover {
+    border-color: #64748b;
+    background: #172554;
   }
-  .flow-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18); }
-  .flow-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .flow-name { font-size: 12px; font-weight: 600; word-break: break-word; }
-  .flow-meta { font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }
-  .flow-badge {
-    font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 999px; flex-shrink: 0;
+  button.is-active {
+    border-color: #3b82f6;
+    background: rgba(59, 130, 246, 0.22);
+    color: #bfdbfe;
   }
-  .flow-succeeded { background: var(--ok-bg); color: var(--ok-fg); }
-  .flow-rejected { background: var(--rej-bg); color: var(--rej-fg); }
-  .diff-status-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 4px; }
-  .diff-added { background: #d1fae5; color: #047857; }
-  .diff-removed { background: #fee2e2; color: #b91c1c; }
-  .diff-changed { background: #fef3c7; color: #b45309; }
-  .canvas-wrap { position: relative; min-width: 0; min-height: 0; background: radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0); background-size: 22px 22px; }
-  #cy { width: 100%; height: 100%; display: block; }
+  input.search-input {
+    width: 240px;
+    outline: none;
+  }
+  input.search-input:focus {
+    border-color: #3b82f6;
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 18px;
+    background: #0b1220;
+    border-bottom: 1px solid var(--panel-border);
+    font-size: 12px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  button.legend-item {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.legend-item:hover {
+    border-color: #64748b;
+    background: #172554;
+  }
+  button.legend-item[aria-pressed="false"] {
+    opacity: 0.42;
+    border-style: dashed;
+    background: rgba(15, 23, 42, 0.6);
+    color: #64748b;
+    text-decoration: line-through;
+  }
+  .swatch {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    display: inline-block;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+  }
+  .main {
+    display: grid;
+    grid-template-columns: 300px 1fr 330px;
+    min-height: 0;
+  }
+  .main.no-inspector {
+    grid-template-columns: 300px 1fr;
+  }
+  .main.no-inspector aside.inspector {
+    display: none;
+  }
+  aside.flow-browser {
+    background: var(--panel);
+    border-right: 1px solid var(--panel-border);
+    padding: 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .flow-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .flow-header h2 {
+    margin: 0;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .flow-subtitle {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .flow-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .flow-item {
+    text-align: left;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 10px;
+    border-radius: 8px;
+    background: #0f172a;
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .flow-item:hover {
+    border-color: #60a5fa;
+    background: #13203b;
+  }
+  .flow-item.active {
+    border-color: #3b82f6;
+    background: rgba(59, 130, 246, 0.16);
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+  }
+  .flow-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .flow-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .flow-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: #3b82f6;
+    border: 1px solid #93c5fd;
+    flex-shrink: 0;
+  }
+  .flow-dot.is-rejected {
+    background: #ef4444;
+    border-color: #fca5a5;
+  }
+  .flow-steps {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .flow-endpoint {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    color: #93c5fd;
+    background: rgba(30, 58, 138, 0.45);
+    padding: 2px 6px;
+    border-radius: 4px;
+    align-self: flex-start;
+  }
+  .flow-meta {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .flow-rejected {
+    font-size: 10px;
+    color: #fca5a5;
+    background: rgba(127, 29, 29, 0.45);
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .diff-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .diff-added { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
+  .diff-removed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
+  .diff-changed { background: rgba(234, 179, 8, 0.2); color: #fde047; border: 1px solid #eab308; }
+  .diff-unchanged { background: rgba(100, 116, 139, 0.2); color: #cbd5e1; border: 1px solid #475569; }
+  .flow-counts {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    gap: 8px;
+  }
+  .canvas-wrap {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  #cy {
+    width: 100%;
+    height: 100%;
+    background:
+      radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.12) 1px, transparent 0);
+    background-size: 24px 24px;
+  }
   .hint {
-    position: absolute; left: 12px; bottom: 12px; font-size: 11px; color: var(--muted);
-    background: var(--panel); border: 1px solid var(--border); padding: 4px 9px; border-radius: 6px; pointer-events: none;
+    position: absolute;
+    left: 14px;
+    bottom: 12px;
+    font-size: 11px;
+    color: var(--muted);
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid var(--panel-border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    pointer-events: none;
   }
-  .kv-list { display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
-  .kv-row { border-bottom: 1px solid var(--border); padding-bottom: 5px; }
-  .kv-key { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
-  .kv-val { margin-top: 2px; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
-  .empty-state { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  aside.inspector {
+    background: var(--panel);
+    border-left: 1px solid var(--panel-border);
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card {
+    background: #0f172a;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    gap: 6px 8px;
+    font-size: 12px;
+    align-items: start;
+  }
+  .kv .k {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .kv .v {
+    color: var(--text);
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+  .change-box {
+    border-left: 3px solid #eab308;
+    padding-left: 8px;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  .before { color: #fca5a5; text-decoration: line-through; }
+  .after { color: #86efac; }
+  .neighbor-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .neighbor-list li {
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #1e293b;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .neighbor-list li:hover {
+    border-color: #64748b;
+  }
+  .empty-hint {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+    margin: 0;
+  }
+  @media (max-width: 1100px) {
+    .main { grid-template-columns: 260px 1fr; grid-template-rows: 1fr 240px; }
+    aside.inspector { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--panel-border); }
+  }
 </style>
 </head>
 <body>
-<div class="shell">
-  <header class="topbar">
-    <div class="brand">
-      <span>eventsalsa/choreo</span>
-      <span id="mode-badge" class="mode-badge">{{.ModeLabel}}</span>
-      <span id="ref-badge" style="font-size:12px; color:var(--muted); font-weight:500;">{{.Subtitle}}</span>
+<div class="layout">
+  <header>
+    <div class="title-group">
+      <div class="title-line">
+        <h1>{{.Title}}</h1>
+        <span id="mode-badge" class="mode-badge">{{.ModeLabel}}</span>
+      </div>
+      <p id="subtitle">{{.Subtitle}}</p>
     </div>
-    <div class="toolbar">
+    <div class="controls">
       <input id="search-box" class="search-input" type="search" placeholder="Search commands, events, BCs..." />
-      <button id="btn-touched" class="btn" style="display:none;" type="button">Touched Only</button>
-      <button id="btn-fit" class="btn" type="button">Fit Graph</button>
-      <button id="btn-reset" class="btn" type="button">All Flows</button>
-      <button id="btn-theme" class="btn" type="button">Dark / Light</button>
+      <button id="toggleDir" type="button">Direction: TB</button>
+      <button id="fitBtn" type="button">Fit View</button>
+      <button id="resetBtn" type="button">All Flows</button>
+      <button id="exportPngBtn" type="button">Export PNG</button>
     </div>
   </header>
 
+  <div id="legend-bar" class="legend">
+    <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>Intent / Command</button>
+    <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>Domain Event / Fact</button>
+    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy / Reactor</button>
+    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Models / Projections"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projection</button>
+    <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><polygon points="42,6 73,20 73,44 42,58 11,44 11,20" fill="#14b8a6" stroke="#0f766e" stroke-width="5"/></svg>ACL (Outbound / Inbound)</button>
+    <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><rect x="10" y="14" width="64" height="36" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="5"/><path d="M12 17 L42 36 L72 17" fill="none" stroke="#b45309" stroke-width="5"/></svg>Integration Event / Contract</button>
+    <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="swatch" style="background:transparent;border:2px dashed #64748b"></span>BC Boundary</button>
+    <span id="diff-legend-chips" style="display:none;align-items:center;gap:10px;margin-left:6px;padding-left:10px;border-left:1px solid #334155;">
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #22c55e"></span>+ Added</span>
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #eab308"></span>~ Changed</span>
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px dashed #ef4444"></span>- Removed</span>
+    </span>
+  </div>
+
   <div id="main-grid" class="main">
-    <aside class="sidebar">
-      <div>
-        <div class="section-title">Overview</div>
-        <div id="stats-grid" class="stats-grid"></div>
+    <aside class="flow-browser">
+      <div class="flow-header">
+        <h2 id="flow-heading">Public Intention Flows</h2>
+        <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
+        <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: Off</button>
       </div>
-
-      <div>
-        <div class="section-title">Layers</div>
-        <div id="legend-pills" class="pill-list"></div>
-      </div>
-
-      <div>
-        <div class="section-title">Workflows</div>
-        <div id="flow-list" class="flow-list"></div>
-      </div>
+      <p id="flow-subtitle" class="flow-subtitle">
+        Flows start at <strong>public commands</strong> entering a Bounded Context. Internal reactions, ACLs, and read models follow downstream.
+      </p>
+      <div id="flowList" class="flow-list"></div>
     </aside>
 
-    <section class="canvas-wrap">
+    <div class="canvas-wrap">
       <div id="cy"></div>
-      <div class="hint">Scroll to zoom · Drag canvas · Click a node or flow to inspect</div>
-    </section>
+      <div class="hint">Scroll to zoom · Drag canvas or BCs · Drag ACLs along BC perimeter edges</div>
+    </div>
 
-    <aside class="inspector">
-      <div class="section-title">Inspector</div>
-      <div id="inspector-body" class="empty-state">Select any node, contract bridge, or edge on the map to view semantic metadata and field diffs.</div>
+    <aside id="inspector" class="inspector">
+      <div class="card">
+        <h2 id="inspector-title">Inspector</h2>
+        <p class="empty-hint">
+          Select a public intention flow on the left, or click any sticky note, ACL hexagon, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
+        </p>
+      </div>
     </aside>
   </div>
 </div>
 
-<script id="choreo-payload" type="application/json">{{.PayloadJSON}}</script>
 {{.VendorScripts}}
 <script>
 (function () {
-  "use strict";
-
-  const payload = JSON.parse(document.getElementById("choreo-payload").textContent);
+  const payload = {{.PayloadJSON}};
   const isDiff = payload.mode === "diff";
-  const rawNodes = (payload.diff ? payload.diff.nodes : payload.snapshot.nodes) || [];
-  const rawEdges = (payload.diff ? payload.diff.edges : payload.snapshot.edges) || [];
-  const rawFlows = (payload.diff ? payload.diff.flows : payload.snapshot.flows) || [];
+  const snapshot = isDiff ? null : payload.snapshot;
+  const diff = isDiff ? payload.diff : null;
+  const rawNodes = isDiff ? diff.nodes : snapshot.nodes;
+  const rawEdges = isDiff ? diff.edges : snapshot.edges;
+  const rawFlows = isDiff ? diff.flows : snapshot.flows;
 
-  const modeBadge = document.getElementById("mode-badge");
-  if (isDiff) {
-    modeBadge.classList.add("is-diff");
-    document.getElementById("btn-touched").style.display = "inline-block";
-  }
-
-  const state = {
-    selectedFlowTraceId: null,
-    touchedOnly: false,
-    visible: {
-      command: true,
-      event: true,
-      policy: true,
-      boundary: true,
-      integrationEvent: true,
-      contractBridge: true,
-      endpoint: !isDiff,
-      projection: !isDiff,
-      unchanged: true
-    },
-    search: ""
+  const VISUAL_ICONS = {
+    outboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%2314b8a6%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Crect%20x%3D%2223%22%20y%3D%2225%22%20width%3D%227%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23134e4a%22%2F%3E%3Cpath%20d%3D%22M34%2032%20H54%20M48%2025%20L56%2032%20L48%2039%22%20fill%3D%22none%22%20stroke%3D%22%23f0fdfa%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
+    inboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%230d9488%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M27%2022%20H57%20L46%2034%20V43%20L38%2046%20V34%20Z%22%20fill%3D%22%23f0fdfa%22%20stroke%3D%22%23134e4a%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
+    contractBoundary: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Crect%20x%3D%2210%22%20y%3D%2214%22%20width%3D%2264%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23fbbf24%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%2F%3E%3Cpath%20d%3D%22M12%2017%20L42%2036%20L72%2017%22%20fill%3D%22none%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M13%2047%20L31%2032%20M71%2047%20L53%2032%22%20fill%3D%22none%22%20stroke%3D%22%23d97706%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2242%22%20cy%3D%2236%22%20r%3D%226%22%20fill%3D%22%23fef3c7%22%20stroke%3D%22%2392400e%22%20stroke-width%3D%221.8%22%2F%3E%3Cpath%20d%3D%22M39.5%2036%20L41.5%2038%20L45%2034%22%20fill%3D%22none%22%20stroke%3D%22%2378350f%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"
   };
 
-  function classifyVisualKind(n) {
+  let rankDir = "TB";
+  let flowMode = "isolate";
+  let touchedOnly = false;
+  let selectedFlowTraceId = "ALL";
+  let searchQuery = "";
+  let cy = null;
+  let syncingBoundaries = false;
+
+  const visibleKinds = {
+    command: true,
+    event: true,
+    policy: true,
+    projection: true,
+    acl: true,
+    "contract-boundary": true,
+    "bc-group": true
+  };
+
+  if (isDiff) {
+    document.getElementById("mode-badge").classList.add("is-diff");
+    document.getElementById("diff-legend-chips").style.display = "inline-flex";
+    document.getElementById("flow-heading").textContent = "Flows in Diff";
+    document.getElementById("toggleFlowMode").style.display = "none";
+    document.getElementById("toggleTouchedOnly").style.display = "inline-flex";
+    document.getElementById("flow-subtitle").textContent =
+      "Review added, modified, or removed flows across bounded contexts.";
+    document.getElementById("inspector-title").textContent = "Diff Inspector";
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatBcLabel(bc) {
+    if (!bc) return "Bounded Context";
+    return bc.charAt(0).toUpperCase() + bc.slice(1) + " BC";
+  }
+
+  function getBoundaryRole(n) {
+    return (n && (n.boundaryRole || (n.metadata && n.metadata.boundaryRole))) || "";
+  }
+
+  function getContract(n) {
+    return (n && (n.contract || (n.metadata && n.metadata.contract))) || "";
+  }
+
+  function getMapping(n) {
+    return (n && (n.mapping || (n.metadata && n.metadata.mapping))) || "";
+  }
+
+  function getEntrypoint(n) {
+    return (n && n.metadata && n.metadata.entrypoint) || "";
+  }
+
+  function getNodeToggleKey(n) {
     if (n.kind === "boundary") {
-      if (n.boundaryRole === "integration-event") return "integration-event";
-      return "boundary";
+      const role = getBoundaryRole(n);
+      if (role === "outbound-acl" || role === "inbound-acl") return "acl";
+      return "contract-boundary";
     }
     return n.kind;
   }
 
-  function isNodeVisible(n) {
-    if (isDiff && state.touchedOnly && n.status === "unchanged") return false;
-    if (isDiff && !state.visible.unchanged && n.status === "unchanged") return false;
-    if (state.selectedFlowTraceId && n.traceId !== state.selectedFlowTraceId) return false;
-    const vk = classifyVisualKind(n);
-    if (vk === "command") return state.visible.command;
-    if (vk === "event") return state.visible.event;
-    if (vk === "policy") return state.visible.policy;
-    if (vk === "projection") return state.visible.projection;
-    if (vk === "endpoint") return state.visible.endpoint;
-    if (vk === "integration-event") return state.visible.integrationEvent;
-    return state.visible.boundary;
+  function diffPrefix(status) {
+    if (!isDiff) return "";
+    if (status === "added") return "+ ";
+    if (status === "removed") return "- ";
+    if (status === "changed") return "~ ";
+    return "";
   }
 
-  function buildContractedGraph() {
-    const nodeById = new Map();
-    for (const n of rawNodes) nodeById.set(n.id, n);
-
-    const childrenById = new Map();
-    const visibleSet = new Set();
-    for (const n of rawNodes) {
-      if (isNodeVisible(n)) visibleSet.add(n.id);
-      childrenById.set(n.id, []);
+  function getEdgeLabel(fromNode, toNode) {
+    if (!fromNode || !toNode) return "";
+    const fromRole = getBoundaryRole(fromNode);
+    const toRole = getBoundaryRole(toNode);
+    if (fromNode.kind === "command" && toNode.kind === "event") return "emits";
+    if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
+    if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
+    if (fromNode.kind === "policy" && toNode.kind === "projection") return "updates";
+    if (fromNode.kind === "event" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
+    if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
+      return toRole === "outbound-acl" ? "translates" : "publishes";
     }
+    if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "boundary" && toNode.kind === "command") {
+      return fromRole === "inbound-acl" ? "dispatches" : "invokes";
+    }
+    return "";
+  }
+
+  function formatNodeLabel(n) {
+    const p = isDiff ? diffPrefix(n.status) : "";
+    if (n.kind === "boundary") {
+      const role = getBoundaryRole(n);
+      const contract = getContract(n) || n.name;
+      if (role === "outbound-acl") return p + "Outbound ACL\n" + contract;
+      if (role === "inbound-acl") return p + "Inbound ACL\n" + contract;
+      return p + "Integration Event\n" + contract;
+    }
+    if (n.kind === "command") return p + "Command\n" + n.name;
+    if (n.kind === "event") return p + "Event\n" + n.name;
+    if (n.kind === "policy") return p + "Policy\n" + n.name;
+    if (n.kind === "projection") {
+      const op = (n.operation || (n.metadata && n.metadata.operation) || "");
+      return p + "Read Model\n" + n.name + (op ? " (" + op + ")" : "");
+    }
+    return p + n.name;
+  }
+
+  function syncLegendStates() {
+    document.querySelectorAll("[data-legend-kind]").forEach((btn) => {
+      const kind = btn.getAttribute("data-legend-kind");
+      btn.setAttribute("aria-pressed", visibleKinds[kind] ? "true" : "false");
+    });
+  }
+
+  function computeFlowMeta() {
+    const nodeById = new Map(rawNodes.map((n) => [n.id, n]));
+    const childrenByFrom = new Map();
     for (const e of rawEdges) {
-      if (isDiff && state.touchedOnly) {
-        const src = nodeById.get(e.from);
-        const dst = nodeById.get(e.to);
-        if (!src || !dst) continue;
-        if (src.status === "unchanged" && dst.status === "unchanged" && e.status === "unchanged") continue;
+      if (!childrenByFrom.has(e.from)) childrenByFrom.set(e.from, []);
+      childrenByFrom.get(e.from).push(e.to);
+    }
+    return rawFlows.map((f) => {
+      const anchor = nodeById.get(f.anchorNodeId);
+      const visited = new Set();
+      const bcs = [];
+      let steps = 0;
+      if (anchor) {
+        visited.add(anchor.id);
+        if (anchor.bc) bcs.push(anchor.bc);
+        const queue = [anchor.id];
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          for (const nextId of childrenByFrom.get(curr) || []) {
+            if (visited.has(nextId)) continue;
+            visited.add(nextId);
+            queue.push(nextId);
+            const nn = nodeById.get(nextId);
+            if (nn) {
+              if (nn.kind !== "projection") steps++;
+              if (nn.bc && !bcs.includes(nn.bc)) bcs.push(nn.bc);
+            }
+          }
+        }
       }
-      if (!childrenById.has(e.from)) childrenById.set(e.from, []);
-      childrenById.get(e.from).push(e);
+      return {
+        flow: f,
+        anchor: anchor,
+        entrypoint: getEntrypoint(anchor),
+        bcs: bcs.length > 0 ? bcs : [f.bc],
+        stepCount: steps
+      };
+    });
+  }
+
+  function renderFlowBrowser() {
+    const container = document.getElementById("flowList");
+    const metas = computeFlowMeta();
+    const visibleMetas = isDiff && touchedOnly
+      ? metas.filter((m) => m.flow.status !== "unchanged")
+      : metas;
+
+    let html = "";
+    if (isDiff) {
+      html +=
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Diff)</span></div>' +
+        '<div class="flow-counts"><span>+' + diff.summary.addedNodes + '</span><span>~' + diff.summary.changedNodes + '</span><span>-' + diff.summary.removedNodes + '</span></div>' +
+        '</button>';
+    } else {
+      html +=
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Map)</span></div>' +
+        '<div class="flow-meta"><span>' + metas.length + ' public intentions</span><span>Full choreography</span></div>' +
+        '</button>';
     }
 
-    // Transitive edge contraction across hidden layers so toggling layers never severs flows.
-    const contractedEdges = [];
-    const seenEdge = new Set();
-    for (const srcNode of rawNodes) {
-      if (!visibleSet.has(srcNode.id)) continue;
-      const queue = (childrenById.get(srcNode.id) || []).map((e) => ({
-        targetId: e.to,
-        bridged: false,
-        status: e.status || "unchanged",
-        traceId: e.traceId || srcNode.traceId
-      }));
-      const visitedHidden = new Set();
+    for (const m of visibleMetas) {
+      const f = m.flow;
+      const isSelected = selectedFlowTraceId === f.traceId;
+      const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
+      const epHTML = m.entrypoint
+        ? '<span class="flow-endpoint">' + escapeHtml(m.entrypoint) + '</span>'
+        : "";
 
+      if (isDiff) {
+        html +=
+          '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
+          '<div class="flow-title-row">' +
+          '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
+          '<span class="diff-pill diff-' + escapeHtml(f.status || "unchanged") + '">' + escapeHtml(f.status || "unchanged") + '</span>' +
+          '</div>' +
+          epHTML +
+          '<div class="flow-counts"><span>+' + (f.added || 0) + '</span><span>~' + (f.changed || 0) + '</span><span>-' + (f.removed || 0) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
+          '</button>';
+      } else {
+        const rightTag = f.outcome === "rejected"
+          ? '<span class="flow-rejected">rejected</span>'
+          : '<span class="flow-steps">' + m.stepCount + ' steps</span>';
+        html +=
+          '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
+          '<div class="flow-title-row">' +
+          '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
+          rightTag +
+          '</div>' +
+          epHTML +
+          '<div class="flow-meta"><span>' + escapeHtml(m.bcs.join(" -> ")) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
+          '</button>';
+      }
+    }
+
+    container.innerHTML = html;
+    container.querySelectorAll("[data-flow-trace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedFlowTraceId = btn.getAttribute("data-flow-trace") || "ALL";
+        renderFlowBrowser();
+        if (!isDiff && flowMode === "highlight" && selectedFlowTraceId !== "ALL") {
+          applyFlowHighlight();
+        } else {
+          renderGraph();
+        }
+      });
+    });
+  }
+
+  function applyFlowHighlight() {
+    if (!cy) return;
+    cy.elements().removeClass("highlighted dimmed");
+    if (selectedFlowTraceId === "ALL") return;
+    const f = rawFlows.find((item) => item.traceId === selectedFlowTraceId);
+    if (!f) return;
+    const matched = cy.nodes().filter((n) => n.data("traceId") === selectedFlowTraceId);
+    const parents = matched.parents();
+    cy.elements().not(matched.union(parents).union(matched.connectedEdges())).addClass("dimmed");
+    matched.addClass("highlighted");
+    const rootNode = cy.getElementById(f.anchorNodeId);
+    if (rootNode && rootNode.length > 0) renderInspector(rootNode);
+  }
+
+  function buildElements() {
+    const flowNodes = rawNodes.filter((n) => {
+      if (selectedFlowTraceId !== "ALL" && (isDiff || flowMode === "isolate")) {
+        if (n.traceId !== selectedFlowTraceId) return false;
+      }
+      if (isDiff && touchedOnly && (!n.status || n.status === "unchanged")) {
+        return false;
+      }
+      return visibleKinds[getNodeToggleKey(n)];
+    });
+
+    const nodeById = new Map(flowNodes.map((n) => [n.id, n]));
+    const fullById = new Map(rawNodes.map((n) => [n.id, n]));
+    const childrenAll = new Map();
+    for (const e of rawEdges) {
+      if (isDiff && touchedOnly) {
+        const s = fullById.get(e.from);
+        const d = fullById.get(e.to);
+        if (!s || !d || ((!s.status || s.status === "unchanged") && (!d.status || d.status === "unchanged") && (!e.status || e.status === "unchanged"))) {
+          continue;
+        }
+      }
+      if (!childrenAll.has(e.from)) childrenAll.set(e.from, []);
+      childrenAll.get(e.from).push(e);
+    }
+
+    // Transitive edge contraction across filtered layers so flows remain connected.
+    const contractedEdges = [];
+    const seenEdgePair = new Set();
+    for (const src of flowNodes) {
+      const queue = (childrenAll.get(src.id) || []).map((e) => ({ targetId: e.to, status: e.status || "unchanged" }));
+      const visitedHidden = new Set();
       while (queue.length > 0) {
         const cur = queue.shift();
-        if (visibleSet.has(cur.targetId)) {
-          const k = srcNode.id + "->" + cur.targetId;
-          if (!seenEdge.has(k) && srcNode.id !== cur.targetId) {
-            seenEdge.add(k);
-            const targetNode = nodeById.get(cur.targetId);
-            const isCrossBC = targetNode && targetNode.bc !== srcNode.bc;
-            contractedEdges.push({
-              id: "e:" + k,
-              source: srcNode.id,
-              target: cur.targetId,
-              bridged: cur.bridged,
-              crossBC: isCrossBC,
-              contract: (targetNode && targetNode.contract) || srcNode.contract || "",
-              status: cur.status,
-              traceId: cur.traceId
-            });
+        if (nodeById.has(cur.targetId)) {
+          const key = src.id + "->" + cur.targetId;
+          if (!seenEdgePair.has(key) && src.id !== cur.targetId) {
+            seenEdgePair.add(key);
+            contractedEdges.push({ from: src.id, to: cur.targetId, status: cur.status });
           }
           continue;
         }
         if (visitedHidden.has(cur.targetId)) continue;
         visitedHidden.add(cur.targetId);
-        for (const nextEdge of childrenById.get(cur.targetId) || []) {
-          queue.push({
-            targetId: nextEdge.to,
-            bridged: true,
-            status: nextEdge.status || cur.status,
-            traceId: cur.traceId
-          });
+        for (const nextEdge of childrenAll.get(cur.targetId) || []) {
+          queue.push({ targetId: nextEdge.to, status: nextEdge.status || cur.status });
         }
       }
     }
 
     const elements = [];
-    const bcs = new Set();
-    for (const n of rawNodes) {
-      if (!visibleSet.has(n.id)) continue;
-      if (n.bc) bcs.add(n.bc);
-    }
-    for (const bc of Array.from(bcs).sort()) {
-      elements.push({
-        group: "nodes",
-        data: { id: "bc::" + bc, label: bc, isBC: true }
-      });
+    const activeBcs = new Set();
+    const bridgedPairs = new Set();
+    const synthesizedContracts = [];
+    const searchLower = searchQuery.trim().toLowerCase();
+
+    for (const e of contractedEdges) {
+      const fromNode = nodeById.get(e.from);
+      const toNode = nodeById.get(e.to);
+      if (!fromNode || !toNode) continue;
+      if (fromNode.kind === "boundary" && toNode.kind === "boundary" && fromNode.bc !== toNode.bc) {
+        bridgedPairs.add(fromNode.id + "->" + toNode.id);
+        if (!visibleKinds["contract-boundary"]) continue;
+        const contractName = getContract(fromNode) || getContract(toNode) || fromNode.name;
+        const contractNodeId = "boundary-contract:" + fromNode.id + ":" + toNode.id;
+        const bridgeStatus = isDiff
+          ? (e.status !== "unchanged" ? e.status : (fromNode.status !== "unchanged" ? fromNode.status : (toNode.status || "unchanged")))
+          : "unchanged";
+        const p = isDiff ? diffPrefix(bridgeStatus) : "";
+        synthesizedContracts.push({
+          group: "nodes",
+          data: {
+            id: contractNodeId,
+            label: p + "Integration Mapping\n" + contractName,
+            visualKind: "contract-boundary",
+            rawKind: "boundary",
+            bc: fromNode.bc + " -> " + toNode.bc,
+            traceId: fromNode.traceId,
+            diffStatus: bridgeStatus,
+            isCrossBridge: true,
+            raw: {
+              id: contractNodeId,
+              kind: "boundary",
+              boundaryRole: "integration-event",
+              bc: fromNode.bc + " -> " + toNode.bc,
+              name: contractName,
+              contract: contractName,
+              mapping: (getMapping(fromNode) || getMapping(toNode)),
+              status: bridgeStatus
+            }
+          }
+        });
+        elements.push({
+          group: "edges",
+          data: {
+            id: "edge:" + fromNode.id + ":" + contractNodeId,
+            source: fromNode.id,
+            target: contractNodeId,
+            edgeKind: "cross-bc",
+            diffStatus: bridgeStatus,
+            label: "publish"
+          }
+        });
+        elements.push({
+          group: "edges",
+          data: {
+            id: "edge:" + contractNodeId + ":" + toNode.id,
+            source: contractNodeId,
+            target: toNode.id,
+            edgeKind: "cross-bc",
+            diffStatus: bridgeStatus,
+            label: "deliver"
+          }
+        });
+      }
     }
 
-    const searchLower = state.search.trim().toLowerCase();
-    for (const n of rawNodes) {
-      if (!visibleSet.has(n.id)) continue;
-      const vk = classifyVisualKind(n);
-      const badge = n.status && n.status !== "unchanged" ? " [" + n.status.toUpperCase() + "]" : "";
-      const sub = n.contract ? "\n(" + n.contract + ")" : n.readModel ? "\n[" + n.readModel + "]" : "";
+    for (const n of flowNodes) {
+      let visualKind = n.kind;
+      let parent = visibleKinds["bc-group"] ? "bc:" + n.bc : undefined;
+      if (n.kind === "boundary") {
+        // ACLs and boundary contracts live outside compound interior so they attach strictly to BC perimeter walls.
+        parent = undefined;
+        const role = getBoundaryRole(n);
+        if (role === "outbound-acl" || role === "inbound-acl") {
+          visualKind = role;
+        } else {
+          visualKind = "contract-boundary";
+        }
+      }
+      if (n.bc) activeBcs.add(n.bc);
       const matches = !searchLower ||
-        n.name.toLowerCase().includes(searchLower) ||
-        n.bc.toLowerCase().includes(searchLower) ||
-        (n.contract || "").toLowerCase().includes(searchLower);
+        (n.name || "").toLowerCase().includes(searchLower) ||
+        (n.bc || "").toLowerCase().includes(searchLower) ||
+        getContract(n).toLowerCase().includes(searchLower) ||
+        getEntrypoint(n).toLowerCase().includes(searchLower);
 
       elements.push({
         group: "nodes",
+        classes: !matches ? "search-dim" : "",
         data: {
           id: n.id,
-          parent: n.bc ? "bc::" + n.bc : undefined,
-          label: n.name + badge + sub,
-          visualKind: vk,
+          parent: parent,
+          label: formatNodeLabel(n),
+          visualKind: visualKind,
+          rawKind: n.kind,
+          bc: n.bc,
+          traceId: n.traceId,
           outcome: n.outcome || "succeeded",
           diffStatus: n.status || "unchanged",
           raw: n
-        },
-        classes: [
-          "kind-" + vk,
-          n.outcome === "rejected" ? "outcome-rejected" : "",
-          n.status ? "diff-" + n.status : "",
-          !matches ? "search-dim" : ""
-        ].filter(Boolean).join(" ")
+        }
       });
     }
 
+    if (visibleKinds["bc-group"]) {
+      for (const bc of Array.from(activeBcs).sort()) {
+        elements.unshift({
+          group: "nodes",
+          data: {
+            id: "bc:" + bc,
+            label: formatBcLabel(bc),
+            visualKind: "bc-group",
+            bc: bc,
+            diffStatus: "unchanged",
+            raw: { kind: "bc-group", bc: bc, name: formatBcLabel(bc) }
+          }
+        });
+      }
+    }
+
+    for (const cNode of synthesizedContracts) elements.push(cNode);
+
+    const includedIds = new Set(elements.filter((el) => el.group === "nodes").map((el) => el.data.id));
     for (const e of contractedEdges) {
-      const classes = [];
-      if (e.bridged) classes.push("edge-bridged");
-      if (e.crossBC) classes.push("edge-cross-bc");
-      if (e.status && e.status !== "unchanged") classes.push("diff-edge-" + e.status);
+      if (bridgedPairs.has(e.from + "->" + e.to)) continue;
+      if (!includedIds.has(e.from) || !includedIds.has(e.to)) continue;
+      const fromNode = nodeById.get(e.from);
+      const toNode = nodeById.get(e.to);
+      const crossBC = fromNode && toNode && fromNode.bc && toNode.bc && fromNode.bc !== toNode.bc;
       elements.push({
         group: "edges",
         data: {
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          label: (state.visible.contractBridge && e.crossBC && e.contract) ? e.contract : "",
-          raw: e
-        },
-        classes: classes.join(" ")
+          id: "edge:" + e.from + ":" + e.to,
+          source: e.from,
+          target: e.to,
+          edgeKind: crossBC ? "cross-bc" : ((fromNode && fromNode.kind === "boundary") || (toNode && toNode.kind === "boundary") ? "boundary" : "local"),
+          diffStatus: e.status || "unchanged",
+          label: getEdgeLabel(fromNode, toNode)
+        }
       });
     }
     return elements;
   }
 
-  function separateOverlappingBcBoxes(cy) {
-    const parents = cy.nodes().filter((n) => n.data("isBC"));
-    if (parents.length < 2) return;
-    const margin = 44;
-    const list = parents.toArray().sort((a, b) => a.boundingBox().x1 - b.boundingBox().x1);
-    for (let i = 1; i < list.length; i++) {
-      const prev = list[i - 1].boundingBox();
-      const cur = list[i].boundingBox();
-      const overlapX = Math.min(prev.x2 + margin, cur.x2) - Math.max(prev.x1, cur.x1);
-      const overlapY = Math.min(prev.y2 + margin, cur.y2) - Math.max(prev.y1, cur.y1);
-      if (overlapX > 0 && overlapY > 0) {
-        const dy = (prev.y2 + margin) - cur.y1;
-        list[i].descendants().forEach((child) => {
-          const pos = child.position();
-          child.position({ x: pos.x, y: pos.y + dy });
-        });
+  function getStyle() {
+    return [
+      {
+        selector: 'node[visualKind = "bc-group"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#0f172a",
+          "background-opacity": 0,
+          "border-color": "#64748b",
+          "border-width": 2,
+          "border-style": "dashed",
+          "padding": "76px",
+          "label": "data(label)",
+          "text-valign": "top",
+          "text-halign": "left",
+          "text-margin-x": 10,
+          "text-margin-y": -10,
+          "color": "#e2e8f0",
+          "font-size": "13px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "z-index": 1
+        }
+      },
+      {
+        selector: 'node[visualKind = "command"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#3b82f6",
+          "border-color": "#1d4ed8",
+          "border-width": 2,
+          "color": "#ffffff",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "155px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "165px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "event"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#fb923c",
+          "border-color": "#c2410c",
+          "border-width": 2,
+          "color": "#1c1917",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "155px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "165px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "policy"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#d8b4fe",
+          "border-color": "#7e22ce",
+          "border-width": 2,
+          "color": "#1e1b4b",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "175px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "projection"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#4ade80",
+          "border-color": "#15803d",
+          "border-width": 2,
+          "color": "#052e16",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "175px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "185px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "outbound-acl"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.outboundAcl,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#ccfbf1",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "right",
+          "text-margin-x": 10,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "72px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[visualKind = "inbound-acl"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.inboundAcl,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#ccfbf1",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "right",
+          "text-margin-x": 10,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "72px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[visualKind = "contract-boundary"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.contractBoundary,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#fef3c7",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "right",
+          "text-margin-x": 10,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "74px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[?isCrossBridge]',
+        style: {
+          "text-valign": "bottom",
+          "text-halign": "center",
+          "text-margin-x": 0,
+          "text-margin-y": 6,
+          "text-max-width": "180px"
+        }
+      },
+      {
+        selector: 'node[outcome = "rejected"]',
+        style: {
+          "border-color": "#ef4444",
+          "border-width": 3,
+          "underlay-color": "#ef4444",
+          "underlay-padding": "5px",
+          "underlay-opacity": 0.25
+        }
+      },
+      {
+        selector: 'node[diffStatus = "added"]',
+        style: {
+          "border-color": "#22c55e",
+          "border-width": 4.5,
+          "underlay-color": "#22c55e",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.32
+        }
+      },
+      {
+        selector: 'node[diffStatus = "changed"]',
+        style: {
+          "border-color": "#eab308",
+          "border-width": 4.5,
+          "underlay-color": "#eab308",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.30
+        }
+      },
+      {
+        selector: 'node[diffStatus = "removed"]',
+        style: {
+          "border-color": "#ef4444",
+          "border-width": 4,
+          "border-style": "dashed",
+          "underlay-color": "#ef4444",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.28,
+          "opacity": 0.85
+        }
+      },
+      {
+        selector: ".dimmed, .search-dim",
+        style: { "opacity": 0.18 }
+      },
+      {
+        selector: ".highlighted",
+        style: { "opacity": 1, "border-width": 3.5 }
+      },
+      {
+        selector: "edge",
+        style: {
+          "curve-style": "bezier",
+          "target-arrow-shape": "triangle",
+          "target-arrow-color": "#94a3b8",
+          "line-color": "#94a3b8",
+          "width": 2,
+          "label": "data(label)",
+          "font-size": "10px",
+          "color": "#cbd5e1",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.88,
+          "text-background-padding": "2px"
+        }
+      },
+      {
+        selector: 'edge[edgeKind = "cross-bc"]',
+        style: {
+          "line-style": "dashed",
+          "line-color": "#fbbf24",
+          "target-arrow-color": "#fbbf24",
+          "width": 2.5
+        }
+      },
+      {
+        selector: 'edge[diffStatus = "added"]',
+        style: {
+          "line-color": "#22c55e",
+          "target-arrow-color": "#22c55e",
+          "width": 3.2
+        }
+      },
+      {
+        selector: 'edge[diffStatus = "removed"]',
+        style: {
+          "line-color": "#ef4444",
+          "target-arrow-color": "#ef4444",
+          "line-style": "dashed",
+          "width": 2.8
+        }
       }
+    ];
+  }
+
+  function nearestPointAndAnchor(pos, box) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const clampedX = Math.max(box.x1, Math.min(box.x2, pos.x));
+    const clampedY = Math.max(box.y1, Math.min(box.y2, pos.y));
+    const candidates = [
+      { wall: "top", x: clampedX, y: box.y1, t: (clampedX - box.x1) / w },
+      { wall: "bottom", x: clampedX, y: box.y2, t: (clampedX - box.x1) / w },
+      { wall: "left", x: box.x1, y: clampedY, t: (clampedY - box.y1) / h },
+      { wall: "right", x: box.x2, y: clampedY, t: (clampedY - box.y1) / h }
+    ];
+    let best = candidates[0];
+    let bestDist = Infinity;
+    for (const c of candidates) {
+      const dx = pos.x - c.x;
+      const dy = pos.y - c.y;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  function pointForWallAnchor(anchor, box) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const t = Math.max(0, Math.min(1, anchor.t));
+    if (anchor.wall === "top") return { x: box.x1 + t * w, y: box.y1 };
+    if (anchor.wall === "bottom") return { x: box.x1 + t * w, y: box.y2 };
+    if (anchor.wall === "left") return { x: box.x1, y: box.y1 + t * h };
+    return { x: box.x2, y: box.y1 + t * h };
+  }
+
+  function applyAclLabelSide(aclNode, wall) {
+    if (wall === "left") {
+      aclNode.style({ "text-halign": "left", "text-valign": "center", "text-margin-x": -10, "text-margin-y": 0 });
+    } else if (wall === "top") {
+      aclNode.style({ "text-halign": "center", "text-valign": "top", "text-margin-x": 0, "text-margin-y": -8 });
+    } else if (wall === "bottom") {
+      aclNode.style({ "text-halign": "center", "text-valign": "bottom", "text-margin-x": 0, "text-margin-y": 8 });
+    } else {
+      aclNode.style({ "text-halign": "right", "text-valign": "center", "text-margin-x": 10, "text-margin-y": 0 });
     }
   }
 
-  let cy = null;
+  function isPerimeterBoundaryNode(n) {
+    const vk = n.data("visualKind");
+    if (vk === "outbound-acl" || vk === "inbound-acl") return true;
+    return vk === "contract-boundary" && !n.data("isCrossBridge");
+  }
+
+  function recenterCrossBridgeNodes() {
+    if (!cy) return;
+    cy.nodes('[?isCrossBridge]').forEach((cNode) => {
+      const incomers = cNode.incomers('node[visualKind != "bc-group"]');
+      const outgoers = cNode.outgoers('node[visualKind != "bc-group"]');
+      if (incomers.length === 1 && outgoers.length === 1) {
+        const p1 = incomers[0].position();
+        const p2 = outgoers[0].position();
+        cNode.position({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+      }
+    });
+  }
+
+  function separateOverlappingBcBoxes() {
+    if (!cy) return;
+    const GAP = 300;
+    const bcNodes = cy.nodes('[visualKind = "bc-group"]').toArray();
+    if (bcNodes.length < 2) return;
+
+    syncingBoundaries = true;
+    try {
+      for (let iter = 0; iter < 4; iter++) {
+        let moved = false;
+        for (let i = 0; i < bcNodes.length; i++) {
+          for (let j = i + 1; j < bcNodes.length; j++) {
+            const aNode = bcNodes[i];
+            const bNode = bcNodes[j];
+            const a = aNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const b = bNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const overlapX = Math.min(a.x2, b.x2) + GAP - Math.max(a.x1, b.x1);
+            const overlapY = Math.min(a.y2, b.y2) + GAP - Math.max(a.y1, b.y1);
+            if (overlapX <= 0 || overlapY <= 0) continue;
+
+            const aCx = (a.x1 + a.x2) / 2;
+            const bCx = (b.x1 + b.x2) / 2;
+            const aCy = (a.y1 + a.y2) / 2;
+            const bCy = (b.y1 + b.y2) / 2;
+            let dx = 0;
+            let dy = 0;
+            if (overlapX <= overlapY) {
+              dx = bCx >= aCx ? overlapX : -overlapX;
+            } else {
+              dy = bCy >= aCy ? overlapY : -overlapY;
+            }
+
+            bNode.children().forEach((child) => {
+              const p = child.position();
+              child.position({ x: p.x + dx, y: p.y + dy });
+            });
+            cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bNode.data("bc")).forEach((acl) => {
+              const p = acl.position();
+              acl.position({ x: p.x + dx, y: p.y + dy });
+            });
+            moved = true;
+          }
+        }
+        if (!moved) break;
+      }
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function findCrossPeerAndInternal(aclNode, ownBc) {
+    let internalNode = null;
+    let peerBc = null;
+    const neighbors = aclNode.neighborhood('node[visualKind != "bc-group"]');
+    neighbors.forEach((nbr) => {
+      if (nbr.data("isCrossBridge")) {
+        nbr.neighborhood('node[visualKind != "bc-group"]').forEach((hop2) => {
+          const hop2Bc = hop2.data("bc");
+          if (hop2Bc && hop2Bc !== ownBc && !peerBc) peerBc = hop2Bc;
+        });
+        return;
+      }
+      const nBc = nbr.data("bc");
+      if (nBc && nBc !== ownBc && !peerBc) {
+        peerBc = nBc;
+      } else if (nBc === ownBc && !isPerimeterBoundaryNode(nbr) && !internalNode) {
+        internalNode = nbr;
+      }
+    });
+    return { internalNode, peerBc };
+  }
+
+  function wallTForPos(wall, pos, box) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const minT = wall === "top" ? 0.28 : 0.14;
+    const maxT = 0.86;
+    const raw = (wall === "top" || wall === "bottom") ? (pos.x - box.x1) / w : (pos.y - box.y1) / h;
+    return Math.max(minT, Math.min(maxT, raw));
+  }
+
+  function chooseInitialWallAndT(aclNode, ownBc, box, bcBoxes) {
+    const { internalNode, peerBc } = findCrossPeerAndInternal(aclNode, ownBc);
+    const anchorPos = internalNode ? internalNode.position() : aclNode.position();
+
+    if (peerBc && bcBoxes.has(peerBc)) {
+      const peerBox = bcBoxes.get(peerBc);
+      const cx = (box.x1 + box.x2) / 2;
+      const cyCenter = (box.y1 + box.y2) / 2;
+      const px = (peerBox.x1 + peerBox.x2) / 2;
+      const py = (peerBox.y1 + peerBox.y2) / 2;
+      const dx = px - cx;
+      const dy = py - cyCenter;
+      const wall = Math.abs(dx) >= Math.abs(dy) * 0.45
+        ? (dx >= 0 ? "right" : "left")
+        : (dy >= 0 ? "bottom" : "top");
+      return { wall, t: wallTForPos(wall, anchorPos, box) };
+    }
+
+    // Standalone external contracts (Integration Events) stay clear of the top-left BC header.
+    const dBottom = Math.abs(box.y2 - anchorPos.y);
+    const dLeft = Math.abs(anchorPos.x - box.x1);
+    const dRight = Math.abs(box.x2 - anchorPos.x);
+    let wall = "bottom";
+    if (dLeft < dBottom && dLeft <= dRight) wall = "left";
+    else if (dRight < dBottom && dRight < dLeft) wall = "right";
+    return { wall, t: wallTForPos(wall, anchorPos, box) };
+  }
+
+  function snapAclsToBoundaries() {
+    if (!cy) return;
+    syncingBoundaries = true;
+    try {
+      const bcBoxes = new Map();
+      cy.nodes('[visualKind = "bc-group"]').forEach((bcNode) => {
+        bcBoxes.set(bcNode.data("bc"), bcNode.boundingBox({ includeLabels: false, includeOverlays: false }));
+      });
+
+      const byWall = new Map();
+      cy.nodes().filter(isPerimeterBoundaryNode).forEach((aclNode) => {
+        const bc = aclNode.data("bc");
+        const box = bcBoxes.get(bc);
+        if (!box) return;
+        const choice = chooseInitialWallAndT(aclNode, bc, box, bcBoxes);
+        const pt = pointForWallAnchor(choice, box);
+        aclNode.position(pt);
+        aclNode.scratch("_wallAnchor", choice);
+        applyAclLabelSide(aclNode, choice.wall);
+
+        const wallKey = bc + ":" + choice.wall;
+        if (!byWall.has(wallKey)) byWall.set(wallKey, []);
+        byWall.get(wallKey).push({ node: aclNode, box: box, wall: choice.wall, t: choice.t });
+      });
+
+      // Keep multiple boundary nodes on the same BC edge cleanly spaced apart without crowding corners.
+      byWall.forEach((items) => {
+        if (items.length < 2) return;
+        const wall = items[0].wall;
+        const minT = wall === "top" ? 0.28 : 0.12;
+        const maxT = 0.88;
+        items.sort((a, b) => a.t - b.t);
+        const span = (wall === "top" || wall === "bottom")
+          ? Math.max(1, items[0].box.x2 - items[0].box.x1)
+          : Math.max(1, items[0].box.y2 - items[0].box.y1);
+        const minDeltaT = Math.min((maxT - minT) / Math.max(1, items.length - 1), 108 / span);
+        for (let k = 1; k < items.length; k++) {
+          if (items[k].t - items[k - 1].t < minDeltaT) {
+            items[k].t = Math.min(maxT, items[k - 1].t + minDeltaT);
+          }
+        }
+        for (let k = items.length - 2; k >= 0; k--) {
+          if (items[k + 1].t - items[k].t < minDeltaT) {
+            items[k].t = Math.max(minT, items[k + 1].t - minDeltaT);
+          }
+        }
+        for (const item of items) {
+          const anchor = { wall: item.wall, t: item.t };
+          item.node.scratch("_wallAnchor", anchor);
+          item.node.position(pointForWallAnchor(anchor, item.box));
+        }
+      });
+
+      recenterCrossBridgeNodes();
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function syncAttachedAclsForBc(bcName) {
+    if (!cy || !bcName || syncingBoundaries) return;
+    const bcNode = cy.getElementById("bc:" + bcName);
+    if (!bcNode || bcNode.length === 0) return;
+    syncingBoundaries = true;
+    try {
+      const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+      cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bcName).forEach((aclNode) => {
+        let anchor = aclNode.scratch("_wallAnchor");
+        if (!anchor) {
+          const snapped = nearestPointAndAnchor(aclNode.position(), box);
+          anchor = { wall: snapped.wall, t: snapped.t };
+          aclNode.scratch("_wallAnchor", anchor);
+        }
+        aclNode.position(pointForWallAnchor(anchor, box));
+        applyAclLabelSide(aclNode, anchor.wall);
+      });
+      recenterCrossBridgeNodes();
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function attachBoundaryStickyListeners() {
+    if (!cy) return;
+
+    // Sliding an ACL manually keeps it glued along the 4 edges of its owning BC box.
+    cy.on("drag", "node", (evt) => {
+      if (syncingBoundaries) return;
+      const node = evt.target;
+      if (isPerimeterBoundaryNode(node)) {
+        const bcName = node.data("bc");
+        const bcNode = cy.getElementById("bc:" + bcName);
+        if (!bcNode || bcNode.length === 0) return;
+        syncingBoundaries = true;
+        try {
+          const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+          const snapped = nearestPointAndAnchor(node.position(), box);
+          node.position({ x: snapped.x, y: snapped.y });
+          node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
+          applyAclLabelSide(node, snapped.wall);
+          recenterCrossBridgeNodes();
+        } finally {
+          syncingBoundaries = false;
+        }
+        return;
+      }
+    });
+
+    // Dragging a BC box or moving any child inside a BC pulls all perimeter ACLs along cleanly.
+    cy.on("position", "node", (evt) => {
+      if (syncingBoundaries) return;
+      const node = evt.target;
+      if (isPerimeterBoundaryNode(node) || node.data("isCrossBridge")) return;
+      const bcName = node.data("bc");
+      if (bcName) syncAttachedAclsForBc(bcName);
+    });
+  }
+
+  function runLayout() {
+    if (!cy) return;
+    const layout = cy.layout({
+      name: "dagre",
+      rankDir: rankDir,
+      nodeSep: 48,
+      rankSep: 76,
+      edgeSep: 20,
+      padding: 36,
+      animate: false
+    });
+    layout.on("layoutstop", () => {
+      separateOverlappingBcBoxes();
+      snapAclsToBoundaries();
+      cy.fit(undefined, 36);
+    });
+    layout.run();
+  }
+
+  function badgeStyle(visualKind) {
+    switch (visualKind) {
+      case "command": return "background:#3b82f6;color:#fff";
+      case "event": return "background:#fb923c;color:#1c1917";
+      case "policy": return "background:#d8b4fe;color:#1e1b4b";
+      case "projection": return "background:#4ade80;color:#052e16";
+      case "outbound-acl":
+      case "inbound-acl": return "background:#14b8a6;color:#042f2e";
+      case "contract-boundary": return "background:#fbbf24;color:#451a03";
+      default: return "background:#475569;color:#f8fafc";
+    }
+  }
+
+  function renderInspector(cyNode) {
+    const el = document.getElementById("inspector");
+    const d = cyNode.data();
+    const raw = d.raw || {};
+    if (d.visualKind === "bc-group") {
+      el.innerHTML =
+        '<div class="card"><h2>Bounded Context</h2>' +
+        '<p style="margin:0 0 8px;font-weight:700">' + escapeHtml(d.label) + '</p>' +
+        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, and projections. ACL adapters stay pinned along its edges.</p></div>';
+      return;
+    }
+
+    const incomers = cyNode.incomers('node[visualKind != "bc-group"]');
+    const outgoers = cyNode.outgoers('node[visualKind != "bc-group"]');
+
+    let html = '<div class="card"><h2>' + (isDiff ? "Node Diff" : "Selected Node") + '</h2>';
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
+    html += '<span class="badge" style="' + badgeStyle(d.visualKind) + '">' + escapeHtml(d.visualKind) + '</span>';
+    if (isDiff && d.diffStatus) {
+      html += '<span class="diff-pill diff-' + escapeHtml(d.diffStatus) + '">' + escapeHtml(d.diffStatus) + '</span>';
+    } else if (raw.outcome === "rejected") {
+      html += '<span class="flow-rejected">rejected</span>';
+    }
+    html += '</div><div class="kv">';
+    html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
+    html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    if (raw.flowKey) html += '<div class="k">Flow Key</div><div class="v">' + escapeHtml(raw.flowKey) + '</div>';
+    if (getEntrypoint(raw)) html += '<div class="k">Entrypoint</div><div class="v">' + escapeHtml(getEntrypoint(raw)) + '</div>';
+    if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
+    if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
+    if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
+    if (raw.error) html += '<div class="k">Error</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.error) + '</div>';
+    for (const [k, v] of Object.entries(raw.metadata || {})) {
+      if (k === "entrypoint") continue;
+      html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
+    }
+    html += '</div>';
+
+    if (Array.isArray(raw.changedFields) && raw.changedFields.length > 0) {
+      html += '<h2 style="margin-top:14px">Before vs After</h2>';
+      for (const cf of raw.changedFields) {
+        html += '<div class="change-box"><strong>' + escapeHtml(cf.field) + '</strong><br/>' +
+          '<span class="before">' + escapeHtml(String(cf.before || "")) + '</span><br/>' +
+          '<span class="after">' + escapeHtml(String(cf.after || "")) + '</span></div>';
+      }
+    }
+    html += '</div>';
+
+    function listSection(title, collection) {
+      if (!collection || collection.length === 0) return "";
+      let s = '<div class="card"><h2>' + title + '</h2><ul class="neighbor-list">';
+      collection.forEach((n) => {
+        const nd = n.data();
+        s += '<li data-focus-id="' + escapeHtml(nd.id) + '">' +
+          '<span class="badge" style="' + badgeStyle(nd.visualKind) + ';margin-right:6px">' + escapeHtml(nd.visualKind) + '</span>' +
+          escapeHtml((nd.raw && nd.raw.name) || nd.label.replace(/\n/g, ": ")) +
+          '</li>';
+      });
+      return s + '</ul></div>';
+    }
+
+    html += listSection("Triggered By (Upstream)", incomers);
+    html += listSection("Triggers (Downstream)", outgoers);
+    el.innerHTML = html;
+
+    el.querySelectorAll("[data-focus-id]").forEach((li) => {
+      li.addEventListener("click", () => {
+        const target = cy.getElementById(li.getAttribute("data-focus-id"));
+        if (target && target.length > 0) focusNode(target);
+      });
+    });
+  }
+
+  function focusNode(cyNode) {
+    if (!cy) return;
+    cy.elements().removeClass("highlighted dimmed");
+    const lineage = cyNode.predecessors().union(cyNode.successors()).union(cyNode);
+    const parents = lineage.parents();
+    cy.elements().not(lineage.union(parents)).addClass("dimmed");
+    lineage.addClass("highlighted");
+    renderInspector(cyNode);
+  }
+
   function renderGraph() {
-    const elements = buildContractedGraph();
+    const elements = buildElements();
     if (cy) cy.destroy();
     cy = window.cytoscape({
       container: document.getElementById("cy"),
       elements: elements,
-      layout: { name: "dagre", rankDir: "LR", nodeSep: 42, rankSep: 70, padding: 30 },
-      style: [
-        {
-          selector: "node[?isBC]",
-          style: {
-            "background-color": "#f8fafc",
-            "background-opacity": 0.65,
-            "border-color": "#94a3b8",
-            "border-width": 1.5,
-            "border-style": "dashed",
-            "shape": "round-rectangle",
-            "padding": "24px",
-            "label": "data(label)",
-            "text-valign": "top",
-            "text-halign": "center",
-            "font-weight": 700,
-            "font-size": 12,
-            "color": "#475569",
-            "text-margin-y": -6
-          }
-        },
-        {
-          selector: "node[!isBC]",
-          style: {
-            "shape": "round-rectangle",
-            "width": "label",
-            "height": "label",
-            "padding": "11px",
-            "label": "data(label)",
-            "text-wrap": "wrap",
-            "text-max-width": "190px",
-            "text-valign": "center",
-            "text-halign": "center",
-            "font-size": 11,
-            "font-weight": 600,
-            "border-width": 2,
-            "color": "#0f172a"
-          }
-        },
-        { selector: ".kind-endpoint", style: { "background-color": "#ccfbf1", "border-color": "#0f766e" } },
-        { selector: ".kind-command", style: { "background-color": "#dbeafe", "border-color": "#2563eb" } },
-        { selector: ".kind-event", style: { "background-color": "#ffedd5", "border-color": "#ea580c" } },
-        { selector: ".kind-policy", style: { "background-color": "#ede9fe", "border-color": "#7c3aed" } },
-        { selector: ".kind-projection", style: { "background-color": "#d1fae5", "border-color": "#059669" } },
-        { selector: ".kind-boundary", style: { "background-color": "#fce7f3", "border-color": "#db2777" } },
-        { selector: ".kind-integration-event", style: { "background-color": "#fef3c7", "border-color": "#d97706" } },
-        { selector: ".outcome-rejected", style: { "background-color": "#fee2e2", "border-color": "#dc2626" } },
-        { selector: ".diff-added", style: { "border-color": "#10b981", "border-width": 3 } },
-        { selector: ".diff-removed", style: { "border-color": "#ef4444", "border-style": "dashed", "border-width": 2.5, "opacity": 0.78 } },
-        { selector: ".diff-changed", style: { "border-color": "#f59e0b", "border-width": 3.5 } },
-        { selector: ".search-dim", style: { "opacity": 0.25 } },
-        {
-          selector: "edge",
-          style: {
-            "width": 2,
-            "line-color": "#94a3b8",
-            "target-arrow-color": "#94a3b8",
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-            "label": "data(label)",
-            "font-size": 10,
-            "color": "#64748b",
-            "text-background-color": "#ffffff",
-            "text-background-opacity": 0.85,
-            "text-background-padding": "2px"
-          }
-        },
-        { selector: ".edge-bridged", style: { "line-style": "dashed", "line-color": "#64748b", "target-arrow-color": "#64748b" } },
-        { selector: ".edge-cross-bc", style: { "width": 2.5, "line-color": "#db2777", "target-arrow-color": "#db2777" } },
-        { selector: ".diff-edge-added", style: { "line-color": "#10b981", "target-arrow-color": "#10b981", "width": 3 } },
-        { selector: ".diff-edge-removed", style: { "line-color": "#ef4444", "target-arrow-color": "#ef4444", "line-style": "dashed" } }
-      ]
+      style: getStyle(),
+      wheelSensitivity: 0.25
     });
-    separateOverlappingBcBoxes(cy);
-    cy.fit(undefined, 36);
-    cy.on("tap", "node[!isBC]", (evt) => showNodeInspector(evt.target.data("raw")));
-    cy.on("tap", "edge", (evt) => showEdgeInspector(evt.target.data("raw")));
-  }
-
-  function showNodeInspector(n) {
-    const box = document.getElementById("inspector-body");
-    if (!n) return;
-    const rows = [
-      ["Name", n.name],
-      ["Bounded Context", n.bc],
-      ["Kind", n.kind],
-      ["Outcome", n.outcome || "succeeded"],
-      ["Flow Key", n.flowKey || "-"],
-      ["Contract", n.contract || "-"],
-      ["Mapping", n.mapping || "-"],
-      ["Boundary Role", n.boundaryRole || "-"],
-      ["Read Model", n.readModel || "-"],
-      ["Operation", n.operation || "-"],
-      ["Error", n.error || "-"],
-      ["Canonical ID", n.id]
-    ];
-    let html = '<div class="kv-list">';
-    for (const [k, v] of rows) {
-      if (v === "-" && ["Contract", "Mapping", "Boundary Role", "Read Model", "Operation", "Error"].includes(k)) continue;
-      html += '<div class="kv-row"><div class="kv-key">' + escapeHTML(k) + '</div><div class="kv-val">' + escapeHTML(String(v)) + '</div></div>';
-    }
-    if (Array.isArray(n.changedFields) && n.changedFields.length > 0) {
-      html += '<div class="kv-row"><div class="kv-key">Changed Fields</div>';
-      for (const cf of n.changedFields) {
-        html += '<div class="kv-val">' + escapeHTML(cf.field + ": " + cf.before + " -> " + cf.after) + '</div>';
-      }
-      html += '</div>';
-    }
-    if (n.metadata && Object.keys(n.metadata).length > 0) {
-      html += '<div class="kv-row"><div class="kv-key">Metadata</div><div class="kv-val">' + escapeHTML(JSON.stringify(n.metadata, null, 2)) + '</div></div>';
-    }
-    html += '</div>';
-    box.innerHTML = html;
-  }
-
-  function showEdgeInspector(e) {
-    const box = document.getElementById("inspector-body");
-    if (!e) return;
-    box.innerHTML = '<div class="kv-list">' +
-      '<div class="kv-row"><div class="kv-key">Source</div><div class="kv-val">' + escapeHTML(e.source) + '</div></div>' +
-      '<div class="kv-row"><div class="kv-key">Target</div><div class="kv-val">' + escapeHTML(e.target) + '</div></div>' +
-      '<div class="kv-row"><div class="kv-key">Cross-BC Bridge</div><div class="kv-val">' + (e.crossBC ? "yes" : "no") + '</div></div>' +
-      '<div class="kv-row"><div class="kv-key">Transitively Contracted</div><div class="kv-val">' + (e.bridged ? "yes" : "no") + '</div></div>' +
-      '</div>';
-  }
-
-  function escapeHTML(str) {
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-
-  function renderStats() {
-    const grid = document.getElementById("stats-grid");
-    const items = isDiff ? [
-      ["+" + payload.diff.summary.addedNodes, "Added"],
-      ["-" + payload.diff.summary.removedNodes, "Removed"],
-      ["~" + payload.diff.summary.changedNodes, "Changed"],
-      [payload.diff.summary.touchedFlows, "Touched Flows"]
-    ] : [
-      [rawNodes.length, "Nodes"],
-      [rawEdges.length, "Edges"],
-      [rawFlows.length, "Flows"],
-      [new Set(rawNodes.map((n) => n.bc).filter(Boolean)).size, "Contexts"]
-    ];
-    grid.innerHTML = items.map(([v, l]) =>
-      '<div class="stat-card"><div class="stat-val">' + escapeHTML(String(v)) + '</div><div class="stat-lbl">' + escapeHTML(String(l)) + '</div></div>'
-    ).join("");
-  }
-
-  function renderLegend() {
-    const defs = [
-      ["command", "Command", "#2563eb"],
-      ["event", "Event", "#ea580c"],
-      ["policy", "Policy", "#7c3aed"],
-      ["boundary", "ACL Boundary", "#db2777"],
-      ["integrationEvent", "Integration Event", "#d97706"],
-      ["contractBridge", "Bridge Labels", "#db2777"],
-      ["endpoint", "Endpoint", "#0f766e"],
-      ["projection", "Projection", "#059669"]
-    ];
-    const el = document.getElementById("legend-pills");
-    el.innerHTML = "";
-    for (const [key, label, color] of defs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "legend-pill" + (state.visible[key] ? "" : " is-off");
-      btn.innerHTML = '<span class="dot" style="background:' + color + '"></span>' + escapeHTML(label);
-      btn.addEventListener("click", () => {
-        state.visible[key] = !state.visible[key];
-        renderLegend();
-        renderGraph();
-      });
-      el.appendChild(btn);
+    attachBoundaryStickyListeners();
+    cy.on("tap", "node", (evt) => focusNode(evt.target));
+    cy.on("tap", (evt) => {
+      if (evt.target === cy) cy.elements().removeClass("highlighted dimmed");
+    });
+    runLayout();
+    if (!isDiff && selectedFlowTraceId !== "ALL" && flowMode === "highlight") {
+      applyFlowHighlight();
     }
   }
 
-  function renderFlows() {
-    const el = document.getElementById("flow-list");
-    el.innerHTML = "";
-    for (const f of rawFlows) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      const isSelected = state.selectedFlowTraceId === f.traceId;
-      btn.className = "flow-card" + (isSelected ? " is-selected" : "");
-      const outClass = f.outcome === "rejected" ? "flow-rejected" : "flow-succeeded";
-      const diffChip = isDiff && f.status ? '<span class="diff-status-badge diff-' + escapeHTML(f.status) + '">' + escapeHTML(f.status) + '</span>' : "";
-      btn.innerHTML =
-        '<div class="flow-top"><span class="flow-name">' + escapeHTML(f.name || f.flowKey || f.traceId) +
-        '</span><span class="flow-badge ' + outClass + '">' + escapeHTML(f.outcome) + '</span></div>' +
-        '<div class="flow-meta"><span>' + escapeHTML(f.bc + (f.flowKey ? " · " + f.flowKey : "")) + '</span>' + diffChip + '</div>';
-      btn.addEventListener("click", () => {
-        state.selectedFlowTraceId = isSelected ? null : f.traceId;
-        renderFlows();
-        renderGraph();
-      });
-      el.appendChild(btn);
-    }
-  }
+  document.querySelectorAll("[data-legend-kind]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.getAttribute("data-legend-kind");
+      visibleKinds[kind] = !visibleKinds[kind];
+      syncLegendStates();
+      renderGraph();
+    });
+  });
 
-  document.getElementById("btn-fit").addEventListener("click", () => { if (cy) cy.fit(undefined, 36); });
-  document.getElementById("btn-reset").addEventListener("click", () => {
-    state.selectedFlowTraceId = null;
-    state.search = "";
+  document.getElementById("toggleDir").addEventListener("click", (e) => {
+    rankDir = rankDir === "TB" ? "LR" : "TB";
+    e.currentTarget.textContent = "Direction: " + rankDir;
+    runLayout();
+  });
+
+  document.getElementById("toggleFlowMode").addEventListener("click", (e) => {
+    flowMode = flowMode === "isolate" ? "highlight" : "isolate";
+    e.currentTarget.textContent = "Mode: " + (flowMode === "isolate" ? "Isolate" : "Highlight");
+    renderGraph();
+  });
+
+  document.getElementById("toggleTouchedOnly").addEventListener("click", (e) => {
+    touchedOnly = !touchedOnly;
+    e.currentTarget.classList.toggle("is-active", touchedOnly);
+    e.currentTarget.textContent = "Touched Only: " + (touchedOnly ? "On" : "Off");
+    renderFlowBrowser();
+    renderGraph();
+  });
+
+  document.getElementById("fitBtn").addEventListener("click", () => {
+    if (cy) cy.fit(undefined, 36);
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    selectedFlowTraceId = "ALL";
+    searchQuery = "";
     document.getElementById("search-box").value = "";
-    renderFlows();
+    renderFlowBrowser();
     renderGraph();
-  });
-  document.getElementById("btn-touched").addEventListener("click", (e) => {
-    state.touchedOnly = !state.touchedOnly;
-    e.currentTarget.classList.toggle("is-active", state.touchedOnly);
-    renderGraph();
-  });
-  document.getElementById("search-box").addEventListener("input", (e) => {
-    state.search = e.target.value;
-    renderGraph();
-  });
-  document.getElementById("btn-theme").addEventListener("click", () => {
-    const root = document.documentElement;
-    root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
   });
 
-  renderStats();
-  renderLegend();
-  renderFlows();
+  document.getElementById("exportPngBtn").addEventListener("click", () => {
+    if (!cy) return;
+    const a = document.createElement("a");
+    a.href = cy.png({ bg: "#0f172a", full: true, scale: 2 });
+    a.download = isDiff ? "choreography-diff.png" : "choreography-map.png";
+    a.click();
+  });
+
+  document.getElementById("search-box").addEventListener("input", (e) => {
+    searchQuery = e.target.value || "";
+    renderGraph();
+  });
+
+  syncLegendStates();
+  renderFlowBrowser();
   renderGraph();
 })();
 </script>

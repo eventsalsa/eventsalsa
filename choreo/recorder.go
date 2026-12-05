@@ -26,7 +26,6 @@ type TraceState struct {
 	TraceID       string
 	CurrentStepID string
 	FlowKey       string
-	IsEndpoint    bool
 }
 
 // WithTraceState returns a child context carrying state.
@@ -190,7 +189,28 @@ func (r *Recorder) WasChildRejected(key string) bool {
 	return r.rejections[key]
 }
 
-// AppendRaw records pre-built RawNode spans onto r cleanly.
+func (r *Recorder) annotateTraceEntrypoint(traceID, route string) {
+	if r == nil || traceID == "" || route == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.nodes {
+		n := &r.nodes[i]
+		if n.TraceID != traceID || n.ParentID != "" {
+			continue
+		}
+		if n.Metadata == nil {
+			n.Metadata = make(map[string]any, 1)
+		}
+		if _, exists := n.Metadata["entrypoint"]; !exists {
+			n.Metadata["entrypoint"] = route
+		}
+		if n.Kind == KindCommand {
+			n.PublicCommand = true
+		}
+	}
+}
 func (r *Recorder) AppendRaw(nodes ...RawNode) {
 	if r == nil || len(nodes) == 0 {
 		return
@@ -382,7 +402,7 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 	traceID := resolveTraceID(parent, hasParent)
 	parentID := resolveStepParentID(parent, hasParent, step.ParentID)
 	flowKey := resolveStepFlowKey(parent, hasParent, step.FlowKey)
-	publicCmd := step.PublicCommand || (step.Kind == KindCommand && (parentID == "" || (hasParent && parent.IsEndpoint)))
+	publicCmd := step.PublicCommand || (step.Kind == KindCommand && parentID == "")
 
 	ts := strings.TrimSpace(step.Timestamp)
 	if ts == "" {
@@ -424,7 +444,6 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 		TraceID:       traceID,
 		CurrentStepID: stepID,
 		FlowKey:       flowKey,
-		IsEndpoint:    step.IsEndpoint || step.Kind == KindEndpoint,
 	}
 	return raw, nextState
 }
