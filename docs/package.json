@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
-    "wrangler": "^4.169.1"
+    "wrangler": "^4.171.1"
   }
 }
