@@ -1007,72 +1007,7 @@
 
     const elements = [];
     const activeBcs = new Set();
-    const bridgedPairs = new Set();
-    const synthesizedContracts = [];
     const searchLower = searchQuery.trim().toLowerCase();
-
-    for (const e of contractedEdges) {
-      const fromNode = nodeById.get(e.from);
-      const toNode = nodeById.get(e.to);
-      if (!fromNode || !toNode) continue;
-      // Fallback synthesis only for legacy traces where Outbound ACL connects directly to Inbound ACL without an explicit Integration Event node.
-      if (fromNode.kind === "boundary" && toNode.kind === "boundary" && fromNode.bc !== toNode.bc &&
-          getBoundaryRole(fromNode) === "outbound-acl" && getBoundaryRole(toNode) === "inbound-acl") {
-        bridgedPairs.add(fromNode.id + "->" + toNode.id);
-        if (!visibleKinds["contract-boundary"]) continue;
-        const contractName = getContract(fromNode) || getContract(toNode) || fromNode.name;
-        const contractNodeId = "boundary-contract:" + fromNode.id + ":" + toNode.id;
-        const bridgeStatus = isDiff
-          ? (e.status !== "unchanged" ? e.status : (fromNode.status !== "unchanged" ? fromNode.status : (toNode.status || "unchanged")))
-          : "unchanged";
-        const p = isDiff ? diffPrefix(bridgeStatus) : "";
-        synthesizedContracts.push({
-          group: "nodes",
-          data: {
-            id: contractNodeId,
-            label: p + "Integration Mapping\n" + contractName,
-            visualKind: "contract-boundary",
-            rawKind: "boundary",
-            bc: fromNode.bc + " -> " + toNode.bc,
-            traceId: fromNode.traceId,
-            diffStatus: bridgeStatus,
-            isCrossBridge: true,
-            raw: {
-              id: contractNodeId,
-              kind: "boundary",
-              boundaryRole: "integration-event",
-              bc: fromNode.bc + " -> " + toNode.bc,
-              name: contractName,
-              contract: contractName,
-              mapping: (getMapping(fromNode) || getMapping(toNode)),
-              status: bridgeStatus
-            }
-          }
-        });
-        elements.push({
-          group: "edges",
-          data: {
-            id: "edge:" + fromNode.id + ":" + contractNodeId,
-            source: fromNode.id,
-            target: contractNodeId,
-            edgeKind: "cross-bc",
-            diffStatus: bridgeStatus,
-            label: "publish"
-          }
-        });
-        elements.push({
-          group: "edges",
-          data: {
-            id: "edge:" + contractNodeId + ":" + toNode.id,
-            source: contractNodeId,
-            target: toNode.id,
-            edgeKind: "cross-bc",
-            diffStatus: bridgeStatus,
-            label: "deliver"
-          }
-        });
-      }
-    }
 
     for (const n of flowNodes) {
       let visualKind = n.kind;
@@ -1127,11 +1062,8 @@
       }
     }
 
-    for (const cNode of synthesizedContracts) elements.push(cNode);
-
     const includedIds = new Set(elements.filter((el) => el.group === "nodes").map((el) => el.data.id));
     for (const e of contractedEdges) {
-      if (bridgedPairs.has(e.from + "->" + e.to)) continue;
       if (!includedIds.has(e.from) || !includedIds.has(e.to)) continue;
       const fromNode = nodeById.get(e.from);
       const toNode = nodeById.get(e.to);

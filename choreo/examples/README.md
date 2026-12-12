@@ -1,6 +1,6 @@
 # eventsalsa/choreo Examples
 
-Runnable examples showing how to attach `eventsalsa.dev/choreo`, `eventsalsa.dev/choreo/trace`, `eventsalsa.dev/choreo/diff`, and `eventsalsa.dev/choreo/viewer` in integration tests without touching application domain logic, persistence schemas, or production bootstrap code.
+Runnable examples showing how to attach `eventsalsa.dev/choreo` and `eventsalsa.dev/choreo/trace` in integration tests to emit choreography traces without touching application domain logic, persistence schemas, or production bootstrap code, then render interactive maps and PR diffs using the `choreo` CLI (`eventsalsa.dev/choreo/cmd/choreo`).
 
 ## Layout
 

@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +19,6 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
@@ -32,8 +33,8 @@ import (
 	paymentsevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/public/events"
 	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/consumer"
-	"eventsalsa.dev/cqrs/query"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
+	"eventsalsa.dev/store"
 	storepostgres "eventsalsa.dev/store/postgres"
 )
 
@@ -44,35 +45,35 @@ const (
 	metaChoreoFlow    = "x-choreo-flow"
 )
 
-type tracedApp struct {
-	orderingQueries *query.Bus
-	router          *message.Router
-	orderingDaemon  *consumer.Daemon
-	paymentsDaemon  *consumer.Daemon
-	pubsub          *gochannel.GoChannel
-	pool            *pgxpool.Pool
-	server          *httptest.Server
-	fulfilledCh     <-chan *message.Message
-	canceledCh      <-chan *message.Message
-	stopDaemons     context.CancelFunc
-	daemonErrCh     <-chan error
+type testApp struct {
+	pool        *pgxpool.Pool
+	pubsub      *gochannel.GoChannel
+	router      *message.Router
+	server      *httptest.Server
+	stopDaemons context.CancelFunc
+	daemonErrCh chan error
 }
 
-func startTracedApp(ctx context.Context, t *testing.T, rec *choreo.Recorder) *tracedApp {
-	t.Helper()
-
-	pool, err := bootstrap.OpenPool(ctx, testDBConnStr)
+func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, error) {
+	pool, err := bootstrap.OpenPool(ctx, dsn)
 	if err != nil {
-		t.Fatalf("OpenPool: %v", err)
+		return nil, fmt.Errorf("open pool: %w", err)
 	}
+	cleanupPool := true
+	defer func() {
+		if cleanupPool {
+			pool.Close()
+		}
+	}()
 
 	orderingRawStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
+	orderingStore := wrapEventStore(rec, "ordering", orderingRawStore)
 	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
 	))
 	orderAdapter, err := orderingpersistence.NewOrderAdapter(
 		pool,
-		trace.WrapEventStore(rec, "ordering", orderingRawStore),
+		orderingStore,
 		orderingSnaps,
 		trace.WrapInlineProjection(
 			rec,
@@ -82,106 +83,56 @@ func startTracedApp(ctx context.Context, t *testing.T, rec *choreo.Recorder) *tr
 		),
 	)
 	if err != nil {
-		pool.Close()
-		t.Fatalf("NewOrderAdapter: %v", err)
+		return nil, fmt.Errorf("new order adapter: %w", err)
 	}
 	orderingCmds, err := bootstrap.NewOrderingCommandBus(orderAdapter, trace.CommandMiddleware(rec, "ordering"))
 	if err != nil {
-		pool.Close()
-		t.Fatalf("NewOrderingCommandBus: %v", err)
+		return nil, fmt.Errorf("new ordering command bus: %w", err)
 	}
 	orderingQs, err := bootstrap.NewOrderingQueryBus(pool)
 	if err != nil {
-		pool.Close()
-		t.Fatalf("NewOrderingQueryBus: %v", err)
+		return nil, fmt.Errorf("new ordering query bus: %w", err)
 	}
 
 	paymentsRawStore := storepostgres.NewStore(paymentspersistence.NewStoreConfig())
-	paymentAdapter, err := paymentspersistence.NewPaymentAdapter(
-		pool,
-		trace.WrapEventStore(rec, "payments", paymentsRawStore),
-	)
+	paymentsStore := wrapEventStore(rec, "payments", paymentsRawStore)
+	paymentAdapter, err := paymentspersistence.NewPaymentAdapter(pool, paymentsStore)
 	if err != nil {
-		pool.Close()
-		t.Fatalf("NewPaymentAdapter: %v", err)
+		return nil, fmt.Errorf("new payment adapter: %w", err)
 	}
 	paymentsCmds, err := bootstrap.NewPaymentsCommandBus(paymentAdapter, trace.CommandMiddleware(rec, "payments"))
 	if err != nil {
-		pool.Close()
-		t.Fatalf("NewPaymentsCommandBus: %v", err)
+		return nil, fmt.Errorf("new payments command bus: %w", err)
 	}
 
 	logger := watermill.NopLogger{}
 	pubsub := bootstrap.NewPubSub(logger)
 	router, err := bootstrap.NewRouter(pubsub, logger)
 	if err != nil {
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("NewRouter: %v", err)
+		return nil, errors.Join(fmt.Errorf("new router: %w", err), pubsub.Close())
 	}
-	router.AddMiddleware(traceRouterMiddleware(rec))
+	cleanupBroker := true
+	defer func() {
+		if cleanupBroker {
+			_ = router.Close()
+			_ = pubsub.Close()
+		}
+	}()
+
+	if rec != nil {
+		router.AddMiddleware(traceRouterMiddleware(rec))
+	}
 	if regErr := bootstrap.RegisterMessagingRoutes(router, pubsub, orderingCmds, paymentsCmds); regErr != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("RegisterMessagingRoutes: %v", regErr)
+		return nil, fmt.Errorf("register messaging routes: %w", regErr)
 	}
 
-	orderingPub := wrapWatermillPublisher(rec, "ordering", pubsub)
-	orderingRelay, err := orderingreactors.NewEventRelay(orderingPub)
+	orderingDaemon, err := newOrderingRelayDaemon(pool, orderingRawStore, pubsub, rec)
 	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("ordering NewEventRelay: %v", err)
+		return nil, err
 	}
-	orderingDaemon, err := bootstrap.NewOrderingConsumerDaemon(
-		pool,
-		orderingRawStore,
-		trace.WrapReactor(rec, "ordering", orderingRelay, trace.WithReactorAsRelay()),
-		orderingreactors.NewPoisonHandler(orderingPub, bootstrap.TopicPoison),
-	)
+	paymentsDaemon, err := newPaymentsRelayDaemon(pool, paymentsRawStore, pubsub, rec)
 	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("NewOrderingConsumerDaemon: %v", err)
-	}
-
-	paymentsPub := wrapWatermillPublisher(rec, "payments", pubsub)
-	paymentsRelay, err := paymentsreactors.NewEventRelay(paymentsPub)
-	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("payments NewEventRelay: %v", err)
-	}
-	paymentsDaemon, err := bootstrap.NewPaymentsConsumerDaemon(
-		pool,
-		paymentsRawStore,
-		trace.WrapReactor(rec, "payments", paymentsRelay, trace.WithReactorAsRelay()),
-		paymentsreactors.NewPoisonHandler(paymentsPub, bootstrap.TopicPoison),
-	)
-	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("NewPaymentsConsumerDaemon: %v", err)
-	}
-
-	fulfilledCh, err := pubsub.Subscribe(ctx, orderingevents.FulfillmentRequestedTopic)
-	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("subscribe fulfillment requested: %v", err)
-	}
-	canceledCh, err := pubsub.Subscribe(ctx, orderingevents.OrderCanceledTopic)
-	if err != nil {
-		_ = router.Close()
-		_ = pubsub.Close()
-		pool.Close()
-		t.Fatalf("subscribe order canceled: %v", err)
+		return nil, err
 	}
 
 	daemonCtx, stopDaemons := context.WithCancel(ctx)
@@ -190,56 +141,295 @@ func startTracedApp(ctx context.Context, t *testing.T, rec *choreo.Recorder) *tr
 	go func() { errCh <- orderingDaemon.Start(daemonCtx) }()
 	go func() { errCh <- paymentsDaemon.Start(daemonCtx) }()
 
-	select {
-	case <-router.Running():
-	case <-ctx.Done():
+	if waitErr := waitAppReady(ctx, router, orderingDaemon, paymentsDaemon); waitErr != nil {
 		stopDaemons()
-		t.Fatal("timed out waiting for Watermill router")
-	}
-	if wErr := orderingDaemon.WaitReady(ctx); wErr != nil {
-		stopDaemons()
-		t.Fatalf("orderingDaemon.WaitReady: %v", wErr)
-	}
-	if wErr := paymentsDaemon.WaitReady(ctx); wErr != nil {
-		stopDaemons()
-		t.Fatalf("paymentsDaemon.WaitReady: %v", wErr)
+		for range 3 {
+			<-errCh
+		}
+		return nil, waitErr
 	}
 
 	srv := httptest.NewServer(withTestFlowHeader(apphttp.NewHandler(orderingCmds, orderingQs)))
-	return &tracedApp{
-		orderingQueries: orderingQs,
-		router:          router,
-		orderingDaemon:  orderingDaemon,
-		paymentsDaemon:  paymentsDaemon,
-		pubsub:          pubsub,
-		pool:            pool,
-		server:          srv,
-		fulfilledCh:     fulfilledCh,
-		canceledCh:      canceledCh,
-		stopDaemons:     stopDaemons,
-		daemonErrCh:     errCh,
-	}
+	cleanupPool = false
+	cleanupBroker = false
+
+	return &testApp{
+		pool:        pool,
+		pubsub:      pubsub,
+		router:      router,
+		server:      srv,
+		stopDaemons: stopDaemons,
+		daemonErrCh: errCh,
+	}, nil
 }
 
-func (a *tracedApp) Stop(t *testing.T) {
-	t.Helper()
+func wrapEventStore(rec *choreo.Recorder, bc string, inner store.EventStore) store.EventStore {
+	if rec == nil {
+		return inner
+	}
+	return trace.WrapEventStore(rec, bc, inner)
+}
 
+func newOrderingRelayDaemon(
+	pool *pgxpool.Pool,
+	rawStore *storepostgres.Store,
+	pubsub message.Publisher,
+	rec *choreo.Recorder,
+) (*consumer.Daemon, error) {
+	pub := wrapWatermillPublisher(rec, "ordering", pubsub)
+	relay, err := orderingreactors.NewEventRelay(pub)
+	if err != nil {
+		return nil, fmt.Errorf("ordering event relay: %w", err)
+	}
+	return bootstrap.NewOrderingConsumerDaemon(
+		pool,
+		rawStore,
+		trace.WrapReactor(rec, "ordering", relay, trace.WithReactorAsRelay()),
+		orderingreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
+	)
+}
+
+func newPaymentsRelayDaemon(
+	pool *pgxpool.Pool,
+	rawStore *storepostgres.Store,
+	pubsub message.Publisher,
+	rec *choreo.Recorder,
+) (*consumer.Daemon, error) {
+	pub := wrapWatermillPublisher(rec, "payments", pubsub)
+	relay, err := paymentsreactors.NewEventRelay(pub)
+	if err != nil {
+		return nil, fmt.Errorf("payments event relay: %w", err)
+	}
+	return bootstrap.NewPaymentsConsumerDaemon(
+		pool,
+		rawStore,
+		trace.WrapReactor(rec, "payments", relay, trace.WithReactorAsRelay()),
+		paymentsreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
+	)
+}
+
+func waitAppReady(
+	ctx context.Context,
+	router *message.Router,
+	orderingDaemon, paymentsDaemon *consumer.Daemon,
+) error {
+	select {
+	case <-router.Running():
+	case <-ctx.Done():
+		return fmt.Errorf("wait watermill router: %w", ctx.Err())
+	}
+	if err := orderingDaemon.WaitReady(ctx); err != nil {
+		return fmt.Errorf("wait ordering daemon: %w", err)
+	}
+	if err := paymentsDaemon.WaitReady(ctx); err != nil {
+		return fmt.Errorf("wait payments daemon: %w", err)
+	}
+	return nil
+}
+
+func (a *testApp) close(ctx context.Context, drain bool) error {
+	var err error
+	if drain {
+		err = errors.Join(err, drainRelays(ctx, a.pool))
+	}
 	a.stopDaemons()
 	for range 3 {
 		if rErr := <-a.daemonErrCh; rErr != nil && !errors.Is(rErr, context.Canceled) {
-			t.Errorf("daemon/router error: %v", rErr)
+			err = errors.Join(err, fmt.Errorf("daemon/router error: %w", rErr))
 		}
 	}
 	a.server.Close()
-	a.orderingDaemon.Stop()
-	a.paymentsDaemon.Stop()
 	if rErr := a.router.Close(); rErr != nil {
-		t.Errorf("router.Close: %v", rErr)
+		err = errors.Join(err, fmt.Errorf("router close: %w", rErr))
 	}
 	if pErr := a.pubsub.Close(); pErr != nil {
-		t.Errorf("pubsub.Close: %v", pErr)
+		err = errors.Join(err, fmt.Errorf("pubsub close: %w", pErr))
 	}
 	a.pool.Close()
+	return err
+}
+
+func drainRelays(ctx context.Context, pool *pgxpool.Pool) error {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		var caughtUp bool
+		err := pool.QueryRow(ctx, `
+			SELECT
+				NOT EXISTS (
+					SELECT 1 FROM ordering.events e
+					WHERE (e.transaction_id, e.global_position) > COALESCE(
+						(SELECT (last_transaction_id, last_position)
+						 FROM ordering.consumer_checkpoints
+						 ORDER BY last_transaction_id DESC, last_position DESC
+						 LIMIT 1),
+						('0'::xid8, 0::bigint)
+					)
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM payments.events e
+					WHERE (e.transaction_id, e.global_position) > COALESCE(
+						(SELECT (last_transaction_id, last_position)
+						 FROM payments.consumer_checkpoints
+						 ORDER BY last_transaction_id DESC, last_position DESC
+						 LIMIT 1),
+						('0'::xid8, 0::bigint)
+					)
+				)
+		`).Scan(&caughtUp)
+		if err != nil {
+			return fmt.Errorf("check relay drain: %w", err)
+		}
+		if caughtUp {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("drain event relays: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+type orderClient struct {
+	t       *testing.T
+	http    *http.Client
+	baseURL string
+	flowKey string
+}
+
+func newOrderClient(t *testing.T, flowKey string) *orderClient {
+	t.Helper()
+	return &orderClient{
+		t:       t,
+		http:    suiteApp.server.Client(),
+		baseURL: suiteApp.server.URL,
+		flowKey: flowKey,
+	}
+}
+
+func (c *orderClient) CreateOrder(orderID, customerID string) {
+	c.t.Helper()
+	c.doJSON(http.MethodPost, "/orders", map[string]any{
+		"orderId":    orderID,
+		"customerId": customerID,
+	}, http.StatusCreated)
+}
+
+func (c *orderClient) AddOrderItem(orderID, sku string, unitCents, quantity int64) {
+	c.t.Helper()
+	c.doJSON(http.MethodPost, "/orders/"+orderID+"/items", map[string]any{
+		"sku":       sku,
+		"unitCents": unitCents,
+		"quantity":  quantity,
+	}, http.StatusOK)
+}
+
+func (c *orderClient) PlaceOrder(orderID string) {
+	c.t.Helper()
+	c.PlaceOrderExpectStatus(orderID, http.StatusAccepted)
+}
+
+func (c *orderClient) PlaceOrderExpectStatus(orderID string, wantStatus int) {
+	c.t.Helper()
+	c.doJSON(http.MethodPost, "/orders/"+orderID+"/place", nil, wantStatus)
+}
+
+func (c *orderClient) GetOrder(orderID string) *orderingqueries.OrderSummary {
+	c.t.Helper()
+	raw := c.doJSON(http.MethodGet, "/orders/"+orderID, nil, http.StatusOK)
+	var summary orderingqueries.OrderSummary
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		c.t.Fatalf("unmarshal order summary for %s: %v", orderID, err)
+	}
+	return &summary
+}
+
+func (c *orderClient) GetOrderExpectStatus(orderID string, wantStatus int) {
+	c.t.Helper()
+	c.doJSON(http.MethodGet, "/orders/"+orderID, nil, wantStatus)
+}
+
+func (c *orderClient) AwaitOrderStatus(orderID, wantStatus string) *orderingqueries.OrderSummary {
+	c.t.Helper()
+
+	ctx, cancel := context.WithTimeout(c.t.Context(), 15*time.Second)
+	defer cancel()
+
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		status, body := c.tryRequest(ctx, http.MethodGet, "/orders/"+orderID, nil)
+		if status == http.StatusOK {
+			var summary orderingqueries.OrderSummary
+			if err := json.Unmarshal(body, &summary); err != nil {
+				c.t.Fatalf("unmarshal order summary for %s: %v", orderID, err)
+			}
+			if summary.GetStatus() == wantStatus {
+				return &summary
+			}
+		}
+		select {
+		case <-ctx.Done():
+			c.t.Fatalf("order %s did not reach status %s: %v", orderID, wantStatus, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *orderClient) doJSON(method, path string, body any, wantStatus int) []byte {
+	c.t.Helper()
+
+	ctx, cancel := context.WithTimeout(c.t.Context(), 10*time.Second)
+	defer cancel()
+
+	status, raw := c.tryRequest(ctx, method, path, body)
+	if status != wantStatus {
+		c.t.Fatalf("%s %s status = %d, want %d (body: %s)", method, path, status, wantStatus, string(raw))
+	}
+	return raw
+}
+
+func (c *orderClient) tryRequest(ctx context.Context, method, path string, body any) (int, []byte) {
+	c.t.Helper()
+
+	var payload []byte
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			c.t.Fatalf("marshal %s %s: %v", method, path, err)
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(payload))
+	if err != nil {
+		c.t.Fatalf("NewRequestWithContext %s %s: %v", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.flowKey != "" {
+		req.Header.Set(headerTestFlow, c.flowKey)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatalf("Do %s %s: %v", method, path, err)
+	}
+	defer func() {
+		if cErr := resp.Body.Close(); cErr != nil {
+			c.t.Logf("close body: %v", cErr)
+		}
+	}()
+
+	raw, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		c.t.Fatalf("read body %s %s: %v", method, path, readErr)
+	}
+	return resp.StatusCode, raw
 }
 
 func withTestFlowHeader(next http.Handler) http.Handler {
@@ -249,127 +439,6 @@ func withTestFlowHeader(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func dispatchOrderHTTP(
-	ctx context.Context,
-	t *testing.T,
-	client *http.Client,
-	baseURL, flowKey, orderID, customerID string,
-	withItems bool,
-) {
-	t.Helper()
-	postJSON(ctx, t, client, baseURL+"/orders", flowKey, map[string]any{
-		"orderId":    orderID,
-		"customerId": customerID,
-	}, http.StatusCreated)
-	if withItems {
-		postJSON(ctx, t, client, baseURL+"/orders/"+orderID+"/items", flowKey, map[string]any{
-			"sku":       "SKU-BOOT",
-			"unitCents": 5000,
-			"quantity":  2,
-		}, http.StatusOK)
-		postJSON(ctx, t, client, baseURL+"/orders/"+orderID+"/place", flowKey, nil, http.StatusAccepted)
-		return
-	}
-	postJSON(ctx, t, client, baseURL+"/orders/"+orderID+"/place", flowKey, nil, http.StatusUnprocessableEntity)
-}
-
-func postJSON(
-	ctx context.Context,
-	t *testing.T,
-	client *http.Client,
-	url, flowKey string,
-	body any,
-	wantStatus int,
-) {
-	t.Helper()
-	var payload []byte
-	if body != nil {
-		var err error
-		payload, err = json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal %s: %v", url, err)
-		}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("NewRequestWithContext: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(headerTestFlow, flowKey)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("Do POST %s: %v", url, err)
-	}
-	defer func() {
-		if cErr := resp.Body.Close(); cErr != nil {
-			t.Logf("close body: %v", cErr)
-		}
-	}()
-	if resp.StatusCode != wantStatus {
-		t.Fatalf("POST %s status = %d, want %d", url, resp.StatusCode, wantStatus)
-	}
-}
-
-func awaitOrderStatus(
-	ctx context.Context,
-	t *testing.T,
-	qBus *query.Bus,
-	orderID, wantStatus string,
-) {
-	t.Helper()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		view, err := query.Execute[*orderingqueries.OrderSummary](
-			ctx,
-			qBus,
-			&orderingqueries.GetOrderSummary{OrderId: orderID},
-		)
-		if err == nil && view.GetStatus() == wantStatus {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("order %s did not reach status %s: %v", orderID, wantStatus, ctx.Err())
-		case <-ticker.C:
-		}
-	}
-}
-
-type orderScopedProto interface {
-	proto.Message
-	GetOrderId() string
-}
-
-func awaitOrderIntegrationEvent(
-	ctx context.Context,
-	t *testing.T,
-	ch <-chan *message.Message,
-	dst orderScopedProto,
-	wantOrderID string,
-) {
-	t.Helper()
-
-	for {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for %T for order %s: %v", dst, wantOrderID, ctx.Err())
-		case msg, ok := <-ch:
-			if !ok {
-				t.Fatalf("subscription closed while waiting for %T for order %s", dst, wantOrderID)
-			}
-			msg.Ack()
-			if err := proto.Unmarshal(msg.Payload, dst); err != nil {
-				t.Fatalf("unmarshal %T: %v", dst, err)
-			}
-			if dst.GetOrderId() == wantOrderID {
-				return
-			}
-		}
-	}
 }
 
 type tracePublisher struct {

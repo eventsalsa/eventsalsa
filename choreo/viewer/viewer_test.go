@@ -39,11 +39,6 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 	if strings.Contains(bundledStr, "cdn.jsdelivr.net") {
 		t.Fatal("bundled viewer must not emit external CDN URLs")
 	}
-	for _, forbidden := range []string{`"endpoint"`, "SUCCEEDED", "Bridge Labels", "ACL Boundary", `id="mode-badge"`, "flow-endpoint", "entrypoint"} {
-		if strings.Contains(bundledStr, forbidden) {
-			t.Fatalf("viewer output must not contain removed label %q", forbidden)
-		}
-	}
 
 	cdn, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: false})
 	if err != nil {

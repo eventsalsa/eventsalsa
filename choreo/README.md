@@ -36,15 +36,12 @@ rec := choreo.NewRecorder()
 ctx := choreo.WithFlowKey(context.Background(), "happy-order")
 _ = cmdBus.Dispatch(ctx, placeOrderCmd)
 
-// Compile deterministic snapshot and render offline HTML map:
-snap, err := rec.Compile()
-if err != nil {
-	return err
+// Optionally emit trace output when requested by the operator/CI (keeps HTML/diff out of tests):
+if traceOut := os.Getenv("CHOREO_TRACE_OUT"); traceOut != "" {
+	if err := rec.WriteSnapshotOrRaw(traceOut); err != nil {
+		return err
+	}
 }
-if err := rec.WriteSnapshot("choreography-trace.json"); err != nil {
-	return err
-}
-htmlBytes, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
 ```
 
 See the [component documentation](https://eventsalsa.dev/documentation/components/choreo/) and [choreo/examples](./examples/) for end-to-end setup, diffing in PRs, and transport hooks.

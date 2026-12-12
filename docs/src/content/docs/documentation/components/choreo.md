@@ -7,7 +7,7 @@ When software grows around domain events, one action often sets off a chain of r
 
 `eventsalsa/choreo` turns your existing test runs into a living visual map of how your application collaborates, and highlights structural changes on every pull request:
 
-- **See the whole story at a glance:** Generate an interactive dark-mode Event Storming map (`choreography-map.html`) directly from tests so your architecture diagrams stay accurate instead of drifting out of date.
+- **See the whole story at a glance:** Render an interactive dark-mode Event Storming map (`choreography-map.html`) directly from test traces so your architecture diagrams stay accurate instead of drifting out of date.
 - **Review pull requests by behavior, not just line diffs:** Compare your branch against `main` (`choreo/diff`) to spotlight newly added flows, modified reactions, rejected paths, and dropped integration contracts—via an interactive diff viewer (`choreography-diff.html`), a Markdown PR summary, and automated CI checks.
 - **Zero production baggage:** Tracing attaches strictly inside integration tests without polluting domain logic, application infrastructure packages, or event schemas.
 
@@ -167,42 +167,31 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 
 And on the consumer side in the integration test, attach `router.AddMiddleware(traceRouterMiddleware(rec))` before `router.Run` to restore `TraceState` from `msg.Metadata`, record any cross-module `BoundaryInboundACL` translation, and run the subscriber inside `rec.BoundedContext(module).RunInStep(ctx, &choreo.Step{Kind: choreo.KindPolicy, Name: policyName}, ...)` before dispatching the follow-up command. See the full test helper in [`choreo/examples/with-event-sourcing/integration_test/helpers_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/integration_test/helpers_test.go).
 
-### Compiling snapshots, maps, and PR diffs
+### Exporting traces and rendering maps / PR diffs
 
-You can emit maps and run diff checks directly from a Go test suite:
+Integration tests should focus on driving public entrypoints and asserting application behavior—keeping HTML rendering and PR diffs outside test suites. When an operator or CI pipeline wants to inspect choreography or compare revisions, emit only the trace via an environment variable in test teardown (`CHOREO_TRACE_OUT` for a single-process compiled trace or `CHOREO_RAW_DIR` for multi-process raw spans):
 
 ```go
-snapHead, err := rec.Compile()
-if err != nil {
-	return err
+if rawDir := os.Getenv(choreo.EnvRawDir); rawDir != "" {
+	if err := rec.FlushRaw(rawDir); err != nil {
+		return err
+	}
 }
-if err := choreo.WriteSnapshotFile("choreography-trace.json", snapHead); err != nil {
-	return err
+if traceOut := os.Getenv("CHOREO_TRACE_OUT"); traceOut != "" {
+	if err := rec.WriteSnapshot(traceOut); err != nil {
+		return err
+	}
 }
-if err := viewer.RenderSnapshotFile("choreography-map.html", snapHead, viewer.Options{
-	BundleAssets: true,
-}); err != nil {
-	return err
-}
-
-d, err := diff.Compare(snapBase, snapHead, diff.WithRefs("main", "feat/fulfillment"))
-if err != nil {
-	return err
-}
-if err := diff.Check(d, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
-	return err
-}
-markdownSummary := diff.RenderMarkdown(d)
 ```
 
-Or run the CLI in CI across artifacts collected from separate services via `CHOREO_RAW_DIR`:
+Then use the `choreo` CLI (or `choreo/viewer` and `choreo/diff`) outside your test suite to render the interactive map and compare any `base` trace against your PR `head` trace:
 
 ```bash
-# 1. Compile raw multi-process JSONL traces into a deterministic canonical snapshot
-choreo compile -raw-dir ./tmp/raw -output head.json
-
-# 2. Render an offline interactive HTML viewer
+# 1. Render an offline interactive HTML map from a trace snapshot
 choreo render -input head.json -output choreography-map.html
+
+# 2. Or compile raw multi-process JSONL spans collected via CHOREO_RAW_DIR first
+choreo compile -raw-dir ./tmp/raw -output head.json
 
 # 3. Diff baseline vs. PR head into JSON, Markdown summary, and interactive diff HTML
 choreo diff -base base.json -head head.json -base-ref main -head-ref "$GITHUB_HEAD_REF" \
@@ -214,4 +203,4 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (and its generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, and a PostgreSQL + Watermill integration suite generating all snapshot, viewer, and PR diff artifacts with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (and its generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, and a PostgreSQL + Watermill integration suite that optionally emits traces (`CHOREO_TRACE_OUT`) for the `choreo` CLI to render maps and PR diffs—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
