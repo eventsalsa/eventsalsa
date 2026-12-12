@@ -1,38 +1,46 @@
 ---
 name: eventsalsa-domain
-description: Write pure functional Go deciders (Initial, Evolve, Decide), sentinel errors, domain policies, and eventsalsa.dev/spectest unit suites.
+description: Write pure functional Go deciders (Initial, Evolve, Decide), directory-versioned domain events (v1/v2), sentinel errors, domain policies, and eventsalsa.dev/spectest unit suites.
 ---
 
 # Pure Go Domain Modeling & `eventsalsa.dev/spectest`
 
-Keep every aggregate and policy free of databases, serialization tags for transport, and infrastructure interfaces.
+Keep every aggregate, event, and policy free of databases, transport frameworks, and infrastructure interfaces.
+
+## File Granularity (Anti-Stacking)
+
+- **`internal/<mod>/domain/events/v<N>/<event_snake_case>.go`**: Place ONE event struct per file inside versioned packages (`package v1`, `package v2`, ...) with explicit `json:"snake_case"` struct tags.
+  - Reuse the **canonical struct name** across versions (`v1.OrderPlaced` -> `v2.OrderPlaced`); never suffix struct names with `V2`.
+  - Keep released `v1` structs immutable; introduce new schemas in `v2/<event>.go`.
+- **`internal/<mod>/domain/<aggregate>.go`**: State struct, status constants, `Initial*(streamID string) State`, and `Evolve*(state State, ev any) State` (handling only the latest `vN` struct for evolved events).
+- **`internal/<mod>/domain/errors.go`**: Plain `errors.New(...)` sentinel errors.
+- **`internal/<mod>/domain/<command_snake_case>.go`**: One command struct + `Decide*` function per file.
+- **`internal/<mod>/domain/<policy_snake_case>.go`**: One pure domain policy per file.
 
 ## Functional Decider Pattern
 
 ```go
 package domain
 
-import "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain/events"
+import eventsv1 "example.com/service/internal/ordering/domain/events/v1"
 
 type Order struct {
 	ID         string
 	CustomerID string
 	Status     string
-	TotalCents int64
 	Version    int64
 }
 
-func InitialOrder() Order {
-	return Order{}
+func InitialOrder(streamID string) Order {
+	return Order{ID: streamID}
 }
 
 func EvolveOrder(state Order, ev any) Order {
 	switch e := ev.(type) {
-	case events.OrderCreated:
-		state.ID = state.ID
+	case eventsv1.OrderCreated:
 		state.CustomerID = e.CustomerID
 		state.Status = StatusDraft
-	case *events.OrderCreated:
+	case *eventsv1.OrderCreated:
 		state.CustomerID = e.CustomerID
 		state.Status = StatusDraft
 	}
@@ -44,27 +52,27 @@ func DecideCreateOrder(state Order, cmd CreateOrder) ([]any, error) {
 	if state.Status != "" {
 		return nil, ErrAlreadyCreated
 	}
-	return []any{events.OrderCreated{CustomerID: cmd.CustomerID}}, nil
+	return []any{eventsv1.OrderCreated{CustomerID: cmd.CustomerID}}, nil
 }
 ```
 
 ## Rules for Domain Packages
 
-1. **Zero non-stdlib imports** (except sibling `domain/events` and `eventsalsa.dev/spectest` inside `*_test.go`).
-2. **Domain rejections are sentinel errors** (`var ErrAlreadyCreated = errors.New(...)`)—classify them at `bootstrap` command bus middleware, not via domain methods.
-3. **Policies in `domain/` translate local domain facts** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as Inbound ACLs converting `public/events` to domain facts.
+1. **Zero non-stdlib imports** (except sibling `domain/events/...` and `eventsalsa.dev/spectest` inside `*_test.go`).
+2. **Domain rejections are sentinel errors** (`var ErrAlreadyCreated = errors.New(...)`)—classify them in `bootstrap/rejections.go` bus middleware, never via domain methods.
+3. **Policies in `domain/` translate local notices** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as Inbound ACLs converting `public/events` to domain notices.
 
 ## Testing with `eventsalsa.dev/spectest`
 
-Test every command invariant and rejection path in microseconds with zero DB containers:
+Test every command invariant and rejection path in microseconds with zero DB containers (`Initial*` takes `streamID string`, `Given(events...)` takes historical events without `streamID`, `When(streamID, cmd, decide)` folds history from `Initial(streamID)`, and `ThenErrorIs` checks sentinel errors):
 
 ```go
 spec := spectest.For(t, domain.InitialOrder, domain.EvolveOrder)
 
 spec.When("ord-1", domain.CreateOrder{OrderID: "ord-1", CustomerID: "cust-1"}, domain.DecideCreateOrder).
-	Then(events.OrderCreated{CustomerID: "cust-1"})
+	Then(eventsv1.OrderCreated{CustomerID: "cust-1"})
 
-spec.Given("ord-1", events.OrderCreated{CustomerID: "cust-1"}).
+spec.Given(eventsv1.OrderCreated{CustomerID: "cust-1"}).
 	When("ord-1", domain.CreateOrder{OrderID: "ord-1", CustomerID: "cust-1"}, domain.DecideCreateOrder).
-	ThenErr(domain.ErrAlreadyCreated)
+	ThenErrorIs(domain.ErrAlreadyCreated)
 ```

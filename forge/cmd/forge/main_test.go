@@ -67,4 +67,23 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 	if uErr := json.Unmarshal(jsonOut.Bytes(), &parsed); uErr != nil || len(parsed) != 1 || parsed[0].Code != "FORGE003" {
 		t.Fatalf("expected FORGE003 JSON violation, got %s (err=%v)", jsonOut.String(), uErr)
 	}
+
+	// Subcommand -h prints flag usage cleanly.
+	for _, sub := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"init", "-h"}, "-targets"},
+		{[]string{"sync", "-h"}, "-dry-run"},
+		{[]string{"list", "-h"}, "Usage: forge list"},
+		{[]string{"check-arch", "-h"}, "-format"},
+	} {
+		var helpOut bytes.Buffer
+		if err := run(sub.args, &helpOut); err != nil {
+			t.Fatalf("%v: unexpected error %v", sub.args, err)
+		}
+		if !strings.Contains(helpOut.String(), sub.want) {
+			t.Fatalf("%v: expected %q in help output:\n%s", sub.args, sub.want, helpOut.String())
+		}
+	}
 }
