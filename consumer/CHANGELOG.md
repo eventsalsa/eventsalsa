@@ -2,6 +2,14 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.8.1](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.0...consumer/v0.8.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **consumer:** add WaitReady startup synchronization and rebalance assignment wakeup ([#76](https://github.com/eventsalsa/eventsalsa/issues/76)) ([639b104](https://github.com/eventsalsa/eventsalsa/commit/639b104716c1d721d221a13a95a7bbf0b04ede51))
+* **consumer:** scope advisory leader lock keys per table namespace ([#74](https://github.com/eventsalsa/eventsalsa/issues/74)) ([ec2b12f](https://github.com/eventsalsa/eventsalsa/commit/ec2b12fa0dfe3325fb5622cb185dd54df3ab69c5))
+
 ## 0.8.0 (2026-12-01)
 
 
