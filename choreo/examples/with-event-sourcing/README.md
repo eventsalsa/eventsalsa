@@ -7,6 +7,7 @@ This example builds directly on the `eventsalsa/cqrs` [Iteration 5](../../../cqr
 - **`internal/ordering/...` and `internal/payments/...`**: untouched production domain logic, deciders, policies, inline projections, consumer relays, and subscribers.
 - **[`http/`](./http/)**, **[`bootstrap/`](./bootstrap/)**, & **[`cmd/app/`](./cmd/app/)**: separated transport handlers, clean DI composition root, and executable with **zero** `eventsalsa.dev/choreo` imports (`TestModuleIsolationBoundaries` enforces that neither `internal/` nor `bootstrap/` imports `choreo`, and keeps HTTP transport out of `bootstrap/`).
 - **[`integration_test/`](./integration_test/)**: [`main_test.go`](./integration_test/main_test.go), [`helpers_test.go`](./integration_test/helpers_test.go), and [`place_order_test.go`](./integration_test/place_order_test.go) test order fulfillment, declined payment cancellation, empty-order rejection, and unknown-order lookups strictly through public HTTP endpoints over PostgreSQL + Watermill. When `CHOREO_TRACE_OUT` or `CHOREO_RAW_DIR` is set, the test suite emits raw or compiled traces on teardown—with zero diffing or HTML rendering in test code.
+- **[`specs/`](./specs/)**: declarative Event Storming specification ([`ordering.choreo`](./specs/ordering.choreo), [`payments.choreo`](./specs/payments.choreo), [`scenarios.choreo`](./specs/scenarios.choreo)) describing commands, rejections, frozen event versions, projections, ACLs, policies, and scenarios; verified against the committed live trace by [`spec_conformance_test.go`](./spec_conformance_test.go).
 - **[`artifacts/`](./artifacts/)**: pre-generated trace snapshot (`choreography-trace.json`), interactive HTML map (`choreography-map.html`), and operator PR diff outputs (`choreography-diff.json`, `choreography-diff.md`, `choreography-diff.html`) rendered from exported traces using the `choreo` CLI.
 
 ## Running
@@ -37,7 +38,16 @@ go run -C .. ./cmd/choreo render \
   -input "$PWD/with-event-sourcing/artifacts/choreography-trace.json" \
   -output "$PWD/with-event-sourcing/artifacts/choreography-map.html"
 
-# 3. Compare a base trace against the head trace for PR review
+# 4. Lint specs, preview design map from .choreo, and verify live trace conformance
+go run -C .. ./cmd/choreo lint ./with-event-sourcing/specs
+go run -C .. ./cmd/choreo render \
+  -input "$PWD/with-event-sourcing/specs" \
+  -output "$PWD/with-event-sourcing/artifacts/spec-preview.html"
+go run -C .. ./cmd/choreo verify \
+  -spec "$PWD/with-event-sourcing/specs" \
+  -trace "$PWD/with-event-sourcing/artifacts/choreography-trace.json"
+
+# 5. Compare a base trace against the head trace for PR review
 go run -C .. ./cmd/choreo diff \
   -base /path/to/base-trace.json \
   -head "$PWD/with-event-sourcing/artifacts/choreography-trace.json" \

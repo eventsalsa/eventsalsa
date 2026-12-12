@@ -26,7 +26,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("choreo: missing subcommand (compile, render, diff, check)")
+		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify)")
 	}
 	switch args[0] {
 	case "compile":
@@ -37,16 +37,25 @@ func run(args []string, stdout io.Writer) error {
 		return runDiff(args[1:], stdout)
 	case "check":
 		return runCheck(args[1:], stdout)
+	case "fmt":
+		return runFmt(args[1:], stdout)
+	case "lint":
+		return runLint(args[1:], stdout)
+	case "verify":
+		return runVerify(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("choreo: unknown subcommand %q (want compile, render, diff, or check)", args[0])
+		return fmt.Errorf(
+			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, or verify)",
+			args[0],
+		)
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify> [flags]")
 }
 
 func runCompile(args []string, stdout io.Writer) error {
@@ -92,7 +101,7 @@ func runRender(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	snap, err := choreo.ReadSnapshotFile(*input)
+	snap, err := loadSnapshotOrSpec(*input)
 	if err != nil {
 		return err
 	}
@@ -127,12 +136,12 @@ func runDiff(args []string, stdout io.Writer) error {
 	var baseSnap *choreo.Snapshot
 	if strings.TrimSpace(*basePath) != "" {
 		var err error
-		baseSnap, err = choreo.ReadSnapshotFile(*basePath)
+		baseSnap, err = loadSnapshotOrSpec(*basePath)
 		if err != nil {
 			return err
 		}
 	}
-	headSnap, err := choreo.ReadSnapshotFile(*headPath)
+	headSnap, err := loadSnapshotOrSpec(*headPath)
 	if err != nil {
 		return err
 	}

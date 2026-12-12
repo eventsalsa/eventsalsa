@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +89,56 @@ func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Compiled") || !strings.Contains(out.String(), "Rendered choreography map") {
 		t.Fatalf("unexpected CLI stdout:\n%s", out.String())
+	}
+}
+
+func TestCLI_SpecFmtLintRenderDiffVerifyWorkflow(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specDir := filepath.Join(tmp, "specs")
+	if err := os.MkdirAll(specDir, 0o750); err != nil {
+		t.Fatalf("mkdir specs: %v", err)
+	}
+	specFile := filepath.Join(specDir, "ordering.choreo")
+	unformatted := `context ordering{projection order_summaries{table "ordering.order_summaries"}
+contract ordering.integration.order_placed.v1
+event OrderPlaced v1
+command PlaceOrder public{rejects "empty order";emits OrderPlaced}
+on OrderPlaced{projects order_summaries;publishes ordering.integration.order_placed.v1}
+}
+scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.OrderPlaced}}
+`
+	if err := os.WriteFile(specFile, []byte(unformatted), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"fmt", "-check", specDir}, &out); err == nil {
+		t.Fatal("expected fmt -check to fail on unformatted spec")
+	}
+	if err := run([]string{"fmt", "-w", specDir}, &out); err != nil {
+		t.Fatalf("fmt -w: %v", err)
+	}
+	if err := run([]string{"fmt", "-check", specDir}, &out); err != nil {
+		t.Fatalf("fmt -check after -w: %v", err)
+	}
+	if err := run([]string{"lint", "-strict", specDir}, &out); err != nil {
+		t.Fatalf("lint -strict: %v\n%s", err, out.String())
+	}
+
+	previewHTML := filepath.Join(tmp, "spec-map.html")
+	if err := run([]string{"render", "-input", specDir, "-output", previewHTML}, &out); err != nil {
+		t.Fatalf("render from spec dir: %v", err)
+	}
+	diffHTML := filepath.Join(tmp, "spec-diff.html")
+	if err := run([]string{"diff", "-base", specDir, "-head", specDir, "-html-out", diffHTML}, &out); err != nil {
+		t.Fatalf("diff specs: %v", err)
+	}
+
+	exampleSpecs := filepath.Join("..", "..", "examples", "with-event-sourcing", "specs")
+	exampleTrace := filepath.Join("..", "..", "examples", "with-event-sourcing", "artifacts", "choreography-trace.json")
+	if err := run([]string{"verify", "-spec", exampleSpecs, "-trace", exampleTrace}, &out); err != nil {
+		t.Fatalf("verify example conformance: %v\n%s", err, out.String())
 	}
 }
