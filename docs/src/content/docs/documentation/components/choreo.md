@@ -165,7 +165,7 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 }
 ```
 
-And on the consumer side in the integration test, attach `router.AddMiddleware(traceRouterMiddleware(rec))` before `router.Run` to restore `TraceState` from `msg.Metadata`, record any cross-module `BoundaryInboundACL` translation, and run the subscriber inside `rec.BoundedContext(module).RunInStep(ctx, &choreo.Step{Kind: choreo.KindPolicy, Name: policyName}, ...)` before dispatching the follow-up command. See the full test helper in [`choreo/examples/with-event-sourcing/choreo_bridge_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/choreo_bridge_test.go).
+And on the consumer side in the integration test, attach `router.AddMiddleware(traceRouterMiddleware(rec))` before `router.Run` to restore `TraceState` from `msg.Metadata`, record any cross-module `BoundaryInboundACL` translation, and run the subscriber inside `rec.BoundedContext(module).RunInStep(ctx, &choreo.Step{Kind: choreo.KindPolicy, Name: policyName}, ...)` before dispatching the follow-up command. See the full test helper in [`choreo/examples/with-event-sourcing/integration_test/helpers_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/integration_test/helpers_test.go).
 
 ### Compiling snapshots, maps, and PR diffs
 
