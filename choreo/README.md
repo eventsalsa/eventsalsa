@@ -12,7 +12,7 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 
 | Module / Package | Purpose |
 | :--- | :--- |
-| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `HTTPMiddleware`, and deterministic `Canonicalize` compiler |
+| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, JSONL multi-process export, and deterministic `Canonicalize` compiler |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
 | `eventsalsa.dev/choreo/viewer` | Interactive offline HTML graph & diff viewer (`RenderSnapshot`, `RenderDiff`) |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`) for CI workflows and local inspection |
@@ -31,9 +31,10 @@ Requires Go `1.27.4+`.
 ```go
 rec := choreo.NewRecorder()
 
-// Wrap HTTP edge, command bus, event store, projections, and reactors in tests:
-mux := choreo.HTTPMiddleware(rec, "ordering", appRouter)
-_ = mux
+// Attach trace.CommandMiddleware, WrapEventStore, WrapInlineProjection, and WrapReactor in integration tests,
+// and label scenarios directly on context before dispatching root commands:
+ctx := choreo.WithFlowKey(context.Background(), "happy-order")
+_ = cmdBus.Dispatch(ctx, placeOrderCmd)
 
 // Compile deterministic snapshot and render offline HTML map:
 snap, err := rec.Compile()

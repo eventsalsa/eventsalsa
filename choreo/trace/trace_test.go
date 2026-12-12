@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"uuid"
@@ -131,18 +129,10 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 		return inlineProj.Handle(ctx, nil, res.Events[0])
 	}))
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /orders/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if dispErr := bus.Dispatch(r.Context(), placeOrderCmd{OrderID: "ord-1"}); dispErr != nil {
-			http.Error(w, dispErr.Error(), http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-	})
-	srv := choreo.HTTPMiddleware(rec, "ordering", mux)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/orders/ord-1", http.NoBody)
-	req.Header.Set(choreo.HeaderFlow, "happy")
-	srv.ServeHTTP(httptest.NewRecorder(), req)
+	flowCtx := choreo.WithFlowKey(context.Background(), "happy")
+	if dispErr := bus.Dispatch(flowCtx, placeOrderCmd{OrderID: "ord-1"}); dispErr != nil {
+		t.Fatalf("Dispatch: %v", dispErr)
+	}
 
 	// Verify store.Event.Metadata JSON was never modified.
 	if len(rawStore.appended) != 1 || string(rawStore.appended[0].Metadata) != `{"origin":"app"}` {
@@ -166,8 +156,8 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 		}
 		t.Fatalf("expected 3 nodes (command, event, projection), got %d:\n%s", len(snap.Nodes), b)
 	}
-	if snap.Nodes[0].Metadata["entrypoint"] != "POST /orders/{id}" {
-		t.Fatalf("expected HTTP entrypoint metadata on command, got %+v", snap.Nodes[0].Metadata)
+	if !snap.Nodes[0].PublicCommand || snap.Nodes[0].FlowKey != "happy" {
+		t.Fatalf("expected public root command under flow happy, got %+v", snap.Nodes[0])
 	}
 }
 

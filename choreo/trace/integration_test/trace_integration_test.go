@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -222,18 +220,10 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 	}
 
 	orderID := "ord-" + uuid.New().String()[:8]
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /orders/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if dErr := bus.Dispatch(r.Context(), placeCmd{OrderID: orderID}); dErr != nil {
-			http.Error(w, dErr.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-	})
-	srv := choreo.HTTPMiddleware(rec, "ordering", mux)
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/orders/"+orderID, http.NoBody)
-	req.Header.Set(choreo.HeaderFlow, "happy-confirm")
-	srv.ServeHTTP(httptest.NewRecorder(), req)
+	flowCtx := choreo.WithFlowKey(ctx, "happy-confirm")
+	if dErr := bus.Dispatch(flowCtx, placeCmd{OrderID: orderID}); dErr != nil {
+		t.Fatalf("Dispatch placeCmd: %v", dErr)
+	}
 
 	select {
 	case got := <-doneCh:

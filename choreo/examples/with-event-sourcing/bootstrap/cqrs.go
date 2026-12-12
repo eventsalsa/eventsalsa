@@ -17,24 +17,21 @@ import (
 	"eventsalsa.dev/cqrs/query"
 )
 
-func rejectionClassifierMiddleware(classify func(error) error) command.Middleware {
+func rejectionClassifierMiddleware() command.Middleware {
 	return func(next command.UntypedFunc) command.UntypedFunc {
 		return func(ctx context.Context, cmd any) error {
 			err := next(ctx, cmd)
 			if err == nil {
 				return nil
 			}
-			if mapped := classify(err); mapped != nil {
-				return mapped
-			}
-			return err
+			return classifyRejection(err)
 		}
 	}
 }
 
-func newCommandBus(classify func(error) error, innerMiddleware ...command.Middleware) (*command.Bus, error) {
+func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) {
 	middlewares := []command.Middleware{
-		rejectionClassifierMiddleware(classify),
+		rejectionClassifierMiddleware(),
 		command.ObservabilityMiddleware(),
 	}
 	for _, mw := range innerMiddleware {
@@ -54,16 +51,35 @@ func newCommandBus(classify func(error) error, innerMiddleware ...command.Middle
 	)
 }
 
-func classifyOrderingError(err error) error {
-	if orderingdomain.IsRejection(err) || errors.Is(err, orderingcqrs.ErrEmptyCommand) {
-		return command.Reject(err)
-	}
-	return err
+var rejectionSentinels = []error{
+	orderingdomain.ErrAlreadyCreated,
+	orderingdomain.ErrNotCreated,
+	orderingdomain.ErrEmptyCustomerID,
+	orderingdomain.ErrAlreadyPlaced,
+	orderingdomain.ErrEmptyOrder,
+	orderingdomain.ErrEmptySKU,
+	orderingdomain.ErrInvalidAmount,
+	orderingdomain.ErrNotPlaced,
+	orderingdomain.ErrAlreadyConfirmed,
+	orderingdomain.ErrAlreadyCanceled,
+	orderingdomain.ErrNotConfirmed,
+	orderingdomain.ErrAlreadyFulfillmentRequested,
+	orderingdomain.ErrInvalidPaymentAmount,
+	orderingdomain.ErrInsufficientPayment,
+	orderingdomain.ErrCancellationReasonRequired,
+	orderingdomain.ErrEmptyCarrier,
+	orderingcqrs.ErrEmptyCommand,
+	paymentsdomain.ErrEmptyCustomerID,
+	paymentsdomain.ErrInvalidAmount,
+	paymentsdomain.ErrAlreadyProcessed,
+	paymentscqrs.ErrEmptyCommand,
 }
 
-func classifyPaymentError(err error) error {
-	if paymentsdomain.IsRejection(err) || errors.Is(err, paymentscqrs.ErrEmptyCommand) {
-		return command.Reject(err)
+func classifyRejection(err error) error {
+	for _, target := range rejectionSentinels {
+		if errors.Is(err, target) {
+			return command.Reject(err)
+		}
 	}
 	return err
 }
@@ -73,7 +89,7 @@ func NewOrderingCommandBus(
 	orders persistence.Adapter[orderingdomain.Order, any],
 	innerMiddleware ...command.Middleware,
 ) (*command.Bus, error) {
-	bus, err := newCommandBus(classifyOrderingError, innerMiddleware...)
+	bus, err := newCommandBus(innerMiddleware...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +197,7 @@ func NewPaymentsCommandBus(
 	payments persistence.Adapter[paymentsdomain.Payment, any],
 	innerMiddleware ...command.Middleware,
 ) (*command.Bus, error) {
-	bus, err := newCommandBus(classifyPaymentError, innerMiddleware...)
+	bus, err := newCommandBus(innerMiddleware...)
 	if err != nil {
 		return nil, err
 	}

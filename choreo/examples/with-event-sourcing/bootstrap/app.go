@@ -1,11 +1,10 @@
 // Package bootstrap composes the event-sourced module adapters, projections, buses, consumers,
-// HTTP router, and Watermill router.
+// and Watermill router.
 package bootstrap
 
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"strings"
 
@@ -39,12 +38,11 @@ func DatabaseURL() string {
 	return DefaultDatabaseURL
 }
 
-// App holds the initialized module buses, HTTP edge, consumer daemons, Watermill router, and pool.
+// App holds the initialized module buses, consumer daemons, Watermill router, and pool.
 type App struct {
 	OrderingCommands *command.Bus
 	OrderingQueries  *query.Bus
 	PaymentsCommands *command.Bus
-	HTTPHandler      http.Handler
 	Router           *message.Router
 	OrderingDaemon   *consumer.Daemon
 	PaymentsDaemon   *consumer.Daemon
@@ -199,7 +197,6 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		OrderingCommands: orderingCmds,
 		OrderingQueries:  orderingQs,
 		PaymentsCommands: paymentsCmds,
-		HTTPHandler:      NewHTTPHandler(orderingCmds, orderingQs),
 		Router:           router,
 		OrderingDaemon:   orderingDaemon,
 		PaymentsDaemon:   paymentsDaemon,

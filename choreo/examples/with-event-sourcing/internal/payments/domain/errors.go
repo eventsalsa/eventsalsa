@@ -10,10 +10,3 @@ var (
 	// ErrAlreadyProcessed indicates a payment stream has already settled.
 	ErrAlreadyProcessed = errors.New("payments: payment already processed")
 )
-
-// IsRejection reports whether err represents a deterministic payment rule failure.
-func IsRejection(err error) bool {
-	return errors.Is(err, ErrEmptyCustomerID) ||
-		errors.Is(err, ErrInvalidAmount) ||
-		errors.Is(err, ErrAlreadyProcessed)
-}

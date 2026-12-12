@@ -26,6 +26,7 @@ import (
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 	orderingpersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
 	orderingprojections "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/projections"
@@ -185,13 +186,24 @@ func openTracedTestApp(ctx context.Context, t *testing.T, dsn string, rec *chore
 
 	return &tracedTestApp{
 		orderingQueries: orderingQs,
-		httpHandler:     choreo.HTTPMiddleware(rec, "ordering", bootstrap.NewHTTPHandler(orderingCmds, orderingQs)),
+		httpHandler:     withTestFlowHeader(apphttp.NewHandler(orderingCmds, orderingQs)),
 		router:          router,
 		orderingDaemon:  orderingDaemon,
 		paymentsDaemon:  paymentsDaemon,
 		pubsub:          pubsub,
 		pool:            pool,
 	}
+}
+
+const headerTestFlow = "X-Test-Flow"
+
+func withTestFlowHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fk := strings.TrimSpace(r.Header.Get(headerTestFlow)); fk != "" {
+			r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
@@ -289,7 +301,7 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 		t.Fatalf("Compile: %v", err)
 	}
 
-	// Verify both bounded contexts, public root commands with HTTP entrypoint metadata, domain events,
+	// Verify both bounded contexts, command-rooted flows (no HTTP entrypoint coupling), domain events,
 	// projections, outbound/inbound ACLs, integration events, async policies, and rejected branch are captured.
 	wantNodes := map[string]bool{
 		"CreateOrder":                       false,
@@ -324,18 +336,19 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 		"ordering_order_summaries":          false,
 	}
 	var sawOutboundACL, sawInboundACL, sawIntegrationEvent bool
-	entrypointsSeen := map[string]bool{}
+	publicCommands := map[string]bool{}
 	for _, n := range snapHead.Nodes {
 		if n.Kind == "endpoint" {
 			t.Fatalf("unexpected legacy endpoint node: %+v", n)
+		}
+		if _, hasEP := n.Metadata["entrypoint"]; hasEP {
+			t.Fatalf("unexpected HTTP entrypoint metadata on choreography node: %+v", n)
 		}
 		if _, ok := wantNodes[n.Name]; ok {
 			wantNodes[n.Name] = true
 		}
 		if n.PublicCommand {
-			if ep, ok := n.Metadata["entrypoint"].(string); ok && ep != "" {
-				entrypointsSeen[ep] = true
-			}
+			publicCommands[n.Name] = true
 		}
 		switch n.BoundaryRole {
 		case choreo.BoundaryOutboundACL:
@@ -352,9 +365,9 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 			t.Fatalf("missing expected choreography node %q", name)
 		}
 	}
-	for _, wantEP := range []string{"POST /orders", "POST /orders/{id}/items", "POST /orders/{id}/place"} {
-		if !entrypointsSeen[wantEP] {
-			t.Fatalf("missing HTTP entrypoint metadata %q on public commands (got %+v)", wantEP, entrypointsSeen)
+	for _, wantRoot := range []string{"CreateOrder", "AddOrderItem", "PlaceOrder"} {
+		if !publicCommands[wantRoot] {
+			t.Fatalf("expected public root command %q (got %+v)", wantRoot, publicCommands)
 		}
 	}
 	if !sawOutboundACL || !sawInboundACL || !sawIntegrationEvent {
@@ -362,7 +375,7 @@ func TestWithEventSourcing_ChoreoCaptureDiffAndHTML(t *testing.T) {
 			sawOutboundACL, sawInboundACL, sawIntegrationEvent)
 	}
 	if len(snapHead.Flows) != 8 {
-		t.Fatalf("expected 8 entrypoint flows across 3 scenarios, got %d (%+v)", len(snapHead.Flows), snapHead.Flows)
+		t.Fatalf("expected 8 command-rooted flows across 3 scenarios, got %d (%+v)", len(snapHead.Flows), snapHead.Flows)
 	}
 	seenFlowKeys := map[string]bool{}
 	var sawRejected bool
@@ -503,7 +516,7 @@ func postJSON(
 		t.Fatalf("NewRequestWithContext: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(choreo.HeaderFlow, flowKey)
+	req.Header.Set(headerTestFlow, flowKey)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("Do POST %s: %v", url, err)

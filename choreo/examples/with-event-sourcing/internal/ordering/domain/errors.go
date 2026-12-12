@@ -36,32 +36,3 @@ var (
 	// ErrEmptyCarrier indicates fulfillment carrier was empty or blank.
 	ErrEmptyCarrier = errors.New("ordering: fulfillment carrier is required")
 )
-
-var rejectionSentinels = []error{
-	ErrAlreadyCreated,
-	ErrNotCreated,
-	ErrEmptyCustomerID,
-	ErrAlreadyPlaced,
-	ErrEmptyOrder,
-	ErrEmptySKU,
-	ErrInvalidAmount,
-	ErrNotPlaced,
-	ErrAlreadyConfirmed,
-	ErrAlreadyCanceled,
-	ErrNotConfirmed,
-	ErrAlreadyFulfillmentRequested,
-	ErrInvalidPaymentAmount,
-	ErrInsufficientPayment,
-	ErrCancellationReasonRequired,
-	ErrEmptyCarrier,
-}
-
-// IsRejection reports whether err represents a deterministic business rule violation.
-func IsRejection(err error) bool {
-	for _, target := range rejectionSentinels {
-		if errors.Is(err, target) {
-			return true
-		}
-	}
-	return false
-}

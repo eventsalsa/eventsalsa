@@ -31,8 +31,8 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 
 </div>
 
-1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`choreo.HTTPMiddleware`, `trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder`. Your domain handlers and `store.Event.Metadata` remain completely untouched.
-2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill) or HTTP calls, linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
+1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Your domain handlers and `store.Event.Metadata` remain completely untouched.
+2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
 4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons snapped along their walls on the grid (with Integration Events floating between or outside boundaries), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
@@ -79,7 +79,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 | Package | Role |
 | --- | --- |
-| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `HTTPMiddleware`, JSONL multi-process export, and `Canonicalize` compiler |
+| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, JSONL multi-process export, and `Canonicalize` compiler |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
@@ -87,15 +87,12 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 ## Wiring integration tests (keeping app code clean)
 
-`eventsalsa/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, or production bootstrap packages. Good dependency hygiene makes integration easy: when your application wires persistence adapters, command buses, inline projections, consumer relays, broker routers, and HTTP handlers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before running test scenarios:
+`eventsalsa/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from public root commands rather than HTTP endpoints, keeping transport delivery separate. When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
 
 ```go
 rec := choreo.NewRecorder()
 
-// 1. Wrap HTTP ingress to mint/propagate TraceState and attach entrypoint metadata to public commands:
-httpHandler := choreo.HTTPMiddleware(rec, "ordering", appHTTPHandler)
-
-// 2. Wrap persistence stores, inline projections, command buses, and consumer relays in your test setup:
+// Wrap persistence stores, inline projections, command buses, and consumer relays in your test setup:
 orderStore := trace.WrapEventStore(rec, "ordering", rawOrderStore)
 orderSummaryProj := trace.WrapInlineProjection(
 	rec,
@@ -122,14 +119,13 @@ relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactor
 
 ### Labeling test scenarios cleanly
 
-Tag integration test requests with `choreo.HeaderFlow` (`"X-Choreo-Flow"`) over HTTP—or `choreo.WithFlowKey(ctx, "declined-payment")` in-process—so every trace groups under clear business scenario names in the viewer sidebar and PR diff tables:
+Tag integration test contexts with `choreo.WithFlowKey(ctx, "happy-order")` before dispatching root commands so every trace groups under clear business scenario names in the viewer sidebar and PR diff tables:
 
 ```go
-req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/orders/"+orderID+"/place", nil)
-if err != nil {
+flowCtx := choreo.WithFlowKey(ctx, "happy-order")
+if err := cmdBus.Dispatch(flowCtx, &orderingcommands.PlaceOrder{OrderId: orderID}); err != nil {
 	return err
 }
-req.Header.Set(choreo.HeaderFlow, "happy-order")
 ```
 
 ### Connecting external brokers (for example Watermill) in tests
@@ -218,4 +214,4 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (and its generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with `choreo.HTTPMiddleware`, `choreo/trace`, and a PostgreSQL + Watermill integration suite generating all snapshot, viewer, and PR diff artifacts with zero changes inside `internal/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (and its generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, and a PostgreSQL + Watermill integration suite generating all snapshot, viewer, and PR diff artifacts with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.

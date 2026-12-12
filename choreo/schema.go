@@ -117,7 +117,7 @@ type Edge struct {
 	TraceID string `json:"traceId"`
 }
 
-// Flow summarizes an end-to-end choreography trace anchored at a public command or root entrypoint.
+// Flow summarizes an end-to-end choreography trace anchored at a public root command.
 type Flow struct {
 	TraceID      string   `json:"traceId"`
 	AnchorNodeID string   `json:"anchorNodeId"`

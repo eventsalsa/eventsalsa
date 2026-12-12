@@ -17,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
 	"eventsalsa.dev/cqrs/query"
@@ -36,7 +37,7 @@ func run(ctx context.Context) (retErr error) {
 		}
 	}()
 
-	srv := httptest.NewServer(app.HTTPHandler)
+	srv := httptest.NewServer(apphttp.NewHandler(app.OrderingCommands, app.OrderingQueries))
 	defer srv.Close()
 
 	routerErrCh := make(chan error, 1)

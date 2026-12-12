@@ -279,15 +279,6 @@
     color: var(--muted);
     font-weight: 500;
   }
-  .flow-endpoint {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 10px;
-    color: #93c5fd;
-    background: rgba(30, 58, 138, 0.45);
-    padding: 2px 6px;
-    border-radius: 4px;
-    align-self: flex-start;
-  }
   .flow-meta {
     font-size: 11px;
     color: var(--muted);
@@ -473,7 +464,7 @@
         <div class="flow-header">
           <h2 id="flow-heading">Public Intention Flows</h2>
           <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-            <button id="toggleFlowGrouping" type="button" class="is-active" title="Collapse repeated test runs by unique root entrypoint, or inspect each test trace individually">Flows: Unique</button>
+            <button id="toggleFlowGrouping" type="button" class="is-active" title="Collapse repeated test runs by unique root command, or inspect each test trace individually">Flows: Unique</button>
             <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
             <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: On</button>
           </div>
@@ -580,10 +571,6 @@
     return (n && (n.mapping || (n.metadata && n.metadata.mapping))) || "";
   }
 
-  function getEntrypoint(n) {
-    return (n && n.metadata && n.metadata.entrypoint) || "";
-  }
-
   function getNodeToggleKey(n) {
     if (n.kind === "boundary") {
       const role = getBoundaryRole(n);
@@ -662,9 +649,7 @@
     const flowByTrace = new Map(rawFlows.map((f) => [f.traceId, f]));
     const rootKeyForFlow = (f) => {
       if (!f) return "root:unknown";
-      const anchor = rawById.get(f.anchorNodeId);
-      const ep = getEntrypoint(anchor) || "";
-      return "root:" + [f.bc || "", f.kind || "", f.name || "", ep].join("|");
+      return "root:" + [f.bc || "", f.kind || "", f.name || ""].join("|");
     };
 
     const sibCount = new Map();
@@ -871,7 +856,6 @@
       return {
         flow: f,
         anchor: anchor,
-        entrypoint: getEntrypoint(anchor),
         bcs: bcs.length > 0 ? bcs : [f.bc],
         stepCount: steps
       };
@@ -892,9 +876,6 @@
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
       const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
-      const epHTML = m.entrypoint
-        ? '<span class="flow-endpoint">' + escapeHtml(m.entrypoint) + '</span>'
-        : "";
 
       if (isDiff) {
         html +=
@@ -903,7 +884,6 @@
           '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
           '<span class="diff-pill diff-' + escapeHtml(f.status || "unchanged") + '">' + escapeHtml(f.status || "unchanged") + '</span>' +
           '</div>' +
-          epHTML +
           '<div class="flow-counts"><span>+' + (f.added || 0) + '</span><span>~' + (f.changed || 0) + '</span><span>-' + (f.removed || 0) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
           '</button>';
       } else {
@@ -917,7 +897,6 @@
           '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
           rightTag +
           '</div>' +
-          epHTML +
           '<div class="flow-meta"><span>' + escapeHtml(m.bcs.join(" -> ")) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
           '</button>';
       }
@@ -1112,8 +1091,7 @@
       const matches = !searchLower ||
         (n.name || "").toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
-        getContract(n).toLowerCase().includes(searchLower) ||
-        getEntrypoint(n).toLowerCase().includes(searchLower);
+        getContract(n).toLowerCase().includes(searchLower);
 
       elements.push({
         group: "nodes",
@@ -2065,7 +2043,6 @@
     html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
     html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
     if (raw.flowKey) html += '<div class="k">Flow Key</div><div class="v">' + escapeHtml(raw.flowKey) + '</div>';
-    if (getEntrypoint(raw)) html += '<div class="k">Entrypoint</div><div class="v">' + escapeHtml(getEntrypoint(raw)) + '</div>';
     if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
     if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
@@ -2074,7 +2051,6 @@
       html += '<div class="k">Rejections</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
     }
     for (const [k, v] of Object.entries(raw.metadata || {})) {
-      if (k === "entrypoint") continue;
       html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
     }
     html += '</div>';

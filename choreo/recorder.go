@@ -189,28 +189,6 @@ func (r *Recorder) WasChildRejected(key string) bool {
 	return r.rejections[key]
 }
 
-func (r *Recorder) annotateTraceEntrypoint(traceID, route string) {
-	if r == nil || traceID == "" || route == "" {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for i := range r.nodes {
-		n := &r.nodes[i]
-		if n.TraceID != traceID || n.ParentID != "" {
-			continue
-		}
-		if n.Metadata == nil {
-			n.Metadata = make(map[string]any, 1)
-		}
-		if _, exists := n.Metadata["entrypoint"]; !exists {
-			n.Metadata["entrypoint"] = route
-		}
-		if n.Kind == KindCommand {
-			n.PublicCommand = true
-		}
-	}
-}
 func (r *Recorder) AppendRaw(nodes ...RawNode) {
 	if r == nil || len(nodes) == 0 {
 		return

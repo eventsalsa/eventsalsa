@@ -43,6 +43,7 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 		{
 			dir: ".",
 			forbidden: []string{
+				"net/http",
 				"eventsalsa.dev/choreo/diff",
 				"eventsalsa.dev/choreo/trace",
 				"eventsalsa.dev/choreo/viewer",

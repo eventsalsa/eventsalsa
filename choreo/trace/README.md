@@ -26,4 +26,4 @@ go get eventsalsa.dev/choreo/trace
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
 | `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` | Plain state-based persistence | Lightweight spans when using `cqrs/persistence` without an Event Store |
 
-See [`choreo/examples`](../examples/) for a complete end-to-end setup wiring HTTP, `cqrs/command`, `store/postgres`, `consumer`, and Watermill together.
+See [`choreo/examples`](../examples/) for a complete end-to-end setup wiring `cqrs/command`, `store/postgres`, `consumer`, and Watermill together inside integration tests.

@@ -20,7 +20,6 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 			Kind:          choreo.KindCommand,
 			Name:          "PlaceOrder",
 			PublicCommand: true,
-			Metadata:      map[string]any{"entrypoint": "POST /orders"},
 		},
 		{
 			ID:       "evt-1",

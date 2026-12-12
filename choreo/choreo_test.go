@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -15,41 +13,32 @@ import (
 	"eventsalsa.dev/choreo"
 )
 
-func TestRecorder_HTTPEntrypointMetadataAndDeterminism(t *testing.T) {
+func TestRecorder_PublicCommandDeterminismAndScrubbing(t *testing.T) {
 	t.Parallel()
 
 	fixed := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
-	buildWithHTTP := func() *choreo.Snapshot {
+	buildTrace := func(extraMeta map[string]any, stepTS string) *choreo.Snapshot {
 		rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time { return fixed }))
-		mux := http.NewServeMux()
-		mux.HandleFunc("POST /orders/{id}/place", func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			err := rec.BoundedContext("ordering").RunInStep(ctx, &choreo.Step{
-				Kind:     choreo.KindCommand,
-				Name:     "PlaceOrder",
-				Metadata: map[string]any{"messageId": "volatile-1", "sku": "SKU-1"},
-			}, func(cmdCtx context.Context) error {
-				_, _ = rec.BoundedContext("ordering").RecordStepCtx(cmdCtx, &choreo.Step{
-					Kind:      choreo.KindEvent,
-					Name:      "OrderPlaced",
-					Timestamp: fixed.Add(time.Second).Format(time.RFC3339),
-				})
-				return nil
+		ctx := choreo.WithFlowKey(context.Background(), "happy-place")
+		meta := map[string]any{"sku": "SKU-1"}
+		for k, v := range extraMeta {
+			meta[k] = v
+		}
+		if err := rec.BoundedContext("ordering").RunInStep(ctx, &choreo.Step{
+			Kind:     choreo.KindCommand,
+			Name:     "PlaceOrder",
+			Metadata: meta,
+		}, func(cmdCtx context.Context) error {
+			rec.BoundedContext("ordering").RecordStep(cmdCtx, &choreo.Step{
+				Kind:      choreo.KindEvent,
+				Name:      "OrderPlaced",
+				Timestamp: stepTS,
 			})
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			w.WriteHeader(http.StatusAccepted)
-		})
-
-		srv := choreo.HTTPMiddleware(rec, "ordering", mux)
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/orders/ord-1/place", http.NoBody)
-		req.Header.Set(choreo.HeaderFlow, "happy-place")
-		rr := httptest.NewRecorder()
-		srv.ServeHTTP(rr, req)
-
+			return nil
+		}); err != nil {
+			t.Fatalf("RunInStep failed: %v", err)
+		}
 		snap, err := rec.Compile()
 		if err != nil {
 			t.Fatalf("compile failed: %v", err)
@@ -57,31 +46,8 @@ func TestRecorder_HTTPEntrypointMetadataAndDeterminism(t *testing.T) {
 		return snap
 	}
 
-	buildDirect := func() *choreo.Snapshot {
-		rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time { return fixed }))
-		ctx := choreo.WithFlowKey(context.Background(), "happy-place")
-		if err := rec.BoundedContext("ordering").RunInStep(ctx, &choreo.Step{
-			Kind:     choreo.KindCommand,
-			Name:     "PlaceOrder",
-			Metadata: map[string]any{"sku": "SKU-1"},
-		}, func(cmdCtx context.Context) error {
-			rec.BoundedContext("ordering").RecordStep(cmdCtx, &choreo.Step{
-				Kind: choreo.KindEvent,
-				Name: "OrderPlaced",
-			})
-			return nil
-		}); err != nil {
-			t.Fatalf("RunInStep direct failed: %v", err)
-		}
-		snap, err := rec.Compile()
-		if err != nil {
-			t.Fatalf("compile direct failed: %v", err)
-		}
-		return snap
-	}
-
-	withHTTP := buildWithHTTP()
-	direct := buildDirect()
+	first := buildTrace(map[string]any{"messageId": "volatile-1"}, fixed.Add(time.Second).Format(time.RFC3339))
+	second := buildTrace(nil, "")
 
 	findByName := func(nodes []choreo.Node, name string) (choreo.Node, bool) {
 		for _, n := range nodes {
@@ -92,37 +58,34 @@ func TestRecorder_HTTPEntrypointMetadataAndDeterminism(t *testing.T) {
 		return choreo.Node{}, false
 	}
 
-	httpCmd, ok := findByName(withHTTP.Nodes, "PlaceOrder")
+	firstCmd, ok := findByName(first.Nodes, "PlaceOrder")
 	if !ok {
-		t.Fatal("missing PlaceOrder in HTTP snapshot")
+		t.Fatal("missing PlaceOrder in first snapshot")
 	}
-	directCmd, ok := findByName(direct.Nodes, "PlaceOrder")
+	secondCmd, ok := findByName(second.Nodes, "PlaceOrder")
 	if !ok {
-		t.Fatal("missing PlaceOrder in direct snapshot")
+		t.Fatal("missing PlaceOrder in second snapshot")
 	}
-	if httpCmd.ID != directCmd.ID {
-		t.Fatalf("HTTP entrypoint invariance violated: %q != %q", httpCmd.ID, directCmd.ID)
+	if firstCmd.ID != secondCmd.ID {
+		t.Fatalf("canonical root command invariance violated: %q != %q", firstCmd.ID, secondCmd.ID)
 	}
-	if !httpCmd.PublicCommand {
-		t.Fatal("expected PlaceOrder from HTTP to have PublicCommand = true")
+	if !firstCmd.PublicCommand {
+		t.Fatal("expected root PlaceOrder command to have PublicCommand = true")
 	}
-	if httpCmd.ParentID != "" {
-		t.Fatalf("expected public root command without transport node parent, got %q", httpCmd.ParentID)
+	if firstCmd.ParentID != "" {
+		t.Fatalf("expected public root command without parent, got %q", firstCmd.ParentID)
 	}
-	if got := httpCmd.Metadata["entrypoint"]; got != "POST /orders/{id}/place" {
-		t.Fatalf("expected entrypoint metadata %q, got %#v", "POST /orders/{id}/place", got)
-	}
-	if _, leaked := httpCmd.Metadata["messageId"]; leaked {
+	if _, leaked := firstCmd.Metadata["messageId"]; leaked {
 		t.Fatal("expected messageId to be scrubbed")
 	}
 
-	httpEvt, _ := findByName(withHTTP.Nodes, "OrderPlaced")
-	directEvt, _ := findByName(direct.Nodes, "OrderPlaced")
-	if httpEvt.ID != directEvt.ID {
-		t.Fatalf("downstream event ID mismatch: %q != %q", httpEvt.ID, directEvt.ID)
+	firstEvt, _ := findByName(first.Nodes, "OrderPlaced")
+	secondEvt, _ := findByName(second.Nodes, "OrderPlaced")
+	if firstEvt.ID != secondEvt.ID {
+		t.Fatalf("downstream event ID mismatch: %q != %q", firstEvt.ID, secondEvt.ID)
 	}
-	if len(withHTTP.Flows) != 1 || withHTTP.Flows[0].AnchorNodeID != httpCmd.ID {
-		t.Fatalf("expected flow anchor on public command %q, got %+v", httpCmd.ID, withHTTP.Flows)
+	if len(first.Flows) != 1 || first.Flows[0].AnchorNodeID != firstCmd.ID {
+		t.Fatalf("expected flow anchor on public command %q, got %+v", firstCmd.ID, first.Flows)
 	}
 }
 
