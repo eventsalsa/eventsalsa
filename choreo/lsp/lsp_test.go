@@ -217,7 +217,8 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
 		t.Fatalf("unmarshal initialize result: %v", err)
 	}
-	if !initRes.Capabilities.DefinitionProvider || !initRes.Capabilities.DocumentFormattingProvider {
+	if !initRes.Capabilities.DefinitionProvider || !initRes.Capabilities.DocumentFormattingProvider ||
+		initRes.Capabilities.SemanticTokensProvider == nil || !initRes.Capabilities.SemanticTokensProvider.Full {
 		t.Fatalf("missing expected server capabilities: %+v", initRes.Capabilities)
 	}
 
@@ -390,5 +391,204 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for server exit")
+	}
+}
+
+type decodedSemToken struct {
+	line    int
+	col     int
+	length  int
+	tokType string
+	mods    []string
+	text    string
+}
+
+func decodeSemTokens(src string, legend lsp.SemanticTokensLegend, data []uint32) []decodedSemToken {
+	lines := strings.Split(src, "\n")
+	var out []decodedSemToken
+	var curLine, curCol uint32
+	for i := 0; i+4 < len(data); i += 5 {
+		dLine, dCol, length, tIdx, modBits := data[i], data[i+1], data[i+2], data[i+3], data[i+4]
+		if dLine > 0 {
+			curLine += dLine
+			curCol = dCol
+		} else {
+			curCol += dCol
+		}
+		tokType := ""
+		if int(tIdx) < len(legend.TokenTypes) {
+			tokType = legend.TokenTypes[tIdx]
+		}
+		var mods []string
+		for bit, name := range legend.TokenModifiers {
+			if modBits&(1<<uint(bit)) != 0 {
+				mods = append(mods, name)
+			}
+		}
+		text := ""
+		if int(curLine) < len(lines) {
+			line := lines[curLine]
+			if int(curCol+length) <= len(line) {
+				text = line[curCol : curCol+length]
+			}
+		}
+		out = append(out, decodedSemToken{
+			line:    int(curLine),
+			col:     int(curCol),
+			length:  int(length),
+			tokType: tokType,
+			mods:    mods,
+			text:    text,
+		})
+	}
+	return out
+}
+
+func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	orderingPath := filepath.Join(tmp, "ordering.choreo")
+	paymentsPath := filepath.Join(tmp, "payments.choreo")
+	scenariosPath := filepath.Join(tmp, "scenarios.choreo")
+
+	orderingSrc := `context ordering {
+  aggregate Order {
+    crypto_shred customer_email
+  }
+  contract ordering.integration.order_placed.v1 deprecated {
+    name "OrderPlaced v1"
+  }
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      customer_email: string @pii @blind_index
+    }
+  }
+  command PlaceOrder public {
+    aggregate Order
+    emits OrderPlaced
+  }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+}
+`
+	paymentsSrc := `context payments {
+  command CollectPayment {
+    emits PaymentCaptured
+  }
+  event PaymentCaptured v1
+  policy CollectionPolicy {
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" {
+      dispatches CollectPayment
+    }
+  }
+}
+`
+	scenariosSrc := `scenario "happy" {
+  flow ordering.PlaceOrder -> succeeded {
+    reaches ordering.OrderPlaced
+    publishes ordering.integration.order_placed.v1
+  }
+}
+`
+	for p, s := range map[string]string{
+		orderingPath:  orderingSrc,
+		paymentsPath:  paymentsSrc,
+		scenariosPath: scenariosSrc,
+	} {
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	var initRes lsp.InitializeResult
+	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	if initRes.Capabilities.SemanticTokensProvider == nil {
+		t.Fatal("expected SemanticTokensProvider")
+	}
+	legend := initRes.Capabilities.SemanticTokensProvider.Legend
+
+	client.notify("initialized", map[string]any{})
+
+	assertHasToken := func(toks []decodedSemToken, text, wantType, wantMod string) {
+		t.Helper()
+		for _, tk := range toks {
+			if tk.text != text || tk.tokType != wantType {
+				continue
+			}
+			for _, m := range tk.mods {
+				if m == wantMod {
+					return
+				}
+			}
+		}
+		t.Fatalf("missing token %q type=%s mod=%s in %+v", text, wantType, wantMod, toks)
+	}
+
+	// Ordering tokens: frozen event, deprecated contract, @pii/@blind_index field + decorators
+	ordTokResp := client.call(2, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
+	})
+	var ordSem lsp.SemanticTokens
+	if err := json.Unmarshal(ordTokResp.Result, &ordSem); err != nil {
+		t.Fatalf("unmarshal ordering tokens: %v", err)
+	}
+	ordToks := decodeSemTokens(orderingSrc, legend, ordSem.Data)
+	assertHasToken(ordToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
+	assertHasToken(ordToks, "OrderPlaced", "event", "readonly")
+	assertHasToken(ordToks, "customer_email", "property", "modification")
+	assertHasToken(ordToks, "@pii", "decorator", "modification")
+	assertHasToken(ordToks, "@blind_index", "decorator", "modification")
+
+	// Cross-file deprecated contract modifier in payments.choreo
+	payTokResp := client.call(3, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(paymentsPath)},
+	})
+	var paySem lsp.SemanticTokens
+	if err := json.Unmarshal(payTokResp.Result, &paySem); err != nil {
+		t.Fatalf("unmarshal payments tokens: %v", err)
+	}
+	payToks := decodeSemTokens(paymentsSrc, legend, paySem.Data)
+	assertHasToken(payToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
+
+	// Qualified namespace + frozen event + deprecated contract in scenarios.choreo
+	scTokResp := client.call(4, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(scenariosPath)},
+	})
+	var scSem lsp.SemanticTokens
+	if err := json.Unmarshal(scTokResp.Result, &scSem); err != nil {
+		t.Fatalf("unmarshal scenario tokens: %v", err)
+	}
+	scToks := decodeSemTokens(scenariosSrc, legend, scSem.Data)
+	assertHasToken(scToks, "OrderPlaced", "event", "readonly")
+	assertHasToken(scToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
+
+	_ = client.call(5, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
 	}
 }

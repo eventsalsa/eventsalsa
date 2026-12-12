@@ -104,11 +104,34 @@ type CompletionOptions struct {
 type ServerCapabilities struct {
 	TextDocumentSync           *TextDocumentSyncOptions `json:"textDocumentSync,omitempty"`
 	CompletionProvider         *CompletionOptions       `json:"completionProvider,omitempty"`
+	SemanticTokensProvider     *SemanticTokensOptions   `json:"semanticTokensProvider,omitempty"`
 	HoverProvider              bool                     `json:"hoverProvider,omitempty"`
 	DefinitionProvider         bool                     `json:"definitionProvider,omitempty"`
 	ReferencesProvider         bool                     `json:"referencesProvider,omitempty"`
 	DocumentSymbolProvider     bool                     `json:"documentSymbolProvider,omitempty"`
 	DocumentFormattingProvider bool                     `json:"documentFormattingProvider,omitempty"`
+}
+
+// SemanticTokensLegend defines the ordered token type and modifier tables advertised during initialize.
+type SemanticTokensLegend struct {
+	TokenTypes     []string `json:"tokenTypes"`
+	TokenModifiers []string `json:"tokenModifiers"`
+}
+
+// SemanticTokensOptions configures full-document semantic token highlighting.
+type SemanticTokensOptions struct {
+	Legend SemanticTokensLegend `json:"legend"`
+	Full   bool                 `json:"full"`
+}
+
+// SemanticTokensParams carries textDocument/semanticTokens/full request parameters.
+type SemanticTokensParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+// SemanticTokens returns delta-encoded 5-tuple LSP semantic token integers.
+type SemanticTokens struct {
+	Data []uint32 `json:"data"`
 }
 
 // InitializeResult returns server capabilities and metadata to the client.

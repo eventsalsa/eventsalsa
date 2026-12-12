@@ -42,6 +42,8 @@ func (s *Server) handleRequest(method string, params json.RawMessage) (any, *Res
 		return s.handleCompletion(params)
 	case "textDocument/formatting":
 		return s.handleFormatting(params)
+	case "textDocument/semanticTokens/full":
+		return s.handleSemanticTokensFull(params)
 	default:
 		return nil, &ResponseError{Code: -32601, Message: fmt.Sprintf("method not found: %s", method)}
 	}
@@ -158,6 +160,7 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) 
 			CompletionProvider: &CompletionOptions{
 				TriggerCharacters: []string{".", " ", "@"},
 			},
+			SemanticTokensProvider:     defaultSemanticTokensOptions(),
 			HoverProvider:              true,
 			DefinitionProvider:         true,
 			ReferencesProvider:         true,
