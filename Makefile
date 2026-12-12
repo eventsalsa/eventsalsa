@@ -1,9 +1,9 @@
-GO_MODULES := store snapshot consumer encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples
+GO_MODULES := store snapshot consumer encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples forge
 SECURITY_MODULES := $(filter-out encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
 INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres choreo/trace choreo/examples
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
-	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo
+	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo check-forge
 
 help: ## Show available targets
 	@echo 'Usage: make [target]'
@@ -114,3 +114,6 @@ check-spectest: ## Run full Go check suite for spectest
 
 check-choreo: ## Run full Go check suite for choreo, choreo/trace, and choreo/examples
 	$(MAKE) -C choreo check
+
+check-forge: ## Run full Go check suite for forge
+	$(MAKE) -C forge check

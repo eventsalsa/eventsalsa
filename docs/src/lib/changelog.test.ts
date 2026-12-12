@@ -26,6 +26,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 		'encryption/kek/gcpkms',
 		'snapshot',
 		'spectest',
+		'choreo',
 	]);
 
 	const store = changelogs.find((c) => c.key === 'store');

@@ -85,12 +85,18 @@ export function getStaticPaths() {
 		'choreo',
 		'choreo/cmd/choreo',
 		'choreo/diff',
+		'choreo/lint',
+		'choreo/lsp',
+		'choreo/spec',
 		'choreo/viewer',
 		'choreo/trace',
 		'choreo/examples',
 		'choreo/examples/with-event-sourcing',
 		'choreo/examples/with-event-sourcing/bootstrap',
 		'choreo/examples/with-event-sourcing/cmd/app',
+		'forge',
+		'forge/arch',
+		'forge/cmd/forge',
 	];
 
 	return packages.map((pkg) => ({

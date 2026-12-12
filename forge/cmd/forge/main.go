@@ -1,0 +1,175 @@
+// Command forge installs Eventsalsa AI Factory rules and skills and enforces Clean Architecture import rules.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"eventsalsa.dev/forge"
+	"eventsalsa.dev/forge/arch"
+)
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		printUsage(stdout)
+		return errors.New("forge: missing subcommand (init, sync, list, check-arch)")
+	}
+	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout)
+	case "sync":
+		return runSync(args[1:], stdout)
+	case "list":
+		return runList(args[1:], stdout)
+	case "check-arch":
+		return runCheckArch(args[1:], stdout)
+	case "-h", "--help", "help":
+		printUsage(stdout)
+		return nil
+	default:
+		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, or check-arch)", args[0])
+	}
+}
+
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-arch> [flags]")
+}
+
+func runInit(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", ".", "Target Go project directory")
+	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
+	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	targets, err := forge.ParseTargets(*targetsFlag)
+	if err != nil {
+		return err
+	}
+	actions, err := forge.Install(forge.InstallOptions{
+		ProjectDir: *dir,
+		Targets:    targets,
+		DryRun:     *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return printActions(stdout, actions, *dryRun)
+}
+
+func runSync(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", ".", "Target Go project directory")
+	targetsFlag := fs.String("targets", "", "Optional comma-separated targets (defaults to detected targets)")
+	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var targets []forge.Target
+	if strings.TrimSpace(*targetsFlag) == "" {
+		targets = forge.DetectInstalledTargets(*dir)
+	} else {
+		var err error
+		targets, err = forge.ParseTargets(*targetsFlag)
+		if err != nil {
+			return err
+		}
+	}
+	actions, err := forge.Install(forge.InstallOptions{
+		ProjectDir: *dir,
+		Targets:    targets,
+		DryRun:     *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return printActions(stdout, actions, *dryRun)
+}
+
+func runList(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	skills, err := forge.Skills()
+	if err != nil {
+		return err
+	}
+	targets := forge.AllTargets()
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = string(t)
+	}
+	_, _ = fmt.Fprintf(stdout, "Targets: %s\n", strings.Join(names, ", "))
+	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (FORGE001-FORGE006)")
+	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
+	for _, sk := range skills {
+		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)
+	}
+	return nil
+}
+
+func runCheckArch(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("check-arch", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", ".", "Go service or example directory containing or under a go.mod")
+	format := fs.String("format", "text", "Output format (text or json)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *format != "text" && *format != "json" {
+		return fmt.Errorf("forge check-arch: unsupported -format %q (want text or json)", *format)
+	}
+
+	violations, err := arch.CheckDir(*dir)
+	if err != nil {
+		return err
+	}
+	if *format == "json" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if eErr := enc.Encode(violations); eErr != nil {
+			return eErr
+		}
+	} else {
+		for _, v := range violations {
+			_, _ = fmt.Fprintln(stdout, v.String())
+		}
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("forge check-arch failed: %d violation(s)", len(violations))
+	}
+	if *format == "text" {
+		_, _ = fmt.Fprintf(stdout, "Clean Architecture check passed (%s)\n", *dir)
+	}
+	return nil
+}
+
+func printActions(stdout io.Writer, actions []forge.FileAction, dryRun bool) error {
+	prefix := ""
+	if dryRun {
+		prefix = "[dry-run] "
+	}
+	for _, act := range actions {
+		if _, err := fmt.Fprintf(stdout, "%s%-9s %s\n", prefix, act.Status, act.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
