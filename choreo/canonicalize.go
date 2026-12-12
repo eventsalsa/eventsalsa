@@ -1,0 +1,698 @@
+package choreo
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+type compileConfig struct {
+	scrubKeys          map[string]bool
+	canonicalTimestamp string
+	maxCausalDepth     int
+	liveTimestamps     bool
+}
+
+// CompileOption configures Canonicalize behavior.
+type CompileOption func(*compileConfig)
+
+// WithLiveTimestamps preserves recorded wall-clock timestamps on Snapshot instead of
+// normalizing them to DefaultCanonicalTimestamp.
+func WithLiveTimestamps() CompileOption {
+	return func(cfg *compileConfig) {
+		cfg.liveTimestamps = true
+	}
+}
+
+// WithCanonicalTimestamp overrides DefaultCanonicalTimestamp when normalizing timestamps.
+func WithCanonicalTimestamp(ts string) CompileOption {
+	return func(cfg *compileConfig) {
+		if strings.TrimSpace(ts) != "" {
+			cfg.canonicalTimestamp = ts
+		}
+	}
+}
+
+// WithMaxCausalDepth overrides DefaultMaxCausalDepth for cycle and recursion defense.
+func WithMaxCausalDepth(depth int) CompileOption {
+	return func(cfg *compileConfig) {
+		if depth > 0 {
+			cfg.maxCausalDepth = depth
+		}
+	}
+}
+
+// WithScrubKeys strips volatile metadata keys from compiled Snapshot nodes.
+func WithScrubKeys(keys ...string) CompileOption {
+	return func(cfg *compileConfig) {
+		for _, k := range keys {
+			if k = strings.TrimSpace(k); k != "" {
+				cfg.scrubKeys[k] = true
+			}
+		}
+	}
+}
+
+func defaultCompileConfig(opts []CompileOption) compileConfig {
+	cfg := compileConfig{
+		scrubKeys: map[string]bool{
+			"messageId":    true,
+			"message_id":   true,
+			"_choreo_flow": true,
+		},
+		canonicalTimestamp: DefaultCanonicalTimestamp,
+		maxCausalDepth:     DefaultMaxCausalDepth,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+// Canonicalize transforms unordered, multi-process RawNode execution spans into a deterministic,
+// git-diffable Snapshot with stable trace aliases and collision-free canonical IDs.
+func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
+	cfg := defaultCompileConfig(opts)
+
+	normalized := normalizeRawNodes(raw)
+	if len(normalized) == 0 {
+		ts := cfg.canonicalTimestamp
+		return &Snapshot{
+			Nodes:       []Node{},
+			Edges:       []Edge{},
+			Flows:       []Flow{},
+			Version:     SnapshotVersion,
+			GeneratedAt: ts,
+		}, nil
+	}
+
+	filtered := pruneSupersededRetries(normalized)
+	groups, err := buildTraceForests(filtered, &cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].sortKey < groups[j].sortKey
+	})
+
+	usedIDs := make(map[string]int)
+	var nodes []Node
+	var edges []Edge
+	var flows []Flow
+
+	for idx, g := range groups {
+		traceAlias := fmt.Sprintf("trace-%d", idx+1)
+		gNodes, gEdges, gFlow := materializeTraceGroup(g, traceAlias, usedIDs, &cfg)
+		nodes = append(nodes, gNodes...)
+		edges = append(edges, gEdges...)
+		flows = append(flows, gFlow)
+	}
+
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].TraceID != edges[j].TraceID {
+			return edges[i].TraceID < edges[j].TraceID
+		}
+		if edges[i].From != edges[j].From {
+			return edges[i].From < edges[j].From
+		}
+		return edges[i].To < edges[j].To
+	})
+
+	generatedAt := cfg.canonicalTimestamp
+	if cfg.liveTimestamps && len(nodes) > 0 {
+		generatedAt = nodes[len(nodes)-1].Timestamp
+	}
+
+	return &Snapshot{
+		Nodes:       nodes,
+		Edges:       edges,
+		Flows:       flows,
+		Version:     SnapshotVersion,
+		GeneratedAt: generatedAt,
+	}, nil
+}
+
+func normalizeRawNodes(raw []RawNode) []*RawNode {
+	byID := make(map[string]*RawNode, len(raw))
+	order := make([]string, 0, len(raw))
+
+	for i := range raw {
+		cp := cloneRawNode(&raw[i])
+		if strings.TrimSpace(cp.ID) == "" {
+			cp.ID = fmt.Sprintf("anon-%d", i+1)
+		}
+		if existing, ok := byID[cp.ID]; ok {
+			*existing = cp
+			continue
+		}
+		byID[cp.ID] = &cp
+		order = append(order, cp.ID)
+	}
+
+	out := make([]*RawNode, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out
+}
+
+func resolveParentID(n *RawNode, byID map[string]*RawNode) string {
+	if n.ParentID != "" && n.ParentID != n.ID {
+		if _, ok := byID[n.ParentID]; ok {
+			return n.ParentID
+		}
+	}
+	if n.FallbackParentID != "" && n.FallbackParentID != n.ID {
+		if _, ok := byID[n.FallbackParentID]; ok {
+			return n.FallbackParentID
+		}
+	}
+	return ""
+}
+
+type retryGroupKey struct {
+	traceID  string
+	parentID string
+	bc       string
+	kind     NodeKind
+	name     string
+	contract string
+}
+
+func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
+	byID := make(map[string]*RawNode, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+
+	parentOf := make(map[string]string, len(nodes))
+	childCount := make(map[string]int, len(nodes))
+	for _, n := range nodes {
+		p := resolveParentID(n, byID)
+		parentOf[n.ID] = p
+		if p != "" {
+			childCount[p]++
+		}
+	}
+
+	grouped := make(map[retryGroupKey][]*RawNode)
+	for _, n := range nodes {
+		key := retryGroupKey{
+			traceID:  n.TraceID,
+			parentID: parentOf[n.ID],
+			bc:       n.BC,
+			kind:     n.Kind,
+			name:     n.Name,
+			contract: n.Contract,
+		}
+		grouped[key] = append(grouped[key], n)
+	}
+
+	superseded := make(map[string]bool)
+	for _, group := range grouped {
+		if len(group) < 2 {
+			continue
+		}
+		winner := pickRetryWinner(group, childCount)
+		if winner == nil {
+			continue
+		}
+		for _, candidate := range group {
+			if candidate.ID != winner.ID && candidate.Outcome == OutcomeRejected {
+				superseded[candidate.ID] = true
+			}
+		}
+	}
+
+	if len(superseded) == 0 {
+		return nodes
+	}
+
+	out := make([]*RawNode, 0, len(nodes))
+	for _, n := range nodes {
+		if hasSupersededAncestor(n.ID, parentOf, superseded) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func pickRetryWinner(group []*RawNode, childCount map[string]int) *RawNode {
+	var hasSucceeded bool
+	for _, n := range group {
+		if n.Outcome != OutcomeRejected {
+			hasSucceeded = true
+			break
+		}
+	}
+	if hasSucceeded {
+		var best *RawNode
+		bestChildren := -1
+		for _, n := range group {
+			if n.Outcome == OutcomeRejected {
+				continue
+			}
+			cc := childCount[n.ID]
+			if best == nil || cc > bestChildren {
+				best = n
+				bestChildren = cc
+			}
+		}
+		return best
+	}
+	// If all retries rejected, collapse identical retries to the final rejected attempt.
+	return group[len(group)-1]
+}
+
+func hasSupersededAncestor(id string, parentOf map[string]string, superseded map[string]bool) bool {
+	seen := make(map[string]bool)
+	curr := id
+	for curr != "" {
+		if superseded[curr] {
+			return true
+		}
+		if seen[curr] {
+			return false
+		}
+		seen[curr] = true
+		curr = parentOf[curr]
+	}
+	return false
+}
+
+type forestNode struct {
+	raw      *RawNode
+	sig      string
+	children []*forestNode
+}
+
+type traceGroup struct {
+	sortKey string
+	roots   []*forestNode
+}
+
+func buildTraceForests(nodes []*RawNode, cfg *compileConfig) ([]traceGroup, error) {
+	byID := make(map[string]*RawNode, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+
+	fNodes := make(map[string]*forestNode, len(nodes))
+	for _, n := range nodes {
+		fNodes[n.ID] = &forestNode{raw: n}
+	}
+
+	parentIDs := make(map[string]string, len(nodes))
+	var rootList []*forestNode
+	for _, n := range nodes {
+		fn := fNodes[n.ID]
+		pid := resolveParentID(n, byID)
+		parentIDs[n.ID] = pid
+		if pid == "" {
+			rootList = append(rootList, fn)
+			continue
+		}
+		parentFn := fNodes[pid]
+		parentFn.children = append(parentFn.children, fn)
+	}
+
+	if err := validateNoCycles(nodes, parentIDs, cfg.maxCausalDepth); err != nil {
+		return nil, err
+	}
+
+	for _, r := range rootList {
+		sortForestSubtree(r, cfg)
+	}
+
+	if len(rootList) == 0 && len(nodes) > 0 {
+		return nil, fmt.Errorf("choreo: cycle detected across %d raw spans", len(nodes))
+	}
+
+	grouped := make(map[string][]*forestNode)
+	var traceOrder []string
+	for _, r := range rootList {
+		tid := strings.TrimSpace(r.raw.TraceID)
+		if tid == "" {
+			tid = r.raw.ID
+		}
+		if _, exists := grouped[tid]; !exists {
+			traceOrder = append(traceOrder, tid)
+		}
+		grouped[tid] = append(grouped[tid], r)
+	}
+
+	groups := make([]traceGroup, 0, len(grouped))
+	for _, tid := range traceOrder {
+		roots := grouped[tid]
+		sort.Slice(roots, func(i, j int) bool {
+			return roots[i].sig < roots[j].sig
+		})
+		var sigParts []string
+		for _, r := range roots {
+			sigParts = append(sigParts, r.sig)
+		}
+		groups = append(groups, traceGroup{
+			sortKey: strings.Join(sigParts, "|"),
+			roots:   roots,
+		})
+	}
+	return groups, nil
+}
+
+func validateNoCycles(nodes []*RawNode, parentIDs map[string]string, maxDepth int) error {
+	for _, n := range nodes {
+		seen := make(map[string]bool)
+		curr := n.ID
+		depth := 0
+		for curr != "" {
+			if seen[curr] {
+				return fmt.Errorf("choreo: causal cycle detected at node %q", curr)
+			}
+			if depth > maxDepth {
+				return fmt.Errorf("choreo: causal depth exceeds %d at node %q", maxDepth, n.ID)
+			}
+			seen[curr] = true
+			curr = parentIDs[curr]
+			depth++
+		}
+	}
+	return nil
+}
+
+func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
+	for _, child := range fn.children {
+		sortForestSubtree(child, cfg)
+	}
+	sort.Slice(fn.children, func(i, j int) bool {
+		return fn.children[i].sig < fn.children[j].sig
+	})
+
+	var sb strings.Builder
+	sb.WriteString(nodeSegment(fn.raw))
+	sb.WriteByte('|')
+	sb.WriteString(string(fn.raw.Outcome))
+	sb.WriteByte('|')
+	sb.WriteString(fn.raw.Mapping)
+	sb.WriteByte('|')
+	sb.WriteString(string(fn.raw.BoundaryRole))
+	sb.WriteByte('|')
+	sb.WriteString(fn.raw.ReadModel)
+	sb.WriteByte('|')
+	sb.WriteString(fn.raw.Operation)
+	if meta := scrubMetadata(fn.raw.Metadata, cfg.scrubKeys); len(meta) > 0 {
+		if rawMeta, err := json.Marshal(meta); err == nil {
+			sb.WriteByte('|')
+			sb.Write(rawMeta)
+		}
+	}
+	if len(fn.children) > 0 {
+		sb.WriteByte('(')
+		for idx, child := range fn.children {
+			if idx > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(child.sig)
+		}
+		sb.WriteByte(')')
+	}
+	fn.sig = sb.String()
+}
+
+type walkedNode struct {
+	node     Node
+	children []walkedNode
+}
+
+func materializeTraceGroup(
+	g traceGroup,
+	traceAlias string,
+	usedIDs map[string]int,
+	cfg *compileConfig,
+) ([]Node, []Edge, Flow) {
+	walkedRoots := make([]walkedNode, 0, len(g.roots))
+	var nodes []Node
+	var edges []Edge
+
+	for _, r := range g.roots {
+		w := walkForestNode(r, "", "", traceAlias, false, usedIDs, cfg)
+		walkedRoots = append(walkedRoots, w)
+		collectWalked(&w, &nodes, &edges)
+	}
+
+	flow := buildFlowSummary(walkedRoots, traceAlias, len(nodes))
+	return nodes, edges, flow
+}
+
+func walkForestNode(
+	fn *forestNode,
+	actualParentID string,
+	keyBaseParent string,
+	traceAlias string,
+	hasDomainAncestor bool,
+	usedIDs map[string]int,
+	cfg *compileConfig,
+) walkedNode {
+	raw := fn.raw
+	isPublic := raw.PublicCommand || (!hasDomainAncestor && raw.Kind == KindCommand)
+
+	// Ingress Boundary Invariance: public commands anchored directly or via an inbound
+	// boundary keep canonical IDs rooted cleanly while retaining visual parentId links.
+	effectiveBase := keyBaseParent
+	if !hasDomainAncestor && raw.Kind == KindCommand && isPublic {
+		effectiveBase = ""
+	}
+
+	finalID := allocateCanonicalID(raw, effectiveBase, usedIDs)
+	node := materializeNode(raw, finalID, actualParentID, traceAlias, isPublic, cfg)
+
+	nextHasDomain := hasDomainAncestor || isDomainStepKind(raw.Kind)
+
+	children := make([]walkedNode, 0, len(fn.children))
+	for _, child := range fn.children {
+		children = append(children, walkForestNode(
+			child,
+			finalID,
+			finalID,
+			traceAlias,
+			nextHasDomain,
+			usedIDs,
+			cfg,
+		))
+	}
+
+	return walkedNode{node: node, children: children}
+}
+
+func allocateCanonicalID(raw *RawNode, effectiveBase string, usedIDs map[string]int) string {
+	baseSeg := nodeSegment(raw)
+	candidate := baseSeg
+	if effectiveBase != "" {
+		candidate = effectiveBase + "/" + baseSeg
+	}
+	usedIDs[candidate]++
+	if count := usedIDs[candidate]; count > 1 {
+		return fmt.Sprintf("%s#%d", candidate, count)
+	}
+	return candidate
+}
+
+func materializeNode(
+	raw *RawNode,
+	id string,
+	parentID string,
+	traceAlias string,
+	isPublic bool,
+	cfg *compileConfig,
+) Node {
+	return Node{
+		Metadata:      scrubMetadata(raw.Metadata, cfg.scrubKeys),
+		ID:            id,
+		ParentID:      parentID,
+		TraceID:       traceAlias,
+		FlowKey:       raw.FlowKey,
+		BC:            raw.BC,
+		Kind:          raw.Kind,
+		Name:          raw.Name,
+		Timestamp:     resolveCanonicalTimestamp(raw.Timestamp, cfg),
+		Contract:      raw.Contract,
+		Mapping:       raw.Mapping,
+		BoundaryRole:  raw.BoundaryRole,
+		ReadModel:     raw.ReadModel,
+		Operation:     raw.Operation,
+		Outcome:       resolveNodeOutcome(raw),
+		Error:         raw.Error,
+		PublicCommand: isPublic,
+	}
+}
+
+func resolveCanonicalTimestamp(rawTS string, cfg *compileConfig) string {
+	if cfg.liveTimestamps && strings.TrimSpace(rawTS) != "" {
+		return rawTS
+	}
+	return cfg.canonicalTimestamp
+}
+
+func resolveNodeOutcome(raw *RawNode) Outcome {
+	if raw.Outcome != "" {
+		return raw.Outcome
+	}
+	if raw.Error != "" {
+		return OutcomeRejected
+	}
+	return OutcomeSucceeded
+}
+
+func isDomainStepKind(kind NodeKind) bool {
+	return kind == KindCommand || kind == KindEvent || kind == KindPolicy
+}
+
+func collectWalked(w *walkedNode, nodes *[]Node, edges *[]Edge) {
+	*nodes = append(*nodes, w.node)
+	if w.node.ParentID != "" {
+		*edges = append(*edges, Edge{
+			From:    w.node.ParentID,
+			To:      w.node.ID,
+			TraceID: w.node.TraceID,
+		})
+	}
+	for i := range w.children {
+		collectWalked(&w.children[i], nodes, edges)
+	}
+}
+
+func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow {
+	anchor := chooseFlowAnchor(roots)
+	flowKey := anchor.FlowKey
+	for i := range roots {
+		if flowKey != "" {
+			break
+		}
+		if roots[i].node.FlowKey != "" {
+			flowKey = roots[i].node.FlowKey
+		}
+	}
+
+	outcome := anchor.Outcome
+	errMsg := anchor.Error
+	if outcome != OutcomeRejected {
+		if rejNode := findPreDomainRejection(roots); rejNode != nil {
+			outcome = OutcomeRejected
+			errMsg = rejNode.Error
+		}
+	}
+
+	return Flow{
+		TraceID:      traceAlias,
+		AnchorNodeID: anchor.ID,
+		FlowKey:      flowKey,
+		BC:           anchor.BC,
+		Kind:         anchor.Kind,
+		Name:         anchor.Name,
+		Outcome:      outcome,
+		Error:        errMsg,
+		NodeCount:    nodeCount,
+	}
+}
+
+func chooseFlowAnchor(roots []walkedNode) *Node {
+	if len(roots) == 0 {
+		return &Node{}
+	}
+
+	queue := make([]*walkedNode, 0, len(roots))
+	for i := range roots {
+		if roots[i].node.Kind == KindCommand && roots[i].node.PublicCommand {
+			return &roots[i].node
+		}
+		if roots[i].node.Kind == KindBoundary {
+			queue = append(queue, &roots[i])
+		}
+	}
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		for i := range curr.children {
+			child := &curr.children[i]
+			if child.node.Kind == KindCommand && child.node.PublicCommand {
+				return &child.node
+			}
+			if child.node.Kind == KindBoundary {
+				queue = append(queue, child)
+			}
+		}
+	}
+
+	return &roots[0].node
+}
+
+func findPreDomainRejection(roots []walkedNode) *Node {
+	queue := make([]*walkedNode, 0, len(roots))
+	for i := range roots {
+		queue = append(queue, &roots[i])
+	}
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		if curr.node.Outcome == OutcomeRejected &&
+			(curr.node.Kind == KindBoundary || curr.node.PublicCommand) {
+			return &curr.node
+		}
+		if curr.node.Kind == KindBoundary {
+			for i := range curr.children {
+				queue = append(queue, &curr.children[i])
+			}
+		}
+	}
+	return nil
+}
+
+func nodeSegment(n *RawNode) string {
+	return strings.Join([]string{
+		escapeSegmentField(n.BC),
+		escapeSegmentField(string(n.Kind)),
+		escapeSegmentField(n.Name),
+		escapeSegmentField(n.FlowKey),
+		escapeSegmentField(n.Contract),
+	}, ":")
+}
+
+func escapeSegmentField(s string) string {
+	if s == "" {
+		return ""
+	}
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '%', '/', ':', '#', ' ':
+			fmt.Fprintf(&sb, "%%%02X", c)
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
+func scrubMetadata(in map[string]any, scrubKeys map[string]bool) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	var out map[string]any
+	for k, v := range in {
+		if scrubKeys[k] {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any, len(in))
+		}
+		out[k] = v
+	}
+	return out
+}

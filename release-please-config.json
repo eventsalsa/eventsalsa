@@ -75,6 +75,17 @@
       "initial-version": "0.0.1",
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"
+    },
+    "choreo": {
+      "release-type": "go",
+      "component": "choreo",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "choreo/trace",
+        "choreo/examples"
+      ],
+      "changelog-path": "CHANGELOG.md"
     }
   }
 }

@@ -1,0 +1,2137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{.Title}}</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --blue: #3b82f6;
+    --orange: #fb923c;
+    --lilac: #d8b4fe;
+    --acl: #14b8a6;
+    --boundary: #fbbf24;
+    --added: #22c55e;
+    --removed: #ef4444;
+    --changed: #eab308;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .layout {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    height: 100vh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+    flex-wrap: wrap;
+  }
+  .title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .title-group h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .mode-badge {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(59, 130, 246, 0.22);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.45);
+  }
+  .mode-badge.is-diff {
+    background: rgba(234, 179, 8, 0.18);
+    color: #fde047;
+    border-color: rgba(234, 179, 8, 0.45);
+  }
+  .title-group p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  button, select, input.search-input {
+    background: #0f172a;
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  button, select {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  button:hover, select:hover {
+    border-color: #64748b;
+    background: #172554;
+  }
+  button.is-active {
+    border-color: #3b82f6;
+    background: rgba(59, 130, 246, 0.22);
+    color: #bfdbfe;
+  }
+  input.search-input {
+    width: 240px;
+    outline: none;
+  }
+  input.search-input:focus {
+    border-color: #3b82f6;
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 18px;
+    background: #0b1220;
+    border-bottom: 1px solid var(--panel-border);
+    font-size: 12px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  button.legend-item {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid #334155;
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.legend-item:hover {
+    border-color: #64748b;
+    background: #172554;
+  }
+  button.legend-item[aria-pressed="false"] {
+    opacity: 0.42;
+    border-style: dashed;
+    background: rgba(15, 23, 42, 0.6);
+    color: #64748b;
+    text-decoration: line-through;
+  }
+  .swatch {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    display: inline-block;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+  }
+  .main {
+    display: grid;
+    grid-template-columns: 300px 1fr 330px;
+    min-height: 0;
+  }
+  .main.no-inspector {
+    grid-template-columns: 300px 1fr;
+  }
+  .main.no-inspector aside.inspector {
+    display: none;
+  }
+  aside.flow-browser {
+    background: var(--panel);
+    border-right: 1px solid var(--panel-border);
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .flow-top {
+    padding: 14px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .flow-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .flow-header h2 {
+    margin: 0;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .flow-subtitle {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .flow-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+  }
+  .flow-footer {
+    flex-shrink: 0;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--panel-border);
+    background: #0b1220;
+  }
+  .flow-item {
+    text-align: left;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 10px;
+    border-radius: 8px;
+    background: #0f172a;
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .flow-item:hover {
+    border-color: #60a5fa;
+    background: #13203b;
+  }
+  .flow-item.active {
+    border-color: #3b82f6;
+    background: rgba(59, 130, 246, 0.16);
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+  }
+  .flow-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .flow-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .flow-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: #3b82f6;
+    border: 1px solid #93c5fd;
+    flex-shrink: 0;
+  }
+  .flow-dot.is-rejected {
+    background: #ef4444;
+    border-color: #fca5a5;
+  }
+  .flow-steps {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .flow-meta {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .flow-rejected {
+    font-size: 10px;
+    color: #fca5a5;
+    background: rgba(127, 29, 29, 0.45);
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .diff-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .diff-added { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
+  .diff-removed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
+  .diff-changed { background: rgba(234, 179, 8, 0.2); color: #fde047; border: 1px solid #eab308; }
+  .diff-unchanged { background: rgba(100, 116, 139, 0.2); color: #cbd5e1; border: 1px solid #475569; }
+  .flow-counts {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    gap: 8px;
+  }
+  .canvas-wrap {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  #cy {
+    width: 100%;
+    height: 100%;
+    background:
+      radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.12) 1px, transparent 0);
+    background-size: 24px 24px;
+  }
+  .hint {
+    position: absolute;
+    left: 14px;
+    bottom: 12px;
+    font-size: 11px;
+    color: var(--muted);
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid var(--panel-border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+  aside.inspector {
+    background: var(--panel);
+    border-left: 1px solid var(--panel-border);
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card {
+    background: #0f172a;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    gap: 6px 8px;
+    font-size: 12px;
+    align-items: start;
+  }
+  .kv .k {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .kv .v {
+    color: var(--text);
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+  .change-box {
+    border-left: 3px solid #eab308;
+    padding-left: 8px;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  .before { color: #fca5a5; text-decoration: line-through; }
+  .after { color: #86efac; }
+  .neighbor-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .neighbor-list li {
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #1e293b;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .neighbor-list li:hover {
+    border-color: #64748b;
+  }
+  .empty-hint {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+    margin: 0;
+  }
+  @media (max-width: 1100px) {
+    .main { grid-template-columns: 260px 1fr; grid-template-rows: 1fr 240px; }
+    aside.inspector { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--panel-border); }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <header>
+    <div class="title-group">
+      <div class="title-line">
+        <h1>{{.Title}}</h1>
+        {{if .ModeLabel}}<span id="mode-badge" class="mode-badge">{{.ModeLabel}}</span>{{end}}
+      </div>
+      <p id="subtitle">{{.Subtitle}}</p>
+    </div>
+    <div class="controls">
+      <input id="search-box" class="search-input" type="search" placeholder="Search commands, events, BCs..." />
+      <button id="toggleDir" type="button">Direction: TB</button>
+      <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
+      <button id="fitBtn" type="button">Fit View</button>
+      <button id="resetBtn" type="button">All Flows</button>
+      <button id="exportPngBtn" type="button">Export PNG</button>
+    </div>
+  </header>
+
+  <div id="legend-bar" class="legend">
+    <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>Intent / Command</button>
+    <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>Domain Event / Fact</button>
+    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy / Reactor</button>
+    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Models / Projections"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projection</button>
+    <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><polygon points="42,6 73,20 73,44 42,58 11,44 11,20" fill="#14b8a6" stroke="#0f766e" stroke-width="5"/></svg>ACL (Outbound / Inbound)</button>
+    <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><rect x="10" y="14" width="64" height="36" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="5"/><path d="M12 17 L42 36 L72 17" fill="none" stroke="#b45309" stroke-width="5"/></svg>Integration Event / Contract</button>
+    <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="swatch" style="background:transparent;border:2px dashed #64748b"></span>BC Boundary</button>
+    <span id="diff-legend-chips" style="display:none;align-items:center;gap:10px;margin-left:6px;padding-left:10px;border-left:1px solid #334155;">
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #22c55e"></span>+ Added</span>
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #eab308"></span>~ Changed</span>
+      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px dashed #ef4444"></span>- Removed</span>
+    </span>
+  </div>
+
+  <div id="main-grid" class="main">
+    <aside class="flow-browser">
+      <div class="flow-top">
+        <div class="flow-header">
+          <h2 id="flow-heading">Public Intention Flows</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="toggleFlowGrouping" type="button" class="is-active" title="Collapse repeated test runs by unique root command, or inspect each test trace individually">Flows: Unique</button>
+            <button id="toggleFlowMode" type="button" title="Switch between isolating a single flow or highlighting it in the full map">Mode: Isolate</button>
+            <button id="toggleTouchedOnly" type="button" style="display:none;" title="Show only flows modified in this diff">Touched Only: On</button>
+          </div>
+        </div>
+        <p id="flow-subtitle" class="flow-subtitle">
+          Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.
+        </p>
+      </div>
+      <div id="flowList" class="flow-list"></div>
+      <div id="flowFooter" class="flow-footer"></div>
+    </aside>
+
+    <div class="canvas-wrap">
+      <div id="cy"></div>
+      <div class="hint">Scroll to zoom · Drag canvas or BCs · Drag ACLs along BC perimeter edges</div>
+    </div>
+
+    <aside id="inspector" class="inspector">
+      <div class="card">
+        <h2 id="inspector-title">Inspector</h2>
+        <p class="empty-hint">
+          Select a public intention flow on the left, or click any sticky note, ACL hexagon, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
+        </p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+{{.VendorScripts}}
+<script>
+(function () {
+  const payload = {{.PayloadJSON}};
+  const isDiff = payload.mode === "diff";
+  const snapshot = isDiff ? null : payload.snapshot;
+  const diff = isDiff ? payload.diff : null;
+  const rawNodes = isDiff ? diff.nodes : snapshot.nodes;
+  const rawEdges = isDiff ? diff.edges : snapshot.edges;
+  const rawFlows = isDiff ? diff.flows : snapshot.flows;
+
+  const VISUAL_ICONS = {
+    outboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%2314b8a6%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Crect%20x%3D%2223%22%20y%3D%2225%22%20width%3D%227%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23134e4a%22%2F%3E%3Cpath%20d%3D%22M34%2032%20H54%20M48%2025%20L56%2032%20L48%2039%22%20fill%3D%22none%22%20stroke%3D%22%23f0fdfa%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
+    inboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%230d9488%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M27%2022%20H57%20L46%2034%20V43%20L38%2046%20V34%20Z%22%20fill%3D%22%23f0fdfa%22%20stroke%3D%22%23134e4a%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
+    contractBoundary: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Crect%20x%3D%2210%22%20y%3D%2214%22%20width%3D%2264%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23fbbf24%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%2F%3E%3Cpath%20d%3D%22M12%2017%20L42%2036%20L72%2017%22%20fill%3D%22none%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M13%2047%20L31%2032%20M71%2047%20L53%2032%22%20fill%3D%22none%22%20stroke%3D%22%23d97706%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2242%22%20cy%3D%2236%22%20r%3D%226%22%20fill%3D%22%23fef3c7%22%20stroke%3D%22%2392400e%22%20stroke-width%3D%221.8%22%2F%3E%3Cpath%20d%3D%22M39.5%2036%20L41.5%2038%20L45%2034%22%20fill%3D%22none%22%20stroke%3D%22%2378350f%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"
+  };
+
+  const GRID_SIZE = 24;
+  let rankDir = "TB";
+  let snapToGrid = true;
+  let flowGrouping = "unique";
+  let flowMode = "isolate";
+  let touchedOnly = isDiff;
+  let selectedFlowTraceId = "ALL";
+  let searchQuery = "";
+  let cy = null;
+  let syncingBoundaries = false;
+
+  const visibleKinds = {
+    command: true,
+    event: true,
+    policy: true,
+    projection: true,
+    acl: true,
+    "contract-boundary": true,
+    "bc-group": true
+  };
+
+  if (isDiff) {
+    const modeBadge = document.getElementById("mode-badge");
+    if (modeBadge) modeBadge.classList.add("is-diff");
+    document.getElementById("diff-legend-chips").style.display = "inline-flex";
+    document.getElementById("flow-heading").textContent = "Flows in Diff";
+    document.getElementById("toggleFlowMode").style.display = "none";
+    const touchedBtn = document.getElementById("toggleTouchedOnly");
+    touchedBtn.style.display = "inline-flex";
+    touchedBtn.classList.add("is-active");
+    touchedBtn.textContent = "Touched Only: On";
+    document.getElementById("flow-subtitle").textContent =
+      "Review added, modified, or removed flows across bounded contexts.";
+    document.getElementById("inspector-title").textContent = "Diff Inspector";
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatBcLabel(bc) {
+    if (!bc) return "Bounded Context";
+    return bc.charAt(0).toUpperCase() + bc.slice(1) + " BC";
+  }
+
+  function getBoundaryRole(n) {
+    return (n && (n.boundaryRole || (n.metadata && n.metadata.boundaryRole))) || "";
+  }
+
+  function getContract(n) {
+    return (n && (n.contract || (n.metadata && n.metadata.contract))) || "";
+  }
+
+  function getMapping(n) {
+    return (n && (n.mapping || (n.metadata && n.metadata.mapping))) || "";
+  }
+
+  function getNodeToggleKey(n) {
+    if (n.kind === "boundary") {
+      const role = getBoundaryRole(n);
+      if (role === "outbound-acl" || role === "inbound-acl") return "acl";
+      return "contract-boundary";
+    }
+    return n.kind;
+  }
+
+  function diffPrefix(status) {
+    if (!isDiff) return "";
+    if (status === "added") return "+ ";
+    if (status === "removed") return "- ";
+    if (status === "changed") return "~ ";
+    return "";
+  }
+
+  function getEdgeLabel(fromNode, toNode) {
+    if (!fromNode || !toNode) return "";
+    const fromRole = getBoundaryRole(fromNode);
+    const toRole = getBoundaryRole(toNode);
+    if (fromNode.kind === "command" && toNode.kind === "event") return "emits";
+    if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
+    if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
+    if (fromNode.kind === "policy" && toNode.kind === "projection") return "updates";
+    if (fromNode.kind === "event" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
+    if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
+      return toRole === "outbound-acl" ? "translates" : "publishes";
+    }
+    if (fromNode.kind === "boundary" && toNode.kind === "boundary") {
+      if (toRole === "integration-event") return "publishes";
+      if (toRole === "inbound-acl") return "delivers";
+    }
+    if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "boundary" && toNode.kind === "command") {
+      return fromRole === "inbound-acl" ? "dispatches" : "invokes";
+    }
+    return "";
+  }
+
+  function formatNodeLabel(n) {
+    const p = isDiff ? diffPrefix(n.status) : "";
+    if (n.kind === "boundary") {
+      const role = getBoundaryRole(n);
+      const contract = getContract(n) || n.name;
+      if (role === "outbound-acl") return p + "Outbound ACL\n" + contract;
+      if (role === "inbound-acl") return p + "Inbound ACL\n" + contract;
+      return p + "Integration Event\n" + contract;
+    }
+    if (n.kind === "command") return p + "Command\n" + n.name;
+    if (n.kind === "event") return p + "Event\n" + n.name;
+    if (n.kind === "policy") return p + "Policy\n" + n.name;
+    if (n.kind === "projection") {
+      const op = (n.operation || (n.metadata && n.metadata.operation) || "");
+      return p + "Read Model\n" + n.name + (op ? " (" + op + ")" : "");
+    }
+    return p + n.name;
+  }
+
+  function syncLegendStates() {
+    document.querySelectorAll("[data-legend-kind]").forEach((btn) => {
+      const kind = btn.getAttribute("data-legend-kind");
+      btn.setAttribute("aria-pressed", visibleKinds[kind] ? "true" : "false");
+    });
+  }
+
+  function mergeDiffStatuses(statuses) {
+    const uniq = Array.from(new Set(statuses.map((s) => s || "unchanged")));
+    if (uniq.length === 1) return uniq[0];
+    return "changed";
+  }
+
+  function buildUniqueRootDataset() {
+    const rawById = new Map(rawNodes.map((n) => [n.id, n]));
+    const flowByTrace = new Map(rawFlows.map((f) => [f.traceId, f]));
+    const rootKeyForFlow = (f) => {
+      if (!f) return "root:unknown";
+      return "root:" + [f.bc || "", f.kind || "", f.name || ""].join("|");
+    };
+
+    const sibCount = new Map();
+    const sibOrdinal = new Map();
+    for (const n of rawNodes) {
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|");
+      const sibKey = (n.traceId || "") + "|" + (n.parentId || "") + "|" + seg;
+      const ord = (sibCount.get(sibKey) || 0) + 1;
+      sibCount.set(sibKey, ord);
+      sibOrdinal.set(n.id, ord);
+    }
+
+    const archIdCache = new Map();
+    const archIdForNode = (n) => {
+      if (archIdCache.has(n.id)) return archIdCache.get(n.id);
+      const f = flowByTrace.get(n.traceId);
+      const rootKey = f ? rootKeyForFlow(f) : ("root:" + (n.traceId || n.id));
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|") + "#" + (sibOrdinal.get(n.id) || 1);
+      let res;
+      if (!n.parentId || !rawById.has(n.parentId) || (f && n.id === f.anchorNodeId)) {
+        res = rootKey + "::" + seg;
+      } else {
+        res = archIdForNode(rawById.get(n.parentId)) + "/" + seg;
+      }
+      archIdCache.set(n.id, res);
+      return res;
+    };
+
+    const groupedNodes = new Map();
+    const nodeOrder = [];
+    for (const n of rawNodes) {
+      const aid = archIdForNode(n);
+      if (!groupedNodes.has(aid)) {
+        groupedNodes.set(aid, []);
+        nodeOrder.push(aid);
+      }
+      groupedNodes.get(aid).push(n);
+    }
+
+    const nodes = nodeOrder.map((aid) => {
+      const list = groupedNodes.get(aid);
+      const first = list[0];
+      const f = flowByTrace.get(first.traceId);
+      const rootKey = f ? rootKeyForFlow(f) : ("root:" + (first.traceId || first.id));
+      const parentRaw = first.parentId ? rawById.get(first.parentId) : null;
+      const archParent = parentRaw && !(f && first.id === f.anchorNodeId) ? archIdForNode(parentRaw) : "";
+
+      const flowKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
+      const rejectionErrors = Array.from(new Set(list.map((x) => x.error).filter(Boolean)));
+      const allRejected = list.every((x) => x.outcome === "rejected");
+      const anyRejected = list.some((x) => x.outcome === "rejected");
+      const status = mergeDiffStatuses(list.map((x) => x.status));
+
+      const changedFields = [];
+      const seenChange = new Set();
+      for (const x of list) {
+        if (!Array.isArray(x.changedFields)) continue;
+        for (const cf of x.changedFields) {
+          const key = [cf.field, cf.before, cf.after].join("|");
+          if (!seenChange.has(key)) {
+            seenChange.add(key);
+            changedFields.push(cf);
+          }
+        }
+      }
+      if (isDiff && anyRejected && list.some((x) => x.outcome === "rejected" && x.status === "added") && list.some((x) => x.status === "unchanged")) {
+        for (const errMsg of rejectionErrors) {
+          const key = "rejectedBranch|(none)|" + errMsg;
+          if (!seenChange.has(key)) {
+            seenChange.add(key);
+            changedFields.push({ field: "rejectedBranch", before: "(none)", after: errMsg });
+          }
+        }
+      }
+
+      return {
+        ...first,
+        id: aid,
+        parentId: archParent,
+        traceId: rootKey,
+        flowKey: flowKeys.length <= 1 ? (flowKeys[0] || first.flowKey || "") : (flowKeys.length + " scenarios (" + flowKeys.join(", ") + ")"),
+        outcome: allRejected ? "rejected" : "succeeded",
+        hasRejectedBranch: !allRejected && anyRejected,
+        rejectionErrors: rejectionErrors,
+        error: rejectionErrors.join("; "),
+        status: status,
+        changedFields: changedFields,
+        runCount: list.length
+      };
+    });
+
+    const edgeBuckets = new Map();
+    const edgeOrder = [];
+    for (const e of rawEdges) {
+      const s = rawById.get(e.from);
+      const d = rawById.get(e.to);
+      if (!s || !d) continue;
+      const fromId = archIdForNode(s);
+      const toId = archIdForNode(d);
+      if (fromId === toId) continue;
+      const key = fromId + "->" + toId;
+      if (!edgeBuckets.has(key)) {
+        edgeBuckets.set(key, []);
+        edgeOrder.push(key);
+      }
+      edgeBuckets.get(key).push({ from: fromId, to: toId, traceId: rootKeyForFlow(flowByTrace.get(s.traceId)), status: e.status || "unchanged" });
+    }
+    const edges = edgeOrder.map((key) => {
+      const list = edgeBuckets.get(key);
+      return {
+        from: list[0].from,
+        to: list[0].to,
+        traceId: list[0].traceId,
+        status: mergeDiffStatuses(list.map((x) => x.status))
+      };
+    });
+
+    const flowBuckets = new Map();
+    const flowOrder = [];
+    for (const f of rawFlows) {
+      const rk = rootKeyForFlow(f);
+      if (!flowBuckets.has(rk)) {
+        flowBuckets.set(rk, []);
+        flowOrder.push(rk);
+      }
+      flowBuckets.get(rk).push(f);
+    }
+
+    const flows = flowOrder.map((rk) => {
+      const list = flowBuckets.get(rk);
+      const first = list[0];
+      const fNodes = nodes.filter((n) => n.traceId === rk);
+      let added = 0, removed = 0, changed = 0, unchanged = 0;
+      for (const fn of fNodes) {
+        if (fn.status === "added") added++;
+        else if (fn.status === "removed") removed++;
+        else if (fn.status === "changed") changed++;
+        else unchanged++;
+      }
+      const allAdd = added > 0 && removed === 0 && changed === 0 && unchanged === 0;
+      const allRem = removed > 0 && added === 0 && changed === 0 && unchanged === 0;
+      const flowStatus = (added + removed + changed === 0) ? "unchanged" : (allAdd ? "added" : (allRem ? "removed" : "changed"));
+      const anchorRaw = rawById.get(first.anchorNodeId);
+      const allRej = list.every((x) => x.outcome === "rejected");
+      const anyRej = list.some((x) => x.outcome === "rejected");
+      const scenarioKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
+      return {
+        ...first,
+        traceId: rk,
+        anchorNodeId: anchorRaw ? archIdForNode(anchorRaw) : (fNodes[0] ? fNodes[0].id : first.anchorNodeId),
+        flowKey: scenarioKeys.length <= 1 ? (scenarioKeys[0] || first.bc) : (list.length + " test runs"),
+        outcome: allRej ? "rejected" : "succeeded",
+        hasRejectedBranch: !allRej && anyRej,
+        runCount: list.length,
+        status: isDiff ? flowStatus : first.status,
+        added,
+        removed,
+        changed,
+        unchanged
+      };
+    });
+
+    return { nodes, edges, flows };
+  }
+
+  function getActiveDataset() {
+    if (flowGrouping === "per-test") {
+      return { nodes: rawNodes, edges: rawEdges, flows: rawFlows };
+    }
+    return buildUniqueRootDataset();
+  }
+
+  function computeFlowMeta() {
+    const ds = getActiveDataset();
+    const nodeById = new Map(ds.nodes.map((n) => [n.id, n]));
+    const childrenByFrom = new Map();
+    for (const e of ds.edges) {
+      if (!childrenByFrom.has(e.from)) childrenByFrom.set(e.from, []);
+      childrenByFrom.get(e.from).push(e.to);
+    }
+    return ds.flows.map((f) => {
+      const anchor = nodeById.get(f.anchorNodeId);
+      const visited = new Set();
+      const bcs = [];
+      let steps = 0;
+      if (anchor) {
+        visited.add(anchor.id);
+        if (anchor.bc) bcs.push(anchor.bc);
+        const queue = [anchor.id];
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          for (const nextId of childrenByFrom.get(curr) || []) {
+            if (visited.has(nextId)) continue;
+            visited.add(nextId);
+            queue.push(nextId);
+            const nn = nodeById.get(nextId);
+            if (nn) {
+              if (nn.kind !== "projection") steps++;
+              if (nn.bc && !bcs.includes(nn.bc)) bcs.push(nn.bc);
+            }
+          }
+        }
+      }
+      return {
+        flow: f,
+        anchor: anchor,
+        bcs: bcs.length > 0 ? bcs : [f.bc],
+        stepCount: steps
+      };
+    });
+  }
+
+  function renderFlowBrowser() {
+    const ds = getActiveDataset();
+    const container = document.getElementById("flowList");
+    const footer = document.getElementById("flowFooter");
+    const metas = computeFlowMeta();
+    const visibleMetas = isDiff && touchedOnly
+      ? metas.filter((m) => m.flow.status !== "unchanged")
+      : metas;
+
+    let html = "";
+    for (const m of visibleMetas) {
+      const f = m.flow;
+      const isSelected = selectedFlowTraceId === f.traceId;
+      const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
+
+      if (isDiff) {
+        html +=
+          '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
+          '<div class="flow-title-row">' +
+          '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
+          '<span class="diff-pill diff-' + escapeHtml(f.status || "unchanged") + '">' + escapeHtml(f.status || "unchanged") + '</span>' +
+          '</div>' +
+          '<div class="flow-counts"><span>+' + (f.added || 0) + '</span><span>~' + (f.changed || 0) + '</span><span>-' + (f.removed || 0) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
+          '</button>';
+      } else {
+        let rightTag = '<span class="flow-steps">' + m.stepCount + ' steps</span>';
+        if (f.outcome === "rejected") {
+          rightTag = '<span class="flow-rejected">rejected</span>';
+        }
+        html +=
+          '<button type="button" class="flow-item ' + (isSelected ? "active" : "") + '" data-flow-trace="' + escapeHtml(f.traceId) + '">' +
+          '<div class="flow-title-row">' +
+          '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
+          rightTag +
+          '</div>' +
+          '<div class="flow-meta"><span>' + escapeHtml(m.bcs.join(" -> ")) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
+          '</button>';
+      }
+    }
+
+    let sumAdd = 0, sumChg = 0, sumRem = 0;
+    for (const n of ds.nodes) {
+      if (n.status === "added") sumAdd++;
+      else if (n.status === "changed") sumChg++;
+      else if (n.status === "removed") sumRem++;
+    }
+
+    const footerHtml = isDiff
+      ? (
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Diff)</span></div>' +
+        '<div class="flow-counts"><span>+' + sumAdd + '</span><span>~' + sumChg + '</span><span>-' + sumRem + '</span></div>' +
+        '</button>'
+      )
+      : (
+        '<button type="button" class="flow-item ' + (selectedFlowTraceId === "ALL" ? "active" : "") + '" data-flow-trace="ALL">' +
+        '<div class="flow-title-row"><span class="flow-name">All Flows (Full Map)</span></div>' +
+        '<div class="flow-meta"><span>' + metas.length + (flowGrouping === "unique" ? ' unique roots' : ' test traces') + '</span><span>Full choreography</span></div>' +
+        '</button>'
+      );
+
+    container.innerHTML = html;
+    footer.innerHTML = footerHtml;
+    if (!isDiff) {
+      const bcsCount = new Set(ds.nodes.map((n) => n.bc).filter(Boolean)).size;
+      const subEl = document.getElementById("subtitle");
+      if (subEl) {
+        subEl.textContent = flowGrouping === "unique"
+          ? (metas.length + " unique public flows (" + rawFlows.length + " test runs) · " + bcsCount + " bounded contexts")
+          : (metas.length + " tested flow runs · " + bcsCount + " bounded contexts");
+      }
+    }
+    document.querySelectorAll(".flow-browser [data-flow-trace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedFlowTraceId = btn.getAttribute("data-flow-trace") || "ALL";
+        renderFlowBrowser();
+        if (!isDiff && flowMode === "highlight" && selectedFlowTraceId !== "ALL") {
+          applyFlowHighlight();
+        } else {
+          renderGraph();
+        }
+      });
+    });
+  }
+
+  function applyFlowHighlight() {
+    if (!cy) return;
+    cy.elements().removeClass("highlighted dimmed");
+    if (selectedFlowTraceId === "ALL") return;
+    const ds = getActiveDataset();
+    const f = ds.flows.find((item) => item.traceId === selectedFlowTraceId);
+    if (!f) return;
+    const matched = cy.nodes().filter((n) => n.data("traceId") === selectedFlowTraceId);
+    const parents = matched.parents();
+    cy.elements().not(matched.union(parents).union(matched.connectedEdges())).addClass("dimmed");
+    matched.addClass("highlighted");
+    const rootNode = cy.getElementById(f.anchorNodeId);
+    if (rootNode && rootNode.length > 0) renderInspector(rootNode);
+  }
+
+  function buildElements() {
+    const ds = getActiveDataset();
+    const flowNodes = ds.nodes.filter((n) => {
+      if (selectedFlowTraceId !== "ALL" && (isDiff || flowMode === "isolate")) {
+        if (n.traceId !== selectedFlowTraceId) return false;
+      }
+      if (isDiff && touchedOnly && (!n.status || n.status === "unchanged")) {
+        return false;
+      }
+      return visibleKinds[getNodeToggleKey(n)];
+    });
+
+    const nodeById = new Map(flowNodes.map((n) => [n.id, n]));
+    const childrenAll = new Map();
+    for (const e of ds.edges) {
+      if (!childrenAll.has(e.from)) childrenAll.set(e.from, []);
+      childrenAll.get(e.from).push(e);
+    }
+
+    // Transitive edge contraction across filtered layers so flows remain connected.
+    const contractedEdges = [];
+    const seenEdgePair = new Set();
+    for (const src of flowNodes) {
+      const queue = (childrenAll.get(src.id) || []).map((e) => ({ targetId: e.to, status: e.status || "unchanged" }));
+      const visitedHidden = new Set();
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (nodeById.has(cur.targetId)) {
+          const key = src.id + "->" + cur.targetId;
+          if (!seenEdgePair.has(key) && src.id !== cur.targetId) {
+            seenEdgePair.add(key);
+            contractedEdges.push({ from: src.id, to: cur.targetId, status: cur.status });
+          }
+          continue;
+        }
+        if (visitedHidden.has(cur.targetId)) continue;
+        visitedHidden.add(cur.targetId);
+        for (const nextEdge of childrenAll.get(cur.targetId) || []) {
+          queue.push({ targetId: nextEdge.to, status: nextEdge.status || cur.status });
+        }
+      }
+    }
+
+    const elements = [];
+    const activeBcs = new Set();
+    const searchLower = searchQuery.trim().toLowerCase();
+
+    for (const n of flowNodes) {
+      let visualKind = n.kind;
+      let parent = visibleKinds["bc-group"] ? "bc:" + n.bc : undefined;
+      if (n.kind === "boundary") {
+        // ACLs and boundary contracts live outside compound interior so they attach strictly to BC perimeter walls.
+        parent = undefined;
+        const role = getBoundaryRole(n);
+        if (role === "outbound-acl" || role === "inbound-acl") {
+          visualKind = role;
+        } else {
+          visualKind = "contract-boundary";
+        }
+      }
+      if (n.bc) activeBcs.add(n.bc);
+      const matches = !searchLower ||
+        (n.name || "").toLowerCase().includes(searchLower) ||
+        (n.bc || "").toLowerCase().includes(searchLower) ||
+        getContract(n).toLowerCase().includes(searchLower);
+
+      elements.push({
+        group: "nodes",
+        classes: !matches ? "search-dim" : "",
+        data: {
+          id: n.id,
+          parent: parent,
+          label: formatNodeLabel(n),
+          visualKind: visualKind,
+          rawKind: n.kind,
+          bc: n.bc,
+          traceId: n.traceId,
+          outcome: n.outcome || "succeeded",
+          diffStatus: n.status || "unchanged",
+          raw: n
+        }
+      });
+    }
+
+    if (visibleKinds["bc-group"]) {
+      for (const bc of Array.from(activeBcs).sort()) {
+        elements.unshift({
+          group: "nodes",
+          data: {
+            id: "bc:" + bc,
+            label: formatBcLabel(bc),
+            visualKind: "bc-group",
+            bc: bc,
+            diffStatus: "unchanged",
+            raw: { kind: "bc-group", bc: bc, name: formatBcLabel(bc) }
+          }
+        });
+      }
+    }
+
+    const includedIds = new Set(elements.filter((el) => el.group === "nodes").map((el) => el.data.id));
+    for (const e of contractedEdges) {
+      if (!includedIds.has(e.from) || !includedIds.has(e.to)) continue;
+      const fromNode = nodeById.get(e.from);
+      const toNode = nodeById.get(e.to);
+      const crossBC = fromNode && toNode && fromNode.bc && toNode.bc && fromNode.bc !== toNode.bc;
+      const contractHop = fromNode && toNode && ((fromNode.kind === "boundary" && toNode.kind === "boundary") || crossBC);
+      elements.push({
+        group: "edges",
+        data: {
+          id: "edge:" + e.from + ":" + e.to,
+          source: e.from,
+          target: e.to,
+          edgeKind: contractHop ? "cross-bc" : ((fromNode && fromNode.kind === "boundary") || (toNode && toNode.kind === "boundary") ? "boundary" : "local"),
+          diffStatus: e.status || "unchanged",
+          label: getEdgeLabel(fromNode, toNode)
+        }
+      });
+    }
+    return elements;
+  }
+
+  function getStyle() {
+    return [
+      {
+        selector: 'node[visualKind = "bc-group"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#0f172a",
+          "background-opacity": 0,
+          "border-color": "#64748b",
+          "border-width": 2,
+          "border-style": "dashed",
+          "padding": "76px",
+          "label": "data(label)",
+          "text-valign": "top",
+          "text-halign": "left",
+          "text-margin-x": 10,
+          "text-margin-y": -10,
+          "color": "#e2e8f0",
+          "font-size": "13px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "z-index": 1
+        }
+      },
+      {
+        selector: 'node[visualKind = "command"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#3b82f6",
+          "border-color": "#1d4ed8",
+          "border-width": 2,
+          "color": "#ffffff",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "155px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "165px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "event"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#fb923c",
+          "border-color": "#c2410c",
+          "border-width": 2,
+          "color": "#1c1917",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "155px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "165px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "policy"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#d8b4fe",
+          "border-color": "#7e22ce",
+          "border-width": 2,
+          "color": "#1e1b4b",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "175px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "projection"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#4ade80",
+          "border-color": "#15803d",
+          "border-width": 2,
+          "color": "#052e16",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "175px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "185px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "outbound-acl"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.outboundAcl,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#ccfbf1",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "right",
+          "text-margin-x": 10,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "72px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[visualKind = "inbound-acl"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.inboundAcl,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#ccfbf1",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "right",
+          "text-margin-x": 10,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "72px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[visualKind = "contract-boundary"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "background-image": VISUAL_ICONS.contractBoundary,
+          "background-fit": "contain",
+          "background-clip": "none",
+          "border-width": 0,
+          "color": "#fef3c7",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "185px",
+          "text-valign": "bottom",
+          "text-halign": "center",
+          "text-margin-x": 0,
+          "text-margin-y": 6,
+          "font-size": "10px",
+          "font-weight": "bold",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "width": "74px",
+          "height": "56px",
+          "z-index": 20
+        }
+      },
+      {
+        selector: 'node[outcome = "rejected"]',
+        style: {
+          "border-color": "#ef4444",
+          "border-width": 3,
+          "underlay-color": "#ef4444",
+          "underlay-padding": "5px",
+          "underlay-opacity": 0.25
+        }
+      },
+      {
+        selector: 'node[diffStatus = "added"]',
+        style: {
+          "border-color": "#22c55e",
+          "border-width": 4.5,
+          "underlay-color": "#22c55e",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.32
+        }
+      },
+      {
+        selector: 'node[diffStatus = "changed"]',
+        style: {
+          "border-color": "#eab308",
+          "border-width": 4.5,
+          "underlay-color": "#eab308",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.30
+        }
+      },
+      {
+        selector: 'node[diffStatus = "removed"]',
+        style: {
+          "border-color": "#ef4444",
+          "border-width": 4,
+          "border-style": "dashed",
+          "underlay-color": "#ef4444",
+          "underlay-padding": "7px",
+          "underlay-opacity": 0.28,
+          "opacity": 0.85
+        }
+      },
+      {
+        selector: ".dimmed, .search-dim",
+        style: { "opacity": 0.18 }
+      },
+      {
+        selector: ".highlighted",
+        style: { "opacity": 1, "border-width": 3.5 }
+      },
+      {
+        selector: "edge",
+        style: {
+          "curve-style": "bezier",
+          "target-arrow-shape": "triangle",
+          "target-arrow-color": "#94a3b8",
+          "line-color": "#94a3b8",
+          "width": 2,
+          "label": "data(label)",
+          "font-size": "10px",
+          "color": "#cbd5e1",
+          "text-background-color": "#0f172a",
+          "text-background-opacity": 0.88,
+          "text-background-padding": "2px"
+        }
+      },
+      {
+        selector: 'edge[edgeKind = "cross-bc"]',
+        style: {
+          "line-style": "dashed",
+          "line-color": "#fbbf24",
+          "target-arrow-color": "#fbbf24",
+          "width": 2.5
+        }
+      },
+      {
+        selector: 'edge[diffStatus = "added"]',
+        style: {
+          "line-color": "#22c55e",
+          "target-arrow-color": "#22c55e",
+          "width": 3.2
+        }
+      },
+      {
+        selector: 'edge[diffStatus = "removed"]',
+        style: {
+          "line-color": "#ef4444",
+          "target-arrow-color": "#ef4444",
+          "line-style": "dashed",
+          "width": 2.8
+        }
+      }
+    ];
+  }
+
+  function nearestPointAndAnchor(pos, box, useGrid) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const clampedX = Math.max(box.x1, Math.min(box.x2, pos.x));
+    const clampedY = Math.max(box.y1, Math.min(box.y2, pos.y));
+    const gridX = useGrid
+      ? Math.max(box.x1, Math.min(box.x2, Math.round(clampedX / GRID_SIZE) * GRID_SIZE))
+      : clampedX;
+    const gridY = useGrid
+      ? Math.max(box.y1, Math.min(box.y2, Math.round(clampedY / GRID_SIZE) * GRID_SIZE))
+      : clampedY;
+    const candidates = [
+      { wall: "top", x: gridX, y: box.y1, t: (gridX - box.x1) / w },
+      { wall: "bottom", x: gridX, y: box.y2, t: (gridX - box.x1) / w },
+      { wall: "left", x: box.x1, y: gridY, t: (gridY - box.y1) / h },
+      { wall: "right", x: box.x2, y: gridY, t: (gridY - box.y1) / h }
+    ];
+    let best = candidates[0];
+    let bestDist = Infinity;
+    for (const c of candidates) {
+      const dx = pos.x - c.x;
+      const dy = pos.y - c.y;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  function pointForWallAnchor(anchor, box, useGrid) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const t = Math.max(0, Math.min(1, anchor.t));
+    if (anchor.wall === "top" || anchor.wall === "bottom") {
+      let x = box.x1 + t * w;
+      if (useGrid) x = Math.max(box.x1, Math.min(box.x2, Math.round(x / GRID_SIZE) * GRID_SIZE));
+      return { x, y: anchor.wall === "top" ? box.y1 : box.y2 };
+    }
+    let y = box.y1 + t * h;
+    if (useGrid) y = Math.max(box.y1, Math.min(box.y2, Math.round(y / GRID_SIZE) * GRID_SIZE));
+    return { x: anchor.wall === "left" ? box.x1 : box.x2, y };
+  }
+
+  function applyAclLabelSide(aclNode, wall) {
+    if (wall === "bottom") {
+      aclNode.style({ "text-halign": "center", "text-valign": "bottom", "text-margin-x": 0, "text-margin-y": 8 });
+      return;
+    }
+    // Keep ACL labels centered right above the hexagon so horizontal wires to external Integration Events stay unobstructed.
+    aclNode.style({ "text-halign": "center", "text-valign": "top", "text-margin-x": 0, "text-margin-y": -8 });
+  }
+
+  function isPerimeterBoundaryNode(n) {
+    const vk = n.data("visualKind");
+    return vk === "outbound-acl" || vk === "inbound-acl";
+  }
+
+  function snapPointToGrid(p) {
+    return {
+      x: Math.round(p.x / GRID_SIZE) * GRID_SIZE,
+      y: Math.round(p.y / GRID_SIZE) * GRID_SIZE
+    };
+  }
+
+  function snapFreeNodesToGrid() {
+    if (!cy || !snapToGrid) return;
+    syncingBoundaries = true;
+    try {
+      cy.nodes().forEach((n) => {
+        const vk = n.data("visualKind");
+        if (vk === "bc-group" || isPerimeterBoundaryNode(n)) return;
+        n.position(snapPointToGrid(n.position()));
+      });
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function positionFloatingIntegrationEvents() {
+    if (!cy) return;
+    const placePoint = (p) => (snapToGrid ? snapPointToGrid(p) : p);
+    cy.nodes('[visualKind = "contract-boundary"]').forEach((cNode) => {
+      if (cNode.scratch("_manualMoved")) {
+        if (snapToGrid) cNode.position(snapPointToGrid(cNode.position()));
+        return;
+      }
+      const incomers = cNode.incomers('node[visualKind != "bc-group"]');
+      const outgoers = cNode.outgoers('node[visualKind != "bc-group"]');
+
+      if (incomers.length >= 1 && outgoers.length >= 1) {
+        const p1 = incomers[0].position();
+        const p2 = outgoers[0].position();
+        cNode.position(placePoint({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }));
+        return;
+      }
+
+      if (incomers.length >= 1) {
+        const src = incomers[0];
+        const srcPos = src.position();
+        let anchor = src.scratch("_wallAnchor");
+        if (!anchor) {
+          const bcNode = cy.getElementById("bc:" + src.data("bc"));
+          if (bcNode && bcNode.length > 0) {
+            const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            anchor = nearestPointAndAnchor(srcPos, box);
+          }
+        }
+        const wall = anchor ? anchor.wall : "right";
+        if (wall === "left") cNode.position(placePoint({ x: srcPos.x - 165, y: srcPos.y }));
+        else if (wall === "top") cNode.position(placePoint({ x: srcPos.x, y: srcPos.y - 120 }));
+        else if (wall === "bottom") cNode.position(placePoint({ x: srcPos.x, y: srcPos.y + 120 }));
+        else cNode.position(placePoint({ x: srcPos.x + 165, y: srcPos.y }));
+      }
+    });
+  }
+
+  function separateOverlappingBcBoxes() {
+    if (!cy) return;
+    const GAP = 300;
+    const bcNodes = cy.nodes('[visualKind = "bc-group"]').toArray();
+    if (bcNodes.length < 2) return;
+
+    syncingBoundaries = true;
+    try {
+      for (let iter = 0; iter < 4; iter++) {
+        let moved = false;
+        for (let i = 0; i < bcNodes.length; i++) {
+          for (let j = i + 1; j < bcNodes.length; j++) {
+            const aNode = bcNodes[i];
+            const bNode = bcNodes[j];
+            const a = aNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const b = bNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const overlapX = Math.min(a.x2, b.x2) + GAP - Math.max(a.x1, b.x1);
+            const overlapY = Math.min(a.y2, b.y2) + GAP - Math.max(a.y1, b.y1);
+            if (overlapX <= 0 || overlapY <= 0) continue;
+
+            const aCx = (a.x1 + a.x2) / 2;
+            const bCx = (b.x1 + b.x2) / 2;
+            const aCy = (a.y1 + a.y2) / 2;
+            const bCy = (b.y1 + b.y2) / 2;
+            let dx = 0;
+            let dy = 0;
+            if (overlapX <= overlapY) {
+              dx = bCx >= aCx ? overlapX : -overlapX;
+            } else {
+              dy = bCy >= aCy ? overlapY : -overlapY;
+            }
+
+            bNode.children().forEach((child) => {
+              const p = child.position();
+              child.position({ x: p.x + dx, y: p.y + dy });
+            });
+            cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bNode.data("bc")).forEach((acl) => {
+              const p = acl.position();
+              acl.position({ x: p.x + dx, y: p.y + dy });
+            });
+            moved = true;
+          }
+        }
+        if (!moved) break;
+      }
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function findCrossPeerAndInternal(aclNode, ownBc) {
+    let internalNode = null;
+    let peerBc = null;
+    const neighbors = aclNode.neighborhood('node[visualKind != "bc-group"]');
+    neighbors.forEach((nbr) => {
+      if (nbr.data("visualKind") === "contract-boundary") {
+        nbr.neighborhood('node[visualKind != "bc-group"]').forEach((hop2) => {
+          const hop2Bc = hop2.data("bc");
+          if (hop2Bc && hop2Bc !== ownBc && !peerBc) peerBc = hop2Bc;
+        });
+        return;
+      }
+      const nBc = nbr.data("bc");
+      if (nBc && nBc !== ownBc && !peerBc) {
+        peerBc = nBc;
+      } else if (nBc === ownBc && !isPerimeterBoundaryNode(nbr) && !internalNode) {
+        internalNode = nbr;
+      }
+    });
+    return { internalNode, peerBc };
+  }
+
+  function wallTForPos(wall, pos, box) {
+    const w = Math.max(1, box.x2 - box.x1);
+    const h = Math.max(1, box.y2 - box.y1);
+    const minT = wall === "top" ? 0.28 : 0.14;
+    const maxT = 0.86;
+    const raw = (wall === "top" || wall === "bottom") ? (pos.x - box.x1) / w : (pos.y - box.y1) / h;
+    return Math.max(minT, Math.min(maxT, raw));
+  }
+
+  function chooseInitialWallAndT(aclNode, ownBc, box, bcBoxes) {
+    const { internalNode, peerBc } = findCrossPeerAndInternal(aclNode, ownBc);
+    const anchorPos = internalNode ? internalNode.position() : aclNode.position();
+
+    if (peerBc && bcBoxes.has(peerBc)) {
+      const peerBox = bcBoxes.get(peerBc);
+      const cx = (box.x1 + box.x2) / 2;
+      const cyCenter = (box.y1 + box.y2) / 2;
+      const px = (peerBox.x1 + peerBox.x2) / 2;
+      const py = (peerBox.y1 + peerBox.y2) / 2;
+      const dx = px - cx;
+      const dy = py - cyCenter;
+      const wall = Math.abs(dx) >= Math.abs(dy) * 0.45
+        ? (dx >= 0 ? "right" : "left")
+        : (dy >= 0 ? "bottom" : "top");
+      return { wall, t: wallTForPos(wall, anchorPos, box) };
+    }
+
+    // Standalone external contracts (Integration Events) stay clear of the top-left BC header.
+    const dBottom = Math.abs(box.y2 - anchorPos.y);
+    const dLeft = Math.abs(anchorPos.x - box.x1);
+    const dRight = Math.abs(box.x2 - anchorPos.x);
+    let wall = "bottom";
+    if (dLeft < dBottom && dLeft <= dRight) wall = "left";
+    else if (dRight < dBottom && dRight < dLeft) wall = "right";
+    return { wall, t: wallTForPos(wall, anchorPos, box) };
+  }
+
+  function snapAclsToBoundaries() {
+    if (!cy) return;
+    syncingBoundaries = true;
+    try {
+      const bcBoxes = new Map();
+      cy.nodes('[visualKind = "bc-group"]').forEach((bcNode) => {
+        bcBoxes.set(bcNode.data("bc"), bcNode.boundingBox({ includeLabels: false, includeOverlays: false }));
+      });
+
+      const byWall = new Map();
+      cy.nodes().filter(isPerimeterBoundaryNode).forEach((aclNode) => {
+        const bc = aclNode.data("bc");
+        const box = bcBoxes.get(bc);
+        if (!box) return;
+        const choice = chooseInitialWallAndT(aclNode, bc, box, bcBoxes);
+        const pt = pointForWallAnchor(choice, box, snapToGrid);
+        const aligned = nearestPointAndAnchor(pt, box, snapToGrid);
+        aclNode.position({ x: aligned.x, y: aligned.y });
+        aclNode.scratch("_wallAnchor", { wall: aligned.wall, t: aligned.t });
+        applyAclLabelSide(aclNode, aligned.wall);
+
+        const wallKey = bc + ":" + aligned.wall;
+        if (!byWall.has(wallKey)) byWall.set(wallKey, []);
+        byWall.get(wallKey).push({ node: aclNode, box: box, wall: aligned.wall, t: aligned.t });
+      });
+
+      // Keep multiple boundary nodes on the same BC edge cleanly spaced apart without crowding corners.
+      byWall.forEach((items) => {
+        if (items.length < 2) return;
+        const wall = items[0].wall;
+        const minT = wall === "top" ? 0.28 : 0.12;
+        const maxT = 0.88;
+        items.sort((a, b) => a.t - b.t);
+        const span = (wall === "top" || wall === "bottom")
+          ? Math.max(1, items[0].box.x2 - items[0].box.x1)
+          : Math.max(1, items[0].box.y2 - items[0].box.y1);
+        const minDeltaT = Math.min((maxT - minT) / Math.max(1, items.length - 1), 124 / span);
+        for (let k = 1; k < items.length; k++) {
+          if (items[k].t - items[k - 1].t < minDeltaT) {
+            items[k].t = Math.min(maxT, items[k - 1].t + minDeltaT);
+          }
+        }
+        for (let k = items.length - 2; k >= 0; k--) {
+          if (items[k + 1].t - items[k].t < minDeltaT) {
+            items[k].t = Math.max(minT, items[k + 1].t - minDeltaT);
+          }
+        }
+        for (const item of items) {
+          const pt = pointForWallAnchor({ wall: item.wall, t: item.t }, item.box, snapToGrid);
+          const aligned = nearestPointAndAnchor(pt, item.box, snapToGrid);
+          item.node.scratch("_wallAnchor", { wall: aligned.wall, t: aligned.t });
+          item.node.position({ x: aligned.x, y: aligned.y });
+        }
+      });
+
+      positionFloatingIntegrationEvents();
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function syncAttachedAclsForBc(bcName) {
+    if (!cy || !bcName || syncingBoundaries) return;
+    const bcNode = cy.getElementById("bc:" + bcName);
+    if (!bcNode || bcNode.length === 0) return;
+    syncingBoundaries = true;
+    try {
+      const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+      cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bcName).forEach((aclNode) => {
+        let anchor = aclNode.scratch("_wallAnchor");
+        if (!anchor) {
+          const snapped = nearestPointAndAnchor(aclNode.position(), box, snapToGrid);
+          anchor = { wall: snapped.wall, t: snapped.t };
+          aclNode.scratch("_wallAnchor", anchor);
+        }
+        const pt = pointForWallAnchor(anchor, box, snapToGrid);
+        aclNode.position(pt);
+        applyAclLabelSide(aclNode, anchor.wall);
+      });
+      positionFloatingIntegrationEvents();
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
+  function isParentGroupGrabbed(node) {
+    return node.ancestors('[visualKind = "bc-group"]').some((p) => p.grabbed());
+  }
+
+  function handleBcGroupDrag(bcNode) {
+    const children = bcNode.children();
+    if (!children || children.length === 0) return;
+    let bd = bcNode.scratch("_bcDrag");
+    const leadNode = (bd && children.getElementById(bd.leadId).length > 0)
+      ? children.getElementById(bd.leadId)
+      : children[0];
+    const cur = leadNode.position();
+    if (!bd) {
+      bd = {
+        leadId: leadNode.id(),
+        raw: { x: cur.x, y: cur.y },
+        lastWritten: { x: cur.x, y: cur.y }
+      };
+    }
+
+    const deltaX = cur.x - bd.lastWritten.x;
+    const deltaY = cur.y - bd.lastWritten.y;
+    if (deltaX === 0 && deltaY === 0) {
+      bcNode.scratch("_bcDrag", bd);
+      return;
+    }
+    bd.raw.x += deltaX;
+    bd.raw.y += deltaY;
+
+    let netMoved = true;
+    if (snapToGrid) {
+      const snapped = snapPointToGrid(bd.raw);
+      netMoved = snapped.x !== bd.lastWritten.x || snapped.y !== bd.lastWritten.y;
+      const adjX = snapped.x - cur.x;
+      const adjY = snapped.y - cur.y;
+      if (adjX !== 0 || adjY !== 0) {
+        syncingBoundaries = true;
+        try {
+          children.forEach((child) => {
+            const p = child.position();
+            child.position({ x: p.x + adjX, y: p.y + adjY });
+          });
+        } finally {
+          syncingBoundaries = false;
+        }
+      }
+      bd.lastWritten = { x: snapped.x, y: snapped.y };
+    } else {
+      bd.lastWritten = { x: cur.x, y: cur.y };
+    }
+    bcNode.scratch("_bcDrag", bd);
+
+    if (netMoved) {
+      const bcName = bcNode.data("bc");
+      if (bcName) syncAttachedAclsForBc(bcName);
+    }
+  }
+
+  function attachBoundaryStickyListeners() {
+    if (!cy) return;
+
+    // Accumulate true un-snapped cursor travel from grab so grid/perimeter snapping never drops small incremental mouse moves.
+    cy.on("grab", "node", (evt) => {
+      const node = evt.target;
+      if (node.data("visualKind") === "bc-group") {
+        const children = node.children();
+        if (children.length > 0) {
+          const lp = children[0].position();
+          node.scratch("_bcDrag", {
+            leadId: children[0].id(),
+            raw: { x: lp.x, y: lp.y },
+            lastWritten: { x: lp.x, y: lp.y }
+          });
+        }
+        return;
+      }
+      const p = node.position();
+      node.scratch("_rawDragPos", { x: p.x, y: p.y });
+      node.scratch("_lastWrittenPos", { x: p.x, y: p.y });
+    });
+
+    cy.on("drag", "node", (evt) => {
+      if (syncingBoundaries) return;
+      const node = evt.target;
+      const vk = node.data("visualKind");
+      if (vk === "bc-group") {
+        handleBcGroupDrag(node);
+        return;
+      }
+      if (isParentGroupGrabbed(node)) {
+        const parentBc = node.ancestors('[visualKind = "bc-group"]')[0];
+        if (parentBc && parentBc.length > 0) {
+          handleBcGroupDrag(parentBc);
+        }
+        return;
+      }
+
+      const cur = node.position();
+      const prev = node.scratch("_lastWrittenPos") || cur;
+      const raw = node.scratch("_rawDragPos") || { x: cur.x, y: cur.y };
+      raw.x += cur.x - prev.x;
+      raw.y += cur.y - prev.y;
+      node.scratch("_rawDragPos", raw);
+
+      if (vk === "contract-boundary") {
+        node.scratch("_manualMoved", true);
+        if (snapToGrid) {
+          const snapped = snapPointToGrid(raw);
+          syncingBoundaries = true;
+          try {
+            node.position(snapped);
+          } finally {
+            syncingBoundaries = false;
+          }
+          node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
+        } else {
+          node.scratch("_lastWrittenPos", { x: cur.x, y: cur.y });
+        }
+        return;
+      }
+
+      if (isPerimeterBoundaryNode(node)) {
+        const bcName = node.data("bc");
+        const bcNode = cy.getElementById("bc:" + bcName);
+        if (!bcNode || bcNode.length === 0) return;
+        syncingBoundaries = true;
+        try {
+          const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+          const snapped = nearestPointAndAnchor(raw, box, snapToGrid);
+          node.position({ x: snapped.x, y: snapped.y });
+          node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
+          node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
+          applyAclLabelSide(node, snapped.wall);
+          positionFloatingIntegrationEvents();
+        } finally {
+          syncingBoundaries = false;
+        }
+        return;
+      }
+
+      if (snapToGrid) {
+        const snapped = snapPointToGrid(raw);
+        syncingBoundaries = true;
+        try {
+          node.position(snapped);
+        } finally {
+          syncingBoundaries = false;
+        }
+        node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
+        const bcName = node.data("bc");
+        if (bcName) syncAttachedAclsForBc(bcName);
+        return;
+      }
+
+      node.scratch("_lastWrittenPos", { x: cur.x, y: cur.y });
+    });
+
+    cy.on("free", "node", (evt) => {
+      const node = evt.target;
+      const vk = node.data("visualKind");
+      node.removeScratch("_rawDragPos");
+      node.removeScratch("_lastWrittenPos");
+      node.removeScratch("_bcDrag");
+
+      if (vk === "bc-group") {
+        if (!syncingBoundaries && snapToGrid) {
+          const children = node.children();
+          if (children.length > 0) {
+            const firstPos = children[0].position();
+            const snappedFirst = snapPointToGrid(firstPos);
+            const dx = snappedFirst.x - firstPos.x;
+            const dy = snappedFirst.y - firstPos.y;
+            if (dx !== 0 || dy !== 0) {
+              syncingBoundaries = true;
+              try {
+                children.forEach((child) => {
+                  const p = child.position();
+                  child.position({ x: p.x + dx, y: p.y + dy });
+                });
+              } finally {
+                syncingBoundaries = false;
+              }
+            }
+          }
+          syncAttachedAclsForBc(node.data("bc"));
+        }
+        return;
+      }
+
+      if (isParentGroupGrabbed(node) || syncingBoundaries || !snapToGrid) return;
+      if (isPerimeterBoundaryNode(node)) {
+        const bcNode = cy.getElementById("bc:" + node.data("bc"));
+        if (bcNode && bcNode.length > 0) {
+          syncingBoundaries = true;
+          try {
+            const box = bcNode.boundingBox({ includeLabels: false, includeOverlays: false });
+            const snapped = nearestPointAndAnchor(node.position(), box, true);
+            node.position({ x: snapped.x, y: snapped.y });
+            node.scratch("_wallAnchor", { wall: snapped.wall, t: snapped.t });
+            applyAclLabelSide(node, snapped.wall);
+            positionFloatingIntegrationEvents();
+          } finally {
+            syncingBoundaries = false;
+          }
+        }
+        return;
+      }
+      const snapped = snapPointToGrid(node.position());
+      syncingBoundaries = true;
+      try {
+        node.position(snapped);
+      } finally {
+        syncingBoundaries = false;
+      }
+      if (vk !== "contract-boundary") {
+        const bcName = node.data("bc");
+        if (bcName) syncAttachedAclsForBc(bcName);
+      }
+    });
+
+    // Dragging a BC box or moving any child inside a BC pulls all perimeter ACLs along cleanly.
+    cy.on("position", "node", (evt) => {
+      if (syncingBoundaries) return;
+      const node = evt.target;
+      if (isPerimeterBoundaryNode(node) || node.data("visualKind") === "contract-boundary") return;
+      if (node.data("visualKind") === "bc-group" || isParentGroupGrabbed(node)) return;
+      const bcName = node.data("bc");
+      if (bcName) syncAttachedAclsForBc(bcName);
+    });
+  }
+
+  function runLayout() {
+    if (!cy) return;
+    const layout = cy.layout({
+      name: "dagre",
+      rankDir: rankDir,
+      nodeSep: 48,
+      rankSep: 76,
+      edgeSep: 20,
+      padding: 36,
+      animate: false
+    });
+    layout.on("layoutstop", () => {
+      separateOverlappingBcBoxes();
+      snapFreeNodesToGrid();
+      snapAclsToBoundaries();
+      cy.fit(undefined, 36);
+    });
+    layout.run();
+  }
+
+  function badgeStyle(visualKind) {
+    switch (visualKind) {
+      case "command": return "background:#3b82f6;color:#fff";
+      case "event": return "background:#fb923c;color:#1c1917";
+      case "policy": return "background:#d8b4fe;color:#1e1b4b";
+      case "projection": return "background:#4ade80;color:#052e16";
+      case "outbound-acl":
+      case "inbound-acl": return "background:#14b8a6;color:#042f2e";
+      case "contract-boundary": return "background:#fbbf24;color:#451a03";
+      default: return "background:#475569;color:#f8fafc";
+    }
+  }
+
+  function renderInspector(cyNode) {
+    const el = document.getElementById("inspector");
+    const d = cyNode.data();
+    const raw = d.raw || {};
+    if (d.visualKind === "bc-group") {
+      el.innerHTML =
+        '<div class="card"><h2>Bounded Context</h2>' +
+        '<p style="margin:0 0 8px;font-weight:700">' + escapeHtml(d.label) + '</p>' +
+        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, and projections. ACL adapters stay pinned along its edges.</p></div>';
+      return;
+    }
+
+    const incomers = cyNode.incomers('node[visualKind != "bc-group"]');
+    const outgoers = cyNode.outgoers('node[visualKind != "bc-group"]');
+
+    let html = '<div class="card"><h2>' + (isDiff ? "Node Diff" : "Selected Node") + '</h2>';
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
+    html += '<span class="badge" style="' + badgeStyle(d.visualKind) + '">' + escapeHtml(d.visualKind) + '</span>';
+    if (isDiff && d.diffStatus) {
+      html += '<span class="diff-pill diff-' + escapeHtml(d.diffStatus) + '">' + escapeHtml(d.diffStatus) + '</span>';
+    } else if (raw.outcome === "rejected") {
+      html += '<span class="flow-rejected">rejected</span>';
+    }
+    html += '</div><div class="kv">';
+    html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
+    html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    if (raw.flowKey) html += '<div class="k">Flow Key</div><div class="v">' + escapeHtml(raw.flowKey) + '</div>';
+    if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
+    if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
+    if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
+    if (raw.error) html += '<div class="k">Error</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.error) + '</div>';
+    if (raw.hasRejectedBranch && Array.isArray(raw.rejectionErrors) && raw.rejectionErrors.length > 0 && !raw.error) {
+      html += '<div class="k">Rejections</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
+    }
+    for (const [k, v] of Object.entries(raw.metadata || {})) {
+      html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
+    }
+    html += '</div>';
+
+    if (Array.isArray(raw.changedFields) && raw.changedFields.length > 0) {
+      html += '<h2 style="margin-top:14px">Before vs After</h2>';
+      for (const cf of raw.changedFields) {
+        html += '<div class="change-box"><strong>' + escapeHtml(cf.field) + '</strong><br/>' +
+          '<span class="before">' + escapeHtml(String(cf.before || "")) + '</span><br/>' +
+          '<span class="after">' + escapeHtml(String(cf.after || "")) + '</span></div>';
+      }
+    }
+    html += '</div>';
+
+    function listSection(title, collection) {
+      if (!collection || collection.length === 0) return "";
+      let s = '<div class="card"><h2>' + title + '</h2><ul class="neighbor-list">';
+      collection.forEach((n) => {
+        const nd = n.data();
+        s += '<li data-focus-id="' + escapeHtml(nd.id) + '">' +
+          '<span class="badge" style="' + badgeStyle(nd.visualKind) + ';margin-right:6px">' + escapeHtml(nd.visualKind) + '</span>' +
+          escapeHtml((nd.raw && nd.raw.name) || nd.label.replace(/\n/g, ": ")) +
+          '</li>';
+      });
+      return s + '</ul></div>';
+    }
+
+    html += listSection("Triggered By (Upstream)", incomers);
+    html += listSection("Triggers (Downstream)", outgoers);
+    el.innerHTML = html;
+
+    el.querySelectorAll("[data-focus-id]").forEach((li) => {
+      li.addEventListener("click", () => {
+        const target = cy.getElementById(li.getAttribute("data-focus-id"));
+        if (target && target.length > 0) focusNode(target);
+      });
+    });
+  }
+
+  function focusNode(cyNode) {
+    if (!cy) return;
+    cy.elements().removeClass("highlighted dimmed");
+    const lineage = cyNode.predecessors().union(cyNode.successors()).union(cyNode);
+    const parents = lineage.parents();
+    cy.elements().not(lineage.union(parents)).addClass("dimmed");
+    lineage.addClass("highlighted");
+    renderInspector(cyNode);
+  }
+
+  function renderGraph() {
+    const elements = buildElements();
+    if (cy) cy.destroy();
+    cy = window.cytoscape({
+      container: document.getElementById("cy"),
+      elements: elements,
+      style: getStyle(),
+      wheelSensitivity: 0.25
+    });
+    attachBoundaryStickyListeners();
+    cy.on("tap", "node", (evt) => focusNode(evt.target));
+    cy.on("tap", (evt) => {
+      if (evt.target === cy) cy.elements().removeClass("highlighted dimmed");
+    });
+    runLayout();
+    if (!isDiff && selectedFlowTraceId !== "ALL" && flowMode === "highlight") {
+      applyFlowHighlight();
+    }
+  }
+
+  document.querySelectorAll("[data-legend-kind]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.getAttribute("data-legend-kind");
+      visibleKinds[kind] = !visibleKinds[kind];
+      syncLegendStates();
+      renderGraph();
+    });
+  });
+
+  document.getElementById("toggleDir").addEventListener("click", (e) => {
+    rankDir = rankDir === "TB" ? "LR" : "TB";
+    e.currentTarget.textContent = "Direction: " + rankDir;
+    runLayout();
+  });
+
+  document.getElementById("toggleSnapGrid").addEventListener("click", (e) => {
+    snapToGrid = !snapToGrid;
+    e.currentTarget.classList.toggle("is-active", snapToGrid);
+    e.currentTarget.textContent = "Snap Grid: " + (snapToGrid ? "On" : "Off");
+    if (snapToGrid && cy) {
+      snapFreeNodesToGrid();
+      cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
+    }
+  });
+
+  document.getElementById("toggleFlowGrouping").addEventListener("click", (e) => {
+    flowGrouping = flowGrouping === "unique" ? "per-test" : "unique";
+    e.currentTarget.classList.toggle("is-active", flowGrouping === "unique");
+    e.currentTarget.textContent = "Flows: " + (flowGrouping === "unique" ? "Unique" : "Per Test");
+    document.getElementById("flow-subtitle").innerHTML = flowGrouping === "unique"
+      ? 'Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
+      : 'Showing each individual test trace separately across scenario runs.';
+    selectedFlowTraceId = "ALL";
+    renderFlowBrowser();
+    renderGraph();
+  });
+
+  document.getElementById("toggleFlowMode").addEventListener("click", (e) => {
+    flowMode = flowMode === "isolate" ? "highlight" : "isolate";
+    e.currentTarget.textContent = "Mode: " + (flowMode === "isolate" ? "Isolate" : "Highlight");
+    renderGraph();
+  });
+
+  document.getElementById("toggleTouchedOnly").addEventListener("click", (e) => {
+    touchedOnly = !touchedOnly;
+    e.currentTarget.classList.toggle("is-active", touchedOnly);
+    e.currentTarget.textContent = "Touched Only: " + (touchedOnly ? "On" : "Off");
+    renderFlowBrowser();
+    renderGraph();
+  });
+
+  document.getElementById("fitBtn").addEventListener("click", () => {
+    if (cy) cy.fit(undefined, 36);
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    selectedFlowTraceId = "ALL";
+    searchQuery = "";
+    document.getElementById("search-box").value = "";
+    renderFlowBrowser();
+    renderGraph();
+  });
+
+  document.getElementById("exportPngBtn").addEventListener("click", () => {
+    if (!cy) return;
+    const a = document.createElement("a");
+    a.href = cy.png({ bg: "#0f172a", full: true, scale: 2 });
+    a.download = isDiff ? "choreography-diff.png" : "choreography-map.png";
+    a.click();
+  });
+
+  document.getElementById("search-box").addEventListener("input", (e) => {
+    searchQuery = e.target.value || "";
+    renderGraph();
+  });
+
+  syncLegendStates();
+  renderFlowBrowser();
+  renderGraph();
+})();
+</script>
+</body>
+</html>

@@ -147,6 +147,22 @@ export const KNOWN_MODULES: readonly ModuleMetadata[] = [
 		docsPath: 'documentation/components/spectest/',
 		order: 10,
 	},
+	{
+		key: 'choreo',
+		displayName: 'eventsalsa/choreo',
+		importPath: 'eventsalsa.dev/choreo',
+		anchorId: 'eventsalsachoreo',
+		docsPath: 'documentation/components/choreo/',
+		order: 11,
+	},
+	{
+		key: 'choreo/trace',
+		displayName: 'eventsalsa/choreo/trace',
+		importPath: 'eventsalsa.dev/choreo/trace',
+		anchorId: 'eventsalsachoreotrace',
+		docsPath: 'documentation/components/choreo/',
+		order: 12,
+	},
 ];
 
 const KNOWN_BY_KEY = new Map<string, ModuleMetadata>(KNOWN_MODULES.map((m) => [m.key, m]));

@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package ordering.queries.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries;queries";
+
+// GetOrderSummary requests the projected summary joined with customer details.
+message GetOrderSummary {
+  string order_id = 1;
+}

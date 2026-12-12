@@ -1,0 +1,187 @@
+package trace
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"eventsalsa.dev/choreo"
+	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
+	"eventsalsa.dev/store"
+)
+
+// ProjectionStep describes an explicit read-model update recorded via RecordProjectionUpdate.
+type ProjectionStep struct {
+	Metadata  map[string]any
+	Name      string
+	ReadModel string
+	Operation string
+}
+
+// RecordProjectionUpdate records a KindProjection span beneath ctx's current causal step.
+func RecordProjectionUpdate(
+	ctx context.Context,
+	rec *choreo.Recorder,
+	bc string,
+	step ProjectionStep,
+) string {
+	if rec == nil {
+		return ""
+	}
+	var meta map[string]any
+	if len(step.Metadata) > 0 {
+		meta = maps.Clone(step.Metadata)
+	}
+	op := strings.TrimSpace(step.Operation)
+	if op == "" {
+		op = "upsert"
+	}
+	return rec.BoundedContext(bc).RecordStep(ctx, &choreo.Step{
+		Kind:      choreo.KindProjection,
+		Name:      step.Name,
+		ReadModel: step.ReadModel,
+		Operation: op,
+		Metadata:  meta,
+	})
+}
+
+type inlineProjectionWrapper struct {
+	rec       *choreo.Recorder
+	inner     cqrspostgres.Projection
+	bc        string
+	name      string
+	readModel string
+	op        string
+}
+
+type inlineBatchProjectionWrapper struct {
+	rec       *choreo.Recorder
+	inner     cqrspostgres.BatchProjection
+	bc        string
+	name      string
+	readModel string
+	op        string
+}
+
+// WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
+// processed inside the write transaction emit linked KindProjection nodes in rec.
+func WrapInlineProjection(
+	rec *choreo.Recorder,
+	bc string,
+	readModel string,
+	inner cqrspostgres.Projection,
+) cqrspostgres.Projection {
+	if rec == nil || inner == nil {
+		return inner
+	}
+	name := resolveNamedOrDefault(inner, readModel, "InlineProjection")
+	if readModel == "" {
+		readModel = name
+	}
+	return &inlineProjectionWrapper{
+		rec:       rec,
+		bc:        bc,
+		name:      name,
+		readModel: readModel,
+		op:        "upsert",
+		inner:     inner,
+	}
+}
+
+// Handle executes the wrapped inline projection with event causation hydrated onto ctx.
+//
+//nolint:gocritic // hugeParam: matches postgres.Projection contract
+func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
+	if w.inner == nil {
+		return errors.New("choreo/trace: wrapped inline projection cannot be nil")
+	}
+	evCtx := ForEvent(ctx, w.rec, event)
+	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
+		ParentID:  event.EventID.String(),
+		Kind:      choreo.KindProjection,
+		Name:      w.name,
+		ReadModel: w.readModel,
+		Operation: w.op,
+		Metadata: map[string]any{
+			"streamType": event.StreamType,
+			"streamID":   event.StreamID,
+			"eventType":  event.EventType,
+		},
+	}, func(stepCtx context.Context) error {
+		return w.inner.Handle(stepCtx, tx, event)
+	})
+}
+
+// WrapInlineBatchProjection wraps a cqrs/persistence/postgres inline BatchProjection so persisted
+// events emit linked KindProjection spans in rec.
+func WrapInlineBatchProjection(
+	rec *choreo.Recorder,
+	bc string,
+	readModel string,
+	inner cqrspostgres.BatchProjection,
+) cqrspostgres.BatchProjection {
+	if rec == nil || inner == nil {
+		return inner
+	}
+	name := resolveNamedOrDefault(inner, readModel, "InlineBatchProjection")
+	if readModel == "" {
+		readModel = name
+	}
+	return &inlineBatchProjectionWrapper{
+		rec:       rec,
+		bc:        bc,
+		name:      name,
+		readModel: readModel,
+		op:        "upsert",
+		inner:     inner,
+	}
+}
+
+// Handle executes the wrapped inline batch projection and records a KindProjection span for each
+// event in the batch.
+func (w *inlineBatchProjectionWrapper) Handle(
+	ctx context.Context,
+	tx pgx.Tx,
+	events []store.PersistedEvent,
+) error {
+	if w.inner == nil {
+		return errors.New("choreo/trace: wrapped inline batch projection cannot be nil")
+	}
+	err := w.inner.Handle(ctx, tx, events)
+	for i := range events {
+		ev := events[i]
+		evCtx := ForEvent(ctx, w.rec, ev)
+		step := &choreo.Step{
+			ParentID:  ev.EventID.String(),
+			Kind:      choreo.KindProjection,
+			Name:      w.name,
+			ReadModel: w.readModel,
+			Operation: w.op,
+		}
+		if err != nil {
+			step.Outcome = choreo.OutcomeRejected
+			step.Error = err.Error()
+		}
+		w.rec.BoundedContext(w.bc).RecordStep(evCtx, step)
+	}
+	return err
+}
+
+type namedHandler interface {
+	Name() string
+}
+
+func resolveNamedOrDefault(v any, explicit, fallback string) string {
+	if n, ok := v.(namedHandler); ok {
+		if s := strings.TrimSpace(n.Name()); s != "" {
+			return s
+		}
+	}
+	if s := strings.TrimSpace(explicit); s != "" {
+		return s
+	}
+	return fallback
+}

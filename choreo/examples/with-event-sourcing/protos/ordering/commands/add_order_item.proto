@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package ordering.commands.v1;
+
+option go_package = "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/commands;commands";
+
+// AddOrderItem adds line-item units to a draft order.
+message AddOrderItem {
+  string order_id = 1;
+  string sku = 2;
+  int64 unit_cents = 3;
+  int64 quantity = 4;
+}

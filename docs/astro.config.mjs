@@ -58,6 +58,7 @@ export default defineConfig({
 						{ label: 'Encryption', slug: 'documentation/components/encryption' },
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 						{ label: 'Spectest', slug: 'documentation/components/spectest' },
+						{ label: 'Choreography', slug: 'documentation/components/choreo' },
 					],
 				},
 				{

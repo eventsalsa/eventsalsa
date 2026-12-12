@@ -1,0 +1,307 @@
+package trace_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+
+	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/trace"
+	"eventsalsa.dev/consumer"
+	"eventsalsa.dev/cqrs"
+	"eventsalsa.dev/cqrs/command"
+	"eventsalsa.dev/cqrs/persistence"
+	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
+	"eventsalsa.dev/store"
+)
+
+type placeOrderCmd struct{ OrderID string }
+
+type fakeEventStore struct {
+	mu       sync.Mutex
+	appended []store.Event
+}
+
+func (f *fakeEventStore) Append(
+	_ context.Context,
+	_ pgx.Tx,
+	_ store.ExpectedVersion,
+	events []store.Event,
+) (store.AppendResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	persisted := make([]store.PersistedEvent, len(events))
+	positions := make([]int64, len(events))
+	for i := range events {
+		ev := &events[i]
+		id := ev.EventID
+		if id == uuid.Nil() {
+			id = uuid.New()
+		}
+		cp := *ev
+		f.appended = append(f.appended, cp)
+		persisted[i] = store.PersistedEvent{
+			StreamType:     ev.StreamType,
+			StreamID:       ev.StreamID,
+			EventID:        id,
+			EventType:      ev.EventType,
+			EventVersion:   ev.EventVersion,
+			Payload:        ev.Payload,
+			Metadata:       ev.Metadata,
+			TraceID:        ev.TraceID,
+			CausationID:    ev.CausationID,
+			GlobalPosition: int64(len(f.appended)),
+			StreamVersion:  int64(i + 1),
+			TransactionID:  100 + uint64(len(f.appended)),
+		}
+		positions[i] = persisted[i].GlobalPosition
+	}
+	return store.AppendResult{
+		Events:          persisted,
+		GlobalPositions: positions,
+	}, nil
+}
+
+func (f *fakeEventStore) ReadStream(
+	_ context.Context,
+	_ pgx.Tx,
+	streamType, streamID string,
+	_, _ *int64,
+) (store.Stream, error) {
+	return store.Stream{StreamType: streamType, StreamID: streamID}, nil
+}
+
+type fakeInlineProj struct{}
+
+func (*fakeInlineProj) Name() string { return "order_summary" }
+
+//nolint:gocritic // interface method signature requires value store.PersistedEvent
+func (*fakeInlineProj) Handle(_ context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+	return nil
+}
+
+func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	rawStore := &fakeEventStore{}
+	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
+	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.order_summaries", &fakeInlineProj{})
+
+	bus, err := command.NewBus(
+		command.WithPassthroughErrors(),
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "ordering"),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+
+	command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, cmd placeOrderCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		if obs.CommandID == "" || obs.TraceID == "" {
+			return errors.New("expected ObservabilityMetadata on ctx")
+		}
+		origMeta := []byte(`{"origin":"app"}`)
+		res, appendErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{
+			{
+				StreamType:   "Order",
+				StreamID:     cmd.OrderID,
+				EventID:      uuid.New(),
+				EventType:    "OrderPlaced",
+				EventVersion: 1,
+				Payload:      []byte(`{}`),
+				Metadata:     origMeta,
+				TraceID:      store.NullString{String: obs.TraceID, Valid: true},
+				CausationID:  store.NullString{String: obs.CommandID, Valid: true},
+			},
+		})
+		if appendErr != nil {
+			return appendErr
+		}
+		return inlineProj.Handle(ctx, nil, res.Events[0])
+	}))
+
+	flowCtx := choreo.WithFlowKey(context.Background(), "happy")
+	if dispErr := bus.Dispatch(flowCtx, placeOrderCmd{OrderID: "ord-1"}); dispErr != nil {
+		t.Fatalf("Dispatch: %v", dispErr)
+	}
+
+	// Verify store.Event.Metadata JSON was never modified.
+	if len(rawStore.appended) != 1 || string(rawStore.appended[0].Metadata) != `{"origin":"app"}` {
+		t.Fatalf("expected unmodified store event metadata, got %+v", rawStore.appended)
+	}
+
+	// Confirm WrapEventStore delegates store.StreamReader transparently.
+	st, srErr := wrappedStore.ReadStream(context.Background(), nil, "Order", "ord-1", nil, nil)
+	if srErr != nil || st.StreamID != "ord-1" {
+		t.Fatalf("ReadStream delegation failed: stream=%+v err=%v", st, srErr)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(snap.Nodes) != 3 {
+		b, marshalErr := json.MarshalIndent(snap, "", "  ")
+		if marshalErr != nil {
+			t.Fatalf("expected 3 nodes, got %d (marshal err: %v)", len(snap.Nodes), marshalErr)
+		}
+		t.Fatalf("expected 3 nodes (command, event, projection), got %d:\n%s", len(snap.Nodes), b)
+	}
+	if !snap.Nodes[0].PublicCommand || snap.Nodes[0].FlowKey != "happy" {
+		t.Fatalf("expected public root command under flow happy, got %+v", snap.Nodes[0])
+	}
+}
+
+func TestCommandMiddleware_RecordsMaskedRejection(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	domainErr := errors.New("insufficient inventory")
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "ordering"),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	command.MustRegister(bus, command.Func[placeOrderCmd](func(_ context.Context, _ placeOrderCmd) error {
+		return command.Reject(domainErr)
+	}))
+
+	// Default masking policy returns nil to Dispatch caller, yet CommandMiddleware observes raw error.
+	if dispErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "masked-rej"), placeOrderCmd{OrderID: "ord-2"}); dispErr != nil {
+		t.Fatalf("expected masked nil error, got %v", dispErr)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(snap.Flows) != 1 || snap.Flows[0].Outcome != choreo.OutcomeRejected {
+		t.Fatalf("expected rejected flow outcome, got %+v", snap.Flows)
+	}
+}
+
+type (
+	stubTxProj struct{}
+	stubTxB    struct{}
+	stubDet    struct{}
+	stubDetB   struct{}
+	stubReact  struct {
+		fn func(context.Context, store.PersistedEvent) error
+	}
+)
+
+func (*stubTxProj) Name() string                                               { return "tx_proj" }
+func (*stubTxProj) Handle(context.Context, pgx.Tx, store.PersistedEvent) error { return nil }
+func (*stubTxB) Name() string                                                  { return "tx_batch" }
+func (*stubTxB) Handle(context.Context, pgx.Tx, []store.PersistedEvent) error  { return nil }
+func (*stubDet) Name() string                                                  { return "det_proj" }
+func (*stubDet) Handle(context.Context, store.PersistedEvent) error            { return nil }
+func (*stubDetB) Name() string                                                 { return "det_batch" }
+func (*stubDetB) Handle(context.Context, []store.PersistedEvent) error         { return nil }
+func (r *stubReact) Name() string                                              { return "policy_reactor" }
+
+//nolint:gocritic // interface method signature requires value store.PersistedEvent
+func (r *stubReact) React(ctx context.Context, pe store.PersistedEvent) error { return r.fn(ctx, pe) }
+
+func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	reg := consumer.NewRegistry()
+
+	bus, err := command.NewBus(
+		command.WithPassthroughErrors(),
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "payments"),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	var sawMissingProductionObs bool
+	command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		if obs.CausationID == "" {
+			sawMissingProductionObs = true
+		}
+		return nil
+	}))
+
+	pe := store.PersistedEvent{
+		StreamType:   "Order",
+		StreamID:     "ord-55",
+		EventID:      uuid.New(),
+		EventType:    "OrderPlaced",
+		EventVersion: 1,
+		TraceID:      store.NullString{String: uuid.New().String(), Valid: true},
+	}
+
+	reactor := trace.WrapReactor(rec, "payments", &stubReact{
+		fn: func(ctx context.Context, ev store.PersistedEvent) error {
+			// Intentionally forget ContextWithEventCausation on first test pass to prove trace
+			// never masks missing production causation wiring!
+			if err := bus.Dispatch(ctx, placeOrderCmd{OrderID: ev.StreamID}); err != nil {
+				return err
+			}
+			// Now call with real production ContextWithEventCausation.
+			return bus.Dispatch(cqrspostgres.ContextWithEventCausation(ctx, ev), placeOrderCmd{OrderID: ev.StreamID})
+		},
+	})
+
+	for _, h := range []any{
+		trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("orders_view")),
+		trace.WrapTxBatchProjection(rec, "ordering", &stubTxB{}, trace.WithOperation("insert")),
+		trace.WrapDetachedProjection(rec, "ordering", &stubDet{}),
+		trace.WrapDetachedBatchProjection(rec, "ordering", &stubDetB{}),
+		reactor,
+	} {
+		if addErr := reg.Add(h); addErr != nil {
+			t.Fatalf("Registry.Add(%T) failed: %v", h, addErr)
+		}
+	}
+
+	// Ensure consumer options strictly exclusive to Reactor (WithPartialBatchCommit / WithMaxRetries) still accept wrapped reactor!
+	reg2 := consumer.NewRegistry()
+	if rErr := reg2.Add(reactor, consumer.WithMaxRetries(2), consumer.WithPartialBatchCommit()); rErr != nil {
+		t.Fatalf("wrapped Reactor rejected Reactor-only options: %v", rErr)
+	}
+
+	rec.BoundedContext("ordering").RecordStep(choreo.WithFlowKey(context.Background(), "consumer-flow"), &choreo.Step{
+		StepID:  pe.EventID.String(),
+		Kind:    choreo.KindEvent,
+		Name:    "OrderPlaced",
+		FlowKey: "consumer-flow",
+	})
+	if reactErr := reactor.React(context.Background(), pe); reactErr != nil {
+		t.Fatalf("reactor.React failed: %v", reactErr)
+	}
+	if !sawMissingProductionObs {
+		t.Fatal("choreo/trace must never secretly synthesize cqrs.Observability")
+	}
+
+	// Exercise non-ES state persistence helper chain cleanly.
+	_, errNil := persistence.NewCommandHandler(persistence.Adapter[struct{}, any]{}, func(placeOrderCmd) string { return "x" }, nil)
+	if errNil == nil {
+		t.Fatal("expected error")
+	}
+	emittedCtx := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderUpdated", nil)
+	trace.RecordProjectionUpdate(emittedCtx, rec, "ordering", trace.ProjectionStep{
+		Name:      "OrderReadModel",
+		ReadModel: "orders",
+		Operation: "update",
+	})
+}
