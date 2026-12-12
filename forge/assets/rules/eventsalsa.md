@@ -1,18 +1,27 @@
 # Eventsalsa Architecture & Engineering Rules
 
-Follow these architectural and domain-driven rules whenever designing or editing an `eventsalsa` Go service.
+Follow these architectural, file-granularity, and domain-driven rules whenever designing or editing an `eventsalsa` Go service.
 
-## 1. Standard Module & Package Layout
+## 1. Standard Module & Single-Responsibility File Layout (Anti-Stacking)
 
-Organize multi-module Go services cleanly:
+Organize multi-module Go services cleanly with focused single-responsibility files (never stack unrelated commands, events, HTTP routes, or integration scenarios into monolithic `events.go`, `handlers.go`, or `handler.go` files):
 
 - `specs/` (or colocated `internal/<module>/*.choreo`): Event Storming `.choreo` specifications defining modules, commands, domain events, contracts, ACLs, projections, policies, and scenarios.
-- `internal/<module>/domain/...`: Pure Go state, decider functions (`Initial*`, `Evolve*`, `Decide*`), sentinel errors, domain events, and domain policies.
-- `internal/<module>/public/{commands,events,queries}/...`: Published transport/integration contracts owned by `<module>`.
-- `internal/<module>/infra/{persistence,projections,reactors,subscribers,messaging,cqrs}/...`: PostgreSQL adapters, `eventmap` codecs, inline/async projections, relays, and inbound ACLs.
-- `http/` or `grpc/`: Top-level thin transport handlers dispatching `cqrs/command` and `cqrs/query`.
-- `bootstrap/`: Composition root wiring database pools, event stores, buses, and consumers.
-- `integration_test/`: End-to-end scenarios against PostgreSQL, optionally attaching `eventsalsa.dev/choreo/trace`.
+- `internal/<module>/domain/`:
+  - `<aggregate>.go`: Pure Go state struct, status constants, `Initial*(streamID string) State`, and `Evolve*(state State, ev any) State`.
+  - `errors.go`: Plain `errors.New(...)` rejection sentinels.
+  - `<command_snake_case>.go`: One command type and its `Decide*` function per file.
+  - `<policy_snake_case>.go`: One pure domain policy per file.
+  - `events/v<N>/<event_snake_case>.go`: One domain event struct per file inside versioned packages (`package v1`, `package v2`, ...). Use explicit `json:"snake_case"` tags and reuse the canonical struct name across versions (never suffix `V2`).
+- `internal/<module>/public/{commands,events,queries}/...`: Published transport/integration contracts owned by `<module>`, split cleanly by message/resource (`topics.go`, `status.go`, plus one contract file per message).
+- `internal/<module>/infra/`:
+  - `persistence/`: `store.go`, `context_store.go`, `upcast.go` (wrapping `generated.FromESEvent` to upgrade historical `v1.* -> vN.*` on read), `migrations/`, and `generated/` (`eventmap-gen -input ../../domain/events -output ./generated`).
+  - `cqrs/`: One handler file per command or query (`<command_or_query>.go`).
+  - `subscribers/`: One Inbound ACL file per subscribed external integration event (`<upstream_event>.go`).
+  - `projections/`, `reactors/`, `messaging/`: Focused per-projection, per-relay, and topic-routing files.
+- `http/` or `grpc/`: Top-level thin transport handlers split across `router.go`, `response.go`, and per-resource handler files (`<resource>.go`) dispatching `cqrs/command` and `cqrs/query`.
+- `bootstrap/`: Composition root split across `app.go`, `config.go`, `rejections.go`, `consumers.go`, and `messaging.go` wiring database pools, event stores, buses, and consumers.
+- `integration_test/`: Split helper plumbing (`helpers_test.go`), trace hooks (`trace_wiring_test.go`), conformance (`spec_conformance_test.go`), end-to-end scenario tests (`scenarios_test.go`), and untraced historical replay/upcasting suites (`upcasting_test.go`).
 
 ## 2. Hard Architectural Boundaries
 
@@ -23,6 +32,7 @@ Organize multi-module Go services cleanly:
 - **Thin transport handlers:** `http/` and `grpc/` must not import `internal/<module>/domain` or `internal/<module>/infra`. Commands are always the root of business flows.
 - **No infra classification methods in domain:** Keep domain rejections as plain sentinel `errors.New(...)` variables and classify them into `command.Reject(err)` inside `bootstrap/` bus middleware.
 - **Test-only choreography tracing:** Production packages (`internal/`, `bootstrap/`, `http/`, `cmd/`) must never import `eventsalsa.dev/choreo`. Attach `choreo` / `choreo/trace` exclusively inside `integration_test/`.
+- **Single-version domain evolution:** `domain.Evolve*`, inline projections, and outbox relays consume only the latest `vN` struct for evolved domain events; historical `v1 -> vN` schema upgrades live strictly inside `infra/persistence/upcast.go` (and `snapshot.Upcasters` when snapshotting).
 
 ## 3. Verification Gates Before Finishing Any Change
 

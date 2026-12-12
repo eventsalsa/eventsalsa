@@ -1,30 +1,37 @@
 ---
 name: eventsalsa-architecture
-description: Clean Architecture package layout, dependency boundaries (FORGE001-FORGE006), bootstrap DI vs thin transport, and forge check-arch verification.
+description: Clean Architecture package layout, single-responsibility file granularity, dependency boundaries (FORGE001-FORGE006), bootstrap DI vs thin transport, and forge check-arch verification.
 ---
 
 # Eventsalsa Clean Architecture Guide
 
-When designing or refactoring an `eventsalsa` Go service, keep Clean Architecture boundaries enforceable by AST static analysis (`forge check-arch`).
+When designing or refactoring an `eventsalsa` Go service, keep Clean Architecture boundaries enforceable by AST static analysis (`forge check-arch`) and enforce single-responsibility file granularity.
 
-## Package Structure
+## Package & File Granularity Structure (Anti-Stacking)
 
 ```text
 service/
 ├── specs/                        # .choreo specifications (single file, specs/, or internal/<m>/*.choreo)
 ├── internal/<module>/
-│   ├── domain/                   # Pure Go state, Deciders, policies, sentinel errors, domain events
-│   ├── public/                   # Published command, query, and integration event contracts
+│   ├── domain/
+│   │   ├── <aggregate>.go        # State, statuses, Initial*(streamID), Evolve*
+│   │   ├── errors.go             # Plain sentinel errors
+│   │   ├── <command>.go          # Command struct + Decide* (one per file)
+│   │   ├── <policy>.go           # Domain policy (one per file)
+│   │   └── events/
+│   │       ├── v1/<event>.go     # Immutable frozen v1 event structs (one per file)
+│   │       └── v2/<event>.go     # Evolved v2 event structs (same struct name in package v2)
+│   ├── public/                   # Published commands, queries, integration events + topics/status constants
 │   └── infra/
-│       ├── persistence/          # store.EventStore adapter, snapshot adapter, eventmap codec
+│       ├── persistence/          # store.go, upcast.go, generated/, migrations/
 │       ├── projections/          # Inline or async read-model SQL handlers
 │       ├── reactors/             # Transactional relays / outbox publishers
-│       ├── subscribers/          # Inbound ACLs translating external public/events -> domain policy
+│       ├── subscribers/          # One Inbound ACL file per external integration event
 │       ├── messaging/            # Broker topic routing
-│       └── cqrs/                 # Command/query handler registration adapters
-├── http/                         # Top-level transport handlers (calls cqrs/command & cqrs/query only)
-├── bootstrap/                    # Composition root (no net/http, no choreo imports)
-└── integration_test/             # Entrypoint scenarios + optional choreo/trace recording
+│       └── cqrs/                 # One command/query handler per file
+├── http/                         # Split router.go, response.go, and per-resource <resource>.go
+├── bootstrap/                    # Split app.go, config.go, rejections.go, consumers.go, messaging.go
+└── integration_test/             # Split helpers_test.go, trace_wiring_test.go, spec_conformance_test.go, scenarios_test.go, upcasting_test.go
 ```
 
 ## Enforced Rules (`FORGE001`–`FORGE006`)
@@ -38,9 +45,14 @@ service/
 | `FORGE005` | `choreo-isolation` | Non-test production files (outside `integration_test/` and `*_test.go`) must not import `eventsalsa.dev/choreo/**`. |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers`. |
 
-## Command Error Classification
+## Command Error Classification & Bus Middleware Order
 
-Never add `IsRejection()` methods to domain types. Classify exported domain sentinel errors into `command.Reject(err)` in a single `bootstrap` command bus middleware wrapping `command.NewBus(command.WithPassthroughErrors(), ...)`.
+Never add `IsRejection()` methods to domain types. Classify exported domain sentinel errors into `command.Reject(err)` inside `bootstrap/rejections.go`. Wire command middlewares in exact order:
+
+1. `cqrs.ObservabilityMiddleware`
+2. `trace.CommandMiddleware(rec, bc, trace.WithRejectionClassifier(command.IsRejected))` *(in `integration_test/` only via neutral `Hooks`)*
+3. `classifyRejectionMiddleware`
+4. `command.RetryMiddleware`
 
 ## Verification
 

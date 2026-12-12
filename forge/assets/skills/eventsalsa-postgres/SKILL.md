@@ -1,24 +1,31 @@
 ---
 name: eventsalsa-postgres
-description: Wire store, eventmap-gen versioned codecs & upcasters, snapshot, consumer projections/relays, and cqrs/persistence/postgres in infra/.
+description: Wire store, directory-versioned eventmap-gen codecs & upcasters, snapshot v1->v2 upcasting, consumer projections/relays, and cqrs/persistence/postgres in infra/.
 ---
 
-# PostgreSQL Storage, Projections & CQRS Infrastructure
+# PostgreSQL Storage, Upcasting, Projections & CQRS Infrastructure
 
 Place all persistence, checkpointing, and CQRS wiring inside `internal/<module>/infra/...` and `bootstrap/`, never inside `domain/`.
 
-## 1. Event Serialization & Upcasting (`eventsalsa/store`)
+## 1. Directory-Versioned `eventmap-gen` & Schema Upcasting (`eventsalsa/store`)
 
-- Use `store/eventmap` + `eventmap-gen` (via `//go:generate`) inside `internal/<module>/infra/persistence/` so domain event versions map explicitly to wire names and schema upcasters upgrade historical `v1` payloads to `v2`.
-- Keep PostgreSQL migrations generated with `store/cmd/migrate-gen`, `snapshot/cmd/migrate-gen`, and `consumer/cmd/migrate-gen` in `infra/persistence/migrations/`.
+- Organize domain events in `internal/<module>/domain/events/v1/<event>.go`, `v2/<event>.go`, etc.
+- Generate codecs with `//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output ./generated` inside `internal/<module>/infra/persistence/`. Prefer `go run` over stale globally installed binaries, and omit `-module` so `eventmap-gen` resolves the module path from `go.mod`.
+- Note: `eventsalsa/store`, `consumer`, and `cqrs/persistence/postgres` use Go 1.27's stdlib `"uuid"` package (not `github.com/google/uuid`).
+- Implement `upcast.go` in `internal/<module>/infra/persistence/` wrapping `generated.FromESEvent` to upgrade historical `v1.*` domain events into the latest `vN.*` structs on decode so `domain.Evolve*`, inline projections, and outbox relays consume only the latest schema version.
+- Keep PostgreSQL migrations generated with `store/cmd/migrate-gen`, `snapshot/cmd/migrate-gen`, `consumer/cmd/migrate-gen`, and `encryption/cmd/migrate-gen` in `infra/persistence/migrations/`. `snapshot` and `encryption` migration SQL omits `CREATE SCHEMA IF NOT EXISTS`, so ensure an earlier `001_schema.sql` migration creates `<module>` first.
 
-## 2. Aggregate Command Handlers (`cqrs/persistence/postgres`)
+## 2. Aggregate Command Handlers & Snapshots (`cqrs/persistence/postgres`)
 
-- Implement `persistence.Adapter` in `internal/<module>/infra/persistence/` connecting `domain.Initial*`, `domain.Evolve*`, `store`, and optional `snapshot.Store`.
-- Wrap aggregate writes in PostgreSQL transactions via `cqrspostgres` and attach `command.RetryMiddleware` configured with `RetryIf: cqrspostgres.IsConcurrencyConflict` in `bootstrap/` so optimistic concurrency retries happen transparently.
+- Split `internal/<module>/infra/cqrs/` into one file per command or query handler (`<command_or_query>.go`).
+- Wire `cqrspostgres` with `domain.Initial*(streamID string)`, `domain.Evolve*`, and attach `command.RetryMiddleware` configured with `RetryIf: cqrspostgres.IsConcurrencyConflict` in `bootstrap/`.
+- When configuring `cqrspostgres.SnapshotConfig`, set `SchemaVersion` and populate `Upcasters` (`map[int]snapshot.Upcaster`) to upgrade persisted v1 JSON snapshots before unmarshaling into the current aggregate struct. Under `snapshot.EveryNEvents(N)`, historical `schema_version=1` snapshot rows coexist alongside `schema_version=2` rows (upgraded in memory immediately on load; persisted as `schema_version=2` once `N` additional events accumulate).
+- For `@pii`-encrypted events (`cqrspostgres.EventCodec` receives no `pgx.Tx`), hold `*pgxpool.Pool` in the codec for `encryption/postgres.Store` lookups and expose a separate non-PII summary decoder for inline projections.
 
 ## 3. Inline vs. Async Projections (`consumer`)
 
 - **Inline projections** update read-model tables inside the same PostgreSQL transaction as `Append` (strong consistency for immediate read-after-write APIs).
-- **Async consumers & relays** use `eventsalsa.dev/consumer` (`Registry`, PostgreSQL MVCC visibility-horizon checkpointing, leader election, and poison/DLQ failure policies) so outbound contract publishing and cross-module reactions remain resilient without 3rd-party queue lock-in.
+- **Async consumers & relays** use `eventsalsa.dev/consumer` (`Registry`, PostgreSQL MVCC visibility-horizon checkpointing, leader election, and poison/DLQ failure policies) so outbound contract publishing and cross-module reactions stay resilient.
+- Pass the raw `*storepostgres.Store` to `consumer.New` (not `choreo/trace.WrapEventStore`), passing wrapped stores only to `cqrspostgres`. Always update `consumer.OnEventTypes(...)` filters when adding new domain event types.
+- When running multiple concurrent `consumer.Daemon` instances (especially under constrained `GOMAXPROCS`), size `pgxpool` `MaxConns >= 24` to avoid connection starvation.
 - Keep `internal/<module>/infra/persistence` isolated from `projections`, `reactors`, `messaging`, and `subscribers` (`FORGE006`).

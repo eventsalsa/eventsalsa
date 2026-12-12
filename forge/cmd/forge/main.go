@@ -49,12 +49,13 @@ func printUsage(w io.Writer) {
 
 func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
-	if err := fs.Parse(args); err != nil {
+	if helped, err := parseFlags(fs, "Usage: forge init [flags]", args, stdout); err != nil {
 		return err
+	} else if helped {
+		return nil
 	}
 	targets, err := forge.ParseTargets(*targetsFlag)
 	if err != nil {
@@ -73,12 +74,13 @@ func runInit(args []string, stdout io.Writer) error {
 
 func runSync(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "", "Optional comma-separated targets (defaults to detected targets)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
-	if err := fs.Parse(args); err != nil {
+	if helped, err := parseFlags(fs, "Usage: forge sync [flags]", args, stdout); err != nil {
 		return err
+	} else if helped {
+		return nil
 	}
 	var targets []forge.Target
 	if strings.TrimSpace(*targetsFlag) == "" {
@@ -103,9 +105,10 @@ func runSync(args []string, stdout io.Writer) error {
 
 func runList(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
+	if helped, err := parseFlags(fs, "Usage: forge list", args, stdout); err != nil {
 		return err
+	} else if helped {
+		return nil
 	}
 	skills, err := forge.Skills()
 	if err != nil {
@@ -127,11 +130,12 @@ func runList(args []string, stdout io.Writer) error {
 
 func runCheckArch(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("check-arch", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	dir := fs.String("dir", ".", "Go service or example directory containing or under a go.mod")
 	format := fs.String("format", "text", "Output format (text or json)")
-	if err := fs.Parse(args); err != nil {
+	if helped, err := parseFlags(fs, "Usage: forge check-arch [flags]", args, stdout); err != nil {
 		return err
+	} else if helped {
+		return nil
 	}
 	if *format != "text" && *format != "json" {
 		return fmt.Errorf("forge check-arch: unsupported -format %q (want text or json)", *format)
@@ -159,6 +163,21 @@ func runCheckArch(args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "Clean Architecture check passed (%s)\n", *dir)
 	}
 	return nil
+}
+
+func parseFlags(fs *flag.FlagSet, usage string, args []string, stdout io.Writer) (bool, error) {
+	fs.SetOutput(io.Discard)
+	err := fs.Parse(args)
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		_, _ = fmt.Fprintln(stdout, usage)
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
+		return true, nil
+	}
+	return false, err
 }
 
 func printActions(stdout io.Writer, actions []forge.FileAction, dryRun bool) error {
