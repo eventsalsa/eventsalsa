@@ -1,0 +1,232 @@
+/**
+ * @file Tree-sitter grammar for Eventsalsa .choreo Event Storming specifications
+ * @license Apache-2.0
+ */
+
+/// <reference types="tree-sitter-cli/dsl" />
+
+module.exports = grammar({
+  name: 'choreo',
+
+  extras: $ => [
+    /\s/,
+    ';',
+    $.comment,
+  ],
+
+  word: $ => $.identifier,
+
+  rules: {
+    source_file: $ => repeat(choice(
+      $.context_declaration,
+      $.scenario_declaration,
+    )),
+
+    comment: _ => token(seq('//', /[^\n]*/)),
+
+    context_declaration: $ => seq(
+      'context',
+      field('name', $.identifier),
+      '{',
+      repeat($._context_member),
+      '}',
+    ),
+
+    _context_member: $ => choice(
+      $.aggregate_declaration,
+      $.projection_declaration,
+      $.contract_declaration,
+      $.event_declaration,
+      $.command_declaration,
+      $.reaction_declaration,
+      $.policy_declaration,
+    ),
+
+    aggregate_declaration: $ => seq(
+      'aggregate',
+      field('name', $.identifier),
+      optional(seq('{', repeat($._aggregate_property), '}')),
+    ),
+
+    _aggregate_property: $ => choice(
+      $.snapshot_rule,
+      $.partition_rule,
+      $.crypto_shred_rule,
+    ),
+
+    snapshot_rule: $ => seq('snapshot', optional('every'), $.integer),
+    partition_rule: $ => seq('partition', $.identifier),
+    crypto_shred_rule: $ => seq('crypto_shred', $.identifier),
+
+    projection_declaration: $ => seq(
+      'projection',
+      field('name', $.identifier),
+      optional(seq('{', repeat($._projection_property), '}')),
+    ),
+
+    _projection_property: $ => choice(
+      $.table_rule,
+      $.delivery_rule,
+      $.operation_rule,
+    ),
+
+    table_rule: $ => seq('table', choice($.string, $.dotted_identifier)),
+    delivery_rule: $ => seq('delivery', choice('inline', 'async')),
+    operation_rule: $ => seq('operation', $.string),
+
+    contract_declaration: $ => seq(
+      'contract',
+      field('id', $.contract_ref),
+      optional('deprecated'),
+      optional(seq('{', repeat($._contract_property), '}')),
+    ),
+
+    _contract_property: $ => choice(
+      seq('name', $.string),
+      'deprecated',
+      $.fields_block,
+    ),
+
+    event_declaration: $ => seq(
+      'event',
+      field('name', $.identifier),
+      repeat(choice(
+        $.version,
+        'frozen',
+        seq('upcasts', $.version),
+      )),
+      optional(seq('{', repeat($._event_property), '}')),
+    ),
+
+    _event_property: $ => choice(
+      seq('aggregate', $.identifier),
+      'frozen',
+      seq('upcasts', $.version),
+      $.fields_block,
+    ),
+
+    command_declaration: $ => seq(
+      'command',
+      field('name', $.identifier),
+      optional('public'),
+      optional(seq('{', repeat($._command_property), '}')),
+    ),
+
+    _command_property: $ => choice(
+      'public',
+      seq('aggregate', $.identifier),
+      seq('rejects', commaSep1($.string)),
+      seq('emits', commaSep1($.identifier)),
+    ),
+
+    reaction_declaration: $ => seq(
+      'on',
+      field('event', $.identifier),
+      '{',
+      repeat($._reaction_property),
+      '}',
+    ),
+
+    _reaction_property: $ => choice(
+      seq('projects', commaSep1($.identifier)),
+      seq('publishes', $.contract_ref, optional(seq('via', $.string))),
+      seq('triggers', commaSep1($.identifier)),
+    ),
+
+    policy_declaration: $ => seq(
+      'policy',
+      field('name', $.identifier),
+      '{',
+      repeat($._policy_property),
+      '}',
+    ),
+
+    _policy_property: $ => choice(
+      seq('dispatches', commaSep1($.identifier)),
+      $.policy_contract_rule,
+    ),
+
+    policy_contract_rule: $ => seq(
+      'on',
+      'contract',
+      $.contract_ref,
+      optional(seq('via', $.string)),
+      '{',
+      repeat(seq('dispatches', commaSep1($.identifier))),
+      '}',
+    ),
+
+    fields_block: $ => seq(
+      'fields',
+      '{',
+      repeat($.field_declaration),
+      '}',
+    ),
+
+    field_declaration: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('type', $.identifier),
+      repeat($.attribute),
+    ),
+
+    attribute: $ => seq('@', $.identifier),
+
+    scenario_declaration: $ => seq(
+      'scenario',
+      field('name', $.string),
+      '{',
+      repeat($.flow_declaration),
+      '}',
+    ),
+
+    flow_declaration: $ => seq(
+      'flow',
+      field('command', $.qualified_identifier),
+      optional(seq('->', $.outcome)),
+      optional(seq('{', repeat($._flow_property), '}')),
+    ),
+
+    outcome: _ => choice('succeeded', 'rejected'),
+
+    _flow_property: $ => choice(
+      seq('reaches', commaSep1($.qualified_identifier)),
+      seq('publishes', commaSep1($.contract_ref)),
+    ),
+
+    contract_ref: $ => choice(
+      $.string,
+      $.dotted_identifier,
+    ),
+
+    qualified_identifier: $ => seq(
+      $.identifier,
+      '.',
+      $.identifier,
+    ),
+
+    dotted_identifier: $ => seq(
+      $.identifier,
+      repeat(seq('.', $.identifier)),
+    ),
+
+    version: _ => token(prec(2, /v[0-9]+/)),
+
+    integer: _ => /[0-9]+/,
+
+    string: _ => token(seq(
+      '"',
+      repeat(choice(
+        /[^"\\\n]+/,
+        seq('\\', /./),
+      )),
+      '"',
+    )),
+
+    identifier: _ => /[A-Za-z_][A-Za-z0-9_-]*/,
+  },
+});
+
+function commaSep1(rule) {
+  return seq(rule, repeat(seq(',', rule)));
+}

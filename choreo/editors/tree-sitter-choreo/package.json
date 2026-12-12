@@ -1,0 +1,15 @@
+{
+  "name": "tree-sitter-choreo",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for Eventsalsa .choreo Event Storming specifications",
+  "license": "Apache-2.0",
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "choreo",
+    "eventsalsa"
+  ],
+  "main": "bindings/node",
+  "repository": "https://github.com/eventsalsa/eventsalsa"
+}

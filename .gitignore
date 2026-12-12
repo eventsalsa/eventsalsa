@@ -36,3 +36,8 @@ docs/*.zip
 docs/stitch/
 .env
 .env.*
+
+# Choreo editors & generated build outputs
+choreo/editors/tree-sitter-choreo/node_modules/
+choreo/editors/zed/target/
+choreo/editors/zed/extension.wasm

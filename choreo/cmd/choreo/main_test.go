@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/lsp"
 )
 
 func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
@@ -140,5 +143,37 @@ scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.Orde
 	exampleTrace := filepath.Join("..", "..", "examples", "with-event-sourcing", "artifacts", "choreography-trace.json")
 	if err := run([]string{"verify", "-spec", exampleSpecs, "-trace", exampleTrace}, &out); err != nil {
 		t.Fatalf("verify example conformance: %v\n%s", err, out.String())
+	}
+}
+
+func TestCLI_LSPInitializeShutdownExit(t *testing.T) {
+	t.Parallel()
+
+	var stdinBuf bytes.Buffer
+	writeRPC := func(payload any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal rpc: %v", err)
+		}
+		if wErr := lsp.WriteMessage(&stdinBuf, raw); wErr != nil {
+			t.Fatalf("WriteMessage: %v", wErr)
+		}
+	}
+	writeRPC(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	writeRPC(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "shutdown"})
+	writeRPC(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+
+	var stdoutBuf bytes.Buffer
+	if err := runLSP(nil, &stdinBuf, &stdoutBuf); err != nil {
+		t.Fatalf("runLSP failed: %v", err)
+	}
+
+	r := bufio.NewReader(&stdoutBuf)
+	first, err := lsp.ReadMessage(r)
+	if err != nil {
+		t.Fatalf("ReadMessage init: %v", err)
+	}
+	if !strings.Contains(string(first), `"choreo-lsp"`) {
+		t.Fatalf("expected serverInfo choreo-lsp in response, got %s", first)
 	}
 }

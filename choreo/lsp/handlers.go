@@ -1,0 +1,502 @@
+package lsp
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"eventsalsa.dev/choreo/spec"
+)
+
+const (
+	compKindKeyword   = 14
+	compKindEvent     = 23
+	compKindFunction  = 3
+	compKindClass     = 7
+	compKindStruct    = 22
+	compKindInterface = 8
+	compKindProperty  = 10
+)
+
+func (s *Server) handleRequest(method string, params json.RawMessage) (any, *ResponseError) {
+	switch method {
+	case "initialize":
+		return s.handleInitialize(params)
+	case "shutdown":
+		s.mu.Lock()
+		s.shutdown = true
+		s.mu.Unlock()
+		return nil, nil
+	case "textDocument/definition":
+		return s.handleDefinition(params)
+	case "textDocument/references":
+		return s.handleReferences(params)
+	case "textDocument/hover":
+		return s.handleHover(params)
+	case "textDocument/documentSymbol":
+		return s.handleDocumentSymbol(params)
+	case "textDocument/completion":
+		return s.handleCompletion(params)
+	case "textDocument/formatting":
+		return s.handleFormatting(params)
+	default:
+		return nil, &ResponseError{Code: -32601, Message: fmt.Sprintf("method not found: %s", method)}
+	}
+}
+
+func (s *Server) handleNotification(method string, params json.RawMessage) error {
+	switch method {
+	case "initialized":
+		return s.reloadAndPublish()
+	case "textDocument/didOpen":
+		return s.onDidOpen(params)
+	case "textDocument/didChange":
+		return s.onDidChange(params)
+	case "textDocument/didSave":
+		return s.onDidSave(params)
+	case "textDocument/didClose":
+		return s.onDidClose(params)
+	default:
+		return nil
+	}
+}
+
+func (s *Server) onDidOpen(params json.RawMessage) error {
+	var p DidOpenTextDocumentParams
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	path, err := PathFromURI(p.TextDocument.URI)
+	if err != nil || path == "" {
+		return nil
+	}
+	norm := normalizeLSPPath(path)
+	s.mu.Lock()
+	s.openDocs[norm] = []byte(p.TextDocument.Text)
+	if s.rootDir == "" && spec.IsSpecPath(filepath.Dir(norm)) {
+		s.rootDir = filepath.Dir(norm)
+	}
+	s.mu.Unlock()
+	return s.reloadAndPublish()
+}
+
+func (s *Server) onDidChange(params json.RawMessage) error {
+	var p DidChangeTextDocumentParams
+	if json.Unmarshal(params, &p) != nil || len(p.ContentChanges) == 0 {
+		return nil
+	}
+	path, err := PathFromURI(p.TextDocument.URI)
+	if err != nil || path == "" {
+		return nil
+	}
+	latest := p.ContentChanges[len(p.ContentChanges)-1].Text
+	s.mu.Lock()
+	s.openDocs[normalizeLSPPath(path)] = []byte(latest)
+	s.mu.Unlock()
+	return s.reloadAndPublish()
+}
+
+func (s *Server) onDidSave(params json.RawMessage) error {
+	var p DidSaveTextDocumentParams
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	if p.Text != "" {
+		if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
+			s.mu.Lock()
+			s.openDocs[normalizeLSPPath(path)] = []byte(p.Text)
+			s.mu.Unlock()
+		}
+	}
+	return s.reloadAndPublish()
+}
+
+func (s *Server) onDidClose(params json.RawMessage) error {
+	var p DidCloseTextDocumentParams
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
+		s.mu.Lock()
+		delete(s.openDocs, normalizeLSPPath(path))
+		s.mu.Unlock()
+	}
+	return s.reloadAndPublish()
+}
+
+func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) {
+	var p InitializeParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid initialize params: %v", err)}
+		}
+	}
+	root := ""
+	if p.RootURI != "" {
+		if parsed, err := PathFromURI(p.RootURI); err == nil {
+			root = parsed
+		}
+	}
+	if root == "" && strings.TrimSpace(p.RootPath) != "" {
+		root = normalizeLSPPath(p.RootPath)
+	}
+	s.mu.Lock()
+	s.rootDir = root
+	s.mu.Unlock()
+
+	return InitializeResult{
+		ServerInfo: &ServerInfo{Name: "choreo-lsp", Version: "0.1.0"},
+		Capabilities: ServerCapabilities{
+			TextDocumentSync: &TextDocumentSyncOptions{
+				OpenClose: true,
+				Change:    1,
+				Save:      true,
+			},
+			CompletionProvider: &CompletionOptions{
+				TriggerCharacters: []string{".", " ", "@"},
+			},
+			HoverProvider:              true,
+			DefinitionProvider:         true,
+			ReferencesProvider:         true,
+			DocumentSymbolProvider:     true,
+			DocumentFormattingProvider: true,
+		},
+	}, nil
+}
+
+func (s *Server) handleDefinition(params json.RawMessage) (any, *ResponseError) {
+	var p TextDocumentPositionParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid definition params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	if dc.idx == nil {
+		return []Location{}, nil
+	}
+	line, col, _ := PositionToSpec(dc.src, p.Position)
+	ent := dc.idx.lookupAt(dc.path, line, col)
+	if ent == nil || len(ent.defs) == 0 {
+		return []Location{}, nil
+	}
+	return s.spansToLocations(ent.defs), nil
+}
+
+func (s *Server) handleReferences(params json.RawMessage) (any, *ResponseError) {
+	var p ReferenceParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid references params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	if dc.idx == nil {
+		return []Location{}, nil
+	}
+	line, col, _ := PositionToSpec(dc.src, p.Position)
+	ent := dc.idx.lookupAt(dc.path, line, col)
+	if ent == nil {
+		return []Location{}, nil
+	}
+	var spans []spec.Span
+	if p.Context.IncludeDeclaration {
+		spans = append(spans, ent.defs...)
+	}
+	spans = append(spans, ent.refs...)
+	return s.spansToLocations(spans), nil
+}
+
+func (s *Server) handleHover(params json.RawMessage) (any, *ResponseError) {
+	var p TextDocumentPositionParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid hover params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	if dc.idx == nil {
+		return nil, nil
+	}
+	line, col, _ := PositionToSpec(dc.src, p.Position)
+	ent := dc.idx.lookupAt(dc.path, line, col)
+	if ent == nil || ent.hover == "" {
+		return nil, nil
+	}
+	return &Hover{
+		Contents: MarkupContent{
+			Kind:  "markdown",
+			Value: ent.hover,
+		},
+	}, nil
+}
+
+func (s *Server) handleDocumentSymbol(params json.RawMessage) (any, *ResponseError) {
+	var p DocumentSymbolParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid documentSymbol params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	if dc.fileAST == nil {
+		return []DocumentSymbol{}, nil
+	}
+	return docSymbolsForFile(dc.fileAST, dc.src), nil
+}
+
+func (s *Server) handleFormatting(params json.RawMessage) (any, *ResponseError) {
+	var p DocumentFormattingParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid formatting params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	if len(dc.src) == 0 {
+		return []TextEdit{}, nil
+	}
+	formatted, fmtErr := spec.FormatSource(dc.path, dc.src)
+	if fmtErr != nil || bytes.Equal(dc.src, formatted) {
+		return []TextEdit{}, nil
+	}
+	return []TextEdit{
+		{
+			NewText: string(formatted),
+			Range: Range{
+				Start: Position{Line: 0, Character: 0},
+				End:   endPositionOfBytes(dc.src),
+			},
+		},
+	}, nil
+}
+
+func (s *Server) handleCompletion(params json.RawMessage) (any, *ResponseError) {
+	var p CompletionParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid completion params: %v", err)}
+	}
+	dc, err := s.currentIndexAndSrc(p.TextDocument.URI)
+	if err != nil {
+		return nil, &ResponseError{Code: -32602, Message: err.Error()}
+	}
+	prefix := strings.TrimSpace(linePrefixAt(dc.src, p.Position))
+	curLine1 := p.Position.Line + 1
+	curCtx, inScenario := activeScopeAtLine(dc.fileAST, curLine1)
+
+	items := completeForPrefix(prefix, dc.ws, curCtx, inScenario)
+	return CompletionList{
+		IsIncomplete: false,
+		Items:        items,
+	}, nil
+}
+
+func (s *Server) spansToLocations(spans []spec.Span) []Location {
+	out := make([]Location, 0, len(spans))
+	for _, sp := range spans {
+		if sp.File == "" || !isValidSpan(sp) {
+			continue
+		}
+		norm := normalizeLSPPath(sp.File)
+		src := s.documentSource(norm)
+		out = append(out, Location{
+			URI:   URIForPath(norm),
+			Range: SpanToRange(src, sp),
+		})
+	}
+	return out
+}
+
+func activeScopeAtLine(f *spec.File, line1 int) (ctxName string, inScenario bool) {
+	if f == nil {
+		return "", false
+	}
+	for _, ctx := range f.Contexts {
+		if ctx.Span.Contains(line1, 1) || (ctx.Span.Start.Line <= line1 && ctx.Span.End.Line >= line1) {
+			return ctx.Name, false
+		}
+	}
+	for _, sc := range f.Scenarios {
+		if sc.Span.Contains(line1, 1) || (sc.Span.Start.Line <= line1 && sc.Span.End.Line >= line1) {
+			return "", true
+		}
+	}
+	return "", false
+}
+
+func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScenario bool) []CompletionItem {
+	switch {
+	case strings.HasSuffix(prefix, "@"):
+		return []CompletionItem{
+			{Label: "pii", Detail: "Personal data encrypted via crypto-shredding", Kind: compKindProperty},
+			{Label: "blind_index", Detail: "Searchable HMAC blind index token", Kind: compKindProperty},
+		}
+	case hasLineKeyword(prefix, "publishes"), hasLineKeyword(prefix, "on contract"):
+		return completeContracts(ws)
+	case hasLineKeyword(prefix, "projects"):
+		return completeProjections(ws, curCtx)
+	case hasLineKeyword(prefix, "triggers"):
+		return completePolicies(ws, curCtx)
+	case hasLineKeyword(prefix, "aggregate"):
+		return completeAggregates(ws, curCtx)
+	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "), hasLineKeyword(prefix, "reaches"):
+		return completeEvents(ws, curCtx, inScenario || hasLineKeyword(prefix, "reaches"))
+	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "flow "):
+		return completeCommands(ws, curCtx, inScenario || hasLineKeyword(prefix, "flow "))
+	default:
+		return defaultKeywordCompletions()
+	}
+}
+
+func hasLineKeyword(prefix, kw string) bool {
+	return prefix == strings.TrimSpace(kw) || strings.HasPrefix(prefix, strings.TrimSpace(kw)+" ") ||
+		strings.Contains(" "+prefix, " "+kw)
+}
+
+func completeContracts(ws *spec.Workspace) []CompletionItem {
+	if ws == nil {
+		return nil
+	}
+	var items []CompletionItem
+	for _, bc := range sortedContextKeys(ws) {
+		for _, ct := range ws.Contexts[bc].Contracts {
+			items = append(items, CompletionItem{
+				Label:  ct.ID,
+				Detail: "contract (" + bc + ")",
+				Kind:   compKindInterface,
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func completeEvents(ws *spec.Workspace, curCtx string, qualified bool) []CompletionItem {
+	if ws == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var items []CompletionItem
+	for _, bc := range sortedContextKeys(ws) {
+		if !qualified && curCtx != "" && bc != curCtx {
+			continue
+		}
+		for _, ev := range ws.Contexts[bc].Events {
+			label := ev.Name
+			if qualified {
+				label = bc + "." + ev.Name
+			}
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			items = append(items, CompletionItem{
+				Label:  label,
+				Detail: fmt.Sprintf("event v%d (%s)", ev.Version, bc),
+				Kind:   compKindEvent,
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func completeCommands(ws *spec.Workspace, curCtx string, qualified bool) []CompletionItem {
+	if ws == nil {
+		return nil
+	}
+	var items []CompletionItem
+	for _, bc := range sortedContextKeys(ws) {
+		if !qualified && curCtx != "" && bc != curCtx {
+			continue
+		}
+		for _, cmd := range ws.Contexts[bc].Commands {
+			label := cmd.Name
+			if qualified {
+				label = bc + "." + cmd.Name
+			}
+			items = append(items, CompletionItem{
+				Label:  label,
+				Detail: "command (" + bc + ")",
+				Kind:   compKindFunction,
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func completeProjections(ws *spec.Workspace, curCtx string) []CompletionItem {
+	if ws == nil || curCtx == "" || ws.Contexts[curCtx] == nil {
+		return nil
+	}
+	projs := ws.Contexts[curCtx].Projections
+	items := make([]CompletionItem, 0, len(projs))
+	for _, pr := range projs {
+		items = append(items, CompletionItem{
+			Label:  pr.Name,
+			Detail: "projection (" + pr.Table + ")",
+			Kind:   compKindStruct,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func completePolicies(ws *spec.Workspace, curCtx string) []CompletionItem {
+	if ws == nil || curCtx == "" || ws.Contexts[curCtx] == nil {
+		return nil
+	}
+	pols := ws.Contexts[curCtx].Policies
+	items := make([]CompletionItem, 0, len(pols))
+	for _, pol := range pols {
+		items = append(items, CompletionItem{
+			Label:  pol.Name,
+			Detail: "policy (" + curCtx + ")",
+			Kind:   compKindInterface,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
+	if ws == nil || curCtx == "" || ws.Contexts[curCtx] == nil {
+		return nil
+	}
+	aggs := ws.Contexts[curCtx].Aggregates
+	items := make([]CompletionItem, 0, len(aggs))
+	for _, agg := range aggs {
+		items = append(items, CompletionItem{
+			Label:  agg.Name,
+			Detail: "aggregate (" + curCtx + ")",
+			Kind:   compKindClass,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func defaultKeywordCompletions() []CompletionItem {
+	keywords := []string{
+		"context", "aggregate", "projection", "contract", "event", "command",
+		"on", "policy", "scenario", "flow", "public", "frozen", "deprecated",
+		"upcasts", "snapshot", "every", "partition", "crypto_shred", "table",
+		"delivery", "inline", "async", "operation", "name", "rejects", "emits",
+		"projects", "publishes", "triggers", "dispatches", "via", "reaches",
+		"succeeded", "rejected", "fields",
+	}
+	items := make([]CompletionItem, len(keywords))
+	for i, kw := range keywords {
+		items[i] = CompletionItem{Label: kw, Kind: compKindKeyword}
+	}
+	return items
+}
