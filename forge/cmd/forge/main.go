@@ -51,6 +51,7 @@ func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (github-ci,go-arch-lint,openapi-ogen,proto-buf,testcontainers,all,none)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
 	if helped, err := parseFlags(fs, "Usage: forge init [flags]", args, stdout); err != nil {
 		return err
@@ -61,9 +62,14 @@ func runInit(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	addons, err := forge.ParseAddons(*addonsFlag)
+	if err != nil {
+		return err
+	}
 	actions, err := forge.Install(forge.InstallOptions{
 		ProjectDir: *dir,
 		Targets:    targets,
+		Addons:     addons,
 		DryRun:     *dryRun,
 	})
 	if err != nil {
@@ -76,6 +82,7 @@ func runSync(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "", "Optional comma-separated targets (defaults to detected targets)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (defaults to detected add-ons; pass 'none' to clear)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
 	if helped, err := parseFlags(fs, "Usage: forge sync [flags]", args, stdout); err != nil {
 		return err
@@ -92,9 +99,20 @@ func runSync(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
+	var addons []forge.Addon
+	if strings.TrimSpace(*addonsFlag) == "" {
+		addons = forge.DetectInstalledAddons(*dir)
+	} else {
+		var err error
+		addons, err = forge.ParseAddons(*addonsFlag)
+		if err != nil {
+			return err
+		}
+	}
 	actions, err := forge.Install(forge.InstallOptions{
 		ProjectDir: *dir,
 		Targets:    targets,
+		Addons:     addons,
 		DryRun:     *dryRun,
 	})
 	if err != nil {
@@ -114,6 +132,10 @@ func runList(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	addons, err := forge.Addons()
+	if err != nil {
+		return err
+	}
 	targets := forge.AllTargets()
 	names := make([]string, len(targets))
 	for i, t := range targets {
@@ -124,6 +146,10 @@ func runList(args []string, stdout io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)
+	}
+	_, _ = fmt.Fprintf(stdout, "Add-ons (%d, opt-in via -addons):\n", len(addons))
+	for i := range addons {
+		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", addons[i].ID, addons[i].Description)
 	}
 	return nil
 }

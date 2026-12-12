@@ -1,6 +1,6 @@
 # eventsalsa/forge
 
-`eventsalsa.dev/forge` packages the official Eventsalsa AI Factory kit (architecture rules, workflow skills for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`) alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`).
+`eventsalsa.dev/forge` packages the official Eventsalsa AI Factory kit (architecture rules, workflow skills, and optional add-on context packs for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`) alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`).
 
 ## Installation
 
@@ -11,18 +11,31 @@ go install eventsalsa.dev/forge/cmd/forge@latest
 ## Quick Start
 
 ```bash
-# Install rules and skills for Zed, Antigravity, and AGENTS.md
+# Install core rules and skills for Zed, Antigravity, and AGENTS.md
 forge init -targets zed,antigravity,agents-md
 
-# Refresh installed managed blocks without overwriting custom prose
+# Opt into optional stack add-on context packs (proto-buf, testcontainers, etc.)
+forge init -targets zed,antigravity,agents-md -addons proto-buf,testcontainers,github-ci
+
+# Refresh installed targets & previously enabled add-ons without overwriting custom prose
 forge sync
 
-# Inspect embedded targets and skills
+# Inspect embedded targets, core skills, and optional add-on packs
 forge list
 
 # Enforce Clean Architecture boundaries (FORGE001-FORGE006)
 forge check-arch -dir .
 ```
+
+## Optional Add-On Context Packs (`-addons`)
+
+Optional add-ons ship as **composable AI context/skill packs** rather than hardcoded scaffolding templates so your service always pulls current dependency versions and GitHub Action SHAs:
+
+- `proto-buf`: Protobuf contracts (`protos/`, `buf lint`, `*pb` pointer discipline, `timestamppb` guards, `gosec -exclude-generated`).
+- `openapi-ogen`: Contract-first REST handlers via `ogen` delegating to `cqrs/command` and `cqrs/query`.
+- `testcontainers`: Shared `testcontainers-go` PostgreSQL harness, `MaxConns` pool sizing, and scenario-pure `CHOREO_TRACE_OUT` traces.
+- `go-arch-lint`: Granular `.go-arch-lint.yml` component & vendor allowlist matrix complementing `forge check-arch`.
+- `github-ci`: GitHub Actions CI & Security checks (`gofmt`, `golangci-lint`, `forge check-arch`, `choreo verify`/`diff`, `gosec`, `govulncheck`, dynamic SHA pinning).
 
 ## Enforced Architecture Rules
 
