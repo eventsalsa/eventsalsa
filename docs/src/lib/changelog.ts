@@ -163,6 +163,14 @@ export const KNOWN_MODULES: readonly ModuleMetadata[] = [
 		docsPath: 'documentation/components/choreo/',
 		order: 12,
 	},
+	{
+		key: 'forge',
+		displayName: 'eventsalsa/forge',
+		importPath: 'eventsalsa.dev/forge',
+		anchorId: 'eventsalsaforge',
+		docsPath: 'documentation/components/forge/',
+		order: 13,
+	},
 ];
 
 const KNOWN_BY_KEY = new Map<string, ModuleMetadata>(KNOWN_MODULES.map((m) => [m.key, m]));

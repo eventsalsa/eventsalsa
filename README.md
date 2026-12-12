@@ -12,7 +12,8 @@ A component-based, PostgreSQL-native stack for event sourcing in Go — hosted a
 | **Encryption** | `eventsalsa.dev/encryption` | KMS-native envelope encryption (`kek/local`, `kek/awskms`, `kek/gcpkms`), AAD scope binding, GDPR crypto-shredding, and blind indexing |
 | **CQRS** | `eventsalsa.dev/cqrs` | Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), observability middleware, and jittered retries (`0.0.x` pre-release) |
 | **Spectest** | `eventsalsa.dev/spectest` | Zero-dependency `Given / When / Then` BDD test harness for pure `initial`, `evolve`, and `decide` domain functions (`0.0.x` pre-release) |
-| **Choreo** | `eventsalsa.dev/choreo` | Interactive Event Storming choreography graphs, `diff` PR summaries & contract gates, and non-intrusive `choreo/trace` test decorators (`0.0.x` pre-release) |
+| **Choreo** | `eventsalsa.dev/choreo` | Interactive Event Storming choreography graphs, `.choreo` spec DSL/linter/LSP, `diff` PR summaries & contract gates, and `choreo/trace` test decorators (`0.0.x` pre-release) |
+| **Forge** | `eventsalsa.dev/forge` | Official AI Factory rules & skills kit for Zed, Antigravity, Claude Code, Cursor, and `AGENTS.md`, plus Go AST Clean Architecture enforcement (`forge check-arch`) |
 
 ## Installation
 
@@ -25,13 +26,18 @@ go get eventsalsa.dev/cqrs
 go get eventsalsa.dev/spectest
 go get eventsalsa.dev/choreo
 go get eventsalsa.dev/choreo/trace
+go get eventsalsa.dev/forge
+
+# CLI tools for choreography verification and AI Factory scaffolding
+go install eventsalsa.dev/choreo/cmd/choreo@latest
+go install eventsalsa.dev/forge/cmd/forge@latest
 
 # Optional Cloud KMS providers (isolated Go sub-modules)
 go get eventsalsa.dev/encryption/kek/awskms
 go get eventsalsa.dev/encryption/kek/gcpkms
 ```
 
-Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `consumer`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs`, `eventsalsa.dev/spectest`, and core `eventsalsa.dev/choreo` have zero database dependencies.
+Requires Go `1.27.4+`. PostgreSQL (`pgx/v5`) is required for `store`, `consumer`, `snapshot`, and `encryption`; `eventsalsa.dev/cqrs`, `eventsalsa.dev/spectest`, core `eventsalsa.dev/choreo`, and `eventsalsa.dev/forge` have zero database dependencies.
 
 ## Documentation
 
@@ -53,9 +59,10 @@ eventsalsa/
 │   │   └── postgres/       # Module: eventsalsa.dev/cqrs/persistence/postgres
 │   └── examples/           # Non-published runnable examples
 ├── spectest/               # Module: eventsalsa.dev/spectest
-├── choreo/                 # Module: eventsalsa.dev/choreo (+ cmd/choreo, diff, viewer)
+├── choreo/                 # Module: eventsalsa.dev/choreo (+ cmd/choreo, spec, lint, lsp, diff, viewer, editors)
 │   ├── trace/              # Module: eventsalsa.dev/choreo/trace (test wrappers)
 │   └── examples/           # Non-published runnable Ordering <-> Payments example
+├── forge/                  # Module: eventsalsa.dev/forge (+ arch, cmd/forge, embedded AI kit)
 └── docs/                   # Astro + Starlight website & Go vanity endpoint
 ```
 
@@ -73,6 +80,7 @@ make check-encryption
 make check-cqrs
 make check-spectest
 make check-choreo
+make check-forge
 ```
 
 ## License

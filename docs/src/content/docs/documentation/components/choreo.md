@@ -80,10 +80,13 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | Package | Role |
 | --- | --- |
 | `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, JSONL multi-process export, and `Canonicalize` compiler |
+| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL parser, formatter, flexible workspace loader, compiler, and live trace verifier |
+| `eventsalsa.dev/choreo/lint` | Static DDD, cross-context coupling, frozen event version, cycle, and PII encryption linter (`CHOREO002`–`CHOREO103`) |
+| `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
-| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`) for CI workflows and local inspection |
+| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`) for local workflows and CI |
 
 ## Wiring integration tests (keeping app code clean)
 
@@ -201,6 +204,75 @@ choreo diff -base base.json -head head.json -base-ref main -head-ref "$GITHUB_HE
 choreo check -diff diff.json -fail-on-removed-contracts
 ```
 
+## Specification-First Choreography (`.choreo` DSL)
+
+Beyond visualizing test traces after code is written, `eventsalsa/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
+
+```text
+context ordering {
+  aggregate Order {
+    snapshot every 3
+    crypto_shred customer_id
+  }
+
+  projection order_summaries {
+    table "ordering.order_summaries"
+    delivery inline
+  }
+
+  contract ordering.integration.order_placed.v1 {
+    name "OrderPlaced v1"
+  }
+
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      order_id: string
+      customer_id: string @pii
+    }
+  }
+
+  command PlaceOrder public {
+    aggregate Order
+    rejects "empty order", "already placed"
+    emits OrderPlaced
+  }
+
+  on OrderPlaced {
+    projects order_summaries
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+}
+
+scenario "happy-order" {
+  flow ordering.PlaceOrder -> succeeded {
+    reaches ordering.OrderPlaced, payments.PaymentCaptured
+    publishes ordering.integration.order_placed.v1
+  }
+}
+```
+
+Use the CLI to keep designs consistent and prove that your running application matches the spec:
+
+```bash
+# Format .choreo files and check for DDD, version-chain, cycle, or PII rules (CHOREO002-CHOREO103)
+choreo fmt -w ./specs
+choreo lint -strict -base /path/to/main/specs ./specs
+
+# Preview an interactive map or PR diff directly from .choreo files before writing Go code
+choreo render -input ./specs -output ./spec-preview.html
+choreo diff -base /path/to/main/specs -head ./specs -html-out ./spec-diff.html
+
+# Verify live integration traces match the .choreo specification
+choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json
+```
+
+### Editor Support (`choreo lsp` & Zed)
+
+`eventsalsa/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
+
+For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [`choreo/editors/zed`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/editors/zed) (`zed: install dev extension`) alongside `go install eventsalsa.dev/choreo/cmd/choreo@latest`. Other editors can attach directly to `choreo lsp` over stdio.
+
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (and its generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, and a PostgreSQL + Watermill integration suite that optionally emits traces (`CHOREO_TRACE_OUT`) for the `choreo` CLI to render maps and PR diffs—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, a PostgreSQL + Watermill integration suite that optionally emits traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying the live trace against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.

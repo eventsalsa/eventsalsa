@@ -59,6 +59,7 @@ export default defineConfig({
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 						{ label: 'Spectest', slug: 'documentation/components/spectest' },
 						{ label: 'Choreography', slug: 'documentation/components/choreo' },
+						{ label: 'Forge', slug: 'documentation/components/forge' },
 					],
 				},
 				{

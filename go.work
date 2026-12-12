@@ -13,6 +13,7 @@ use (
 	./encryption/examples
 	./encryption/kek/awskms
 	./encryption/kek/gcpkms
+	./forge
 	./snapshot
 	./spectest
 	./store

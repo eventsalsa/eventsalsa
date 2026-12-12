@@ -274,6 +274,23 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "gomod"
+    directory: "/forge"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      forge-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      forge-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
   # Astro documentation site npm updates (grouped into a single PR)
   - package-ecosystem: "npm"
     directory: "/docs"
