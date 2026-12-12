@@ -40,4 +40,5 @@ docs/stitch/
 # Choreo editors & generated build outputs
 choreo/editors/tree-sitter-choreo/node_modules/
 choreo/editors/zed/target/
+choreo/editors/zed/grammars/
 choreo/editors/zed/extension.wasm
