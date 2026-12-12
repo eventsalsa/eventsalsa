@@ -18,7 +18,9 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 	if err := run([]string{"list"}, &listOut); err != nil {
 		t.Fatalf("forge list: %v", err)
 	}
-	if !strings.Contains(listOut.String(), "zed") || !strings.Contains(listOut.String(), "eventsalsa-factory") {
+	if !strings.Contains(listOut.String(), "zed") ||
+		!strings.Contains(listOut.String(), "eventsalsa-factory") ||
+		!strings.Contains(listOut.String(), "proto-buf") {
 		t.Fatalf("unexpected forge list output:\n%s", listOut.String())
 	}
 
@@ -85,5 +87,31 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 		if !strings.Contains(helpOut.String(), sub.want) {
 			t.Fatalf("%v: expected %q in help output:\n%s", sub.args, sub.want, helpOut.String())
 		}
+	}
+
+	// Verify optional -addons lifecycle across init -> sync -> sync -addons none.
+	addonDir := t.TempDir()
+	var addonInitOut bytes.Buffer
+	if err := run([]string{"init", "-dir", addonDir, "-targets", "zed,antigravity", "-addons", "proto-buf,testcontainers"}, &addonInitOut); err != nil {
+		t.Fatalf("forge init -addons: %v", err)
+	}
+	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") {
+		t.Fatalf("expected proto-buf skill write in init output:\n%s", addonInitOut.String())
+	}
+
+	var addonSyncOut bytes.Buffer
+	if err := run([]string{"sync", "-dir", addonDir}, &addonSyncOut); err != nil {
+		t.Fatalf("forge sync preserving addons: %v", err)
+	}
+	if !strings.Contains(addonSyncOut.String(), "unchanged") || strings.Contains(addonSyncOut.String(), "removed") {
+		t.Fatalf("expected unchanged output on sync with preserved addons:\n%s", addonSyncOut.String())
+	}
+
+	var addonClearOut bytes.Buffer
+	if err := run([]string{"sync", "-dir", addonDir, "-addons", "none"}, &addonClearOut); err != nil {
+		t.Fatalf("forge sync -addons none: %v", err)
+	}
+	if !strings.Contains(addonClearOut.String(), "removed") {
+		t.Fatalf("expected removed add-on skill files on -addons none:\n%s", addonClearOut.String())
 	}
 }

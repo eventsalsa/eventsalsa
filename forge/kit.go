@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-//go:embed assets/rules/eventsalsa.md assets/skills/*/SKILL.md
+//go:embed assets/rules/eventsalsa.md assets/skills/*/SKILL.md assets/addons/*/SKILL.md
 var assetsFS embed.FS
 
 // Target identifies a supported AI coding assistant or editor rules format.
@@ -30,16 +30,43 @@ const (
 	TargetZed Target = "zed"
 )
 
+// Addon identifies an optional composable AI Factory context pack.
+type Addon string
+
 const (
-	beginMarker   = "<!-- eventsalsa-forge:begin -->"
-	endMarker     = "<!-- eventsalsa-forge:end -->"
-	managedHeader = "<!-- managed-by: eventsalsa.dev/forge -->"
-	cursorBanner  = "---\ndescription: Eventsalsa DDD, Event Sourcing & Clean Architecture Rules\nalwaysApply: true\n---\n\n"
+	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
+	AddonGitHubCI Addon = "github-ci"
+	// AddonGoArchLint adds .go-arch-lint.yml package & vendor allowlist matrix context.
+	AddonGoArchLint Addon = "go-arch-lint"
+	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
+	AddonOpenAPIOgen Addon = "openapi-ogen"
+	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
+	AddonProtoBuf Addon = "proto-buf"
+	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
+	AddonTestcontainers Addon = "testcontainers"
 )
 
-// Skill describes one embedded agent skill bundled inside eventsalsa.dev/forge.
+const (
+	beginMarker       = "<!-- eventsalsa-forge:begin -->"
+	endMarker         = "<!-- eventsalsa-forge:end -->"
+	managedHeader     = "<!-- managed-by: eventsalsa.dev/forge -->"
+	addonsBeginPrefix = "<!-- eventsalsa-forge-addons: "
+	addonsEndSuffix   = " -->"
+	cursorBanner      = "---\ndescription: Eventsalsa DDD, Event Sourcing & Clean Architecture Rules\nalwaysApply: true\n---\n\n"
+)
+
+// Skill describes one embedded core agent skill bundled inside eventsalsa.dev/forge.
 type Skill struct {
 	Name        string
+	Description string
+	Content     string
+}
+
+// AddonPack describes one optional composable context/skill pack bundled inside eventsalsa.dev/forge.
+type AddonPack struct {
+	ID          Addon
+	Name        string
+	Summary     string
 	Description string
 	Content     string
 }
@@ -48,10 +75,11 @@ type Skill struct {
 type InstallOptions struct {
 	ProjectDir string
 	Targets    []Target
+	Addons     []Addon
 	DryRun     bool
 }
 
-// FileAction describes the result of writing or checking one managed file.
+// FileAction describes the result of writing, checking, or removing one managed file.
 type FileAction struct {
 	Path   string `json:"path"`
 	Status string `json:"status"`
@@ -65,6 +93,17 @@ func AllTargets() []Target {
 		TargetClaude,
 		TargetCursor,
 		TargetZed,
+	}
+}
+
+// AllAddons returns every supported optional add-on ID in deterministic order.
+func AllAddons() []Addon {
+	return []Addon{
+		AddonGitHubCI,
+		AddonGoArchLint,
+		AddonOpenAPIOgen,
+		AddonProtoBuf,
+		AddonTestcontainers,
 	}
 }
 
@@ -87,6 +126,39 @@ func ParseTargets(csv string) ([]Target, error) {
 			out = append(out, t)
 		}
 	}
+	return out, nil
+}
+
+// ParseAddons parses a comma-separated list of optional add-on identifiers ("none" or "" returns empty, "all" expands to AllAddons).
+func ParseAddons(csv string) ([]Addon, error) {
+	trimmed := strings.TrimSpace(csv)
+	if trimmed == "" || strings.EqualFold(trimmed, "none") {
+		return nil, nil
+	}
+	if strings.EqualFold(trimmed, "all") {
+		return AllAddons(), nil
+	}
+	parts := strings.Split(trimmed, ",")
+	seen := make(map[Addon]bool, len(parts))
+	out := make([]Addon, 0, len(parts))
+	for _, raw := range parts {
+		token := strings.ToLower(strings.TrimSpace(raw))
+		if token == "" {
+			continue
+		}
+		if token == "none" {
+			return nil, errors.New(`forge: "none" cannot be combined with other add-ons`)
+		}
+		a := Addon(token)
+		if !isValidAddon(a) {
+			return nil, fmt.Errorf("forge: unknown add-on %q (want github-ci, go-arch-lint, openapi-ogen, proto-buf, testcontainers, all, or none)", raw)
+		}
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
 }
 
@@ -115,6 +187,79 @@ func DetectInstalledTargets(projectDir string) []Target {
 	return found
 }
 
+// DetectInstalledAddons inspects projectDir for previously enabled optional add-on packs.
+func DetectInstalledAddons(projectDir string) []Addon {
+	root := cleanProjectDir(projectDir)
+	seen := make(map[Addon]bool)
+
+	ruleFiles := []string{
+		filepath.Join(root, "AGENTS.md"),
+		filepath.Join(root, ".rules"),
+		filepath.Join(root, "CLAUDE.md"),
+		filepath.Join(root, ".agents", "rules", "eventsalsa.md"),
+		filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc"),
+	}
+	for _, rf := range ruleFiles {
+		for _, a := range readAddonsMarker(rf) {
+			seen[a] = true
+		}
+	}
+
+	if packs, err := Addons(); err == nil {
+		for i := range packs {
+			detectAddonSkillDir(root, &packs[i], seen)
+		}
+	}
+
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]Addon, 0, len(seen))
+	for a := range seen {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func detectAddonSkillDir(root string, pack *AddonPack, seen map[Addon]bool) {
+	candidates := []string{
+		filepath.Join(root, ".agents", "skills", pack.Name, "SKILL.md"),
+		filepath.Join(root, ".claude", "skills", pack.Name, "SKILL.md"),
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			seen[pack.ID] = true
+			return
+		}
+	}
+}
+
+func readAddonsMarker(path string) []Addon {
+	clean := filepath.Clean(path)
+	// #nosec G304 -- target path derived from caller ProjectDir
+	//nolint:gosec // G304: target path derived from caller ProjectDir
+	data, err := os.ReadFile(clean)
+	if err != nil {
+		return nil
+	}
+	content := string(data)
+	start := strings.Index(content, addonsBeginPrefix)
+	if start < 0 {
+		return nil
+	}
+	rest := content[start+len(addonsBeginPrefix):]
+	end := strings.Index(rest, addonsEndSuffix)
+	if end < 0 {
+		return nil
+	}
+	parsed, err := ParseAddons(rest[:end])
+	if err != nil {
+		return nil
+	}
+	return parsed
+}
+
 // RulesContent returns the embedded authoritative Eventsalsa rules markdown document.
 func RulesContent() (string, error) {
 	data, err := assetsFS.ReadFile("assets/rules/eventsalsa.md")
@@ -124,7 +269,7 @@ func RulesContent() (string, error) {
 	return string(data), nil
 }
 
-// Skills returns all embedded Eventsalsa agent skills sorted by skill name.
+// Skills returns all embedded core Eventsalsa agent skills sorted by skill name.
 func Skills() ([]Skill, error) {
 	entries, err := fs.ReadDir(assetsFS, "assets/skills")
 	if err != nil {
@@ -150,19 +295,53 @@ func Skills() ([]Skill, error) {
 	return skills, nil
 }
 
-// Install renders and writes embedded rules and skills into opts.ProjectDir idempotently.
+// Addons returns all embedded optional Eventsalsa add-on context packs sorted by add-on ID.
+func Addons() ([]AddonPack, error) {
+	entries, err := fs.ReadDir(assetsFS, "assets/addons")
+	if err != nil {
+		return nil, fmt.Errorf("forge: list embedded add-ons: %w", err)
+	}
+	packs := make([]AddonPack, 0, len(entries))
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		raw, rErr := assetsFS.ReadFile("assets/addons/" + ent.Name() + "/SKILL.md")
+		if rErr != nil {
+			return nil, fmt.Errorf("forge: read add-on %s: %w", ent.Name(), rErr)
+		}
+		content := string(raw)
+		id := Addon(extractFrontmatterField(content, "addon"))
+		if id == "" {
+			id = Addon(ent.Name())
+		}
+		packs = append(packs, AddonPack{
+			ID:          id,
+			Name:        extractFrontmatterField(content, "name"),
+			Summary:     extractFrontmatterField(content, "summary"),
+			Description: extractFrontmatterField(content, "description"),
+			Content:     content,
+		})
+	}
+	sort.Slice(packs, func(i, j int) bool { return packs[i].ID < packs[j].ID })
+	return packs, nil
+}
+
+// Install renders and writes embedded rules, skills, and selected optional add-ons into opts.ProjectDir idempotently.
 func Install(opts InstallOptions) ([]FileAction, error) {
 	root := cleanProjectDir(opts.ProjectDir)
-	targets := opts.Targets
-	if len(targets) == 0 {
-		targets = AllTargets()
+	targets, err := resolveTargets(opts.Targets)
+	if err != nil {
+		return nil, err
 	}
-	for _, t := range targets {
-		if !isValidTarget(t) {
-			return nil, fmt.Errorf("forge: unsupported target %q", t)
-		}
+	allPacks, err := Addons()
+	if err != nil {
+		return nil, err
 	}
-
+	selectedPacks, activeAddons, err := resolveAddonPacks(opts.Addons, allPacks)
+	if err != nil {
+		return nil, err
+	}
 	rules, err := RulesContent()
 	if err != nil {
 		return nil, err
@@ -172,63 +351,166 @@ func Install(opts InstallOptions) ([]FileAction, error) {
 		return nil, err
 	}
 
-	planned := make(map[string]string)
+	plan := newInstallPlan()
 	for _, t := range targets {
-		planTargetFiles(root, t, rules, skills, planned)
+		planTargetFiles(root, t, rules, skills, allPacks, selectedPacks, activeAddons, &plan)
 	}
+	return executeInstallPlan(&plan, opts.DryRun)
+}
 
-	paths := make([]string, 0, len(planned))
-	for p := range planned {
-		paths = append(paths, p)
+func resolveTargets(targets []Target) ([]Target, error) {
+	if len(targets) == 0 {
+		return AllTargets(), nil
 	}
-	sort.Strings(paths)
+	for _, t := range targets {
+		if !isValidTarget(t) {
+			return nil, fmt.Errorf("forge: unsupported target %q", t)
+		}
+	}
+	return targets, nil
+}
 
-	actions := make([]FileAction, 0, len(paths))
-	for _, p := range paths {
-		act, applyErr := applyManagedFile(p, planned[p], opts.DryRun)
+func resolveAddonPacks(requested []Addon, allPacks []AddonPack) ([]AddonPack, map[Addon]bool, error) {
+	byID := make(map[Addon]AddonPack, len(allPacks))
+	for i := range allPacks {
+		byID[allPacks[i].ID] = allPacks[i]
+	}
+	active := make(map[Addon]bool, len(requested))
+	for _, a := range requested {
+		if !isValidAddon(a) {
+			return nil, nil, fmt.Errorf("forge: unsupported add-on %q", a)
+		}
+		active[a] = true
+	}
+	selected := make([]AddonPack, 0, len(active))
+	for i := range allPacks {
+		if active[allPacks[i].ID] {
+			selected = append(selected, allPacks[i])
+		}
+	}
+	return selected, active, nil
+}
+
+type installPlan struct {
+	writes   map[string]string
+	removals map[string]bool
+}
+
+func newInstallPlan() installPlan {
+	return installPlan{
+		writes:   make(map[string]string),
+		removals: make(map[string]bool),
+	}
+}
+
+func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
+	writePaths := sortedMapKeys(plan.writes)
+	removePaths := sortedBoolKeys(plan.removals)
+
+	actions := make([]FileAction, 0, len(writePaths)+len(removePaths))
+	for _, p := range writePaths {
+		act, applyErr := applyManagedFile(p, plan.writes[p], dryRun)
 		if applyErr != nil {
 			return nil, applyErr
 		}
 		actions = append(actions, act)
 	}
+	for _, p := range removePaths {
+		act, rmErr := removeManagedSkillFile(p, dryRun)
+		if rmErr != nil {
+			return nil, rmErr
+		}
+		if act != nil {
+			actions = append(actions, *act)
+		}
+	}
 	return actions, nil
 }
 
-func planTargetFiles(root string, target Target, rules string, skills []Skill, out map[string]string) {
+func planTargetFiles(
+	root string,
+	target Target,
+	rules string,
+	skills []Skill,
+	allPacks []AddonPack,
+	selectedPacks []AddonPack,
+	activeAddons map[Addon]bool,
+	plan *installPlan,
+) {
+	rulesDoc := renderRulesDocument(rules, selectedPacks)
 	switch target {
 	case TargetAgentsMD:
 		p := filepath.Join(root, "AGENTS.md")
-		out[p] = renderBlockFile(p, renderCombinedBlock(rules, skills))
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
 	case TargetZed:
 		p := filepath.Join(root, ".rules")
-		out[p] = renderBlockFile(p, renderCombinedBlock(rules, skills))
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
 	case TargetClaude:
 		p := filepath.Join(root, "CLAUDE.md")
-		out[p] = renderBlockFile(p, renderCombinedBlock(rules, skills))
-		for i := range skills {
-			sp := filepath.Join(root, ".claude", "skills", skills[i].Name, "SKILL.md")
-			out[sp] = stampSkillContent(skills[i].Content)
-		}
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
+		planSkillDirectory(filepath.Join(root, ".claude", "skills"), skills, allPacks, activeAddons, plan)
 	case TargetAntigravity:
 		rp := filepath.Join(root, ".agents", "rules", "eventsalsa.md")
-		out[rp] = managedHeader + "\n\n" + rules
-		for i := range skills {
-			sp := filepath.Join(root, ".agents", "skills", skills[i].Name, "SKILL.md")
-			out[sp] = stampSkillContent(skills[i].Content)
-		}
+		plan.writes[rp] = managedHeader + "\n\n" + rulesDoc + "\n"
+		planSkillDirectory(filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
 	case TargetCursor:
 		cp := filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")
-		out[cp] = cursorBanner + managedHeader + "\n\n" + rules
+		plan.writes[cp] = cursorBanner + managedHeader + "\n\n" + rulesDoc + "\n"
 	}
 }
 
-func renderCombinedBlock(rules string, skills []Skill) string {
+func planSkillDirectory(
+	skillsDir string,
+	coreSkills []Skill,
+	allPacks []AddonPack,
+	activeAddons map[Addon]bool,
+	plan *installPlan,
+) {
+	for i := range coreSkills {
+		sp := filepath.Join(skillsDir, coreSkills[i].Name, "SKILL.md")
+		plan.writes[sp] = stampSkillContent(coreSkills[i].Content)
+	}
+	for i := range allPacks {
+		sp := filepath.Join(skillsDir, allPacks[i].Name, "SKILL.md")
+		if activeAddons[allPacks[i].ID] {
+			plan.writes[sp] = stampSkillContent(allPacks[i].Content)
+		} else {
+			plan.removals[sp] = true
+		}
+	}
+}
+
+func renderRulesDocument(rules string, selectedPacks []AddonPack) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(rules))
+	if len(selectedPacks) == 0 {
+		return b.String()
+	}
+	ids := make([]string, len(selectedPacks))
+	for i := range selectedPacks {
+		ids[i] = string(selectedPacks[i].ID)
+	}
+	b.WriteString("\n\n")
+	b.WriteString(addonsBeginPrefix)
+	b.WriteString(strings.Join(ids, ","))
+	b.WriteString(addonsEndSuffix)
+	b.WriteString("\n\n## Optional Eventsalsa Add-On Contexts\n\n")
+	for i := range selectedPacks {
+		fmt.Fprintf(&b, "- **`%s`** (`%s`): %s\n", selectedPacks[i].ID, selectedPacks[i].Name, selectedPacks[i].Summary)
+	}
+	return b.String()
+}
+
+func renderCombinedBlock(rulesDoc string, skills []Skill, selectedPacks []AddonPack) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(rulesDoc))
 	b.WriteString("\n\n## Installed Eventsalsa Skills\n\n")
 	b.WriteString("Use the workflow guides below (or invoke `.agents/skills` / `.claude/skills` when available):\n\n")
 	for i := range skills {
 		fmt.Fprintf(&b, "- **`%s`**: %s\n", skills[i].Name, skills[i].Description)
+	}
+	for i := range selectedPacks {
+		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Description)
 	}
 	return b.String()
 }
@@ -305,6 +587,31 @@ func applyManagedFile(path, want string, dryRun bool) (FileAction, error) {
 	return FileAction{Path: clean, Status: status}, nil
 }
 
+func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
+	clean := filepath.Clean(path)
+	// #nosec G304 -- caller project directory file path
+	//nolint:gosec // G304: caller project directory file path
+	existing, err := os.ReadFile(clean)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("forge: read %s: %w", clean, err)
+	}
+	if !strings.Contains(string(existing), managedHeader) {
+		return nil, nil
+	}
+	if !dryRun {
+		// #nosec G304,G703 -- caller project directory managed file cleanup
+		//nolint:gosec // G304,G703: caller project directory managed file cleanup
+		if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("forge: remove %s: %w", clean, rmErr)
+		}
+		_ = os.Remove(filepath.Dir(clean))
+	}
+	return &FileAction{Path: clean, Status: "removed"}, nil
+}
+
 func extractFrontmatterField(md, field string) string {
 	if !strings.HasPrefix(md, "---\n") {
 		return ""
@@ -324,9 +631,36 @@ func extractFrontmatterField(md, field string) string {
 	return ""
 }
 
+func sortedMapKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedBoolKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func isValidTarget(t Target) bool {
 	switch t {
 	case TargetAgentsMD, TargetAntigravity, TargetClaude, TargetCursor, TargetZed:
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidAddon(a Addon) bool {
+	switch a {
+	case AddonGitHubCI, AddonGoArchLint, AddonOpenAPIOgen, AddonProtoBuf, AddonTestcontainers:
 		return true
 	default:
 		return false
