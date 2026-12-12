@@ -1,0 +1,257 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/lint"
+	"eventsalsa.dev/choreo/spec"
+)
+
+func loadSnapshotOrSpec(path string) (*choreo.Snapshot, error) {
+	if spec.IsSpecPath(path) {
+		ws, err := loadAndValidateSpec(path, nil)
+		if err != nil {
+			return nil, err
+		}
+		return spec.CompileSnapshot(ws)
+	}
+	return choreo.ReadSnapshotFile(path)
+}
+
+func loadAndValidateSpec(target string, base *spec.Workspace) (*spec.Workspace, error) {
+	ws, parseDiags, err := spec.LoadPath(target)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]spec.Diagnostic, 0, len(parseDiags))
+	all = append(all, parseDiags...)
+	all = append(all, lint.Analyze(ws, lint.Config{BaseWorkspace: base})...)
+	for i := range all {
+		if all[i].Severity == spec.SeverityError {
+			return nil, fmt.Errorf("spec validation failed: %s", all[i].String())
+		}
+	}
+	return ws, nil
+}
+
+func runFmt(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("fmt", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	writeBack := fs.Bool("w", false, "Write formatted result back to source files")
+	checkOnly := fs.Bool("check", false, "Fail if any .choreo file is not canonically formatted")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	targets := fs.Args()
+	if len(targets) == 0 {
+		targets = []string{"."}
+	}
+
+	files, err := collectSpecTargets(targets)
+	if err != nil {
+		return err
+	}
+
+	var unformatted []string
+	for _, p := range files {
+		changed, fmtErr := formatOneSpecFile(p, *writeBack, *checkOnly, stdout)
+		if fmtErr != nil {
+			return fmtErr
+		}
+		if *checkOnly && changed {
+			unformatted = append(unformatted, filepath.Clean(p))
+		}
+	}
+
+	if len(unformatted) > 0 {
+		return fmt.Errorf("choreo fmt: unformatted file(s): %s", strings.Join(unformatted, ", "))
+	}
+	return nil
+}
+
+func formatOneSpecFile(path string, writeBack, checkOnly bool, stdout io.Writer) (bool, error) {
+	clean := filepath.Clean(path)
+	// #nosec G304 -- user-supplied .choreo path
+	//nolint:gosec // G304: user-supplied .choreo path
+	src, rErr := os.ReadFile(clean)
+	if rErr != nil {
+		return false, fmt.Errorf("choreo fmt read %s: %w", clean, rErr)
+	}
+	formatted, fErr := spec.FormatSource(clean, src)
+	if fErr != nil {
+		return false, fErr
+	}
+	changed := !bytes.Equal(src, formatted)
+	if writeBack && changed {
+		// #nosec G304,G703 -- user-supplied .choreo path
+		//nolint:gosec // G304,G703: user-supplied .choreo path
+		if wErr := os.WriteFile(clean, formatted, 0o600); wErr != nil {
+			return false, fmt.Errorf("choreo fmt write %s: %w", clean, wErr)
+		}
+		return true, nil
+	}
+	if !writeBack && !checkOnly {
+		if _, wErr := stdout.Write(formatted); wErr != nil {
+			return changed, wErr
+		}
+	}
+	return changed, nil
+}
+
+func collectSpecTargets(targets []string) ([]string, error) {
+	seen := make(map[string]bool)
+	var files []string
+	for _, t := range targets {
+		paths, _, err := spec.DiscoverFiles(t)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range paths {
+			if !seen[p] {
+				seen[p] = true
+				files = append(files, p)
+			}
+		}
+	}
+	return files, nil
+}
+
+func runLint(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	basePath := fs.String("base", "", "Optional baseline .choreo spec path or directory for version checks")
+	strict := fs.Bool("strict", false, "Treat warnings as errors")
+	jsonOut := fs.Bool("json", false, "Emit diagnostics as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	target := "."
+	if fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+
+	var baseWS *spec.Workspace
+	if strings.TrimSpace(*basePath) != "" {
+		var baseDiags []spec.Diagnostic
+		var bErr error
+		baseWS, baseDiags, bErr = spec.LoadPath(*basePath)
+		if bErr != nil {
+			return bErr
+		}
+		if hasDiagSeverity(baseDiags, true) {
+			return fmt.Errorf("choreo lint: baseline spec has parse errors: %s", baseDiags[0].String())
+		}
+	}
+
+	ws, parseDiags, err := spec.LoadPath(target)
+	if err != nil {
+		return err
+	}
+	all := make([]spec.Diagnostic, 0, len(parseDiags))
+	all = append(all, parseDiags...)
+	all = append(all, lint.Analyze(ws, lint.Config{BaseWorkspace: baseWS})...)
+
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if eErr := enc.Encode(all); eErr != nil {
+			return eErr
+		}
+	} else {
+		for i := range all {
+			if _, pErr := fmt.Fprintln(stdout, all[i].String()); pErr != nil {
+				return pErr
+			}
+		}
+	}
+
+	if hasDiagSeverity(all, *strict) {
+		return fmt.Errorf("choreo lint: found %d diagnostic(s)", len(all))
+	}
+	if !*jsonOut && len(all) == 0 {
+		_, _ = fmt.Fprintf(stdout, "Choreography spec lint passed (%d context(s), %d scenario(s))\n",
+			len(ws.Contexts), len(ws.Scenarios))
+	}
+	return nil
+}
+
+func hasDiagSeverity(diags []spec.Diagnostic, strict bool) bool {
+	for i := range diags {
+		if diags[i].Severity == spec.SeverityError || (strict && diags[i].Severity == spec.SeverityWarning) {
+			return true
+		}
+	}
+	return false
+}
+
+func runVerify(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	specPath := fs.String("spec", "", "Path to .choreo specification file or directory")
+	tracePath := fs.String("trace", "", "Path to live choreography-trace.json snapshot")
+	baseSpec := fs.String("base", "", "Optional baseline .choreo specification for version checks")
+	allowUnexercised := fs.Bool("allow-unexercised", false, "Allow declared elements absent from live snapshot")
+	jsonOut := fs.Bool("json", false, "Emit verification report as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*specPath) == "" || strings.TrimSpace(*tracePath) == "" {
+		return errors.New("choreo verify: both -spec and -trace are required")
+	}
+
+	var baseWS *spec.Workspace
+	if strings.TrimSpace(*baseSpec) != "" {
+		var err error
+		baseWS, err = loadAndValidateSpec(*baseSpec, nil)
+		if err != nil {
+			return err
+		}
+	}
+	ws, err := loadAndValidateSpec(*specPath, baseWS)
+	if err != nil {
+		return err
+	}
+	live, err := choreo.ReadSnapshotFile(*tracePath)
+	if err != nil {
+		return err
+	}
+
+	report, err := spec.Verify(ws, live, spec.VerifyConfig{
+		AllowUnexercised: *allowUnexercised,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if eErr := enc.Encode(report); eErr != nil {
+			return eErr
+		}
+	} else {
+		for _, mm := range report.Mismatches {
+			_, _ = fmt.Fprintf(stdout, "[%s] %s: %s\n", mm.Kind, mm.Element, mm.Detail)
+		}
+	}
+
+	if !report.OK {
+		return fmt.Errorf("choreo verify failed: %d structural mismatch(es)", len(report.Mismatches))
+	}
+	if !*jsonOut {
+		_, _ = fmt.Fprintf(stdout, "Choreography verification passed (%d context(s), %d trace node(s))\n",
+			len(ws.Contexts), len(live.Nodes))
+	}
+	return nil
+}

@@ -1,0 +1,130 @@
+// Ordering bounded context specification matching with-event-sourcing/internal/ordering.
+context ordering {
+  aggregate Order {
+    snapshot every 3
+  }
+
+  projection order_summaries {
+    table "ordering.order_summaries"
+    delivery inline
+    operation "upsert"
+  }
+
+  contract ordering.integration.order_placed.v1 {
+    name "OrderPlaced v1"
+  }
+
+  contract ordering.integration.order_confirmed.v1 {
+    name "OrderConfirmed v1"
+  }
+
+  contract ordering.integration.order_canceled.v1 {
+    name "OrderCanceled v1"
+  }
+
+  contract ordering.integration.fulfillment_requested.v1 {
+    name "FulfillmentRequested v1"
+  }
+
+  event OrderCreated v1 frozen {
+    aggregate Order
+  }
+
+  event OrderItemAdded v1 frozen {
+    aggregate Order
+  }
+
+  event OrderPlaced v1 frozen {
+    aggregate Order
+  }
+
+  event OrderConfirmed v1 frozen {
+    aggregate Order
+  }
+
+  event OrderCanceled v1 frozen {
+    aggregate Order
+  }
+
+  event FulfillmentRequested v1 frozen {
+    aggregate Order
+  }
+
+  command CreateOrder public {
+    aggregate Order
+    rejects "already created", "empty customer id"
+    emits OrderCreated
+  }
+
+  command AddOrderItem public {
+    aggregate Order
+    rejects "not created", "already placed", "empty sku", "invalid amount"
+    emits OrderItemAdded
+  }
+
+  command PlaceOrder public {
+    aggregate Order
+    rejects "empty order", "already placed"
+    emits OrderPlaced
+  }
+
+  command ConfirmOrder {
+    aggregate Order
+    rejects "not placed", "already confirmed", "insufficient payment"
+    emits OrderConfirmed
+  }
+
+  command CancelOrder {
+    aggregate Order
+    rejects "already canceled", "already confirmed"
+    emits OrderCanceled
+  }
+
+  command RequestFulfillment {
+    aggregate Order
+    rejects "not confirmed", "already fulfillment requested"
+    emits FulfillmentRequested
+  }
+
+  on OrderCreated {
+    projects order_summaries
+  }
+
+  on OrderItemAdded {
+    projects order_summaries
+  }
+
+  on OrderPlaced {
+    projects order_summaries
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+
+  on OrderConfirmed {
+    projects order_summaries
+    publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
+    triggers FulfillmentPolicy
+  }
+
+  on OrderCanceled {
+    projects order_summaries
+    publishes ordering.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
+  }
+
+  on FulfillmentRequested {
+    projects order_summaries
+    publishes ordering.integration.fulfillment_requested.v1 via "FulfillmentRequested Outbound ACL"
+  }
+
+  policy PaymentPolicy {
+    on contract payments.integration.payment_captured.v1 via "PaymentCaptured Inbound ACL" {
+      dispatches ConfirmOrder
+    }
+    on contract payments.integration.payment_declined.v1 via "PaymentDeclined Inbound ACL" {
+      dispatches CancelOrder
+    }
+  }
+
+  policy FulfillmentPolicy {
+    dispatches RequestFulfillment
+  }
+}

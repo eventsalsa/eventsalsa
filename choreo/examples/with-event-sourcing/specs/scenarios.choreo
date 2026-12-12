@@ -1,0 +1,33 @@
+// Cross-context behavioral scenarios verified against live choreography-trace.json.
+scenario "happy-order" {
+  flow ordering.CreateOrder -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.AddOrderItem -> succeeded {
+    reaches ordering.OrderItemAdded
+  }
+  flow ordering.PlaceOrder -> succeeded {
+    reaches ordering.OrderPlaced, payments.PaymentCaptured, ordering.OrderConfirmed, ordering.FulfillmentRequested
+    publishes ordering.integration.fulfillment_requested.v1
+  }
+}
+
+scenario "declined-payment" {
+  flow ordering.CreateOrder -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.AddOrderItem -> succeeded {
+    reaches ordering.OrderItemAdded
+  }
+  flow ordering.PlaceOrder -> succeeded {
+    reaches ordering.OrderPlaced, payments.PaymentDeclined, ordering.OrderCanceled
+    publishes ordering.integration.order_canceled.v1
+  }
+}
+
+scenario "empty-order-rejected" {
+  flow ordering.CreateOrder -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.PlaceOrder -> rejected
+}

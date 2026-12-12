@@ -1,0 +1,1100 @@
+package spec
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"eventsalsa.dev/choreo"
+)
+
+const maxParseDiagnostics = 256
+
+type parser struct {
+	file   string
+	tokens []token
+	diags  []Diagnostic
+	pos    int
+}
+
+func (p *parser) ensureProgress(prev int) {
+	if p.pos <= prev && !p.atEnd() {
+		p.advance()
+	}
+}
+
+// ParseFile parses one .choreo source buffer with error recovery and returns the partial AST plus diagnostics.
+func ParseFile(path string, src []byte) (*File, []Diagnostic) {
+	tokens, comments, lexDiags := tokenize(path, src)
+	p := &parser{
+		file:   path,
+		tokens: tokens,
+		diags:  lexDiags,
+	}
+	f := &File{
+		Path:     path,
+		Comments: comments,
+	}
+
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.atEnd() {
+			break
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "context":
+			if ctxDecl := p.parseContext(); ctxDecl != nil {
+				f.Contexts = append(f.Contexts, ctxDecl)
+			}
+		case tok.kind == tokIdent && tok.lexeme == "scenario":
+			if scDecl := p.parseScenario(); scDecl != nil {
+				f.Scenarios = append(f.Scenarios, scDecl)
+			}
+		default:
+			p.errorAt(tok.span, "unexpected top-level token %q (expected context or scenario)", tok.lexeme)
+			p.syncTopLevel()
+		}
+		p.ensureProgress(prev)
+	}
+
+	return f, p.diags
+}
+
+func (p *parser) atEnd() bool {
+	return p.pos >= len(p.tokens) || p.tokens[p.pos].kind == tokEOF
+}
+
+func (p *parser) peek() token {
+	if p.pos >= len(p.tokens) {
+		return p.tokens[len(p.tokens)-1]
+	}
+	return p.tokens[p.pos]
+}
+
+func (p *parser) advance() token {
+	tok := p.peek()
+	if !p.atEnd() {
+		p.pos++
+	}
+	return tok
+}
+
+func (p *parser) skipSemi() {
+	for p.peek().kind == tokSemi {
+		p.advance()
+	}
+}
+
+func (p *parser) errorAt(sp Span, format string, args ...any) {
+	if len(p.diags) >= maxParseDiagnostics {
+		return
+	}
+	p.diags = append(p.diags, Diagnostic{
+		Code:     "CHOREO001",
+		Severity: SeverityError,
+		Message:  fmt.Sprintf(format, args...),
+		Span:     sp,
+	})
+}
+
+func (p *parser) syncTopLevel() {
+	for !p.atEnd() {
+		tok := p.peek()
+		if tok.kind == tokIdent && (tok.lexeme == "context" || tok.lexeme == "scenario") {
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *parser) syncInBlock() {
+	depth := 0
+	for !p.atEnd() {
+		tok := p.peek()
+		switch tok.kind {
+		case tokLBrace:
+			depth++
+			p.advance()
+		case tokRBrace:
+			if depth == 0 {
+				return
+			}
+			depth--
+			p.advance()
+		case tokSemi:
+			if depth == 0 {
+				p.advance()
+				return
+			}
+			p.advance()
+		case tokIdent:
+			if depth == 0 && isContextStmtKeyword(tok.lexeme) {
+				return
+			}
+			p.advance()
+		default:
+			p.advance()
+		}
+	}
+}
+
+func isContextStmtKeyword(kw string) bool {
+	switch kw {
+	case "aggregate", "projection", "contract", "event", "command", "on", "policy", "context", "scenario":
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *parser) expectIdent(what string) (token, bool) {
+	tok := p.peek()
+	if tok.kind != tokIdent {
+		p.errorAt(tok.span, "expected %s, got %q", what, tok.lexeme)
+		return token{}, false
+	}
+	return p.advance(), true
+}
+
+func (p *parser) expectString(what string) (token, bool) {
+	tok := p.peek()
+	if tok.kind != tokString {
+		p.errorAt(tok.span, "expected string %s, got %q", what, tok.lexeme)
+		return token{}, false
+	}
+	return p.advance(), true
+}
+
+func (p *parser) expectKind(kind tokenKind, lex string) (token, bool) {
+	tok := p.peek()
+	if tok.kind != kind {
+		p.errorAt(tok.span, "expected %q, got %q", lex, tok.lexeme)
+		return token{}, false
+	}
+	return p.advance(), true
+}
+
+func (p *parser) expectKeyword(kw string) bool {
+	tok := p.peek()
+	if tok.kind != tokIdent || tok.lexeme != kw {
+		p.errorAt(tok.span, "expected keyword %q, got %q", kw, tok.lexeme)
+		return false
+	}
+	p.advance()
+	return true
+}
+
+func (p *parser) parseContext() *ContextDecl {
+	startTok := p.advance() // "context"
+	nameTok, ok := p.expectIdent("context name")
+	if !ok {
+		p.syncTopLevel()
+		return nil
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncTopLevel()
+		return nil
+	}
+
+	ctx := &ContextDecl{
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+	}
+
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		tok := p.peek()
+		if tok.kind == tokRBrace {
+			endTok := p.advance()
+			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return ctx
+		}
+		if tok.kind == tokIdent && (tok.lexeme == "context" || tok.lexeme == "scenario") {
+			p.errorAt(tok.span, "unterminated context %q (missing '}')", ctx.Name)
+			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: tok.span.Start}
+			return ctx
+		}
+		if tok.kind != tokIdent {
+			p.errorAt(tok.span, "unexpected token %q inside context %q", tok.lexeme, ctx.Name)
+			p.advance()
+			continue
+		}
+		p.parseContextMember(ctx)
+		p.ensureProgress(prev)
+	}
+
+	p.errorAt(p.peek().span, "unterminated context %q (missing '}')", ctx.Name)
+	ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return ctx
+}
+
+func (p *parser) parseContextMember(ctx *ContextDecl) {
+	switch p.peek().lexeme {
+	case "aggregate":
+		if agg := p.parseAggregate(ctx.Name); agg != nil {
+			ctx.Aggregates = append(ctx.Aggregates, agg)
+		}
+	case "projection":
+		if proj := p.parseProjection(ctx.Name); proj != nil {
+			ctx.Projections = append(ctx.Projections, proj)
+		}
+	case "contract":
+		if ct := p.parseContract(ctx.Name); ct != nil {
+			ctx.Contracts = append(ctx.Contracts, ct)
+		}
+	case "event":
+		if ev := p.parseEvent(ctx.Name); ev != nil {
+			ctx.Events = append(ctx.Events, ev)
+		}
+	case "command":
+		if cmd := p.parseCommand(ctx.Name); cmd != nil {
+			ctx.Commands = append(ctx.Commands, cmd)
+		}
+	case "on":
+		if rx := p.parseReaction(ctx.Name); rx != nil {
+			ctx.Reactions = append(ctx.Reactions, rx)
+		}
+	case "policy":
+		if pol := p.parsePolicy(ctx.Name); pol != nil {
+			ctx.Policies = append(ctx.Policies, pol)
+		}
+	default:
+		tok := p.peek()
+		p.errorAt(tok.span, "unexpected statement %q inside context %q", tok.lexeme, ctx.Name)
+		p.syncInBlock()
+	}
+}
+
+func (p *parser) parseAggregate(ctxName string) *AggregateDecl {
+	startTok := p.advance() // "aggregate"
+	nameTok, ok := p.expectIdent("aggregate name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	agg := &AggregateDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+	if p.peek().kind != tokLBrace {
+		return agg
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			agg.Span.End = endTok.span.End
+			return agg
+		}
+		p.parseAggregateProperty(agg)
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated aggregate %q", agg.Name)
+	return agg
+}
+
+func (p *parser) parseAggregateProperty(agg *AggregateDecl) {
+	tok := p.peek()
+	if tok.kind != tokIdent {
+		p.errorAt(tok.span, "unexpected token %q in aggregate %q", tok.lexeme, agg.Name)
+		p.advance()
+		return
+	}
+	switch tok.lexeme {
+	case "snapshot":
+		p.advance()
+		if p.peek().kind == tokIdent && p.peek().lexeme == "every" {
+			p.advance()
+		}
+		if numTok, ok := p.expectKind(tokInt, "snapshot interval"); ok {
+			n, err := strconv.Atoi(numTok.literal)
+			if err != nil || n <= 0 {
+				p.errorAt(numTok.span, "snapshot interval must be positive, got %q", numTok.literal)
+			} else {
+				agg.SnapshotEvery = n
+			}
+		}
+	case "partition":
+		p.advance()
+		if partTok, ok := p.expectIdent("partition cadence"); ok {
+			agg.Partition = partTok.lexeme
+		}
+	case "crypto_shred":
+		p.advance()
+		if fieldTok, ok := p.expectIdent("crypto_shred field name"); ok {
+			agg.CryptoShredField = fieldTok.lexeme
+		}
+	default:
+		p.errorAt(tok.span, "unexpected aggregate property %q", tok.lexeme)
+		p.advance()
+	}
+}
+
+func (p *parser) parseProjection(ctxName string) *ProjectionDecl {
+	startTok := p.advance() // "projection"
+	nameTok, ok := p.expectIdent("projection name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	proj := &ProjectionDecl{
+		Context:   ctxName,
+		Name:      nameTok.lexeme,
+		NameSpan:  nameTok.span,
+		Table:     ctxName + "." + nameTok.lexeme,
+		Delivery:  "inline",
+		Operation: "upsert",
+		Span:      Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+	if p.peek().kind != tokLBrace {
+		return proj
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			proj.Span.End = endTok.span.End
+			return proj
+		}
+		p.parseProjectionProperty(proj)
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated projection %q", proj.Name)
+	return proj
+}
+
+func (p *parser) parseProjectionProperty(proj *ProjectionDecl) {
+	tok := p.peek()
+	if tok.kind != tokIdent {
+		p.errorAt(tok.span, "unexpected token %q in projection %q", tok.lexeme, proj.Name)
+		p.advance()
+		return
+	}
+	switch tok.lexeme {
+	case "table":
+		p.advance()
+		if ref, ok := p.parseStringOrDotted("table name"); ok {
+			proj.Table = ref.ID
+		}
+	case "delivery":
+		p.advance()
+		if delTok, ok := p.expectIdent("delivery mode (inline or async)"); ok {
+			if delTok.lexeme != "inline" && delTok.lexeme != "async" {
+				p.errorAt(delTok.span, "delivery must be inline or async, got %q", delTok.lexeme)
+			} else {
+				proj.Delivery = delTok.lexeme
+			}
+		}
+	case "operation":
+		p.advance()
+		if opTok, ok := p.expectString("operation"); ok {
+			proj.Operation = opTok.literal
+		}
+	default:
+		p.errorAt(tok.span, "unexpected projection property %q", tok.lexeme)
+		p.advance()
+	}
+}
+
+func (p *parser) parseContract(ctxName string) *ContractDecl {
+	startTok := p.advance() // "contract"
+	ref, ok := p.parseContractRef()
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	ct := &ContractDecl{
+		Context:     ctxName,
+		ID:          ref.ID,
+		NameSpan:    ref.Span,
+		DisplayName: defaultContractDisplayName(ref.ID),
+		Span:        Span{File: p.file, Start: startTok.span.Start, End: ref.Span.End},
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "deprecated" {
+		tok := p.advance()
+		ct.Deprecated = true
+		ct.Span.End = tok.span.End
+	}
+	if p.peek().kind != tokLBrace {
+		return ct
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			ct.Span.End = endTok.span.End
+			return ct
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "name":
+			p.advance()
+			if nameTok, ok := p.expectString("contract display name"); ok {
+				ct.DisplayName = nameTok.literal
+			}
+		case tok.kind == tokIdent && tok.lexeme == "deprecated":
+			p.advance()
+			ct.Deprecated = true
+		case tok.kind == tokIdent && tok.lexeme == "fields":
+			p.advance()
+			ct.Fields = append(ct.Fields, p.parseFieldsBlock()...)
+		default:
+			p.errorAt(tok.span, "unexpected contract property %q", tok.lexeme)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated contract %q", ct.ID)
+	return ct
+}
+
+func (p *parser) parseEvent(ctxName string) *EventDecl {
+	startTok := p.advance() // "event"
+	nameTok, ok := p.expectIdent("event name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	ev := &EventDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Version:  1,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+
+	p.parseEventModifiers(ev)
+	if p.peek().kind != tokLBrace {
+		return ev
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			ev.Span.End = endTok.span.End
+			return ev
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "aggregate":
+			p.advance()
+			if aggTok, ok := p.expectIdent("aggregate name"); ok {
+				ev.Aggregate = IdentRef{Name: aggTok.lexeme, Span: aggTok.span}
+			}
+		case tok.kind == tokIdent && tok.lexeme == "frozen":
+			p.advance()
+			ev.Frozen = true
+		case tok.kind == tokIdent && tok.lexeme == "upcasts":
+			p.advance()
+			if ver, endPos, ok := p.parseVersion(); ok {
+				ev.UpcastsVersion = ver
+				ev.Span.End = endPos
+			}
+		case tok.kind == tokIdent && tok.lexeme == "fields":
+			p.advance()
+			ev.Fields = append(ev.Fields, p.parseFieldsBlock()...)
+		default:
+			p.errorAt(tok.span, "unexpected event property %q", tok.lexeme)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated event %q", ev.Name)
+	return ev
+}
+
+func (p *parser) parseEventModifiers(ev *EventDecl) {
+	for p.peek().kind == tokIdent {
+		lex := p.peek().lexeme
+		if ver, ok := parseVersionLexeme(lex); ok {
+			tok := p.advance()
+			ev.Version = ver
+			ev.Span.End = tok.span.End
+			continue
+		}
+		if lex == "frozen" {
+			tok := p.advance()
+			ev.Frozen = true
+			ev.Span.End = tok.span.End
+			continue
+		}
+		if lex == "upcasts" {
+			p.advance()
+			if ver, endPos, ok := p.parseVersion(); ok {
+				ev.UpcastsVersion = ver
+				ev.Span.End = endPos
+			}
+			continue
+		}
+		break
+	}
+}
+
+func (p *parser) parseCommand(ctxName string) *CommandDecl {
+	startTok := p.advance() // "command"
+	nameTok, ok := p.expectIdent("command name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	cmd := &CommandDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "public" {
+		tok := p.advance()
+		cmd.Public = true
+		cmd.Span.End = tok.span.End
+	}
+	if p.peek().kind != tokLBrace {
+		return cmd
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			cmd.Span.End = endTok.span.End
+			return cmd
+		}
+		p.parseCommandProperty(cmd)
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated command %q", cmd.Name)
+	return cmd
+}
+
+func (p *parser) parseCommandProperty(cmd *CommandDecl) {
+	tok := p.peek()
+	if tok.kind != tokIdent {
+		p.errorAt(tok.span, "unexpected token %q in command %q", tok.lexeme, cmd.Name)
+		p.advance()
+		return
+	}
+	switch tok.lexeme {
+	case "public":
+		p.advance()
+		cmd.Public = true
+	case "aggregate":
+		p.advance()
+		if aggTok, ok := p.expectIdent("aggregate name"); ok {
+			cmd.Aggregate = IdentRef{Name: aggTok.lexeme, Span: aggTok.span}
+		}
+	case "rejects":
+		p.advance()
+		cmd.Rejects = append(cmd.Rejects, p.parseStringList()...)
+	case "emits":
+		p.advance()
+		cmd.Emits = append(cmd.Emits, p.parseIdentList()...)
+	default:
+		p.errorAt(tok.span, "unexpected command property %q", tok.lexeme)
+		p.advance()
+	}
+}
+
+func (p *parser) parseReaction(ctxName string) *ReactionDecl {
+	startTok := p.advance() // "on"
+	evTok, ok := p.expectIdent("event name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncInBlock()
+		return nil
+	}
+	rx := &ReactionDecl{
+		Context: ctxName,
+		Event:   IdentRef{Name: evTok.lexeme, Span: evTok.span},
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			rx.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return rx
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "projects":
+			p.advance()
+			rx.Projects = append(rx.Projects, p.parseIdentList()...)
+		case tok.kind == tokIdent && tok.lexeme == "publishes":
+			p.advance()
+			if rule, ok := p.parsePublishRule(); ok {
+				rx.Publishes = append(rx.Publishes, rule)
+			}
+		case tok.kind == tokIdent && tok.lexeme == "triggers":
+			p.advance()
+			rx.Triggers = append(rx.Triggers, p.parseIdentList()...)
+		default:
+			p.errorAt(tok.span, "unexpected reaction statement %q", tok.lexeme)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated reaction on %q", rx.Event.Name)
+	rx.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return rx
+}
+
+func (p *parser) parsePublishRule() (PublishRule, bool) {
+	ref, ok := p.parseContractRef()
+	if !ok {
+		return PublishRule{}, false
+	}
+	rule := PublishRule{
+		Contract: ref,
+		Span:     ref.Span,
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+		p.advance()
+		if aclTok, ok := p.expectString("outbound ACL name"); ok {
+			rule.ViaACL = aclTok.literal
+			rule.Span.End = aclTok.span.End
+		}
+	}
+	return rule, true
+}
+
+func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
+	startTok := p.advance() // "policy"
+	nameTok, ok := p.expectIdent("policy name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncInBlock()
+		return nil
+	}
+	pol := &PolicyDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			pol.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return pol
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "dispatches":
+			p.advance()
+			pol.Dispatches = append(pol.Dispatches, p.parseIdentList()...)
+		case tok.kind == tokIdent && tok.lexeme == "on":
+			if cr, ok := p.parsePolicyContractRule(); ok {
+				pol.ContractRules = append(pol.ContractRules, cr)
+			}
+		default:
+			p.errorAt(tok.span, "unexpected statement %q inside policy %q", tok.lexeme, pol.Name)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated policy %q", pol.Name)
+	pol.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return pol
+}
+
+func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {
+	startTok := p.advance() // "on"
+	if !p.expectKeyword("contract") {
+		p.syncInBlock()
+		return PolicyContractRule{}, false
+	}
+	ref, ok := p.parseContractRef()
+	if !ok {
+		p.syncInBlock()
+		return PolicyContractRule{}, false
+	}
+	rule := PolicyContractRule{
+		Contract: ref,
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+		p.advance()
+		if aclTok, ok := p.expectString("inbound ACL name"); ok {
+			rule.ViaACL = aclTok.literal
+		}
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		return PolicyContractRule{}, false
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			rule.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return rule, true
+		}
+		if p.peek().kind == tokIdent && p.peek().lexeme == "dispatches" {
+			p.advance()
+			rule.Dispatches = append(rule.Dispatches, p.parseIdentList()...)
+		} else {
+			tok := p.peek()
+			p.errorAt(tok.span, "unexpected token %q in contract rule (expected dispatches)", tok.lexeme)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated contract subscription rule")
+	rule.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return rule, true
+}
+
+func (p *parser) parseScenario() *ScenarioDecl {
+	startTok := p.advance() // "scenario"
+	keyTok, ok := p.expectString("scenario flow key")
+	if !ok {
+		p.syncTopLevel()
+		return nil
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncTopLevel()
+		return nil
+	}
+	sc := &ScenarioDecl{
+		FlowKey:  keyTok.literal,
+		NameSpan: keyTok.span,
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			sc.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return sc
+		}
+		if p.peek().kind == tokIdent && p.peek().lexeme == "flow" {
+			if fl := p.parseScenarioFlow(); fl != nil {
+				sc.Flows = append(sc.Flows, fl)
+			}
+		} else {
+			tok := p.peek()
+			p.errorAt(tok.span, "unexpected token %q inside scenario %q (expected flow)", tok.lexeme, sc.FlowKey)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated scenario %q", sc.FlowKey)
+	sc.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return sc
+}
+
+func (p *parser) parseScenarioFlow() *ScenarioFlow {
+	startTok := p.advance() // "flow"
+	cmdRef, ok := p.parseQualifiedRef("scenario root command (<context>.<Command>)")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	fl := &ScenarioFlow{
+		Context: cmdRef.Context,
+		Command: cmdRef,
+		Outcome: choreo.OutcomeSucceeded,
+		Span:    Span{File: p.file, Start: startTok.span.Start, End: cmdRef.Span.End},
+	}
+	if p.peek().kind == tokArrow {
+		p.advance()
+		outTok, ok := p.expectIdent("flow outcome (succeeded or rejected)")
+		if ok {
+			switch choreo.Outcome(outTok.lexeme) {
+			case choreo.OutcomeSucceeded, choreo.OutcomeRejected:
+				fl.Outcome = choreo.Outcome(outTok.lexeme)
+				fl.Span.End = outTok.span.End
+			default:
+				p.errorAt(outTok.span, "flow outcome must be succeeded or rejected, got %q", outTok.lexeme)
+			}
+		}
+	}
+	if p.peek().kind != tokLBrace {
+		return fl
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			fl.Span.End = endTok.span.End
+			return fl
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "reaches":
+			p.advance()
+			fl.Reaches = append(fl.Reaches, p.parseQualifiedRefList()...)
+		case tok.kind == tokIdent && tok.lexeme == "publishes":
+			p.advance()
+			fl.Publishes = append(fl.Publishes, p.parseContractRefList()...)
+		default:
+			p.errorAt(tok.span, "unexpected token %q in scenario flow", tok.lexeme)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated flow block in scenario")
+	return fl
+}
+
+func (p *parser) parseFieldsBlock() []FieldDecl {
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		return nil
+	}
+	var fields []FieldDecl
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			p.advance()
+			return fields
+		}
+		nameTok, ok := p.expectIdent("field name")
+		if !ok {
+			p.advance()
+			continue
+		}
+		if _, colOK := p.expectKind(tokColon, ":"); !colOK {
+			p.ensureProgress(prev)
+			continue
+		}
+		typeTok, ok := p.expectIdent("field type")
+		if !ok {
+			p.ensureProgress(prev)
+			continue
+		}
+		fd := FieldDecl{
+			Name:     nameTok.lexeme,
+			NameSpan: nameTok.span,
+			Type:     typeTok.lexeme,
+			Span:     Span{File: p.file, Start: nameTok.span.Start, End: typeTok.span.End},
+		}
+		for p.peek().kind == tokAt {
+			p.advance()
+			attrTok, ok := p.expectIdent("field attribute (@pii or @blind_index)")
+			if !ok {
+				break
+			}
+			fd.Span.End = attrTok.span.End
+			switch attrTok.lexeme {
+			case "pii":
+				fd.PII = true
+			case "blind_index":
+				fd.BlindIndex = true
+			default:
+				p.errorAt(attrTok.span, "unknown field attribute @%s", attrTok.lexeme)
+			}
+		}
+		fields = append(fields, fd)
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated fields block")
+	return fields
+}
+
+func (p *parser) parseStringOrDotted(what string) (ContractRef, bool) {
+	if p.peek().kind == tokString {
+		tok := p.advance()
+		return ContractRef{ID: tok.literal, Span: tok.span}, true
+	}
+	return p.parseDottedIdent(what)
+}
+
+func (p *parser) parseContractRef() (ContractRef, bool) {
+	return p.parseStringOrDotted("contract identifier")
+}
+
+func (p *parser) parseDottedIdent(what string) (ContractRef, bool) {
+	first, ok := p.expectIdent(what)
+	if !ok {
+		return ContractRef{}, false
+	}
+	parts := []string{first.lexeme}
+	end := first.span.End
+	for p.peek().kind == tokDot {
+		p.advance()
+		seg, ok := p.expectIdent("identifier segment after '.'")
+		if !ok {
+			break
+		}
+		parts = append(parts, seg.lexeme)
+		end = seg.span.End
+	}
+	return ContractRef{
+		ID:   strings.Join(parts, "."),
+		Span: Span{File: p.file, Start: first.span.Start, End: end},
+	}, true
+}
+
+func (p *parser) parseQualifiedRef(what string) (QualifiedRef, bool) {
+	ctxTok, ok := p.expectIdent(what)
+	if !ok {
+		return QualifiedRef{}, false
+	}
+	if _, dotOK := p.expectKind(tokDot, "."); !dotOK {
+		return QualifiedRef{}, false
+	}
+	nameTok, ok := p.expectIdent("symbol name after '.'")
+	if !ok {
+		return QualifiedRef{}, false
+	}
+	return QualifiedRef{
+		Context: ctxTok.lexeme,
+		Name:    nameTok.lexeme,
+		Span:    Span{File: p.file, Start: ctxTok.span.Start, End: nameTok.span.End},
+	}, true
+}
+
+func (p *parser) parseIdentList() []IdentRef {
+	var out []IdentRef
+	first, ok := p.expectIdent("identifier")
+	if !ok {
+		return out
+	}
+	out = append(out, IdentRef{Name: first.lexeme, Span: first.span})
+	for p.peek().kind == tokComma {
+		p.advance()
+		next, ok := p.expectIdent("identifier after ','")
+		if !ok {
+			break
+		}
+		out = append(out, IdentRef{Name: next.lexeme, Span: next.span})
+	}
+	return out
+}
+
+func (p *parser) parseStringList() []string {
+	var out []string
+	first, ok := p.expectString("reason")
+	if !ok {
+		return out
+	}
+	out = append(out, first.literal)
+	for p.peek().kind == tokComma {
+		p.advance()
+		next, ok := p.expectString("reason after ','")
+		if !ok {
+			break
+		}
+		out = append(out, next.literal)
+	}
+	return out
+}
+
+func (p *parser) parseQualifiedRefList() []QualifiedRef {
+	var out []QualifiedRef
+	first, ok := p.parseQualifiedRef("qualified reference (<context>.<Symbol>)")
+	if !ok {
+		return out
+	}
+	out = append(out, first)
+	for p.peek().kind == tokComma {
+		p.advance()
+		next, ok := p.parseQualifiedRef("qualified reference after ','")
+		if !ok {
+			break
+		}
+		out = append(out, next)
+	}
+	return out
+}
+
+func (p *parser) parseContractRefList() []ContractRef {
+	var out []ContractRef
+	first, ok := p.parseContractRef()
+	if !ok {
+		return out
+	}
+	out = append(out, first)
+	for p.peek().kind == tokComma {
+		p.advance()
+		next, ok := p.parseContractRef()
+		if !ok {
+			break
+		}
+		out = append(out, next)
+	}
+	return out
+}
+
+func (p *parser) parseVersion() (int, Position, bool) {
+	tok := p.peek()
+	if tok.kind == tokIdent {
+		if ver, ok := parseVersionLexeme(tok.lexeme); ok {
+			p.advance()
+			return ver, tok.span.End, true
+		}
+	}
+	if tok.kind == tokInt {
+		p.advance()
+		ver, err := strconv.Atoi(tok.literal)
+		if err == nil && ver > 0 {
+			return ver, tok.span.End, true
+		}
+	}
+	p.errorAt(tok.span, "expected version (e.g. v1), got %q", tok.lexeme)
+	return 0, Position{}, false
+}
+
+func parseVersionLexeme(lex string) (int, bool) {
+	if len(lex) < 2 || lex[0] != 'v' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(lex[1:])
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func defaultContractDisplayName(contractID string) string {
+	parts := strings.Split(contractID, ".")
+	if len(parts) == 0 {
+		return contractID
+	}
+	if len(parts) >= 2 && strings.HasPrefix(parts[len(parts)-1], "v") {
+		base := toPascal(parts[len(parts)-2])
+		return base + " " + parts[len(parts)-1]
+	}
+	return toPascal(parts[len(parts)-1])
+}
+
+func toPascal(snake string) string {
+	segments := strings.Split(snake, "_")
+	var sb strings.Builder
+	for _, seg := range segments {
+		if seg == "" {
+			continue
+		}
+		sb.WriteString(strings.ToUpper(seg[:1]))
+		if len(seg) > 1 {
+			sb.WriteString(seg[1:])
+		}
+	}
+	if sb.Len() == 0 {
+		return snake
+	}
+	return sb.String()
+}

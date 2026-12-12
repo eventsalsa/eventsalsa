@@ -1,0 +1,40 @@
+// Payments bounded context specification matching with-event-sourcing/internal/payments.
+context payments {
+  aggregate Payment
+
+  contract payments.integration.payment_captured.v1 {
+    name "PaymentCaptured v1"
+  }
+
+  contract payments.integration.payment_declined.v1 {
+    name "PaymentDeclined v1"
+  }
+
+  event PaymentCaptured v1 frozen {
+    aggregate Payment
+  }
+
+  event PaymentDeclined v1 frozen {
+    aggregate Payment
+  }
+
+  command CollectPayment {
+    aggregate Payment
+    rejects "already processed", "empty customer id", "invalid amount"
+    emits PaymentCaptured, PaymentDeclined
+  }
+
+  on PaymentCaptured {
+    publishes payments.integration.payment_captured.v1 via "PaymentCaptured Outbound ACL"
+  }
+
+  on PaymentDeclined {
+    publishes payments.integration.payment_declined.v1 via "PaymentDeclined Outbound ACL"
+  }
+
+  policy CollectionPolicy {
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" {
+      dispatches CollectPayment
+    }
+  }
+}
