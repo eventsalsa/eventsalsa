@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
+	"eventsalsa.dev/choreo/lsp"
 	"eventsalsa.dev/choreo/viewer"
 )
 
@@ -26,7 +28,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify)")
+		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify, lsp)")
 	}
 	switch args[0] {
 	case "compile":
@@ -43,19 +45,33 @@ func run(args []string, stdout io.Writer) error {
 		return runLint(args[1:], stdout)
 	case "verify":
 		return runVerify(args[1:], stdout)
+	case "lsp":
+		return runLSP(args[1:], os.Stdin, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
 		return fmt.Errorf(
-			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, or verify)",
+			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, verify, or lsp)",
 			args[0],
 		)
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp> [flags]")
+}
+
+func runLSP(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("lsp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo lsp: unexpected arguments %v", fs.Args())
+	}
+	return lsp.NewServer(stdin, stdout).Run(context.Background())
 }
 
 func runCompile(args []string, stdout io.Writer) error {

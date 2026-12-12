@@ -1,0 +1,18 @@
+id = "eventsalsa-choreo"
+name = "Eventsalsa Choreo"
+version = "0.1.0"
+schema_version = 1
+authors = ["Eventsalsa Contributors"]
+description = "Event Storming .choreo DSL syntax support and pure-stdlib Language Server for Eventsalsa"
+repository = "https://github.com/eventsalsa/eventsalsa"
+languages = ["languages/choreo"]
+
+[grammars.choreo]
+repository = "https://github.com/eventsalsa/eventsalsa"
+rev = "main"
+path = "choreo/editors/tree-sitter-choreo"
+
+[language_servers.choreo-lsp]
+name = "Choreo LSP"
+languages = ["Choreo"]
+language_ids = { Choreo = "choreo" }
