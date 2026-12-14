@@ -350,4 +350,57 @@ context ordering {
 			t.Fatalf("expected CHOREO007 cycle through reactor, got %+v", cycleDiags)
 		}
 	})
+
+	t.Run("frozen_event_optional_nullable_and_collection_drift", func(t *testing.T) {
+		t.Parallel()
+
+		clean := parseWorkspace(t, map[string]string{
+			"clean.choreo": `/* clean spec */
+context ordering {
+  aggregate Order
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      order_id: uuid
+      tags: []string
+      codes: list<int64>
+      items: array<string>
+      note: string?
+      promo: optional<string>
+      nick: string @optional
+      deleted_at: timestamp @nullable
+    }
+  }
+  command PlaceOrder public {
+    aggregate Order
+    emits OrderPlaced
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
+			t.Fatalf("expected 0 diagnostics for identical collection/optional frozen spec, got %+v", diags)
+		}
+
+		assertFrozenDrift := func(name, baseFields, headFields string) {
+			t.Helper()
+			base := parseWorkspace(t, map[string]string{
+				"base.choreo": "context ordering {\n  event OrderPlaced v1 frozen {\n    fields {\n" + baseFields + "\n    }\n  }\n}\n",
+			})
+			head := parseWorkspace(t, map[string]string{
+				"head.choreo": "context ordering {\n  event OrderPlaced v1 frozen {\n    fields {\n" + headFields + "\n    }\n  }\n}\n",
+			})
+			diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+			if !hasCode(diags, "CHOREO006") {
+				t.Fatalf("%s: expected CHOREO006, got %+v", name, diags)
+			}
+		}
+
+		assertFrozenDrift("optional_attr_added", "      note: string", "      note: string @optional")
+		assertFrozenDrift("nullable_attr_added", "      note: string", "      note: string @nullable")
+		assertFrozenDrift("optional_attr_removed", "      note: string @optional", "      note: string")
+		assertFrozenDrift("nullable_attr_removed", "      note: string @nullable", "      note: string")
+		assertFrozenDrift("optional_suffix_changed", "      note: string", "      note: string?")
+		assertFrozenDrift("collection_wrapper_changed", "      tags: []string", "      tags: list<string>")
+	})
 }

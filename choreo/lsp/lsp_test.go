@@ -866,3 +866,200 @@ func TestLSP_ScopesMonorepoServicesAndSkipsDuplicates(t *testing.T) {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_SemanticTokensCollectionOptionalAttributesAndHover(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	src := `/* Ordering context */
+context ordering {
+  aggregate Order {
+    crypto_shred customer_email
+  }
+  contract ordering.integration.order_placed.v1 {
+    fields {
+      /* 😀 */ tags: []string
+      codes: list<int64>
+      items: array<string>
+      note: string?
+      promo: optional<[]string>
+      nested: list<optional<string>>
+      nick: string @optional
+      deleted_at: timestamp @nullable // @pii
+      a: string; b: list<int64> @optional
+    }
+  }
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      customer_email: string @pii @optional
+      tags: []uuid
+      note: optional<string> @nullable
+    }
+  }
+  command PlaceOrder public {
+    aggregate Order
+    emits OrderPlaced
+  }
+}
+`
+	if err := os.WriteFile(specPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write %s: %v", specPath, err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	var initRes lsp.InitializeResult
+	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	legend := initRes.Capabilities.SemanticTokensProvider.Legend
+	client.notify("initialized", map[string]any{})
+
+	tokResp := client.call(2, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+	})
+	var sem lsp.SemanticTokens
+	if err := json.Unmarshal(tokResp.Result, &sem); err != nil {
+		t.Fatalf("unmarshal tokens: %v", err)
+	}
+
+	// Decode using UTF-16 code units accurately for lines with emoji.
+	var decoded []decodedSemToken
+	lines := strings.Split(src, "\n")
+	var curLine, curCol uint32
+	for i := 0; i+4 < len(sem.Data); i += 5 {
+		dLine, dCol, length, tIdx, modBits := sem.Data[i], sem.Data[i+1], sem.Data[i+2], sem.Data[i+3], sem.Data[i+4]
+		if dLine > 0 {
+			curLine += dLine
+			curCol = dCol
+		} else {
+			curCol += dCol
+		}
+		tokType := legend.TokenTypes[tIdx]
+		var mods []string
+		for bit, name := range legend.TokenModifiers {
+			if modBits&(1<<uint(bit)) != 0 {
+				mods = append(mods, name)
+			}
+		}
+		// Convert UTF-16 offset/length back to string.
+		u16 := 0
+		var textBuf strings.Builder
+		for _, r := range lines[curLine] {
+			rw := 1
+			if r > 0xFFFF {
+				rw = 2
+			}
+			if u16 >= int(curCol) && u16 < int(curCol+length) {
+				textBuf.WriteRune(r)
+			}
+			u16 += rw
+		}
+		decoded = append(decoded, decodedSemToken{
+			line:    int(curLine),
+			col:     int(curCol),
+			length:  int(length),
+			tokType: tokType,
+			mods:    mods,
+			text:    textBuf.String(),
+		})
+	}
+
+	hasTok := func(line int, text, tokType string) bool {
+		for _, tk := range decoded {
+			if tk.line == line && tk.text == text && tk.tokType == tokType {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !hasTok(7, "tags", "property") || !hasTok(7, "string", "type") {
+		t.Fatalf("expected UTF-16 aligned tags/string tokens on line 7, got %+v", decoded)
+	}
+	if !hasTok(8, "list", "type") || !hasTok(8, "int64", "type") {
+		t.Fatalf("expected list/int64 tokens on line 8, got %+v", decoded)
+	}
+	if !hasTok(9, "array", "type") || !hasTok(9, "string", "type") {
+		t.Fatalf("expected array/string tokens on line 9, got %+v", decoded)
+	}
+	if !hasTok(10, "string", "type") {
+		t.Fatalf("expected string token for string? on line 10, got %+v", decoded)
+	}
+	if !hasTok(11, "optional", "type") || !hasTok(11, "string", "type") {
+		t.Fatalf("expected optional/string tokens on line 11, got %+v", decoded)
+	}
+	if !hasTok(12, "list", "type") || !hasTok(12, "optional", "type") || !hasTok(12, "string", "type") {
+		t.Fatalf("expected nested list/optional/string tokens on line 12, got %+v", decoded)
+	}
+	if !hasTok(13, "@optional", "decorator") {
+		t.Fatalf("expected @optional decorator token on line 13, got %+v", decoded)
+	}
+	if !hasTok(14, "timestamp", "type") || !hasTok(14, "@nullable", "decorator") || hasTok(14, "@pii", "decorator") {
+		t.Fatalf("expected @nullable without comment @pii on line 14, got %+v", decoded)
+	}
+	if !hasTok(15, "a", "property") || !hasTok(15, "string", "type") ||
+		!hasTok(15, "b", "property") || !hasTok(15, "list", "type") ||
+		!hasTok(15, "int64", "type") || !hasTok(15, "@optional", "decorator") {
+		t.Fatalf("expected clean tokens for two fields on line 15, got %+v", decoded)
+	}
+
+	// Hover on OrderPlaced shows collection/optional field summaries.
+	hoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+		Position:     lsp.Position{Line: 18, Character: 10},
+	})
+	var hv lsp.Hover
+	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
+		t.Fatalf("unmarshal hover: %v", err)
+	}
+	for _, want := range []string{"customer_email: string", "@pii", "@optional", "tags: []uuid", "note: optional<string>", "@nullable"} {
+		if !strings.Contains(hv.Contents.Value, want) {
+			t.Fatalf("expected %q in event hover, got:\n%s", want, hv.Contents.Value)
+		}
+	}
+
+	// `@` completion includes optional and nullable.
+	compResp := client.call(4, "textDocument/completion", lsp.CompletionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+		Position:     lsp.Position{Line: 21, Character: len("      customer_email: string @")},
+	})
+	var compList lsp.CompletionList
+	if err := json.Unmarshal(compResp.Result, &compList); err != nil {
+		t.Fatalf("unmarshal completion: %v", err)
+	}
+	compLabels := make(map[string]bool, len(compList.Items))
+	for _, it := range compList.Items {
+		compLabels[it.Label] = true
+	}
+	for _, want := range []string{"pii", "blind_index", "optional", "nullable"} {
+		if !compLabels[want] {
+			t.Fatalf("missing @%s completion in %+v", want, compList.Items)
+		}
+	}
+
+	_ = client.call(5, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}

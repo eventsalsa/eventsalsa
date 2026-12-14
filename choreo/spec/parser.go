@@ -1117,47 +1117,187 @@ func (p *parser) parseFieldsBlock() []FieldDecl {
 			p.advance()
 			return fields
 		}
-		nameTok, ok := p.expectIdent("field name")
-		if !ok {
-			p.advance()
-			continue
+		if fd, ok := p.parseFieldDecl(); ok {
+			fields = append(fields, fd)
 		}
-		if _, colOK := p.expectKind(tokColon, ":"); !colOK {
-			p.ensureProgress(prev)
-			continue
-		}
-		typeTok, ok := p.expectIdent("field type")
-		if !ok {
-			p.ensureProgress(prev)
-			continue
-		}
-		fd := FieldDecl{
-			Name:     nameTok.lexeme,
-			NameSpan: nameTok.span,
-			Type:     typeTok.lexeme,
-			Span:     Span{File: p.file, Start: nameTok.span.Start, End: typeTok.span.End},
-		}
-		for p.peek().kind == tokAt {
-			p.advance()
-			attrTok, ok := p.expectIdent("field attribute (@pii or @blind_index)")
-			if !ok {
-				break
-			}
-			fd.Span.End = attrTok.span.End
-			switch attrTok.lexeme {
-			case "pii":
-				fd.PII = true
-			case "blind_index":
-				fd.BlindIndex = true
-			default:
-				p.errorAt(attrTok.span, "unknown field attribute @%s", attrTok.lexeme)
-			}
-		}
-		fields = append(fields, fd)
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated fields block")
 	return fields
+}
+
+func (p *parser) parseFieldDecl() (FieldDecl, bool) {
+	nameTok, ok := p.expectIdent("field name")
+	if !ok {
+		p.skipToNextField(p.peek().span.Start.Line)
+		return FieldDecl{}, false
+	}
+	colTok, colOK := p.expectKind(tokColon, ":")
+	if !colOK {
+		p.skipToNextField(nameTok.span.End.Line)
+		return FieldDecl{}, false
+	}
+	typeStr, typeSpan, typeOK := p.parseFieldType(colTok.span.End.Line)
+	if !typeOK {
+		p.skipToNextField(colTok.span.End.Line)
+		return FieldDecl{}, false
+	}
+	fd := FieldDecl{
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Type:     typeStr,
+		Span:     Span{File: p.file, Start: nameTok.span.Start, End: typeSpan.End},
+	}
+	if p.parseFieldAttributes(&fd) {
+		p.checkTrailingFieldTokens(&fd)
+	} else {
+		p.skipToNextField(fd.Span.End.Line)
+	}
+	return fd, true
+}
+
+func (p *parser) parseFieldType(fieldLine int) (string, Span, bool) {
+	typ, sp, ok := p.parsePrimaryFieldType(fieldLine)
+	if !ok {
+		return "", Span{}, false
+	}
+	if p.peek().kind == tokQuestion && p.peek().span.Start.Line == sp.End.Line {
+		qTok := p.advance()
+		typ += "?"
+		sp.End = qTok.span.End
+	}
+	return typ, sp, true
+}
+
+func (p *parser) parsePrimaryFieldType(fieldLine int) (string, Span, bool) {
+	if p.looksLikeNewField(fieldLine) {
+		tok := p.peek()
+		p.errorAt(tok.span, "expected field type, got %q", tok.lexeme)
+		return "", Span{}, false
+	}
+	tok := p.peek()
+	switch tok.kind {
+	case tokLBracket:
+		return p.parseSliceFieldType()
+	case tokIdent:
+		if isGenericTypeWrapper(tok.lexeme) {
+			return p.parseGenericFieldType()
+		}
+		p.advance()
+		return tok.lexeme, tok.span, true
+	case tokIllegal:
+		p.advance()
+		return "", Span{}, false
+	default:
+		p.errorAt(tok.span, "expected field type, got %q", tok.lexeme)
+		return "", Span{}, false
+	}
+}
+
+func (p *parser) parseSliceFieldType() (string, Span, bool) {
+	openTok := p.advance() // "["
+	closeTok, ok := p.expectKind(tokRBracket, "]")
+	if !ok {
+		return "", Span{}, false
+	}
+	elem, elemSpan, ok := p.parsePrimaryFieldType(closeTok.span.End.Line)
+	if !ok {
+		return "", Span{}, false
+	}
+	return "[]" + elem, Span{File: p.file, Start: openTok.span.Start, End: elemSpan.End}, true
+}
+
+func (p *parser) parseGenericFieldType() (string, Span, bool) {
+	wrapTok := p.advance() // "list", "array", or "optional"
+	if p.peek().kind != tokLAngle {
+		p.errorAt(p.peek().span, "expected \"<\" after %s type wrapper, got %q", wrapTok.lexeme, p.peek().lexeme)
+		return "", Span{}, false
+	}
+	openAngle := p.advance() // "<"
+	inner, _, ok := p.parseFieldType(openAngle.span.End.Line)
+	if !ok {
+		return "", Span{}, false
+	}
+	if p.looksLikeNewField(openAngle.span.End.Line) {
+		tok := p.peek()
+		p.errorAt(tok.span, "expected \">\" to close %s type, got %q", wrapTok.lexeme, tok.lexeme)
+		return "", Span{}, false
+	}
+	closeTok, ok := p.expectKind(tokRAngle, ">")
+	if !ok {
+		return "", Span{}, false
+	}
+	return wrapTok.lexeme + "<" + inner + ">", Span{File: p.file, Start: wrapTok.span.Start, End: closeTok.span.End}, true
+}
+
+func isGenericTypeWrapper(name string) bool {
+	return name == "list" || name == "array" || name == "optional"
+}
+
+func (p *parser) parseFieldAttributes(fd *FieldDecl) bool {
+	for p.peek().kind == tokAt {
+		if p.peek().span.Start.Line != fd.Span.End.Line {
+			return true
+		}
+		p.advance()
+		attrTok, ok := p.expectIdent("field attribute (@pii, @blind_index, @optional, or @nullable)")
+		if !ok {
+			return false
+		}
+		fd.Span.End = attrTok.span.End
+		switch attrTok.lexeme {
+		case "pii":
+			fd.PII = true
+		case "blind_index":
+			fd.BlindIndex = true
+		case "optional":
+			fd.Optional = true
+		case "nullable":
+			fd.Nullable = true
+		default:
+			p.errorAt(attrTok.span, "unknown field attribute @%s", attrTok.lexeme)
+		}
+	}
+	return true
+}
+
+func (p *parser) checkTrailingFieldTokens(fd *FieldDecl) {
+	fieldLine := fd.Span.End.Line
+	hasUnexpected := false
+	for !p.atEnd() {
+		tok := p.peek()
+		if tok.kind == tokRBrace || tok.kind == tokSemi || tok.span.Start.Line > fieldLine {
+			return
+		}
+		if !hasUnexpected {
+			hasUnexpected = true
+			if tok.kind != tokIllegal {
+				p.errorAt(tok.span, "unexpected trailing token %q in field %q", tok.lexeme, fd.Name)
+			}
+		}
+		p.advance()
+	}
+}
+
+func (p *parser) looksLikeNewField(curLine int) bool {
+	tok := p.peek()
+	if tok.span.Start.Line <= curLine {
+		return false
+	}
+	if tok.kind == tokRBrace || tok.kind == tokEOF {
+		return true
+	}
+	return tok.kind == tokIdent && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].kind == tokColon
+}
+
+func (p *parser) skipToNextField(line int) {
+	for !p.atEnd() {
+		tok := p.peek()
+		if tok.kind == tokRBrace || tok.kind == tokSemi || tok.span.Start.Line > line {
+			return
+		}
+		p.advance()
+	}
 }
 
 func (p *parser) parseStringOrDotted(what string) (ContractRef, bool) {

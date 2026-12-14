@@ -3,7 +3,7 @@
 (integer) @number
 (version) @number
 (outcome) @constant.builtin
-(attribute "@" @punctuation.special (identifier) @attribute)
+(attribute "@" @punctuation.special ["pii" "blind_index" "optional" "nullable"] @attribute)
 
 [
   "actor"
@@ -47,11 +47,16 @@
 [
   "->"
   ":"
+  "?"
 ] @operator
 
 [
   "{"
   "}"
+  "["
+  "]"
+  "<"
+  ">"
 ] @punctuation.bracket
 
 [
@@ -70,7 +75,12 @@
 (reactor_declaration name: (identifier) @type)
 (reactor_rule event: (identifier) @type)
 (reaction_declaration event: (identifier) @type)
-(field_declaration name: (identifier) @property type: (identifier) @type.builtin)
+(field_declaration name: (identifier) @property)
+(field_declaration type: (identifier) @type.builtin)
+(slice_type (identifier) @type.builtin)
+(generic_type wrapper: ["list" "array" "optional"] @keyword)
+(generic_type element: (identifier) @type.builtin)
+(optional_type (identifier) @type.builtin)
 (scenario_declaration name: (string) @title)
 (flow_declaration command: (qualified_identifier) @function)
 (flow_declaration actor: (identifier) @type)

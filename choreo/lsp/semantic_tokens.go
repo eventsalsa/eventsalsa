@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"eventsalsa.dev/choreo/spec"
 )
@@ -269,48 +269,171 @@ func (c *semTokenCollector) collectFields(fields []spec.FieldDecl) {
 }
 
 func (c *semTokenCollector) emitFieldExtras(f *spec.FieldDecl) {
-	if len(c.src) == 0 || !isValidSpan(f.Span) || f.Span.Start.Line != f.Span.End.Line {
+	if len(c.src) == 0 || !isValidSpan(f.Span) || !isValidSpan(f.NameSpan) {
 		return
 	}
-	r := SpanToRange(c.src, f.Span)
-	if r.Start.Line != r.End.Line {
+	startOff := f.NameSpan.End.Offset
+	endOff := f.Span.End.Offset
+	if startOff >= 0 && endOff > startOff && endOff <= len(c.src) {
+		pos := specPosToLSP(c.src, f.NameSpan.End)
+		c.scanFieldSegmentTokens(c.src, startOff, endOff, pos.Line, pos.Character)
+		return
+	}
+	c.emitFieldExtrasFallback(f)
+}
+
+func (c *semTokenCollector) emitFieldExtrasFallback(f *spec.FieldDecl) {
+	if f.Span.Start.Line != f.Span.End.Line {
 		return
 	}
 	lineBytes := lineSlice(c.src, f.Span.Start.Line)
 	if len(lineBytes) == 0 {
 		return
 	}
-	lineStr := string(lineBytes)
-	searchFrom := 0
-	if colonIdx := strings.IndexByte(lineStr, ':'); colonIdx >= 0 {
-		searchFrom = colonIdx + 1
+	startByte := colToByteOffset(lineBytes, f.NameSpan.End.Column)
+	endByte := len(lineBytes)
+	if f.Span.End.Column > 0 {
+		endByte = colToByteOffset(lineBytes, f.Span.End.Column)
 	}
-	if f.Type != "" {
-		if rel := strings.Index(lineStr[searchFrom:], f.Type); rel >= 0 {
-			c.emitLineSliceToken(f.Span.Start.Line, searchFrom+rel, len(f.Type), lineBytes, semTokType, 0)
-		}
+	if endByte <= startByte {
+		return
 	}
-	for _, attr := range []string{"@pii", "@blind_index"} {
-		if rel := strings.Index(lineStr[searchFrom:], attr); rel >= 0 {
-			c.emitLineSliceToken(f.Span.Start.Line, searchFrom+rel, len(attr), lineBytes, semTokDecorator, semModModification)
+	startChar := utf16Len(string(lineBytes[:startByte]))
+	c.scanFieldSegmentTokens(lineBytes, startByte, endByte, f.Span.Start.Line-1, startChar)
+}
+
+type fieldSegScanner struct {
+	src     []byte
+	off     int
+	endOff  int
+	curLine int
+	curChar int
+}
+
+func (s *fieldSegScanner) advanceRune() (r rune, w int) {
+	r, w = utf8.DecodeRune(s.src[s.off:])
+	if w <= 0 {
+		return 0, 0
+	}
+	s.off += w
+	if r == '\n' {
+		s.curLine++
+		s.curChar = 0
+	} else {
+		s.curChar += max(utf16.RuneLen(r), 1)
+	}
+	return r, w
+}
+
+func (s *fieldSegScanner) skipLineComment() {
+	for s.off < s.endOff {
+		ch, cw := s.advanceRune()
+		if cw == 0 || ch == '\n' {
+			break
 		}
 	}
 }
 
-func (c *semTokenCollector) emitLineSliceToken(
-	line1 int,
-	byteStart int,
-	byteLen int,
-	lineBytes []byte,
-	tokType uint32,
-	mods uint32,
-) {
-	if line1 <= 0 || byteStart < 0 || byteLen <= 0 || byteStart+byteLen > len(lineBytes) {
-		return
+func (s *fieldSegScanner) skipBlockComment() {
+	s.advanceRune() // '/'
+	s.advanceRune() // '*'
+	for s.off < s.endOff {
+		if s.src[s.off] == '*' && s.off+1 < s.endOff && s.src[s.off+1] == '/' {
+			s.advanceRune() // '*'
+			s.advanceRune() // '/'
+			return
+		}
+		if _, cw := s.advanceRune(); cw == 0 {
+			return
+		}
 	}
-	prefix := string(lineBytes[:byteStart])
-	seg := string(lineBytes[byteStart : byteStart+byteLen])
-	c.appendToken(line1-1, utf16Len(prefix), utf16Len(seg), tokType, mods)
+}
+
+func (s *fieldSegScanner) scanIdentRun() int {
+	tokLen := 0
+	for s.off < s.endOff {
+		nr, nw := utf8.DecodeRune(s.src[s.off:])
+		if nw <= 0 || !isSemIdentContinue(nr, s.src[s.off:s.endOff]) {
+			break
+		}
+		s.advanceRune()
+		tokLen += max(utf16.RuneLen(nr), 1)
+	}
+	return tokLen
+}
+
+func (c *semTokenCollector) scanFieldSegmentTokens(src []byte, startOff, endOff, line0, charUTF16 int) {
+	sc := fieldSegScanner{
+		src:     src,
+		off:     startOff,
+		endOff:  endOff,
+		curLine: line0,
+		curChar: charUTF16,
+	}
+	for sc.off < sc.endOff {
+		r, w := utf8.DecodeRune(sc.src[sc.off:])
+		if w <= 0 {
+			break
+		}
+		switch {
+		case r == '/' && sc.off+1 < sc.endOff && sc.src[sc.off+1] == '/':
+			sc.skipLineComment()
+		case r == '/' && sc.off+1 < sc.endOff && sc.src[sc.off+1] == '*':
+			sc.skipBlockComment()
+		case r == '@':
+			tokLine, tokStart, attrStart := sc.curLine, sc.curChar, sc.off
+			sc.advanceRune()
+			tokLen := 1 + sc.scanIdentRun()
+			if mods, ok := fieldAttrModifiers(string(sc.src[attrStart:sc.off])); ok {
+				c.appendToken(tokLine, tokStart, tokLen, semTokDecorator, mods)
+			}
+		case isSemIdentStart(r):
+			tokLine, tokStart := sc.curLine, sc.curChar
+			tokLen := sc.scanIdentRun()
+			c.appendToken(tokLine, tokStart, tokLen, semTokType, 0)
+		default:
+			if _, cw := sc.advanceRune(); cw == 0 {
+				return
+			}
+		}
+	}
+}
+
+func isSemIdentStart(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_'
+}
+
+func isSemIdentContinue(r rune, rest []byte) bool {
+	if r == '-' && len(rest) > 1 && rest[1] == '>' {
+		return false
+	}
+	return isSemIdentStart(r) || (r >= '0' && r <= '9') || r == '-'
+}
+
+func fieldAttrModifiers(attr string) (uint32, bool) {
+	switch attr {
+	case "@pii", "@blind_index":
+		return semModModification, true
+	case "@optional", "@nullable":
+		return 0, true
+	default:
+		return 0, false
+	}
+}
+
+func colToByteOffset(lineBytes []byte, col1 int) int {
+	if col1 <= 1 {
+		return 0
+	}
+	off := 0
+	for i := 1; i < col1 && off < len(lineBytes); i++ {
+		_, w := utf8.DecodeRune(lineBytes[off:])
+		if w <= 0 {
+			break
+		}
+		off += w
+	}
+	return off
 }
 
 func (c *semTokenCollector) emitQualified(q *spec.QualifiedRef, tokType, mods uint32) {

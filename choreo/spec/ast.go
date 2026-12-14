@@ -66,10 +66,11 @@ func (d Diagnostic) String() string {
 	return fmt.Sprintf("%s: %s [%s] %s", d.Span.String(), d.Severity, d.Code, d.Message)
 }
 
-// Comment holds a preserved single-line comment.
+// Comment holds a preserved single-line or block comment.
 type Comment struct {
-	Text string
-	Span Span
+	Text  string
+	Span  Span
+	Block bool
 }
 
 // IdentRef references an unqualified symbol identifier inside a bounded context.
@@ -154,7 +155,7 @@ type ProjectionDecl struct {
 	Span        Span
 }
 
-// FieldDecl declares a typed schema field with optional security traits.
+// FieldDecl declares a typed schema field with optional security and nullability traits.
 type FieldDecl struct {
 	Name       string
 	Type       string
@@ -162,6 +163,8 @@ type FieldDecl struct {
 	Span       Span
 	PII        bool
 	BlindIndex bool
+	Optional   bool
+	Nullable   bool
 }
 
 // ContractDecl declares an outbound integration event contract owned by a context.

@@ -17,6 +17,11 @@ const (
 	tokAt
 	tokLBrace
 	tokRBrace
+	tokLBracket
+	tokRBracket
+	tokLAngle
+	tokRAngle
+	tokQuestion
 	tokComma
 	tokArrow
 	tokDot
@@ -124,8 +129,35 @@ func (l *lexer) skipWhitespaceAndComments() {
 			})
 			continue
 		}
+		if r == '/' && l.peekNext() == '*' {
+			l.skipBlockComment()
+			continue
+		}
 		break
 	}
+}
+
+func (l *lexer) skipBlockComment() {
+	start := l.pos()
+	l.advance() // '/'
+	l.advance() // '*'
+	textStart := l.offset
+	for l.offset < len(l.src) {
+		if l.peek() == '*' && l.peekNext() == '/' {
+			textEnd := l.offset
+			l.advance() // '*'
+			l.advance() // '/'
+			end := l.pos()
+			l.comments = append(l.comments, Comment{
+				Text:  string(l.src[textStart:textEnd]),
+				Span:  Span{File: l.file, Start: start, End: end},
+				Block: true,
+			})
+			return
+		}
+		l.advance()
+	}
+	l.addDiag(Span{File: l.file, Start: start, End: l.pos()}, "unterminated block comment")
 }
 
 func (l *lexer) addDiag(sp Span, format string, args ...any) {
@@ -174,6 +206,16 @@ func (l *lexer) scanSymbolOrPunct(start Position) (token, bool) {
 		kind = tokLBrace
 	case '}':
 		kind = tokRBrace
+	case '[':
+		kind = tokLBracket
+	case ']':
+		kind = tokRBracket
+	case '<':
+		kind = tokLAngle
+	case '>':
+		kind = tokRAngle
+	case '?':
+		kind = tokQuestion
 	case ',':
 		kind = tokComma
 	case '.':

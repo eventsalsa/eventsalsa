@@ -425,9 +425,7 @@ func formatContractHover(bc string, ct *spec.ContractDecl) string {
 	if ct.Deprecated {
 		b.WriteString("\n- Status: **deprecated**")
 	}
-	if len(ct.Fields) > 0 {
-		fmt.Fprintf(&b, "\n- Fields: %d", len(ct.Fields))
-	}
+	appendFieldsHover(&b, ct.Fields)
 	return b.String()
 }
 
@@ -444,10 +442,35 @@ func formatEventHover(bc string, ev *spec.EventDecl) string {
 	if ev.Aggregate.Name != "" {
 		fmt.Fprintf(&b, "\n- Aggregate: `%s`", ev.Aggregate.Name)
 	}
-	if len(ev.Fields) > 0 {
-		fmt.Fprintf(&b, "\n- Fields: %d", len(ev.Fields))
-	}
+	appendFieldsHover(&b, ev.Fields)
 	return b.String()
+}
+
+func appendFieldsHover(b *strings.Builder, fields []spec.FieldDecl) {
+	if len(fields) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n- Fields: %d", len(fields))
+	for i := range fields {
+		f := &fields[i]
+		fmt.Fprintf(b, "\n  - `%s: %s`", f.Name, f.Type)
+		var traits []string
+		if f.PII {
+			traits = append(traits, "@pii")
+		}
+		if f.BlindIndex {
+			traits = append(traits, "@blind_index")
+		}
+		if f.Optional {
+			traits = append(traits, "@optional")
+		}
+		if f.Nullable {
+			traits = append(traits, "@nullable")
+		}
+		if len(traits) > 0 {
+			fmt.Fprintf(b, " (%s)", strings.Join(traits, " "))
+		}
+	}
 }
 
 func formatCommandHover(bc string, cmd *spec.CommandDecl) string {
