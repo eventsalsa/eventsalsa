@@ -127,20 +127,23 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 5 {
-		t.Fatalf("expected 5 add-on packs, got %d", len(packs))
+	if len(packs) != 10 {
+		t.Fatalf("expected 10 add-on packs, got %d", len(packs))
 	}
 	for _, p := range packs {
 		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || p.Content == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
+		}
+		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > 45 {
+			t.Fatalf("add-on %s too large: got %d lines, max 45", p.ID, gotLines)
 		}
 	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 5 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 5", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 10 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 10", all, err)
 	}
 	parsed, err := forge.ParseAddons("testcontainers, proto-buf, testcontainers")
 	if err != nil || len(parsed) != 2 || parsed[0] != forge.AddonProtoBuf || parsed[1] != forge.AddonTestcontainers {

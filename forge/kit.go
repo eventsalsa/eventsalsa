@@ -34,16 +34,26 @@ const (
 type Addon string
 
 const (
+	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
+	AddonConsumer Addon = "consumer"
+	// AddonEncryption adds PII envelope encryption, GDPR crypto-shredding, KMS, and blind indexing.
+	AddonEncryption Addon = "encryption"
+	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
+	AddonEventSourcing Addon = "event-sourcing"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
 	AddonGitHubCI Addon = "github-ci"
 	// AddonGoArchLint adds .go-arch-lint.yml package & vendor allowlist matrix context.
 	AddonGoArchLint Addon = "go-arch-lint"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
+	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
+	AddonPostgres Addon = "postgres"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
 	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
 	AddonTestcontainers Addon = "testcontainers"
+	// AddonWatermill adds outbox-free Reactor relays, SQL outboxes, shared Router, and causation rules.
+	AddonWatermill Addon = "watermill"
 )
 
 const (
@@ -99,11 +109,16 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
+		AddonConsumer,
+		AddonEncryption,
+		AddonEventSourcing,
 		AddonGitHubCI,
 		AddonGoArchLint,
 		AddonOpenAPIOgen,
+		AddonPostgres,
 		AddonProtoBuf,
 		AddonTestcontainers,
+		AddonWatermill,
 	}
 }
 
@@ -151,7 +166,7 @@ func ParseAddons(csv string) ([]Addon, error) {
 		}
 		a := Addon(token)
 		if !isValidAddon(a) {
-			return nil, fmt.Errorf("forge: unknown add-on %q (want github-ci, go-arch-lint, openapi-ogen, proto-buf, testcontainers, all, or none)", raw)
+			return nil, fmt.Errorf("forge: unknown add-on %q (want %s, all, or none)", raw, validAddonNames())
 		}
 		if !seen[a] {
 			seen[a] = true
@@ -659,12 +674,21 @@ func isValidTarget(t Target) bool {
 }
 
 func isValidAddon(a Addon) bool {
-	switch a {
-	case AddonGitHubCI, AddonGoArchLint, AddonOpenAPIOgen, AddonProtoBuf, AddonTestcontainers:
-		return true
-	default:
-		return false
+	for _, valid := range AllAddons() {
+		if a == valid {
+			return true
+		}
 	}
+	return false
+}
+
+func validAddonNames() string {
+	all := AllAddons()
+	names := make([]string, len(all))
+	for i := range all {
+		names[i] = string(all[i])
+	}
+	return strings.Join(names, ", ")
 }
 
 func cleanProjectDir(dir string) string {
