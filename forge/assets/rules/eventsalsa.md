@@ -1,43 +1,21 @@
-# Eventsalsa Architecture & Engineering Rules
+# Eventsalsa Architectural Rules
 
-Follow these architectural, file-granularity, and domain-driven rules whenever designing or editing an `eventsalsa` Go service.
+Universal architectural and CQRS invariants for `eventsalsa` Go services (Go 1.27+ with stdlib `"uuid"`, with or without Event Sourcing). Pair stack-specific opt-in add-ons via `forge init`.
 
-## 1. Standard Module & Single-Responsibility File Layout (Anti-Stacking)
+## 1. Modularity & Clean Architecture (`FORGE001`–`FORGE006`)
 
-Organize multi-module Go services cleanly with focused single-responsibility files (never stack unrelated commands, events, HTTP routes, or integration scenarios into monolithic `events.go`, `handlers.go`, or `handler.go` files):
+- **Vertical slices & single responsibility:** Organize multi-module services vertically (`internal/<module>/{domain,public,infra}`) with thin edge transports (`http/`, `grpc/`) and a composition root (`bootstrap/`). Keep files focused by single responsibility (split distinct commands, events, policies, handlers, and resource groups rather than stacking unrelated types into catch-all files).
+- **Pure domain (`FORGE001`):** `internal/<mod>/domain` may import only Go stdlib and local `domain/...` (`eventsalsa.dev/spectest` in `*_test.go`)—no DB, broker, transport, or serialization dependencies. Model domain rejections as plain sentinel errors classified at the command bus, never via domain methods.
+- **Cross-module & boundary isolation (`FORGE002`–`FORGE006`):** Modules interact across boundaries only via published contracts (`public/events`) translated by inbound adapters. Keep `bootstrap/` free of HTTP packages (`FORGE003`), transports free of `domain/`/`infra/` internals (`FORGE004`), persistence isolated from sibling infra (`FORGE006`), and test/choreography tracing (`choreo`) strictly out of production code (`FORGE005`).
 
-- `specs/` (or colocated `internal/<module>/*.choreo`): Event Storming `.choreo` specifications defining external `actor` roles, modules, `public by <Actor>` commands, domain events, contracts, ACLs, projections, policies, and scenarios.
-- `internal/<module>/domain/`:
-  - `<aggregate>.go`: Pure Go state struct, status constants, `Initial*(streamID string) State`, and `Evolve*(state State, ev any) State`.
-  - `errors.go`: Plain `errors.New(...)` rejection sentinels.
-  - `<command_snake_case>.go`: One command type and its `Decide*` function per file.
-  - `<policy_snake_case>.go`: One pure domain policy per file.
-  - `events/v<N>/<event_snake_case>.go`: One domain event struct per file inside versioned packages (`package v1`, `package v2`, ...). Use explicit `json:"snake_case"` tags and reuse the canonical struct name across versions (never suffix `V2`).
-- `internal/<module>/public/{commands,events,queries}/...`: Published transport/integration contracts owned by `<module>`, split cleanly by message/resource (`topics.go`, `status.go`, plus one contract file per message).
-- `internal/<module>/infra/`:
-  - `persistence/`: `store.go`, `context_store.go`, `upcast.go` (wrapping `generated.FromESEvent` to upgrade historical `v1.* -> vN.*` on read), `migrations/`, and `generated/` (`eventmap-gen -input ../../domain/events -output ./generated`).
-  - `cqrs/`: One handler file per command or query (`<command_or_query>.go`).
-  - `subscribers/`: One Inbound ACL file per subscribed external integration event (`<upstream_event>.go`).
-  - `projections/`, `reactors/`, `messaging/`: Focused per-projection (deterministic read-model **Projectors**), per-reactor (side-effecting async **Reactors**/outbox relays), and topic-routing files.
-- `http/` or `grpc/`: Top-level thin transport handlers split across `auth.go` (real credential verification + principal context), `router.go`, `response.go`, and per-resource handler files (`<resource>.go`) dispatching `cqrs/command` and `cqrs/query`.
-- `bootstrap/`: Composition root split across `app.go`, `config.go`, `rejections.go`, `consumers.go`, and `messaging.go` wiring database pools, event stores, buses, and consumers (keep read-model projectors and side-effecting reactors in separate registered handlers).
-- `integration_test/`: Split helper plumbing (`helpers_test.go`), trace hooks (`trace_wiring_test.go`), conformance (`spec_conformance_test.go`), end-to-end scenario tests (`scenarios_test.go`, including `401`/`403` edge rejection tests and `trace.WithActorExtractor`), and untraced historical replay/upcasting suites (`upcasting_test.go`).
+## 2. CQRS, Edges & Transactional Safety
 
-## 2. Hard Architectural Boundaries
+- **Write/read separation:** Use `command.Bus` (`error` return) for domain state changes and `query.Bus` (`query.Execute[R]`) strictly for thin, side-effect-free **presentation, API, and reporting reads**. Never invoke `query.Bus` inside write workflows, subscribers, or reactors; load authoritative write state inside the command/event boundary. Match exact concrete types (`T` vs `*T`) across buses.
+- **Atomic write boundary (Tx safety):** Commit persistent writes atomically inside command execution (including optional same-tx inline projections) or projector checkpoint transactions. Edge handlers and inbound ACL subscribers must not perform out-of-band state mutations before dispatching commands; side-effect-free reads stay distinct from state writes.
+- **Edge auth & middleware order:** Authenticate callers at the transport edge before `command.Bus` (zero test-only bypass headers in production). Mount command middlewares outermost-first: `command.ObservabilityMiddleware` -> `command.RetryMiddleware` -> optional transaction middleware. Keep `command.Bus` passthrough error behavior by default so callers and DLQs inspect `command.IsRejected(err)`.
 
-- **Pure domain:** `internal/<module>/domain` must only import Go stdlib and sibling `internal/<module>/domain/...` packages (`*_test.go` may import `eventsalsa.dev/spectest`). Never import `store`, `consumer`, `snapshot`, `cqrs`, `pgx`, `protobuf`, or other modules inside `domain`.
-- **No meta-terminology in app code:** Never name domain or infrastructure types/helpers after DDD meta-concepts (such as "bounded context") in Go packages; keep meta-modeling in `.choreo` specs and `integration_test/` trace setup.
-- **Cross-module isolation:** `internal/<moduleA>` may only import `internal/<moduleB>/public/events` from another module, translated through an explicit inbound ACL/subscriber. Never import another module's `domain` or `infra`.
-- **Bootstrap vs. transport separation:** `bootstrap/` must not import `net/http` or top-level `http/`.
-- **Thin transport & real edge auth:** `http/` and `grpc/` must not import `internal/<module>/domain` or `internal/<module>/infra`. Commands are always the root of business flows. Verify real credentials at the edge, attach an app-owned principal to `context.Context`, and enforce `401`/`403` before `command.Bus`—never accept test-only bypass headers (e.g. `X-Test-Actor`) in production transport code.
-- **Domain & audit actor boundary:** Keep domain packages free of shared-kernel `Principal` types and leave automated reactions as `policy` blocks (not a hardcoded `"TheSystem"` actor). If a domain rule needs caller identity, map it explicitly in `infra/cqrs/` into a context-local domain command field; for persistence audit logs without changing domain schemas, inspect `ctx` inside `EventCodec.Encode(ctx, ...)`.
-- **No infra classification methods in domain:** Keep domain rejections as plain sentinel `errors.New(...)` variables and classify them into `command.Reject(err)` inside `bootstrap/` bus middleware.
-- **Test-only choreography tracing:** Production packages (`internal/`, `bootstrap/`, `http/`, `cmd/`) must never import `eventsalsa.dev/choreo`. Attach `choreo` / `choreo/trace` (including `trace.WithActorExtractor`) exclusively inside `integration_test/`.
-- **Single-version domain evolution:** `domain.Evolve*`, inline projections, and outbox relays consume only the latest `vN` struct for evolved domain events; historical `v1 -> vN` schema upgrades live strictly inside `infra/persistence/upcast.go` (and `snapshot.Upcasters` when snapshotting).
+## 3. Baseline Verification Gates
 
-## 3. Verification Gates Before Finishing Any Change
-
-1. `choreo fmt -w <specs>` and `choreo lint -strict <specs>` pass with zero errors.
-2. Pure domain unit tests (`eventsalsa.dev/spectest`) pass.
-3. `forge check-arch` reports zero architecture violations (`FORGE001`–`FORGE006`).
-4. Integration tests pass; when traces are exported via `CHOREO_TRACE_OUT`, `choreo verify -spec <specs> -trace <trace.json>` confirms live behavior matches the `.choreo` spec.
+1. `gofmt -l .` and `go vet ./...` report zero issues.
+2. `go test -race -count=1 ./...` passes.
+3. `forge check-arch -dir .` reports zero `FORGE001`–`FORGE006` violations.

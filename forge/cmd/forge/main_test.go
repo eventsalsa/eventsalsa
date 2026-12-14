@@ -22,7 +22,8 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 		t.Fatalf("forge list: %v", err)
 	}
 	if !strings.Contains(listOut.String(), "zed") ||
-		!strings.Contains(listOut.String(), "eventsalsa-factory") ||
+		!strings.Contains(listOut.String(), "eventsalsa-domain") ||
+		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
 		!strings.Contains(listOut.String(), "proto-buf") {
 		t.Fatalf("unexpected forge list output:\n%s", listOut.String())
 	}
