@@ -54,7 +54,7 @@ func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
-	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (github-ci,go-arch-lint,openapi-ogen,proto-buf,testcontainers,all,none)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (see 'forge list', all, or none)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
 	if helped, err := parseFlags(fs, "Usage: forge init [flags]", args, stdout); err != nil {
 		return err
