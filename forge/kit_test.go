@@ -20,17 +20,44 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		t.Fatalf("expected FORGE001 in embedded rules")
 	}
 
+	maxRulesLines := 55
+	if gotLines := len(strings.Split(strings.TrimSpace(rules), "\n")); gotLines > maxRulesLines {
+		t.Fatalf("rules document too large: got %d lines, max %d", gotLines, maxRulesLines)
+	}
+	banned := []string{
+		"context_store.go",
+		"upcast.go",
+		"shipments.go",
+		"bootstrap/rejections.go",
+		"h.queries.Ask",
+		"OrderPlaced",
+		"cqrs.ObservabilityMiddleware",
+	}
+	assertNoBanned := func(label, body string) {
+		t.Helper()
+		for _, bad := range banned {
+			if strings.Contains(body, bad) {
+				t.Fatalf("%s must stay generic and free of leaked/invalid identifier %q", label, bad)
+			}
+		}
+	}
+	assertNoBanned("rules", rules)
+
 	skills, err := forge.Skills()
 	if err != nil {
 		t.Fatalf("Skills: %v", err)
 	}
-	if len(skills) != 6 {
-		t.Fatalf("expected 6 embedded skills, got %d", len(skills))
+	if len(skills) != 2 {
+		t.Fatalf("expected 2 slim base skills, got %d", len(skills))
 	}
 	for _, sk := range skills {
 		if sk.Name == "" || sk.Description == "" || sk.Content == "" {
 			t.Fatalf("incomplete skill metadata: %+v", sk)
 		}
+		if gotLines := len(strings.Split(strings.TrimSpace(sk.Content), "\n")); gotLines > 40 {
+			t.Fatalf("base skill %s too large: got %d lines, max 40", sk.Name, gotLines)
+		}
+		assertNoBanned("skill "+sk.Name, sk.Content)
 	}
 }
 
@@ -69,8 +96,8 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		".rules",
 		"CLAUDE.md",
 		filepath.Join(".agents", "rules", "eventsalsa.md"),
-		filepath.Join(".agents", "skills", "eventsalsa-factory", "SKILL.md"),
-		filepath.Join(".claude", "skills", "eventsalsa-spec", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-domain", "SKILL.md"),
+		filepath.Join(".claude", "skills", "eventsalsa-cqrs", "SKILL.md"),
 		filepath.Join(".cursor", "rules", "eventsalsa.mdc"),
 	} {
 		if _, statErr := os.Stat(filepath.Join(dir, rel)); statErr != nil {
