@@ -774,3 +774,95 @@ context ordering {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_ScopesMonorepoServicesAndSkipsDuplicates(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	svcAPath := filepath.Join(repo, "services", "alpha", "specs", "payments", "payments.choreo")
+	svcBPath := filepath.Join(repo, "services", "beta", "specs", "payments.choreo")
+	if err := os.MkdirAll(filepath.Dir(svcAPath), 0o750); err != nil {
+		t.Fatalf("mkdir svcA: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(svcBPath), 0o750); err != nil {
+		t.Fatalf("mkdir svcB: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/mono\n"), 0o600); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+
+	specBody := "actor Customer\n\ncontext payments {\n  aggregate Payment\n}\n"
+	if err := os.WriteFile(svcAPath, []byte(specBody), 0o600); err != nil {
+		t.Fatalf("write svcA: %v", err)
+	}
+	if err := os.WriteFile(svcBPath, []byte(specBody), 0o600); err != nil {
+		t.Fatalf("write svcB: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	_ = client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(repo)})
+	client.notify("initialized", map[string]any{})
+	time.Sleep(80 * time.Millisecond)
+	_ = client.drainDiags()
+
+	// Opening service alpha's payments.choreo must scope to services/alpha/specs and emit 0 duplicate diagnostics,
+	// even when service beta's identically named payments.choreo is also opened or present in the same monorepo.
+	client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+		TextDocument: lsp.TextDocumentItem{
+			URI:     lsp.URIForPath(svcAPath),
+			Version: 1,
+			Text:    specBody,
+		},
+	})
+	client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+		TextDocument: lsp.TextDocumentItem{
+			URI:     lsp.URIForPath(svcBPath),
+			Version: 1,
+			Text:    specBody,
+		},
+	})
+
+	time.Sleep(100 * time.Millisecond)
+	diags := client.drainDiags()
+	for _, dp := range diags {
+		if len(dp.Diagnostics) > 0 {
+			t.Fatalf("expected 0 duplicate diagnostics for %s, got %+v", dp.URI, dp.Diagnostics)
+		}
+	}
+
+	// Hovering aggregate Payment inside alpha works cleanly even when beta is also open.
+	hoverResp := client.call(2, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(svcAPath)},
+		Position:     lsp.Position{Line: 3, Character: 13},
+	})
+	var hv lsp.Hover
+	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
+		t.Fatalf("unmarshal hover: %v", err)
+	}
+	if !strings.Contains(hv.Contents.Value, "Payment") {
+		t.Fatalf("expected Payment hover inside scoped alpha workspace, got %+v", hv)
+	}
+
+	_ = client.call(3, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
