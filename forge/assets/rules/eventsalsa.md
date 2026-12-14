@@ -7,6 +7,7 @@ Universal architectural and CQRS invariants for `eventsalsa` Go services (Go 1.2
 - **Vertical slices & single responsibility:** Organize multi-module services vertically (`internal/<module>/{domain,public,infra}`) with thin edge transports (`http/`, `grpc/`) and a composition root (`bootstrap/`). Keep files focused by single responsibility (split distinct commands, events, policies, handlers, and resource groups rather than stacking unrelated types into catch-all files).
 - **Pure domain (`FORGE001`):** `internal/<mod>/domain` may import only Go stdlib and local `domain/...` (`eventsalsa.dev/spectest` in `*_test.go`)—no DB, broker, transport, or serialization dependencies. Model domain rejections as plain sentinel errors classified at the command bus, never via domain methods.
 - **Cross-module & boundary isolation (`FORGE002`–`FORGE006`):** Modules interact across boundaries only via published contracts (`public/events`) translated by inbound adapters. Keep `bootstrap/` free of HTTP packages (`FORGE003`), transports free of `domain/`/`infra/` internals (`FORGE004`), persistence isolated from sibling infra (`FORGE006`), and test/choreography tracing (`choreo`) strictly out of production code (`FORGE005`).
+- **Versioned public contracts & domain events:** Explicitly version **all public contracts** (`public/{commands,queries,events}`, transport routes/APIs, and integration topics) as well as **domain events** (`events/v1`, `v2`, ...). Treat released schemas as immutable—never break existing contracts or persisted wire keys in place; introduce `v(N+1)` cleanly alongside migration/upcasting adapters.
 
 ## 2. CQRS, Edges & Transactional Safety
 
@@ -18,4 +19,4 @@ Universal architectural and CQRS invariants for `eventsalsa` Go services (Go 1.2
 
 1. `gofmt -l .` and `go vet ./...` report zero issues.
 2. `go test -race -count=1 ./...` passes.
-3. `forge check-arch -dir .` reports zero `FORGE001`–`FORGE006` violations.
+3. `forge check-arch -dir .` reports zero `FORGE001`–`FORGE006` violations (and `forge check-events -dir . [-against main]` passes when domain events exist).
