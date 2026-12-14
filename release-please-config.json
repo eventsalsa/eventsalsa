@@ -87,6 +87,13 @@
       ],
       "changelog-path": "CHANGELOG.md"
     },
+    "choreo/trace": {
+      "release-type": "go",
+      "component": "choreo/trace",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
     "forge": {
       "release-type": "go",
       "component": "forge",

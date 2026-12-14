@@ -31,6 +31,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 		'snapshot',
 		'spectest',
 		'choreo',
+		...(Object.hasOwn(manifest, 'choreo/trace') ? ['choreo/trace'] : []),
 		...(Object.hasOwn(manifest, 'forge') ? ['forge'] : []),
 	]);
 
