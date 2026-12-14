@@ -171,6 +171,14 @@ func collectServiceRootFiles(root string, modules map[string]bool) ([]virtualFil
 }
 
 func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile, error) {
+	eventsRoot, err := os.OpenRoot(eventsDir)
+	if err != nil {
+		return nil, fmt.Errorf("forge/eventcheck: open root %s: %w", eventsDir, err)
+	}
+	defer func() {
+		_ = eventsRoot.Close()
+	}()
+
 	var files []virtualFile
 	walkErr := filepath.WalkDir(eventsDir, func(path string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
@@ -185,16 +193,19 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 		if !isEventGoFileName(d.Name()) {
 			return nil
 		}
-		info, statErr := d.Info()
+		relEvents, evErr := filepath.Rel(eventsDir, path)
+		if evErr != nil {
+			return fmt.Errorf("forge/eventcheck: relative path for %s: %w", path, evErr)
+		}
+		relEventsSlash := filepath.ToSlash(relEvents)
+		info, statErr := eventsRoot.Stat(relEventsSlash)
 		if statErr != nil {
 			return fmt.Errorf("forge/eventcheck: stat %s: %w", path, statErr)
 		}
 		if info.Size() > maxGoFileBytes {
 			return fmt.Errorf("forge/eventcheck: %s exceeds maximum file size (%d bytes)", path, maxGoFileBytes)
 		}
-		// #nosec G304 -- domain event file path discovered under caller directory
-		//nolint:gosec // G304: domain event file path discovered under caller directory
-		raw, readErr := os.ReadFile(filepath.Clean(path))
+		raw, readErr := eventsRoot.ReadFile(relEventsSlash)
 		if readErr != nil {
 			return fmt.Errorf("forge/eventcheck: read %s: %w", path, readErr)
 		}
@@ -202,14 +213,10 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 		if relErr != nil {
 			relRoot = path
 		}
-		relEvents, evErr := filepath.Rel(eventsDir, path)
-		if evErr != nil {
-			relEvents = filepath.Base(path)
-		}
 		files = append(files, virtualFile{
 			Module:      mod,
 			RelToRoot:   filepath.ToSlash(relRoot),
-			RelToEvents: filepath.ToSlash(relEvents),
+			RelToEvents: relEventsSlash,
 			Content:     raw,
 		})
 		return nil
