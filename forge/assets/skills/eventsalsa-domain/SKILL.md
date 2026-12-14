@@ -62,6 +62,7 @@ func DecideCreateOrder(state Order, cmd CreateOrder) ([]any, error) {
 2. **Domain rejections are sentinel errors** (`var ErrAlreadyCreated = errors.New(...)`)—classify them in `bootstrap/rejections.go` bus middleware, never via domain methods.
 3. **Policies in `domain/` translate local notices** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as Inbound ACLs converting `public/events` to domain notices.
 4. **No generic shared-kernel `Principal` or system actor:** Domain types stay unaware of transport credentials. If an invariant or emitted domain event requires caller identity, `infra/cqrs/` maps it explicitly from `context.Context` into a domain-specific field on the command/event. Keep multi-actor `.choreo` commands unified only when intention, invariants, and emitted events are identical across roles.
+5. **Immutable versioned event schemas (`forge check-events`):** Run `forge check-events -dir . -against main` before finishing event changes (`EVENT001`–`EVENT005`). Never delete, rename, or mutate committed `v1`/`vN` structs or their JSON wire keys/types; introduce `events/v(N+1)/<event>.go` with an upcaster and keep `.choreo` `event` declarations in parity.
 
 ## Testing with `eventsalsa.dev/spectest`
 

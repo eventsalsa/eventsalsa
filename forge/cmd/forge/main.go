@@ -12,6 +12,7 @@ import (
 
 	"eventsalsa.dev/forge"
 	"eventsalsa.dev/forge/arch"
+	"eventsalsa.dev/forge/eventcheck"
 )
 
 func main() {
@@ -24,7 +25,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("forge: missing subcommand (init, sync, list, check-arch)")
+		return errors.New("forge: missing subcommand (init, sync, list, check-arch, check-events)")
 	}
 	switch args[0] {
 	case "init":
@@ -35,16 +36,18 @@ func run(args []string, stdout io.Writer) error {
 		return runList(args[1:], stdout)
 	case "check-arch":
 		return runCheckArch(args[1:], stdout)
+	case "check-events":
+		return runCheckEvents(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, or check-arch)", args[0])
+		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, check-arch, or check-events)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-arch> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-arch|check-events> [flags]")
 }
 
 func runInit(args []string, stdout io.Writer) error {
@@ -178,8 +181,8 @@ func runCheckArch(args []string, stdout io.Writer) error {
 			return eErr
 		}
 	} else {
-		for _, v := range violations {
-			_, _ = fmt.Fprintln(stdout, v.String())
+		for i := range violations {
+			_, _ = fmt.Fprintln(stdout, violations[i].String())
 		}
 	}
 	if len(violations) > 0 {
@@ -187,6 +190,49 @@ func runCheckArch(args []string, stdout io.Writer) error {
 	}
 	if *format == "text" {
 		_, _ = fmt.Fprintf(stdout, "Clean Architecture check passed (%s)\n", *dir)
+	}
+	return nil
+}
+
+func runCheckEvents(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("check-events", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Go service root or domain/events directory")
+	against := fs.String("against", "", "Baseline git ref (.git#branch=main, main, HEAD~1) or directory")
+	specs := fs.String("specs", "", "Optional .choreo spec file or directory (auto-detects ./specs or internal/*/*.choreo)")
+	format := fs.String("format", "text", "Output format (text or json)")
+	if helped, err := parseFlags(fs, "Usage: forge check-events [flags]", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+	if *format != "text" && *format != "json" {
+		return fmt.Errorf("forge check-events: unsupported -format %q (want text or json)", *format)
+	}
+
+	violations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     *dir,
+		Against: *against,
+		Specs:   *specs,
+	})
+	if err != nil {
+		return err
+	}
+	if *format == "json" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if eErr := enc.Encode(violations); eErr != nil {
+			return eErr
+		}
+	} else {
+		for i := range violations {
+			_, _ = fmt.Fprintln(stdout, violations[i].String())
+		}
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("forge check-events failed: %d violation(s)", len(violations))
+	}
+	if *format == "text" {
+		_, _ = fmt.Fprintf(stdout, "Event schema check passed (%s)\n", *dir)
 	}
 	return nil
 }
