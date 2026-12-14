@@ -22,7 +22,9 @@ In immutable append-only event streams, rows are never deleted on erasure. Inste
 - Mark searchable sensitive fields `@blind_index` in `.choreo`.
 - Compute deterministic salted HMAC tokens via `eventsalsa.dev/encryption/hash` and expose a separate non-PII summary decoder (keyed by `pe.EventVersion`) for read-model projections so queries match indexed tokens without decrypting PII.
 
-## 3. Secrets & Transport Hygiene
+## 3. Secrets, Edge Auth & Transport Hygiene
 
+- Authenticate callers with real cryptographic credentials (JWT/OIDC, mTLS, HMAC bearer tokens, or webhook signatures) in `http/` / `grpc/` and enforce coarse `401` / `403` gates before `command.Bus`. Never ship test-only actor override headers (such as `X-Test-Actor`) in production transport packages.
+- Pair positive integration scenarios with explicit `401` / `403` edge rejection tests and extract traced actors exclusively in `integration_test/` via `trace.WithActorExtractor`.
 - Never log decrypted payloads, raw tokens, or DEKs in `ObservabilityMiddleware` or integration trace metadata.
 - Run `gosec ./...` (or `gosec -exclude-generated ./...` when generated transport code such as `*.pb.go` is present) and `govulncheck ./...` across all Go modules before opening or merging changes.

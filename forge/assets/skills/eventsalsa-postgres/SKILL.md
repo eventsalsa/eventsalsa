@@ -21,6 +21,7 @@ Place all persistence, checkpointing, and CQRS wiring inside `internal/<module>/
 - Wire `cqrspostgres` with `domain.Initial*(streamID string)`, `domain.Evolve*`, and attach `command.RetryMiddleware` configured with `RetryIf: cqrspostgres.IsConcurrencyConflict` in `bootstrap/`.
 - When configuring `cqrspostgres.SnapshotConfig`, set `SchemaVersion` and populate `Upcasters` (`map[int]snapshot.Upcaster`) to upgrade persisted v1 JSON snapshots before unmarshaling into the current aggregate struct. Under `snapshot.EveryNEvents(N)`, historical `schema_version=1` snapshot rows coexist alongside `schema_version=2` rows (upgraded in memory immediately on load; persisted as `schema_version=2` once `N` additional events accumulate).
 - For `@pii`-encrypted events (`cqrspostgres.EventCodec` receives no `pgx.Tx`), hold `*pgxpool.Pool` in the codec for `encryption/postgres.Store` lookups and expose a separate non-PII summary decoder for inline projections.
+- If persistence audit logs need caller/actor provenance without adding fields to domain event structs, extract the edge principal from `ctx` inside the module's own `EventCodec.Encode(ctx, ...)` implementation (which already receives the dispatch `context.Context`) and write it into `store.Event.Metadata`.
 
 ## 3. Inline vs. Async Projections (`consumer`)
 

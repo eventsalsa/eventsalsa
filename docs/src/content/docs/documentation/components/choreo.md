@@ -13,7 +13,7 @@ When software grows around domain events, one action often sets off a chain of r
 
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
-*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into three unique public flows across `ordering` and `payments`.*
+*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into unique public flows across `ordering` and `payments` with docked yellow Event Storming actor stickies on every public root command.*
 
 ## How it works
 
@@ -31,7 +31,7 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 
 </div>
 
-1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Your domain handlers and `store.Event.Metadata` remain completely untouched.
+1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
 4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons snapped along their walls on the grid (with Integration Events floating between or outside boundaries), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
@@ -40,22 +40,23 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 
 Reading line diffs across five packages rarely tells a reviewer whether a PR accidentally dropped an integration contract or forgot a failure branch. `choreo/diff` compares two canonical snapshots (`main` vs. PR `head`) and answers those questions directly:
 
-![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment and Validation flows](../../../../assets/diagrams/choreo-diff-preview.png)
+![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment flow and updated PlaceOrder actors](../../../../assets/diagrams/choreo-diff-preview.png)
 
-The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
+The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps, actor assignments, and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
 
 ```markdown
 ## Choreography Diff Summary
 
 **Comparison:** `main` -> `feat/fulfillment`
 
-- **Nodes:** +7 added / -0 removed / ~0 changed / 51 unchanged
+- **Nodes:** +6 added / -0 removed / ~1 changed / 23 unchanged
 - **Edges:** +6 added / -0 removed
 - **Contracts:** 2 changed (0 removed)
-- **Touched flows:** 2 of 8
+- **Touched flows:** 1 of 3
 
 ### Contract & Node Changes
 
+- **Changed** `ordering` command `PlaceOrder`: `actors`: `Customer` -> `Customer, SupportAgent`
 - **Added** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
 - **Added** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
 ```
@@ -106,7 +107,11 @@ orderSummaryProj := trace.WrapInlineProjection(
 
 cmdBus, err := bootstrap.NewOrderingCommandBus(
 	orderAdapter,
-	trace.CommandMiddleware(rec, "ordering"), // mounted between ObservabilityMiddleware and RetryMiddleware
+	trace.CommandMiddleware(
+		rec,
+		"ordering",
+		trace.WithActorExtractor(apphttp.ActorFromContext),
+	), // mounted between ObservabilityMiddleware and RetryMiddleware
 )
 if err != nil {
 	return err
@@ -119,6 +124,9 @@ relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactor
 
 > [!TIP]
 > Ensure your command bus constructs `command.ObservabilityMiddleware()` outside `trace.CommandMiddleware` (so `obs.CommandID` already exists on `ctx`) and `command.RetryMiddleware` inside it (so retries stay nested under one command step).
+
+> [!NOTE]
+> **Actors stay at the edge (`http/` + `choreo`):** Authenticate callers and enforce authorization (`401`/`403`) at the transport edge before invoking `command.Bus`, never via test-only bypass headers such as `X-Test-Actor`. `trace.WithActorExtractor` reads that verified role from `ctx` for choreography traces, while domain aggregates stay unaware of infrastructure actors and any persistence audit trail reads context inside `EventCodec.Encode(ctx, ...)`.
 
 ### Labeling test scenarios cleanly
 
@@ -208,7 +216,12 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 Beyond visualizing test traces after code is written, `eventsalsa/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
 
+Declare human roles or partner system actors at the top level with `actor <Name>` and bind them to `public` commands with `by` (`command PlaceOrder public by Customer, SupportAgent`). Only list multiple actors on a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` so integration tests verify every declared actor path.
+
 ```text
+actor Customer
+actor SupportAgent
+
 context ordering {
   aggregate Order {
     snapshot every 3
@@ -232,7 +245,7 @@ context ordering {
     }
   }
 
-  command PlaceOrder public {
+  command PlaceOrder public by Customer, SupportAgent {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
@@ -245,7 +258,7 @@ context ordering {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced, payments.PaymentCaptured
     publishes ordering.integration.order_placed.v1
   }
@@ -275,4 +288,4 @@ For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [
 
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http), pure `bootstrap/` DI, `choreo/trace`, a PostgreSQL + Watermill integration suite that optionally emits traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying the live trace against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) including [`specs/actors.choreo`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs/actors.choreo) and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with signed HMAC bearer authentication in top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http) (`http/auth.go`, rejecting invalid callers with `401`/`403` before `command.Bus`), pure `bootstrap/` DI, `choreo/trace` (`trace.WithActorExtractor`), a PostgreSQL + Watermill integration suite covering `Customer`, `SupportAgent`, and auth rejection scenarios while optionally emitting traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying live traces against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.

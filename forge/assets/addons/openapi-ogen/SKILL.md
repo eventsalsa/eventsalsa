@@ -21,6 +21,7 @@ Use OpenAPI 3.x + `ogen` for reflection-free typed REST server/client generation
    - Never import `internal/*/domain`, `internal/*/infra`, or `eventsalsa.dev/choreo` in `http/`.
 2. **Commands Are Always Roots of Choreography**:
    - Map incoming OpenAPI requests directly into public CQRS commands (`h.commands.Dispatch(ctx, cmd)`) or read-model queries (`h.queries.Ask(ctx, q)`).
+   - Implement `ogen`'s `SecurityHandler` with real credential verification attaching your app-owned principal onto `context.Context` (never accept `X-Test-Actor` bypass headers).
    - Return `202 Accepted` (or resource IDs) for async/state-changing commands and map `command.IsRejected(err)` to HTTP `422 Unprocessable Entity` (or OpenAPI error schema via `NewError`).
 3. **Bootstrap Decoupling (`FORGE003`)**:
    - `bootstrap/` returns configured `*command.Bus` and `*query.Bus` instances (plus health/readiness probes); wire the `ogen` server in `cmd/<app>/` or `http/`.

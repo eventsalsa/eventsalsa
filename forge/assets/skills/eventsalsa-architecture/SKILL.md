@@ -29,7 +29,7 @@ service/
 │       ├── subscribers/          # One Inbound ACL file per external integration event
 │       ├── messaging/            # Broker topic routing
 │       └── cqrs/                 # One command/query handler per file
-├── http/                         # Split router.go, response.go, and per-resource <resource>.go
+├── http/                         # Split auth.go, router.go, response.go, and per-resource <resource>.go
 ├── bootstrap/                    # Split app.go, config.go, rejections.go, consumers.go, messaging.go
 └── integration_test/             # Split helpers_test.go, trace_wiring_test.go, spec_conformance_test.go, scenarios_test.go, upcasting_test.go
 ```
@@ -41,7 +41,7 @@ service/
 | `FORGE001` | `domain-purity` | `internal/<mod>/domain/**` imports only Go stdlib and `<module>/internal/<mod>/domain/**` (`*_test.go` may import `eventsalsa.dev/spectest`). |
 | `FORGE002` | `cross-module-boundary` | `internal/<modA>/**` may import `<module>/internal/<modB>/public/events/**` only—never `domain` or `infra` across modules. |
 | `FORGE003` | `bootstrap-transport-separation` | `bootstrap/**` must not import `net/http` or `<module>/http/**`. |
-| `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**`. |
+| `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` enforce real edge auth (`401`/`403` before `command.Bus`, zero `X-Test-Actor` bypasses) and must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**`. |
 | `FORGE005` | `choreo-isolation` | Non-test production files (outside `integration_test/` and `*_test.go`) must not import `eventsalsa.dev/choreo/**`. |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers`. |
 
@@ -50,7 +50,7 @@ service/
 Never add `IsRejection()` methods to domain types. Classify exported domain sentinel errors into `command.Reject(err)` inside `bootstrap/rejections.go`. Wire command middlewares in exact order:
 
 1. `cqrs.ObservabilityMiddleware`
-2. `trace.CommandMiddleware(rec, bc, trace.WithRejectionClassifier(command.IsRejected))` *(in `integration_test/` only via neutral `Hooks`)*
+2. `trace.CommandMiddleware(rec, bc, trace.WithRejectionClassifier(command.IsRejected), trace.WithActorExtractor(apphttp.ActorFromContext))` *(in `integration_test/` only via neutral `Hooks`)*
 3. `classifyRejectionMiddleware`
 4. `command.RetryMiddleware`
 

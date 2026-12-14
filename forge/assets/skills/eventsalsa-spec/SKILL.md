@@ -12,12 +12,15 @@ Use `.choreo` files as the living specification for commands, domain events, pro
 Choose whichever layout fits the project—`choreo` loads single files, `specs/*.choreo`, or colocated `internal/<module>/*.choreo` files and merges contexts by name:
 
 - Monolithic single file: `service.choreo`
-- Dedicated specs folder: `specs/<module>.choreo` + `specs/scenarios.choreo`
-- Colocated per module: `internal/<module>/<module>.choreo`
+- Dedicated specs folder: `specs/actors.choreo` + `specs/<module>.choreo` + `specs/scenarios.choreo`
+- Colocated per module: `internal/<module>/<module>.choreo` (with top-level `specs/actors.choreo`)
 
 ## Complete DSL Grammar Reference
 
 ```text
+actor Customer
+actor SupportAgent
+
 context ordering {
   aggregate Order {
     snapshot every 3            // integer only (never write 'events')
@@ -53,7 +56,7 @@ context ordering {
     }
   }
 
-  command PlaceOrder public {   // omit 'public' for internal commands (no 'internal' keyword)
+  command PlaceOrder public by Customer, SupportAgent { // omit 'public'/'by' for internal commands
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
@@ -74,18 +77,22 @@ context ordering {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced, payments.PaymentCaptured
     publishes ordering.integration.order_placed.v1
   }
 }
 
 scenario "rejected-order" {
-  flow ordering.PlaceOrder -> rejected
+  flow ordering.PlaceOrder by Customer -> rejected
 }
 ```
 
-## Schema Evolution & Hygiene Rules
+## Actor Modeling & Schema Evolution Rules
+
+- **Top-level actors & `by` clauses:** Declare external roles/partner integrations as top-level `actor <Name>` statements and bind them on public entrypoints (`command <Name> public by <Actor>`). Never attach `by ...` to internal policy-dispatched commands (`CHOREO004`), and keep automated reactions as `policy` blocks rather than inventing a `"TheSystem"` actor.
+- **Dogmatic DDD multi-actor rule:** List multiple actors (`by ActorA, ActorB`) on a single `public` command **only** when business intention, invariants, and emitted event semantics are identical across those roles. Split distinct intentions or permission-specific invariants into separate commands.
+- **Verify requirement:** Once a command declares `by ...`, `choreo verify` requires every live root execution to record an allowed actor (extracted in tests via `trace.WithActorExtractor`); missing or unauthorized actors fail verification immediately.
 
 - Once an event version `v1` is `frozen`, never modify or remove its fields; introduce `event <Name> v2 frozen upcasts v1`.
 - Never remove a non-deprecated `contract`; mark old contracts `deprecated` while consumers migrate.
