@@ -7,9 +7,68 @@ const documentationHref = `${baseUrl}documentation/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
-const featureCards = [
+interface FeatureCard {
+	name: string;
+	icon: string;
+	tone: 'primary' | 'secondary' | 'tertiary';
+	href: string;
+	description: string;
+	badges?: string[];
+}
+
+const badgeClassByLabel: Record<string, string> = {
+	NEW: 'feature-badge--new',
+	AI: 'feature-badge--ai',
+};
+
+const featureCards: FeatureCard[] = [
 	{
-		name: 'eventsalsa/store',
+		name: 'eventsalsa.dev/forge',
+		icon: 'bolt',
+		tone: 'tertiary',
+		href: `${baseUrl}documentation/components/forge/`,
+		badges: ['NEW', 'AI'],
+		description:
+			'Official AI Factory kit with architecture rules, opt-in stack skills, and event schema checks.',
+	},
+	{
+		name: 'eventsalsa.dev/choreo',
+		icon: 'schema',
+		tone: 'secondary',
+		href: `${baseUrl}documentation/components/choreo/`,
+		badges: ['NEW'],
+		description:
+			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
+	},
+	{
+		name: 'eventsalsa.dev/cqrs',
+		icon: 'alt_route',
+		tone: 'primary',
+		href: `${baseUrl}documentation/components/cqrs/`,
+		badges: ['NEW'],
+		description:
+			'Separate write commands from read queries with transport-free buses, middlewares, and observability.',
+	},
+	{
+		name: 'eventsalsa.dev/snapshot',
+		icon: 'layers',
+		tone: 'tertiary',
+		href: `${baseUrl}documentation/components/snapshot/`,
+		badges: ['NEW'],
+		description:
+			'Accelerate long stream loads with disposable PostgreSQL snapshots, policy triggers, schema upcasters, and payload transformers.',
+	},
+	{
+		name: 'eventsalsa.dev/spectest',
+		icon: 'science',
+		tone: 'primary',
+		href: `${baseUrl}documentation/components/spectest/`,
+		badges: ['NEW'],
+		description:
+			'Test pure Go deciders and state-evolution rules in microseconds with a zero-dependency Given / When / Then harness.',
+	},
+	{
+		name: 'eventsalsa.dev/store',
 		icon: 'database',
 		tone: 'primary',
 		href: `${baseUrl}documentation/components/store/`,
@@ -17,7 +76,7 @@ const featureCards = [
 			'Append-only event storage with optimistic concurrency and a transaction-first API.',
 	},
 	{
-		name: 'eventsalsa/consumer',
+		name: 'eventsalsa.dev/consumer',
 		icon: 'hub',
 		tone: 'tertiary',
 		href: `${baseUrl}documentation/components/consumer/`,
@@ -25,52 +84,12 @@ const featureCards = [
 			'Run async projections and event handlers across one or more daemon instances, with PostgreSQL-backed rebalancing.',
 	},
 	{
-		name: 'eventsalsa/cqrs',
-		icon: 'alt_route',
-		tone: 'primary',
-		href: `${baseUrl}documentation/components/cqrs/`,
-		description:
-			'Separate write commands from read queries with transport-free buses, middlewares, and observability.',
-	},
-	{
-		name: 'eventsalsa/encryption',
+		name: 'eventsalsa.dev/encryption',
 		icon: 'lock',
 		tone: 'secondary',
 		href: `${baseUrl}documentation/components/encryption/`,
 		description:
 			'Standalone envelope encryption for PII and secrets, with crypto-shredding and HMAC hashing for sensitive lookups.',
-	},
-	{
-		name: 'eventsalsa/snapshot',
-		icon: 'layers',
-		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/snapshot/`,
-		description:
-			'Accelerate long stream loads with disposable PostgreSQL snapshots, policy triggers, schema upcasters, and payload transformers.',
-	},
-	{
-		name: 'eventsalsa/spectest',
-		icon: 'science',
-		tone: 'primary',
-		href: `${baseUrl}documentation/components/spectest/`,
-		description:
-			'Test pure Go deciders and state-evolution rules in microseconds with a zero-dependency Given / When / Then harness.',
-	},
-	{
-		name: 'eventsalsa/choreo',
-		icon: 'schema',
-		tone: 'secondary',
-		href: `${baseUrl}documentation/components/choreo/`,
-		description:
-			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
-	},
-	{
-		name: 'eventsalsa/forge',
-		icon: 'bolt',
-		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/forge/`,
-		description:
-			'Install official Eventsalsa AI coding rules and skills for Zed, Antigravity, Claude, and Cursor, and enforce Clean Architecture boundaries in CI.',
 	},
 ];
 
@@ -216,12 +235,26 @@ const consumerCodeLines = [
 					{
 						featureCards.map((card) => (
 							<article class="feature-card">
-								<div class={`icon-chip icon-chip--${card.tone}`}>
-									<span class="material-symbols-outlined">{card.icon}</span>
+								<div class="feature-card-top">
+									<div class={`icon-chip icon-chip--${card.tone}`} aria-hidden="true">
+										<span class="material-symbols-outlined">{card.icon}</span>
+									</div>
+									{
+										card.badges && card.badges.length > 0 && (
+											<ul class="feature-badges" aria-label={`${card.name} highlights`}>
+												{card.badges.map((badge) => (
+													<li class:list={['feature-badge', badgeClassByLabel[badge]]}>{badge}</li>
+												))}
+											</ul>
+										)
+									}
 								</div>
 								<h3>{card.name}</h3>
 								<p>{card.description}</p>
-								<a class="card-read-more" href={card.href}>Read more →</a>
+								<a class="card-read-more" href={card.href}>
+									Read more<span class="sr-only"> about {card.name}</span>{' '}
+									<span aria-hidden="true">→</span>
+								</a>
 							</article>
 						))
 					}
@@ -255,9 +288,9 @@ const consumerCodeLines = [
 			<div class="section quickstart-section">
 				<div class="quickstart-copy">
 					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa/store</h2>
+						<h2>eventsalsa.dev/store</h2>
 						<p>
-							<code>eventsalsa/store</code> gives you an append-only event log, optimistic
+							<code>eventsalsa.dev/store</code> gives you an append-only event log, optimistic
 							concurrency, and a transaction-first API without prescribing your domain model.
 						</p>
 					</div>
@@ -312,9 +345,9 @@ const consumerCodeLines = [
 				</div>
 				<div class="quickstart-copy">
 					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa/consumer</h2>
+						<h2>eventsalsa.dev/consumer</h2>
 						<p>
-							<code>eventsalsa/consumer</code> runs async projections and handlers across one or
+							<code>eventsalsa.dev/consumer</code> runs async projections and handlers across one or
 							more daemon instances, with PostgreSQL-backed assignment and rebalancing.
 						</p>
 					</div>
@@ -699,6 +732,76 @@ const consumerCodeLines = [
 		flex-direction: column;
 	}
 
+	.feature-card h3 {
+		font-size: clamp(0.96rem, 1.05vw, 1.12rem);
+		letter-spacing: -0.03em;
+		overflow-wrap: anywhere;
+	}
+
+	.feature-card-top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 1rem;
+	}
+
+	.feature-card-top .icon-chip {
+		margin-bottom: 0;
+		flex-shrink: 0;
+	}
+
+	.feature-badges {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.feature-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.22rem 0.6rem;
+		border-radius: 999px;
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 55%, transparent);
+		background: var(--color-surface-high);
+		color: var(--color-on-background);
+		font-family: var(--font-headline);
+		font-size: 0.72rem;
+		font-weight: 800;
+		line-height: 1.1;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+
+	.feature-badge--new {
+		border-color: transparent;
+		background: var(--color-primary);
+		color: var(--color-on-primary);
+	}
+
+	.feature-badge--ai {
+		border-color: color-mix(in srgb, var(--color-tertiary) 45%, transparent);
+		background: color-mix(in srgb, var(--color-tertiary) 12%, var(--color-surface-lowest));
+		color: var(--color-tertiary);
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+
 	.icon-chip,
 	.benefit-icon {
 		width: 3rem;
@@ -937,9 +1040,12 @@ const consumerCodeLines = [
 			padding-inline: 2rem;
 		}
 
-		.feature-grid,
 		.benefit-grid {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		.feature-grid {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
 		}
 	}
 
