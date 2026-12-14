@@ -194,4 +194,72 @@ context ordering {
 			t.Fatalf("expected CHOREO006 on frozen field/contract mutation, got %+v", diags)
 		}
 	})
+
+	t.Run("actor_declarations_references_and_conditional_warning", func(t *testing.T) {
+		t.Parallel()
+		// Clean multi-file workspace with actors across files and valid multi-actor command.
+		clean := parseWorkspace(t, map[string]string{
+			"actors.choreo": "actor Customer\nactor SupportAgent\n",
+			"ordering.choreo": `
+context ordering {
+  event OrderPlaced v1
+  event OrderCanceled v1
+  command PlaceOrder public by Customer {
+    emits OrderPlaced
+  }
+  command CancelOrder public by Customer, SupportAgent {
+    emits OrderCanceled
+  }
+}
+scenario "s1" {
+  flow ordering.CancelOrder by SupportAgent -> succeeded
+}
+`,
+		})
+		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected clean actor workspace, got %+v", diags)
+		}
+
+		// Conditional warning only fires once at least one actor exists in workspace.
+		partial := parseWorkspace(t, map[string]string{
+			"partial.choreo": `
+actor Customer
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public {
+    emits OrderPlaced
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(partial, lint.Config{}); !hasCode(diags, "CHOREO102") {
+			t.Fatalf("expected CHOREO102 warning on public command without 'by' when actors exist, got %+v", diags)
+		}
+
+		// Unknown actor, duplicate actor, internal command with 'by', and scenario mismatch.
+		bad := parseWorkspace(t, map[string]string{
+			"bad.choreo": `
+actor Customer
+actor Customer
+context ordering {
+  event E v1
+  command Pub public by Ghost, Customer, Customer {
+    emits E
+  }
+  command Internal by Customer {
+    emits E
+  }
+}
+scenario "s" {
+  flow ordering.Pub by MissingActor -> succeeded
+}
+`,
+		})
+		diags := lint.Analyze(bad, lint.Config{})
+		for _, code := range []string{"CHOREO002", "CHOREO003", "CHOREO004"} {
+			if !hasCode(diags, code) {
+				t.Fatalf("expected %s in actor lint diagnostics, got %+v", code, diags)
+			}
+		}
+	})
 }

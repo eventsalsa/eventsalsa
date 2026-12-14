@@ -1,5 +1,21 @@
 [
   {
+    "type": "actor_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "aggregate_declaration",
     "named": true,
     "fields": {
@@ -301,6 +317,16 @@
     "type": "flow_declaration",
     "named": true,
     "fields": {
+      "actor": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "command": {
         "multiple": false,
         "required": true,
@@ -553,6 +579,10 @@
       "required": false,
       "types": [
         {
+          "type": "actor_declaration",
+          "named": true
+        },
+        {
           "type": "context_declaration",
           "named": true
         },
@@ -603,11 +633,19 @@
     "named": false
   },
   {
+    "type": "actor",
+    "named": false
+  },
+  {
     "type": "aggregate",
     "named": false
   },
   {
     "type": "async",
+    "named": false
+  },
+  {
+    "type": "by",
     "named": false
   },
   {

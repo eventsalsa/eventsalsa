@@ -61,3 +61,134 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 		t.Fatalf("expected valid diff HTML payload in %s", outPath)
 	}
 }
+
+func TestRenderActors_SnapshotAndDiff(t *testing.T) {
+	t.Parallel()
+
+	singleSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{
+			ID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
+			Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand,
+			Name: "PlaceOrder", PublicCommand: true,
+		},
+		{
+			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
+			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+		},
+		{
+			ID: "cmd-2", TraceID: "t2", FlowKey: "cancel",
+			BC: "ordering", Kind: choreo.KindCommand, Name: "CancelOrder", PublicCommand: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize single-actor: %v", err)
+	}
+
+	singleHTML, err := viewer.RenderSnapshot(singleSnap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot single-actor: %v", err)
+	}
+	singleStr := string(singleHTML)
+	for _, want := range []string{
+		`"actor":"Customer"`,
+		`"data:image/svg+xml`,
+		`buildActorStickyIcon`,
+		`getActors`,
+		`id="toggleActorStickies"`,
+		`data-legend-kind="actor-sticky"`,
+		`.actor-pill`,
+	} {
+		if !strings.Contains(singleStr, want) {
+			t.Fatalf("single-actor rendered HTML missing %q", want)
+		}
+	}
+
+	multiSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{
+			ID: "cmd-1", TraceID: "t1", FlowKey: "run-customer",
+			Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand,
+			Name: "PlaceOrder", PublicCommand: true,
+		},
+		{
+			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "run-customer",
+			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+		},
+		{
+			ID: "cmd-2", TraceID: "t2", FlowKey: "run-support",
+			Actor: "SupportAgent", BC: "ordering", Kind: choreo.KindCommand,
+			Name: "PlaceOrder", PublicCommand: true,
+		},
+		{
+			ID: "evt-2", ParentID: "cmd-2", TraceID: "t2", FlowKey: "run-support",
+			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+		},
+		{
+			ID: "cmd-3", TraceID: "t3", FlowKey: "audit-multi",
+			Actors: []string{"Admin", "Partner"}, BC: "audit", Kind: choreo.KindCommand,
+			Name: "ExportAudit", PublicCommand: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize multi-actor: %v", err)
+	}
+
+	multiHTML, err := viewer.RenderSnapshot(multiSnap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot multi-actor: %v", err)
+	}
+	multiStr := string(multiHTML)
+	for _, want := range []string{
+		`"actor":"Customer"`,
+		`"actor":"SupportAgent"`,
+		`"actors":["Admin","Partner"]`,
+		`buildUniqueRootDataset`,
+		`"data:image/svg+xml`,
+	} {
+		if !strings.Contains(multiStr, want) {
+			t.Fatalf("multi-actor rendered HTML missing %q", want)
+		}
+	}
+
+	headSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{
+			ID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
+			Actors: []string{"Admin", "Customer"}, BC: "ordering", Kind: choreo.KindCommand,
+			Name: "PlaceOrder", PublicCommand: true,
+		},
+		{
+			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
+			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+		},
+		{
+			ID: "cmd-2", TraceID: "t2", FlowKey: "cancel",
+			Actor: "SupportAgent", BC: "ordering", Kind: choreo.KindCommand,
+			Name: "CancelOrder", PublicCommand: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize head-actor: %v", err)
+	}
+
+	actorDiff, err := diff.Compare(singleSnap, headSnap, diff.WithRefs("main", "feat/actors"))
+	if err != nil {
+		t.Fatalf("Compare actor diff: %v", err)
+	}
+	diffHTML, err := viewer.RenderDiff(actorDiff, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderDiff actor diff: %v", err)
+	}
+	diffStr := string(diffHTML)
+	for _, want := range []string{
+		`"mode":"diff"`,
+		`"data:image/svg+xml`,
+		`"actors":["Admin","Customer"]`,
+		`"actor":"SupportAgent"`,
+		`"before":"Customer"`,
+		`"after":"Admin, Customer"`,
+		`buildActorStickyIcon`,
+	} {
+		if !strings.Contains(diffStr, want) {
+			t.Fatalf("actor diff rendered HTML missing %q", want)
+		}
+	}
+}

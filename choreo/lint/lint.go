@@ -49,6 +49,7 @@ func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 }
 
 type wsIndex struct {
+	actors     map[string]*spec.ActorDecl
 	aggs       map[string]map[string]*spec.AggregateDecl
 	projs      map[string]map[string]*spec.ProjectionDecl
 	cmds       map[string]map[string]*spec.CommandDecl
@@ -66,6 +67,7 @@ type wsIndex struct {
 
 func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 	idx := &wsIndex{
+		actors:     make(map[string]*spec.ActorDecl, len(ws.Actors)),
 		aggs:       make(map[string]map[string]*spec.AggregateDecl),
 		projs:      make(map[string]map[string]*spec.ProjectionDecl),
 		cmds:       make(map[string]map[string]*spec.CommandDecl),
@@ -81,6 +83,11 @@ func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 		dispatched: make(map[string]bool),
 	}
 
+	for _, act := range ws.Actors {
+		if _, exists := idx.actors[act.Name]; !exists {
+			idx.actors[act.Name] = act
+		}
+	}
 	for bc, mc := range ws.Contexts {
 		indexMergedContext(idx, bc, mc)
 	}
@@ -150,6 +157,13 @@ func (a *analyzer) addDiag(code string, sev spec.Severity, sp spec.Span, format 
 }
 
 func (a *analyzer) checkDuplicates() {
+	seenActors := make(map[string]bool, len(a.ws.Actors))
+	for _, act := range a.ws.Actors {
+		if seenActors[act.Name] {
+			a.addDiag("CHOREO002", spec.SeverityError, act.NameSpan, "duplicate actor %q", act.Name)
+		}
+		seenActors[act.Name] = true
+	}
 	seenContracts := make(map[string]bool)
 	for _, mc := range a.ws.Contexts {
 		a.checkContextDuplicates(mc, seenContracts)
@@ -187,6 +201,14 @@ func (a *analyzer) checkContextDuplicates(mc *spec.MergedContext, seenContracts 
 				"duplicate command %q in context %q", cmd.Name, mc.Name)
 		}
 		seenCmd[cmd.Name] = true
+		seenCmdActors := make(map[string]bool, len(cmd.Actors))
+		for _, actRef := range cmd.Actors {
+			if seenCmdActors[actRef.Name] {
+				a.addDiag("CHOREO002", spec.SeverityError, actRef.Span,
+					"duplicate actor %q on command %q", actRef.Name, cmd.Name)
+			}
+			seenCmdActors[actRef.Name] = true
+		}
 	}
 	seenEv := make(map[string]bool)
 	for _, ev := range mc.Events {
@@ -229,21 +251,35 @@ func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
 		}
 	}
 	for _, cmd := range mc.Commands {
-		if cmd.Aggregate.Name != "" && a.idx.aggs[bc][cmd.Aggregate.Name] == nil {
-			a.addDiag("CHOREO003", spec.SeverityError, cmd.Aggregate.Span,
-				"unknown aggregate %q on command %q in context %q", cmd.Aggregate.Name, cmd.Name, bc)
-		}
-		for _, ref := range cmd.Emits {
-			if len(a.idx.events[bc][ref.Name]) == 0 {
-				a.reportMissingOrCrossBC("event", bc, &ref, a.idx.allEvents[ref.Name])
-			}
-		}
+		a.checkCommandRefs(bc, cmd)
 	}
 	for _, rx := range mc.Reactions {
 		a.checkReactionRefs(bc, rx)
 	}
 	for _, pol := range mc.Policies {
 		a.checkPolicyRefs(bc, pol)
+	}
+}
+
+func (a *analyzer) checkCommandRefs(bc string, cmd *spec.CommandDecl) {
+	if cmd.Aggregate.Name != "" && a.idx.aggs[bc][cmd.Aggregate.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, cmd.Aggregate.Span,
+			"unknown aggregate %q on command %q in context %q", cmd.Aggregate.Name, cmd.Name, bc)
+	}
+	if !cmd.Public && len(cmd.Actors) > 0 {
+		a.addDiag("CHOREO004", spec.SeverityError, cmd.Actors[0].Span,
+			"internal command %q in context %q cannot declare actors (only public commands accept 'by ...')", cmd.Name, bc)
+	}
+	for _, actRef := range cmd.Actors {
+		if a.idx.actors[actRef.Name] == nil {
+			a.addDiag("CHOREO003", spec.SeverityError, actRef.Span,
+				"unknown actor %q on command %q (declare 'actor %s' at top level)", actRef.Name, cmd.Name, actRef.Name)
+		}
+	}
+	for _, ref := range cmd.Emits {
+		if len(a.idx.events[bc][ref.Name]) == 0 {
+			a.reportMissingOrCrossBC("event", bc, &ref, a.idx.allEvents[ref.Name])
+		}
 	}
 }
 
@@ -317,6 +353,7 @@ func (a *analyzer) checkScenarioRefs() {
 				a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
 					"unknown command %q in context %q (scenario %q)", fl.Command.Name, fl.Context, sc.FlowKey)
 			}
+			a.checkScenarioActorRef(sc.FlowKey, fl)
 			for i := range fl.Reaches {
 				reqEv := &fl.Reaches[i]
 				if a.ws.Contexts[reqEv.Context] == nil || len(a.idx.events[reqEv.Context][reqEv.Name]) == 0 {
@@ -332,6 +369,32 @@ func (a *analyzer) checkScenarioRefs() {
 			}
 		}
 	}
+}
+
+func (a *analyzer) checkScenarioActorRef(flowKey string, fl *spec.ScenarioFlow) {
+	if fl.Actor.Name == "" {
+		return
+	}
+	if a.idx.actors[fl.Actor.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, fl.Actor.Span,
+			"unknown actor %q in scenario %q (declare 'actor %s' at top level)", fl.Actor.Name, flowKey, fl.Actor.Name)
+		return
+	}
+	if a.ws.Contexts[fl.Context] == nil {
+		return
+	}
+	cmd := a.idx.cmds[fl.Context][fl.Command.Name]
+	if cmd == nil || len(cmd.Actors) == 0 {
+		return
+	}
+	for _, declared := range cmd.Actors {
+		if declared.Name == fl.Actor.Name {
+			return
+		}
+	}
+	a.addDiag("CHOREO003", spec.SeverityError, fl.Actor.Span,
+		"scenario %q references actor %q which is not listed on command %s.%s",
+		flowKey, fl.Actor.Name, fl.Context, fl.Command.Name)
 }
 
 func (a *analyzer) checkVersionChains() {
@@ -511,14 +574,7 @@ func (a *analyzer) checkContextSecurityAndHygiene(bc string, mc *spec.MergedCont
 		}
 	}
 	for _, cmd := range mc.Commands {
-		if len(cmd.Emits) == 0 && len(cmd.Rejects) == 0 {
-			a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
-				"command %q in context %q declares neither emits nor rejects", cmd.Name, bc)
-		}
-		if !cmd.Public && !a.idx.dispatched[bc+"."+cmd.Name] {
-			a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
-				"internal command %q in context %q is never dispatched by any policy", cmd.Name, bc)
-		}
+		a.checkCommandHygiene(bc, cmd)
 	}
 	for _, ct := range mc.Contracts {
 		if !a.idx.published[ct.ID] {
@@ -534,6 +590,21 @@ func (a *analyzer) checkContextSecurityAndHygiene(bc string, mc *spec.MergedCont
 					"policy %q subscribes to deprecated contract %q", pol.Name, ct.ID)
 			}
 		}
+	}
+}
+
+func (a *analyzer) checkCommandHygiene(bc string, cmd *spec.CommandDecl) {
+	if len(cmd.Emits) == 0 && len(cmd.Rejects) == 0 {
+		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
+			"command %q in context %q declares neither emits nor rejects", cmd.Name, bc)
+	}
+	if !cmd.Public && !a.idx.dispatched[bc+"."+cmd.Name] {
+		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
+			"internal command %q in context %q is never dispatched by any policy", cmd.Name, bc)
+	}
+	if len(a.ws.Actors) > 0 && cmd.Public && len(cmd.Actors) == 0 {
+		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
+			"public command %q in context %q omits 'by <Actor>'", cmd.Name, bc)
 	}
 }
 

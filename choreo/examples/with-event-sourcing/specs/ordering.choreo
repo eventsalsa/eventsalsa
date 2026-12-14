@@ -50,19 +50,19 @@ context ordering {
     aggregate Order
   }
 
-  command CreateOrder public {
+  command CreateOrder public by Customer {
     aggregate Order
     rejects "already created", "empty customer id"
     emits OrderCreated
   }
 
-  command AddOrderItem public {
+  command AddOrderItem public by Customer {
     aggregate Order
     rejects "not created", "already placed", "empty sku", "invalid amount"
     emits OrderItemAdded
   }
 
-  command PlaceOrder public {
+  command PlaceOrder public by Customer, SupportAgent {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced

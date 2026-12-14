@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -54,6 +55,7 @@ type DiffFlow struct { //nolint:revive // exported DiffFlow name is clearer acro
 	TraceID      string          `json:"traceId"`
 	AnchorNodeID string          `json:"anchorNodeId"`
 	FlowKey      string          `json:"flowKey,omitempty"`
+	Actor        string          `json:"actor,omitempty"`
 	BC           string          `json:"bc"`
 	Kind         choreo.NodeKind `json:"kind"`
 	Name         string          `json:"name"`
@@ -229,6 +231,20 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 	appendField("operation", b.Operation, h.Operation)
 	appendField("outcome", string(b.Outcome), string(h.Outcome))
 	appendField("error", b.Error, h.Error)
+
+	bActors := b.EffectiveActors()
+	hActors := h.EffectiveActors()
+	if !slices.Equal(bActors, hActors) {
+		field := "actor"
+		if len(bActors) > 1 || len(hActors) > 1 || len(b.Actors) > 0 || len(h.Actors) > 0 {
+			field = "actors"
+		}
+		changes = append(changes, FieldChange{
+			Field:  field,
+			Before: strings.Join(bActors, ", "),
+			After:  strings.Join(hActors, ", "),
+		})
+	}
 
 	if !reflect.DeepEqual(b.Metadata, h.Metadata) {
 		changes = append(changes, FieldChange{
@@ -417,6 +433,7 @@ func buildDiffFlowEntry(
 		TraceID:      active.TraceID,
 		AnchorNodeID: active.AnchorNodeID,
 		FlowKey:      active.FlowKey,
+		Actor:        active.Actor,
 		BC:           active.BC,
 		Kind:         active.Kind,
 		Name:         active.Name,

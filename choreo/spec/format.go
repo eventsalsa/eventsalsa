@@ -25,22 +25,54 @@ func FormatFile(f *File) []byte {
 	var w formatter
 	w.comments = f.Comments
 
-	wroteTop := false
+	type topKind int
+	const (
+		topActor topKind = iota
+		topOther
+	)
+	type topItem struct {
+		fn   func()
+		kind topKind
+		line int
+	}
+
+	items := make([]topItem, 0, len(f.Actors)+len(f.Contexts)+len(f.Scenarios))
+	for _, act := range f.Actors {
+		a := act
+		items = append(items, topItem{
+			fn:   func() { w.line("actor " + a.Name) },
+			kind: topActor,
+			line: a.Span.Start.Line,
+		})
+	}
 	for _, ctx := range f.Contexts {
-		if wroteTop {
-			w.line("")
-		}
-		w.emitCommentsBefore(ctx.Span.Start.Line, "")
-		w.formatContext(ctx)
-		wroteTop = true
+		c := ctx
+		items = append(items, topItem{
+			fn:   func() { w.formatContext(c) },
+			kind: topOther,
+			line: c.Span.Start.Line,
+		})
 	}
 	for _, sc := range f.Scenarios {
-		if wroteTop {
+		s := sc
+		items = append(items, topItem{
+			fn:   func() { w.formatScenario(s) },
+			kind: topOther,
+			line: s.Span.Start.Line,
+		})
+	}
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j].line < items[j-1].line; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+
+	for i, it := range items {
+		if i > 0 && (it.kind != topActor || items[i-1].kind != topActor) {
 			w.line("")
 		}
-		w.emitCommentsBefore(sc.Span.Start.Line, "")
-		w.formatScenario(sc)
-		wroteTop = true
+		w.emitCommentsBefore(it.line, "")
+		it.fn()
 	}
 	w.emitRemainingComments("")
 	return []byte(w.sb.String())
@@ -224,6 +256,9 @@ func (w *formatter) formatCommand(cmd *CommandDecl) {
 	if cmd.Public {
 		header += " public"
 	}
+	if len(cmd.Actors) > 0 {
+		header += " by " + joinIdentRefs(cmd.Actors)
+	}
 	if cmd.Aggregate.Name == "" && len(cmd.Rejects) == 0 && len(cmd.Emits) == 0 {
 		w.line(header)
 		return
@@ -287,7 +322,11 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 func (w *formatter) formatScenario(sc *ScenarioDecl) {
 	w.line("scenario " + strconv.Quote(sc.FlowKey) + " {")
 	for _, fl := range sc.Flows {
-		header := fmt.Sprintf("  flow %s.%s -> %s", fl.Context, fl.Command.Name, fl.Outcome)
+		header := "  flow " + fl.Context + "." + fl.Command.Name
+		if fl.Actor.Name != "" {
+			header += " by " + fl.Actor.Name
+		}
+		header += " -> " + string(fl.Outcome)
 		if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 {
 			w.line(header)
 			continue

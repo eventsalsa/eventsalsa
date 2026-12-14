@@ -452,7 +452,9 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 	paymentsPath := filepath.Join(tmp, "payments.choreo")
 	scenariosPath := filepath.Join(tmp, "scenarios.choreo")
 
-	orderingSrc := `context ordering {
+	orderingSrc := `actor Customer
+
+context ordering {
   aggregate Order {
     crypto_shred customer_email
   }
@@ -465,7 +467,7 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
       customer_email: string @pii @blind_index
     }
   }
-  command PlaceOrder public {
+  command PlaceOrder public by Customer {
     aggregate Order
     emits OrderPlaced
   }
@@ -487,7 +489,7 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 }
 `
 	scenariosSrc := `scenario "happy" {
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced
     publishes ordering.integration.order_placed.v1
   }
@@ -539,6 +541,9 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 			if tk.text != text || tk.tokType != wantType {
 				continue
 			}
+			if wantMod == "" {
+				return
+			}
 			for _, m := range tk.mods {
 				if m == wantMod {
 					return
@@ -557,6 +562,7 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 		t.Fatalf("unmarshal ordering tokens: %v", err)
 	}
 	ordToks := decodeSemTokens(orderingSrc, legend, ordSem.Data)
+	assertHasToken(ordToks, "Customer", "type", "declaration")
 	assertHasToken(ordToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
 	assertHasToken(ordToks, "OrderPlaced", "event", "readonly")
 	assertHasToken(ordToks, "customer_email", "property", "modification")
@@ -583,10 +589,43 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 		t.Fatalf("unmarshal scenario tokens: %v", err)
 	}
 	scToks := decodeSemTokens(scenariosSrc, legend, scSem.Data)
+	assertHasToken(scToks, "Customer", "type", "")
 	assertHasToken(scToks, "OrderPlaced", "event", "readonly")
 	assertHasToken(scToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
 
-	_ = client.call(5, "shutdown", nil)
+	// Hover on actor Customer shows Initiates list.
+	actorHoverResp := client.call(6, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(scenariosPath)},
+		Position:     lsp.Position{Line: 1, Character: 32},
+	})
+	var actorHover lsp.Hover
+	if err := json.Unmarshal(actorHoverResp.Result, &actorHover); err != nil {
+		t.Fatalf("unmarshal actor hover: %v", err)
+	}
+	if !strings.Contains(actorHover.Contents.Value, "Customer") || !strings.Contains(actorHover.Contents.Value, "ordering.PlaceOrder") {
+		t.Fatalf("expected actor hover referencing ordering.PlaceOrder, got %+v", actorHover)
+	}
+
+	// Completion after `by ` suggests declared actors.
+	byCompResp := client.call(7, "textDocument/completion", lsp.CompletionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
+		Position:     lsp.Position{Line: 15, Character: 31},
+	})
+	var byList lsp.CompletionList
+	if err := json.Unmarshal(byCompResp.Result, &byList); err != nil {
+		t.Fatalf("unmarshal by completions: %v", err)
+	}
+	var foundCustComp bool
+	for _, it := range byList.Items {
+		if it.Label == "Customer" {
+			foundCustComp = true
+		}
+	}
+	if !foundCustComp {
+		t.Fatalf("expected Customer in 'by ' completion items, got %+v", byList.Items)
+	}
+
+	_ = client.call(8, "shutdown", nil)
 	client.notify("exit", nil)
 	if err := <-done; err != nil {
 		t.Fatalf("Server.Run exit: %v", err)

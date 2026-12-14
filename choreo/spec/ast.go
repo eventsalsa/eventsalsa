@@ -94,9 +94,17 @@ type ContractRef struct {
 // File holds the parsed AST of one .choreo source file.
 type File struct {
 	Path      string
+	Actors    []*ActorDecl
 	Contexts  []*ContextDecl
 	Scenarios []*ScenarioDecl
 	Comments  []Comment
+}
+
+// ActorDecl models a top-level external role, persona, or partner integration initiating public commands.
+type ActorDecl struct {
+	Name     string
+	NameSpan Span
+	Span     Span
 }
 
 // ContextDecl declares or extends one bounded context.
@@ -171,6 +179,7 @@ type EventDecl struct {
 
 // CommandDecl declares a command intention, its entry scope, rejections, and emitted events.
 type CommandDecl struct {
+	Actors    []IdentRef
 	Rejects   []string
 	Emits     []IdentRef
 	Context   string
@@ -222,6 +231,7 @@ type ScenarioFlow struct {
 	Publishes []ContractRef
 	Context   string
 	Outcome   choreo.Outcome
+	Actor     IdentRef
 	Command   QualifiedRef
 	Span      Span
 }
@@ -253,5 +263,6 @@ type Workspace struct {
 	Contexts  map[string]*MergedContext
 	RootDir   string
 	Files     []*File
+	Actors    []*ActorDecl
 	Scenarios []*ScenarioDecl
 }

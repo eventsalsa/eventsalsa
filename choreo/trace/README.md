@@ -17,7 +17,7 @@ go get eventsalsa.dev/choreo/trace
 
 | Helper | Wraps | What it records |
 | :--- | :--- | :--- |
-| `trace.CommandMiddleware` | `cqrs/command.Bus` middleware | Public/internal `command` spans and domain rejections (even under default masking) |
+| `trace.CommandMiddleware` | `cqrs/command.Bus` middleware | Public/internal `command` spans, optional root `actor` via `WithActorExtractor`, and domain rejections (even under default masking) |
 | `trace.WrapEventStore` | `store.EventStore` (+ `store.StreamReader`) | Persisted domain `event` spans linked via `CommandID`/`CausationID`, without altering stored metadata |
 | `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit |
 | `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` spans |

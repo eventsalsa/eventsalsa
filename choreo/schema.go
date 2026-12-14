@@ -1,5 +1,11 @@
 package choreo
 
+import (
+	"slices"
+	"sort"
+	"strings"
+)
+
 // SnapshotVersion identifies the canonical choreography snapshot schema version.
 const SnapshotVersion = "1"
 
@@ -55,6 +61,7 @@ type Step struct {
 	ParentID         string
 	FallbackParentID string
 	FlowKey          string
+	Actor            string
 	Kind             NodeKind
 	Name             string
 	Contract         string
@@ -75,6 +82,7 @@ type RawNode struct {
 	FallbackParentID string         `json:"fallbackParentId,omitempty"`
 	TraceID          string         `json:"traceId"`
 	FlowKey          string         `json:"flowKey,omitempty"`
+	Actor            string         `json:"actor,omitempty"`
 	BC               string         `json:"bc"`
 	Kind             NodeKind       `json:"kind"`
 	Name             string         `json:"name"`
@@ -86,6 +94,7 @@ type RawNode struct {
 	Operation        string         `json:"operation,omitempty"`
 	Outcome          Outcome        `json:"outcome,omitempty"`
 	Error            string         `json:"error,omitempty"`
+	Actors           []string       `json:"actors,omitempty"`
 	PublicCommand    bool           `json:"publicCommand,omitempty"`
 }
 
@@ -96,6 +105,7 @@ type Node struct {
 	ParentID      string         `json:"parentId,omitempty"`
 	TraceID       string         `json:"traceId"`
 	FlowKey       string         `json:"flowKey,omitempty"`
+	Actor         string         `json:"actor,omitempty"`
 	BC            string         `json:"bc"`
 	Kind          NodeKind       `json:"kind"`
 	Name          string         `json:"name"`
@@ -107,6 +117,7 @@ type Node struct {
 	Operation     string         `json:"operation,omitempty"`
 	Outcome       Outcome        `json:"outcome,omitempty"`
 	Error         string         `json:"error,omitempty"`
+	Actors        []string       `json:"actors,omitempty"`
 	PublicCommand bool           `json:"publicCommand,omitempty"`
 }
 
@@ -122,12 +133,54 @@ type Flow struct {
 	TraceID      string   `json:"traceId"`
 	AnchorNodeID string   `json:"anchorNodeId"`
 	FlowKey      string   `json:"flowKey,omitempty"`
+	Actor        string   `json:"actor,omitempty"`
 	BC           string   `json:"bc"`
 	Kind         NodeKind `json:"kind"`
 	Name         string   `json:"name"`
 	Outcome      Outcome  `json:"outcome"`
 	Error        string   `json:"error,omitempty"`
 	NodeCount    int      `json:"nodeCount"`
+}
+
+// EffectiveActors returns the sorted, deduplicated list of actors attached to n (combining
+// single-trace Actor and spec/collapsed Actors).
+func (n *Node) EffectiveActors() []string {
+	if n == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, 1+len(n.Actors))
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed != "" {
+			seen[trimmed] = struct{}{}
+		}
+	}
+	add(n.Actor)
+	for _, a := range n.Actors {
+		add(a)
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for a := range seen {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// NormalizeActors appends trimmed unique actor names onto dst preserving deterministic sort order.
+func NormalizeActors(actors ...string) []string {
+	var out []string
+	for _, raw := range actors {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed != "" && !slices.Contains(out, trimmed) {
+			out = append(out, trimmed)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Snapshot is the canonical, deterministic choreography graph serialized to choreography-trace.json.

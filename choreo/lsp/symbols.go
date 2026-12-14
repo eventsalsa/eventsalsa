@@ -41,6 +41,9 @@ func buildSymbolIndex(ws *spec.Workspace) *symbolIndex {
 		return idx
 	}
 
+	for _, act := range ws.Actors {
+		idx.addDef("actor:"+act.Name, "actor", act.Name, formatActorHover(act, ws), act.NameSpan)
+	}
 	for _, name := range sortedContextKeys(ws) {
 		mc := ws.Contexts[name]
 		idx.indexContext(mc)
@@ -127,6 +130,9 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 		if cmd.Aggregate.Name != "" {
 			idx.addRef("agg:"+bc+"."+cmd.Aggregate.Name, cmd.Aggregate.Span)
 		}
+		for _, act := range cmd.Actors {
+			idx.addRef("actor:"+act.Name, act.Span)
+		}
 		for _, em := range cmd.Emits {
 			idx.addRef("event:"+bc+"."+em.Name, em.Span)
 		}
@@ -161,6 +167,9 @@ func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
 	hover := fmt.Sprintf("**scenario** %q (%d flow(s))", sc.FlowKey, len(sc.Flows))
 	idx.addDef("scenario:"+sc.FlowKey, "scenario", sc.FlowKey, hover, sc.NameSpan)
 	for _, fl := range sc.Flows {
+		if fl.Actor.Name != "" {
+			idx.addRef("actor:"+fl.Actor.Name, fl.Actor.Span)
+		}
 		idx.addRef("cmd:"+fl.Command.Context+"."+fl.Command.Name, fl.Command.Span)
 		for i := range fl.Reaches {
 			ev := &fl.Reaches[i]
@@ -214,7 +223,16 @@ func docSymbolsForFile(f *spec.File, src []byte) []DocumentSymbol {
 	if f == nil {
 		return nil
 	}
-	out := make([]DocumentSymbol, 0, len(f.Contexts)+len(f.Scenarios))
+	out := make([]DocumentSymbol, 0, len(f.Actors)+len(f.Contexts)+len(f.Scenarios))
+	for _, act := range f.Actors {
+		out = append(out, DocumentSymbol{
+			Name:           act.Name,
+			Detail:         "actor",
+			Kind:           symbolKindClass,
+			Range:          SpanToRange(src, act.Span),
+			SelectionRange: SpanToRange(src, act.NameSpan),
+		})
+	}
 	for _, ctx := range f.Contexts {
 		sym := DocumentSymbol{
 			Name:           ctx.Name,
@@ -377,6 +395,13 @@ func formatCommandHover(bc string, cmd *spec.CommandDecl) string {
 	if cmd.Public {
 		b.WriteString(" (`public`)")
 	}
+	if len(cmd.Actors) > 0 {
+		actors := make([]string, len(cmd.Actors))
+		for i, a := range cmd.Actors {
+			actors[i] = a.Name
+		}
+		fmt.Fprintf(&b, "\n- Actors: %s", strings.Join(actors, ", "))
+	}
 	if cmd.Aggregate.Name != "" {
 		fmt.Fprintf(&b, "\n- Aggregate: `%s`", cmd.Aggregate.Name)
 	}
@@ -391,6 +416,26 @@ func formatCommandHover(bc string, cmd *spec.CommandDecl) string {
 		fmt.Fprintf(&b, "\n- Emits: %s", strings.Join(emits, ", "))
 	}
 	return b.String()
+}
+
+func formatActorHover(act *spec.ActorDecl, ws *spec.Workspace) string {
+	var usedBy []string
+	if ws != nil {
+		for _, bc := range sortedContextKeys(ws) {
+			for _, cmd := range ws.Contexts[bc].Commands {
+				for _, a := range cmd.Actors {
+					if a.Name == act.Name {
+						usedBy = append(usedBy, bc+"."+cmd.Name)
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(usedBy) == 0 {
+		return fmt.Sprintf("**actor** %#q", act.Name)
+	}
+	return fmt.Sprintf("**actor** %#q\n- Initiates: %s", act.Name, strings.Join(usedBy, ", "))
 }
 
 func formatPolicyHover(bc string, pol *spec.PolicyDecl) string {

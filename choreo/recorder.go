@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -404,6 +405,7 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 		FallbackParentID: strings.TrimSpace(step.FallbackParentID),
 		TraceID:          traceID,
 		FlowKey:          flowKey,
+		Actor:            strings.TrimSpace(step.Actor),
 		BC:               b.bc,
 		Kind:             step.Kind,
 		Name:             step.Name,
@@ -467,6 +469,9 @@ func cloneRawNode(n *RawNode) RawNode {
 	cp := *n
 	if n.Metadata != nil {
 		cp.Metadata = maps.Clone(n.Metadata)
+	}
+	if n.Actors != nil {
+		cp.Actors = slices.Clone(n.Actors)
 	}
 	return cp
 }

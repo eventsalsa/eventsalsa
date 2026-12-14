@@ -7,12 +7,13 @@ import (
 	"testing"
 	"uuid"
 
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 )
 
 func TestFulfillPaidOrder(t *testing.T) {
 	orderID := newOrderID()
-	api := newOrderClient(t, "happy-order")
+	api := newOrderClient(t, "happy-order", apphttp.RoleCustomer)
 
 	api.CreateOrder(orderID, "cust-42")
 	api.AddOrderItem(orderID, "SKU-BOOT", 5000, 2)
@@ -42,9 +43,30 @@ func TestFulfillPaidOrder(t *testing.T) {
 	}
 }
 
+func TestAgentAssistedPlaceOrder(t *testing.T) {
+	orderID := newOrderID()
+	cust := newOrderClient(t, "agent-assisted-order", apphttp.RoleCustomer)
+	agent := cust.asRole(apphttp.RoleSupportAgent)
+
+	cust.CreateOrder(orderID, "cust-42")
+	cust.AddOrderItem(orderID, "SKU-VIP", 7500, 1)
+	agent.PlaceOrder(orderID)
+
+	summary := agent.AwaitOrderStatus(orderID, orderingdomain.StatusFulfillmentRequested)
+	if summary.GetOrderId() != orderID {
+		t.Fatalf("OrderId = %q, want %q", summary.GetOrderId(), orderID)
+	}
+	if summary.GetDisplayTotal() != "$75.00" {
+		t.Fatalf("DisplayTotal = %q, want $75.00", summary.GetDisplayTotal())
+	}
+	if summary.GetVersion() != 5 {
+		t.Fatalf("Version = %d, want 5", summary.GetVersion())
+	}
+}
+
 func TestCancelOrderWhenPaymentDeclined(t *testing.T) {
 	orderID := newOrderID()
-	api := newOrderClient(t, "declined-payment")
+	api := newOrderClient(t, "declined-payment", apphttp.RoleCustomer)
 
 	api.CreateOrder(orderID, "cust-declined")
 	api.AddOrderItem(orderID, "SKU-BOOT", 5000, 2)
@@ -73,7 +95,7 @@ func TestCancelOrderWhenPaymentDeclined(t *testing.T) {
 
 func TestRejectPlacingEmptyOrder(t *testing.T) {
 	orderID := newOrderID()
-	api := newOrderClient(t, "empty-order-rejected")
+	api := newOrderClient(t, "empty-order-rejected", apphttp.RoleCustomer)
 
 	api.CreateOrder(orderID, "cust-7")
 	api.PlaceOrderExpectStatus(orderID, http.StatusUnprocessableEntity)
@@ -96,8 +118,20 @@ func TestRejectPlacingEmptyOrder(t *testing.T) {
 	}
 }
 
+func TestEdgeRejectsUnauthenticatedAndUnauthorizedCallers(t *testing.T) {
+	anon := newOrderClient(t, "", "")
+	anon.CreateOrderExpectStatus(newOrderID(), "cust-anon", http.StatusUnauthorized)
+	anon.withToken("tampered.signature").CreateOrderExpectStatus(newOrderID(), "cust-bad", http.StatusUnauthorized)
+
+	agent := newOrderClient(t, "", apphttp.RoleSupportAgent)
+	agent.CreateOrderExpectStatus(newOrderID(), "cust-42", http.StatusForbidden)
+
+	viewer := newOrderClient(t, "", apphttp.RoleReadOnlyViewer)
+	viewer.PlaceOrderExpectStatus(newOrderID(), http.StatusForbidden)
+}
+
 func TestGetUnknownOrderReturnsNotFound(t *testing.T) {
-	api := newOrderClient(t, "")
+	api := newOrderClient(t, "", apphttp.RoleReadOnlyViewer)
 	api.GetOrderExpectStatus("ord-missing-"+uuid.New().String()[:8], http.StatusNotFound)
 }
 

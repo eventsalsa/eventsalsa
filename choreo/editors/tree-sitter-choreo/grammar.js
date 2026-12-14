@@ -18,9 +18,15 @@ module.exports = grammar({
 
   rules: {
     source_file: $ => repeat(choice(
+      $.actor_declaration,
       $.context_declaration,
       $.scenario_declaration,
     )),
+
+    actor_declaration: $ => seq(
+      'actor',
+      field('name', $.identifier),
+    ),
 
     comment: _ => token(seq('//', /[^\n]*/)),
 
@@ -109,6 +115,7 @@ module.exports = grammar({
       'command',
       field('name', $.identifier),
       optional('public'),
+      optional(seq('by', commaSep1($.identifier))),
       optional(seq('{', repeat($._command_property), '}')),
     ),
 
@@ -183,6 +190,7 @@ module.exports = grammar({
     flow_declaration: $ => seq(
       'flow',
       field('command', $.qualified_identifier),
+      optional(seq('by', field('actor', $.identifier))),
       optional(seq('->', $.outcome)),
       optional(seq('{', repeat($._flow_property), '}')),
     ),
