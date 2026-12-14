@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,9 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 test('loadAllChangelogs loads all manifest packages cleanly', () => {
+	const manifest = JSON.parse(
+		fs.readFileSync(path.join(repoRoot, '.release-please-manifest.json'), 'utf8'),
+	) as Record<string, string>;
 	const changelogs = loadAllChangelogs('/', repoRoot);
 	const keys = changelogs.map((c) => c.key);
 
@@ -27,6 +31,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 		'snapshot',
 		'spectest',
 		'choreo',
+		...(Object.hasOwn(manifest, 'forge') ? ['forge'] : []),
 	]);
 
 	const store = changelogs.find((c) => c.key === 'store');
