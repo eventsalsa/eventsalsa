@@ -132,12 +132,11 @@ func detectLayoutAndEventDirs(root string) (isServiceRoot bool, eventRelDirs []s
 		return false, nil, "", err
 	}
 
-	sniffedDirs, sawSniff := scan.collector.resolve()
-	if len(sniffedDirs) > 0 {
+	if sniffedDirs := scan.collector.resolve(); len(sniffedDirs) > 0 {
 		return true, sniffedDirs, "", nil
 	}
 
-	if sawSniff || hasRepoMarkers {
+	if hasRepoMarkers {
 		return true, normalizeEventRootDirs(scan.fallbackDirs), "", nil
 	}
 
@@ -157,6 +156,9 @@ func scanRootDirectory(root string) (*dirScanResult, error) {
 	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
 			return wErr
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
 		}
 		if d.IsDir() {
 			return visitScanDir(p, d.Name(), root, res)
@@ -358,12 +360,15 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 	}()
 
 	var files []virtualFile
-	walkErr := filepath.WalkDir(eventsDir, func(path string, d fs.DirEntry, wErr error) error {
+	walkErr := filepath.WalkDir(eventsDir, func(walkPath string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
 			return wErr
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if d.IsDir() {
-			if path != eventsDir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+			if shouldSkipDiscoverDir(walkPath, d.Name(), eventsDir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -371,25 +376,25 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 		if !isEventGoFileName(d.Name()) {
 			return nil
 		}
-		relEvents, evErr := filepath.Rel(eventsDir, path)
+		relEvents, evErr := filepath.Rel(eventsDir, walkPath)
 		if evErr != nil {
-			return fmt.Errorf("forge/eventcheck: relative path for %s: %w", path, evErr)
+			return fmt.Errorf("forge/eventcheck: relative path for %s: %w", walkPath, evErr)
 		}
 		relEventsSlash := filepath.ToSlash(relEvents)
 		info, statErr := eventsRoot.Stat(relEventsSlash)
 		if statErr != nil {
-			return fmt.Errorf("forge/eventcheck: stat %s: %w", path, statErr)
+			return fmt.Errorf("forge/eventcheck: stat %s: %w", walkPath, statErr)
 		}
 		if info.Size() > maxGoFileBytes {
-			return fmt.Errorf("forge/eventcheck: %s exceeds maximum file size (%d bytes)", path, maxGoFileBytes)
+			return fmt.Errorf("forge/eventcheck: %s exceeds maximum file size (%d bytes)", walkPath, maxGoFileBytes)
 		}
 		raw, readErr := eventsRoot.ReadFile(relEventsSlash)
 		if readErr != nil {
-			return fmt.Errorf("forge/eventcheck: read %s: %w", path, readErr)
+			return fmt.Errorf("forge/eventcheck: read %s: %w", walkPath, readErr)
 		}
-		relRoot, relErr := filepath.Rel(root, path)
+		relRoot, relErr := filepath.Rel(root, walkPath)
 		if relErr != nil {
-			relRoot = path
+			relRoot = walkPath
 		}
 		files = append(files, virtualFile{
 			Module:      mod,

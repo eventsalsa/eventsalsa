@@ -239,6 +239,39 @@ type OrderCreated struct {
 	}
 }
 
+func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	for _, badArgs := range [][]string{
+		{},
+		{"unknown-cmd"},
+		{"init", "-targets", "bogus"},
+		{"init", "-addons", "bogus"},
+		{"sync", "-targets", "bogus"},
+		{"check-events", "-dir", filepath.Join(t.TempDir(), "missing")},
+	} {
+		out.Reset()
+		if err := run(badArgs, &out); err == nil {
+			t.Fatalf("expected CLI error for args %v", badArgs)
+		}
+	}
+
+	// Empty -h and -dry-run sync succeed cleanly without writing files.
+	out.Reset()
+	if err := run([]string{"-h"}, &out); err != nil {
+		t.Fatalf("expected forge -h to succeed, got %v", err)
+	}
+	dryDir := t.TempDir()
+	out.Reset()
+	if err := run([]string{"sync", "-dir", dryDir, "-dry-run"}, &out); err != nil {
+		t.Fatalf("expected dry-run sync to succeed, got %v", err)
+	}
+	if !strings.Contains(out.String(), "[dry-run] created") {
+		t.Fatalf("expected dry-run output, got:\n%s", out.String())
+	}
+}
+
 func writeCLIFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, rel)

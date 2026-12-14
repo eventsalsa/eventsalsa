@@ -28,7 +28,6 @@ type sniffCollector struct {
 	goMods     []goModEntry
 	rawGenDirs []string
 	genImports []generatedImportCandidate
-	sawSignal  bool
 }
 
 func (c *sniffCollector) addGoMod(relGoModDir, modToScanRel, modulePath string) {
@@ -62,7 +61,6 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) {
 	if inputs, ok := parseGoGenerateEventmapInputs(raw); ok {
 		for _, in := range inputs {
 			if resolved, valid := resolveRelInputDir(goDir, in); valid && !hasIgnoredRelDir(resolved) {
-				c.sawSignal = true
 				c.rawGenDirs = append(c.rawGenDirs, resolved)
 			}
 		}
@@ -71,7 +69,6 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) {
 	if hasEventmapGeneratedBanner(raw) {
 		imps := parseGeneratedEventmapImports(slashedFile, raw)
 		for _, impPath := range imps {
-			c.sawSignal = true
 			c.genImports = append(c.genImports, generatedImportCandidate{
 				relGoDir:   goDir,
 				importPath: impPath,
@@ -80,9 +77,9 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) {
 	}
 }
 
-func (c *sniffCollector) resolve() (eventDirs []string, sawSignal bool) {
-	if !c.sawSignal {
-		return nil, false
+func (c *sniffCollector) resolve() []string {
+	if len(c.rawGenDirs) == 0 && len(c.genImports) == 0 {
+		return nil
 	}
 
 	sortedMods := make([]goModEntry, len(c.goMods))
@@ -102,7 +99,7 @@ func (c *sniffCollector) resolve() (eventDirs []string, sawSignal bool) {
 		}
 	}
 
-	return normalizeEventRootDirs(dirs), true
+	return normalizeEventRootDirs(dirs)
 }
 
 func resolveGeneratedImportDir(cand generatedImportCandidate, sortedMods []goModEntry) (string, bool) {

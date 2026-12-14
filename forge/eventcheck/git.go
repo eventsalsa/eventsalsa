@@ -362,7 +362,7 @@ func listGitEventBlobs(
 		return nil, err
 	}
 
-	if sniffedDirs, sawSniff := collector.resolve(); len(sniffedDirs) > 0 || sawSniff {
+	if sniffedDirs := collector.resolve(); len(sniffedDirs) > 0 {
 		return selectBlobsInEventDirs(allBlobs, sniffedDirs), nil
 	}
 	return selectFallbackGitBlobs(allBlobs), nil
@@ -416,7 +416,7 @@ func parseSingleTreeRecord(rec []byte, prefix string, extDirs map[string]bool) (
 		return parsedTreeBlob{}, false
 	}
 	fields := strings.Fields(string(meta))
-	if len(fields) < 4 || fields[1] != "blob" {
+	if len(fields) < 4 || fields[1] != "blob" || fields[0] == "120000" {
 		return parsedTreeBlob{}, false
 	}
 	size, sizeErr := strconv.ParseInt(fields[3], 10, 64)

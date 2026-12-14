@@ -384,3 +384,40 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatal("expected error installing unknown pack")
 	}
 }
+
+func TestParseTargetsAndDetectInstalledTargets(t *testing.T) {
+	t.Parallel()
+
+	allParsed, err := forge.ParseTargets("  ")
+	if err != nil || len(allParsed) != len(forge.AllTargets()) {
+		t.Fatalf("ParseTargets(empty) = (%v, %v), want all targets", allParsed, err)
+	}
+	allKeyword, err := forge.ParseTargets("ALL")
+	if err != nil || len(allKeyword) != len(forge.AllTargets()) {
+		t.Fatalf("ParseTargets(ALL) = (%v, %v), want all targets", allKeyword, err)
+	}
+	sub, err := forge.ParseTargets("ZED, claude, zed")
+	if err != nil || len(sub) != 2 || sub[0] != forge.TargetZed || sub[1] != forge.TargetClaude {
+		t.Fatalf("ParseTargets(dedup) = (%v, %v)", sub, err)
+	}
+	if _, err := forge.ParseTargets("zed,unknown"); err == nil {
+		t.Fatal("expected error parsing unknown target")
+	}
+
+	emptyDir := t.TempDir()
+	if got := forge.DetectInstalledTargets(emptyDir); len(got) != len(forge.AllTargets()) {
+		t.Fatalf("DetectInstalledTargets(empty) = %v, want all", got)
+	}
+
+	partialDir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: partialDir,
+		Targets:    []forge.Target{forge.TargetZed, forge.TargetClaude},
+	}); err != nil {
+		t.Fatalf("Install partial targets: %v", err)
+	}
+	detected := forge.DetectInstalledTargets(partialDir)
+	if len(detected) != 2 || detected[0] != forge.TargetClaude || detected[1] != forge.TargetZed {
+		t.Fatalf("DetectInstalledTargets(partial) = %v, want [claude zed]", detected)
+	}
+}

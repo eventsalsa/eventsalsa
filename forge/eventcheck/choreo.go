@@ -60,20 +60,21 @@ func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation
 
 func discoverSpecFiles(headDir, specsFlag string) (files []string, baseRoot string, err error) {
 	if trimmed := strings.TrimSpace(specsFlag); trimmed != "" {
-		return discoverExplicitSpecs(trimmed)
+		return discoverExplicitSpecs(headDir, trimmed)
 	}
 	files, err = discoverAutoSpecs(headDir)
 	return files, headDir, err
 }
 
-func discoverExplicitSpecs(specsPath string) (files []string, baseRoot string, err error) {
+func discoverExplicitSpecs(headDir, specsPath string) (files []string, baseRoot string, err error) {
 	clean := filepath.Clean(specsPath)
 	info, statErr := os.Stat(clean)
 	if statErr != nil {
 		return nil, "", fmt.Errorf("forge/eventcheck: stat specs %s: %w", clean, statErr)
 	}
+	relRoot := resolveSpecBaseRoot(headDir, clean, !info.IsDir())
 	if !info.IsDir() {
-		return []string{clean}, filepath.Dir(clean), nil
+		return []string{clean}, relRoot, nil
 	}
 	found, walkErr := walkChoreoDir(clean)
 	if walkErr != nil {
@@ -82,7 +83,21 @@ func discoverExplicitSpecs(specsPath string) (files []string, baseRoot string, e
 	if len(found) == 0 {
 		return nil, "", fmt.Errorf("forge/eventcheck: no .choreo files found under %s", clean)
 	}
-	return found, clean, nil
+	return found, relRoot, nil
+}
+
+func resolveSpecBaseRoot(headDir, cleanSpec string, isFile bool) string {
+	absHead, headErr := filepath.Abs(headDir)
+	absSpec, specErr := filepath.Abs(cleanSpec)
+	if headErr == nil && specErr == nil {
+		if rel, rErr := filepath.Rel(absHead, absSpec); rErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return headDir
+		}
+	}
+	if isFile {
+		return filepath.Dir(cleanSpec)
+	}
+	return cleanSpec
 }
 
 func discoverAutoSpecs(headDir string) ([]string, error) {
