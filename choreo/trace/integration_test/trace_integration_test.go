@@ -163,7 +163,6 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 	})
 
 	bus, err := command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "ordering"),

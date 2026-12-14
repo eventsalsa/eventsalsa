@@ -46,7 +46,6 @@ func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) 
 		RetryIf:     cqrspostgres.IsConcurrencyConflict,
 	}))
 	return command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(middlewares...),
 	)
 }

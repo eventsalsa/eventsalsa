@@ -36,8 +36,9 @@ func newApp() (*wiredApp, error) {
 }
 
 func newCommandBus(db *infra.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
-	opts := make([]command.BusOption, 0, 3+len(extraOpts))
+	opts := make([]command.BusOption, 0, 4+len(extraOpts))
 	opts = append(opts,
+		command.WithMaskRejections(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			command.RetryMiddleware(command.RetryConfig{

@@ -254,7 +254,7 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 		t.Fatalf("Load = (%v, %d, %v), want 2 events ver=2", events, ver, loadErr)
 	}
 
-	// Competing commit on a fresh stream violates domain invariant upon retry and is rejected cleanly.
+	// Competing commit on a fresh stream violates domain invariant upon retry and is classified & returned.
 	raced.Store(false)
 	seenCounts = nil
 	repo.beforeAppend = func(id string, expected int64) {
@@ -264,8 +264,9 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 			repo.mu.Unlock()
 		}
 	}
-	if dispatchErr := bus.Dispatch(ctx, addCmd{id: "ctr-cap", delta: 60}); dispatchErr != nil {
-		t.Fatalf("rejected Dispatch after reload should be masked, got: %v", dispatchErr)
+	dispatchErr := bus.Dispatch(ctx, addCmd{id: "ctr-cap", delta: 60})
+	if !errors.Is(dispatchErr, errAlreadyCapped) || !command.IsRejected(dispatchErr) {
+		t.Fatalf("rejected Dispatch after reload = %v, want rejected errAlreadyCapped", dispatchErr)
 	}
 	if len(rejected) != 1 || !errors.Is(rejected[0], errAlreadyCapped) {
 		t.Fatalf("rejected = %v, want [errAlreadyCapped]", rejected)

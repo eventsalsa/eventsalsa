@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -17,26 +16,9 @@ import (
 	"eventsalsa.dev/cqrs/query"
 )
 
-func rejectionClassifierMiddleware(classify func(error) error) command.Middleware {
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if err == nil {
-				return nil
-			}
-			if mapped := classify(err); mapped != nil {
-				return mapped
-			}
-			return err
-		}
-	}
-}
-
 func newCommandBus(classify func(error) error) (*command.Bus, error) {
 	return command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
-			rejectionClassifierMiddleware(classify),
 			command.ObservabilityMiddleware(),
 			command.RetryMiddleware(command.RetryConfig{
 				MaxAttempts: 3,
@@ -45,6 +27,7 @@ func newCommandBus(classify func(error) error) (*command.Bus, error) {
 				RetryIf:     cqrspostgres.IsConcurrencyConflict,
 			}),
 		),
+		command.WithErrorClassifier(classify),
 	)
 }
 

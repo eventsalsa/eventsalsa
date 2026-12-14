@@ -159,7 +159,7 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("subscribe poison: %v", err)
 	}
 
-	bus, err := command.NewBus(command.WithPassthroughErrors())
+	bus, err := command.NewBus()
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}
