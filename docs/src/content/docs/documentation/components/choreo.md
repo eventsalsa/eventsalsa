@@ -282,6 +282,28 @@ choreo diff -base /path/to/main/specs -head ./specs -html-out ./spec-diff.html
 choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json
 ```
 
+### Recommended multi-file layout
+
+Small one-file sketches work fine when getting started, and `choreo` intentionally never enforces a directory structure (`choreo fmt`, `choreo lint`, `choreo lsp`, and `forge check-events` walk folders recursively and merge `context <name> { ... }` blocks across files via `spec.MergeFiles`). As a system grows, avoid piling flows into a single `scenarios.choreo` or one giant flat `scenarios/` directory—scope scenarios inside the bounded context that initiates them:
+
+```text
+specs/
+├── actors.choreo                      # Shared external roles and partner systems
+├── ordering/
+│   ├── ordering.choreo                # Context model (or split into events.choreo, commands.choreo, policies.choreo)
+│   └── scenarios/                     # Scenarios rooted in ordering commands (subfolders allowed)
+│       ├── fulfillment.choreo
+│       └── cancellation.choreo
+├── payments/
+│   ├── payments.choreo
+│   └── scenarios/
+│       └── refunds.choreo
+└── journeys/                          # Optional: multi-context sagas spanning multiple root commands
+    └── checkout_dispute.choreo
+```
+
+Teams preferring module-owned specs can use the same layout colocated at `internal/<module>/specs/` alongside shared `specs/actors.choreo` and `specs/journeys/`.
+
 ### Editor Support (`choreo lsp` & Zed)
 
 `eventsalsa/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
@@ -290,4 +312,4 @@ For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [
 
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) including [`specs/actors.choreo`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs/actors.choreo) and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with signed HMAC bearer authentication in top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http) (`http/auth.go`, rejecting invalid callers with `401`/`403` before `command.Bus`), pure `bootstrap/` DI, `choreo/trace` (`trace.WithActorExtractor`), a PostgreSQL + Watermill integration suite covering `Customer`, `SupportAgent`, and auth rejection scenarios while optionally emitting traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying live traces against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) context-scoped multi-file layout—[`specs/actors.choreo`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs/actors.choreo), `specs/ordering/`, and `specs/payments/`—and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with signed HMAC bearer authentication in top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http) (`http/auth.go`, rejecting invalid callers with `401`/`403` before `command.Bus`), pure `bootstrap/` DI, `choreo/trace` (`trace.WithActorExtractor`), a PostgreSQL + Watermill integration suite covering `Customer`, `SupportAgent`, and auth rejection scenarios while optionally emitting traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying live traces against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.

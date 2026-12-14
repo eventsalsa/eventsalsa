@@ -1,0 +1,20 @@
+// Failure and rejection scenarios covering declined payments and empty-order guards.
+scenario "declined-payment" {
+  flow ordering.CreateOrder by Customer -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.AddOrderItem by Customer -> succeeded {
+    reaches ordering.OrderItemAdded
+  }
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced, payments.PaymentDeclined, ordering.OrderCanceled
+    publishes ordering.integration.order_canceled.v1
+  }
+}
+
+scenario "empty-order-rejected" {
+  flow ordering.CreateOrder by Customer -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.PlaceOrder by Customer -> rejected
+}
