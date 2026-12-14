@@ -34,6 +34,8 @@ const (
 type Addon string
 
 const (
+	// AddonChoreo adds .choreo spec-driven 4-step AI Factory workflow and test tracing rules.
+	AddonChoreo Addon = "choreo"
 	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
 	AddonConsumer Addon = "consumer"
 	// AddonEncryption adds PII envelope encryption, GDPR crypto-shredding, KMS, and blind indexing.
@@ -109,6 +111,7 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
+		AddonChoreo,
 		AddonConsumer,
 		AddonEncryption,
 		AddonEventSourcing,
