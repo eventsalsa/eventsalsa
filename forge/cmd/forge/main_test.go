@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"eventsalsa.dev/forge/arch"
+	"eventsalsa.dev/forge/eventcheck"
 )
 
 func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
@@ -79,6 +82,7 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 		{[]string{"sync", "-h"}, "-dry-run"},
 		{[]string{"list", "-h"}, "Usage: forge list"},
 		{[]string{"check-arch", "-h"}, "-format"},
+		{[]string{"check-events", "-h"}, "-against"},
 	} {
 		var helpOut bytes.Buffer
 		if err := run(sub.args, &helpOut); err != nil {
@@ -113,5 +117,113 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 	}
 	if !strings.Contains(addonClearOut.String(), "removed") {
 		t.Fatalf("expected removed add-on skill files on -addons none:\n%s", addonClearOut.String())
+	}
+}
+
+func TestCLI_CheckEvents(t *testing.T) {
+	t.Parallel()
+
+	exampleDir := filepath.Join("..", "..", "..", "choreo", "examples", "with-event-sourcing")
+	var textOut bytes.Buffer
+	if err := run([]string{"check-events", "-dir", exampleDir}, &textOut); err != nil {
+		t.Fatalf("forge check-events on example failed: %v\n%s", err, textOut.String())
+	}
+	if !strings.Contains(textOut.String(), "Event schema check passed") {
+		t.Fatalf("expected pass message, got %q", textOut.String())
+	}
+
+	var emptyJSON bytes.Buffer
+	if err := run([]string{"check-events", "-dir", exampleDir, "-format", "json"}, &emptyJSON); err != nil {
+		t.Fatalf("forge check-events -format json on example failed: %v\n%s", err, emptyJSON.String())
+	}
+	var noViolations []eventcheck.Violation
+	if err := json.Unmarshal(emptyJSON.Bytes(), &noViolations); err != nil || len(noViolations) != 0 {
+		t.Fatalf("expected [] JSON violations, got %s (err=%v)", emptyJSON.String(), err)
+	}
+
+	if err := run([]string{"check-events", "-dir", exampleDir, "-format", "xml"}, &textOut); err == nil {
+		t.Fatal("expected unsupported -format xml error")
+	}
+
+	repo := t.TempDir()
+	runGitCLI(t, repo, "init", "-b", "main")
+	runGitCLI(t, repo, "config", "user.email", "cli@eventsalsa.dev")
+	runGitCLI(t, repo, "config", "user.name", "CLI Test")
+	runGitCLI(t, repo, "config", "commit.gpgsign", "false")
+
+	writeCLIFile(t, repo, "go.mod", "module example.com/svc\n\ngo 1.27.4\n")
+	writeCLIFile(t, repo, "specs/ordering.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      customer_id: string
+    }
+  }
+}
+`)
+	writeCLIFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	CustomerID string `+"`json:\"customer_id\"`"+`
+}
+`)
+	runGitCLI(t, repo, "add", ".")
+	runGitCLI(t, repo, "commit", "-m", "feat: baseline")
+
+	// Clean check against main passes.
+	var cleanGitOut bytes.Buffer
+	if err := run([]string{
+		"check-events",
+		"-dir", repo,
+		"-against", filepath.Join(repo, ".git") + "#branch=main",
+		"-specs", filepath.Join(repo, "specs"),
+	}, &cleanGitOut); err != nil {
+		t.Fatalf("expected clean git check-events, got %v\n%s", err, cleanGitOut.String())
+	}
+
+	// Mutate v1 in working tree and verify JSON violation output.
+	writeCLIFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	CustomerID string `+"`json:\"customer_id\"`"+`
+	ExtraField string `+"`json:\"extra_field\"`"+`
+}
+`)
+
+	var failJSON bytes.Buffer
+	if err := run([]string{
+		"check-events",
+		"-dir", repo,
+		"-against", "main",
+		"-format", "json",
+	}, &failJSON); err == nil {
+		t.Fatal("expected check-events to fail on mutated v1 event")
+	}
+	var parsed []eventcheck.Violation
+	if err := json.Unmarshal(failJSON.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal check-events JSON: %v\n%s", err, failJSON.String())
+	}
+	seenCodes := make(map[string]bool)
+	for i := range parsed {
+		seenCodes[parsed[i].Code] = true
+	}
+	if !seenCodes[eventcheck.CodeVersionMutated] || !seenCodes[eventcheck.CodeSpecParityDrift] {
+		t.Fatalf("expected EVENT004 and EVENT005 violations, got %+v", parsed)
+	}
+}
+
+func writeCLIFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", rel, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+func runGitCLI(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
 	}
 }

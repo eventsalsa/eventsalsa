@@ -1,6 +1,6 @@
 # eventsalsa/forge
 
-`eventsalsa.dev/forge` packages the official Eventsalsa AI Factory kit (architecture rules, workflow skills, and optional add-on context packs for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`) alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`).
+`eventsalsa.dev/forge` packages the official Eventsalsa AI Factory kit (architecture rules, workflow skills, and optional add-on context packs for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`) alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`) and a buf-breaking style Go domain event linter (`forge check-events`).
 
 ## Installation
 
@@ -25,6 +25,10 @@ forge list
 
 # Enforce Clean Architecture boundaries (FORGE001-FORGE006)
 forge check-arch -dir .
+
+# Enforce domain event compatibility and .choreo spec parity (EVENT001-EVENT005)
+forge check-events -dir .
+forge check-events -dir . -against main
 ```
 
 ## Optional Add-On Context Packs (`-addons`)
@@ -35,7 +39,7 @@ Optional add-ons ship as **composable AI context/skill packs** rather than hardc
 - `openapi-ogen`: Contract-first REST handlers via `ogen` delegating to `cqrs/command` and `cqrs/query`.
 - `testcontainers`: Shared `testcontainers-go` PostgreSQL harness, `MaxConns` pool sizing, and scenario-pure `CHOREO_TRACE_OUT` traces.
 - `go-arch-lint`: Granular `.go-arch-lint.yml` component & vendor allowlist matrix complementing `forge check-arch`.
-- `github-ci`: GitHub Actions CI & Security checks (`gofmt`, `golangci-lint`, `forge check-arch`, `choreo verify`/`diff`, `gosec`, `govulncheck`, dynamic SHA pinning).
+- `github-ci`: GitHub Actions CI & Security checks (`gofmt`, `golangci-lint`, `forge check-arch`, `forge check-events`, `choreo verify`/`diff`, `gosec`, `govulncheck`, dynamic SHA pinning).
 
 ## Enforced Architecture Rules
 
@@ -47,3 +51,13 @@ Optional add-ons ship as **composable AI context/skill packs** rather than hardc
 | `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**` |
 | `FORGE005` | `choreo-isolation` | Production files must not import `eventsalsa.dev/choreo/**` |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers` |
+
+## Enforced Event Schema Rules (`forge check-events`)
+
+| Code | Rule | Check |
+| :--- | :--- | :--- |
+| `EVENT001` | `event-deleted-or-renamed` | Blocks deleting or renaming any baseline `(module, StructName, vN)` domain event struct |
+| `EVENT002` | `field-removed-or-renamed` | Blocks removing or renaming any persisted JSON wire key on an existing `(module, StructName, vN)` |
+| `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible field type or `json:",string"` changes on existing `(module, StructName, vN)` fields |
+| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs (new fields, `omitempty`/`omitzero` changes, field renames) in favor of `v(N+1)/<event>.go` + upcaster |
+| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event` declarations (`-specs`, auto-detecting `./specs` and `internal/*/*.choreo`) against Go structs, wire fields, types, and traits |

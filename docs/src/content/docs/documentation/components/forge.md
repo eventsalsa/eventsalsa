@@ -11,6 +11,7 @@ AI coding assistants work much better when every project shares clear guardrails
 - **Enable optional context add-ons (`-addons`):** Pull in opt-in guides for `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, and `github-ci` as AI Context/Skill Packs rather than stale hardcoded project templates.
 - **Keep your custom notes intact:** Shared markdown rule files use fenced markers (`<!-- eventsalsa-forge:begin -->` / `<!-- eventsalsa-forge:end -->`), so re-syncing updates only managed sections while preserving your team's own notes.
 - **Check architecture boundaries mechanically (`forge check-arch`):** A pure-stdlib Go AST checker verifies that domain packages stay free of infrastructure, modules communicate strictly through `public/events`, bootstrap stays decoupled from HTTP, and `choreo` stays inside tests.
+- **Lint domain event evolution & spec parity (`forge check-events`):** A `buf breaking`-style Go AST checker guards committed `v1`/`vN` domain event structs against breaking deletions, field removals, wire-type changes, and in-place mutations (`EVENT001`–`EVENT004`) while verifying parity with `.choreo` event schemas (`EVENT005`).
 
 ## How the AI Factory workflow works
 
@@ -28,7 +29,7 @@ flowchart LR
 
 1. **Design (`choreo fmt` + `choreo lint`):** Capture commands, events, rejections, contracts, projections, and scenarios in `.choreo`, checking cross-context coupling, frozen `v1` schemas, and PII encryption traits up front.
 2. **Domain (`spectest`):** Implement pure Go state transitions and deciders under `internal/<module>/domain/` (with `events/v1/`, `v2/`, and focused single-command files) and verify invariants in microseconds without touching a database.
-3. **Architecture gate (`forge check-arch`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs`) and persistence upcasters in `infra/` and thin handlers in `http/`, then run the AST checker (`FORGE001`–`FORGE006`) to confirm zero boundary violations.
+3. **Architecture & event gates (`forge check-arch` + `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs`) and persistence upcasters in `infra/` and thin handlers in `http/`, then run the AST checkers (`FORGE001`–`FORGE006` and `EVENT001`–`EVENT005`) to confirm zero boundary or event-schema violations.
 4. **Live proof (`choreo verify` + `choreo diff`):** Export a runtime trace from scenario integration tests via `CHOREO_TRACE_OUT` and verify that the running system matches the `.choreo` specification.
 
 ## Installation & commands
@@ -37,7 +38,7 @@ flowchart LR
 # Install the forge CLI (pure Go standard library, zero external dependencies)
 go install eventsalsa.dev/forge/cmd/forge@latest
 
-# Optional: import eventsalsa.dev/forge or eventsalsa.dev/forge/arch in Go tools/tests
+# Optional: import eventsalsa.dev/forge, arch, or eventcheck in Go tools/tests
 go get eventsalsa.dev/forge
 ```
 
@@ -84,7 +85,7 @@ Instead of bundling brittle boilerplate templates that hardcode third-party libr
 | `openapi-ogen` | Contract-first OpenAPI + `ogen` codegen delegating to thin CQRS handlers without domain/infra coupling |
 | `testcontainers` | `testcontainers-go` PostgreSQL lifecycle in `TestMain`, `pgxpool` sizing for concurrent daemons, and scenario-pure `CHOREO_TRACE_OUT` traces |
 | `go-arch-lint` | Deeper `.go-arch-lint.yml` component and vendor allowlist rules complementing `forge check-arch` |
-| `github-ci` | GitHub Actions CI & Security workflows (`gofmt`, `golangci-lint`, `forge check-arch`, `choreo verify`/`diff`, `gosec`, `govulncheck`) |
+| `github-ci` | GitHub Actions CI & Security workflows (`gofmt`, `golangci-lint`, `forge check-arch`, `forge check-events`, `choreo verify`/`diff`, `gosec`, `govulncheck`) |
 
 ## Architecture verification (`forge check-arch`)
 
@@ -108,5 +109,45 @@ if err != nil {
 }
 if len(violations) > 0 {
 	t.Fatalf("architecture violations: %+v", violations)
+}
+```
+
+## Event schema verification (`forge check-events`)
+
+`forge check-events` brings `buf breaking`-style schema protection to Go domain events (`internal/<module>/domain/events/v<N>/*.go` or a single `events/` directory) using `store/eventmap`'s exact versioning rules (`v<N>/` -> `vN`, flat `events/*.go` -> `v1`).
+
+```bash
+# Check .choreo spec parity only (EVENT005, auto-detects ./specs or internal/*/*.choreo)
+forge check-events -dir .
+
+# Compare working tree against a git branch, ref, tag, or baseline directory (EVENT001-EVENT005)
+forge check-events -dir . -against .git#branch=main
+forge check-events -dir . -against main
+forge check-events -dir . -against HEAD~1 -format json
+forge check-events -dir ./internal/ordering/domain/events -against /path/to/baseline/events -specs ./specs
+```
+
+`forge check-events` reads git baselines directly via `git ls-tree` and `git cat-file` without mutating your working tree. When `-against` is omitted, git-diff rules (`EVENT001`–`EVENT004`) are skipped while `.choreo` spec parity (`EVENT005`) still runs.
+
+| Code | Rule | What it checks |
+| :--- | :--- | :--- |
+| `EVENT001` | `event-deleted-or-renamed` | Blocks deleting or renaming any baseline `(module, StructName, vN)` domain event struct. |
+| `EVENT002` | `field-removed-or-renamed` | Blocks removing or renaming any persisted JSON wire key on an existing `(module, StructName, vN)` event. |
+| `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible Go type or `json:",string"` changes on existing `(module, StructName, vN)` fields. |
+| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs (new fields, altered `omitempty`/`omitzero`, Go field renames, or compatible type edits) in favor of `v(N+1)/<event>.go` + an upcaster. |
+| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event <Name> v<N>` blocks against Go domain events and validates strict wire-field, type (`string`, `int`, `int64`, `float64`, `bool`, `uuid`, `timestamp`, slices), and `optional`/`@pii`/`@blind_index` trait parity when `fields { ... }` is declared. |
+
+You can also invoke the event linter directly from Go tests using [`eventsalsa.dev/forge/eventcheck`](https://pkg.go.dev/eventsalsa.dev/forge/eventcheck):
+
+```go
+violations, err := eventcheck.Check(eventcheck.Options{
+	Dir:     ".",
+	Against: "main",
+})
+if err != nil {
+	t.Fatal(err)
+}
+if len(violations) > 0 {
+	t.Fatalf("event schema violations: %+v", violations)
 }
 ```

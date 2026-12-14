@@ -289,6 +289,20 @@ Version events from day one.
 Even if your first release only has `v1`, the explicit directory makes the intent obvious and keeps future schema evolution boring instead of dramatic.
 :::
 
+### Breaking-change linting (`forge check-events`)
+
+Once a `v1` or `vN` domain event struct has been committed and mapped with `eventmap-gen`, mutating its JSON wire keys or field types can break replay of persisted historical events. [`forge check-events`](../forge/#event-schema-verification-forge-check-events) uses `eventmap-gen`'s exact directory versioning rules (`events/v<N>/*.go` -> `vN`, flat `events/*.go` -> `v1`) to catch breaking changes before they reach production:
+
+```bash
+# Block deleted events, removed/renamed JSON keys, incompatible types, or committed vN edits against main
+forge check-events -dir . -against main
+
+# Check .choreo spec parity (EVENT005) without a git baseline
+forge check-events -dir .
+```
+
+Instead of editing a committed `v1` struct, add `events/v2/<event>.go` and upgrade `v1 -> v2` in your persistence read path (or snapshot upcaster) so historical rows continue to decode cleanly.
+
 ## Configuring the store
 
 The PostgreSQL implementation lives in `eventsalsa.dev/store/postgres`. Most applications can start with `postgres.DefaultStoreConfig()`, but the component also exposes a small set of configuration options when you need to tailor table names, notifications, or logging.
