@@ -324,6 +324,21 @@ func hasGeneratedBannerInComments(af *ast.File) bool {
 	return false
 }
 
+func mergeEventRootDirs(groups ...[]string) []string {
+	total := 0
+	for _, g := range groups {
+		total += len(g)
+	}
+	if total == 0 {
+		return nil
+	}
+	combined := make([]string, 0, total)
+	for _, g := range groups {
+		combined = append(combined, g...)
+	}
+	return normalizeEventRootDirs(combined)
+}
+
 func normalizeEventRootDirs(dirs []string) []string {
 	if len(dirs) == 0 {
 		return nil
@@ -385,15 +400,24 @@ func containsPathSegment(rel, want string) bool {
 	return false
 }
 
-func isFallbackEventsRelDir(rel string) bool {
+func isAllowedEventsRelDir(trimmed string) bool {
+	return trimmed != "" && trimmed != "." && !hasIgnoredRelDir(trimmed) && !containsPathSegment(trimmed, "public")
+}
+
+func isDomainEventsRelDir(rel string) bool {
 	trimmed := strings.Trim(filepath.ToSlash(rel), "/")
-	if trimmed == "" || trimmed == "." || hasIgnoredRelDir(trimmed) || containsPathSegment(trimmed, "public") {
+	if !isAllowedEventsRelDir(trimmed) {
 		return false
 	}
-	return trimmed == "domain/events" ||
-		trimmed == "events" ||
-		strings.HasSuffix(trimmed, "/domain/events") ||
-		strings.HasSuffix(trimmed, "/events")
+	return trimmed == "domain/events" || strings.HasSuffix(trimmed, "/domain/events")
+}
+
+func isPlainEventsRelDir(rel string) bool {
+	trimmed := strings.Trim(filepath.ToSlash(rel), "/")
+	if !isAllowedEventsRelDir(trimmed) || isDomainEventsRelDir(trimmed) {
+		return false
+	}
+	return trimmed == "events" || strings.HasSuffix(trimmed, "/events")
 }
 
 func moduleKeyFromEventDir(relEventsDir string) string {

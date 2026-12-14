@@ -16,11 +16,24 @@ const (
 	CodeSpecParityDrift = "EVENT005"
 )
 
+// DiscoveryMode controls how eventcheck locates domain event packages on disk and in Git baselines.
+type DiscoveryMode string
+
+const (
+	// DiscoveryAuto unions sniffed eventmap-gen roots with **/domain/events directories,
+	// falling back to non-public **/events directories only when neither exists.
+	DiscoveryAuto DiscoveryMode = "auto"
+	// DiscoveryEventmapGen restricts discovery strictly to sniffed eventmap-gen directives
+	// and generated codec imports without directory-name guessing.
+	DiscoveryEventmapGen DiscoveryMode = "eventmap-gen"
+)
+
 // Options configures domain event breaking-change and spec-parity verification.
 type Options struct {
-	Dir     string
-	Against string
-	Specs   string
+	Dir       string
+	Against   string
+	Specs     string
+	Discovery DiscoveryMode
 }
 
 // Violation describes one breaking event-schema change or .choreo parity mismatch.
@@ -94,8 +107,13 @@ func CheckDir(dir string) ([]Violation, error) {
 
 // Check runs all applicable domain event breaking-change (EVENT001-EVENT004) and spec-parity (EVENT005) checks.
 func Check(opts Options) ([]Violation, error) {
+	mode, err := normalizeDiscoveryMode(opts.Discovery)
+	if err != nil {
+		return nil, err
+	}
+
 	root := cleanDirPath(opts.Dir)
-	headSnap, err := discoverDir(root)
+	headSnap, err := discoverDir(root, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +121,7 @@ func Check(opts Options) ([]Violation, error) {
 	var violations []Violation
 
 	if strings.TrimSpace(opts.Against) != "" {
-		baseSnap, baseErr := loadBaseline(root, opts.Against, headSnap)
+		baseSnap, baseErr := loadBaseline(root, opts.Against, headSnap, mode)
 		if baseErr != nil {
 			return nil, baseErr
 		}
@@ -121,6 +139,17 @@ func Check(opts Options) ([]Violation, error) {
 		return []Violation{}, nil
 	}
 	return violations, nil
+}
+
+func normalizeDiscoveryMode(mode DiscoveryMode) (DiscoveryMode, error) {
+	switch mode {
+	case "", DiscoveryAuto:
+		return DiscoveryAuto, nil
+	case DiscoveryEventmapGen:
+		return DiscoveryEventmapGen, nil
+	default:
+		return "", fmt.Errorf("forge/eventcheck: unsupported discovery mode %q (want %s or %s)", mode, DiscoveryAuto, DiscoveryEventmapGen)
+	}
 }
 
 func cleanDirPath(dir string) string {

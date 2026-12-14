@@ -58,11 +58,11 @@ type parsedGoFile struct {
 	vf      virtualFile
 }
 
-func discoverDir(dir string) (*snapshot, error) {
-	return discoverDirWithSingleModule(dir, "")
+func discoverDir(dir string, mode DiscoveryMode) (*snapshot, error) {
+	return discoverDirWithSingleModule(dir, "", mode)
 }
 
-func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, error) {
+func discoverDirWithSingleModule(dir, overrideSingleMod string, mode DiscoveryMode) (*snapshot, error) {
 	clean := filepath.Clean(dir)
 	info, err := os.Stat(clean)
 	if err != nil {
@@ -72,7 +72,7 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 		return nil, fmt.Errorf("forge/eventcheck: %s is not a directory", clean)
 	}
 
-	isSvcRoot, domainEventDirs, inferredMod, err := detectLayoutAndEventDirs(clean)
+	isSvcRoot, domainEventDirs, inferredMod, err := detectLayoutAndEventDirs(clean, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -108,42 +108,50 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 }
 
 type dirScanResult struct {
-	fallbackDirs  []string
-	collector     sniffCollector
-	hasLocalGoMod bool
-	hasGoWork     bool
-	hasChoreo     bool
+	domainEventDirs []string
+	fallbackDirs    []string
+	collector       sniffCollector
+	hasLocalGoMod   bool
+	hasGoWork       bool
+	hasChoreo       bool
 }
 
-func detectLayoutAndEventDirs(root string) (isServiceRoot bool, eventRelDirs []string, inferredModule string, err error) {
-	scan, err := scanRootDirectory(root)
+func detectLayoutAndEventDirs(root string, mode DiscoveryMode) (isServiceRoot bool, eventRelDirs []string, inferredModule string, err error) {
+	scan, err := scanRootDirectory(root, mode)
 	if err != nil {
 		return false, nil, "", err
 	}
-
-	hasRepoMarkers := len(scan.fallbackDirs) > 0 ||
-		scan.hasLocalGoMod ||
-		scan.hasGoWork ||
-		scan.hasChoreo ||
-		isDirPath(filepath.Join(root, "internal")) ||
-		isDirPath(filepath.Join(root, "specs"))
 
 	if err := collectParentGoMods(root, &scan.collector); err != nil {
 		return false, nil, "", err
 	}
 
-	if sniffedDirs := scan.collector.resolve(); len(sniffedDirs) > 0 {
+	sniffedDirs := scan.collector.resolve()
+	if mode == DiscoveryEventmapGen {
 		return true, sniffedDirs, "", nil
 	}
 
-	if hasRepoMarkers {
+	if primaryDirs := mergeEventRootDirs(sniffedDirs, scan.domainEventDirs); len(primaryDirs) > 0 {
+		return true, primaryDirs, "", nil
+	}
+
+	if len(scan.fallbackDirs) > 0 {
 		return true, normalizeEventRootDirs(scan.fallbackDirs), "", nil
+	}
+
+	hasRepoMarkers := scan.hasLocalGoMod ||
+		scan.hasGoWork ||
+		scan.hasChoreo ||
+		isDirPath(filepath.Join(root, "internal")) ||
+		isDirPath(filepath.Join(root, "specs"))
+	if hasRepoMarkers {
+		return true, nil, "", nil
 	}
 
 	return false, nil, inferModuleFromSingleEventsPath(root), nil
 }
 
-func scanRootDirectory(root string) (*dirScanResult, error) {
+func scanRootDirectory(root string, mode DiscoveryMode) (*dirScanResult, error) {
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, fmt.Errorf("forge/eventcheck: open root %s: %w", root, err)
@@ -161,7 +169,7 @@ func scanRootDirectory(root string) (*dirScanResult, error) {
 			return nil
 		}
 		if d.IsDir() {
-			return visitScanDir(p, d.Name(), root, res)
+			return visitScanDir(p, d.Name(), root, mode, res)
 		}
 		return visitScanFile(p, d.Name(), root, rootFS, res)
 	})
@@ -171,16 +179,22 @@ func scanRootDirectory(root string) (*dirScanResult, error) {
 	return res, nil
 }
 
-func visitScanDir(p, name, root string, res *dirScanResult) error {
+func visitScanDir(p, name, root string, mode DiscoveryMode, res *dirScanResult) error {
 	if shouldSkipDiscoverDir(p, name, root) {
 		return filepath.SkipDir
+	}
+	if mode == DiscoveryEventmapGen {
+		return nil
 	}
 	rel, relErr := filepath.Rel(root, p)
 	if relErr != nil || rel == "." {
 		return nil
 	}
 	slashed := filepath.ToSlash(rel)
-	if isFallbackEventsRelDir(slashed) {
+	switch {
+	case isDomainEventsRelDir(slashed):
+		res.domainEventDirs = append(res.domainEventDirs, slashed)
+	case isPlainEventsRelDir(slashed):
 		res.fallbackDirs = append(res.fallbackDirs, slashed)
 	}
 	return nil

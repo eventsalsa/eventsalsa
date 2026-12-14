@@ -138,10 +138,14 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 11 {
-		t.Fatalf("expected 11 add-on packs, got %d", len(packs))
+	if len(packs) != 12 {
+		t.Fatalf("expected 12 add-on packs, got %d", len(packs))
 	}
+	var seenFx bool
 	for _, p := range packs {
+		if p.ID == forge.AddonFx {
+			seenFx = true
+		}
 		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || p.Content == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
 		}
@@ -150,12 +154,18 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
+	if !seenFx {
+		t.Fatal("expected fx add-on pack to be registered")
+	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 11 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 11", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 12 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 12", all, err)
+	}
+	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
+		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
 	}
 	parsed, err := forge.ParseAddons("testcontainers, proto-buf, testcontainers")
 	if err != nil || len(parsed) != 2 || parsed[0] != forge.AddonProtoBuf || parsed[1] != forge.AddonTestcontainers {

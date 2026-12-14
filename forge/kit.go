@@ -42,6 +42,8 @@ const (
 	AddonEncryption Addon = "encryption"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
+	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
+	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
 	AddonGitHubCI Addon = "github-ci"
 	// AddonGoArchLint adds .go-arch-lint.yml package & vendor allowlist matrix context.
@@ -135,6 +137,7 @@ func AllAddons() []Addon {
 		AddonConsumer,
 		AddonEncryption,
 		AddonEventSourcing,
+		AddonFx,
 		AddonGitHubCI,
 		AddonGoArchLint,
 		AddonOpenAPIOgen,

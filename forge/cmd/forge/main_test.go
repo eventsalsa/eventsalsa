@@ -24,6 +24,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "eventsalsa-domain") ||
 		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
 		!strings.Contains(listOut.String(), "ai-factory") ||
+		!strings.Contains(listOut.String(), "fx") ||
 		!strings.Contains(listOut.String(), "proto-buf") {
 		t.Fatalf("unexpected forge list output:\n%s", listOut.String())
 	}
@@ -54,6 +55,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		{[]string{"init", "-h"}, "-targets"},
 		{[]string{"sync", "-h"}, "-dry-run"},
 		{[]string{"list", "-h"}, "Usage: forge list"},
+		{[]string{"check-events", "-h"}, "-discovery"},
 		{[]string{"check-events", "-h"}, "-against"},
 	} {
 		var helpOut bytes.Buffer
@@ -174,6 +176,17 @@ func TestCLI_CheckEvents(t *testing.T) {
 	if err := run([]string{"check-events", "-dir", exampleDir, "-format", "xml"}, &textOut); err == nil {
 		t.Fatal("expected unsupported -format xml error")
 	}
+	if err := run([]string{"check-events", "-dir", exampleDir, "-discovery", "invalid"}, &textOut); err == nil {
+		t.Fatal("expected unsupported -discovery invalid error")
+	}
+
+	var eventmapOnlyOut bytes.Buffer
+	if err := run([]string{"check-events", "-dir", exampleDir, "-discovery", "eventmap-gen"}, &eventmapOnlyOut); err != nil {
+		t.Fatalf("forge check-events -discovery eventmap-gen on example failed: %v\n%s", err, eventmapOnlyOut.String())
+	}
+	if !strings.Contains(eventmapOnlyOut.String(), "Event schema check passed") {
+		t.Fatalf("expected pass message with -discovery eventmap-gen, got %q", eventmapOnlyOut.String())
+	}
 
 	repo := t.TempDir()
 	runGitCLI(t, repo, "init", "-b", "main")
@@ -237,6 +250,22 @@ type OrderCreated struct {
 	if !seenCodes[eventcheck.CodeVersionMutated] || !seenCodes[eventcheck.CodeSpecParityDrift] {
 		t.Fatalf("expected EVENT004 and EVENT005 violations, got %+v", parsed)
 	}
+
+	// Strict eventmap-gen discovery ignores un-annotated domain/events cleanly.
+	var strictPass bytes.Buffer
+	if err := run([]string{
+		"check-events",
+		"-dir", repo,
+		"-against", "main",
+		"-discovery", "eventmap-gen",
+		"-format", "json",
+	}, &strictPass); err != nil {
+		t.Fatalf("expected -discovery eventmap-gen to ignore un-annotated domain/events, got %v\n%s", err, strictPass.String())
+	}
+	var strictParsed []eventcheck.Violation
+	if err := json.Unmarshal(strictPass.Bytes(), &strictParsed); err != nil || len(strictParsed) != 0 {
+		t.Fatalf("expected [] JSON violations in eventmap-gen mode without eventmap-gen targets, got %s (err=%v)", strictPass.String(), err)
+	}
 }
 
 func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
@@ -249,6 +278,8 @@ func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
 		{"init", "-targets", "bogus"},
 		{"init", "-addons", "bogus"},
 		{"sync", "-targets", "bogus"},
+		{"check-events", "-discovery", "bogus"},
+		{"check-events", "-discovery", ""},
 		{"check-events", "-dir", filepath.Join(t.TempDir(), "missing")},
 	} {
 		out.Reset()
