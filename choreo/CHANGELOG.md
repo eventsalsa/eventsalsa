@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.3...choreo/v0.0.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **choreo/zed:** bump grammar rev to match reactor syntax ([#122](https://github.com/eventsalsa/eventsalsa/issues/122)) ([9594773](https://github.com/eventsalsa/eventsalsa/commit/9594773d90609be322d4e36c551a81c96e15905e)), closes [#109](https://github.com/eventsalsa/eventsalsa/issues/109)
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.2...choreo/v0.0.3) (2026-12-14)
 
 
