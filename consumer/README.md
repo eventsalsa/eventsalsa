@@ -22,7 +22,7 @@ It builds on [`eventsalsa.dev/store`](https://github.com/eventsalsa/eventsalsa/t
   - polling via periodic committed-head checks (`store.HeadReader`)
   - PostgreSQL `LISTEN`/`NOTIFY` with reconciliation polling fallback
 - **Stream and event filtering** through registration options (`OnStreamTypes`, `OnEventTypes`)
-- **Explicit initial start positions** (`WithStartFromBeginning`, `WithStartFromHead`, `WithStartFromCursor`) when seeding missing checkpoints on first startup
+- **Role-aware initial start positions** (`WithStartFromBeginning` default for projections, `WithStartFromHead` default for `Reactor`s, and `WithStartFromCursor`) when seeding missing checkpoints on first startup
 - **Pluggable telemetry and metrics observer** for monitoring handler lag, batch duration, throughput, degraded retries, poison skips, and rebalances with zero extra database queries
 - **Migration generation** for consumer infrastructure tables
 - **Customizable configuration** via the functional options pattern
@@ -320,12 +320,11 @@ _ = registry.AddTxProjection(&AccountProjection{}, consumer.OnStreamTypes("Accou
 // Remote search index, applied outside any transaction.
 _ = registry.AddDetachedProjection(&TypesenseProductProjection{}, consumer.OnStreamTypes("Product"))
 
-// Transaction-free notification reactor starting at settled store head on first
-// deploy, with bounded retries and single-event DLQ escalation.
+// Transaction-free notification reactor starting at settled store head by
+// default on first deploy, with bounded retries and single-event DLQ escalation.
 _ = registry.AddReactor(
     &OrderConfirmedReactor{bus: commandBus},
     consumer.OnEventTypes("OrderConfirmed"),
-    consumer.WithStartFromHead(),
     consumer.WithMaxRetries(3),
     consumer.WithPoisonHandler(dlq.Record),
 )
@@ -334,28 +333,31 @@ daemon := consumer.New(db, eventStore, registry)
 ```
 
 > [!WARNING]
-> **All consumer handlers — including `Reactor`s — default to starting from `(0, 0)` (`WithStartFromBeginning`) when no checkpoint row exists yet.**
+> **Projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s default to `WithStartFromHead()` when no checkpoint row exists yet.**
 >
-> Adding a new side-effecting `Reactor` (emails, webhooks, billing requests) to an existing database **without** `consumer.WithStartFromHead()` or `consumer.WithStartFromCursor(...)` will replay every historical matching event from event 0. Keep the default `(0, 0)` only when replay is desired (for example, idempotent saga/workflow catch-up or greenfield services where producer pods may write events before workers finish booting).
+> This ensures deploying a new side-effecting `Reactor` (emails, webhooks, billing requests) to an existing database never accidentally replays historical events. However, if historical replay *is* intended (for example, idempotent workflow catch-up or rolling rollouts where producers may emit events before new worker pods finish `WaitReady`), pass `consumer.WithStartFromBeginning()` or `consumer.WithStartFromCursor(...)` explicitly. In tests and greenfield startups, always await `daemon.WaitReady(ctx)` before seeding live traffic (empty stores still initialize at `(0, 0)`).
 
-`consumer.FromHandlers(h1, h2)` builds a registry in one call for handlers that need no options. It infers each shape like `Add`, so any of the five shapes can be passed. It takes `...any`, so a typed slice such as `[]TxProjection` must be converted to `[]any` before it can be spread into the call.
+`consumer.FromHandlers(h1, h2)` builds a registry in one call for handlers that need no options. It infers each shape (and its default start position: `(0, 0)` for projections, settled head for `Reactor`s) like `Add`, so any of the five shapes can be passed. It takes `...any`, so a typed slice such as `[]TxProjection` must be converted to `[]any` before it can be spread into the call.
 
 ### Start position options
 
 When `Daemon.Start` initializes handlers, it ensures each registered handler has a row in `consumer_checkpoints` using `INSERT ... ON CONFLICT (handler_name) DO NOTHING`:
 
-- **`WithStartFromBeginning()`** *(Default for all 5 handler shapes)*: Initializes a missing checkpoint at `(0, 0)`.
-- **`WithStartFromHead()`**: Queries `HeadReader.GetHead` once in a read-only transaction behind PostgreSQL's active visibility horizon (`pg_snapshot_xmin`) and seeds missing checkpoints at that settled cursor. Prior settled events are skipped, while concurrent open transactions still waiting behind `xmin` are delivered cleanly once they commit. On an empty store (`GetHead` returning `(0, 0)`), it seeds `(0, 0)`.
-- **`WithStartFromCursor(cursor store.Cursor)`**: Seeds a missing checkpoint at an explicit cursor (for example, cutting over after an offline historical backfill). Requires a positive `TransactionID` and non-negative `GlobalPosition`.
+- **`WithStartFromBeginning()`** *(Default for projections: `TxProjection`, `DetachedProjection`, `TxBatchProjection`, `DetachedBatchProjection`)*: Initializes a missing checkpoint at `(0, 0)`. Pass explicitly to a `Reactor` when historical replay from event `0` is intentionally desired.
+- **`WithStartFromHead()`** *(Default for `Reactor`)*: Queries `HeadReader.GetHead` once in a read-only transaction behind PostgreSQL's active visibility horizon (`pg_snapshot_xmin`) and seeds missing checkpoints at that settled cursor. Prior settled events are skipped, while concurrent open transactions still waiting behind `xmin` are delivered cleanly once they commit. On an empty store (`GetHead` returning `(0, 0)`), it seeds `(0, 0)`.
+- **`WithStartFromCursor(cursor store.Cursor)`**: Seeds a missing checkpoint at an explicit cursor (for example, cutting over after an offline historical backfill or pinning a new `Reactor` to a known deploy cursor). Requires a positive `TransactionID` and non-negative `GlobalPosition`.
 
 Because initialization uses `ON CONFLICT (handler_name) DO NOTHING`:
 
 - **Existing checkpoints are never overwritten** across restarts, crashes, or cluster rebalances (even if an existing row is still at `(0, 0)`).
-- **Manual rebuild caveat:** If you delete a handler's row from `consumer_checkpoints` while stopped and restart with `WithStartFromHead()`, the next startup treats it as missing and jumps forward to the current head instead of rebuilding from `0`.
+- **Manual rebuild caveat:** If you delete a handler's row from `consumer_checkpoints` while stopped and restart a `Reactor` (default head) or any handler configured with `WithStartFromHead()`, the next startup treats it as missing and jumps forward to the current head instead of rebuilding from `0`.
 
 ```go
-// Skip settled history on first boot for a live notification reactor.
-_ = registry.AddReactor(&OrderConfirmedEmailReactor{}, consumer.WithStartFromHead())
+// Reactor defaults to WithStartFromHead(), skipping settled history on first boot.
+_ = registry.AddReactor(&OrderConfirmedEmailReactor{})
+
+// Opt an idempotent Reactor into historical replay from (0, 0).
+_ = registry.AddReactor(&OrderWorkflowCatchupReactor{}, consumer.WithStartFromBeginning())
 
 // Resume forward from an explicit backfill watermark cursor.
 _ = registry.AddTxProjection(&SalesBackfillProjection{}, consumer.WithStartFromCursor(backfillCursor))

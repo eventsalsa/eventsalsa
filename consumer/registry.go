@@ -91,18 +91,20 @@ func NewRegistry() *Registry {
 // one's handler shape the same way Add does, so any of the consumer handler
 // shapes can be passed.
 //
-// WARNING: Every handler registered without options (including Reactors) starts
-// from cursor (0, 0) when no checkpoint row exists yet. If you are adding a
-// side-effecting Reactor to an existing database and must not replay historical
-// events, register it with NewRegistry and WithStartFromHead or
-// WithStartFromCursor.
+// Projection shapes default to starting from cursor (0, 0)
+// (WithStartFromBeginning), whereas Reactors default to starting from the
+// event store's settled head (WithStartFromHead) when no checkpoint row exists
+// yet. If a Reactor needs historical replay (or must catch events written before
+// new worker pods finish WaitReady during a rolling rollout), register it with
+// NewRegistry and AddReactor(..., WithStartFromBeginning()) or
+// WithStartFromCursor(...).
 //
 // The parameter is variadic any, so a typed handler slice cannot be spread into
 // it. Callers that hold such a slice convert it to []any first.
 //
 // It is a convenience for registering handlers that need no filter, start
-// position, failure policy, or poison handler. Handlers that need any of those
-// are registered with NewRegistry and Add or the typed Add* methods.
+// position override, failure policy, or poison handler. Handlers that need any
+// of those are registered with NewRegistry and Add or the typed Add* methods.
 //
 // Registration errors are recorded and surfaced by Daemon.Start.
 func FromHandlers(handlers ...any) *Registry {
@@ -115,9 +117,11 @@ func FromHandlers(handlers ...any) *Registry {
 	return registry
 }
 
-// Add registers a handler and infers its shape. It returns an error
-// for nil values, empty or duplicate names, conflicting options, and values
-// that implement none of the consumer handler interfaces.
+// Add registers a handler and infers its shape. Projections default to starting
+// from cursor (0, 0) (WithStartFromBeginning), whereas Reactors default to
+// starting from the event store's settled head (WithStartFromHead). It returns
+// an error for nil values, empty or duplicate names, conflicting options, and
+// values that implement none of the consumer handler interfaces.
 func (r *Registry) Add(handler any, opts ...RegistrationOption) error {
 	if isNilValue(handler) {
 		return r.record(ErrNilHandler)
@@ -179,14 +183,16 @@ func (r *Registry) AddDetachedBatchProjection(p DetachedBatchProjection, opts ..
 }
 
 // AddReactor registers a transaction-free reactive handler. Reactors default to
-// FailurePolicyRetry and partial-batch checkpointing so succeeded prefix events
-// never replay when a later event in the batch fails.
+// WithStartFromHead, FailurePolicyRetry, and partial-batch checkpointing so
+// deploying a new Reactor onto an existing database skips settled history and
+// succeeded prefix events never replay when a later event in the batch fails.
 //
-// WARNING: Like all consumer handlers, a Reactor defaults to starting from
-// cursor (0, 0) when no checkpoint row exists yet. When deploying a new
-// side-effecting Reactor (emails, webhooks, external dispatches) onto a database
-// with existing events that must not replay, pass WithStartFromHead or
-// WithStartFromCursor.
+// WARNING: When historical replay is intentionally desired (such as idempotent
+// workflow catch-up or rolling deployments where producers may emit events
+// before worker pods complete WaitReady), pass WithStartFromBeginning or
+// WithStartFromCursor explicitly. Empty stores still seed (0, 0), and tests or
+// greenfield startups should wait on Daemon.WaitReady before emitting live
+// events.
 func (r *Registry) AddReactor(reactor Reactor, opts ...RegistrationOption) error {
 	if isNilValue(reactor) {
 		return r.record(ErrNilHandler)
@@ -219,8 +225,10 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 		(cfg.partialCommitSet && cfg.partialCommit) ||
 		(cfg.maxRetries > 0 && a.supportsPartialCommit())
 
+	startPos := resolveStartPosition(&cfg, isReactor)
+
 	var startCursorPtr *store.Cursor
-	if cfg.startPosition == startFromCursor {
+	if startPos == startFromCursor {
 		cur := cfg.startCursor
 		startCursorPtr = &cur
 	}
@@ -234,7 +242,7 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 		partialCommit: partialCommit,
 		isReactor:     isReactor,
 		poison:        cfg.poison,
-		startPosition: cfg.startPosition,
+		startPosition: startPos,
 		startCursor:   startCursorPtr,
 	})
 
@@ -274,6 +282,20 @@ func resolveFailurePolicy(cfg *registrationConfig, a applier) FailurePolicy {
 	}
 
 	return FailurePolicyFailFast
+}
+
+// resolveStartPosition applies the default initial start position when the
+// caller did not pass WithStartFrom*: projections start at (0, 0) so read
+// models build deterministically from history, whereas reactors start at the
+// settled head so new side-effecting handlers do not replay historical events.
+func resolveStartPosition(cfg *registrationConfig, isReactor bool) startPosition {
+	if cfg.startPositionSet {
+		return cfg.startPosition
+	}
+	if isReactor {
+		return startFromHead
+	}
+	return startFromBeginning
 }
 
 func (r *Registry) record(err error) error {
@@ -421,8 +443,11 @@ func OnEventTypes(eventTypes ...string) RegistrationOption {
 // WithStartFromBeginning explicitly configures a handler to initialize its
 // checkpoint at the zero cursor (0, 0) when no checkpoint row exists yet,
 // consuming the full event log from the start. This is the default for all
-// handler shapes (including Reactors). Once a checkpoint row exists, subsequent
-// restarts always resume from that saved checkpoint.
+// projection shapes (TxProjection, DetachedProjection, TxBatchProjection, and
+// DetachedBatchProjection), whereas Reactors default to WithStartFromHead.
+// Pass this option to a Reactor when historical replay from position 0 is
+// intentionally desired. Once a checkpoint row exists, subsequent restarts
+// always resume from that saved checkpoint.
 func WithStartFromBeginning() RegistrationOption {
 	return func(cfg *registrationConfig) {
 		cfg.setStartPosition(startFromBeginning, store.Cursor{})
@@ -432,12 +457,15 @@ func WithStartFromBeginning() RegistrationOption {
 // WithStartFromHead configures a handler to initialize its checkpoint at the
 // event store's settled head behind PostgreSQL's MVCC visibility horizon
 // (HeadQuerier.GetHead) at daemon startup when no checkpoint row exists yet.
+// This is the default for Reactors.
 //
 // Prior settled events are skipped, while in-flight transactions committed
 // concurrently behind or after the snapshot are still delivered. Once a
 // checkpoint row exists, restarts and rebalances resume from it rather than
 // jumping to head. If the store has no settled events yet, the checkpoint is
-// initialized at (0, 0).
+// initialized at (0, 0). Callers starting producers alongside a daemon should
+// wait on Daemon.WaitReady before emitting live events so the initial head
+// checkpoint is established first.
 //
 // WARNING: Manually deleting a handler's checkpoint row from consumer_checkpoints
 // puts it back in the missing-checkpoint state, so the next startup with
@@ -450,8 +478,9 @@ func WithStartFromHead() RegistrationOption {
 
 // WithStartFromCursor configures a handler to initialize its checkpoint at an
 // explicit store.Cursor when no checkpoint row exists yet (for example, cutting
-// over after an offline historical backfill). Once a checkpoint row exists,
-// subsequent restarts resume from that saved checkpoint.
+// over after an offline historical backfill or pinning a new Reactor to a known
+// deploy cursor). Once a checkpoint row exists, subsequent restarts resume from
+// that saved checkpoint.
 //
 // Cursor must have a positive TransactionID and non-negative GlobalPosition;
 // use WithStartFromBeginning to start from (0, 0).

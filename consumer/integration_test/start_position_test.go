@@ -724,3 +724,199 @@ func TestStartPosition_LeaseSchemaAndInvalidRegistryStartup(t *testing.T) {
 
 	harness.stop(t)
 }
+
+func TestStartPosition_DefaultsByShape_ReactorHeadAndProjectionsBeginning(t *testing.T) {
+	t.Run("existing store skips settled history for default reactors while replaying projections and explicit beginning reactor", func(t *testing.T) {
+		controlDB := openTestDB(t)
+		t.Cleanup(controlDB.Close)
+		setupSchema(t, controlDB)
+		t.Cleanup(func() { cleanupTables(t, controlDB) })
+
+		eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+		historical := appendTestEvents(t, controlDB, eventStore, 4, "Order")
+		histHead := cursorOf(historical)
+
+		txDefault := newTestProjection("def-tx", "consumer-1", nil)
+		txbDefault := &batchTestProjection{name: "def-txb", instanceLabel: "consumer-1"}
+		detDefault := &scriptedDetachedProjection{name: "def-det"}
+		detbDefault := &scriptedDetachedBatchProjection{name: "def-detb"}
+		reactFromHandlersCore := &scriptedDetachedProjection{name: "def-react-from-handlers"}
+		reactAddReactorCore := &scriptedDetachedProjection{name: "def-react-add-reactor"}
+		reactExplicitBeginCore := &scriptedDetachedProjection{name: "def-react-explicit-begin"}
+
+		// Daemon 1 exercises FromHandlers across all 5 shapes without any explicit start options.
+		fromRegistry := consumerpkg.FromHandlers(
+			txDefault,
+			txbDefault,
+			detDefault,
+			detbDefault,
+			&scriptedReactor{core: reactFromHandlersCore},
+		)
+
+		// Daemon 2 exercises direct AddReactor default (StartFromHead) alongside AddReactor(..., WithStartFromBeginning()).
+		directRegistry := consumerpkg.NewRegistry()
+		if err := directRegistry.AddReactor(&scriptedReactor{core: reactAddReactorCore}); err != nil {
+			t.Fatalf("AddReactor default: %v", err)
+		}
+		if err := directRegistry.AddReactor(&scriptedReactor{core: reactExplicitBeginCore}, consumerpkg.WithStartFromBeginning()); err != nil {
+			t.Fatalf("AddReactor WithStartFromBeginning: %v", err)
+		}
+
+		// Use isolated consumer tables for Daemon 2 so both daemons run concurrently against the shared event log.
+		const schema2 = "default_start_direct"
+		setupIsolatedConsumerSchema(t, controlDB, schema2)
+
+		h1 := startTestConsumerFromRegistry(t, "consumer-from", fromRegistry, 8, defaultConsumerOptions()...)
+		opts2 := append(defaultConsumerOptions(),
+			consumerpkg.WithInstancesTable(schema2+".consumer_instances"),
+			consumerpkg.WithAssignmentsTable(schema2+".consumer_assignments"),
+			consumerpkg.WithCheckpointsTable(schema2+".consumer_checkpoints"),
+		)
+		pool2 := openTestDBWithMaxConns(t, 8)
+		t.Cleanup(pool2.Close)
+		h2 := startTestConsumerWithPool(t, "consumer-direct", pool2, directRegistry, opts2...)
+
+		// Immediately after WaitReady, default Reactors must have settled-head checkpoints at histHead.
+		if cp := getCheckpoint(t, controlDB, reactFromHandlersCore.Name()); cp != histHead {
+			t.Fatalf("FromHandlers reactor initial checkpoint = %+v, want histHead %+v", cp, histHead)
+		}
+		cpDirect, err := consumerpostgres.GetCheckpoint(context.Background(), controlDB, schema2+".consumer_checkpoints", reactAddReactorCore.Name())
+		if err != nil {
+			t.Fatalf("get direct reactor initial checkpoint: %v", err)
+		}
+		if cpDirect != histHead {
+			t.Fatalf("AddReactor default initial checkpoint = %+v, want histHead %+v", cpDirect, histHead)
+		}
+
+		allFromNames := []string{txDefault.Name(), txbDefault.Name(), detDefault.Name(), detbDefault.Name(), reactFromHandlersCore.Name()}
+		waitForErr(t, defaultWaitTimeout, func() error {
+			for _, name := range allFromNames {
+				if cp := getCheckpoint(t, controlDB, name); cp != histHead {
+					return fmt.Errorf("checkpoint(%s) = %+v, want %+v", name, cp, histHead)
+				}
+			}
+			for _, name := range []string{reactAddReactorCore.Name(), reactExplicitBeginCore.Name()} {
+				cp, cpErr := consumerpostgres.GetCheckpoint(context.Background(), controlDB, schema2+".consumer_checkpoints", name)
+				if cpErr != nil {
+					return cpErr
+				}
+				if cp != histHead {
+					return fmt.Errorf("schema2 checkpoint(%s) = %+v, want %+v", name, cp, histHead)
+				}
+			}
+			return nil
+		})
+
+		// Historical events must be replayed by all 4 projection shapes and explicit WithStartFromBeginning reactor,
+		// while skipped by both default Reactors.
+		if got := len(getHandledRows(t, controlDB, txDefault.Name())); got != 4 {
+			t.Fatalf("txDefault historical rows = %d, want 4", got)
+		}
+		if got := len(getHandledRows(t, controlDB, txbDefault.Name())); got != 4 {
+			t.Fatalf("txbDefault historical rows = %d, want 4", got)
+		}
+		if detDefault.uniqueApplied() != 4 {
+			t.Fatalf("detDefault historical applied = %d, want 4", detDefault.uniqueApplied())
+		}
+		for _, ev := range historical {
+			if detbDefault.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("detbDefault missed historical event %d", ev.GlobalPosition)
+			}
+			if reactExplicitBeginCore.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("reactExplicitBeginCore missed historical event %d", ev.GlobalPosition)
+			}
+			if reactFromHandlersCore.timesApplied(ev.GlobalPosition) != 0 {
+				t.Fatalf("FromHandlers default reactor replayed historical event %d", ev.GlobalPosition)
+			}
+			if reactAddReactorCore.timesApplied(ev.GlobalPosition) != 0 {
+				t.Fatalf("AddReactor default reactor replayed historical event %d", ev.GlobalPosition)
+			}
+		}
+
+		// Live events emitted after WaitReady must be delivered to every handler.
+		live := appendTestEvents(t, controlDB, eventStore, 2, "Order")
+		liveHead := cursorOf(live)
+
+		waitForErr(t, defaultWaitTimeout, func() error {
+			for _, name := range allFromNames {
+				if cp := getCheckpoint(t, controlDB, name); cp != liveHead {
+					return fmt.Errorf("checkpoint(%s) = %+v, want %+v", name, cp, liveHead)
+				}
+			}
+			for _, name := range []string{reactAddReactorCore.Name(), reactExplicitBeginCore.Name()} {
+				cp, cpErr := consumerpostgres.GetCheckpoint(context.Background(), controlDB, schema2+".consumer_checkpoints", name)
+				if cpErr != nil {
+					return cpErr
+				}
+				if cp != liveHead {
+					return fmt.Errorf("schema2 checkpoint(%s) = %+v, want %+v", name, cp, liveHead)
+				}
+			}
+			return nil
+		})
+
+		for _, ev := range live {
+			if reactFromHandlersCore.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("FromHandlers reactor live event %d applied=%d, want 1", ev.GlobalPosition, reactFromHandlersCore.timesApplied(ev.GlobalPosition))
+			}
+			if reactAddReactorCore.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("AddReactor reactor live event %d applied=%d, want 1", ev.GlobalPosition, reactAddReactorCore.timesApplied(ev.GlobalPosition))
+			}
+			if reactExplicitBeginCore.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("WithStartFromBeginning reactor live event %d applied=%d, want 1", ev.GlobalPosition, reactExplicitBeginCore.timesApplied(ev.GlobalPosition))
+			}
+		}
+
+		h1.stop(t)
+		h2.stop(t)
+	})
+
+	t.Run("empty store initializes default reactors at zero cursor and processes live events", func(t *testing.T) {
+		controlDB := openTestDB(t)
+		defer controlDB.Close()
+		setupSchema(t, controlDB)
+		defer cleanupTables(t, controlDB)
+
+		addReactorCore := &scriptedDetachedProjection{name: "empty-default-add-reactor"}
+		addCore := &scriptedDetachedProjection{name: "empty-default-add"}
+		fromReactorCore := &scriptedDetachedProjection{name: "empty-default-from-reactor"}
+
+		registry := consumerpkg.FromHandlers(&scriptedReactor{core: fromReactorCore})
+		if err := registry.AddReactor(&scriptedReactor{core: addReactorCore}); err != nil {
+			t.Fatalf("AddReactor: %v", err)
+		}
+		if err := registry.Add(&scriptedReactor{core: addCore}); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+
+		harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, defaultConsumerOptions()...)
+
+		for _, name := range []string{addReactorCore.Name(), addCore.Name(), fromReactorCore.Name()} {
+			if cp := waitForCheckpointRowExists(t, controlDB, name); cp != (store.Cursor{}) {
+				t.Fatalf("empty store initial checkpoint(%s) = %+v, want zero cursor", name, cp)
+			}
+		}
+
+		eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+		live := appendTestEvents(t, controlDB, eventStore, 3, "Order")
+		latest := cursorOf(live)
+
+		waitForErr(t, defaultWaitTimeout, func() error {
+			for _, name := range []string{addReactorCore.Name(), addCore.Name(), fromReactorCore.Name()} {
+				if cp := getCheckpoint(t, controlDB, name); cp != latest {
+					return fmt.Errorf("checkpoint(%s) = %+v, want %+v", name, cp, latest)
+				}
+			}
+			return nil
+		})
+
+		for _, ev := range live {
+			if addReactorCore.timesApplied(ev.GlobalPosition) != 1 || addCore.timesApplied(ev.GlobalPosition) != 1 || fromReactorCore.timesApplied(ev.GlobalPosition) != 1 {
+				t.Fatalf("live event %d applied counts = (%d, %d, %d), want (1, 1, 1)",
+					ev.GlobalPosition, addReactorCore.timesApplied(ev.GlobalPosition), addCore.timesApplied(ev.GlobalPosition), fromReactorCore.timesApplied(ev.GlobalPosition))
+			}
+		}
+
+		harness.stop(t)
+	})
+}

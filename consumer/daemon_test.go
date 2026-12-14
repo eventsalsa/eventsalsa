@@ -2076,6 +2076,9 @@ func TestInitializeStartPositions(t *testing.T) {
 		if err := registry.AddDetachedProjection(&stubDetachedProjection{name: "beta"}, WithStartFromCursor(cur)); err != nil {
 			t.Fatalf("add beta: %v", err)
 		}
+		if err := registry.AddReactor(&stubReactor{name: "gamma"}, WithStartFromBeginning()); err != nil {
+			t.Fatalf("add gamma: %v", err)
+		}
 
 		d := &Daemon{
 			id:            uuid.New(),
@@ -2090,10 +2093,10 @@ func TestInitializeStartPositions(t *testing.T) {
 		if err := d.initialize(context.Background(), &registered); err != nil {
 			t.Fatalf("initialize() error = %v", err)
 		}
-		if state.beginCalls != 0 || state.execCalls != 5 {
-			t.Fatalf("beginCalls=%d execCalls=%d, want 0 and 5", state.beginCalls, state.execCalls)
+		if state.beginCalls != 0 || state.execCalls != 6 {
+			t.Fatalf("beginCalls=%d execCalls=%d, want 0 and 6", state.beginCalls, state.execCalls)
 		}
-		// exec[0]=cleanup, exec[1]=register instance, exec[2]=checkpoint alpha, exec[3]=checkpoint beta, exec[4]=assignments
+		// exec[0]=cleanup, exec[1]=register instance, exec[2..4]=checkpoints, exec[5]=assignments
 		if !strings.Contains(state.execQueries[2], "INSERT INTO consumer_checkpoints") ||
 			state.execArgs[2][0] != "alpha" || state.execArgs[2][1] != "0" || state.execArgs[2][2] != int64(0) {
 			t.Fatalf("alpha checkpoint query=%q args=%v", state.execQueries[2], state.execArgs[2])
@@ -2102,8 +2105,53 @@ func TestInitializeStartPositions(t *testing.T) {
 			state.execArgs[3][0] != "beta" || state.execArgs[3][1] != "15" || state.execArgs[3][2] != int64(30) {
 			t.Fatalf("beta checkpoint query=%q args=%v", state.execQueries[3], state.execArgs[3])
 		}
-		if !strings.Contains(state.execQueries[4], "INSERT INTO consumer_assignments") {
-			t.Fatalf("assignments query=%q, want INSERT INTO consumer_assignments", state.execQueries[4])
+		if !strings.Contains(state.execQueries[4], "INSERT INTO consumer_checkpoints") ||
+			state.execArgs[4][0] != "gamma" || state.execArgs[4][1] != "0" || state.execArgs[4][2] != int64(0) {
+			t.Fatalf("gamma checkpoint query=%q args=%v", state.execQueries[4], state.execArgs[4])
+		}
+		if !strings.Contains(state.execQueries[5], "INSERT INTO consumer_assignments") {
+			t.Fatalf("assignments query=%q, want INSERT INTO consumer_assignments", state.execQueries[5])
+		}
+	})
+
+	t.Run("default reactor resolves GetHead while default projections seed zero cursor", func(t *testing.T) {
+		state := &stubDBState{}
+		storeStub := &stubConsumerStore{head: store.Cursor{TransactionID: 44, GlobalPosition: 77}}
+		registry := FromHandlers(
+			&stubTxProjection{name: "tx-default"},
+			&stubDetachedProjection{name: "det-default"},
+			&stubBatchProjection{name: "txb-default"},
+			&stubDetachedBatchProjection{name: "detb-default"},
+			&stubReactor{name: "reactor-default"},
+		)
+
+		d := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, state),
+			store:         storeStub,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      registry,
+			registrations: registry.registrations,
+		}
+
+		registered := false
+		if err := d.initialize(context.Background(), &registered); err != nil {
+			t.Fatalf("initialize() error = %v", err)
+		}
+		if storeStub.headCalls != 1 {
+			t.Fatalf("headCalls = %d, want 1", storeStub.headCalls)
+		}
+		wantArgs := [][]any{
+			{"tx-default", "0", int64(0)},
+			{"det-default", "0", int64(0)},
+			{"txb-default", "0", int64(0)},
+			{"detb-default", "0", int64(0)},
+			{"reactor-default", "44", int64(77)},
+		}
+		for idx, want := range wantArgs {
+			if got := state.execArgs[2+idx]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("checkpoint[%d] args = %v, want %v", idx, got, want)
+			}
 		}
 	})
 
@@ -2207,6 +2255,24 @@ func TestInitializeStartPositions(t *testing.T) {
 		err := d.initialize(context.Background(), &registered)
 		if !errors.Is(err, ErrNilStore) || state.beginCalls != 0 || !registered {
 			t.Fatalf("err=%v beginCalls=%d registered=%v, want ErrNilStore, 0, true", err, state.beginCalls, registered)
+		}
+
+		defaultState := &stubDBState{}
+		defaultReg := NewRegistry()
+		if err := defaultReg.AddReactor(&stubReactor{name: "nil-store-default-reactor"}); err != nil {
+			t.Fatalf("add nil-store-default-reactor: %v", err)
+		}
+		dDefault := &Daemon{
+			id:            uuid.New(),
+			db:            openStubDB(t, defaultState),
+			store:         nil,
+			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			registry:      defaultReg,
+			registrations: defaultReg.registrations,
+		}
+		registeredDefault := false
+		if err := dDefault.initialize(context.Background(), &registeredDefault); !errors.Is(err, ErrNilStore) || defaultState.beginCalls != 0 || !registeredDefault {
+			t.Fatalf("default reactor nil store: err=%v beginCalls=%d registered=%v, want ErrNilStore, 0, true", err, defaultState.beginCalls, registeredDefault)
 		}
 	})
 
