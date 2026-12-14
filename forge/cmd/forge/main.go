@@ -54,7 +54,8 @@ func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
-	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (see 'forge list', all, or none)")
+	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (see 'forge list', or none)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (see 'forge list', all, or none)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
 	if helped, err := parseFlags(fs, "Usage: forge init [flags]", args, stdout); err != nil {
 		return err
@@ -65,13 +66,14 @@ func runInit(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	addons, err := forge.ParseAddons(*addonsFlag)
+	packs, addons, err := resolveRequestedPacksAndAddons(*dir, *packsFlag, *addonsFlag, false)
 	if err != nil {
 		return err
 	}
 	actions, err := forge.Install(forge.InstallOptions{
 		ProjectDir: *dir,
 		Targets:    targets,
+		Packs:      packs,
 		Addons:     addons,
 		DryRun:     *dryRun,
 	})
@@ -85,7 +87,8 @@ func runSync(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
 	targetsFlag := fs.String("targets", "", "Optional comma-separated targets (defaults to detected targets)")
-	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on packs (defaults to detected add-ons; pass 'none' to clear)")
+	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (overrides detected add-ons; pass 'none' to clear)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (overrides detected add-ons unless both flags are omitted; pass 'none' to clear)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
 	if helped, err := parseFlags(fs, "Usage: forge sync [flags]", args, stdout); err != nil {
 		return err
@@ -102,19 +105,14 @@ func runSync(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	var addons []forge.Addon
-	if strings.TrimSpace(*addonsFlag) == "" {
-		addons = forge.DetectInstalledAddons(*dir)
-	} else {
-		var err error
-		addons, err = forge.ParseAddons(*addonsFlag)
-		if err != nil {
-			return err
-		}
+	packs, addons, err := resolveRequestedPacksAndAddons(*dir, *packsFlag, *addonsFlag, true)
+	if err != nil {
+		return err
 	}
 	actions, err := forge.Install(forge.InstallOptions{
 		ProjectDir: *dir,
 		Targets:    targets,
+		Packs:      packs,
 		Addons:     addons,
 		DryRun:     *dryRun,
 	})
@@ -122,6 +120,29 @@ func runSync(args []string, stdout io.Writer) error {
 		return err
 	}
 	return printActions(stdout, actions, *dryRun)
+}
+
+func resolveRequestedPacksAndAddons(
+	dir, packsFlag, addonsFlag string,
+	syncMode bool,
+) ([]forge.Pack, []forge.Addon, error) {
+	trimmedPacks := strings.TrimSpace(packsFlag)
+	trimmedAddons := strings.TrimSpace(addonsFlag)
+	if syncMode && trimmedPacks == "" && trimmedAddons == "" {
+		return nil, forge.DetectInstalledAddons(dir), nil
+	}
+	packs, err := forge.ParsePacks(packsFlag)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(packs) > 0 && strings.EqualFold(trimmedAddons, "none") {
+		return nil, nil, errors.New(`forge: cannot combine -packs with -addons none`)
+	}
+	addons, err := forge.ParseAddons(addonsFlag)
+	if err != nil {
+		return nil, nil, err
+	}
+	return packs, addons, nil
 }
 
 func runList(args []string, stdout io.Writer) error {
@@ -149,6 +170,15 @@ func runList(args []string, stdout io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)
+	}
+	packs := forge.AllPacks()
+	_, _ = fmt.Fprintf(stdout, "Packs (%d, opt-in via -packs):\n", len(packs))
+	for _, p := range packs {
+		addonNames := make([]string, len(p.Addons))
+		for i, a := range p.Addons {
+			addonNames[i] = string(a)
+		}
+		_, _ = fmt.Fprintf(stdout, "  - %-24s %s [%s]\n", p.ID, p.Description, strings.Join(addonNames, ", "))
 	}
 	_, _ = fmt.Fprintf(stdout, "Add-ons (%d, opt-in via -addons):\n", len(addons))
 	for i := range addons {

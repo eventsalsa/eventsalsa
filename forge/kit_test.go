@@ -259,3 +259,122 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		t.Fatalf("zed DetectInstalledAddons = %v, want [github-ci]", zedAddons)
 	}
 }
+
+func TestPacksParseExpandAndInstall(t *testing.T) {
+	t.Parallel()
+
+	installedAddons, err := forge.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+	validIDs := make(map[forge.Addon]bool, len(installedAddons))
+	for i := range installedAddons {
+		validIDs[installedAddons[i].ID] = true
+	}
+
+	all := forge.AllPacks()
+	if len(all) != 3 {
+		t.Fatalf("expected 3 curated packs, got %d", len(all))
+	}
+	for _, p := range all {
+		if p.ID == "" || p.Description == "" || len(p.Addons) == 0 {
+			t.Fatalf("incomplete pack definition: %+v", p)
+		}
+		for _, a := range p.Addons {
+			if !validIDs[a] {
+				t.Fatalf("pack %s references unregistered add-on %s", p.ID, a)
+			}
+		}
+	}
+
+	// Mutating slices returned by AllPacks / ExpandPacks / MergeAddons must not alias state.
+	mutated := forge.AllPacks()
+	mutated[0].Addons[0] = forge.Addon("tampered")
+	if allNow := forge.AllPacks(); allNow[0].Addons[0] == forge.Addon("tampered") {
+		t.Fatal("AllPacks should return fresh slice copies")
+	}
+
+	if none, err := forge.ParsePacks("none"); err != nil || len(none) != 0 {
+		t.Fatalf("ParsePacks(none) = (%v, %v), want nil", none, err)
+	}
+	if empty, err := forge.ParsePacks("   "); err != nil || len(empty) != 0 {
+		t.Fatalf("ParsePacks(spaces) = (%v, %v), want nil", empty, err)
+	}
+	for _, bad := range []string{"none,ai-factory", "unknown-pack", ",", "ai-factory,"} {
+		if _, err := forge.ParsePacks(bad); err == nil {
+			t.Fatalf("expected error on ParsePacks(%q)", bad)
+		}
+	}
+	for _, bad := range []string{",", "proto-buf,"} {
+		if _, err := forge.ParseAddons(bad); err == nil {
+			t.Fatalf("expected error on ParseAddons(%q)", bad)
+		}
+	}
+
+	parsed, err := forge.ParsePacks("EVENT-SOURCING, cqrs-postgres, event-sourcing")
+	if err != nil || len(parsed) != 2 || parsed[0] != forge.PackCQRSPostgres || parsed[1] != forge.PackEventSourcing {
+		t.Fatalf("ParsePacks dedup/sort/case = (%v, %v)", parsed, err)
+	}
+
+	if emptyExp, err := forge.ExpandPacks(); err != nil || len(emptyExp) != 0 {
+		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
+	}
+	expanded, err := forge.ExpandPacks(forge.PackCQRSPostgres)
+	if err != nil {
+		t.Fatalf("ExpandPacks(cqrs-postgres): %v", err)
+	}
+	if len(expanded) != 2 || expanded[0] != forge.AddonPostgres || expanded[1] != forge.AddonTestcontainers {
+		t.Fatalf("unexpected cqrs-postgres add-ons: %v", expanded)
+	}
+	esExp, err := forge.ExpandPacks(forge.PackEventSourcing)
+	if err != nil || len(esExp) != 5 {
+		t.Fatalf("ExpandPacks(event-sourcing) = (%v, %v), want 5", esExp, err)
+	}
+	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
+	if err != nil || len(aiExp) != 9 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 9", aiExp, err)
+	}
+	if multi, err := forge.ExpandPacks(forge.PackCQRSPostgres, forge.PackEventSourcing); err != nil || len(multi) != 5 {
+		t.Fatalf("ExpandPacks multi-pack dedup = (%v, %v), want 5", multi, err)
+	}
+	if mergedNil := forge.MergeAddons(nil, nil); mergedNil != nil {
+		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)
+	}
+	merged := forge.MergeAddons([]forge.Addon{forge.AddonWatermill}, []forge.Addon{forge.AddonChoreo, forge.AddonWatermill})
+	if len(merged) != 2 || merged[0] != forge.AddonChoreo || merged[1] != forge.AddonWatermill {
+		t.Fatalf("MergeAddons = %v", merged)
+	}
+
+	dir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: dir,
+		Targets:    []forge.Target{forge.TargetAntigravity},
+		Packs:      []forge.Pack{forge.PackEventSourcing},
+		Addons:     []forge.Addon{forge.AddonProtoBuf},
+	}); err != nil {
+		t.Fatalf("Install with Packs + Addons: %v", err)
+	}
+
+	detected := forge.DetectInstalledAddons(dir)
+	want := forge.MergeAddons(expanded, []forge.Addon{
+		forge.AddonConsumer,
+		forge.AddonEventSourcing,
+		forge.AddonWatermill,
+		forge.AddonProtoBuf,
+	})
+	if len(detected) != len(want) {
+		t.Fatalf("DetectInstalledAddons = %v, want %v", detected, want)
+	}
+	for i := range want {
+		if detected[i] != want[i] {
+			t.Fatalf("DetectInstalledAddons[%d] = %s, want %s", i, detected[i], want[i])
+		}
+	}
+
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: dir,
+		Packs:      []forge.Pack{forge.Pack("missing")},
+	}); err == nil {
+		t.Fatal("expected error installing unknown pack")
+	}
+}
