@@ -1,9 +1,16 @@
 ---
+import { Image } from 'astro:assets';
 import BrandMark from '../components/BrandMark.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
+import blueprintDark from '../assets/marketing/ai-factory-blueprint-dark.jpg';
+import blueprintLight from '../assets/marketing/ai-factory-blueprint.jpg';
+import choreoDiffPreview from '../assets/diagrams/choreo-diff-preview.png';
+import choreoViewerPreview from '../assets/diagrams/choreo-viewer-preview.png';
 
 const baseUrl = import.meta.env.BASE_URL;
 const documentationHref = `${baseUrl}documentation/`;
+const forgeHref = `${baseUrl}documentation/components/forge/`;
+const choreoHref = `${baseUrl}documentation/components/choreo/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
@@ -27,7 +34,7 @@ const featureCards: FeatureCard[] = [
 		name: 'eventsalsa/forge',
 		icon: 'bolt',
 		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/forge/`,
+		href: forgeHref,
 		featured: true,
 		badges: ['NEW', 'AI'],
 		description:
@@ -37,7 +44,7 @@ const featureCards: FeatureCard[] = [
 		name: 'eventsalsa/choreo',
 		icon: 'schema',
 		tone: 'secondary',
-		href: `${baseUrl}documentation/components/choreo/`,
+		href: choreoHref,
 		description:
 			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
 	},
@@ -96,129 +103,185 @@ const benefits = [
 		icon: 'extension',
 		title: 'Component-based',
 		description:
-			'Use only the modules you need. The store, consumer, and encryption packages can be adopted independently.',
+			'Adopt only the primitives you need—store, consumer, cqrs, encryption, snapshot, spectest, choreo, and forge work independently.',
 	},
 	{
 		icon: 'account_tree',
 		title: 'No infrastructure creep',
 		description:
-			'eventsalsa does not require aggregate root base types or framework-owned structs in your domain model.',
+			'eventsalsa never forces aggregate root base classes, ORM tags, or framework-owned structs into your domain model.',
 	},
 	{
 		icon: 'sync_alt',
 		title: 'Optimistic concurrency',
 		description:
-			'Expected versions make concurrent writes explicit and keep aggregate updates honest.',
+			'Expected stream versions make concurrent aggregate writes explicit and deterministic inside your own pgx.Tx.',
 	},
 	{
 		icon: 'database',
 		title: 'PostgreSQL-driven',
 		description:
-			'The store and consumer daemon are built on PostgreSQL - no need for a 3rd party message broker.',
+			'Event log persistence, MVCC-safe cursor reads, and consumer leader rebalancing run on PostgreSQL without extra brokers.',
 	},
 	{
 		icon: 'schema',
 		title: 'Domain-Driven Design',
 		description:
-			'Versioned events support rich domain modelling while keeping the model explicit and free from framework-owned types.',
+			'Bounded Contexts, immutable versioned domain events, and explicit ACL boundaries keep ubiquitous language intact.',
 	},
 	{
 		icon: 'view_quilt',
 		title: 'Clean architecture',
 		description:
-			'Keep event infrastructure at the edges while the application model remains plain Go.',
+			'Keep pure stdlib Deciders at the core while adapters live at the edges—verified mechanically by forge AST gates.',
 	},
 ];
 
-const storeCodeLines = [
-	`<span class="token-keyword">import</span> (`,
-	`  <span class="token-string">"time"</span>`,
-	`  <span class="token-string">"uuid"</span>`,
-	`  <span class="token-string">"eventsalsa.dev/store"</span>`,
-	`  <span class="token-string">"eventsalsa.dev/store/postgres"</span>`,
-	`)`,
+const choreoSpecLines = [
+	`<span class="token-keyword">context</span> <span class="token-type">ordering</span> {`,
+	`  <span class="token-keyword">aggregate</span> <span class="token-type">Order</span> { <span class="token-keyword">snapshot every</span> <span class="token-number">3</span> }`,
 	``,
-	`s := postgres.<span class="token-function">NewStore</span>(postgres.<span class="token-function">DefaultStoreConfig</span>())`,
+	`  <span class="token-keyword">event</span> <span class="token-type">OrderPlaced</span> <span class="token-number">v1</span> <span class="token-keyword">frozen</span> { <span class="token-keyword">aggregate</span> <span class="token-type">Order</span> }`,
 	``,
-	`event := store.Event{`,
-	`  StreamType: <span class="token-string">"User"</span>,`,
-	`  StreamID: userID,`,
-	`  EventID: uuid.<span class="token-function">New</span>(),`,
-	`  EventType: <span class="token-string">"UserRegistered"</span>,`,
-	`  EventVersion: <span class="token-number">1</span>,`,
-	`  Payload: payload,`,
-	`  Metadata: []byte(<span class="token-string">\`{}\`</span>),`,
-	`  CreatedAt: time.<span class="token-function">Now</span>(),`,
-	`}`,
+	`  <span class="token-keyword">projection</span> <span class="token-type">order_summaries</span> {`,
+	`    <span class="token-keyword">on</span> <span class="token-type">OrderPlaced</span>, <span class="token-type">OrderConfirmed</span>, <span class="token-type">OrderCanceled</span>`,
+	`  }`,
 	``,
-	`<span class="token-keyword">if</span> _, err := s.<span class="token-function">Append</span>(ctx, tx, store.<span class="token-function">NoStream</span>(), []store.Event{event}); err != <span class="token-keyword">nil</span> {`,
-	`  <span class="token-keyword">return</span> err`,
+	`  <span class="token-keyword">command</span> <span class="token-type">PlaceOrder</span> <span class="token-keyword">public by</span> <span class="token-type">Customer</span>, <span class="token-type">SupportAgent</span> {`,
+	`    <span class="token-keyword">aggregate</span> <span class="token-type">Order</span>`,
+	`    <span class="token-keyword">rejects</span> <span class="token-string">"empty order"</span>, <span class="token-string">"already placed"</span>`,
+	`    <span class="token-keyword">emits</span> <span class="token-type">OrderPlaced</span>`,
+	`  }`,
+	``,
+	`  <span class="token-keyword">reactor</span> <span class="token-type">ordering_event_relay</span> {`,
+	`    <span class="token-keyword">on</span> <span class="token-type">OrderPlaced</span> {`,
+	`      <span class="token-keyword">publishes</span> <span class="token-contract">ordering.integration.order_placed.v1</span> <span class="token-keyword">via</span> <span class="token-string">"OrderPlaced Outbound ACL"</span>`,
+	`    }`,
+	`  }`,
+	``,
+	`  <span class="token-keyword">policy</span> <span class="token-type">PaymentPolicy</span> {`,
+	`    <span class="token-keyword">on contract</span> <span class="token-contract">payments.integration.payment_captured.v1</span> <span class="token-keyword">via</span> <span class="token-string">"PaymentCaptured Inbound ACL"</span> {`,
+	`      <span class="token-keyword">dispatches</span> <span class="token-type">ConfirmOrder</span>`,
+	`    }`,
+	`  }`,
 	`}`,
 ];
 
-const consumerCodeLines = [
-	`type AccountProjection struct{}`,
-	``,
-	`func (p *AccountProjection) <span class="token-function">Name</span>() string {`,
-	`  <span class="token-keyword">return</span> <span class="token-string">"account_projection"</span>`,
-	`}`,
-	``,
-	`func (p *AccountProjection) <span class="token-function">Handle</span>(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {`,
-	`  <span class="token-keyword">return</span> <span class="token-keyword">nil</span>`,
-	`}`,
-	``,
-	`registry := consumer.<span class="token-function">NewRegistry</span>()`,
-	`_ = registry.<span class="token-function">AddTxProjection</span>(&AccountProjection{}, consumer.<span class="token-function">OnStreamTypes</span>(<span class="token-string">"Account"</span>))`,
-	``,
-	`daemon := consumer.<span class="token-function">New</span>(`,
-	`  db,`,
-	`  eventStore,`,
-	`  registry,`,
-	`  consumer.<span class="token-function">WithBatchSize</span>(<span class="token-number">100</span>),`,
-	`  consumer.<span class="token-function">WithPollInterval</span>(<span class="token-number">500</span> * time.Millisecond),`,
-	`)`,
-	``,
-	`<span class="token-keyword">if</span> err := daemon.<span class="token-function">Start</span>(ctx); err != <span class="token-keyword">nil</span> {`,
-	`  <span class="token-keyword">return</span> err`,
-	`}`,
+const gateChecks = [
+	{
+		command: 'choreo lint -strict ./specs',
+		output: 'Choreography spec lint passed (2 context(s), 4 scenario(s))',
+		tag: 'DSL + Graph',
+	},
+	{
+		command: 'forge check-arch -dir .',
+		output: 'Clean Architecture check passed (.)',
+		tag: 'FORGE001–FORGE006',
+	},
+	{
+		command: 'forge check-events -dir . -against main',
+		output: 'Event schema check passed (.)',
+		tag: 'EVENT001–EVENT005',
+	},
 ];
 ---
 
-<SiteLayout title="eventsalsa">
+<SiteLayout
+	title="eventsalsa — DDD, Event Sourcing & AI Factory for Go"
+	description="Model Bounded Contexts in .choreo specs, build pure Go Deciders with forge AI Factory AST and schema gates, and review PRs as live choreography backed by PostgreSQL."
+>
 	<header class="topbar">
-			<div class="topbar-inner">
-				<div class="topbar-left">
-					<a class="brand brand-font" href={baseUrl}><BrandMark /></a>
-					<nav class="desktop-nav" aria-label="Primary">
-						<a href={documentationHref}>Docs</a>
-						<a href={changelogHref}>Changelog</a>
-					</nav>
-				</div>
-				<div class="topbar-actions">
-					<a class="github-link" href={githubHref} aria-label="GitHub">
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M12 1.5A10.5 10.5 0 0 0 8.68 22c.53.1.72-.23.72-.51v-1.8c-2.93.64-3.55-1.24-3.55-1.24-.48-1.2-1.16-1.52-1.16-1.52-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.47 1.14 3.07.87.09-.68.37-1.14.67-1.41-2.34-.27-4.8-1.17-4.8-5.22 0-1.15.41-2.09 1.08-2.83-.11-.27-.47-1.36.11-2.84 0 0 .88-.28 2.89 1.08a9.93 9.93 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.58 1.48.22 2.57.11 2.84.67.74 1.08 1.68 1.08 2.83 0 4.06-2.47 4.94-4.83 5.2.38.33.72.99.72 2v2.97c0 .28.19.61.73.51A10.5 10.5 0 0 0 12 1.5Z" />
-						</svg>
-					</a>
-					<button class="theme-toggle" data-theme-toggle type="button">
-						<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
-					</button>
+		<div class="topbar-inner">
+			<div class="topbar-left">
+				<a class="brand brand-font" href={baseUrl} aria-label="eventsalsa home"><BrandMark /></a>
+				<nav class="desktop-nav" aria-label="Primary">
+					<a href={documentationHref}>Docs</a>
+					<a href={changelogHref}>Changelog</a>
+				</nav>
+			</div>
+			<div class="topbar-actions">
+				<a class="github-link" href={githubHref} aria-label="GitHub">
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 1.5A10.5 10.5 0 0 0 8.68 22c.53.1.72-.23.72-.51v-1.8c-2.93.64-3.55-1.24-3.55-1.24-.48-1.2-1.16-1.52-1.16-1.52-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.47 1.14 3.07.87.09-.68.37-1.14.67-1.41-2.34-.27-4.8-1.17-4.8-5.22 0-1.15.41-2.09 1.08-2.83-.11-.27-.47-1.36.11-2.84 0 0 .88-.28 2.89 1.08a9.93 9.93 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.58 1.48.22 2.57.11 2.84.67.74 1.08 1.68 1.08 2.83 0 4.06-2.47 4.94-4.83 5.2.38.33.72.99.72 2v2.97c0 .28.19.61.73.51A10.5 10.5 0 0 0 12 1.5Z" />
+					</svg>
+				</a>
+				<button class="theme-toggle" data-theme-toggle type="button">
+					<span class="material-symbols-outlined" data-theme-icon aria-hidden="true">brightness_auto</span>
+				</button>
 			</div>
 		</div>
 	</header>
 
 	<main class="home-page">
 		<section class="hero-band">
-			<div class="hero-glow hero-glow--primary"></div>
-			<div class="hero-glow hero-glow--tertiary"></div>
+			<div class="hero-glow hero-glow--primary" aria-hidden="true"></div>
+			<div class="hero-glow hero-glow--tertiary" aria-hidden="true"></div>
 			<div class="hero-section">
-				<div class="hero-content">
-					<h1><BrandMark /></h1>
-					<p class="hero-copy">A component-based stack for event sourcing in Go</p>
-					<div class="hero-actions">
-						<a class="button button--primary" href={documentationHref}>Open documentation</a>
-						<a class="button button--secondary" href={githubHref}>View GitHub</a>
+				<div class="hero-grid">
+					<div class="hero-content">
+						<p class="eyebrow-pill">
+							<span class="eyebrow-dot" aria-hidden="true"></span>
+							<span>DDD · Event Sourcing · AI Factory for Go</span>
+						</p>
+						<h1><BrandMark /></h1>
+						<p class="hero-lead">
+							Design Bounded Contexts. Let AI build the Go inside compiler gates.
+						</p>
+						<p class="hero-copy">
+							<code>eventsalsa</code> pairs PostgreSQL-native Event Sourcing with <code>forge</code> and
+							<code>choreo</code>—so architects model domain flows in <code>.choreo</code> specs, AI
+							agents write pure Go <code>Decider</code> types checked by AST &amp; schema rules, and
+							teams review PRs as live choreography.
+						</p>
+						<div class="hero-actions">
+							<a class="button button--primary" href={forgeHref}>Explore Forge AI Factory</a>
+							<a class="button button--secondary" href={documentationHref}>Open Documentation</a>
+							<a class="button button--ghost" href={githubHref}>
+								<span>View GitHub</span>
+								<span aria-hidden="true">↗</span>
+							</a>
+						</div>
 					</div>
+
+					<figure class="hero-blueprint-card">
+						<div class="hero-blueprint-media">
+							<div class="diagram-light">
+								<Image
+									class="hero-blueprint-img"
+									src={blueprintLight}
+									alt="Isometric Domain-Driven Design blueprint showing isolated Bounded Contexts with layered domain cores connected through hexagonal anti-corruption layer pathways"
+									widths={[640, 960, 1344]}
+									sizes="(max-width: 63.999rem) calc(100vw - 2.5rem), 680px"
+									loading="eager"
+									fetchpriority="high"
+								/>
+							</div>
+							<div class="diagram-dark">
+								<Image
+									class="hero-blueprint-img"
+									src={blueprintDark}
+									alt="Isometric Domain-Driven Design blueprint showing isolated Bounded Contexts with layered domain cores connected through hexagonal anti-corruption layer pathways"
+									widths={[640, 960, 1344]}
+									sizes="(max-width: 63.999rem) calc(100vw - 2.5rem), 680px"
+									loading="eager"
+									fetchpriority="high"
+								/>
+							</div>
+						</div>
+						<figcaption class="hero-blueprint-caption">
+							<span class="caption-title">Bounded Contexts &amp; Hexagonal ACLs</span>
+							<span class="caption-legend">
+								<span class="legend-item">
+									<span class="legend-dot legend-dot--core" aria-hidden="true"></span>
+									Pure Decider Core
+								</span>
+								<span class="legend-item">
+									<span class="legend-dot legend-dot--acl" aria-hidden="true"></span>
+									Integration Contracts
+								</span>
+							</span>
+						</figcaption>
+					</figure>
 				</div>
 			</div>
 		</section>
@@ -270,7 +333,7 @@ const consumerCodeLines = [
 					{
 						benefits.map((benefit) => (
 							<article class="benefit-card">
-								<div class="benefit-icon">
+								<div class="benefit-icon" aria-hidden="true">
 									<span class="material-symbols-outlined">{benefit.icon}</span>
 								</div>
 								<h3>{benefit.title}</h3>
@@ -282,94 +345,241 @@ const consumerCodeLines = [
 			</div>
 		</section>
 
-		<section class="section-band section-band--quickstart">
-			<div class="section quickstart-section">
-				<div class="quickstart-copy">
+		<section class="section-band section-band--ai-factory">
+			<div class="section showcase-section">
+				<div class="showcase-copy">
+					<p class="section-kicker">Forge AI Factory Loop</p>
 					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa/store</h2>
+						<h2>Model Bounded Contexts. Enforce Clean Architecture.</h2>
 						<p>
-							<code>eventsalsa/store</code> gives you an append-only event log, optimistic
-							concurrency, and a transaction-first API without prescribing your domain model.
+							<code>forge init -packs ai-factory</code> installs shared DDD rules and editor skills across
+							Zed, Antigravity, Claude Code, and Cursor—so AI agents accelerate delivery while Go AST and
+							schema gates enforce your boundaries mechanically.
 						</p>
 					</div>
 					<div class="install-card">
 						<div class="install-card-header">
-							<span>Install</span>
-							<span class="material-symbols-outlined">terminal</span>
+							<span>Bootstrap AI Factory</span>
+							<span class="material-symbols-outlined" aria-hidden="true">terminal</span>
 						</div>
-						<code>go get eventsalsa.dev/store</code>
+						<pre
+							class="install-commands"
+							role="region"
+							aria-label="Forge CLI installation and initialization commands"
+							tabindex="0"
+						><code>go install eventsalsa.dev/forge/cmd/forge@latest
+forge init -packs ai-factory</code></pre>
 					</div>
 					<ul class="proof-points">
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Append and read event streams in a PostgreSQL-backed event store.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Event Storming in <code>.choreo</code>:</strong> Capture actors (<code>public by Customer, SupportAgent</code>),
+								projections, reactors, policies, and ACL translations before writing handlers.
+							</span>
 						</li>
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Use optimistic concurrency through explicit expected versions.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Pure <code>Decider[S, E]</code> + <code>spectest</code>:</strong> Keep domain state
+								transitions framework-free and verify invariants in microseconds without a database.
+							</span>
 						</li>
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Control transaction boundaries yourself with the <code>pgx.Tx</code> you already have.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>AST boundary checks (<code>FORGE001</code>–<code>FORGE006</code>):</strong>{' '}
+								<code>forge check-arch</code> blocks infra imports inside <code>domain/</code>, cross-module
+								leaks outside <code>public/events</code>, and test tracing in production code.
+							</span>
+						</li>
+						<li>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Immutable event schemas (<code>EVENT001</code>–<code>EVENT005</code>):</strong>{' '}
+								<code>forge check-events -against main</code> blocks breaking wire edits on committed{' '}
+								<code>v1</code>/<code>vN</code> events and verifies <code>.choreo</code> parity.
+							</span>
 						</li>
 					</ul>
 				</div>
-				<div class="code-window" aria-label="Example store usage">
-					<div class="code-window-header">
-						<div class="window-controls" aria-hidden="true">
-							<span></span>
-							<span></span>
-							<span></span>
+
+				<div class="showcase-window">
+					<div class="code-window" aria-label="Ordering bounded context specification and CI gates">
+						<div class="code-window-header">
+							<div class="window-controls" aria-hidden="true">
+								<span></span>
+								<span></span>
+								<span></span>
+							</div>
+							<span class="code-file">specs/ordering/ordering.choreo</span>
 						</div>
-						<span class="code-file">main.go</span>
+						<pre
+							role="region"
+							aria-label="Ordering bounded context .choreo specification excerpt"
+							tabindex="0"
+						><code>{choreoSpecLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
+						<div class="gate-terminal" aria-label="Architecture and schema verification gate results">
+							<div class="gate-terminal-header">
+								<span class="gate-terminal-title">Verification Gates</span>
+								<span class="gate-status-badge">All checks passed</span>
+							</div>
+							<ul class="gate-list">
+								{
+									gateChecks.map((check) => (
+										<li class="gate-item">
+											<div class="gate-command-row">
+												<code class="gate-command">$ {check.command}</code>
+												<span class="gate-rule-tag">{check.tag}</span>
+											</div>
+											<div class="gate-output-row">
+												<span class="gate-pass-pill">PASS</span>
+												<span class="gate-output">{check.output}</span>
+											</div>
+										</li>
+									))
+								}
+							</ul>
+						</div>
 					</div>
-					<pre><code>{storeCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
 				</div>
 			</div>
 		</section>
 
-		<section class="section-band section-band--consumer">
-			<div class="section quickstart-section quickstart-section--consumer">
-				<div class="code-window" aria-label="Example consumer usage">
-					<div class="code-window-header">
-						<div class="window-controls" aria-hidden="true">
-							<span></span>
-							<span></span>
-							<span></span>
+		<section class="section-band section-band--choreography">
+			<div class="section showcase-section showcase-section--reverse">
+				<div class="viewer-showcase" data-choreo-tabs>
+					<div class="viewer-frame">
+						<div class="viewer-chrome">
+							<div class="window-controls" aria-hidden="true">
+								<span></span>
+								<span></span>
+								<span></span>
+							</div>
+							<div class="viewer-tablist" role="tablist" aria-label="Choreography preview views">
+								<button
+									type="button"
+									role="tab"
+									id="tab-choreo-diff"
+									class="viewer-tab"
+									aria-selected="true"
+									tabindex="0"
+									data-tab-target="panel-choreo-diff"
+								>
+									Choreo Diff (PR Review)
+								</button>
+								<button
+									type="button"
+									role="tab"
+									id="tab-choreo-map"
+									class="viewer-tab"
+									aria-selected="false"
+									tabindex="-1"
+									data-tab-target="panel-choreo-map"
+								>
+									Choreography Map
+								</button>
+							</div>
 						</div>
-						<span class="code-file">main.go</span>
+
+						<div
+							id="panel-choreo-diff"
+							role="tabpanel"
+							aria-labelledby="tab-choreo-diff"
+							tabindex="0"
+						>
+							<figure class="viewer-figure">
+								<Image
+									class="viewer-screenshot"
+									src={choreoDiffPreview}
+									alt="Choreo Diff viewer in Touched Only mode showing PlaceOrder actor updates alongside added FulfillmentPolicy, RequestFulfillment command, FulfillmentRequested event, order_summaries projection, Outbound ACL hexagon, and integration contract"
+									widths={[640, 1024, 1480]}
+									sizes="(max-width: 63.999rem) calc(100vw - 2.5rem), 720px"
+									loading="lazy"
+								/>
+								<figcaption class="viewer-caption">
+									<strong>Touched Only PR Diff (<code>main -&gt; feat/fulfillment</code>):</strong>{' '}
+									Reviewers immediately inspect added policies, read models, Outbound ACL hexagons,
+									integration contracts, and updated actor permissions across Bounded Contexts.
+								</figcaption>
+							</figure>
+						</div>
+
+						<div
+							id="panel-choreo-map"
+							role="tabpanel"
+							aria-labelledby="tab-choreo-map"
+							hidden
+						>
+							<figure class="viewer-figure">
+								<Image
+									class="viewer-screenshot"
+									src={choreoViewerPreview}
+									alt="Choreography Map viewer rendered from integration tests showing Ordering BC and Payments BC connected via integration contracts and ACL hexagons"
+									widths={[640, 1024, 1480]}
+									sizes="(max-width: 63.999rem) calc(100vw - 2.5rem), 720px"
+									loading="lazy"
+								/>
+								<figcaption class="viewer-caption">
+									<strong>Live Choreography Map:</strong> Generated from integration test runs via{' '}
+									<code>CHOREO_TRACE_OUT</code> and checked against <code>.choreo</code> specs with{' '}
+									<code>choreo verify</code>—grouping public command flows across <code>ordering</code> and{' '}
+									<code>payments</code>.
+								</figcaption>
+							</figure>
+						</div>
 					</div>
-					<pre><code>{consumerCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
 				</div>
-				<div class="quickstart-copy">
+
+				<div class="showcase-copy">
+					<p class="section-kicker">Live Proof &amp; PostgreSQL Runtime</p>
 					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa/consumer</h2>
+						<h2>Review System Choreography, Not Just Line Diffs</h2>
 						<p>
-							<code>eventsalsa/consumer</code> runs async projections and handlers across one or
-							more daemon instances, with PostgreSQL-backed assignment and rebalancing.
+							<code>eventsalsa</code> keeps domain code free of framework baggage while giving teams a
+							composable PostgreSQL-native runtime—and turns integration test traces into visual
+							proof on every pull request.
 						</p>
-					</div>
-					<div class="install-card">
-						<div class="install-card-header">
-							<span>Install</span>
-							<span class="material-symbols-outlined">terminal</span>
-						</div>
-						<code>go get eventsalsa.dev/consumer</code>
 					</div>
 					<ul class="proof-points">
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Start with one daemon instance and add more when you want handler assignments distributed.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Transaction-first persistence:</strong> <code>store</code> and{' '}
+								<code>snapshot</code> append immutable events and disposable snapshots inside your
+								existing <code>pgx.Tx</code> with explicit expected versions.
+							</span>
 						</li>
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Keep coordination in PostgreSQL while the leader rebalances handlers across live instances.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Crypto-shredding &amp; blind indexes:</strong> <code>encryption</code>{' '}
+								protects PII inside immutable streams via KMS-wrapped DEKs (AWS KMS, Google Cloud KMS,
+								or local KEKs) and keyed HMAC lookups.
+							</span>
 						</li>
 						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Filter stream and event types at registration with <code>consumer.OnStreamTypes</code> without requiring a separate broker.</span>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong><code>Projector</code> vs <code>Reactor</code> semantics:</strong>{' '}
+								<code>consumer</code> tails MVCC-safe <code>(transaction_id, global_position)</code>{' '}
+								cursors—replaying read models from beginning while <code>Reactor</code> relays default to{' '}
+								<code>WithStartFromHead()</code>.
+							</span>
+						</li>
+						<li>
+							<span class="material-symbols-outlined" aria-hidden="true">check</span>
+							<span>
+								<strong>Verify live traces &amp; guard contracts:</strong> Prove test runs match{' '}
+								<code>.choreo</code> specs with <code>choreo verify</code> and fail CI if an
+								integration contract disappears in <code>choreo diff</code>.
+							</span>
 						</li>
 					</ul>
+					<div class="showcase-actions">
+						<a class="button button--primary" href={forgeHref}>Get started with Forge</a>
+						<a class="button button--secondary" href={choreoHref}>Choreography Diff Guide</a>
+					</div>
 				</div>
 			</div>
 		</section>
@@ -379,7 +589,7 @@ const consumerCodeLines = [
 				<div class="page-footer-inner">
 					<div>
 						<div class="footer-brand brand-font">eventsalsa</div>
-						<p>A component-based stack for event sourcing in Go.</p>
+						<p>A component-based Event Sourcing and DDD AI Factory stack for Go.</p>
 					</div>
 					<nav aria-label="Footer">
 						<a href={documentationHref}>Documentation</a>
@@ -393,23 +603,77 @@ const consumerCodeLines = [
 
 	<nav class="mobile-nav" aria-label="Mobile">
 		<a class="is-active" href={baseUrl}>
-			<span class="material-symbols-outlined">home</span>
+			<span class="material-symbols-outlined" aria-hidden="true">home</span>
 			<span>Home</span>
 		</a>
 		<a href={documentationHref}>
-			<span class="material-symbols-outlined">auto_stories</span>
+			<span class="material-symbols-outlined" aria-hidden="true">auto_stories</span>
 			<span>Docs</span>
 		</a>
 		<a href={changelogHref}>
-			<span class="material-symbols-outlined">update</span>
+			<span class="material-symbols-outlined" aria-hidden="true">update</span>
 			<span>Changelog</span>
 		</a>
 	</nav>
 </SiteLayout>
 
+<script>
+	for (const root of document.querySelectorAll<HTMLElement>('[data-choreo-tabs]')) {
+		const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+		const panels = Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+
+		const activateTab = (nextTab: HTMLButtonElement, moveFocus: boolean) => {
+			const targetId = nextTab.dataset.tabTarget;
+			for (const tab of tabs) {
+				const selected = tab === nextTab;
+				tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+				tab.setAttribute('tabindex', selected ? '0' : '-1');
+			}
+			for (const panel of panels) {
+				const active = panel.id === targetId;
+				panel.hidden = !active;
+				if (active) {
+					panel.setAttribute('tabindex', '0');
+				} else {
+					panel.removeAttribute('tabindex');
+				}
+			}
+			if (moveFocus) {
+				nextTab.focus();
+			}
+		};
+
+		for (const tab of tabs) {
+			tab.addEventListener('click', () => activateTab(tab, false));
+			tab.addEventListener('keydown', (event) => {
+				const currentIndex = tabs.indexOf(tab);
+				if (currentIndex < 0) return;
+
+				let nextIndex = -1;
+				if (event.key === 'ArrowRight') {
+					nextIndex = (currentIndex + 1) % tabs.length;
+				} else if (event.key === 'ArrowLeft') {
+					nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+				} else if (event.key === 'Home') {
+					nextIndex = 0;
+				} else if (event.key === 'End') {
+					nextIndex = tabs.length - 1;
+				}
+
+				if (nextIndex >= 0) {
+					event.preventDefault();
+					const target = tabs[nextIndex];
+					if (target) activateTab(target, true);
+				}
+			});
+		}
+	}
+</script>
+
 <style>
 	.home-page {
 		padding-top: 4rem;
+		overflow-x: clip;
 	}
 
 	.topbar {
@@ -549,11 +813,11 @@ const consumerCodeLines = [
 		background: var(--color-background);
 	}
 
-	.section-band--quickstart {
+	.section-band--ai-factory {
 		background: var(--color-surface-low);
 	}
 
-	.section-band--consumer {
+	.section-band--choreography {
 		background: var(--color-background);
 	}
 
@@ -564,21 +828,28 @@ const consumerCodeLines = [
 	.hero-section,
 	.section,
 	.page-footer {
-		max-width: 80rem;
+		max-width: 82rem;
 		margin: 0 auto;
 		padding-inline: 1.5rem;
+		box-sizing: border-box;
 	}
 
 	.hero-section {
-		padding-top: 5.75rem;
-		padding-bottom: 4.5rem;
+		padding-top: 3.5rem;
+		padding-bottom: 4rem;
+	}
+
+	.hero-grid {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2.25rem;
+		align-items: center;
 	}
 
 	.hero-content {
 		position: relative;
-		width: 100%;
-		max-width: none;
-		margin: 0 auto;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -593,27 +864,64 @@ const consumerCodeLines = [
 	}
 
 	.hero-glow--primary {
-		top: 2rem;
-		left: -3rem;
+		top: 1.5rem;
+		left: -4rem;
 		width: 26rem;
 		height: 26rem;
-		background: color-mix(in srgb, var(--color-primary-strong) 34%, transparent);
+		background: color-mix(in srgb, var(--color-primary-strong) 28%, transparent);
 	}
 
 	.hero-glow--tertiary {
 		right: -4rem;
-		bottom: 1rem;
-		width: 20rem;
-		height: 20rem;
-		background: color-mix(in srgb, var(--color-tertiary-strong) 24%, transparent);
+		bottom: 0;
+		width: 22rem;
+		height: 22rem;
+		background: color-mix(in srgb, var(--color-tertiary-strong) 22%, transparent);
+	}
+
+	.eyebrow-pill,
+	.section-kicker {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0 0 1rem;
+		padding: 0.36rem 0.8rem;
+		border-radius: 999px;
+		border: 1px solid color-mix(in srgb, var(--color-primary) 34%, var(--color-outline-variant));
+		background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface-container));
+		color: var(--color-primary);
+		font-family: var(--font-headline);
+		font-size: 0.78rem;
+		font-weight: 800;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+
+	.eyebrow-dot {
+		width: 0.48rem;
+		height: 0.48rem;
+		border-radius: 999px;
+		background: var(--color-primary);
+		flex-shrink: 0;
 	}
 
 	h1 {
 		margin: 0;
-		font-size: clamp(3rem, 7vw, 5.4rem);
+		font-size: clamp(2.85rem, 6vw, 4.5rem);
 		line-height: 1.02;
 		letter-spacing: -0.06em;
 		color: var(--color-primary);
+	}
+
+	.hero-lead {
+		margin: 1rem 0 0;
+		max-width: 34ch;
+		font-family: var(--font-headline);
+		font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+		font-weight: 800;
+		line-height: 1.25;
+		letter-spacing: -0.03em;
+		color: var(--color-on-background);
 	}
 
 	.section-heading h2 span {
@@ -624,37 +932,55 @@ const consumerCodeLines = [
 	.section-heading p,
 	.feature-card p,
 	.benefit-card p,
-	.quickstart-copy p,
+	.showcase-copy p,
 	.page-footer p {
 		color: var(--color-text-muted);
-		line-height: 1.75;
+		line-height: 1.7;
 	}
 
 	.hero-copy {
-		max-width: 48rem;
-		margin: 1.35rem auto 0;
-		font-size: 1.125rem;
+		max-width: 54ch;
+		margin: 0.95rem 0 0;
+		font-size: 1.04rem;
 	}
 
-	.hero-actions {
+	.hero-copy code,
+	.showcase-copy code,
+	.proof-points code,
+	.viewer-caption code {
+		padding: 0.08rem 0.34rem;
+		border-radius: 0.35rem;
+		background: var(--color-surface-high);
+		color: var(--color-on-background);
+		font-size: 0.86em;
+	}
+
+	.hero-actions,
+	.showcase-actions {
 		display: flex;
-		gap: 1rem;
+		gap: 0.65rem;
 		flex-wrap: wrap;
 		justify-content: center;
-		margin-top: 1.9rem;
+		margin-top: 1.6rem;
 	}
 
 	.button {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+		gap: 0.45rem;
 		border-radius: 0.75rem;
-		padding: 0.95rem 1.35rem;
+		padding: 0.8rem 1.05rem;
 		text-decoration: none;
+		font-family: var(--font-headline);
+		font-size: 0.9rem;
 		font-weight: 700;
+		letter-spacing: -0.01em;
+		white-space: nowrap;
 		transition:
 			transform 0.2s ease,
 			background-color 0.2s ease,
+			border-color 0.2s ease,
 			color 0.2s ease;
 	}
 
@@ -670,25 +996,116 @@ const consumerCodeLines = [
 
 	.button--secondary {
 		background: var(--color-surface-container);
-		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 38%, transparent);
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 45%, transparent);
 		color: var(--color-on-background);
 		box-shadow: var(--shadow-soft);
 	}
 
+	.button--ghost {
+		background: transparent;
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 55%, transparent);
+		color: var(--color-on-background);
+	}
+
+	.button--secondary:hover,
+	.button--ghost:hover {
+		border-color: color-mix(in srgb, var(--color-primary) 48%, transparent);
+		color: var(--color-primary);
+	}
+
+	.hero-blueprint-card {
+		margin: 0;
+		min-width: 0;
+		border-radius: 1.35rem;
+		overflow: hidden;
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 48%, transparent);
+		background: var(--color-surface-container);
+		box-shadow: var(--shadow-panel);
+	}
+
+	.hero-blueprint-media {
+		position: relative;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		background: var(--color-surface-lowest);
+	}
+
+	.hero-blueprint-media .diagram-light,
+	.hero-blueprint-media .diagram-dark {
+		width: 100%;
+		height: 100%;
+	}
+
+	.hero-blueprint-img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.hero-blueprint-caption {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.65rem 1rem;
+		flex-wrap: wrap;
+		padding: 0.8rem 1.15rem;
+		border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 40%, transparent);
+		background: var(--color-surface-high);
+		font-size: 0.8rem;
+		color: var(--color-text-muted);
+	}
+
+	.caption-title {
+		font-family: var(--font-headline);
+		font-weight: 700;
+		color: var(--color-on-background);
+	}
+
+	.caption-legend {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.9rem;
+		flex-wrap: wrap;
+	}
+
+	.legend-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-weight: 500;
+	}
+
+	.legend-dot {
+		width: 0.52rem;
+		height: 0.52rem;
+		border-radius: 999px;
+		flex-shrink: 0;
+	}
+
+	.legend-dot--core {
+		background: var(--color-tertiary);
+	}
+
+	.legend-dot--acl {
+		background: var(--color-primary);
+	}
+
 	.section {
-		padding-top: 5rem;
-		padding-bottom: 5rem;
+		padding-top: 4.75rem;
+		padding-bottom: 4.75rem;
 	}
 
 	.section-heading {
-		max-width: 42rem;
+		max-width: 44rem;
 		margin-bottom: 1.75rem;
 	}
 
 	.section-heading h2,
 	.feature-card h3,
 	.benefit-card h3,
-	.quickstart-copy h2,
+	.showcase-copy h2,
 	.footer-brand {
 		margin: 0;
 		font-family: var(--font-headline);
@@ -696,25 +1113,35 @@ const consumerCodeLines = [
 	}
 
 	.section-heading h2 {
-		font-size: clamp(2rem, 4vw, 3rem);
+		font-size: clamp(1.9rem, 3.8vw, 2.85rem);
+		line-height: 1.12;
+	}
+
+	.showcase-copy .section-heading h2 {
+		font-size: clamp(1.85rem, 3.1vw, 2.45rem);
 	}
 
 	.section-heading--compact {
 		margin-bottom: 1.25rem;
 	}
 
+	.section-heading--compact p {
+		margin: 0.75rem 0 0;
+	}
+
 	.feature-grid,
 	.benefit-grid {
 		display: grid;
-		grid-template-columns: repeat(1, minmax(0, 1fr));
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
 	}
 
 	.feature-card,
 	.benefit-card,
 	.install-card,
-	.code-window {
-		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 38%, transparent);
+	.code-window,
+	.viewer-frame {
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 42%, transparent);
 		background: var(--color-surface-container);
 		box-shadow: var(--shadow-soft);
 	}
@@ -723,6 +1150,7 @@ const consumerCodeLines = [
 	.benefit-card {
 		padding: 1.6rem;
 		border-radius: 1.5rem;
+		min-width: 0;
 	}
 
 	.feature-card {
@@ -838,15 +1266,21 @@ const consumerCodeLines = [
 		padding-top: 1.25rem;
 	}
 
-	.quickstart-section {
+	.showcase-section {
 		display: grid;
-		grid-template-columns: 1fr;
-		gap: 1.5rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2rem;
 		align-items: start;
 	}
 
+	.showcase-copy,
+	.showcase-window,
+	.viewer-showcase {
+		min-width: 0;
+	}
+
 	.install-card {
-		padding: 1rem 1.1rem;
+		padding: 1rem 1.15rem;
 		border-radius: 1rem;
 		background: var(--color-surface-high);
 	}
@@ -855,19 +1289,27 @@ const consumerCodeLines = [
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-bottom: 0.75rem;
-		font-size: 0.78rem;
+		margin-bottom: 0.65rem;
+		font-size: 0.76rem;
 		font-weight: 700;
-		letter-spacing: 0.1em;
+		letter-spacing: 0.08em;
 		text-transform: uppercase;
-		color: var(--color-outline);
+		color: var(--color-text-muted);
 	}
 
-	.install-card code {
-		display: block;
-		font-size: 1rem;
+	.install-commands {
+		margin: 0;
+		overflow-x: auto;
+		font-size: 0.9rem;
+		line-height: 1.65;
 		color: var(--color-primary);
-		word-break: break-all;
+	}
+
+	.install-commands code {
+		display: block;
+		background: transparent;
+		padding: 0;
+		color: inherit;
 	}
 
 	.proof-points {
@@ -875,40 +1317,52 @@ const consumerCodeLines = [
 		margin: 1.5rem 0 0;
 		list-style: none;
 		display: grid;
-		gap: 1rem;
+		gap: 0.95rem;
 	}
 
 	.proof-points li {
 		display: flex;
 		align-items: flex-start;
-		gap: 0.8rem;
+		gap: 0.75rem;
 		color: var(--color-text-muted);
-		line-height: 1.65;
+		line-height: 1.6;
+	}
+
+	.proof-points strong {
+		color: var(--color-on-background);
+		font-weight: 600;
 	}
 
 	.proof-points .material-symbols-outlined {
-		margin-top: 0.1rem;
+		margin-top: 0.15rem;
+		font-size: 1.15rem;
 		color: var(--color-primary);
+		flex-shrink: 0;
 	}
 
-	.code-window {
+	.code-window,
+	.viewer-frame {
 		overflow: hidden;
-		border-radius: 1rem;
+		border-radius: 1.15rem;
 		background: var(--color-surface-lowest);
+		box-shadow: var(--shadow-panel);
 	}
 
-	.code-window-header {
+	.code-window-header,
+	.viewer-chrome {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0.85rem 1rem;
+		gap: 0.75rem;
+		padding: 0.85rem 1.1rem;
 		background: var(--color-surface-high);
-		border-bottom: 1px solid color-mix(in srgb, var(--color-outline-variant) 38%, transparent);
+		border-bottom: 1px solid color-mix(in srgb, var(--color-outline-variant) 42%, transparent);
 	}
 
 	.window-controls {
 		display: flex;
 		gap: 0.45rem;
+		flex-shrink: 0;
 	}
 
 	.window-controls span {
@@ -930,18 +1384,22 @@ const consumerCodeLines = [
 	}
 
 	.code-file {
-		font-size: 0.75rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--color-outline);
+		font-family: var(--font-mono);
+		font-size: 0.76rem;
+		font-weight: 500;
+		letter-spacing: 0.04em;
+		color: var(--color-text-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.code-window pre {
 		margin: 0;
-		padding: 1.4rem;
+		padding: 1.15rem 1.2rem;
 		overflow-x: auto;
-		font-size: 0.9rem;
-		line-height: 1.8;
+		font-size: 0.75rem;
+		line-height: 1.68;
 		color: var(--color-on-background);
 	}
 
@@ -949,24 +1407,201 @@ const consumerCodeLines = [
 		display: block;
 	}
 
-	:global(.token-keyword) {
+	.code-window :global(.token-keyword) {
 		color: var(--color-primary);
+		font-weight: 500;
 	}
 
-	:global(.token-string) {
+	.code-window :global(.token-string) {
 		color: var(--color-tertiary);
 	}
 
-	:global(.token-function) {
-		color: var(--color-primary-strong);
+	.code-window :global(.token-type) {
+		color: var(--color-on-background);
+		font-weight: 500;
 	}
 
-	:global(.token-number) {
+	.code-window :global(.token-contract) {
+		color: color-mix(in srgb, var(--color-primary) 72%, var(--color-on-background));
+	}
+
+	.code-window :global(.token-number) {
 		color: var(--color-secondary);
+		font-weight: 500;
+	}
+
+	.gate-terminal {
+		border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 48%, transparent);
+		background: color-mix(in srgb, var(--color-surface-high) 65%, var(--color-surface-lowest));
+		padding: 0.95rem 1.25rem 1.1rem;
+	}
+
+	.gate-terminal-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.gate-terminal-title {
+		font-family: var(--font-headline);
+		font-size: 0.76rem;
+		font-weight: 800;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--color-text-muted);
+	}
+
+	.gate-status-badge,
+	.gate-pass-pill {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.16rem 0.5rem;
+		border-radius: 999px;
+		font-family: var(--font-mono);
+		font-size: 0.7rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		border: 1px solid rgba(16, 185, 129, 0.42);
+		background: rgba(16, 185, 129, 0.14);
+		color: #6ee7b7;
+	}
+
+	:global(:root[data-theme='light']) .gate-status-badge,
+	:global(:root[data-theme='light']) .gate-pass-pill {
+		border-color: rgba(5, 150, 105, 0.35);
+		background: rgba(5, 150, 105, 0.12);
+		color: #065f46;
+	}
+
+	.gate-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 0.6rem;
+	}
+
+	.gate-item {
+		padding: 0.55rem 0.75rem;
+		border-radius: 0.65rem;
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 36%, transparent);
+		background: var(--color-surface-lowest);
+		min-width: 0;
+	}
+
+	.gate-command-row,
+	.gate-output-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.gate-output-row {
+		justify-content: flex-start;
+		margin-top: 0.3rem;
+	}
+
+	.gate-command {
+		font-size: 0.78rem;
+		color: var(--color-on-background);
+		background: transparent;
+		word-break: break-word;
+	}
+
+	.gate-rule-tag {
+		font-family: var(--font-mono);
+		font-size: 0.7rem;
+		font-weight: 600;
+		color: var(--color-primary);
+	}
+
+	.gate-output {
+		font-family: var(--font-mono);
+		font-size: 0.74rem;
+		color: var(--color-text-muted);
+	}
+
+	.viewer-tablist {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		overflow-x: auto;
+		min-width: 0;
+	}
+
+	.viewer-tab {
+		position: relative;
+		flex: none;
+		border: 0;
+		background: transparent;
+		padding: 0.45rem 0.75rem;
+		border-radius: 0.5rem 0.5rem 0 0;
+		font-family: var(--font-headline);
+		font-size: 0.82rem;
+		font-weight: 700;
+		color: var(--color-text-muted);
+		cursor: pointer;
+		white-space: nowrap;
+		transition: color 0.15s ease;
+	}
+
+	.viewer-tab:hover {
+		color: var(--color-on-background);
+	}
+
+	.viewer-tab[aria-selected='true'] {
+		color: var(--color-primary);
+	}
+
+	.viewer-tab[aria-selected='true']::after {
+		content: '';
+		position: absolute;
+		inset: auto 0.35rem 0;
+		border-block-end: 2px solid var(--color-primary);
+	}
+
+	.viewer-tab:focus-visible,
+	[role='tabpanel']:focus-visible,
+	pre:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 2px;
+	}
+
+	.viewer-figure {
+		margin: 0;
+		background: #0d141c;
+	}
+
+	.viewer-screenshot {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.viewer-caption {
+		padding: 0.95rem 1.15rem;
+		border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 42%, transparent);
+		background: var(--color-surface-container);
+		color: var(--color-text-muted);
+		font-size: 0.86rem;
+		line-height: 1.55;
+	}
+
+	.viewer-caption strong {
+		color: var(--color-on-background);
+	}
+
+	.showcase-actions {
+		justify-content: flex-start;
+		margin-top: 1.65rem;
 	}
 
 	.page-footer {
-		max-width: 80rem;
+		max-width: 82rem;
 		margin: 0 auto;
 		padding: 4rem 1.5rem 6rem;
 	}
@@ -1022,17 +1657,12 @@ const consumerCodeLines = [
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 
-		.quickstart-section {
-			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-			gap: 2rem;
+		.mobile-nav {
+			display: none;
 		}
 
-		.quickstart-section--consumer .code-window {
-			order: 1;
-		}
-
-		.quickstart-section--consumer .quickstart-copy {
-			order: 2;
+		.page-footer {
+			padding-bottom: 4rem;
 		}
 	}
 
@@ -1043,6 +1673,25 @@ const consumerCodeLines = [
 			padding-inline: 2rem;
 		}
 
+		.hero-section {
+			padding-top: 4.5rem;
+			padding-bottom: 4.75rem;
+		}
+
+		.hero-grid {
+			grid-template-columns: minmax(0, 0.98fr) minmax(0, 1.02fr);
+			gap: 2.75rem;
+		}
+
+		.hero-content {
+			align-items: flex-start;
+			text-align: left;
+		}
+
+		.hero-actions {
+			justify-content: flex-start;
+		}
+
 		.feature-grid,
 		.benefit-grid {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1050,6 +1699,15 @@ const consumerCodeLines = [
 
 		.feature-card--featured {
 			grid-column: span 2;
+		}
+
+		.showcase-section {
+			grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+			gap: 2.25rem;
+		}
+
+		.showcase-section--reverse {
+			grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
 		}
 	}
 
@@ -1073,13 +1731,29 @@ const consumerCodeLines = [
 			gap: 0.5rem;
 		}
 
+		.eyebrow-pill {
+			font-size: 0.67rem;
+			letter-spacing: 0.04em;
+			padding: 0.34rem 0.7rem;
+		}
+
 		h1 {
-			font-size: clamp(3rem, 12vw, 4.2rem);
+			font-size: clamp(2.65rem, 12vw, 3.6rem);
 		}
 
 		.hero-section {
-			padding-top: 5rem;
-			padding-bottom: 4rem;
+			padding-top: 2.75rem;
+			padding-bottom: 3.25rem;
+		}
+
+		.hero-actions {
+			width: 100%;
+		}
+
+		.hero-actions .button,
+		.showcase-actions .button {
+			width: 100%;
+			box-sizing: border-box;
 		}
 
 		.page-footer-inner {
@@ -1088,16 +1762,6 @@ const consumerCodeLines = [
 
 		.page-footer nav {
 			justify-content: flex-start;
-		}
-	}
-
-	@media (min-width: 48rem) {
-		.mobile-nav {
-			display: none;
-		}
-
-		.page-footer {
-			padding-bottom: 4rem;
 		}
 	}
 </style>
