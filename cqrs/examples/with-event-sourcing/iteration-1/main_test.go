@@ -86,16 +86,16 @@ func TestIteration1ApplicationAndDomainFlow(t *testing.T) {
 		t.Fatalf("registerCommandHandlers: %v", regErr)
 	}
 
-	// Non-positive amount and unplaced ConfirmOrder are rejected cleanly.
+	// Non-positive amount and unplaced ConfirmOrder are classified as rejections and returned by default.
 	if dErr := bus.Dispatch(ctx, commands.PlaceOrder{
 		OrderID:    "ord-invalid",
 		CustomerID: "cust-42",
 		TotalCents: 0,
-	}); dErr != nil {
-		t.Fatalf("invalid PlaceOrder should be masked rejection, got: %v", dErr)
+	}); !errors.Is(dErr, domain.ErrInvalidAmount) || !command.IsRejected(dErr) {
+		t.Fatalf("invalid PlaceOrder = %v, want rejected %v", dErr, domain.ErrInvalidAmount)
 	}
-	if dErr := bus.Dispatch(ctx, commands.ConfirmOrder{OrderID: "missing"}); dErr != nil {
-		t.Fatalf("missing ConfirmOrder should be masked rejection, got: %v", dErr)
+	if dErr := bus.Dispatch(ctx, commands.ConfirmOrder{OrderID: "missing"}); !errors.Is(dErr, domain.ErrOrderNotFound) || !command.IsRejected(dErr) {
+		t.Fatalf("missing ConfirmOrder = %v, want rejected %v", dErr, domain.ErrOrderNotFound)
 	}
 
 	if dErr := bus.Dispatch(ctx, commands.PlaceOrder{
@@ -109,8 +109,8 @@ func TestIteration1ApplicationAndDomainFlow(t *testing.T) {
 		OrderID:    "ord-1",
 		CustomerID: "cust-42",
 		TotalCents: 2500,
-	}); dErr != nil {
-		t.Fatalf("duplicate PlaceOrder should be masked rejection, got: %v", dErr)
+	}); !errors.Is(dErr, domain.ErrAlreadyPlaced) || !command.IsRejected(dErr) {
+		t.Fatalf("duplicate PlaceOrder = %v, want rejected %v", dErr, domain.ErrAlreadyPlaced)
 	}
 
 	if len(rejected) != 3 ||

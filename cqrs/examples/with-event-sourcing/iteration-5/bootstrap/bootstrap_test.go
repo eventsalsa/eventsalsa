@@ -20,6 +20,7 @@ import (
 
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
+	orderingdomain "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain"
 	storepostgres "eventsalsa.dev/store/postgres"
 )
 
@@ -137,7 +138,7 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("subscribe poison: %v", err)
 	}
 
-	bus, err := command.NewBus(command.WithPassthroughErrors())
+	bus, err := command.NewBus()
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}
@@ -243,5 +244,24 @@ func TestNewRelayConsumerDaemonValidation(t *testing.T) {
 				t.Fatal("expected non-nil consumer daemon")
 			}
 		})
+	}
+}
+
+func TestNewCommandBus_ClassifiesAndReturnsRejectionsByDefault(t *testing.T) {
+	t.Parallel()
+
+	bus, err := newCommandBus(classifyOrderingError)
+	if err != nil {
+		t.Fatalf("newCommandBus: %v", err)
+	}
+	if regErr := command.Register(bus, command.Func[sampleRejectCmd](func(context.Context, sampleRejectCmd) error {
+		return orderingdomain.ErrAlreadyCanceled
+	})); regErr != nil {
+		t.Fatalf("Register: %v", regErr)
+	}
+
+	got := bus.Dispatch(context.Background(), sampleRejectCmd{})
+	if !errors.Is(got, orderingdomain.ErrAlreadyCanceled) || !command.IsRejected(got) {
+		t.Fatalf("Dispatch = %v, want rejected ErrAlreadyCanceled", got)
 	}
 }

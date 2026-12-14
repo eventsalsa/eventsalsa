@@ -39,7 +39,7 @@ func TestHandlerRoutesCommandsAndRejections(t *testing.T) {
 	}
 
 	var dispatched bool
-	cmdBus, err := command.NewBus(command.WithPassthroughErrors())
+	cmdBus, err := command.NewBus()
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}

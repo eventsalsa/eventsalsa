@@ -94,7 +94,6 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.order_summaries", &fakeInlineProj{})
 
 	bus, err := command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "ordering"),
@@ -167,6 +166,7 @@ func TestCommandMiddleware_RecordsMaskedRejection(t *testing.T) {
 	rec := choreo.NewRecorder()
 	domainErr := errors.New("insufficient inventory")
 	bus, err := command.NewBus(
+		command.WithMaskRejections(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "ordering"),
@@ -179,7 +179,7 @@ func TestCommandMiddleware_RecordsMaskedRejection(t *testing.T) {
 		return command.Reject(domainErr)
 	}))
 
-	// Default masking policy returns nil to Dispatch caller, yet CommandMiddleware observes raw error.
+	// Configured masking policy returns nil to Dispatch caller, yet CommandMiddleware observes raw error.
 	if dispErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "masked-rej"), placeOrderCmd{OrderID: "ord-2"}); dispErr != nil {
 		t.Fatalf("expected masked nil error, got %v", dispErr)
 	}
@@ -223,7 +223,6 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 	reg := consumer.NewRegistry()
 
 	bus, err := command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "payments"),
@@ -328,7 +327,6 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 
 	orderingBus, err := command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFrom)),
@@ -338,7 +336,6 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 		t.Fatalf("NewBus ordering: %v", err)
 	}
 	paymentsBus, err := command.NewBus(
-		command.WithPassthroughErrors(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "payments", trace.WithActorExtractor(actorFrom)),

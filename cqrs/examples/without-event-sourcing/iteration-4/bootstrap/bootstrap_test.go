@@ -18,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 
 	"eventsalsa.dev/cqrs/command"
+	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 )
 
 type sampleRejectCmd struct{}
@@ -117,7 +118,7 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("subscribe poison: %v", err)
 	}
 
-	bus, err := command.NewBus(command.WithPassthroughErrors())
+	bus, err := command.NewBus()
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}
@@ -177,5 +178,24 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 	}
 	if attempts.Load() != 1 {
 		t.Fatalf("attempts = %d, want 1 (rejected command must not retry)", attempts.Load())
+	}
+}
+
+func TestNewCommandBus_ClassifiesAndReturnsRejectionsByDefault(t *testing.T) {
+	t.Parallel()
+
+	bus, err := newCommandBus(classifyOrderingError)
+	if err != nil {
+		t.Fatalf("newCommandBus: %v", err)
+	}
+	if regErr := command.Register(bus, command.Func[sampleRejectCmd](func(context.Context, sampleRejectCmd) error {
+		return orderingdomain.ErrAlreadyCanceled
+	})); regErr != nil {
+		t.Fatalf("Register: %v", regErr)
+	}
+
+	got := bus.Dispatch(context.Background(), sampleRejectCmd{})
+	if !errors.Is(got, orderingdomain.ErrAlreadyCanceled) || !command.IsRejected(got) {
+		t.Fatalf("Dispatch = %v, want rejected ErrAlreadyCanceled", got)
 	}
 }

@@ -117,15 +117,19 @@ func TestCommandBusWiringAndFlow(t *testing.T) {
 		t.Fatalf("idempotent ConfirmOrder called Append: got %d, want %d", repo.appendCalls, callsBeforeNoop)
 	}
 
-	// Domain errors are classified as caller rejections and masked cleanly.
-	for _, cmd := range []any{
-		&commands.PlaceOrder{OrderId: "ord-bad", CustomerId: "cust-42", TotalCents: 0},
-		&commands.PlaceOrder{OrderId: "ord-1", CustomerId: "cust-42", TotalCents: 100},
-		&commands.AddOrderItem{OrderId: "missing", Sku: "s", UnitCents: 10, Quantity: 1},
-		&commands.AddOrderItem{OrderId: "ord-1", Sku: "s", UnitCents: 10, Quantity: 1},
+	// Domain errors are classified as caller rejections, notified via WithOnRejected, and returned by default.
+	for _, tc := range []struct {
+		cmd     any
+		wantErr error
+	}{
+		{cmd: &commands.PlaceOrder{OrderId: "ord-bad", CustomerId: "cust-42", TotalCents: 0}, wantErr: domain.ErrInvalidAmount},
+		{cmd: &commands.PlaceOrder{OrderId: "ord-1", CustomerId: "cust-42", TotalCents: 100}, wantErr: domain.ErrAlreadyPlaced},
+		{cmd: &commands.AddOrderItem{OrderId: "missing", Sku: "s", UnitCents: 10, Quantity: 1}, wantErr: domain.ErrNotPlaced},
+		{cmd: &commands.AddOrderItem{OrderId: "ord-1", Sku: "s", UnitCents: 10, Quantity: 1}, wantErr: domain.ErrAlreadyConfirmed},
 	} {
-		if dErr := bus.Dispatch(ctx, cmd); dErr != nil {
-			t.Fatalf("expected masked rejection for %T, got %v", cmd, dErr)
+		dErr := bus.Dispatch(ctx, tc.cmd)
+		if !errors.Is(dErr, tc.wantErr) || !command.IsRejected(dErr) {
+			t.Fatalf("Dispatch(%T) = %v, want rejected %v", tc.cmd, dErr, tc.wantErr)
 		}
 	}
 	if len(rejected) != 4 ||

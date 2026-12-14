@@ -40,7 +40,7 @@ func run(ctx context.Context) error {
 	fmt.Printf("Read DTO after PlaceOrder:  order_id=%s customer=%s status=%s total=%s\n",
 		summary.GetOrderId(), summary.GetCustomerName(), summary.GetStatus(), summary.GetDisplayTotal())
 
-	// Cancel once succeeds; canceling again is masked as a domain rejection via WithOnRejected.
+	// Cancel once succeeds; canceling again is masked as a domain rejection via WithMaskRejections and logged by WithOnRejected.
 	if dispatchErr := app.commands.Dispatch(reqCtx, &commands.CancelOrder{
 		OrderId: "ord-100",
 		Reason:  "customer request",

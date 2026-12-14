@@ -130,7 +130,7 @@ if regErr := command.Register(bus, &PlaceOrderHandler{orders: orders}); regErr !
 }
 ```
 
-Inside your HTTP handler, CLI command, or worker, decode the request into `PlaceOrder` and call `bus.Dispatch`. The bus finds the matching handler, runs any configured middlewares around it, executes `Handle`, and returns any unmasked error:
+Inside your HTTP handler, CLI command, or worker, decode the request into `PlaceOrder` and call `bus.Dispatch`. The bus finds the matching handler, runs any configured middlewares around it, executes `Handle`, and applies the configured dispatch policy to any returned error:
 
 ```go
 mux.HandleFunc("POST /orders", func(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +210,7 @@ Mount `ObservabilityMiddleware` **outside** `RetryMiddleware` so retry attempts 
 `command.Bus` separates errors by caller and operational responsibility:
 
 - **Pre-dispatch errors** (`cqrs.ErrNilBus`, `command.ErrNilCommand`, `cqrs.ErrNoHandler`, or an already-canceled `ctx.Err()`) always return immediately before lookup or middlewares run.
-- **Domain rejections** are expected business-rule refusals (such as `"insufficient balance"` or `"order already canceled"`). Mark them inline with `command.Reject(err)` or centrally on `command.NewBus` using `command.WithErrorClassifier`. Inspect marked errors using `command.IsRejected(err)`.
+- **Domain rejections** are expected business-rule refusals (such as `"insufficient balance"` or `"order already canceled"`). Mark them inline with `command.Reject(err)` or centrally on `command.NewBus` using `command.WithErrorClassifier` (which runs across all dispatch policies). Inspect marked errors using `command.IsRejected(err)`.
 - **Infrastructure faults** (database outages, timeouts, network errors) remain unmarked so retries, alerts, and HTTP `500` handling trigger as expected.
 
 ```go
@@ -236,16 +236,18 @@ Configure post-lookup failure behavior via `command.NewBus` options:
 
 | Option | Behavior on post-lookup errors | Typical fit |
 | --- | --- | --- |
-| *(default)* Rejection masking | Marked rejections invoke `WithOnRejected` and return `nil`; unmarked errors return untouched | Edge dispatchers separating domain rejections from infra failures |
-| `command.WithStrictOpaqueDispatch(onError)` | Forwards every post-lookup failure to `onError` and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
-| `command.WithPassthroughErrors()` | Returns every handler and middleware error untouched | HTTP controllers mapping domain errors to status codes, and integration tests |
+| *(default)* Passthrough | Runs `WithErrorClassifier`, invokes `WithOnRejected` when `IsRejected`, and returns the classified error | HTTP controllers mapping `command.IsRejected(err)`, Watermill DLQ filters, and tests |
+| `command.WithMaskRejections()` | Runs `WithErrorClassifier`; marked rejections invoke `WithOnRejected` and return `nil`, while unmarked errors return | Edge dispatchers logging rejections centrally via `WithOnRejected` and only surfacing infra faults |
+| `command.WithStrictOpaqueDispatch(onError)` | Runs `WithErrorClassifier`, forwards every post-lookup failure to `onError`, and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
+
+*(Note: `command.WithPassthroughErrors()` remains exported as a deprecated alias for backward compatibility since passthrough is now the default.)*
 
 :::tip
-**Why rejection masking is the default**
+**Why passthrough is the default (and when to opt into `WithMaskRejections`)**
 
-In CQRS, transport edges such as HTTP handlers, CLI commands, or message consumers work best when kept thin: accept input, build a command, and dispatch it without branching on domain error values.
+Returning classified errors by default keeps callers safe from silent error loss when an endpoint forgets to wire `WithOnRejected` or expects failures to propagate—such as HTTP controllers mapping `command.IsRejected(err)` to `4xx` responses, Watermill consumers routing permanent rejections to a poison queue, and integration tests.
 
-Returning domain rejections to the edge and switching on them (for instance mapping internal sentinel errors directly to HTTP status codes) tightly couples outer transport layers to application-core internals. It also gets in the way when switching a command from synchronous in-process execution to asynchronous dispatch, because an asynchronous dispatcher cannot wait on downstream rule evaluation anyway. Masking rejections centrally via `WithOnRejected` while surfacing unexpected infrastructure faults keeps your callers ready for both synchronous and async execution.
+When a thin edge dispatcher intentionally logs rejections centrally via `WithOnRejected` without branching on domain error values (for example to keep synchronous callers decoupled in preparation for async dispatch), opt in explicitly with `command.WithMaskRejections()`.
 :::
 
 ### Async transport boundaries (Watermill)
@@ -280,7 +282,7 @@ return cmdBus.Dispatch(execCtx, cmd)
 If you restore a non-empty `CommandID` on `ctx` before `cmdBus.Dispatch`, `command.ObservabilityMiddleware` assumes that ID belonged to a parent command and overwrites `CausationID` with it.
 
 3. **Connect `command.IsRejected` and permanent ACL errors to Watermill retries and DLQs cleanly:**
-   - Default `command.Bus` instances mask marked rejections and return `nil`. In a Watermill handler where permanent domain rejections (like `ErrAlreadyCanceled`) or malformed payloads must land on a dead-letter topic instead of silently acking, configure the bus with `command.WithPassthroughErrors()` and wrap domain rejections inline via a small `command.Middleware` using `command.Reject(err)` (note `command.WithErrorClassifier` **only runs under default rejection masking**).
+   - `command.NewBus` uses passthrough by default and runs `command.WithErrorClassifier` on every non-nil failure. Configure `command.WithErrorClassifier` on the bus to wrap permanent domain rejections (like `ErrAlreadyCanceled` or `ErrEmptyCommand`) with `command.Reject(err)` so `bus.Dispatch` returns an error matching `command.IsRejected(err)` straight to the Watermill subscriber instead of silently acking.
    - Pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry` on your shared `Router` so transient infrastructure faults retry while deterministic rejections and permanent ACL decode errors go straight to the poison topic:
 
 ```go
