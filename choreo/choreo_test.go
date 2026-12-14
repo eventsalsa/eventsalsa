@@ -384,3 +384,58 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 		t.Fatalf("EffectiveActors() = %v, want [Customer SupportAgent]", eff)
 	}
 }
+
+func TestCanonicalize_KindReactorDomainBoundaryAndDelivery(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	bc := rec.BoundedContext("ordering")
+	err := bc.RunInStep(t.Context(), &choreo.Step{
+		FlowKey:       "order",
+		Kind:          choreo.KindCommand,
+		Name:          "PlaceOrder",
+		PublicCommand: true,
+	}, func(ctx context.Context) error {
+		evCtx, _ := bc.RecordStepCtx(ctx, &choreo.Step{
+			Kind: choreo.KindEvent,
+			Name: "OrderPlaced",
+		})
+		bc.RecordStepCtx(evCtx, &choreo.Step{
+			Kind:      choreo.KindProjection,
+			Name:      "OrderSummary",
+			ReadModel: "ordering.order_summaries",
+			Delivery:  choreo.DeliveryAsync,
+		})
+		reactCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{
+			Kind: choreo.KindReactor,
+			Name: "OrderWebhookReactor",
+		})
+		bc.RecordStepCtx(reactCtx, &choreo.Step{
+			Kind: choreo.KindCommand,
+			Name: "NotifyExternal",
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RunInStep: %v", err)
+	}
+
+	snap, err := choreo.Canonicalize(rec.RawNodes())
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	byName := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		byName[n.Name] = n
+	}
+	if got := byName["OrderSummary"].Delivery; got != choreo.DeliveryAsync {
+		t.Fatalf("OrderSummary Delivery = %q, want %q", got, choreo.DeliveryAsync)
+	}
+	reactorNode := byName["OrderWebhookReactor"]
+	if reactorNode.Kind != choreo.KindReactor {
+		t.Fatalf("OrderWebhookReactor = %+v, want KindReactor", reactorNode)
+	}
+	if byName["NotifyExternal"].PublicCommand {
+		t.Fatal("command dispatched by KindReactor must not be promoted to PublicCommand")
+	}
+}

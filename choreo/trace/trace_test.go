@@ -412,3 +412,95 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 		t.Fatalf("expected Flow.Actor=Customer, got %+v", snap.Flows)
 	}
 }
+
+type namedStubReactor struct {
+	name string
+	fn   func(context.Context, store.PersistedEvent) error
+}
+
+func (r *namedStubReactor) Name() string { return r.name }
+
+//nolint:gocritic // interface method signature requires value store.PersistedEvent
+func (r *namedStubReactor) React(ctx context.Context, pe store.PersistedEvent) error {
+	if r.fn != nil {
+		return r.fn(ctx, pe)
+	}
+	return nil
+}
+
+func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	ev := store.PersistedEvent{
+		StreamType:     "Order",
+		StreamID:       "ord-1",
+		EventID:        uuid.New(),
+		EventType:      "OrderPlaced",
+		EventVersion:   1,
+		GlobalPosition: 1,
+		TransactionID:  1,
+	}
+
+	rootCtx := choreo.WithFlowKey(context.Background(), "roles")
+	rec.BoundedContext("ordering").RecordStep(rootCtx, &choreo.Step{
+		StepID:  ev.EventID.String(),
+		Kind:    choreo.KindEvent,
+		Name:    "OrderPlaced",
+		FlowKey: "roles",
+	})
+
+	asyncProj := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("ordering.orders"))
+	if err := asyncProj.Handle(context.Background(), nil, ev); err != nil {
+		t.Fatalf("asyncProj.Handle: %v", err)
+	}
+
+	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.inline_orders", &fakeInlineProj{})
+	if err := inlineProj.Handle(context.Background(), nil, ev); err != nil {
+		t.Fatalf("inlineProj.Handle: %v", err)
+	}
+
+	defaultReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{name: "EmailReactor"})
+	if err := defaultReactor.React(context.Background(), ev); err != nil {
+		t.Fatalf("defaultReactor.React: %v", err)
+	}
+
+	var relaySawParent bool
+	relayReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{
+		name: "RelayBridge",
+		fn: func(ctx context.Context, _ store.PersistedEvent) error {
+			st, ok := choreo.TraceStateFromContext(ctx)
+			relaySawParent = ok && st.CurrentStepID == ev.EventID.String()
+			return nil
+		},
+	}, trace.WithReactorAsRelay())
+	if err := relayReactor.React(context.Background(), ev); err != nil {
+		t.Fatalf("relayReactor.React: %v", err)
+	}
+	if !relaySawParent {
+		t.Fatal("WithReactorAsRelay must preserve event step as causal parent")
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+
+	byName := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		byName[n.Name] = n
+	}
+
+	if got := byName["tx_proj"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryAsync {
+		t.Fatalf("tx_proj = %+v, want projection with delivery=async", got)
+	}
+	if got := byName["order_summary"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryInline {
+		t.Fatalf("order_summary = %+v, want projection with delivery=inline", got)
+	}
+	if got := byName["EmailReactor"]; got.Kind != choreo.KindReactor {
+		t.Fatalf("EmailReactor = %+v, want KindReactor", got)
+	}
+	if _, exists := byName["RelayBridge"]; exists {
+		t.Fatalf("RelayBridge with WithReactorAsRelay must not emit a reactor node, got %+v", byName["RelayBridge"])
+	}
+}

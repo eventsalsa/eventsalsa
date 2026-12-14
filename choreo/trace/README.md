@@ -20,9 +20,9 @@ go get eventsalsa.dev/choreo/trace
 | `trace.CommandMiddleware` | `cqrs/command.Bus` middleware | Public/internal `command` spans, optional root `actor` via `WithActorExtractor`, and domain rejections (even under default masking) |
 | `trace.WrapEventStore` | `store.EventStore` (+ `store.StreamReader`) | Persisted domain `event` spans linked via `CommandID`/`CausationID`, without altering stored metadata |
 | `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit |
-| `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` spans |
-| `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` spans |
-| `trace.WrapReactor` | `consumer.Reactor` | Async `policy` (or `WithReactorAsRelay()` `boundary`) spans rehydrating `FlowKey` and causal parent from persisted events |
+| `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` (`delivery: "async"`) spans |
+| `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` (`delivery: "async"`) spans |
+| `trace.WrapReactor` | `consumer.Reactor` | Async `reactor` spans (`WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
 | `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` | Plain state-based persistence | Lightweight spans when using `cqrs/persistence` without an Event Store |
 

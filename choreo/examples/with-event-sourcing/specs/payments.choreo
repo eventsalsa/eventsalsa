@@ -2,13 +2,9 @@
 context payments {
   aggregate Payment
 
-  contract payments.integration.payment_captured.v1 {
-    name "PaymentCaptured v1"
-  }
+  contract payments.integration.payment_captured.v1
 
-  contract payments.integration.payment_declined.v1 {
-    name "PaymentDeclined v1"
-  }
+  contract payments.integration.payment_declined.v1
 
   event PaymentCaptured v1 frozen {
     aggregate Payment
@@ -24,12 +20,13 @@ context payments {
     emits PaymentCaptured, PaymentDeclined
   }
 
-  on PaymentCaptured {
-    publishes payments.integration.payment_captured.v1 via "PaymentCaptured Outbound ACL"
-  }
-
-  on PaymentDeclined {
-    publishes payments.integration.payment_declined.v1 via "PaymentDeclined Outbound ACL"
+  reactor payments_event_relay {
+    on PaymentCaptured {
+      publishes payments.integration.payment_captured.v1 via "PaymentCaptured Outbound ACL"
+    }
+    on PaymentDeclined {
+      publishes payments.integration.payment_declined.v1 via "PaymentDeclined Outbound ACL"
+    }
   }
 
   policy CollectionPolicy {

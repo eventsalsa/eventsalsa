@@ -118,6 +118,7 @@ func (c *semTokenCollector) collectContext(ctx *spec.ContextDecl) {
 	c.collectContextEntities(ctx)
 	c.collectContextCommands(ctx)
 	c.collectContextReactions(ctx)
+	c.collectContextReactors(ctx)
 	c.collectContextPolicies(ctx)
 }
 
@@ -127,6 +128,13 @@ func (c *semTokenCollector) collectContextEntities(ctx *spec.ContextDecl) {
 	}
 	for _, pr := range ctx.Projections {
 		c.emitSpan(pr.NameSpan, semTokStruct, semModDeclaration)
+		for _, evRef := range pr.On {
+			mods := uint32(0)
+			if c.isEventFrozen(ctx.Name, evRef.Name) {
+				mods |= semModReadonly
+			}
+			c.emitSpan(evRef.Span, semTokEvent, mods)
+		}
 	}
 	for _, ct := range ctx.Contracts {
 		mods := semModDeclaration
@@ -180,6 +188,33 @@ func (c *semTokenCollector) collectContextReactions(ctx *spec.ContextDecl) {
 		}
 		for _, trig := range rx.Triggers {
 			c.emitSpan(trig.Span, semTokType, 0)
+		}
+	}
+}
+
+func (c *semTokenCollector) collectContextReactors(ctx *spec.ContextDecl) {
+	for _, r := range ctx.Reactors {
+		c.emitSpan(r.NameSpan, semTokType, semModDeclaration)
+		for ri := range r.Rules {
+			rule := &r.Rules[ri]
+			evMods := uint32(0)
+			if c.isEventFrozen(ctx.Name, rule.Event.Name) {
+				evMods |= semModReadonly
+			}
+			c.emitSpan(rule.Event.Span, semTokEvent, evMods)
+			for _, pr := range rule.Projects {
+				c.emitSpan(pr.Span, semTokStruct, 0)
+			}
+			for pi := range rule.Publishes {
+				pub := &rule.Publishes[pi]
+				c.emitSpan(pub.Contract.Span, semTokInterface, c.contractModifiers(pub.Contract.ID))
+			}
+			for _, trig := range rule.Triggers {
+				c.emitSpan(trig.Span, semTokType, 0)
+			}
+			for _, d := range rule.Dispatches {
+				c.emitSpan(d.Span, semTokFunction, 0)
+			}
 		}
 	}
 }

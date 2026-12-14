@@ -140,6 +140,10 @@
         {
           "type": "reaction_declaration",
           "named": true
+        },
+        {
+          "type": "reactor_declaration",
+          "named": true
         }
       ]
     }
@@ -473,7 +477,30 @@
           "named": true
         },
         {
+          "type": "projection_on_rule",
+          "named": true
+        },
+        {
           "type": "table_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "projection_on_rule",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
           "named": true
         }
       ]
@@ -496,6 +523,66 @@
   },
   {
     "type": "reaction_declaration",
+    "named": true,
+    "fields": {
+      "event": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "contract_ref",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "reactor_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "reactor_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "reactor_rule",
     "named": true,
     "fields": {
       "event": {
@@ -755,6 +842,10 @@
   },
   {
     "type": "reaches",
+    "named": false
+  },
+  {
+    "type": "reactor",
     "named": false
   },
   {

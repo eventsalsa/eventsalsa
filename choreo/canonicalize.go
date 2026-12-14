@@ -406,6 +406,8 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 	sb.WriteString(fn.raw.ReadModel)
 	sb.WriteByte('|')
 	sb.WriteString(fn.raw.Operation)
+	sb.WriteByte('|')
+	sb.WriteString(fn.raw.Delivery)
 	if meta := scrubMetadata(fn.raw.Metadata, cfg.scrubKeys); len(meta) > 0 {
 		if rawMeta, err := json.Marshal(meta); err == nil {
 			sb.WriteByte('|')
@@ -527,6 +529,7 @@ func materializeNode(
 		BoundaryRole:  raw.BoundaryRole,
 		ReadModel:     raw.ReadModel,
 		Operation:     raw.Operation,
+		Delivery:      raw.Delivery,
 		Outcome:       resolveNodeOutcome(raw),
 		Error:         raw.Error,
 		Actors:        NormalizeActors(raw.Actors...),
@@ -552,7 +555,7 @@ func resolveNodeOutcome(raw *RawNode) Outcome {
 }
 
 func isDomainStepKind(kind NodeKind) bool {
-	return kind == KindCommand || kind == KindEvent || kind == KindPolicy
+	return kind == KindCommand || kind == KindEvent || kind == KindPolicy || kind == KindReactor
 }
 
 func collectWalked(w *walkedNode, nodes *[]Node, edges *[]Edge) {

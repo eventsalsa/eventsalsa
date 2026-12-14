@@ -19,6 +19,7 @@ type ProjectionStep struct {
 	Name      string
 	ReadModel string
 	Operation string
+	Delivery  string
 }
 
 // RecordProjectionUpdate records a KindProjection span beneath ctx's current causal step.
@@ -44,6 +45,7 @@ func RecordProjectionUpdate(
 		Name:      step.Name,
 		ReadModel: step.ReadModel,
 		Operation: op,
+		Delivery:  strings.TrimSpace(step.Delivery),
 		Metadata:  meta,
 	})
 }
@@ -105,6 +107,7 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 		Name:      w.name,
 		ReadModel: w.readModel,
 		Operation: w.op,
+		Delivery:  choreo.DeliveryInline,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
@@ -160,6 +163,7 @@ func (w *inlineBatchProjectionWrapper) Handle(
 			Name:      w.name,
 			ReadModel: w.readModel,
 			Operation: w.op,
+			Delivery:  choreo.DeliveryInline,
 		}
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected

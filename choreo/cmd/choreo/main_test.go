@@ -104,11 +104,11 @@ func TestCLI_SpecFmtLintRenderDiffVerifyWorkflow(t *testing.T) {
 		t.Fatalf("mkdir specs: %v", err)
 	}
 	specFile := filepath.Join(specDir, "ordering.choreo")
-	unformatted := `context ordering{projection order_summaries{table "ordering.order_summaries"}
+	unformatted := `context ordering{projection order_summaries{table "ordering.order_summaries";on OrderPlaced}
 contract ordering.integration.order_placed.v1
 event OrderPlaced v1
 command PlaceOrder public{rejects "empty order";emits OrderPlaced}
-on OrderPlaced{projects order_summaries;publishes ordering.integration.order_placed.v1}
+reactor OrderRelay{on OrderPlaced{publishes ordering.integration.order_placed.v1}}
 }
 scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.OrderPlaced}}
 `

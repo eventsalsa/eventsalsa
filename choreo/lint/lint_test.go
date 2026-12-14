@@ -40,7 +40,9 @@ context ordering {
     partition monthly
     crypto_shred customer_id
   }
-  projection order_summaries
+  projection order_summaries {
+    on OrderPlaced
+  }
   contract ordering.integration.order_placed.v1
   event OrderPlaced v1 frozen {
     aggregate Order
@@ -56,9 +58,10 @@ context ordering {
     rejects "empty order"
     emits OrderPlaced
   }
-  on OrderPlaced {
-    projects order_summaries
-    publishes ordering.integration.order_placed.v1
+  reactor OrderPlacedRelay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1
+    }
   }
 }
 `,
@@ -260,6 +263,91 @@ scenario "s" {
 			if !hasCode(diags, code) {
 				t.Fatalf("expected %s in actor lint diagnostics, got %+v", code, diags)
 			}
+		}
+	})
+
+	t.Run("projection_reactor_boundaries_and_CHOREO104", func(t *testing.T) {
+		mixed := parseWorkspace(t, map[string]string{
+			"mixed.choreo": `
+context ordering {
+  projection order_summaries
+  contract ordering.integration.order_placed.v1
+  event OrderPlaced v1
+  command PlaceOrder public {
+    emits OrderPlaced
+  }
+  on OrderPlaced {
+    projects order_summaries
+    publishes ordering.integration.order_placed.v1
+  }
+}
+`,
+		})
+		mixedDiags := lint.Analyze(mixed, lint.Config{})
+		if !hasCode(mixedDiags, "CHOREO104") {
+			t.Fatalf("expected CHOREO104 warning on mixed on block, got %+v", mixedDiags)
+		}
+
+		badSeparation := parseWorkspace(t, map[string]string{
+			"payments.choreo": `
+context payments {
+  event PaymentCaptured v1
+  contract payments.integration.paid.v1
+}
+`,
+			"ordering.choreo": `
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public {
+    emits OrderPlaced
+  }
+  projection LeakyProj {
+    on OrderPlaced {
+      publishes payments.integration.paid.v1
+    }
+    triggers UnknownPol
+  }
+  projection CrossBCProj {
+    on payments.PaymentCaptured
+  }
+  reactor BadReactor {
+    on OrderPlaced {
+      projects LeakyProj
+    }
+  }
+  reactor BadReactor {
+    on MissingEvent {
+      dispatches MissingCmd
+    }
+  }
+}
+`,
+		})
+		badDiags := lint.Analyze(badSeparation, lint.Config{})
+		for _, code := range []string{"CHOREO002", "CHOREO003", "CHOREO004"} {
+			if !hasCode(badDiags, code) {
+				t.Fatalf("expected %s in projection/reactor lint diagnostics, got %+v", code, badDiags)
+			}
+		}
+
+		cyclic := parseWorkspace(t, map[string]string{
+			"cycle.choreo": `
+context ordering {
+  event E1 v1
+  command C1 public {
+    emits E1
+  }
+  reactor LoopReactor {
+    on E1 {
+      dispatches C1
+    }
+  }
+}
+`,
+		})
+		cycleDiags := lint.Analyze(cyclic, lint.Config{})
+		if !hasCode(cycleDiags, "CHOREO007") {
+			t.Fatalf("expected CHOREO007 cycle through reactor, got %+v", cycleDiags)
 		}
 	})
 }

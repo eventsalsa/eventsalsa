@@ -115,6 +115,7 @@ type ContextDecl struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
+	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Name        string
 	NameSpan    Span
@@ -132,15 +133,25 @@ type AggregateDecl struct {
 	SnapshotEvery    int
 }
 
+// ProjectionSideEffect captures forbidden side-effect or cross-context
+// statements parsed inside a projection block so lint can report CHOREO004.
+type ProjectionSideEffect struct {
+	Statement string
+	CrossBC   string
+	Span      Span
+}
+
 // ProjectionDecl declares an inline or asynchronous read-model projection.
 type ProjectionDecl struct {
-	Context   string
-	Name      string
-	Table     string
-	Delivery  string
-	Operation string
-	NameSpan  Span
-	Span      Span
+	On          []IdentRef
+	SideEffects []ProjectionSideEffect
+	Context     string
+	Name        string
+	Table       string
+	Delivery    string
+	Operation   string
+	NameSpan    Span
+	Span        Span
 }
 
 // FieldDecl declares a typed schema field with optional security traits.
@@ -225,6 +236,26 @@ type PolicyDecl struct {
 	Span          Span
 }
 
+// ReactorRuleDecl binds outbound contract publishing, policy triggers, or follow-up commands
+// performed asynchronously by a Reactor when an internal domain event is observed.
+type ReactorRuleDecl struct {
+	Publishes  []PublishRule
+	Triggers   []IdentRef
+	Dispatches []IdentRef
+	Projects   []IdentRef
+	Event      IdentRef
+	Span       Span
+}
+
+// ReactorDecl declares an asynchronous side-effecting event reactor.
+type ReactorDecl struct {
+	Rules    []ReactorRuleDecl
+	Context  string
+	Name     string
+	NameSpan Span
+	Span     Span
+}
+
 // ScenarioFlow asserts an expected command-rooted trace and its reached outcomes.
 type ScenarioFlow struct {
 	Reaches   []QualifiedRef
@@ -253,6 +284,7 @@ type MergedContext struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
+	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Spans       []Span
 	NameSpans   []Span

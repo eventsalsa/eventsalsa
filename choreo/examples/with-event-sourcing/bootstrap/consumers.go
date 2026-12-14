@@ -21,6 +21,7 @@ type relayDaemonSpec struct {
 	instancesTable   string
 	assignmentsTable string
 	checkpointsTable string
+	eventTypes       []string
 }
 
 func newRelayConsumerDaemon(spec *relayDaemonSpec) (*consumer.Daemon, error) {
@@ -28,14 +29,18 @@ func newRelayConsumerDaemon(spec *relayDaemonSpec) (*consumer.Daemon, error) {
 		return nil, errors.New("bootstrap consumers: relay daemon dependencies cannot be nil")
 	}
 
-	registry := consumer.NewRegistry()
-	if regErr := registry.Add(
-		spec.reactor,
+	opts := []consumer.RegistrationOption{
 		consumer.OnStreamTypes(spec.streamType),
 		consumer.WithStartFromHead(),
 		consumer.WithMaxRetries(3),
 		consumer.WithPoisonHandler(spec.poisonHandler),
-	); regErr != nil {
+	}
+	if len(spec.eventTypes) > 0 {
+		opts = append(opts, consumer.OnEventTypes(spec.eventTypes...))
+	}
+
+	registry := consumer.NewRegistry()
+	if regErr := registry.Add(spec.reactor, opts...); regErr != nil {
 		return nil, regErr
 	}
 
@@ -67,6 +72,7 @@ func NewOrderingConsumerDaemon(
 		reactor:          reactor,
 		poisonHandler:    poisonHandler,
 		streamType:       orderingpersistence.StreamType,
+		eventTypes:       []string{"OrderPlaced", "OrderConfirmed", "OrderCanceled", "FulfillmentRequested"},
 		instancesTable:   orderingpersistence.InstancesTable,
 		assignmentsTable: orderingpersistence.AssignmentsTable,
 		checkpointsTable: orderingpersistence.CheckpointsTable,
@@ -86,6 +92,7 @@ func NewPaymentsConsumerDaemon(
 		reactor:          reactor,
 		poisonHandler:    poisonHandler,
 		streamType:       paymentspersistence.StreamType,
+		eventTypes:       []string{"PaymentCaptured", "PaymentDeclined"},
 		instancesTable:   paymentspersistence.InstancesTable,
 		assignmentsTable: paymentspersistence.AssignmentsTable,
 		checkpointsTable: paymentspersistence.CheckpointsTable,

@@ -415,6 +415,7 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 		BoundaryRole:     step.BoundaryRole,
 		ReadModel:        step.ReadModel,
 		Operation:        step.Operation,
+		Delivery:         step.Delivery,
 		Outcome:          outcome,
 		Error:            step.Error,
 		PublicCommand:    publicCmd,

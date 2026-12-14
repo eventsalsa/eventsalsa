@@ -271,9 +271,20 @@ func (p *parser) parseContextMember(ctx *ContextDecl) {
 		if cmd := p.parseCommand(ctx.Name); cmd != nil {
 			ctx.Commands = append(ctx.Commands, cmd)
 		}
+	default:
+		p.parseContextBehavioralMember(ctx)
+	}
+}
+
+func (p *parser) parseContextBehavioralMember(ctx *ContextDecl) {
+	switch p.peek().lexeme {
 	case "on":
 		if rx := p.parseReaction(ctx.Name); rx != nil {
 			ctx.Reactions = append(ctx.Reactions, rx)
+		}
+	case "reactor":
+		if r := p.parseReactor(ctx.Name); r != nil {
+			ctx.Reactors = append(ctx.Reactors, r)
 		}
 	case "policy":
 		if pol := p.parsePolicy(ctx.Name); pol != nil {
@@ -417,10 +428,122 @@ func (p *parser) parseProjectionProperty(proj *ProjectionDecl) {
 		if opTok, ok := p.expectString("operation"); ok {
 			proj.Operation = opTok.literal
 		}
+	case "on":
+		p.parseProjectionOn(proj)
+	case "publishes", "triggers", "dispatches":
+		p.recordProjectionSideEffect(proj, &tok)
 	default:
 		p.errorAt(tok.span, "unexpected projection property %q", tok.lexeme)
 		p.advance()
 	}
+}
+
+func (p *parser) recordProjectionSideEffect(proj *ProjectionDecl, tok *token) {
+	p.advance()
+	switch tok.lexeme {
+	case "publishes":
+		if rule, ok := p.parsePublishRule(); ok {
+			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+				Statement: "publishes",
+				Span:      Span{File: p.file, Start: tok.span.Start, End: rule.Span.End},
+			})
+		}
+	case "triggers", "dispatches":
+		refs := p.parseIdentList()
+		end := tok.span.End
+		if len(refs) > 0 {
+			end = refs[len(refs)-1].Span.End
+		}
+		proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+			Statement: tok.lexeme,
+			Span:      Span{File: p.file, Start: tok.span.Start, End: end},
+		})
+	}
+}
+
+func (p *parser) parseProjectionOn(proj *ProjectionDecl) {
+	p.advance() // "on"
+	for {
+		if p.pos+1 < len(p.tokens) && p.tokens[p.pos].kind == tokIdent && p.tokens[p.pos+1].kind == tokDot {
+			if q, ok := p.parseQualifiedRef("event name"); ok {
+				if q.Context != proj.Context {
+					proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+						Statement: "on",
+						CrossBC:   q.Context,
+						Span:      q.Span,
+					})
+				} else {
+					proj.On = append(proj.On, IdentRef{Name: q.Name, Span: q.Span})
+				}
+			}
+		} else {
+			evTok, ok := p.expectIdent("event name")
+			if !ok {
+				break
+			}
+			proj.On = append(proj.On, IdentRef{Name: evTok.lexeme, Span: evTok.span})
+		}
+		if p.peek().kind != tokComma {
+			break
+		}
+		p.advance()
+	}
+	if p.peek().kind == tokLBrace {
+		p.parseProjectionOnBlock(proj)
+	}
+}
+
+func (p *parser) parseProjectionOnBlock(proj *ProjectionDecl) {
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			p.advance()
+			return
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "publishes":
+			p.advance()
+			if rule, ok := p.parsePublishRule(); ok {
+				proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+					Statement: "publishes",
+					Span:      Span{File: p.file, Start: tok.span.Start, End: rule.Span.End},
+				})
+			}
+		case tok.kind == tokIdent && tok.lexeme == "triggers":
+			p.advance()
+			refs := p.parseIdentList()
+			end := tok.span.End
+			if len(refs) > 0 {
+				end = refs[len(refs)-1].Span.End
+			}
+			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+				Statement: "triggers",
+				Span:      Span{File: p.file, Start: tok.span.Start, End: end},
+			})
+		case tok.kind == tokIdent && tok.lexeme == "dispatches":
+			p.advance()
+			refs := p.parseIdentList()
+			end := tok.span.End
+			if len(refs) > 0 {
+				end = refs[len(refs)-1].Span.End
+			}
+			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+				Statement: "dispatches",
+				Span:      Span{File: p.file, Start: tok.span.Start, End: end},
+			})
+		case tok.kind == tokIdent && tok.lexeme == "projects":
+			p.advance()
+			_ = p.parseIdentList()
+		default:
+			p.errorAt(tok.span, "unexpected statement %q inside projection %q", tok.lexeme, proj.Name)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated on block in projection %q", proj.Name)
 }
 
 func (p *parser) parseContract(ctxName string) *ContractDecl {
@@ -742,6 +865,96 @@ func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
 	p.errorAt(p.peek().span, "unterminated policy %q", pol.Name)
 	pol.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
 	return pol
+}
+
+func (p *parser) parseReactor(ctxName string) *ReactorDecl {
+	startTok := p.advance() // "reactor"
+	nameTok, ok := p.expectIdent("reactor name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	r := &ReactorDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncInBlock()
+		return nil
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			r.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return r
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "on":
+			if rule, ok := p.parseReactorRule(r.Name); ok {
+				r.Rules = append(r.Rules, rule)
+			}
+		default:
+			p.errorAt(tok.span, "unexpected statement %q inside reactor %q", tok.lexeme, r.Name)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated reactor %q", r.Name)
+	r.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return r
+}
+
+func (p *parser) parseReactorRule(reactorName string) (ReactorRuleDecl, bool) {
+	startTok := p.advance() // "on"
+	evTok, ok := p.expectIdent("event name")
+	if !ok {
+		p.syncInBlock()
+		return ReactorRuleDecl{}, false
+	}
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncInBlock()
+		return ReactorRuleDecl{}, false
+	}
+	rule := ReactorRuleDecl{
+		Event: IdentRef{Name: evTok.lexeme, Span: evTok.span},
+	}
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			rule.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
+			return rule, true
+		}
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "publishes":
+			p.advance()
+			if pub, ok := p.parsePublishRule(); ok {
+				rule.Publishes = append(rule.Publishes, pub)
+			}
+		case tok.kind == tokIdent && tok.lexeme == "triggers":
+			p.advance()
+			rule.Triggers = append(rule.Triggers, p.parseIdentList()...)
+		case tok.kind == tokIdent && tok.lexeme == "dispatches":
+			p.advance()
+			rule.Dispatches = append(rule.Dispatches, p.parseIdentList()...)
+		case tok.kind == tokIdent && tok.lexeme == "projects":
+			p.advance()
+			rule.Projects = append(rule.Projects, p.parseIdentList()...)
+		default:
+			p.errorAt(tok.span, "unexpected statement %q inside reactor %q rule", tok.lexeme, reactorName)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated on block inside reactor %q", reactorName)
+	rule.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	return rule, true
 }
 
 func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {

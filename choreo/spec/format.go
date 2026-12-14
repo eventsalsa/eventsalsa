@@ -117,7 +117,7 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 	w.line("context " + ctx.Name + " {")
 
 	total := len(ctx.Aggregates) + len(ctx.Projections) + len(ctx.Contracts) +
-		len(ctx.Events) + len(ctx.Commands) + len(ctx.Reactions) + len(ctx.Policies)
+		len(ctx.Events) + len(ctx.Commands) + len(ctx.Reactions) + len(ctx.Reactors) + len(ctx.Policies)
 	items := make([]formatItem, 0, total)
 	for _, agg := range ctx.Aggregates {
 		a := agg
@@ -142,6 +142,10 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 	for _, rx := range ctx.Reactions {
 		r := rx
 		items = append(items, formatItem{fn: func() { w.formatReaction(r) }, line: r.Span.Start.Line})
+	}
+	for _, rct := range ctx.Reactors {
+		r := rct
+		items = append(items, formatItem{fn: func() { w.formatReactor(r) }, line: r.Span.Start.Line})
 	}
 	for _, pol := range ctx.Policies {
 		p := pol
@@ -188,7 +192,8 @@ func (w *formatter) formatAggregate(agg *AggregateDecl) {
 
 func (w *formatter) formatProjection(proj *ProjectionDecl) {
 	defaultTable := proj.Context + "." + proj.Name
-	hasBody := proj.Table != defaultTable || proj.Delivery != "inline" || proj.Operation != "upsert"
+	hasBody := proj.Table != defaultTable || proj.Delivery != "inline" ||
+		proj.Operation != "upsert" || len(proj.On) > 0
 	if !hasBody {
 		w.line("  projection " + proj.Name)
 		return
@@ -202,6 +207,9 @@ func (w *formatter) formatProjection(proj *ProjectionDecl) {
 	}
 	if proj.Operation != "upsert" {
 		w.line("    operation " + strconv.Quote(proj.Operation))
+	}
+	if len(proj.On) > 0 {
+		w.line("    on " + joinIdentRefs(proj.On))
 	}
 	w.line("  }")
 }
@@ -295,6 +303,33 @@ func (w *formatter) formatReaction(rx *ReactionDecl) {
 	}
 	if len(rx.Triggers) > 0 {
 		w.line("    triggers " + joinIdentRefs(rx.Triggers))
+	}
+	w.line("  }")
+}
+
+func (w *formatter) formatReactor(rct *ReactorDecl) {
+	w.line("  reactor " + rct.Name + " {")
+	for i := range rct.Rules {
+		rule := &rct.Rules[i]
+		w.line("    on " + rule.Event.Name + " {")
+		if len(rule.Projects) > 0 {
+			w.line("      projects " + joinIdentRefs(rule.Projects))
+		}
+		for j := range rule.Publishes {
+			pub := &rule.Publishes[j]
+			line := "      publishes " + pub.Contract.ID
+			if pub.ViaACL != "" {
+				line += " via " + strconv.Quote(pub.ViaACL)
+			}
+			w.line(line)
+		}
+		if len(rule.Triggers) > 0 {
+			w.line("      triggers " + joinIdentRefs(rule.Triggers))
+		}
+		if len(rule.Dispatches) > 0 {
+			w.line("      dispatches " + joinIdentRefs(rule.Dispatches))
+		}
+		w.line("    }")
 	}
 	w.line("  }")
 }

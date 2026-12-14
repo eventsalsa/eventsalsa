@@ -23,10 +23,12 @@ Place all persistence, checkpointing, and CQRS wiring inside `internal/<module>/
 - For `@pii`-encrypted events (`cqrspostgres.EventCodec` receives no `pgx.Tx`), hold `*pgxpool.Pool` in the codec for `encryption/postgres.Store` lookups and expose a separate non-PII summary decoder for inline projections.
 - If persistence audit logs need caller/actor provenance without adding fields to domain event structs, extract the edge principal from `ctx` inside the module's own `EventCodec.Encode(ctx, ...)` implementation (which already receives the dispatch `context.Context`) and write it into `store.Event.Metadata`.
 
-## 3. Inline vs. Async Projections (`consumer`)
+## 3. Inline vs. Async Projectors & Side-Effecting Reactors (`consumer`)
 
-- **Inline projections** update read-model tables inside the same PostgreSQL transaction as `Append` (strong consistency for immediate read-after-write APIs).
-- **Async consumers & relays** use `eventsalsa.dev/consumer` (`Registry`, PostgreSQL MVCC visibility-horizon checkpointing, leader election, and poison/DLQ failure policies) so outbound contract publishing and cross-module reactions stay resilient.
+- **Inline projectors** (`cqrspostgres` / `WrapInlineProjection`) update read-model tables inside the same PostgreSQL transaction as `Append` (strong consistency for immediate read-after-write APIs).
+- **Async projectors & reactors** use `eventsalsa.dev/consumer` (`Registry`, PostgreSQL MVCC visibility-horizon checkpointing, leader election, and poison/DLQ failure policies):
+  - **Projectors** implement `TxProjection`, `TxBatchProjection`, `DetachedProjection`, or `DetachedBatchProjection` for deterministic read-model updates (`choreo` records them as `KindProjection` with `delivery: "async"`).
+  - **Reactors** implement `Reactor` for side-effecting outbound publishing, notifications, or downstream command dispatches (`choreo` records them as `KindReactor`). When attaching a new side-effecting `Reactor` to an existing database that must not replay historical events, register it with `consumer.WithStartFromHead()` or `consumer.WithStartFromCursor(...)`.
 - Pass the raw `*storepostgres.Store` to `consumer.New` (not `choreo/trace.WrapEventStore`), passing wrapped stores only to `cqrspostgres`. Always update `consumer.OnEventTypes(...)` filters when adding new domain event types.
 - When running multiple concurrent `consumer.Daemon` instances (especially under constrained `GOMAXPROCS`), size `pgxpool` `MaxConns >= 24` to avoid connection starvation.
 - Keep `internal/<module>/infra/persistence` isolated from `projections`, `reactors`, `messaging`, and `subscribers` (`FORGE006`).

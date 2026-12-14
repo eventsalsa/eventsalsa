@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -626,6 +627,148 @@ context ordering {
 	}
 
 	_ = client.call(8, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
+
+func TestLSP_ProjectorsAndReactorsSymbolsHoverTokensAndRefs(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	src := `actor Customer
+
+context ordering {
+  aggregate Order
+  contract ordering.integration.order_placed.v1
+  event OrderPlaced v1 frozen {
+    aggregate Order
+  }
+  command PlaceOrder public by Customer {
+    aggregate Order
+    emits OrderPlaced
+  }
+  projection OrderSummary {
+    table "ordering.order_summaries"
+    delivery async
+    on OrderPlaced
+  }
+  reactor WebhookRelay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    }
+  }
+}
+`
+	if err := os.WriteFile(specPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write %s: %v", specPath, err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	var initRes lsp.InitializeResult
+	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	legend := initRes.Capabilities.SemanticTokensProvider.Legend
+	client.notify("initialized", map[string]any{})
+
+	// Document symbols should include OrderSummary (projection async) and WebhookRelay (reactor).
+	symResp := client.call(2, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+	})
+	var syms []lsp.DocumentSymbol
+	if err := json.Unmarshal(symResp.Result, &syms); err != nil {
+		t.Fatalf("unmarshal symbols: %v", err)
+	}
+	var sawProj, sawReactor bool
+	for _, s := range syms {
+		for _, ch := range s.Children {
+			if ch.Name == "OrderSummary" && strings.Contains(ch.Detail, "async") {
+				sawProj = true
+			}
+			if ch.Name == "WebhookRelay" && ch.Detail == "reactor" {
+				sawReactor = true
+			}
+		}
+	}
+	if !sawProj || !sawReactor {
+		t.Fatalf("expected projection (async) and reactor symbols, got %+v", syms)
+	}
+
+	// Hover on WebhookRelay name (line 17, col 12).
+	rctHoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+		Position:     lsp.Position{Line: 17, Character: 12},
+	})
+	var rctHover lsp.Hover
+	if err := json.Unmarshal(rctHoverResp.Result, &rctHover); err != nil {
+		t.Fatalf("unmarshal reactor hover: %v", err)
+	}
+	if !strings.Contains(rctHover.Contents.Value, "**reactor**") ||
+		!strings.Contains(rctHover.Contents.Value, "OrderPlaced") {
+		t.Fatalf("unexpected reactor hover: %+v", rctHover)
+	}
+
+	// Semantic tokens mark WebhookRelay as declaration type and frozen OrderPlaced in both projection and reactor.
+	tokResp := client.call(4, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+	})
+	var sem lsp.SemanticTokens
+	if err := json.Unmarshal(tokResp.Result, &sem); err != nil {
+		t.Fatalf("unmarshal tokens: %v", err)
+	}
+	toks := decodeSemTokens(src, legend, sem.Data)
+	var sawReactorTok, sawProjEventTok bool
+	for _, tk := range toks {
+		if tk.text == "WebhookRelay" && tk.tokType == "type" && slices.Contains(tk.mods, "declaration") {
+			sawReactorTok = true
+		}
+		if tk.text == "OrderPlaced" && tk.line == 15 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+			sawProjEventTok = true
+		}
+	}
+	if !sawReactorTok || !sawProjEventTok {
+		t.Fatalf("missing semantic tokens (reactor=%v, projEvent=%v) in %+v", sawReactorTok, sawProjEventTok, toks)
+	}
+
+	// References on OrderPlaced declaration (line 5, col 9) include both projection.on (line 15) and reactor.on (line 18).
+	refResp := client.call(5, "textDocument/references", lsp.ReferenceParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+		Position:     lsp.Position{Line: 5, Character: 9},
+	})
+	var refs []lsp.Location
+	if err := json.Unmarshal(refResp.Result, &refs); err != nil {
+		t.Fatalf("unmarshal refs: %v", err)
+	}
+	refLines := make([]int, 0, len(refs))
+	for _, rf := range refs {
+		refLines = append(refLines, rf.Range.Start.Line)
+	}
+	if !slices.Contains(refLines, 15) || !slices.Contains(refLines, 18) {
+		t.Fatalf("expected OrderPlaced refs at projection (15) and reactor (18), got lines %v", refLines)
+	}
+
+	_ = client.call(6, "shutdown", nil)
 	client.notify("exit", nil)
 	if err := <-done; err != nil {
 		t.Fatalf("Server.Run exit: %v", err)

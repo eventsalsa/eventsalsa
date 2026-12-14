@@ -229,6 +229,7 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 	appendField("boundaryRole", string(b.BoundaryRole), string(h.BoundaryRole))
 	appendField("readModel", b.ReadModel, h.ReadModel)
 	appendField("operation", b.Operation, h.Operation)
+	appendField("delivery", b.Delivery, h.Delivery)
 	appendField("outcome", string(b.Outcome), string(h.Outcome))
 	appendField("error", b.Error, h.Error)
 
