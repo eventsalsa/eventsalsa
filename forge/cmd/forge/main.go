@@ -186,9 +186,9 @@ func runList(args []string, stdout io.Writer) error {
 
 func runCheckEvents(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("check-events", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "Go service root or domain/events directory")
+	dir := fs.String("dir", ".", "Go service root, monorepo root, or standalone events directory")
 	against := fs.String("against", "", "Baseline git ref (.git#branch=main, main, HEAD~1) or directory")
-	specs := fs.String("specs", "", "Optional .choreo spec file or directory (auto-detects ./specs or internal/*/*.choreo)")
+	specs := fs.String("specs", "", "Optional .choreo spec file or directory (auto-detects **/*.choreo under -dir)")
 	format := fs.String("format", "text", "Output format (text or json)")
 	if helped, err := parseFlags(fs, "Usage: forge check-events [flags]", args, stdout); err != nil {
 		return err

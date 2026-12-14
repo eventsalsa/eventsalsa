@@ -20,4 +20,4 @@ Universal architectural and CQRS invariants for `eventsalsa` Go services (with o
 1. `gofmt -l .` and `go vet ./...` report zero issues.
 2. `go test -race -count=1 ./...` passes.
 3. `go-arch-lint check` enforces your Clean Architecture, module contract, and layer rules in `.go-arch-lint.yml` across any repo or monorepo layout.
-4. `forge check-events -dir . [-against main]` passes when domain events (`domain/events`) exist.
+4. `forge check-events -dir . [-against main]` passes when domain events exist.

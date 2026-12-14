@@ -187,9 +187,20 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 		}
 
 		goEvents := goByMod[goMod]
-		violations = append(violations, compareContextSpecToGo(bc, goMod, sc.events, goEvents)...)
+		targetLoc := resolveTargetLoc(headSnap, goMod)
+		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents)...)
 	}
 	return violations
+}
+
+func resolveTargetLoc(headSnap *snapshot, goMod string) string {
+	if headSnap != nil && headSnap.moduleDirs != nil && headSnap.moduleDirs[goMod] != "" {
+		return headSnap.moduleDirs[goMod]
+	}
+	if goMod != "" {
+		return goMod
+	}
+	return "Go events package"
 }
 
 func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, headSnap *snapshot) (string, bool) {
@@ -200,19 +211,44 @@ func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, head
 		return "", true
 	}
 
-	var matches []string
+	var suffixMatches []string
+	var parentMatches []string
 	suffix := "/" + bc
 	for mod := range headSnap.modules {
-		if mod != "" && strings.HasSuffix(filepath.ToSlash(mod), suffix) {
-			matches = append(matches, mod)
+		if mod == "" {
+			continue
+		}
+		slashed := filepath.ToSlash(mod)
+		if strings.HasSuffix(slashed, suffix) {
+			suffixMatches = append(suffixMatches, mod)
+			continue
+		}
+		if modParentSegment(slashed) == bc {
+			parentMatches = append(parentMatches, mod)
 		}
 	}
-	if len(matches) == 0 {
-		return "", false
+
+	if len(suffixMatches) > 0 {
+		return pickBestMatchingModule(suffixMatches, specEvents), true
 	}
+	if len(parentMatches) > 0 {
+		return pickBestMatchingModule(parentMatches, specEvents), true
+	}
+	return "", false
+}
+
+func modParentSegment(slashedMod string) string {
+	parts := strings.Split(strings.Trim(slashedMod, "/"), "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2]
+}
+
+func pickBestMatchingModule(matches []string, specEvents []specEvent) string {
 	sort.Strings(matches)
 	if len(matches) == 1 {
-		return matches[0], true
+		return matches[0]
 	}
 
 	// Disambiguate monorepo contexts by longest shared path prefix with the declaring spec file.
@@ -229,9 +265,9 @@ func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, head
 		}
 	}
 	if bestScore > 0 {
-		return bestMod, true
+		return bestMod
 	}
-	return matches[0], true
+	return matches[0]
 }
 
 func sharedPrefixSegCount(a, b string) int {
@@ -262,7 +298,7 @@ func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
 	return matched
 }
 
-func compareContextSpecToGo(bc, goMod string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
+func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
 	type evVerKey struct {
 		name    string
 		version int
@@ -272,11 +308,6 @@ func compareContextSpecToGo(bc, goMod string, specEvents []specEvent, goEvents m
 	goByKey := make(map[evVerKey]*EventInfo, len(goEvents))
 	for _, ev := range goEvents {
 		goByKey[evVerKey{name: ev.Name, version: ev.Version}] = ev
-	}
-
-	targetLoc := goMod + "/domain/events"
-	if goMod == "" {
-		targetLoc = "domain/events"
 	}
 
 	var violations []Violation

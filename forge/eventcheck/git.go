@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ type baselineTarget struct {
 type gitBlobEntry struct {
 	sha         string
 	module      string
+	eventsDir   string
 	relToRoot   string
 	relToEvents string
 }
@@ -192,11 +194,15 @@ func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot)
 
 	snap := &snapshot{
 		modules:      make(map[string]bool),
+		moduleDirs:   make(map[string]string),
 		singleEvents: headSnap.singleEvents,
 		singleModule: headSnap.singleModule,
 	}
 	for _, b := range blobs {
 		snap.modules[b.module] = true
+		if b.eventsDir != "" {
+			snap.moduleDirs[b.module] = b.eventsDir
+		}
 	}
 	if len(blobs) == 0 {
 		return snap, nil
@@ -302,12 +308,27 @@ func evalSymlinksOrAbs(p string) string {
 	return abs
 }
 
+type parsedTreeBlob struct {
+	sha       string
+	relToRoot string
+	size      int64
+}
+
+type gitInspectTarget struct {
+	sha          string
+	relPath      string
+	modDir       string
+	modToScanRel string
+	size         int64
+	isGoMod      bool
+}
+
 func listGitEventBlobs(
 	ctx context.Context,
 	workDir, treeOID, prefix string,
 	headSnap *snapshot,
 ) ([]gitBlobEntry, error) {
-	args := []string{"ls-tree", "-r", "-z", treeOID}
+	args := []string{"ls-tree", "-l", "-r", "-z", treeOID}
 	if prefix != "" {
 		args = append(args, "--", prefix)
 	}
@@ -322,14 +343,352 @@ func listGitEventBlobs(
 	records := bytes.Split(out, []byte{0})
 	extDirs := collectExtensionTomlDirs(records, prefix)
 
+	if headSnap.singleEvents {
+		return selectSingleDirGitBlobs(records, prefix, extDirs, headSnap), nil
+	}
+
+	allBlobs := parseGitTreeBlobs(records, prefix, extDirs)
+	if len(allBlobs) == 0 {
+		return nil, nil
+	}
+
+	inspectTargets, err := collectGitInspectTargets(ctx, workDir, treeOID, prefix, allBlobs)
+	if err != nil {
+		return nil, err
+	}
+
+	var collector sniffCollector
+	if err := sniffGitBlobs(ctx, workDir, inspectTargets, &collector); err != nil {
+		return nil, err
+	}
+
+	if sniffedDirs, sawSniff := collector.resolve(); len(sniffedDirs) > 0 || sawSniff {
+		return selectBlobsInEventDirs(allBlobs, sniffedDirs), nil
+	}
+	return selectFallbackGitBlobs(allBlobs), nil
+}
+
+func selectSingleDirGitBlobs(
+	records [][]byte,
+	prefix string,
+	extDirs map[string]bool,
+	headSnap *snapshot,
+) []gitBlobEntry {
 	var entries []gitBlobEntry
 	for _, rec := range records {
-		entry, ok := classifyGitTreeRecord(rec, prefix, extDirs, headSnap)
-		if ok {
-			entries = append(entries, entry)
+		b, ok := parseSingleTreeRecord(rec, prefix, extDirs)
+		if !ok || !isValidEventSubpath(b.relToRoot) {
+			continue
+		}
+		entries = append(entries, gitBlobEntry{
+			sha:         b.sha,
+			module:      headSnap.singleModule,
+			eventsDir:   prefix,
+			relToRoot:   b.relToRoot,
+			relToEvents: b.relToRoot,
+		})
+	}
+	return entries
+}
+
+func parseGitTreeBlobs(records [][]byte, prefix string, extDirs map[string]bool) []parsedTreeBlob {
+	blobs := make([]parsedTreeBlob, 0, len(records))
+	for _, rec := range records {
+		b, ok := parseSingleTreeRecord(rec, prefix, extDirs)
+		if !ok || b.size < 0 || b.size > maxGoFileBytes {
+			continue
+		}
+		dir := path.Dir(b.relToRoot)
+		if dir != "." && hasIgnoredRelDir(dir) {
+			continue
+		}
+		blobs = append(blobs, b)
+	}
+	return blobs
+}
+
+func parseSingleTreeRecord(rec []byte, prefix string, extDirs map[string]bool) (parsedTreeBlob, bool) {
+	if len(rec) == 0 {
+		return parsedTreeBlob{}, false
+	}
+	meta, rawPath, hasTab := bytes.Cut(rec, []byte{'\t'})
+	if !hasTab {
+		return parsedTreeBlob{}, false
+	}
+	fields := strings.Fields(string(meta))
+	if len(fields) < 4 || fields[1] != "blob" {
+		return parsedTreeBlob{}, false
+	}
+	size, sizeErr := strconv.ParseInt(fields[3], 10, 64)
+	if sizeErr != nil {
+		return parsedTreeBlob{}, false
+	}
+	relToRoot := stripTreePrefix(string(rawPath), prefix)
+	if relToRoot == "" || isUnderZedGrammarsCache(relToRoot, extDirs) {
+		return parsedTreeBlob{}, false
+	}
+	return parsedTreeBlob{
+		sha:       fields[2],
+		relToRoot: relToRoot,
+		size:      size,
+	}, true
+}
+
+func collectGitInspectTargets(
+	ctx context.Context,
+	workDir, treeOID, prefix string,
+	allBlobs []parsedTreeBlob,
+) ([]gitInspectTarget, error) {
+	var targets []gitInspectTarget
+	for _, b := range allBlobs {
+		base := path.Base(b.relToRoot)
+		if base == "go.mod" && b.size <= maxGoModBytes {
+			modDir := path.Dir(b.relToRoot)
+			if modDir == "." {
+				modDir = ""
+			}
+			targets = append(targets, gitInspectTarget{
+				sha:     b.sha,
+				relPath: b.relToRoot,
+				modDir:  modDir,
+				size:    b.size,
+				isGoMod: true,
+			})
+			continue
+		}
+		if isEventGoFileName(base) {
+			targets = append(targets, gitInspectTarget{
+				sha:     b.sha,
+				relPath: b.relToRoot,
+				size:    b.size,
+			})
 		}
 	}
-	return entries, nil
+
+	ancestors, err := listAncestorGitGoMods(ctx, workDir, treeOID, prefix)
+	if err != nil {
+		return nil, err
+	}
+	targets = append(targets, ancestors...)
+	return targets, nil
+}
+
+func listAncestorGitGoMods(ctx context.Context, workDir, treeOID, prefix string) ([]gitInspectTarget, error) {
+	trimmedPrefix := strings.Trim(prefix, "/")
+	if trimmedPrefix == "" {
+		return nil, nil
+	}
+	ancestorPaths := []string{"go.mod"}
+	parts := strings.Split(trimmedPrefix, "/")
+	for i := 1; i < len(parts); i++ {
+		ancestorPaths = append(ancestorPaths, strings.Join(parts[:i], "/")+"/go.mod")
+	}
+
+	args := append([]string{"ls-tree", "-l", "-z", treeOID, "--"}, ancestorPaths...)
+	out, err := runGit(ctx, workDir, nil, args...)
+	if err != nil {
+		return nil, nil
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+
+	var targets []gitInspectTarget
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		b, ok := parseSingleTreeRecord(rec, "", nil)
+		if !ok || b.size < 0 || b.size > maxGoModBytes {
+			continue
+		}
+		modToScan := trimmedPrefix
+		if dir := path.Dir(b.relToRoot); dir != "." {
+			modToScan = strings.TrimPrefix(trimmedPrefix, dir+"/")
+		}
+		targets = append(targets, gitInspectTarget{
+			sha:          b.sha,
+			relPath:      b.relToRoot,
+			modToScanRel: modToScan,
+			size:         b.size,
+			isGoMod:      true,
+		})
+	}
+	return targets, nil
+}
+
+func sniffGitBlobs(
+	ctx context.Context,
+	workDir string,
+	targets []gitInspectTarget,
+	collector *sniffCollector,
+) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	// #nosec G204 -- invokes fixed "git" binary with constant args and validated workDir
+	//nolint:gosec // G204: invokes fixed "git" binary with constant args and validated workDir
+	cmd := exec.CommandContext(ctx, "git", "-C", workDir, "cat-file", "--batch")
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("forge/eventcheck: git cat-file stdin pipe: %w", err)
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("forge/eventcheck: git cat-file stdout pipe: %w", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("forge/eventcheck: start git cat-file: %w", err)
+	}
+
+	writeErrCh := make(chan error, 1)
+	go func() {
+		bw := bufio.NewWriter(stdinPipe)
+		for _, t := range targets {
+			if _, wErr := bw.WriteString(t.sha + "\n"); wErr != nil {
+				_ = stdinPipe.Close()
+				writeErrCh <- wErr
+				return
+			}
+		}
+		flushErr := bw.Flush()
+		closeErr := stdinPipe.Close()
+		if flushErr != nil {
+			writeErrCh <- flushErr
+			return
+		}
+		writeErrCh <- closeErr
+	}()
+
+	readErr := readSniffedBatchStream(stdoutPipe, targets, collector)
+	waitErr := cmd.Wait()
+	writeErr := <-writeErrCh
+
+	if readErr != nil {
+		return readErr
+	}
+	if writeErr != nil {
+		return fmt.Errorf("forge/eventcheck: write git cat-file batch input: %w", writeErr)
+	}
+	if waitErr != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return fmt.Errorf("forge/eventcheck: git cat-file --batch: %w: %s", waitErr, msg)
+		}
+		return fmt.Errorf("forge/eventcheck: git cat-file --batch: %w", waitErr)
+	}
+	return nil
+}
+
+func readSniffedBatchStream(r io.Reader, targets []gitInspectTarget, collector *sniffCollector) error {
+	br := bufio.NewReader(r)
+	for _, t := range targets {
+		content, err := readNextBatchBlob(br, t.relPath, t.size)
+		if err != nil {
+			return err
+		}
+		if t.isGoMod {
+			collector.addGoMod(t.modDir, t.modToScanRel, parseGoModModulePath(content))
+			continue
+		}
+		collector.inspectGoFile(t.relPath, content)
+	}
+	return nil
+}
+
+func readNextBatchBlob(br *bufio.Reader, relPath string, expectedSize int64) ([]byte, error) {
+	headerLine, err := br.ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("forge/eventcheck: read git blob header for %s: %w", relPath, err)
+	}
+	parts := strings.Fields(strings.TrimSuffix(headerLine, "\n"))
+	if len(parts) != 3 || parts[1] != "blob" {
+		return nil, fmt.Errorf("forge/eventcheck: unexpected git object header %q for %s", headerLine, relPath)
+	}
+	size, sizeErr := strconv.Atoi(parts[2])
+	if sizeErr != nil || size < 0 || int64(size) > maxGoFileBytes || (expectedSize >= 0 && int64(size) != expectedSize) {
+		return nil, fmt.Errorf("forge/eventcheck: invalid blob size %q for %s", parts[2], relPath)
+	}
+	content := make([]byte, size)
+	if _, readErr := io.ReadFull(br, content); readErr != nil {
+		return nil, fmt.Errorf("forge/eventcheck: read git blob %s: %w", relPath, readErr)
+	}
+	if trail, tErr := br.ReadByte(); tErr != nil || trail != '\n' {
+		return nil, fmt.Errorf("forge/eventcheck: malformed git blob framing for %s", relPath)
+	}
+	return content, nil
+}
+
+func selectBlobsInEventDirs(allBlobs []parsedTreeBlob, eventDirs []string) []gitBlobEntry {
+	var entries []gitBlobEntry
+	for _, d := range eventDirs {
+		mod := moduleKeyFromEventDir(d)
+		for _, b := range allBlobs {
+			relToEvents, ok := matchRelUnderEventDir(b.relToRoot, d)
+			if !ok || !isValidEventSubpath(relToEvents) {
+				continue
+			}
+			entries = append(entries, gitBlobEntry{
+				sha:         b.sha,
+				module:      mod,
+				eventsDir:   d,
+				relToRoot:   b.relToRoot,
+				relToEvents: relToEvents,
+			})
+		}
+	}
+	return entries
+}
+
+func matchRelUnderEventDir(relToRoot, eventsDir string) (string, bool) {
+	if eventsDir == "." || eventsDir == "" {
+		return relToRoot, true
+	}
+	return strings.CutPrefix(relToRoot, eventsDir+"/")
+}
+
+func selectFallbackGitBlobs(allBlobs []parsedTreeBlob) []gitBlobEntry {
+	var entries []gitBlobEntry
+	for _, b := range allBlobs {
+		if !isEventGoFileName(path.Base(b.relToRoot)) {
+			continue
+		}
+		eventsDir, relToEvents, ok := matchFallbackGitEventsPath(b.relToRoot)
+		if !ok {
+			continue
+		}
+		entries = append(entries, gitBlobEntry{
+			sha:         b.sha,
+			module:      moduleKeyFromEventDir(eventsDir),
+			eventsDir:   eventsDir,
+			relToRoot:   b.relToRoot,
+			relToEvents: relToEvents,
+		})
+	}
+	return entries
+}
+
+func matchFallbackGitEventsPath(rel string) (eventsDir, relToEvents string, ok bool) {
+	parts := strings.Split(rel, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		if isIgnoredGitTreeSegment(parts[i]) {
+			return "", "", false
+		}
+		if i+2 < len(parts) && parts[i] == "domain" && parts[i+1] == "events" {
+			relToEvents = strings.Join(parts[i+2:], "/")
+			if isValidEventSubpath(relToEvents) {
+				return strings.Join(parts[:i+2], "/"), relToEvents, true
+			}
+			return "", "", false
+		}
+		if parts[i] == "events" && !containsPathSegment(strings.Join(parts[:i], "/"), "public") {
+			relToEvents = strings.Join(parts[i+1:], "/")
+			if isValidEventSubpath(relToEvents) {
+				return strings.Join(parts[:i+1], "/"), relToEvents, true
+			}
+			return "", "", false
+		}
+	}
+	return "", "", false
 }
 
 func collectExtensionTomlDirs(records [][]byte, prefix string) map[string]bool {
@@ -367,50 +726,6 @@ func isUnderZedGrammarsCache(relToRoot string, extDirs map[string]bool) bool {
 	return false
 }
 
-func classifyGitTreeRecord(
-	rec []byte,
-	prefix string,
-	extDirs map[string]bool,
-	headSnap *snapshot,
-) (entry gitBlobEntry, ok bool) {
-	if len(rec) == 0 {
-		return gitBlobEntry{}, false
-	}
-	meta, rawPath, hasTab := bytes.Cut(rec, []byte{'\t'})
-	if !hasTab {
-		return gitBlobEntry{}, false
-	}
-	fields := strings.Fields(string(meta))
-	if len(fields) < 3 || fields[1] != "blob" {
-		return gitBlobEntry{}, false
-	}
-	relToRoot := stripTreePrefix(string(rawPath), prefix)
-	if relToRoot == "" || isUnderZedGrammarsCache(relToRoot, extDirs) {
-		return gitBlobEntry{}, false
-	}
-	sha := fields[2]
-	if headSnap.singleEvents {
-		if !isValidEventSubpath(relToRoot) {
-			return gitBlobEntry{}, false
-		}
-		return gitBlobEntry{
-			sha:         sha,
-			module:      headSnap.singleModule,
-			relToRoot:   relToRoot,
-			relToEvents: relToRoot,
-		}, true
-	}
-	if mod, relToEvents, matched := matchRepoDomainEventsPath(relToRoot); matched {
-		return gitBlobEntry{
-			sha:         sha,
-			module:      mod,
-			relToRoot:   relToRoot,
-			relToEvents: relToEvents,
-		}, true
-	}
-	return gitBlobEntry{}, false
-}
-
 func stripTreePrefix(treePath, prefix string) string {
 	if prefix == "" {
 		return treePath
@@ -420,24 +735,6 @@ func stripTreePrefix(treePath, prefix string) string {
 		return ""
 	}
 	return strings.TrimPrefix(treePath, pfx)
-}
-
-func matchRepoDomainEventsPath(rel string) (mod, relToEvents string, ok bool) {
-	parts := strings.Split(rel, "/")
-	for i := 0; i+2 < len(parts); i++ {
-		if isIgnoredGitTreeSegment(parts[i]) {
-			return "", "", false
-		}
-		if parts[i] == "domain" && parts[i+1] == "events" {
-			relToEvents = strings.Join(parts[i+2:], "/")
-			if !isValidEventSubpath(relToEvents) {
-				return "", "", false
-			}
-			mod = moduleKeyFromPrefix(strings.Join(parts[:i], "/"))
-			return mod, relToEvents, true
-		}
-	}
-	return "", "", false
 }
 
 func isIgnoredGitTreeSegment(seg string) bool {
