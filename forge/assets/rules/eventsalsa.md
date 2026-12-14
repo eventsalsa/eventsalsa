@@ -1,6 +1,6 @@
 # Eventsalsa Architectural Rules
 
-Universal architectural and CQRS invariants for `eventsalsa` Go services (Go 1.27+ with stdlib `"uuid"`, with or without Event Sourcing). Pair stack-specific opt-in add-ons via `forge init`.
+Universal architectural and CQRS invariants for `eventsalsa` Go services (with or without Event Sourcing). Pair stack-specific opt-in add-ons via `forge init`.
 
 ## 1. Modularity & Clean Architecture (`FORGE001`–`FORGE006`)
 
