@@ -2,12 +2,12 @@
 
 Universal architectural and CQRS invariants for `eventsalsa` Go services (with or without Event Sourcing). Pair stack-specific opt-in add-ons via `forge init`.
 
-## 1. Modularity & Clean Architecture (`FORGE001`–`FORGE006`)
+## 1. Modularity & Clean Architecture
 
-- **Vertical slices & single responsibility:** Organize multi-module services vertically (`internal/<module>/{domain,public,infra}`) with thin edge transports (`http/`, `grpc/`) and a composition root (`bootstrap/`). Keep files focused by single responsibility (split distinct commands, events, policies, handlers, and resource groups rather than stacking unrelated types into catch-all files).
-- **Pure domain (`FORGE001`):** `internal/<mod>/domain` may import only Go stdlib and local `domain/...` (`eventsalsa.dev/spectest` in `*_test.go`)—no DB, broker, transport, or serialization dependencies. Model domain rejections as plain sentinel errors classified at the command bus, never via domain methods.
-- **Cross-module & boundary isolation (`FORGE002`–`FORGE006`):** Modules interact across boundaries only via published contracts (`public/events`) translated by inbound adapters. Keep `bootstrap/` free of HTTP packages (`FORGE003`), transports free of `domain/`/`infra/` internals (`FORGE004`), persistence isolated from sibling infra (`FORGE006`), and test/choreography tracing (`choreo`) strictly out of production code (`FORGE005`).
-- **Versioned public contracts & domain events:** Explicitly version **all public contracts** (`public/{commands,queries,events}`, transport routes/APIs, and integration topics) as well as **domain events** (`events/v1`, `v2`, ...). Treat released schemas as immutable—never break existing contracts or persisted wire keys in place; introduce `v(N+1)` cleanly alongside migration/upcasting adapters.
+- **Dependency direction over rigid trees:** Organize bounded modules by vertical slice (`domain`, `public`, `infra`) alongside thin delivery edges (`http`/`grpc`) and composition wiring (`bootstrap`)—following your repository's conventions (for example top-level `internal/<module>/{domain,public,infra}`, nested `internal/component/<ctx>` + `internal/delivery/http`, or multi-service monorepo layouts). Split unrelated handlers, events, and policies into focused files by single responsibility.
+- **Pure domain:** Keep domain packages free of databases, brokers, transports, and framework serialization (only Go stdlib, local domain subpackages, `eventsalsa.dev/spectest` in `*_test.go`, plus explicit value-object libraries if needed). Model domain rejections as plain sentinel errors classified at the command bus, never via domain methods.
+- **Module & layer isolation:** Modules communicate across context boundaries only through published integration contracts translated by inbound adapters. Keep composition roots (`bootstrap`) free of HTTP/gRPC transport packages, keep transport delivery handlers free of `domain` and `infra` internals, keep persistence isolated from sibling projections/reactors/subscribers, and keep `eventsalsa.dev/choreo` tracing strictly inside tests.
+- **Versioned public contracts & domain events:** Explicitly version **all public contracts** (commands, queries, integration events/topics, transport routes/APIs) as well as **domain events** (`events/v1`, `v2`, ...). Treat released schemas as immutable—never break existing contracts or persisted wire keys in place; introduce `v(N+1)` cleanly alongside migration/upcasting adapters.
 
 ## 2. CQRS, Edges & Transactional Safety
 
@@ -19,4 +19,5 @@ Universal architectural and CQRS invariants for `eventsalsa` Go services (with o
 
 1. `gofmt -l .` and `go vet ./...` report zero issues.
 2. `go test -race -count=1 ./...` passes.
-3. `forge check-arch -dir .` reports zero `FORGE001`–`FORGE006` violations (and `forge check-events -dir . [-against main]` passes when domain events exist).
+3. `go-arch-lint check` enforces your Clean Architecture, module contract, and layer rules in `.go-arch-lint.yml` across any repo or monorepo layout.
+4. `forge check-events -dir . [-against main]` passes when domain events exist.

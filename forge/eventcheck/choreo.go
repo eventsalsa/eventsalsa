@@ -60,20 +60,21 @@ func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation
 
 func discoverSpecFiles(headDir, specsFlag string) (files []string, baseRoot string, err error) {
 	if trimmed := strings.TrimSpace(specsFlag); trimmed != "" {
-		return discoverExplicitSpecs(trimmed)
+		return discoverExplicitSpecs(headDir, trimmed)
 	}
 	files, err = discoverAutoSpecs(headDir)
 	return files, headDir, err
 }
 
-func discoverExplicitSpecs(specsPath string) (files []string, baseRoot string, err error) {
+func discoverExplicitSpecs(headDir, specsPath string) (files []string, baseRoot string, err error) {
 	clean := filepath.Clean(specsPath)
 	info, statErr := os.Stat(clean)
 	if statErr != nil {
 		return nil, "", fmt.Errorf("forge/eventcheck: stat specs %s: %w", clean, statErr)
 	}
+	relRoot := resolveSpecBaseRoot(headDir, clean, !info.IsDir())
 	if !info.IsDir() {
-		return []string{clean}, filepath.Dir(clean), nil
+		return []string{clean}, relRoot, nil
 	}
 	found, walkErr := walkChoreoDir(clean)
 	if walkErr != nil {
@@ -82,68 +83,25 @@ func discoverExplicitSpecs(specsPath string) (files []string, baseRoot string, e
 	if len(found) == 0 {
 		return nil, "", fmt.Errorf("forge/eventcheck: no .choreo files found under %s", clean)
 	}
-	return found, clean, nil
+	return found, relRoot, nil
+}
+
+func resolveSpecBaseRoot(headDir, cleanSpec string, isFile bool) string {
+	absHead, headErr := filepath.Abs(headDir)
+	absSpec, specErr := filepath.Abs(cleanSpec)
+	if headErr == nil && specErr == nil {
+		if rel, rErr := filepath.Rel(absHead, absSpec); rErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return headDir
+		}
+	}
+	if isFile {
+		return filepath.Dir(cleanSpec)
+	}
+	return cleanSpec
 }
 
 func discoverAutoSpecs(headDir string) ([]string, error) {
-	seen := make(map[string]bool)
-	var files []string
-	addFile := func(p string) {
-		abs, aErr := filepath.Abs(p)
-		if aErr != nil {
-			abs = filepath.Clean(p)
-		}
-		if !seen[abs] {
-			seen[abs] = true
-			files = append(files, p)
-		}
-	}
-
-	if specsDir := filepath.Join(headDir, "specs"); isDirPath(specsDir) {
-		found, walkErr := walkChoreoDir(specsDir)
-		if walkErr != nil {
-			return nil, walkErr
-		}
-		for _, p := range found {
-			addFile(p)
-		}
-	}
-
-	if err := collectModuleChoreoFiles(filepath.Join(headDir, "internal"), addFile); err != nil {
-		return nil, err
-	}
-	collectDirChoreoFiles(headDir, addFile)
-
-	sort.Strings(files)
-	return files, nil
-}
-
-func collectModuleChoreoFiles(internalDir string, addFile func(string)) error {
-	if !isDirPath(internalDir) {
-		return nil
-	}
-	entries, err := os.ReadDir(internalDir)
-	if err != nil {
-		return fmt.Errorf("forge/eventcheck: read %s: %w", internalDir, err)
-	}
-	for _, ent := range entries {
-		if ent.IsDir() && !strings.HasPrefix(ent.Name(), ".") {
-			collectDirChoreoFiles(filepath.Join(internalDir, ent.Name()), addFile)
-		}
-	}
-	return nil
-}
-
-func collectDirChoreoFiles(dir string, addFile func(string)) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		if !ent.IsDir() && strings.EqualFold(filepath.Ext(ent.Name()), ".choreo") {
-			addFile(filepath.Join(dir, ent.Name()))
-		}
-	}
+	return walkChoreoDir(headDir)
 }
 
 func walkChoreoDir(dir string) ([]string, error) {
@@ -153,7 +111,7 @@ func walkChoreoDir(dir string) ([]string, error) {
 			return wErr
 		}
 		if d.IsDir() {
-			if path != dir && shouldSkipSpecDir(d.Name()) {
+			if shouldSkipDiscoverDir(path, d.Name(), dir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -168,18 +126,6 @@ func walkChoreoDir(dir string) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
-}
-
-func shouldSkipSpecDir(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	switch name {
-	case "node_modules", "vendor", "dist", "target", "testdata":
-		return true
-	default:
-		return false
-	}
 }
 
 func parseSpecFiles(specRoot string, paths []string) (map[string]*specContext, error) {
@@ -233,7 +179,7 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 	}
 
 	singleModAlias := ""
-	if headSnap.singleEvents && headSnap.singleModule == "" {
+	if len(headSnap.modules) == 1 && headSnap.modules[""] {
 		singleModAlias = findSingleSpecContextWithEvents(contexts)
 	}
 
@@ -250,19 +196,107 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 			continue
 		}
 
-		goMod := bc
-		if !headSnap.modules[goMod] {
-			if singleModAlias == bc && headSnap.modules[""] {
-				goMod = ""
-			} else {
-				continue
-			}
+		goMod, ok := resolveSpecGoModule(bc, singleModAlias, sc.events, headSnap)
+		if !ok {
+			continue
 		}
 
 		goEvents := goByMod[goMod]
-		violations = append(violations, compareContextSpecToGo(bc, sc.events, goEvents)...)
+		targetLoc := resolveTargetLoc(headSnap, goMod)
+		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents)...)
 	}
 	return violations
+}
+
+func resolveTargetLoc(headSnap *snapshot, goMod string) string {
+	if headSnap != nil && headSnap.moduleDirs != nil && headSnap.moduleDirs[goMod] != "" {
+		return headSnap.moduleDirs[goMod]
+	}
+	if goMod != "" {
+		return goMod
+	}
+	return "Go events package"
+}
+
+func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, headSnap *snapshot) (string, bool) {
+	if headSnap.modules[bc] {
+		return bc, true
+	}
+	if singleModAlias == bc && headSnap.modules[""] {
+		return "", true
+	}
+
+	var suffixMatches []string
+	var parentMatches []string
+	suffix := "/" + bc
+	for mod := range headSnap.modules {
+		if mod == "" {
+			continue
+		}
+		slashed := filepath.ToSlash(mod)
+		if strings.HasSuffix(slashed, suffix) {
+			suffixMatches = append(suffixMatches, mod)
+			continue
+		}
+		if modParentSegment(slashed) == bc {
+			parentMatches = append(parentMatches, mod)
+		}
+	}
+
+	if len(suffixMatches) > 0 {
+		return pickBestMatchingModule(suffixMatches, specEvents), true
+	}
+	if len(parentMatches) > 0 {
+		return pickBestMatchingModule(parentMatches, specEvents), true
+	}
+	return "", false
+}
+
+func modParentSegment(slashedMod string) string {
+	parts := strings.Split(strings.Trim(slashedMod, "/"), "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2]
+}
+
+func pickBestMatchingModule(matches []string, specEvents []specEvent) string {
+	sort.Strings(matches)
+	if len(matches) == 1 {
+		return matches[0]
+	}
+
+	// Disambiguate monorepo contexts by longest shared path prefix with the declaring spec file.
+	bestMod := ""
+	bestScore := -1
+	for _, mod := range matches {
+		modDir := filepath.ToSlash(mod)
+		for i := range specEvents {
+			specDir := filepath.ToSlash(filepath.Dir(specEvents[i].file))
+			if score := sharedPrefixSegCount(specDir, modDir); score > bestScore {
+				bestScore = score
+				bestMod = mod
+			}
+		}
+	}
+	if bestScore > 0 {
+		return bestMod
+	}
+	return matches[0]
+}
+
+func sharedPrefixSegCount(a, b string) int {
+	pa := strings.Split(strings.Trim(a, "/"), "/")
+	pb := strings.Split(strings.Trim(b, "/"), "/")
+	limit := min(len(pa), len(pb))
+	count := 0
+	for i := range limit {
+		if pa[i] != pb[i] || pa[i] == "" {
+			break
+		}
+		count++
+	}
+	return count
 }
 
 func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
@@ -279,7 +313,7 @@ func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
 	return matched
 }
 
-func compareContextSpecToGo(bc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
+func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
 	type evVerKey struct {
 		name    string
 		version int
@@ -307,7 +341,7 @@ func compareContextSpecToGo(bc string, specEvents []specEvent, goEvents map[even
 				Module:  bc,
 				Event:   se.name,
 				Version: se.version,
-				Message: fmt.Sprintf("spec event %s.%s v%d is missing from internal/%s/domain/events", bc, se.name, se.version, bc),
+				Message: fmt.Sprintf("spec event %s.%s v%d is missing from %s", bc, se.name, se.version, targetLoc),
 			})
 			continue
 		}

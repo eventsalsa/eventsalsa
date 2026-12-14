@@ -23,7 +23,7 @@ This document defines the architecture, conventions, cross-module development wo
 | `choreo/` | `eventsalsa.dev/choreo` — Pure-stdlib Event Storming trace recorder, canonicalizer, `.choreo` spec/lint/LSP, `diff`, interactive `viewer`, and `cmd/choreo` CLI | `choreo` |
 | `choreo/trace/` | `eventsalsa.dev/choreo/trace` — Non-intrusive test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` | *(after `choreo` v0.0.1)* |
 | `choreo/examples/` | `eventsalsa.dev/choreo/examples` — Internal runnable Ordering <-> Payments choreography example (non-published) | *(excluded)* |
-| `forge/` | `eventsalsa.dev/forge` — Pure-stdlib AI Factory skills & rules installer (`init`/`sync`/`list`) and Go AST Clean Architecture checker (`check-arch`) | *(unreleased)* |
+| `forge/` | `eventsalsa.dev/forge` — Pure-stdlib AI Factory skills & rules installer (`init`/`sync`/`list`) and event schema/parity verifier (`check-events`) | *(unreleased)* |
 | `docs/` | Astro + Starlight site deployed to `https://eventsalsa.dev` via Cloudflare Workers (`?go-get=1` handler in `docs/worker/index.ts`) | *(excluded)* |
 
 Module-specific guidelines and historical plans remain inside `<component>/AGENTS.md` and `<component>/.agents/`.

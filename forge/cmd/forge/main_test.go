@@ -10,11 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"eventsalsa.dev/forge/arch"
 	"eventsalsa.dev/forge/eventcheck"
 )
 
-func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
+func TestCLI_InitSyncList(t *testing.T) {
 	t.Parallel()
 
 	var listOut bytes.Buffer
@@ -47,34 +46,6 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 		t.Fatalf("expected unchanged actions in sync output:\n%s", syncOut.String())
 	}
 
-	// Verify check-arch passes on the committed with-event-sourcing example.
-	exampleDir := filepath.Join("..", "..", "..", "choreo", "examples", "with-event-sourcing")
-	var archOut bytes.Buffer
-	if err := run([]string{"check-arch", "-dir", exampleDir}, &archOut); err != nil {
-		t.Fatalf("forge check-arch on example failed: %v\n%s", err, archOut.String())
-	}
-
-	// Inject a violation into a temp Go service and test JSON failure output.
-	badDir := filepath.Join(tmp, "svc")
-	if mkErr := os.MkdirAll(filepath.Join(badDir, "bootstrap"), 0o750); mkErr != nil {
-		t.Fatalf("mkdir bad svc: %v", mkErr)
-	}
-	if wErr := os.WriteFile(filepath.Join(badDir, "go.mod"), []byte("module example.com/svc\n\ngo 1.27.4\n"), 0o600); wErr != nil {
-		t.Fatalf("write go.mod: %v", wErr)
-	}
-	if wErr := os.WriteFile(filepath.Join(badDir, "bootstrap", "app.go"), []byte("package bootstrap\nimport _ \"net/http\"\n"), 0o600); wErr != nil {
-		t.Fatalf("write bootstrap/app.go: %v", wErr)
-	}
-
-	var jsonOut bytes.Buffer
-	if err := run([]string{"check-arch", "-dir", badDir, "-format", "json"}, &jsonOut); err == nil {
-		t.Fatal("expected check-arch to fail on bootstrap -> net/http violation")
-	}
-	var parsed []arch.Violation
-	if uErr := json.Unmarshal(jsonOut.Bytes(), &parsed); uErr != nil || len(parsed) != 1 || parsed[0].Code != "FORGE003" {
-		t.Fatalf("expected FORGE003 JSON violation, got %s (err=%v)", jsonOut.String(), uErr)
-	}
-
 	// Subcommand -h prints flag usage cleanly.
 	for _, sub := range []struct {
 		args []string
@@ -83,7 +54,6 @@ func TestCLI_InitSyncListAndCheckArch(t *testing.T) {
 		{[]string{"init", "-h"}, "-targets"},
 		{[]string{"sync", "-h"}, "-dry-run"},
 		{[]string{"list", "-h"}, "Usage: forge list"},
-		{[]string{"check-arch", "-h"}, "-format"},
 		{[]string{"check-events", "-h"}, "-against"},
 	} {
 		var helpOut bytes.Buffer
@@ -266,6 +236,39 @@ type OrderCreated struct {
 	}
 	if !seenCodes[eventcheck.CodeVersionMutated] || !seenCodes[eventcheck.CodeSpecParityDrift] {
 		t.Fatalf("expected EVENT004 and EVENT005 violations, got %+v", parsed)
+	}
+}
+
+func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	for _, badArgs := range [][]string{
+		{},
+		{"unknown-cmd"},
+		{"init", "-targets", "bogus"},
+		{"init", "-addons", "bogus"},
+		{"sync", "-targets", "bogus"},
+		{"check-events", "-dir", filepath.Join(t.TempDir(), "missing")},
+	} {
+		out.Reset()
+		if err := run(badArgs, &out); err == nil {
+			t.Fatalf("expected CLI error for args %v", badArgs)
+		}
+	}
+
+	// Empty -h and -dry-run sync succeed cleanly without writing files.
+	out.Reset()
+	if err := run([]string{"-h"}, &out); err != nil {
+		t.Fatalf("expected forge -h to succeed, got %v", err)
+	}
+	dryDir := t.TempDir()
+	out.Reset()
+	if err := run([]string{"sync", "-dir", dryDir, "-dry-run"}, &out); err != nil {
+		t.Fatalf("expected dry-run sync to succeed, got %v", err)
+	}
+	if !strings.Contains(out.String(), "[dry-run] created") {
+		t.Fatalf("expected dry-run output, got:\n%s", out.String())
 	}
 }
 

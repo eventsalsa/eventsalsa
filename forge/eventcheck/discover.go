@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -33,6 +34,7 @@ var (
 
 type snapshot struct {
 	modules      map[string]bool
+	moduleDirs   map[string]string
 	singleModule string
 	events       []EventInfo
 	singleEvents bool
@@ -70,22 +72,27 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 		return nil, fmt.Errorf("forge/eventcheck: %s is not a directory", clean)
 	}
 
-	isSvcRoot, inferredMod := detectLayout(clean)
+	isSvcRoot, domainEventDirs, inferredMod, err := detectLayoutAndEventDirs(clean)
+	if err != nil {
+		return nil, err
+	}
 	if !isSvcRoot && overrideSingleMod != "" && inferredMod == "" {
 		inferredMod = overrideSingleMod
 	}
 
 	snap := &snapshot{
 		modules:      make(map[string]bool),
+		moduleDirs:   make(map[string]string),
 		singleEvents: !isSvcRoot,
 		singleModule: inferredMod,
 	}
 
 	var vfiles []virtualFile
 	if isSvcRoot {
-		vfiles, err = collectServiceRootFiles(clean, snap.modules)
+		vfiles, err = collectDiscoveredEventDirs(clean, domainEventDirs, snap)
 	} else {
 		snap.modules[inferredMod] = true
+		snap.moduleDirs[inferredMod] = filepath.ToSlash(clean)
 		vfiles, err = collectSingleEventsDirFiles(clean, clean, inferredMod, "")
 	}
 	if err != nil {
@@ -100,74 +107,247 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 	return snap, nil
 }
 
-func detectLayout(root string) (isServiceRoot bool, inferredModule string) {
-	if isDirPath(filepath.Join(root, "internal")) ||
-		isFilePath(filepath.Join(root, "go.mod")) ||
-		isDirPath(filepath.Join(root, "specs")) {
-		return true, ""
-	}
-	return false, inferModuleFromEventsPath(root)
+type dirScanResult struct {
+	fallbackDirs  []string
+	collector     sniffCollector
+	hasLocalGoMod bool
+	hasGoWork     bool
+	hasChoreo     bool
 }
 
-func inferModuleFromEventsPath(root string) string {
+func detectLayoutAndEventDirs(root string) (isServiceRoot bool, eventRelDirs []string, inferredModule string, err error) {
+	scan, err := scanRootDirectory(root)
+	if err != nil {
+		return false, nil, "", err
+	}
+
+	hasRepoMarkers := len(scan.fallbackDirs) > 0 ||
+		scan.hasLocalGoMod ||
+		scan.hasGoWork ||
+		scan.hasChoreo ||
+		isDirPath(filepath.Join(root, "internal")) ||
+		isDirPath(filepath.Join(root, "specs"))
+
+	if err := collectParentGoMods(root, &scan.collector); err != nil {
+		return false, nil, "", err
+	}
+
+	if sniffedDirs := scan.collector.resolve(); len(sniffedDirs) > 0 {
+		return true, sniffedDirs, "", nil
+	}
+
+	if hasRepoMarkers {
+		return true, normalizeEventRootDirs(scan.fallbackDirs), "", nil
+	}
+
+	return false, nil, inferModuleFromSingleEventsPath(root), nil
+}
+
+func scanRootDirectory(root string) (*dirScanResult, error) {
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("forge/eventcheck: open root %s: %w", root, err)
+	}
+	defer func() {
+		_ = rootFS.Close()
+	}()
+
+	res := &dirScanResult{}
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return visitScanDir(p, d.Name(), root, res)
+		}
+		return visitScanFile(p, d.Name(), root, rootFS, res)
+	})
+	if walkErr != nil {
+		return nil, fmt.Errorf("forge/eventcheck: walk %s: %w", root, walkErr)
+	}
+	return res, nil
+}
+
+func visitScanDir(p, name, root string, res *dirScanResult) error {
+	if shouldSkipDiscoverDir(p, name, root) {
+		return filepath.SkipDir
+	}
+	rel, relErr := filepath.Rel(root, p)
+	if relErr != nil || rel == "." {
+		return nil
+	}
+	slashed := filepath.ToSlash(rel)
+	if isFallbackEventsRelDir(slashed) {
+		res.fallbackDirs = append(res.fallbackDirs, slashed)
+	}
+	return nil
+}
+
+func visitScanFile(p, name, root string, rootFS *os.Root, res *dirScanResult) error {
+	rel, relErr := filepath.Rel(root, p)
+	if relErr != nil {
+		return nil
+	}
+	slashed := filepath.ToSlash(rel)
+	switch {
+	case name == "go.mod":
+		res.hasLocalGoMod = true
+		raw, ok, err := readRootFileCapped(rootFS, slashed, maxGoModBytes)
+		if err != nil {
+			return err
+		}
+		if ok {
+			relDir := path.Dir(slashed)
+			if relDir == "." {
+				relDir = ""
+			}
+			res.collector.addGoMod(relDir, "", parseGoModModulePath(raw))
+		}
+	case name == "go.work":
+		res.hasGoWork = true
+	case strings.EqualFold(filepath.Ext(name), ".choreo"):
+		res.hasChoreo = true
+	case isEventGoFileName(name):
+		raw, ok, err := readRootFileCapped(rootFS, slashed, maxGoFileBytes)
+		if err != nil {
+			return err
+		}
+		if ok {
+			res.collector.inspectGoFile(slashed, raw)
+		}
+	}
+	return nil
+}
+
+func readRootFileCapped(rootFS *os.Root, relSlash string, maxBytes int64) (raw []byte, withinCap bool, err error) {
+	info, statErr := rootFS.Stat(relSlash)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("forge/eventcheck: stat %s: %w", relSlash, statErr)
+	}
+	if info.Size() > maxBytes {
+		return nil, false, nil
+	}
+	content, readErr := rootFS.ReadFile(relSlash)
+	if readErr != nil {
+		return nil, false, fmt.Errorf("forge/eventcheck: read %s: %w", relSlash, readErr)
+	}
+	return content, true, nil
+}
+
+func collectParentGoMods(root string, collector *sniffCollector) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		absRoot = filepath.Clean(root)
+	}
+	cur := absRoot
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		goModPath := filepath.Join(parent, "go.mod")
+		if isFilePath(goModPath) {
+			parentFS, openErr := os.OpenRoot(parent)
+			if openErr == nil {
+				raw, ok, readErr := readRootFileCapped(parentFS, "go.mod", maxGoModBytes)
+				_ = parentFS.Close()
+				if readErr != nil {
+					return readErr
+				}
+				if ok {
+					relSub, relErr := filepath.Rel(parent, absRoot)
+					if relErr == nil && relSub != "." && !strings.HasPrefix(relSub, "..") {
+						collector.addGoMod("", filepath.ToSlash(relSub), parseGoModModulePath(raw))
+					}
+				}
+			}
+		}
+		cur = parent
+	}
+	return nil
+}
+
+func shouldSkipDiscoverDir(dirPath, name, root string) bool {
+	if dirPath == root {
+		return false
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "vendor", "node_modules", "dist", "target", "testdata":
+		return true
+	case "grammars":
+		if isFilePath(filepath.Join(filepath.Dir(dirPath), "extension.toml")) {
+			return true
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dirPath, ".git")); err == nil {
+		return true
+	}
+	return false
+}
+
+func inferModuleFromSingleEventsPath(root string) string {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		abs = filepath.Clean(root)
 	}
 	slashed := filepath.ToSlash(filepath.Clean(abs))
-	parts := strings.Split(slashed, "/")
-	if len(parts) >= 4 &&
-		parts[len(parts)-1] == "events" &&
-		parts[len(parts)-2] == "domain" &&
-		parts[len(parts)-4] == "internal" {
-		return parts[len(parts)-3]
+	var parentBase string
+	switch {
+	case strings.HasSuffix(slashed, "/domain/events"):
+		parentBase = path.Base(strings.TrimSuffix(slashed, "/domain/events"))
+	case strings.HasSuffix(slashed, "/events"):
+		parentBase = path.Base(strings.TrimSuffix(slashed, "/events"))
+	default:
+		return ""
 	}
-	return ""
+	switch parentBase {
+	case "", ".", "internal", "domain", "testdata":
+		return ""
+	default:
+		return parentBase
+	}
 }
 
-func collectServiceRootFiles(root string, modules map[string]bool) ([]virtualFile, error) {
-	internalDir := filepath.Join(root, "internal")
-	entries, err := os.ReadDir(internalDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("forge/eventcheck: read %s: %w", internalDir, err)
-	}
-
+func collectDiscoveredEventDirs(root string, eventRelDirs []string, snap *snapshot) ([]virtualFile, error) {
 	var files []virtualFile
-	for _, ent := range entries {
-		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+	for _, relDir := range eventRelDirs {
+		absDir := root
+		if relDir != "." {
+			absDir = filepath.Join(root, filepath.FromSlash(relDir))
+		}
+		mod := moduleKeyFromEventDir(relDir)
+		snap.modules[mod] = true
+		snap.moduleDirs[mod] = relDir
+		if !isDirPath(absDir) {
 			continue
 		}
-		mod := ent.Name()
-		eventsDir := filepath.Join(internalDir, mod, "domain", "events")
-		if !isDirPath(eventsDir) {
-			continue
-		}
-		modules[mod] = true
-		relPrefix := filepath.ToSlash(filepath.Join("internal", mod, "domain", "events"))
-		modFiles, walkErr := collectSingleEventsDirFiles(root, eventsDir, mod, relPrefix)
+		modFiles, walkErr := collectSingleEventsDirFiles(root, absDir, mod, relDir)
 		if walkErr != nil {
 			return nil, walkErr
 		}
 		files = append(files, modFiles...)
 	}
-
-	// Support single-module internal/domain/events when no internal/<mod>/domain/events exists.
-	if len(modules) == 0 {
-		singleEventsDir := filepath.Join(internalDir, "domain", "events")
-		if isDirPath(singleEventsDir) {
-			modules[""] = true
-			modFiles, walkErr := collectSingleEventsDirFiles(root, singleEventsDir, "", "internal/domain/events")
-			if walkErr != nil {
-				return nil, walkErr
-			}
-			files = append(files, modFiles...)
-		}
-	}
-
 	return files, nil
+}
+
+func moduleKeyFromPrefix(prefix string) string {
+	trimmed := strings.Trim(filepath.ToSlash(prefix), "/")
+	if trimmed == "" || trimmed == "internal" {
+		return ""
+	}
+	if after, ok := strings.CutPrefix(trimmed, "internal/"); ok && after != "" && !strings.Contains(after, "/") {
+		return after
+	}
+	return trimmed
 }
 
 func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile, error) {
@@ -180,12 +360,15 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 	}()
 
 	var files []virtualFile
-	walkErr := filepath.WalkDir(eventsDir, func(path string, d fs.DirEntry, wErr error) error {
+	walkErr := filepath.WalkDir(eventsDir, func(walkPath string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
 			return wErr
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if d.IsDir() {
-			if path != eventsDir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+			if shouldSkipDiscoverDir(walkPath, d.Name(), eventsDir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -193,25 +376,25 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 		if !isEventGoFileName(d.Name()) {
 			return nil
 		}
-		relEvents, evErr := filepath.Rel(eventsDir, path)
+		relEvents, evErr := filepath.Rel(eventsDir, walkPath)
 		if evErr != nil {
-			return fmt.Errorf("forge/eventcheck: relative path for %s: %w", path, evErr)
+			return fmt.Errorf("forge/eventcheck: relative path for %s: %w", walkPath, evErr)
 		}
 		relEventsSlash := filepath.ToSlash(relEvents)
 		info, statErr := eventsRoot.Stat(relEventsSlash)
 		if statErr != nil {
-			return fmt.Errorf("forge/eventcheck: stat %s: %w", path, statErr)
+			return fmt.Errorf("forge/eventcheck: stat %s: %w", walkPath, statErr)
 		}
 		if info.Size() > maxGoFileBytes {
-			return fmt.Errorf("forge/eventcheck: %s exceeds maximum file size (%d bytes)", path, maxGoFileBytes)
+			return fmt.Errorf("forge/eventcheck: %s exceeds maximum file size (%d bytes)", walkPath, maxGoFileBytes)
 		}
 		raw, readErr := eventsRoot.ReadFile(relEventsSlash)
 		if readErr != nil {
-			return fmt.Errorf("forge/eventcheck: read %s: %w", path, readErr)
+			return fmt.Errorf("forge/eventcheck: read %s: %w", walkPath, readErr)
 		}
-		relRoot, relErr := filepath.Rel(root, path)
+		relRoot, relErr := filepath.Rel(root, walkPath)
 		if relErr != nil {
-			relRoot = path
+			relRoot = walkPath
 		}
 		files = append(files, virtualFile{
 			Module:      mod,

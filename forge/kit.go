@@ -150,13 +150,14 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackAIFactory,
-			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, CI)",
+			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, go-arch-lint, CI)",
 			Addons: []Addon{
 				AddonChoreo,
 				AddonConsumer,
 				AddonEncryption,
 				AddonEventSourcing,
 				AddonGitHubCI,
+				AddonGoArchLint,
 				AddonPostgres,
 				AddonProtoBuf,
 				AddonTestcontainers,
@@ -165,18 +166,20 @@ func AllPacks() []PackDefinition {
 		},
 		{
 			ID:          PackCQRSPostgres,
-			Description: "Relational CQRS with PostgreSQL transactions and testcontainers-go",
+			Description: "Relational CQRS with PostgreSQL transactions, testcontainers-go, and go-arch-lint",
 			Addons: []Addon{
+				AddonGoArchLint,
 				AddonPostgres,
 				AddonTestcontainers,
 			},
 		},
 		{
 			ID:          PackEventSourcing,
-			Description: "Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL)",
+			Description: "Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL, go-arch-lint)",
 			Addons: []Addon{
 				AddonConsumer,
 				AddonEventSourcing,
+				AddonGoArchLint,
 				AddonPostgres,
 				AddonTestcontainers,
 				AddonWatermill,
