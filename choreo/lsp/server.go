@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"eventsalsa.dev/choreo/lint"
@@ -29,6 +30,7 @@ type Server struct {
 	lastFiles      map[string]*spec.File
 	lastIdx        *symbolIndex
 	rootDir        string
+	activePath     string
 	writeMu        sync.Mutex
 	mu             sync.Mutex
 	shutdown       bool
@@ -189,10 +191,13 @@ func (s *Server) snapshotLoadInputs() (rootDir string, overlays map[string][]byt
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	rootDir = s.rootDir
+	rootDir = resolveScopeRoot(s.rootDir, s.activePath)
 	overlays = make(map[string][]byte, len(s.openDocs))
 	explicit := make([]string, 0, len(s.openDocs))
 	for k, v := range s.openDocs {
+		if rootDir != "" && !isPathWithin(rootDir, k) {
+			continue
+		}
 		overlays[k] = append([]byte(nil), v...)
 		explicit = append(explicit, k)
 	}
@@ -203,6 +208,109 @@ func (s *Server) snapshotLoadInputs() (rootDir string, overlays map[string][]byt
 		passExplicit = explicit
 	}
 	return rootDir, overlays, passExplicit, true
+}
+
+func resolveScopeRoot(workspaceRoot, activePath string) string {
+	wsRoot := normalizeLSPPath(workspaceRoot)
+	docPath := normalizeLSPPath(activePath)
+	if docPath == "" {
+		return wsRoot
+	}
+
+	docDir := filepath.Dir(docPath)
+	if wsRoot != "" && !isPathWithin(wsRoot, docDir) {
+		wsRoot = ""
+	}
+
+	specsRoot, serviceRoot := findSpecAndServiceRoots(docDir, wsRoot)
+	switch {
+	case specsRoot != "":
+		return specsRoot
+	case serviceRoot != "":
+		return serviceRoot
+	case wsRoot != "":
+		return wsRoot
+	default:
+		return docDir
+	}
+}
+
+func findSpecAndServiceRoots(docDir, wsRoot string) (specsRoot, serviceRoot string) {
+	for cur := docDir; cur != ""; {
+		if specsRoot == "" && isTopLevelSpecsDir(cur, wsRoot) {
+			specsRoot = cur
+		}
+		if parent, ok := internalParentRoot(cur, wsRoot); ok {
+			return specsRoot, parent
+		}
+		if pathExists(filepath.Join(cur, "go.mod")) {
+			return specsRoot, cur
+		}
+		if atWalkBoundary(cur, docDir, wsRoot) {
+			return specsRoot, ""
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return specsRoot, ""
+		}
+		cur = parent
+	}
+	return specsRoot, ""
+}
+
+func isTopLevelSpecsDir(dir, wsRoot string) bool {
+	return filepath.Base(dir) == "specs" && !hasPathComponentWithin(dir, wsRoot, "internal")
+}
+
+func internalParentRoot(dir, wsRoot string) (string, bool) {
+	if filepath.Base(dir) != "internal" || dir == wsRoot {
+		return "", false
+	}
+	parent := filepath.Dir(dir)
+	if wsRoot != "" && !isPathWithin(wsRoot, parent) {
+		return "", false
+	}
+	return parent, true
+}
+
+func atWalkBoundary(cur, docDir, wsRoot string) bool {
+	return cur == wsRoot || (wsRoot == "" && cur != docDir && pathExists(filepath.Join(cur, ".git")))
+}
+
+func isPathWithin(base, target string) bool {
+	if base == "" || target == "" {
+		return false
+	}
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func hasPathComponentWithin(cur, boundary, name string) bool {
+	for dir := filepath.Dir(cur); dir != ""; {
+		if filepath.Base(dir) == name && dir != boundary {
+			return true
+		}
+		if dir == boundary {
+			return false
+		}
+		if boundary == "" && pathExists(filepath.Join(dir, ".git")) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	return false
+}
+
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func groupDiagnosticsByFile(
@@ -340,7 +448,12 @@ func (s *Server) currentIndexAndSrc(rawURI string) (docContext, error) {
 	if len(dc.src) == 0 {
 		dc.src = readDocSafe(normPath)
 	}
-	if dc.ws == nil && normPath != "" {
+	if (dc.ws == nil || (dc.fileAST == nil && len(dc.src) > 0)) && normPath != "" {
+		s.mu.Lock()
+		if s.activePath == "" || dc.fileAST == nil {
+			s.activePath = normPath
+		}
+		s.mu.Unlock()
 		if reloadErr := s.reloadAndPublish(); reloadErr != nil {
 			return docContext{}, reloadErr
 		}

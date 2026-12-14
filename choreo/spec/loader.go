@@ -91,9 +91,17 @@ func shouldSkipDir(path, name, root string) bool {
 	switch name {
 	case "node_modules", "vendor", "dist", "target", "testdata":
 		return true
-	default:
-		return false
+	case "grammars":
+		// Skip Zed extension compiled/cloned grammar caches alongside extension.toml.
+		if _, err := os.Stat(filepath.Join(filepath.Dir(path), "extension.toml")); err == nil {
+			return true
+		}
 	}
+	// Do not descend into nested git repositories (e.g. editor grammar clones or worktrees).
+	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+		return true
+	}
+	return false
 }
 
 // LoadPath parses a single .choreo file or all .choreo files under a directory and merges them into a Workspace.

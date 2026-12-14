@@ -78,8 +78,9 @@ func (s *Server) onDidOpen(params json.RawMessage) error {
 	norm := normalizeLSPPath(path)
 	s.mu.Lock()
 	s.openDocs[norm] = []byte(p.TextDocument.Text)
+	s.activePath = norm
 	if s.rootDir == "" && spec.IsSpecPath(filepath.Dir(norm)) {
-		s.rootDir = filepath.Dir(norm)
+		s.rootDir = resolveScopeRoot("", norm)
 	}
 	s.mu.Unlock()
 	return s.reloadAndPublish()
@@ -95,8 +96,10 @@ func (s *Server) onDidChange(params json.RawMessage) error {
 		return nil
 	}
 	latest := p.ContentChanges[len(p.ContentChanges)-1].Text
+	norm := normalizeLSPPath(path)
 	s.mu.Lock()
-	s.openDocs[normalizeLSPPath(path)] = []byte(latest)
+	s.openDocs[norm] = []byte(latest)
+	s.activePath = norm
 	s.mu.Unlock()
 	return s.reloadAndPublish()
 }
@@ -106,12 +109,14 @@ func (s *Server) onDidSave(params json.RawMessage) error {
 	if json.Unmarshal(params, &p) != nil {
 		return nil
 	}
-	if p.Text != "" {
-		if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
-			s.mu.Lock()
-			s.openDocs[normalizeLSPPath(path)] = []byte(p.Text)
-			s.mu.Unlock()
+	if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
+		norm := normalizeLSPPath(path)
+		s.mu.Lock()
+		if p.Text != "" {
+			s.openDocs[norm] = []byte(p.Text)
 		}
+		s.activePath = norm
+		s.mu.Unlock()
 	}
 	return s.reloadAndPublish()
 }
@@ -122,11 +127,27 @@ func (s *Server) onDidClose(params json.RawMessage) error {
 		return nil
 	}
 	if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
+		norm := normalizeLSPPath(path)
 		s.mu.Lock()
-		delete(s.openDocs, normalizeLSPPath(path))
+		delete(s.openDocs, norm)
+		if s.activePath == norm {
+			s.activePath = nextOpenDocPath(s.openDocs)
+		}
 		s.mu.Unlock()
 	}
 	return s.reloadAndPublish()
+}
+
+func nextOpenDocPath(openDocs map[string][]byte) string {
+	if len(openDocs) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(openDocs))
+	for k := range openDocs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys[0]
 }
 
 func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) {

@@ -399,3 +399,50 @@ scenario "agent-cancel" {
 		t.Fatal("expected Verify failure for undeclared/mismatched actor")
 	}
 }
+
+func TestDiscoverFiles_SkipsZedGrammarsAndNestedGitRepos(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	realSpec := filepath.Join(root, "examples", "app", "specs", "payments", "payments.choreo")
+	if err := os.MkdirAll(filepath.Dir(realSpec), 0o750); err != nil {
+		t.Fatalf("mkdir real specs: %v", err)
+	}
+	content := []byte("context payments {\n  aggregate Payment\n}\n")
+	if err := os.WriteFile(realSpec, content, 0o600); err != nil {
+		t.Fatalf("write real spec: %v", err)
+	}
+
+	// Simulate Zed dev-extension grammar cache (extension.toml + grammars/choreo/.git clone).
+	zedExtDir := filepath.Join(root, "editors", "zed")
+	clonedSpec := filepath.Join(zedExtDir, "grammars", "choreo", "examples", "app", "specs", "payments.choreo")
+	if err := os.MkdirAll(filepath.Dir(clonedSpec), 0o750); err != nil {
+		t.Fatalf("mkdir zed clone: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(zedExtDir, "extension.toml"), []byte("id = \"test\"\n"), 0o600); err != nil {
+		t.Fatalf("write extension.toml: %v", err)
+	}
+	if err := os.WriteFile(clonedSpec, content, 0o600); err != nil {
+		t.Fatalf("write cloned spec: %v", err)
+	}
+
+	// Also simulate a nested standalone git checkout outside extension.toml.
+	nestedRepoSpec := filepath.Join(root, "scratch", "other-repo", "specs", "payments.choreo")
+	if err := os.MkdirAll(filepath.Join(root, "scratch", "other-repo", ".git"), 0o750); err != nil {
+		t.Fatalf("mkdir nested .git: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(nestedRepoSpec), 0o750); err != nil {
+		t.Fatalf("mkdir nested specs: %v", err)
+	}
+	if err := os.WriteFile(nestedRepoSpec, content, 0o600); err != nil {
+		t.Fatalf("write nested spec: %v", err)
+	}
+
+	paths, _, err := spec.DiscoverFiles(root)
+	if err != nil {
+		t.Fatalf("DiscoverFiles(%s): %v", root, err)
+	}
+	if len(paths) != 1 || paths[0] != realSpec {
+		t.Fatalf("expected only [%s], got %v", realSpec, paths)
+	}
+}
