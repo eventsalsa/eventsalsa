@@ -70,7 +70,10 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 		return nil, fmt.Errorf("forge/eventcheck: %s is not a directory", clean)
 	}
 
-	isSvcRoot, inferredMod := detectLayout(clean)
+	isSvcRoot, domainEventDirs, inferredMod, err := detectLayoutAndEventDirs(clean)
+	if err != nil {
+		return nil, err
+	}
 	if !isSvcRoot && overrideSingleMod != "" && inferredMod == "" {
 		inferredMod = overrideSingleMod
 	}
@@ -83,7 +86,7 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 
 	var vfiles []virtualFile
 	if isSvcRoot {
-		vfiles, err = collectServiceRootFiles(clean, snap.modules)
+		vfiles, err = collectDiscoveredEventDirs(clean, domainEventDirs, snap.modules)
 	} else {
 		snap.modules[inferredMod] = true
 		vfiles, err = collectSingleEventsDirFiles(clean, clean, inferredMod, "")
@@ -100,13 +103,80 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string) (*snapshot, erro
 	return snap, nil
 }
 
-func detectLayout(root string) (isServiceRoot bool, inferredModule string) {
-	if isDirPath(filepath.Join(root, "internal")) ||
+func detectLayoutAndEventDirs(root string) (isServiceRoot bool, domainEventDirs []string, inferredModule string, err error) {
+	inferred := inferModuleFromEventsPath(root)
+	// When root itself points directly at .../domain/events, treat it as a standalone events dir.
+	abs, absErr := filepath.Abs(root)
+	if absErr != nil {
+		abs = filepath.Clean(root)
+	}
+	slashed := filepath.ToSlash(filepath.Clean(abs))
+	if strings.HasSuffix(slashed, "/domain/events") || slashed == "domain/events" {
+		return false, nil, inferred, nil
+	}
+
+	dirs, err := findDomainEventsDirs(root)
+	if err != nil {
+		return false, nil, "", err
+	}
+	if len(dirs) > 0 ||
+		isDirPath(filepath.Join(root, "internal")) ||
 		isFilePath(filepath.Join(root, "go.mod")) ||
 		isDirPath(filepath.Join(root, "specs")) {
-		return true, ""
+		return true, dirs, "", nil
 	}
-	return false, inferModuleFromEventsPath(root)
+	return false, nil, inferred, nil
+}
+
+func findDomainEventsDirs(root string) ([]string, error) {
+	var dirs []string
+	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if shouldSkipDiscoverDir(path, d.Name(), root) {
+			return filepath.SkipDir
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		slashed := filepath.ToSlash(rel)
+		if slashed == "domain/events" || strings.HasSuffix(slashed, "/domain/events") {
+			dirs = append(dirs, path)
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return nil, fmt.Errorf("forge/eventcheck: walk %s: %w", root, walkErr)
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
+func shouldSkipDiscoverDir(path, name, root string) bool {
+	if path == root {
+		return false
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "vendor", "node_modules", "dist", "target", "testdata":
+		return true
+	case "grammars":
+		if isFilePath(filepath.Join(filepath.Dir(path), "extension.toml")) {
+			return true
+		}
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+		return true
+	}
+	return false
 }
 
 func inferModuleFromEventsPath(root string) string {
@@ -116,58 +186,49 @@ func inferModuleFromEventsPath(root string) string {
 	}
 	slashed := filepath.ToSlash(filepath.Clean(abs))
 	parts := strings.Split(slashed, "/")
-	if len(parts) >= 4 &&
+	if len(parts) >= 3 &&
 		parts[len(parts)-1] == "events" &&
-		parts[len(parts)-2] == "domain" &&
-		parts[len(parts)-4] == "internal" {
-		return parts[len(parts)-3]
+		parts[len(parts)-2] == "domain" {
+		modSeg := parts[len(parts)-3]
+		if modSeg != "" && modSeg != "internal" {
+			return modSeg
+		}
 	}
 	return ""
 }
 
-func collectServiceRootFiles(root string, modules map[string]bool) ([]virtualFile, error) {
-	internalDir := filepath.Join(root, "internal")
-	entries, err := os.ReadDir(internalDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("forge/eventcheck: read %s: %w", internalDir, err)
-	}
-
+func collectDiscoveredEventDirs(root string, eventDirs []string, modules map[string]bool) ([]virtualFile, error) {
 	var files []virtualFile
-	for _, ent := range entries {
-		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
-			continue
+	for _, eventsDir := range eventDirs {
+		relDir, err := filepath.Rel(root, eventsDir)
+		if err != nil {
+			return nil, fmt.Errorf("forge/eventcheck: relative path for %s: %w", eventsDir, err)
 		}
-		mod := ent.Name()
-		eventsDir := filepath.Join(internalDir, mod, "domain", "events")
-		if !isDirPath(eventsDir) {
-			continue
+		slashed := filepath.ToSlash(relDir)
+		prefix := ""
+		if slashed != "domain/events" {
+			prefix = strings.TrimSuffix(slashed, "/domain/events")
 		}
+		mod := moduleKeyFromPrefix(prefix)
 		modules[mod] = true
-		relPrefix := filepath.ToSlash(filepath.Join("internal", mod, "domain", "events"))
-		modFiles, walkErr := collectSingleEventsDirFiles(root, eventsDir, mod, relPrefix)
+		modFiles, walkErr := collectSingleEventsDirFiles(root, eventsDir, mod, slashed)
 		if walkErr != nil {
 			return nil, walkErr
 		}
 		files = append(files, modFiles...)
 	}
-
-	// Support single-module internal/domain/events when no internal/<mod>/domain/events exists.
-	if len(modules) == 0 {
-		singleEventsDir := filepath.Join(internalDir, "domain", "events")
-		if isDirPath(singleEventsDir) {
-			modules[""] = true
-			modFiles, walkErr := collectSingleEventsDirFiles(root, singleEventsDir, "", "internal/domain/events")
-			if walkErr != nil {
-				return nil, walkErr
-			}
-			files = append(files, modFiles...)
-		}
-	}
-
 	return files, nil
+}
+
+func moduleKeyFromPrefix(prefix string) string {
+	trimmed := strings.Trim(filepath.ToSlash(prefix), "/")
+	if trimmed == "" || trimmed == "internal" {
+		return ""
+	}
+	if after, ok := strings.CutPrefix(trimmed, "internal/"); ok && after != "" && !strings.Contains(after, "/") {
+		return after
+	}
+	return trimmed
 }
 
 func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile, error) {

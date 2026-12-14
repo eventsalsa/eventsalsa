@@ -319,72 +319,96 @@ func listGitEventBlobs(
 		return nil, nil
 	}
 
-	var multiModEntries []gitBlobEntry
-	var singleModEntries []gitBlobEntry
+	records := bytes.Split(out, []byte{0})
+	extDirs := collectExtensionTomlDirs(records, prefix)
 
-	for _, rec := range bytes.Split(out, []byte{0}) {
-		entry, isMulti, ok := classifyGitTreeRecord(rec, prefix, headSnap)
-		if !ok {
-			continue
-		}
-		if isMulti {
-			multiModEntries = append(multiModEntries, entry)
-		} else {
-			singleModEntries = append(singleModEntries, entry)
+	var entries []gitBlobEntry
+	for _, rec := range records {
+		entry, ok := classifyGitTreeRecord(rec, prefix, extDirs, headSnap)
+		if ok {
+			entries = append(entries, entry)
 		}
 	}
-
-	if len(multiModEntries) > 0 || headSnap.singleEvents {
-		return multiModEntries, nil
-	}
-	return singleModEntries, nil
+	return entries, nil
 }
 
-func classifyGitTreeRecord(rec []byte, prefix string, headSnap *snapshot) (entry gitBlobEntry, isMulti, ok bool) {
+func collectExtensionTomlDirs(records [][]byte, prefix string) map[string]bool {
+	dirs := make(map[string]bool)
+	for _, rec := range records {
+		if len(rec) == 0 {
+			continue
+		}
+		_, rawPath, hasTab := bytes.Cut(rec, []byte{'\t'})
+		if !hasTab {
+			continue
+		}
+		rel := stripTreePrefix(string(rawPath), prefix)
+		if rel == "extension.toml" {
+			dirs["."] = true
+		} else if trimmed, ok := strings.CutSuffix(rel, "/extension.toml"); ok {
+			dirs[trimmed] = true
+		}
+	}
+	return dirs
+}
+
+func isUnderZedGrammarsCache(relToRoot string, extDirs map[string]bool) bool {
+	if len(extDirs) == 0 {
+		return false
+	}
+	if extDirs["."] && strings.HasPrefix(relToRoot, "grammars/") {
+		return true
+	}
+	for dir := range extDirs {
+		if dir != "." && strings.HasPrefix(relToRoot, dir+"/grammars/") {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyGitTreeRecord(
+	rec []byte,
+	prefix string,
+	extDirs map[string]bool,
+	headSnap *snapshot,
+) (entry gitBlobEntry, ok bool) {
 	if len(rec) == 0 {
-		return gitBlobEntry{}, false, false
+		return gitBlobEntry{}, false
 	}
 	meta, rawPath, hasTab := bytes.Cut(rec, []byte{'\t'})
 	if !hasTab {
-		return gitBlobEntry{}, false, false
+		return gitBlobEntry{}, false
 	}
 	fields := strings.Fields(string(meta))
 	if len(fields) < 3 || fields[1] != "blob" {
-		return gitBlobEntry{}, false, false
+		return gitBlobEntry{}, false
 	}
 	relToRoot := stripTreePrefix(string(rawPath), prefix)
-	if relToRoot == "" {
-		return gitBlobEntry{}, false, false
+	if relToRoot == "" || isUnderZedGrammarsCache(relToRoot, extDirs) {
+		return gitBlobEntry{}, false
 	}
 	sha := fields[2]
 	if headSnap.singleEvents {
 		if !isValidEventSubpath(relToRoot) {
-			return gitBlobEntry{}, false, false
+			return gitBlobEntry{}, false
 		}
 		return gitBlobEntry{
 			sha:         sha,
 			module:      headSnap.singleModule,
 			relToRoot:   relToRoot,
 			relToEvents: relToRoot,
-		}, true, true
+		}, true
 	}
-	if mod, relToEvents, matched := matchServiceEventPath(relToRoot); matched {
+	if mod, relToEvents, matched := matchRepoDomainEventsPath(relToRoot); matched {
 		return gitBlobEntry{
 			sha:         sha,
 			module:      mod,
 			relToRoot:   relToRoot,
 			relToEvents: relToEvents,
-		}, true, true
+		}, true
 	}
-	if relToEvents, matched := matchSingleModuleServiceEventPath(relToRoot); matched {
-		return gitBlobEntry{
-			sha:         sha,
-			module:      "",
-			relToRoot:   relToRoot,
-			relToEvents: relToEvents,
-		}, false, true
-	}
-	return gitBlobEntry{}, false, false
+	return gitBlobEntry{}, false
 }
 
 func stripTreePrefix(treePath, prefix string) string {
@@ -398,38 +422,34 @@ func stripTreePrefix(treePath, prefix string) string {
 	return strings.TrimPrefix(treePath, pfx)
 }
 
-func matchServiceEventPath(rel string) (mod, relToEvents string, ok bool) {
+func matchRepoDomainEventsPath(rel string) (mod, relToEvents string, ok bool) {
 	parts := strings.Split(rel, "/")
-	if len(parts) < 5 {
-		return "", "", false
+	for i := 0; i+2 < len(parts); i++ {
+		if isIgnoredGitTreeSegment(parts[i]) {
+			return "", "", false
+		}
+		if parts[i] == "domain" && parts[i+1] == "events" {
+			relToEvents = strings.Join(parts[i+2:], "/")
+			if !isValidEventSubpath(relToEvents) {
+				return "", "", false
+			}
+			mod = moduleKeyFromPrefix(strings.Join(parts[:i], "/"))
+			return mod, relToEvents, true
+		}
 	}
-	if parts[0] != "internal" || parts[2] != "domain" || parts[3] != "events" {
-		return "", "", false
-	}
-	mod = parts[1]
-	if mod == "" || strings.HasPrefix(mod, ".") {
-		return "", "", false
-	}
-	relToEvents = strings.Join(parts[4:], "/")
-	if !isValidEventSubpath(relToEvents) {
-		return "", "", false
-	}
-	return mod, relToEvents, true
+	return "", "", false
 }
 
-func matchSingleModuleServiceEventPath(rel string) (relToEvents string, ok bool) {
-	parts := strings.Split(rel, "/")
-	if len(parts) < 4 {
-		return "", false
+func isIgnoredGitTreeSegment(seg string) bool {
+	if seg == "" || strings.HasPrefix(seg, ".") {
+		return true
 	}
-	if parts[0] != "internal" || parts[1] != "domain" || parts[2] != "events" {
-		return "", false
+	switch seg {
+	case "vendor", "node_modules", "dist", "target", "testdata":
+		return true
+	default:
+		return false
 	}
-	relToEvents = strings.Join(parts[3:], "/")
-	if !isValidEventSubpath(relToEvents) {
-		return "", false
-	}
-	return relToEvents, true
 }
 
 func isValidEventSubpath(relToEvents string) bool {

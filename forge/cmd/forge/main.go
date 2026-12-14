@@ -1,4 +1,4 @@
-// Command forge installs Eventsalsa AI Factory rules and skills and enforces Clean Architecture import rules.
+// Command forge installs Eventsalsa AI Factory rules and skills and enforces domain event schema invariants.
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"eventsalsa.dev/forge"
-	"eventsalsa.dev/forge/arch"
 	"eventsalsa.dev/forge/eventcheck"
 )
 
@@ -25,7 +24,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("forge: missing subcommand (init, sync, list, check-arch, check-events)")
+		return errors.New("forge: missing subcommand (init, sync, list, check-events)")
 	}
 	switch args[0] {
 	case "init":
@@ -34,20 +33,18 @@ func run(args []string, stdout io.Writer) error {
 		return runSync(args[1:], stdout)
 	case "list":
 		return runList(args[1:], stdout)
-	case "check-arch":
-		return runCheckArch(args[1:], stdout)
 	case "check-events":
 		return runCheckEvents(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, check-arch, or check-events)", args[0])
+		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, or check-events)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-arch|check-events> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-events> [flags]")
 }
 
 func runInit(args []string, stdout io.Writer) error {
@@ -166,7 +163,7 @@ func runList(args []string, stdout io.Writer) error {
 		names[i] = string(t)
 	}
 	_, _ = fmt.Fprintf(stdout, "Targets: %s\n", strings.Join(names, ", "))
-	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (FORGE001-FORGE006)")
+	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)")
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)
@@ -183,43 +180,6 @@ func runList(args []string, stdout io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "Add-ons (%d, opt-in via -addons):\n", len(addons))
 	for i := range addons {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", addons[i].ID, addons[i].Description)
-	}
-	return nil
-}
-
-func runCheckArch(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("check-arch", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "Go service or example directory containing or under a go.mod")
-	format := fs.String("format", "text", "Output format (text or json)")
-	if helped, err := parseFlags(fs, "Usage: forge check-arch [flags]", args, stdout); err != nil {
-		return err
-	} else if helped {
-		return nil
-	}
-	if *format != "text" && *format != "json" {
-		return fmt.Errorf("forge check-arch: unsupported -format %q (want text or json)", *format)
-	}
-
-	violations, err := arch.CheckDir(*dir)
-	if err != nil {
-		return err
-	}
-	if *format == "json" {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if eErr := enc.Encode(violations); eErr != nil {
-			return eErr
-		}
-	} else {
-		for i := range violations {
-			_, _ = fmt.Fprintln(stdout, violations[i].String())
-		}
-	}
-	if len(violations) > 0 {
-		return fmt.Errorf("forge check-arch failed: %d violation(s)", len(violations))
-	}
-	if *format == "text" {
-		_, _ = fmt.Fprintf(stdout, "Clean Architecture check passed (%s)\n", *dir)
 	}
 	return nil
 }

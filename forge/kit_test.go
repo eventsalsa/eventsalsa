@@ -41,8 +41,11 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RulesContent: %v", err)
 	}
-	if !strings.Contains(rules, "FORGE001") {
-		t.Fatalf("expected FORGE001 in embedded rules")
+	if !strings.Contains(rules, "go-arch-lint") {
+		t.Fatalf("expected go-arch-lint in embedded rules")
+	}
+	if strings.Contains(rules, "FORGE001") || strings.Contains(rules, "check-arch") {
+		t.Fatalf("legacy forge check-arch rule references should be removed")
 	}
 
 	maxRulesLines := 55
@@ -326,19 +329,19 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandPacks(cqrs-postgres): %v", err)
 	}
-	if len(expanded) != 2 || expanded[0] != forge.AddonPostgres || expanded[1] != forge.AddonTestcontainers {
+	if len(expanded) != 3 || expanded[0] != forge.AddonGoArchLint || expanded[1] != forge.AddonPostgres || expanded[2] != forge.AddonTestcontainers {
 		t.Fatalf("unexpected cqrs-postgres add-ons: %v", expanded)
 	}
 	esExp, err := forge.ExpandPacks(forge.PackEventSourcing)
-	if err != nil || len(esExp) != 5 {
-		t.Fatalf("ExpandPacks(event-sourcing) = (%v, %v), want 5", esExp, err)
+	if err != nil || len(esExp) != 6 {
+		t.Fatalf("ExpandPacks(event-sourcing) = (%v, %v), want 6", esExp, err)
 	}
 	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
-	if err != nil || len(aiExp) != 9 {
-		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 9", aiExp, err)
+	if err != nil || len(aiExp) != 10 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 10", aiExp, err)
 	}
-	if multi, err := forge.ExpandPacks(forge.PackCQRSPostgres, forge.PackEventSourcing); err != nil || len(multi) != 5 {
-		t.Fatalf("ExpandPacks multi-pack dedup = (%v, %v), want 5", multi, err)
+	if multi, err := forge.ExpandPacks(forge.PackCQRSPostgres, forge.PackEventSourcing); err != nil || len(multi) != 6 {
+		t.Fatalf("ExpandPacks multi-pack dedup = (%v, %v), want 6", multi, err)
 	}
 	if mergedNil := forge.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)

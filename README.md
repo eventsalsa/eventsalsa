@@ -13,7 +13,7 @@ A component-based, PostgreSQL-native stack for event sourcing in Go — hosted a
 | **CQRS** | `eventsalsa.dev/cqrs` | Transport-free `cqrs/command` (`Bus.Dispatch`), `cqrs/query` (`Execute`), observability middleware, and jittered retries (`0.0.x` pre-release) |
 | **Spectest** | `eventsalsa.dev/spectest` | Zero-dependency `Given / When / Then` BDD test harness for pure `initial`, `evolve`, and `decide` domain functions (`0.0.x` pre-release) |
 | **Choreo** | `eventsalsa.dev/choreo` | Interactive Event Storming choreography graphs, `.choreo` spec DSL/linter/LSP, `diff` PR summaries & contract gates, and `choreo/trace` test decorators (`0.0.x` pre-release) |
-| **Forge** | `eventsalsa.dev/forge` | Official AI Factory rules & skills kit for Zed, Antigravity, Claude Code, Cursor, and `AGENTS.md`, plus Go AST Clean Architecture enforcement (`forge check-arch`) |
+| **Forge** | `eventsalsa.dev/forge` | Official AI Factory rules & skills kit for Zed, Antigravity, Claude Code, Cursor, and `AGENTS.md`, plus domain event schema & spec checks (`forge check-events`) |
 
 ## Installation
 
@@ -62,7 +62,7 @@ eventsalsa/
 ├── choreo/                 # Module: eventsalsa.dev/choreo (+ cmd/choreo, spec, lint, lsp, diff, viewer, editors)
 │   ├── trace/              # Module: eventsalsa.dev/choreo/trace (test wrappers)
 │   └── examples/           # Non-published runnable Ordering <-> Payments example
-├── forge/                  # Module: eventsalsa.dev/forge (+ arch, cmd/forge, embedded AI kit)
+├── forge/                  # Module: eventsalsa.dev/forge (+ eventcheck, cmd/forge, embedded AI kit)
 └── docs/                   # Astro + Starlight website & Go vanity endpoint
 ```
 

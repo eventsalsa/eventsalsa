@@ -624,6 +624,95 @@ type OrderCreated struct {
 	}
 }
 
+func TestCheck_NestedComponentAndMonorepoLayouts(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	writeTestFile(t, repo, "go.mod", "module example.com/mono\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/ordering.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      order_id: uuid
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+	writeTestFile(t, repo, "services/billing/internal/invoicing/specs/invoicing.choreo", `context invoicing {
+  event InvoiceIssued v1 {
+    fields {
+      invoice_id: string
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/billing/internal/invoicing/domain/events/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	InvoiceID string `+"`json:\"invoice_id\"`"+`
+}
+`)
+	// Zed dev-extension grammar caches alongside extension.toml and nested .git checkouts must both be ignored.
+	writeTestFile(t, repo, "tools/zed/extension.toml", "id = \"test\"\n")
+	writeTestFile(t, repo, "tools/zed/grammars/clone/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	LegacyField string `+"`json:\"legacy\"`"+`
+}
+`)
+
+	gitCommit(t, repo, "feat: baseline nested monorepo")
+
+	writeTestFile(t, repo, "scratch/other-repo/.git/HEAD", "ref: refs/heads/main\n")
+	writeTestFile(t, repo, "scratch/other-repo/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OtherField string `+"`json:\"other\"`"+`
+}
+`)
+
+	clean, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("expected clean nested monorepo check, got err=%v", err)
+	}
+	if len(clean) != 0 {
+		t.Fatalf("expected 0 violations on nested monorepo baseline, got %+v", clean)
+	}
+
+	// Mutate nested v1 event in working tree -> must detect EVENT004 and EVENT005.
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID   string `+"`json:\"order_id\"`"+`
+	ExtraNote string `+"`json:\"extra_note\"`"+`
+}
+`)
+	drift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check after mutating nested v1 event failed: %v", err)
+	}
+	var saw004, saw005 bool
+	for i := range drift {
+		if drift[i].Code == eventcheck.CodeVersionMutated {
+			saw004 = true
+		}
+		if drift[i].Code == eventcheck.CodeSpecParityDrift {
+			saw005 = true
+		}
+	}
+	if !saw004 || !saw005 {
+		t.Fatalf("expected EVENT004 and EVENT005 on mutated nested v1 event, got %+v", drift)
+	}
+}
+
 func writeTestFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, rel)

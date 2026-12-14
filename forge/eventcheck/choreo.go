@@ -86,64 +86,7 @@ func discoverExplicitSpecs(specsPath string) (files []string, baseRoot string, e
 }
 
 func discoverAutoSpecs(headDir string) ([]string, error) {
-	seen := make(map[string]bool)
-	var files []string
-	addFile := func(p string) {
-		abs, aErr := filepath.Abs(p)
-		if aErr != nil {
-			abs = filepath.Clean(p)
-		}
-		if !seen[abs] {
-			seen[abs] = true
-			files = append(files, p)
-		}
-	}
-
-	if specsDir := filepath.Join(headDir, "specs"); isDirPath(specsDir) {
-		found, walkErr := walkChoreoDir(specsDir)
-		if walkErr != nil {
-			return nil, walkErr
-		}
-		for _, p := range found {
-			addFile(p)
-		}
-	}
-
-	if err := collectModuleChoreoFiles(filepath.Join(headDir, "internal"), addFile); err != nil {
-		return nil, err
-	}
-	collectDirChoreoFiles(headDir, addFile)
-
-	sort.Strings(files)
-	return files, nil
-}
-
-func collectModuleChoreoFiles(internalDir string, addFile func(string)) error {
-	if !isDirPath(internalDir) {
-		return nil
-	}
-	entries, err := os.ReadDir(internalDir)
-	if err != nil {
-		return fmt.Errorf("forge/eventcheck: read %s: %w", internalDir, err)
-	}
-	for _, ent := range entries {
-		if ent.IsDir() && !strings.HasPrefix(ent.Name(), ".") {
-			collectDirChoreoFiles(filepath.Join(internalDir, ent.Name()), addFile)
-		}
-	}
-	return nil
-}
-
-func collectDirChoreoFiles(dir string, addFile func(string)) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		if !ent.IsDir() && strings.EqualFold(filepath.Ext(ent.Name()), ".choreo") {
-			addFile(filepath.Join(dir, ent.Name()))
-		}
-	}
+	return walkChoreoDir(headDir)
 }
 
 func walkChoreoDir(dir string) ([]string, error) {
@@ -153,7 +96,7 @@ func walkChoreoDir(dir string) ([]string, error) {
 			return wErr
 		}
 		if d.IsDir() {
-			if path != dir && shouldSkipSpecDir(d.Name()) {
+			if shouldSkipDiscoverDir(path, d.Name(), dir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -168,18 +111,6 @@ func walkChoreoDir(dir string) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
-}
-
-func shouldSkipSpecDir(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	switch name {
-	case "node_modules", "vendor", "dist", "target", "testdata":
-		return true
-	default:
-		return false
-	}
 }
 
 func parseSpecFiles(specRoot string, paths []string) (map[string]*specContext, error) {
@@ -233,7 +164,7 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 	}
 
 	singleModAlias := ""
-	if headSnap.singleEvents && headSnap.singleModule == "" {
+	if len(headSnap.modules) == 1 && headSnap.modules[""] {
 		singleModAlias = findSingleSpecContextWithEvents(contexts)
 	}
 
@@ -250,19 +181,71 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 			continue
 		}
 
-		goMod := bc
-		if !headSnap.modules[goMod] {
-			if singleModAlias == bc && headSnap.modules[""] {
-				goMod = ""
-			} else {
-				continue
-			}
+		goMod, ok := resolveSpecGoModule(bc, singleModAlias, sc.events, headSnap)
+		if !ok {
+			continue
 		}
 
 		goEvents := goByMod[goMod]
-		violations = append(violations, compareContextSpecToGo(bc, sc.events, goEvents)...)
+		violations = append(violations, compareContextSpecToGo(bc, goMod, sc.events, goEvents)...)
 	}
 	return violations
+}
+
+func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, headSnap *snapshot) (string, bool) {
+	if headSnap.modules[bc] {
+		return bc, true
+	}
+	if singleModAlias == bc && headSnap.modules[""] {
+		return "", true
+	}
+
+	var matches []string
+	suffix := "/" + bc
+	for mod := range headSnap.modules {
+		if mod != "" && strings.HasSuffix(filepath.ToSlash(mod), suffix) {
+			matches = append(matches, mod)
+		}
+	}
+	if len(matches) == 0 {
+		return "", false
+	}
+	sort.Strings(matches)
+	if len(matches) == 1 {
+		return matches[0], true
+	}
+
+	// Disambiguate monorepo contexts by longest shared path prefix with the declaring spec file.
+	bestMod := ""
+	bestScore := -1
+	for _, mod := range matches {
+		modDir := filepath.ToSlash(mod)
+		for i := range specEvents {
+			specDir := filepath.ToSlash(filepath.Dir(specEvents[i].file))
+			if score := sharedPrefixSegCount(specDir, modDir); score > bestScore {
+				bestScore = score
+				bestMod = mod
+			}
+		}
+	}
+	if bestScore > 0 {
+		return bestMod, true
+	}
+	return matches[0], true
+}
+
+func sharedPrefixSegCount(a, b string) int {
+	pa := strings.Split(strings.Trim(a, "/"), "/")
+	pb := strings.Split(strings.Trim(b, "/"), "/")
+	limit := min(len(pa), len(pb))
+	count := 0
+	for i := range limit {
+		if pa[i] != pb[i] || pa[i] == "" {
+			break
+		}
+		count++
+	}
+	return count
 }
 
 func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
@@ -279,7 +262,7 @@ func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
 	return matched
 }
 
-func compareContextSpecToGo(bc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
+func compareContextSpecToGo(bc, goMod string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
 	type evVerKey struct {
 		name    string
 		version int
@@ -289,6 +272,11 @@ func compareContextSpecToGo(bc string, specEvents []specEvent, goEvents map[even
 	goByKey := make(map[evVerKey]*EventInfo, len(goEvents))
 	for _, ev := range goEvents {
 		goByKey[evVerKey{name: ev.Name, version: ev.Version}] = ev
+	}
+
+	targetLoc := goMod + "/domain/events"
+	if goMod == "" {
+		targetLoc = "domain/events"
 	}
 
 	var violations []Violation
@@ -307,7 +295,7 @@ func compareContextSpecToGo(bc string, specEvents []specEvent, goEvents map[even
 				Module:  bc,
 				Event:   se.name,
 				Version: se.version,
-				Message: fmt.Sprintf("spec event %s.%s v%d is missing from internal/%s/domain/events", bc, se.name, se.version, bc),
+				Message: fmt.Sprintf("spec event %s.%s v%d is missing from %s", bc, se.name, se.version, targetLoc),
 			})
 			continue
 		}

@@ -5,7 +5,7 @@ description: Pure functional Decider design, plain sentinel rejections, domain p
 
 # Pure Go Domain Modeling & `spectest`
 
-Keep `domain/` free of databases, brokers, transports, and external SDKs (`FORGE001`).
+Keep `domain` packages free of databases, brokers, transports, and infrastructure SDKs.
 
 1. **Functional `Decider[S, E]` shape:** Implement pure functions `Initial(id string) S`, `Evolve(state S, event E) S`, and `Decide(state S, cmd C) ([]E, error)`. `persistence.Decider[S, E]` shares the exact same contract as `spectest.For(t, initial, evolve)`.
 2. **Idempotent no-ops:** Return `nil, nil` (or an empty slice) from `Decide` when a valid state transition emits no change so persistence layers skip writes cleanly.
