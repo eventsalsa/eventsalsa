@@ -83,10 +83,30 @@ type AddonPack struct {
 	Content     string
 }
 
-// InstallOptions configures where and how embedded AI Factory rules and skills are installed.
+// Pack identifies a curated bundle of related optional Eventsalsa add-ons.
+type Pack string
+
+const (
+	// PackAIFactory enables the full spec-driven Event Sourcing AI Factory add-on suite.
+	PackAIFactory Pack = "ai-factory"
+	// PackCQRSPostgres enables relational CQRS on PostgreSQL with testcontainers-go suites.
+	PackCQRSPostgres Pack = "cqrs-postgres"
+	// PackEventSourcing enables Event Sourcing, async consumer, Watermill, Postgres, and testcontainers add-ons.
+	PackEventSourcing Pack = "event-sourcing"
+)
+
+// PackDefinition describes a curated bundle of optional add-on IDs.
+type PackDefinition struct {
+	ID          Pack
+	Description string
+	Addons      []Addon
+}
+
+// InstallOptions configures where and how embedded AI Factory rules, skills, packs, and add-ons are installed.
 type InstallOptions struct {
 	ProjectDir string
 	Targets    []Target
+	Packs      []Pack
 	Addons     []Addon
 	DryRun     bool
 }
@@ -125,6 +145,86 @@ func AllAddons() []Addon {
 	}
 }
 
+// AllPacks returns every curated add-on bundle pack in deterministic order.
+func AllPacks() []PackDefinition {
+	return []PackDefinition{
+		{
+			ID:          PackAIFactory,
+			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, CI)",
+			Addons: []Addon{
+				AddonChoreo,
+				AddonConsumer,
+				AddonEncryption,
+				AddonEventSourcing,
+				AddonGitHubCI,
+				AddonPostgres,
+				AddonProtoBuf,
+				AddonTestcontainers,
+				AddonWatermill,
+			},
+		},
+		{
+			ID:          PackCQRSPostgres,
+			Description: "Relational CQRS with PostgreSQL transactions and testcontainers-go",
+			Addons: []Addon{
+				AddonPostgres,
+				AddonTestcontainers,
+			},
+		},
+		{
+			ID:          PackEventSourcing,
+			Description: "Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL)",
+			Addons: []Addon{
+				AddonConsumer,
+				AddonEventSourcing,
+				AddonPostgres,
+				AddonTestcontainers,
+				AddonWatermill,
+			},
+		},
+	}
+}
+
+// ExpandPacks resolves one or more packs into deduplicated, sorted add-on IDs.
+func ExpandPacks(packs ...Pack) ([]Addon, error) {
+	if len(packs) == 0 {
+		return nil, nil
+	}
+	defs := AllPacks()
+	byID := make(map[Pack][]Addon, len(defs))
+	for _, p := range defs {
+		byID[p.ID] = p.Addons
+	}
+	var collected []Addon
+	for _, p := range packs {
+		addons, ok := byID[p]
+		if !ok {
+			return nil, fmt.Errorf("forge: unknown pack %q (want %s, or none)", p, validPackNames())
+		}
+		collected = append(collected, addons...)
+	}
+	return MergeAddons(collected), nil
+}
+
+// MergeAddons combines add-on slices into a deduplicated, sorted list.
+func MergeAddons(groups ...[]Addon) []Addon {
+	seen := make(map[Addon]bool)
+	for _, g := range groups {
+		for _, a := range g {
+			seen[a] = true
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]Addon, 0, len(seen))
+	for a := range seen {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
 // ParseTargets parses a comma-separated list of target identifiers ("all" expands to AllTargets).
 func ParseTargets(csv string) ([]Target, error) {
 	trimmed := strings.TrimSpace(csv)
@@ -147,7 +247,16 @@ func ParseTargets(csv string) ([]Target, error) {
 	return out, nil
 }
 
-// ParseAddons parses a comma-separated list of optional add-on identifiers ("none" or "" returns empty, "all" expands to AllAddons).
+// ParsePacks parses a comma-separated list of curated add-on packs ("none" or "" returns empty).
+func ParsePacks(csv string) ([]Pack, error) {
+	trimmed := strings.TrimSpace(csv)
+	if trimmed == "" || strings.EqualFold(trimmed, "none") {
+		return nil, nil
+	}
+	return parseTokenCSV(trimmed, "pack", "packs", isValidPack, validPackNames()+", or none")
+}
+
+// ParseAddons parses a comma-separated list of optional add-on identifiers ("none"/"", "all").
 func ParseAddons(csv string) ([]Addon, error) {
 	trimmed := strings.TrimSpace(csv)
 	if trimmed == "" || strings.EqualFold(trimmed, "none") {
@@ -156,24 +265,32 @@ func ParseAddons(csv string) ([]Addon, error) {
 	if strings.EqualFold(trimmed, "all") {
 		return AllAddons(), nil
 	}
+	return parseTokenCSV(trimmed, "add-on", "add-ons", isValidAddon, validAddonNames()+", all, or none")
+}
+
+func parseTokenCSV[T ~string](
+	trimmed, singular, plural string,
+	isValid func(T) bool,
+	validHint string,
+) ([]T, error) {
 	parts := strings.Split(trimmed, ",")
-	seen := make(map[Addon]bool, len(parts))
-	out := make([]Addon, 0, len(parts))
+	seen := make(map[T]bool, len(parts))
+	out := make([]T, 0, len(parts))
 	for _, raw := range parts {
 		token := strings.ToLower(strings.TrimSpace(raw))
 		if token == "" {
-			continue
+			return nil, fmt.Errorf("forge: empty %s name in %q", singular, trimmed)
 		}
 		if token == "none" {
-			return nil, errors.New(`forge: "none" cannot be combined with other add-ons`)
+			return nil, fmt.Errorf(`forge: "none" cannot be combined with other %s`, plural)
 		}
-		a := Addon(token)
-		if !isValidAddon(a) {
-			return nil, fmt.Errorf("forge: unknown add-on %q (want %s, all, or none)", raw, validAddonNames())
+		val := T(token)
+		if !isValid(val) {
+			return nil, fmt.Errorf("forge: unknown %s %q (want %s)", singular, raw, validHint)
 		}
-		if !seen[a] {
-			seen[a] = true
-			out = append(out, a)
+		if !seen[val] {
+			seen[val] = true
+			out = append(out, val)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
@@ -208,8 +325,6 @@ func DetectInstalledTargets(projectDir string) []Target {
 // DetectInstalledAddons inspects projectDir for previously enabled optional add-on packs.
 func DetectInstalledAddons(projectDir string) []Addon {
 	root := cleanProjectDir(projectDir)
-	seen := make(map[Addon]bool)
-
 	ruleFiles := []string{
 		filepath.Join(root, "AGENTS.md"),
 		filepath.Join(root, ".rules"),
@@ -217,40 +332,33 @@ func DetectInstalledAddons(projectDir string) []Addon {
 		filepath.Join(root, ".agents", "rules", "eventsalsa.md"),
 		filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc"),
 	}
+	var detected []Addon
 	for _, rf := range ruleFiles {
-		for _, a := range readAddonsMarker(rf) {
-			seen[a] = true
+		detected = append(detected, readAddonsMarker(rf)...)
+	}
+
+	if addons, err := Addons(); err == nil {
+		for i := range addons {
+			if hasAddonSkillDir(root, &addons[i]) {
+				detected = append(detected, addons[i].ID)
+			}
 		}
 	}
 
-	if packs, err := Addons(); err == nil {
-		for i := range packs {
-			detectAddonSkillDir(root, &packs[i], seen)
-		}
-	}
-
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make([]Addon, 0, len(seen))
-	for a := range seen {
-		out = append(out, a)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
+	return MergeAddons(detected)
 }
 
-func detectAddonSkillDir(root string, pack *AddonPack, seen map[Addon]bool) {
+func hasAddonSkillDir(root string, addon *AddonPack) bool {
 	candidates := []string{
-		filepath.Join(root, ".agents", "skills", pack.Name, "SKILL.md"),
-		filepath.Join(root, ".claude", "skills", pack.Name, "SKILL.md"),
+		filepath.Join(root, ".agents", "skills", addon.Name, "SKILL.md"),
+		filepath.Join(root, ".claude", "skills", addon.Name, "SKILL.md"),
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
-			seen[pack.ID] = true
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func readAddonsMarker(path string) []Addon {
@@ -346,6 +454,8 @@ func Addons() ([]AddonPack, error) {
 }
 
 // Install renders and writes embedded rules, skills, and selected optional add-ons into opts.ProjectDir idempotently.
+//
+//nolint:gocritic // hugeParam: value InstallOptions struct simplifies caller literals
 func Install(opts InstallOptions) ([]FileAction, error) {
 	root := cleanProjectDir(opts.ProjectDir)
 	targets, err := resolveTargets(opts.Targets)
@@ -356,7 +466,7 @@ func Install(opts InstallOptions) ([]FileAction, error) {
 	if err != nil {
 		return nil, err
 	}
-	selectedPacks, activeAddons, err := resolveAddonPacks(opts.Addons, allPacks)
+	selectedPacks, activeAddons, err := resolveAddonPacks(opts.Packs, opts.Addons, allPacks)
 	if err != nil {
 		return nil, err
 	}
@@ -388,13 +498,18 @@ func resolveTargets(targets []Target) ([]Target, error) {
 	return targets, nil
 }
 
-func resolveAddonPacks(requested []Addon, allPacks []AddonPack) ([]AddonPack, map[Addon]bool, error) {
-	byID := make(map[Addon]AddonPack, len(allPacks))
-	for i := range allPacks {
-		byID[allPacks[i].ID] = allPacks[i]
+func resolveAddonPacks(
+	packs []Pack,
+	requested []Addon,
+	allPacks []AddonPack,
+) ([]AddonPack, map[Addon]bool, error) {
+	packAddons, err := ExpandPacks(packs...)
+	if err != nil {
+		return nil, nil, err
 	}
-	active := make(map[Addon]bool, len(requested))
-	for _, a := range requested {
+	merged := MergeAddons(packAddons, requested)
+	active := make(map[Addon]bool, len(merged))
+	for _, a := range merged {
 		if !isValidAddon(a) {
 			return nil, nil, fmt.Errorf("forge: unsupported add-on %q", a)
 		}
@@ -685,11 +800,29 @@ func isValidAddon(a Addon) bool {
 	return false
 }
 
+func isValidPack(p Pack) bool {
+	for _, def := range AllPacks() {
+		if p == def.ID {
+			return true
+		}
+	}
+	return false
+}
+
 func validAddonNames() string {
 	all := AllAddons()
 	names := make([]string, len(all))
 	for i := range all {
 		names[i] = string(all[i])
+	}
+	return strings.Join(names, ", ")
+}
+
+func validPackNames() string {
+	all := AllPacks()
+	names := make([]string, len(all))
+	for i := range all {
+		names[i] = string(all[i].ID)
 	}
 	return strings.Join(names, ", ")
 }
