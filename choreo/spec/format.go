@@ -91,21 +91,28 @@ func (w *formatter) line(s string) {
 
 func (w *formatter) emitCommentsBefore(maxLine int, indent string) {
 	for w.commentIdx < len(w.comments) {
-		c := w.comments[w.commentIdx]
+		c := &w.comments[w.commentIdx]
 		if c.Span.Start.Line >= maxLine {
 			break
 		}
-		w.line(indent + "//" + c.Text)
+		w.emitComment(indent, c)
 		w.commentIdx++
 	}
 }
 
 func (w *formatter) emitRemainingComments(indent string) {
 	for w.commentIdx < len(w.comments) {
-		c := w.comments[w.commentIdx]
-		w.line(indent + "//" + c.Text)
+		w.emitComment(indent, &w.comments[w.commentIdx])
 		w.commentIdx++
 	}
+}
+
+func (w *formatter) emitComment(indent string, c *Comment) {
+	if c.Block {
+		w.line(indent + "/*" + c.Text + "*/")
+		return
+	}
+	w.line(indent + "//" + c.Text)
 }
 
 type formatItem struct {
@@ -397,6 +404,12 @@ func (w *formatter) formatFields(indent string, fields []FieldDecl) {
 		}
 		if fd.BlindIndex {
 			line += " @blind_index"
+		}
+		if fd.Optional {
+			line += " @optional"
+		}
+		if fd.Nullable {
+			line += " @nullable"
 		}
 		w.line(line)
 	}

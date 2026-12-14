@@ -559,7 +559,9 @@ func equalFields(a, b []spec.FieldDecl) bool {
 		if a[i].Name != b[i].Name ||
 			a[i].Type != b[i].Type ||
 			a[i].PII != b[i].PII ||
-			a[i].BlindIndex != b[i].BlindIndex {
+			a[i].BlindIndex != b[i].BlindIndex ||
+			a[i].Optional != b[i].Optional ||
+			a[i].Nullable != b[i].Nullable {
 			return false
 		}
 	}

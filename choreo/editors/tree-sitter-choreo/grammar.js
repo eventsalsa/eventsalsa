@@ -28,7 +28,10 @@ module.exports = grammar({
       field('name', $.identifier),
     ),
 
-    comment: _ => token(seq('//', /[^\n]*/)),
+    comment: _ => token(choice(
+      seq('//', /[^\n]*/),
+      seq('/*', /[^*]*\*+([^/*][^*]*\*+)*/, '/'),
+    )),
 
     context_declaration: $ => seq(
       'context',
@@ -199,11 +202,43 @@ module.exports = grammar({
     field_declaration: $ => seq(
       field('name', $.identifier),
       ':',
-      field('type', $.identifier),
+      field('type', $._field_type),
       repeat($.attribute),
     ),
 
-    attribute: $ => seq('@', $.identifier),
+    _field_type: $ => choice(
+      $.optional_type,
+      $._primary_field_type,
+    ),
+
+    optional_type: $ => seq(
+      $._primary_field_type,
+      '?',
+    ),
+
+    _primary_field_type: $ => choice(
+      $.slice_type,
+      $.generic_type,
+      $.identifier,
+    ),
+
+    slice_type: $ => seq(
+      '[',
+      ']',
+      $._primary_field_type,
+    ),
+
+    generic_type: $ => seq(
+      field('wrapper', choice('list', 'array', 'optional')),
+      '<',
+      field('element', $._field_type),
+      '>',
+    ),
+
+    attribute: $ => seq(
+      '@',
+      choice('pii', 'blind_index', 'optional', 'nullable'),
+    ),
 
     scenario_declaration: $ => seq(
       'scenario',

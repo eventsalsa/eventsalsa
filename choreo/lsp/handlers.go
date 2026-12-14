@@ -362,6 +362,8 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 		return []CompletionItem{
 			{Label: "pii", Detail: "Personal data encrypted via crypto-shredding", Kind: compKindProperty},
 			{Label: "blind_index", Detail: "Searchable HMAC blind index token", Kind: compKindProperty},
+			{Label: "optional", Detail: "Optional event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
+			{Label: "nullable", Detail: "Nullable event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
 		}
 	case hasLineKeyword(prefix, "publishes"), hasLineKeyword(prefix, "on contract"):
 		return completeContracts(ws)

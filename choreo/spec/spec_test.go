@@ -446,3 +446,284 @@ func TestDiscoverFiles_SkipsZedGrammarsAndNestedGitRepos(t *testing.T) {
 		t.Fatalf("expected only [%s], got %v", realSpec, paths)
 	}
 }
+
+func TestFields_CollectionOptionalTypesBlockCommentsAndFormat(t *testing.T) {
+	t.Parallel()
+
+	src := `/* Top-level multi-line
+ * block comment before context
+ */
+context ordering {
+  aggregate Order {
+    crypto_shred customer_id
+  }
+
+  /* Contract block comment */
+  contract ordering.integration.order_placed.v1 {
+    fields {
+      order_id: uuid
+      customer_id: string @pii
+      email_token: string @blind_index
+      tags: [] string
+      uuids: []uuid
+      codes: list< int64 >
+      items: array<string>
+      note: string ?
+      occurred_at: timestamp?
+      promo: optional< string >
+      opt_slice: optional< []string >
+      nested: list< optional< string > >
+      slice_opt: []string?
+      list_opt_elem: list<string?>
+      list_opt_wrap: list<string>?
+      matrix: [][]string
+      nickname: string @optional
+      deleted_at: timestamp @nullable
+      combined: optional<string> @pii @blind_index @optional @nullable
+    }
+  }
+
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      order_id: uuid
+      customer_id: string @pii
+      tags: []string
+      codes: list<int64>
+      items: array<string>
+      note: string?
+      promo: optional<string>
+      opt_slice: optional<[]string>
+      nested: list<optional<string>>
+      slice_opt: []string?
+      nickname: string @optional
+      deleted_at: timestamp @nullable
+    }
+  }
+
+  command PlaceOrder public {
+    aggregate Order
+    emits OrderPlaced
+  }
+}
+`
+
+	first, err := spec.FormatSource("fields.choreo", []byte(src))
+	if err != nil {
+		t.Fatalf("FormatSource first pass: %v", err)
+	}
+	second, err := spec.FormatSource("fields.choreo", first)
+	if err != nil {
+		t.Fatalf("FormatSource second pass: %v", err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("FormatSource not idempotent:\nfirst:\n%s\n---\nsecond:\n%s", first, second)
+	}
+
+	formattedStr := string(first)
+	for _, want := range []string{
+		"/* Top-level multi-line\n * block comment before context\n */",
+		"  /* Contract block comment */",
+		"tags: []string",
+		"codes: list<int64>",
+		"items: array<string>",
+		"note: string?",
+		"occurred_at: timestamp?",
+		"promo: optional<string>",
+		"opt_slice: optional<[]string>",
+		"nested: list<optional<string>>",
+		"slice_opt: []string?",
+		"list_opt_elem: list<string?>",
+		"list_opt_wrap: list<string>?",
+		"matrix: [][]string",
+		"nickname: string @optional",
+		"deleted_at: timestamp @nullable",
+		"combined: optional<string> @pii @blind_index @optional @nullable",
+	} {
+		if !strings.Contains(formattedStr, want) {
+			t.Fatalf("formatted output missing %q:\n%s", want, formattedStr)
+		}
+	}
+
+	f, diags := spec.ParseFile("fields.choreo", first)
+	if len(diags) > 0 {
+		t.Fatalf("unexpected parse diagnostics: %+v", diags)
+	}
+	if len(f.Contexts) != 1 || len(f.Contexts[0].Contracts) != 1 || len(f.Contexts[0].Events) != 1 {
+		t.Fatalf("unexpected AST structure: %+v", f.Contexts)
+	}
+
+	ctFields := f.Contexts[0].Contracts[0].Fields
+	byName := make(map[string]spec.FieldDecl, len(ctFields))
+	for i := range ctFields {
+		byName[ctFields[i].Name] = ctFields[i]
+	}
+
+	wantTypes := map[string]string{
+		"order_id":      "uuid",
+		"customer_id":   "string",
+		"email_token":   "string",
+		"tags":          "[]string",
+		"uuids":         "[]uuid",
+		"codes":         "list<int64>",
+		"items":         "array<string>",
+		"note":          "string?",
+		"occurred_at":   "timestamp?",
+		"promo":         "optional<string>",
+		"opt_slice":     "optional<[]string>",
+		"nested":        "list<optional<string>>",
+		"slice_opt":     "[]string?",
+		"list_opt_elem": "list<string?>",
+		"list_opt_wrap": "list<string>?",
+		"matrix":        "[][]string",
+		"nickname":      "string",
+		"deleted_at":    "timestamp",
+		"combined":      "optional<string>",
+	}
+	for name, wantType := range wantTypes {
+		fd, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing parsed field %q", name)
+		}
+		if fd.Type != wantType {
+			t.Fatalf("field %q type = %q, want %q", name, fd.Type, wantType)
+		}
+	}
+
+	if !byName["nickname"].Optional || byName["nickname"].Nullable {
+		t.Fatalf("nickname flags mismatch: %+v", byName["nickname"])
+	}
+	if !byName["deleted_at"].Nullable || byName["deleted_at"].Optional {
+		t.Fatalf("deleted_at flags mismatch: %+v", byName["deleted_at"])
+	}
+	comb := byName["combined"]
+	if !comb.PII || !comb.BlindIndex || !comb.Optional || !comb.Nullable {
+		t.Fatalf("combined flags mismatch: %+v", comb)
+	}
+
+	ws := spec.MergeFiles("", f)
+	snap, compErr := spec.CompileSnapshot(ws)
+	if compErr != nil {
+		t.Fatalf("CompileSnapshot: %v", compErr)
+	}
+	rep, verErr := spec.Verify(ws, snap, spec.VerifyConfig{})
+	if verErr != nil || !rep.OK {
+		t.Fatalf("Verify failed: err=%v rep=%+v", verErr, rep)
+	}
+}
+
+func TestFields_MalformedTypesBlockCommentsAndSpanAccuracy(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "empty_slice",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: []\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "sized_or_nonempty_brackets",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: [string]\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "empty_list_generic",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: list<>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "empty_array_generic",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: array<>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "empty_optional_generic",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: optional<>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "unclosed_generic",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: list<string\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "unclosed_nested_generic",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: list<optional<string>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "extra_closing_angle",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: list<string>>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "bare_wrapper_keyword",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: optional\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "unsupported_generic_wrapper",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: map<string>\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "double_question",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: string??\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "trailing_tokens",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: list<string> extra\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "go_pointer_rejected",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: *string\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "go_dotted_type_rejected",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: time.Time\n      good: string\n    }\n  }\n}\n",
+		},
+		{
+			name: "postfix_slice_rejected",
+			src:  "context a {\n  event E v1 {\n    fields {\n      bad: string[]\n      good: string\n    }\n  }\n}\n",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, diags := spec.ParseFile(tc.name+".choreo", []byte(tc.src))
+			if len(diags) == 0 {
+				t.Fatalf("expected CHOREO001 diagnostic for %s, got none", tc.name)
+			}
+			for i := range diags {
+				if diags[i].Code != "CHOREO001" {
+					t.Fatalf("expected CHOREO001, got %+v", diags[i])
+				}
+			}
+			// Recovery should still parse the subsequent valid `good: string` field.
+			if len(f.Contexts) != 1 || len(f.Contexts[0].Events) != 1 {
+				t.Fatalf("expected event recovery in %s, got %+v", tc.name, f.Contexts)
+			}
+			fields := f.Contexts[0].Events[0].Fields
+			foundGood := false
+			for i := range fields {
+				if fields[i].Name == "good" && fields[i].Type == "string" {
+					foundGood = true
+				}
+			}
+			if !foundGood {
+				t.Fatalf("expected recovery of good: string in %s, got fields %+v (diags=%+v)", tc.name, fields, diags)
+			}
+		})
+	}
+
+	// Verify line/column tracking across multi-line block comments and unterminated block comment error.
+	withComment := "/* line 1\n   line 2 */\ncontext ordering {\n  /* mid */ unknown_top\n}\n"
+	_, commentDiags := spec.ParseFile("comment_span.choreo", []byte(withComment))
+	if len(commentDiags) != 1 {
+		t.Fatalf("expected 1 diagnostic after block comments, got %+v", commentDiags)
+	}
+	sp := commentDiags[0].Span
+	if sp.Start.Line != 4 || sp.Start.Column != 13 {
+		t.Fatalf("unexpected span after block comments: got %d:%d, want 4:13", sp.Start.Line, sp.Start.Column)
+	}
+
+	_, unterminatedDiags := spec.ParseFile("unterminated.choreo", []byte("context a {}\n/* never closed\n"))
+	if len(unterminatedDiags) != 1 || unterminatedDiags[0].Code != "CHOREO001" {
+		t.Fatalf("expected CHOREO001 for unterminated block comment, got %+v", unterminatedDiags)
+	}
+}
