@@ -95,7 +95,7 @@ Instead of forcing every project to carry Event Sourcing, Watermill, KMS, and `.
 | `consumer` | Projectors (`WithStartFromBeginning`) vs `Reactor`s (`WithStartFromHead`, `WaitReady`), `WithFailurePolicy`, DLQs, pool sizing, PgBouncer leases |
 | `watermill` | Outbox-free `consumer.Reactor` relays vs `watermill-sql/v4` `TxFromPgx` outboxes, shared `Router` DLQ filtering, `ContextWithEventCausation` vs `cqrs.WithObservability` |
 | `encryption` | Envelope DEKs (`defer session.Close()`), AAD scope, pre-upcast `pe.EventVersion` decryption, keyed HMAC blind indexes, KMS, and `DestroyKeys`/`RotateKey` |
-| `choreo` | 4-step `.choreo` loop, multi-file spec structure, strict `actor` / `projection` / `reactor` modeling (`CHOREO004`, `CHOREO101`–`CHOREO104`), and test-only `trace` traps |
+| `choreo` | 4-step `.choreo` loop, context-scoped multi-file spec layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `actor` / `projection` / `reactor` modeling (`CHOREO004`, `CHOREO101`–`CHOREO104`), and test-only `trace` traps |
 | `proto-buf` | `.proto` pointers (`*pb.Msg`), `timestamppb` nil guards, `protojson`, `buf lint`, `gosec -exclude-generated` |
 | `openapi-ogen` | Thin OpenAPI + `ogen` handlers under `http/` delegating to `command.Bus.Dispatch` & `query.Execute[R]` |
 | `testcontainers` | `//go:build integration`, `TestMain` PostgreSQL lifecycle, `pgxpool` sizing headroom, scenario purity |
