@@ -1150,11 +1150,21 @@ context inventory {
 			t.Fatalf("expected 0 violations on single-module spec match, got err=%v violations=%+v", err, clean)
 		}
 
-		// Malformed .choreo syntax must return an explicit parse error.
+		// Malformed .choreo syntax and Go-only field types (*string / time.Time) must fail cleanly.
 		badSpec := filepath.Join(dir, "specs", "bad.choreo")
 		writeTestFile(t, dir, "specs/bad.choreo", "context broken { event Foo \"unterminated }\n")
 		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: badSpec}); err == nil {
 			t.Fatal("expected error parsing malformed .choreo spec")
+		}
+		goStarSpec := filepath.Join(dir, "specs", "gostar.choreo")
+		writeTestFile(t, dir, "specs/gostar.choreo", "context inventory {\n  event ItemAdded v1 {\n    fields {\n      qty: *int32\n    }\n  }\n}\n")
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: goStarSpec}); err == nil {
+			t.Fatal("expected error for Go pointer syntax '*int32' in .choreo")
+		}
+		goDotSpec := filepath.Join(dir, "specs", "godot.choreo")
+		writeTestFile(t, dir, "specs/godot.choreo", "context inventory {\n  event ItemAdded v1 {\n    fields {\n      occurred_at: time.Time\n    }\n  }\n}\n")
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: goDotSpec}); err == nil {
+			t.Fatal("expected error for Go qualified type 'time.Time' in .choreo")
 		}
 
 		noLine := eventcheck.Violation{Code: "EVENT001", File: "a.go", Message: "m"}
@@ -1164,6 +1174,223 @@ context inventory {
 		noFile := eventcheck.Violation{Code: "EVENT005", Message: "n"}
 		if got := noFile.String(); got != "[EVENT005] n" {
 			t.Fatalf("unexpected String without file: %q", got)
+		}
+	})
+}
+
+func TestCheck_DiscoveryModes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("auto_unions_eventmap_gen_and_domain_events_while_eventmap_gen_is_strict", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
+		// Context 1: custom facts/ dir discovered via eventmap-gen.
+		writeTestFile(t, repo, "services/payments/adapters/pg/generate.go", `package pg
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../facts -output . -package pg
+`)
+		writeTestFile(t, repo, "services/payments/facts/v1/payment_captured.go", `package v1
+type PaymentCaptured struct {
+	PaymentID string `+"`json:\"payment_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/payments/payments.choreo", `context payments {
+  event PaymentCaptured v1 {
+    fields {
+      payment_id: string
+    }
+  }
+}
+`)
+
+		// Context 2: un-migrated domain/events dir without eventmap-gen.
+		writeTestFile(t, repo, "services/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/ordering.choreo", `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      order_id: string
+    }
+  }
+}
+`)
+
+		// Ignored when union (eventmap-gen U domain/events) is non-empty: plain events/ and public/events/.
+		writeTestFile(t, repo, "services/misc/events/v1/misc_event.go", `package v1
+type MiscEvent struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	PublicID string `+"`json:\"public_id\"`"+`
+}
+`)
+
+		gitCommit(t, repo, "feat: mixed baseline")
+
+		// Snapshot baseline filesystem copy before mutating HEAD.
+		fsBase := t.TempDir()
+		copyFile := func(rel, content string) {
+			writeTestFile(t, fsBase, rel, content)
+		}
+		copyFile("go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
+		copyFile("services/payments/adapters/pg/generate.go", "package pg\n\n//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../facts -output . -package pg\n")
+		copyFile("services/payments/facts/v1/payment_captured.go", "package v1\ntype PaymentCaptured struct {\n\tPaymentID string `json:\"payment_id\"`\n}\n")
+		copyFile("services/ordering/domain/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tOrderID string `json:\"order_id\"`\n}\n")
+		copyFile("services/misc/events/v1/misc_event.go", "package v1\ntype MiscEvent struct {\n\tID string `json:\"id\"`\n}\n")
+		copyFile("services/ordering/public/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tPublicID string `json:\"public_id\"`\n}\n")
+
+		// Mutate only plain events/ and public/events/ -> both auto and eventmap-gen report 0 violations.
+		writeTestFile(t, repo, "services/misc/events/v1/misc_event.go", `package v1
+type MiscEvent struct {
+	Changed string `+"`json:\"changed\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	Changed string `+"`json:\"changed\"`"+`
+}
+`)
+		for _, mode := range []eventcheck.DiscoveryMode{"", eventcheck.DiscoveryAuto, eventcheck.DiscoveryEventmapGen} {
+			for _, against := range []string{"main", fsBase} {
+				clean, err := eventcheck.Check(eventcheck.Options{
+					Dir:       repo,
+					Against:   against,
+					Discovery: mode,
+				})
+				if err != nil {
+					t.Fatalf("Check(mode=%q, against=%q) failed: %v", mode, against, err)
+				}
+				if len(clean) != 0 {
+					t.Fatalf("expected 0 violations when only plain/public events changed (mode=%q, against=%q), got %+v", mode, against, clean)
+				}
+			}
+		}
+
+		// Now mutate BOTH payments (eventmap-gen) AND ordering (un-annotated domain/events).
+		writeTestFile(t, repo, "services/payments/facts/v1/payment_captured.go", `package v1
+type PaymentCaptured struct {
+	PaymentID string `+"`json:\"payment_id\"`"+`
+	ExtraPay  string `+"`json:\"extra_pay\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID    string `+"`json:\"order_id\"`"+`
+	ExtraOrder string `+"`json:\"extra_order\"`"+`
+}
+`)
+
+		// DiscoveryAuto must catch BOTH payments AND ordering on both Git and FS baselines.
+		for _, mode := range []eventcheck.DiscoveryMode{"", eventcheck.DiscoveryAuto} {
+			for _, against := range []string{"main", fsBase} {
+				violations, err := eventcheck.Check(eventcheck.Options{
+					Dir:       repo,
+					Against:   against,
+					Discovery: mode,
+				})
+				if err != nil {
+					t.Fatalf("Auto Check(mode=%q, against=%q) failed: %v", mode, against, err)
+				}
+				seenEv := make(map[string]bool)
+				for i := range violations {
+					seenEv[violations[i].Event] = true
+				}
+				if !seenEv["PaymentCaptured"] || !seenEv["OrderPlaced"] {
+					t.Fatalf("DiscoveryAuto(%q, %q) must union eventmap-gen and domain/events, got %+v", mode, against, violations)
+				}
+			}
+		}
+
+		// DiscoveryEventmapGen must catch ONLY payments and ignore un-annotated domain/events on both Git and FS.
+		for _, against := range []string{"main", fsBase} {
+			violations, err := eventcheck.Check(eventcheck.Options{
+				Dir:       repo,
+				Against:   against,
+				Discovery: eventcheck.DiscoveryEventmapGen,
+			})
+			if err != nil {
+				t.Fatalf("EventmapGen Check(against=%q) failed: %v", against, err)
+			}
+			if len(violations) == 0 {
+				t.Fatalf("expected PaymentCaptured violations in eventmap-gen mode (against=%q)", against)
+			}
+			for i := range violations {
+				if violations[i].Event != "PaymentCaptured" {
+					t.Fatalf("DiscoveryEventmapGen(against=%q) leaked non-eventmap-gen event: %+v", against, violations[i])
+				}
+			}
+		}
+	})
+
+	t.Run("eventmap_gen_without_targets_returns_zero_events_and_invalid_mode_errors", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/legacy\n\ngo 1.27.4\n")
+		writeTestFile(t, repo, "specs/ordering.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      order_id: string
+    }
+  }
+}
+`)
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		gitCommit(t, repo, "feat: domain/events without eventmap-gen")
+
+		// Mutate v1 in working tree.
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID int64 `+"`json:\"order_id\"`"+`
+}
+`)
+
+		// Auto detects the breaking change & spec drift.
+		autoDrift, err := eventcheck.Check(eventcheck.Options{
+			Dir:       repo,
+			Against:   "main",
+			Discovery: eventcheck.DiscoveryAuto,
+		})
+		if err != nil || len(autoDrift) == 0 {
+			t.Fatalf("expected auto discovery to detect drift, got err=%v violations=%+v", err, autoDrift)
+		}
+
+		// Strictly eventmap-gen finds 0 targets and returns 0 violations cleanly (even on leaf domain/events dir).
+		for _, dir := range []string{repo, filepath.Join(repo, "internal", "ordering", "domain", "events")} {
+			strictViolations, strictErr := eventcheck.Check(eventcheck.Options{
+				Dir:       dir,
+				Against:   "main",
+				Discovery: eventcheck.DiscoveryEventmapGen,
+			})
+			if strictErr != nil {
+				t.Fatalf("Check(dir=%s, eventmap-gen) unexpected error: %v", dir, strictErr)
+			}
+			if len(strictViolations) != 0 {
+				t.Fatalf("expected 0 violations in eventmap-gen mode with zero targets (dir=%s), got %+v", dir, strictViolations)
+			}
+		}
+
+		// Invalid discovery mode must return a clear error.
+		if _, err := eventcheck.Check(eventcheck.Options{
+			Dir:       repo,
+			Discovery: eventcheck.DiscoveryMode("bogus"),
+		}); err == nil {
+			t.Fatal("expected error for unsupported DiscoveryMode")
 		}
 	})
 }

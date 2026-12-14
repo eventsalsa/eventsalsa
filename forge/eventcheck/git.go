@@ -40,15 +40,15 @@ type gitBlobEntry struct {
 	relToEvents string
 }
 
-func loadBaseline(headDir, against string, headSnap *snapshot) (*snapshot, error) {
+func loadBaseline(headDir, against string, headSnap *snapshot, mode DiscoveryMode) (*snapshot, error) {
 	target, err := resolveBaselineTarget(headDir, against)
 	if err != nil {
 		return nil, err
 	}
 	if target.kind == baselineFS {
-		return discoverDirWithSingleModule(target.dir, headSnap.singleModule)
+		return discoverDirWithSingleModule(target.dir, headSnap.singleModule, mode)
 	}
-	return loadGitBaseline(headDir, &target, headSnap)
+	return loadGitBaseline(headDir, &target, headSnap, mode)
 }
 
 func resolveBaselineTarget(headDir, against string) (baselineTarget, error) {
@@ -169,7 +169,7 @@ func validateGitRef(ref string) error {
 	return nil
 }
 
-func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot) (*snapshot, error) {
+func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot, mode DiscoveryMode) (*snapshot, error) {
 	ctx := context.Background()
 
 	workDir, topLevel, err := resolveGitTopLevel(ctx, target.gitWork, headDir, target.explicitRepo)
@@ -187,7 +187,7 @@ func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot)
 		prefix = computeRepoRelPrefix(topLevel, headDir)
 	}
 
-	blobs, err := listGitEventBlobs(ctx, workDir, treeOID, prefix, headSnap)
+	blobs, err := listGitEventBlobs(ctx, workDir, treeOID, prefix, headSnap, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +327,7 @@ func listGitEventBlobs(
 	ctx context.Context,
 	workDir, treeOID, prefix string,
 	headSnap *snapshot,
+	mode DiscoveryMode,
 ) ([]gitBlobEntry, error) {
 	args := []string{"ls-tree", "-l", "-r", "-z", treeOID}
 	if prefix != "" {
@@ -343,7 +344,7 @@ func listGitEventBlobs(
 	records := bytes.Split(out, []byte{0})
 	extDirs := collectExtensionTomlDirs(records, prefix)
 
-	if headSnap.singleEvents {
+	if mode != DiscoveryEventmapGen && headSnap.singleEvents {
 		return selectSingleDirGitBlobs(records, prefix, extDirs, headSnap), nil
 	}
 
@@ -362,10 +363,16 @@ func listGitEventBlobs(
 		return nil, err
 	}
 
-	if sniffedDirs := collector.resolve(); len(sniffedDirs) > 0 {
+	sniffedDirs := collector.resolve()
+	if mode == DiscoveryEventmapGen {
 		return selectBlobsInEventDirs(allBlobs, sniffedDirs), nil
 	}
-	return selectFallbackGitBlobs(allBlobs), nil
+
+	domainEventDirs, fallbackDirs := classifyGitEventDirs(allBlobs)
+	if primaryDirs := mergeEventRootDirs(sniffedDirs, domainEventDirs); len(primaryDirs) > 0 {
+		return selectBlobsInEventDirs(allBlobs, primaryDirs), nil
+	}
+	return selectBlobsInEventDirs(allBlobs, normalizeEventRootDirs(fallbackDirs)), nil
 }
 
 func selectSingleDirGitBlobs(
@@ -646,49 +653,28 @@ func matchRelUnderEventDir(relToRoot, eventsDir string) (string, bool) {
 	return strings.CutPrefix(relToRoot, eventsDir+"/")
 }
 
-func selectFallbackGitBlobs(allBlobs []parsedTreeBlob) []gitBlobEntry {
-	var entries []gitBlobEntry
+func classifyGitEventDirs(allBlobs []parsedTreeBlob) (domainEventDirs, fallbackDirs []string) {
+	seenDirs := make(map[string]bool)
 	for _, b := range allBlobs {
 		if !isEventGoFileName(path.Base(b.relToRoot)) {
 			continue
 		}
-		eventsDir, relToEvents, ok := matchFallbackGitEventsPath(b.relToRoot)
-		if !ok {
-			continue
-		}
-		entries = append(entries, gitBlobEntry{
-			sha:         b.sha,
-			module:      moduleKeyFromEventDir(eventsDir),
-			eventsDir:   eventsDir,
-			relToRoot:   b.relToRoot,
-			relToEvents: relToEvents,
-		})
-	}
-	return entries
-}
-
-func matchFallbackGitEventsPath(rel string) (eventsDir, relToEvents string, ok bool) {
-	parts := strings.Split(rel, "/")
-	for i := 0; i < len(parts)-1; i++ {
-		if isIgnoredGitTreeSegment(parts[i]) {
-			return "", "", false
-		}
-		if i+2 < len(parts) && parts[i] == "domain" && parts[i+1] == "events" {
-			relToEvents = strings.Join(parts[i+2:], "/")
-			if isValidEventSubpath(relToEvents) {
-				return strings.Join(parts[:i+2], "/"), relToEvents, true
+		dir := path.Dir(b.relToRoot)
+		for dir != "." && dir != "" {
+			if seenDirs[dir] {
+				break
 			}
-			return "", "", false
-		}
-		if parts[i] == "events" && !containsPathSegment(strings.Join(parts[:i], "/"), "public") {
-			relToEvents = strings.Join(parts[i+1:], "/")
-			if isValidEventSubpath(relToEvents) {
-				return strings.Join(parts[:i+1], "/"), relToEvents, true
+			seenDirs[dir] = true
+			switch {
+			case isDomainEventsRelDir(dir):
+				domainEventDirs = append(domainEventDirs, dir)
+			case isPlainEventsRelDir(dir):
+				fallbackDirs = append(fallbackDirs, dir)
 			}
-			return "", "", false
+			dir = path.Dir(dir)
 		}
 	}
-	return "", "", false
+	return domainEventDirs, fallbackDirs
 }
 
 func collectExtensionTomlDirs(records [][]byte, prefix string) map[string]bool {

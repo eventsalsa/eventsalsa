@@ -527,10 +527,8 @@ const (
 	ctLAngle
 	ctRAngle
 	ctQuestion
-	ctStar
 	ctColon
 	ctSemi
-	ctDot
 	ctOther
 )
 
@@ -548,10 +546,8 @@ var choreoPunctMap = map[byte]choreoTokKind{
 	'<': ctLAngle,
 	'>': ctRAngle,
 	'?': ctQuestion,
-	'*': ctStar,
 	':': ctColon,
 	';': ctSemi,
-	'.': ctDot,
 	'@': ctAt,
 }
 
@@ -1071,9 +1067,6 @@ func (p *choreoParser) parseFieldType() (baseType string, isSlice, isOptional bo
 	for {
 		tok := p.peek()
 		switch {
-		case tok.kind == ctStar:
-			isOptional = true
-			p.advance()
 		case tok.kind == ctLBracket:
 			if bErr := p.consumeSliceBrackets(); bErr != nil {
 				return "", false, false, bErr
@@ -1127,15 +1120,6 @@ func (p *choreoParser) parseBaseFieldType() (baseType string, isSlice, isOptiona
 	}
 	p.advance()
 	base := tok.lexeme
-	for p.peek().kind == ctDot {
-		p.advance()
-		seg := p.peek()
-		if seg.kind != ctIdent {
-			return "", false, false, fmt.Errorf("forge/eventcheck: %s:%d: expected type segment after '.'", p.file, seg.line)
-		}
-		p.advance()
-		base += "." + seg.lexeme
-	}
 	if p.peek().kind == ctLBracket {
 		if bErr := p.consumeSliceBrackets(); bErr != nil {
 			return "", false, false, bErr

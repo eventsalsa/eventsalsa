@@ -189,20 +189,25 @@ func runCheckEvents(args []string, stdout io.Writer) error {
 	dir := fs.String("dir", ".", "Go service root, monorepo root, or standalone events directory")
 	against := fs.String("against", "", "Baseline git ref (.git#branch=main, main, HEAD~1) or directory")
 	specs := fs.String("specs", "", "Optional .choreo spec file or directory (auto-detects **/*.choreo under -dir)")
+	discovery := fs.String("discovery", string(eventcheck.DiscoveryAuto), "Discovery mode (auto or eventmap-gen)")
 	format := fs.String("format", "text", "Output format (text or json)")
 	if helped, err := parseFlags(fs, "Usage: forge check-events [flags]", args, stdout); err != nil {
 		return err
 	} else if helped {
 		return nil
 	}
+	if *discovery != string(eventcheck.DiscoveryAuto) && *discovery != string(eventcheck.DiscoveryEventmapGen) {
+		return fmt.Errorf("forge check-events: unsupported -discovery %q (want auto or eventmap-gen)", *discovery)
+	}
 	if *format != "text" && *format != "json" {
 		return fmt.Errorf("forge check-events: unsupported -format %q (want text or json)", *format)
 	}
 
 	violations, err := eventcheck.Check(eventcheck.Options{
-		Dir:     *dir,
-		Against: *against,
-		Specs:   *specs,
+		Dir:       *dir,
+		Against:   *against,
+		Specs:     *specs,
+		Discovery: eventcheck.DiscoveryMode(*discovery),
 	})
 	if err != nil {
 		return err
