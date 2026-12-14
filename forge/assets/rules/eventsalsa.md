@@ -6,7 +6,7 @@ Follow these architectural, file-granularity, and domain-driven rules whenever d
 
 Organize multi-module Go services cleanly with focused single-responsibility files (never stack unrelated commands, events, HTTP routes, or integration scenarios into monolithic `events.go`, `handlers.go`, or `handler.go` files):
 
-- `specs/` (or colocated `internal/<module>/*.choreo`): Event Storming `.choreo` specifications defining modules, commands, domain events, contracts, ACLs, projections, policies, and scenarios.
+- `specs/` (or colocated `internal/<module>/*.choreo`): Event Storming `.choreo` specifications defining external `actor` roles, modules, `public by <Actor>` commands, domain events, contracts, ACLs, projections, policies, and scenarios.
 - `internal/<module>/domain/`:
   - `<aggregate>.go`: Pure Go state struct, status constants, `Initial*(streamID string) State`, and `Evolve*(state State, ev any) State`.
   - `errors.go`: Plain `errors.New(...)` rejection sentinels.
@@ -19,9 +19,9 @@ Organize multi-module Go services cleanly with focused single-responsibility fil
   - `cqrs/`: One handler file per command or query (`<command_or_query>.go`).
   - `subscribers/`: One Inbound ACL file per subscribed external integration event (`<upstream_event>.go`).
   - `projections/`, `reactors/`, `messaging/`: Focused per-projection, per-relay, and topic-routing files.
-- `http/` or `grpc/`: Top-level thin transport handlers split across `router.go`, `response.go`, and per-resource handler files (`<resource>.go`) dispatching `cqrs/command` and `cqrs/query`.
+- `http/` or `grpc/`: Top-level thin transport handlers split across `auth.go` (real credential verification + principal context), `router.go`, `response.go`, and per-resource handler files (`<resource>.go`) dispatching `cqrs/command` and `cqrs/query`.
 - `bootstrap/`: Composition root split across `app.go`, `config.go`, `rejections.go`, `consumers.go`, and `messaging.go` wiring database pools, event stores, buses, and consumers.
-- `integration_test/`: Split helper plumbing (`helpers_test.go`), trace hooks (`trace_wiring_test.go`), conformance (`spec_conformance_test.go`), end-to-end scenario tests (`scenarios_test.go`), and untraced historical replay/upcasting suites (`upcasting_test.go`).
+- `integration_test/`: Split helper plumbing (`helpers_test.go`), trace hooks (`trace_wiring_test.go`), conformance (`spec_conformance_test.go`), end-to-end scenario tests (`scenarios_test.go`, including `401`/`403` edge rejection tests and `trace.WithActorExtractor`), and untraced historical replay/upcasting suites (`upcasting_test.go`).
 
 ## 2. Hard Architectural Boundaries
 
@@ -29,9 +29,10 @@ Organize multi-module Go services cleanly with focused single-responsibility fil
 - **No meta-terminology in app code:** Never name domain or infrastructure types/helpers after DDD meta-concepts (such as "bounded context") in Go packages; keep meta-modeling in `.choreo` specs and `integration_test/` trace setup.
 - **Cross-module isolation:** `internal/<moduleA>` may only import `internal/<moduleB>/public/events` from another module, translated through an explicit inbound ACL/subscriber. Never import another module's `domain` or `infra`.
 - **Bootstrap vs. transport separation:** `bootstrap/` must not import `net/http` or top-level `http/`.
-- **Thin transport handlers:** `http/` and `grpc/` must not import `internal/<module>/domain` or `internal/<module>/infra`. Commands are always the root of business flows.
+- **Thin transport & real edge auth:** `http/` and `grpc/` must not import `internal/<module>/domain` or `internal/<module>/infra`. Commands are always the root of business flows. Verify real credentials at the edge, attach an app-owned principal to `context.Context`, and enforce `401`/`403` before `command.Bus`—never accept test-only bypass headers (e.g. `X-Test-Actor`) in production transport code.
+- **Domain & audit actor boundary:** Keep domain packages free of shared-kernel `Principal` types and leave automated reactions as `policy` blocks (not a hardcoded `"TheSystem"` actor). If a domain rule needs caller identity, map it explicitly in `infra/cqrs/` into a context-local domain command field; for persistence audit logs without changing domain schemas, inspect `ctx` inside `EventCodec.Encode(ctx, ...)`.
 - **No infra classification methods in domain:** Keep domain rejections as plain sentinel `errors.New(...)` variables and classify them into `command.Reject(err)` inside `bootstrap/` bus middleware.
-- **Test-only choreography tracing:** Production packages (`internal/`, `bootstrap/`, `http/`, `cmd/`) must never import `eventsalsa.dev/choreo`. Attach `choreo` / `choreo/trace` exclusively inside `integration_test/`.
+- **Test-only choreography tracing:** Production packages (`internal/`, `bootstrap/`, `http/`, `cmd/`) must never import `eventsalsa.dev/choreo`. Attach `choreo` / `choreo/trace` (including `trace.WithActorExtractor`) exclusively inside `integration_test/`.
 - **Single-version domain evolution:** `domain.Evolve*`, inline projections, and outbox relays consume only the latest `vN` struct for evolved domain events; historical `v1 -> vN` schema upgrades live strictly inside `infra/persistence/upcast.go` (and `snapshot.Upcasters` when snapshotting).
 
 ## 3. Verification Gates Before Finishing Any Change

@@ -6,6 +6,7 @@
 (attribute "@" @punctuation.special (identifier) @attribute)
 
 [
+  "actor"
   "context"
   "aggregate"
   "projection"
@@ -18,6 +19,7 @@
   "flow"
   "fields"
   "public"
+  "by"
   "frozen"
   "deprecated"
   "upcasts"
@@ -56,6 +58,7 @@
   "."
 ] @punctuation.delimiter
 
+(actor_declaration name: (identifier) @type)
 (context_declaration name: (identifier) @namespace)
 (aggregate_declaration name: (identifier) @type)
 (projection_declaration name: (identifier) @type)
@@ -67,3 +70,4 @@
 (field_declaration name: (identifier) @property type: (identifier) @type.builtin)
 (scenario_declaration name: (string) @title)
 (flow_declaration command: (qualified_identifier) @function)
+(flow_declaration actor: (identifier) @type)

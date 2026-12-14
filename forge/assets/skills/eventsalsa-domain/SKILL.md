@@ -61,6 +61,7 @@ func DecideCreateOrder(state Order, cmd CreateOrder) ([]any, error) {
 1. **Zero non-stdlib imports** (except sibling `domain/events/...` and `eventsalsa.dev/spectest` inside `*_test.go`).
 2. **Domain rejections are sentinel errors** (`var ErrAlreadyCreated = errors.New(...)`)—classify them in `bootstrap/rejections.go` bus middleware, never via domain methods.
 3. **Policies in `domain/` translate local notices** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as Inbound ACLs converting `public/events` to domain notices.
+4. **No generic shared-kernel `Principal` or system actor:** Domain types stay unaware of transport credentials. If an invariant or emitted domain event requires caller identity, `infra/cqrs/` maps it explicitly from `context.Context` into a domain-specific field on the command/event. Keep multi-actor `.choreo` commands unified only when intention, invariants, and emitted events are identical across roles.
 
 ## Testing with `eventsalsa.dev/spectest`
 

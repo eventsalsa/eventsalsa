@@ -9,7 +9,7 @@ Execute feature changes in four deterministic gates so specifications, domain lo
 
 ## Stage 1 — Evolve the Specification (`.choreo`)
 
-1. Update or author `.choreo` specifications (`specs/*.choreo`, single file, or `internal/<module>/*.choreo`).
+1. Update or author `.choreo` specifications (`specs/actors.choreo`, `specs/<module>.choreo`, `specs/scenarios.choreo`, or colocated `internal/<module>/*.choreo`) including external `actor` declarations and `public by <Actor>` bindings on root commands.
 2. Format and lint against `main`:
    ```bash
    choreo fmt -w ./specs
@@ -24,7 +24,7 @@ Execute feature changes in four deterministic gates so specifications, domain lo
 
 ## Stage 3 — Infrastructure, Transport & Boundary Gate
 
-1. Wire `internal/<module>/infra/...` (`persistence/upcast.go`, one CQRS handler per file, one Inbound ACL subscriber per contract), split `http/` handlers, and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
+1. Wire `internal/<module>/infra/...` (`persistence/upcast.go`, one CQRS handler per file, one Inbound ACL subscriber per contract), split `http/` handlers with real edge authentication (`401`/`403` before `command.Bus`, zero `X-Test-Actor` backdoors), and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
 2. Enforce Clean Architecture boundaries (`FORGE001`–`FORGE006`):
    ```bash
    forge check-arch -dir .
@@ -32,7 +32,7 @@ Execute feature changes in four deterministic gates so specifications, domain lo
 
 ## Stage 4 — Integration Scenarios & Live Conformance Proof
 
-1. Run end-to-end scenario tests driving real entrypoints with `CHOREO_TRACE_OUT=artifacts/choreography-trace.json` (keeping historical replay/upcasting tests untraced).
+1. Run end-to-end scenario tests driving real authenticated entrypoints (plus negative `401`/`403` tests and `trace.WithActorExtractor(...)` in `integration_test/` only) with `CHOREO_TRACE_OUT=artifacts/choreography-trace.json` (keeping historical replay/upcasting tests untraced).
 2. Prove the running PostgreSQL + broker system matches the `.choreo` specification with zero undeclared flows, missing contracts, or event version drift:
    ```bash
    choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json
