@@ -2,6 +2,13 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.8.2](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.1...consumer/v0.8.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **consumer:** default Reactor registrations to StartFromHead ([#111](https://github.com/eventsalsa/eventsalsa/issues/111)) ([8c749d0](https://github.com/eventsalsa/eventsalsa/commit/8c749d0333438ca581c548a19ce8b9a551f8d255))
+
 ## [0.8.1](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.0...consumer/v0.8.1) (2026-12-12)
 
 

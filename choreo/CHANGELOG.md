@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.2...choreo/v0.0.3) (2026-12-14)
+
+
+### Features
+
+* **choreo:** add Event Storming actor support across DSL, trace, diff, LSP, viewer, and example ([#105](https://github.com/eventsalsa/eventsalsa/issues/105)) ([6378cc2](https://github.com/eventsalsa/eventsalsa/commit/6378cc2ee80b6cfa0af60f9e8768285557759002))
+* **choreo:** distinguish read-model Projectors from side-effecting Reactors ([#94](https://github.com/eventsalsa/eventsalsa/issues/94)) ([#109](https://github.com/eventsalsa/eventsalsa/issues/109)) ([4a1d153](https://github.com/eventsalsa/eventsalsa/commit/4a1d1530dc3c0490f07a41e06cf8d2fc8b611397))
+* **forge,choreo,docs:** document and highlight Event Storming actors ([#107](https://github.com/eventsalsa/eventsalsa/issues/107)) ([e24bde2](https://github.com/eventsalsa/eventsalsa/commit/e24bde20eb45f638cd954f5ca9fc40b28134b052)), closes [#93](https://github.com/eventsalsa/eventsalsa/issues/93)
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.1...choreo/v0.0.2) (2026-12-12)
 
 

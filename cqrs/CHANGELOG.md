@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.2...cqrs/v0.0.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **cqrs:** return command errors by default instead of masking rejections ([#73](https://github.com/eventsalsa/eventsalsa/issues/73)) ([#108](https://github.com/eventsalsa/eventsalsa/issues/108)) ([3f105fc](https://github.com/eventsalsa/eventsalsa/commit/3f105fc6191d6fc63a374c1403e941ba5d8c8cee))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.1...cqrs/v0.0.2) (2026-12-01)
 
 
