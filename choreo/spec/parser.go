@@ -44,6 +44,10 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 		}
 		tok := p.peek()
 		switch {
+		case tok.kind == tokIdent && tok.lexeme == "actor":
+			if actDecl := p.parseActor(); actDecl != nil {
+				f.Actors = append(f.Actors, actDecl)
+			}
 		case tok.kind == tokIdent && tok.lexeme == "context":
 			if ctxDecl := p.parseContext(); ctxDecl != nil {
 				f.Contexts = append(f.Contexts, ctxDecl)
@@ -53,7 +57,7 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 				f.Scenarios = append(f.Scenarios, scDecl)
 			}
 		default:
-			p.errorAt(tok.span, "unexpected top-level token %q (expected context or scenario)", tok.lexeme)
+			p.errorAt(tok.span, "unexpected top-level token %q (expected actor, context, or scenario)", tok.lexeme)
 			p.syncTopLevel()
 		}
 		p.ensureProgress(prev)
@@ -102,10 +106,24 @@ func (p *parser) errorAt(sp Span, format string, args ...any) {
 func (p *parser) syncTopLevel() {
 	for !p.atEnd() {
 		tok := p.peek()
-		if tok.kind == tokIdent && (tok.lexeme == "context" || tok.lexeme == "scenario") {
+		if tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "context" || tok.lexeme == "scenario") {
 			return
 		}
 		p.advance()
+	}
+}
+
+func (p *parser) parseActor() *ActorDecl {
+	startTok := p.advance() // "actor"
+	nameTok, ok := p.expectIdent("actor name")
+	if !ok {
+		p.syncTopLevel()
+		return nil
+	}
+	return &ActorDecl{
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
 	}
 }
 
@@ -142,7 +160,7 @@ func (p *parser) syncInBlock() {
 
 func isContextStmtKeyword(kw string) bool {
 	switch kw {
-	case "aggregate", "projection", "contract", "event", "command", "on", "policy", "context", "scenario":
+	case "aggregate", "projection", "contract", "event", "command", "on", "policy", "actor", "context", "scenario":
 		return true
 	default:
 		return false
@@ -212,7 +230,7 @@ func (p *parser) parseContext() *ContextDecl {
 			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
 			return ctx
 		}
-		if tok.kind == tokIdent && (tok.lexeme == "context" || tok.lexeme == "scenario") {
+		if tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "context" || tok.lexeme == "scenario") {
 			p.errorAt(tok.span, "unterminated context %q (missing '}')", ctx.Name)
 			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: tok.span.Start}
 			return ctx
@@ -561,6 +579,14 @@ func (p *parser) parseCommand(ctxName string) *CommandDecl {
 		cmd.Public = true
 		cmd.Span.End = tok.span.End
 	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "by" {
+		p.advance()
+		refs := p.parseIdentList()
+		cmd.Actors = append(cmd.Actors, refs...)
+		if len(refs) > 0 {
+			cmd.Span.End = refs[len(refs)-1].Span.End
+		}
+	}
 	if p.peek().kind != tokLBrace {
 		return cmd
 	}
@@ -815,6 +841,13 @@ func (p *parser) parseScenarioFlow() *ScenarioFlow {
 		Command: cmdRef,
 		Outcome: choreo.OutcomeSucceeded,
 		Span:    Span{File: p.file, Start: startTok.span.Start, End: cmdRef.Span.End},
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "by" {
+		p.advance()
+		if actorTok, actorOK := p.expectIdent("actor name after 'by'"); actorOK {
+			fl.Actor = IdentRef{Name: actorTok.lexeme, Span: actorTok.span}
+			fl.Span.End = actorTok.span.End
+		}
 	}
 	if p.peek().kind == tokArrow {
 		p.advance()

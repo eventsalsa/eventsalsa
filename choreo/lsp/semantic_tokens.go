@@ -91,6 +91,9 @@ func collectSemanticTokens(ws *spec.Workspace, f *spec.File, src []byte) []semTo
 	}
 	collector := &semTokenCollector{ws: ws, src: src}
 
+	for _, act := range f.Actors {
+		collector.emitSpan(act.NameSpan, semTokType, semModDeclaration)
+	}
 	for _, ctx := range f.Contexts {
 		collector.collectContext(ctx)
 	}
@@ -147,6 +150,9 @@ func (c *semTokenCollector) collectContextEntities(ctx *spec.ContextDecl) {
 func (c *semTokenCollector) collectContextCommands(ctx *spec.ContextDecl) {
 	for _, cmd := range ctx.Commands {
 		c.emitSpan(cmd.NameSpan, semTokFunction, semModDeclaration)
+		for _, act := range cmd.Actors {
+			c.emitSpan(act.Span, semTokType, 0)
+		}
 		c.emitSpan(cmd.Aggregate.Span, semTokClass, 0)
 		for _, em := range cmd.Emits {
 			mods := uint32(0)
@@ -200,6 +206,7 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 	}
 	for _, fl := range sc.Flows {
 		c.emitQualified(&fl.Command, semTokFunction, 0)
+		c.emitSpan(fl.Actor.Span, semTokType, 0)
 		for i := range fl.Reaches {
 			ev := &fl.Reaches[i]
 			mods := uint32(0)

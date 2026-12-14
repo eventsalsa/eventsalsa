@@ -5,6 +5,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +51,7 @@ type testApp struct {
 	pubsub      *gochannel.GoChannel
 	router      *message.Router
 	server      *httptest.Server
+	auth        *apphttp.TokenAuthority
 	stopDaemons context.CancelFunc
 	daemonErrCh chan error
 }
@@ -85,7 +87,10 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 	if err != nil {
 		return nil, fmt.Errorf("new order adapter: %w", err)
 	}
-	orderingCmds, err := bootstrap.NewOrderingCommandBus(orderAdapter, trace.CommandMiddleware(rec, "ordering"))
+	orderingCmds, err := bootstrap.NewOrderingCommandBus(
+		orderAdapter,
+		trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(apphttp.ActorFromContext)),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("new ordering command bus: %w", err)
 	}
@@ -149,7 +154,16 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 		return nil, waitErr
 	}
 
-	srv := httptest.NewServer(withTestFlowHeader(apphttp.NewHandler(orderingCmds, orderingQs)))
+	secret := make([]byte, 32)
+	if _, randErr := rand.Read(secret); randErr != nil {
+		return nil, fmt.Errorf("generate auth secret: %w", randErr)
+	}
+	auth, err := apphttp.NewTokenAuthority(secret)
+	if err != nil {
+		return nil, fmt.Errorf("new token authority: %w", err)
+	}
+
+	srv := httptest.NewServer(withTestFlowHeader(apphttp.NewHandler(orderingCmds, orderingQs, auth)))
 	cleanupPool = false
 	cleanupBroker = false
 
@@ -158,6 +172,7 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 		pubsub:      pubsub,
 		router:      router,
 		server:      srv,
+		auth:        auth,
 		stopDaemons: stopDaemons,
 		daemonErrCh: errCh,
 	}, nil
@@ -293,28 +308,54 @@ func drainRelays(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 type orderClient struct {
-	t       *testing.T
-	http    *http.Client
-	baseURL string
-	flowKey string
+	t           *testing.T
+	http        *http.Client
+	baseURL     string
+	flowKey     string
+	bearerToken string
 }
 
-func newOrderClient(t *testing.T, flowKey string) *orderClient {
+func newOrderClient(t *testing.T, flowKey, role string) *orderClient {
 	t.Helper()
+	var token string
+	if role != "" {
+		var err error
+		token, err = suiteApp.auth.Issue("test-"+strings.ToLower(role), role)
+		if err != nil {
+			t.Fatalf("issue token for role %q: %v", role, err)
+		}
+	}
 	return &orderClient{
-		t:       t,
-		http:    suiteApp.server.Client(),
-		baseURL: suiteApp.server.URL,
-		flowKey: flowKey,
+		t:           t,
+		http:        suiteApp.server.Client(),
+		baseURL:     suiteApp.server.URL,
+		flowKey:     flowKey,
+		bearerToken: token,
 	}
 }
 
-func (c *orderClient) CreateOrder(orderID, customerID string) {
+func (c *orderClient) asRole(role string) *orderClient {
+	c.t.Helper()
+	return newOrderClient(c.t, c.flowKey, role)
+}
+
+func (c *orderClient) withToken(token string) *orderClient {
+	cp := *c
+	cp.bearerToken = token
+	return &cp
+}
+
+func (c *orderClient) CreateOrderExpectStatus(orderID, customerID string, wantStatus int) {
 	c.t.Helper()
 	c.doJSON(http.MethodPost, "/orders", map[string]any{
 		"orderId":    orderID,
 		"customerId": customerID,
-	}, http.StatusCreated)
+	}, wantStatus)
+}
+
+func (c *orderClient) CreateOrder(orderID, customerID string) {
+	c.t.Helper()
+	c.CreateOrderExpectStatus(orderID, customerID, http.StatusCreated)
 }
 
 func (c *orderClient) AddOrderItem(orderID, sku string, unitCents, quantity int64) {
@@ -392,7 +433,7 @@ func (c *orderClient) doJSON(method, path string, body any, wantStatus int) []by
 	return raw
 }
 
-func (c *orderClient) tryRequest(ctx context.Context, method, path string, body any) (int, []byte) {
+func (c *orderClient) tryRequest(ctx context.Context, method, path string, body any) (statusCode int, respBody []byte) {
 	c.t.Helper()
 
 	var payload []byte
@@ -410,6 +451,9 @@ func (c *orderClient) tryRequest(ctx context.Context, method, path string, body 
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearerToken)
 	}
 	if c.flowKey != "" {
 		req.Header.Set(headerTestFlow, c.flowKey)

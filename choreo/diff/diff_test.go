@@ -151,3 +151,54 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 		t.Fatalf("reloaded RemovedContracts = %d, want 1", loaded.Summary.RemovedContracts)
 	}
 }
+
+func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
+	t.Parallel()
+
+	makeSnap := func(actor string) *choreo.Snapshot {
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{
+				ID:            "cmd-1",
+				TraceID:       "t1",
+				FlowKey:       "cancel",
+				Actor:         actor,
+				BC:            "ordering",
+				Kind:          choreo.KindCommand,
+				Name:          "CancelOrder",
+				PublicCommand: true,
+			},
+			{
+				ID:       "evt-1",
+				ParentID: "cmd-1",
+				TraceID:  "t1",
+				FlowKey:  "cancel",
+				BC:       "ordering",
+				Kind:     choreo.KindEvent,
+				Name:     "OrderCanceled",
+			},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		return snap
+	}
+
+	d, err := diff.Compare(makeSnap("Customer"), makeSnap("SupportAgent"))
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 || d.Summary.ChangedNodes != 1 || d.Summary.TouchedFlows != 1 {
+		t.Fatalf("expected surgical 1-node actor change, got summary %+v", d.Summary)
+	}
+	var matched bool
+	for _, n := range d.Nodes {
+		if n.Name == "CancelOrder" && n.Status == diff.StatusChanged &&
+			len(n.ChangedFields) == 1 && n.ChangedFields[0].Field == "actor" &&
+			n.ChangedFields[0].Before == "Customer" && n.ChangedFields[0].After == "SupportAgent" {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatalf("missing expected actor FieldChange in %+v", d.Nodes)
+	}
+}

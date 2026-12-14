@@ -134,11 +134,11 @@ func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow) {
 		targets["contract:"+p.ID] = true
 	}
 
-	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, true, fl.Outcome, targets, 0)
+	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, true, fl.Outcome, targets, 0)
 }
 
 func (c *compiler) expandCommand(
-	traceID, flowKey, parentID, bc, cmdName string,
+	traceID, flowKey, parentID, bc, cmdName, flowActor string,
 	isPublic bool,
 	outcome choreo.Outcome,
 	targets map[string]bool,
@@ -152,16 +152,35 @@ func (c *compiler) expandCommand(
 		return
 	}
 
+	var singleActor string
+	var multiActors []string
+	if isPublic {
+		switch {
+		case flowActor != "":
+			singleActor = flowActor
+		case len(cmd.Actors) == 1:
+			singleActor = cmd.Actors[0].Name
+		case len(cmd.Actors) > 1:
+			names := make([]string, len(cmd.Actors))
+			for i, a := range cmd.Actors {
+				names[i] = a.Name
+			}
+			multiActors = choreo.NormalizeActors(names...)
+		}
+	}
+
 	cmdID := c.nextStepID()
 	node := choreo.RawNode{
 		ID:            cmdID,
 		ParentID:      parentID,
 		TraceID:       traceID,
 		FlowKey:       flowKey,
+		Actor:         singleActor,
 		BC:            bc,
 		Kind:          choreo.KindCommand,
 		Name:          cmd.Name,
 		Outcome:       outcome,
+		Actors:        multiActors,
 		PublicCommand: isPublic,
 	}
 	if outcome == choreo.OutcomeRejected && len(cmd.Rejects) > 0 {
@@ -344,7 +363,7 @@ func (c *compiler) expandReaction(
 			Outcome:  choreo.OutcomeSucceeded,
 		})
 		for _, disp := range pol.Dispatches {
-			c.expandCommand(traceID, flowKey, polID, bc, disp.Name, false, choreo.OutcomeSucceeded, targets, depth+1)
+			c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
 		}
 	}
 }
@@ -429,7 +448,7 @@ func (c *compiler) expandPublish(
 		})
 
 		for _, disp := range sub.rule.Dispatches {
-			c.expandCommand(traceID, flowKey, polID, sub.bc, disp.Name, false, choreo.OutcomeSucceeded, targets, depth+1)
+			c.expandCommand(traceID, flowKey, polID, sub.bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
 		}
 	}
 }

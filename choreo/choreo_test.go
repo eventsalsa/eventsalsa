@@ -338,3 +338,49 @@ func TestRecorder_MultiProcessRawDirRoundTrip(t *testing.T) {
 		t.Fatalf("loaded nodes = %d, want 3", len(loaded.Nodes))
 	}
 }
+
+func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
+	t.Parallel()
+
+	compileWithActor := func(actor string) *choreo.Snapshot {
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{
+				ID:            "cmd-1",
+				TraceID:       "t1",
+				FlowKey:       "cancel",
+				Actor:         actor,
+				BC:            "ordering",
+				Kind:          choreo.KindCommand,
+				Name:          "CancelOrder",
+				PublicCommand: true,
+			},
+			{
+				ID:       "evt-1",
+				ParentID: "cmd-1",
+				TraceID:  "t1",
+				FlowKey:  "cancel",
+				BC:       "ordering",
+				Kind:     choreo.KindEvent,
+				Name:     "OrderCanceled",
+			},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize(%q): %v", actor, err)
+		}
+		return snap
+	}
+
+	cust := compileWithActor(" Customer ")
+	agent := compileWithActor("SupportAgent")
+
+	if cust.Nodes[0].ID != agent.Nodes[0].ID || cust.Nodes[1].ID != agent.Nodes[1].ID {
+		t.Fatalf("actor edit churned canonical IDs: cust=%v agent=%v", cust.Nodes, agent.Nodes)
+	}
+	if len(cust.Flows) != 1 || cust.Flows[0].Actor != "Customer" {
+		t.Fatalf("expected actor propagated on Flow, got %+v", cust.Flows)
+	}
+	eff := (&choreo.Node{Actor: "SupportAgent", Actors: []string{"Customer", "SupportAgent"}}).EffectiveActors()
+	if len(eff) != 2 || eff[0] != "Customer" || eff[1] != "SupportAgent" {
+		t.Fatalf("EffectiveActors() = %v, want [Customer SupportAgent]", eff)
+	}
+}

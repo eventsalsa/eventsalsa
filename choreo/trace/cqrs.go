@@ -12,9 +12,10 @@ import (
 )
 
 type commandConfig struct {
-	namer         func(any) string
-	rejectionFunc func(error) bool
-	forcePublic   bool
+	namer          func(any) string
+	rejectionFunc  func(error) bool
+	actorExtractor func(context.Context) string
+	forcePublic    bool
 }
 
 // CommandOption configures CommandMiddleware.
@@ -45,6 +46,17 @@ func WithRejectionClassifier(fn func(error) bool) CommandOption {
 	}
 }
 
+// WithActorExtractor registers an edge-context extractor populating Step.Actor ONLY for
+// root public commands (where active causal state has no parent step). Automated downstream
+// policy commands remain actor-less.
+func WithActorExtractor(fn func(context.Context) string) CommandOption {
+	return func(cfg *commandConfig) {
+		if fn != nil {
+			cfg.actorExtractor = fn
+		}
+	}
+}
+
 // CommandMiddleware returns a command.Middleware recording each command execution into rec
 // under bounded context bc. Mount it immediately inside command.ObservabilityMiddleware and
 // outside RetryMiddleware so Obs.CommandID links cleanly to appended events.
@@ -65,60 +77,70 @@ func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) c
 	bcHandle := rec.BoundedContext(bc)
 	return func(next command.UntypedFunc) command.UntypedFunc {
 		return func(ctx context.Context, cmd any) error {
-			resolvedCtx := resolveContextForCommand(ctx, rec)
-			obs, _ := cqrs.ObservabilityFromContext(resolvedCtx)
-			state, hasState := choreo.TraceStateFromContext(resolvedCtx)
-
-			stepID := uuid.New().String()
-			traceID := state.TraceID
-			if traceID == "" {
-				traceID = obs.TraceID
-			}
-			if traceID == "" {
-				traceID = uuid.New().String()
-			}
-			flowKey := state.FlowKey
-
-			if obs.CommandID != "" {
-				rec.BindCorrelation(cmdKey(obs.CommandID), stepID)
-				rec.BindTraceState(cmdKey(obs.CommandID), choreo.TraceState{
-					TraceID:       traceID,
-					CurrentStepID: stepID,
-					FlowKey:       flowKey,
-				})
-			}
-
-			var meta map[string]any
-			if obs.CommandID != "" {
-				meta = map[string]any{"commandId": obs.CommandID}
-			}
-
-			step := &choreo.Step{
-				StepID:        stepID,
-				Kind:          choreo.KindCommand,
-				Name:          cfg.namer(cmd),
-				FlowKey:       flowKey,
-				PublicCommand: cfg.forcePublic,
-				Metadata:      meta,
-			}
-			if !hasState || state.TraceID == "" {
-				resolvedCtx = choreo.WithTraceState(resolvedCtx, choreo.TraceState{
-					TraceID:       traceID,
-					CurrentStepID: state.CurrentStepID,
-					FlowKey:       flowKey,
-				})
-			}
-
-			err := bcHandle.RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
+			resolvedCtx, step := buildCommandStep(ctx, rec, cfg, cmd)
+			return bcHandle.RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
 				execErr := next(stepCtx, cmd)
-				if execErr != nil && cfg.rejectionFunc != nil && cfg.rejectionFunc(execErr) && state.CurrentStepID != "" {
-					rec.MarkChildRejected(state.CurrentStepID)
+				if execErr != nil && cfg.rejectionFunc != nil && cfg.rejectionFunc(execErr) {
+					if parentState, ok := choreo.TraceStateFromContext(resolvedCtx); ok && parentState.CurrentStepID != "" {
+						rec.MarkChildRejected(parentState.CurrentStepID)
+					}
 				}
 				return execErr
 			})
-			return err
 		}
 	}
+}
+
+func buildCommandStep(
+	ctx context.Context,
+	rec *choreo.Recorder,
+	cfg commandConfig,
+	cmd any,
+) (context.Context, *choreo.Step) {
+	resolvedCtx := resolveContextForCommand(ctx, rec)
+	obs, _ := cqrs.ObservabilityFromContext(resolvedCtx)
+	state, hasState := choreo.TraceStateFromContext(resolvedCtx)
+
+	stepID := uuid.New().String()
+	traceID := firstNonEmpty(state.TraceID, obs.TraceID, uuid.New().String())
+	flowKey := state.FlowKey
+
+	if obs.CommandID != "" {
+		rec.BindCorrelation(cmdKey(obs.CommandID), stepID)
+		rec.BindTraceState(cmdKey(obs.CommandID), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: stepID,
+			FlowKey:       flowKey,
+		})
+	}
+
+	var meta map[string]any
+	if obs.CommandID != "" {
+		meta = map[string]any{"commandId": obs.CommandID}
+	}
+
+	var actor string
+	if cfg.actorExtractor != nil && state.CurrentStepID == "" {
+		actor = strings.TrimSpace(cfg.actorExtractor(resolvedCtx))
+	}
+
+	step := &choreo.Step{
+		StepID:        stepID,
+		Kind:          choreo.KindCommand,
+		Name:          cfg.namer(cmd),
+		FlowKey:       flowKey,
+		Actor:         actor,
+		PublicCommand: cfg.forcePublic,
+		Metadata:      meta,
+	}
+	if !hasState || state.TraceID == "" {
+		resolvedCtx = choreo.WithTraceState(resolvedCtx, choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: state.CurrentStepID,
+			FlowKey:       flowKey,
+		})
+	}
+	return resolvedCtx, step
 }
 
 func defaultCommandName(cmd any) string {

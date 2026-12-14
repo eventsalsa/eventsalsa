@@ -287,3 +287,115 @@ context c {
 		})
 	}
 }
+
+func TestActors_ParseFormatCompileAndVerify(t *testing.T) {
+	t.Parallel()
+
+	src := `// Domain roles
+actor Customer
+actor SupportAgent
+
+context ordering {
+  event OrderPlaced v1
+  event OrderCanceled v1
+
+  command PlaceOrder public by Customer {
+    emits OrderPlaced
+  }
+
+  command CancelOrder public by Customer, SupportAgent {
+    emits OrderCanceled
+  }
+}
+
+scenario "customer-place" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+}
+
+scenario "agent-cancel" {
+  flow ordering.CancelOrder by SupportAgent -> succeeded {
+    reaches ordering.OrderCanceled
+  }
+}
+`
+
+	first, err := spec.FormatSource("actors.choreo", []byte(src))
+	if err != nil {
+		t.Fatalf("FormatSource first pass: %v", err)
+	}
+	second, err := spec.FormatSource("actors.choreo", first)
+	if err != nil {
+		t.Fatalf("FormatSource second pass: %v", err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("FormatSource with actors not idempotent:\n%s\n---\n%s", first, second)
+	}
+	if !strings.Contains(string(first), "command CancelOrder public by Customer, SupportAgent") {
+		t.Fatalf("formatted output dropped command actors:\n%s", first)
+	}
+
+	f, diags := spec.ParseFile("actors.choreo", first)
+	if len(diags) > 0 {
+		t.Fatalf("unexpected parse diags: %+v", diags)
+	}
+	ws := spec.MergeFiles("", f)
+
+	compiled, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+	report, err := spec.Verify(ws, compiled, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify compiled: %v", err)
+	}
+	if !report.OK {
+		t.Fatalf("expected compiled snapshot to conform cleanly, got %+v", report.Mismatches)
+	}
+
+	// Missing live actor (simulating bypassed edge auth) must fail Verify.
+	missingActorSnap := *compiled
+	missingActorSnap.Nodes = append([]choreo.Node(nil), compiled.Nodes...)
+	missingActorSnap.Flows = append([]choreo.Flow(nil), compiled.Flows...)
+	for i := range missingActorSnap.Nodes {
+		if missingActorSnap.Nodes[i].Name == "PlaceOrder" {
+			missingActorSnap.Nodes[i].Actor = ""
+			missingActorSnap.Nodes[i].Actors = nil
+		}
+	}
+	for i := range missingActorSnap.Flows {
+		if missingActorSnap.Flows[i].Name == "PlaceOrder" {
+			missingActorSnap.Flows[i].Actor = ""
+		}
+	}
+	badReport, err := spec.Verify(ws, &missingActorSnap, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify missing actor: %v", err)
+	}
+	if badReport.OK {
+		t.Fatal("expected Verify failure when required command actor is missing")
+	}
+
+	// Wrong actor must fail both actor-mismatch and scenario-mismatch.
+	wrongActorSnap := *compiled
+	wrongActorSnap.Nodes = append([]choreo.Node(nil), compiled.Nodes...)
+	wrongActorSnap.Flows = append([]choreo.Flow(nil), compiled.Flows...)
+	for i := range wrongActorSnap.Nodes {
+		if wrongActorSnap.Nodes[i].Name == "PlaceOrder" {
+			wrongActorSnap.Nodes[i].Actor = "SupportAgent"
+		}
+	}
+	for i := range wrongActorSnap.Flows {
+		if wrongActorSnap.Flows[i].Name == "PlaceOrder" {
+			wrongActorSnap.Flows[i].Actor = "SupportAgent"
+		}
+	}
+	wrongReport, err := spec.Verify(ws, &wrongActorSnap, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify wrong actor: %v", err)
+	}
+	if wrongReport.OK {
+		t.Fatal("expected Verify failure for undeclared/mismatched actor")
+	}
+}

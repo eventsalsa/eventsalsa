@@ -113,6 +113,10 @@
     background: rgba(59, 130, 246, 0.22);
     color: #bfdbfe;
   }
+  :where(button, select):focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
   input.search-input {
     width: 240px;
     outline: none;
@@ -312,6 +316,34 @@
     display: flex;
     gap: 8px;
   }
+  .flow-actor-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .actor-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .actor-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #fde047;
+    border: 1px solid #ca8a04;
+    color: #422006;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.4;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    max-width: 100%;
+    word-break: break-word;
+  }
   .canvas-wrap {
     position: relative;
     min-width: 0;
@@ -434,7 +466,7 @@
       <p id="subtitle">{{.Subtitle}}</p>
     </div>
     <div class="controls">
-      <input id="search-box" class="search-input" type="search" placeholder="Search commands, events, BCs..." />
+      <input id="search-box" class="search-input" type="search" placeholder="Search commands, actors, events, BCs..." />
       <button id="toggleDir" type="button">Direction: TB</button>
       <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
       <button id="fitBtn" type="button">Fit View</button>
@@ -445,6 +477,7 @@
 
   <div id="legend-bar" class="legend">
     <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>Intent / Command</button>
+    <button id="toggleActorStickies" type="button" class="legend-item" data-legend-kind="actor-sticky" aria-pressed="true" title="Toggle Actor Stickies on Commands"><svg width="16" height="14" viewBox="0 0 18 16" aria-hidden="true" style="flex-shrink:0"><rect x="1" y="1" width="16" height="14" rx="2.5" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/><circle cx="9" cy="6" r="2.1" fill="#422006"/><path d="M4.8 12.6 C5.2 10 6.8 9.2 9 9.2 C11.2 9.2 12.8 10 13.2 12.6 Z" fill="#422006"/></svg>Actor</button>
     <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>Domain Event / Fact</button>
     <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy / Reactor</button>
     <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Models / Projections"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projection</button>
@@ -523,6 +556,7 @@
 
   const visibleKinds = {
     command: true,
+    "actor-sticky": true,
     event: true,
     policy: true,
     projection: true,
@@ -551,7 +585,97 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function escapeXml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function getActors(n) {
+    if (!n) return [];
+    const seen = new Set();
+    const add = (val) => {
+      if (typeof val !== "string") return;
+      const trimmed = val.trim();
+      if (trimmed) seen.add(trimmed);
+    };
+    if (Array.isArray(n.actors)) {
+      for (const a of n.actors) add(a);
+    }
+    add(n.actor);
+    return Array.from(seen).sort();
+  }
+
+  const ACTOR_PILL_ICON = '<svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0"><circle cx="8" cy="5" r="2.8" fill="currentColor"/><path d="M2.8 14 C3.4 10.2 5.4 9 8 9 C10.6 9 12.6 10.2 13.2 14 Z" fill="currentColor"/></svg>';
+
+  function renderActorPillsHtml(actors) {
+    if (!Array.isArray(actors) || actors.length === 0) return "";
+    return '<span class="actor-pills">' +
+      actors.map((a) => '<span class="actor-pill">' + ACTOR_PILL_ICON + escapeHtml(a) + '</span>').join("") +
+      '</span>';
+  }
+
+  const actorStickyIconCache = new Map();
+
+  function estimateStickyTextWidthPx(text) {
+    let w = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if ("ilIjft.,:|!1 ".includes(ch)) w += 4.2;
+      else if ("MWOQmw@#%&".includes(ch)) w += 8.8;
+      else if (ch >= "A" && ch <= "Z") w += 7.4;
+      else w += 6.4;
+    }
+    return w;
+  }
+
+  function buildActorStickyIcon(actors) {
+    const list = Array.from(new Set(
+      (Array.isArray(actors) ? actors : [])
+        .map((a) => (typeof a === "string" ? a.trim() : ""))
+        .filter(Boolean)
+    )).sort();
+    if (list.length === 0) return "";
+    const cacheKey = list.join("\u0000");
+    if (actorStickyIconCache.has(cacheKey)) {
+      return actorStickyIconCache.get(cacheKey);
+    }
+
+    const MAX_CHARS = 30;
+    const MAX_TEXT_PX = 152;
+    let label = list.join(", ");
+    if (label.length > MAX_CHARS) {
+      label = label.slice(0, MAX_CHARS - 1).trimEnd() + "\u2026";
+    }
+    if (estimateStickyTextWidthPx(label) * 0.94 > MAX_TEXT_PX) {
+      let raw = label.endsWith("\u2026") ? label.slice(0, -1) : label;
+      while (raw.length > 1 && estimateStickyTextWidthPx(raw + "\u2026") * 0.94 > MAX_TEXT_PX) {
+        raw = raw.slice(0, -1);
+      }
+      label = raw.trimEnd() + "\u2026";
+    }
+
+    const textPx = estimateStickyTextWidthPx(label) * 0.94;
+    const width = Math.min(182, Math.max(68, Math.ceil(21 + textPx + 10)));
+    const height = 25;
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' +
+      '<defs><clipPath id="clip"><rect x="20" y="2" width="' + (width - 26) + '" height="21"/></clipPath></defs>' +
+      '<rect x="1" y="1" width="' + (width - 2) + '" height="' + (height - 2) + '" rx="4" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>' +
+      '<circle cx="11" cy="9" r="2.4" fill="#422006"/>' +
+      '<path d="M6.5 18.5 C7 15 8.7 13.8 11 13.8 C13.3 13.8 15 15 15.5 18.5 Z" fill="#422006"/>' +
+      '<text x="20" y="16.5" clip-path="url(#clip)" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="10.5" font-weight="700" fill="#422006">' + escapeXml(label) + '</text>' +
+      '</svg>';
+    const uri = "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+    actorStickyIconCache.set(cacheKey, uri);
+    return uri;
   }
 
   function formatBcLabel(bc) {
@@ -698,6 +822,11 @@
       const archParent = parentRaw && !(f && first.id === f.anchorNodeId) ? archIdForNode(parentRaw) : "";
 
       const flowKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
+      const actorSet = new Set();
+      for (const x of list) {
+        for (const a of getActors(x)) actorSet.add(a);
+      }
+      const actors = Array.from(actorSet).sort();
       const rejectionErrors = Array.from(new Set(list.map((x) => x.error).filter(Boolean)));
       const allRejected = list.every((x) => x.outcome === "rejected");
       const anyRejected = list.some((x) => x.outcome === "rejected");
@@ -730,6 +859,8 @@
         id: aid,
         parentId: archParent,
         traceId: rootKey,
+        actor: actors.length === 1 ? actors[0] : "",
+        actors: actors,
         flowKey: flowKeys.length <= 1 ? (flowKeys[0] || first.flowKey || "") : (flowKeys.length + " scenarios (" + flowKeys.join(", ") + ")"),
         outcome: allRejected ? "rejected" : "succeeded",
         hasRejectedBranch: !allRejected && anyRejected,
@@ -793,13 +924,25 @@
       const allRem = removed > 0 && added === 0 && changed === 0 && unchanged === 0;
       const flowStatus = (added + removed + changed === 0) ? "unchanged" : (allAdd ? "added" : (allRem ? "removed" : "changed"));
       const anchorRaw = rawById.get(first.anchorNodeId);
+      const anchorNodeId = anchorRaw ? archIdForNode(anchorRaw) : (fNodes[0] ? fNodes[0].id : first.anchorNodeId);
+      const anchorGrouped = nodes.find((n) => n.id === anchorNodeId);
+      const flowActorSet = new Set();
+      for (const x of list) {
+        for (const a of getActors(x)) flowActorSet.add(a);
+      }
+      if (anchorGrouped) {
+        for (const a of getActors(anchorGrouped)) flowActorSet.add(a);
+      }
+      const flowActors = Array.from(flowActorSet).sort();
       const allRej = list.every((x) => x.outcome === "rejected");
       const anyRej = list.some((x) => x.outcome === "rejected");
       const scenarioKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
       return {
         ...first,
         traceId: rk,
-        anchorNodeId: anchorRaw ? archIdForNode(anchorRaw) : (fNodes[0] ? fNodes[0].id : first.anchorNodeId),
+        anchorNodeId: anchorNodeId,
+        actor: flowActors.length === 1 ? flowActors[0] : "",
+        actors: flowActors,
         flowKey: scenarioKeys.length <= 1 ? (scenarioKeys[0] || first.bc) : (list.length + " test runs"),
         outcome: allRej ? "rejected" : "succeeded",
         hasRejectedBranch: !allRej && anyRej,
@@ -853,9 +996,12 @@
           }
         }
       }
+      const flowActors = getActors(f);
+      const actors = flowActors.length > 0 ? flowActors : getActors(anchor);
       return {
         flow: f,
         anchor: anchor,
+        actors: actors,
         bcs: bcs.length > 0 ? bcs : [f.bc],
         stepCount: steps
       };
@@ -876,6 +1022,9 @@
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
       const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
+      const actorRow = m.actors.length > 0
+        ? '<div class="flow-actor-row">' + renderActorPillsHtml(m.actors) + '</div>'
+        : "";
 
       if (isDiff) {
         html +=
@@ -884,6 +1033,7 @@
           '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
           '<span class="diff-pill diff-' + escapeHtml(f.status || "unchanged") + '">' + escapeHtml(f.status || "unchanged") + '</span>' +
           '</div>' +
+          actorRow +
           '<div class="flow-counts"><span>+' + (f.added || 0) + '</span><span>~' + (f.changed || 0) + '</span><span>-' + (f.removed || 0) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
           '</button>';
       } else {
@@ -897,6 +1047,7 @@
           '<span class="flow-name"><span class="' + dotClass + '"></span>' + escapeHtml(f.name) + '</span>' +
           rightTag +
           '</div>' +
+          actorRow +
           '<div class="flow-meta"><span>' + escapeHtml(m.bcs.join(" -> ")) + '</span><span>' + escapeHtml(f.flowKey || f.bc) + '</span></div>' +
           '</button>';
       }
@@ -1023,10 +1174,15 @@
         }
       }
       if (n.bc) activeBcs.add(n.bc);
+      const nodeActors = getActors(n);
+      const actorStickyIcon = (n.kind === "command" && nodeActors.length > 0)
+        ? buildActorStickyIcon(nodeActors)
+        : "";
       const matches = !searchLower ||
         (n.name || "").toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
-        getContract(n).toLowerCase().includes(searchLower);
+        getContract(n).toLowerCase().includes(searchLower) ||
+        nodeActors.some((a) => a.toLowerCase().includes(searchLower));
 
       elements.push({
         group: "nodes",
@@ -1039,6 +1195,7 @@
           rawKind: n.kind,
           bc: n.bc,
           traceId: n.traceId,
+          actorStickyIcon: actorStickyIcon,
           outcome: n.outcome || "succeeded",
           diffStatus: n.status || "unchanged",
           raw: n
@@ -1129,9 +1286,23 @@
           "width": "165px",
           "height": "54px",
           "padding": "8px",
+          "background-image": "none",
+          "bounds-expansion": "0px",
           "z-index": 10
         }
       },
+      ...(visibleKinds["actor-sticky"] ? [{
+        selector: 'node[visualKind = "command"][?actorStickyIcon]',
+        style: {
+          "background-image": "data(actorStickyIcon)",
+          "background-fit": "none",
+          "background-clip": "none",
+          "background-image-containment": "over",
+          "background-position-x": "6px",
+          "background-position-y": "-20px",
+          "bounds-expansion": "22px 0px 0px 0px"
+        }
+      }] : []),
       {
         selector: 'node[visualKind = "event"]',
         style: {
@@ -1974,6 +2145,10 @@
     html += '</div><div class="kv">';
     html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
     html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    const nodeActors = getActors(raw);
+    if (nodeActors.length > 0) {
+      html += '<div class="k">' + (nodeActors.length > 1 ? "Actors" : "Actor") + '</div><div class="v">' + renderActorPillsHtml(nodeActors) + '</div>';
+    }
     if (raw.flowKey) html += '<div class="k">Flow Key</div><div class="v">' + escapeHtml(raw.flowKey) + '</div>';
     if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
@@ -2057,7 +2232,12 @@
       const kind = btn.getAttribute("data-legend-kind");
       visibleKinds[kind] = !visibleKinds[kind];
       syncLegendStates();
-      renderGraph();
+      if (kind === "actor-sticky" && cy) {
+        cy.style(getStyle());
+        cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
+      } else {
+        renderGraph();
+      }
     });
   });
 

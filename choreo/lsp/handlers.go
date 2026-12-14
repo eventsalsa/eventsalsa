@@ -350,6 +350,8 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 		return completePolicies(ws, curCtx)
 	case hasLineKeyword(prefix, "aggregate"):
 		return completeAggregates(ws, curCtx)
+	case hasLineKeyword(prefix, "by"):
+		return completeActors(ws)
 	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "), hasLineKeyword(prefix, "reaches"):
 		return completeEvents(ws, curCtx, inScenario || hasLineKeyword(prefix, "reaches"))
 	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "flow "):
@@ -471,6 +473,27 @@ func completePolicies(ws *spec.Workspace, curCtx string) []CompletionItem {
 	return items
 }
 
+func completeActors(ws *spec.Workspace) []CompletionItem {
+	if ws == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(ws.Actors))
+	items := make([]CompletionItem, 0, len(ws.Actors))
+	for _, act := range ws.Actors {
+		if seen[act.Name] {
+			continue
+		}
+		seen[act.Name] = true
+		items = append(items, CompletionItem{
+			Label:  act.Name,
+			Detail: "actor",
+			Kind:   compKindClass,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
 func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 	if ws == nil || curCtx == "" || ws.Contexts[curCtx] == nil {
 		return nil
@@ -490,8 +513,8 @@ func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 
 func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
-		"context", "aggregate", "projection", "contract", "event", "command",
-		"on", "policy", "scenario", "flow", "public", "frozen", "deprecated",
+		"actor", "context", "aggregate", "projection", "contract", "event", "command",
+		"on", "policy", "scenario", "flow", "public", "by", "frozen", "deprecated",
 		"upcasts", "snapshot", "every", "partition", "crypto_shred", "table",
 		"delivery", "inline", "async", "operation", "name", "rejects", "emits",
 		"projects", "publishes", "triggers", "dispatches", "via", "reaches",

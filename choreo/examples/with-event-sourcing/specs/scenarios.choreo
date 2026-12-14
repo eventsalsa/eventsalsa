@@ -1,33 +1,46 @@
 // Cross-context behavioral scenarios verified against live choreography-trace.json.
 scenario "happy-order" {
-  flow ordering.CreateOrder -> succeeded {
+  flow ordering.CreateOrder by Customer -> succeeded {
     reaches ordering.OrderCreated
   }
-  flow ordering.AddOrderItem -> succeeded {
+  flow ordering.AddOrderItem by Customer -> succeeded {
     reaches ordering.OrderItemAdded
   }
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced, payments.PaymentCaptured, ordering.OrderConfirmed, ordering.FulfillmentRequested
+    publishes ordering.integration.fulfillment_requested.v1
+  }
+}
+
+scenario "agent-assisted-order" {
+  flow ordering.CreateOrder by Customer -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.AddOrderItem by Customer -> succeeded {
+    reaches ordering.OrderItemAdded
+  }
+  flow ordering.PlaceOrder by SupportAgent -> succeeded {
     reaches ordering.OrderPlaced, payments.PaymentCaptured, ordering.OrderConfirmed, ordering.FulfillmentRequested
     publishes ordering.integration.fulfillment_requested.v1
   }
 }
 
 scenario "declined-payment" {
-  flow ordering.CreateOrder -> succeeded {
+  flow ordering.CreateOrder by Customer -> succeeded {
     reaches ordering.OrderCreated
   }
-  flow ordering.AddOrderItem -> succeeded {
+  flow ordering.AddOrderItem by Customer -> succeeded {
     reaches ordering.OrderItemAdded
   }
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced, payments.PaymentDeclined, ordering.OrderCanceled
     publishes ordering.integration.order_canceled.v1
   }
 }
 
 scenario "empty-order-rejected" {
-  flow ordering.CreateOrder -> succeeded {
+  flow ordering.CreateOrder by Customer -> succeeded {
     reaches ordering.OrderCreated
   }
-  flow ordering.PlaceOrder -> rejected
+  flow ordering.PlaceOrder by Customer -> rejected
 }

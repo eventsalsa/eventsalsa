@@ -305,3 +305,113 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 		Operation: "update",
 	})
 }
+
+func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
+	t.Parallel()
+
+	type actorCtxKey struct{}
+	withActor := func(ctx context.Context, role string) context.Context {
+		return context.WithValue(ctx, actorCtxKey{}, role)
+	}
+	actorFrom := func(ctx context.Context) string {
+		role, ok := ctx.Value(actorCtxKey{}).(string)
+		if !ok {
+			return ""
+		}
+		return role
+	}
+
+	type internalCmd struct{ OrderID string }
+
+	rec := choreo.NewRecorder()
+	rawStore := &fakeEventStore{}
+	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
+
+	orderingBus, err := command.NewBus(
+		command.WithPassthroughErrors(),
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFrom)),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus ordering: %v", err)
+	}
+	paymentsBus, err := command.NewBus(
+		command.WithPassthroughErrors(),
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "payments", trace.WithActorExtractor(actorFrom)),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus payments: %v", err)
+	}
+
+	var reactorDispatched bool
+	command.MustRegister(paymentsBus, command.Func[internalCmd](func(_ context.Context, _ internalCmd) error {
+		reactorDispatched = true
+		return nil
+	}))
+	reactor := trace.WrapReactor(rec, "payments", &stubReact{
+		fn: func(ctx context.Context, pe store.PersistedEvent) error {
+			// Even if the consumer context still carried an actor value, downstream
+			// policy commands have a causal parent step and MUST stay actor-less.
+			return paymentsBus.Dispatch(cqrspostgres.ContextWithEventCausation(withActor(ctx, "Customer"), pe), internalCmd{OrderID: pe.StreamID})
+		},
+	})
+
+	command.MustRegister(orderingBus, command.Func[placeOrderCmd](func(ctx context.Context, cmd placeOrderCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		res, appendErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{
+			{
+				StreamType:   "Order",
+				StreamID:     cmd.OrderID,
+				EventID:      uuid.New(),
+				EventType:    "OrderPlaced",
+				EventVersion: 1,
+				Payload:      []byte(`{}`),
+				TraceID:      store.NullString{String: obs.TraceID, Valid: true},
+				CausationID:  store.NullString{String: obs.CommandID, Valid: true},
+			},
+		})
+		if appendErr != nil {
+			return appendErr
+		}
+		return reactor.React(ctx, res.Events[0])
+	}))
+
+	rootCtx := withActor(choreo.WithFlowKey(context.Background(), "actor-root"), " Customer ")
+	if dispErr := orderingBus.Dispatch(rootCtx, placeOrderCmd{OrderID: "ord-99"}); dispErr != nil {
+		t.Fatalf("Dispatch: %v", dispErr)
+	}
+	if !reactorDispatched {
+		t.Fatal("expected downstream internal command to execute")
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	var foundRoot, foundChild bool
+	for _, n := range snap.Nodes {
+		if n.Name == "placeOrderCmd" {
+			foundRoot = true
+			if n.Actor != "Customer" || !n.PublicCommand {
+				t.Fatalf("root command node = %+v, want Actor=Customer PublicCommand=true", n)
+			}
+		}
+		if n.Name == "internalCmd" {
+			foundChild = true
+			if n.Actor != "" || n.PublicCommand {
+				t.Fatalf("downstream internal command MUST remain actor-less and non-public, got %+v", n)
+			}
+		}
+	}
+	if !foundRoot || !foundChild {
+		t.Fatalf("missing expected nodes: root=%v child=%v", foundRoot, foundChild)
+	}
+	if len(snap.Flows) != 1 || snap.Flows[0].Actor != "Customer" {
+		t.Fatalf("expected Flow.Actor=Customer, got %+v", snap.Flows)
+	}
+}

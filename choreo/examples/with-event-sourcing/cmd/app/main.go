@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +38,20 @@ func run(ctx context.Context) (retErr error) {
 		}
 	}()
 
-	srv := httptest.NewServer(apphttp.NewHandler(app.OrderingCommands, app.OrderingQueries))
+	secret := make([]byte, 32)
+	if _, randErr := rand.Read(secret); randErr != nil {
+		return randErr
+	}
+	auth, err := apphttp.NewTokenAuthority(secret)
+	if err != nil {
+		return err
+	}
+	customerToken, err := auth.Issue("demo-customer", apphttp.RoleCustomer)
+	if err != nil {
+		return err
+	}
+
+	srv := httptest.NewServer(apphttp.NewHandler(app.OrderingCommands, app.OrderingQueries, auth))
 	defer srv.Close()
 
 	routerErrCh := make(chan error, 1)
@@ -54,7 +68,7 @@ func run(ctx context.Context) (retErr error) {
 	// 1. Happy path: POST /orders -> /items -> /place -> CollectionPolicy -> CollectPayment
 	// -> PaymentCaptured -> PaymentPolicy -> ConfirmOrder -> FulfillmentPolicy -> RequestFulfillment.
 	happyID := "ord-" + uuid.New().String()[:8]
-	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, happyID, "cust-42", true); flowErr != nil {
+	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, happyID, "cust-42", true); flowErr != nil {
 		return flowErr
 	}
 	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
@@ -66,7 +80,7 @@ func run(ctx context.Context) (retErr error) {
 
 	// 2. Declined card path: OrderPlaced -> CollectionPolicy -> PaymentDeclined -> CancelOrder.
 	declinedID := "ord-" + uuid.New().String()[:8]
-	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, declinedID, "cust-declined", true); flowErr != nil {
+	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, declinedID, "cust-declined", true); flowErr != nil {
 		return flowErr
 	}
 	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
@@ -78,7 +92,7 @@ func run(ctx context.Context) (retErr error) {
 
 	// 3. Domain rejection path: attempting to place an empty order returns HTTP 422.
 	emptyID := "ord-" + uuid.New().String()[:8]
-	if err := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, emptyID, "cust-7", false); err != nil {
+	if err := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, emptyID, "cust-7", false); err != nil {
 		return err
 	}
 
@@ -89,29 +103,29 @@ func run(ctx context.Context) (retErr error) {
 func runOrderHTTPFlow(
 	ctx context.Context,
 	client *http.Client,
-	baseURL, orderID, customerID string,
+	baseURL, bearerToken, orderID, customerID string,
 	withItems bool,
 ) error {
-	if err := postJSON(ctx, client, baseURL+"/orders", map[string]any{
+	if err := postJSON(ctx, client, bearerToken, baseURL+"/orders", map[string]any{
 		"orderId":    orderID,
 		"customerId": customerID,
 	}, http.StatusCreated); err != nil {
 		return err
 	}
 	if withItems {
-		if err := postJSON(ctx, client, baseURL+"/orders/"+orderID+"/items", map[string]any{
+		if err := postJSON(ctx, client, bearerToken, baseURL+"/orders/"+orderID+"/items", map[string]any{
 			"sku":       "SKU-BOOT",
 			"unitCents": 5000,
 			"quantity":  2,
 		}, http.StatusOK); err != nil {
 			return err
 		}
-		return postJSON(ctx, client, baseURL+"/orders/"+orderID+"/place", nil, http.StatusAccepted)
+		return postJSON(ctx, client, bearerToken, baseURL+"/orders/"+orderID+"/place", nil, http.StatusAccepted)
 	}
-	return postJSON(ctx, client, baseURL+"/orders/"+orderID+"/place", nil, http.StatusUnprocessableEntity)
+	return postJSON(ctx, client, bearerToken, baseURL+"/orders/"+orderID+"/place", nil, http.StatusUnprocessableEntity)
 }
 
-func postJSON(ctx context.Context, client *http.Client, url string, body any, wantStatus int) error {
+func postJSON(ctx context.Context, client *http.Client, bearerToken, url string, body any, wantStatus int) error {
 	var payload []byte
 	if body != nil {
 		var err error
@@ -123,6 +137,9 @@ func postJSON(ctx context.Context, client *http.Client, url string, body any, wa
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return err
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)

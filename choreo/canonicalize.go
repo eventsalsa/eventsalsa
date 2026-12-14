@@ -395,6 +395,8 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 	var sb strings.Builder
 	sb.WriteString(nodeSegment(fn.raw))
 	sb.WriteByte('|')
+	sb.WriteString(strings.TrimSpace(fn.raw.Actor))
+	sb.WriteByte('|')
 	sb.WriteString(string(fn.raw.Outcome))
 	sb.WriteByte('|')
 	sb.WriteString(fn.raw.Mapping)
@@ -424,8 +426,8 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 }
 
 type walkedNode struct {
-	node     Node
 	children []walkedNode
+	node     Node
 }
 
 func materializeTraceGroup(
@@ -515,6 +517,7 @@ func materializeNode(
 		ParentID:      parentID,
 		TraceID:       traceAlias,
 		FlowKey:       raw.FlowKey,
+		Actor:         strings.TrimSpace(raw.Actor),
 		BC:            raw.BC,
 		Kind:          raw.Kind,
 		Name:          raw.Name,
@@ -526,6 +529,7 @@ func materializeNode(
 		Operation:     raw.Operation,
 		Outcome:       resolveNodeOutcome(raw),
 		Error:         raw.Error,
+		Actors:        NormalizeActors(raw.Actors...),
 		PublicCommand: isPublic,
 	}
 }
@@ -590,6 +594,7 @@ func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow
 		TraceID:      traceAlias,
 		AnchorNodeID: anchor.ID,
 		FlowKey:      flowKey,
+		Actor:        anchor.Actor,
 		BC:           anchor.BC,
 		Kind:         anchor.Kind,
 		Name:         anchor.Name,

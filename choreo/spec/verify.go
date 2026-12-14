@@ -82,6 +82,11 @@ func verifyLiveNodes(
 			continue
 		}
 		seenNodes[key] = true
+		if n.Kind == choreo.KindCommand && n.PublicCommand {
+			if mm := checkCommandActors(model.cmds[key], n); mm != nil {
+				mismatches = append(mismatches, *mm)
+			}
+		}
 		if n.Kind == choreo.KindBoundary && n.Contract != "" {
 			seenContracts[boundaryKey(n.BC, n.BoundaryRole, n.Contract)] = true
 		}
@@ -449,6 +454,11 @@ func checkScenarioFlow(
 		}}
 	}
 
+	matchingTraces, actorMM := filterScenarioActorTraces(flowKey, fl, matchingTraces, nodesByTrace)
+	if actorMM != nil {
+		return []Mismatch{*actorMM}
+	}
+
 	var out []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
@@ -499,6 +509,86 @@ func traceGroupHasContract(
 				n.BoundaryRole == choreo.BoundaryIntegrationEvent &&
 				n.Contract == contractID {
 				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkCommandActors(cmd *CommandDecl, n *choreo.Node) *Mismatch {
+	if cmd == nil || len(cmd.Actors) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool, len(cmd.Actors))
+	allowedNames := make([]string, 0, len(cmd.Actors))
+	for _, a := range cmd.Actors {
+		allowed[a.Name] = true
+		allowedNames = append(allowedNames, a.Name)
+	}
+	liveActors := n.EffectiveActors()
+	if len(liveActors) == 0 {
+		return &Mismatch{
+			Kind:    "actor-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail: fmt.Sprintf(
+				"public command %s.%s requires an initiating actor (declared: %s), but live trace recorded none",
+				n.BC, n.Name, strings.Join(allowedNames, ", "),
+			),
+		}
+	}
+	for _, act := range liveActors {
+		if !allowed[act] {
+			return &Mismatch{
+				Kind:    "actor-mismatch",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail: fmt.Sprintf(
+					"public command %s.%s executed under undeclared actor %q (declared: %s)",
+					n.BC, n.Name, act, strings.Join(allowedNames, ", "),
+				),
+			}
+		}
+	}
+	return nil
+}
+
+func filterScenarioActorTraces(
+	flowKey string,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) ([]choreo.Flow, *Mismatch) {
+	if fl.Actor.Name == "" {
+		return matchingTraces, nil
+	}
+	var actorTraces []choreo.Flow
+	for i := range matchingTraces {
+		if traceFlowHasActor(&matchingTraces[i], nodesByTrace, fl.Actor.Name) {
+			actorTraces = append(actorTraces, matchingTraces[i])
+		}
+	}
+	if len(actorTraces) == 0 {
+		return nil, &Mismatch{
+			Kind:    "scenario-mismatch",
+			BC:      fl.Context,
+			Element: fmt.Sprintf("scenario %q flow %s.%s by %s", flowKey, fl.Context, fl.Command.Name, fl.Actor.Name),
+			Detail:  fmt.Sprintf("expected scenario execution initiated by actor %q", fl.Actor.Name),
+		}
+	}
+	return actorTraces, nil
+}
+
+func traceFlowHasActor(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, actor string) bool {
+	if fl.Actor == actor {
+		return true
+	}
+	for _, n := range nodesByTrace[fl.TraceID] {
+		if n.ID == fl.AnchorNodeID || (n.Kind == choreo.KindCommand && n.PublicCommand) {
+			for _, a := range n.EffectiveActors() {
+				if a == actor {
+					return true
+				}
 			}
 		}
 	}
