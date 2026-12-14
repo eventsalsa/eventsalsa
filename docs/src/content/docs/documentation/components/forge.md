@@ -5,32 +5,32 @@ description: Official Eventsalsa AI Factory rules, editor skills, optional conte
 
 AI coding assistants work much better when every project shares clear guardrails and consistent conventions instead of reinventing architecture on every prompt.
 
-`eventsalsa/forge` gives both human teams and AI agents a turnkey toolkit for building event-sourced Go systems with `eventsalsa`:
+`eventsalsa/forge` gives both human teams and AI agents a concise, stack-agnostic base for Go services—plus opt-in add-ons and curated bundle packs as your stack grows:
 
-- **Install authoritative rules & workflow skills in one command (`forge init` / `forge sync`):** Embedded guides for pure domain modeling (`v1`/`v2` event directories, anti-stacking single-responsibility files), `spectest`, PostgreSQL projections and relayers, GDPR crypto-shredding, `.choreo` specifications, and Clean Architecture—installed cleanly into Zed (`.rules`), Antigravity (`.agents/`), Claude Code (`CLAUDE.md` + `.claude/skills/`), Cursor (`.cursor/rules/`), and shared `AGENTS.md`.
-- **Enable optional context add-ons (`-addons`):** Pull in opt-in guides for `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, and `github-ci` as AI Context/Skill Packs rather than stale hardcoded project templates.
-- **Keep your custom notes intact:** Shared markdown rule files use fenced markers (`<!-- eventsalsa-forge:begin -->` / `<!-- eventsalsa-forge:end -->`), so re-syncing updates only managed sections while preserving your team's own notes.
+- **Slim universal base (`forge init`):** Installs lightweight architectural rules (`FORGE001`–`FORGE006`, CQRS separation with presentation-only `query.Bus`, atomic write boundaries) plus 2 core skills (`eventsalsa-domain`, `eventsalsa-cqrs`) cleanly into Zed (`.rules`), Antigravity (`.agents/`), Claude Code (`CLAUDE.md` + `.claude/skills/`), Cursor (`.cursor/rules/`), and shared `AGENTS.md`.
+- **Opt-in add-ons & curated packs (`-packs` / `-addons`):** Enable only the component and ecosystem guides your service actually uses—via individual add-ons (`postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`, `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`) or single-flag bundle packs (`cqrs-postgres`, `event-sourcing`, `ai-factory`).
+- **Keep your custom notes intact:** Shared markdown rule files use fenced markers (`<!-- eventsalsa-forge:begin -->` / `<!-- eventsalsa-forge:end -->`), so `forge sync` updates only managed sections while preserving your team's own notes.
 - **Check architecture boundaries mechanically (`forge check-arch`):** A pure-stdlib Go AST checker verifies that domain packages stay free of infrastructure, modules communicate strictly through `public/events`, bootstrap stays decoupled from HTTP, and `choreo` stays inside tests.
 - **Lint domain event evolution & spec parity (`forge check-events`):** A `buf breaking`-style Go AST checker guards committed `v1`/`vN` domain event structs against breaking deletions, field removals, wire-type changes, and in-place mutations (`EVENT001`–`EVENT004`) while verifying parity with `.choreo` event schemas (`EVENT005`).
 
 ## How the AI Factory workflow works
 
-Together, `.choreo` specs, `forge`, `spectest`, and `choreo verify` form a deterministic closed loop where AI accelerates coding while compilers and architectural gates catch drift early:
+When opting into the `ai-factory` pack (or enabling the `choreo` + `event-sourcing` add-ons), `.choreo` specs, `forge`, `spectest`, and `choreo verify` form a closed loop where AI accelerates coding while compilers and architectural gates catch drift early:
 
 ```mermaid
 flowchart LR
     Spec["1. Author or update .choreo"] --> Lint["choreo fmt & choreo lint"]
     Lint --> Domain["2. Pure domain + spectest"]
     Domain --> Infra["3. Wire infra, http & bootstrap"]
-    Infra --> Arch["forge check-arch"]
+    Infra --> Arch["forge check-arch & check-events"]
     Arch --> Live["4. Run integration tests"]
     Live --> Verify["choreo verify & choreo diff"]
 ```
 
-1. **Design (`choreo fmt` + `choreo lint`):** Capture commands, events, rejections, contracts, projections, and scenarios in `.choreo`, checking cross-context coupling, frozen `v1` schemas, and PII encryption traits up front.
-2. **Domain (`spectest`):** Implement pure Go state transitions and deciders under `internal/<module>/domain/` (with `events/v1/`, `v2/`, and focused single-command files) and verify invariants in microseconds without touching a database.
-3. **Architecture & event gates (`forge check-arch` + `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs`) and persistence upcasters in `infra/` and thin handlers in `http/`, then run the AST checkers (`FORGE001`–`FORGE006` and `EVENT001`–`EVENT005`) to confirm zero boundary or event-schema violations.
-4. **Live proof (`choreo verify` + `choreo diff`):** Export a runtime trace from scenario integration tests via `CHOREO_TRACE_OUT` and verify that the running system matches the `.choreo` specification.
+1. **Design (`choreo fmt` + `choreo lint`):** Capture actors, commands, events, rejections, contracts, projections, reactors, and scenarios across structured `.choreo` specs before writing application code.
+2. **Domain (`spectest`):** Implement pure functional `Decider`s (`Initial`, `Evolve`, `Decide`) under `internal/<module>/domain/` and verify invariants in microseconds without touching a database.
+3. **Architecture & event gates (`forge check-arch` + `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs`) and thin edge handlers within single atomic write boundaries, then run the AST checkers (`FORGE001`–`FORGE006` and `EVENT001`–`EVENT005`) to confirm zero dependency or event-schema violations.
+4. **Live proof (`choreo verify` + `choreo diff`):** Export a runtime trace from scenario integration tests via `CHOREO_TRACE_OUT` (keeping replay/upcast edge tests untraced) and verify the running system matches the `.choreo` specification.
 
 ## Installation & commands
 
@@ -42,50 +42,65 @@ go install eventsalsa.dev/forge/cmd/forge@latest
 go get eventsalsa.dev/forge
 ```
 
-### Install & sync AI rules, skills, and add-ons
+### Install & sync AI rules, skills, packs, and add-ons
 
 ```bash
-# Install core rules into specific targets (agents-md, antigravity, claude, cursor, zed, or all)
+# Install only the slim universal base (all supported AI tools, or specific -targets)
 forge init -targets zed,antigravity,agents-md
 
-# Opt into specific stack add-on context packs
-forge init -targets zed,antigravity,agents-md -addons proto-buf,testcontainers,github-ci
+# Enable a curated pack (cqrs-postgres, event-sourcing, or ai-factory) plus extra add-ons
+forge init -targets zed,antigravity,agents-md -packs event-sourcing -addons proto-buf
 
 # Preview planned writes without modifying disk
 forge init -dry-run
 
-# Refresh previously installed targets and active add-ons after upgrading forge
+# Refresh previously installed targets and active packs/add-ons after upgrading forge
 forge sync
 
 # Clear active optional add-ons cleanly (keeps custom user skills untouched)
 forge sync -addons none
 
-# Inspect all supported targets, core skills, and optional add-on packs
+# Inspect supported targets, core skills, curated packs, and optional add-ons
 forge list
 ```
 
-## Core embedded skills
+## Core embedded base
 
-| Skill | Focus |
+Always installed across projects, keeping every rule stack-agnostic and concise:
+
+| Artifact | Focus |
 | --- | --- |
-| `eventsalsa-architecture` | Clean Architecture layout, single-responsibility file granularity, bus error classification, and `FORGE001`–`FORGE006` |
-| `eventsalsa-spec` | Authoring flexible `.choreo` layouts, `frozen` / `upcasts` evolution, `choreo fmt`, `lint`, and `verify` |
-| `eventsalsa-domain` | Pure functional Go deciders (`Initial`, `Evolve`, `Decide`), directory-versioned `events/v{1,2}`, and `eventsalsa.dev/spectest` |
-| `eventsalsa-postgres` | `store`, directory-versioned `eventmap-gen`, `upcast.go`, `SnapshotConfig.Upcasters`, `consumer`, and `cqrs/persistence/postgres` |
-| `eventsalsa-security` | `@pii` crypto-shredding, versioned AAD decryption, KMS wrappers, and HMAC `@blind_index` lookups |
-| `eventsalsa-factory` | Step-by-step workflow connecting `.choreo`, `spectest`, `forge check-arch`, integration tests, and `choreo diff` |
+| `rules/eventsalsa.md` | Vertical slicing, single-responsibility modularity, `FORGE001`–`FORGE006`, immutable versioned public contracts & domain events, presentation-only `query.Bus`, atomic write boundaries (Tx safety), and baseline verification gates |
+| `eventsalsa-domain` | Pure functional `Decider[S, E]` (`Initial`, `Evolve`, `Decide`), empty-event no-ops, plain sentinel rejections/policies, immutable versioned domain events (`events/vN`), and deterministic `spectest` |
+| `eventsalsa-cqrs` | Strict write/read split (`command.Bus` vs `query.Execute[R]`), `WithErrorClassifier` vs `RetryMiddleware` ordering, passthrough defaults, `Observability` causation, and versioned public contracts across commands/queries/events |
 
-## Optional Add-On Context Packs (`-addons`)
+## Curated packs (`-packs`) and opt-in add-ons (`-addons`)
 
-Instead of bundling brittle boilerplate templates that hardcode third-party library versions or GitHub Action SHAs, `forge` ships optional tooling guidance as composable AI Context/Skill Packs. Agents learn your architectural invariants while resolving current package versions cleanly from your project:
+Instead of forcing every project to carry Event Sourcing, Watermill, KMS, and `.choreo` rules unconditionally—or hardcoding brittle boilerplate—`forge` groups component and ecosystem rules into focused opt-in add-ons and single-flag bundle packs:
+
+### Curated Packs (`-packs`)
+
+| Pack ID | Included Add-Ons | Target Stack |
+| --- | --- | --- |
+| `cqrs-postgres` | `postgres`, `testcontainers` | Relational CQRS on PostgreSQL (`cqrs/persistence/postgres` + integration harness) |
+| `event-sourcing` | `consumer`, `event-sourcing`, `postgres`, `testcontainers`, `watermill` | Schema-isolated Event Sourcing (`store`/`snapshot`), async consumers, and Watermill relays |
+| `ai-factory` | `choreo`, `consumer`, `encryption`, `event-sourcing`, `github-ci`, `postgres`, `proto-buf`, `testcontainers`, `watermill` | Full spec-driven DDD AI Factory workflow with `.choreo`, Protobuf contracts, crypto-shredding, and CI gates |
+
+### Component & Ecosystem Add-Ons (`-addons`)
 
 | Add-On ID | Focus |
 | --- | --- |
-| `proto-buf` | `protos/` layout, `buf lint`, strict `*pb` pointer discipline (`copylocks`-free), `timestamppb` nil guards, and `gosec -exclude-generated` |
-| `openapi-ogen` | Contract-first OpenAPI + `ogen` codegen delegating to thin CQRS handlers without domain/infra coupling |
-| `testcontainers` | `testcontainers-go` PostgreSQL lifecycle in `TestMain`, `pgxpool` sizing for concurrent daemons, and scenario-pure `CHOREO_TRACE_OUT` traces |
-| `go-arch-lint` | Deeper `.go-arch-lint.yml` component and vendor allowlist rules complementing `forge check-arch` |
-| `github-ci` | GitHub Actions CI & Security workflows (`gofmt`, `golangci-lint`, `forge check-arch`, `forge check-events`, `choreo verify`/`diff`, `gosec`, `govulncheck`) |
+| `postgres` | `cqrs/persistence/postgres` narrow vs wide `pgx.Tx` ownership, inline `postgres.Projection`s, pre-`InTx` `Encode` timing, PgBouncer modes |
+| `event-sourcing` | `store` OCC & `global_position` partitioning, directory-versioned `events/vN` + `eventmap-gen`, self-contained domain events, `check-events`, and `snapshot` safeguards |
+| `consumer` | Projectors (`WithStartFromBeginning`) vs `Reactor`s (`WithStartFromHead`, `WaitReady`), `WithFailurePolicy`, DLQs, pool sizing, PgBouncer leases |
+| `watermill` | Outbox-free `consumer.Reactor` relays vs `watermill-sql/v4` `TxFromPgx` outboxes, shared `Router` DLQ filtering, `ContextWithEventCausation` vs `cqrs.WithObservability` |
+| `encryption` | Envelope DEKs (`defer session.Close()`), AAD scope, pre-upcast `pe.EventVersion` decryption, keyed HMAC blind indexes, KMS, and `DestroyKeys`/`RotateKey` |
+| `choreo` | 4-step `.choreo` loop, multi-file spec structure, strict `actor` / `projection` / `reactor` modeling (`CHOREO004`, `CHOREO101`–`CHOREO104`), and test-only `trace` traps |
+| `proto-buf` | `.proto` pointers (`*pb.Msg`), `timestamppb` nil guards, `protojson`, `buf lint`, `gosec -exclude-generated` |
+| `openapi-ogen` | Thin OpenAPI + `ogen` handlers under `http/` delegating to `command.Bus.Dispatch` & `query.Execute[R]` |
+| `testcontainers` | `//go:build integration`, `TestMain` PostgreSQL lifecycle, `pgxpool` sizing headroom, scenario purity |
+| `go-arch-lint` | Granular `.go-arch-lint.yml` module & vendor matrix complementing `forge check-arch` |
+| `github-ci` | GitHub Actions CI & Security gates (`gofmt`, `golangci-lint`, `check-arch`, `check-events`, `choreo verify`/`diff`, `gosec`, `govulncheck`, SHA pinning) |
 
 ## Architecture verification (`forge check-arch`)
 

@@ -20,6 +20,9 @@ var bannedLeakIdentifiers = []string{
 	"scenarios_test.go",
 	"helpers_test.go",
 	"buf.yaml",
+	"coldchain",
+	".Ask(",
+	"X-Test-Actor",
 }
 
 func assertNoBanned(t *testing.T, label, body string) {

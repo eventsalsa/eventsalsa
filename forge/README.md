@@ -1,6 +1,6 @@
 # eventsalsa/forge
 
-`eventsalsa.dev/forge` packages the official Eventsalsa AI Factory kit (architecture rules, workflow skills, and optional add-on context packs for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`) alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`) and a buf-breaking style Go domain event linter (`forge check-events`).
+`eventsalsa.dev/forge` packages a slim universal base of Eventsalsa architectural rules and skills (`eventsalsa-domain`, `eventsalsa-cqrs`) paired with opt-in stack add-ons (`-addons`) and curated bundle packs (`-packs`) for Zed, Antigravity, Claude Code, Cursor, and shared `AGENTS.md`—alongside a pure-stdlib Go AST Clean Architecture verifier (`forge check-arch`) and a domain event compatibility linter (`forge check-events`).
 
 ## Installation
 
@@ -11,16 +11,16 @@ go install eventsalsa.dev/forge/cmd/forge@latest
 ## Quick Start
 
 ```bash
-# Install core rules and skills for Zed, Antigravity, and AGENTS.md
+# Install the slim universal base (Clean Architecture + CQRS + Decider/spectest)
 forge init -targets zed,antigravity,agents-md
 
-# Opt into optional stack add-on context packs (proto-buf, testcontainers, etc.)
-forge init -targets zed,antigravity,agents-md -addons proto-buf,testcontainers,github-ci
+# Opt into a curated stack pack (cqrs-postgres, event-sourcing, or ai-factory) + extra add-ons
+forge init -targets zed,antigravity,agents-md -packs ai-factory -addons openapi-ogen
 
-# Refresh installed targets & previously enabled add-ons without overwriting custom prose
+# Refresh installed targets & previously enabled packs/add-ons without overwriting custom prose
 forge sync
 
-# Inspect embedded targets, core skills, and optional add-on packs
+# Inspect embedded targets, core skills, curated packs, and optional add-ons
 forge list
 
 # Enforce Clean Architecture boundaries (FORGE001-FORGE006)
@@ -31,15 +31,17 @@ forge check-events -dir .
 forge check-events -dir . -against main
 ```
 
-## Optional Add-On Context Packs (`-addons`)
+## Core Base & Curated Packs (`-packs` / `-addons`)
 
-Optional add-ons ship as **composable AI context/skill packs** rather than hardcoded scaffolding templates so your service always pulls current dependency versions and GitHub Action SHAs:
+Base rules cover vertical slicing, Clean Architecture (`FORGE001`–`FORGE006`), immutable versioned public contracts and domain events, atomic write safety, presentation-only `query.Bus` reads (`cqrs/query`), `Decider[S, E]` / `spectest`, and error classification (`eventsalsa-domain`, `eventsalsa-cqrs`). Stack-specific nuances stay opt-in:
 
-- `proto-buf`: Protobuf contracts (`protos/`, `buf lint`, `*pb` pointer discipline, `timestamppb` guards, `gosec -exclude-generated`).
-- `openapi-ogen`: Contract-first REST handlers via `ogen` delegating to `cqrs/command` and `cqrs/query`.
-- `testcontainers`: Shared `testcontainers-go` PostgreSQL harness, `MaxConns` pool sizing, and scenario-pure `CHOREO_TRACE_OUT` traces.
-- `go-arch-lint`: Granular `.go-arch-lint.yml` component & vendor allowlist matrix complementing `forge check-arch`.
-- `github-ci`: GitHub Actions CI & Security checks (`gofmt`, `golangci-lint`, `forge check-arch`, `forge check-events`, `choreo verify`/`diff`, `gosec`, `govulncheck`, dynamic SHA pinning).
+- **Curated Packs (`-packs`):**
+  - `cqrs-postgres`: `postgres`, `testcontainers`
+  - `event-sourcing`: `consumer`, `event-sourcing`, `postgres`, `testcontainers`, `watermill`
+  - `ai-factory`: `choreo`, `consumer`, `encryption`, `event-sourcing`, `github-ci`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
+- **Individual Add-Ons (`-addons`):**
+  - Components: `postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`
+  - Ecosystem & CI: `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`
 
 ## Enforced Architecture Rules
 
