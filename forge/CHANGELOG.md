@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.1...forge/v0.0.2) (2026-12-14)
+
+
+### Features
+
+* **forge:** add fx add-on, per-context go-arch-lint guidance, and -discovery mode ([#134](https://github.com/eventsalsa/eventsalsa/issues/134)) ([5c21253](https://github.com/eventsalsa/eventsalsa/commit/5c2125386a927ad9278274d7760c05be19bf8694))
+
 ## 0.0.1 (2026-12-14)
 
 

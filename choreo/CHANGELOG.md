@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.5...choreo/v0.0.6) (2026-12-14)
+
+
+### Features
+
+* **choreo:** support collection and optional field types in spec, lint, lsp, and editors ([#133](https://github.com/eventsalsa/eventsalsa/issues/133)) ([4aef976](https://github.com/eventsalsa/eventsalsa/commit/4aef97623e9295e9d77bf1009ad523a4678e4cac))
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.4...choreo/v0.0.5) (2026-12-14)
 
 

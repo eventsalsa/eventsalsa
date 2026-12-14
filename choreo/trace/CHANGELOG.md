@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.0.1 (2026-12-14)
+
+
+### Features
+
+* **choreo:** add choreography visualization, PR diff tooling, trace wrappers, example, and docs ([#77](https://github.com/eventsalsa/eventsalsa/issues/77)) ([0016318](https://github.com/eventsalsa/eventsalsa/commit/0016318563d6912fd6db41b23fcd59a2f1acb2c0))
+* **choreo:** add Event Storming actor support across DSL, trace, diff, LSP, viewer, and example ([#105](https://github.com/eventsalsa/eventsalsa/issues/105)) ([6378cc2](https://github.com/eventsalsa/eventsalsa/commit/6378cc2ee80b6cfa0af60f9e8768285557759002))
+* **choreo:** distinguish read-model Projectors from side-effecting Reactors ([#94](https://github.com/eventsalsa/eventsalsa/issues/94)) ([#109](https://github.com/eventsalsa/eventsalsa/issues/109)) ([4a1d153](https://github.com/eventsalsa/eventsalsa/commit/4a1d1530dc3c0490f07a41e06cf8d2fc8b611397))
+
+
+### Bug Fixes
+
+* **cqrs:** return command errors by default instead of masking rejections ([#73](https://github.com/eventsalsa/eventsalsa/issues/73)) ([#108](https://github.com/eventsalsa/eventsalsa/issues/108)) ([3f105fc](https://github.com/eventsalsa/eventsalsa/commit/3f105fc6191d6fc63a374c1403e941ba5d8c8cee))
+* **deps:** pin published choreo, cqrs, and consumer modules in choreo/trace ([#120](https://github.com/eventsalsa/eventsalsa/issues/120)) ([04e9ccf](https://github.com/eventsalsa/eventsalsa/commit/04e9ccf9a56c7a8d56725609c2bb571b9ebbf741)), closes [#106](https://github.com/eventsalsa/eventsalsa/issues/106)
