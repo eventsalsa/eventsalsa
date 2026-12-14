@@ -86,6 +86,13 @@
         "choreo/examples"
       ],
       "changelog-path": "CHANGELOG.md"
+    },
+    "forge": {
+      "release-type": "go",
+      "component": "forge",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
     }
   }
 }
