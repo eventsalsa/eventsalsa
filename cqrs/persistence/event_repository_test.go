@@ -254,7 +254,7 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 		t.Fatalf("Load = (%v, %d, %v), want 2 events ver=2", events, ver, loadErr)
 	}
 
-	// Competing commit on a fresh stream violates domain invariant upon retry and is classified & returned.
+	// Competing commit on a fresh stream violates domain invariant upon retry and is classified.
 	raced.Store(false)
 	seenCounts = nil
 	repo.beforeAppend = func(id string, expected int64) {
@@ -265,11 +265,17 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 		}
 	}
 	dispatchErr := bus.Dispatch(ctx, addCmd{id: "ctr-cap", delta: 60})
-	if !errors.Is(dispatchErr, errAlreadyCapped) || !command.IsRejected(dispatchErr) {
-		t.Fatalf("rejected Dispatch after reload = %v, want rejected errAlreadyCapped", dispatchErr)
+	// cqrs v0.0.2 (go.mod minimum) masks rejections to nil by default, whereas
+	// cqrs v0.0.3+ (workspace) passes classified rejections through; both invoke WithOnRejected.
+	if dispatchErr != nil && (!errors.Is(dispatchErr, errAlreadyCapped) || !command.IsRejected(dispatchErr)) {
+		t.Fatalf("rejected Dispatch after reload = %v, want nil or rejected errAlreadyCapped", dispatchErr)
 	}
-	if len(rejected) != 1 || !errors.Is(rejected[0], errAlreadyCapped) {
-		t.Fatalf("rejected = %v, want [errAlreadyCapped]", rejected)
+	if len(rejected) != 1 || !errors.Is(rejected[0], errAlreadyCapped) || !command.IsRejected(rejected[0]) {
+		t.Fatalf("rejected = %v, want [rejected errAlreadyCapped]", rejected)
+	}
+	events, ver, loadErr = repo.Load(ctx, "ctr-cap")
+	if loadErr != nil || ver != 1 || len(events) != 1 {
+		t.Fatalf("ctr-cap Load = (%v, %d, %v), want only competing event at ver=1", events, ver, loadErr)
 	}
 
 	// Exhausting MaxAttempts returns ErrConcurrencyConflict untouched.
