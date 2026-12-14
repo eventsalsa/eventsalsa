@@ -154,6 +154,9 @@ func TestRegistryAddReactorAndBoundedRetryOptions(t *testing.T) {
 		if reg.maxRetries != 0 {
 			t.Fatalf("maxRetries = %d, want 0 (unlimited by default)", reg.maxRetries)
 		}
+		if reg.startPosition != startFromHead || reg.startCursor != nil {
+			t.Fatalf("start = (%v, %v), want (startFromHead, nil)", reg.startPosition, reg.startCursor)
+		}
 	})
 
 	t.Run("nil reactor rejected", func(t *testing.T) {
@@ -313,12 +316,13 @@ func TestFromHandlersInfersEveryHandlerShape(t *testing.T) {
 		projection    any
 		transactional bool
 		policy        FailurePolicy
+		start         startPosition
 	}{
-		{"tx-event", &stubTxProjection{name: "tx-event"}, true, FailurePolicyFailFast},
-		{"detached-event", &stubDetachedProjection{name: "detached-event"}, false, FailurePolicyRetry},
-		{"tx-batch", &stubBatchProjection{name: "tx-batch"}, true, FailurePolicyFailFast},
-		{"detached-batch", &stubDetachedBatchProjection{name: "detached-batch"}, false, FailurePolicyRetry},
-		{"reactor", &stubReactor{name: "reactor"}, false, FailurePolicyRetry},
+		{"tx-event", &stubTxProjection{name: "tx-event"}, true, FailurePolicyFailFast, startFromBeginning},
+		{"detached-event", &stubDetachedProjection{name: "detached-event"}, false, FailurePolicyRetry, startFromBeginning},
+		{"tx-batch", &stubBatchProjection{name: "tx-batch"}, true, FailurePolicyFailFast, startFromBeginning},
+		{"detached-batch", &stubDetachedBatchProjection{name: "detached-batch"}, false, FailurePolicyRetry, startFromBeginning},
+		{"reactor", &stubReactor{name: "reactor"}, false, FailurePolicyRetry, startFromHead},
 	}
 
 	projections := make([]any, 0, len(tests))
@@ -344,6 +348,9 @@ func TestFromHandlersInfersEveryHandlerShape(t *testing.T) {
 		}
 		if got.policy != tc.policy {
 			t.Fatalf("%s policy = %v, want %v", tc.name, got.policy, tc.policy)
+		}
+		if got.startPosition != tc.start || got.startCursor != nil {
+			t.Fatalf("%s start = (%v, %v), want (%v, nil)", tc.name, got.startPosition, got.startCursor, tc.start)
 		}
 	}
 }
@@ -388,15 +395,48 @@ func allHandlerShapeFactories() []struct {
 }
 
 func TestRegistryStartPositionOptions(t *testing.T) {
-	t.Run("all shapes default to startFromBeginning", func(t *testing.T) {
+	t.Run("projections default to startFromBeginning and reactors default to startFromHead", func(t *testing.T) {
+		wantDefault := map[string]startPosition{
+			"tx-event":       startFromBeginning,
+			"detached-event": startFromBeginning,
+			"tx-batch":       startFromBeginning,
+			"detached-batch": startFromBeginning,
+			"reactor":        startFromHead,
+		}
 		for _, factory := range allHandlerShapeFactories() {
 			registry := NewRegistry()
-			if err := registry.Add(factory.make(factory.label)); err != nil {
+			if err := registry.Add(factory.make(factory.label), nil); err != nil {
 				t.Fatalf("%s Add() error = %v", factory.label, err)
 			}
 			reg := registry.registrations[0]
-			if reg.startPosition != startFromBeginning || reg.startCursor != nil {
-				t.Fatalf("%s default start = (%v, %v), want (startFromBeginning, nil)", factory.label, reg.startPosition, reg.startCursor)
+			if reg.startPosition != wantDefault[factory.label] || reg.startCursor != nil {
+				t.Fatalf("%s Add() default start = (%v, %v), want (%v, nil)", factory.label, reg.startPosition, reg.startCursor, wantDefault[factory.label])
+			}
+		}
+
+		typedReg := NewRegistry()
+		if err := typedReg.AddTxProjection(&stubTxProjection{name: "tx"}); err != nil {
+			t.Fatalf("AddTxProjection() error = %v", err)
+		}
+		if err := typedReg.AddDetachedProjection(&stubDetachedProjection{name: "det"}); err != nil {
+			t.Fatalf("AddDetachedProjection() error = %v", err)
+		}
+		if err := typedReg.AddTxBatchProjection(&stubBatchProjection{name: "txb"}); err != nil {
+			t.Fatalf("AddTxBatchProjection() error = %v", err)
+		}
+		if err := typedReg.AddDetachedBatchProjection(&stubDetachedBatchProjection{name: "detb"}); err != nil {
+			t.Fatalf("AddDetachedBatchProjection() error = %v", err)
+		}
+		if err := typedReg.AddReactor(&stubReactor{name: "react"}); err != nil {
+			t.Fatalf("AddReactor() error = %v", err)
+		}
+		for _, reg := range typedReg.registrations {
+			want := startFromBeginning
+			if reg.isReactor {
+				want = startFromHead
+			}
+			if reg.startPosition != want || reg.startCursor != nil {
+				t.Fatalf("typed %s default start = (%v, %v), want (%v, nil)", reg.name, reg.startPosition, reg.startCursor, want)
 			}
 		}
 
@@ -408,9 +448,22 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 			&stubReactor{name: "react"},
 		)
 		for _, reg := range fromAll.registrations {
-			if reg.startPosition != startFromBeginning || reg.startCursor != nil {
-				t.Fatalf("FromHandlers %s start = (%v, %v), want beginning", reg.name, reg.startPosition, reg.startCursor)
+			want := startFromBeginning
+			if reg.isReactor {
+				want = startFromHead
 			}
+			if reg.startPosition != want || reg.startCursor != nil {
+				t.Fatalf("FromHandlers %s start = (%v, %v), want (%v, nil)", reg.name, reg.startPosition, reg.startCursor, want)
+			}
+		}
+
+		// Explicit WithStartFromBeginning overrides Reactor's default startFromHead.
+		explicitBegin := NewRegistry()
+		if err := explicitBegin.AddReactor(&stubReactor{name: "react-begin"}, WithStartFromBeginning()); err != nil {
+			t.Fatalf("AddReactor(WithStartFromBeginning) error = %v", err)
+		}
+		if got := explicitBegin.registrations[0]; got.startPosition != startFromBeginning || got.startCursor != nil {
+			t.Fatalf("AddReactor(WithStartFromBeginning) = (%v, %v), want (startFromBeginning, nil)", got.startPosition, got.startCursor)
 		}
 	})
 

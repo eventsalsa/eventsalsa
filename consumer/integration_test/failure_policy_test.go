@@ -234,6 +234,7 @@ func TestFailurePolicy_ReactorPartialCommitAndBoundedRetryEscalatesToPoison(t *t
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddReactor(
 		reactor,
+		consumerpkg.WithStartFromBeginning(),
 		consumerpkg.WithMaxRetries(3),
 		consumerpkg.WithPoisonHandler(poison),
 	); err != nil {
@@ -333,6 +334,7 @@ func TestFailurePolicy_FilteredReactorPartialCommitAndLocalStopWithoutPoison(t *
 	registry := consumerpkg.NewRegistry()
 	if err := registry.AddReactor(
 		reactor,
+		consumerpkg.WithStartFromBeginning(),
 		consumerpkg.OnStreamTypes("Order"),
 		consumerpkg.WithMaxRetries(2),
 	); err != nil {
