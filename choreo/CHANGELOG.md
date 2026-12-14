@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.4...choreo/v0.0.5) (2026-12-14)
+
+
+### Bug Fixes
+
+* **choreo/lsp:** scope workspace discovery and skip nested git/grammar dirs ([#127](https://github.com/eventsalsa/eventsalsa/issues/127)) ([6e06b81](https://github.com/eventsalsa/eventsalsa/commit/6e06b815af9b7f4a4ff8acbffe69801b1890623a))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.3...choreo/v0.0.4) (2026-12-14)
 
 
