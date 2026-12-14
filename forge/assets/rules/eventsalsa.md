@@ -15,7 +15,7 @@ Organize multi-module Go services cleanly with focused single-responsibility fil
   - `events/v<N>/<event_snake_case>.go`: One domain event struct per file inside versioned packages (`package v1`, `package v2`, ...). Use explicit `json:"snake_case"` tags and reuse the canonical struct name across versions (never suffix `V2`).
 - `internal/<module>/public/{commands,events,queries}/...`: Published transport/integration contracts owned by `<module>`, split cleanly by message/resource (`topics.go`, `status.go`, plus one contract file per message).
 - `internal/<module>/infra/`:
-  - `persistence/`: `store.go`, `context_store.go`, `upcast.go` (wrapping `generated.FromESEvent` to upgrade historical `v1.* -> vN.*` on read), `migrations/`, and `generated/` (`eventmap-gen -input ../../domain/events -output ./generated`).
+  - `persistence/`: `store.go`, `upcast.go` (wrapping `generated.FromESEvent` to upgrade historical `v1.* -> vN.*` on read), `migrations/`, and `generated/` (`eventmap-gen -input ../../domain/events -output ./generated`).
   - `cqrs/`: One handler file per command or query (`<command_or_query>.go`).
   - `subscribers/`: One Inbound ACL file per subscribed external integration event (`<upstream_event>.go`).
   - `projections/`, `reactors/`, `messaging/`: Focused per-projection (deterministic read-model **Projectors**), per-reactor (side-effecting async **Reactors**/outbox relays), and topic-routing files.
@@ -33,11 +33,13 @@ Organize multi-module Go services cleanly with focused single-responsibility fil
 - **Domain & audit actor boundary:** Keep domain packages free of shared-kernel `Principal` types and leave automated reactions as `policy` blocks (not a hardcoded `"TheSystem"` actor). If a domain rule needs caller identity, map it explicitly in `infra/cqrs/` into a context-local domain command field; for persistence audit logs without changing domain schemas, inspect `ctx` inside `EventCodec.Encode(ctx, ...)`.
 - **No infra classification methods in domain:** Keep domain rejections as plain sentinel `errors.New(...)` variables and classify them into `command.Reject(err)` inside `bootstrap/` bus middleware.
 - **Test-only choreography tracing:** Production packages (`internal/`, `bootstrap/`, `http/`, `cmd/`) must never import `eventsalsa.dev/choreo`. Attach `choreo` / `choreo/trace` (including `trace.WithActorExtractor`) exclusively inside `integration_test/`.
+- **Single atomic write boundary (Tx safety):** Persistent state changes commit atomically through `cqrspostgres` command transactions (`Decide*` + same-`pgx.Tx` inline projections) or `consumer` read-model projections (`infra/projections/`). Transport layers (`http/`, `grpc/`) and Inbound ACLs (`infra/subscribers/`) remain stateless `command.Bus` translators free of persistence or database imports (`FORGE007`); facts needed across messages or downstream events enter through commands and settle inside the event stream.
+- **Self-contained event derivation:** Domain events carry every attribute required by that module's projections and outbound contracts (`v1 -> v(N+1)` + upcasting rather than looking up auxiliary SQL tables). Projectors (`infra/projections/`) and async relays/reactors (`infra/reactors/`) derive strictly from settled `store.PersistedEvent` records (`DecodeEvent`), keeping `infra/reactors/` free of `infra/projections` and SQL imports (`FORGE008`).
 - **Single-version domain evolution:** `domain.Evolve*`, inline projections, and outbox relays consume only the latest `vN` struct for evolved domain events; historical `v1 -> vN` schema upgrades live strictly inside `infra/persistence/upcast.go` (and `snapshot.Upcasters` when snapshotting).
 
 ## 3. Verification Gates Before Finishing Any Change
 
 1. `choreo fmt -w <specs>` and `choreo lint -strict <specs>` pass with zero errors.
 2. Pure domain unit tests (`eventsalsa.dev/spectest`) pass.
-3. `forge check-arch` reports zero architecture violations (`FORGE001`–`FORGE006`).
-4. Integration tests pass; when traces are exported via `CHOREO_TRACE_OUT`, `choreo verify -spec <specs> -trace <trace.json>` confirms live behavior matches the `.choreo` spec.
+3. `forge check-arch` reports zero architecture or transactional boundary violations (`FORGE001`–`FORGE008`).
+4. Integration tests pass (including clean event-log replay / projection rebuilds in `upcasting_test.go`); when traces are exported via `CHOREO_TRACE_OUT`, `choreo verify -spec <specs> -trace <trace.json>` confirms live behavior matches the `.choreo` spec.

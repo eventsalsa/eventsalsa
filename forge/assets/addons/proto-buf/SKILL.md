@@ -38,5 +38,6 @@ service/
 4. **Integer Range & Static Security Scans**:
    - Validate integer bounds cleanly (`int` -> `int32`) in outbound mappers so `gosec` (`G115`) passes without `#nosec`.
    - Pass `-exclude-generated` (`gosec -exclude-generated ./...`) when scanning repositories containing `protoc-gen-go` `*.pb.go` files (which contain generated `unsafe.Slice` helpers).
-5. **Cross-Check Backward Compatibility**:
+5. **Self-Contained Event-First Contracts & Compatibility**:
+   - Derive every outbound integration contract field directly from the emitting module's settled domain `event` payload (`PersistedEvent` -> `Encode*`); evolve domain `v(N+1)` + upcasting rather than looking up auxiliary SQL tables in relays.
    - Run both `buf lint` / `buf breaking` on `protos/` and `choreo check -fail-on-removed-contracts` on live choreography diffs.

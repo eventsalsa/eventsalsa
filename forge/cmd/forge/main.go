@@ -145,7 +145,7 @@ func runList(args []string, stdout io.Writer) error {
 		names[i] = string(t)
 	}
 	_, _ = fmt.Fprintf(stdout, "Targets: %s\n", strings.Join(names, ", "))
-	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (FORGE001-FORGE006)")
+	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (FORGE001-FORGE008)")
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)

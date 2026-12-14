@@ -60,9 +60,10 @@ func DecideCreateOrder(state Order, cmd CreateOrder) ([]any, error) {
 
 1. **Zero non-stdlib imports** (except sibling `domain/events/...` and `eventsalsa.dev/spectest` inside `*_test.go`).
 2. **Domain rejections are sentinel errors** (`var ErrAlreadyCreated = errors.New(...)`)—classify them in `bootstrap/rejections.go` bus middleware, never via domain methods.
-3. **Policies in `domain/` translate local notices** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as Inbound ACLs converting `public/events` to domain notices.
+3. **Policies in `domain/` translate local notices** into local commands without touching message brokers or integration schemas directly; `infra/subscribers` act as stateless Inbound ACLs converting `public/events` to domain notices into `command.Bus`.
 4. **No generic shared-kernel `Principal` or system actor:** Domain types stay unaware of transport credentials. If an invariant or emitted domain event requires caller identity, `infra/cqrs/` maps it explicitly from `context.Context` into a domain-specific field on the command/event. Keep multi-actor `.choreo` commands unified only when intention, invariants, and emitted events are identical across roles.
 5. **Immutable versioned event schemas (`forge check-events`):** Run `forge check-events -dir . -against main` before finishing event changes (`EVENT001`–`EVENT005`). Never delete, rename, or mutate committed `v1`/`vN` structs or their JSON wire keys/types; introduce `events/v(N+1)/<event>.go` with an upcaster and keep `.choreo` `event` declarations in parity.
+6. **Self-contained domain events:** Fold cross-command attributes needed by projections or outbound integration contracts into aggregate state (`Evolve*`) and emit them on the domain event (`Decide*`) so downstream consumers remain pure derivations of the event stream.
 
 ## Testing with `eventsalsa.dev/spectest`
 

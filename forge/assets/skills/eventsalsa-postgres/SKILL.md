@@ -23,8 +23,10 @@ Place all persistence, checkpointing, and CQRS wiring inside `internal/<module>/
 - For `@pii`-encrypted events (`cqrspostgres.EventCodec` receives no `pgx.Tx`), hold `*pgxpool.Pool` in the codec for `encryption/postgres.Store` lookups and expose a separate non-PII summary decoder for inline projections.
 - If persistence audit logs need caller/actor provenance without adding fields to domain event structs, extract the edge principal from `ctx` inside the module's own `EventCodec.Encode(ctx, ...)` implementation (which already receives the dispatch `context.Context`) and write it into `store.Event.Metadata`.
 
-## 3. Inline vs. Async Projectors & Side-Effecting Reactors (`consumer`)
+## 3. Single Atomic Write Boundary, Projectors & Reactors (`consumer`)
 
+- **Transactional write invariant:** All domain state mutations commit atomically inside `cqrspostgres` command execution (`Decide*` + same-`pgx.Tx` inline projections); read-model projections advance strictly inside their `consumer` lifecycle. Inbound ACLs (`infra/subscribers/`) remain pure `command.Bus` translators with no `infra/persistence`, `store`, `consumer`, or SQL driver imports (`FORGE007`). Any cross-message fact needed downstream enters via a command and settles inside the event stream.
+- **Self-contained event derivation:** Both projectors (`infra/projections/`) and relays/reactors (`infra/reactors/`) derive their outputs strictly from settled `store.PersistedEvent` records (`DecodeEvent`), keeping `infra/reactors/` free of `infra/projections` and direct SQL database imports (`FORGE008`) so projections rebuild cleanly from history and outbound relays never depend on mutable read models.
 - **Inline projectors** (`cqrspostgres` / `WrapInlineProjection`) update read-model tables inside the same PostgreSQL transaction as `Append` (strong consistency for immediate read-after-write APIs).
 - **Async projectors & reactors** use `eventsalsa.dev/consumer` (`Registry`, PostgreSQL MVCC visibility-horizon checkpointing, leader election, and poison/DLQ failure policies):
   - **Projectors** implement `TxProjection`, `TxBatchProjection`, `DetachedProjection`, or `DetachedBatchProjection` for deterministic read-model updates (`choreo` records them as `KindProjection` with `delivery: "async"`).

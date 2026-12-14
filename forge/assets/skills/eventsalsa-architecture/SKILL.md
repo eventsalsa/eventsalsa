@@ -1,11 +1,11 @@
 ---
 name: eventsalsa-architecture
-description: Clean Architecture package layout, single-responsibility file granularity, dependency boundaries (FORGE001-FORGE006), bootstrap DI vs thin transport, and forge check-arch verification.
+description: Clean Architecture package layout, single-responsibility file granularity, transactional boundaries (FORGE001-FORGE008), bootstrap DI vs thin transport, and forge check-arch verification.
 ---
 
 # Eventsalsa Clean Architecture Guide
 
-When designing or refactoring an `eventsalsa` Go service, keep Clean Architecture boundaries enforceable by AST static analysis (`forge check-arch`) and enforce single-responsibility file granularity.
+When designing or refactoring an `eventsalsa` Go service, keep Clean Architecture and transactional safety boundaries enforceable by AST static analysis (`forge check-arch`) and enforce single-responsibility file granularity.
 
 ## Package & File Granularity Structure (Anti-Stacking)
 
@@ -34,7 +34,7 @@ service/
 └── integration_test/             # Split helpers_test.go, trace_wiring_test.go, spec_conformance_test.go, scenarios_test.go, upcasting_test.go
 ```
 
-## Enforced Rules (`FORGE001`–`FORGE006`)
+## Enforced Rules (`FORGE001`–`FORGE008`)
 
 | Code | Rule | Constraint |
 | :--- | :--- | :--- |
@@ -44,6 +44,8 @@ service/
 | `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` enforce real edge auth (`401`/`403` before `command.Bus`, zero `X-Test-Actor` bypasses) and must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**`. |
 | `FORGE005` | `choreo-isolation` | Non-test production files (outside `integration_test/` and `*_test.go`) must not import `eventsalsa.dev/choreo/**`. |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers`. |
+| `FORGE007` | `subscriber-tx-boundary` | `internal/<mod>/infra/subscribers/**` (non-test) must not import `infra/persistence`, `infra/projections`, `infra/reactors`, `store`, `consumer`, `pgx`, or `database/sql`—inbound ACLs dispatch commands cleanly inside the write transaction boundary. |
+| `FORGE008` | `reactor-event-boundary` | `internal/<mod>/infra/reactors/**` (non-test) must not import `infra/projections`, `pgx`, or `database/sql`—relays and reactors derive strictly from settled `PersistedEvent` records via `infra/persistence` codecs. |
 
 ## Command Error Classification & Bus Middleware Order
 

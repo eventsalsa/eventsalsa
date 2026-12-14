@@ -34,7 +34,7 @@ func (v Violation) String() string {
 	return fmt.Sprintf("%s:%d: [%s] %s (%s)", v.File, v.Line, v.Code, v.Message, v.Import)
 }
 
-// CheckDir inspects all non-ignored Go files under dir against FORGE001-FORGE006.
+// CheckDir inspects all non-ignored Go files under dir against FORGE001-FORGE008.
 func CheckDir(dir string) ([]Violation, error) {
 	root := filepath.Clean(strings.TrimSpace(dir))
 	if root == "" {
@@ -161,52 +161,128 @@ func inspectInternalImport(rel, modPath, impPath string, line int, isTest bool) 
 		return nil
 	}
 
-	if isSubpackageOrExact(subpath, "domain") {
-		if !isAllowedDomainImport(modPath, modName, impPath, isTest) {
-			return &Violation{
-				Code:    "FORGE001",
-				Rule:    "domain-purity",
-				File:    rel,
-				Line:    line,
-				Import:  impPath,
-				Message: fmt.Sprintf("internal/%s/domain may only import stdlib and local domain packages", modName),
-			}
+	if isSubpackageOrExact(subpath, "domain") && !isAllowedDomainImport(modPath, modName, impPath, isTest) {
+		return &Violation{
+			Code:    "FORGE001",
+			Rule:    "domain-purity",
+			File:    rel,
+			Line:    line,
+			Import:  impPath,
+			Message: fmt.Sprintf("internal/%s/domain may only import stdlib and local domain packages", modName),
 		}
 	}
 
 	if targetMod, targetSub, ok := splitInternalImport(impPath, modPath); ok {
 		if targetMod != modName && !isSubpackageOrExact(targetSub, "public/events") {
 			return &Violation{
-				Code:    "FORGE002",
-				Rule:    "cross-module-boundary",
-				File:    rel,
-				Line:    line,
-				Import:  impPath,
-				Message: fmt.Sprintf("module %q cannot import internal/%s/%s (only public/events contracts are allowed)", modName, targetMod, targetSub),
+				Code:   "FORGE002",
+				Rule:   "cross-module-boundary",
+				File:   rel,
+				Line:   line,
+				Import: impPath,
+				Message: fmt.Sprintf(
+					"module %q cannot import internal/%s/%s (only public/events contracts are allowed)",
+					modName, targetMod, targetSub,
+				),
 			}
 		}
 	}
 
-	if isSubpackageOrExact(subpath, "infra/persistence") {
-		for _, sibling := range []string{
-			"infra/projections",
-			"infra/reactors",
-			"infra/messaging",
-			"infra/subscribers",
-		} {
-			if hasImportPrefix(impPath, modPath+"/internal/"+modName+"/"+sibling) {
-				return &Violation{
-					Code:    "FORGE006",
-					Rule:    "persistence-isolation",
-					File:    rel,
-					Line:    line,
-					Import:  impPath,
-					Message: fmt.Sprintf("internal/%s/infra/persistence must not import %s", modName, sibling),
-				}
+	return checkInfraBoundaryImport(rel, modPath, modName, subpath, impPath, line, isTest)
+}
+
+type infraBoundaryRule struct {
+	subpath   string
+	code      string
+	rule      string
+	message   string
+	forbidden []string
+	skipTests bool
+}
+
+func checkInfraBoundaryImport(
+	rel, modPath, modName, subpath, impPath string,
+	line int,
+	isTest bool,
+) *Violation {
+	modPrefix := modPath + "/internal/" + modName
+	rules := []infraBoundaryRule{
+		{
+			subpath: "infra/persistence",
+			code:    "FORGE006",
+			rule:    "persistence-isolation",
+			forbidden: []string{
+				modPrefix + "/infra/projections",
+				modPrefix + "/infra/reactors",
+				modPrefix + "/infra/messaging",
+				modPrefix + "/infra/subscribers",
+			},
+			message: fmt.Sprintf(
+				"internal/%s/infra/persistence must not import sibling projections, reactors, messaging, or subscribers",
+				modName,
+			),
+		},
+		{
+			subpath:   "infra/subscribers",
+			code:      "FORGE007",
+			rule:      "subscriber-tx-boundary",
+			skipTests: true,
+			forbidden: []string{
+				modPrefix + "/infra/persistence",
+				modPrefix + "/infra/projections",
+				modPrefix + "/infra/reactors",
+				"database/sql",
+				"github.com/jackc/pgx",
+				"eventsalsa.dev/store",
+				"eventsalsa.dev/consumer",
+			},
+			message: fmt.Sprintf(
+				"internal/%s/infra/subscribers must stay a stateless ACL into command.Bus without persistence or SQL imports",
+				modName,
+			),
+		},
+		{
+			subpath:   "infra/reactors",
+			code:      "FORGE008",
+			rule:      "reactor-event-boundary",
+			skipTests: true,
+			forbidden: []string{
+				modPrefix + "/infra/projections",
+				"database/sql",
+				"github.com/jackc/pgx",
+			},
+			message: fmt.Sprintf(
+				"internal/%s/infra/reactors must derive strictly from settled events without projections or SQL imports",
+				modName,
+			),
+		},
+	}
+
+	for _, r := range rules {
+		if r.skipTests && isTest {
+			continue
+		}
+		if isSubpackageOrExact(subpath, r.subpath) && hasAnyImportPrefix(impPath, r.forbidden...) {
+			return &Violation{
+				Code:    r.code,
+				Rule:    r.rule,
+				File:    rel,
+				Line:    line,
+				Import:  impPath,
+				Message: r.message,
 			}
 		}
 	}
 	return nil
+}
+
+func hasAnyImportPrefix(impPath string, prefixes ...string) bool {
+	for _, prefix := range prefixes {
+		if hasImportPrefix(impPath, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isAllowedDomainImport(modPath, modName, impPath string, isTest bool) bool {

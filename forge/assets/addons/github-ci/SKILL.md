@@ -16,7 +16,7 @@ Organize CI and Security jobs with least-privilege permissions (`permissions: co
 1. **Static & Architecture Gate:**
    - `gofmt -l .` (fail on any unformatted file) and `go vet ./...` (+ `-tags=integration` vet check).
    - `buf lint` (when Protobuf contracts are used).
-   - `forge check-arch -dir .` (`FORGE001`–`FORGE006` clean).
+   - `forge check-arch -dir .` (`FORGE001`–`FORGE008` clean).
    - `forge check-events -dir .` (`EVENT005` Spec-to-Go domain event parity clean).
    - `choreo fmt` check + `choreo lint -strict -base <origin/main-specs> ./specs`.
    - `golangci-lint run --concurrency=2 --timeout=5m`.

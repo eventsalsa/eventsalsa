@@ -5,34 +5,36 @@ description: End-to-end spec-driven AI Factory workflow combining .choreo specs,
 
 # Eventsalsa Spec-Driven AI Factory Workflow
 
-Execute feature changes in four deterministic gates so specifications, domain logic, Clean Architecture boundaries, and live runtime traces stay locked in sync. Keep every file focused and single-purpose (anti-stacking: one command/policy/handler/ACL/event per file, split `http/<resource>.go`, `bootstrap/*`, and purpose-driven `integration_test/*`).
+Execute feature changes in four deterministic gates grounded in two invariants: a **single atomic write boundary (transactional safety)** and **self-contained event derivation** (the event log is the sole authoritative source for all projections and outbound contracts). Keep every file focused and single-purpose (anti-stacking: one command/policy/handler/ACL/event per file, split `http/<resource>.go`, `bootstrap/*`, and purpose-driven `integration_test/*`).
 
 ## Stage 1 — Evolve the Specification (`.choreo`)
 
 1. Update or author `.choreo` specifications (`specs/actors.choreo`, `specs/<module>.choreo`, `specs/scenarios.choreo`, or colocated `internal/<module>/*.choreo`) including external `actor` declarations, `public by <Actor>` bindings, separate `projection ... { on ... }` read-model projectors, and `reactor ... { on ... }` side-effecting relays.
-2. Format and lint against `main`:
+2. Verify **event-to-contract completeness**: every field on a module's outbound `contract` should trace cleanly to an owning domain `event` (or be correlated by a downstream subscriber rather than cached in intermediate tables).
+3. Format and lint against `main`:
    ```bash
    choreo fmt -w ./specs
    choreo lint -strict -base /path/to/base/specs ./specs
    ```
-3. Preview structural changes visually with `choreo render` / `choreo diff` before writing application code.
+4. Preview structural changes visually with `choreo render` / `choreo diff` before writing application code.
 
 ## Stage 2 — Pure Domain & `spectest`
 
 1. Put immutable `v1` and evolved `v2` domain events in `internal/<module>/domain/events/v<N>/<event>.go`, and split deciders, policies, and sentinel errors under `internal/<module>/domain/` with zero infra imports.
-2. Add comprehensive `eventsalsa.dev/spectest` Given/When/Then tests covering valid state transitions and sentinel rejections.
+2. Retain needed context in aggregate state (`Evolve*`) so `Decide*` emits **self-contained** domain events covering read models and outbound contracts without downstream SQL enrichment.
+3. Add comprehensive `eventsalsa.dev/spectest` Given/When/Then tests covering valid state transitions, emitted event payloads, and sentinel rejections.
 
 ## Stage 3 — Infrastructure, Transport & Boundary Gate
 
-1. Wire `internal/<module>/infra/...` (`persistence/upcast.go`, one CQRS handler per file, separate deterministic `projections/` vs side-effecting `reactors/`, one Inbound ACL subscriber per contract), split `http/` handlers with real edge authentication (`401`/`403` before `command.Bus`, zero `X-Test-Actor` backdoors), and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
-2. Enforce Clean Architecture boundaries (`FORGE001`–`FORGE006`):
+1. Wire transactional writes exclusively through `cqrspostgres` commands + same-transaction inline projections or async `consumer` projections (`infra/projections/`), keeping `http/` and `infra/subscribers/` as stateless `command.Bus` translators (`FORGE007`) and `infra/reactors/` strictly derived from decoded `PersistedEvent` streams (`FORGE008`). Wire split `http/` handlers with real edge authentication (`401`/`403` before `command.Bus`, zero `X-Test-Actor` backdoors) and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
+2. Enforce Clean Architecture & transactional boundaries (`FORGE001`–`FORGE008`):
    ```bash
    forge check-arch -dir .
    ```
 
-## Stage 4 — Integration Scenarios & Live Conformance Proof
+## Stage 4 — Integration Scenarios, Replay & Conformance Proof
 
-1. Run end-to-end scenario tests driving real authenticated entrypoints (plus negative `401`/`403` tests and `trace.WithActorExtractor(...)` in `integration_test/` only) with `CHOREO_TRACE_OUT=artifacts/choreography-trace.json` (keeping historical replay/upcasting tests untraced).
+1. Run end-to-end scenario tests driving real authenticated entrypoints (plus negative `401`/`403` tests and `trace.WithActorExtractor(...)` in `integration_test/` only) with `CHOREO_TRACE_OUT=artifacts/choreography-trace.json`, keeping historical replay/upcasting tests (`upcasting_test.go`) untraced so clean event-log replay and projection rebuilds are proven independently of non-event state.
 2. Prove the running PostgreSQL + broker system matches the `.choreo` specification with zero undeclared flows, missing contracts, or event version drift:
    ```bash
    choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json

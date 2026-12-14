@@ -16,8 +16,11 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RulesContent: %v", err)
 	}
-	if !strings.Contains(rules, "FORGE001") {
-		t.Fatalf("expected FORGE001 in embedded rules")
+	if !strings.Contains(rules, "FORGE001") || !strings.Contains(rules, "FORGE007") || !strings.Contains(rules, "FORGE008") {
+		t.Fatalf("expected FORGE001, FORGE007, and FORGE008 in embedded rules")
+	}
+	if strings.Contains(rules, "context_store.go") {
+		t.Fatalf("embedded rules must not prescribe context_store.go")
 	}
 
 	skills, err := forge.Skills()

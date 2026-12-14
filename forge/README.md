@@ -23,7 +23,7 @@ forge sync
 # Inspect embedded targets, core skills, and optional add-on packs
 forge list
 
-# Enforce Clean Architecture boundaries (FORGE001-FORGE006)
+# Enforce Clean Architecture & transactional boundaries (FORGE001-FORGE008)
 forge check-arch -dir .
 
 # Enforce domain event compatibility and .choreo spec parity (EVENT001-EVENT005)
@@ -51,6 +51,8 @@ Optional add-ons ship as **composable AI context/skill packs** rather than hardc
 | `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**` |
 | `FORGE005` | `choreo-isolation` | Production files must not import `eventsalsa.dev/choreo/**` |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers` |
+| `FORGE007` | `subscriber-tx-boundary` | `internal/<mod>/infra/subscribers/**` (non-test) must not import `infra/persistence`, `infra/projections`, `infra/reactors`, `store`, `consumer`, `pgx`, or `database/sql` |
+| `FORGE008` | `reactor-event-boundary` | `internal/<mod>/infra/reactors/**` (non-test) must not import `infra/projections`, `pgx`, or `database/sql` |
 
 ## Enforced Event Schema Rules (`forge check-events`)
 

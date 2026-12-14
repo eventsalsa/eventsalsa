@@ -29,8 +29,8 @@ flowchart LR
 
 1. **Design (`choreo fmt` + `choreo lint`):** Capture commands, events, rejections, contracts, projections, and scenarios in `.choreo`, checking cross-context coupling, frozen `v1` schemas, and PII encryption traits up front.
 2. **Domain (`spectest`):** Implement pure Go state transitions and deciders under `internal/<module>/domain/` (with `events/v1/`, `v2/`, and focused single-command files) and verify invariants in microseconds without touching a database.
-3. **Architecture & event gates (`forge check-arch` + `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs`) and persistence upcasters in `infra/` and thin handlers in `http/`, then run the AST checkers (`FORGE001`–`FORGE006` and `EVENT001`–`EVENT005`) to confirm zero boundary or event-schema violations.
-4. **Live proof (`choreo verify` + `choreo diff`):** Export a runtime trace from scenario integration tests via `CHOREO_TRACE_OUT` and verify that the running system matches the `.choreo` specification.
+3. **Architecture & event gates (`forge check-arch` + `forge check-events`):** Wire SQL-free `infra/subscribers/` and event-derived `infra/reactors/` alongside PostgreSQL `persistence/`/`projections/` adapters and thin handlers in `http/`, then run the AST checkers (`FORGE001`–`FORGE008` and `EVENT001`–`EVENT005`) to confirm zero transactional-boundary or event-schema violations.
+4. **Live & replay proof (`choreo verify` + `choreo diff`):** Export a runtime trace from scenario integration tests via `CHOREO_TRACE_OUT`, verify the running system matches the `.choreo` specification, and keep clean `v1 -> vN` replay / projection rebuilds proven in untraced tests.
 
 ## Installation & commands
 
@@ -68,7 +68,7 @@ forge list
 
 | Skill | Focus |
 | --- | --- |
-| `eventsalsa-architecture` | Clean Architecture layout, single-responsibility file granularity, bus error classification, and `FORGE001`–`FORGE006` |
+| `eventsalsa-architecture` | Clean Architecture layout, single-responsibility file granularity, bus error classification, and `FORGE001`–`FORGE008` |
 | `eventsalsa-spec` | Authoring flexible `.choreo` layouts, `frozen` / `upcasts` evolution, `choreo fmt`, `lint`, and `verify` |
 | `eventsalsa-domain` | Pure functional Go deciders (`Initial`, `Evolve`, `Decide`), directory-versioned `events/v{1,2}`, and `eventsalsa.dev/spectest` |
 | `eventsalsa-postgres` | `store`, directory-versioned `eventmap-gen`, `upcast.go`, `SnapshotConfig.Upcasters`, `consumer`, and `cqrs/persistence/postgres` |
@@ -99,6 +99,8 @@ Run `forge check-arch -dir .` locally or in CI (with `-format json` for machine-
 | `FORGE004` | `transport-encapsulation` | `http/**` and `grpc/**` handlers must not import `internal/<mod>/domain/**` or `internal/<mod>/infra/**`. |
 | `FORGE005` | `choreo-isolation` | Production files outside `integration_test/` and `*_test.go` must not import `eventsalsa.dev/choreo/**`. |
 | `FORGE006` | `persistence-isolation` | `internal/<mod>/infra/persistence/**` must not import sibling `projections`, `reactors`, `messaging`, or `subscribers`. |
+| `FORGE007` | `subscriber-tx-boundary` | `internal/<mod>/infra/subscribers/**` (non-test) must not import `infra/persistence`, `infra/projections`, `infra/reactors`, `store`, `consumer`, `pgx`, or `database/sql`—inbound ACLs stay stateless translators into `command.Bus`. |
+| `FORGE008` | `reactor-event-boundary` | `internal/<mod>/infra/reactors/**` (non-test) must not import `infra/projections`, `pgx`, or `database/sql`—relays and reactors derive strictly from settled `PersistedEvent` records. |
 
 You can also run the same checks directly from your Go test suite using [`eventsalsa.dev/forge/arch`](https://pkg.go.dev/eventsalsa.dev/forge/arch):
 
