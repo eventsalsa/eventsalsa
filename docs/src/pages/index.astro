@@ -7,7 +7,40 @@ const documentationHref = `${baseUrl}documentation/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
-const featureCards = [
+interface FeatureCard {
+	name: string;
+	icon: string;
+	tone: 'primary' | 'secondary' | 'tertiary';
+	href: string;
+	description: string;
+	featured?: boolean;
+	badges?: string[];
+}
+
+const badgeClassByLabel: Record<string, string> = {
+	NEW: 'feature-badge--new',
+	AI: 'feature-badge--ai',
+};
+
+const featureCards: FeatureCard[] = [
+	{
+		name: 'eventsalsa/forge',
+		icon: 'bolt',
+		tone: 'tertiary',
+		href: `${baseUrl}documentation/components/forge/`,
+		featured: true,
+		badges: ['NEW', 'AI'],
+		description:
+			'Bootstrap an AI-driven DDD and Event Storming workflow for Zed, Antigravity, Claude Code, and Cursor with official rules, editor skills, curated packs, and Go AST checks for Clean Architecture and event schemas.',
+	},
+	{
+		name: 'eventsalsa/choreo',
+		icon: 'schema',
+		tone: 'secondary',
+		href: `${baseUrl}documentation/components/choreo/`,
+		description:
+			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
+	},
 	{
 		name: 'eventsalsa/store',
 		icon: 'database',
@@ -55,22 +88,6 @@ const featureCards = [
 		href: `${baseUrl}documentation/components/spectest/`,
 		description:
 			'Test pure Go deciders and state-evolution rules in microseconds with a zero-dependency Given / When / Then harness.',
-	},
-	{
-		name: 'eventsalsa/choreo',
-		icon: 'schema',
-		tone: 'secondary',
-		href: `${baseUrl}documentation/components/choreo/`,
-		description:
-			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
-	},
-	{
-		name: 'eventsalsa/forge',
-		icon: 'bolt',
-		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/forge/`,
-		description:
-			'Install official Eventsalsa AI coding rules and skills for Zed, Antigravity, Claude, and Cursor, and enforce Clean Architecture boundaries in CI.',
 	},
 ];
 
@@ -215,13 +232,27 @@ const consumerCodeLines = [
 				<div class="feature-grid">
 					{
 						featureCards.map((card) => (
-							<article class="feature-card">
-								<div class={`icon-chip icon-chip--${card.tone}`}>
+							<article class:list={['feature-card', card.featured && 'feature-card--featured']}>
+								<div class={`icon-chip icon-chip--${card.tone}`} aria-hidden="true">
 									<span class="material-symbols-outlined">{card.icon}</span>
 								</div>
-								<h3>{card.name}</h3>
+								<header class="feature-card-header">
+									<h3>{card.name}</h3>
+									{
+										card.badges && card.badges.length > 0 && (
+											<ul class="feature-badges" aria-label={`${card.name} highlights`}>
+												{card.badges.map((badge) => (
+													<li class:list={['feature-badge', badgeClassByLabel[badge]]}>{badge}</li>
+												))}
+											</ul>
+										)
+									}
+								</header>
 								<p>{card.description}</p>
-								<a class="card-read-more" href={card.href}>Read more →</a>
+								<a class="card-read-more" href={card.href}>
+									Read more<span class="sr-only"> about {card.name}</span>{' '}
+									<span aria-hidden="true">→</span>
+								</a>
 							</article>
 						))
 					}
@@ -699,6 +730,81 @@ const consumerCodeLines = [
 		flex-direction: column;
 	}
 
+	.feature-card--featured {
+		border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-outline-variant));
+		background: linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--color-primary) 7%, var(--color-surface-container)) 0%,
+			color-mix(in srgb, var(--color-tertiary) 5%, var(--color-surface-container)) 100%
+		);
+		box-shadow:
+			var(--shadow-soft),
+			0 0 0 1px color-mix(in srgb, var(--color-primary) 16%, transparent),
+			0 16px 36px color-mix(in srgb, var(--color-primary-strong) 12%, transparent);
+	}
+
+	.feature-card--featured p {
+		max-width: 64ch;
+	}
+
+	.feature-card-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.feature-badges {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.feature-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.22rem 0.6rem;
+		border-radius: 999px;
+		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 55%, transparent);
+		background: var(--color-surface-high);
+		color: var(--color-on-background);
+		font-family: var(--font-headline);
+		font-size: 0.72rem;
+		font-weight: 800;
+		line-height: 1.1;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+
+	.feature-badge--new {
+		border-color: transparent;
+		background: var(--color-primary);
+		color: var(--color-on-primary);
+	}
+
+	.feature-badge--ai {
+		border-color: color-mix(in srgb, var(--color-tertiary) 45%, transparent);
+		background: color-mix(in srgb, var(--color-tertiary) 12%, var(--color-surface-lowest));
+		color: var(--color-tertiary);
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+
 	.icon-chip,
 	.benefit-icon {
 		width: 3rem;
@@ -940,6 +1046,10 @@ const consumerCodeLines = [
 		.feature-grid,
 		.benefit-grid {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		.feature-card--featured {
+			grid-column: span 2;
 		}
 	}
 
