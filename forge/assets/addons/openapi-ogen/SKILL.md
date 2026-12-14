@@ -1,27 +1,14 @@
 ---
 name: eventsalsa-openapi-ogen
 addon: openapi-ogen
-summary: OpenAPI contract-first REST handlers via ogen delegating to cqrs/command & cqrs/query
-description: Contract-first OpenAPI transport handlers via ogen delegating cleanly to CQRS commands and queries.
+summary: Thin OpenAPI + ogen transport handlers delegating cleanly to command.Bus and query.Execute
+description: Build contract-first REST handlers via ogen delegating to CQRS command/query boundaries without domain/infra coupling.
 ---
 
-# Optional Add-On: OpenAPI + `ogen` REST Transport (`openapi-ogen`)
+# OpenAPI + `ogen` REST Transport
 
-Use OpenAPI 3.x + `ogen` for reflection-free typed REST server/client generation while keeping HTTP transport strictly thin (`FORGE004`).
+Enable when exposing HTTP/REST endpoints via generated `ogen` servers.
 
-## 1. Architecture & Generation Layout
-
-- Keep OpenAPI contracts at the edge (e.g., `api/openapi.yaml`) and generate `ogen` server types into `http/oas/` (via `go run` / `go:generate` using your project's active `ogen` dependency).
-- Implement thin handler adapters in split per-resource `http/<resource>.go` files implementing the generated `ogen` `Handler` interface.
-
-## 2. Boundary Invariants
-
-1. **Zero Domain or Infra Coupling (`FORGE004`)**:
-   - Generated `http/oas/` and `http/` adapters may depend only on `eventsalsa.dev/cqrs/command`, `eventsalsa.dev/cqrs/query`, and `internal/<module>/public/{commands,queries}`.
-   - Never import `internal/*/domain`, `internal/*/infra`, or `eventsalsa.dev/choreo` in `http/`.
-2. **Commands Are Always Roots of Choreography**:
-   - Map incoming OpenAPI requests directly into public CQRS commands (`h.commands.Dispatch(ctx, cmd)`) or read-model queries (`h.queries.Ask(ctx, q)`).
-   - Implement `ogen`'s `SecurityHandler` with real credential verification attaching your app-owned principal onto `context.Context` (never accept `X-Test-Actor` bypass headers).
-   - Return `202 Accepted` (or resource IDs) for async/state-changing commands and map `command.IsRejected(err)` to HTTP `422 Unprocessable Entity` (or OpenAPI error schema via `NewError`).
-3. **Bootstrap Decoupling (`FORGE003`)**:
-   - `bootstrap/` returns configured `*command.Bus` and `*query.Bus` instances (plus health/readiness probes); wire the `ogen` server in `cmd/<app>/` or `http/`.
+1. **Thin boundary (`FORGE003`, `FORGE004`):** Generate `ogen` server types under `http/` (checked by `FORGE004`) depending only on `eventsalsa.dev/cqrs/command`, `eventsalsa.dev/cqrs/query`, and published `public/{commands,queries}` contracts—never import `domain/`, `infra/`, or `eventsalsa.dev/choreo`. `bootstrap/` exposes buses rather than importing `net/http`.
+2. **Command writes & presentation reads:** Dispatch writes via `command.Bus.Dispatch(ctx, cmd)` (returning `202`/`201` as designed and mapping `command.IsRejected(err)` cleanly to `4xx`/`422`). Execute read endpoints strictly via `query.Execute[R](ctx, qBus, q)` (`cqrs/query`), keeping `query.Bus` presentation-only.
+3. **Edge security:** Authenticate requests inside `ogen`'s `SecurityHandler` and enforce `401`/`403` before `command.Bus` using real credentials (no test-only override headers in production transport handlers).

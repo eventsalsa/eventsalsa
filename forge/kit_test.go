@@ -9,6 +9,28 @@ import (
 	"eventsalsa.dev/forge"
 )
 
+var bannedLeakIdentifiers = []string{
+	"context_store.go",
+	"upcast.go",
+	"shipments.go",
+	"bootstrap/rejections.go",
+	"h.queries.Ask",
+	"OrderPlaced",
+	"cqrs.ObservabilityMiddleware",
+	"scenarios_test.go",
+	"helpers_test.go",
+	"buf.yaml",
+}
+
+func assertNoBanned(t *testing.T, label, body string) {
+	t.Helper()
+	for _, bad := range bannedLeakIdentifiers {
+		if strings.Contains(body, bad) {
+			t.Fatalf("%s must stay generic and free of leaked/invalid identifier %q", label, bad)
+		}
+	}
+}
+
 func TestSkillsAndRulesLoaded(t *testing.T) {
 	t.Parallel()
 
@@ -24,24 +46,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 	if gotLines := len(strings.Split(strings.TrimSpace(rules), "\n")); gotLines > maxRulesLines {
 		t.Fatalf("rules document too large: got %d lines, max %d", gotLines, maxRulesLines)
 	}
-	banned := []string{
-		"context_store.go",
-		"upcast.go",
-		"shipments.go",
-		"bootstrap/rejections.go",
-		"h.queries.Ask",
-		"OrderPlaced",
-		"cqrs.ObservabilityMiddleware",
-	}
-	assertNoBanned := func(label, body string) {
-		t.Helper()
-		for _, bad := range banned {
-			if strings.Contains(body, bad) {
-				t.Fatalf("%s must stay generic and free of leaked/invalid identifier %q", label, bad)
-			}
-		}
-	}
-	assertNoBanned("rules", rules)
+	assertNoBanned(t, "rules", rules)
 
 	skills, err := forge.Skills()
 	if err != nil {
@@ -57,7 +62,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		if gotLines := len(strings.Split(strings.TrimSpace(sk.Content), "\n")); gotLines > 40 {
 			t.Fatalf("base skill %s too large: got %d lines, max 40", sk.Name, gotLines)
 		}
-		assertNoBanned("skill "+sk.Name, sk.Content)
+		assertNoBanned(t, "skill "+sk.Name, sk.Content)
 	}
 }
 
@@ -127,23 +132,24 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 10 {
-		t.Fatalf("expected 10 add-on packs, got %d", len(packs))
+	if len(packs) != 11 {
+		t.Fatalf("expected 11 add-on packs, got %d", len(packs))
 	}
 	for _, p := range packs {
 		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || p.Content == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
 		}
-		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > 45 {
-			t.Fatalf("add-on %s too large: got %d lines, max 45", p.ID, gotLines)
+		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > 40 {
+			t.Fatalf("add-on %s too large: got %d lines, max 40", p.ID, gotLines)
 		}
+		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 10 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 10", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 11 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 11", all, err)
 	}
 	parsed, err := forge.ParseAddons("testcontainers, proto-buf, testcontainers")
 	if err != nil || len(parsed) != 2 || parsed[0] != forge.AddonProtoBuf || parsed[1] != forge.AddonTestcontainers {
