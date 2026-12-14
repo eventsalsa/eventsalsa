@@ -18,9 +18,9 @@ Organize multi-module Go services cleanly with focused single-responsibility fil
   - `persistence/`: `store.go`, `context_store.go`, `upcast.go` (wrapping `generated.FromESEvent` to upgrade historical `v1.* -> vN.*` on read), `migrations/`, and `generated/` (`eventmap-gen -input ../../domain/events -output ./generated`).
   - `cqrs/`: One handler file per command or query (`<command_or_query>.go`).
   - `subscribers/`: One Inbound ACL file per subscribed external integration event (`<upstream_event>.go`).
-  - `projections/`, `reactors/`, `messaging/`: Focused per-projection, per-relay, and topic-routing files.
+  - `projections/`, `reactors/`, `messaging/`: Focused per-projection (deterministic read-model **Projectors**), per-reactor (side-effecting async **Reactors**/outbox relays), and topic-routing files.
 - `http/` or `grpc/`: Top-level thin transport handlers split across `auth.go` (real credential verification + principal context), `router.go`, `response.go`, and per-resource handler files (`<resource>.go`) dispatching `cqrs/command` and `cqrs/query`.
-- `bootstrap/`: Composition root split across `app.go`, `config.go`, `rejections.go`, `consumers.go`, and `messaging.go` wiring database pools, event stores, buses, and consumers.
+- `bootstrap/`: Composition root split across `app.go`, `config.go`, `rejections.go`, `consumers.go`, and `messaging.go` wiring database pools, event stores, buses, and consumers (keep read-model projectors and side-effecting reactors in separate registered handlers).
 - `integration_test/`: Split helper plumbing (`helpers_test.go`), trace hooks (`trace_wiring_test.go`), conformance (`spec_conformance_test.go`), end-to-end scenario tests (`scenarios_test.go`, including `401`/`403` edge rejection tests and `trace.WithActorExtractor`), and untraced historical replay/upcasting suites (`upcasting_test.go`).
 
 ## 2. Hard Architectural Boundaries

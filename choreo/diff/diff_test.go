@@ -118,7 +118,7 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 			if n.Status == diff.StatusChanged && len(n.ChangedFields) == 1 && n.ChangedFields[0].Field == "mapping" {
 				sawChanged = true
 			}
-		case choreo.KindEvent, choreo.KindPolicy:
+		case choreo.KindEvent, choreo.KindPolicy, choreo.KindReactor:
 		}
 	}
 	if !sawCommand || !sawProjection {
@@ -200,5 +200,44 @@ func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
 	}
 	if !matched {
 		t.Fatalf("missing expected actor FieldChange in %+v", d.Nodes)
+	}
+}
+
+func TestCompare_DetectsDeliveryChangesWithReactorNodes(t *testing.T) {
+	t.Parallel()
+
+	makeSnap := func(delivery string) *choreo.Snapshot {
+		return &choreo.Snapshot{
+			Nodes: []choreo.Node{
+				{ID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true},
+				{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
+				{ID: "proj-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindProjection, Name: "OrderSummary", Delivery: delivery},
+				{ID: "react-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindReactor, Name: "WebhookRelay"},
+			},
+			Edges: []choreo.Edge{
+				{From: "cmd-1", To: "evt-1"},
+				{From: "evt-1", To: "proj-1"},
+				{From: "evt-1", To: "react-1"},
+			},
+		}
+	}
+
+	d, err := diff.Compare(makeSnap(choreo.DeliveryInline), makeSnap(choreo.DeliveryAsync))
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if d.Summary.ChangedNodes != 1 {
+		t.Fatalf("ChangedNodes = %d, want 1", d.Summary.ChangedNodes)
+	}
+	var sawDelivery bool
+	for _, n := range d.Nodes {
+		for _, fc := range n.ChangedFields {
+			if fc.Field == "delivery" && fc.Before == "inline" && fc.After == "async" {
+				sawDelivery = true
+			}
+		}
+	}
+	if !sawDelivery {
+		t.Fatalf("missing expected delivery change in %+v", d.Nodes)
 	}
 }

@@ -479,8 +479,9 @@
     <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>Intent / Command</button>
     <button id="toggleActorStickies" type="button" class="legend-item" data-legend-kind="actor-sticky" aria-pressed="true" title="Toggle Actor Stickies on Commands"><svg width="16" height="14" viewBox="0 0 18 16" aria-hidden="true" style="flex-shrink:0"><rect x="1" y="1" width="16" height="14" rx="2.5" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/><circle cx="9" cy="6" r="2.1" fill="#422006"/><path d="M4.8 12.6 C5.2 10 6.8 9.2 9 9.2 C11.2 9.2 12.8 10 13.2 12.6 Z" fill="#422006"/></svg>Actor</button>
     <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>Domain Event / Fact</button>
-    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy / Reactor</button>
-    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Models / Projections"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projection</button>
+    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Domain Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy</button>
+    <button type="button" class="legend-item" data-legend-kind="reactor" aria-pressed="true" title="Toggle Side-Effecting Reactors"><span class="swatch" style="background:#f59e0b;border-color:#92400e"></span>Reactor</button>
+    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Model Projectors (Inline &amp; Async)"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projector</button>
     <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><polygon points="42,6 73,20 73,44 42,58 11,44 11,20" fill="#14b8a6" stroke="#0f766e" stroke-width="5"/></svg>ACL (Outbound / Inbound)</button>
     <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><rect x="10" y="14" width="64" height="36" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="5"/><path d="M12 17 L42 36 L72 17" fill="none" stroke="#b45309" stroke-width="5"/></svg>Integration Event / Contract</button>
     <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="swatch" style="background:transparent;border:2px dashed #64748b"></span>BC Boundary</button>
@@ -559,6 +560,7 @@
     "actor-sticky": true,
     event: true,
     policy: true,
+    reactor: true,
     projection: true,
     acl: true,
     "contract-boundary": true,
@@ -720,20 +722,28 @@
     if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
     if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
     if (fromNode.kind === "policy" && toNode.kind === "projection") return "updates";
+    if (fromNode.kind === "reactor" && toNode.kind === "projection") return "updates";
     if (fromNode.kind === "event" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "event" && toNode.kind === "reactor") return "reacts";
+    if (fromNode.kind === "reactor" && toNode.kind === "policy") return "triggers";
     if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
-    if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
+    if (fromNode.kind === "reactor" && toNode.kind === "command") return "dispatches";
+    if ((fromNode.kind === "event" || fromNode.kind === "policy" || fromNode.kind === "reactor") && toNode.kind === "boundary") {
       return toRole === "outbound-acl" ? "translates" : "publishes";
     }
     if (fromNode.kind === "boundary" && toNode.kind === "boundary") {
       if (toRole === "integration-event") return "publishes";
       if (toRole === "inbound-acl") return "delivers";
     }
-    if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "boundary" && (toNode.kind === "policy" || toNode.kind === "reactor")) return "triggers";
     if (fromNode.kind === "boundary" && toNode.kind === "command") {
       return fromRole === "inbound-acl" ? "dispatches" : "invokes";
     }
     return "";
+  }
+
+  function getProjectionDelivery(n) {
+    return (n && (n.delivery || (n.metadata && n.metadata.delivery))) || "";
   }
 
   function formatNodeLabel(n) {
@@ -748,9 +758,12 @@
     if (n.kind === "command") return p + "Command\n" + n.name;
     if (n.kind === "event") return p + "Event\n" + n.name;
     if (n.kind === "policy") return p + "Policy\n" + n.name;
+    if (n.kind === "reactor") return p + "Reactor\n" + n.name;
     if (n.kind === "projection") {
+      const del = getProjectionDelivery(n);
+      const header = del === "inline" ? "Read Model · Inline" : (del === "async" ? "Read Model · Async" : "Read Model");
       const op = (n.operation || (n.metadata && n.metadata.operation) || "");
-      return p + "Read Model\n" + n.name + (op ? " (" + op + ")" : "");
+      return p + header + "\n" + n.name + (op ? " (" + op + ")" : "");
     }
     return p + n.name;
   }
@@ -1193,6 +1206,7 @@
           label: formatNodeLabel(n),
           visualKind: visualKind,
           rawKind: n.kind,
+          delivery: getProjectionDelivery(n),
           bc: n.bc,
           traceId: n.traceId,
           actorStickyIcon: actorStickyIcon,
@@ -1346,6 +1360,27 @@
         }
       },
       {
+        selector: 'node[visualKind = "reactor"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": "#f59e0b",
+          "border-color": "#92400e",
+          "border-width": 2,
+          "color": "#1c1917",
+          "label": "data(label)",
+          "text-wrap": "wrap",
+          "text-max-width": "165px",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "11px",
+          "font-weight": "bold",
+          "width": "175px",
+          "height": "54px",
+          "padding": "8px",
+          "z-index": 10
+        }
+      },
+      {
         selector: 'node[visualKind = "projection"]',
         style: {
           "shape": "round-rectangle",
@@ -1364,6 +1399,12 @@
           "height": "54px",
           "padding": "8px",
           "z-index": 10
+        }
+      },
+      {
+        selector: 'node[visualKind = "projection"][delivery = "async"]',
+        style: {
+          "border-style": "dashed"
         }
       },
       {
@@ -2111,6 +2152,7 @@
       case "command": return "background:#3b82f6;color:#fff";
       case "event": return "background:#fb923c;color:#1c1917";
       case "policy": return "background:#d8b4fe;color:#1e1b4b";
+      case "reactor": return "background:#f59e0b;color:#1c1917";
       case "projection": return "background:#4ade80;color:#052e16";
       case "outbound-acl":
       case "inbound-acl": return "background:#14b8a6;color:#042f2e";
@@ -2127,7 +2169,7 @@
       el.innerHTML =
         '<div class="card"><h2>Bounded Context</h2>' +
         '<p style="margin:0 0 8px;font-weight:700">' + escapeHtml(d.label) + '</p>' +
-        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, and projections. ACL adapters stay pinned along its edges.</p></div>';
+        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, reactors, and projectors. ACL adapters stay pinned along its edges.</p></div>';
       return;
     }
 
@@ -2137,6 +2179,13 @@
     let html = '<div class="card"><h2>' + (isDiff ? "Node Diff" : "Selected Node") + '</h2>';
     html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
     html += '<span class="badge" style="' + badgeStyle(d.visualKind) + '">' + escapeHtml(d.visualKind) + '</span>';
+    const projDelivery = getProjectionDelivery(raw);
+    if (raw.kind === "projection" && projDelivery) {
+      const delStyle = projDelivery === "inline"
+        ? "background:rgba(34,197,94,0.2);color:#86efac;border:1px solid #22c55e"
+        : "background:rgba(56,189,248,0.2);color:#7dd3fc;border:1px solid #38bdf8";
+      html += '<span class="badge" style="' + delStyle + '">' + escapeHtml(projDelivery) + ' projector</span>';
+    }
     if (isDiff && d.diffStatus) {
       html += '<span class="diff-pill diff-' + escapeHtml(d.diffStatus) + '">' + escapeHtml(d.diffStatus) + '</span>';
     } else if (raw.outcome === "rejected") {
@@ -2153,6 +2202,7 @@
     if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
     if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
+    if (projDelivery) html += '<div class="k">Delivery</div><div class="v">' + escapeHtml(projDelivery) + '</div>';
     if (raw.error) html += '<div class="k">Error</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.error) + '</div>';
     if (raw.hasRejectedBranch && Array.isArray(raw.rejectionErrors) && raw.rejectionErrors.length > 0 && !raw.error) {
       html += '<div class="k">Rejections</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';

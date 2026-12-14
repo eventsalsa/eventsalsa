@@ -513,12 +513,12 @@ func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 
 func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
-		"actor", "context", "aggregate", "projection", "contract", "event", "command",
-		"on", "policy", "scenario", "flow", "public", "by", "frozen", "deprecated",
-		"upcasts", "snapshot", "every", "partition", "crypto_shred", "table",
-		"delivery", "inline", "async", "operation", "name", "rejects", "emits",
-		"projects", "publishes", "triggers", "dispatches", "via", "reaches",
-		"succeeded", "rejected", "fields",
+		"actor", "context", "aggregate", "projection", "reactor",
+		"contract", "event", "command", "on", "policy", "scenario", "flow",
+		"public", "by", "frozen", "deprecated", "upcasts", "snapshot", "every",
+		"partition", "crypto_shred", "table", "delivery", "inline", "async",
+		"operation", "name", "rejects", "emits", "projects", "publishes",
+		"triggers", "dispatches", "via", "reaches", "succeeded", "rejected", "fields",
 	}
 	items := make([]CompletionItem, len(keywords))
 	for i, kw := range keywords {

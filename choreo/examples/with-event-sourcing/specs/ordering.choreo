@@ -5,26 +5,16 @@ context ordering {
   }
 
   projection order_summaries {
-    table "ordering.order_summaries"
-    delivery inline
-    operation "upsert"
+    on OrderCreated, OrderItemAdded, OrderPlaced, OrderConfirmed, OrderCanceled, FulfillmentRequested
   }
 
-  contract ordering.integration.order_placed.v1 {
-    name "OrderPlaced v1"
-  }
+  contract ordering.integration.order_placed.v1
 
-  contract ordering.integration.order_confirmed.v1 {
-    name "OrderConfirmed v1"
-  }
+  contract ordering.integration.order_confirmed.v1
 
-  contract ordering.integration.order_canceled.v1 {
-    name "OrderCanceled v1"
-  }
+  contract ordering.integration.order_canceled.v1
 
-  contract ordering.integration.fulfillment_requested.v1 {
-    name "FulfillmentRequested v1"
-  }
+  contract ordering.integration.fulfillment_requested.v1
 
   event OrderCreated v1 frozen {
     aggregate Order
@@ -86,33 +76,20 @@ context ordering {
     emits FulfillmentRequested
   }
 
-  on OrderCreated {
-    projects order_summaries
-  }
-
-  on OrderItemAdded {
-    projects order_summaries
-  }
-
-  on OrderPlaced {
-    projects order_summaries
-    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-  }
-
-  on OrderConfirmed {
-    projects order_summaries
-    publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
-    triggers FulfillmentPolicy
-  }
-
-  on OrderCanceled {
-    projects order_summaries
-    publishes ordering.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
-  }
-
-  on FulfillmentRequested {
-    projects order_summaries
-    publishes ordering.integration.fulfillment_requested.v1 via "FulfillmentRequested Outbound ACL"
+  reactor ordering_event_relay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    }
+    on OrderConfirmed {
+      publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
+      triggers FulfillmentPolicy
+    }
+    on OrderCanceled {
+      publishes ordering.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
+    }
+    on FulfillmentRequested {
+      publishes ordering.integration.fulfillment_requested.v1 via "FulfillmentRequested Outbound ACL"
+    }
   }
 
   policy PaymentPolicy {

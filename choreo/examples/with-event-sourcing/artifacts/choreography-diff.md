@@ -1,45 +1,64 @@
 ## Choreography Diff Summary
 
-**Comparison:** `main` -> `feat/choreo-actors`
+**Comparison:** `main` -> `feat/distinguish-projectors-reactors`
 
-- **Nodes:** +30 added / -0 removed / ~35 changed / 23 unchanged
-- **Edges:** +27 added / -0 removed
-- **Contracts:** 10 changed (0 removed)
+- **Nodes:** +68 added / -57 removed / ~31 changed / 0 unchanged
+- **Edges:** +68 added / -57 removed
+- **Contracts:** 56 changed (28 removed)
 - **Touched flows:** 11 of 11
 
 ### Touched Flows
 
 | Flow | Context | Status | Outcome | + / - / ~ |
 | :--- | :--- | :--- | :--- | :--- |
-| `AddOrderItem (agent-assisted-order)` | `ordering` | **added** | `succeeded` | +3 / -0 / ~0 |
-| `CreateOrder (agent-assisted-order)` | `ordering` | **added** | `succeeded` | +3 / -0 / ~0 |
-| `PlaceOrder (agent-assisted-order)` | `ordering` | **added** | `succeeded` | +24 / -0 / ~0 |
+| `AddOrderItem (agent-assisted-order)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
+| `CreateOrder (agent-assisted-order)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
+| `PlaceOrder (agent-assisted-order)` | `ordering` | **changed** | `succeeded` | +25 / -21 / ~3 |
 | `AddOrderItem (declined-payment)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
 | `CreateOrder (declined-payment)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
-| `PlaceOrder (declined-payment)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~8 |
+| `PlaceOrder (declined-payment)` | `ordering` | **changed** | `succeeded` | +18 / -15 / ~3 |
 | `CreateOrder (empty-order-rejected)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
 | `PlaceOrder (empty-order-rejected)` | `ordering` | **changed** | `rejected` | +0 / -0 / ~1 |
 | `AddOrderItem (happy-order)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
 | `CreateOrder (happy-order)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~3 |
-| `PlaceOrder (happy-order)` | `ordering` | **changed** | `succeeded` | +0 / -0 / ~11 |
+| `PlaceOrder (happy-order)` | `ordering` | **changed** | `succeeded` | +25 / -21 / ~3 |
 
 ### Contract & Node Changes
 
-- **Changed** `ordering` command `AddOrderItem`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"c6839e31-7d77-4246-b563-cff71932ed62"}` -> `{"commandId":"37ad08da-4fe5-4036-b838-2a154263c41f"}`
-- **Changed** `ordering` event `OrderItemAdded`: `metadata`: `{"eventVersion":1,"streamID":"ord-3e5a3ae3","streamType":"Order","streamVersion":2}` -> `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":2}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderItemAdded","streamID":"ord-3e5a3ae3","streamType":"Order"}` -> `{"eventType":"OrderItemAdded","streamID":"ord-e3519a75","streamType":"Order"}`
-- **Changed** `ordering` command `AddOrderItem`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"3464f430-6c43-4f87-a1af-44b5a22e2854"}` -> `{"commandId":"2ba71f68-0163-4e5e-9aa5-c8dce8bc0edf"}`
-- **Changed** `ordering` event `OrderItemAdded`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Order","streamVersion":2}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":2}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderItemAdded","streamID":"ord-f481b89d","streamType":"Order"}` -> `{"eventType":"OrderItemAdded","streamID":"ord-43960b84","streamType":"Order"}`
-- **Changed** `ordering` command `CreateOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"ef76a907-2b08-4f16-b72c-4006baf6f6aa"}` -> `{"commandId":"d7aa1999-50e8-48c8-9045-7a5bb4ff1f61"}`
-- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-3e5a3ae3","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":1}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderCreated","streamID":"ord-3e5a3ae3","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-e3519a75","streamType":"Order"}`
-- **Changed** `ordering` command `CreateOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"329d970c-17e5-471c-9099-a081dfeaa8b1"}` -> `{"commandId":"12fa8b4f-7687-4b7f-8223-21041c7357f1"}`
-- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-630830a5","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-422c097f","streamType":"Order","streamVersion":1}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderCreated","streamID":"ord-630830a5","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-422c097f","streamType":"Order"}`
-- **Changed** `ordering` command `CreateOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"00316087-a0c9-44e4-9107-11ceadb1e74d"}` -> `{"commandId":"51c1048b-47fa-4c5c-ab07-bdd1469d3171"}`
-- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":1}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderCreated","streamID":"ord-f481b89d","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-43960b84","streamType":"Order"}`
+- **Changed** `ordering` command `AddOrderItem`: `metadata`: `{"commandId":"6fb1ba22-5c40-45ec-8b2d-aeca579c3374"}` -> `{"commandId":"c6b4e8d7-83bd-49b4-8e57-af359fb9f48e"}`
+- **Changed** `ordering` event `OrderItemAdded`: `metadata`: `{"eventVersion":1,"streamID":"ord-2222ec9e","streamType":"Order","streamVersion":2}` -> `{"eventVersion":1,"streamID":"ord-5e3c6bb7","streamType":"Order","streamVersion":2}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderItemAdded","streamID":"ord-2222ec9e","streamType":"Order"}` -> `{"eventType":"OrderItemAdded","streamID":"ord-5e3c6bb7","streamType":"Order"}`
+- **Changed** `ordering` command `AddOrderItem`: `metadata`: `{"commandId":"37ad08da-4fe5-4036-b838-2a154263c41f"}` -> `{"commandId":"ce829ef1-eca1-483a-8744-b9d00825cd73"}`
+- **Changed** `ordering` event `OrderItemAdded`: `metadata`: `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":2}` -> `{"eventVersion":1,"streamID":"ord-bda7422f","streamType":"Order","streamVersion":2}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderItemAdded","streamID":"ord-e3519a75","streamType":"Order"}` -> `{"eventType":"OrderItemAdded","streamID":"ord-bda7422f","streamType":"Order"}`
+- **Changed** `ordering` command `AddOrderItem`: `metadata`: `{"commandId":"2ba71f68-0163-4e5e-9aa5-c8dce8bc0edf"}` -> `{"commandId":"7461a2cb-2ec0-4dbf-94d3-2ce908219bb4"}`
+- **Changed** `ordering` event `OrderItemAdded`: `metadata`: `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":2}` -> `{"eventVersion":1,"streamID":"ord-9b5a53b0","streamType":"Order","streamVersion":2}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderItemAdded","streamID":"ord-43960b84","streamType":"Order"}` -> `{"eventType":"OrderItemAdded","streamID":"ord-9b5a53b0","streamType":"Order"}`
+- **Changed** `ordering` command `CreateOrder`: `metadata`: `{"commandId":"803a42f8-8ee9-4da4-8870-fedf6067c6d7"}` -> `{"commandId":"d2529f2e-aa23-4448-9d09-5278c93db179"}`
+- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-2222ec9e","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-5e3c6bb7","streamType":"Order","streamVersion":1}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderCreated","streamID":"ord-2222ec9e","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-5e3c6bb7","streamType":"Order"}`
+- **Changed** `ordering` command `CreateOrder`: `metadata`: `{"commandId":"d7aa1999-50e8-48c8-9045-7a5bb4ff1f61"}` -> `{"commandId":"24d35ce5-f8d8-409e-a40d-54177f8ff4d3"}`
+- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-bda7422f","streamType":"Order","streamVersion":1}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderCreated","streamID":"ord-e3519a75","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-bda7422f","streamType":"Order"}`
+- **Changed** `ordering` command `CreateOrder`: `metadata`: `{"commandId":"12fa8b4f-7687-4b7f-8223-21041c7357f1"}` -> `{"commandId":"08a7d821-1185-48d5-9851-20095ef5afa0"}`
+- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-422c097f","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-3d57dbd9","streamType":"Order","streamVersion":1}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderCreated","streamID":"ord-422c097f","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-3d57dbd9","streamType":"Order"}`
+- **Changed** `ordering` command `CreateOrder`: `metadata`: `{"commandId":"51c1048b-47fa-4c5c-ab07-bdd1469d3171"}` -> `{"commandId":"7956ca03-9ecc-4a57-a0b7-17c6be894179"}`
+- **Changed** `ordering` event `OrderCreated`: `metadata`: `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-9b5a53b0","streamType":"Order","streamVersion":1}`
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderCreated","streamID":"ord-43960b84","streamType":"Order"}` -> `{"eventType":"OrderCreated","streamID":"ord-9b5a53b0","streamType":"Order"}`
+- **Changed** `ordering` command `PlaceOrder`: `metadata`: `{"commandId":"4166dd00-e759-4162-a896-34cc824e2b0a"}` -> `{"commandId":"93d177b3-147c-4658-93eb-515ad887d7f5"}`
+- **Changed** `ordering` event `OrderPlaced`: `metadata`: `{"eventVersion":1,"streamID":"ord-2222ec9e","streamType":"Order","streamVersion":3}` -> `{"eventVersion":1,"streamID":"ord-5e3c6bb7","streamType":"Order","streamVersion":3}`
+- **Removed** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `PaymentCaptured Outbound ACL` (`payments.integration.payment_captured.v1`)
+- **Removed** `payments` boundary `PaymentCaptured v1` (`payments.integration.payment_captured.v1`)
+- **Removed** `ordering` boundary `PaymentCaptured Inbound ACL` (`payments.integration.payment_captured.v1`)
+- **Removed** `ordering` boundary `OrderConfirmed Outbound ACL` (`ordering.integration.order_confirmed.v1`)
+- **Removed** `ordering` boundary `OrderConfirmed v1` (`ordering.integration.order_confirmed.v1`)
+- **Removed** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
+- **Removed** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderPlaced","streamID":"ord-2222ec9e","streamType":"Order"}` -> `{"eventType":"OrderPlaced","streamID":"ord-5e3c6bb7","streamType":"Order"}`
 - **Added** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
 - **Added** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
 - **Added** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
@@ -50,36 +69,59 @@
 - **Added** `ordering` boundary `OrderConfirmed v1` (`ordering.integration.order_confirmed.v1`)
 - **Added** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
 - **Added** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
-- **Changed** `ordering` command `PlaceOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"88ca21ad-41ab-4085-9315-34f70fedc91c"}` -> `{"commandId":"f9281901-1732-46f6-9ad9-071078af690a"}`
-- **Changed** `ordering` event `OrderPlaced`: `metadata`: `{"eventVersion":1,"streamID":"ord-3e5a3ae3","streamType":"Order","streamVersion":3}` -> `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":3}`
-- **Changed** `payments` command `CollectPayment`: `metadata`: `{"commandId":"20041b92-b614-4ab9-a286-d73a400c000f"}` -> `{"commandId":"2c314c26-251d-4ecd-ae11-b13f1460b245"}`
-- **Changed** `payments` event `PaymentDeclined`: `metadata`: `{"eventVersion":1,"streamID":"ord-3e5a3ae3","streamType":"Payment","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Payment","streamVersion":1}`
-- **Changed** `ordering` command `CancelOrder`: `metadata`: `{"commandId":"188875a7-ee6c-436c-a018-fd30e46f8b18"}` -> `{"commandId":"0c5083f6-c702-4a9b-b8bd-6de02a4e2960"}`
-- **Changed** `ordering` event `OrderCanceled`: `metadata`: `{"eventVersion":1,"streamID":"ord-3e5a3ae3","streamType":"Order","streamVersion":4}` -> `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":4}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderCanceled","streamID":"ord-3e5a3ae3","streamType":"Order"}` -> `{"eventType":"OrderCanceled","streamID":"ord-e3519a75","streamType":"Order"}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderPlaced","streamID":"ord-3e5a3ae3","streamType":"Order"}` -> `{"eventType":"OrderPlaced","streamID":"ord-e3519a75","streamType":"Order"}`
-- **Changed** `ordering` command `PlaceOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"541b07d3-964b-46b4-9e31-e028559e8c26"}` -> `{"commandId":"fd0ff2b6-2da4-4a7e-9eb6-9c895817ed0f"}`
-- **Changed** `ordering` command `PlaceOrder`: `actor`: `` -> `Customer`, `metadata`: `{"commandId":"38e02aff-656a-435a-b2fa-6368a944f1d2"}` -> `{"commandId":"ce336942-3ec8-44bf-9c1f-8cc7d80bbe9b"}`
-- **Changed** `ordering` event `OrderPlaced`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Order","streamVersion":3}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":3}`
-- **Changed** `payments` command `CollectPayment`: `metadata`: `{"commandId":"ff254887-294c-4495-b3fb-b76b8ce79301"}` -> `{"commandId":"a375a746-27bb-4231-ad0d-3c6fcb25ab06"}`
-- **Changed** `payments` event `PaymentCaptured`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Payment","streamVersion":1}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Payment","streamVersion":1}`
-- **Changed** `ordering` command `ConfirmOrder`: `metadata`: `{"commandId":"431ee1f3-f5f1-42cf-8e4a-f6e7f89d8924"}` -> `{"commandId":"2db37e2f-6d81-4c83-8939-025f0f1aee76"}`
-- **Changed** `ordering` event `OrderConfirmed`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Order","streamVersion":4}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":4}`
-- **Changed** `ordering` command `RequestFulfillment`: `metadata`: `{"commandId":"18623737-0041-4764-85cd-b74aeccfd2aa"}` -> `{"commandId":"c995528a-568e-4163-b090-d3421b030536"}`
-- **Changed** `ordering` event `FulfillmentRequested`: `metadata`: `{"eventVersion":1,"streamID":"ord-f481b89d","streamType":"Order","streamVersion":5}` -> `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":5}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"FulfillmentRequested","streamID":"ord-f481b89d","streamType":"Order"}` -> `{"eventType":"FulfillmentRequested","streamID":"ord-43960b84","streamType":"Order"}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderConfirmed","streamID":"ord-f481b89d","streamType":"Order"}` -> `{"eventType":"OrderConfirmed","streamID":"ord-43960b84","streamType":"Order"}`
-- **Changed** `ordering` projection `ordering_order_summaries`: `metadata`: `{"eventType":"OrderPlaced","streamID":"ord-f481b89d","streamType":"Order"}` -> `{"eventType":"OrderPlaced","streamID":"ord-43960b84","streamType":"Order"}`
+- **Changed** `ordering` command `PlaceOrder`: `metadata`: `{"commandId":"f9281901-1732-46f6-9ad9-071078af690a"}` -> `{"commandId":"1131d953-a085-44ec-a591-16438af7ad58"}`
+- **Changed** `ordering` event `OrderPlaced`: `metadata`: `{"eventVersion":1,"streamID":"ord-e3519a75","streamType":"Order","streamVersion":3}` -> `{"eventVersion":1,"streamID":"ord-bda7422f","streamType":"Order","streamVersion":3}`
+- **Removed** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `PaymentDeclined Outbound ACL` (`payments.integration.payment_declined.v1`)
+- **Removed** `payments` boundary `PaymentDeclined v1` (`payments.integration.payment_declined.v1`)
+- **Removed** `ordering` boundary `PaymentDeclined Inbound ACL` (`payments.integration.payment_declined.v1`)
+- **Removed** `ordering` boundary `OrderCanceled Outbound ACL` (`ordering.integration.order_canceled.v1`)
+- **Removed** `ordering` boundary `OrderCanceled v1` (`ordering.integration.order_canceled.v1`)
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderPlaced","streamID":"ord-e3519a75","streamType":"Order"}` -> `{"eventType":"OrderPlaced","streamID":"ord-bda7422f","streamType":"Order"}`
+- **Added** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
+- **Added** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
+- **Added** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
+- **Added** `payments` boundary `PaymentDeclined Outbound ACL` (`payments.integration.payment_declined.v1`)
+- **Added** `payments` boundary `PaymentDeclined v1` (`payments.integration.payment_declined.v1`)
+- **Added** `ordering` boundary `PaymentDeclined Inbound ACL` (`payments.integration.payment_declined.v1`)
+- **Added** `ordering` boundary `OrderCanceled Outbound ACL` (`ordering.integration.order_canceled.v1`)
+- **Added** `ordering` boundary `OrderCanceled v1` (`ordering.integration.order_canceled.v1`)
+- **Changed** `ordering` command `PlaceOrder`: `metadata`: `{"commandId":"fd0ff2b6-2da4-4a7e-9eb6-9c895817ed0f"}` -> `{"commandId":"ba9116c3-a0a7-4ce8-ae1e-2e31cb18b0fa"}`
+- **Changed** `ordering` command `PlaceOrder`: `metadata`: `{"commandId":"ce336942-3ec8-44bf-9c1f-8cc7d80bbe9b"}` -> `{"commandId":"c093c8f3-82e6-4c0d-9e45-4deb253eabff"}`
+- **Changed** `ordering` event `OrderPlaced`: `metadata`: `{"eventVersion":1,"streamID":"ord-43960b84","streamType":"Order","streamVersion":3}` -> `{"eventVersion":1,"streamID":"ord-9b5a53b0","streamType":"Order","streamVersion":3}`
+- **Removed** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
+- **Removed** `payments` boundary `PaymentCaptured Outbound ACL` (`payments.integration.payment_captured.v1`)
+- **Removed** `payments` boundary `PaymentCaptured v1` (`payments.integration.payment_captured.v1`)
+- **Removed** `ordering` boundary `PaymentCaptured Inbound ACL` (`payments.integration.payment_captured.v1`)
+- **Removed** `ordering` boundary `OrderConfirmed Outbound ACL` (`ordering.integration.order_confirmed.v1`)
+- **Removed** `ordering` boundary `OrderConfirmed v1` (`ordering.integration.order_confirmed.v1`)
+- **Removed** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
+- **Removed** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
+- **Changed** `ordering` projection `ordering_order_summaries`: `delivery`: `` -> `inline`, `metadata`: `{"eventType":"OrderPlaced","streamID":"ord-43960b84","streamType":"Order"}` -> `{"eventType":"OrderPlaced","streamID":"ord-9b5a53b0","streamType":"Order"}`
+- **Added** `ordering` boundary `OrderPlaced Outbound ACL` (`ordering.integration.order_placed.v1`)
+- **Added** `ordering` boundary `OrderPlaced v1` (`ordering.integration.order_placed.v1`)
+- **Added** `payments` boundary `OrderPlaced Inbound ACL` (`ordering.integration.order_placed.v1`)
+- **Added** `payments` boundary `PaymentCaptured Outbound ACL` (`payments.integration.payment_captured.v1`)
+- **Added** `payments` boundary `PaymentCaptured v1` (`payments.integration.payment_captured.v1`)
+- **Added** `ordering` boundary `PaymentCaptured Inbound ACL` (`payments.integration.payment_captured.v1`)
+- **Added** `ordering` boundary `OrderConfirmed Outbound ACL` (`ordering.integration.order_confirmed.v1`)
+- **Added** `ordering` boundary `OrderConfirmed v1` (`ordering.integration.order_confirmed.v1`)
+- **Added** `ordering` boundary `FulfillmentRequested Outbound ACL` (`ordering.integration.fulfillment_requested.v1`)
+- **Added** `ordering` boundary `FulfillmentRequested v1` (`ordering.integration.fulfillment_requested.v1`)
 
 ### Diff Graph Preview
 
 ```mermaid
 flowchart LR
-    n1["ordering: AddOrderItem [+]"]
-    n2["ordering: OrderItemAdded [+]"]
-    n1 ==>|added| n2
-    n3["ordering: ordering_order_summaries [+]"]
-    n2 ==>|added| n3
+    n1["ordering: AddOrderItem [~]"]
+    n2["ordering: OrderItemAdded [~]"]
+    n1 --> n2
+    n3["ordering: ordering_order_summaries [~]"]
+    n2 --> n3
     n4["ordering: AddOrderItem [~]"]
     n5["ordering: OrderItemAdded [~]"]
     n4 --> n5
@@ -90,11 +132,11 @@ flowchart LR
     n7 --> n8
     n9["ordering: ordering_order_summaries [~]"]
     n8 --> n9
-    n10["ordering: CreateOrder [+]"]
-    n11["ordering: OrderCreated [+]"]
-    n10 ==>|added| n11
-    n12["ordering: ordering_order_summaries [+]"]
-    n11 ==>|added| n12
+    n10["ordering: CreateOrder [~]"]
+    n11["ordering: OrderCreated [~]"]
+    n10 --> n11
+    n12["ordering: ordering_order_summaries [~]"]
+    n11 --> n12
     n13["ordering: CreateOrder [~]"]
     n14["ordering: OrderCreated [~]"]
     n13 --> n14
@@ -110,27 +152,27 @@ flowchart LR
     n19 --> n20
     n21["ordering: ordering_order_summaries [~]"]
     n20 --> n21
-    n22["ordering: PlaceOrder [+]"]
-    n23["ordering: OrderPlaced [+]"]
-    n22 ==>|added| n23
-    n24["ordering: OrderPlaced Outbound ACL [+]"]
-    n23 ==>|added| n24
-    n25["ordering: ordering_order_summaries [+]"]
-    n23 ==>|added| n25
-    n26["ordering: OrderPlaced v1 [+]"]
-    n24 ==>|added| n26
-    n27["payments: OrderPlaced Inbound ACL [+]"]
-    n26 ==>|added| n27
-    n28["payments: CollectionPolicy [+]"]
-    n27 ==>|added| n28
-    n29["payments: CollectPayment [+]"]
-    n28 ==>|added| n29
-    n30["payments: PaymentCaptured [+]"]
-    n29 ==>|added| n30
-    n31["payments: PaymentCaptured Outbound ACL [+]"]
-    n30 ==>|added| n31
-    n32["payments: PaymentCaptured v1 [+]"]
-    n31 ==>|added| n32
-    n33["ordering: PaymentCaptured Inbound ACL [+]"]
-    n32 ==>|added| n33
+    n22["ordering: PlaceOrder [~]"]
+    n23["ordering: OrderPlaced [~]"]
+    n22 --> n23
+    n24["ordering: OrderPlaced Outbound ACL [-]"]
+    n23 -.->|removed| n24
+    n25["ordering: ordering_order_summaries [~]"]
+    n23 --> n25
+    n26["ordering: ordering_event_relay [+]"]
+    n23 ==>|added| n26
+    n27["ordering: OrderPlaced v1 [-]"]
+    n24 -.->|removed| n27
+    n28["payments: OrderPlaced Inbound ACL [-]"]
+    n27 -.->|removed| n28
+    n29["payments: CollectionPolicy [-]"]
+    n28 -.->|removed| n29
+    n30["payments: CollectPayment [-]"]
+    n29 -.->|removed| n30
+    n31["payments: PaymentCaptured [-]"]
+    n30 -.->|removed| n31
+    n32["payments: PaymentCaptured Outbound ACL [-]"]
+    n31 -.->|removed| n32
+    n33["payments: PaymentCaptured v1 [-]"]
+    n32 -.->|removed| n33
 ```

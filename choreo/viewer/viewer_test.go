@@ -192,3 +192,58 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
+	t.Parallel()
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{
+			ID: "cmd-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true,
+		},
+		{
+			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindEvent, Name: "OrderPlaced",
+		},
+		{
+			ID: "proj-inline", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindProjection, Name: "OrderSummary", ReadModel: "ordering.order_summaries",
+			Operation: "upsert", Delivery: choreo.DeliveryInline,
+		},
+		{
+			ID: "proj-async", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindProjection, Name: "OrderAnalytics", ReadModel: "ordering.order_analytics",
+			Operation: "upsert", Delivery: choreo.DeliveryAsync,
+		},
+		{
+			ID: "rct-email", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindReactor, Name: "EmailReactor",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+
+	rendered, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	html := string(rendered)
+	for _, want := range []string{
+		`data-legend-kind="reactor"`,
+		`node[visualKind = "reactor"]`,
+		`node[visualKind = "projection"][delivery = "async"]`,
+		`Read Model · Inline`,
+		`Read Model · Async`,
+		`"kind":"reactor"`,
+		`"delivery":"inline"`,
+		`"delivery":"async"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("viewer HTML missing %q", want)
+		}
+	}
+	if strings.Contains(html, "replaySafe") {
+		t.Fatal("viewer HTML must not contain removed replaySafe property")
+	}
+}

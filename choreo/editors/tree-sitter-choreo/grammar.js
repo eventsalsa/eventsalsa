@@ -45,6 +45,7 @@ module.exports = grammar({
       $.event_declaration,
       $.command_declaration,
       $.reaction_declaration,
+      $.reactor_declaration,
       $.policy_declaration,
     ),
 
@@ -74,11 +75,13 @@ module.exports = grammar({
       $.table_rule,
       $.delivery_rule,
       $.operation_rule,
+      $.projection_on_rule,
     ),
 
     table_rule: $ => seq('table', choice($.string, $.dotted_identifier)),
     delivery_rule: $ => seq('delivery', choice('inline', 'async')),
     operation_rule: $ => seq('operation', $.string),
+    projection_on_rule: $ => seq('on', commaSep1(choice($.qualified_identifier, $.identifier))),
 
     contract_declaration: $ => seq(
       'contract',
@@ -138,6 +141,29 @@ module.exports = grammar({
       seq('projects', commaSep1($.identifier)),
       seq('publishes', $.contract_ref, optional(seq('via', $.string))),
       seq('triggers', commaSep1($.identifier)),
+    ),
+
+    reactor_declaration: $ => seq(
+      'reactor',
+      field('name', $.identifier),
+      '{',
+      repeat($.reactor_rule),
+      '}',
+    ),
+
+    reactor_rule: $ => seq(
+      'on',
+      field('event', $.identifier),
+      '{',
+      repeat($._reactor_rule_property),
+      '}',
+    ),
+
+    _reactor_rule_property: $ => choice(
+      seq('publishes', $.contract_ref, optional(seq('via', $.string))),
+      seq('triggers', commaSep1($.identifier)),
+      seq('dispatches', commaSep1($.identifier)),
+      seq('projects', commaSep1($.identifier)),
     ),
 
     policy_declaration: $ => seq(

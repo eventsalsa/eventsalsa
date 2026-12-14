@@ -9,7 +9,7 @@ Execute feature changes in four deterministic gates so specifications, domain lo
 
 ## Stage 1 — Evolve the Specification (`.choreo`)
 
-1. Update or author `.choreo` specifications (`specs/actors.choreo`, `specs/<module>.choreo`, `specs/scenarios.choreo`, or colocated `internal/<module>/*.choreo`) including external `actor` declarations and `public by <Actor>` bindings on root commands.
+1. Update or author `.choreo` specifications (`specs/actors.choreo`, `specs/<module>.choreo`, `specs/scenarios.choreo`, or colocated `internal/<module>/*.choreo`) including external `actor` declarations, `public by <Actor>` bindings, separate `projection ... { on ... }` read-model projectors, and `reactor ... { on ... }` side-effecting relays.
 2. Format and lint against `main`:
    ```bash
    choreo fmt -w ./specs
@@ -24,7 +24,7 @@ Execute feature changes in four deterministic gates so specifications, domain lo
 
 ## Stage 3 — Infrastructure, Transport & Boundary Gate
 
-1. Wire `internal/<module>/infra/...` (`persistence/upcast.go`, one CQRS handler per file, one Inbound ACL subscriber per contract), split `http/` handlers with real edge authentication (`401`/`403` before `command.Bus`, zero `X-Test-Actor` backdoors), and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
+1. Wire `internal/<module>/infra/...` (`persistence/upcast.go`, one CQRS handler per file, separate deterministic `projections/` vs side-effecting `reactors/`, one Inbound ACL subscriber per contract), split `http/` handlers with real edge authentication (`401`/`403` before `command.Bus`, zero `X-Test-Actor` backdoors), and `bootstrap/` DI (classifying domain rejection sentinels in bus middleware).
 2. Enforce Clean Architecture boundaries (`FORGE001`–`FORGE006`):
    ```bash
    forge check-arch -dir .

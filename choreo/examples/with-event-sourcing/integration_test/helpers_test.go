@@ -199,7 +199,7 @@ func newOrderingRelayDaemon(
 	return bootstrap.NewOrderingConsumerDaemon(
 		pool,
 		rawStore,
-		trace.WrapReactor(rec, "ordering", relay, trace.WithReactorAsRelay()),
+		trace.WrapReactor(rec, "ordering", relay),
 		orderingreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
 	)
 }
@@ -218,7 +218,7 @@ func newPaymentsRelayDaemon(
 	return bootstrap.NewPaymentsConsumerDaemon(
 		pool,
 		rawStore,
-		trace.WrapReactor(rec, "payments", relay, trace.WithReactorAsRelay()),
+		trace.WrapReactor(rec, "payments", relay),
 		paymentsreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
 	)
 }

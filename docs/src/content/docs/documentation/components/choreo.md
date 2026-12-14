@@ -49,8 +49,8 @@ The diff viewer opens in **Touched Only** mode by default so reviewers focus imm
 
 **Comparison:** `main` -> `feat/fulfillment`
 
-- **Nodes:** +6 added / -0 removed / ~1 changed / 23 unchanged
-- **Edges:** +6 added / -0 removed
+- **Nodes:** +7 added / -0 removed / ~1 changed / 38 unchanged
+- **Edges:** +7 added / -0 removed
 - **Contracts:** 2 changed (0 removed)
 - **Touched flows:** 1 of 3
 
@@ -80,9 +80,9 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 | Package | Role |
 | --- | --- |
-| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, JSONL multi-process export, and `Canonicalize` compiler |
-| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL parser, formatter, flexible workspace loader, compiler, and live trace verifier |
-| `eventsalsa.dev/choreo/lint` | Static DDD, cross-context coupling, frozen event version, cycle, and PII encryption linter (`CHOREO002`–`CHOREO103`) |
+| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `KindProjection` (`inline`/`async`), `KindReactor`, JSONL export, and `Canonicalize` |
+| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`projection ... { on ... }`, `reactor ... { on ... }`), formatter, compiler, and live trace verifier |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/reactor isolation (`CHOREO004`/`CHOREO104`), version-chain, cycle, and PII linter (`CHOREO002`–`CHOREO104`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
@@ -117,9 +117,9 @@ if err != nil {
 	return err
 }
 
-// WrapReactor with WithReactorAsRelay lets outbox-free consumer relays pass causation straight
-// to downstream integration publishers without adding extra synthetic noise nodes:
-relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactorAsRelay())
+// WrapReactor records an amber Reactor sticky (`KindReactor`); pass
+// trace.WithReactorAsRelay() only when an outbox-free relay should forward causation invisibly:
+relayReactor := trace.WrapReactor(rec, "ordering", eventRelay)
 ```
 
 > [!TIP]
@@ -230,7 +230,8 @@ context ordering {
 
   projection order_summaries {
     table "ordering.order_summaries"
-    delivery inline
+    delivery inline             // inline (solid green sticky) | async (dashed green sticky)
+    on OrderPlaced
   }
 
   contract ordering.integration.order_placed.v1 {
@@ -251,9 +252,10 @@ context ordering {
     emits OrderPlaced
   }
 
-  on OrderPlaced {
-    projects order_summaries
-    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  reactor ordering_event_relay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    }
   }
 }
 
@@ -268,7 +270,7 @@ scenario "happy-order" {
 Use the CLI to keep designs consistent and prove that your running application matches the spec:
 
 ```bash
-# Format .choreo files and check for DDD, version-chain, cycle, or PII rules (CHOREO002-CHOREO103)
+# Format .choreo files and check DDD, projector/reactor boundaries, cycles, and PII rules (CHOREO002-CHOREO104)
 choreo fmt -w ./specs
 choreo lint -strict -base /path/to/main/specs ./specs
 

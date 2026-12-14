@@ -95,6 +95,11 @@ func verifyLiveNodes(
 				mismatches = append(mismatches, *mm)
 			}
 		}
+		if n.Kind == choreo.KindProjection {
+			if mm := checkProjectionDelivery(model.projs[key], n); mm != nil {
+				mismatches = append(mismatches, *mm)
+			}
+		}
 	}
 	return mismatches
 }
@@ -136,6 +141,7 @@ type verifyModel struct {
 	cmds         map[string]*CommandDecl
 	activeEvents map[string]bool
 	projs        map[string]*ProjectionDecl
+	reactors     map[string]*ReactorDecl
 	policies     map[string]*PolicyDecl
 	outboundACLs map[string]bool
 	pubContracts map[string]bool
@@ -164,6 +170,7 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		cmds:         make(map[string]*CommandDecl),
 		activeEvents: make(map[string]bool),
 		projs:        make(map[string]*ProjectionDecl),
+		reactors:     make(map[string]*ReactorDecl),
 		policies:     make(map[string]*PolicyDecl),
 		outboundACLs: make(map[string]bool),
 		pubContracts: make(map[string]bool),
@@ -183,11 +190,7 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		m.cmds[k] = cmd
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: k, bc: bc, element: "command " + cmd.Name})
 		for _, evRef := range cmd.Emits {
-			ek := eventKey(bc, evRef.Name)
-			if !m.activeEvents[ek] {
-				m.activeEvents[ek] = true
-				m.expectedKeys = append(m.expectedKeys, expectedNode{key: ek, bc: bc, element: "event " + evRef.Name})
-			}
+			ek := m.ensureActiveEvent(bc, evRef.Name)
 			m.addEdge(k, ek)
 		}
 	}
@@ -196,9 +199,40 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		pk := projKey(bc, pr.Name)
 		m.projs[pk] = pr
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "projection " + pr.Name})
+		for _, evRef := range pr.On {
+			ek := m.ensureActiveEvent(bc, evRef.Name)
+			m.addEdge(ek, pk)
+		}
 	}
 
-	for _, pol := range mc.Policies {
+	m.addReactorExpectations(idx, bc, mc.Reactors)
+	m.addPolicyExpectations(idx, bc, mc.Policies)
+	m.addReactionExpectations(bc, mc.Reactions)
+}
+
+func (m *verifyModel) addReactorExpectations(idx *specIndex, bc string, reactors []*ReactorDecl) {
+	for _, r := range reactors {
+		rk := reactorKey(bc, r.Name)
+		m.reactors[rk] = r
+		m.expectedKeys = append(m.expectedKeys, expectedNode{key: rk, bc: bc, element: "reactor " + r.Name})
+		for ri := range r.Rules {
+			rule := &r.Rules[ri]
+			ek := m.ensureActiveEvent(bc, rule.Event.Name)
+			m.addEdge(ek, rk)
+			m.addPublishExpectations(bc, rk, rule.Publishes)
+			for _, trig := range rule.Triggers {
+				m.addEdge(rk, policyKey(bc, trig.Name))
+			}
+			for _, disp := range rule.Dispatches {
+				isPub := isCommandPublic(idx, bc, disp.Name)
+				m.addEdge(rk, cmdKey(bc, disp.Name, isPub))
+			}
+		}
+	}
+}
+
+func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies []*PolicyDecl) {
+	for _, pol := range policies {
 		pk := policyKey(bc, pol.Name)
 		m.policies[pk] = pol
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "policy " + pol.Name})
@@ -226,32 +260,43 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 			}
 		}
 	}
+}
 
-	for _, rx := range mc.Reactions {
-		ek := eventKey(bc, rx.Event.Name)
-		if !m.activeEvents[ek] {
-			m.activeEvents[ek] = true
-			m.expectedKeys = append(m.expectedKeys, expectedNode{key: ek, bc: bc, element: "event " + rx.Event.Name})
-		}
+func (m *verifyModel) addReactionExpectations(bc string, reactions []*ReactionDecl) {
+	for _, rx := range reactions {
+		ek := m.ensureActiveEvent(bc, rx.Event.Name)
 		for _, projRef := range rx.Projects {
 			m.addEdge(ek, projKey(bc, projRef.Name))
 		}
-		for pi := range rx.Publishes {
-			pub := &rx.Publishes[pi]
-			outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID)
-			ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID)
-			m.outboundACLs[outK] = true
-			m.pubContracts[ieK] = true
-			m.expectedCons = append(m.expectedCons,
-				expectedContract{key: outK, bc: bc, element: "outbound-acl " + pub.Contract.ID},
-				expectedContract{key: ieK, bc: bc, element: "integration-event " + pub.Contract.ID},
-			)
-			m.addEdge(ek, outK)
-			m.addEdge(outK, ieK)
-		}
+		m.addPublishExpectations(bc, ek, rx.Publishes)
 		for _, trig := range rx.Triggers {
 			m.addEdge(ek, policyKey(bc, trig.Name))
 		}
+	}
+}
+
+func (m *verifyModel) ensureActiveEvent(bc, evName string) string {
+	ek := eventKey(bc, evName)
+	if !m.activeEvents[ek] {
+		m.activeEvents[ek] = true
+		m.expectedKeys = append(m.expectedKeys, expectedNode{key: ek, bc: bc, element: "event " + evName})
+	}
+	return ek
+}
+
+func (m *verifyModel) addPublishExpectations(bc, sourceKey string, publishes []PublishRule) {
+	for pi := range publishes {
+		pub := &publishes[pi]
+		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID)
+		ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID)
+		m.outboundACLs[outK] = true
+		m.pubContracts[ieK] = true
+		m.expectedCons = append(m.expectedCons,
+			expectedContract{key: outK, bc: bc, element: "outbound-acl " + pub.Contract.ID},
+			expectedContract{key: ieK, bc: bc, element: "integration-event " + pub.Contract.ID},
+		)
+		m.addEdge(sourceKey, outK)
+		m.addEdge(outK, ieK)
 	}
 }
 
@@ -283,30 +328,42 @@ func (m *verifyModel) matchLiveNode(n *choreo.Node) (string, bool) {
 		k := policyKey(n.BC, n.Name)
 		_, ok := m.policies[k]
 		return k, ok
+	case choreo.KindReactor:
+		k := reactorKey(n.BC, n.Name)
+		_, ok := m.reactors[k]
+		return k, ok
 	case choreo.KindProjection:
-		for k, pr := range m.projs {
-			if pr.Context != n.BC {
-				continue
-			}
-			if pr.Name == n.Name ||
-				(n.ReadModel != "" && pr.Table == n.ReadModel) ||
-				strings.ReplaceAll(pr.Table, ".", "_") == n.Name {
-				return k, true
-			}
-		}
-		return "", false
+		return m.matchProjectionNode(n)
 	case choreo.KindBoundary:
-		k := boundaryKey(n.BC, n.BoundaryRole, n.Contract)
-		switch n.BoundaryRole {
-		case choreo.BoundaryOutboundACL:
-			return k, m.outboundACLs[k]
-		case choreo.BoundaryIntegrationEvent:
-			return k, m.pubContracts[k]
-		case choreo.BoundaryInboundACL:
-			return k, m.inboundACLs[k]
-		default:
-			return "", false
+		return m.matchBoundaryNode(n)
+	default:
+		return "", false
+	}
+}
+
+func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
+	for k, pr := range m.projs {
+		if pr.Context != n.BC {
+			continue
 		}
+		if pr.Name == n.Name ||
+			(n.ReadModel != "" && pr.Table == n.ReadModel) ||
+			strings.ReplaceAll(pr.Table, ".", "_") == n.Name {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+func (m *verifyModel) matchBoundaryNode(n *choreo.Node) (string, bool) {
+	k := boundaryKey(n.BC, n.BoundaryRole, n.Contract)
+	switch n.BoundaryRole {
+	case choreo.BoundaryOutboundACL:
+		return k, m.outboundACLs[k]
+	case choreo.BoundaryIntegrationEvent:
+		return k, m.pubContracts[k]
+	case choreo.BoundaryInboundACL:
+		return k, m.inboundACLs[k]
 	default:
 		return "", false
 	}
@@ -345,6 +402,18 @@ func checkEventVersion(ws *Workspace, n *choreo.Node) *Mismatch {
 		BC:      n.BC,
 		Element: fmt.Sprintf("event %s v%d", n.Name, ver),
 		Detail:  fmt.Sprintf("live trace emitted version v%d which is not declared in context %q", ver, n.BC),
+	}
+}
+
+func checkProjectionDelivery(pr *ProjectionDecl, n *choreo.Node) *Mismatch {
+	if pr == nil || pr.Delivery == "" || n.Delivery == "" || pr.Delivery == n.Delivery {
+		return nil
+	}
+	return &Mismatch{
+		Kind:    "delivery-mismatch",
+		BC:      n.BC,
+		Element: "projection " + pr.Name,
+		Detail:  fmt.Sprintf("spec declares delivery %q, but live trace recorded %q", pr.Delivery, n.Delivery),
 	}
 }
 
@@ -609,6 +678,10 @@ func projKey(bc, name string) string {
 
 func policyKey(bc, name string) string {
 	return fmt.Sprintf("pol:%s:%s", bc, name)
+}
+
+func reactorKey(bc, name string) string {
+	return fmt.Sprintf("rct:%s:%s", bc, name)
 }
 
 func boundaryKey(bc string, role choreo.BoundaryRole, contract string) string {

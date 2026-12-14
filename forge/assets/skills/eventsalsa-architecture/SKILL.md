@@ -24,8 +24,8 @@ service/
 │   ├── public/                   # Published commands, queries, integration events + topics/status constants
 │   └── infra/
 │       ├── persistence/          # store.go, upcast.go, generated/, migrations/
-│       ├── projections/          # Inline or async read-model SQL handlers
-│       ├── reactors/             # Transactional relays / outbox publishers
+│       ├── projections/          # Inline or async deterministic read-model Projectors
+│       ├── reactors/             # Async side-effecting consumer Reactors / outbound relays
 │       ├── subscribers/          # One Inbound ACL file per external integration event
 │       ├── messaging/            # Broker topic routing
 │       └── cqrs/                 # One command/query handler per file

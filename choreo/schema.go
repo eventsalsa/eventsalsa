@@ -25,6 +25,9 @@ const (
 	KindEvent NodeKind = "event"
 	// KindPolicy represents an automated reaction or saga policy subscribing to an event.
 	KindPolicy NodeKind = "policy"
+	// KindReactor represents an async event-driven reactor performing side effects,
+	// outbound integration relays, or downstream triggers.
+	KindReactor NodeKind = "reactor"
 	// KindProjection represents a read-model update triggered by an event.
 	KindProjection NodeKind = "projection"
 	// KindBoundary represents an integration contract emission, outbound ACL, or inbound ACL.
@@ -53,6 +56,13 @@ const (
 	OutcomeRejected Outcome = "rejected"
 )
 
+const (
+	// DeliveryInline marks a projector executing synchronously within the write transaction.
+	DeliveryInline = "inline"
+	// DeliveryAsync marks a projector executing asynchronously via a consumer daemon.
+	DeliveryAsync = "async"
+)
+
 // Step describes a single execution span supplied to BoundedContext.RunInStep or RecordStepCtx.
 type Step struct {
 	Metadata         map[string]any
@@ -69,6 +79,7 @@ type Step struct {
 	BoundaryRole     BoundaryRole
 	ReadModel        string
 	Operation        string
+	Delivery         string
 	Outcome          Outcome
 	Error            string
 	PublicCommand    bool
@@ -92,6 +103,7 @@ type RawNode struct {
 	BoundaryRole     BoundaryRole   `json:"boundaryRole,omitempty"`
 	ReadModel        string         `json:"readModel,omitempty"`
 	Operation        string         `json:"operation,omitempty"`
+	Delivery         string         `json:"delivery,omitempty"`
 	Outcome          Outcome        `json:"outcome,omitempty"`
 	Error            string         `json:"error,omitempty"`
 	Actors           []string       `json:"actors,omitempty"`
@@ -115,6 +127,7 @@ type Node struct {
 	BoundaryRole  BoundaryRole   `json:"boundaryRole,omitempty"`
 	ReadModel     string         `json:"readModel,omitempty"`
 	Operation     string         `json:"operation,omitempty"`
+	Delivery      string         `json:"delivery,omitempty"`
 	Outcome       Outcome        `json:"outcome,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	Actors        []string       `json:"actors,omitempty"`

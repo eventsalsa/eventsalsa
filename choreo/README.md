@@ -12,11 +12,14 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 
 | Module / Package | Purpose |
 | :--- | :--- |
-| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, JSONL multi-process export, and deterministic `Canonicalize` compiler |
+| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `KindProjection` (`inline`/`async`) & `KindReactor`, JSONL export, and `Canonicalize` |
+| `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`projection ... { on ... }`, `reactor ... { on ... }`), formatter, compiler, and live conformance verifier |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/reactor isolation (`CHOREO004`/`CHOREO104`), version-chain, cycle, and PII linter |
+| `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
-| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML graph & diff viewer (`RenderSnapshot`, `RenderDiff`) |
-| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`) for CI workflows and local inspection |
-| [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` |
+| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and amber Reactor stickies |
+| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`) for CI workflows and local inspection |
+| [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` (`WrapReactor`, `WrapTxProjection`, `WrapInlineProjection`) |
 | [`choreo/examples`](./examples/) | Runnable multi-bounded-context Ordering + Payments choreography example with Watermill hook and PostgreSQL |
 
 ## Quick Start
@@ -31,7 +34,7 @@ Requires Go `1.27.4+`.
 ```go
 rec := choreo.NewRecorder()
 
-// Attach trace.CommandMiddleware, WrapEventStore, WrapInlineProjection, and WrapReactor in integration tests,
+// Attach trace.CommandMiddleware, WrapEventStore, WrapInlineProjection, WrapTxProjection, and WrapReactor in integration tests,
 // and label scenarios directly on context before dispatching root commands:
 ctx := choreo.WithFlowKey(context.Background(), "happy-order")
 _ = cmdBus.Dispatch(ctx, placeOrderCmd)

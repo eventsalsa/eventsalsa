@@ -259,6 +259,12 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 		if _, ok := wantNames[n.Name]; ok {
 			wantNames[n.Name] = true
 		}
+		if n.Name == "AutoConfirmReactor" && n.Kind != choreo.KindReactor {
+			t.Fatalf("AutoConfirmReactor Kind = %q, want %q", n.Kind, choreo.KindReactor)
+		}
+		if n.Name == "order_views" && (n.Kind != choreo.KindProjection || n.Delivery != choreo.DeliveryInline) {
+			t.Fatalf("order_views = %+v, want projection with delivery=inline", n)
+		}
 	}
 	for name, seen := range wantNames {
 		if !seen {

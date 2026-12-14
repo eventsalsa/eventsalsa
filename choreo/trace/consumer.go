@@ -37,7 +37,7 @@ func WithOperation(op string) ConsumerOption {
 }
 
 // WithReactorAsRelay treats a wrapped consumer.Reactor as an outbox-free bridge relay rather
-// than a domain policy node, passing event causation straight to downstream publishers.
+// than a standalone reactor node, passing event causation straight to downstream publishers.
 func WithReactorAsRelay() ConsumerOption {
 	return func(cfg *consumerConfig) {
 		cfg.relayReactor = true
@@ -239,7 +239,7 @@ func (w *reactorWrapper) React(ctx context.Context, event store.PersistedEvent) 
 	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
 		ParentID:         event.EventID.String(),
 		FallbackParentID: nullStringVal(event.CausationID),
-		Kind:             choreo.KindPolicy,
+		Kind:             choreo.KindReactor,
 		Name:             w.inner.Name(),
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
@@ -273,6 +273,7 @@ func runProjectionEvent(
 		Name:             name,
 		ReadModel:        rm,
 		Operation:        cfg.operation,
+		Delivery:         choreo.DeliveryAsync,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
@@ -305,6 +306,7 @@ func runProjectionBatch(
 			Name:             name,
 			ReadModel:        rm,
 			Operation:        cfg.operation,
+			Delivery:         choreo.DeliveryAsync,
 		}
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected

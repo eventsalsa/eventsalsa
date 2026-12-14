@@ -31,6 +31,7 @@ context ordering {
   projection order_summaries {
     table "ordering.order_summaries"
     delivery inline             // inline | async
+    on OrderPlaced
   }
 
   contract ordering.integration.order_placed.v1 {
@@ -62,10 +63,11 @@ context ordering {
     emits OrderPlaced
   }
 
-  on OrderPlaced {
-    projects order_summaries
-    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-    triggers InternalPolicy
+  reactor OrderPlacedRelay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+      triggers InternalPolicy
+    }
   }
 
   policy InternalPolicy {
@@ -90,7 +92,8 @@ scenario "rejected-order" {
 
 ## Actor Modeling & Schema Evolution Rules
 
-- **Top-level actors & `by` clauses:** Declare external roles/partner integrations as top-level `actor <Name>` statements and bind them on public entrypoints (`command <Name> public by <Actor>`). Never attach `by ...` to internal policy-dispatched commands (`CHOREO004`), and keep automated reactions as `policy` blocks rather than inventing a `"TheSystem"` actor.
+- **Projector vs. Reactor separation:** Subscribe deterministic read models directly inside `projection <Name> { delivery inline|async; on <Event> ... }` and isolate side-effecting outbound relays, policy triggers, and command dispatches in `reactor <Name> { on <Event> { ... } }`. Never mix `projects` with `publishes`/`triggers` inside legacy `on` blocks (`CHOREO104`), never perform side effects or cross-context refs in `projection` (`CHOREO004`), and never call `projects` from `reactor` (`CHOREO004`).
+- **Top-level actors & `by` clauses:** Declare external roles/partner integrations as top-level `actor <Name>` statements and bind them on public entrypoints (`command <Name> public by <Actor>`). Never attach `by ...` to internal policy-dispatched commands (`CHOREO004`), and keep automated reactions as `policy` or `reactor` blocks rather than inventing a `"TheSystem"` actor.
 - **Dogmatic DDD multi-actor rule:** List multiple actors (`by ActorA, ActorB`) on a single `public` command **only** when business intention, invariants, and emitted event semantics are identical across those roles. Split distinct intentions or permission-specific invariants into separate commands.
 - **Verify requirement:** Once a command declares `by ...`, `choreo verify` requires every live root execution to record an allowed actor (extracted in tests via `trace.WithActorExtractor`); missing or unauthorized actors fail verification immediately.
 
