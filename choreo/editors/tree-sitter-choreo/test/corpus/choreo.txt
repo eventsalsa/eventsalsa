@@ -1,0 +1,285 @@
+================================================================================
+Actors and comments
+================================================================================
+
+// Line comment
+/* Single-line block comment */
+/* Multi-line
+ * block comment
+ */
+actor Customer
+actor SupportAgent
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (comment)
+  (comment)
+  (actor_declaration
+    name: (identifier))
+  (actor_declaration
+    name: (identifier)))
+
+================================================================================
+Aggregate, projection, and contract declarations
+================================================================================
+
+context billing {
+  aggregate Invoice {
+    snapshot every 5
+    partition customer_id
+    crypto_shred customer_id
+  }
+
+  projection invoice_view {
+    table billing.invoices
+    delivery async
+    operation "upsert"
+    on InvoiceIssued, ordering.OrderPlaced
+  }
+
+  contract billing.integration.invoice_issued.v1 deprecated {
+    name "Invoice Issued v1"
+    fields {
+      invoice_id: string
+      tags: []string
+      amounts: list<int>
+      codes: array<string>
+      nickname: string?
+      note: optional<string>
+      nested_opt: list<string?>
+      nested_slice: []list<string>
+      email: string @pii @blind_index
+      middle_name: string? @optional @nullable
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context_declaration
+    name: (identifier)
+    (aggregate_declaration
+      name: (identifier)
+      (snapshot_rule
+        (integer))
+      (partition_rule
+        (identifier))
+      (crypto_shred_rule
+        (identifier)))
+    (projection_declaration
+      name: (identifier)
+      (table_rule
+        (dotted_identifier
+          (identifier)
+          (identifier)))
+      (delivery_rule)
+      (operation_rule
+        (string))
+      (projection_on_rule
+        (identifier)
+        (qualified_identifier
+          (identifier)
+          (identifier))))
+    (contract_declaration
+      id: (contract_ref
+        (dotted_identifier
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier)))
+      (string)
+      (fields_block
+        (field_declaration
+          name: (identifier)
+          type: (identifier))
+        (field_declaration
+          name: (identifier)
+          type: (slice_type
+            (identifier)))
+        (field_declaration
+          name: (identifier)
+          type: (generic_type
+            element: (identifier)))
+        (field_declaration
+          name: (identifier)
+          type: (generic_type
+            element: (identifier)))
+        (field_declaration
+          name: (identifier)
+          type: (optional_type
+            (identifier)))
+        (field_declaration
+          name: (identifier)
+          type: (generic_type
+            element: (identifier)))
+        (field_declaration
+          name: (identifier)
+          type: (generic_type
+            element: (optional_type
+              (identifier))))
+        (field_declaration
+          name: (identifier)
+          type: (slice_type
+            (generic_type
+              element: (identifier))))
+        (field_declaration
+          name: (identifier)
+          type: (identifier)
+          (attribute)
+          (attribute))
+        (field_declaration
+          name: (identifier)
+          type: (optional_type
+            (identifier))
+          (attribute)
+          (attribute))))))
+
+================================================================================
+Events, commands, reactors, reactions, and policies
+================================================================================
+
+context ordering {
+  event OrderPlaced v2 frozen upcasts v1 {
+    aggregate Order
+    fields {
+      order_id: string
+      items: []string?
+      metadata: list<list<string>>
+    }
+  }
+
+  command PlaceOrder public by Customer, SupportAgent {
+    aggregate Order
+    rejects "empty order", "already placed"
+    emits OrderPlaced
+  }
+
+  reactor ordering_relay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "Outbound ACL"
+      triggers FulfillmentPolicy
+      dispatches ConfirmOrder
+      projects order_view
+    }
+  }
+
+  on OrderConfirmed {
+    projects order_view
+    publishes "ordering.integration.order_confirmed.v1" via "Legacy ACL"
+    triggers FulfillmentPolicy
+  }
+
+  policy FulfillmentPolicy {
+    dispatches RequestFulfillment
+    on contract payments.integration.payment_captured.v1 via "Inbound ACL" {
+      dispatches ConfirmOrder
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context_declaration
+    name: (identifier)
+    (event_declaration
+      name: (identifier)
+      (version)
+      (version)
+      (identifier)
+      (fields_block
+        (field_declaration
+          name: (identifier)
+          type: (identifier))
+        (field_declaration
+          name: (identifier)
+          type: (optional_type
+            (slice_type
+              (identifier))))
+        (field_declaration
+          name: (identifier)
+          type: (generic_type
+            element: (generic_type
+              element: (identifier))))))
+    (command_declaration
+      name: (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (string)
+      (string)
+      (identifier))
+    (reactor_declaration
+      name: (identifier)
+      (reactor_rule
+        event: (identifier)
+        (contract_ref
+          (dotted_identifier
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)))
+        (string)
+        (identifier)
+        (identifier)
+        (identifier)))
+    (reaction_declaration
+      event: (identifier)
+      (identifier)
+      (contract_ref
+        (string))
+      (string)
+      (identifier))
+    (policy_declaration
+      name: (identifier)
+      (identifier)
+      (policy_contract_rule
+        (contract_ref
+          (dotted_identifier
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)))
+        (string)
+        (identifier)))))
+
+================================================================================
+Scenario and flow declarations
+================================================================================
+
+scenario "happy-order" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+    publishes ordering.integration.order_placed.v1
+  }
+  flow ordering.PlaceOrder -> rejected
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (scenario_declaration
+    name: (string)
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      actor: (identifier)
+      (outcome)
+      (qualified_identifier
+        (identifier)
+        (identifier))
+      (contract_ref
+        (dotted_identifier
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier))))
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      (outcome))))

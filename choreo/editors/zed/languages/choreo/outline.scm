@@ -1,3 +1,7 @@
+(actor_declaration
+  "actor" @context
+  name: (identifier) @name) @item
+
 (context_declaration
   "context" @context
   name: (identifier) @name) @item
@@ -22,10 +26,31 @@
   "command" @context
   name: (identifier) @name) @item
 
+(reaction_declaration
+  "on" @context
+  event: (identifier) @name) @item
+
+(reactor_declaration
+  "reactor" @context
+  name: (identifier) @name) @item
+
+(reactor_rule
+  "on" @context
+  event: (identifier) @name) @item
+
 (policy_declaration
   "policy" @context
   name: (identifier) @name) @item
 
+(policy_contract_rule
+  "on" @context
+  "contract" @context.extra
+  (contract_ref) @name) @item
+
 (scenario_declaration
   "scenario" @context
   name: (string) @name) @item
+
+(flow_declaration
+  "flow" @context
+  command: (qualified_identifier) @name) @item

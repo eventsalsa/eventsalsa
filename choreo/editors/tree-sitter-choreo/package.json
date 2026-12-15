@@ -11,5 +11,12 @@
     "eventsalsa"
   ],
   "main": "bindings/node",
-  "repository": "https://github.com/eventsalsa/eventsalsa"
+  "repository": "https://github.com/eventsalsa/eventsalsa",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.27.3"
+  }
 }

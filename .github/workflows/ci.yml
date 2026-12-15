@@ -142,3 +142,115 @@ jobs:
 
       - name: Build site
         run: npm run build
+
+  editors:
+    name: Choreo Editors (Tree-sitter & Zed)
+    needs: changes
+    if: >-
+      github.event_name == 'push' ||
+      needs.changes.outputs.root == 'true' ||
+      needs.changes.outputs.choreo_editors == 'true' ||
+      needs.changes.outputs.choreo_examples == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: choreo/editors/tree-sitter-choreo/package-lock.json
+
+      - name: Install Tree-sitter CLI
+        working-directory: choreo/editors/tree-sitter-choreo
+        run: npm ci
+
+      - name: Verify generated Tree-sitter parser
+        working-directory: choreo/editors/tree-sitter-choreo
+        run: |
+          ./node_modules/.bin/tree-sitter generate
+          git diff --exit-code -- src/
+          if [ -n "$(git status --porcelain -- src/)" ]; then
+            echo "Untracked generated files in choreo/editors/tree-sitter-choreo/src/:" >&2
+            git status --porcelain -- src/ >&2
+            exit 1
+          fi
+
+      - name: Run Tree-sitter corpus tests and parse specs
+        run: |
+          set -euo pipefail
+          ts_bin="$PWD/choreo/editors/tree-sitter-choreo/node_modules/.bin/tree-sitter"
+          (cd choreo/editors/tree-sitter-choreo && "$ts_bin" test)
+          mapfile -t choreo_files < <(find choreo/examples choreo/editors/tree-sitter-choreo/testdata -type f -name '*.choreo' | sort)
+          if [ "${#choreo_files[@]}" -eq 0 ]; then
+            echo "No .choreo files found to parse" >&2
+            exit 1
+          fi
+          printf 'Parsing %d .choreo files...\n' "${#choreo_files[@]}"
+          "$ts_bin" parse -q -p choreo/editors/tree-sitter-choreo "${choreo_files[@]}"
+
+      - name: Validate Zed Tree-sitter queries (local and extension.toml rev)
+        run: |
+          set -euo pipefail
+          ts_bin="$PWD/choreo/editors/tree-sitter-choreo/node_modules/.bin/tree-sitter"
+          mapfile -t query_files < <(find choreo/editors/zed/languages/choreo -maxdepth 1 -type f -name '*.scm' | sort)
+          if [ "${#query_files[@]}" -eq 0 ]; then
+            echo "No .scm query files found under choreo/editors/zed/languages/choreo" >&2
+            exit 1
+          fi
+          mapfile -t choreo_files < <(find choreo/examples choreo/editors/tree-sitter-choreo/testdata -type f -name '*.choreo' | sort)
+          if [ "${#choreo_files[@]}" -eq 0 ]; then
+            echo "No .choreo files found for query validation" >&2
+            exit 1
+          fi
+
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          echo "==> Checking Zed queries against local choreo/editors/tree-sitter-choreo"
+          for scm in "${query_files[@]}"; do
+            echo "  query: $scm"
+            XDG_CACHE_HOME="$tmp_dir/cache-local" "$ts_bin" query -q -p choreo/editors/tree-sitter-choreo "$scm" "${choreo_files[@]}"
+          done
+
+          grammar_rev=$(python3 -c 'import tomllib; data = tomllib.load(open("choreo/editors/zed/extension.toml", "rb")); print(data["grammars"]["choreo"]["rev"])')
+          grammar_path=$(python3 -c 'import tomllib; data = tomllib.load(open("choreo/editors/zed/extension.toml", "rb")); print(data["grammars"]["choreo"]["path"])')
+          if ! [[ "$grammar_rev" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid [grammars.choreo].rev in extension.toml: '$grammar_rev' (expected 40-char commit SHA)" >&2
+            exit 1
+          fi
+          if [ -z "$grammar_path" ]; then
+            echo "Empty [grammars.choreo].path in extension.toml" >&2
+            exit 1
+          fi
+
+          if ! git cat-file -e "${grammar_rev}^{commit}" 2>/dev/null; then
+            echo "Fetching pinned grammar commit ${grammar_rev} from origin..."
+            git fetch --no-tags --depth=1 origin "${grammar_rev}"
+          fi
+          git cat-file -e "${grammar_rev}^{commit}"
+
+          rev_root="$tmp_dir/rev"
+          mkdir -p "$rev_root"
+          git archive "$grammar_rev" "$grammar_path" | tar -x -C "$rev_root"
+          rev_grammar_dir="$rev_root/$grammar_path"
+          if [ ! -f "$rev_grammar_dir/grammar.js" ]; then
+            echo "Grammar directory $grammar_path not found at commit $grammar_rev" >&2
+            exit 1
+          fi
+
+          echo "==> Checking Zed queries against pinned rev $grammar_rev ($grammar_path)"
+          for scm in "${query_files[@]}"; do
+            echo "  query: $scm"
+            XDG_CACHE_HOME="$tmp_dir/cache-rev" "$ts_bin" query -q -p "$rev_grammar_dir" "$scm" "${choreo_files[@]}"
+          done
+
+      - name: Check Zed extension formatting and tests
+        working-directory: choreo/editors/zed
+        run: |
+          cargo fmt --check
+          cargo test --locked

@@ -1,0 +1,109 @@
+// Comprehensive .choreo sample exercising all tree-sitter and Zed query rules.
+/* Multi-line block comment
+ * covering field types, attributes, reactors, projections, policies, and scenarios.
+ */
+actor Customer
+actor SupportAgent
+
+context ordering {
+  aggregate Order {
+    snapshot every 3
+    partition customer_id
+    crypto_shred customer_id
+  }
+
+  projection order_summaries {
+    table "ordering.order_summaries"
+    delivery inline
+    operation "upsert"
+    on OrderCreated, OrderPlaced
+  }
+
+  contract ordering.integration.order_placed.v1 {
+    name "Order Placed v1"
+    fields {
+      order_id: string
+      customer_email: string @pii @blind_index
+      tags: []string
+      labels: list<string>
+      flags: array<bool>
+      coupon: string? @optional
+      referral: optional<string> @nullable
+      notes: []string?
+      nested: list<list<string>>
+    }
+  }
+
+  contract "ordering.integration.legacy_order.v0" deprecated {
+    fields {
+      order_id: string
+    }
+  }
+
+  event OrderCreated v1 frozen {
+    aggregate Order
+    fields {
+      order_id: string
+      customer_id: string @pii
+    }
+  }
+
+  event OrderPlaced v2 frozen upcasts v1 {
+    aggregate Order
+    fields {
+      order_id: string
+      items: []string
+      discount_code: string? @optional @nullable
+    }
+  }
+
+  command CreateOrder public by Customer {
+    aggregate Order
+    rejects "empty customer id"
+    emits OrderCreated
+  }
+
+  command PlaceOrder public by Customer, SupportAgent {
+    aggregate Order
+    rejects "empty order", "already placed"
+    emits OrderPlaced
+  }
+
+  command ConfirmOrder {
+    aggregate Order
+    rejects "not placed"
+  }
+
+  reactor ordering_event_relay {
+    on OrderPlaced {
+      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+      triggers FulfillmentPolicy
+      projects order_summaries
+    }
+  }
+
+  on OrderCreated {
+    projects order_summaries
+  }
+
+  policy PaymentPolicy {
+    on contract payments.integration.payment_captured.v1 via "PaymentCaptured Inbound ACL" {
+      dispatches ConfirmOrder
+    }
+  }
+
+  policy FulfillmentPolicy {
+    dispatches ConfirmOrder
+  }
+}
+
+scenario "comprehensive-happy-path" {
+  flow ordering.CreateOrder by Customer -> succeeded {
+    reaches ordering.OrderCreated
+  }
+  flow ordering.PlaceOrder by SupportAgent -> succeeded {
+    reaches ordering.OrderPlaced
+    publishes ordering.integration.order_placed.v1
+  }
+  flow ordering.ConfirmOrder -> rejected
+}
