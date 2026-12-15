@@ -117,7 +117,7 @@ if err != nil {
 	return err
 }
 
-// WrapReactor records an amber Reactor sticky (`KindReactor`); pass
+// WrapReactor records a pink Reactor sticky (`KindReactor`); pass
 // trace.WithReactorAsRelay() only when an outbox-free relay should forward causation invisibly:
 relayReactor := trace.WrapReactor(rec, "ordering", eventRelay)
 ```

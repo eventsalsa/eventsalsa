@@ -17,7 +17,7 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/reactor isolation (`CHOREO004`/`CHOREO104`), version-chain, cycle, and PII linter |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
-| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and amber Reactor stickies |
+| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and pink Reactor stickies |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`) for CI workflows and local inspection |
 | [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` (`WrapReactor`, `WrapTxProjection`, `WrapInlineProjection`) |
 | [`choreo/examples`](./examples/) | Runnable multi-bounded-context Ordering + Payments choreography example with Watermill hook and PostgreSQL |
