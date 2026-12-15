@@ -8,10 +8,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"eventsalsa.dev/forge"
 	"eventsalsa.dev/forge/eventcheck"
+)
+
+var (
+	version = "dev"
+	commit  = ""
+	date    = ""
 )
 
 func main() {
@@ -24,7 +31,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("forge: missing subcommand (init, sync, list, check-events)")
+		return errors.New("forge: missing subcommand (init, sync, list, check-events, version)")
 	}
 	switch args[0] {
 	case "init":
@@ -35,16 +42,77 @@ func run(args []string, stdout io.Writer) error {
 		return runList(args[1:], stdout)
 	case "check-events":
 		return runCheckEvents(args[1:], stdout)
+	case "version", "-version", "--version":
+		return runVersion(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, or check-events)", args[0])
+		return fmt.Errorf("forge: unknown subcommand %q (want init, sync, list, check-events, or version)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-events> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: forge <init|sync|list|check-events|version> [flags]")
+}
+
+func runVersion(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	if helped, err := parseFlags(fs, "Usage: forge version", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("forge version: unexpected arguments %v", fs.Args())
+	}
+	_, err := fmt.Fprintln(stdout, formatVersion(version, commit, date, readBuildInfo()))
+	return err
+}
+
+func readBuildInfo() *debug.BuildInfo {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return nil
+	}
+	return info
+}
+
+func formatVersion(ver, rev, built string, info *debug.BuildInfo) string {
+	v := strings.TrimSpace(ver)
+	c := strings.TrimSpace(rev)
+	d := strings.TrimSpace(built)
+	if info != nil {
+		if (v == "" || v == "dev") && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			v = strings.TrimPrefix(info.Main.Version, "v")
+		}
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if c == "" {
+					c = s.Value
+				}
+			case "vcs.time":
+				if d == "" {
+					d = s.Value
+				}
+			}
+		}
+	}
+	if v == "" {
+		v = "dev"
+	}
+	var meta []string
+	if c != "" {
+		meta = append(meta, "commit "+c)
+	}
+	if d != "" {
+		meta = append(meta, "built "+d)
+	}
+	if len(meta) == 0 {
+		return fmt.Sprintf("forge version %s", v)
+	}
+	return fmt.Sprintf("forge version %s (%s)", v, strings.Join(meta, ", "))
 }
 
 func runInit(args []string, stdout io.Writer) error {

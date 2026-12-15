@@ -257,3 +257,22 @@ jobs:
         run: |
           cargo fmt --check
           cargo test --locked
+
+  goreleaser:
+    name: GoReleaser Config Check
+    needs: changes
+    if: >-
+      github.event_name == 'push' ||
+      needs.changes.outputs.root == 'true' ||
+      needs.changes.outputs.goreleaser == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check GoReleaser configs
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          args: check choreo/.goreleaser.yaml forge/.goreleaser.yaml

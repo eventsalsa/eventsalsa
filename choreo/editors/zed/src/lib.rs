@@ -242,7 +242,17 @@ fn select_release_asset<'a>(
         if !lower.contains("choreo") {
             continue;
         }
-        if lower.ends_with(".sha256") || lower.ends_with(".sig") || lower.ends_with(".txt") {
+        if lower.ends_with(".sha256")
+            || lower.ends_with(".sig")
+            || lower.ends_with(".txt")
+            || lower.ends_with(".asc")
+            || lower.ends_with(".deb")
+            || lower.ends_with(".rpm")
+            || lower.ends_with(".apk")
+            || lower.ends_with(".pkg")
+            || lower.ends_with(".msi")
+            || lower.ends_with(".appimage")
+        {
             continue;
         }
         let os_match = os_tokens.iter().any(|t| contains_token(&lower, t));
@@ -359,6 +369,10 @@ mod tests {
             zed::GithubReleaseAsset {
                 name: "checksums.txt".to_string(),
                 download_url: "https://example.com/checksums.txt".to_string(),
+            },
+            zed::GithubReleaseAsset {
+                name: "choreo_0.2.0_linux_amd64.deb".to_string(),
+                download_url: "https://example.com/linux-amd64-deb".to_string(),
             },
             zed::GithubReleaseAsset {
                 name: "choreo_0.2.0_linux_amd64.tar.gz".to_string(),

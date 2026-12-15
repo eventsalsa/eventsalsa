@@ -10,12 +10,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lsp"
 	"eventsalsa.dev/choreo/viewer"
+)
+
+var (
+	version = "dev"
+	commit  = ""
+	date    = ""
 )
 
 func main() {
@@ -28,7 +35,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify, lsp)")
+		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify, lsp, version)")
 	}
 	switch args[0] {
 	case "compile":
@@ -47,19 +54,83 @@ func run(args []string, stdout io.Writer) error {
 		return runVerify(args[1:], stdout)
 	case "lsp":
 		return runLSP(args[1:], os.Stdin, stdout)
+	case "version", "-version", "--version":
+		return runVersion(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
 		return fmt.Errorf(
-			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, verify, or lsp)",
+			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, verify, lsp, or version)",
 			args[0],
 		)
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp|version> [flags]")
+}
+
+func runVersion(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprintln(stdout, "Usage: choreo version")
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo version: unexpected arguments %v", fs.Args())
+	}
+	_, err := fmt.Fprintln(stdout, formatVersion(version, commit, date, readBuildInfo()))
+	return err
+}
+
+func readBuildInfo() *debug.BuildInfo {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return nil
+	}
+	return info
+}
+
+func formatVersion(ver, rev, built string, info *debug.BuildInfo) string {
+	v := strings.TrimSpace(ver)
+	c := strings.TrimSpace(rev)
+	d := strings.TrimSpace(built)
+	if info != nil {
+		if (v == "" || v == "dev") && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			v = strings.TrimPrefix(info.Main.Version, "v")
+		}
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if c == "" {
+					c = s.Value
+				}
+			case "vcs.time":
+				if d == "" {
+					d = s.Value
+				}
+			}
+		}
+	}
+	if v == "" {
+		v = "dev"
+	}
+	var meta []string
+	if c != "" {
+		meta = append(meta, "commit "+c)
+	}
+	if d != "" {
+		meta = append(meta, "built "+d)
+	}
+	if len(meta) == 0 {
+		return fmt.Sprintf("choreo version %s", v)
+	}
+	return fmt.Sprintf("choreo version %s (%s)", v, strings.Join(meta, ", "))
 }
 
 func runLSP(args []string, stdin io.Reader, stdout io.Writer) error {

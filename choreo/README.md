@@ -18,7 +18,7 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
 | `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and lilac Policy stickies |
-| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`) for CI workflows and local inspection |
+| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for CI workflows and local inspection |
 | [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` (`WrapReactor`, `WrapTxProjection`, `WrapInlineProjection`) |
 | [`choreo/examples`](./examples/) | Runnable multi-bounded-context Ordering + Payments choreography example with Watermill hook and PostgreSQL |
 
@@ -49,11 +49,71 @@ if traceOut := os.Getenv("CHOREO_TRACE_OUT"); traceOut != "" {
 
 See the [component documentation](https://eventsalsa.dev/documentation/components/choreo/) and [choreo/examples](./examples/) for end-to-end setup, diffing in PRs, and transport hooks.
 
-## CLI Workflow
+## CLI Installation
+
+### Prebuilt Release Binaries
+
+Download prebuilt static binaries and Debian packages from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `choreo/v*` tags:
+
+| OS / Package | Architecture | Asset |
+| :--- | :--- | :--- |
+| Linux | `amd64` / `arm64` | `choreo_<version>_linux_amd64.tar.gz`, `choreo_<version>_linux_arm64.tar.gz` |
+| Debian / Ubuntu (`.deb`) | `amd64` / `arm64` | `choreo_<version>_linux_amd64.deb`, `choreo_<version>_linux_arm64.deb` |
+| macOS (`darwin`) | Apple Silicon (`arm64`) / Intel (`amd64`) | `choreo_<version>_darwin_arm64.tar.gz`, `choreo_<version>_darwin_amd64.tar.gz` |
+| Windows | `amd64` / `arm64` | `choreo_<version>_windows_amd64.zip`, `choreo_<version>_windows_arm64.zip` |
+
+Verify the archive against the release `checksums.txt`, extract the binary (`choreo` or `choreo.exe`), ensure it is executable on Linux/macOS, and move it onto your `PATH`:
+
+```bash
+# Example (Linux amd64 — replace tag/version and OS/arch as needed; use `shasum -a 256 -c -` on macOS)
+VERSION="0.0.7"
+ARCHIVE="choreo_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${ARCHIVE}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
+grep "${ARCHIVE}" checksums.txt | sha256sum -c -
+tar -xzf "${ARCHIVE}" choreo
+chmod +x choreo
+sudo install -m 0755 choreo /usr/local/bin/choreo
+choreo --version
+```
+
+On Debian / Ubuntu (`.deb`, installs `/usr/bin/choreo`):
+
+```bash
+VERSION="0.0.7"
+DEB="choreo_${VERSION}_linux_amd64.deb"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${DEB}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
+grep "${DEB}" checksums.txt | sha256sum -c -
+sudo apt install "./${DEB}"
+choreo --version
+```
+
+On Windows (PowerShell):
+
+```powershell
+$Version = "0.0.7"
+$Archive = "choreo_${Version}_windows_amd64.zip"
+Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/${Archive}" -OutFile $Archive
+Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/checksums.txt" -OutFile checksums.txt
+Get-FileHash $Archive -Algorithm SHA256
+Select-String $Archive checksums.txt
+Expand-Archive -Path $Archive -DestinationPath .\choreo-bin
+```
+
+> **Zed Editor:** When `choreo` is not already on `PATH` (or `$GOPATH/bin` / `$HOME/go/bin`), the [`choreo/editors/zed`](./editors/zed/) extension automatically downloads the matching `choreo` archive from GitHub Releases.
+
+### Install from Source
+
+Requires Go `1.27.4+`:
 
 ```bash
 go install eventsalsa.dev/choreo/cmd/choreo@latest
+```
 
+## CLI Workflow
+
+```bash
 choreo compile -raw-dir ./tmp/raw -output head.json
 choreo render -input head.json -output choreography-map.html
 choreo diff -base base.json -head head.json -base-ref main -head-ref "$GITHUB_HEAD_REF" \

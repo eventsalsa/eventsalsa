@@ -20,6 +20,9 @@ on:
       choreo_examples:
         description: Whether choreo/examples/ files changed
         value: ${{ jobs.detect.outputs.choreo_examples }}
+      goreleaser:
+        description: Whether GoReleaser configs or release workflow changed
+        value: ${{ jobs.detect.outputs.goreleaser }}
       modules:
         description: JSON array of affected Go module objects
         value: ${{ jobs.detect.outputs.modules }}
@@ -40,6 +43,7 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       choreo_editors: ${{ steps.filter.outputs.choreo_editors }}
       choreo_examples: ${{ steps.filter.outputs.choreo_examples }}
+      goreleaser: ${{ steps.filter.outputs.goreleaser }}
       modules: ${{ steps.matrix.outputs.modules }}
       has_modules: ${{ steps.matrix.outputs.has_modules }}
     steps:
@@ -106,6 +110,10 @@ jobs:
               - 'forge/assets/**'
               - '.release-please-manifest.json'
               - '**/CHANGELOG.md'
+            goreleaser:
+              - 'choreo/.goreleaser.yaml'
+              - 'forge/.goreleaser.yaml'
+              - '.github/workflows/release-please.yml'
 
       - name: Compute module matrix
         id: matrix

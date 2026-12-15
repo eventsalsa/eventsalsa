@@ -73,8 +73,65 @@ go get eventsalsa.dev/choreo
 
 # Test-time decorators for eventsalsa.dev/cqrs, store, cqrs/persistence/postgres, and consumer
 go get eventsalsa.dev/choreo/trace
+```
 
-# Optional CLI for CI pipelines (compile, render, diff, check)
+### Installing the `choreo` CLI
+
+#### Prebuilt release binaries
+
+Static binaries and Debian `.deb` packages for Linux (`amd64`, `arm64`), macOS (`darwin` Apple Silicon `arm64` & Intel `amd64`), and Windows (`amd64`, `arm64`) are published on [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `choreo/v*` tags alongside `checksums.txt`:
+
+| OS / Package | Architecture | Asset |
+| :--- | :--- | :--- |
+| Linux | `amd64` / `arm64` | `choreo_<version>_linux_amd64.tar.gz`, `choreo_<version>_linux_arm64.tar.gz` |
+| Debian / Ubuntu (`.deb`) | `amd64` / `arm64` | `choreo_<version>_linux_amd64.deb`, `choreo_<version>_linux_arm64.deb` |
+| macOS (`darwin`) | Apple Silicon (`arm64`) / Intel (`amd64`) | `choreo_<version>_darwin_arm64.tar.gz`, `choreo_<version>_darwin_amd64.tar.gz` |
+| Windows | `amd64` / `arm64` | `choreo_<version>_windows_amd64.zip`, `choreo_<version>_windows_arm64.zip` |
+
+Verify the download against `checksums.txt`, mark the extracted binary executable on Linux/macOS (`chmod +x`), and confirm with `choreo --version`:
+
+```bash
+# Example for Linux amd64 (use `shasum -a 256 -c -` on macOS and replace OS/arch as needed)
+VERSION="0.0.7"
+ARCHIVE="choreo_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${ARCHIVE}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
+grep "${ARCHIVE}" checksums.txt | sha256sum -c -
+tar -xzf "${ARCHIVE}" choreo
+chmod +x choreo
+sudo install -m 0755 choreo /usr/local/bin/choreo
+choreo --version
+```
+
+On Debian / Ubuntu (`.deb`, installs `/usr/bin/choreo`):
+
+```bash
+VERSION="0.0.7"
+DEB="choreo_${VERSION}_linux_amd64.deb"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${DEB}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
+grep "${DEB}" checksums.txt | sha256sum -c -
+sudo apt install "./${DEB}"
+choreo --version
+```
+
+On Windows (PowerShell):
+
+```powershell
+$Version = "0.0.7"
+$Archive = "choreo_${Version}_windows_amd64.zip"
+Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/${Archive}" -OutFile $Archive
+Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/checksums.txt" -OutFile checksums.txt
+Get-FileHash $Archive -Algorithm SHA256
+Select-String $Archive checksums.txt
+Expand-Archive -Path $Archive -DestinationPath .\choreo-bin
+```
+
+#### Build from source
+
+Requires Go `1.27.4+`:
+
+```bash
 go install eventsalsa.dev/choreo/cmd/choreo@latest
 ```
 
@@ -87,7 +144,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
-| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`) for local workflows and CI |
+| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for local workflows and CI |
 
 ## Wiring integration tests (keeping app code clean)
 
@@ -314,7 +371,7 @@ Teams preferring module-owned specs can use the same layout colocated at `intern
 
 `eventsalsa.dev/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
 
-For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [`choreo/editors/zed`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/editors/zed) (`zed: install dev extension`) alongside `go install eventsalsa.dev/choreo/cmd/choreo@latest`. Other editors can attach directly to `choreo lsp` over stdio.
+For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [`choreo/editors/zed`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/editors/zed) (`zed: install dev extension`). When `choreo` is not already on `PATH` (or `$GOPATH/bin` / `$HOME/go/bin`), the Zed extension automatically downloads the matching `choreo` binary from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases), or you can install it from source via `go install eventsalsa.dev/choreo/cmd/choreo@latest`. Other editors can attach directly to `choreo lsp` over stdio.
 
 ## Runnable example
 

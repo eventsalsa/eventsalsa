@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# GoReleaser v2 OSS configuration for the choreo CLI.
+# Note: GoReleaser OSS does not support Pro-only `monorepo:` tag prefixes
+# (e.g. `choreo/vX.Y.Z`), so release-please runs GoReleaser with
+# `GORELEASER_CURRENT_TAG=v<version>` (`--skip=publish,validate`) and uploads
+# the built archives, Debian (.deb) packages, and checksums to the pre-created
+# `choreo/vX.Y.Z` GitHub Release.
+version: 2
+
+project_name: choreo
+
+env:
+  - GOWORK=off
+
+gomod:
+  env:
+    - GOWORK=off
+
+git:
+  ignore_tags:
+    - "*/*"
+
+builds:
+  - id: choreo
+    main: ./cmd/choreo
+    binary: choreo
+    env:
+      - CGO_ENABLED=0
+      - GOWORK=off
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: choreo
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - src: ../LICENSE
+        strip_parent: true
+      - README.md
+      - CHANGELOG.md
+
+nfpms:
+  - id: choreo-deb
+    package_name: choreo
+    ids:
+      - choreo
+    file_name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    vendor: Eventsalsa
+    homepage: https://eventsalsa.dev/documentation/components/choreo/
+    maintainer: TheBoringArchitect <contact@theboringarchitect.com>
+    description: Event Storming choreography tracer, .choreo spec linter/LSP, and PR diff CLI
+    license: Apache-2.0
+    section: devel
+    priority: optional
+    bindir: /usr/bin
+    formats:
+      - deb
+    contents:
+      - src: ../LICENSE
+        dst: /usr/share/doc/choreo/copyright
+        file_info:
+          mode: 0644
+      - src: README.md
+        dst: /usr/share/doc/choreo/README.md
+        file_info:
+          mode: 0644
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version_template: "{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}"
+
+changelog:
+  disable: true
+
+release:
+  disable: true
