@@ -348,17 +348,20 @@ func (p *parser) parseAggregateProperty(agg *AggregateDecl) {
 				p.errorAt(numTok.span, "snapshot interval must be positive, got %q", numTok.literal)
 			} else {
 				agg.SnapshotEvery = n
+				agg.SnapshotSpan = Span{File: p.file, Start: tok.span.Start, End: numTok.span.End}
 			}
 		}
 	case "partition":
 		p.advance()
 		if partTok, ok := p.expectIdent("partition cadence"); ok {
 			agg.Partition = partTok.lexeme
+			agg.PartitionSpan = Span{File: p.file, Start: tok.span.Start, End: partTok.span.End}
 		}
 	case "crypto_shred":
 		p.advance()
 		if fieldTok, ok := p.expectIdent("crypto_shred field name"); ok {
 			agg.CryptoShredField = fieldTok.lexeme
+			agg.CryptoShredSpan = Span{File: p.file, Start: tok.span.Start, End: fieldTok.span.End}
 		}
 	default:
 		p.errorAt(tok.span, "unexpected aggregate property %q", tok.lexeme)
@@ -413,6 +416,8 @@ func (p *parser) parseProjectionProperty(proj *ProjectionDecl) {
 		p.advance()
 		if ref, ok := p.parseStringOrDotted("table name"); ok {
 			proj.Table = ref.ID
+			proj.ExplicitTable = true
+			proj.TableSpan = Span{File: p.file, Start: tok.span.Start, End: ref.Span.End}
 		}
 	case "delivery":
 		p.advance()
@@ -421,31 +426,38 @@ func (p *parser) parseProjectionProperty(proj *ProjectionDecl) {
 				p.errorAt(delTok.span, "delivery must be inline or async, got %q", delTok.lexeme)
 			} else {
 				proj.Delivery = delTok.lexeme
+				proj.ExplicitDelivery = true
+				proj.DeliverySpan = Span{File: p.file, Start: tok.span.Start, End: delTok.span.End}
 			}
 		}
 	case "operation":
 		p.advance()
 		if opTok, ok := p.expectString("operation"); ok {
 			proj.Operation = opTok.literal
+			proj.ExplicitOperation = true
+			proj.OperationSpan = Span{File: p.file, Start: tok.span.Start, End: opTok.span.End}
 		}
 	case "on":
 		p.parseProjectionOn(proj)
 	case "publishes", "triggers", "dispatches":
-		p.recordProjectionSideEffect(proj, &tok)
+		p.recordProjectionSideEffect(proj, &tok, false)
 	default:
 		p.errorAt(tok.span, "unexpected projection property %q", tok.lexeme)
 		p.advance()
 	}
 }
 
-func (p *parser) recordProjectionSideEffect(proj *ProjectionDecl, tok *token) {
+func (p *parser) recordProjectionSideEffect(proj *ProjectionDecl, tok *token, inOnBlock bool) {
 	p.advance()
 	switch tok.lexeme {
 	case "publishes":
 		if rule, ok := p.parsePublishRule(); ok {
+			rule.Span.Start = tok.span.Start
 			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
 				Statement: "publishes",
-				Span:      Span{File: p.file, Start: tok.span.Start, End: rule.Span.End},
+				Publish:   rule,
+				Span:      rule.Span,
+				InOnBlock: inOnBlock,
 			})
 		}
 	case "triggers", "dispatches":
@@ -455,21 +467,29 @@ func (p *parser) recordProjectionSideEffect(proj *ProjectionDecl, tok *token) {
 			end = refs[len(refs)-1].Span.End
 		}
 		proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
+			Targets:   refs,
 			Statement: tok.lexeme,
 			Span:      Span{File: p.file, Start: tok.span.Start, End: end},
+			InOnBlock: inOnBlock,
 		})
 	}
 }
 
 func (p *parser) parseProjectionOn(proj *ProjectionDecl) {
-	p.advance() // "on"
+	onTok := p.advance() // "on"
+	if proj.OnSpan.Start.Line == 0 {
+		proj.OnSpan = Span{File: p.file, Start: onTok.span.Start, End: onTok.span.End}
+	}
+	lastEnd := onTok.span.End
 	for {
 		if p.pos+1 < len(p.tokens) && p.tokens[p.pos].kind == tokIdent && p.tokens[p.pos+1].kind == tokDot {
 			if q, ok := p.parseQualifiedRef("event name"); ok {
+				lastEnd = q.Span.End
 				if q.Context != proj.Context {
 					proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
 						Statement: "on",
 						CrossBC:   q.Context,
+						Event:     q.Name,
 						Span:      q.Span,
 					})
 				} else {
@@ -481,6 +501,7 @@ func (p *parser) parseProjectionOn(proj *ProjectionDecl) {
 			if !ok {
 				break
 			}
+			lastEnd = evTok.span.End
 			proj.On = append(proj.On, IdentRef{Name: evTok.lexeme, Span: evTok.span})
 		}
 		if p.peek().kind != tokComma {
@@ -488,52 +509,29 @@ func (p *parser) parseProjectionOn(proj *ProjectionDecl) {
 		}
 		p.advance()
 	}
+	proj.OnSpan.End = lastEnd
 	if p.peek().kind == tokLBrace {
 		p.parseProjectionOnBlock(proj)
 	}
 }
 
 func (p *parser) parseProjectionOnBlock(proj *ProjectionDecl) {
-	p.advance() // "{"
+	lbrace := p.advance() // "{"
+	if proj.OnBlockSpan.Start.Line == 0 {
+		proj.OnBlockSpan.Start = lbrace.span.Start
+	}
 	for !p.atEnd() {
 		prev := p.pos
 		p.skipSemi()
 		if p.peek().kind == tokRBrace {
-			p.advance()
+			endTok := p.advance()
+			proj.OnBlockSpan.End = endTok.span.End
 			return
 		}
 		tok := p.peek()
 		switch {
-		case tok.kind == tokIdent && tok.lexeme == "publishes":
-			p.advance()
-			if rule, ok := p.parsePublishRule(); ok {
-				proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
-					Statement: "publishes",
-					Span:      Span{File: p.file, Start: tok.span.Start, End: rule.Span.End},
-				})
-			}
-		case tok.kind == tokIdent && tok.lexeme == "triggers":
-			p.advance()
-			refs := p.parseIdentList()
-			end := tok.span.End
-			if len(refs) > 0 {
-				end = refs[len(refs)-1].Span.End
-			}
-			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
-				Statement: "triggers",
-				Span:      Span{File: p.file, Start: tok.span.Start, End: end},
-			})
-		case tok.kind == tokIdent && tok.lexeme == "dispatches":
-			p.advance()
-			refs := p.parseIdentList()
-			end := tok.span.End
-			if len(refs) > 0 {
-				end = refs[len(refs)-1].Span.End
-			}
-			proj.SideEffects = append(proj.SideEffects, ProjectionSideEffect{
-				Statement: "dispatches",
-				Span:      Span{File: p.file, Start: tok.span.Start, End: end},
-			})
+		case tok.kind == tokIdent && (tok.lexeme == "publishes" || tok.lexeme == "triggers" || tok.lexeme == "dispatches"):
+			p.recordProjectionSideEffect(proj, &tok, true)
 		case tok.kind == tokIdent && tok.lexeme == "projects":
 			p.advance()
 			_ = p.parseIdentList()
@@ -544,6 +542,7 @@ func (p *parser) parseProjectionOnBlock(proj *ProjectionDecl) {
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated on block in projection %q", proj.Name)
+	proj.OnBlockSpan.End = p.peek().span.End
 }
 
 func (p *parser) parseContract(ctxName string) *ContractDecl {
@@ -583,13 +582,20 @@ func (p *parser) parseContract(ctxName string) *ContractDecl {
 			p.advance()
 			if nameTok, ok := p.expectString("contract display name"); ok {
 				ct.DisplayName = nameTok.literal
+				ct.DisplayNameSpan = Span{File: p.file, Start: tok.span.Start, End: nameTok.span.End}
 			}
 		case tok.kind == tokIdent && tok.lexeme == "deprecated":
 			p.advance()
 			ct.Deprecated = true
 		case tok.kind == tokIdent && tok.lexeme == "fields":
 			p.advance()
-			ct.Fields = append(ct.Fields, p.parseFieldsBlock()...)
+			fields, fieldsEnd := p.parseFieldsBlock()
+			ct.Fields = append(ct.Fields, fields...)
+			if ct.FieldsSpan.Start.Line == 0 {
+				ct.FieldsSpan.Start = tok.span.Start
+				ct.FieldsSpan.File = p.file
+			}
+			ct.FieldsSpan.End = fieldsEnd
 		default:
 			p.errorAt(tok.span, "unexpected contract property %q", tok.lexeme)
 			p.advance()
@@ -628,33 +634,44 @@ func (p *parser) parseEvent(ctxName string) *EventDecl {
 			ev.Span.End = endTok.span.End
 			return ev
 		}
-		tok := p.peek()
-		switch {
-		case tok.kind == tokIdent && tok.lexeme == "aggregate":
-			p.advance()
-			if aggTok, ok := p.expectIdent("aggregate name"); ok {
-				ev.Aggregate = IdentRef{Name: aggTok.lexeme, Span: aggTok.span}
-			}
-		case tok.kind == tokIdent && tok.lexeme == "frozen":
-			p.advance()
-			ev.Frozen = true
-		case tok.kind == tokIdent && tok.lexeme == "upcasts":
-			p.advance()
-			if ver, endPos, ok := p.parseVersion(); ok {
-				ev.UpcastsVersion = ver
-				ev.Span.End = endPos
-			}
-		case tok.kind == tokIdent && tok.lexeme == "fields":
-			p.advance()
-			ev.Fields = append(ev.Fields, p.parseFieldsBlock()...)
-		default:
-			p.errorAt(tok.span, "unexpected event property %q", tok.lexeme)
-			p.advance()
-		}
+		p.parseEventProperty(ev)
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated event %q", ev.Name)
 	return ev
+}
+
+func (p *parser) parseEventProperty(ev *EventDecl) {
+	tok := p.peek()
+	switch {
+	case tok.kind == tokIdent && tok.lexeme == "aggregate":
+		p.advance()
+		if aggTok, ok := p.expectIdent("aggregate name"); ok {
+			ev.Aggregate = IdentRef{Name: aggTok.lexeme, Span: aggTok.span}
+			ev.AggregateSpan = Span{File: p.file, Start: tok.span.Start, End: aggTok.span.End}
+		}
+	case tok.kind == tokIdent && tok.lexeme == "frozen":
+		p.advance()
+		ev.Frozen = true
+	case tok.kind == tokIdent && tok.lexeme == "upcasts":
+		p.advance()
+		if ver, endPos, ok := p.parseVersion(); ok {
+			ev.UpcastsVersion = ver
+			ev.Span.End = endPos
+		}
+	case tok.kind == tokIdent && tok.lexeme == "fields":
+		p.advance()
+		fields, fieldsEnd := p.parseFieldsBlock()
+		ev.Fields = append(ev.Fields, fields...)
+		if ev.FieldsSpan.Start.Line == 0 {
+			ev.FieldsSpan.Start = tok.span.Start
+			ev.FieldsSpan.File = p.file
+		}
+		ev.FieldsSpan.End = fieldsEnd
+	default:
+		p.errorAt(tok.span, "unexpected event property %q", tok.lexeme)
+		p.advance()
+	}
 }
 
 func (p *parser) parseEventModifiers(ev *EventDecl) {
@@ -744,13 +761,25 @@ func (p *parser) parseCommandProperty(cmd *CommandDecl) {
 		p.advance()
 		if aggTok, ok := p.expectIdent("aggregate name"); ok {
 			cmd.Aggregate = IdentRef{Name: aggTok.lexeme, Span: aggTok.span}
+			cmd.AggregateSpan = Span{File: p.file, Start: tok.span.Start, End: aggTok.span.End}
 		}
 	case "rejects":
 		p.advance()
 		cmd.Rejects = append(cmd.Rejects, p.parseStringList()...)
+		if cmd.RejectsSpan.Start.Line == 0 {
+			cmd.RejectsSpan = tok.span
+		}
 	case "emits":
 		p.advance()
-		cmd.Emits = append(cmd.Emits, p.parseIdentList()...)
+		refs := p.parseIdentList()
+		cmd.Emits = append(cmd.Emits, refs...)
+		if cmd.EmitsSpan.Start.Line == 0 {
+			end := tok.span.End
+			if len(refs) > 0 {
+				end = refs[len(refs)-1].Span.End
+			}
+			cmd.EmitsSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		}
 	default:
 		p.errorAt(tok.span, "unexpected command property %q", tok.lexeme)
 		p.advance()
@@ -784,15 +813,24 @@ func (p *parser) parseReaction(ctxName string) *ReactionDecl {
 		switch {
 		case tok.kind == tokIdent && tok.lexeme == "projects":
 			p.advance()
-			rx.Projects = append(rx.Projects, p.parseIdentList()...)
+			refs := p.parseIdentList()
+			rx.Projects = append(rx.Projects, refs...)
+			if rx.ProjectsSpan.Start.Line == 0 {
+				rx.ProjectsSpan = spanWithIdentList(p.file, tok.span, refs)
+			}
 		case tok.kind == tokIdent && tok.lexeme == "publishes":
 			p.advance()
 			if rule, ok := p.parsePublishRule(); ok {
+				rule.Span.Start = tok.span.Start
 				rx.Publishes = append(rx.Publishes, rule)
 			}
 		case tok.kind == tokIdent && tok.lexeme == "triggers":
 			p.advance()
-			rx.Triggers = append(rx.Triggers, p.parseIdentList()...)
+			refs := p.parseIdentList()
+			rx.Triggers = append(rx.Triggers, refs...)
+			if rx.TriggersSpan.Start.Line == 0 {
+				rx.TriggersSpan = spanWithIdentList(p.file, tok.span, refs)
+			}
 		default:
 			p.errorAt(tok.span, "unexpected reaction statement %q", tok.lexeme)
 			p.advance()
@@ -851,7 +889,11 @@ func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
 		switch {
 		case tok.kind == tokIdent && tok.lexeme == "dispatches":
 			p.advance()
-			pol.Dispatches = append(pol.Dispatches, p.parseIdentList()...)
+			refs := p.parseIdentList()
+			pol.Dispatches = append(pol.Dispatches, refs...)
+			if pol.DispatchesSpan.Start.Line == 0 {
+				pol.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
+			}
 		case tok.kind == tokIdent && tok.lexeme == "on":
 			if cr, ok := p.parsePolicyContractRule(); ok {
 				pol.ContractRules = append(pol.ContractRules, cr)
@@ -930,31 +972,48 @@ func (p *parser) parseReactorRule(reactorName string) (ReactorRuleDecl, bool) {
 			rule.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
 			return rule, true
 		}
-		tok := p.peek()
-		switch {
-		case tok.kind == tokIdent && tok.lexeme == "publishes":
-			p.advance()
-			if pub, ok := p.parsePublishRule(); ok {
-				rule.Publishes = append(rule.Publishes, pub)
-			}
-		case tok.kind == tokIdent && tok.lexeme == "triggers":
-			p.advance()
-			rule.Triggers = append(rule.Triggers, p.parseIdentList()...)
-		case tok.kind == tokIdent && tok.lexeme == "dispatches":
-			p.advance()
-			rule.Dispatches = append(rule.Dispatches, p.parseIdentList()...)
-		case tok.kind == tokIdent && tok.lexeme == "projects":
-			p.advance()
-			rule.Projects = append(rule.Projects, p.parseIdentList()...)
-		default:
-			p.errorAt(tok.span, "unexpected statement %q inside reactor %q rule", tok.lexeme, reactorName)
-			p.advance()
-		}
+		p.parseReactorRuleStmt(reactorName, &rule)
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated on block inside reactor %q", reactorName)
 	rule.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
 	return rule, true
+}
+
+func (p *parser) parseReactorRuleStmt(reactorName string, rule *ReactorRuleDecl) {
+	tok := p.peek()
+	switch {
+	case tok.kind == tokIdent && tok.lexeme == "publishes":
+		p.advance()
+		if pub, ok := p.parsePublishRule(); ok {
+			pub.Span.Start = tok.span.Start
+			rule.Publishes = append(rule.Publishes, pub)
+		}
+	case tok.kind == tokIdent && tok.lexeme == "triggers":
+		p.advance()
+		refs := p.parseIdentList()
+		rule.Triggers = append(rule.Triggers, refs...)
+		if rule.TriggersSpan.Start.Line == 0 {
+			rule.TriggersSpan = spanWithIdentList(p.file, tok.span, refs)
+		}
+	case tok.kind == tokIdent && tok.lexeme == "dispatches":
+		p.advance()
+		refs := p.parseIdentList()
+		rule.Dispatches = append(rule.Dispatches, refs...)
+		if rule.DispatchesSpan.Start.Line == 0 {
+			rule.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
+		}
+	case tok.kind == tokIdent && tok.lexeme == "projects":
+		p.advance()
+		refs := p.parseIdentList()
+		rule.Projects = append(rule.Projects, refs...)
+		if rule.ProjectsSpan.Start.Line == 0 {
+			rule.ProjectsSpan = spanWithIdentList(p.file, tok.span, refs)
+		}
+	default:
+		p.errorAt(tok.span, "unexpected statement %q inside reactor %q rule", tok.lexeme, reactorName)
+		p.advance()
+	}
 }
 
 func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {
@@ -989,8 +1048,12 @@ func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {
 			return rule, true
 		}
 		if p.peek().kind == tokIdent && p.peek().lexeme == "dispatches" {
-			p.advance()
-			rule.Dispatches = append(rule.Dispatches, p.parseIdentList()...)
+			dispTok := p.advance()
+			refs := p.parseIdentList()
+			rule.Dispatches = append(rule.Dispatches, refs...)
+			if rule.DispatchesSpan.Start.Line == 0 {
+				rule.DispatchesSpan = spanWithIdentList(p.file, dispTok.span, refs)
+			}
 		} else {
 			tok := p.peek()
 			p.errorAt(tok.span, "unexpected token %q in contract rule (expected dispatches)", tok.lexeme)
@@ -1087,35 +1150,55 @@ func (p *parser) parseScenarioFlow() *ScenarioFlow {
 			fl.Span.End = endTok.span.End
 			return fl
 		}
-		tok := p.peek()
-		switch {
-		case tok.kind == tokIdent && tok.lexeme == "reaches":
-			p.advance()
-			fl.Reaches = append(fl.Reaches, p.parseQualifiedRefList()...)
-		case tok.kind == tokIdent && tok.lexeme == "publishes":
-			p.advance()
-			fl.Publishes = append(fl.Publishes, p.parseContractRefList()...)
-		default:
-			p.errorAt(tok.span, "unexpected token %q in scenario flow", tok.lexeme)
-			p.advance()
-		}
+		p.parseScenarioFlowStmt(fl)
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated flow block in scenario")
 	return fl
 }
 
-func (p *parser) parseFieldsBlock() []FieldDecl {
+func (p *parser) parseScenarioFlowStmt(fl *ScenarioFlow) {
+	tok := p.peek()
+	switch {
+	case tok.kind == tokIdent && tok.lexeme == "reaches":
+		p.advance()
+		refs := p.parseQualifiedRefList()
+		fl.Reaches = append(fl.Reaches, refs...)
+		if fl.ReachesSpan.Start.Line == 0 {
+			end := tok.span.End
+			if len(refs) > 0 {
+				end = refs[len(refs)-1].Span.End
+			}
+			fl.ReachesSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		}
+	case tok.kind == tokIdent && tok.lexeme == "publishes":
+		p.advance()
+		refs := p.parseContractRefList()
+		fl.Publishes = append(fl.Publishes, refs...)
+		if fl.PublishesSpan.Start.Line == 0 {
+			end := tok.span.End
+			if len(refs) > 0 {
+				end = refs[len(refs)-1].Span.End
+			}
+			fl.PublishesSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		}
+	default:
+		p.errorAt(tok.span, "unexpected token %q in scenario flow", tok.lexeme)
+		p.advance()
+	}
+}
+
+func (p *parser) parseFieldsBlock() ([]FieldDecl, Position) {
 	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
-		return nil
+		return nil, Position{}
 	}
 	var fields []FieldDecl
 	for !p.atEnd() {
 		prev := p.pos
 		p.skipSemi()
 		if p.peek().kind == tokRBrace {
-			p.advance()
-			return fields
+			endTok := p.advance()
+			return fields, endTok.span.End
 		}
 		if fd, ok := p.parseFieldDecl(); ok {
 			fields = append(fields, fd)
@@ -1123,7 +1206,15 @@ func (p *parser) parseFieldsBlock() []FieldDecl {
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated fields block")
-	return fields
+	return fields, p.peek().span.End
+}
+
+func spanWithIdentList(file string, kwSpan Span, refs []IdentRef) Span {
+	end := kwSpan.End
+	if len(refs) > 0 {
+		end = refs[len(refs)-1].Span.End
+	}
+	return Span{File: file, Start: kwSpan.Start, End: end}
 }
 
 func (p *parser) parseFieldDecl() (FieldDecl, bool) {

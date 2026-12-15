@@ -131,28 +131,44 @@ type AggregateDecl struct {
 	CryptoShredField string
 	NameSpan         Span
 	Span             Span
+	SnapshotSpan     Span
+	PartitionSpan    Span
+	CryptoShredSpan  Span
 	SnapshotEvery    int
 }
 
 // ProjectionSideEffect captures forbidden side-effect or cross-context
-// statements parsed inside a projection block so lint can report CHOREO004.
+// statements parsed inside a projection block so lint can report CHOREO004
+// and the formatter can preserve them without dropping code.
 type ProjectionSideEffect struct {
+	Targets   []IdentRef
 	Statement string
 	CrossBC   string
+	Event     string
+	Publish   PublishRule
 	Span      Span
+	InOnBlock bool
 }
 
 // ProjectionDecl declares an inline or asynchronous read-model projection.
 type ProjectionDecl struct {
-	On          []IdentRef
-	SideEffects []ProjectionSideEffect
-	Context     string
-	Name        string
-	Table       string
-	Delivery    string
-	Operation   string
-	NameSpan    Span
-	Span        Span
+	On                []IdentRef
+	SideEffects       []ProjectionSideEffect
+	Context           string
+	Name              string
+	Table             string
+	Delivery          string
+	Operation         string
+	NameSpan          Span
+	Span              Span
+	TableSpan         Span
+	DeliverySpan      Span
+	OperationSpan     Span
+	OnSpan            Span
+	OnBlockSpan       Span
+	ExplicitTable     bool
+	ExplicitDelivery  bool
+	ExplicitOperation bool
 }
 
 // FieldDecl declares a typed schema field with optional security and nullability traits.
@@ -169,13 +185,15 @@ type FieldDecl struct {
 
 // ContractDecl declares an outbound integration event contract owned by a context.
 type ContractDecl struct {
-	Fields      []FieldDecl
-	Context     string
-	ID          string
-	DisplayName string
-	NameSpan    Span
-	Span        Span
-	Deprecated  bool
+	Fields          []FieldDecl
+	Context         string
+	ID              string
+	DisplayName     string
+	NameSpan        Span
+	DisplayNameSpan Span
+	FieldsSpan      Span
+	Span            Span
+	Deprecated      bool
 }
 
 // EventDecl declares a versioned domain event emitted by an aggregate command.
@@ -185,6 +203,8 @@ type EventDecl struct {
 	Name           string
 	NameSpan       Span
 	Aggregate      IdentRef
+	AggregateSpan  Span
+	FieldsSpan     Span
 	Span           Span
 	Version        int
 	UpcastsVersion int
@@ -193,15 +213,18 @@ type EventDecl struct {
 
 // CommandDecl declares a command intention, its entry scope, rejections, and emitted events.
 type CommandDecl struct {
-	Actors    []IdentRef
-	Rejects   []string
-	Emits     []IdentRef
-	Context   string
-	Name      string
-	NameSpan  Span
-	Aggregate IdentRef
-	Span      Span
-	Public    bool
+	Actors        []IdentRef
+	Rejects       []string
+	Emits         []IdentRef
+	Context       string
+	Name          string
+	NameSpan      Span
+	Aggregate     IdentRef
+	AggregateSpan Span
+	RejectsSpan   Span
+	EmitsSpan     Span
+	Span          Span
+	Public        bool
 }
 
 // PublishRule links a domain reaction to an integration contract via an outbound ACL name.
@@ -213,41 +236,48 @@ type PublishRule struct {
 
 // ReactionDecl binds projections, outbound contract publications, and internal policies to a domain event.
 type ReactionDecl struct {
-	Projects  []IdentRef
-	Publishes []PublishRule
-	Triggers  []IdentRef
-	Context   string
-	Event     IdentRef
-	Span      Span
+	Projects     []IdentRef
+	Publishes    []PublishRule
+	Triggers     []IdentRef
+	Context      string
+	Event        IdentRef
+	ProjectsSpan Span
+	TriggersSpan Span
+	Span         Span
 }
 
 // PolicyContractRule subscribes a policy to an external integration contract via an inbound ACL.
 type PolicyContractRule struct {
-	Dispatches []IdentRef
-	ViaACL     string
-	Contract   ContractRef
-	Span       Span
+	Dispatches     []IdentRef
+	ViaACL         string
+	Contract       ContractRef
+	DispatchesSpan Span
+	Span           Span
 }
 
 // PolicyDecl declares an automated domain reaction policy dispatching follow-up commands.
 type PolicyDecl struct {
-	Dispatches    []IdentRef
-	ContractRules []PolicyContractRule
-	Context       string
-	Name          string
-	NameSpan      Span
-	Span          Span
+	Dispatches     []IdentRef
+	ContractRules  []PolicyContractRule
+	Context        string
+	Name           string
+	NameSpan       Span
+	DispatchesSpan Span
+	Span           Span
 }
 
 // ReactorRuleDecl binds outbound contract publishing, policy triggers, or follow-up commands
 // performed asynchronously by a Reactor when an internal domain event is observed.
 type ReactorRuleDecl struct {
-	Publishes  []PublishRule
-	Triggers   []IdentRef
-	Dispatches []IdentRef
-	Projects   []IdentRef
-	Event      IdentRef
-	Span       Span
+	Publishes      []PublishRule
+	Triggers       []IdentRef
+	Dispatches     []IdentRef
+	Projects       []IdentRef
+	Event          IdentRef
+	ProjectsSpan   Span
+	TriggersSpan   Span
+	DispatchesSpan Span
+	Span           Span
 }
 
 // ReactorDecl declares an asynchronous side-effecting event reactor.
@@ -261,13 +291,15 @@ type ReactorDecl struct {
 
 // ScenarioFlow asserts an expected command-rooted trace and its reached outcomes.
 type ScenarioFlow struct {
-	Reaches   []QualifiedRef
-	Publishes []ContractRef
-	Context   string
-	Outcome   choreo.Outcome
-	Actor     IdentRef
-	Command   QualifiedRef
-	Span      Span
+	Reaches       []QualifiedRef
+	Publishes     []ContractRef
+	Context       string
+	Outcome       choreo.Outcome
+	Actor         IdentRef
+	Command       QualifiedRef
+	ReachesSpan   Span
+	PublishesSpan Span
+	Span          Span
 }
 
 // ScenarioDecl groups named choreography flows for visualization and conformance verification.
