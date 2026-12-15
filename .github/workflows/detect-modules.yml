@@ -14,6 +14,12 @@ on:
       docs:
         description: Whether docs/ files changed
         value: ${{ jobs.detect.outputs.docs }}
+      choreo_editors:
+        description: Whether choreo/editors/ files changed
+        value: ${{ jobs.detect.outputs.choreo_editors }}
+      choreo_examples:
+        description: Whether choreo/examples/ files changed
+        value: ${{ jobs.detect.outputs.choreo_examples }}
       modules:
         description: JSON array of affected Go module objects
         value: ${{ jobs.detect.outputs.modules }}
@@ -32,6 +38,8 @@ jobs:
     outputs:
       root: ${{ steps.matrix.outputs.root }}
       docs: ${{ steps.filter.outputs.docs }}
+      choreo_editors: ${{ steps.filter.outputs.choreo_editors }}
+      choreo_examples: ${{ steps.filter.outputs.choreo_examples }}
       modules: ${{ steps.matrix.outputs.modules }}
       has_modules: ${{ steps.matrix.outputs.has_modules }}
     steps:
@@ -84,10 +92,13 @@ jobs:
               - 'choreo/**'
               - '!choreo/trace/**'
               - '!choreo/examples/**'
+              - '!choreo/editors/**'
             choreo_trace:
               - 'choreo/trace/**'
             choreo_examples:
               - 'choreo/examples/**'
+            choreo_editors:
+              - 'choreo/editors/**'
             forge:
               - 'forge/**'
             docs:
