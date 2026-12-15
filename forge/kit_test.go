@@ -431,3 +431,80 @@ func TestParseTargetsAndDetectInstalledTargets(t *testing.T) {
 		t.Fatalf("DetectInstalledTargets(partial) = %v, want [claude zed]", detected)
 	}
 }
+
+func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
+	t.Parallel()
+
+	rules, err := forge.RulesContent()
+	if err != nil {
+		t.Fatalf("RulesContent: %v", err)
+	}
+	skills, err := forge.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+
+	byName := make(map[string]string, len(skills))
+	for _, sk := range skills {
+		byName[sk.Name] = sk.Content
+	}
+	cqrsSkill, ok := byName["eventsalsa-cqrs"]
+	if !ok {
+		t.Fatal("missing embedded skill eventsalsa-cqrs")
+	}
+	domainSkill, ok := byName["eventsalsa-domain"]
+	if !ok {
+		t.Fatal("missing embedded skill eventsalsa-domain")
+	}
+
+	const asyncReactors = "policies/reactors"
+	checks := []struct {
+		label   string
+		body    string
+		needles []string
+	}{
+		{
+			label: "rules",
+			body:  rules,
+			needles: []string{
+				"One command, one aggregate, atomic tx safety",
+				"at most one aggregate",
+				"No client or handler multi-command orchestration",
+				"command.Bus.Dispatch",
+				asyncReactors,
+			},
+		},
+		{
+			label: "eventsalsa-cqrs",
+			body:  cqrsSkill,
+			needles: []string{
+				"Single-command edge dispatch & tx boundaries",
+				"at most one aggregate",
+				"at most one command intent per write call",
+				"command.Bus.Dispatch",
+				"client orchestration",
+				asyncReactors,
+			},
+		},
+		{
+			label: "eventsalsa-domain",
+			body:  domainSkill,
+			needles: []string{
+				"One command -> one aggregate",
+				"single aggregate instance/stream",
+				"multi-aggregate commands",
+				"caller/handler orchestration",
+				"committed domain events",
+				asyncReactors,
+			},
+		},
+	}
+
+	for _, tc := range checks {
+		for _, want := range tc.needles {
+			if !strings.Contains(tc.body, want) {
+				t.Errorf("%s missing single-command/single-aggregate tx safety invariant %q", tc.label, want)
+			}
+		}
+	}
+}
