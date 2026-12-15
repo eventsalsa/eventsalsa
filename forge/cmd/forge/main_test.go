@@ -26,7 +26,8 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "ai-factory") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
-		!strings.Contains(listOut.String(), "proto-buf") {
+		!strings.Contains(listOut.String(), "proto-buf") ||
+		!strings.Contains(listOut.String(), "storming") {
 		t.Fatalf("unexpected forge list output:\n%s", listOut.String())
 	}
 

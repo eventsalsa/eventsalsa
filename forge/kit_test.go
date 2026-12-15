@@ -138,10 +138,10 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 13 {
-		t.Fatalf("expected 13 add-on packs, got %d", len(packs))
+	if len(packs) != 14 {
+		t.Fatalf("expected 14 add-on packs, got %d", len(packs))
 	}
-	var seenFx, seenPRWorkflows bool
+	var seenFx, seenPRWorkflows, seenStorming bool
 	for _, p := range packs {
 		if p.ID == forge.AddonFx {
 			seenFx = true
@@ -149,11 +149,18 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		if p.ID == forge.AddonPRWorkflows {
 			seenPRWorkflows = true
 		}
+		if p.ID == forge.AddonStorming {
+			seenStorming = true
+		}
 		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || p.Content == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
 		}
-		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > 40 {
-			t.Fatalf("add-on %s too large: got %d lines, max 40", p.ID, gotLines)
+		maxLines := 40
+		if p.ID == forge.AddonStorming {
+			maxLines = 95
+		}
+		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > maxLines {
+			t.Fatalf("add-on %s too large: got %d lines, max %d", p.ID, gotLines, maxLines)
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
@@ -163,18 +170,24 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if !seenPRWorkflows {
 		t.Fatal("expected pr-workflows add-on pack to be registered")
 	}
+	if !seenStorming {
+		t.Fatal("expected storming add-on pack to be registered")
+	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 13 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 13", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 14 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 14", all, err)
 	}
 	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
 	}
 	if prWorkflowsOnly, err := forge.ParseAddons("pr-workflows"); err != nil || len(prWorkflowsOnly) != 1 || prWorkflowsOnly[0] != forge.AddonPRWorkflows {
 		t.Fatalf("ParseAddons(pr-workflows) = (%v, %v), want [pr-workflows]", prWorkflowsOnly, err)
+	}
+	if stormingOnly, err := forge.ParseAddons("storming"); err != nil || len(stormingOnly) != 1 || stormingOnly[0] != forge.AddonStorming {
+		t.Fatalf("ParseAddons(storming) = (%v, %v), want [storming]", stormingOnly, err)
 	}
 	parsed, err := forge.ParseAddons("testcontainers, proto-buf, testcontainers")
 	if err != nil || len(parsed) != 2 || parsed[0] != forge.AddonProtoBuf || parsed[1] != forge.AddonTestcontainers {

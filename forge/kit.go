@@ -56,6 +56,8 @@ const (
 	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
+	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and domain briefs.
+	AddonStorming Addon = "storming"
 	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
 	AddonTestcontainers Addon = "testcontainers"
 	// AddonWatermill adds outbox-free Reactor relays, SQL outboxes, shared Router, and causation rules.
@@ -146,6 +148,7 @@ func AllAddons() []Addon {
 		AddonPostgres,
 		AddonPRWorkflows,
 		AddonProtoBuf,
+		AddonStorming,
 		AddonTestcontainers,
 		AddonWatermill,
 	}
