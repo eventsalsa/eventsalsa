@@ -3,7 +3,7 @@
 (integer) @number
 (version) @number
 (outcome) @constant.builtin
-(attribute "@" @punctuation.special ["pii" "blind_index" "optional" "nullable"] @attribute)
+(attribute "@" @punctuation.special ["optional" "nullable"] @attribute)
 
 [
   "actor"
@@ -26,7 +26,6 @@
   "snapshot"
   "every"
   "partition"
-  "crypto_shred"
   "table"
   "delivery"
   "inline"

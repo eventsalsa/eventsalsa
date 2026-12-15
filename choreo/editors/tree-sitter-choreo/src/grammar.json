@@ -198,10 +198,6 @@
         {
           "type": "SYMBOL",
           "name": "partition_rule"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "crypto_shred_rule"
         }
       ]
     },
@@ -236,19 +232,6 @@
         {
           "type": "STRING",
           "value": "partition"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "identifier"
-        }
-      ]
-    },
-    "crypto_shred_rule": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "crypto_shred"
         },
         {
           "type": "SYMBOL",
@@ -1347,14 +1330,6 @@
         {
           "type": "CHOICE",
           "members": [
-            {
-              "type": "STRING",
-              "value": "pii"
-            },
-            {
-              "type": "STRING",
-              "value": "blind_index"
-            },
             {
               "type": "STRING",
               "value": "optional"

@@ -124,16 +124,14 @@ type ContextDecl struct {
 
 // AggregateDecl models an event-sourced aggregate stream and storage traits.
 type AggregateDecl struct {
-	Context          string
-	Name             string
-	Partition        string
-	CryptoShredField string
-	NameSpan         Span
-	Span             Span
-	SnapshotSpan     Span
-	PartitionSpan    Span
-	CryptoShredSpan  Span
-	SnapshotEvery    int
+	Context       string
+	Name          string
+	Partition     string
+	NameSpan      Span
+	Span          Span
+	SnapshotSpan  Span
+	PartitionSpan Span
+	SnapshotEvery int
 }
 
 // ProjectionSideEffect captures forbidden side-effect or cross-context
@@ -170,16 +168,14 @@ type ProjectionDecl struct {
 	ExplicitOperation bool
 }
 
-// FieldDecl declares a typed schema field with optional security and nullability traits.
+// FieldDecl declares a typed schema field with optional nullability traits.
 type FieldDecl struct {
-	Name       string
-	Type       string
-	NameSpan   Span
-	Span       Span
-	PII        bool
-	BlindIndex bool
-	Optional   bool
-	Nullable   bool
+	Name     string
+	Type     string
+	NameSpan Span
+	Span     Span
+	Optional bool
+	Nullable bool
 }
 
 // ContractDecl declares an outbound integration event contract owned by a context.

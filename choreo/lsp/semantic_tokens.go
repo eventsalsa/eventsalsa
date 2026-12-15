@@ -242,11 +242,7 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 func (c *semTokenCollector) collectFields(fields []spec.FieldDecl) {
 	for i := range fields {
 		f := &fields[i]
-		nameMods := uint32(0)
-		if f.PII || f.BlindIndex {
-			nameMods |= semModModification
-		}
-		c.emitSpan(f.NameSpan, semTokProperty, nameMods)
+		c.emitSpan(f.NameSpan, semTokProperty, 0)
 		c.emitFieldExtras(f)
 	}
 }
@@ -395,8 +391,6 @@ func isSemIdentContinue(r rune, rest []byte) bool {
 
 func fieldAttrModifiers(attr string) (uint32, bool) {
 	switch attr {
-	case "@pii", "@blind_index":
-		return semModModification, true
 	case "@optional", "@nullable":
 		return 0, true
 	default:

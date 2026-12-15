@@ -38,7 +38,7 @@ const (
 	AddonChoreo Addon = "choreo"
 	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
 	AddonConsumer Addon = "consumer"
-	// AddonEncryption adds PII envelope encryption, GDPR crypto-shredding, KMS, and blind indexing.
+	// AddonEncryption adds PII/secret envelope encryption, key-lifecycle rules, KMS, and blind indexing.
 	AddonEncryption Addon = "encryption"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"

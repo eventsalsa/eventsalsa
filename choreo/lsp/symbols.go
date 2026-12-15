@@ -358,9 +358,6 @@ func formatAggregateHover(bc string, agg *spec.AggregateDecl) string {
 	if agg.Partition != "" {
 		fmt.Fprintf(&b, "\n- Partition: `%s`", agg.Partition)
 	}
-	if agg.CryptoShredField != "" {
-		fmt.Fprintf(&b, "\n- Crypto-shred subject: `%s`", agg.CryptoShredField)
-	}
 	return b.String()
 }
 
@@ -419,12 +416,6 @@ func appendFieldsHover(b *strings.Builder, fields []spec.FieldDecl) {
 		f := &fields[i]
 		fmt.Fprintf(b, "\n  - `%s: %s`", f.Name, f.Type)
 		var traits []string
-		if f.PII {
-			traits = append(traits, "@pii")
-		}
-		if f.BlindIndex {
-			traits = append(traits, "@blind_index")
-		}
 		if f.Optional {
 			traits = append(traits, "@optional")
 		}

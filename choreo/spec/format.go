@@ -223,7 +223,7 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 }
 
 func (w *formatter) formatAggregate(agg *AggregateDecl) {
-	items := make([]formatItem, 0, 3)
+	items := make([]formatItem, 0, 2)
 	if agg.SnapshotEvery > 0 {
 		items = append(items, formatItem{
 			fn:    func() { w.line(fmt.Sprintf("    snapshot every %d", agg.SnapshotEvery)) },
@@ -236,13 +236,6 @@ func (w *formatter) formatAggregate(agg *AggregateDecl) {
 			fn:    func() { w.line("    partition " + agg.Partition) },
 			pos:   agg.PartitionSpan.Start,
 			order: 1,
-		})
-	}
-	if agg.CryptoShredField != "" {
-		items = append(items, formatItem{
-			fn:    func() { w.line("    crypto_shred " + agg.CryptoShredField) },
-			pos:   agg.CryptoShredSpan.Start,
-			order: 2,
 		})
 	}
 	if len(items) == 0 && !w.hasCommentsInRange(agg.Span.Start, agg.Span.End) {
@@ -661,12 +654,6 @@ func (w *formatter) formatFields(indent string, fields []FieldDecl, endPos Posit
 		fd := &fields[i]
 		w.emitCommentsBeforePos(fd.Span.Start, innerIndent)
 		line := innerIndent + fd.Name + ": " + fd.Type
-		if fd.PII {
-			line += " @pii"
-		}
-		if fd.BlindIndex {
-			line += " @blind_index"
-		}
 		if fd.Optional {
 			line += " @optional"
 		}

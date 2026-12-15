@@ -360,8 +360,6 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 	switch {
 	case strings.HasSuffix(prefix, "@"):
 		return []CompletionItem{
-			{Label: "pii", Detail: "Personal data encrypted via crypto-shredding", Kind: compKindProperty},
-			{Label: "blind_index", Detail: "Searchable HMAC blind index token", Kind: compKindProperty},
 			{Label: "optional", Detail: "Optional event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
 			{Label: "nullable", Detail: "Nullable event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
 		}
@@ -539,7 +537,7 @@ func defaultKeywordCompletions() []CompletionItem {
 		"actor", "context", "aggregate", "projection",
 		"contract", "event", "command", "on", "policy", "scenario", "flow",
 		"public", "by", "frozen", "deprecated", "upcasts", "snapshot", "every",
-		"partition", "crypto_shred", "table", "delivery", "inline", "async",
+		"partition", "table", "delivery", "inline", "async",
 		"operation", "name", "rejects", "emits", "projects", "publishes",
 		"triggers", "dispatches", "via", "reaches", "succeeded", "rejected", "fields",
 	}

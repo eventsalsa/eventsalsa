@@ -355,10 +355,12 @@ func (p *parser) parseAggregateProperty(agg *AggregateDecl) {
 		}
 	case "crypto_shred":
 		p.advance()
-		if fieldTok, ok := p.expectIdent("crypto_shred field name"); ok {
-			agg.CryptoShredField = fieldTok.lexeme
-			agg.CryptoShredSpan = Span{File: p.file, Start: tok.span.Start, End: fieldTok.span.End}
+		end := tok.span.End
+		if p.peek().kind == tokIdent {
+			end = p.advance().span.End
 		}
+		p.errorAt(Span{File: p.file, Start: tok.span.Start, End: end},
+			"crypto_shred has been removed from .choreo (unified @encrypt support is tracked in issue #149)")
 	default:
 		p.errorAt(tok.span, "unexpected aggregate property %q", tok.lexeme)
 		p.advance()
@@ -1248,17 +1250,16 @@ func (p *parser) parseFieldAttributes(fd *FieldDecl) bool {
 		if p.peek().span.Start.Line != fd.Span.End.Line {
 			return true
 		}
-		p.advance()
-		attrTok, ok := p.expectIdent("field attribute (@pii, @blind_index, @optional, or @nullable)")
+		atTok := p.advance()
+		attrTok, ok := p.expectIdent("field attribute (@optional or @nullable)")
 		if !ok {
 			return false
 		}
 		fd.Span.End = attrTok.span.End
 		switch attrTok.lexeme {
-		case "pii":
-			fd.PII = true
-		case "blind_index":
-			fd.BlindIndex = true
+		case "pii", "blind_index":
+			p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: attrTok.span.End},
+				"@%s has been removed from .choreo (unified @encrypt support is tracked in issue #149)", attrTok.lexeme)
 		case "optional":
 			fd.Optional = true
 		case "nullable":

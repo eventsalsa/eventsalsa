@@ -1,4 +1,4 @@
-// Package lint performs semantic DDD, versioning, encryption, and cycle checks on .choreo workspaces.
+// Package lint performs semantic DDD, versioning, hygiene, and cycle checks on .choreo workspaces.
 package lint
 
 import (
@@ -30,7 +30,7 @@ func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 	a.checkVersionChains()
 	a.checkFrozenAndContractCompatibility()
 	a.checkCausalCycles()
-	a.checkSecurityAndHygiene()
+	a.checkHygiene()
 
 	diags := a.byCode
 	sort.Slice(diags, func(i, j int) bool {
@@ -523,8 +523,6 @@ func equalFields(a, b []spec.FieldDecl) bool {
 	for i := range a {
 		if a[i].Name != b[i].Name ||
 			a[i].Type != b[i].Type ||
-			a[i].PII != b[i].PII ||
-			a[i].BlindIndex != b[i].BlindIndex ||
 			a[i].Optional != b[i].Optional ||
 			a[i].Nullable != b[i].Nullable {
 			return false
@@ -632,19 +630,13 @@ func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]stri
 	}
 }
 
-func (a *analyzer) checkSecurityAndHygiene() {
+func (a *analyzer) checkHygiene() {
 	for bc, mc := range a.ws.Contexts {
-		a.checkContextSecurityAndHygiene(bc, mc)
+		a.checkContextHygiene(bc, mc)
 	}
 }
 
-func (a *analyzer) checkContextSecurityAndHygiene(bc string, mc *spec.MergedContext) {
-	for _, ev := range mc.Events {
-		if eventHasSensitiveFields(ev) && !a.aggregateHasCryptoShred(bc, mc, ev.Aggregate.Name) {
-			a.addDiag("CHOREO101", spec.SeverityWarning, ev.NameSpan,
-				"event %q contains @pii/@blind_index fields without aggregate crypto_shred protection", ev.Name)
-		}
-	}
+func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
 	for _, cmd := range mc.Commands {
 		a.checkCommandHygiene(bc, cmd)
 	}
@@ -695,24 +687,4 @@ func (a *analyzer) checkCommandHygiene(bc string, cmd *spec.CommandDecl) {
 		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
 			"public command %q in context %q omits 'by <Actor>'", cmd.Name, bc)
 	}
-}
-
-func eventHasSensitiveFields(ev *spec.EventDecl) bool {
-	for i := range ev.Fields {
-		if ev.Fields[i].PII || ev.Fields[i].BlindIndex {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *analyzer) aggregateHasCryptoShred(bc string, mc *spec.MergedContext, aggName string) bool {
-	if aggName != "" {
-		agg := a.idx.aggs[bc][aggName]
-		return agg != nil && agg.CryptoShredField != ""
-	}
-	if len(mc.Aggregates) == 1 {
-		return mc.Aggregates[0].CryptoShredField != ""
-	}
-	return false
 }

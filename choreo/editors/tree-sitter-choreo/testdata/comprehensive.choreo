@@ -9,7 +9,6 @@ context ordering {
   aggregate Order {
     snapshot every 3
     partition customer_id
-    crypto_shred customer_id
   }
 
   projection order_summaries {
@@ -23,7 +22,7 @@ context ordering {
     name "Order Placed v1"
     fields {
       order_id: string
-      customer_email: string @pii @blind_index
+      customer_email: string @optional
       tags: []string
       labels: list<string>
       flags: array<bool>
@@ -44,7 +43,7 @@ context ordering {
     aggregate Order
     fields {
       order_id: string
-      customer_id: string @pii
+      customer_id: string
     }
   }
 

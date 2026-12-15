@@ -134,7 +134,6 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 	orderingSrc := `context ordering {
   aggregate Order {
     snapshot every 3
-    crypto_shred customer_id
   }
 
   projection order_summaries {
@@ -149,7 +148,7 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
-      customer_id: string @pii
+      customer_id: string
     }
   }
 
@@ -307,7 +306,7 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 	// 5. References from ordering.choreo contract declaration
 	refResp := client.call(4, "textDocument/references", lsp.ReferenceParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
-		Position:     lsp.Position{Line: 11, Character: 15},
+		Position:     lsp.Position{Line: 10, Character: 15},
 		Context:      lsp.ReferenceContext{IncludeDeclaration: true},
 	})
 	var refs []lsp.Location
@@ -321,7 +320,7 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 	// 6. Hover over PlaceOrder in ordering.choreo
 	hoverResp := client.call(5, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
-		Position:     lsp.Position{Line: 22, Character: 12},
+		Position:     lsp.Position{Line: 21, Character: 12},
 	})
 	var hv lsp.Hover
 	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
@@ -445,7 +444,7 @@ func decodeSemTokens(src string, legend lsp.SemanticTokensLegend, data []uint32)
 	return out
 }
 
-func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
+func TestLSP_SemanticTokensFrozenDeprecatedAndAttrs(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
@@ -456,16 +455,14 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndPII(t *testing.T) {
 	orderingSrc := `actor Customer
 
 context ordering {
-  aggregate Order {
-    crypto_shred customer_email
-  }
+  aggregate Order
   contract ordering.integration.order_placed.v1 deprecated {
     name "OrderPlaced v1"
   }
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
-      customer_email: string @pii @blind_index
+      customer_email: string @optional
     }
   }
   command PlaceOrder public by Customer {
@@ -554,7 +551,7 @@ context ordering {
 		t.Fatalf("missing token %q type=%s mod=%s in %+v", text, wantType, wantMod, toks)
 	}
 
-	// Ordering tokens: frozen event, deprecated contract, @pii/@blind_index field + decorators
+	// Ordering tokens: frozen event, deprecated contract, optional field + decorator
 	ordTokResp := client.call(2, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
 	})
@@ -566,9 +563,8 @@ context ordering {
 	assertHasToken(ordToks, "Customer", "type", "declaration")
 	assertHasToken(ordToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
 	assertHasToken(ordToks, "OrderPlaced", "event", "readonly")
-	assertHasToken(ordToks, "customer_email", "property", "modification")
-	assertHasToken(ordToks, "@pii", "decorator", "modification")
-	assertHasToken(ordToks, "@blind_index", "decorator", "modification")
+	assertHasToken(ordToks, "customer_email", "property", "")
+	assertHasToken(ordToks, "@optional", "decorator", "")
 
 	// Cross-file deprecated contract modifier in payments.choreo
 	payTokResp := client.call(3, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
@@ -610,7 +606,7 @@ context ordering {
 	// Completion after `by ` suggests declared actors.
 	byCompResp := client.call(7, "textDocument/completion", lsp.CompletionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
-		Position:     lsp.Position{Line: 15, Character: 31},
+		Position:     lsp.Position{Line: 13, Character: 31},
 	})
 	var byList lsp.CompletionList
 	if err := json.Unmarshal(byCompResp.Result, &byList); err != nil {
@@ -883,9 +879,7 @@ func TestLSP_SemanticTokensCollectionOptionalAttributesAndHover(t *testing.T) {
 	specPath := filepath.Join(tmp, "ordering.choreo")
 	src := `/* Ordering context */
 context ordering {
-  aggregate Order {
-    crypto_shred customer_email
-  }
+  aggregate Order
   contract ordering.integration.order_placed.v1 {
     fields {
       /* 😀 */ tags: []string
@@ -895,14 +889,14 @@ context ordering {
       promo: optional<[]string>
       nested: list<optional<string>>
       nick: string @optional
-      deleted_at: timestamp @nullable // @pii
+      deleted_at: timestamp @nullable // @optional
       a: string; b: list<int64> @optional
     }
   }
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
-      customer_email: string @pii @optional
+      customer_email: string @optional
       tags: []uuid
       note: optional<string> @nullable
     }
@@ -1002,46 +996,46 @@ context ordering {
 		return false
 	}
 
-	if !hasTok(7, "tags", "property") || !hasTok(7, "string", "type") {
-		t.Fatalf("expected UTF-16 aligned tags/string tokens on line 7, got %+v", decoded)
+	if !hasTok(5, "tags", "property") || !hasTok(5, "string", "type") {
+		t.Fatalf("expected UTF-16 aligned tags/string tokens on line 5, got %+v", decoded)
 	}
-	if !hasTok(8, "list", "type") || !hasTok(8, "int64", "type") {
-		t.Fatalf("expected list/int64 tokens on line 8, got %+v", decoded)
+	if !hasTok(6, "list", "type") || !hasTok(6, "int64", "type") {
+		t.Fatalf("expected list/int64 tokens on line 6, got %+v", decoded)
 	}
-	if !hasTok(9, "array", "type") || !hasTok(9, "string", "type") {
-		t.Fatalf("expected array/string tokens on line 9, got %+v", decoded)
+	if !hasTok(7, "array", "type") || !hasTok(7, "string", "type") {
+		t.Fatalf("expected array/string tokens on line 7, got %+v", decoded)
 	}
-	if !hasTok(10, "string", "type") {
-		t.Fatalf("expected string token for string? on line 10, got %+v", decoded)
+	if !hasTok(8, "string", "type") {
+		t.Fatalf("expected string token for string? on line 8, got %+v", decoded)
 	}
-	if !hasTok(11, "optional", "type") || !hasTok(11, "string", "type") {
-		t.Fatalf("expected optional/string tokens on line 11, got %+v", decoded)
+	if !hasTok(9, "optional", "type") || !hasTok(9, "string", "type") {
+		t.Fatalf("expected optional/string tokens on line 9, got %+v", decoded)
 	}
-	if !hasTok(12, "list", "type") || !hasTok(12, "optional", "type") || !hasTok(12, "string", "type") {
-		t.Fatalf("expected nested list/optional/string tokens on line 12, got %+v", decoded)
+	if !hasTok(10, "list", "type") || !hasTok(10, "optional", "type") || !hasTok(10, "string", "type") {
+		t.Fatalf("expected nested list/optional/string tokens on line 10, got %+v", decoded)
 	}
-	if !hasTok(13, "@optional", "decorator") {
-		t.Fatalf("expected @optional decorator token on line 13, got %+v", decoded)
+	if !hasTok(11, "@optional", "decorator") {
+		t.Fatalf("expected @optional decorator token on line 11, got %+v", decoded)
 	}
-	if !hasTok(14, "timestamp", "type") || !hasTok(14, "@nullable", "decorator") || hasTok(14, "@pii", "decorator") {
-		t.Fatalf("expected @nullable without comment @pii on line 14, got %+v", decoded)
+	if !hasTok(12, "timestamp", "type") || !hasTok(12, "@nullable", "decorator") || hasTok(12, "@optional", "decorator") {
+		t.Fatalf("expected @nullable without comment @optional on line 12, got %+v", decoded)
 	}
-	if !hasTok(15, "a", "property") || !hasTok(15, "string", "type") ||
-		!hasTok(15, "b", "property") || !hasTok(15, "list", "type") ||
-		!hasTok(15, "int64", "type") || !hasTok(15, "@optional", "decorator") {
-		t.Fatalf("expected clean tokens for two fields on line 15, got %+v", decoded)
+	if !hasTok(13, "a", "property") || !hasTok(13, "string", "type") ||
+		!hasTok(13, "b", "property") || !hasTok(13, "list", "type") ||
+		!hasTok(13, "int64", "type") || !hasTok(13, "@optional", "decorator") {
+		t.Fatalf("expected clean tokens for two fields on line 13, got %+v", decoded)
 	}
 
 	// Hover on OrderPlaced shows collection/optional field summaries.
 	hoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
-		Position:     lsp.Position{Line: 18, Character: 10},
+		Position:     lsp.Position{Line: 16, Character: 10},
 	})
 	var hv lsp.Hover
 	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
 		t.Fatalf("unmarshal hover: %v", err)
 	}
-	for _, want := range []string{"customer_email: string", "@pii", "@optional", "tags: []uuid", "note: optional<string>", "@nullable"} {
+	for _, want := range []string{"customer_email: string", "@optional", "tags: []uuid", "note: optional<string>", "@nullable"} {
 		if !strings.Contains(hv.Contents.Value, want) {
 			t.Fatalf("expected %q in event hover, got:\n%s", want, hv.Contents.Value)
 		}
@@ -1050,7 +1044,7 @@ context ordering {
 	// `@` completion includes optional and nullable.
 	compResp := client.call(4, "textDocument/completion", lsp.CompletionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
-		Position:     lsp.Position{Line: 21, Character: len("      customer_email: string @")},
+		Position:     lsp.Position{Line: 19, Character: len("      customer_email: string @")},
 	})
 	var compList lsp.CompletionList
 	if err := json.Unmarshal(compResp.Result, &compList); err != nil {
@@ -1060,7 +1054,7 @@ context ordering {
 	for _, it := range compList.Items {
 		compLabels[it.Label] = true
 	}
-	for _, want := range []string{"pii", "blind_index", "optional", "nullable"} {
+	for _, want := range []string{"optional", "nullable"} {
 		if !compLabels[want] {
 			t.Fatalf("missing @%s completion in %+v", want, compList.Items)
 		}

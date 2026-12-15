@@ -35,10 +35,6 @@
       "required": false,
       "types": [
         {
-          "type": "crypto_shred_rule",
-          "named": true
-        },
-        {
           "type": "partition_rule",
           "named": true
         },
@@ -178,21 +174,6 @@
         },
         {
           "type": "string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "crypto_shred_rule",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
           "named": true
         }
       ]
@@ -816,10 +797,6 @@
     "named": false
   },
   {
-    "type": "blind_index",
-    "named": false
-  },
-  {
     "type": "by",
     "named": false
   },
@@ -838,10 +815,6 @@
   },
   {
     "type": "contract",
-    "named": false
-  },
-  {
-    "type": "crypto_shred",
     "named": false
   },
   {
@@ -918,10 +891,6 @@
   },
   {
     "type": "partition",
-    "named": false
-  },
-  {
-    "type": "pii",
     "named": false
   },
   {

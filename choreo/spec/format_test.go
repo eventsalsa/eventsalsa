@@ -215,8 +215,6 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 
 context ordering {
   aggregate Order {
-    // shred first
-    crypto_shred customer_id
     // partition second
     partition monthly
     // snapshot third
@@ -241,7 +239,7 @@ context ordering {
       order_id: uuid
       /* multi-line
          block comment */
-      customer_id: string @pii
+      customer_id: string
       // trailing inside fields
     }
     // name second
@@ -307,12 +305,12 @@ scenario "happy-order" {
 
 		// Verify key comments stayed inside their exact owning blocks and indentation levels.
 		for _, wantLine := range []string{
-			"    // shred first\n    crypto_shred customer_id",
+			"    // partition second\n    partition monthly",
 			"    // on first\n    on OrderPlaced",
 			"    // delivery second\n    delivery inline",
 			"    // table third\n    table \"ordering.summary\"",
 			"      // order id field\n      order_id: uuid",
-			"      /* multi-line\n         block comment */\n      customer_id: string @pii",
+			"      /* multi-line\n         block comment */\n      customer_id: string",
 			"      // trailing inside fields\n    }",
 			"    // name second\n    name \"Custom OrderPlaced\"",
 			"    // event aggregate\n    aggregate Order",

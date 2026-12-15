@@ -14,7 +14,7 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 | :--- | :--- |
 | `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `KindProjection` (`inline`/`async`) & `KindPolicy`, JSONL export, and `Canonicalize` |
 | `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live conformance verifier |
-| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, cycle, and PII linter |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
 | `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and lilac Policy stickies |

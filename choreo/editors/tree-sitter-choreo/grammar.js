@@ -60,12 +60,10 @@ module.exports = grammar({
     _aggregate_property: $ => choice(
       $.snapshot_rule,
       $.partition_rule,
-      $.crypto_shred_rule,
     ),
 
     snapshot_rule: $ => seq('snapshot', optional('every'), $.integer),
     partition_rule: $ => seq('partition', $.identifier),
-    crypto_shred_rule: $ => seq('crypto_shred', $.identifier),
 
     projection_declaration: $ => seq(
       'projection',
@@ -222,7 +220,7 @@ module.exports = grammar({
 
     attribute: $ => seq(
       '@',
-      choice('pii', 'blind_index', 'optional', 'nullable'),
+      choice('optional', 'nullable'),
     ),
 
     scenario_declaration: $ => seq(

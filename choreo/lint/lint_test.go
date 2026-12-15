@@ -38,7 +38,6 @@ context ordering {
   aggregate Order {
     snapshot every 3
     partition monthly
-    crypto_shred customer_id
   }
   projection order_summaries {
     on OrderPlaced
@@ -47,7 +46,7 @@ context ordering {
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
-      customer_id: string @pii
+      customer_id: string
     }
   }
   event OrderPlaced v2 upcasts v1 {
@@ -98,7 +97,7 @@ context ordering {
   event SecretCaptured v1 {
     aggregate Order
     fields {
-      email: string @pii @blind_index
+      email: string
     }
   }
   event BadVer v2 upcasts v1
@@ -136,7 +135,6 @@ context payments {
 			"CHOREO004",
 			"CHOREO005",
 			"CHOREO007",
-			"CHOREO101",
 			"CHOREO102",
 			"CHOREO103",
 		} {

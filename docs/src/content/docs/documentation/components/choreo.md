@@ -82,7 +82,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | --- | --- |
 | `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, JSONL export, and `Canonicalize` |
 | `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
-| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, cycle, and PII linter (`CHOREO002`–`CHOREO104`) |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter (`CHOREO002`–`CHOREO104`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
@@ -228,7 +228,6 @@ actor SupportAgent
 context ordering {
   aggregate Order {
     snapshot every 3
-    crypto_shred customer_id
   }
 
   projection order_summaries {
@@ -245,7 +244,7 @@ context ordering {
     aggregate Order
     fields {
       order_id: string
-      customer_id: string @pii
+      customer_id: string
     }
   }
 
@@ -277,7 +276,7 @@ scenario "happy-order" {
 Use the CLI to keep designs consistent and prove that your running application matches the spec:
 
 ```bash
-# Format .choreo files and check DDD, projector/policy boundaries, cycles, and PII rules (CHOREO002-CHOREO104)
+# Format .choreo files and check DDD, projector/policy boundaries, and cycle rules (CHOREO002-CHOREO104)
 choreo fmt -w ./specs
 choreo lint -strict -base /path/to/main/specs ./specs
 
