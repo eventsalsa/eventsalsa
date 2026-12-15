@@ -103,6 +103,7 @@ jobs:
               - 'forge/**'
             docs:
               - 'docs/**'
+              - 'forge/assets/**'
               - '.release-please-manifest.json'
               - '**/CHANGELOG.md'
 
