@@ -74,11 +74,12 @@ jobs:
         run: |
           shopt -s nullglob
           archives=(choreo/dist/*.tar.gz choreo/dist/*.zip)
-          if [ "${#archives[@]}" -eq 0 ] || [ ! -f choreo/dist/checksums.txt ]; then
-            echo "Expected choreo archives and checksums.txt in choreo/dist" >&2
+          debs=(choreo/dist/*.deb)
+          if [ "${#archives[@]}" -eq 0 ] || [ "${#debs[@]}" -eq 0 ] || [ ! -f choreo/dist/checksums.txt ]; then
+            echo "Expected choreo archives, .deb packages, and checksums.txt in choreo/dist" >&2
             exit 1
           fi
-          gh release upload "$TAG_NAME" "${archives[@]}" choreo/dist/checksums.txt --clobber
+          gh release upload "$TAG_NAME" "${archives[@]}" "${debs[@]}" choreo/dist/checksums.txt --clobber
 
   release-forge:
     name: Release Binaries (forge)
@@ -122,8 +123,9 @@ jobs:
         run: |
           shopt -s nullglob
           archives=(forge/dist/*.tar.gz forge/dist/*.zip)
-          if [ "${#archives[@]}" -eq 0 ] || [ ! -f forge/dist/checksums.txt ]; then
-            echo "Expected forge archives and checksums.txt in forge/dist" >&2
+          debs=(forge/dist/*.deb)
+          if [ "${#archives[@]}" -eq 0 ] || [ "${#debs[@]}" -eq 0 ] || [ ! -f forge/dist/checksums.txt ]; then
+            echo "Expected forge archives, .deb packages, and checksums.txt in forge/dist" >&2
             exit 1
           fi
-          gh release upload "$TAG_NAME" "${archives[@]}" forge/dist/checksums.txt --clobber
+          gh release upload "$TAG_NAME" "${archives[@]}" "${debs[@]}" forge/dist/checksums.txt --clobber

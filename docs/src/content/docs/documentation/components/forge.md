@@ -48,11 +48,12 @@ When you pair `forge` (especially the `ai-factory` pack or `choreo` + `event-sou
 
 ### Prebuilt release binaries
 
-Download prebuilt static binaries for Linux (`amd64`, `arm64`), macOS (`darwin` Apple Silicon `arm64` & Intel `amd64`), and Windows (`amd64`, `arm64`) from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `forge/v*` tags alongside `checksums.txt`:
+Download prebuilt static binaries and Debian `.deb` packages for Linux (`amd64`, `arm64`), macOS (`darwin` Apple Silicon `arm64` & Intel `amd64`), and Windows (`amd64`, `arm64`) from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `forge/v*` tags alongside `checksums.txt`:
 
-| OS | Architecture | Archive |
+| OS / Package | Architecture | Asset |
 | :--- | :--- | :--- |
 | Linux | `amd64` / `arm64` | `forge_<version>_linux_amd64.tar.gz`, `forge_<version>_linux_arm64.tar.gz` |
+| Debian / Ubuntu (`.deb`) | `amd64` / `arm64` | `forge_<version>_linux_amd64.deb`, `forge_<version>_linux_arm64.deb` |
 | macOS (`darwin`) | Apple Silicon (`arm64`) / Intel (`amd64`) | `forge_<version>_darwin_arm64.tar.gz`, `forge_<version>_darwin_amd64.tar.gz` |
 | Windows | `amd64` / `arm64` | `forge_<version>_windows_amd64.zip`, `forge_<version>_windows_arm64.zip` |
 
@@ -68,6 +69,18 @@ grep "${ARCHIVE}" checksums.txt | sha256sum -c -
 tar -xzf "${ARCHIVE}" forge
 chmod +x forge
 sudo install -m 0755 forge /usr/local/bin/forge
+forge --version
+```
+
+On Debian / Ubuntu (`.deb`, installs `/usr/bin/forge`):
+
+```bash
+VERSION="0.0.2"
+DEB="forge_${VERSION}_linux_amd64.deb"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/${DEB}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/checksums.txt"
+grep "${DEB}" checksums.txt | sha256sum -c -
+sudo apt install "./${DEB}"
 forge --version
 ```
 

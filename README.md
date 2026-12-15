@@ -31,7 +31,7 @@ go get eventsalsa.dev/forge
 # CLI tools for choreography verification and AI Factory scaffolding
 go install eventsalsa.dev/choreo/cmd/choreo@latest
 go install eventsalsa.dev/forge/cmd/forge@latest
-# Prebuilt binaries for Linux, macOS, and Windows (amd64/arm64 + checksums.txt)
+# Prebuilt binaries and Debian packages (.tar.gz, .zip, .deb + checksums.txt)
 # are also published on GitHub Releases under choreo/v* and forge/v* tags:
 # https://github.com/eventsalsa/eventsalsa/releases
 

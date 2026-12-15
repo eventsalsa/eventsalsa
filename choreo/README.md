@@ -53,11 +53,12 @@ See the [component documentation](https://eventsalsa.dev/documentation/component
 
 ### Prebuilt Release Binaries
 
-Download prebuilt static binaries from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `choreo/v*` tags:
+Download prebuilt static binaries and Debian packages from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `choreo/v*` tags:
 
-| OS | Architecture | Archive |
+| OS / Package | Architecture | Asset |
 | :--- | :--- | :--- |
 | Linux | `amd64` / `arm64` | `choreo_<version>_linux_amd64.tar.gz`, `choreo_<version>_linux_arm64.tar.gz` |
+| Debian / Ubuntu (`.deb`) | `amd64` / `arm64` | `choreo_<version>_linux_amd64.deb`, `choreo_<version>_linux_arm64.deb` |
 | macOS (`darwin`) | Apple Silicon (`arm64`) / Intel (`amd64`) | `choreo_<version>_darwin_arm64.tar.gz`, `choreo_<version>_darwin_amd64.tar.gz` |
 | Windows | `amd64` / `arm64` | `choreo_<version>_windows_amd64.zip`, `choreo_<version>_windows_arm64.zip` |
 
@@ -73,6 +74,18 @@ grep "${ARCHIVE}" checksums.txt | sha256sum -c -
 tar -xzf "${ARCHIVE}" choreo
 chmod +x choreo
 sudo install -m 0755 choreo /usr/local/bin/choreo
+choreo --version
+```
+
+On Debian / Ubuntu (`.deb`, installs `/usr/bin/choreo`):
+
+```bash
+VERSION="0.0.7"
+DEB="choreo_${VERSION}_linux_amd64.deb"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${DEB}"
+curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
+grep "${DEB}" checksums.txt | sha256sum -c -
+sudo apt install "./${DEB}"
 choreo --version
 ```
 
