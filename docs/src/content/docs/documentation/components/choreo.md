@@ -216,6 +216,9 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 Beyond visualizing test traces after code is written, `eventsalsa/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
 
+> [!NOTE]
+> **Specification & conformance oracle—never codegen:** Within Forge's 4-step AI Factory loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `forge check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits runtime boolean guards/payload predicates (`when ...`), nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+
 Declare human roles or partner system actors at the top level with `actor <Name>` and bind them to `public` commands with `by` (`command PlaceOrder public by Customer, SupportAgent`). Only list multiple actors on a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` so integration tests verify every declared actor path.
 
 ```text

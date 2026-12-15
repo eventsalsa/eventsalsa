@@ -32,10 +32,17 @@ When you pair `forge` (especially the `ai-factory` pack or `choreo` + `event-sou
 
 </div>
 
-1. **Spec & Rules (`choreo fmt` / `choreo lint` + `forge init`):** Model actors, bounded contexts, commands, rejections, frozen event versions, projections, reactors, policies, and business scenarios in `.choreo` while `forge` pins the shared architectural rules in `.rules`, `.agents/`, `CLAUDE.md`, `.cursor/rules/`, and `AGENTS.md`.
+1. **Spec & Rules (`choreo fmt` / `choreo lint` + `forge init`):** Define the **input specification** in `.choreo`—modeling actors, bounded contexts, commands, rejections, frozen event versions, projections, reactors, policies, and business scenarios—while `forge` pins the shared architectural rules in `.rules`, `.agents/`, `CLAUDE.md`, `.cursor/rules/`, and `AGENTS.md`.
 2. **Pure Domain (`Decider[S, E]` & `spectest`):** Implement `Initial`, `Evolve`, and `Decide` inside your domain package (for example `internal/<module>/domain/` or `internal/component/<ctx>/domain/`) with zero database, broker, or serialization imports, proving invariants in microseconds with deterministic `spectest` cases.
-3. **Infra & architecture/event gates (`go-arch-lint check` & `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs/persistence/postgres`), Watermill relays/subscribers, thin `http/`/`grpc/` edges, and `bootstrap/` DI (optionally with Uber `fx`), enforce descriptive per-context boundaries in `.go-arch-lint.yml` with `go-arch-lint check` so bounded contexts cannot cross-import each other, and run `forge check-events -dir .` (with automatic `eventmap-gen` usage sniffing or strict `-discovery eventmap-gen`) to verify `EVENT001`–`EVENT005`.
-4. **Live Verification (`choreo verify` & `choreo diff`):** Exercise the running application through authenticated public entrypoints in `integration_test/` with `choreo/trace`, export `CHOREO_TRACE_OUT`, prove live traces satisfy the `.choreo` spec, and feed behavioral diffs and `v1 -> v2` schema evolution cleanly into PR review.
+3. **Infra & architecture/event gates (`go-arch-lint check` & `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs/persistence/postgres`), Watermill relays/subscribers, thin `http/`/`grpc/` edges, and `bootstrap/` DI (optionally with Uber `fx`), enforce descriptive per-context boundaries in `.go-arch-lint.yml` with `go-arch-lint check` so bounded contexts cannot cross-import each other, and run `forge check-events -dir .` (with automatic `eventmap-gen` usage sniffing or strict `-discovery eventmap-gen`) to verify `EVENT001`–`EVENT004` plus `EVENT005` lightweight `.choreo` event parity.
+4. **Live Verification (`choreo verify` & `choreo diff`):** Exercise the running application through authenticated public entrypoints in `integration_test/` with `choreo/trace`, export `CHOREO_TRACE_OUT`, use `.choreo` as the **output conformance oracle** (`choreo verify`) proving live traces satisfy every declared flow and scenario, and feed behavioral diffs and `v1 -> v2` schema evolution cleanly into PR review.
+
+### Role of `.choreo` in the 4-step loop
+
+`.choreo` acts strictly as an **input design specification** (Step 1), a **lightweight event-schema parity anchor** (Step 3, `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` execution traces (Step 4, `choreo verify`).
+
+- **Not a compiled or code-generating DSL:** `.choreo` never compiles into Go domain or infrastructure code, Protobuf `.proto` contracts, or SQL DDL (`choreo compile` canonicalizes runtime JSONL spans into `choreography-trace.json`, and `spec.CompileSnapshot` builds a diagram/verification graph in memory).
+- **Intentionally left loose on runtime and implementation details:** `.choreo` deliberately excludes runtime boolean guards or payload predicates (`when ...`), full nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics. Model conditional branching in `.choreo` through distinct domain events, command `rejects` reasons, and separate scenarios, while keeping runtime predicates, nested value objects, transport contracts, and storage schemas in Go (`domain/`, `events/vN`), Protobuf, and SQL.
 
 ## Installation & CLI
 
@@ -64,7 +71,7 @@ Packs (3, opt-in via -packs):
   - cqrs-postgres            Relational CQRS with PostgreSQL transactions, testcontainers-go, and go-arch-lint [go-arch-lint, postgres, testcontainers]
   - event-sourcing           Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL, go-arch-lint) [consumer, event-sourcing, go-arch-lint, postgres, testcontainers, watermill]
 Add-ons (12, opt-in via -addons):
-  - choreo                   Drive architecture and integration conformance with .choreo specs, choreo verify/diff, and test-only trace wrappers.
+  - choreo                   Drive architecture and integration conformance with non-generative .choreo specs (Step 1 input + EVENT005/choreo verify oracle), choreo diff, and test-only trace wrappers.
   - consumer                 Run async Projectors and Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
   - encryption               Protect PII in immutable event streams with eventsalsa/encryption, crypto-shredding, KMS, and blind indexes.
   - event-sourcing           Model immutable event streams with eventsalsa/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
@@ -217,6 +224,8 @@ choreo fmt -w ./specs
 choreo lint -strict ./specs
 # Choreography spec lint passed (2 context(s), 4 scenario(s))
 ```
+
+Notice what `ordering.choreo` intentionally leaves out: there are no `when` guards encoding `state.ItemCount <= 0 || state.TotalCents <= 0`, no nested `struct { ... }` value-object graphs, and no HTTP paths or SQL table definitions. Instead, `.choreo` captures the behavioral contract—expressing branching via distinct domain events (such as `payments.PaymentCaptured` vs. `payments.PaymentDeclined` in [`payments.choreo`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/specs/payments/payments.choreo)) and scenarios—while Go (`domain/`, `events/vN`), Protobuf, and SQL own the concrete implementation.
 
 ### 2. Implement pure domain deciders and `spectest` (`internal/ordering/domain/`)
 
@@ -530,7 +539,7 @@ forge check-events -dir ./internal/ordering/domain/events -against /path/to/base
 | `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event <Name> v<N>` declarations against Go domain events and validates exact wire-field, type (`string`/`text`, `int`/`int32`/`int64`, `uint`/`uint32`/`uint64`, `float`/`float32`/`float64`, `bool`/`boolean`, `bytes`, `uuid`, `timestamp`/`datetime`/`time`, `any`/`json`, slices `[]T` / `list<T>` / `array<T>`), and optionality (`*T` / `omitempty` / `omitzero` matching `T?` / `optional<T>` / `@optional` / `@nullable`) parity when `fields { ... }` is declared. |
 
 :::note
-`EVENT005` also parses `@pii` and `@blind_index` attributes cleanly inside `.choreo` `fields { ... }` blocks, while `choreo lint` (`CHOREO101`) verifies that any event with `@pii` or `@blind_index` belongs to an aggregate declaring `crypto_shred <field>`.
+`EVENT005` also parses `@pii` and `@blind_index` attributes cleanly inside `.choreo` `fields { ... }` blocks, while `choreo lint` (`CHOREO101`) verifies that any event with `@pii` or `@blind_index` belongs to an aggregate declaring `crypto_shred <field>`. Keep `.choreo` `fields { ... }` flat and optional—it serves strictly as a Step 3 wire-parity and PII audit anchor rather than a nested value-object type system or code-generation schema.
 :::
 
 Invoke `eventcheck` directly from Go tests as well:
@@ -620,7 +629,7 @@ Pick the smallest pack that matches your architecture so your AI assistant keeps
 | `consumer` | `eventsalsa-consumer` | [Consumer](../consumer/): `TxProjection` / `DetachedProjection` (`WithStartFromBeginning`) vs `Reactor` (`WithStartFromHead`, `WaitReady`), `failure.Retryable`/`Permanent` + DLQ (`WithFailurePolicy`, `WithPoisonHandler`), `pgxpool` sizing (`>= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`), PgBouncer leases (`LeaderStrategyLease` + `DispatcherStrategyPoll`), and `idle_in_transaction_session_timeout` |
 | `watermill` | `eventsalsa-watermill` | Outbox-free `consumer.Reactor` relays under Event Sourcing vs `watermill-sql/v4` `TxFromPgx` outboxes, shared `Router` with `PoisonQueueWithFilter` skipping `command.IsRejected(err)`, topic-per-event `public/events` contracts, and `ContextWithEventCausation` / `cqrs.WithObservability` causation propagation |
 | `encryption` | `eventsalsa-encryption` | [Encryption](../encryption/): schema creation prior to `encryption/postgres/migrations`, `Envelope.OpenSession` (`defer session.Close()`), `KeyScope` AAD, KMS (`kek/awskms`, `kek/gcpkms`), pre-upcast `pe.EventVersion` decryption, keyed HMAC blind indexes (no cleartext PII projections), and `DestroyKeys` / `RotateKey` / `RewrapKeys` |
-| `choreo` | `eventsalsa-choreo` | [Choreography](../choreo/): 4-step `.choreo` loop, context-scoped multi-file layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `projection` vs `reactor` (`CHOREO004`/`CHOREO104`), `crypto_shred` (`CHOREO101`), `public by <Actor>` modeling, and test-only `choreo/trace` wiring (keep `choreo` inside `*_test.go`, passing raw `*storepostgres.Store` to `consumer.New`) |
+| `choreo` | `eventsalsa-choreo` | [Choreography](../choreo/): 4-step `.choreo` loop (non-generative Step 1 input spec + `EVENT005` / Step 4 `choreo verify` oracle, deliberately omitting runtime predicates, nested structs, and transport/SQL details), context-scoped multi-file layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `projection` vs `reactor` (`CHOREO004`/`CHOREO104`), `crypto_shred` (`CHOREO101`), `public by <Actor>` modeling, and test-only `choreo/trace` wiring (keep `choreo` inside `*_test.go`, passing raw `*storepostgres.Store` to `consumer.New`) |
 | `fx` | `eventsalsa-fx` | Uber `fx` (`go.uber.org/fx`) DI wiring: transport-free `bootstrap/fx/` modules (compose `http/`/`grpc/` in `cmd/`), avoid rigid `fx.Private` locks on wrappable runtime bindings, extensible inner command middleware value groups (`group:"..."` via `fx.ParamTags`/`fx.ResultTags`) between `ObservabilityMiddleware` and `RetryMiddleware`, and concrete `*storepostgres.Store` (`consumer.New`) alongside `store.EventStore` (`fx.Annotate` + `fx.Decorate`) so `choreo/trace` stays test-only |
 | `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson` (`UseProtoNames: true, EmitUnpopulated: true`), `buf lint` / `buf breaking`, and `gosec -exclude-generated` |
 | `openapi-ogen` | `eventsalsa-openapi-ogen` | Thin contract-first OpenAPI + `ogen` handlers under `http/` delegating to `command.Bus.Dispatch` & `query.Execute[R]` (keep `domain`/`infra` out of transport and transport out of `bootstrap`), mapping `command.IsRejected(err)` to `4xx`/`422`, and enforcing real `401`/`403` auth inside `SecurityHandler` |
