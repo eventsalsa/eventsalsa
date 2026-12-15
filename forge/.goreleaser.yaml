@@ -62,7 +62,7 @@ nfpms:
     file_name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     vendor: Eventsalsa
     homepage: https://eventsalsa.dev/documentation/components/forge/
-    maintainer: Yoan-Alexander Grigorov <1196968+joangrigorov@users.noreply.github.com>
+    maintainer: TheBoringArchitect <contact@theboringarchitect.com>
     description: Eventsalsa AI Factory rules, stack skills, and domain event schema linter CLI
     license: Apache-2.0
     section: devel
