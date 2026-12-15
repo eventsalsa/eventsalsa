@@ -1,11 +1,11 @@
 ---
 title: Spectest
-description: Test pure Go domain decision and state-evolution rules in memory using Given / When / Then specs with eventsalsa/spectest.
+description: Test pure Go domain decision and state-evolution rules in memory using Given / When / Then specs with eventsalsa.dev/spectest.
 ---
 
-`eventsalsa/spectest` provides a zero-dependency BDD `Given / When / Then` test harness for pure Go domain behavior.
+`eventsalsa.dev/spectest` provides a zero-dependency BDD `Given / When / Then` test harness for pure Go domain behavior.
 
-It tests your `initial`, `evolve`, and `decide` functions in microseconds using only the Go standard library (`errors`, `reflect`, `testing`)—with zero dependencies on `eventsalsa/cqrs`, `eventsalsa/store`, databases, or message brokers. Because the exact same pure functions back both Event Sourcing and plain relational state storage in [`eventsalsa/cqrs/persistence`](../cqrs/persistence/), your specification tests stay completely storage-agnostic.
+It tests your `initial`, `evolve`, and `decide` functions in microseconds using only the Go standard library (`errors`, `reflect`, `testing`)—with zero dependencies on `eventsalsa.dev/cqrs`, `eventsalsa.dev/store`, databases, or message brokers. Because the exact same pure functions back both Event Sourcing and plain relational state storage in [`eventsalsa.dev/cqrs/persistence`](../cqrs/persistence/), your specification tests stay completely storage-agnostic.
 
 ## Installation
 
@@ -168,16 +168,16 @@ for _, tc := range cases {
 }
 ```
 
-## Pairing with `eventsalsa/cqrs/persistence`
+## Pairing with `eventsalsa.dev/cqrs/persistence`
 
-`spectest` shares the exact `Initial`, `Evolve`, and `Decide` function shapes used by `persistence.Decider[S, E]` and `persistence.NewCommandHandler` in [`eventsalsa/cqrs/persistence`](../cqrs/persistence/).
+`spectest` shares the exact `Initial`, `Evolve`, and `Decide` function shapes used by `persistence.Decider[S, E]` and `persistence.NewCommandHandler` in [`eventsalsa.dev/cqrs/persistence`](../cqrs/persistence/).
 
 ```go
-// Domain test (eventsalsa/spectest)
+// Domain test (eventsalsa.dev/spectest)
 spec := spectest.For(t, domain.InitialOrder, domain.EvolveOrder)
 spec.When("ord-1", cmd, domain.DecidePlaceOrder).Then(...)
 
-// Runtime wiring (eventsalsa/cqrs/persistence)
+// Runtime wiring (eventsalsa.dev/cqrs/persistence)
 orders := persistence.FromEventRepository(repo, persistence.Decider[domain.Order, any]{
 	Initial: domain.InitialOrder,
 	Evolve:  domain.EvolveOrder,
@@ -185,7 +185,7 @@ orders := persistence.FromEventRepository(repo, persistence.Decider[domain.Order
 placeHandler := persistence.MustNewCommandHandler(orders, idOf, domain.DecidePlaceOrder)
 ```
 
-Whether a service stores streams in [`eventsalsa/store`](../store/) (with or without [`eventsalsa/snapshot`](../snapshot/)) or updates relational tables via `StateRepository[S]`, all domain invariant tests stay pure Go unit tests running in microseconds. Keep PostgreSQL integration tests focused on persistence wiring: ACL translation, `eventmap-gen` codecs, optimistic concurrency retries, inline projections, and snapshots.
+Whether a service stores streams in [`eventsalsa.dev/store`](../store/) (with or without [`eventsalsa.dev/snapshot`](../snapshot/)) or updates relational tables via `StateRepository[S]`, all domain invariant tests stay pure Go unit tests running in microseconds. Keep PostgreSQL integration tests focused on persistence wiring: ACL translation, `eventmap-gen` codecs, optimistic concurrency retries, inline projections, and snapshots.
 
 ## Runnable examples
 

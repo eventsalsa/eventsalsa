@@ -1,11 +1,11 @@
 ---
 title: Choreography
-description: Visualize live event choreography across bounded contexts and review architectural PR diffs in Go with eventsalsa/choreo.
+description: Visualize live event choreography across bounded contexts and review architectural PR diffs in Go with eventsalsa.dev/choreo.
 ---
 
 When software grows around domain events, one action often sets off a chain of reactions across different parts of an application. The real behavior no longer lives in one function—it spans dozens of files—making it hard to understand the big picture or notice when a change alters an important flow.
 
-`eventsalsa/choreo` turns your existing test runs into a living visual map of how your application collaborates, and highlights structural changes on every pull request:
+`eventsalsa.dev/choreo` turns your existing test runs into a living visual map of how your application collaborates, and highlights structural changes on every pull request:
 
 - **See the whole story at a glance:** Render an interactive dark-mode Event Storming map (`choreography-map.html`) directly from test traces so your architecture diagrams stay accurate instead of drifting out of date.
 - **Review pull requests by behavior, not just line diffs:** Compare your branch against `main` (`choreo/diff`) to spotlight newly added flows, modified reactions, rejected paths, and dropped integration contracts—via an interactive diff viewer (`choreography-diff.html`), a Markdown PR summary, and automated CI checks.
@@ -17,17 +17,17 @@ When software grows around domain events, one action often sets off a chain of r
 
 ## How it works
 
-Instead of parsing Go ASTs statically (and missing dynamic middleware, broker routing, or conditional rejections) or writing trace noise into your event store, `eventsalsa/choreo` observes real test executions in memory and canonicalizes them into a deterministic graph:
+Instead of parsing Go ASTs statically (and missing dynamic middleware, broker routing, or conditional rejections) or writing trace noise into your event store, `eventsalsa.dev/choreo` observes real test executions in memory and canonicalizes them into a deterministic graph:
 
 <div class="diagram-light">
 
-![How eventsalsa/choreo works diagram showing test wrappers flowing into choreo.Recorder, Canonicalize, choreo/viewer, and choreo/diff](../../../../assets/diagrams/choreo-architecture.jpg)
+![How eventsalsa.dev/choreo works diagram showing test wrappers flowing into choreo.Recorder, Canonicalize, choreo/viewer, and choreo/diff](../../../../assets/diagrams/choreo-architecture.jpg)
 
 </div>
 
 <div class="diagram-dark">
 
-![How eventsalsa/choreo works diagram showing test wrappers flowing into choreo.Recorder, Canonicalize, choreo/viewer, and choreo/diff](../../../../assets/diagrams/choreo-architecture-dark.jpg)
+![How eventsalsa.dev/choreo works diagram showing test wrappers flowing into choreo.Recorder, Canonicalize, choreo/viewer, and choreo/diff](../../../../assets/diagrams/choreo-architecture-dark.jpg)
 
 </div>
 
@@ -71,7 +71,7 @@ You can also enforce structural guardrails in CI—for example failing a build i
 # Core schema, recorder, semantic diff, and interactive HTML viewer (stdlib only)
 go get eventsalsa.dev/choreo
 
-# Test-time decorators for eventsalsa/cqrs, store, cqrs/persistence/postgres, and consumer
+# Test-time decorators for eventsalsa.dev/cqrs, store, cqrs/persistence/postgres, and consumer
 go get eventsalsa.dev/choreo/trace
 
 # Optional CLI for CI pipelines (compile, render, diff, check)
@@ -91,7 +91,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 ## Wiring integration tests (keeping app code clean)
 
-`eventsalsa/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from public root commands rather than HTTP endpoints, keeping transport delivery separate. When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
+`eventsalsa.dev/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from public root commands rather than HTTP endpoints, keeping transport delivery separate. When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
 
 ```go
 rec := choreo.NewRecorder()
@@ -141,7 +141,7 @@ if err := cmdBus.Dispatch(flowCtx, &orderingcommands.PlaceOrder{OrderId: orderID
 
 ### Connecting external brokers (for example Watermill) in tests
 
-`eventsalsa/choreo` intentionally stays free of third-party broker dependencies. When modules communicate over an external bus like Watermill, keep a compact publisher wrapper and router middleware **inside your integration test** to forward `TraceState`, map published integration contracts (`BoundaryOutboundACL` + `BoundaryIntegrationEvent`), and trace inbound consumers (`BoundaryInboundACL` + `KindPolicy`):
+`eventsalsa.dev/choreo` intentionally stays free of third-party broker dependencies. When modules communicate over an external bus like Watermill, keep a compact publisher wrapper and router middleware **inside your integration test** to forward `TraceState`, map published integration contracts (`BoundaryOutboundACL` + `BoundaryIntegrationEvent`), and trace inbound consumers (`BoundaryInboundACL` + `KindPolicy`):
 
 ```go
 // Integration-test publisher wrapper: record Outbound ACL + Integration Event & inject metadata headers.
@@ -214,7 +214,7 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 ## Specification-First Choreography (`.choreo` DSL)
 
-Beyond visualizing test traces after code is written, `eventsalsa/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
+Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
 
 > [!NOTE]
 > **Specification & conformance oracle—never codegen:** Within Forge's 4-step AI Factory loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `forge check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits runtime boolean guards/payload predicates (`when ...`), nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
@@ -312,7 +312,7 @@ Teams preferring module-owned specs can use the same layout colocated at `intern
 
 ### Editor Support (`choreo lsp` & Zed)
 
-`eventsalsa/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
+`eventsalsa.dev/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
 
 For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [`choreo/editors/zed`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/editors/zed) (`zed: install dev extension`) alongside `go install eventsalsa.dev/choreo/cmd/choreo@latest`. Other editors can attach directly to `choreo lsp` over stdio.
 

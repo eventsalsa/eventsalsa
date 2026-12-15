@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Understand event sourcing and build a first flow with eventsalsa/store.
+description: Understand event sourcing and build a first flow with eventsalsa.dev/store.
 ---
 
 # Why event sourcing feels different
@@ -77,7 +77,7 @@ That gives you two distinct concerns:
 
 This guide focuses on the event store first. Later, it also shows an inline projection so you can see how the query side is maintained without introducing more moving parts than necessary.
 
-# Build a first flow with `eventsalsa/store`
+# Build a first flow with `eventsalsa.dev/store`
 
 For the rest of this guide, the running example is an `Order` aggregate. We will keep the code concrete, but the goal is understanding, not cleverness.
 
@@ -90,13 +90,13 @@ go get eventsalsa.dev/store
 go get github.com/jackc/pgx/v5
 ```
 
-`eventsalsa/store` is PostgreSQL-backed. The store API is transaction-first, so you stay in control of how database work is grouped and committed.
+`eventsalsa.dev/store` is PostgreSQL-backed. The store API is transaction-first, so you stay in control of how database work is grouped and committed.
 
 ## Generate the SQL migration
 
 Before you can append events, you need the event store tables.
 
-`eventsalsa/store` ships a small CLI that writes the SQL migration file for you:
+`eventsalsa.dev/store` ships a small CLI that writes the SQL migration file for you:
 
 ```bash
 go run eventsalsa.dev/store/cmd/migrate-gen -output migrations
@@ -149,7 +149,7 @@ func openStore(ctx context.Context) (*pgxpool.Pool, *postgres.Store, error) {
 
 ## Define the events for the aggregate
 
-The domain events in your application do not need to depend on `eventsalsa/store`. Keep them as plain Go structs that describe what happened:
+The domain events in your application do not need to depend on `eventsalsa.dev/store`. Keep them as plain Go structs that describe what happened:
 
 ```go
 package order
@@ -567,7 +567,7 @@ That pattern gives you strong consistency: once the transaction commits, both th
 For a first system, that is often the simplest way to introduce projections. You keep the write model explicit, you get a query-friendly table, and you do not need extra infrastructure to understand the pattern.
 
 :::tip
-Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` ensures they can be dropped directly into [`eventsalsa/consumer`](../components/consumer/) if you later decide to run them asynchronously.
+Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` ensures they can be dropped directly into [`eventsalsa.dev/consumer`](../components/consumer/) if you later decide to run them asynchronously.
 :::
 
 ## Where to go next

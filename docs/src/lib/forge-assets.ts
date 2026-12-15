@@ -395,7 +395,7 @@ export function renderForgeLlmsTxt(
 	baseUrl = '/',
 ): string {
 	const lines: string[] = [
-		`# eventsalsa/forge (${release.resolvedVersion})`,
+		`# eventsalsa.dev/forge (${release.resolvedVersion})`,
 		'',
 		`> Raw Markdown rules and workflow skills from \`eventsalsa.dev/forge\` (\`@${release.version}\`, resolved to \`${release.resolvedVersion}\`, source \`${release.ref}\`).`,
 		'',

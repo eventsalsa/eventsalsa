@@ -1,9 +1,9 @@
 ---
 title: Consumer
-description: Run projections and event handlers asynchronously with eventsalsa/consumer.
+description: Run projections and event handlers asynchronously with eventsalsa.dev/consumer.
 ---
 
-`eventsalsa/consumer` is the asynchronous event-consumption engine in the eventsalsa bundle. It builds on `eventsalsa/store` and provides a horizontally scalable, PostgreSQL-native runtime for distributed projections and event handlers.
+`eventsalsa.dev/consumer` is the asynchronous event-consumption engine in the eventsalsa bundle. It builds on `eventsalsa.dev/store` and provides a horizontally scalable, PostgreSQL-native runtime for distributed projections and event handlers.
 
 The consumer runtime is not a second event store. It reads the store's global log safely, manages checkpoints, and drives handlers forward without requiring Redis, ZooKeeper, or an external message broker just to coordinate which instance handles what.
 
@@ -26,8 +26,8 @@ go get eventsalsa.dev/consumer
 
 In a typical deployment, the consumer runs alongside `eventsalsa.dev/store` and connects to the same PostgreSQL database. That means your database requires:
 
-- the event-store tables from `eventsalsa/store` (`events`, `stream_heads`)
-- the consumer infrastructure tables from `eventsalsa/consumer`
+- the event-store tables from `eventsalsa.dev/store` (`events`, `stream_heads`)
+- the consumer infrastructure tables from `eventsalsa.dev/consumer`
 
 ## Generate the consumer migration SQL
 
@@ -306,7 +306,7 @@ _ = registry.AddTxProjection(
 
 In the examples so far, `OrderOverviewProjection` implemented `consumer.TxProjection`, which is **single-event and transaction-attached** (`Handle(ctx, tx, event)`): the daemon calls `Handle` once per event inside the PostgreSQL transaction that also persists the checkpoint.
 
-Depending on whether your handler maintains a read model or triggers reactive side effects, `eventsalsa/consumer` supports **five handler shapes**:
+Depending on whether your handler maintains a read model or triggers reactive side effects, `eventsalsa.dev/consumer` supports **five handler shapes**:
 
 | Interface | Mode | Method Signature | Best Fit |
 | :--- | :--- | :--- | :--- |
@@ -666,7 +666,7 @@ _ = registry.AddReactor(
 
 ### Outbox-free Watermill relay and partitioned concurrency
 
-`eventsalsa/consumer` deliberately does **not** embed an in-process partitioned worker pool, sliding-ack window, or built-in SQL `consumer_dead_letters` table. Each registered handler executes in commit-visibility order so `consumer_checkpoints` remains a clean monotonic high-water mark.
+`eventsalsa.dev/consumer` deliberately does **not** embed an in-process partitioned worker pool, sliding-ack window, or built-in SQL `consumer_dead_letters` table. Each registered handler executes in commit-visibility order so `consumer_checkpoints` remains a clean monotonic high-water mark.
 
 When a downstream pipeline needs **non-blocking execution**, **key-partitioned concurrency** across Kafka/NATS/RabbitMQ partitions, **cross-module contract translation**, or **shared broker dead-letter topics**, use a sequential `Reactor` as an outbox-free relay from PostgreSQL directly into **Watermill**:
 
@@ -1082,7 +1082,7 @@ In PostgreSQL, sequence values assigned to `global_position` guarantee uniquenes
 
 If a consumer tailed only by `global_position`, it could permanently miss position `99` or stall waiting on a rolled-back sequence number.
 
-`eventsalsa/consumer` eliminates sequence-order ambiguity completely by relying on PostgreSQL's MVCC snapshot horizon via `store.EventReader` and `store.HeadReader`:
+`eventsalsa.dev/consumer` eliminates sequence-order ambiguity completely by relying on PostgreSQL's MVCC snapshot horizon via `store.EventReader` and `store.HeadReader`:
 
 1. Every persisted event carries both PostgreSQL's transaction identifier (`transaction_id xid8`) and sequence number (`global_position`).
 2. `ReadEvents` and `GetHead` filter strictly with `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, ordered ascending by `(transaction_id, global_position)`.
@@ -1096,4 +1096,4 @@ If a consumer tailed only by `global_position`, it could permanently miss positi
 - **Choose the Right Start Position by Handler Role**: Read-model projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s default to `WithStartFromHead()` so deploying side-effecting reactors on an existing database never replays historical events. Pass `WithStartFromBeginning()` or `WithStartFromCursor(...)` explicitly when historical catch-up or rolling-rollout coverage before worker `WaitReady` is needed, and always await `daemon.WaitReady(ctx)` before seeding live traffic in tests or greenfield startups (empty stores still initialize at `(0, 0)`).
 - **Keep Write Transactions Short**: `pg_snapshot_xmin(pg_current_snapshot())` reflects the lowest active XID in the database cluster. Avoid holding open or `idle in transaction` write sessions with assigned XIDs so visibility horizon progression is never pinned. Configure `idle_in_transaction_session_timeout` in PostgreSQL.
 - **Monitor Consumer Lag and Degradation**: Use the `Observer` interface (`OnBatchProcessed`, `OnHandlerDegraded`, `OnPoisonBatchSkipped`) with Prometheus or structured logs to monitor `Lag`, `Duration`, `IsReactor`, and retry loops.
-- **Visualize Multi-Context Flows in Tests**: Wrap handlers with [`eventsalsa/choreo`](../choreo/) (`trace.WrapTxProjection`, `trace.WrapReactor`) inside integration suites to inspect async chains and verify PR choreography diffs without adding production dependencies.
+- **Visualize Multi-Context Flows in Tests**: Wrap handlers with [`eventsalsa.dev/choreo`](../choreo/) (`trace.WrapTxProjection`, `trace.WrapReactor`) inside integration suites to inspect async chains and verify PR choreography diffs without adding production dependencies.

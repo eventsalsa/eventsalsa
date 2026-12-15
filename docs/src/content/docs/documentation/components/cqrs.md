@@ -1,11 +1,11 @@
 ---
 title: CQRS Core
-description: Separate write commands from read queries in Go with eventsalsa/cqrs.
+description: Separate write commands from read queries in Go with eventsalsa.dev/cqrs.
 ---
 
-`eventsalsa/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go.
+`eventsalsa.dev/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go.
 
-It gives your application explicit contracts for write commands and read queries without coupling your code to any SQL driver, ORM, event store, projection daemon, or HTTP framework. Only the Go standard library is required, so `eventsalsa/cqrs` fits naturally in relational CRUD applications as well as event-sourced systems.
+It gives your application explicit contracts for write commands and read queries without coupling your code to any SQL driver, ORM, event store, projection daemon, or HTTP framework. Only the Go standard library is required, so `eventsalsa.dev/cqrs` fits naturally in relational CRUD applications as well as event-sourced systems.
 
 ## What is CQRS?
 
@@ -50,13 +50,13 @@ When an application stores domain history as immutable facts instead of updating
 
 <div class="diagram-light">
 
-![CQRS with Event Sourcing architecture schematic combining cqrs/command, eventsalsa/store, projections, and cqrs/query](../../../../assets/diagrams/cqrs-event-sourcing.jpg)
+![CQRS with Event Sourcing architecture schematic combining cqrs/command, eventsalsa.dev/store, projections, and cqrs/query](../../../../assets/diagrams/cqrs-event-sourcing.jpg)
 
 </div>
 
 <div class="diagram-dark">
 
-![CQRS with Event Sourcing architecture schematic combining cqrs/command, eventsalsa/store, projections, and cqrs/query](../../../../assets/diagrams/cqrs-event-sourcing-dark.jpg)
+![CQRS with Event Sourcing architecture schematic combining cqrs/command, eventsalsa.dev/store, projections, and cqrs/query](../../../../assets/diagrams/cqrs-event-sourcing-dark.jpg)
 
 </div>
 
@@ -252,7 +252,7 @@ When a thin edge dispatcher intentionally logs rejections centrally via `WithOnR
 
 ### Async transport boundaries (Watermill)
 
-Because `eventsalsa/cqrs` intentionally stays transport-free, connecting it to **ThreeDotsLabs Watermill** (NATS, Kafka, RabbitMQ, SQL, or `gochannel`) requires only thin boundary adapters rather than an opaque wrapper module:
+Because `eventsalsa.dev/cqrs` intentionally stays transport-free, connecting it to **ThreeDotsLabs Watermill** (NATS, Kafka, RabbitMQ, SQL, or `gochannel`) requires only thin boundary adapters rather than an opaque wrapper module:
 
 1. **Keep intra-module commands synchronous and organize boundaries cleanly per module:**
    Avoid wrapping local write commands (`PlaceOrder`) in an artificial per-method `CommandPublisher` wrapper or tunneling intra-module writes through a broker unless you explicitly need command buffering. Instead, keep commands inside a bounded context synchronous on `command.Bus`, and organize each module vertically under `internal/<module>/` (`public/`, `domain/`, `infra/{cqrs,persistence,projections,reactors,subscribers,messaging}`):
@@ -260,7 +260,7 @@ Because `eventsalsa/cqrs` intentionally stays transport-free, connecting it to *
    - **Internal vs. integration topics:** Route internal reaction events via `infra/persistence/event_encoder.go` onto a dedicated internal topic (e.g., `ordering.internal.order_confirmed`) and public contracts onto versioned integration topics (`ordering.integration.order_placed.v1`) while keeping internal-only domain events private. Topic-per-event routing lets each subscriber unmarshal one concrete contract without unsafe `event_type` header switching.
    - **Without vs. With Event Sourcing:**
      - *Without Event Sourcing (`without-event-sourcing/iteration-4`):* Write aggregate state updates into PostgreSQL (`ordering.*`, `payments.*`) alongside `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher` inside the exact same `pgx.Tx`, and relay outbox rows via `forwarder.NewForwarder` into one shared Watermill `Router`. Serve read queries (`GetOrderSummaryHandler`) via direct SQL joins against normalized tables (`ordering.orders` JOIN `ordering.customers`).
-     - *With Event Sourcing (`with-event-sourcing/iteration-5`):* Persist domain events once in schema-isolated `eventsalsa/store` tables (`ordering.events`, `payments.events`), maintain read tables in `infra/projections/` (`OrderSummaryProjection`), relay settled lifecycle events outbox-free via `infra/reactors/` (`consumer.Reactor` with `LeaderStrategyAdvisory` scoped per schema and `WaitReady`), and mount typed single-event `infra/subscribers/` via `infra/messaging/` onto **one shared Watermill `Router`**.
+     - *With Event Sourcing (`with-event-sourcing/iteration-5`):* Persist domain events once in schema-isolated `eventsalsa.dev/store` tables (`ordering.events`, `payments.events`), maintain read tables in `infra/projections/` (`OrderSummaryProjection`), relay settled lifecycle events outbox-free via `infra/reactors/` (`consumer.Reactor` with `LeaderStrategyAdvisory` scoped per schema and `WaitReady`), and mount typed single-event `infra/subscribers/` via `infra/messaging/` onto **one shared Watermill `Router`**.
 
 2. **Preserve `Observability` across the wire without duplicating `CommandID`:**
    On the producer side (`OutboxForwarder` or `DomainRelayReactor`), copy `TraceID` and the causal event/command ID into `msg.Metadata`. On the Watermill handler side, restore `TraceID` and `CausationID` (`eventsalsa_event_id`, falling back to `eventsalsa_causation_id`) onto `ctx` via `cqrs.WithObservability` while **leaving `CommandID` empty**:
@@ -426,7 +426,7 @@ One read middleware ships in `cqrs/query`:
 
 ## Observability
 
-When workflows dispatch nested commands—or record facts in [`eventsalsa/store`](../store/) consumed asynchronously by [`eventsalsa/consumer`](../consumer/)—tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
+When workflows dispatch nested commands—or record facts in [`eventsalsa.dev/store`](../store/) consumed asynchronously by [`eventsalsa.dev/consumer`](../consumer/)—tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
 
 Root package `cqrs` stores these three identifiers in `cqrs.Observability` on `context.Context`:
 
@@ -451,11 +451,11 @@ By default, IDs are generated via the Go standard library `uuid` package (`uuid.
 
 ## CQRS with Event Sourcing in eventsalsa
 
-In an event-sourced service, `eventsalsa/cqrs` sits at the application boundary alongside [`eventsalsa/store`](../store/), [`eventsalsa/snapshot`](../snapshot/), and [`eventsalsa/consumer`](../consumer/):
+In an event-sourced service, `eventsalsa.dev/cqrs` sits at the application boundary alongside [`eventsalsa.dev/store`](../store/), [`eventsalsa.dev/snapshot`](../snapshot/), and [`eventsalsa.dev/consumer`](../consumer/):
 
 1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `RetryMiddleware` for concurrency conflicts -> optional transaction middleware).
-2. **Reconstitution and decision**: Using [`eventsalsa/cqrs/persistence`](./persistence/), pure domain functions (`Initial`, `Evolve`, `Decide`) load state from `eventsalsa/store` (and optionally `eventsalsa/snapshot`), emit new facts, and append atomically while copying `TraceID` and `CausationID` (`CommandID`) onto `store.Event`.
-3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa/consumer`](../consumer/) (for independent scaling and isolation).
+2. **Reconstitution and decision**: Using [`eventsalsa.dev/cqrs/persistence`](./persistence/), pure domain functions (`Initial`, `Evolve`, `Decide`) load state from `eventsalsa.dev/store` (and optionally `eventsalsa.dev/snapshot`), emit new facts, and append atomically while copying `TraceID` and `CausationID` (`CommandID`) onto `store.Event`.
+3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa.dev/consumer`](../consumer/) (for independent scaling and isolation).
 4. **Query execution (`cqrs/query`)**: Read endpoints run lightweight queries via `query.Execute` directly against those projected tables without replaying event streams or invoking write logic.
 
 Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `Decider` wiring (`FromStateRepository`, `FromEventRepository`, `NewCommandHandler`) and PostgreSQL adapters (`eventsalsa.dev/cqrs/persistence/postgres`), or browse the complete runnable programs in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):
@@ -466,16 +466,16 @@ Continue to **[CQRS and Persistence](./persistence/)** for database-agnostic `De
 | [`without-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-2) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters in `internal/infra/acl` mapping to `internal/application` use-case commands; `internal/domain` entity invariants. |
 | [`without-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-3) | Single in-memory DB | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL adapters; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) generic `Decider`/`FromStateRepository`/`NewCommandHandler` with state OCC; pure `Initial`/`Decide`/`Evolve` Decider tested via `eventsalsa.dev/spectest`. |
 | [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) | PostgreSQL schemas + `watermill-sql/v4` outbox | Extends `iteration-3` into two isolated modules (`internal/ordering`, `internal/payments`) backed by PostgreSQL (`ordering.*`, `payments.*`), transactional `TxFromPgx` + `forwarder` outboxes, pure domain policies (`PaymentPolicy`, `FulfillmentPolicy`, `CollectionPolicy`), split `infra/cqrs/` adapters + SQL queries, topic-per-event `infra/subscribers/`, and one shared Watermill `Router`. |
-| [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa/store`, and inline projection. |
+| [`with-event-sourcing/iteration-1`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-1) | Event log + projection | Exported Go `commands`/`queries` structs; `internal/domain` event-sourced `Order` aggregate & `OrderRepository` (`Load`/`Save`); `internal/application` handlers; `internal/infra` PostgreSQL `eventmap-gen` mappings, `eventsalsa.dev/store`, and inline projection. |
 | [`with-event-sourcing/iteration-2`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-2) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators (`internal/infra/acl`); internal `internal/application` use-case commands; `Order` aggregate & `OrderRepository`; separated `internal/infra/{persistence,queries}` with `eventmap-gen` and Protobuf read views. |
 | [`with-event-sourcing/iteration-3`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-3) | Event log + projection | Top-level Protobuf `commands`/`queries` contracts; `command.Func` ACL translators; [`eventsalsa.dev/cqrs/persistence`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence) (`FromEventRepository` + `NewCommandHandler`) over `EventRepository`; `eventsalsa.dev/cqrs/persistence/postgres` narrow transactions; pure `Decider` tested via `eventsalsa.dev/spectest`. |
-| [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa/snapshot`, `EveryNEvents(3)`, `Gzip`). |
+| [`with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4) | Event log + snapshots + projection | Extends `iteration-3` with `AddOrderItem`, top-level `config/` + `bootstrap/`, and `postgres.NewSnapshotAdapter` (`eventsalsa.dev/snapshot`, `EveryNEvents(3)`, `Gzip`). |
 | [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) | Schema-isolated event logs + snapshots + `consumer` + Watermill | Extends `iteration-4` into two PostgreSQL modules (`internal/ordering`, `internal/payments`) with `ordering.*` / `payments.*` schemas, compacted snapshots, inline `infra/projections/`, outbox-free `infra/reactors/` (`consumer.Reactor` + `LeaderStrategyAdvisory`), pure domain policies, split `infra/cqrs/`, topic-per-event `infra/subscribers/`, and `eventsalsa.poison` DLQ. |
 
 ## Testing
 
 Plain `command.Func` and `query.Func` handlers test directly with Go's standard `testing` package by passing fake repositories or in-memory readers.
 
-If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa/spectest`](../spectest/) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
+If you express write-side domain rules as pure `Initial`, `Evolve`, and `Decide` functions (as shown in **[CQRS and Persistence](./persistence/)**), [`eventsalsa.dev/spectest`](../spectest/) provides a zero-dependency `Given / When / Then` test harness that verifies invariants in memory with no database setup.
 
-When running end-to-end integration tests across multiple handlers or bounded contexts, [`eventsalsa/choreo`](../choreo/) wraps `cqrs`, `store`, and `consumer` without modifying domain code to render live Event Storming maps and PR choreography diffs.
+When running end-to-end integration tests across multiple handlers or bounded contexts, [`eventsalsa.dev/choreo`](../choreo/) wraps `cqrs`, `store`, and `consumer` without modifying domain code to render live Event Storming maps and PR choreography diffs.
