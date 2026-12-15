@@ -16,10 +16,114 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    outputs:
+      choreo_release_created: ${{ steps.release.outputs['choreo--release_created'] }}
+      choreo_tag_name: ${{ steps.release.outputs['choreo--tag_name'] }}
+      choreo_version: ${{ steps.release.outputs['choreo--version'] }}
+      forge_release_created: ${{ steps.release.outputs['forge--release_created'] }}
+      forge_tag_name: ${{ steps.release.outputs['forge--tag_name'] }}
+      forge_version: ${{ steps.release.outputs['forge--version'] }}
     steps:
       - name: Release Please
         id: release
-        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          target-branch: ${{ github.ref_name }}
+
+  release-choreo:
+    name: Release Binaries (choreo)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.choreo_release_created == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.choreo_tag_name }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Fetch all tags
+        run: git fetch --tags
+
+      - name: Build choreo release artifacts
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          workdir: choreo
+          args: release --clean --skip=publish,validate
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: "off"
+          GORELEASER_CURRENT_TAG: v${{ needs.release-please.outputs.choreo_version }}
+
+      - name: Upload choreo release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.release-please.outputs.choreo_tag_name }}
+        run: |
+          shopt -s nullglob
+          archives=(choreo/dist/*.tar.gz choreo/dist/*.zip)
+          if [ "${#archives[@]}" -eq 0 ] || [ ! -f choreo/dist/checksums.txt ]; then
+            echo "Expected choreo archives and checksums.txt in choreo/dist" >&2
+            exit 1
+          fi
+          gh release upload "$TAG_NAME" "${archives[@]}" choreo/dist/checksums.txt --clobber
+
+  release-forge:
+    name: Release Binaries (forge)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.forge_release_created == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.forge_tag_name }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Fetch all tags
+        run: git fetch --tags
+
+      - name: Build forge release artifacts
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          workdir: forge
+          args: release --clean --skip=publish,validate
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: "off"
+          GORELEASER_CURRENT_TAG: v${{ needs.release-please.outputs.forge_version }}
+
+      - name: Upload forge release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.release-please.outputs.forge_tag_name }}
+        run: |
+          shopt -s nullglob
+          archives=(forge/dist/*.tar.gz forge/dist/*.zip)
+          if [ "${#archives[@]}" -eq 0 ] || [ ! -f forge/dist/checksums.txt ]; then
+            echo "Expected forge archives and checksums.txt in forge/dist" >&2
+            exit 1
+          fi
+          gh release upload "$TAG_NAME" "${archives[@]}" forge/dist/checksums.txt --clobber

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -321,5 +323,83 @@ func runGitCLI(t *testing.T, dir string, args ...string) {
 	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+}
+
+func TestCLI_VersionAndLDFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"version"},
+		{"-version"},
+		{"--version"},
+	} {
+		var out bytes.Buffer
+		if err := run(args, &out); err != nil {
+			t.Fatalf("run(%v): %v", args, err)
+		}
+		if !strings.HasPrefix(out.String(), "forge version ") {
+			t.Fatalf("run(%v) = %q, want prefix 'forge version '", args, out.String())
+		}
+	}
+
+	var helpOut bytes.Buffer
+	if err := run([]string{"version", "-h"}, &helpOut); err != nil {
+		t.Fatalf("version -h: %v", err)
+	}
+	if !strings.Contains(helpOut.String(), "Usage: forge version") {
+		t.Fatalf("unexpected version -h output: %q", helpOut.String())
+	}
+
+	var errOut bytes.Buffer
+	if err := run([]string{"version", "extra"}, &errOut); err == nil {
+		t.Fatal("expected error for unexpected positional arg to version")
+	}
+
+	got := formatVersion("0.0.3", "abc1234", "2026-12-15T16:30:00Z", &debug.BuildInfo{
+		Main: debug.Module{Version: "v0.0.1"},
+	})
+	if got != "forge version 0.0.3 (commit abc1234, built 2026-12-15T16:30:00Z)" {
+		t.Fatalf("formatVersion explicit = %q", got)
+	}
+
+	fallback := formatVersion("dev", "", "", &debug.BuildInfo{
+		Main: debug.Module{Version: "v0.0.4"},
+		Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "deadbeef"},
+			{Key: "vcs.time", Value: "2026-12-15T17:00:00Z"},
+		},
+	})
+	if fallback != "forge version 0.0.4 (commit deadbeef, built 2026-12-15T17:00:00Z)" {
+		t.Fatalf("formatVersion fallback = %q", fallback)
+	}
+
+	devel := formatVersion("dev", "", "", &debug.BuildInfo{
+		Main: debug.Module{Version: "(devel)"},
+	})
+	if devel != "forge version dev" {
+		t.Fatalf("formatVersion devel = %q", devel)
+	}
+
+	if testing.Short() {
+		return
+	}
+	bin := filepath.Join(t.TempDir(), "forge")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	ldflags := "-s -w -X main.version=2.3.4 -X main.commit=feedface -X main.date=2026-12-15T18:00:00Z"
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags", ldflags, "-o", bin, ".")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build -ldflags: %v\n%s", err, out)
+	}
+	runCmd := exec.CommandContext(t.Context(), bin, "--version")
+	out, err := runCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s --version: %v\n%s", bin, err, out)
+	}
+	want := "forge version 2.3.4 (commit feedface, built 2026-12-15T18:00:00Z)"
+	if strings.TrimSpace(string(out)) != want {
+		t.Fatalf("built binary --version = %q, want %q", strings.TrimSpace(string(out)), want)
 	}
 }

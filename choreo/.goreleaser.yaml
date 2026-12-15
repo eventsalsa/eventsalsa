@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# GoReleaser v2 OSS configuration for the choreo CLI.
+# Note: GoReleaser OSS does not support Pro-only `monorepo:` tag prefixes
+# (e.g. `choreo/vX.Y.Z`), so release-please runs GoReleaser with
+# `GORELEASER_CURRENT_TAG=v<version>` (`--skip=publish,validate`) and uploads
+# the built archives and checksums to the pre-created `choreo/vX.Y.Z` GitHub Release.
+version: 2
+
+project_name: choreo
+
+env:
+  - GOWORK=off
+
+gomod:
+  env:
+    - GOWORK=off
+
+git:
+  ignore_tags:
+    - "*/*"
+
+builds:
+  - id: choreo
+    main: ./cmd/choreo
+    binary: choreo
+    env:
+      - CGO_ENABLED=0
+      - GOWORK=off
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: choreo
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - src: ../LICENSE
+        strip_parent: true
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version_template: "{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}"
+
+changelog:
+  disable: true
+
+release:
+  disable: true
