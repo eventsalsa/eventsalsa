@@ -39,12 +39,16 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 	}
 
 	model := buildVerifyModel(ws)
+	hasIncoming := make(map[string]bool, len(live.Edges))
+	for _, e := range live.Edges {
+		hasIncoming[e.To] = true
+	}
 	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
 	seenNodes := make(map[string]bool)
 	seenContracts := make(map[string]bool)
-	mismatches := verifyLiveNodes(ws, live, model, liveByID, seenNodes, seenContracts)
+	mismatches := verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts)
 
-	seenEdges, edgeMismatches := verifyLiveEdges(live, model, liveByID)
+	seenEdges, edgeMismatches := verifyLiveEdges(live, model, liveByID, hasIncoming)
 	mismatches = append(mismatches, edgeMismatches...)
 
 	if !cfg.AllowUnexercised {
@@ -65,13 +69,13 @@ func verifyLiveNodes(
 	live *choreo.Snapshot,
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
-	seenNodes, seenContracts map[string]bool,
+	hasIncoming, seenNodes, seenContracts map[string]bool,
 ) []Mismatch {
 	var mismatches []Mismatch
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
 		liveByID[n.ID] = n
-		key, ok := model.matchLiveNode(n)
+		key, ok := model.matchLiveNode(n, hasIncoming)
 		if !ok {
 			mismatches = append(mismatches, Mismatch{
 				Kind:    "undeclared-node",
@@ -108,6 +112,7 @@ func verifyLiveEdges(
 	live *choreo.Snapshot,
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
+	hasIncoming map[string]bool,
 ) (map[string]bool, []Mismatch) {
 	seenEdges := make(map[string]bool)
 	var mismatches []Mismatch
@@ -117,8 +122,8 @@ func verifyLiveEdges(
 		if !uOK || !vOK {
 			continue
 		}
-		uKey, uKnown := model.matchLiveNode(u)
-		vKey, vKnown := model.matchLiveNode(v)
+		uKey, uKnown := model.matchLiveNode(u, hasIncoming)
+		vKey, vKnown := model.matchLiveNode(v, hasIncoming)
 		if !uKnown || !vKnown {
 			continue
 		}
@@ -138,18 +143,19 @@ func verifyLiveEdges(
 }
 
 type verifyModel struct {
-	cmds         map[string]*CommandDecl
-	activeEvents map[string]bool
-	projs        map[string]*ProjectionDecl
-	reactors     map[string]*ReactorDecl
-	policies     map[string]*PolicyDecl
-	outboundACLs map[string]bool
-	pubContracts map[string]bool
-	inboundACLs  map[string]bool
-	allowedEdges map[string]bool
-	expectedKeys []expectedNode
-	expectedCons []expectedContract
-	expectedEdge []string
+	cmds           map[string]*CommandDecl
+	dispatchedCmds map[string]bool
+	activeEvents   map[string]bool
+	projs          map[string]*ProjectionDecl
+	reactors       map[string]*ReactorDecl
+	policies       map[string]*PolicyDecl
+	outboundACLs   map[string]bool
+	pubContracts   map[string]bool
+	inboundACLs    map[string]bool
+	allowedEdges   map[string]bool
+	expectedKeys   []expectedNode
+	expectedCons   []expectedContract
+	expectedEdge   []string
 }
 
 type expectedNode struct {
@@ -167,15 +173,16 @@ type expectedContract struct {
 func buildVerifyModel(ws *Workspace) *verifyModel {
 	idx := buildIndex(ws)
 	m := &verifyModel{
-		cmds:         make(map[string]*CommandDecl),
-		activeEvents: make(map[string]bool),
-		projs:        make(map[string]*ProjectionDecl),
-		reactors:     make(map[string]*ReactorDecl),
-		policies:     make(map[string]*PolicyDecl),
-		outboundACLs: make(map[string]bool),
-		pubContracts: make(map[string]bool),
-		inboundACLs:  make(map[string]bool),
-		allowedEdges: make(map[string]bool),
+		cmds:           make(map[string]*CommandDecl),
+		dispatchedCmds: make(map[string]bool),
+		activeEvents:   make(map[string]bool),
+		projs:          make(map[string]*ProjectionDecl),
+		reactors:       make(map[string]*ReactorDecl),
+		policies:       make(map[string]*PolicyDecl),
+		outboundACLs:   make(map[string]bool),
+		pubContracts:   make(map[string]bool),
+		inboundACLs:    make(map[string]bool),
+		allowedEdges:   make(map[string]bool),
 	}
 
 	for bc, mc := range ws.Contexts {
@@ -186,7 +193,7 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 
 func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *MergedContext) {
 	for _, cmd := range mc.Commands {
-		k := cmdKey(bc, cmd.Name, cmd.Public)
+		k := cmdKey(bc, cmd.Name)
 		m.cmds[k] = cmd
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: k, bc: bc, element: "command " + cmd.Name})
 		for _, evRef := range cmd.Emits {
@@ -205,12 +212,12 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		}
 	}
 
-	m.addReactorExpectations(idx, bc, mc.Reactors)
+	m.addReactorExpectations(bc, mc.Reactors)
 	m.addPolicyExpectations(idx, bc, mc.Policies)
 	m.addReactionExpectations(bc, mc.Reactions)
 }
 
-func (m *verifyModel) addReactorExpectations(idx *specIndex, bc string, reactors []*ReactorDecl) {
+func (m *verifyModel) addReactorExpectations(bc string, reactors []*ReactorDecl) {
 	for _, r := range reactors {
 		rk := reactorKey(bc, r.Name)
 		m.reactors[rk] = r
@@ -224,8 +231,9 @@ func (m *verifyModel) addReactorExpectations(idx *specIndex, bc string, reactors
 				m.addEdge(rk, policyKey(bc, trig.Name))
 			}
 			for _, disp := range rule.Dispatches {
-				isPub := isCommandPublic(idx, bc, disp.Name)
-				m.addEdge(rk, cmdKey(bc, disp.Name, isPub))
+				ck := cmdKey(bc, disp.Name)
+				m.dispatchedCmds[ck] = true
+				m.addEdge(rk, ck)
 			}
 		}
 	}
@@ -237,8 +245,9 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 		m.policies[pk] = pol
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "policy " + pol.Name})
 		for _, disp := range pol.Dispatches {
-			isPub := isCommandPublic(idx, bc, disp.Name)
-			m.addEdge(pk, cmdKey(bc, disp.Name, isPub))
+			ck := cmdKey(bc, disp.Name)
+			m.dispatchedCmds[ck] = true
+			m.addEdge(pk, ck)
 		}
 		for cri := range pol.ContractRules {
 			cr := &pol.ContractRules[cri]
@@ -255,8 +264,9 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 			}
 			m.addEdge(inK, pk)
 			for _, disp := range cr.Dispatches {
-				isPub := isCommandPublic(idx, bc, disp.Name)
-				m.addEdge(pk, cmdKey(bc, disp.Name, isPub))
+				ck := cmdKey(bc, disp.Name)
+				m.dispatchedCmds[ck] = true
+				m.addEdge(pk, ck)
 			}
 		}
 	}
@@ -308,19 +318,10 @@ func (m *verifyModel) addEdge(fromKey, toKey string) {
 	}
 }
 
-func isCommandPublic(idx *specIndex, bc, name string) bool {
-	if cmd, ok := idx.cmds[bc][name]; ok {
-		return cmd.Public
-	}
-	return false
-}
-
-func (m *verifyModel) matchLiveNode(n *choreo.Node) (string, bool) {
+func (m *verifyModel) matchLiveNode(n *choreo.Node, hasIncoming map[string]bool) (string, bool) {
 	switch n.Kind {
 	case choreo.KindCommand:
-		k := cmdKey(n.BC, n.Name, n.PublicCommand)
-		_, ok := m.cmds[k]
-		return k, ok
+		return m.matchCommandNode(n, hasIncoming)
 	case choreo.KindEvent:
 		k := eventKey(n.BC, n.Name)
 		return k, m.activeEvents[k]
@@ -339,6 +340,24 @@ func (m *verifyModel) matchLiveNode(n *choreo.Node) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (m *verifyModel) matchCommandNode(n *choreo.Node, hasIncoming map[string]bool) (string, bool) {
+	k := cmdKey(n.BC, n.Name)
+	cmd, ok := m.cmds[k]
+	if !ok {
+		return "", false
+	}
+	if n.PublicCommand {
+		return k, cmd.Public
+	}
+	if !cmd.Public {
+		return k, true
+	}
+	// A public command may only execute internally (PublicCommand=false) when
+	// a declared policy or reactor dispatches it downstream of a causal parent.
+	hasParent := n.ParentID != "" || hasIncoming[n.ID]
+	return k, m.dispatchedCmds[k] && hasParent
 }
 
 func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
@@ -664,8 +683,8 @@ func traceFlowHasActor(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, 
 	return false
 }
 
-func cmdKey(bc, name string, public bool) string {
-	return fmt.Sprintf("cmd:%s:%s:%t", bc, name, public)
+func cmdKey(bc, name string) string {
+	return fmt.Sprintf("cmd:%s:%s", bc, name)
 }
 
 func eventKey(bc, name string) string {

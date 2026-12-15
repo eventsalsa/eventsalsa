@@ -30,7 +30,11 @@ func WithCommandNamer(fn func(cmd any) string) CommandOption {
 	}
 }
 
-// WithPublicCommands forces commands observed by this middleware to be marked PublicCommand.
+// WithPublicCommands forces every command observed by this middleware to be marked PublicCommand.
+// Root commands (with no causal parent) are already marked PublicCommand automatically by
+// choreo.Recorder, so only pass WithPublicCommands on public ingress command buses (for example,
+// when wrapped under an HTTP boundary span). Do not enable it on buses shared with downstream
+// policy or reactor dispatches, which must remain internal (PublicCommand=false, actor-less).
 func WithPublicCommands() CommandOption {
 	return func(cfg *commandConfig) {
 		cfg.forcePublic = true

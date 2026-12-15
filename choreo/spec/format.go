@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -31,47 +32,49 @@ func FormatFile(f *File) []byte {
 		topOther
 	)
 	type topItem struct {
-		fn   func()
-		kind topKind
-		line int
+		fn    func()
+		kind  topKind
+		pos   Position
+		order int
 	}
 
 	items := make([]topItem, 0, len(f.Actors)+len(f.Contexts)+len(f.Scenarios))
 	for _, act := range f.Actors {
 		a := act
 		items = append(items, topItem{
-			fn:   func() { w.line("actor " + a.Name) },
-			kind: topActor,
-			line: a.Span.Start.Line,
+			fn:    func() { w.line("actor " + a.Name) },
+			kind:  topActor,
+			pos:   a.Span.Start,
+			order: len(items),
 		})
 	}
 	for _, ctx := range f.Contexts {
 		c := ctx
 		items = append(items, topItem{
-			fn:   func() { w.formatContext(c) },
-			kind: topOther,
-			line: c.Span.Start.Line,
+			fn:    func() { w.formatContext(c) },
+			kind:  topOther,
+			pos:   c.Span.Start,
+			order: len(items),
 		})
 	}
 	for _, sc := range f.Scenarios {
 		s := sc
 		items = append(items, topItem{
-			fn:   func() { w.formatScenario(s) },
-			kind: topOther,
-			line: s.Span.Start.Line,
+			fn:    func() { w.formatScenario(s) },
+			kind:  topOther,
+			pos:   s.Span.Start,
+			order: len(items),
 		})
 	}
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && items[j].line < items[j-1].line; j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return compareFormatPos(items[i].pos, items[j].pos, items[i].order, items[j].order)
+	})
 
 	for i, it := range items {
 		if i > 0 && (it.kind != topActor || items[i-1].kind != topActor) {
 			w.line("")
 		}
-		w.emitCommentsBefore(it.line, "")
+		w.emitCommentsBeforePos(it.pos, "")
 		it.fn()
 	}
 	w.emitRemainingComments("")
@@ -89,15 +92,51 @@ func (w *formatter) line(s string) {
 	w.sb.WriteByte('\n')
 }
 
-func (w *formatter) emitCommentsBefore(maxLine int, indent string) {
+func posBefore(a, b Position) bool {
+	if a.Line != b.Line {
+		return a.Line < b.Line
+	}
+	return a.Column < b.Column
+}
+
+func compareFormatPos(pi, pj Position, orderI, orderJ int) bool {
+	if pi.Line > 0 && pj.Line > 0 {
+		return posBefore(pi, pj)
+	}
+	if pi.Line > 0 || pj.Line > 0 {
+		return pi.Line > 0
+	}
+	return orderI < orderJ
+}
+
+func (w *formatter) emitCommentsBeforePos(limit Position, indent string) {
+	if limit.Line <= 0 {
+		return
+	}
 	for w.commentIdx < len(w.comments) {
 		c := &w.comments[w.commentIdx]
-		if c.Span.Start.Line >= maxLine {
+		if !posBefore(c.Span.Start, limit) {
 			break
 		}
 		w.emitComment(indent, c)
 		w.commentIdx++
 	}
+}
+
+func (w *formatter) hasCommentsInRange(start, end Position) bool {
+	if end.Line <= 0 {
+		return false
+	}
+	for i := w.commentIdx; i < len(w.comments); i++ {
+		c := &w.comments[i]
+		if !posBefore(c.Span.Start, end) {
+			break
+		}
+		if start.Line <= 0 || !posBefore(c.Span.Start, start) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *formatter) emitRemainingComments(indent string) {
@@ -116,8 +155,24 @@ func (w *formatter) emitComment(indent string, c *Comment) {
 }
 
 type formatItem struct {
-	fn   func()
-	line int
+	fn    func()
+	pos   Position
+	order int
+}
+
+func sortFormatItems(items []formatItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		return compareFormatPos(items[i].pos, items[j].pos, items[i].order, items[j].order)
+	})
+}
+
+func (w *formatter) emitBlockItems(items []formatItem, endPos Position, indent string) {
+	sortFormatItems(items)
+	for _, it := range items {
+		w.emitCommentsBeforePos(it.pos, indent)
+		it.fn()
+	}
+	w.emitCommentsBeforePos(endPos, indent)
 }
 
 func (w *formatter) formatContext(ctx *ContextDecl) {
@@ -128,97 +183,209 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 	items := make([]formatItem, 0, total)
 	for _, agg := range ctx.Aggregates {
 		a := agg
-		items = append(items, formatItem{fn: func() { w.formatAggregate(a) }, line: a.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatAggregate(a) }, pos: a.Span.Start, order: len(items)})
 	}
 	for _, proj := range ctx.Projections {
 		p := proj
-		items = append(items, formatItem{fn: func() { w.formatProjection(p) }, line: p.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatProjection(p) }, pos: p.Span.Start, order: len(items)})
 	}
 	for _, ct := range ctx.Contracts {
 		c := ct
-		items = append(items, formatItem{fn: func() { w.formatContract(c) }, line: c.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatContract(c) }, pos: c.Span.Start, order: len(items)})
 	}
 	for _, ev := range ctx.Events {
 		e := ev
-		items = append(items, formatItem{fn: func() { w.formatEvent(e) }, line: e.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatEvent(e) }, pos: e.Span.Start, order: len(items)})
 	}
 	for _, cmd := range ctx.Commands {
 		c := cmd
-		items = append(items, formatItem{fn: func() { w.formatCommand(c) }, line: c.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatCommand(c) }, pos: c.Span.Start, order: len(items)})
 	}
 	for _, rx := range ctx.Reactions {
 		r := rx
-		items = append(items, formatItem{fn: func() { w.formatReaction(r) }, line: r.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatReaction(r) }, pos: r.Span.Start, order: len(items)})
 	}
 	for _, rct := range ctx.Reactors {
 		r := rct
-		items = append(items, formatItem{fn: func() { w.formatReactor(r) }, line: r.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatReactor(r) }, pos: r.Span.Start, order: len(items)})
 	}
 	for _, pol := range ctx.Policies {
 		p := pol
-		items = append(items, formatItem{fn: func() { w.formatPolicy(p) }, line: p.Span.Start.Line})
+		items = append(items, formatItem{fn: func() { w.formatPolicy(p) }, pos: p.Span.Start, order: len(items)})
 	}
-	sortItemsByLine(items)
+	sortFormatItems(items)
 
 	for i, it := range items {
 		if i > 0 {
 			w.line("")
 		}
-		w.emitCommentsBefore(it.line, "  ")
+		w.emitCommentsBeforePos(it.pos, "  ")
 		it.fn()
 	}
+	w.emitCommentsBeforePos(ctx.Span.End, "  ")
 	w.line("}")
 }
 
-func sortItemsByLine(items []formatItem) {
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && items[j].line < items[j-1].line; j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
-}
-
 func (w *formatter) formatAggregate(agg *AggregateDecl) {
-	hasBody := agg.SnapshotEvery > 0 || agg.Partition != "" || agg.CryptoShredField != ""
-	if !hasBody {
+	items := make([]formatItem, 0, 3)
+	if agg.SnapshotEvery > 0 {
+		items = append(items, formatItem{
+			fn:    func() { w.line(fmt.Sprintf("    snapshot every %d", agg.SnapshotEvery)) },
+			pos:   agg.SnapshotSpan.Start,
+			order: 0,
+		})
+	}
+	if agg.Partition != "" {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    partition " + agg.Partition) },
+			pos:   agg.PartitionSpan.Start,
+			order: 1,
+		})
+	}
+	if agg.CryptoShredField != "" {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    crypto_shred " + agg.CryptoShredField) },
+			pos:   agg.CryptoShredSpan.Start,
+			order: 2,
+		})
+	}
+	if len(items) == 0 && !w.hasCommentsInRange(agg.Span.Start, agg.Span.End) {
 		w.line("  aggregate " + agg.Name)
 		return
 	}
 	w.line("  aggregate " + agg.Name + " {")
-	if agg.SnapshotEvery > 0 {
-		w.line(fmt.Sprintf("    snapshot every %d", agg.SnapshotEvery))
-	}
-	if agg.Partition != "" {
-		w.line("    partition " + agg.Partition)
-	}
-	if agg.CryptoShredField != "" {
-		w.line("    crypto_shred " + agg.CryptoShredField)
-	}
+	w.emitBlockItems(items, agg.Span.End, "    ")
 	w.line("  }")
 }
 
 func (w *formatter) formatProjection(proj *ProjectionDecl) {
-	defaultTable := proj.Context + "." + proj.Name
-	hasBody := proj.Table != defaultTable || proj.Delivery != "inline" ||
-		proj.Operation != "upsert" || len(proj.On) > 0
-	if !hasBody {
+	items := w.collectProjectionItems(proj)
+	if len(items) == 0 && !w.hasCommentsInRange(proj.Span.Start, proj.Span.End) {
 		w.line("  projection " + proj.Name)
 		return
 	}
 	w.line("  projection " + proj.Name + " {")
-	if proj.Table != defaultTable {
-		w.line("    table " + strconv.Quote(proj.Table))
-	}
-	if proj.Delivery != "inline" {
-		w.line("    delivery " + proj.Delivery)
-	}
-	if proj.Operation != "upsert" {
-		w.line("    operation " + strconv.Quote(proj.Operation))
-	}
-	if len(proj.On) > 0 {
-		w.line("    on " + joinIdentRefs(proj.On))
-	}
+	w.emitBlockItems(items, proj.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) collectProjectionItems(proj *ProjectionDecl) []formatItem {
+	defaultTable := proj.Context + "." + proj.Name
+	emitTable := proj.ExplicitTable || proj.Table != defaultTable
+	emitDelivery := proj.ExplicitDelivery || proj.Delivery != "inline"
+	emitOperation := proj.ExplicitOperation || proj.Operation != "upsert"
+
+	items := make([]formatItem, 0, 4+len(proj.SideEffects))
+	if emitTable {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    table " + strconv.Quote(proj.Table)) },
+			pos:   proj.TableSpan.Start,
+			order: 0,
+		})
+	}
+	if emitDelivery {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    delivery " + proj.Delivery) },
+			pos:   proj.DeliverySpan.Start,
+			order: 1,
+		})
+	}
+	if emitOperation {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    operation " + strconv.Quote(proj.Operation)) },
+			pos:   proj.OperationSpan.Start,
+			order: 2,
+		})
+	}
+
+	if onItem, ok := w.buildProjectionOnItem(proj); ok {
+		items = append(items, onItem)
+	}
+	for i := range proj.SideEffects {
+		se := &proj.SideEffects[i]
+		if se.InOnBlock || se.Statement == "on" {
+			continue
+		}
+		s := se
+		items = append(items, formatItem{
+			fn:    func() { w.formatProjectionSideEffect("    ", s) },
+			pos:   s.Span.Start,
+			order: 4 + i,
+		})
+	}
+	return items
+}
+
+func (w *formatter) buildProjectionOnItem(proj *ProjectionDecl) (formatItem, bool) {
+	type onTarget struct {
+		name  string
+		pos   Position
+		order int
+	}
+	targets := make([]onTarget, 0, len(proj.On))
+	for i, ref := range proj.On {
+		targets = append(targets, onTarget{name: ref.Name, pos: ref.Span.Start, order: i})
+	}
+	var inOnBlock []*ProjectionSideEffect
+	for i := range proj.SideEffects {
+		se := &proj.SideEffects[i]
+		switch {
+		case se.Statement == "on":
+			targets = append(targets, onTarget{
+				name:  se.CrossBC + "." + se.Event,
+				pos:   se.Span.Start,
+				order: len(proj.On) + i,
+			})
+		case se.InOnBlock:
+			inOnBlock = append(inOnBlock, se)
+		}
+	}
+	hasOnComments := w.hasCommentsInRange(proj.OnBlockSpan.Start, proj.OnBlockSpan.End)
+	if len(targets) == 0 && len(inOnBlock) == 0 && !hasOnComments {
+		return formatItem{}, false
+	}
+
+	sort.SliceStable(targets, func(i, j int) bool {
+		return compareFormatPos(targets[i].pos, targets[j].pos, targets[i].order, targets[j].order)
+	})
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.name
+	}
+	header := "    on " + strings.Join(names, ", ")
+	if len(inOnBlock) == 0 && !hasOnComments {
+		return formatItem{
+			fn:    func() { w.line(header) },
+			pos:   proj.OnSpan.Start,
+			order: 3,
+		}, true
+	}
+	return formatItem{
+		fn: func() {
+			w.line(header + " {")
+			for _, se := range inOnBlock {
+				w.emitCommentsBeforePos(se.Span.Start, "      ")
+				w.formatProjectionSideEffect("      ", se)
+			}
+			w.emitCommentsBeforePos(proj.OnBlockSpan.End, "      ")
+			w.line("    }")
+		},
+		pos:   proj.OnSpan.Start,
+		order: 3,
+	}, true
+}
+
+func (w *formatter) formatProjectionSideEffect(indent string, se *ProjectionSideEffect) {
+	switch se.Statement {
+	case "publishes":
+		w.formatPublishRule(indent, &se.Publish)
+	case "triggers", "dispatches":
+		if len(se.Targets) > 0 {
+			w.line(indent + se.Statement + " " + joinIdentRefs(se.Targets))
+			return
+		}
+		w.line(indent + se.Statement)
+	}
 }
 
 func (w *formatter) formatContract(ct *ContractDecl) {
@@ -228,17 +395,30 @@ func (w *formatter) formatContract(ct *ContractDecl) {
 	}
 	defaultDisplay := defaultContractDisplayName(ct.ID)
 	hasDisplay := ct.DisplayName != "" && ct.DisplayName != defaultDisplay
-	if !hasDisplay && len(ct.Fields) == 0 {
+	hasFields := len(ct.Fields) > 0 || w.hasCommentsInRange(ct.FieldsSpan.Start, ct.FieldsSpan.End)
+	if !hasDisplay && !hasFields && !w.hasCommentsInRange(ct.Span.Start, ct.Span.End) {
 		w.line(header)
 		return
 	}
-	w.line(header + " {")
+
+	items := make([]formatItem, 0, 2)
 	if hasDisplay {
-		w.line("    name " + strconv.Quote(ct.DisplayName))
+		items = append(items, formatItem{
+			fn:    func() { w.line("    name " + strconv.Quote(ct.DisplayName)) },
+			pos:   ct.DisplayNameSpan.Start,
+			order: 0,
+		})
 	}
-	if len(ct.Fields) > 0 {
-		w.formatFields("    ", ct.Fields)
+	if hasFields {
+		items = append(items, formatItem{
+			fn:    func() { w.formatFields("    ", ct.Fields, ct.FieldsSpan.End) },
+			pos:   ct.FieldsSpan.Start,
+			order: 1,
+		})
 	}
+
+	w.line(header + " {")
+	w.emitBlockItems(items, ct.Span.End, "    ")
 	w.line("  }")
 }
 
@@ -251,18 +431,31 @@ func (w *formatter) formatEvent(ev *EventDecl) {
 	if ev.UpcastsVersion > 0 {
 		fmt.Fprintf(&header, " upcasts v%d", ev.UpcastsVersion)
 	}
-	if ev.Aggregate.Name == "" && len(ev.Fields) == 0 {
+	hasFields := len(ev.Fields) > 0 || w.hasCommentsInRange(ev.FieldsSpan.Start, ev.FieldsSpan.End)
+	if ev.Aggregate.Name == "" && !hasFields && !w.hasCommentsInRange(ev.Span.Start, ev.Span.End) {
 		w.line(header.String())
 		return
 	}
+
+	items := make([]formatItem, 0, 2)
+	if ev.Aggregate.Name != "" {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    aggregate " + ev.Aggregate.Name) },
+			pos:   ev.AggregateSpan.Start,
+			order: 0,
+		})
+	}
+	if hasFields {
+		items = append(items, formatItem{
+			fn:    func() { w.formatFields("    ", ev.Fields, ev.FieldsSpan.End) },
+			pos:   ev.FieldsSpan.Start,
+			order: 1,
+		})
+	}
+
 	header.WriteString(" {")
 	w.line(header.String())
-	if ev.Aggregate.Name != "" {
-		w.line("    aggregate " + ev.Aggregate.Name)
-	}
-	if len(ev.Fields) > 0 {
-		w.formatFields("    ", ev.Fields)
-	}
+	w.emitBlockItems(items, ev.Span.End, "    ")
 	w.line("  }")
 }
 
@@ -274,43 +467,82 @@ func (w *formatter) formatCommand(cmd *CommandDecl) {
 	if len(cmd.Actors) > 0 {
 		header += " by " + joinIdentRefs(cmd.Actors)
 	}
-	if cmd.Aggregate.Name == "" && len(cmd.Rejects) == 0 && len(cmd.Emits) == 0 {
+	if cmd.Aggregate.Name == "" && len(cmd.Rejects) == 0 && len(cmd.Emits) == 0 &&
+		!w.hasCommentsInRange(cmd.Span.Start, cmd.Span.End) {
 		w.line(header)
 		return
 	}
-	w.line(header + " {")
+
+	items := make([]formatItem, 0, 3)
 	if cmd.Aggregate.Name != "" {
-		w.line("    aggregate " + cmd.Aggregate.Name)
+		items = append(items, formatItem{
+			fn:    func() { w.line("    aggregate " + cmd.Aggregate.Name) },
+			pos:   cmd.AggregateSpan.Start,
+			order: 0,
+		})
 	}
 	if len(cmd.Rejects) > 0 {
-		quoted := make([]string, len(cmd.Rejects))
-		for i, r := range cmd.Rejects {
-			quoted[i] = strconv.Quote(r)
-		}
-		w.line("    rejects " + strings.Join(quoted, ", "))
+		items = append(items, formatItem{
+			fn: func() {
+				quoted := make([]string, len(cmd.Rejects))
+				for i, r := range cmd.Rejects {
+					quoted[i] = strconv.Quote(r)
+				}
+				w.line("    rejects " + strings.Join(quoted, ", "))
+			},
+			pos:   cmd.RejectsSpan.Start,
+			order: 1,
+		})
 	}
 	if len(cmd.Emits) > 0 {
-		w.line("    emits " + joinIdentRefs(cmd.Emits))
+		items = append(items, formatItem{
+			fn:    func() { w.line("    emits " + joinIdentRefs(cmd.Emits)) },
+			pos:   cmd.EmitsSpan.Start,
+			order: 2,
+		})
 	}
+
+	w.line(header + " {")
+	w.emitBlockItems(items, cmd.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatPublishRule(indent string, pub *PublishRule) {
+	line := indent + "publishes " + pub.Contract.ID
+	if pub.ViaACL != "" {
+		line += " via " + strconv.Quote(pub.ViaACL)
+	}
+	w.line(line)
 }
 
 func (w *formatter) formatReaction(rx *ReactionDecl) {
 	w.line("  on " + rx.Event.Name + " {")
+
+	items := make([]formatItem, 0, 2+len(rx.Publishes))
 	if len(rx.Projects) > 0 {
-		w.line("    projects " + joinIdentRefs(rx.Projects))
+		items = append(items, formatItem{
+			fn:    func() { w.line("    projects " + joinIdentRefs(rx.Projects)) },
+			pos:   rx.ProjectsSpan.Start,
+			order: 0,
+		})
 	}
 	for i := range rx.Publishes {
 		pub := &rx.Publishes[i]
-		line := "    publishes " + pub.Contract.ID
-		if pub.ViaACL != "" {
-			line += " via " + strconv.Quote(pub.ViaACL)
-		}
-		w.line(line)
+		items = append(items, formatItem{
+			fn:    func() { w.formatPublishRule("    ", pub) },
+			pos:   pub.Span.Start,
+			order: 1 + i,
+		})
 	}
 	if len(rx.Triggers) > 0 {
-		w.line("    triggers " + joinIdentRefs(rx.Triggers))
+		items = append(items, formatItem{
+			fn:    func() { w.line("    triggers " + joinIdentRefs(rx.Triggers)) },
+			pos:   rx.TriggersSpan.Start,
+			order: 1 + len(rx.Publishes),
+		})
 	}
+
+	w.emitBlockItems(items, rx.Span.End, "    ")
 	w.line("  }")
 }
 
@@ -318,87 +550,154 @@ func (w *formatter) formatReactor(rct *ReactorDecl) {
 	w.line("  reactor " + rct.Name + " {")
 	for i := range rct.Rules {
 		rule := &rct.Rules[i]
-		w.line("    on " + rule.Event.Name + " {")
-		if len(rule.Projects) > 0 {
-			w.line("      projects " + joinIdentRefs(rule.Projects))
-		}
-		for j := range rule.Publishes {
-			pub := &rule.Publishes[j]
-			line := "      publishes " + pub.Contract.ID
-			if pub.ViaACL != "" {
-				line += " via " + strconv.Quote(pub.ViaACL)
-			}
-			w.line(line)
-		}
-		if len(rule.Triggers) > 0 {
-			w.line("      triggers " + joinIdentRefs(rule.Triggers))
-		}
-		if len(rule.Dispatches) > 0 {
-			w.line("      dispatches " + joinIdentRefs(rule.Dispatches))
-		}
-		w.line("    }")
+		w.emitCommentsBeforePos(rule.Span.Start, "    ")
+		w.formatReactorRule(rule)
 	}
+	w.emitCommentsBeforePos(rct.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatReactorRule(rule *ReactorRuleDecl) {
+	w.line("    on " + rule.Event.Name + " {")
+
+	items := make([]formatItem, 0, 3+len(rule.Publishes))
+	if len(rule.Projects) > 0 {
+		items = append(items, formatItem{
+			fn:    func() { w.line("      projects " + joinIdentRefs(rule.Projects)) },
+			pos:   rule.ProjectsSpan.Start,
+			order: 0,
+		})
+	}
+	for j := range rule.Publishes {
+		pub := &rule.Publishes[j]
+		items = append(items, formatItem{
+			fn:    func() { w.formatPublishRule("      ", pub) },
+			pos:   pub.Span.Start,
+			order: 1 + j,
+		})
+	}
+	baseOrder := 1 + len(rule.Publishes)
+	if len(rule.Triggers) > 0 {
+		items = append(items, formatItem{
+			fn:    func() { w.line("      triggers " + joinIdentRefs(rule.Triggers)) },
+			pos:   rule.TriggersSpan.Start,
+			order: baseOrder,
+		})
+	}
+	if len(rule.Dispatches) > 0 {
+		items = append(items, formatItem{
+			fn:    func() { w.line("      dispatches " + joinIdentRefs(rule.Dispatches)) },
+			pos:   rule.DispatchesSpan.Start,
+			order: baseOrder + 1,
+		})
+	}
+
+	w.emitBlockItems(items, rule.Span.End, "      ")
+	w.line("    }")
 }
 
 func (w *formatter) formatPolicy(pol *PolicyDecl) {
 	w.line("  policy " + pol.Name + " {")
+
+	items := make([]formatItem, 0, 1+len(pol.ContractRules))
 	if len(pol.Dispatches) > 0 {
-		w.line("    dispatches " + joinIdentRefs(pol.Dispatches))
+		items = append(items, formatItem{
+			fn:    func() { w.line("    dispatches " + joinIdentRefs(pol.Dispatches)) },
+			pos:   pol.DispatchesSpan.Start,
+			order: 0,
+		})
 	}
 	for i := range pol.ContractRules {
 		rule := &pol.ContractRules[i]
-		header := "    on contract " + rule.Contract.ID
-		if rule.ViaACL != "" {
-			header += " via " + strconv.Quote(rule.ViaACL)
-		}
-		w.line(header + " {")
-		if len(rule.Dispatches) > 0 {
-			w.line("      dispatches " + joinIdentRefs(rule.Dispatches))
-		}
-		w.line("    }")
+		items = append(items, formatItem{
+			fn:    func() { w.formatPolicyContractRule(rule) },
+			pos:   rule.Span.Start,
+			order: 1 + i,
+		})
 	}
+
+	w.emitBlockItems(items, pol.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
+	header := "    on contract " + rule.Contract.ID
+	if rule.ViaACL != "" {
+		header += " via " + strconv.Quote(rule.ViaACL)
+	}
+	w.line(header + " {")
+	if len(rule.Dispatches) > 0 {
+		w.emitCommentsBeforePos(rule.DispatchesSpan.Start, "      ")
+		w.line("      dispatches " + joinIdentRefs(rule.Dispatches))
+	}
+	w.emitCommentsBeforePos(rule.Span.End, "      ")
+	w.line("    }")
 }
 
 func (w *formatter) formatScenario(sc *ScenarioDecl) {
 	w.line("scenario " + strconv.Quote(sc.FlowKey) + " {")
 	for _, fl := range sc.Flows {
-		header := "  flow " + fl.Context + "." + fl.Command.Name
-		if fl.Actor.Name != "" {
-			header += " by " + fl.Actor.Name
-		}
-		header += " -> " + string(fl.Outcome)
-		if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 {
-			w.line(header)
-			continue
-		}
-		w.line(header + " {")
-		if len(fl.Reaches) > 0 {
-			parts := make([]string, len(fl.Reaches))
-			for i := range fl.Reaches {
-				q := &fl.Reaches[i]
-				parts[i] = q.Context + "." + q.Name
-			}
-			w.line("    reaches " + strings.Join(parts, ", "))
-		}
-		if len(fl.Publishes) > 0 {
-			parts := make([]string, len(fl.Publishes))
-			for i, c := range fl.Publishes {
-				parts[i] = c.ID
-			}
-			w.line("    publishes " + strings.Join(parts, ", "))
-		}
-		w.line("  }")
+		w.emitCommentsBeforePos(fl.Span.Start, "  ")
+		w.formatScenarioFlow(fl)
 	}
+	w.emitCommentsBeforePos(sc.Span.End, "  ")
 	w.line("}")
 }
 
-func (w *formatter) formatFields(indent string, fields []FieldDecl) {
+func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
+	header := "  flow " + fl.Context + "." + fl.Command.Name
+	if fl.Actor.Name != "" {
+		header += " by " + fl.Actor.Name
+	}
+	header += " -> " + string(fl.Outcome)
+
+	if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 &&
+		!w.hasCommentsInRange(fl.Span.Start, fl.Span.End) {
+		w.line(header)
+		return
+	}
+
+	items := make([]formatItem, 0, 2)
+	if len(fl.Reaches) > 0 {
+		items = append(items, formatItem{
+			fn: func() {
+				parts := make([]string, len(fl.Reaches))
+				for i := range fl.Reaches {
+					q := &fl.Reaches[i]
+					parts[i] = q.Context + "." + q.Name
+				}
+				w.line("    reaches " + strings.Join(parts, ", "))
+			},
+			pos:   fl.ReachesSpan.Start,
+			order: 0,
+		})
+	}
+	if len(fl.Publishes) > 0 {
+		items = append(items, formatItem{
+			fn: func() {
+				parts := make([]string, len(fl.Publishes))
+				for i, c := range fl.Publishes {
+					parts[i] = c.ID
+				}
+				w.line("    publishes " + strings.Join(parts, ", "))
+			},
+			pos:   fl.PublishesSpan.Start,
+			order: 1,
+		})
+	}
+
+	w.line(header + " {")
+	w.emitBlockItems(items, fl.Span.End, "    ")
+	w.line("  }")
+}
+
+func (w *formatter) formatFields(indent string, fields []FieldDecl, endPos Position) {
 	w.line(indent + "fields {")
+	innerIndent := indent + "  "
 	for i := range fields {
 		fd := &fields[i]
-		line := indent + "  " + fd.Name + ": " + fd.Type
+		w.emitCommentsBeforePos(fd.Span.Start, innerIndent)
+		line := innerIndent + fd.Name + ": " + fd.Type
 		if fd.PII {
 			line += " @pii"
 		}
@@ -413,6 +712,7 @@ func (w *formatter) formatFields(indent string, fields []FieldDecl) {
 		}
 		w.line(line)
 	}
+	w.emitCommentsBeforePos(endPos, innerIndent)
 	w.line(indent + "}")
 }
 
