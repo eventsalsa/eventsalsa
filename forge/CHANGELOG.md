@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.2...forge/v0.0.3) (2026-12-15)
+
+
+### Features
+
+* **forge:** add opt-in pr-workflows add-on for choreo PR integration ([#143](https://github.com/eventsalsa/eventsalsa/issues/143)) ([351b040](https://github.com/eventsalsa/eventsalsa/commit/351b040d98e6e37e9542e1fc641952fa28d50404))
+* **forge:** add opt-in storming add-on for domain experts ([#147](https://github.com/eventsalsa/eventsalsa/issues/147)) ([6a0ce6f](https://github.com/eventsalsa/eventsalsa/commit/6a0ce6f268212bd3751f2f88baea8e487ccde044))
+* **forge:** enforce single-aggregate tx and ban client orchestration ([#141](https://github.com/eventsalsa/eventsalsa/issues/141)) ([e08a5a1](https://github.com/eventsalsa/eventsalsa/commit/e08a5a152238808392e2c0a2be8fb733217d65cc))
+* **release:** publish choreo and forge CLI binaries via GoReleaser v2 ([#150](https://github.com/eventsalsa/eventsalsa/issues/150)) ([9725926](https://github.com/eventsalsa/eventsalsa/commit/9725926dc3b7ff2a24efdc636343b96d33082163))
+
+
+### Bug Fixes
+
+* **forge:** remove setup-only boilerplate and duplicate sections from generated AGENTS.md ([#142](https://github.com/eventsalsa/eventsalsa/issues/142)) ([88c61e7](https://github.com/eventsalsa/eventsalsa/commit/88c61e7f55a6ff8f57fec9a2ec6caed8786fe052))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.1...forge/v0.0.2) (2026-12-14)
 
 

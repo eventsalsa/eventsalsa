@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.7...choreo/v0.0.8) (2026-12-15)
+
+
+### Features
+
+* **release:** publish choreo and forge CLI binaries via GoReleaser v2 ([#150](https://github.com/eventsalsa/eventsalsa/issues/150)) ([9725926](https://github.com/eventsalsa/eventsalsa/commit/9725926dc3b7ff2a24efdc636343b96d33082163))
+
 ## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.6...choreo/v0.0.7) (2026-12-15)
 
 
