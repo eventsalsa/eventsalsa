@@ -20,7 +20,7 @@ Make sure `choreo` is on your `PATH` (or `$GOPATH/bin` / `$HOME/go/bin`). When `
 
 ## Enable Semantic Tokens (Optional)
 
-`choreo lsp` emits `textDocument/semanticTokens/full` highlights for `frozen` events (`readonly`), `deprecated` contracts (`deprecated`), and `@pii`/`@blind_index` fields (`modification`). Add to your Zed `settings.json`:
+`choreo lsp` emits `textDocument/semanticTokens/full` highlights for `frozen` events (`readonly`) and `deprecated` contracts (`deprecated`). Add to your Zed `settings.json`:
 
 ```json
 {

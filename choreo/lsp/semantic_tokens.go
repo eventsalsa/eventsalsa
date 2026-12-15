@@ -118,7 +118,6 @@ func (c *semTokenCollector) collectContext(ctx *spec.ContextDecl) {
 	c.collectContextEntities(ctx)
 	c.collectContextCommands(ctx)
 	c.collectContextReactions(ctx)
-	c.collectContextReactors(ctx)
 	c.collectContextPolicies(ctx)
 }
 
@@ -192,38 +191,22 @@ func (c *semTokenCollector) collectContextReactions(ctx *spec.ContextDecl) {
 	}
 }
 
-func (c *semTokenCollector) collectContextReactors(ctx *spec.ContextDecl) {
-	for _, r := range ctx.Reactors {
-		c.emitSpan(r.NameSpan, semTokType, semModDeclaration)
-		for ri := range r.Rules {
-			rule := &r.Rules[ri]
-			evMods := uint32(0)
-			if c.isEventFrozen(ctx.Name, rule.Event.Name) {
-				evMods |= semModReadonly
-			}
-			c.emitSpan(rule.Event.Span, semTokEvent, evMods)
-			for _, pr := range rule.Projects {
-				c.emitSpan(pr.Span, semTokStruct, 0)
-			}
-			for pi := range rule.Publishes {
-				pub := &rule.Publishes[pi]
-				c.emitSpan(pub.Contract.Span, semTokInterface, c.contractModifiers(pub.Contract.ID))
-			}
-			for _, trig := range rule.Triggers {
-				c.emitSpan(trig.Span, semTokType, 0)
-			}
-			for _, d := range rule.Dispatches {
-				c.emitSpan(d.Span, semTokFunction, 0)
-			}
-		}
-	}
-}
-
 func (c *semTokenCollector) collectContextPolicies(ctx *spec.ContextDecl) {
 	for _, pol := range ctx.Policies {
 		c.emitSpan(pol.NameSpan, semTokType, semModDeclaration)
 		for _, d := range pol.Dispatches {
 			c.emitSpan(d.Span, semTokFunction, 0)
+		}
+		for i := range pol.EventRules {
+			er := &pol.EventRules[i]
+			evMods := uint32(0)
+			if c.isEventFrozen(ctx.Name, er.Event.Name) {
+				evMods |= semModReadonly
+			}
+			c.emitSpan(er.Event.Span, semTokEvent, evMods)
+			for _, d := range er.Dispatches {
+				c.emitSpan(d.Span, semTokFunction, 0)
+			}
 		}
 		for i := range pol.ContractRules {
 			cr := &pol.ContractRules[i]
@@ -259,11 +242,7 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 func (c *semTokenCollector) collectFields(fields []spec.FieldDecl) {
 	for i := range fields {
 		f := &fields[i]
-		nameMods := uint32(0)
-		if f.PII || f.BlindIndex {
-			nameMods |= semModModification
-		}
-		c.emitSpan(f.NameSpan, semTokProperty, nameMods)
+		c.emitSpan(f.NameSpan, semTokProperty, 0)
 		c.emitFieldExtras(f)
 	}
 }
@@ -412,8 +391,6 @@ func isSemIdentContinue(r rune, rest []byte) bool {
 
 func fieldAttrModifiers(attr string) (uint32, bool) {
 	switch attr {
-	case "@pii", "@blind_index":
-		return semModModification, true
 	case "@optional", "@nullable":
 		return 0, true
 	default:

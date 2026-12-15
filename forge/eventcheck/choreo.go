@@ -28,14 +28,12 @@ type specEvent struct {
 }
 
 type specField struct {
-	name       string
-	baseType   string
-	file       string
-	line       int
-	optional   bool
-	isSlice    bool
-	pii        bool
-	blindIndex bool
+	name     string
+	baseType string
+	file     string
+	line     int
+	optional bool
+	isSlice  bool
 }
 
 func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation, error) {
@@ -870,7 +868,7 @@ func (p *choreoParser) parseContext() (specContext, error) {
 
 func isChoreoContextMember(kw string) bool {
 	switch kw {
-	case "aggregate", "projection", "projector", "contract", "event", "command", "on", "reactor", "policy", "external", "infra":
+	case "aggregate", "projection", "projector", "contract", "event", "command", "on", "policy", "external", "infra":
 		return true
 	default:
 		return false
@@ -1050,10 +1048,8 @@ func (p *choreoParser) parseFieldsBlock() ([]specField, error) {
 			}
 			p.advance()
 			switch attrTok.lexeme {
-			case "pii":
-				sf.pii = true
-			case "blind_index":
-				sf.blindIndex = true
+			case "pii", "blind_index":
+				return nil, fmt.Errorf("forge/eventcheck: %s:%d: @%s was removed from .choreo (unified @encrypt support is tracked in issue #149)", p.file, attrTok.line, attrTok.lexeme)
 			case "optional", "nullable":
 				sf.optional = true
 			}

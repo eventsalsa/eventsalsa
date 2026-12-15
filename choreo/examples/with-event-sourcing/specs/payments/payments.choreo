@@ -20,13 +20,12 @@ context payments {
     emits PaymentCaptured, PaymentDeclined
   }
 
-  reactor payments_event_relay {
-    on PaymentCaptured {
-      publishes payments.integration.payment_captured.v1 via "PaymentCaptured Outbound ACL"
-    }
-    on PaymentDeclined {
-      publishes payments.integration.payment_declined.v1 via "PaymentDeclined Outbound ACL"
-    }
+  on PaymentCaptured {
+    publishes payments.integration.payment_captured.v1 via "PaymentCaptured Outbound ACL"
+  }
+
+  on PaymentDeclined {
+    publishes payments.integration.payment_declined.v1 via "PaymentDeclined Outbound ACL"
   }
 
   policy CollectionPolicy {

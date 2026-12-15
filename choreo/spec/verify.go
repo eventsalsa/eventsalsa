@@ -147,7 +147,6 @@ type verifyModel struct {
 	dispatchedCmds map[string]bool
 	activeEvents   map[string]bool
 	projs          map[string]*ProjectionDecl
-	reactors       map[string]*ReactorDecl
 	policies       map[string]*PolicyDecl
 	outboundACLs   map[string]bool
 	pubContracts   map[string]bool
@@ -177,7 +176,6 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		dispatchedCmds: make(map[string]bool),
 		activeEvents:   make(map[string]bool),
 		projs:          make(map[string]*ProjectionDecl),
-		reactors:       make(map[string]*ReactorDecl),
 		policies:       make(map[string]*PolicyDecl),
 		outboundACLs:   make(map[string]bool),
 		pubContracts:   make(map[string]bool),
@@ -212,31 +210,8 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		}
 	}
 
-	m.addReactorExpectations(bc, mc.Reactors)
 	m.addPolicyExpectations(idx, bc, mc.Policies)
 	m.addReactionExpectations(bc, mc.Reactions)
-}
-
-func (m *verifyModel) addReactorExpectations(bc string, reactors []*ReactorDecl) {
-	for _, r := range reactors {
-		rk := reactorKey(bc, r.Name)
-		m.reactors[rk] = r
-		m.expectedKeys = append(m.expectedKeys, expectedNode{key: rk, bc: bc, element: "reactor " + r.Name})
-		for ri := range r.Rules {
-			rule := &r.Rules[ri]
-			ek := m.ensureActiveEvent(bc, rule.Event.Name)
-			m.addEdge(ek, rk)
-			m.addPublishExpectations(bc, rk, rule.Publishes)
-			for _, trig := range rule.Triggers {
-				m.addEdge(rk, policyKey(bc, trig.Name))
-			}
-			for _, disp := range rule.Dispatches {
-				ck := cmdKey(bc, disp.Name)
-				m.dispatchedCmds[ck] = true
-				m.addEdge(rk, ck)
-			}
-		}
-	}
 }
 
 func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies []*PolicyDecl) {
@@ -244,10 +219,12 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 		pk := policyKey(bc, pol.Name)
 		m.policies[pk] = pol
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "policy " + pol.Name})
-		for _, disp := range pol.Dispatches {
-			ck := cmdKey(bc, disp.Name)
-			m.dispatchedCmds[ck] = true
-			m.addEdge(pk, ck)
+		m.addPolicyDispatches(bc, pk, pol.Dispatches)
+		for eri := range pol.EventRules {
+			er := &pol.EventRules[eri]
+			ek := m.ensureActiveEvent(bc, er.Event.Name)
+			m.addEdge(ek, pk)
+			m.addPolicyDispatches(bc, pk, er.Dispatches)
 		}
 		for cri := range pol.ContractRules {
 			cr := &pol.ContractRules[cri]
@@ -263,12 +240,16 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 				m.addEdge(ieK, inK)
 			}
 			m.addEdge(inK, pk)
-			for _, disp := range cr.Dispatches {
-				ck := cmdKey(bc, disp.Name)
-				m.dispatchedCmds[ck] = true
-				m.addEdge(pk, ck)
-			}
+			m.addPolicyDispatches(bc, pk, cr.Dispatches)
 		}
+	}
+}
+
+func (m *verifyModel) addPolicyDispatches(bc, pk string, dispatches []IdentRef) {
+	for _, disp := range dispatches {
+		ck := cmdKey(bc, disp.Name)
+		m.dispatchedCmds[ck] = true
+		m.addEdge(pk, ck)
 	}
 }
 
@@ -329,10 +310,6 @@ func (m *verifyModel) matchLiveNode(n *choreo.Node, hasIncoming map[string]bool)
 		k := policyKey(n.BC, n.Name)
 		_, ok := m.policies[k]
 		return k, ok
-	case choreo.KindReactor:
-		k := reactorKey(n.BC, n.Name)
-		_, ok := m.reactors[k]
-		return k, ok
 	case choreo.KindProjection:
 		return m.matchProjectionNode(n)
 	case choreo.KindBoundary:
@@ -355,7 +332,7 @@ func (m *verifyModel) matchCommandNode(n *choreo.Node, hasIncoming map[string]bo
 		return k, true
 	}
 	// A public command may only execute internally (PublicCommand=false) when
-	// a declared policy or reactor dispatches it downstream of a causal parent.
+	// a declared policy dispatches it downstream of a causal parent.
 	hasParent := n.ParentID != "" || hasIncoming[n.ID]
 	return k, m.dispatchedCmds[k] && hasParent
 }
@@ -697,10 +674,6 @@ func projKey(bc, name string) string {
 
 func policyKey(bc, name string) string {
 	return fmt.Sprintf("pol:%s:%s", bc, name)
-}
-
-func reactorKey(bc, name string) string {
-	return fmt.Sprintf("rct:%s:%s", bc, name)
 }
 
 func boundaryKey(bc string, role choreo.BoundaryRole, contract string) string {

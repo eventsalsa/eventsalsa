@@ -385,7 +385,7 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 	}
 }
 
-func TestCanonicalize_KindReactorDomainBoundaryAndDelivery(t *testing.T) {
+func TestCanonicalize_KindPolicyDomainBoundaryAndDelivery(t *testing.T) {
 	t.Parallel()
 
 	rec := choreo.NewRecorder()
@@ -406,11 +406,11 @@ func TestCanonicalize_KindReactorDomainBoundaryAndDelivery(t *testing.T) {
 			ReadModel: "ordering.order_summaries",
 			Delivery:  choreo.DeliveryAsync,
 		})
-		reactCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{
-			Kind: choreo.KindReactor,
-			Name: "OrderWebhookReactor",
+		polCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{
+			Kind: choreo.KindPolicy,
+			Name: "OrderNotificationPolicy",
 		})
-		bc.RecordStepCtx(reactCtx, &choreo.Step{
+		bc.RecordStepCtx(polCtx, &choreo.Step{
 			Kind: choreo.KindCommand,
 			Name: "NotifyExternal",
 		})
@@ -431,11 +431,11 @@ func TestCanonicalize_KindReactorDomainBoundaryAndDelivery(t *testing.T) {
 	if got := byName["OrderSummary"].Delivery; got != choreo.DeliveryAsync {
 		t.Fatalf("OrderSummary Delivery = %q, want %q", got, choreo.DeliveryAsync)
 	}
-	reactorNode := byName["OrderWebhookReactor"]
-	if reactorNode.Kind != choreo.KindReactor {
-		t.Fatalf("OrderWebhookReactor = %+v, want KindReactor", reactorNode)
+	polNode := byName["OrderNotificationPolicy"]
+	if polNode.Kind != choreo.KindPolicy {
+		t.Fatalf("OrderNotificationPolicy = %+v, want KindPolicy", polNode)
 	}
 	if byName["NotifyExternal"].PublicCommand {
-		t.Fatal("command dispatched by KindReactor must not be promoted to PublicCommand")
+		t.Fatal("command dispatched by KindPolicy must not be promoted to PublicCommand")
 	}
 }

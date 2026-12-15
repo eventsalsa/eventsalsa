@@ -23,11 +23,8 @@ const (
 	KindCommand NodeKind = "command"
 	// KindEvent represents an emitted or persisted domain fact.
 	KindEvent NodeKind = "event"
-	// KindPolicy represents an automated reaction or saga policy subscribing to an event.
+	// KindPolicy represents an automated reaction or saga policy subscribing to an event or integration contract.
 	KindPolicy NodeKind = "policy"
-	// KindReactor represents an async event-driven reactor performing side effects,
-	// outbound integration relays, or downstream triggers.
-	KindReactor NodeKind = "reactor"
 	// KindProjection represents a read-model update triggered by an event.
 	KindProjection NodeKind = "projection"
 	// KindBoundary represents an integration contract emission, outbound ACL, or inbound ACL.

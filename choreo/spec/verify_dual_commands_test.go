@@ -54,16 +54,20 @@ context orders {
     emits OrderCreated
   }
 
-  reactor OrderAutomationReactor {
+  on OrderCreated {
+    publishes orders.integration.cancel_requested.v1 via "CancelRequested Outbound ACL"
+  }
+
+  policy ReconcilePolicy {
     on OrderCreated {
-      publishes orders.integration.cancel_requested.v1 via "CancelRequested Outbound ACL"
-      triggers EscalationPolicy
       dispatches ReconcileOrder
     }
   }
 
   policy EscalationPolicy {
-    dispatches CancelOrder
+    on OrderCreated {
+      dispatches CancelOrder
+    }
     on contract orders.integration.cancel_requested.v1 via "CancelRequested Inbound ACL" {
       dispatches InternalCleanup
     }
@@ -114,8 +118,8 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	rec := choreo.NewRecorder()
 	bc := rec.BoundedContext("orders")
 
-	// 1. Auto-escalation flow: CreateOrder (public) -> OrderCreated -> OrderAutomationReactor
-	//    -> { EscalationPolicy -> CancelOrder (internal!), ReconcileOrder (internal!), outbound/inbound ACL -> InternalCleanup }
+	// 1. Auto-escalation flow: CreateOrder (public) -> OrderCreated
+	//    -> { EscalationPolicy -> CancelOrder (internal!), ReconcilePolicy -> ReconcileOrder (internal!), outbound/inbound ACL -> InternalCleanup }
 	ctxAuto := choreo.WithFlowKey(context.Background(), "auto-escalation")
 	if err := bc.RunInStep(ctxAuto, &choreo.Step{
 		Kind:          choreo.KindCommand,
@@ -124,19 +128,20 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 		PublicCommand: true,
 	}, func(cmdCtx context.Context) error {
 		evCtx, _ := bc.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCreated"})
-		rctCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{Kind: choreo.KindReactor, Name: "OrderAutomationReactor"})
 
-		// Policy triggered by reactor dispatching dual-mode public command CancelOrder internally.
-		polCtx, _ := bc.RecordStepCtx(rctCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "EscalationPolicy"})
+		// Policy subscribing directly to OrderCreated dispatching dual-mode public command CancelOrder internally.
+		polCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "EscalationPolicy"})
 		cancelCtx, _ := bc.RecordStepCtx(polCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "CancelOrder"})
 		bc.RecordStep(cancelCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCanceled"})
 
-		// Reactor directly dispatching dual-mode public command ReconcileOrder internally.
-		recCtx, _ := bc.RecordStepCtx(rctCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "ReconcileOrder"})
+		// Policy subscribing directly to OrderCreated dispatching dual-mode public command ReconcileOrder internally.
+		recPolCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "ReconcilePolicy"})
+		recCtx, _ := bc.RecordStepCtx(recPolCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "ReconcileOrder"})
 		bc.RecordStep(recCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderReconciled"})
 
-		// Contract publish + inbound ACL + policy dispatching internal command.
-		outCtx, _ := bc.RecordStepCtx(rctCtx, &choreo.Step{
+		// Outbound relay (WithReactorAsRelay pass-through) publishing contract directly from event
+		// -> inbound ACL -> EscalationPolicy dispatching internal command.
+		outCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{
 			Kind:         choreo.KindBoundary,
 			BoundaryRole: choreo.BoundaryOutboundACL,
 			Name:         "CancelRequested Outbound ACL",
@@ -192,7 +197,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	return snap
 }
 
-func TestVerify_DualPublicAndPolicyReactorCommands_CompiledAndLive(t *testing.T) {
+func TestVerify_DualPublicAndPolicyCommands_CompiledAndLive(t *testing.T) {
 	t.Parallel()
 
 	ws := parseDualCommandWorkspace(t, dualCommandSpec)
@@ -230,10 +235,8 @@ context ordering {
   command PlaceOrder public by Operator {
     emits OrderPlaced
   }
-  reactor Relay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1
   }
 }
 
@@ -367,7 +370,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}
 	})
 
-	t.Run("public_command_without_policy_or_reactor_executed_internally_fails", func(t *testing.T) {
+	t.Run("public_command_without_policy_executed_internally_fails", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
 		var polID string
@@ -404,17 +407,17 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 	t.Run("dual_command_dispatched_by_undeclared_source_fails_edge_check", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
-		var rctID string
+		var polID string
 		for _, n := range snap.Nodes {
-			if n.Kind == choreo.KindReactor && n.Name == "OrderAutomationReactor" {
-				rctID = n.ID
+			if n.Kind == choreo.KindPolicy && n.Name == "ReconcilePolicy" {
+				polID = n.ID
 				break
 			}
 		}
-		// OrderAutomationReactor dispatches ReconcileOrder, NOT CancelOrder directly.
+		// ReconcilePolicy dispatches ReconcileOrder, NOT CancelOrder.
 		snap.Nodes = append(snap.Nodes, choreo.Node{
 			ID:            "wrong-parent-cancel",
-			ParentID:      rctID,
+			ParentID:      polID,
 			TraceID:       "trace-x",
 			FlowKey:       "auto-escalation",
 			BC:            "orders",
@@ -423,7 +426,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 			PublicCommand: false,
 		})
 		snap.Edges = append(snap.Edges, choreo.Edge{
-			From:    rctID,
+			From:    polID,
 			To:      "wrong-parent-cancel",
 			TraceID: "trace-x",
 		})

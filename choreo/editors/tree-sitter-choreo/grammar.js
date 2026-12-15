@@ -48,7 +48,6 @@ module.exports = grammar({
       $.event_declaration,
       $.command_declaration,
       $.reaction_declaration,
-      $.reactor_declaration,
       $.policy_declaration,
     ),
 
@@ -61,12 +60,10 @@ module.exports = grammar({
     _aggregate_property: $ => choice(
       $.snapshot_rule,
       $.partition_rule,
-      $.crypto_shred_rule,
     ),
 
     snapshot_rule: $ => seq('snapshot', optional('every'), $.integer),
     partition_rule: $ => seq('partition', $.identifier),
-    crypto_shred_rule: $ => seq('crypto_shred', $.identifier),
 
     projection_declaration: $ => seq(
       'projection',
@@ -146,29 +143,6 @@ module.exports = grammar({
       seq('triggers', commaSep1($.identifier)),
     ),
 
-    reactor_declaration: $ => seq(
-      'reactor',
-      field('name', $.identifier),
-      '{',
-      repeat($.reactor_rule),
-      '}',
-    ),
-
-    reactor_rule: $ => seq(
-      'on',
-      field('event', $.identifier),
-      '{',
-      repeat($._reactor_rule_property),
-      '}',
-    ),
-
-    _reactor_rule_property: $ => choice(
-      seq('publishes', $.contract_ref, optional(seq('via', $.string))),
-      seq('triggers', commaSep1($.identifier)),
-      seq('dispatches', commaSep1($.identifier)),
-      seq('projects', commaSep1($.identifier)),
-    ),
-
     policy_declaration: $ => seq(
       'policy',
       field('name', $.identifier),
@@ -179,7 +153,16 @@ module.exports = grammar({
 
     _policy_property: $ => choice(
       seq('dispatches', commaSep1($.identifier)),
+      $.policy_event_rule,
       $.policy_contract_rule,
+    ),
+
+    policy_event_rule: $ => seq(
+      'on',
+      field('event', $.identifier),
+      '{',
+      repeat(seq('dispatches', commaSep1($.identifier))),
+      '}',
     ),
 
     policy_contract_rule: $ => seq(
@@ -237,7 +220,7 @@ module.exports = grammar({
 
     attribute: $ => seq(
       '@',
-      choice('pii', 'blind_index', 'optional', 'nullable'),
+      choice('optional', 'nullable'),
     ),
 
     scenario_declaration: $ => seq(

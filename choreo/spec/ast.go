@@ -116,7 +116,6 @@ type ContextDecl struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
-	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Name        string
 	NameSpan    Span
@@ -125,16 +124,14 @@ type ContextDecl struct {
 
 // AggregateDecl models an event-sourced aggregate stream and storage traits.
 type AggregateDecl struct {
-	Context          string
-	Name             string
-	Partition        string
-	CryptoShredField string
-	NameSpan         Span
-	Span             Span
-	SnapshotSpan     Span
-	PartitionSpan    Span
-	CryptoShredSpan  Span
-	SnapshotEvery    int
+	Context       string
+	Name          string
+	Partition     string
+	NameSpan      Span
+	Span          Span
+	SnapshotSpan  Span
+	PartitionSpan Span
+	SnapshotEvery int
 }
 
 // ProjectionSideEffect captures forbidden side-effect or cross-context
@@ -171,16 +168,14 @@ type ProjectionDecl struct {
 	ExplicitOperation bool
 }
 
-// FieldDecl declares a typed schema field with optional security and nullability traits.
+// FieldDecl declares a typed schema field with optional nullability traits.
 type FieldDecl struct {
-	Name       string
-	Type       string
-	NameSpan   Span
-	Span       Span
-	PII        bool
-	BlindIndex bool
-	Optional   bool
-	Nullable   bool
+	Name     string
+	Type     string
+	NameSpan Span
+	Span     Span
+	Optional bool
+	Nullable bool
 }
 
 // ContractDecl declares an outbound integration event contract owned by a context.
@@ -246,6 +241,14 @@ type ReactionDecl struct {
 	Span         Span
 }
 
+// PolicyEventRule subscribes a policy directly to a local domain event in the same bounded context.
+type PolicyEventRule struct {
+	Dispatches     []IdentRef
+	Event          IdentRef
+	DispatchesSpan Span
+	Span           Span
+}
+
 // PolicyContractRule subscribes a policy to an external integration contract via an inbound ACL.
 type PolicyContractRule struct {
 	Dispatches     []IdentRef
@@ -258,35 +261,13 @@ type PolicyContractRule struct {
 // PolicyDecl declares an automated domain reaction policy dispatching follow-up commands.
 type PolicyDecl struct {
 	Dispatches     []IdentRef
+	EventRules     []PolicyEventRule
 	ContractRules  []PolicyContractRule
 	Context        string
 	Name           string
 	NameSpan       Span
 	DispatchesSpan Span
 	Span           Span
-}
-
-// ReactorRuleDecl binds outbound contract publishing, policy triggers, or follow-up commands
-// performed asynchronously by a Reactor when an internal domain event is observed.
-type ReactorRuleDecl struct {
-	Publishes      []PublishRule
-	Triggers       []IdentRef
-	Dispatches     []IdentRef
-	Projects       []IdentRef
-	Event          IdentRef
-	ProjectsSpan   Span
-	TriggersSpan   Span
-	DispatchesSpan Span
-	Span           Span
-}
-
-// ReactorDecl declares an asynchronous side-effecting event reactor.
-type ReactorDecl struct {
-	Rules    []ReactorRuleDecl
-	Context  string
-	Name     string
-	NameSpan Span
-	Span     Span
 }
 
 // ScenarioFlow asserts an expected command-rooted trace and its reached outcomes.
@@ -319,7 +300,6 @@ type MergedContext struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
-	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Spans       []Span
 	NameSpans   []Span

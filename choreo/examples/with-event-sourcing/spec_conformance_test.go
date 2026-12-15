@@ -2,6 +2,7 @@ package witheventsourcing_test
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"eventsalsa.dev/choreo"
@@ -37,6 +38,11 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSnapshotFile: %v", err)
 	}
+	for _, n := range live.Nodes {
+		if string(n.Kind) == "reactor" {
+			t.Fatalf("committed trace still contains legacy reactor node: %+v", n)
+		}
+	}
 
 	report, err := spec.Verify(ws, live, spec.VerifyConfig{})
 	if err != nil {
@@ -44,5 +50,24 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 	}
 	if !report.OK {
 		t.Fatalf("spec conformance failed with %d mismatch(es): %+v", len(report.Mismatches), report.Mismatches)
+	}
+
+	// Verify catches drift between specs and the live trace.
+	drifted := *live
+	drifted.Nodes = slices.Clone(live.Nodes)
+	drifted.Nodes = append(drifted.Nodes, choreo.Node{
+		ID:      "undeclared-pol",
+		TraceID: live.Nodes[0].TraceID,
+		FlowKey: live.Nodes[0].FlowKey,
+		BC:      "ordering",
+		Kind:    choreo.KindPolicy,
+		Name:    "UndeclaredPolicy",
+	})
+	driftReport, err := spec.Verify(ws, &drifted, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("spec.Verify(drifted): %v", err)
+	}
+	if driftReport.OK {
+		t.Fatal("expected spec.Verify to reject undeclared node in drifted trace")
 	}
 }

@@ -317,16 +317,14 @@ func TestCheck_RuleEVENT005_SpecParity(t *testing.T) {
 		writeTestFile(t, dir, "go.mod", "module example.com/shop\n\ngo 1.27.4\n")
 		writeTestFile(t, dir, "specs/ordering.choreo", `// Ordering spec
 context ordering {
-  aggregate Order {
-    crypto_shred customer_id
-  }
+  aggregate Order
 
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
       order_id: uuid
-      customer_id: string @pii
-      email_token: string @blind_index
+      customer_id: string
+      email_token: string
       quantity: int
       total_cents: int64
       discount: float64
@@ -468,6 +466,27 @@ type UndeclaredGo struct {
 			}
 		}
 	})
+
+	t.Run("rejects_removed_pii_and_blind_index_attributes", func(t *testing.T) {
+		t.Parallel()
+
+		for _, attr := range []string{"@pii", "@blind_index"} {
+			attr := attr
+			t.Run(attr, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				writeTestFile(t, dir, "go.mod", "module example.com/shop\n\ngo 1.27.4\n")
+				writeTestFile(t, dir, "specs/ordering.choreo", "context ordering {\n  event OrderPlaced v1 {\n    fields {\n      email: string "+attr+"\n    }\n  }\n}\n")
+				writeTestFile(t, dir, "internal/ordering/domain/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tEmail string `json:\"email\"`\n}\n")
+
+				_, err := eventcheck.CheckDir(dir)
+				if err == nil || !strings.Contains(err.Error(), attr) || !strings.Contains(err.Error(), "#149") {
+					t.Fatalf("expected removed %s error referencing #149, got %v", attr, err)
+				}
+			})
+		}
+	})
 }
 
 func TestCheck_ErrorAndEdgeInputs(t *testing.T) {
@@ -576,7 +595,7 @@ type OrderPlaced struct {
 	}
 }
 
-func TestCheck_ChoreoReactorProjectorAndExternalForwardCompat(t *testing.T) {
+func TestCheck_ChoreoPolicyProjectorAndExternalForwardCompat(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
@@ -601,9 +620,13 @@ context ordering {
     }
   }
 
-  reactor order_relay {
+  on OrderCreated {
+    publishes ordering.integration.order_created.v1 via "OrderCreated Outbound ACL"
+  }
+
+  policy OrderNotifyPolicy {
     on OrderCreated {
-      publishes ordering.integration.order_created.v1 via "OrderCreated Outbound ACL"
+      dispatches NotifyCustomer
     }
   }
 }
@@ -617,7 +640,7 @@ type OrderCreated struct {
 
 	violations, err := eventcheck.Check(eventcheck.Options{Dir: tmp})
 	if err != nil {
-		t.Fatalf("Check with reactor/external .choreo constructs failed: %v", err)
+		t.Fatalf("Check with policy/external .choreo constructs failed: %v", err)
 	}
 	if len(violations) != 0 {
 		t.Fatalf("expected 0 violations, got %+v", violations)

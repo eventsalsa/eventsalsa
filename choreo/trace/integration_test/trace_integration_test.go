@@ -38,7 +38,7 @@ type (
 	confirmCmd   struct{ OrderID string }
 )
 
-func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
+func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
@@ -191,12 +191,12 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 
 	doneCh := make(chan string, 1)
 	reg := consumer.NewRegistry()
-	confirmReactor := trace.WrapReactor(rec, "ordering", &confirmOnPlacedReactor{
+	confirmPolicy := trace.WrapReactor(rec, "ordering", &confirmOnPlacedReactor{
 		dispatch: bus.Dispatch,
 		doneCh:   doneCh,
-	})
-	if addErr := reg.Add(confirmReactor, consumer.OnEventTypes("OrderPlaced"), consumer.WithMaxRetries(2)); addErr != nil {
-		t.Fatalf("Registry.Add reactor: %v", addErr)
+	}, trace.WithPolicyName("AutoConfirmPolicy"))
+	if addErr := reg.Add(confirmPolicy, consumer.OnEventTypes("OrderPlaced"), consumer.WithMaxRetries(2)); addErr != nil {
+		t.Fatalf("Registry.Add policy reactor: %v", addErr)
 	}
 
 	daemon := consumer.New(
@@ -248,19 +248,19 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncReactorTracing(t *testing.T) {
 		t.Fatalf("rec.Compile: %v", err)
 	}
 	wantNames := map[string]bool{
-		"placeCmd":           false,
-		"OrderPlaced":        false,
-		"AutoConfirmReactor": false,
-		"confirmCmd":         false,
-		"OrderConfirmed":     false,
-		"order_views":        false,
+		"placeCmd":          false,
+		"OrderPlaced":       false,
+		"AutoConfirmPolicy": false,
+		"confirmCmd":        false,
+		"OrderConfirmed":    false,
+		"order_views":       false,
 	}
 	for _, n := range snap.Nodes {
 		if _, ok := wantNames[n.Name]; ok {
 			wantNames[n.Name] = true
 		}
-		if n.Name == "AutoConfirmReactor" && n.Kind != choreo.KindReactor {
-			t.Fatalf("AutoConfirmReactor Kind = %q, want %q", n.Kind, choreo.KindReactor)
+		if n.Name == "AutoConfirmPolicy" && n.Kind != choreo.KindPolicy {
+			t.Fatalf("AutoConfirmPolicy Kind = %q, want %q", n.Kind, choreo.KindPolicy)
 		}
 		if n.Name == "order_views" && (n.Kind != choreo.KindProjection || n.Delivery != choreo.DeliveryInline) {
 			t.Fatalf("order_views = %+v, want projection with delivery=inline", n)

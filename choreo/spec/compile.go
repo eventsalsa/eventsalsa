@@ -14,9 +14,9 @@ type subscriberRef struct {
 	rule   PolicyContractRule
 }
 
-type reactorRuleRef struct {
-	reactor *ReactorDecl
-	rule    ReactorRuleDecl
+type policyEventRuleRef struct {
+	policy *PolicyDecl
+	rule   PolicyEventRule
 }
 
 type specIndex struct {
@@ -24,7 +24,7 @@ type specIndex struct {
 	projs           map[string]map[string]*ProjectionDecl
 	projSubscribers map[string]map[string][]*ProjectionDecl
 	reactions       map[string]map[string][]*ReactionDecl
-	reactors        map[string]map[string][]reactorRuleRef
+	policyEvents    map[string]map[string][]policyEventRuleRef
 	policies        map[string]map[string]*PolicyDecl
 	contracts       map[string]*ContractDecl
 	subscribers     map[string][]subscriberRef
@@ -36,7 +36,7 @@ func buildIndex(ws *Workspace) *specIndex {
 		projs:           make(map[string]map[string]*ProjectionDecl, len(ws.Contexts)),
 		projSubscribers: make(map[string]map[string][]*ProjectionDecl, len(ws.Contexts)),
 		reactions:       make(map[string]map[string][]*ReactionDecl, len(ws.Contexts)),
-		reactors:        make(map[string]map[string][]reactorRuleRef, len(ws.Contexts)),
+		policyEvents:    make(map[string]map[string][]policyEventRuleRef, len(ws.Contexts)),
 		policies:        make(map[string]map[string]*PolicyDecl, len(ws.Contexts)),
 		contracts:       make(map[string]*ContractDecl),
 		subscribers:     make(map[string][]subscriberRef),
@@ -58,19 +58,17 @@ func buildIndex(ws *Workspace) *specIndex {
 		for _, rx := range mc.Reactions {
 			idx.reactions[bc][rx.Event.Name] = append(idx.reactions[bc][rx.Event.Name], rx)
 		}
-		idx.reactors[bc] = make(map[string][]reactorRuleRef)
-		for _, r := range mc.Reactors {
-			for i := range r.Rules {
-				rule := r.Rules[i]
-				idx.reactors[bc][rule.Event.Name] = append(idx.reactors[bc][rule.Event.Name], reactorRuleRef{
-					reactor: r,
-					rule:    rule,
-				})
-			}
-		}
+		idx.policyEvents[bc] = make(map[string][]policyEventRuleRef)
 		idx.policies[bc] = make(map[string]*PolicyDecl, len(mc.Policies))
 		for _, pol := range mc.Policies {
 			idx.policies[bc][pol.Name] = pol
+			for i := range pol.EventRules {
+				er := pol.EventRules[i]
+				idx.policyEvents[bc][er.Event.Name] = append(idx.policyEvents[bc][er.Event.Name], policyEventRuleRef{
+					policy: pol,
+					rule:   er,
+				})
+			}
 			for i := range pol.ContractRules {
 				cr := pol.ContractRules[i]
 				idx.subscribers[cr.Contract.ID] = append(idx.subscribers[cr.Contract.ID], subscriberRef{
@@ -261,28 +259,13 @@ func (c *compiler) walkEventTargets(
 			return true
 		}
 	}
-	reactors := c.idx.reactors[curBC][curEvent]
-	for i := range reactors {
-		if c.reactorRuleReachesTarget(curBC, &reactors[i].rule, targets, visited, depth) {
+	for i := range c.idx.policyEvents[curBC][curEvent] {
+		pr := &c.idx.policyEvents[curBC][curEvent][i]
+		if c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visited, depth) {
 			return true
 		}
 	}
 	return false
-}
-
-func (c *compiler) reactorRuleReachesTarget(
-	curBC string,
-	rule *ReactorRuleDecl,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
-	if c.publishTargetsReach(rule.Publishes, targets, visited, depth) {
-		return true
-	}
-	if c.triggerTargetsReach(curBC, rule.Triggers, targets, visited, depth) {
-		return true
-	}
-	return c.dispatchesReachTarget(curBC, rule.Dispatches, targets, visited, depth)
 }
 
 func (c *compiler) reactionReachesTarget(
@@ -379,9 +362,9 @@ func (c *compiler) expandEvent(
 	for _, rx := range c.idx.reactions[bc][evName] {
 		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets, depth)
 	}
-	for i := range c.idx.reactors[bc][evName] {
-		rr := &c.idx.reactors[bc][evName][i]
-		c.expandReactorRule(traceID, flowKey, evID, bc, evName, rr.reactor, &rr.rule, targets, depth)
+	for i := range c.idx.policyEvents[bc][evName] {
+		pr := &c.idx.policyEvents[bc][evName][i]
+		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.Dispatches, targets, depth)
 	}
 }
 
@@ -414,34 +397,6 @@ func (c *compiler) emitProjectionNode(
 	})
 }
 
-func (c *compiler) expandReactorRule(
-	traceID, flowKey, evID, bc, evName string,
-	r *ReactorDecl,
-	rule *ReactorRuleDecl,
-	targets map[string]bool,
-	depth int,
-) {
-	reactorID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:       reactorID,
-		ParentID: evID,
-		TraceID:  traceID,
-		FlowKey:  flowKey,
-		BC:       bc,
-		Kind:     choreo.KindReactor,
-		Name:     r.Name,
-		Outcome:  choreo.OutcomeSucceeded,
-	})
-
-	for i := range rule.Publishes {
-		c.expandPublish(traceID, flowKey, reactorID, bc, evName, &rule.Publishes[i], targets, depth)
-	}
-	c.expandTriggers(traceID, flowKey, reactorID, bc, rule.Triggers, targets, depth)
-	for _, disp := range rule.Dispatches {
-		c.expandCommand(traceID, flowKey, reactorID, bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
-	}
-}
-
 func (c *compiler) expandReaction(
 	traceID, flowKey, evID, bc, evName string,
 	rx *ReactionDecl,
@@ -470,20 +425,30 @@ func (c *compiler) expandTriggers(
 		if !ok {
 			continue
 		}
-		polID := c.nextStepID()
-		c.raw = append(c.raw, choreo.RawNode{
-			ID:       polID,
-			ParentID: parentID,
-			TraceID:  traceID,
-			FlowKey:  flowKey,
-			BC:       bc,
-			Kind:     choreo.KindPolicy,
-			Name:     pol.Name,
-			Outcome:  choreo.OutcomeSucceeded,
-		})
-		for _, disp := range pol.Dispatches {
-			c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
-		}
+		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, pol.Dispatches, targets, depth)
+	}
+}
+
+func (c *compiler) expandPolicyNode(
+	traceID, flowKey, parentID, bc string,
+	pol *PolicyDecl,
+	dispatches []IdentRef,
+	targets map[string]bool,
+	depth int,
+) {
+	polID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:       polID,
+		ParentID: parentID,
+		TraceID:  traceID,
+		FlowKey:  flowKey,
+		BC:       bc,
+		Kind:     choreo.KindPolicy,
+		Name:     pol.Name,
+		Outcome:  choreo.OutcomeSucceeded,
+	})
+	for _, disp := range dispatches {
+		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
 	}
 }
 
@@ -554,21 +519,7 @@ func (c *compiler) expandPublish(
 			Outcome:      choreo.OutcomeSucceeded,
 		})
 
-		polID := c.nextStepID()
-		c.raw = append(c.raw, choreo.RawNode{
-			ID:       polID,
-			ParentID: inID,
-			TraceID:  traceID,
-			FlowKey:  flowKey,
-			BC:       sub.bc,
-			Kind:     choreo.KindPolicy,
-			Name:     sub.policy.Name,
-			Outcome:  choreo.OutcomeSucceeded,
-		})
-
-		for _, disp := range sub.rule.Dispatches {
-			c.expandCommand(traceID, flowKey, polID, sub.bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
-		}
+		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.Dispatches, targets, depth)
 	}
 }
 

@@ -35,10 +35,6 @@
       "required": false,
       "types": [
         {
-          "type": "crypto_shred_rule",
-          "named": true
-        },
-        {
           "type": "partition_rule",
           "named": true
         },
@@ -130,10 +126,6 @@
         {
           "type": "reaction_declaration",
           "named": true
-        },
-        {
-          "type": "reactor_declaration",
-          "named": true
         }
       ]
     }
@@ -182,21 +174,6 @@
         },
         {
           "type": "string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "crypto_shred_rule",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
           "named": true
         }
       ]
@@ -516,6 +493,36 @@
         {
           "type": "policy_contract_rule",
           "named": true
+        },
+        {
+          "type": "policy_event_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "policy_event_rule",
+    "named": true,
+    "fields": {
+      "event": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
         }
       ]
     }
@@ -594,66 +601,6 @@
   },
   {
     "type": "reaction_declaration",
-    "named": true,
-    "fields": {
-      "event": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "contract_ref",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "reactor_declaration",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "reactor_rule",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "reactor_rule",
     "named": true,
     "fields": {
       "event": {
@@ -850,10 +797,6 @@
     "named": false
   },
   {
-    "type": "blind_index",
-    "named": false
-  },
-  {
     "type": "by",
     "named": false
   },
@@ -872,10 +815,6 @@
   },
   {
     "type": "contract",
-    "named": false
-  },
-  {
-    "type": "crypto_shred",
     "named": false
   },
   {
@@ -955,10 +894,6 @@
     "named": false
   },
   {
-    "type": "pii",
-    "named": false
-  },
-  {
     "type": "policy",
     "named": false
   },
@@ -980,10 +915,6 @@
   },
   {
     "type": "reaches",
-    "named": false
-  },
-  {
-    "type": "reactor",
     "named": false
   },
   {

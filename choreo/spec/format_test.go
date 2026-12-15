@@ -127,24 +127,26 @@ func TestFormatSource_PreservesProjectionExplicitPropertiesAndSideEffects(t *tes
 func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 	t.Parallel()
 
-	t.Run("reactor_comments_do_not_leak_onto_sibling_policy", func(t *testing.T) {
+	t.Run("reaction_and_policy_comments_do_not_leak_onto_siblings", func(t *testing.T) {
 		t.Parallel()
 		src := `context ordering {
   event OrderPlaced v1
 
   command CancelOrder
 
-  reactor OrderRelay {
-    /* reactor block comment */
-    on OrderPlaced {
-      // comment before publishes
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-      // trailing comment inside on rule
-    }
-    // trailing comment inside reactor
+  on OrderPlaced {
+    /* reaction block comment */
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    // trailing comment inside on rule
   }
 
   policy EscalatePolicy {
+    // inside policy before event rule
+    on OrderPlaced {
+      // inside event rule
+      dispatches CancelOrder
+      // trailing inside event rule
+    }
     // inside policy before contract rule
     on contract ordering.integration.order_placed.v1 {
       // inside contract rule
@@ -159,38 +161,42 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 }
 // trailing after context
 `
-		got := assertFormatIdempotent(t, "reactor_policy.choreo", src)
+		got := assertFormatIdempotent(t, "reaction_policy.choreo", src)
 		if got != src {
-			t.Fatalf("nested reactor/policy comments moved or lost:\ngot:\n%s\nwant:\n%s", got, src)
+			t.Fatalf("nested reaction/policy comments moved or lost:\ngot:\n%s\nwant:\n%s", got, src)
 		}
 	})
 
 	t.Run("inline_trailing_comments_stay_scoped_inside_blocks", func(t *testing.T) {
 		t.Parallel()
 		src := `context ordering {
-  reactor R { // reactor header comment
-    on Ev { // rule header comment
-      publishes ordering.v1 // publish trailing comment
-    } // after rule
-  } // after reactor
-  policy P {
+  on Ev { // rule header comment
+    publishes ordering.v1 // publish trailing comment
+  } // after rule
+  policy P { // policy header comment
+    on Ev { // policy event rule comment
+      dispatches CmdA // event dispatch trailing comment
+    } // after event rule
     dispatches CmdA // dispatch trailing comment
   }
 } // after context
 `
 		want := `context ordering {
-  reactor R {
-    // reactor header comment
-    on Ev {
-      // rule header comment
-      publishes ordering.v1
-      // publish trailing comment
-    }
-    // after rule
+  on Ev {
+    // rule header comment
+    publishes ordering.v1
+    // publish trailing comment
   }
 
-  // after reactor
+  // after rule
   policy P {
+    // policy header comment
+    on Ev {
+      // policy event rule comment
+      dispatches CmdA
+      // event dispatch trailing comment
+    }
+    // after event rule
     dispatches CmdA
     // dispatch trailing comment
   }
@@ -209,8 +215,6 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 
 context ordering {
   aggregate Order {
-    // shred first
-    crypto_shred customer_id
     // partition second
     partition monthly
     // snapshot third
@@ -235,7 +239,7 @@ context ordering {
       order_id: uuid
       /* multi-line
          block comment */
-      customer_id: string @pii
+      customer_id: string
       // trailing inside fields
     }
     // name second
@@ -274,15 +278,11 @@ context ordering {
     // trailing inside reaction
   }
 
-  reactor AsyncRelay {
+  policy AsyncPolicy {
     on OrderPlaced {
-      // dispatch first
+      // dispatch inside policy event rule
       dispatches CancelOrder
-      // trigger second
-      triggers EscalatePolicy
-      // publish third
-      publishes ordering.integration.order_placed.v1
-      // trailing inside reactor rule
+      // trailing inside policy event rule
     }
   }
 }
@@ -305,20 +305,20 @@ scenario "happy-order" {
 
 		// Verify key comments stayed inside their exact owning blocks and indentation levels.
 		for _, wantLine := range []string{
-			"    // shred first\n    crypto_shred customer_id",
+			"    // partition second\n    partition monthly",
 			"    // on first\n    on OrderPlaced",
 			"    // delivery second\n    delivery inline",
 			"    // table third\n    table \"ordering.summary\"",
 			"      // order id field\n      order_id: uuid",
-			"      /* multi-line\n         block comment */\n      customer_id: string @pii",
+			"      /* multi-line\n         block comment */\n      customer_id: string",
 			"      // trailing inside fields\n    }",
 			"    // name second\n    name \"Custom OrderPlaced\"",
 			"    // event aggregate\n    aggregate Order",
 			"    // emits comment\n    emits OrderPlaced",
 			"    // rejects comment\n    rejects \"empty\"",
 			"    // trigger first\n    triggers EscalatePolicy",
-			"      // dispatch first\n      dispatches CancelOrder",
-			"      // trailing inside reactor rule\n    }",
+			"      // dispatch inside policy event rule\n      dispatches CancelOrder",
+			"      // trailing inside policy event rule\n    }",
 			"  // before first flow\n  flow ordering.PlaceOrder by Customer -> succeeded {",
 			"    // publishes first\n    publishes ordering.integration.order_placed.v1",
 			"    // reaches second\n    reaches ordering.OrderPlaced",

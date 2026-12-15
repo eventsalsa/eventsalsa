@@ -3,14 +3,13 @@
 (integer) @number
 (version) @number
 (outcome) @constant.builtin
-(attribute "@" @punctuation.special ["pii" "blind_index" "optional" "nullable"] @attribute)
+(attribute "@" @punctuation.special ["optional" "nullable"] @attribute)
 
 [
   "actor"
   "context"
   "aggregate"
   "projection"
-  "reactor"
   "contract"
   "event"
   "command"
@@ -27,7 +26,6 @@
   "snapshot"
   "every"
   "partition"
-  "crypto_shred"
   "table"
   "delivery"
   "inline"
@@ -72,8 +70,6 @@
 (event_declaration name: (identifier) @type)
 (command_declaration name: (identifier) @function)
 (policy_declaration name: (identifier) @type)
-(reactor_declaration name: (identifier) @type)
-(reactor_rule event: (identifier) @type)
 (reaction_declaration event: (identifier) @type)
 (field_declaration name: (identifier) @property)
 (field_declaration type: (identifier) @type.builtin)

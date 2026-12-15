@@ -38,7 +38,6 @@ context ordering {
   aggregate Order {
     snapshot every 3
     partition monthly
-    crypto_shred customer_id
   }
   projection order_summaries {
     on OrderPlaced
@@ -47,7 +46,7 @@ context ordering {
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
-      customer_id: string @pii
+      customer_id: string
     }
   }
   event OrderPlaced v2 upcasts v1 {
@@ -58,10 +57,8 @@ context ordering {
     rejects "empty order"
     emits OrderPlaced
   }
-  reactor OrderPlacedRelay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1
   }
 }
 `,
@@ -100,7 +97,7 @@ context ordering {
   event SecretCaptured v1 {
     aggregate Order
     fields {
-      email: string @pii @blind_index
+      email: string
     }
   }
   event BadVer v2 upcasts v1
@@ -138,7 +135,6 @@ context payments {
 			"CHOREO004",
 			"CHOREO005",
 			"CHOREO007",
-			"CHOREO101",
 			"CHOREO102",
 			"CHOREO103",
 		} {
@@ -266,7 +262,7 @@ scenario "s" {
 		}
 	})
 
-	t.Run("projection_reactor_boundaries_and_CHOREO104", func(t *testing.T) {
+	t.Run("projection_policy_boundaries_and_CHOREO104", func(t *testing.T) {
 		mixed := parseWorkspace(t, map[string]string{
 			"mixed.choreo": `
 context ordering {
@@ -310,12 +306,12 @@ context ordering {
   projection CrossBCProj {
     on payments.PaymentCaptured
   }
-  reactor BadReactor {
+  policy DuplicatePolicy {
     on OrderPlaced {
-      projects LeakyProj
+      dispatches MissingCmd
     }
   }
-  reactor BadReactor {
+  policy DuplicatePolicy {
     on MissingEvent {
       dispatches MissingCmd
     }
@@ -326,7 +322,7 @@ context ordering {
 		badDiags := lint.Analyze(badSeparation, lint.Config{})
 		for _, code := range []string{"CHOREO002", "CHOREO003", "CHOREO004"} {
 			if !hasCode(badDiags, code) {
-				t.Fatalf("expected %s in projection/reactor lint diagnostics, got %+v", code, badDiags)
+				t.Fatalf("expected %s in projection/policy lint diagnostics, got %+v", code, badDiags)
 			}
 		}
 
@@ -337,7 +333,7 @@ context ordering {
   command C1 public {
     emits E1
   }
-  reactor LoopReactor {
+  policy LoopPolicy {
     on E1 {
       dispatches C1
     }
@@ -347,7 +343,38 @@ context ordering {
 		})
 		cycleDiags := lint.Analyze(cyclic, lint.Config{})
 		if !hasCode(cycleDiags, "CHOREO007") {
-			t.Fatalf("expected CHOREO007 cycle through reactor, got %+v", cycleDiags)
+			t.Fatalf("expected CHOREO007 cycle through policy, got %+v", cycleDiags)
+		}
+
+		// Two independent rules on the same policy must NOT trigger a false CHOREO007 cycle.
+		nonCyclicMultiRule := parseWorkspace(t, map[string]string{
+			"multi.choreo": `
+context ordering {
+  event E1 v1
+  event E2 v1
+  event E3 v1
+  command StartCmd public {
+    emits E1
+  }
+  command MidCmd {
+    emits E2
+  }
+  command EndCmd {
+    emits E3
+  }
+  policy WorkflowPolicy {
+    on E1 {
+      dispatches MidCmd
+    }
+    on E2 {
+      dispatches EndCmd
+    }
+  }
+}
+`,
+		})
+		if multiDiags := lint.Analyze(nonCyclicMultiRule, lint.Config{}); len(multiDiags) > 0 {
+			t.Fatalf("multi-rule acyclic policy must not warn or cycle, got %+v", multiDiags)
 		}
 	})
 

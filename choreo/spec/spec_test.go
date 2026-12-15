@@ -19,7 +19,6 @@ context ordering {
   aggregate Order {
     snapshot every 3
     partition monthly
-    crypto_shred customer_id
   }
 
   projection order_summaries {
@@ -31,7 +30,7 @@ context ordering {
     name "OrderPlaced v1"
     fields {
       order_id: string
-      customer_id: string @pii
+      customer_id: string
     }
   }
 
@@ -39,7 +38,7 @@ context ordering {
     aggregate Order
     fields {
       order_id: string
-      customer_id: string @pii
+      customer_id: string
     }
   }
 
@@ -252,7 +251,7 @@ func TestParseFile_MalformedAndAdversarialInputsTerminateFast(t *testing.T) {
 context b {
   event Y v1 {
     fields {
-      id: string @pii
+      id: string @optional
     }
   }
 }
@@ -454,16 +453,14 @@ func TestFields_CollectionOptionalTypesBlockCommentsAndFormat(t *testing.T) {
  * block comment before context
  */
 context ordering {
-  aggregate Order {
-    crypto_shred customer_id
-  }
+  aggregate Order
 
   /* Contract block comment */
   contract ordering.integration.order_placed.v1 {
     fields {
       order_id: uuid
-      customer_id: string @pii
-      email_token: string @blind_index
+      customer_id: string
+      email_token: string
       tags: [] string
       uuids: []uuid
       codes: list< int64 >
@@ -479,7 +476,7 @@ context ordering {
       matrix: [][]string
       nickname: string @optional
       deleted_at: timestamp @nullable
-      combined: optional<string> @pii @blind_index @optional @nullable
+      combined: optional<string> @optional @nullable
     }
   }
 
@@ -487,7 +484,7 @@ context ordering {
     aggregate Order
     fields {
       order_id: uuid
-      customer_id: string @pii
+      customer_id: string
       tags: []string
       codes: list<int64>
       items: array<string>
@@ -538,7 +535,7 @@ context ordering {
 		"matrix: [][]string",
 		"nickname: string @optional",
 		"deleted_at: timestamp @nullable",
-		"combined: optional<string> @pii @blind_index @optional @nullable",
+		"combined: optional<string> @optional @nullable",
 	} {
 		if !strings.Contains(formattedStr, want) {
 			t.Fatalf("formatted output missing %q:\n%s", want, formattedStr)
@@ -597,7 +594,7 @@ context ordering {
 		t.Fatalf("deleted_at flags mismatch: %+v", byName["deleted_at"])
 	}
 	comb := byName["combined"]
-	if !comb.PII || !comb.BlindIndex || !comb.Optional || !comb.Nullable {
+	if !comb.Optional || !comb.Nullable {
 		t.Fatalf("combined flags mismatch: %+v", comb)
 	}
 
@@ -725,5 +722,68 @@ func TestFields_MalformedTypesBlockCommentsAndSpanAccuracy(t *testing.T) {
 	_, unterminatedDiags := spec.ParseFile("unterminated.choreo", []byte("context a {}\n/* never closed\n"))
 	if len(unterminatedDiags) != 1 || unterminatedDiags[0].Code != "CHOREO001" {
 		t.Fatalf("expected CHOREO001 for unterminated block comment, got %+v", unterminatedDiags)
+	}
+}
+
+func TestParseFile_RejectsRemovedEncryptionSyntax(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		src     string
+		wantSub string
+	}{
+		{
+			name: "crypto_shred",
+			src: `context ordering {
+  aggregate Order {
+    crypto_shred customer_id
+    snapshot every 5
+  }
+}
+`,
+			wantSub: "crypto_shred",
+		},
+		{
+			name: "pii_attribute",
+			src: `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      customer_id: string @pii
+    }
+  }
+}
+`,
+			wantSub: "@pii",
+		},
+		{
+			name: "blind_index_attribute",
+			src: `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      email_hash: string @blind_index
+    }
+  }
+}
+`,
+			wantSub: "@blind_index",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, diags := spec.ParseFile(tc.name+".choreo", []byte(tc.src))
+			if f == nil {
+				t.Fatal("ParseFile returned nil file")
+			}
+			if len(diags) != 1 {
+				t.Fatalf("expected 1 diagnostic for removed %s syntax, got %+v", tc.name, diags)
+			}
+			if diags[0].Code != "CHOREO001" || !strings.Contains(diags[0].Message, tc.wantSub) || !strings.Contains(diags[0].Message, "#149") {
+				t.Fatalf("unexpected diagnostic for %s: %+v", tc.name, diags[0])
+			}
+		})
 	}
 }
