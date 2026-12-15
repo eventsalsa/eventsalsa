@@ -232,6 +232,9 @@ func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
 	for _, want := range []string{
 		`data-legend-kind="reactor"`,
 		`node[visualKind = "reactor"]`,
+		`#f472b6`,
+		`#be185d`,
+		`#500724`,
 		`node[visualKind = "projection"][delivery = "async"]`,
 		`Read Model · Inline`,
 		`Read Model · Async`,
@@ -242,6 +245,9 @@ func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("viewer HTML missing %q", want)
 		}
+	}
+	if strings.Contains(html, "#f59e0b") {
+		t.Fatal("viewer HTML must not use amber #f59e0b for Reactor nodes (conflicts with orange events)")
 	}
 	if strings.Contains(html, "replaySafe") {
 		t.Fatal("viewer HTML must not contain removed replaySafe property")
