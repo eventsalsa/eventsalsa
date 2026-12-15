@@ -7,7 +7,7 @@ description: Model immutable event streams with eventsalsa/store, schema evoluti
 
 # Event Sourcing, Evolution & Snapshots (`store`, `snapshot`)
 
-Enable when persisting domain state as append-only event streams with `eventsalsa/store` (and optionally `eventsalsa/snapshot`).
+Applies when persisting domain state as append-only event streams with `eventsalsa/store` (and optionally `eventsalsa/snapshot`).
 
 1. **OCC & numeric range partitioning (`eventsalsa/store`):** Use `NoStream()`, `Exact(n)`, or `Any()` with `events` partitioned strictly by numeric `global_position` (`store/cmd/migrate-gen`, keeping `stream_heads` unpartitioned for OCC). Align `migrations.Config` table names with `storepostgres.StoreConfig`; readers advance behind `pg_snapshot_xmin` ordered by `(transaction_id, global_position)`.
 2. **Schema evolution (`eventmap-gen` & `forge check-events`):** Organize domain events in directory-versioned packages (`events/v1`, `v2`, ...) reusing canonical struct names, and run `go run eventsalsa.dev/store/cmd/eventmap-gen` (omit `-module`). Keep committed `vN` structs immutable, evolve via `v(N+1)` + persistence upcasting into latest `vN`, and verify with `forge check-events -dir . -against main` (pass `-discovery eventmap-gen` for strict `eventmap-gen`-only discovery without folder guessing).

@@ -1,6 +1,6 @@
 # Eventsalsa Architectural Rules
 
-Universal architectural and CQRS invariants for `eventsalsa` Go services (with or without Event Sourcing). Pair stack-specific opt-in add-ons via `forge init`.
+Universal architectural, transactional, and CQRS invariants for `eventsalsa` Go services (with or without Event Sourcing).
 
 ## 1. Modularity & Clean Architecture
 

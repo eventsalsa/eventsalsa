@@ -7,7 +7,7 @@ description: Compose Eventsalsa services with Uber fx cleanly without locking ou
 
 # Uber `fx` Dependency Injection (`go.uber.org/fx`)
 
-Enable when composing Eventsalsa modules, CQRS buses, and background daemons with Uber `fx`.
+Applies when composing Eventsalsa modules, CQRS buses, and background daemons with Uber `fx`.
 
 1. **Keep DI modules transport-free:** Keep `fx` wiring (`bootstrap/fx/` or `fx.Module`s) free of `net/http` and delivery transports (`http/`, `grpc/`). Expose `*command.Bus`, `*query.Bus`, and lifecycle-managed daemons/routers, and assemble HTTP/gRPC servers separately in `cmd/`.
 2. **Avoid rigid `fx.Private` locks on wrappable bindings:** Keep runtime bindings that integration tests decorate (`store.EventStore`, inline/async projections, `consumer.Reactor`s, Watermill publishers, or command middleware) overridable from parent scopes rather than sealing them behind un-decoratable `fx.Private` boundaries.

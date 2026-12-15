@@ -7,7 +7,7 @@ description: Protect PII in immutable event streams with eventsalsa/encryption, 
 
 # Encryption, Crypto-Shredding & Blind Indexes (`eventsalsa/encryption`)
 
-Enable when persisting regulated PII inside append-only events or projections.
+Applies when persisting regulated PII inside append-only events or projections.
 
 1. **Envelope DEKs & schema setup:** Ensure an earlier migration creates the target schema before `encryption/postgres/migrations` (which omits `CREATE SCHEMA`). Use `envelope.Envelope.OpenSession` (`defer session.Close()` zeroes DEK memory) with canonical `KeyScope` AAD, backed by `kek/awskms` or `kek/gcpkms` (`kek/local` dev/test only), optionally wrapped with `kek.NewCachingKeyring`.
 2. **AAD upcasting & narrow-tx pool wiring:** Always decrypt ciphertexts using persisted `pe.EventVersion` **before** upcasting `v1 -> vN` in memory. Because `encryption/postgres.NewStore` is stateless and narrow-tx `EventCodec.Encode` runs before `InTx`, pass `*pgxpool.Pool` into `encryption/postgres.Store` methods (`TxFromContext` works under wide `MustTxMiddleware`).
