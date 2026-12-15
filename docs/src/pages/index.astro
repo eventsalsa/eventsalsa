@@ -212,41 +212,43 @@ const consumerCodeLines = [
 	<main class="home-page">
 		<section class="hero-band">
 			<div class="hero-media" aria-hidden="true">
-				<img
-					class="hero-poster hero-poster--dark"
-					src={`${baseUrl}media/hero-workflow-dark.webp`}
-					alt=""
-					width="2560"
-					height="1216"
-					fetchpriority="high"
-					decoding="async"
-				/>
-				<img
-					class="hero-poster hero-poster--light"
-					src={`${baseUrl}media/hero-workflow-light.webp`}
-					alt=""
-					width="2560"
-					height="1216"
-					fetchpriority="high"
-					decoding="async"
-				/>
-				<video
-					class="hero-video"
-					data-hero-video
-					data-src-dark-webm={`${baseUrl}media/hero-workflow-dark.webm`}
-					data-src-dark-mp4={`${baseUrl}media/hero-workflow-dark.mp4`}
-					data-src-light-webm={`${baseUrl}media/hero-workflow-light.webm`}
-					data-src-light-mp4={`${baseUrl}media/hero-workflow-light.mp4`}
-					data-poster-dark={`${baseUrl}media/hero-workflow-dark.webp`}
-					data-poster-light={`${baseUrl}media/hero-workflow-light.webp`}
-					width="2560"
-					height="1216"
-					muted
-					loop
-					playsinline
-					preload="metadata"
-					tabindex="-1"
-				></video>
+				<div class="hero-stage">
+					<img
+						class="hero-poster hero-poster--dark"
+						src={`${baseUrl}media/hero-workflow-dark.webp`}
+						alt=""
+						width="2560"
+						height="1216"
+						fetchpriority="high"
+						decoding="async"
+					/>
+					<img
+						class="hero-poster hero-poster--light"
+						src={`${baseUrl}media/hero-workflow-light.webp`}
+						alt=""
+						width="2560"
+						height="1216"
+						fetchpriority="high"
+						decoding="async"
+					/>
+					<video
+						class="hero-video"
+						data-hero-video
+						data-src-dark-webm={`${baseUrl}media/hero-workflow-dark.webm`}
+						data-src-dark-mp4={`${baseUrl}media/hero-workflow-dark.mp4`}
+						data-src-light-webm={`${baseUrl}media/hero-workflow-light.webm`}
+						data-src-light-mp4={`${baseUrl}media/hero-workflow-light.mp4`}
+						data-poster-dark={`${baseUrl}media/hero-workflow-dark.webp`}
+						data-poster-light={`${baseUrl}media/hero-workflow-light.webp`}
+						width="2560"
+						height="1216"
+						muted
+						loop
+						playsinline
+						preload="metadata"
+						tabindex="-1"
+					></video>
+				</div>
 			</div>
 			<div class="hero-scrim" aria-hidden="true"></div>
 			<div class="hero-glow hero-glow--primary" aria-hidden="true"></div>
@@ -702,7 +704,7 @@ const consumerCodeLines = [
 	.hero-band {
 		overflow: hidden;
 		background: var(--color-background);
-		min-height: clamp(32rem, 70vh, 45rem);
+		min-height: clamp(34rem, 73vh, 47.5rem);
 		display: flex;
 		align-items: center;
 	}
@@ -716,6 +718,12 @@ const consumerCodeLines = [
 		user-select: none;
 	}
 
+	.hero-stage {
+		position: relative;
+		width: 100%;
+		height: 100%;
+	}
+
 	.hero-poster,
 	.hero-video {
 		position: absolute;
@@ -725,6 +733,41 @@ const consumerCodeLines = [
 		object-fit: cover;
 		object-position: center;
 		display: block;
+	}
+
+	@media (min-width: 48rem) {
+		.hero-poster,
+		.hero-video {
+			object-fit: contain;
+		}
+	}
+
+	@supports (container-type: size) {
+		@media (min-width: 48rem) {
+			.hero-media {
+				container-type: size;
+				display: grid;
+				place-items: center;
+			}
+
+			.hero-stage {
+				width: min(100cqw, calc(100cqh * 1600 / 760));
+				height: min(100cqh, calc(100cqw * 760 / 1600));
+				-webkit-mask-image:
+					linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
+					linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+				mask-image:
+					linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
+					linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+				-webkit-mask-composite: source-in;
+				mask-composite: intersect;
+			}
+
+			.hero-poster,
+			.hero-video {
+				object-fit: cover;
+			}
+		}
 	}
 
 	.hero-poster--light {
@@ -755,17 +798,17 @@ const consumerCodeLines = [
 		pointer-events: none;
 		background:
 			radial-gradient(
-				ellipse 44% 42% at 50% 49%,
+				ellipse min(31rem, 82vw) min(10.5rem, 34%) at 50% 49%,
 				color-mix(in srgb, var(--color-background) 88%, transparent) 0%,
-				color-mix(in srgb, var(--color-background) 62%, transparent) 48%,
-				color-mix(in srgb, var(--color-background) 12%, transparent) 80%,
+				color-mix(in srgb, var(--color-background) 60%, transparent) 50%,
+				color-mix(in srgb, var(--color-background) 12%, transparent) 82%,
 				transparent 100%
 			),
 			linear-gradient(
 				to bottom,
-				color-mix(in srgb, var(--color-background) 42%, transparent) 0%,
-				transparent 9%,
-				transparent 88%,
+				color-mix(in srgb, var(--color-background) 22%, transparent) 0%,
+				transparent 5%,
+				transparent 93%,
 				var(--color-surface-low) 100%
 			);
 	}
