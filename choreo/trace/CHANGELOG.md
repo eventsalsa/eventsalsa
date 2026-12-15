@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.1...choreo/trace/v0.0.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **choreo/spec:** preserve fmt comments/projection props and verify dual-mode commands ([#137](https://github.com/eventsalsa/eventsalsa/issues/137)) ([903865b](https://github.com/eventsalsa/eventsalsa/commit/903865b0747f2bcd5b6719f751b4912b317d266e))
+
 ## 0.0.1 (2026-12-14)
 
 

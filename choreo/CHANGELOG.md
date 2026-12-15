@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.6...choreo/v0.0.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **choreo/spec:** preserve fmt comments/projection props and verify dual-mode commands ([#137](https://github.com/eventsalsa/eventsalsa/issues/137)) ([903865b](https://github.com/eventsalsa/eventsalsa/commit/903865b0747f2bcd5b6719f751b4912b317d266e))
+* **choreo/viewer:** use pink sticky palette for Reactors ([#139](https://github.com/eventsalsa/eventsalsa/issues/139)) ([86bd902](https://github.com/eventsalsa/eventsalsa/commit/86bd902e1c3663ef537f2a3716353f236fd14593))
+* **choreo/zed:** sync grammar rev to 4aef976 and enforce editor checks in CI ([#136](https://github.com/eventsalsa/eventsalsa/issues/136)) ([5e0aef1](https://github.com/eventsalsa/eventsalsa/commit/5e0aef1d26e53e023ba5afedc35a89715acee8cd))
+
 ## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.5...choreo/v0.0.6) (2026-12-14)
 
 
