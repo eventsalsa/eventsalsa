@@ -42,7 +42,7 @@ Base rules cover dependency-driven vertical slicing, Clean Architecture (enforce
   - `ai-factory`: `choreo`, `consumer`, `encryption`, `event-sourcing`, `github-ci`, `go-arch-lint`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
   - Components: `postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`
-  - Ecosystem, PR, DI & CI: `fx` *(opt-in via `-addons fx`)*, `pr-workflows` *(opt-in via `-addons pr-workflows`)*, `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`
+  - Ecosystem, Discovery, PR, DI & CI: `fx` *(opt-in via `-addons fx`)*, `pr-workflows` *(opt-in via `-addons pr-workflows`)*, `storming` *(opt-in via `-addons storming`)*, `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`
 
 ## Enforced Event Schema Rules (`forge check-events`)
 
