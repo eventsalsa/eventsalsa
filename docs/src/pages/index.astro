@@ -213,33 +213,55 @@ const consumerCodeLines = [
 		<section class="hero-band">
 			<div class="hero-media" aria-hidden="true">
 				<div class="hero-stage">
-					<img
-						class="hero-poster hero-poster--dark"
-						src={`${baseUrl}media/hero-workflow-dark.webp`}
-						alt=""
-						width="2560"
-						height="1216"
-						fetchpriority="high"
-						decoding="async"
-					/>
-					<img
-						class="hero-poster hero-poster--light"
-						src={`${baseUrl}media/hero-workflow-light.webp`}
-						alt=""
-						width="2560"
-						height="1216"
-						fetchpriority="high"
-						decoding="async"
-					/>
+					<picture class="hero-picture hero-picture--dark">
+						<source
+							media="(max-width: 47.999rem), (max-width: 63.999rem) and (orientation: portrait)"
+							srcset={`${baseUrl}media/hero-workflow-mobile-dark.webp`}
+							width="1080"
+							height="1680"
+						/>
+						<img
+							class="hero-poster hero-poster--dark"
+							src={`${baseUrl}media/hero-workflow-dark.webp`}
+							alt=""
+							width="2560"
+							height="1216"
+							fetchpriority="high"
+							decoding="async"
+						/>
+					</picture>
+					<picture class="hero-picture hero-picture--light">
+						<source
+							media="(max-width: 47.999rem), (max-width: 63.999rem) and (orientation: portrait)"
+							srcset={`${baseUrl}media/hero-workflow-mobile-light.webp`}
+							width="1080"
+							height="1680"
+						/>
+						<img
+							class="hero-poster hero-poster--light"
+							src={`${baseUrl}media/hero-workflow-light.webp`}
+							alt=""
+							width="2560"
+							height="1216"
+							fetchpriority="high"
+							decoding="async"
+						/>
+					</picture>
 					<video
 						class="hero-video"
 						data-hero-video
-						data-src-dark-webm={`${baseUrl}media/hero-workflow-dark.webm`}
-						data-src-dark-mp4={`${baseUrl}media/hero-workflow-dark.mp4`}
-						data-src-light-webm={`${baseUrl}media/hero-workflow-light.webm`}
-						data-src-light-mp4={`${baseUrl}media/hero-workflow-light.mp4`}
-						data-poster-dark={`${baseUrl}media/hero-workflow-dark.webp`}
-						data-poster-light={`${baseUrl}media/hero-workflow-light.webp`}
+						data-src-wide-dark-webm={`${baseUrl}media/hero-workflow-dark.webm`}
+						data-src-wide-dark-mp4={`${baseUrl}media/hero-workflow-dark.mp4`}
+						data-src-wide-light-webm={`${baseUrl}media/hero-workflow-light.webm`}
+						data-src-wide-light-mp4={`${baseUrl}media/hero-workflow-light.mp4`}
+						data-poster-wide-dark={`${baseUrl}media/hero-workflow-dark.webp`}
+						data-poster-wide-light={`${baseUrl}media/hero-workflow-light.webp`}
+						data-src-mobile-dark-webm={`${baseUrl}media/hero-workflow-mobile-dark.webm`}
+						data-src-mobile-dark-mp4={`${baseUrl}media/hero-workflow-mobile-dark.mp4`}
+						data-src-mobile-light-webm={`${baseUrl}media/hero-workflow-mobile-light.webm`}
+						data-src-mobile-light-mp4={`${baseUrl}media/hero-workflow-mobile-light.mp4`}
+						data-poster-mobile-dark={`${baseUrl}media/hero-workflow-mobile-dark.webp`}
+						data-poster-mobile-light={`${baseUrl}media/hero-workflow-mobile-light.webp`}
 						width="2560"
 						height="1216"
 						muted
@@ -466,11 +488,48 @@ const consumerCodeLines = [
 	if (!video || !toggle || !icon) return;
 
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+	const portraitQuery = window.matchMedia(
+		'(max-width: 47.999rem), (max-width: 63.999rem) and (orientation: portrait)'
+	);
 	let userPaused = reducedMotion.matches;
-	let activeTheme = '';
+	let activeKey = '';
 
-	const resolveTheme = () =>
-		document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+	const sources = {
+		'wide-dark': {
+			webm: video.dataset.srcWideDarkWebm,
+			mp4: video.dataset.srcWideDarkMp4,
+			poster: video.dataset.posterWideDark,
+			width: 2560,
+			height: 1216,
+		},
+		'wide-light': {
+			webm: video.dataset.srcWideLightWebm,
+			mp4: video.dataset.srcWideLightMp4,
+			poster: video.dataset.posterWideLight,
+			width: 2560,
+			height: 1216,
+		},
+		'mobile-dark': {
+			webm: video.dataset.srcMobileDarkWebm,
+			mp4: video.dataset.srcMobileDarkMp4,
+			poster: video.dataset.posterMobileDark,
+			width: 1080,
+			height: 1680,
+		},
+		'mobile-light': {
+			webm: video.dataset.srcMobileLightWebm,
+			mp4: video.dataset.srcMobileLightMp4,
+			poster: video.dataset.posterMobileLight,
+			width: 1080,
+			height: 1680,
+		},
+	};
+
+	const resolveVariantKey = () => {
+		const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+		const layout = portraitQuery.matches ? 'mobile' : 'wide';
+		return `${layout}-${theme}`;
+	};
 
 	const updateToggleUi = () => {
 		const paused = userPaused || video.paused;
@@ -480,26 +539,25 @@ const consumerCodeLines = [
 		icon.textContent = paused ? 'play_arrow' : 'pause';
 	};
 
-	const loadThemeSources = (theme, shouldPlay) => {
-		if (theme === activeTheme) return;
-		activeTheme = theme;
+	const loadVariantSources = (key, shouldPlay) => {
+		const cfg = sources[key];
+		if (!cfg || key === activeKey) return;
+		activeKey = key;
 		video.classList.remove('is-ready');
-
-		const webmSrc = theme === 'light' ? video.dataset.srcLightWebm : video.dataset.srcDarkWebm;
-		const mp4Src = theme === 'light' ? video.dataset.srcLightMp4 : video.dataset.srcDarkMp4;
-		const poster = theme === 'light' ? video.dataset.posterLight : video.dataset.posterDark;
-		if (poster) video.poster = poster;
+		video.width = cfg.width;
+		video.height = cfg.height;
+		if (cfg.poster) video.poster = cfg.poster;
 
 		video.replaceChildren();
-		if (webmSrc) {
+		if (cfg.webm) {
 			const sWebm = document.createElement('source');
-			sWebm.src = webmSrc;
+			sWebm.src = cfg.webm;
 			sWebm.type = 'video/webm';
 			video.appendChild(sWebm);
 		}
-		if (mp4Src) {
+		if (cfg.mp4) {
 			const sMp4 = document.createElement('source');
-			sMp4.src = mp4Src;
+			sMp4.src = cfg.mp4;
 			sMp4.type = 'video/mp4';
 			video.appendChild(sMp4);
 		}
@@ -508,6 +566,19 @@ const consumerCodeLines = [
 			const p = video.play();
 			if (p && typeof p.catch === 'function') p.catch(() => updateToggleUi());
 		}
+	};
+
+	const syncVariant = () => {
+		const nextKey = resolveVariantKey();
+		if (nextKey === activeKey) return;
+		if (userPaused) {
+			activeKey = '';
+			video.classList.remove('is-ready');
+			const cfg = sources[nextKey];
+			if (cfg?.poster) video.poster = cfg.poster;
+			return;
+		}
+		loadVariantSources(nextKey, true);
 	};
 
 	video.addEventListener('playing', () => {
@@ -522,8 +593,8 @@ const consumerCodeLines = [
 	toggle.addEventListener('click', () => {
 		if (video.paused) {
 			userPaused = false;
-			if (!activeTheme) {
-				loadThemeSources(resolveTheme(), true);
+			if (!activeKey) {
+				loadVariantSources(resolveVariantKey(), true);
 			} else {
 				const p = video.play();
 				if (p && typeof p.catch === 'function') p.catch(() => updateToggleUi());
@@ -536,22 +607,12 @@ const consumerCodeLines = [
 		updateToggleUi();
 	});
 
-	const observer = new MutationObserver(() => {
-		const nextTheme = resolveTheme();
-		if (nextTheme === activeTheme) return;
-		if (userPaused) {
-			activeTheme = '';
-			video.classList.remove('is-ready');
-			const poster = nextTheme === 'light' ? video.dataset.posterLight : video.dataset.posterDark;
-			if (poster) video.poster = poster;
-			return;
-		}
-		loadThemeSources(nextTheme, true);
-	});
+	const observer = new MutationObserver(syncVariant);
 	observer.observe(document.documentElement, {
 		attributes: true,
 		attributeFilter: ['data-theme'],
 	});
+	portraitQuery.addEventListener('change', syncVariant);
 
 	reducedMotion.addEventListener('change', (e) => {
 		if (e.matches) {
@@ -560,13 +621,13 @@ const consumerCodeLines = [
 			video.classList.remove('is-ready');
 		} else {
 			userPaused = false;
-			loadThemeSources(resolveTheme(), true);
+			loadVariantSources(resolveVariantKey(), true);
 		}
 		updateToggleUi();
 	});
 
 	if (!userPaused) {
-		loadThemeSources(resolveTheme(), true);
+		loadVariantSources(resolveVariantKey(), true);
 	}
 	updateToggleUi();
 })();
@@ -724,61 +785,64 @@ const consumerCodeLines = [
 		height: 100%;
 	}
 
+	.hero-picture,
 	.hero-poster,
 	.hero-video {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		object-fit: cover;
-		object-position: center;
 		display: block;
 	}
 
-	@media (min-width: 48rem) {
-		.hero-poster,
-		.hero-video {
-			object-fit: contain;
-		}
+	.hero-poster,
+	.hero-video {
+		object-fit: contain;
+		object-position: center;
 	}
 
 	@supports (container-type: size) {
-		@media (min-width: 48rem) {
-			.hero-media {
-				container-type: size;
-				display: grid;
-				place-items: center;
-			}
+		.hero-media {
+			container-type: size;
+			display: grid;
+			place-items: center;
+		}
 
+		.hero-stage {
+			width: min(100cqw, calc(100cqh * 1600 / 760));
+			height: min(100cqh, calc(100cqw * 760 / 1600));
+			-webkit-mask-image:
+				linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
+				linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+			mask-image:
+				linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
+				linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+			-webkit-mask-composite: source-in;
+			mask-composite: intersect;
+		}
+
+		.hero-poster,
+		.hero-video {
+			object-fit: cover;
+		}
+
+		@media (max-width: 47.999rem), (max-width: 63.999rem) and (orientation: portrait) {
 			.hero-stage {
-				width: min(100cqw, calc(100cqh * 1600 / 760));
-				height: min(100cqh, calc(100cqw * 760 / 1600));
-				-webkit-mask-image:
-					linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
-					linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
-				mask-image:
-					linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
-					linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
-				-webkit-mask-composite: source-in;
-				mask-composite: intersect;
-			}
-
-			.hero-poster,
-			.hero-video {
-				object-fit: cover;
+				width: min(100cqw, calc(100cqh * 720 / 1120));
+				height: min(100cqh, calc(100cqw * 1120 / 720));
 			}
 		}
 	}
 
-	.hero-poster--light {
+	.hero-picture--light {
 		display: none;
 	}
 
-	:global(:root[data-theme='light']) .hero-poster--dark {
+	:global(:root[data-theme='light']) .hero-picture--dark {
 		display: none;
 	}
 
-	:global(:root[data-theme='light']) .hero-poster--light {
+	:global(:root[data-theme='light']) .hero-picture--light {
 		display: block;
 	}
 
@@ -811,6 +875,30 @@ const consumerCodeLines = [
 				transparent 93%,
 				var(--color-surface-low) 100%
 			);
+	}
+
+	@media (max-width: 47.999rem), (max-width: 63.999rem) and (orientation: portrait) {
+		.hero-band {
+			min-height: clamp(35rem, 80svh, 45rem);
+		}
+
+		.hero-scrim {
+			background:
+				radial-gradient(
+					ellipse 92% 28% at 50% 49%,
+					color-mix(in srgb, var(--color-background) 86%, transparent) 0%,
+					color-mix(in srgb, var(--color-background) 58%, transparent) 54%,
+					color-mix(in srgb, var(--color-background) 10%, transparent) 86%,
+					transparent 100%
+				),
+				linear-gradient(
+					to bottom,
+					color-mix(in srgb, var(--color-background) 20%, transparent) 0%,
+					transparent 4%,
+					transparent 94%,
+					var(--color-surface-low) 100%
+				);
+		}
 	}
 
 	.hero-motion-toggle {
@@ -1387,12 +1475,21 @@ const consumerCodeLines = [
 		}
 
 		.hero-band {
-			min-height: 29rem;
+			min-height: clamp(34rem, 78svh, 44rem);
 		}
 
 		.hero-section {
-			padding-top: 4.5rem;
-			padding-bottom: 4rem;
+			padding-top: 3.5rem;
+			padding-bottom: 3.5rem;
+		}
+
+		.hero-actions {
+			gap: 0.7rem;
+			margin-top: 1.4rem;
+		}
+
+		.hero-actions .button {
+			padding: 0.82rem 1.05rem;
 		}
 
 		.hero-motion-toggle {
