@@ -116,7 +116,6 @@ type ContextDecl struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
-	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Name        string
 	NameSpan    Span
@@ -246,6 +245,14 @@ type ReactionDecl struct {
 	Span         Span
 }
 
+// PolicyEventRule subscribes a policy directly to a local domain event in the same bounded context.
+type PolicyEventRule struct {
+	Dispatches     []IdentRef
+	Event          IdentRef
+	DispatchesSpan Span
+	Span           Span
+}
+
 // PolicyContractRule subscribes a policy to an external integration contract via an inbound ACL.
 type PolicyContractRule struct {
 	Dispatches     []IdentRef
@@ -258,35 +265,13 @@ type PolicyContractRule struct {
 // PolicyDecl declares an automated domain reaction policy dispatching follow-up commands.
 type PolicyDecl struct {
 	Dispatches     []IdentRef
+	EventRules     []PolicyEventRule
 	ContractRules  []PolicyContractRule
 	Context        string
 	Name           string
 	NameSpan       Span
 	DispatchesSpan Span
 	Span           Span
-}
-
-// ReactorRuleDecl binds outbound contract publishing, policy triggers, or follow-up commands
-// performed asynchronously by a Reactor when an internal domain event is observed.
-type ReactorRuleDecl struct {
-	Publishes      []PublishRule
-	Triggers       []IdentRef
-	Dispatches     []IdentRef
-	Projects       []IdentRef
-	Event          IdentRef
-	ProjectsSpan   Span
-	TriggersSpan   Span
-	DispatchesSpan Span
-	Span           Span
-}
-
-// ReactorDecl declares an asynchronous side-effecting event reactor.
-type ReactorDecl struct {
-	Rules    []ReactorRuleDecl
-	Context  string
-	Name     string
-	NameSpan Span
-	Span     Span
 }
 
 // ScenarioFlow asserts an expected command-rooted trace and its reached outcomes.
@@ -319,7 +304,6 @@ type MergedContext struct {
 	Events      []*EventDecl
 	Commands    []*CommandDecl
 	Reactions   []*ReactionDecl
-	Reactors    []*ReactorDecl
 	Policies    []*PolicyDecl
 	Spans       []Span
 	NameSpans   []Span

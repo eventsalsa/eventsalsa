@@ -76,20 +76,20 @@ context ordering {
     emits FulfillmentRequested
   }
 
-  reactor ordering_event_relay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-    }
-    on OrderConfirmed {
-      publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
-      triggers FulfillmentPolicy
-    }
-    on OrderCanceled {
-      publishes ordering.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
-    }
-    on FulfillmentRequested {
-      publishes ordering.integration.fulfillment_requested.v1 via "FulfillmentRequested Outbound ACL"
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+
+  on OrderConfirmed {
+    publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
+  }
+
+  on OrderCanceled {
+    publishes ordering.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
+  }
+
+  on FulfillmentRequested {
+    publishes ordering.integration.fulfillment_requested.v1 via "FulfillmentRequested Outbound ACL"
   }
 
   policy PaymentPolicy {
@@ -102,6 +102,8 @@ context ordering {
   }
 
   policy FulfillmentPolicy {
-    dispatches RequestFulfillment
+    on OrderConfirmed {
+      dispatches RequestFulfillment
+    }
   }
 }

@@ -10,7 +10,6 @@
   "context"
   "aggregate"
   "projection"
-  "reactor"
   "contract"
   "event"
   "command"
@@ -72,8 +71,6 @@
 (event_declaration name: (identifier) @type)
 (command_declaration name: (identifier) @function)
 (policy_declaration name: (identifier) @type)
-(reactor_declaration name: (identifier) @type)
-(reactor_rule event: (identifier) @type)
 (reaction_declaration event: (identifier) @type)
 (field_declaration name: (identifier) @property)
 (field_declaration type: (identifier) @type.builtin)

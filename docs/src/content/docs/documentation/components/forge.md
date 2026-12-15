@@ -32,7 +32,7 @@ When you pair `forge` (especially the `ai-factory` pack or `choreo` + `event-sou
 
 </div>
 
-1. **Spec & Rules (`choreo fmt` / `choreo lint` + `forge init`):** Define the **input specification** in `.choreo`—modeling actors, bounded contexts, commands, rejections, frozen event versions, projections, reactors, policies, and business scenarios—while `forge` pins the shared architectural rules in `.rules`, `.agents/`, `CLAUDE.md`, `.cursor/rules/`, and `AGENTS.md`.
+1. **Spec & Rules (`choreo fmt` / `choreo lint` + `forge init`):** Define the **input specification** in `.choreo`—modeling actors, bounded contexts, commands, rejections, frozen event versions, projections, policies, and business scenarios—while `forge` pins the shared architectural rules in `.rules`, `.agents/`, `CLAUDE.md`, `.cursor/rules/`, and `AGENTS.md`.
 2. **Pure Domain (`Decider[S, E]` & `spectest`):** Implement `Initial`, `Evolve`, and `Decide` inside your domain package (for example `internal/<module>/domain/` or `internal/component/<ctx>/domain/`) with zero database, broker, or serialization imports, proving invariants in microseconds with deterministic `spectest` cases.
 3. **Infra & architecture/event gates (`go-arch-lint check` & `forge check-events`):** Wire PostgreSQL adapters (`store`, `snapshot`, `consumer`, `cqrs/persistence/postgres`), Watermill relays/subscribers, thin `http/`/`grpc/` edges, and `bootstrap/` DI (optionally with Uber `fx`), enforce descriptive per-context boundaries in `.go-arch-lint.yml` with `go-arch-lint check` so bounded contexts cannot cross-import each other, and run `forge check-events -dir .` (with automatic `eventmap-gen` usage sniffing or strict `-discovery eventmap-gen`) to verify `EVENT001`–`EVENT004` plus `EVENT005` lightweight `.choreo` event parity.
 4. **Live Verification (`choreo verify` & `choreo diff`):** Exercise the running application through authenticated public entrypoints in `integration_test/` with `choreo/trace`, export `CHOREO_TRACE_OUT`, use `.choreo` as the **output conformance oracle** (`choreo verify`) proving live traces satisfy every declared flow and scenario, and feed behavioral diffs and `v1 -> v2` schema evolution cleanly into PR review.
@@ -183,13 +183,17 @@ context ordering {
     emits OrderPlaced
   }
 
-  reactor ordering_event_relay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+
+  on OrderConfirmed {
+    publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
+  }
+
+  policy FulfillmentPolicy {
     on OrderConfirmed {
-      publishes ordering.integration.order_confirmed.v1 via "OrderConfirmed Outbound ACL"
-      triggers FulfillmentPolicy
+      dispatches RequestFulfillment
     }
   }
 
@@ -630,7 +634,7 @@ Pick the smallest pack that matches your architecture so your AI assistant keeps
 | `consumer` | `eventsalsa-consumer` | [Consumer](../consumer/): `TxProjection` / `DetachedProjection` (`WithStartFromBeginning`) vs `Reactor` (`WithStartFromHead`, `WaitReady`), `failure.Retryable`/`Permanent` + DLQ (`WithFailurePolicy`, `WithPoisonHandler`), `pgxpool` sizing (`>= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`), PgBouncer leases (`LeaderStrategyLease` + `DispatcherStrategyPoll`), and `idle_in_transaction_session_timeout` |
 | `watermill` | `eventsalsa-watermill` | Outbox-free `consumer.Reactor` relays under Event Sourcing vs `watermill-sql/v4` `TxFromPgx` outboxes, shared `Router` with `PoisonQueueWithFilter` skipping `command.IsRejected(err)`, topic-per-event `public/events` contracts, and `ContextWithEventCausation` / `cqrs.WithObservability` causation propagation |
 | `encryption` | `eventsalsa-encryption` | [Encryption](../encryption/): schema creation prior to `encryption/postgres/migrations`, `Envelope.OpenSession` (`defer session.Close()`), `KeyScope` AAD, KMS (`kek/awskms`, `kek/gcpkms`), pre-upcast `pe.EventVersion` decryption, keyed HMAC blind indexes (no cleartext PII projections), and `DestroyKeys` / `RotateKey` / `RewrapKeys` |
-| `choreo` | `eventsalsa-choreo` | [Choreography](../choreo/): 4-step `.choreo` loop (non-generative Step 1 input spec + `EVENT005` / Step 4 `choreo verify` oracle, deliberately omitting runtime predicates, nested structs, and transport/SQL details), context-scoped multi-file layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `projection` vs `reactor` (`CHOREO004`/`CHOREO104`), `crypto_shred` (`CHOREO101`), `public by <Actor>` modeling, and test-only `choreo/trace` wiring (keep `choreo` inside `*_test.go`, passing raw `*storepostgres.Store` to `consumer.New`) |
+| `choreo` | `eventsalsa-choreo` | [Choreography](../choreo/): 4-step `.choreo` loop (non-generative Step 1 input spec + `EVENT005` / Step 4 `choreo verify` oracle, deliberately omitting runtime predicates, nested structs, and transport/SQL details), context-scoped multi-file layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `projection` vs `policy`/`on` (`CHOREO004`/`CHOREO104`), `crypto_shred` (`CHOREO101`), `public by <Actor>` modeling, and test-only `choreo/trace` wiring (keep `choreo` inside `*_test.go`, passing raw `*storepostgres.Store` to `consumer.New` and `WithReactorAsRelay()` on relay reactors) |
 | `fx` | `eventsalsa-fx` | Uber `fx` (`go.uber.org/fx`) DI wiring: transport-free `bootstrap/fx/` modules (compose `http/`/`grpc/` in `cmd/`), avoid rigid `fx.Private` locks on wrappable runtime bindings, extensible inner command middleware value groups (`group:"..."` via `fx.ParamTags`/`fx.ResultTags`) between `ObservabilityMiddleware` and `RetryMiddleware`, and concrete `*storepostgres.Store` (`consumer.New`) alongside `store.EventStore` (`fx.Annotate` + `fx.Decorate`) so `choreo/trace` stays test-only |
 | `pr-workflows` | `eventsalsa-pr-workflows` | *(Opt-in via `-addons pr-workflows`)* Fitting `eventsalsa` choreography into existing PR workflows without creating separate choreography-only PRs: skip unrelated PRs, export `CHOREO_TRACE_OUT` on base/head runs, run `choreo diff` + `choreo check` outside committed `*_test.go`, capture & inspect `>= 1440x900` headless browser screenshots of `choreography-diff.html`, and append `### Choreography Diff` (`![Choreography Diff](<url>)` + `choreography-diff.md`) inside your normal PR description without committing `.png`/`.html`/diff `.json` dumps |
 | `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson` (`UseProtoNames: true, EmitUnpopulated: true`), `buf lint` / `buf breaking`, and `gosec -exclude-generated` |

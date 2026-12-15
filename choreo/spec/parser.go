@@ -282,10 +282,6 @@ func (p *parser) parseContextBehavioralMember(ctx *ContextDecl) {
 		if rx := p.parseReaction(ctx.Name); rx != nil {
 			ctx.Reactions = append(ctx.Reactions, rx)
 		}
-	case "reactor":
-		if r := p.parseReactor(ctx.Name); r != nil {
-			ctx.Reactors = append(ctx.Reactors, r)
-		}
 	case "policy":
 		if pol := p.parsePolicy(ctx.Name); pol != nil {
 			ctx.Policies = append(ctx.Policies, pol)
@@ -895,8 +891,13 @@ func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
 				pol.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
 			}
 		case tok.kind == tokIdent && tok.lexeme == "on":
-			if cr, ok := p.parsePolicyContractRule(); ok {
-				pol.ContractRules = append(pol.ContractRules, cr)
+			onTok := p.advance()
+			if p.peek().kind == tokIdent && p.peek().lexeme == "contract" {
+				if cr, ok := p.parsePolicyContractRule(onTok.span.Start); ok {
+					pol.ContractRules = append(pol.ContractRules, cr)
+				}
+			} else if er, ok := p.parsePolicyEventRule(onTok.span.Start); ok {
+				pol.EventRules = append(pol.EventRules, er)
 			}
 		default:
 			p.errorAt(tok.span, "unexpected statement %q inside policy %q", tok.lexeme, pol.Name)
@@ -909,115 +910,24 @@ func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
 	return pol
 }
 
-func (p *parser) parseReactor(ctxName string) *ReactorDecl {
-	startTok := p.advance() // "reactor"
-	nameTok, ok := p.expectIdent("reactor name")
-	if !ok {
-		p.syncInBlock()
-		return nil
-	}
-	r := &ReactorDecl{
-		Context:  ctxName,
-		Name:     nameTok.lexeme,
-		NameSpan: nameTok.span,
-	}
-	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
-		p.syncInBlock()
-		return nil
-	}
-	for !p.atEnd() {
-		prev := p.pos
-		p.skipSemi()
-		if p.peek().kind == tokRBrace {
-			endTok := p.advance()
-			r.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
-			return r
-		}
-		tok := p.peek()
-		switch {
-		case tok.kind == tokIdent && tok.lexeme == "on":
-			if rule, ok := p.parseReactorRule(r.Name); ok {
-				r.Rules = append(r.Rules, rule)
-			}
-		default:
-			p.errorAt(tok.span, "unexpected statement %q inside reactor %q", tok.lexeme, r.Name)
-			p.advance()
-		}
-		p.ensureProgress(prev)
-	}
-	p.errorAt(p.peek().span, "unterminated reactor %q", r.Name)
-	r.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
-	return r
-}
-
-func (p *parser) parseReactorRule(reactorName string) (ReactorRuleDecl, bool) {
-	startTok := p.advance() // "on"
+func (p *parser) parsePolicyEventRule(startPos Position) (PolicyEventRule, bool) {
 	evTok, ok := p.expectIdent("event name")
 	if !ok {
 		p.syncInBlock()
-		return ReactorRuleDecl{}, false
+		return PolicyEventRule{}, false
 	}
-	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
-		p.syncInBlock()
-		return ReactorRuleDecl{}, false
-	}
-	rule := ReactorRuleDecl{
+	rule := PolicyEventRule{
 		Event: IdentRef{Name: evTok.lexeme, Span: evTok.span},
 	}
-	for !p.atEnd() {
-		prev := p.pos
-		p.skipSemi()
-		if p.peek().kind == tokRBrace {
-			endTok := p.advance()
-			rule.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
-			return rule, true
-		}
-		p.parseReactorRuleStmt(reactorName, &rule)
-		p.ensureProgress(prev)
+	span, ok := p.parsePolicyRuleDispatches("event subscription rule", &rule.Dispatches, &rule.DispatchesSpan, startPos)
+	if !ok {
+		return PolicyEventRule{}, false
 	}
-	p.errorAt(p.peek().span, "unterminated on block inside reactor %q", reactorName)
-	rule.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
+	rule.Span = span
 	return rule, true
 }
 
-func (p *parser) parseReactorRuleStmt(reactorName string, rule *ReactorRuleDecl) {
-	tok := p.peek()
-	switch {
-	case tok.kind == tokIdent && tok.lexeme == "publishes":
-		p.advance()
-		if pub, ok := p.parsePublishRule(); ok {
-			pub.Span.Start = tok.span.Start
-			rule.Publishes = append(rule.Publishes, pub)
-		}
-	case tok.kind == tokIdent && tok.lexeme == "triggers":
-		p.advance()
-		refs := p.parseIdentList()
-		rule.Triggers = append(rule.Triggers, refs...)
-		if rule.TriggersSpan.Start.Line == 0 {
-			rule.TriggersSpan = spanWithIdentList(p.file, tok.span, refs)
-		}
-	case tok.kind == tokIdent && tok.lexeme == "dispatches":
-		p.advance()
-		refs := p.parseIdentList()
-		rule.Dispatches = append(rule.Dispatches, refs...)
-		if rule.DispatchesSpan.Start.Line == 0 {
-			rule.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
-		}
-	case tok.kind == tokIdent && tok.lexeme == "projects":
-		p.advance()
-		refs := p.parseIdentList()
-		rule.Projects = append(rule.Projects, refs...)
-		if rule.ProjectsSpan.Start.Line == 0 {
-			rule.ProjectsSpan = spanWithIdentList(p.file, tok.span, refs)
-		}
-	default:
-		p.errorAt(tok.span, "unexpected statement %q inside reactor %q rule", tok.lexeme, reactorName)
-		p.advance()
-	}
-}
-
-func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {
-	startTok := p.advance() // "on"
+func (p *parser) parsePolicyContractRule(startPos Position) (PolicyContractRule, bool) {
 	if !p.expectKeyword("contract") {
 		p.syncInBlock()
 		return PolicyContractRule{}, false
@@ -1032,38 +942,46 @@ func (p *parser) parsePolicyContractRule() (PolicyContractRule, bool) {
 	}
 	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
 		p.advance()
-		if aclTok, ok := p.expectString("inbound ACL name"); ok {
+		if aclTok, aclOK := p.expectString("inbound ACL name"); aclOK {
 			rule.ViaACL = aclTok.literal
 		}
 	}
-	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+	span, ok := p.parsePolicyRuleDispatches("contract subscription rule", &rule.Dispatches, &rule.DispatchesSpan, startPos)
+	if !ok {
 		return PolicyContractRule{}, false
+	}
+	rule.Span = span
+	return rule, true
+}
+
+func (p *parser) parsePolicyRuleDispatches(kindDesc string, dispatches *[]IdentRef, dispatchesSpan *Span, startPos Position) (Span, bool) {
+	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
+		p.syncInBlock()
+		return Span{}, false
 	}
 	for !p.atEnd() {
 		prev := p.pos
 		p.skipSemi()
 		if p.peek().kind == tokRBrace {
 			endTok := p.advance()
-			rule.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
-			return rule, true
+			return Span{File: p.file, Start: startPos, End: endTok.span.End}, true
 		}
 		if p.peek().kind == tokIdent && p.peek().lexeme == "dispatches" {
 			dispTok := p.advance()
 			refs := p.parseIdentList()
-			rule.Dispatches = append(rule.Dispatches, refs...)
-			if rule.DispatchesSpan.Start.Line == 0 {
-				rule.DispatchesSpan = spanWithIdentList(p.file, dispTok.span, refs)
+			*dispatches = append(*dispatches, refs...)
+			if dispatchesSpan.Start.Line == 0 {
+				*dispatchesSpan = spanWithIdentList(p.file, dispTok.span, refs)
 			}
 		} else {
 			tok := p.peek()
-			p.errorAt(tok.span, "unexpected token %q in contract rule (expected dispatches)", tok.lexeme)
+			p.errorAt(tok.span, "unexpected token %q in %s (expected dispatches)", tok.lexeme, kindDesc)
 			p.advance()
 		}
 		p.ensureProgress(prev)
 	}
-	p.errorAt(p.peek().span, "unterminated contract subscription rule")
-	rule.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
-	return rule, true
+	p.errorAt(p.peek().span, "unterminated %s", kindDesc)
+	return Span{File: p.file, Start: startPos, End: p.peek().span.End}, true
 }
 
 func (p *parser) parseScenario() *ScenarioDecl {

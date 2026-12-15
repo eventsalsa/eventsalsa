@@ -179,7 +179,7 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 	w.line("context " + ctx.Name + " {")
 
 	total := len(ctx.Aggregates) + len(ctx.Projections) + len(ctx.Contracts) +
-		len(ctx.Events) + len(ctx.Commands) + len(ctx.Reactions) + len(ctx.Reactors) + len(ctx.Policies)
+		len(ctx.Events) + len(ctx.Commands) + len(ctx.Reactions) + len(ctx.Policies)
 	items := make([]formatItem, 0, total)
 	for _, agg := range ctx.Aggregates {
 		a := agg
@@ -204,10 +204,6 @@ func (w *formatter) formatContext(ctx *ContextDecl) {
 	for _, rx := range ctx.Reactions {
 		r := rx
 		items = append(items, formatItem{fn: func() { w.formatReaction(r) }, pos: r.Span.Start, order: len(items)})
-	}
-	for _, rct := range ctx.Reactors {
-		r := rct
-		items = append(items, formatItem{fn: func() { w.formatReactor(r) }, pos: r.Span.Start, order: len(items)})
 	}
 	for _, pol := range ctx.Policies {
 		p := pol
@@ -546,60 +542,10 @@ func (w *formatter) formatReaction(rx *ReactionDecl) {
 	w.line("  }")
 }
 
-func (w *formatter) formatReactor(rct *ReactorDecl) {
-	w.line("  reactor " + rct.Name + " {")
-	for i := range rct.Rules {
-		rule := &rct.Rules[i]
-		w.emitCommentsBeforePos(rule.Span.Start, "    ")
-		w.formatReactorRule(rule)
-	}
-	w.emitCommentsBeforePos(rct.Span.End, "    ")
-	w.line("  }")
-}
-
-func (w *formatter) formatReactorRule(rule *ReactorRuleDecl) {
-	w.line("    on " + rule.Event.Name + " {")
-
-	items := make([]formatItem, 0, 3+len(rule.Publishes))
-	if len(rule.Projects) > 0 {
-		items = append(items, formatItem{
-			fn:    func() { w.line("      projects " + joinIdentRefs(rule.Projects)) },
-			pos:   rule.ProjectsSpan.Start,
-			order: 0,
-		})
-	}
-	for j := range rule.Publishes {
-		pub := &rule.Publishes[j]
-		items = append(items, formatItem{
-			fn:    func() { w.formatPublishRule("      ", pub) },
-			pos:   pub.Span.Start,
-			order: 1 + j,
-		})
-	}
-	baseOrder := 1 + len(rule.Publishes)
-	if len(rule.Triggers) > 0 {
-		items = append(items, formatItem{
-			fn:    func() { w.line("      triggers " + joinIdentRefs(rule.Triggers)) },
-			pos:   rule.TriggersSpan.Start,
-			order: baseOrder,
-		})
-	}
-	if len(rule.Dispatches) > 0 {
-		items = append(items, formatItem{
-			fn:    func() { w.line("      dispatches " + joinIdentRefs(rule.Dispatches)) },
-			pos:   rule.DispatchesSpan.Start,
-			order: baseOrder + 1,
-		})
-	}
-
-	w.emitBlockItems(items, rule.Span.End, "      ")
-	w.line("    }")
-}
-
 func (w *formatter) formatPolicy(pol *PolicyDecl) {
 	w.line("  policy " + pol.Name + " {")
 
-	items := make([]formatItem, 0, 1+len(pol.ContractRules))
+	items := make([]formatItem, 0, 1+len(pol.EventRules)+len(pol.ContractRules))
 	if len(pol.Dispatches) > 0 {
 		items = append(items, formatItem{
 			fn:    func() { w.line("    dispatches " + joinIdentRefs(pol.Dispatches)) },
@@ -607,17 +553,30 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 			order: 0,
 		})
 	}
+	for i := range pol.EventRules {
+		rule := &pol.EventRules[i]
+		items = append(items, formatItem{
+			fn:    func() { w.formatPolicyEventRule(rule) },
+			pos:   rule.Span.Start,
+			order: 1 + i,
+		})
+	}
 	for i := range pol.ContractRules {
 		rule := &pol.ContractRules[i]
 		items = append(items, formatItem{
 			fn:    func() { w.formatPolicyContractRule(rule) },
 			pos:   rule.Span.Start,
-			order: 1 + i,
+			order: 1 + len(pol.EventRules) + i,
 		})
 	}
 
 	w.emitBlockItems(items, pol.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatPolicyEventRule(rule *PolicyEventRule) {
+	w.line("    on " + rule.Event.Name + " {")
+	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Span.End)
 }
 
 func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
@@ -626,11 +585,15 @@ func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
 		header += " via " + strconv.Quote(rule.ViaACL)
 	}
 	w.line(header + " {")
-	if len(rule.Dispatches) > 0 {
-		w.emitCommentsBeforePos(rule.DispatchesSpan.Start, "      ")
-		w.line("      dispatches " + joinIdentRefs(rule.Dispatches))
+	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Span.End)
+}
+
+func (w *formatter) formatPolicyRuleBody(dispatches []IdentRef, dispatchesSpan Span, endPos Position) {
+	if len(dispatches) > 0 {
+		w.emitCommentsBeforePos(dispatchesSpan.Start, "      ")
+		w.line("      dispatches " + joinIdentRefs(dispatches))
 	}
-	w.emitCommentsBeforePos(rule.Span.End, "      ")
+	w.emitCommentsBeforePos(endPos, "      ")
 	w.line("    }")
 }
 

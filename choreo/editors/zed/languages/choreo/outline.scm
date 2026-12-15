@@ -30,14 +30,6 @@
   "on" @context
   event: (identifier) @name) @item
 
-(reactor_declaration
-  "reactor" @context
-  name: (identifier) @name) @item
-
-(reactor_rule
-  "on" @context
-  event: (identifier) @name) @item
-
 (policy_declaration
   "policy" @context
   name: (identifier) @name) @item

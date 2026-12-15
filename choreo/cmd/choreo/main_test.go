@@ -108,7 +108,7 @@ func TestCLI_SpecFmtLintRenderDiffVerifyWorkflow(t *testing.T) {
 contract ordering.integration.order_placed.v1
 event OrderPlaced v1
 command PlaceOrder public{rejects "empty order";emits OrderPlaced}
-reactor OrderRelay{on OrderPlaced{publishes ordering.integration.order_placed.v1}}
+on OrderPlaced{publishes ordering.integration.order_placed.v1}
 }
 scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.OrderPlaced}}
 `

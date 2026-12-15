@@ -115,9 +115,6 @@ func (idx *symbolIndex) indexContext(mc *spec.MergedContext) {
 	for _, pol := range mc.Policies {
 		idx.addDef("policy:"+bc+"."+pol.Name, "policy", pol.Name, formatPolicyHover(bc, pol), pol.NameSpan)
 	}
-	for _, r := range mc.Reactors {
-		idx.addDef("reactor:"+bc+"."+r.Name, "reactor", r.Name, formatReactorHover(bc, r), r.NameSpan)
-	}
 
 	idx.indexContextReferences(mc)
 }
@@ -157,31 +154,20 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 			idx.addRef("policy:"+bc+"."+trig.Name, trig.Span)
 		}
 	}
-	idx.indexReactorAndPolicyReferences(bc, mc)
+	idx.indexPolicyReferences(bc, mc)
 }
 
-func (idx *symbolIndex) indexReactorAndPolicyReferences(bc string, mc *spec.MergedContext) {
-	for _, r := range mc.Reactors {
-		for ri := range r.Rules {
-			rule := &r.Rules[ri]
-			idx.addRef("event:"+bc+"."+rule.Event.Name, rule.Event.Span)
-			for _, pr := range rule.Projects {
-				idx.addRef("proj:"+bc+"."+pr.Name, pr.Span)
-			}
-			for pi := range rule.Publishes {
-				idx.addRef("contract:"+rule.Publishes[pi].Contract.ID, rule.Publishes[pi].Contract.Span)
-			}
-			for _, trig := range rule.Triggers {
-				idx.addRef("policy:"+bc+"."+trig.Name, trig.Span)
-			}
-			for _, d := range rule.Dispatches {
-				idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
-			}
-		}
-	}
+func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext) {
 	for _, pol := range mc.Policies {
 		for _, d := range pol.Dispatches {
 			idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
+		}
+		for i := range pol.EventRules {
+			er := &pol.EventRules[i]
+			idx.addRef("event:"+bc+"."+er.Event.Name, er.Event.Span)
+			for _, d := range er.Dispatches {
+				idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
+			}
 		}
 		for i := range pol.ContractRules {
 			cr := &pol.ContractRules[i]
@@ -300,7 +286,7 @@ func docSymbolsForFile(f *spec.File, src []byte) []DocumentSymbol {
 
 func contextChildrenSymbols(ctx *spec.ContextDecl, src []byte) []DocumentSymbol {
 	total := len(ctx.Aggregates) + len(ctx.Projections) + len(ctx.Contracts) +
-		len(ctx.Events) + len(ctx.Commands) + len(ctx.Reactors) + len(ctx.Policies)
+		len(ctx.Events) + len(ctx.Commands) + len(ctx.Policies)
 	children := make([]DocumentSymbol, 0, total)
 	for _, agg := range ctx.Aggregates {
 		children = append(children, DocumentSymbol{
@@ -360,15 +346,6 @@ func contextChildrenSymbols(ctx *spec.ContextDecl, src []byte) []DocumentSymbol 
 			SelectionRange: SpanToRange(src, pol.NameSpan),
 		})
 	}
-	for _, r := range ctx.Reactors {
-		children = append(children, DocumentSymbol{
-			Name:           r.Name,
-			Detail:         "reactor",
-			Kind:           symbolKindInterface,
-			Range:          SpanToRange(src, r.Span),
-			SelectionRange: SpanToRange(src, r.NameSpan),
-		})
-	}
 	return children
 }
 
@@ -399,19 +376,6 @@ func formatProjectionHover(bc string, pr *spec.ProjectionDecl) string {
 			events[i] = ev.Name
 		}
 		fmt.Fprintf(&b, "\n- Events: %s", strings.Join(events, ", "))
-	}
-	return b.String()
-}
-
-func formatReactorHover(bc string, r *spec.ReactorDecl) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "**reactor** %#q", bc+"."+r.Name)
-	if len(r.Rules) > 0 {
-		events := make([]string, len(r.Rules))
-		for i := range r.Rules {
-			events[i] = r.Rules[i].Event.Name
-		}
-		fmt.Fprintf(&b, "\n- Reacts on: %s", strings.Join(events, ", "))
 	}
 	return b.String()
 }
@@ -525,6 +489,13 @@ func formatActorHover(act *spec.ActorDecl, ws *spec.Workspace) string {
 func formatPolicyHover(bc string, pol *spec.PolicyDecl) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**policy** `%s.%s`", bc, pol.Name)
+	if len(pol.EventRules) > 0 {
+		events := make([]string, len(pol.EventRules))
+		for i := range pol.EventRules {
+			events[i] = pol.EventRules[i].Event.Name
+		}
+		fmt.Fprintf(&b, "\n- On events: %s", strings.Join(events, ", "))
+	}
 	if len(pol.ContractRules) > 0 {
 		contracts := make([]string, len(pol.ContractRules))
 		for i := range pol.ContractRules {

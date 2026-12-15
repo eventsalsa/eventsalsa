@@ -56,7 +56,6 @@ type wsIndex struct {
 	events     map[string]map[string][]*spec.EventDecl
 	eventVer   map[string]map[string]*spec.EventDecl
 	policies   map[string]map[string]*spec.PolicyDecl
-	reactors   map[string]map[string]*spec.ReactorDecl
 	contracts  map[string]*spec.ContractDecl
 	allEvents  map[string][]string
 	allCmds    map[string][]string
@@ -75,7 +74,6 @@ func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 		events:     make(map[string]map[string][]*spec.EventDecl),
 		eventVer:   make(map[string]map[string]*spec.EventDecl),
 		policies:   make(map[string]map[string]*spec.PolicyDecl),
-		reactors:   make(map[string]map[string]*spec.ReactorDecl),
 		contracts:  make(map[string]*spec.ContractDecl),
 		allEvents:  make(map[string][]string),
 		allCmds:    make(map[string][]string),
@@ -103,7 +101,6 @@ func indexMergedContext(idx *wsIndex, bc string, mc *spec.MergedContext) {
 	idx.events[bc] = make(map[string][]*spec.EventDecl)
 	idx.eventVer[bc] = make(map[string]*spec.EventDecl)
 	idx.policies[bc] = make(map[string]*spec.PolicyDecl)
-	idx.reactors[bc] = make(map[string]*spec.ReactorDecl)
 
 	for _, agg := range mc.Aggregates {
 		idx.aggs[bc][agg.Name] = agg
@@ -134,6 +131,11 @@ func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) 
 		for _, d := range pol.Dispatches {
 			idx.dispatched[bc+"."+d.Name] = true
 		}
+		for i := range pol.EventRules {
+			for _, d := range pol.EventRules[i].Dispatches {
+				idx.dispatched[bc+"."+d.Name] = true
+			}
+		}
 		for i := range pol.ContractRules {
 			for _, d := range pol.ContractRules[i].Dispatches {
 				idx.dispatched[bc+"."+d.Name] = true
@@ -143,18 +145,6 @@ func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) 
 	for _, rx := range mc.Reactions {
 		for i := range rx.Publishes {
 			idx.published[rx.Publishes[i].Contract.ID] = true
-		}
-	}
-	for _, r := range mc.Reactors {
-		idx.reactors[bc][r.Name] = r
-		for ri := range r.Rules {
-			rule := &r.Rules[ri]
-			for pi := range rule.Publishes {
-				idx.published[rule.Publishes[pi].Contract.ID] = true
-			}
-			for _, d := range rule.Dispatches {
-				idx.dispatched[bc+"."+d.Name] = true
-			}
 		}
 	}
 }
@@ -246,18 +236,10 @@ func (a *analyzer) checkContextDuplicates(mc *spec.MergedContext, seenContracts 
 		}
 		seenPol[pol.Name] = true
 	}
-	a.checkReactorAndContractDuplicates(mc, seenContracts)
+	a.checkContractDuplicates(mc, seenContracts)
 }
 
-func (a *analyzer) checkReactorAndContractDuplicates(mc *spec.MergedContext, seenContracts map[string]bool) {
-	seenRct := make(map[string]bool)
-	for _, r := range mc.Reactors {
-		if seenRct[r.Name] {
-			a.addDiag("CHOREO002", spec.SeverityError, r.NameSpan,
-				"duplicate reactor %q in context %q", r.Name, mc.Name)
-		}
-		seenRct[r.Name] = true
-	}
+func (a *analyzer) checkContractDuplicates(mc *spec.MergedContext, seenContracts map[string]bool) {
 	for _, ct := range mc.Contracts {
 		if seenContracts[ct.ID] {
 			a.addDiag("CHOREO002", spec.SeverityError, ct.NameSpan,
@@ -290,9 +272,6 @@ func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
 	for _, rx := range mc.Reactions {
 		a.checkReactionRefs(bc, rx)
 	}
-	for _, r := range mc.Reactors {
-		a.checkReactorRefs(bc, r)
-	}
 	for _, pol := range mc.Policies {
 		a.checkPolicyRefs(bc, pol)
 	}
@@ -307,36 +286,11 @@ func (a *analyzer) checkProjectionRefs(bc string, pr *spec.ProjectionDecl) {
 			continue
 		}
 		a.addDiag("CHOREO004", spec.SeverityError, se.Span,
-			"projection %q cannot perform side-effecting %s; use a reactor block instead", pr.Name, se.Statement)
+			"projection %q cannot perform side-effecting %s; use a policy or context-level 'on' block instead", pr.Name, se.Statement)
 	}
 	for _, evRef := range pr.On {
 		if len(a.idx.events[bc][evRef.Name]) == 0 {
 			a.reportMissingOrCrossBC("event", bc, &evRef, a.idx.allEvents[evRef.Name])
-		}
-	}
-}
-
-func (a *analyzer) checkReactorRefs(bc string, r *spec.ReactorDecl) {
-	for ri := range r.Rules {
-		rule := &r.Rules[ri]
-		if len(a.idx.events[bc][rule.Event.Name]) == 0 {
-			a.reportMissingOrCrossBC("event", bc, &rule.Event, a.idx.allEvents[rule.Event.Name])
-		}
-		for _, projRef := range rule.Projects {
-			a.addDiag("CHOREO004", spec.SeverityError, projRef.Span,
-				"reactor %q cannot project read model %q directly; declare 'on %s' inside a projection block instead",
-				r.Name, projRef.Name, rule.Event.Name)
-		}
-		a.checkPublishRefs(bc, fmt.Sprintf("reactor %q on %q", r.Name, rule.Event.Name), rule.Publishes)
-		for _, trig := range rule.Triggers {
-			if a.idx.policies[bc][trig.Name] == nil {
-				a.reportMissingOrCrossBC("policy", bc, &trig, a.idx.allPols[trig.Name])
-			}
-		}
-		for _, disp := range rule.Dispatches {
-			if a.idx.cmds[bc][disp.Name] == nil {
-				a.reportMissingOrCrossBC("command", bc, &disp, a.idx.allCmds[disp.Name])
-			}
 		}
 	}
 }
@@ -367,6 +321,17 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 	for _, d := range pol.Dispatches {
 		if a.idx.cmds[bc][d.Name] == nil {
 			a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
+		}
+	}
+	for i := range pol.EventRules {
+		er := &pol.EventRules[i]
+		if len(a.idx.events[bc][er.Event.Name]) == 0 {
+			a.reportMissingOrCrossBC("event", bc, &er.Event, a.idx.allEvents[er.Event.Name])
+		}
+		for _, d := range er.Dispatches {
+			if a.idx.cmds[bc][d.Name] == nil {
+				a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
+			}
 		}
 	}
 	for i := range pol.ContractRules {
@@ -627,47 +592,41 @@ func (a *analyzer) buildCausalGraph() (adj map[string][]string, spanOf map[strin
 				adj[ek] = append(adj[ek], "ct:"+rx.Publishes[i].Contract.ID)
 			}
 		}
-		for _, r := range mc.Reactors {
-			addReactorCausalEdges(bc, r, adj, spanOf)
-		}
 		for _, pol := range mc.Policies {
-			pk := "pol:" + bc + "." + pol.Name
-			spanOf[pk] = pol.NameSpan
-			for _, d := range pol.Dispatches {
-				adj[pk] = append(adj[pk], "cmd:"+bc+"."+d.Name)
-			}
-			for i := range pol.ContractRules {
-				cr := &pol.ContractRules[i]
-				ck := "ct:" + cr.Contract.ID
-				adj[ck] = append(adj[ck], pk)
-				for _, d := range cr.Dispatches {
-					adj[pk] = append(adj[pk], "cmd:"+bc+"."+d.Name)
-				}
-			}
+			addPolicyCausalEdges(bc, pol, adj, spanOf)
 		}
 	}
 	return adj, spanOf
 }
 
-func addReactorCausalEdges(bc string, r *spec.ReactorDecl, adj map[string][]string, spanOf map[string]spec.Span) {
-	for ri := range r.Rules {
-		rule := &r.Rules[ri]
-		// Key causal edges per (reactor, event) rule so independent event handlers
-		// on the same reactor do not introduce false cycles across unrelated events.
-		rk := fmt.Sprintf("rct:%s.%s#%s", bc, r.Name, rule.Event.Name)
-		spanOf[rk] = r.NameSpan
-		ek := "ev:" + bc + "." + rule.Event.Name
+func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]string, spanOf map[string]spec.Span) {
+	pk := "pol:" + bc + "." + pol.Name
+	spanOf[pk] = pol.NameSpan
+	for _, d := range pol.Dispatches {
+		adj[pk] = append(adj[pk], "cmd:"+bc+"."+d.Name)
+	}
+	// Key causal edges per (policy, event/contract) rule so independent subscriptions
+	// handled by the same policy do not introduce false cycles across unrelated flows.
+	for i := range pol.EventRules {
+		er := &pol.EventRules[i]
+		rk := fmt.Sprintf("pol:%s.%s#ev:%s", bc, pol.Name, er.Event.Name)
+		spanOf[rk] = pol.NameSpan
+		ek := "ev:" + bc + "." + er.Event.Name
 		if _, exists := spanOf[ek]; !exists {
-			spanOf[ek] = rule.Event.Span
+			spanOf[ek] = er.Event.Span
 		}
 		adj[ek] = append(adj[ek], rk)
-		for _, trig := range rule.Triggers {
-			adj[rk] = append(adj[rk], "pol:"+bc+"."+trig.Name)
+		for _, d := range er.Dispatches {
+			adj[rk] = append(adj[rk], "cmd:"+bc+"."+d.Name)
 		}
-		for pi := range rule.Publishes {
-			adj[rk] = append(adj[rk], "ct:"+rule.Publishes[pi].Contract.ID)
-		}
-		for _, d := range rule.Dispatches {
+	}
+	for i := range pol.ContractRules {
+		cr := &pol.ContractRules[i]
+		rk := fmt.Sprintf("pol:%s.%s#ct:%s", bc, pol.Name, cr.Contract.ID)
+		spanOf[rk] = pol.NameSpan
+		ck := "ct:" + cr.Contract.ID
+		adj[ck] = append(adj[ck], rk)
+		for _, d := range cr.Dispatches {
 			adj[rk] = append(adj[rk], "cmd:"+bc+"."+d.Name)
 		}
 	}
@@ -711,14 +670,14 @@ func (a *analyzer) checkReactiveHygiene(bc string, mc *spec.MergedContext) {
 	for _, rx := range mc.Reactions {
 		if len(rx.Projects) > 0 && (len(rx.Publishes) > 0 || len(rx.Triggers) > 0) {
 			a.addDiag("CHOREO104", spec.SeverityWarning, rx.Event.Span,
-				"reaction on %q mixes read-model projections with side-effecting publishes/triggers; separate projection.on and reactor blocks",
+				"reaction on %q mixes read-model projections with side-effecting publishes/triggers; separate projection and policy blocks",
 				rx.Event.Name)
 		}
 	}
-	for _, r := range mc.Reactors {
-		if len(r.Rules) == 0 {
-			a.addDiag("CHOREO102", spec.SeverityWarning, r.NameSpan,
-				"reactor %q in context %q declares no event handlers", r.Name, bc)
+	for _, pol := range mc.Policies {
+		if len(pol.Dispatches) == 0 && len(pol.EventRules) == 0 && len(pol.ContractRules) == 0 {
+			a.addDiag("CHOREO102", spec.SeverityWarning, pol.NameSpan,
+				"policy %q in context %q declares no event or contract rules", pol.Name, bc)
 		}
 	}
 }

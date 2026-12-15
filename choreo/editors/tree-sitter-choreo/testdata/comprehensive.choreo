@@ -1,6 +1,6 @@
 // Comprehensive .choreo sample exercising all tree-sitter and Zed query rules.
 /* Multi-line block comment
- * covering field types, attributes, reactors, projections, policies, and scenarios.
+ * covering field types, attributes, projections, policies, and scenarios.
  */
 actor Customer
 actor SupportAgent
@@ -74,12 +74,8 @@ context ordering {
     rejects "not placed"
   }
 
-  reactor ordering_event_relay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-      triggers FulfillmentPolicy
-      projects order_summaries
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
 
   on OrderCreated {
@@ -93,6 +89,9 @@ context ordering {
   }
 
   policy FulfillmentPolicy {
+    on OrderPlaced {
+      dispatches ConfirmOrder
+    }
     dispatches ConfirmOrder
   }
 }

@@ -633,7 +633,7 @@ context ordering {
 	}
 }
 
-func TestLSP_ProjectorsAndReactorsSymbolsHoverTokensAndRefs(t *testing.T) {
+func TestLSP_ProjectorsAndPoliciesSymbolsHoverTokensAndRefs(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
@@ -650,14 +650,20 @@ context ordering {
     aggregate Order
     emits OrderPlaced
   }
+  command NotifyCustomer {
+    aggregate Order
+  }
   projection OrderSummary {
     table "ordering.order_summaries"
     delivery async
     on OrderPlaced
   }
-  reactor WebhookRelay {
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+  policy NotificationPolicy {
     on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+      dispatches NotifyCustomer
     }
   }
 }
@@ -692,7 +698,7 @@ context ordering {
 	legend := initRes.Capabilities.SemanticTokensProvider.Legend
 	client.notify("initialized", map[string]any{})
 
-	// Document symbols should include OrderSummary (projection async) and WebhookRelay (reactor).
+	// Document symbols should include OrderSummary (projection async) and NotificationPolicy (policy).
 	symResp := client.call(2, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
 	})
@@ -700,36 +706,36 @@ context ordering {
 	if err := json.Unmarshal(symResp.Result, &syms); err != nil {
 		t.Fatalf("unmarshal symbols: %v", err)
 	}
-	var sawProj, sawReactor bool
+	var sawProj, sawPolicy bool
 	for _, s := range syms {
 		for _, ch := range s.Children {
 			if ch.Name == "OrderSummary" && strings.Contains(ch.Detail, "async") {
 				sawProj = true
 			}
-			if ch.Name == "WebhookRelay" && ch.Detail == "reactor" {
-				sawReactor = true
+			if ch.Name == "NotificationPolicy" && ch.Detail == "policy" {
+				sawPolicy = true
 			}
 		}
 	}
-	if !sawProj || !sawReactor {
-		t.Fatalf("expected projection (async) and reactor symbols, got %+v", syms)
+	if !sawProj || !sawPolicy {
+		t.Fatalf("expected projection (async) and policy symbols, got %+v", syms)
 	}
 
-	// Hover on WebhookRelay name (line 17, col 12).
-	rctHoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
+	// Hover on NotificationPolicy name (line 23, col 10 -> "  policy NotificationPolicy {").
+	polHoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
-		Position:     lsp.Position{Line: 17, Character: 12},
+		Position:     lsp.Position{Line: 23, Character: 10},
 	})
-	var rctHover lsp.Hover
-	if err := json.Unmarshal(rctHoverResp.Result, &rctHover); err != nil {
-		t.Fatalf("unmarshal reactor hover: %v", err)
+	var polHover lsp.Hover
+	if err := json.Unmarshal(polHoverResp.Result, &polHover); err != nil {
+		t.Fatalf("unmarshal policy hover: %v", err)
 	}
-	if !strings.Contains(rctHover.Contents.Value, "**reactor**") ||
-		!strings.Contains(rctHover.Contents.Value, "OrderPlaced") {
-		t.Fatalf("unexpected reactor hover: %+v", rctHover)
+	if !strings.Contains(polHover.Contents.Value, "**policy**") ||
+		!strings.Contains(polHover.Contents.Value, "OrderPlaced") {
+		t.Fatalf("unexpected policy hover: %+v", polHover)
 	}
 
-	// Semantic tokens mark WebhookRelay as declaration type and frozen OrderPlaced in both projection and reactor.
+	// Semantic tokens mark NotificationPolicy as declaration type and frozen OrderPlaced in projection, reaction, and policy.
 	tokResp := client.call(4, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
 	})
@@ -738,20 +744,23 @@ context ordering {
 		t.Fatalf("unmarshal tokens: %v", err)
 	}
 	toks := decodeSemTokens(src, legend, sem.Data)
-	var sawReactorTok, sawProjEventTok bool
+	var sawPolicyTok, sawProjEventTok, sawPolicyEventTok bool
 	for _, tk := range toks {
-		if tk.text == "WebhookRelay" && tk.tokType == "type" && slices.Contains(tk.mods, "declaration") {
-			sawReactorTok = true
+		if tk.text == "NotificationPolicy" && tk.tokType == "type" && slices.Contains(tk.mods, "declaration") {
+			sawPolicyTok = true
 		}
-		if tk.text == "OrderPlaced" && tk.line == 15 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+		if tk.text == "OrderPlaced" && tk.line == 18 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
 			sawProjEventTok = true
 		}
+		if tk.text == "OrderPlaced" && tk.line == 24 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+			sawPolicyEventTok = true
+		}
 	}
-	if !sawReactorTok || !sawProjEventTok {
-		t.Fatalf("missing semantic tokens (reactor=%v, projEvent=%v) in %+v", sawReactorTok, sawProjEventTok, toks)
+	if !sawPolicyTok || !sawProjEventTok || !sawPolicyEventTok {
+		t.Fatalf("missing semantic tokens (policy=%v, projEvent=%v, policyEvent=%v) in %+v", sawPolicyTok, sawProjEventTok, sawPolicyEventTok, toks)
 	}
 
-	// References on OrderPlaced declaration (line 5, col 9) include both projection.on (line 15) and reactor.on (line 18).
+	// References on OrderPlaced declaration (line 5, col 9) include projection.on (line 18), on (line 20), and policy.on (line 24).
 	refResp := client.call(5, "textDocument/references", lsp.ReferenceParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
 		Position:     lsp.Position{Line: 5, Character: 9},
@@ -764,8 +773,8 @@ context ordering {
 	for _, rf := range refs {
 		refLines = append(refLines, rf.Range.Start.Line)
 	}
-	if !slices.Contains(refLines, 15) || !slices.Contains(refLines, 18) {
-		t.Fatalf("expected OrderPlaced refs at projection (15) and reactor (18), got lines %v", refLines)
+	if !slices.Contains(refLines, 18) || !slices.Contains(refLines, 20) || !slices.Contains(refLines, 24) {
+		t.Fatalf("expected OrderPlaced refs at projection (18), reaction (20), and policy (24), got lines %v", refLines)
 	}
 
 	_ = client.call(6, "shutdown", nil)

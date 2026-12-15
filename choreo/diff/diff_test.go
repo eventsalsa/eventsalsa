@@ -118,7 +118,7 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 			if n.Status == diff.StatusChanged && len(n.ChangedFields) == 1 && n.ChangedFields[0].Field == "mapping" {
 				sawChanged = true
 			}
-		case choreo.KindEvent, choreo.KindPolicy, choreo.KindReactor:
+		case choreo.KindEvent, choreo.KindPolicy:
 		}
 	}
 	if !sawCommand || !sawProjection {
@@ -203,7 +203,7 @@ func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
 	}
 }
 
-func TestCompare_DetectsDeliveryChangesWithReactorNodes(t *testing.T) {
+func TestCompare_DetectsDeliveryChangesWithPolicyNodes(t *testing.T) {
 	t.Parallel()
 
 	makeSnap := func(delivery string) *choreo.Snapshot {
@@ -212,12 +212,12 @@ func TestCompare_DetectsDeliveryChangesWithReactorNodes(t *testing.T) {
 				{ID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true},
 				{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
 				{ID: "proj-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindProjection, Name: "OrderSummary", Delivery: delivery},
-				{ID: "react-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindReactor, Name: "WebhookRelay"},
+				{ID: "pol-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindPolicy, Name: "WebhookPolicy"},
 			},
 			Edges: []choreo.Edge{
 				{From: "cmd-1", To: "evt-1"},
 				{From: "evt-1", To: "proj-1"},
-				{From: "evt-1", To: "react-1"},
+				{From: "evt-1", To: "pol-1"},
 			},
 		}
 	}

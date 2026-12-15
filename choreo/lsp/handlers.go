@@ -536,7 +536,7 @@ func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 
 func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
-		"actor", "context", "aggregate", "projection", "reactor",
+		"actor", "context", "aggregate", "projection",
 		"contract", "event", "command", "on", "policy", "scenario", "flow",
 		"public", "by", "frozen", "deprecated", "upcasts", "snapshot", "every",
 		"partition", "crypto_shred", "table", "delivery", "inline", "async",

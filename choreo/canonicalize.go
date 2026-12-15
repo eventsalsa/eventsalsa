@@ -555,7 +555,7 @@ func resolveNodeOutcome(raw *RawNode) Outcome {
 }
 
 func isDomainStepKind(kind NodeKind) bool {
-	return kind == KindCommand || kind == KindEvent || kind == KindPolicy || kind == KindReactor
+	return kind == KindCommand || kind == KindEvent || kind == KindPolicy
 }
 
 func collectWalked(w *walkedNode, nodes *[]Node, edges *[]Edge) {

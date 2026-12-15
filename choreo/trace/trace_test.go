@@ -460,9 +460,19 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 		t.Fatalf("inlineProj.Handle: %v", err)
 	}
 
-	defaultReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{name: "EmailReactor"})
+	defaultReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{name: "EmailPolicy"})
 	if err := defaultReactor.React(context.Background(), ev); err != nil {
 		t.Fatalf("defaultReactor.React: %v", err)
+	}
+
+	namedReactor := trace.WrapReactor(
+		rec,
+		"ordering",
+		&namedStubReactor{name: "internal_webhook_handler"},
+		trace.WithPolicyName("WebhookPolicy"),
+	)
+	if err := namedReactor.React(context.Background(), ev); err != nil {
+		t.Fatalf("namedReactor.React: %v", err)
 	}
 
 	var relaySawParent bool
@@ -497,10 +507,16 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 	if got := byName["order_summary"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryInline {
 		t.Fatalf("order_summary = %+v, want projection with delivery=inline", got)
 	}
-	if got := byName["EmailReactor"]; got.Kind != choreo.KindReactor {
-		t.Fatalf("EmailReactor = %+v, want KindReactor", got)
+	if got := byName["EmailPolicy"]; got.Kind != choreo.KindPolicy {
+		t.Fatalf("EmailPolicy = %+v, want KindPolicy", got)
+	}
+	if got := byName["WebhookPolicy"]; got.Kind != choreo.KindPolicy {
+		t.Fatalf("WebhookPolicy = %+v, want KindPolicy", got)
+	}
+	if _, exists := byName["internal_webhook_handler"]; exists {
+		t.Fatalf("WithPolicyName override should supersede handler name, got %+v", byName["internal_webhook_handler"])
 	}
 	if _, exists := byName["RelayBridge"]; exists {
-		t.Fatalf("RelayBridge with WithReactorAsRelay must not emit a reactor node, got %+v", byName["RelayBridge"])
+		t.Fatalf("RelayBridge with WithReactorAsRelay must not emit a node, got %+v", byName["RelayBridge"])
 	}
 }

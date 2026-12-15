@@ -10,7 +10,7 @@ import (
 	"eventsalsa.dev/choreo/spec"
 )
 
-func TestSpec_ProjectionOnAndReactorRoundTripCompileAndVerify(t *testing.T) {
+func TestSpec_ProjectionOnAndPolicyEventRulesRoundTripCompileAndVerify(t *testing.T) {
 	t.Parallel()
 
 	orderingSrc := `actor Customer
@@ -62,21 +62,19 @@ context ordering {
     emits AuditLogged
   }
 
-  reactor OrderRelay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
-      triggers EscalateOrderPolicy
-    }
-  }
-
-  reactor OrderNotifier {
-    on OrderCancelled {
-      dispatches RecordAudit
-    }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    triggers EscalateOrderPolicy
   }
 
   policy EscalateOrderPolicy {
     dispatches CancelOrder
+  }
+
+  policy OrderAuditPolicy {
+    on OrderCancelled {
+      dispatches RecordAudit
+    }
   }
 }
 
@@ -99,10 +97,10 @@ scenario "place-order" {
 	if fmtErr != nil {
 		t.Fatalf("FormatSource: %v", fmtErr)
 	}
-	if !strings.Contains(string(formatted), "reactor OrderRelay {") ||
-		!strings.Contains(string(formatted), "reactor OrderNotifier {") ||
+	if !strings.Contains(string(formatted), "policy OrderAuditPolicy {") ||
+		!strings.Contains(string(formatted), "    on OrderCancelled {") ||
 		!strings.Contains(string(formatted), "on OrderPlaced, OrderCancelled") {
-		t.Fatalf("formatted spec missing expected reactor/projection syntax:\n%s", formatted)
+		t.Fatalf("formatted spec missing expected policy/projection syntax:\n%s", formatted)
 	}
 	formattedAgain, err := spec.FormatSource("ordering.choreo", formatted)
 	if err != nil {
@@ -131,13 +129,13 @@ scenario "place-order" {
 	if !ok || asyncProj.Delivery != choreo.DeliveryAsync {
 		t.Fatalf("AsyncAnalytics = %+v, want KindProjection async", asyncProj)
 	}
-	relayReactor, ok := byKindName["reactor:OrderRelay"]
-	if !ok || relayReactor.Kind != choreo.KindReactor {
-		t.Fatalf("OrderRelay = %+v, want KindReactor", relayReactor)
+	escPolicy, ok := byKindName["policy:EscalateOrderPolicy"]
+	if !ok || escPolicy.Kind != choreo.KindPolicy {
+		t.Fatalf("EscalateOrderPolicy = %+v, want KindPolicy", escPolicy)
 	}
-	notifierReactor, ok := byKindName["reactor:OrderNotifier"]
-	if !ok || notifierReactor.Kind != choreo.KindReactor {
-		t.Fatalf("OrderNotifier = %+v, want KindReactor", notifierReactor)
+	auditPolicy, ok := byKindName["policy:OrderAuditPolicy"]
+	if !ok || auditPolicy.Kind != choreo.KindPolicy {
+		t.Fatalf("OrderAuditPolicy = %+v, want KindPolicy", auditPolicy)
 	}
 
 	report, err := spec.Verify(ws, snap, spec.VerifyConfig{})

@@ -15,6 +15,7 @@ import (
 type consumerConfig struct {
 	readModel    string
 	operation    string
+	policyName   string
 	relayReactor bool
 }
 
@@ -36,8 +37,15 @@ func WithOperation(op string) ConsumerOption {
 	}
 }
 
+// WithPolicyName overrides the KindPolicy step name recorded by WrapReactor (defaults to r.Name()).
+func WithPolicyName(name string) ConsumerOption {
+	return func(cfg *consumerConfig) {
+		cfg.policyName = strings.TrimSpace(name)
+	}
+}
+
 // WithReactorAsRelay treats a wrapped consumer.Reactor as an outbox-free bridge relay rather
-// than a standalone reactor node, passing event causation straight to downstream publishers.
+// than a KindPolicy step, passing event causation straight to downstream publishers.
 func WithReactorAsRelay() ConsumerOption {
 	return func(cfg *consumerConfig) {
 		cfg.relayReactor = true
@@ -127,6 +135,8 @@ func WrapDetachedBatchProjection(
 }
 
 // WrapReactor wraps r preserving the consumer.Reactor handler shape and partial-commit contract.
+// Non-relay reactors record choreo.KindPolicy steps (named via WithPolicyName or r.Name()); pass
+// WithReactorAsRelay() when r acts solely as a transparent outbox-free integration bridge.
 func WrapReactor(
 	rec *choreo.Recorder,
 	bc string,
@@ -236,11 +246,15 @@ func (w *reactorWrapper) React(ctx context.Context, event store.PersistedEvent) 
 	if w.cfg.relayReactor {
 		return w.inner.React(evCtx, event)
 	}
+	policyName := w.inner.Name()
+	if w.cfg.policyName != "" {
+		policyName = w.cfg.policyName
+	}
 	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
 		ParentID:         event.EventID.String(),
 		FallbackParentID: nullStringVal(event.CausationID),
-		Kind:             choreo.KindReactor,
-		Name:             w.inner.Name(),
+		Kind:             choreo.KindPolicy,
+		Name:             policyName,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,

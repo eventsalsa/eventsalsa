@@ -576,7 +576,7 @@ type OrderPlaced struct {
 	}
 }
 
-func TestCheck_ChoreoReactorProjectorAndExternalForwardCompat(t *testing.T) {
+func TestCheck_ChoreoPolicyProjectorAndExternalForwardCompat(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
@@ -601,9 +601,13 @@ context ordering {
     }
   }
 
-  reactor order_relay {
+  on OrderCreated {
+    publishes ordering.integration.order_created.v1 via "OrderCreated Outbound ACL"
+  }
+
+  policy OrderNotifyPolicy {
     on OrderCreated {
-      publishes ordering.integration.order_created.v1 via "OrderCreated Outbound ACL"
+      dispatches NotifyCustomer
     }
   }
 }
@@ -617,7 +621,7 @@ type OrderCreated struct {
 
 	violations, err := eventcheck.Check(eventcheck.Options{Dir: tmp})
 	if err != nil {
-		t.Fatalf("Check with reactor/external .choreo constructs failed: %v", err)
+		t.Fatalf("Check with policy/external .choreo constructs failed: %v", err)
 	}
 	if len(violations) != 0 {
 		t.Fatalf("expected 0 violations, got %+v", violations)

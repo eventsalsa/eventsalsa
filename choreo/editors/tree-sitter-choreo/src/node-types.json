@@ -130,10 +130,6 @@
         {
           "type": "reaction_declaration",
           "named": true
-        },
-        {
-          "type": "reactor_declaration",
-          "named": true
         }
       ]
     }
@@ -516,6 +512,36 @@
         {
           "type": "policy_contract_rule",
           "named": true
+        },
+        {
+          "type": "policy_event_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "policy_event_rule",
+    "named": true,
+    "fields": {
+      "event": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
         }
       ]
     }
@@ -594,66 +620,6 @@
   },
   {
     "type": "reaction_declaration",
-    "named": true,
-    "fields": {
-      "event": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "contract_ref",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "reactor_declaration",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "reactor_rule",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "reactor_rule",
     "named": true,
     "fields": {
       "event": {
@@ -980,10 +946,6 @@
   },
   {
     "type": "reaches",
-    "named": false
-  },
-  {
-    "type": "reactor",
     "named": false
   },
   {

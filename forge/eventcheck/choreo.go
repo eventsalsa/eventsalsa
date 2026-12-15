@@ -870,7 +870,7 @@ func (p *choreoParser) parseContext() (specContext, error) {
 
 func isChoreoContextMember(kw string) bool {
 	switch kw {
-	case "aggregate", "projection", "projector", "contract", "event", "command", "on", "reactor", "policy", "external", "infra":
+	case "aggregate", "projection", "projector", "contract", "event", "command", "on", "policy", "external", "infra":
 		return true
 	default:
 		return false

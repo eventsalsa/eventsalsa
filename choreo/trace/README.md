@@ -22,7 +22,7 @@ go get eventsalsa.dev/choreo/trace
 | `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit |
 | `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` (`delivery: "async"`) spans |
 | `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` (`delivery: "async"`) spans |
-| `trace.WrapReactor` | `consumer.Reactor` | Async `reactor` spans (`WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
+| `trace.WrapReactor` | `consumer.Reactor` | Async domain `policy` (`KindPolicy`) spans (`WithPolicyName` override, or `WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
 | `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` | Plain state-based persistence | Lightweight spans when using `cqrs/persistence` without an Event Store |
 

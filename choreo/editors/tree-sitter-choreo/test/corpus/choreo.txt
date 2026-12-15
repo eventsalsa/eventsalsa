@@ -138,7 +138,7 @@ context billing {
           (attribute))))))
 
 ================================================================================
-Events, commands, reactors, reactions, and policies
+Events, commands, reactions, and policies
 ================================================================================
 
 context ordering {
@@ -157,15 +157,6 @@ context ordering {
     emits OrderPlaced
   }
 
-  reactor ordering_relay {
-    on OrderPlaced {
-      publishes ordering.integration.order_placed.v1 via "Outbound ACL"
-      triggers FulfillmentPolicy
-      dispatches ConfirmOrder
-      projects order_view
-    }
-  }
-
   on OrderConfirmed {
     projects order_view
     publishes "ordering.integration.order_confirmed.v1" via "Legacy ACL"
@@ -174,6 +165,9 @@ context ordering {
 
   policy FulfillmentPolicy {
     dispatches RequestFulfillment
+    on OrderPlaced {
+      dispatches ConfirmOrder
+    }
     on contract payments.integration.payment_captured.v1 via "Inbound ACL" {
       dispatches ConfirmOrder
     }
@@ -212,20 +206,6 @@ context ordering {
       (string)
       (string)
       (identifier))
-    (reactor_declaration
-      name: (identifier)
-      (reactor_rule
-        event: (identifier)
-        (contract_ref
-          (dotted_identifier
-            (identifier)
-            (identifier)
-            (identifier)
-            (identifier)))
-        (string)
-        (identifier)
-        (identifier)
-        (identifier)))
     (reaction_declaration
       event: (identifier)
       (identifier)
@@ -236,6 +216,9 @@ context ordering {
     (policy_declaration
       name: (identifier)
       (identifier)
+      (policy_event_rule
+        event: (identifier)
+        (identifier))
       (policy_contract_rule
         (contract_ref
           (dotted_identifier

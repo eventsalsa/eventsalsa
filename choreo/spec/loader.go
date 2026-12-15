@@ -228,7 +228,6 @@ func MergeFiles(rootDir string, files ...*File) *Workspace {
 			mc.Events = append(mc.Events, ctx.Events...)
 			mc.Commands = append(mc.Commands, ctx.Commands...)
 			mc.Reactions = append(mc.Reactions, ctx.Reactions...)
-			mc.Reactors = append(mc.Reactors, ctx.Reactors...)
 			mc.Policies = append(mc.Policies, ctx.Policies...)
 		}
 		ws.Scenarios = append(ws.Scenarios, f.Scenarios...)

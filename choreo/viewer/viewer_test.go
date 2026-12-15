@@ -193,7 +193,7 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 	}
 }
 
-func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
+func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 	t.Parallel()
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
@@ -216,8 +216,8 @@ func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
 			Operation: "upsert", Delivery: choreo.DeliveryAsync,
 		},
 		{
-			ID: "rct-email", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
-			Kind: choreo.KindReactor, Name: "EmailReactor",
+			ID: "pol-email", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
+			Kind: choreo.KindPolicy, Name: "EmailNotificationPolicy",
 		},
 	})
 	if err != nil {
@@ -230,15 +230,14 @@ func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
 	}
 	html := string(rendered)
 	for _, want := range []string{
-		`data-legend-kind="reactor"`,
-		`node[visualKind = "reactor"]`,
-		`#f472b6`,
-		`#be185d`,
-		`#500724`,
+		`data-legend-kind="policy"`,
+		`node[visualKind = "policy"]`,
+		`#d8b4fe`,
+		`#7e22ce`,
 		`node[visualKind = "projection"][delivery = "async"]`,
 		`Read Model · Inline`,
 		`Read Model · Async`,
-		`"kind":"reactor"`,
+		`"kind":"policy"`,
 		`"delivery":"inline"`,
 		`"delivery":"async"`,
 	} {
@@ -246,8 +245,8 @@ func TestRenderProjectorsAndReactors_SnapshotAndInspectorBadges(t *testing.T) {
 			t.Fatalf("viewer HTML missing %q", want)
 		}
 	}
-	if strings.Contains(html, "#f59e0b") {
-		t.Fatal("viewer HTML must not use amber #f59e0b for Reactor nodes (conflicts with orange events)")
+	if strings.Contains(html, `data-legend-kind="reactor"`) || strings.Contains(html, `node[visualKind = "reactor"]`) {
+		t.Fatal("viewer HTML must not render legacy reactor legend or node styles")
 	}
 	if strings.Contains(html, "replaySafe") {
 		t.Fatal("viewer HTML must not contain removed replaySafe property")
