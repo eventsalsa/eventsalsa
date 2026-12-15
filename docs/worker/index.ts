@@ -2,11 +2,11 @@ const GO_IMPORT_CONTENT = 'eventsalsa.dev git https://github.com/eventsalsa/even
 const GO_SOURCE_CONTENT =
 	'eventsalsa.dev https://github.com/eventsalsa/eventsalsa https://github.com/eventsalsa/eventsalsa/tree/main{/dir} https://github.com/eventsalsa/eventsalsa/blob/main{/dir}/{file}#L{line}';
 
-interface AssetsFetcher {
+export interface AssetsFetcher {
 	fetch(input: Request | string, init?: RequestInit): Promise<Response>;
 }
 
-interface Env {
+export interface Env {
 	ASSETS: AssetsFetcher;
 }
 
@@ -17,6 +17,62 @@ function escapeHtml(value: string): string {
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#39;');
+}
+
+function forgeAssetContentType(pathname: string): string | null {
+	const match = pathname.match(/^\/forge(?:@|%40)([^/]+)\/(.+)$/);
+	if (match) {
+		const [, , relPath] = match;
+		if (relPath.endsWith('.md')) {
+			return 'text/markdown; charset=utf-8';
+		}
+		if (relPath === 'llms.txt') {
+			return 'text/plain; charset=utf-8';
+		}
+		if (relPath === 'index.json') {
+			return 'application/json; charset=utf-8';
+		}
+		return null;
+	}
+	if (pathname === '/forge/versions.json') {
+		return 'application/json; charset=utf-8';
+	}
+	return null;
+}
+
+function forgeAssetCacheControl(pathname: string): string {
+	if (
+		pathname === '/forge/versions.json' ||
+		/^\/forge(?:@|%40)(?:latest|main)\//.test(pathname)
+	) {
+		return 'public, max-age=300';
+	}
+	return 'public, max-age=3600';
+}
+
+function resolveEncodedAssetRedirect(
+	requestUrl: URL,
+	assetResponse: Response,
+): string | null {
+	if (assetResponse.status < 300 || assetResponse.status >= 400) {
+		return null;
+	}
+	const location = assetResponse.headers.get('location');
+	if (!location) {
+		return null;
+	}
+	const targetUrl = new URL(location, requestUrl);
+	if (targetUrl.origin !== requestUrl.origin) {
+		return null;
+	}
+	try {
+		if (decodeURIComponent(targetUrl.pathname) !== decodeURIComponent(requestUrl.pathname)) {
+			return null;
+		}
+	} catch {
+		return null;
+	}
+	return targetUrl.toString();
 }
 
 export default {
@@ -51,6 +107,29 @@ Nothing to see here; <a href="${pkgDocUrl}">see the Go package documentation for
 					},
 				});
 			}
+
+			let assetResponse = await env.ASSETS.fetch(request);
+			const contentType = forgeAssetContentType(url.pathname);
+			if (contentType) {
+				const normalizedUrl = resolveEncodedAssetRedirect(url, assetResponse);
+				if (normalizedUrl) {
+					void assetResponse.body?.cancel();
+					assetResponse = await env.ASSETS.fetch(new Request(normalizedUrl, request));
+				}
+			}
+			if (contentType && assetResponse.ok) {
+				const headers = new Headers(assetResponse.headers);
+				headers.set('content-type', contentType);
+				headers.set('cache-control', forgeAssetCacheControl(url.pathname));
+				headers.set('access-control-allow-origin', '*');
+				return new Response(request.method === 'HEAD' ? null : assetResponse.body, {
+					status: assetResponse.status,
+					statusText: assetResponse.statusText,
+					headers,
+				});
+			}
+
+			return assetResponse;
 		}
 
 		return env.ASSETS.fetch(request);
