@@ -1,13 +1,13 @@
 ---
 title: Snapshot
-description: Accelerate event stream rehydration with disposable PostgreSQL snapshots, schema upcasters, and payload transformers in eventsalsa/snapshot.
+description: Accelerate event stream rehydration with disposable PostgreSQL snapshots, schema upcasters, and payload transformers in eventsalsa.dev/snapshot.
 ---
 
-`eventsalsa/snapshot` provides generic (`[T any]`), PostgreSQL-backed stream state snapshotting for event-sourced systems in Go.
+`eventsalsa.dev/snapshot` provides generic (`[T any]`), PostgreSQL-backed stream state snapshotting for event-sourced systems in Go.
 
-When an aggregate stream accumulates hundreds or thousands of events, replaying history from version `1` on every command load adds latency and database I/O. Pairing `eventsalsa/snapshot` with [`eventsalsa/store`](../store/) lets your application load the latest valid snapshot at version `S`, replay only the subsequent delta events (`S + 1 .. head`), and fall back transparently to full log replay whenever a snapshot is missing or invalid.
+When an aggregate stream accumulates hundreds or thousands of events, replaying history from version `1` on every command load adds latency and database I/O. Pairing `eventsalsa.dev/snapshot` with [`eventsalsa.dev/store`](../store/) lets your application load the latest valid snapshot at version `S`, replay only the subsequent delta events (`S + 1 .. head`), and fall back transparently to full log replay whenever a snapshot is missing or invalid.
 
-Snapshots are strictly **derived, disposable cache data**. The event stream in `eventsalsa/store` remains the sole source of truth, and every `snapshot.Repository` operation participates cleanly in caller-owned `pgx.Tx` transactions.
+Snapshots are strictly **derived, disposable cache data**. The event stream in `eventsalsa.dev/store` remains the sole source of truth, and every `snapshot.Repository` operation participates cleanly in caller-owned `pgx.Tx` transactions.
 
 ## Package layout
 
@@ -94,7 +94,7 @@ type UserState struct {
 }
 
 // Apply updates domain state from an already-decoded domain event—the same
-// replay method used when loading directly from eventsalsa/store.
+// replay method used when loading directly from eventsalsa.dev/store.
 func (u *UserState) Apply(event any) error {
 	switch e := event.(type) {
 	case UserCreated:
@@ -136,7 +136,7 @@ func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 
 #### How `Initializer` and `Apply` relate to aggregate replay
 
-If you are already replaying streams from [`eventsalsa/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.Apply` is not a separate model or second replay implementation**—it is simply the persistence hook where `snapshot.Repository` hands each `store.PersistedEvent` back to your domain replay logic:
+If you are already replaying streams from [`eventsalsa.dev/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.Apply` is not a separate model or second replay implementation**—it is simply the persistence hook where `snapshot.Repository` hands each `store.PersistedEvent` back to your domain replay logic:
 
 1. **Snapshot hit (delta replay):** `Repository.Load` restores the cached `T` saved at version `S`, fetches only events `S + 1 .. head`, and calls `Apply(state, pe)` once per new event in order.
 2. **Snapshot miss or rejected snapshot (full replay):** `Repository.Load` calls `Initializer(id)` to construct a fresh zero-version `T`, reads from version `1`, and folds the stream through that exact same `Apply(state, pe)`.
@@ -246,7 +246,7 @@ type Policy func(streamVersionAtLoad, snapshotVersionAtLoad int64, appendedCount
 Built-in and custom helpers include:
 
 - **`snapshot.Gzip(level...)`**: Compresses snapshot bytes with `compress/gzip` (defaults to `gzip.DefaultCompression`).
-- **`snapshot.FuncTransformer(transform, restore)`**: Wraps custom framing or [`eventsalsa/encryption`](../encryption/) envelope encryption around serialized payloads.
+- **`snapshot.FuncTransformer(transform, restore)`**: Wraps custom framing or [`eventsalsa.dev/encryption`](../encryption/) envelope encryption around serialized payloads.
 
 :::tip
 **Protecting PII inside snapshots**
@@ -305,7 +305,7 @@ Once older application releases and their rollback windows are retired, think ca
 Avoid running unbatched full-table deletes such as `DELETE FROM snapshots WHERE schema_version < ...` in production:
 
 1. Because the primary key is `(stream_type, stream_id, schema_version)`, filtering solely by `schema_version` scans the table without index locality.
-2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa/consumer`](../consumer/).
+2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa.dev/consumer`](../consumer/).
 3. Deleting older `schema_version` rows unconditionally also wipes cached state for cold streams that haven't yet written a snapshot under the new `SchemaVersion`, triggering unnecessary full-history replays when those streams next load.
 :::
 
@@ -324,7 +324,7 @@ Safer approaches in production:
 
 If you physically truncate or archive older events from `events`, prune snapshots older than that retention horizon at the same time so head verification stays consistent.
 
-## Using snapshots with `eventsalsa/cqrs` and examples
+## Using snapshots with `eventsalsa.dev/cqrs` and examples
 
 - **Full runnable example:** Explore [`snapshot/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/snapshot/examples/basic) for an end-to-end walkthrough of empty loads, incremental appends, saving snapshots, delta hits, and schema version fallback.
 - **High-level CQRS integration:** [`eventsalsa.dev/cqrs/persistence/postgres`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence/postgres) provides `NewSnapshotAdapter` (narrow transactions) and `NewTxSnapshotAdapter` (wide transactions) with savepoint isolation around snapshot writes, demonstrated in [`cqrs/examples/with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4).

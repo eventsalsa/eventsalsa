@@ -1,11 +1,11 @@
 ---
 title: Forge (AI Kit)
-description: Official Eventsalsa AI Factory rules, workflow skills, curated packs, go-arch-lint boundary enforcement, and domain event schema linter via eventsalsa/forge.
+description: Official Eventsalsa AI Factory rules, workflow skills, curated packs, go-arch-lint boundary enforcement, and domain event schema linter via eventsalsa.dev/forge.
 ---
 
 AI coding assistants work far better when a codebase gives them concrete architectural guardrails instead of expecting every prompt to reinvent package boundaries, transaction ownership, and schema compatibility rules.
 
-`eventsalsa/forge` gives both human teams and AI agents a **three-layer architecture kit** for Go services—paired with `go-arch-lint` Clean Architecture enforcement and a pure-stdlib AST domain event schema checker (`forge check-events`) in local tests and CI:
+`eventsalsa.dev/forge` gives both human teams and AI agents a **three-layer architecture kit** for Go services—paired with `go-arch-lint` Clean Architecture enforcement and a pure-stdlib AST domain event schema checker (`forge check-events`) in local tests and CI:
 
 - **Slim universal Base (`forge init`):** Installs concise, layout-agnostic architectural rules (dependency direction over rigid folder trees, pure domain, presentation-only `query.Bus` reads, atomic write boundaries) plus 2 core skills (`eventsalsa-domain`, `eventsalsa-cqrs`) across **Zed** (`.rules`), **Antigravity** (`.agents/`), **Claude Code** (`CLAUDE.md` + `.claude/skills/`), **Cursor** (`.cursor/rules/`), and shared **`AGENTS.md`**.
 - **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 14 focused skills (`postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`, `storming`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
@@ -18,17 +18,17 @@ AI coding assistants work far better when a codebase gives them concrete archite
 
 ## How it works
 
-When you pair `forge` (especially the `ai-factory` pack or `choreo` + `event-sourcing` add-ons) with `eventsalsa/choreo` and `eventsalsa/spectest`, humans and AI assistants operate inside a closed 4-step feedback loop where design specs, Go compilers, AST gates, and live integration traces keep each other honest:
+When you pair `forge` (especially the `ai-factory` pack or `choreo` + `event-sourcing` add-ons) with `eventsalsa.dev/choreo` and `eventsalsa.dev/spectest`, humans and AI assistants operate inside a closed 4-step feedback loop where design specs, Go compilers, AST gates, and live integration traces keep each other honest:
 
 <div class="diagram-light">
 
-![How eventsalsa/forge works schematic showing the 4-step closed AI Factory loop across Spec and Rules, Pure Domain, Infra and AST Gates via go-arch-lint and check-events, and Live Verification](../../../../assets/diagrams/forge-architecture.jpg)
+![How eventsalsa.dev/forge works schematic showing the 4-step closed AI Factory loop across Spec and Rules, Pure Domain, Infra and AST Gates via go-arch-lint and check-events, and Live Verification](../../../../assets/diagrams/forge-architecture.jpg)
 
 </div>
 
 <div class="diagram-dark">
 
-![How eventsalsa/forge works schematic showing the 4-step closed AI Factory loop across Spec and Rules, Pure Domain, Infra and AST Gates via go-arch-lint and check-events, and Live Verification](../../../../assets/diagrams/forge-architecture-dark.jpg)
+![How eventsalsa.dev/forge works schematic showing the 4-step closed AI Factory loop across Spec and Rules, Pure Domain, Infra and AST Gates via go-arch-lint and check-events, and Live Verification](../../../../assets/diagrams/forge-architecture-dark.jpg)
 
 </div>
 
@@ -65,16 +65,16 @@ Targets: agents-md, antigravity, claude, cursor, zed
 Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
 Skills (2):
   - eventsalsa-cqrs          Separate command.Bus writes from presentation-only query.Execute reads, error classification, middleware order, and causal observability.
-  - eventsalsa-domain        Pure functional Decider design, plain sentinel rejections, domain policies, and deterministic eventsalsa/spectest suites.
+  - eventsalsa-domain        Pure functional Decider design, plain sentinel rejections, domain policies, and deterministic eventsalsa.dev/spectest suites.
 Packs (3, opt-in via -packs):
   - ai-factory               Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, go-arch-lint, CI) [choreo, consumer, encryption, event-sourcing, github-ci, go-arch-lint, postgres, proto-buf, testcontainers, watermill]
   - cqrs-postgres            Relational CQRS with PostgreSQL transactions, testcontainers-go, and go-arch-lint [go-arch-lint, postgres, testcontainers]
   - event-sourcing           Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL, go-arch-lint) [consumer, event-sourcing, go-arch-lint, postgres, testcontainers, watermill]
 Add-ons (14, opt-in via -addons):
   - choreo                   Drive architecture and integration conformance with non-generative .choreo specs (Step 1 input + EVENT005/choreo verify oracle), choreo diff, and test-only trace wrappers.
-  - consumer                 Run async Projectors and Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
-  - encryption               Protect PII and operational secrets in immutable event streams with eventsalsa/encryption, KMS, key lifecycles, and blind indexes.
-  - event-sourcing           Model immutable event streams with eventsalsa/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
+  - consumer                 Run async Projectors and Reactors reliably behind pg_snapshot_xmin with eventsalsa.dev/consumer.
+  - encryption               Protect PII and operational secrets in immutable event streams with eventsalsa.dev/encryption, KMS, key lifecycles, and blind indexes.
+  - event-sourcing           Model immutable event streams with eventsalsa.dev/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
   - fx                       Compose Eventsalsa services with Uber fx cleanly without locking out test-time choreo/trace decorators or leaking net/http into bootstrap.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
   - go-arch-lint             Configure .go-arch-lint.yml (v3) descriptive per-context components and vendor allowlists across single-service or monorepo Go layouts.
@@ -260,7 +260,7 @@ func DecidePlaceOrder(state Order, _ PlaceOrder) ([]any, error) {
 }
 ```
 
-[`internal/ordering/domain/decider_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/internal/ordering/domain/decider_test.go) verifies every command path and sentinel rejection in memory using [`eventsalsa/spectest`](../spectest/):
+[`internal/ordering/domain/decider_test.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/internal/ordering/domain/decider_test.go) verifies every command path and sentinel rejection in memory using [`eventsalsa.dev/spectest`](../spectest/):
 
 ```go
 spec := spectest.For(t, domain.InitialOrder, domain.EvolveOrder)

@@ -3,11 +3,11 @@ title: Encryption
 description: Secure event payloads with KMS-native envelope encryption, stateless PostgreSQL key management, GDPR crypto-shredding, and key rotation.
 ---
 
-`eventsalsa/encryption` provides KMS-native envelope encryption and key management for event-sourced systems in Go.
+`eventsalsa.dev/encryption` provides KMS-native envelope encryption and key management for event-sourced systems in Go.
 
-In event-sourced architectures, event stores are append-only and immutable. Once sensitive data—such as personally identifiable information (PII) or operational credentials—is written to an event log in cleartext, removing or altering it later requires rewriting history. `eventsalsa/encryption` addresses this challenge with a decoupled two-tier encryption model that supports Cloud KMS and local Key Encryption Keys (KEKs), GDPR crypto-shredding, secret key rotation, batch KEK rewrapping, and deterministic blind indexing.
+In event-sourced architectures, event stores are append-only and immutable. Once sensitive data—such as personally identifiable information (PII) or operational credentials—is written to an event log in cleartext, removing or altering it later requires rewriting history. `eventsalsa.dev/encryption` addresses this challenge with a decoupled two-tier encryption model that supports Cloud KMS and local Key Encryption Keys (KEKs), GDPR crypto-shredding, secret key rotation, batch KEK rewrapping, and deterministic blind indexing.
 
-`eventsalsa/encryption` is completely standalone. It does not depend on `eventsalsa/store` or `eventsalsa/consumer`, making it easy to integrate into existing database workflows, event sourcing frameworks, or custom storage layers.
+`eventsalsa.dev/encryption` is completely standalone. It does not depend on `eventsalsa.dev/store` or `eventsalsa.dev/consumer`, making it easy to integrate into existing database workflows, event sourcing frameworks, or custom storage layers.
 
 :::caution
 Decide how sensitive fields will be protected before an event schema is deployed to production. Because event streams are immutable, changing encryption strategies after cleartext data has been persisted is expensive and complex.
@@ -446,7 +446,7 @@ func RegisterUser(
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 
-	// 3. Append the event to eventsalsa/store in the same transaction
+	// 3. Append the event to eventsalsa.dev/store in the same transaction
 	event := store.Event{
 		StreamType:   "User",
 		StreamID:     userID,
@@ -597,14 +597,14 @@ func (s *RegistrationService) Register(ctx context.Context, tx pgx.Tx, userID, e
 		emailBidx,
 	)
 
-	// 5. Persist aggregate uncommitted events to eventsalsa/store
+	// 5. Persist aggregate uncommitted events to eventsalsa.dev/store
 	return s.users.Save(ctx, tx, aggregate)
 }
 ```
 
-### Persist domain events with `eventsalsa/store`
+### Persist domain events with `eventsalsa.dev/store`
 
-The repository adapter serializes uncommitted domain events into `store.Event` records and appends them to `eventsalsa/store` inside the active transaction:
+The repository adapter serializes uncommitted domain events into `store.Event` records and appends them to `eventsalsa.dev/store` inside the active transaction:
 
 ```go
 package persistence
@@ -818,7 +818,7 @@ func FindUserByEmailBidx(
 }
 ```
 
-This projection can run synchronously inside the append transaction or asynchronously via `eventsalsa/consumer`.
+This projection can run synchronously inside the append transaction or asynchronously via `eventsalsa.dev/consumer`.
 
 ## GDPR crypto-shredding (Right to Erasure)
 
@@ -864,7 +864,7 @@ func HandleErasureRequest(
 		return fmt.Errorf("destroy pii keys: %w", err)
 	}
 
-	// 2. Append UserDeleted event to eventsalsa/store to record the domain fact
+	// 2. Append UserDeleted event to eventsalsa.dev/store to record the domain fact
 	deleteEvent := store.Event{
 		StreamType:   "User",
 		StreamID:     userID,
@@ -1062,7 +1062,7 @@ Keep the HMAC secret key separate from KEKs. The HMAC key must remain stable for
 
 ### Pluggable symmetric AEAD cipher
 
-`eventsalsa/encryption` defaults to AES-256-GCM (`cipher/aesgcm`), but you can supply any authenticated symmetric algorithm by implementing `cipher.Cipher`:
+`eventsalsa.dev/encryption` defaults to AES-256-GCM (`cipher/aesgcm`), but you can supply any authenticated symmetric algorithm by implementing `cipher.Cipher`:
 
 ```go
 package cipher
@@ -1078,7 +1078,7 @@ Pass your custom cipher into `envelope.New(keyring, customCipher)`.
 
 ### Scope AAD and payload AAD
 
-`eventsalsa/encryption` uses Additional Authenticated Data (AAD) at two levels:
+`eventsalsa.dev/encryption` uses Additional Authenticated Data (AAD) at two levels:
 
 1. **Automatic DEK Scope AAD**: Every DEK wrapped by `envelope.Envelope` is automatically bound to `encryption.KeyScope{Scope, ScopeID, KeyVersion}.AAD()`, serialized in a collision-free length-prefixed binary format.
 2. **Optional Payload AAD**: Every `Encrypt`, `Decrypt`, `EncryptString`, and `DecryptString` method on `envelope.Envelope` and `envelope.Session` accepts an `aad []byte` parameter. You can pass contextual metadata (such as an event ID, stream ID, or field name) to bind a ciphertext to its exact location in your domain model, or pass `nil` when payload AAD is not needed.

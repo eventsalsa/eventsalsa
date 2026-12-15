@@ -78,7 +78,7 @@ test('loadForgeAssetCatalog loads real monorepo @latest, @main, and historical f
 	assert.equal(prWorkflowEntry.url, 'https://eventsalsa.dev/forge@main/addons/pr-workflows/SKILL.md');
 
 	const llms = renderForgeLlmsTxt(latest, catalog.siteUrl, catalog.baseUrl);
-	assert.match(llms, /# eventsalsa\/forge \(/);
+	assert.match(llms, /# eventsalsa\.dev\/forge \(/);
 	assert.match(llms, /https:\/\/eventsalsa\.dev\/forge@latest\/rules\/eventsalsa\.md/);
 });
 

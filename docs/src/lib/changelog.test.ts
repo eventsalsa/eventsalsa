@@ -62,7 +62,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 
 test('loadModuleChangelog handles submodules without legacy repo fallback', () => {
 	const pg = loadModuleChangelog('cqrs/persistence/postgres', '/', repoRoot);
-	assert.equal(pg.anchorId, 'eventsalsacqrspersistencepostgres');
+	assert.equal(pg.anchorId, 'eventsalsadevcqrspersistencepostgres');
 	assert.match(pg.currentVersion, /^v\d+\.\d+\.\d+/);
 	assert.equal(pg.releases[0]?.displayVersion, pg.currentVersion);
 	const pgV001 = pg.releases.find((r) => r.displayVersion === 'v0.0.1');

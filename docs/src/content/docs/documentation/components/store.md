@@ -1,9 +1,9 @@
 ---
 title: Store
-description: Append, read, and project events with eventsalsa/store.
+description: Append, read, and project events with eventsalsa.dev/store.
 ---
 
-`eventsalsa/store` is the append-only event store in the eventsalsa bundle. It is intentionally small: it gives you immutable event persistence, optimistic concurrency, stream reads, global log reads, and a PostgreSQL implementation that works inside your own transaction (`pgx.Tx`).
+`eventsalsa.dev/store` is the append-only event store in the eventsalsa bundle. It is intentionally small: it gives you immutable event persistence, optimistic concurrency, stream reads, global log reads, and a PostgreSQL implementation that works inside your own transaction (`pgx.Tx`).
 
 That shape matters. The store does not try to own your domain model, your application services, or your transaction boundaries. It gives you a reliable event log and the primitives around it, then gets out of the way.
 
@@ -54,7 +54,7 @@ If an order stream is currently at stream version `7` and a command appends two 
 :::caution
 Direct SQL consumers and custom readers must **not** tail or checkpoint `events` by raw `global_position` alone. PostgreSQL sequences guarantee uniqueness, not transaction commit order: a concurrent writer holding a lower `global_position` can commit after a higher `global_position` is already visible, and rolled-back transactions leave permanent sequence holes.
 
-Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`)—available directly via `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa/consumer`](../consumer/).
+Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`)—available directly via `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa.dev/consumer`](../consumer/).
 :::
 
 ### Optimistic concurrency
@@ -63,7 +63,7 @@ The store uses expected versions for optimistic concurrency. When you append, yo
 
 That is the normal safety mechanism for command handling in event sourcing. You load the aggregate, make a decision based on its current state, and append only if nobody else has changed that stream in the meantime.
 
-`eventsalsa/store` gives you three expected-version modes:
+`eventsalsa.dev/store` gives you three expected-version modes:
 
 | Call | Meaning | Typical use |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ If two requests both load an order at version `7`, one of them can win and appen
 
 #### Authoritative `stream_heads` reservation
 
-`eventsalsa/store` enforces optimistic concurrency by atomically checking and reserving the version range on the `stream_heads` table inside the caller's transaction before inserting any events:
+`eventsalsa.dev/store` enforces optimistic concurrency by atomically checking and reserving the version range on the `stream_heads` table inside the caller's transaction before inserting any events:
 
 1. **`NoStream()` / `Exact(0)`**: Executes an `INSERT INTO stream_heads (stream_type, stream_id, stream_version, updated_at) VALUES ($1, $2, $numEvents, NOW()) ON CONFLICT (stream_type, stream_id) DO NOTHING`. If the stream head row already exists, zero rows are affected and the store returns `store.ErrOptimisticConcurrency` without aborting the caller's transaction.
 2. **`Exact(n)`**: Executes an `UPDATE stream_heads SET stream_version = stream_version + $numEvents, updated_at = NOW() WHERE stream_type = $1 AND stream_id = $2 AND stream_version = $n`. If the stream does not exist or its current version does not match `n`, zero rows are updated and the store returns `store.ErrOptimisticConcurrency`.
@@ -182,7 +182,7 @@ The important part is not the exact repository shape. The important part is the 
 
 Manually maintaining event type strings, payload marshalling, payload unmarshalling, and version dispatch gets old quickly. It is also easy to make avoidable mistakes. A typo in `"OrderConfirmed"` or a forgotten branch in a string-based switch will usually show up much later than you want.
 
-This is why `eventsalsa/store` ships `eventmap-gen`. It generates the mapping code between your domain event structs and `store.Event` / `store.PersistedEvent`.
+This is why `eventsalsa.dev/store` ships `eventmap-gen`. It generates the mapping code between your domain event structs and `store.Event` / `store.PersistedEvent`.
 
 That buys you two things at once:
 
@@ -337,7 +337,7 @@ If your consumer instances connect through PgBouncer in transaction-pooling mode
 
 ## PgBouncer and Transaction Pooling
 
-`eventsalsa/store` is fully compatible with connection poolers like PgBouncer.
+`eventsalsa.dev/store` is fully compatible with connection poolers like PgBouncer.
 
 ### Supported Modes
 
@@ -350,7 +350,7 @@ PgBouncer in transaction pooling mode is incompatible with server-side prepared 
 
 To support transaction pooling, you must configure `pgx` to use a query execution mode that does not rely on named server-side prepared statements. `eventsalsa` supports the following execution modes configured on your `pgxpool.Config` (via `ConnConfig.DefaultQueryExecMode`):
 
-- **Simple Protocol Mode (`pgx.QueryExecModeSimpleProtocol`)**: **Fully Supported**. This mode executes queries without preparing them first. `eventsalsa/store` is designed to be fully compatible with this mode; for instance, it automatically converts metadata byte parameters (`[]byte`) to standard string representations to ensure JSONB values bind correctly without binary description round-trips.
+- **Simple Protocol Mode (`pgx.QueryExecModeSimpleProtocol`)**: **Fully Supported**. This mode executes queries without preparing them first. `eventsalsa.dev/store` is designed to be fully compatible with this mode; for instance, it automatically converts metadata byte parameters (`[]byte`) to standard string representations to ensure JSONB values bind correctly without binary description round-trips.
 - **Extended Protocol Exec Mode (`pgx.QueryExecModeExec`)**: **Fully Supported**. This mode uses the extended protocol to bind parameters but skips preparing the statement on the server.
 - **Describe Exec Mode (`pgx.QueryExecModeDescribeExec`)**: **Fully Supported**.
 - **Cache Describe Mode (`pgx.QueryExecModeCacheDescribe`)**: **Fully Supported**. Caches statement result descriptions using unnamed prepared statements (`Parse "" ...`), which are transaction-scoped and safe under PgBouncer transaction pooling.
@@ -526,7 +526,7 @@ That distinction matters because event streams and read models solve different p
 
 If someone asks for "all confirmed orders from last week", you probably do not want to rebuild every order stream at request time. You want a read model that already has the relevant fields arranged for that query.
 
-In store terms, projections usually consume the global log through `ReadEvents`, either synchronously in the command transaction or asynchronously through [`eventsalsa/consumer`](../consumer/).
+In store terms, projections usually consume the global log through `ReadEvents`, either synchronously in the command transaction or asynchronously through [`eventsalsa.dev/consumer`](../consumer/).
 
 ### An inline projection
 
@@ -611,7 +611,7 @@ func (p *OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, event s
 The `version` column is what keeps this projection idempotent. If the same event is replayed or retried, the update is ignored once the row has already reached that stream version.
 
 :::tip
-By implementing both `Name() string` and `Handle(ctx, tx, event) error`, this projection handler is already structured to fit directly into [`eventsalsa/consumer`](../consumer/) if you later choose to run it asynchronously.
+By implementing both `Name() string` and `Handle(ctx, tx, event) error`, this projection handler is already structured to fit directly into [`eventsalsa.dev/consumer`](../consumer/) if you later choose to run it asynchronously.
 :::
 
 ### Strong consistency in the repository
@@ -645,13 +645,13 @@ That is a good fit for read models that are:
 - local to the same database transaction
 - needed immediately by the next request or redirect
 
-### Eventual consistency and `eventsalsa/consumer`
+### Eventual consistency and `eventsalsa.dev/consumer`
 
 Not every projection belongs in the write transaction.
 
 When the projection is expensive, touches outside systems, fans out to many destinations, or simply needs to scale separately from the command path, eventual consistency is usually the better choice. In that model, the append commits first and the projection catches up afterward.
 
-That is where [`eventsalsa/consumer`](../consumer/) comes in. The projection handler logic stays the same, but execution moves out of the request path into an asynchronous background daemon with distributed checkpointing and rebalancing.
+That is where [`eventsalsa.dev/consumer`](../consumer/) comes in. The projection handler logic stays the same, but execution moves out of the request path into an asynchronous background daemon with distributed checkpointing and rebalancing.
 
 As a rule of thumb:
 
@@ -670,7 +670,7 @@ The store keeps observability deliberately simple. It exposes a small logger int
 
 ### Logging store operations
 
-`eventsalsa/store` accepts a `store.Logger`. If you already standardize on Zap, the adapter can stay small:
+`eventsalsa.dev/store` accepts a `store.Logger`. If you already standardize on Zap, the adapter can stay small:
 
 ```go
 type ZapLogger struct {
@@ -753,13 +753,13 @@ If you change the generated table names, change the store configuration too.
 
 ## Declarative Range Partitioning
 
-`eventsalsa/store` supports declarative PostgreSQL range partitioning on the `events` table by `global_position`. This allows event stores scaling to hundreds of millions or billions of events to maintain fast B-tree index scans, optimize autovacuum, and maximize write throughput.
+`eventsalsa.dev/store` supports declarative PostgreSQL range partitioning on the `events` table by `global_position`. This allows event stores scaling to hundreds of millions or billions of events to maintain fast B-tree index scans, optimize autovacuum, and maximize write throughput.
 
 ### Why partition on `global_position`?
 
 1. **Append-Only Monotonic Order**: All appends write sequentially into the newest active partition. Older partition indexes become read-only and stay hot in the OS page cache without ongoing index churn.
 2. **Sequential Log and Projection Pagination**: Readers scanning `ReadEvents(ctx, tx, afterCursor, limit)` advance monotonically across commits using composite `(transaction_id, global_position)` predicates localized to recent partitions.
-3. **Cross-Partition Optimistic Concurrency**: In PostgreSQL, parent tables partitioned by `RANGE (global_position)` cannot enforce cross-partition unique constraints on columns that do not include the partition key (i.e. `UNIQUE (stream_type, stream_id, stream_version)` cannot span partitions). `eventsalsa/store` resolves this by using the unpartitioned `stream_heads` table to atomically reserve version ranges before writing to `events`.
+3. **Cross-Partition Optimistic Concurrency**: In PostgreSQL, parent tables partitioned by `RANGE (global_position)` cannot enforce cross-partition unique constraints on columns that do not include the partition key (i.e. `UNIQUE (stream_type, stream_id, stream_version)` cannot span partitions). `eventsalsa.dev/store` resolves this by using the unpartitioned `stream_heads` table to atomically reserve version ranges before writing to `events`.
 
 ### Native Range Partitioning
 
@@ -798,7 +798,7 @@ if err := migrations.GeneratePostgres(&config); err != nil {
 
 ### `pg_partman` Dynamic Partitioning
 
-For automated partition creation without manual intervention, `eventsalsa/store` integrates with [`pg_partman`](https://github.com/pgpartman/pg_partman).
+For automated partition creation without manual intervention, `eventsalsa.dev/store` integrates with [`pg_partman`](https://github.com/pgpartman/pg_partman).
 
 #### Option A: Automated Maintenance with `pg_cron`
 
@@ -882,8 +882,8 @@ CREATE TABLE IF NOT EXISTS events_p0040000001_p0050000000 PARTITION OF events
 
 ## Transactional outbox
 
-`eventsalsa` does not currently ship a standalone transactional outbox module. Depending on whether you use Event Sourcing and `eventsalsa/consumer`, two clean patterns apply:
+`eventsalsa` does not currently ship a standalone transactional outbox module. Depending on whether you use Event Sourcing and `eventsalsa.dev/consumer`, two clean patterns apply:
 
 - **Without Event Sourcing (state-based CQRS):** When mutating folded state rows without an event store, write aggregate state and outbox messages inside the same PostgreSQL transaction (for example via `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher`), then relay pending outbox rows to Watermill via `forwarder.NewForwarder`. See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4).
-- **With Event Sourcing without `eventsalsa/consumer`:** Your append already runs inside a caller-owned SQL transaction, so you can write outbox rows in that same transaction and publish them with Watermill's forwarder pattern ([Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/)).
-- **With Event Sourcing + [`eventsalsa/consumer`](../consumer/):** Avoid a separate outbox table altogether. Use sequential `consumer.Reactor` instances behind PostgreSQL's `pg_snapshot_xmin` horizon as **outbox-free relays** publishing settled events directly onto a shared Watermill `Router` across modules (see [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) and [Outbox-free Watermill relay and partitioned concurrency](../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency)).
+- **With Event Sourcing without `eventsalsa.dev/consumer`:** Your append already runs inside a caller-owned SQL transaction, so you can write outbox rows in that same transaction and publish them with Watermill's forwarder pattern ([Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/)).
+- **With Event Sourcing + [`eventsalsa.dev/consumer`](../consumer/):** Avoid a separate outbox table altogether. Use sequential `consumer.Reactor` instances behind PostgreSQL's `pg_snapshot_xmin` horizon as **outbox-free relays** publishing settled events directly onto a shared Watermill `Router` across modules (see [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) and [Outbox-free Watermill relay and partitioned concurrency](../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency)).
