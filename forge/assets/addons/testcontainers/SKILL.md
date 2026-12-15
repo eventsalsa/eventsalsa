@@ -7,7 +7,7 @@ description: Run real PostgreSQL integration tests with shared container lifecyc
 
 # PostgreSQL Integration Suites (`testcontainers-go`)
 
-Enable for end-to-end integration tests backed by real PostgreSQL containers.
+Conventions for end-to-end integration tests backed by real PostgreSQL containers.
 
 1. **Build tags & IDE navigation:** Gate live DB suites behind `//go:build integration` in an `integration_test/` package and configure Go language servers (`gopls` `"buildFlags": ["-tags=integration"]`) so jump-to-definition works seamlessly. Resolve `testcontainers-go` versions from your active `go.mod`.
 2. **Shared container & pool sizing:** Start one PostgreSQL container in `TestMain` (isolating tests via truncated tables, schemas, or per-test databases) and terminate it after `m.Run()`. Size test `pgxpool` `MaxConns` high enough for concurrent `consumer.Daemon`s under low `GOMAXPROCS` (`>= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`).

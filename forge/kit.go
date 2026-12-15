@@ -576,25 +576,24 @@ func planTargetFiles(
 	activeAddons map[Addon]bool,
 	plan *installPlan,
 ) {
-	rulesDoc := renderRulesDocument(rules, selectedPacks)
 	switch target {
 	case TargetAgentsMD:
 		p := filepath.Join(root, "AGENTS.md")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
 	case TargetZed:
 		p := filepath.Join(root, ".rules")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
 	case TargetClaude:
 		p := filepath.Join(root, "CLAUDE.md")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rulesDoc, skills, selectedPacks))
+		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
 		planSkillDirectory(filepath.Join(root, ".claude", "skills"), skills, allPacks, activeAddons, plan)
 	case TargetAntigravity:
 		rp := filepath.Join(root, ".agents", "rules", "eventsalsa.md")
-		plan.writes[rp] = managedHeader + "\n\n" + rulesDoc + "\n"
+		plan.writes[rp] = managedHeader + "\n\n" + renderRulesDocument(rules, selectedPacks) + "\n"
 		planSkillDirectory(filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
 	case TargetCursor:
 		cp := filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")
-		plan.writes[cp] = cursorBanner + managedHeader + "\n\n" + rulesDoc + "\n"
+		plan.writes[cp] = cursorBanner + managedHeader + "\n\n" + renderRulesDocument(rules, selectedPacks) + "\n"
 	}
 }
 
@@ -619,11 +618,9 @@ func planSkillDirectory(
 	}
 }
 
-func renderRulesDocument(rules string, selectedPacks []AddonPack) string {
-	var b strings.Builder
-	b.WriteString(strings.TrimSpace(rules))
+func appendAddonsMarker(b *strings.Builder, selectedPacks []AddonPack) {
 	if len(selectedPacks) == 0 {
-		return b.String()
+		return
 	}
 	ids := make([]string, len(selectedPacks))
 	for i := range selectedPacks {
@@ -633,23 +630,35 @@ func renderRulesDocument(rules string, selectedPacks []AddonPack) string {
 	b.WriteString(addonsBeginPrefix)
 	b.WriteString(strings.Join(ids, ","))
 	b.WriteString(addonsEndSuffix)
-	b.WriteString("\n\n## Optional Eventsalsa Add-On Contexts\n\n")
+}
+
+func renderRulesDocument(rules string, selectedPacks []AddonPack) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(rules))
+	if len(selectedPacks) == 0 {
+		return b.String()
+	}
+	appendAddonsMarker(&b, selectedPacks)
+	b.WriteString("\n\n## Active Eventsalsa Stack Skills\n\n")
 	for i := range selectedPacks {
-		fmt.Fprintf(&b, "- **`%s`** (`%s`): %s\n", selectedPacks[i].ID, selectedPacks[i].Name, selectedPacks[i].Summary)
+		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Summary)
 	}
 	return b.String()
 }
 
-func renderCombinedBlock(rulesDoc string, skills []Skill, selectedPacks []AddonPack) string {
+func renderCombinedBlock(rules string, skills []Skill, selectedPacks []AddonPack) string {
 	var b strings.Builder
-	b.WriteString(strings.TrimSpace(rulesDoc))
-	b.WriteString("\n\n## Installed Eventsalsa Skills\n\n")
-	b.WriteString("Use the workflow guides below (or invoke `.agents/skills` / `.claude/skills` when available):\n\n")
+	b.WriteString(strings.TrimSpace(rules))
+	appendAddonsMarker(&b, selectedPacks)
+	b.WriteString("\n\n## Active Eventsalsa Skills\n\n")
+	b.WriteString(
+		"Full skill guides live in `.agents/skills/<name>/SKILL.md` or `.claude/skills/<name>/SKILL.md` when present:\n\n",
+	)
 	for i := range skills {
 		fmt.Fprintf(&b, "- **`%s`**: %s\n", skills[i].Name, skills[i].Description)
 	}
 	for i := range selectedPacks {
-		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Description)
+		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Summary)
 	}
 	return b.String()
 }

@@ -7,7 +7,7 @@ description: Build contract-first REST handlers via ogen delegating to CQRS comm
 
 # OpenAPI + `ogen` REST Transport
 
-Enable when exposing HTTP/REST endpoints via generated `ogen` servers.
+Applies when exposing HTTP/REST endpoints via generated `ogen` servers.
 
 1. **Thin boundary:** Keep generated `ogen` server types in your HTTP delivery package depending only on `eventsalsa.dev/cqrs/command`, `eventsalsa.dev/cqrs/query`, and published `{commands,queries}` contracts—never import `domain/`, `infra/`, or `eventsalsa.dev/choreo`. Composition wiring (`bootstrap`) exposes buses rather than importing `net/http`.
 2. **Command writes & presentation reads:** Dispatch writes via `command.Bus.Dispatch(ctx, cmd)` (returning `202`/`201` as designed and mapping `command.IsRejected(err)` cleanly to `4xx`/`422`). Execute read endpoints strictly via `query.Execute[R](ctx, qBus, q)` (`cqrs/query`), keeping `query.Bus` presentation-only.

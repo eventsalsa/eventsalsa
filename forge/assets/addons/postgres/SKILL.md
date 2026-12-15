@@ -7,7 +7,7 @@ description: Configure cqrs/persistence/postgres transactions, inline projection
 
 # PostgreSQL Storage & Transaction Boundaries (`cqrs/persistence/postgres`)
 
-Enable when backing CQRS repositories and inline projections with PostgreSQL via `pgx/v5`.
+Applies when backing CQRS repositories and inline projections with PostgreSQL via `pgx/v5`.
 
 1. **Narrow vs. wide transaction ownership:** `NewEventRepository` and `NewSnapshotAdapter` manage isolated `InReadTx`/`InTx` calls and are strictly non-reentrant (failing with `ErrTxAlreadyActive` if `ctx` already holds a `pgx.Tx`). For multi-stream or multi-table atomic writes inside one ACID unit, mount `postgres.MustTxMiddleware(pool)` on `command.Bus` paired with `NewTxEventRepository` / `NewTxSnapshotAdapter`.
 2. **Inline projections:** Attach `postgres.Projection`s (`1–2` same-DB read tables or strict consistency lookup tables) inside the append transaction; keep SQL idempotent with `WHERE table.version < $N`.

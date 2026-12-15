@@ -111,15 +111,15 @@ forge init -dry-run -packs ai-factory
 
 ### Exact files created per target
 
-`forge init` writes only the files needed for your selected `-targets`. When `-packs` or `-addons` are enabled, Antigravity and Claude also receive matching `eventsalsa-<id>/SKILL.md` directories, while single-file targets (`zed`, `agents-md`, `cursor`) embed a concise add-on summary index inside their managed block.
+`forge init` writes only the files needed for your selected `-targets`. When `-packs` or `-addons` are enabled, Antigravity and Claude also receive matching `eventsalsa-<id>/SKILL.md` directories, while single-file targets (`zed`, `agents-md`, `cursor`) embed a concise, non-duplicated active skill index inside their managed output.
 
 | Target flag | Generated layout (base) | Added when `-packs` / `-addons` are active |
 | :--- | :--- | :--- |
-| `zed` | `.rules` | Appends `<!-- eventsalsa-forge-addons: ... -->`, add-on context summaries, and skill index inside `.rules` markers |
-| `agents-md` | `AGENTS.md` | Appends `<!-- eventsalsa-forge-addons: ... -->`, add-on context summaries, and skill index inside `AGENTS.md` markers |
-| `claude` | `CLAUDE.md`, `.claude/skills/eventsalsa-cqrs/SKILL.md`, `.claude/skills/eventsalsa-domain/SKILL.md` | Updates `CLAUDE.md` block + installs `.claude/skills/eventsalsa-<id>/SKILL.md` for each active add-on |
-| `antigravity` | `.agents/rules/eventsalsa.md`, `.agents/skills/eventsalsa-cqrs/SKILL.md`, `.agents/skills/eventsalsa-domain/SKILL.md` | Updates `eventsalsa.md` + installs `.agents/skills/eventsalsa-<id>/SKILL.md` for each active add-on |
-| `cursor` | `.cursor/rules/eventsalsa.mdc` *(with `alwaysApply: true` frontmatter)* | Appends `<!-- eventsalsa-forge-addons: ... -->` and add-on context summaries inside `eventsalsa.mdc` |
+| `zed` | `.rules` | Appends `<!-- eventsalsa-forge-addons: ... -->` and lists active add-on skills once inside the `Active Eventsalsa Skills` index in `.rules` |
+| `agents-md` | `AGENTS.md` | Appends `<!-- eventsalsa-forge-addons: ... -->` and lists active add-on skills once inside the `Active Eventsalsa Skills` index in `AGENTS.md` |
+| `claude` | `CLAUDE.md`, `.claude/skills/eventsalsa-cqrs/SKILL.md`, `.claude/skills/eventsalsa-domain/SKILL.md` | Updates `CLAUDE.md` (`Active Eventsalsa Skills` index + marker) and installs `.claude/skills/eventsalsa-<id>/SKILL.md` for each active add-on |
+| `antigravity` | `.agents/rules/eventsalsa.md`, `.agents/skills/eventsalsa-cqrs/SKILL.md`, `.agents/skills/eventsalsa-domain/SKILL.md` | Updates `eventsalsa.md` (`Active Eventsalsa Stack Skills` + marker) and installs `.agents/skills/eventsalsa-<id>/SKILL.md` for each active add-on |
+| `cursor` | `.cursor/rules/eventsalsa.mdc` *(with `alwaysApply: true` frontmatter)* | Appends `<!-- eventsalsa-forge-addons: ... -->` and `Active Eventsalsa Stack Skills` summaries inside `eventsalsa.mdc` |
 
 Running `forge init -dry-run` with `-targets all` (Base only) illustrates the exact managed output:
 

@@ -192,11 +192,29 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		t.Fatalf("Install with addons: %v", err)
 	}
 
-	// Verify marker & add-on summaries across rule files and skill directories.
+	// Verify marker & non-duplicated active skill sections across rule files.
 	for _, rel := range []string{
 		".rules",
 		"AGENTS.md",
 		"CLAUDE.md",
+	} {
+		raw, rErr := os.ReadFile(filepath.Join(dir, rel))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", rel, rErr)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "<!-- eventsalsa-forge-addons: proto-buf,testcontainers -->") ||
+			!strings.Contains(text, "## Active Eventsalsa Skills") ||
+			strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
+			strings.Contains(text, "forge init") ||
+			strings.Contains(text, "workflow guides below") {
+			t.Errorf("%s unexpected add-on rendering:\n%s", rel, text)
+		}
+		if strings.Count(text, "eventsalsa-proto-buf") != 1 || strings.Count(text, "eventsalsa-testcontainers") != 1 {
+			t.Errorf("%s should list each active add-on skill exactly once:\n%s", rel, text)
+		}
+	}
+	for _, rel := range []string{
 		filepath.Join(".agents", "rules", "eventsalsa.md"),
 		filepath.Join(".cursor", "rules", "eventsalsa.mdc"),
 	} {
@@ -205,9 +223,11 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, rErr)
 		}
 		text := string(raw)
-		if !strings.Contains(text, "eventsalsa-forge-addons: proto-buf,testcontainers") ||
-			!strings.Contains(text, "Optional Eventsalsa Add-On Contexts") {
-			t.Errorf("%s missing expected add-on marker or section:\n%s", rel, text)
+		if !strings.Contains(text, "<!-- eventsalsa-forge-addons: proto-buf,testcontainers -->") ||
+			!strings.Contains(text, "## Active Eventsalsa Stack Skills") ||
+			strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
+			strings.Contains(text, "forge init") {
+			t.Errorf("%s unexpected stack rules rendering:\n%s", rel, text)
 		}
 	}
 

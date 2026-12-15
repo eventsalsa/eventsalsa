@@ -7,7 +7,7 @@ description: Drive architecture and integration conformance with non-generative 
 
 # Choreography Specs & AI Factory Loop (`eventsalsa/choreo`)
 
-Enable for spec-driven DDD workflows using `.choreo` specifications, live traces, and choreography PR diffs.
+Conventions for spec-driven DDD workflows using `.choreo` specifications, live traces, and choreography PR diffs.
 
 1. **4-step AI Factory loop:** (a) **Step 1 (Input spec):** Design structured `.choreo` specs (`choreo fmt -w` + `choreo lint -strict`); (b) **Step 2:** Implement pure domain rules & deterministic `spectest`; (c) **Step 3:** Wire infra/edges and pass `go-arch-lint check` + `forge check-events` (`EVENT005` anchors `.choreo` event parity); (d) **Step 4 (Output conformance oracle):** Run `integration_test/` scenarios exporting `CHOREO_TRACE_OUT` -> `choreo verify -spec <specs> -trace <trace.json>` (keep `choreo render`/`diff`/`check` outside test files).
 2. **Non-generative & intentionally loose `.choreo`:** `.choreo` is **not a compiled/code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL. Deliberately omit runtime boolean guards/payload predicates (`when ...`), full nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics; express branching semantics via distinct domain events/scenarios and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.

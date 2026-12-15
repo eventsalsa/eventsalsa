@@ -7,7 +7,7 @@ description: Connect eventsalsa modules or external brokers cleanly via Watermil
 
 # Watermill Relays, Outboxes & Inbound ACLs
 
-Enable when integrating bounded modules or external brokers using ThreeDotsLabs Watermill.
+Applies when integrating bounded modules or external brokers using ThreeDotsLabs Watermill.
 
 1. **Outbox-free relay vs. SQL outbox:** Under Event Sourcing + `consumer`, publish integration contracts via sequential `consumer.Reactor` relays tailing the event store instead of maintaining a separate SQL outbox table. Without Event Sourcing, persist state + `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher` inside the exact same `pgx.Tx`.
 2. **Shared router & DLQ filtering:** Mount one shared Watermill `Router` with `middleware.PoisonQueueWithFilter`, bounded `Retry` (`ShouldRetry` skipping `command.IsRejected(err)` and permanent decode/contract errors), and `Recoverer`. Route private reactions onto internal topics and public contracts onto versioned `topic-per-event` topics (`public/events`) translated by inbound ACL subscribers -> domain policy -> `command.Bus`.
