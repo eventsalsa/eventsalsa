@@ -8,7 +8,7 @@ AI coding assistants work far better when a codebase gives them concrete archite
 `eventsalsa/forge` gives both human teams and AI agents a **three-layer architecture kit** for Go services—paired with `go-arch-lint` Clean Architecture enforcement and a pure-stdlib AST domain event schema checker (`forge check-events`) in local tests and CI:
 
 - **Slim universal Base (`forge init`):** Installs concise, layout-agnostic architectural rules (dependency direction over rigid folder trees, pure domain, presentation-only `query.Bus` reads, atomic write boundaries) plus 2 core skills (`eventsalsa-domain`, `eventsalsa-cqrs`) across **Zed** (`.rules`), **Antigravity** (`.agents/`), **Claude Code** (`CLAUDE.md` + `.claude/skills/`), **Cursor** (`.cursor/rules/`), and shared **`AGENTS.md`**.
-- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 12 focused skills (`postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`, `fx`, `proto-buf`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
+- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 13 focused skills (`postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
 - **Single-flag `-packs`:** Bootstrap common stacks in one command (`cqrs-postgres`, `event-sourcing`, or `ai-factory`, each including `go-arch-lint`), optionally layering extra `-addons` on top.
 - **Boundary & event gates (`go-arch-lint check` & `forge check-events`):** Enforce per-context Clean Architecture import boundaries via `.go-arch-lint.yml`, automatically discover `eventmap-gen`-backed or conventional domain events (`-discovery auto|eventmap-gen`), guard committed `events/v1`..`vN` structs against breaking changes (`EVENT001`–`EVENT004`), and enforce parity with `.choreo` event declarations (`EVENT005`).
 
@@ -70,7 +70,7 @@ Packs (3, opt-in via -packs):
   - ai-factory               Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, go-arch-lint, CI) [choreo, consumer, encryption, event-sourcing, github-ci, go-arch-lint, postgres, proto-buf, testcontainers, watermill]
   - cqrs-postgres            Relational CQRS with PostgreSQL transactions, testcontainers-go, and go-arch-lint [go-arch-lint, postgres, testcontainers]
   - event-sourcing           Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL, go-arch-lint) [consumer, event-sourcing, go-arch-lint, postgres, testcontainers, watermill]
-Add-ons (12, opt-in via -addons):
+Add-ons (13, opt-in via -addons):
   - choreo                   Drive architecture and integration conformance with non-generative .choreo specs (Step 1 input + EVENT005/choreo verify oracle), choreo diff, and test-only trace wrappers.
   - consumer                 Run async Projectors and Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
   - encryption               Protect PII in immutable event streams with eventsalsa/encryption, crypto-shredding, KMS, and blind indexes.
@@ -80,6 +80,7 @@ Add-ons (12, opt-in via -addons):
   - go-arch-lint             Configure .go-arch-lint.yml (v3) descriptive per-context components and vendor allowlists across single-service or monorepo Go layouts.
   - openapi-ogen             Build contract-first REST handlers via ogen delegating to CQRS command/query boundaries without domain/infra coupling.
   - postgres                 Configure cqrs/persistence/postgres transactions, inline projections, EventCodec pool wiring, and PgBouncer compatibility.
+  - pr-workflows             Fit eventsalsa choreography checks, diffs, and graph screenshots cleanly into standard pull request workflows.
   - proto-buf                Wire Protobuf public contracts safely across commands, queries, HTTP/protojson, and Watermill integration events.
   - testcontainers           Run real PostgreSQL integration tests with shared container lifecycles, sufficient pool limits, and pure scenario traces.
   - watermill                Connect eventsalsa modules or external brokers cleanly via Watermill relays, outboxes, and typed inbound subscribers.
@@ -610,7 +611,7 @@ Pick the smallest pack that matches your architecture so your AI assistant keeps
 - **`-packs cqrs-postgres`:** Relational CQRS backed by `cqrs/persistence/postgres`, `testcontainers-go`, and `go-arch-lint`.
 - **`-packs event-sourcing`:** Multi-module Event Sourcing with `store`, `snapshot`, async `consumer` daemons, Watermill relays, `testcontainers-go`, and `go-arch-lint`.
 - **`-packs ai-factory`:** Full spec-driven DDD workflow adding `.choreo` specs/traces, Protobuf public contracts, GDPR envelope encryption, `go-arch-lint`, and GitHub Actions CI gates.
-- **Mix & match:** Combine any pack with extra ecosystem flags, such as `forge init -packs event-sourcing -addons fx,openapi-ogen` (Uber `fx` is opt-in via `-addons fx` and intentionally omitted from the three packs).
+- **Mix & match:** Combine any pack with extra ecosystem flags, such as `forge init -packs event-sourcing -addons fx,pr-workflows,openapi-ogen` (both Uber `fx` and `pr-workflows` are opt-in and intentionally omitted from the three packs).
 
 ### Curated packs (`-packs`)
 
@@ -620,7 +621,7 @@ Pick the smallest pack that matches your architecture so your AI assistant keeps
 | `event-sourcing` | `consumer`, `event-sourcing`, `go-arch-lint`, `postgres`, `testcontainers`, `watermill` | Schema-isolated Event Sourcing (`store`/`snapshot`), async consumers, Watermill relays, and `go-arch-lint` |
 | `ai-factory` | `choreo`, `consumer`, `encryption`, `event-sourcing`, `github-ci`, `go-arch-lint`, `postgres`, `proto-buf`, `testcontainers`, `watermill` | Full spec-driven DDD AI Factory with `.choreo`, Protobuf contracts, crypto-shredding, `go-arch-lint`, and CI gates |
 
-### All 12 opt-in add-ons (`-addons`)
+### All 13 opt-in add-ons (`-addons`)
 
 | Add-On ID | Installed Skill | Focus & Key Guardrails |
 | :--- | :--- | :--- |
@@ -631,6 +632,7 @@ Pick the smallest pack that matches your architecture so your AI assistant keeps
 | `encryption` | `eventsalsa-encryption` | [Encryption](../encryption/): schema creation prior to `encryption/postgres/migrations`, `Envelope.OpenSession` (`defer session.Close()`), `KeyScope` AAD, KMS (`kek/awskms`, `kek/gcpkms`), pre-upcast `pe.EventVersion` decryption, keyed HMAC blind indexes (no cleartext PII projections), and `DestroyKeys` / `RotateKey` / `RewrapKeys` |
 | `choreo` | `eventsalsa-choreo` | [Choreography](../choreo/): 4-step `.choreo` loop (non-generative Step 1 input spec + `EVENT005` / Step 4 `choreo verify` oracle, deliberately omitting runtime predicates, nested structs, and transport/SQL details), context-scoped multi-file layout (`actors.choreo`, `<context>/`, `<context>/scenarios/`, `journeys/`), strict `projection` vs `reactor` (`CHOREO004`/`CHOREO104`), `crypto_shred` (`CHOREO101`), `public by <Actor>` modeling, and test-only `choreo/trace` wiring (keep `choreo` inside `*_test.go`, passing raw `*storepostgres.Store` to `consumer.New`) |
 | `fx` | `eventsalsa-fx` | Uber `fx` (`go.uber.org/fx`) DI wiring: transport-free `bootstrap/fx/` modules (compose `http/`/`grpc/` in `cmd/`), avoid rigid `fx.Private` locks on wrappable runtime bindings, extensible inner command middleware value groups (`group:"..."` via `fx.ParamTags`/`fx.ResultTags`) between `ObservabilityMiddleware` and `RetryMiddleware`, and concrete `*storepostgres.Store` (`consumer.New`) alongside `store.EventStore` (`fx.Annotate` + `fx.Decorate`) so `choreo/trace` stays test-only |
+| `pr-workflows` | `eventsalsa-pr-workflows` | *(Opt-in via `-addons pr-workflows`)* Fitting `eventsalsa` choreography into existing PR workflows without creating separate choreography-only PRs: skip unrelated PRs, export `CHOREO_TRACE_OUT` on base/head runs, run `choreo diff` + `choreo check` outside committed `*_test.go`, capture & inspect `>= 1440x900` headless browser screenshots of `choreography-diff.html`, and append `### Choreography Diff` (`![Choreography Diff](<url>)` + `choreography-diff.md`) inside your normal PR description without committing `.png`/`.html`/diff `.json` dumps |
 | `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson` (`UseProtoNames: true, EmitUnpopulated: true`), `buf lint` / `buf breaking`, and `gosec -exclude-generated` |
 | `openapi-ogen` | `eventsalsa-openapi-ogen` | Thin contract-first OpenAPI + `ogen` handlers under `http/` delegating to `command.Bus.Dispatch` & `query.Execute[R]` (keep `domain`/`infra` out of transport and transport out of `bootstrap`), mapping `command.IsRejected(err)` to `4xx`/`422`, and enforcing real `401`/`403` auth inside `SecurityHandler` |
 | `testcontainers` | `eventsalsa-testcontainers` | `//go:build integration` isolation in `integration_test/`, `gopls` `"buildFlags": ["-tags=integration"]`, shared `TestMain` PostgreSQL container lifecycle, `pgxpool` sizing headroom, and keeping replay/upcasting suites untraced when exporting `CHOREO_TRACE_OUT` |

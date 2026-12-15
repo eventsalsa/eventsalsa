@@ -52,6 +52,8 @@ const (
 	AddonOpenAPIOgen Addon = "openapi-ogen"
 	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
 	AddonPostgres Addon = "postgres"
+	// AddonPRWorkflows adds guidance for fitting eventsalsa choreography diffs and graph previews into PR workflows.
+	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
 	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
@@ -142,6 +144,7 @@ func AllAddons() []Addon {
 		AddonGoArchLint,
 		AddonOpenAPIOgen,
 		AddonPostgres,
+		AddonPRWorkflows,
 		AddonProtoBuf,
 		AddonTestcontainers,
 		AddonWatermill,
