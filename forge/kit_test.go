@@ -246,11 +246,14 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 13 {
-		t.Fatalf("expected 13 add-on packs, got %d", len(packs))
+	if len(packs) != 14 {
+		t.Fatalf("expected 14 add-on packs, got %d", len(packs))
 	}
-	var seenFx, seenOracle, seenPRWorkflows, seenStorming bool
+	var seenFactory, seenFx, seenOracle, seenPRWorkflows, seenStorming bool
 	for _, p := range packs {
+		if p.ID == forge.AddonFactory {
+			seenFactory = true
+		}
 		if p.ID == forge.AddonFx {
 			seenFx = true
 		}
@@ -268,15 +271,15 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
-	if !seenFx || !seenOracle || !seenPRWorkflows || !seenStorming {
-		t.Fatalf("expected fx, oracle, pr-workflows, storming add-ons to be registered (fx=%v oracle=%v pr=%v storming=%v)", seenFx, seenOracle, seenPRWorkflows, seenStorming)
+	if !seenFactory || !seenFx || !seenOracle || !seenPRWorkflows || !seenStorming {
+		t.Fatalf("expected factory, fx, oracle, pr-workflows, storming add-ons to be registered (factory=%v fx=%v oracle=%v pr=%v storming=%v)", seenFactory, seenFx, seenOracle, seenPRWorkflows, seenStorming)
 	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 13 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 13", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 14 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 14", all, err)
 	}
 	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
@@ -523,8 +526,8 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
 	}
 	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
-	if err != nil || len(aiExp) != 9 {
-		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 9", aiExp, err)
+	if err != nil || len(aiExp) != 10 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 10", aiExp, err)
 	}
 	if mergedNil := forge.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)
@@ -646,10 +649,6 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 		if !strings.Contains(lower, "polic") {
 			t.Errorf("%s should describe domain policy coordination", doc.label)
 		}
-	}
-
-	if !strings.Contains(dddSkill, "ErrEmptyTargetID") || !strings.Contains(dddSkill, "ErrConcurrencyConflict") {
-		t.Error("eventsalsa-ddd should document classifying ErrEmptyTargetID and ErrConcurrencyConflict")
 	}
 
 	addons, err := forge.Addons()

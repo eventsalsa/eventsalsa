@@ -30,6 +30,8 @@ const (
 	AddonConsumer Addon = "consumer"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
+	// AddonFactory adds the architect-led AI Factory operational workflow across spec negotiation, isolated build stages, and Oracle verification.
+	AddonFactory Addon = "factory"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
@@ -120,6 +122,7 @@ func AllAddons() []Addon {
 	return []Addon{
 		AddonConsumer,
 		AddonEventSourcing,
+		AddonFactory,
 		AddonFx,
 		AddonGitHubCI,
 		AddonGoArchLint,
@@ -139,10 +142,11 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackAIFactory,
-			Description: "Opinionated spec-driven DDD AI Factory (Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, oracle, CI)",
+			Description: "Opinionated spec-driven DDD AI Factory (factory workflow, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
 			Addons: []Addon{
 				AddonConsumer,
 				AddonEventSourcing,
+				AddonFactory,
 				AddonGitHubCI,
 				AddonGoArchLint,
 				AddonOracle,

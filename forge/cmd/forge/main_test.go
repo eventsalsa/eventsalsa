@@ -26,6 +26,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
 		!strings.Contains(listOut.String(), "eventsalsa-ddd") ||
 		!strings.Contains(listOut.String(), "ai-factory") ||
+		!strings.Contains(listOut.String(), "factory") ||
 		!strings.Contains(listOut.String(), "oracle") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
@@ -110,7 +111,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}, &packInitOut); err != nil {
 		t.Fatalf("forge init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-factory", "eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}
