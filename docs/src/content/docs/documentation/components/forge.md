@@ -22,18 +22,18 @@ When you pair `forge` with `eventsalsa.dev/choreo` (via the `ai-factory` pack or
 
 <div class="diagram-light">
 
-![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build (DDD and CQRS), 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture.png)
+![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build, 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture.png)
 
 </div>
 
 <div class="diagram-dark">
 
-![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build (DDD and CQRS), 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture-dark.png)
+![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build, 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture-dark.png)
 
 </div>
 
 1. **Specify (`.choreo` + `forge init`):** Capture your domain's behavioral truth in `.choreo` as the **input specification**—actors, bounded contexts, commands, events, policies, read models, and scenarios—validated with `choreo fmt` and `choreo lint`, while `forge` distributes your shared DDD, CQRS, and workflow rules to `.rules`, `.agents/`, `CLAUDE.md`, `.cursor/rules/`, and `AGENTS.md`.
-2. **Build (`DDD & CQRS`):** Implement aggregates, commands, events, and domain invariants inside isolated bounded contexts (with `forge`'s optional `event-sourcing` add-on providing `Decider[S, E]` + `spectest` determinism, or your chosen DDD/CQRS model under single-command transactional boundaries).
+2. **Build:** Implement aggregates, commands, events, and domain invariants inside isolated bounded contexts (with `forge`'s optional `event-sourcing` add-on providing `Decider[S, E]` + `spectest` determinism, or your chosen DDD/CQRS model under single-command transactional boundaries).
 3. **Check & Integrate (`go-arch-lint check` & `forge check-events`):** Connect persistence, messaging relays, delivery edges, and composition roots while enforcing per-context dependency isolation via `go-arch-lint` and verifying domain event schemas and `.choreo` parity (`EVENT001`–`EVENT005`) via `forge check-events`.
 4. **Verify & Diff (`choreo verify` & `choreo diff`):** Exercise the integrated system through real public entrypoints in `integration_test/` with `choreo/trace`, export `CHOREO_TRACE_OUT`, verify live choreography traces against `.choreo` as the **output conformance oracle** (`choreo verify`), and inspect visual diffs against `main` (`choreo diff`) during PR review.
 

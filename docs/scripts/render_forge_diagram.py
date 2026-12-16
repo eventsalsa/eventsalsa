@@ -14,7 +14,7 @@ from pathlib import Path
 
 import cairo
 
-W, H = 1080, 684
+W, H = 1080, 604
 DEFAULT_OUT_DIR = Path(__file__).resolve().parent.parent / "src" / "assets" / "diagrams"
 
 THEMES = {
@@ -142,13 +142,13 @@ def render_diagram(mode: str, out_path: Path) -> None:
     ctx.paint()
     dr, dg, db, _ = hex_rgba(th["grid_dot"])
     ctx.set_source_rgba(dr, dg, db, 0.35)
-    for gx in range(28, W, 32):
-        for gy in range(28, H, 32):
+    for gx in range(20, W, 32):
+        for gy in range(20, H, 32):
             ctx.arc(gx, gy, 1.15, 0.0, 2.0 * math.pi)
             ctx.fill()
 
     # Top Forge guardrail canopy bar
-    bx, by, bw, bh = 56.0, 34.0, W - 112.0, 76.0
+    bx, by, bw, bh = 16.0, 16.0, W - 32.0, 68.0
     round_rect(ctx, bx, by, bw, bh, 16.0)
     ctx.set_source_rgba(*hex_rgba(th["banner_bg"]))
     ctx.fill_preserve()
@@ -167,11 +167,11 @@ def render_diagram(mode: str, out_path: Path) -> None:
 
     set_font(ctx, 22.0, bold=True)
     ctx.set_source_rgba(*hex_rgba(th["banner_title"]))
-    ctx.move_to(start_x, by + 46.0)
+    ctx.move_to(start_x, by + 42.0)
     ctx.show_text(title_txt)
     set_font(ctx, 19.0, bold=False)
     ctx.set_source_rgba(*hex_rgba(th["banner_sub"]))
-    ctx.move_to(start_x + t_ext.width, by + 45.0)
+    ctx.move_to(start_x + t_ext.width, by + 41.0)
     ctx.show_text(sub_txt)
 
     # 2x2 clockwise 4-step principle cards
@@ -183,18 +183,18 @@ def render_diagram(mode: str, out_path: Path) -> None:
                 "Model domain flows, contracts &",
                 "rules as the input specification.",
             ],
-            "x": 56.0,
-            "y": 148.0,
+            "x": 16.0,
+            "y": 120.0,
         },
         {
             "num": "2",
-            "title": "Build (DDD & CQRS)",
+            "title": "Build",
             "lines": [
-                "Agents & architects implement",
-                "behavior within Forge guardrails.",
+                "Agents implement behavior",
+                "within Forge guardrails.",
             ],
-            "x": 584.0,
-            "y": 148.0,
+            "x": 582.0,
+            "y": 120.0,
         },
         {
             "num": "3",
@@ -203,8 +203,8 @@ def render_diagram(mode: str, out_path: Path) -> None:
                 "Enforce boundaries, schemas & run",
                 "integration tests emitting traces.",
             ],
-            "x": 584.0,
-            "y": 436.0,
+            "x": 582.0,
+            "y": 396.0,
         },
         {
             "num": "4",
@@ -213,15 +213,15 @@ def render_diagram(mode: str, out_path: Path) -> None:
                 "Validate traces back to .choreo",
                 "& visually diff flows on PRs.",
             ],
-            "x": 56.0,
-            "y": 436.0,
+            "x": 16.0,
+            "y": 396.0,
         },
     ]
-    cw, ch = 440.0, 192.0
+    cw, ch = 482.0, 192.0
 
     # Canopy guide arrows into Specify & Build
-    draw_arrow(ctx, (804.0, by + bh), (804.0, 142.0), th["banner_border"], width=2.4, dashed=True)
-    draw_arrow(ctx, (276.0, by + bh), (276.0, 142.0), th["banner_border"], width=2.4, dashed=True)
+    draw_arrow(ctx, (823.0, by + bh), (823.0, 114.0), th["banner_border"], width=2.4, dashed=True)
+    draw_arrow(ctx, (257.0, by + bh), (257.0, 114.0), th["banner_border"], width=2.4, dashed=True)
 
     # Draw cards
     for idx, c in enumerate(cards):
@@ -266,19 +266,19 @@ def render_diagram(mode: str, out_path: Path) -> None:
 
     # Clockwise loop connectors:
     # 1 -> 2
-    draw_arrow(ctx, (502.0, 244.0), (576.0, 244.0), th["arrow"], width=3.2)
+    draw_arrow(ctx, (504.0, 216.0), (576.0, 216.0), th["arrow"], width=3.2)
     # 2 -> 3
-    draw_arrow(ctx, (804.0, 346.0), (804.0, 428.0), th["arrow"], width=3.2)
+    draw_arrow(ctx, (823.0, 318.0), (823.0, 390.0), th["arrow"], width=3.2)
     # 3 -> 4
-    draw_arrow(ctx, (576.0, 532.0), (502.0, 532.0), th["arrow"], width=3.2)
+    draw_arrow(ctx, (576.0, 492.0), (504.0, 492.0), th["arrow"], width=3.2)
 
     # 4 -> 1 closed feedback oracle loop highlighting .choreo's dual role
-    draw_arrow(ctx, (276.0, 428.0), (276.0, 348.0), th["oracle_arrow"], width=3.4, dashed=True)
+    draw_arrow(ctx, (257.0, 390.0), (257.0, 320.0), th["oracle_arrow"], width=3.4, dashed=True)
     pill_txt = "verified against .choreo"
     set_font(ctx, 16.5, bold=True)
     p_ext = ctx.text_extents(pill_txt)
     pw, ph = p_ext.width + 30.0, 32.0
-    px, py = 276.0 - pw * 0.5, 374.0
+    px, py = 257.0 - pw * 0.5, 338.0
     round_rect(ctx, px, py, pw, ph, 16.0)
     ctx.set_source_rgba(*hex_rgba(th["oracle_pill_bg"]))
     ctx.fill_preserve()
@@ -286,7 +286,7 @@ def render_diagram(mode: str, out_path: Path) -> None:
     ctx.set_line_width(1.6)
     ctx.stroke()
     ctx.set_source_rgba(*hex_rgba(th["oracle_text"]))
-    ctx.move_to(276.0 - p_ext.width * 0.5 - p_ext.x_bearing, py + 22.0)
+    ctx.move_to(257.0 - p_ext.width * 0.5 - p_ext.x_bearing, py + 22.0)
     ctx.show_text(pill_txt)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
