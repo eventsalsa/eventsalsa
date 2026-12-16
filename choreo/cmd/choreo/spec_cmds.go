@@ -45,11 +45,12 @@ func loadAndValidateSpec(target string, base *spec.Workspace) (*spec.Workspace, 
 
 func runFmt(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("fmt", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	writeBack := fs.Bool("w", false, "Write formatted result back to source files")
 	checkOnly := fs.Bool("check", false, "Fail if any .choreo file is not canonically formatted")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo fmt [flags] [paths...]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	targets := fs.Args()
@@ -128,12 +129,13 @@ func collectSpecTargets(targets []string) ([]string, error) {
 
 func runLint(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	basePath := fs.String("base", "", "Optional baseline .choreo spec path or directory for version checks")
 	strict := fs.Bool("strict", false, "Treat warnings as errors")
 	jsonOut := fs.Bool("json", false, "Emit diagnostics as JSON")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo lint [flags] [path]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	target := "."
@@ -197,14 +199,15 @@ func hasDiagSeverity(diags []spec.Diagnostic, strict bool) bool {
 
 func runVerify(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	specPath := fs.String("spec", "", "Path to .choreo specification file or directory")
 	tracePath := fs.String("trace", "", "Path to live choreography-trace.json snapshot")
 	baseSpec := fs.String("base", "", "Optional baseline .choreo specification for version checks")
 	allowUnexercised := fs.Bool("allow-unexercised", false, "Allow declared elements absent from live snapshot")
 	jsonOut := fs.Bool("json", false, "Emit verification report as JSON")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo verify -spec <path> -trace <path> [flags]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if strings.TrimSpace(*specPath) == "" || strings.TrimSpace(*tracePath) == "" {
 		return errors.New("choreo verify: both -spec and -trace are required")

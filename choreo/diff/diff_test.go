@@ -241,3 +241,107 @@ func TestCompare_DetectsDeliveryChangesWithPolicyNodes(t *testing.T) {
 		t.Fatalf("missing expected delivery change in %+v", d.Nodes)
 	}
 }
+
+func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T) {
+	t.Parallel()
+
+	snapWith := func(cmdID, streamID, v1FlowContract, extraLegacyFlowContract string, ver int) *choreo.Snapshot {
+		raw := []choreo.RawNode{
+			{
+				ID:            "cmd-1",
+				TraceID:       "t1",
+				FlowKey:       "primary",
+				BC:            "expense",
+				Kind:          choreo.KindCommand,
+				Name:          "ApproveExpense",
+				PublicCommand: true,
+				Metadata:      map[string]any{"commandId": cmdID},
+			},
+			{
+				ID:       "evt-1",
+				ParentID: "cmd-1",
+				TraceID:  "t1",
+				FlowKey:  "primary",
+				BC:       "expense",
+				Kind:     choreo.KindEvent,
+				Name:     "ExpenseApproved",
+				Metadata: map[string]any{"streamID": streamID, "eventVersion": ver},
+			},
+			{
+				ID:           "bnd-1",
+				ParentID:     "evt-1",
+				TraceID:      "t1",
+				FlowKey:      "primary",
+				BC:           "expense",
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Contract:     v1FlowContract,
+				Name:         "ExpenseApprovedContract",
+			},
+		}
+		if extraLegacyFlowContract != "" {
+			raw = append(raw,
+				choreo.RawNode{
+					ID:            "cmd-legacy",
+					TraceID:       "t2",
+					FlowKey:       "legacy-v1",
+					BC:            "expense",
+					Kind:          choreo.KindCommand,
+					Name:          "ApproveExpense",
+					PublicCommand: true,
+					Metadata:      map[string]any{"commandId": "legacy-" + cmdID},
+				},
+				choreo.RawNode{
+					ID:           "bnd-legacy",
+					ParentID:     "cmd-legacy",
+					TraceID:      "t2",
+					FlowKey:      "legacy-v1",
+					BC:           "expense",
+					Kind:         choreo.KindBoundary,
+					BoundaryRole: choreo.BoundaryIntegrationEvent,
+					Contract:     extraLegacyFlowContract,
+					Name:         "ExpenseApprovedContract",
+				},
+			)
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		return snap
+	}
+
+	// Same structure with different volatile commandId/streamID must report zero changes.
+	base := snapWith("cmd-run-1", "stream-run-1", "expense.integration.expense_approved.v1", "", 1)
+	sameRun := snapWith("cmd-run-2", "stream-run-2", "expense.integration.expense_approved.v1", "", 1)
+	noDiff, err := diff.Compare(base, sameRun)
+	if err != nil {
+		t.Fatalf("Compare identical runs: %v", err)
+	}
+	if noDiff.Summary.ChangedNodes != 0 || noDiff.Summary.TouchedFlows != 0 {
+		t.Fatalf("expected zero changes across fresh volatile IDs, got summary %+v", noDiff.Summary)
+	}
+
+	// Semantic metadata difference (eventVersion) still triggers StatusChanged.
+	verHead := snapWith("cmd-run-2", "stream-run-2", "expense.integration.expense_approved.v1", "", 2)
+	verDiff, err := diff.Compare(base, verHead)
+	if err != nil {
+		t.Fatalf("Compare semantic metadata: %v", err)
+	}
+	if verDiff.Summary.ChangedNodes != 1 || verDiff.Summary.TouchedFlows != 1 {
+		t.Fatalf("expected 1 semantic metadata change, got %+v", verDiff.Summary)
+	}
+
+	// Switching primary flow from v1 -> v2 while legacy-v1 keeps emitting v1 must not fail -fail-on-removed-contracts.
+	evolvedHead := snapWith("cmd-run-2", "stream-run-2", "expense.integration.expense_approved.v2", "expense.integration.expense_approved.v1", 2)
+	evolvedDiff, err := diff.Compare(base, evolvedHead)
+	if err != nil {
+		t.Fatalf("Compare evolved head: %v", err)
+	}
+	if evolvedDiff.Summary.RemovedContracts != 0 {
+		t.Fatalf("expected RemovedContracts = 0 when contract survives in another flow, got %+v", evolvedDiff.Summary)
+	}
+	if err := diff.Check(evolvedDiff, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
+		t.Fatalf("expected FailOnRemovedContracts to pass when v1 contract remains active in head: %v", err)
+	}
+}

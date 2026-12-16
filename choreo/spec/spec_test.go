@@ -221,6 +221,23 @@ scenario "happy-order" {
 	if !sawUndeclared || !sawVersion {
 		t.Fatalf("expected undeclared-node and version-mismatch, got %+v", driftReport.Mismatches)
 	}
+
+	// Verify tableless projections match via ReadModel or BC-prefixed consumer names.
+	prefixed := *liveSnap
+	prefixed.Nodes = append([]choreo.Node(nil), liveSnap.Nodes...)
+	for i := range prefixed.Nodes {
+		if prefixed.Nodes[i].Kind == choreo.KindProjection && prefixed.Nodes[i].Name == "order_summaries" {
+			prefixed.Nodes[i].Name = "ordering.order_summaries"
+			prefixed.Nodes[i].ReadModel = "order_summaries"
+		}
+	}
+	prefixedRep, err := spec.Verify(ws, &prefixed, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify prefixed projection: %v", err)
+	}
+	if !prefixedRep.OK {
+		t.Fatalf("expected BC-prefixed / ReadModel projection to verify cleanly, got %+v", prefixedRep.Mismatches)
+	}
 }
 
 func TestParseFile_MalformedAndAdversarialInputsTerminateFast(t *testing.T) {

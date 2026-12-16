@@ -71,15 +71,32 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp|version> [flags]")
 }
 
+func parseSubcommandFlags(
+	fs *flag.FlagSet,
+	args []string,
+	usageLine string,
+	stdout io.Writer,
+) (helpPrinted bool, err error) {
+	fs.SetOutput(io.Discard)
+	if parseErr := fs.Parse(args); parseErr != nil {
+		if errors.Is(parseErr, flag.ErrHelp) {
+			_, _ = fmt.Fprintln(stdout, usageLine)
+			fs.SetOutput(stdout)
+			fs.PrintDefaults()
+			fs.SetOutput(io.Discard)
+			return true, nil
+		}
+		return false, parseErr
+	}
+	return false, nil
+}
+
 func runVersion(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = fmt.Fprintln(stdout, "Usage: choreo version")
-			return nil
-		}
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo version", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("choreo version: unexpected arguments %v", fs.Args())
@@ -135,9 +152,10 @@ func formatVersion(ver, rev, built string, info *debug.BuildInfo) string {
 
 func runLSP(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("lsp", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo lsp", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("choreo lsp: unexpected arguments %v", fs.Args())
@@ -147,12 +165,13 @@ func runLSP(args []string, stdin io.Reader, stdout io.Writer) error {
 
 func runCompile(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("compile", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	rawDir := fs.String("raw-dir", "", "Directory containing *.jsonl raw trace files")
 	output := fs.String("output", "choreography-trace.json", "Canonical snapshot output path")
 	liveTS := fs.Bool("live-timestamps", false, "Preserve recorded wall-clock timestamps")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo compile -raw-dir <dir> [flags]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if strings.TrimSpace(*rawDir) == "" {
 		return errors.New("choreo compile: -raw-dir is required")
@@ -179,13 +198,14 @@ func runCompile(args []string, stdout io.Writer) error {
 
 func runRender(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	input := fs.String("input", "choreography-trace.json", "Canonical snapshot JSON input path")
 	output := fs.String("output", "choreography-map.html", "Output HTML viewer path")
 	title := fs.String("title", "", "Custom HTML page title")
 	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets for offline use")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo render [flags]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	snap, err := loadSnapshotOrSpec(*input)
@@ -204,7 +224,6 @@ func runRender(args []string, stdout io.Writer) error {
 
 func runDiff(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	basePath := fs.String("base", "", "Baseline snapshot JSON path")
 	headPath := fs.String("head", "", "Head snapshot JSON path")
 	baseRef := fs.String("base-ref", "base", "Baseline Git ref label")
@@ -213,8 +232,10 @@ func runDiff(args []string, stdout io.Writer) error {
 	htmlOut := fs.String("html-out", "", "Interactive diff HTML output path")
 	mdOut := fs.String("md-out", "", "GitHub PR Markdown summary output path")
 	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets into HTML output")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo diff -head <path> [flags]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if strings.TrimSpace(*headPath) == "" {
 		return errors.New("choreo diff: -head is required")
@@ -280,12 +301,13 @@ func writeDiffOutputs(d *diff.ChoreographyDiff, jsonOut, htmlOut, mdOut string, 
 
 func runCheck(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	diffPath := fs.String("diff", "choreography-diff.json", "Semantic diff JSON input path")
 	failRemovedContracts := fs.Bool("fail-on-removed-contracts", false, "Fail if any published contract boundary disappeared")
 	failRemovedNodes := fs.Bool("fail-on-removed-nodes", false, "Fail if any canonical node disappeared")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo check [flags]", stdout); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	d, err := diff.ReadDiffFile(*diffPath)

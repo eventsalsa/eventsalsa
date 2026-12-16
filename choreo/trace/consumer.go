@@ -13,6 +13,7 @@ import (
 )
 
 type consumerConfig struct {
+	projName     string
 	readModel    string
 	operation    string
 	policyName   string
@@ -21,6 +22,14 @@ type consumerConfig struct {
 
 // ConsumerOption configures choreo/trace wrappers around consumer handlers.
 type ConsumerOption func(*consumerConfig)
+
+// WithProjectionName overrides the KindProjection step name recorded by wrapped projections
+// (defaults to the inner handler's Name()).
+func WithProjectionName(name string) ConsumerOption {
+	return func(cfg *consumerConfig) {
+		cfg.projName = strings.TrimSpace(name)
+	}
+}
 
 // WithReadModel sets the target read-model table/view name recorded on KindProjection nodes.
 func WithReadModel(name string) ConsumerOption {
@@ -276,6 +285,9 @@ func runProjectionEvent(
 	fn func(context.Context) error,
 ) error {
 	evCtx := ForEvent(ctx, rec, event)
+	if cfg.projName != "" {
+		name = cfg.projName
+	}
 	rm := cfg.readModel
 	if rm == "" {
 		rm = name
@@ -306,6 +318,9 @@ func runProjectionBatch(
 	fn func() error,
 ) error {
 	err := fn()
+	if cfg.projName != "" {
+		name = cfg.projName
+	}
 	rm := cfg.readModel
 	if rm == "" {
 		rm = name

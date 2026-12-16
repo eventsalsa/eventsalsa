@@ -343,7 +343,8 @@ func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
 			continue
 		}
 		if pr.Name == n.Name ||
-			(n.ReadModel != "" && pr.Table == n.ReadModel) ||
+			n.Name == pr.Context+"."+pr.Name ||
+			(n.ReadModel != "" && (pr.Table == n.ReadModel || pr.Name == n.ReadModel)) ||
 			strings.ReplaceAll(pr.Table, ".", "_") == n.Name {
 			return k, true
 		}
