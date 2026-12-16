@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.4...forge/v0.0.5) (2026-12-16)
+
+
+### Features
+
+* **forge:** add architect-led eventsalsa-factory workflow and remove edge-case clutter ([#169](https://github.com/eventsalsa/eventsalsa/issues/169)) ([48530f0](https://github.com/eventsalsa/eventsalsa/commit/48530f0a3593bdcc44e67a402c9090edfd280e2b))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.3...forge/v0.0.4) (2026-12-16)
 
 
