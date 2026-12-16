@@ -10,6 +10,7 @@
     "preview": "astro preview",
     "test": "node --test src/lib/*.test.ts",
     "hero:media": "python3 scripts/render_hero_videos.py --encode",
+    "forge:diagram": "python3 scripts/render_forge_diagram.py",
     "astro": "astro"
   },
   "dependencies": {

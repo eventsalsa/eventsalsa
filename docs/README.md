@@ -13,7 +13,7 @@ Website and documentation scaffold for **eventsalsa**, an event sourcing bundle 
 ```text
 .
 ├── public/                     # Static assets (including hero background media)
-├── scripts/                    # Procedural generator scripts (hero choreography videos)
+├── scripts/                    # Procedural generator scripts (hero choreography videos & Forge diagram)
 ├── src/
 │   ├── content/docs/           # Starlight documentation content
 │   ├── layouts/                # Shared Astro layouts for the site
@@ -29,7 +29,8 @@ npm install
 npm run dev
 npm run build
 npm run preview
-npm run hero:media   # Regenerate hero-workflow-*.{mp4,webm,webp} (requires python3 pycairo, ffmpeg, Comic Neue)
+npm run hero:media    # Regenerate hero-workflow-*.{mp4,webm,webp} (requires python3 pycairo, ffmpeg, Comic Neue)
+npm run forge:diagram # Regenerate forge-architecture{,-dark}.png (requires python3 pycairo)
 ```
 
 ## Notes
