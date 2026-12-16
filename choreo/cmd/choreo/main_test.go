@@ -258,3 +258,40 @@ func TestCLI_VersionAndLDFlags(t *testing.T) {
 		t.Fatalf("built binary --version = %q, want %q", strings.TrimSpace(string(out)), want)
 	}
 }
+
+func TestCLI_AllSubcommandsSupportHelpFlag(t *testing.T) {
+	t.Parallel()
+
+	subcommands := []struct {
+		name        string
+		wantUsage   string
+		wantFlagOpt string
+	}{
+		{name: "version", wantUsage: "Usage: choreo version"},
+		{name: "lsp", wantUsage: "Usage: choreo lsp"},
+		{name: "compile", wantUsage: "Usage: choreo compile", wantFlagOpt: "-raw-dir"},
+		{name: "render", wantUsage: "Usage: choreo render", wantFlagOpt: "-input"},
+		{name: "diff", wantUsage: "Usage: choreo diff", wantFlagOpt: "-head"},
+		{name: "check", wantUsage: "Usage: choreo check", wantFlagOpt: "-fail-on-removed-contracts"},
+		{name: "fmt", wantUsage: "Usage: choreo fmt", wantFlagOpt: "-check"},
+		{name: "lint", wantUsage: "Usage: choreo lint", wantFlagOpt: "-strict"},
+		{name: "verify", wantUsage: "Usage: choreo verify", wantFlagOpt: "-trace"},
+	}
+
+	for _, tc := range subcommands {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			if err := run([]string{tc.name, "-h"}, &out); err != nil {
+				t.Fatalf("%s -h returned error: %v", tc.name, err)
+			}
+			got := out.String()
+			if !strings.Contains(got, tc.wantUsage) {
+				t.Fatalf("%s -h missing %q in %q", tc.name, tc.wantUsage, got)
+			}
+			if tc.wantFlagOpt != "" && !strings.Contains(got, tc.wantFlagOpt) {
+				t.Fatalf("%s -h missing flag %q in:\n%s", tc.name, tc.wantFlagOpt, got)
+			}
+		})
+	}
+}

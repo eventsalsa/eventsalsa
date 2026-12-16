@@ -149,16 +149,15 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 	}, nil
 }
 
-func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
-	baseByID := make(map[string]choreo.Node, len(baseNodes))
-	for i := range baseNodes {
-		baseByID[baseNodes[i].ID] = baseNodes[i]
+func indexNodesByID(nodes []choreo.Node) map[string]choreo.Node {
+	byID := make(map[string]choreo.Node, len(nodes))
+	for i := range nodes {
+		byID[nodes[i].ID] = nodes[i]
 	}
-	headByID := make(map[string]choreo.Node, len(headNodes))
-	for i := range headNodes {
-		headByID[headNodes[i].ID] = headNodes[i]
-	}
+	return byID
+}
 
+func collectSortedNodeIDs(baseNodes, headNodes []choreo.Node) []string {
 	seen := make(map[string]struct{}, len(baseNodes)+len(headNodes))
 	allIDs := make([]string, 0, len(baseNodes)+len(headNodes))
 	for i := range headNodes {
@@ -171,8 +170,16 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 		}
 	}
 	sort.Strings(allIDs)
+	return allIDs
+}
+
+func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
+	baseByID := indexNodesByID(baseNodes)
+	headByID := indexNodesByID(headNodes)
+	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
 
 	var sum Summary
+	headContracts := activeContractSet(headNodes)
 	out := make([]DiffNode, 0, len(allIDs))
 	for _, id := range allIDs {
 		bNode, inBase := baseByID[id]
@@ -187,7 +194,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 			out = append(out, DiffNode{Node: hNode, Status: StatusAdded})
 		case inBase && !inHead:
 			sum.RemovedNodes++
-			if isContractNode(&bNode) {
+			if isContractNode(&bNode) && !headContracts[contractIdentity(&bNode)] {
 				sum.RemovedContracts++
 				sum.ChangedContracts++
 			}
@@ -247,14 +254,65 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 		})
 	}
 
-	if !reflect.DeepEqual(b.Metadata, h.Metadata) {
+	baseMeta := normalizedDiffMetadata(b.Metadata)
+	headMeta := normalizedDiffMetadata(h.Metadata)
+	if !reflect.DeepEqual(baseMeta, headMeta) {
 		changes = append(changes, FieldChange{
 			Field:  "metadata",
-			Before: marshalCompact(b.Metadata),
-			After:  marshalCompact(h.Metadata),
+			Before: marshalCompact(baseMeta),
+			After:  marshalCompact(headMeta),
 		})
 	}
 	return changes
+}
+
+var volatileMetadataKeys = map[string]bool{
+	"commandId":      true,
+	"command_id":     true,
+	"eventId":        true,
+	"event_id":       true,
+	"streamID":       true,
+	"stream_id":      true,
+	"messageId":      true,
+	"message_id":     true,
+	"traceId":        true,
+	"trace_id":       true,
+	"causationId":    true,
+	"causation_id":   true,
+	"correlationId":  true,
+	"correlation_id": true,
+	"_choreo_flow":   true,
+}
+
+func normalizedDiffMetadata(in map[string]any) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	var out map[string]any
+	for k, v := range in {
+		if volatileMetadataKeys[k] {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any, len(in))
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func activeContractSet(nodes []choreo.Node) map[string]bool {
+	out := make(map[string]bool)
+	for i := range nodes {
+		if isContractNode(&nodes[i]) {
+			out[contractIdentity(&nodes[i])] = true
+		}
+	}
+	return out
+}
+
+func contractIdentity(n *choreo.Node) string {
+	return n.BC + "|" + string(n.BoundaryRole) + "|" + strings.TrimSpace(n.Contract)
 }
 
 func marshalCompact(v any) string {
@@ -480,10 +538,23 @@ func Check(d *ChoreographyDiff, cfg CheckConfig) error {
 		return errors.New("choreo/diff: diff cannot be nil")
 	}
 	if cfg.FailOnRemovedContracts {
+		activeContracts := make(map[string]bool)
+		for i := range d.Nodes {
+			n := &d.Nodes[i]
+			if n.Status != StatusRemoved && isContractNode(&n.Node) {
+				activeContracts[contractIdentity(&n.Node)] = true
+			}
+		}
 		var removed []string
+		seenRemoved := make(map[string]bool)
 		for i := range d.Nodes {
 			n := &d.Nodes[i]
 			if n.Status == StatusRemoved && isContractNode(&n.Node) {
+				id := contractIdentity(&n.Node)
+				if activeContracts[id] || seenRemoved[id] {
+					continue
+				}
+				seenRemoved[id] = true
 				removed = append(removed, fmt.Sprintf("%s %s (%s)", n.BC, n.Name, n.Contract))
 			}
 		}

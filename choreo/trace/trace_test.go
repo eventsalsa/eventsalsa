@@ -455,6 +455,17 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 		t.Fatalf("asyncProj.Handle: %v", err)
 	}
 
+	namedProj := trace.WrapTxProjection(
+		rec,
+		"ordering",
+		&stubTxProj{},
+		trace.WithProjectionName("order_board"),
+		trace.WithReadModel("ordering.order_board"),
+	)
+	if err := namedProj.Handle(context.Background(), nil, ev); err != nil {
+		t.Fatalf("namedProj.Handle: %v", err)
+	}
+
 	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.inline_orders", &fakeInlineProj{})
 	if err := inlineProj.Handle(context.Background(), nil, ev); err != nil {
 		t.Fatalf("inlineProj.Handle: %v", err)
@@ -503,6 +514,9 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 
 	if got := byName["tx_proj"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryAsync {
 		t.Fatalf("tx_proj = %+v, want projection with delivery=async", got)
+	}
+	if got := byName["order_board"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryAsync || got.ReadModel != "ordering.order_board" {
+		t.Fatalf("order_board = %+v, want overridden projection name and read model", got)
 	}
 	if got := byName["order_summary"]; got.Kind != choreo.KindProjection || got.Delivery != choreo.DeliveryInline {
 		t.Fatalf("order_summary = %+v, want projection with delivery=inline", got)
