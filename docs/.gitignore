@@ -29,3 +29,7 @@ pnpm-debug.log*
 .idea/
 stitch/
 *.zip
+
+# Python cache
+__pycache__/
+*.py[cod]

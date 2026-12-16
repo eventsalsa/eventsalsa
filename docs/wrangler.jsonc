@@ -13,6 +13,7 @@
 			"/*",
 			"!/pagefind/*",
 			"!/_astro/*",
+			"!/media/*",
 			"!/favicon.svg"
 		]
 	}
