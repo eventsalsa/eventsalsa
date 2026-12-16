@@ -46,8 +46,8 @@ export default defineConfig({
 				{
 					label: 'Components',
 					items: [
-						{ label: 'Store', slug: 'documentation/components/store' },
-						{ label: 'Consumer', slug: 'documentation/components/consumer' },
+						{ label: 'Forge', slug: 'documentation/components/forge' },
+						{ label: 'Choreography', slug: 'documentation/components/choreo' },
 						{
 							label: 'CQRS',
 							items: [
@@ -55,11 +55,11 @@ export default defineConfig({
 								{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
 							],
 						},
-						{ label: 'Encryption', slug: 'documentation/components/encryption' },
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 						{ label: 'Spectest', slug: 'documentation/components/spectest' },
-						{ label: 'Choreography', slug: 'documentation/components/choreo' },
-						{ label: 'Forge', slug: 'documentation/components/forge' },
+						{ label: 'Store', slug: 'documentation/components/store' },
+						{ label: 'Consumer', slug: 'documentation/components/consumer' },
+						{ label: 'Encryption', slug: 'documentation/components/encryption' },
 					],
 				},
 				{

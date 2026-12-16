@@ -1,4 +1,7 @@
 ---
+import { Image } from 'astro:assets';
+import forgeDiagramDark from '../assets/diagrams/forge-architecture-dark.png';
+import forgeDiagramLight from '../assets/diagrams/forge-architecture.png';
 import BrandMark from '../components/BrandMark.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
 
@@ -7,13 +10,23 @@ const documentationHref = `${baseUrl}documentation/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
-interface FeatureCard {
+interface FeaturedComponent {
+	id: 'forge' | 'choreo';
 	name: string;
 	icon: string;
 	tone: 'primary' | 'secondary' | 'tertiary';
 	href: string;
-	description: string;
 	badges?: string[];
+	description: string;
+}
+
+interface LibraryCard {
+	name: string;
+	icon: string;
+	tone: 'primary' | 'secondary' | 'tertiary';
+	href: string;
+	badges?: string[];
+	description: string;
 }
 
 const badgeClassByLabel: Record<string, string> = {
@@ -21,25 +34,30 @@ const badgeClassByLabel: Record<string, string> = {
 	AI: 'feature-badge--ai',
 };
 
-const featureCards: FeatureCard[] = [
+const featuredComponents: FeaturedComponent[] = [
 	{
+		id: 'forge',
 		name: 'eventsalsa.dev/forge',
 		icon: 'robot',
 		tone: 'tertiary',
 		href: `${baseUrl}documentation/components/forge/`,
 		badges: ['NEW', 'AI'],
 		description:
-			'Official AI Factory kit with architecture rules, opt-in stack skills, and event schema checks.',
+			'Unlike other AI factories, eventsalsa.dev/forge serves architects who are versed in DDD and CQRS. For eventsalsa.dev, the domain is king—securing a software product’s most vital behavioral truth in a simple, unified specification that also drives verification.',
 	},
 	{
+		id: 'choreo',
 		name: 'eventsalsa.dev/choreo',
 		icon: 'schema',
 		tone: 'secondary',
 		href: `${baseUrl}documentation/components/choreo/`,
 		badges: ['NEW'],
 		description:
-			'Model event flows in .choreo specs, visualize live choreography across bounded contexts, and catch regressions in PR diffs.',
+			'eventsalsa.dev/choreo is leveraged in integration tests to produce live choreography traces that can be inspected and diffed against main to visually display what changes in a flow, drastically reducing PR code review overload.',
 	},
+];
+
+const libraryCards: LibraryCard[] = [
 	{
 		name: 'eventsalsa.dev/cqrs',
 		icon: 'alt_route',
@@ -56,7 +74,7 @@ const featureCards: FeatureCard[] = [
 		href: `${baseUrl}documentation/components/snapshot/`,
 		badges: ['NEW'],
 		description:
-			'Accelerate long stream loads with disposable PostgreSQL snapshots, policy triggers, schema upcasters, and payload transformers.',
+			'Accelerate long stream loads with disposable PostgreSQL snapshots, policy triggers, and upcasters.',
 	},
 	{
 		name: 'eventsalsa.dev/spectest',
@@ -81,7 +99,7 @@ const featureCards: FeatureCard[] = [
 		tone: 'tertiary',
 		href: `${baseUrl}documentation/components/consumer/`,
 		description:
-			'Run async projections and event handlers across one or more daemon instances, with PostgreSQL-backed rebalancing.',
+			'Run async projections and handlers across daemon instances with PostgreSQL-backed rebalancing.',
 	},
 	{
 		name: 'eventsalsa.dev/encryption',
@@ -89,100 +107,8 @@ const featureCards: FeatureCard[] = [
 		tone: 'secondary',
 		href: `${baseUrl}documentation/components/encryption/`,
 		description:
-			'Standalone envelope encryption for PII and secrets, with crypto-shredding and HMAC hashing for sensitive lookups.',
+			'Envelope encryption for PII and secrets, with crypto-shredding and HMAC lookup hashing.',
 	},
-];
-
-const benefits = [
-	{
-		icon: 'extension',
-		title: 'Component-based',
-		description:
-			'Use only the modules you need. The store, consumer, and encryption packages can be adopted independently.',
-	},
-	{
-		icon: 'account_tree',
-		title: 'No infrastructure creep',
-		description:
-			'eventsalsa does not require aggregate root base types or framework-owned structs in your domain model.',
-	},
-	{
-		icon: 'sync_alt',
-		title: 'Optimistic concurrency',
-		description:
-			'Expected versions make concurrent writes explicit and keep aggregate updates honest.',
-	},
-	{
-		icon: 'database',
-		title: 'PostgreSQL-driven',
-		description:
-			'The store and consumer daemon are built on PostgreSQL - no need for a 3rd party message broker.',
-	},
-	{
-		icon: 'schema',
-		title: 'Domain-Driven Design',
-		description:
-			'Versioned events support rich domain modelling while keeping the model explicit and free from framework-owned types.',
-	},
-	{
-		icon: 'view_quilt',
-		title: 'Clean architecture',
-		description:
-			'Keep event infrastructure at the edges while the application model remains plain Go.',
-	},
-];
-
-const storeCodeLines = [
-	`<span class="token-keyword">import</span> (`,
-	`  <span class="token-string">"time"</span>`,
-	`  <span class="token-string">"uuid"</span>`,
-	`  <span class="token-string">"eventsalsa.dev/store"</span>`,
-	`  <span class="token-string">"eventsalsa.dev/store/postgres"</span>`,
-	`)`,
-	``,
-	`s := postgres.<span class="token-function">NewStore</span>(postgres.<span class="token-function">DefaultStoreConfig</span>())`,
-	``,
-	`event := store.Event{`,
-	`  StreamType: <span class="token-string">"User"</span>,`,
-	`  StreamID: userID,`,
-	`  EventID: uuid.<span class="token-function">New</span>(),`,
-	`  EventType: <span class="token-string">"UserRegistered"</span>,`,
-	`  EventVersion: <span class="token-number">1</span>,`,
-	`  Payload: payload,`,
-	`  Metadata: []byte(<span class="token-string">\`{}\`</span>),`,
-	`  CreatedAt: time.<span class="token-function">Now</span>(),`,
-	`}`,
-	``,
-	`<span class="token-keyword">if</span> _, err := s.<span class="token-function">Append</span>(ctx, tx, store.<span class="token-function">NoStream</span>(), []store.Event{event}); err != <span class="token-keyword">nil</span> {`,
-	`  <span class="token-keyword">return</span> err`,
-	`}`,
-];
-
-const consumerCodeLines = [
-	`type AccountProjection struct{}`,
-	``,
-	`func (p *AccountProjection) <span class="token-function">Name</span>() string {`,
-	`  <span class="token-keyword">return</span> <span class="token-string">"account_projection"</span>`,
-	`}`,
-	``,
-	`func (p *AccountProjection) <span class="token-function">Handle</span>(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {`,
-	`  <span class="token-keyword">return</span> <span class="token-keyword">nil</span>`,
-	`}`,
-	``,
-	`registry := consumer.<span class="token-function">NewRegistry</span>()`,
-	`_ = registry.<span class="token-function">AddTxProjection</span>(&AccountProjection{}, consumer.<span class="token-function">OnStreamTypes</span>(<span class="token-string">"Account"</span>))`,
-	``,
-	`daemon := consumer.<span class="token-function">New</span>(`,
-	`  db,`,
-	`  eventStore,`,
-	`  registry,`,
-	`  consumer.<span class="token-function">WithBatchSize</span>(<span class="token-number">100</span>),`,
-	`  consumer.<span class="token-function">WithPollInterval</span>(<span class="token-number">500</span> * time.Millisecond),`,
-	`)`,
-	``,
-	`<span class="token-keyword">if</span> err := daemon.<span class="token-function">Start</span>(ctx); err != <span class="token-keyword">nil</span> {`,
-	`  <span class="token-keyword">return</span> err`,
-	`}`,
 ];
 ---
 
@@ -302,16 +228,132 @@ const consumerCodeLines = [
 			<div class="section">
 				<div class="section-heading">
 					<h2>Components</h2>
-					<p>Build around the pieces you need today and grow into the rest when the system demands it.</p>
 				</div>
+
+				<div class="spotlight-stack">
+					{
+						featuredComponents.map((item) => (
+							<article class:list={['spotlight-row', `spotlight-row--${item.id}`]}>
+								<div class="spotlight-copy">
+									<div class="spotlight-header">
+										<div class={`icon-chip icon-chip--${item.tone}`} aria-hidden="true">
+											<span class="material-symbols-outlined">{item.icon}</span>
+										</div>
+										<h3>{item.name}</h3>
+										{
+											item.badges && item.badges.length > 0 && (
+												<ul class="feature-badges" aria-label={`${item.name} highlights`}>
+													{item.badges.map((badge) => (
+														<li class:list={['feature-badge', badgeClassByLabel[badge]]}>{badge}</li>
+													))}
+												</ul>
+											)
+										}
+									</div>
+									<p class="spotlight-description">{item.description}</p>
+									<footer class="spotlight-footer">
+										<a class="card-read-more" href={item.href}>
+											Read more<span class="sr-only"> about {item.name}</span>{' '}
+											<span aria-hidden="true">→</span>
+										</a>
+									</footer>
+								</div>
+
+								<div class:list={['spotlight-visual', `spotlight-visual--${item.id}`]} aria-hidden="true">
+									{item.id === 'forge' ? (
+										<div class="forge-diagram">
+											<div class="diagram-light">
+												<Image
+													class="forge-diagram-img"
+													src={forgeDiagramLight}
+													alt=""
+													loading="eager"
+												/>
+											</div>
+											<div class="diagram-dark">
+												<Image
+													class="forge-diagram-img"
+													src={forgeDiagramDark}
+													alt=""
+													loading="eager"
+												/>
+											</div>
+										</div>
+									) : (
+										<svg viewBox="10 18 518 188" class="choreo-svg" role="presentation">
+												<defs>
+													<marker id="choreo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+														<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--color-primary, #5dd4ff)" />
+													</marker>
+													<marker id="choreo-arrow-diff" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+														<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--color-verified, #34d399)" />
+													</marker>
+												</defs>
+												<g fill="none" stroke="var(--color-primary, #5dd4ff)" stroke-width="2.2" stroke-linecap="round" class="choreo-edge-group">
+													<path d="M 108 68 C 122 68, 126 68, 136 68" marker-end="url(#choreo-arrow)" />
+													<path d="M 185 103 L 185 123" marker-end="url(#choreo-arrow)" />
+													<path d="M 230 164 C 260 164, 282 162, 308 162" marker-end="url(#choreo-arrow)" />
+												</g>
+												<g fill="none" stroke="var(--color-verified, #34d399)" stroke-width="2.2" stroke-linecap="round" class="choreo-edge-diff">
+													<path d="M 230 146 C 254 146, 256 66, 278 66" marker-end="url(#choreo-arrow-diff)" />
+													<path d="M 377 66 C 392 66, 400 66, 410 66" marker-end="url(#choreo-arrow-diff)" />
+												</g>
+
+												<g transform="translate(20, 30) rotate(-2.5)">
+													<rect width="88" height="76" rx="2.5" fill="#ffe766" />
+													<text x="44" y="21" text-anchor="middle" class="sticky-txt" fill="#151a1d">Customer</text>
+													<circle cx="44" cy="37" r="5.5" fill="none" stroke="#151a1d" stroke-width="1.8" />
+													<path d="M44 42.5 V55 M35 48 L44 44.5 L53 48 M44 55 L37 65 M44 55 L51 65" fill="none" stroke="#151a1d" stroke-width="1.8" stroke-linecap="round" />
+												</g>
+
+												<g transform="translate(140, 34) rotate(1.8)">
+													<rect width="90" height="68" rx="2.5" fill="#90d1ff" />
+													<text x="45" y="30" text-anchor="middle" class="sticky-txt" fill="#151a1d">Place</text>
+													<text x="45" y="47" text-anchor="middle" class="sticky-txt" fill="#151a1d">Order</text>
+												</g>
+
+												<g transform="translate(140, 128) rotate(-1.6)">
+													<rect width="90" height="66" rx="2.5" fill="#ffa745" />
+													<text x="45" y="29" text-anchor="middle" class="sticky-txt" fill="#151a1d">Order</text>
+													<text x="45" y="46" text-anchor="middle" class="sticky-txt" fill="#151a1d">Placed</text>
+												</g>
+
+												<g transform="translate(282, 32) rotate(1.5)">
+													<rect width="94" height="66" rx="2.5" fill="#cc8aff" />
+													<rect width="94" height="66" rx="2.5" fill="none" stroke="var(--color-verified, #34d399)" stroke-width="2.5" />
+													<text x="47" y="29" text-anchor="middle" class="sticky-txt" fill="#151a1d">+ Stock</text>
+													<text x="47" y="46" text-anchor="middle" class="sticky-txt" fill="#151a1d">Policy</text>
+												</g>
+
+												<g transform="translate(414, 32) rotate(-1.5)">
+													<rect width="104" height="66" rx="2.5" fill="#90d1ff" />
+													<rect width="104" height="66" rx="2.5" fill="none" stroke="var(--color-verified, #34d399)" stroke-width="2.5" />
+													<text x="52" y="29" text-anchor="middle" class="sticky-txt" fill="#151a1d">+ Reserve</text>
+													<text x="52" y="46" text-anchor="middle" class="sticky-txt" fill="#151a1d">Stock</text>
+												</g>
+
+												<g transform="translate(312, 128) rotate(2.1)">
+													<rect width="108" height="66" rx="2.5" fill="#96e673" />
+													<text x="54" y="29" text-anchor="middle" class="sticky-txt" fill="#151a1d">Order</text>
+													<text x="54" y="46" text-anchor="middle" class="sticky-txt" fill="#151a1d">Summary</text>
+												</g>
+										</svg>
+									)}
+								</div>
+							</article>
+						))
+					}
+				</div>
+
 				<div class="feature-grid">
 					{
-						featureCards.map((card) => (
+						libraryCards.map((card) => (
 							<article class="feature-card">
-								<div class="feature-card-top">
+								<header class="feature-card-header">
 									<div class={`icon-chip icon-chip--${card.tone}`} aria-hidden="true">
 										<span class="material-symbols-outlined">{card.icon}</span>
 									</div>
+									<h3>{card.name}</h3>
 									{
 										card.badges && card.badges.length > 0 && (
 											<ul class="feature-badges" aria-label={`${card.name} highlights`}>
@@ -321,130 +363,17 @@ const consumerCodeLines = [
 											</ul>
 										)
 									}
-								</div>
-								<h3>{card.name}</h3>
+								</header>
 								<p>{card.description}</p>
-								<a class="card-read-more" href={card.href}>
-									Read more<span class="sr-only"> about {card.name}</span>{' '}
-									<span aria-hidden="true">→</span>
-								</a>
+								<footer>
+									<a class="card-read-more" href={card.href}>
+										Read more<span class="sr-only"> about {card.name}</span>{' '}
+										<span aria-hidden="true">→</span>
+									</a>
+								</footer>
 							</article>
 						))
 					}
-				</div>
-			</div>
-		</section>
-
-		<section class="section-band section-band--benefits">
-			<div class="section">
-				<div class="section-heading">
-					<h2>Why <span>eventsalsa</span>?</h2>
-					<p>Keep the architecture explicit, the runtime PostgreSQL-native, and the domain model free of framework ownership.</p>
-				</div>
-				<div class="benefit-grid">
-					{
-						benefits.map((benefit) => (
-							<article class="benefit-card">
-								<div class="benefit-icon">
-									<span class="material-symbols-outlined">{benefit.icon}</span>
-								</div>
-								<h3>{benefit.title}</h3>
-								<p>{benefit.description}</p>
-							</article>
-						))
-					}
-				</div>
-			</div>
-		</section>
-
-		<section class="section-band section-band--quickstart">
-			<div class="section quickstart-section">
-				<div class="quickstart-copy">
-					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa.dev/store</h2>
-						<p>
-							<code>eventsalsa.dev/store</code> gives you an append-only event log, optimistic
-							concurrency, and a transaction-first API without prescribing your domain model.
-						</p>
-					</div>
-					<div class="install-card">
-						<div class="install-card-header">
-							<span>Install</span>
-							<span class="material-symbols-outlined">terminal</span>
-						</div>
-						<code>go get eventsalsa.dev/store</code>
-					</div>
-					<ul class="proof-points">
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Append and read event streams in a PostgreSQL-backed event store.</span>
-						</li>
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Use optimistic concurrency through explicit expected versions.</span>
-						</li>
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Control transaction boundaries yourself with the <code>pgx.Tx</code> you already have.</span>
-						</li>
-					</ul>
-				</div>
-				<div class="code-window" aria-label="Example store usage">
-					<div class="code-window-header">
-						<div class="window-controls" aria-hidden="true">
-							<span></span>
-							<span></span>
-							<span></span>
-						</div>
-						<span class="code-file">main.go</span>
-					</div>
-					<pre><code>{storeCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
-				</div>
-			</div>
-		</section>
-
-		<section class="section-band section-band--consumer">
-			<div class="section quickstart-section quickstart-section--consumer">
-				<div class="code-window" aria-label="Example consumer usage">
-					<div class="code-window-header">
-						<div class="window-controls" aria-hidden="true">
-							<span></span>
-							<span></span>
-							<span></span>
-						</div>
-						<span class="code-file">main.go</span>
-					</div>
-					<pre><code>{consumerCodeLines.map((line) => <span class="code-line" set:html={line} />)}</code></pre>
-				</div>
-				<div class="quickstart-copy">
-					<div class="section-heading section-heading--compact">
-						<h2>eventsalsa.dev/consumer</h2>
-						<p>
-							<code>eventsalsa.dev/consumer</code> runs async projections and handlers across one or
-							more daemon instances, with PostgreSQL-backed assignment and rebalancing.
-						</p>
-					</div>
-					<div class="install-card">
-						<div class="install-card-header">
-							<span>Install</span>
-							<span class="material-symbols-outlined">terminal</span>
-						</div>
-						<code>go get eventsalsa.dev/consumer</code>
-					</div>
-					<ul class="proof-points">
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Start with one daemon instance and add more when you want handler assignments distributed.</span>
-						</li>
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Keep coordination in PostgreSQL while the leader rebalances handlers across live instances.</span>
-						</li>
-						<li>
-							<span class="material-symbols-outlined">check</span>
-							<span>Filter stream and event types at registration with <code>consumer.OnStreamTypes</code> without requiring a separate broker.</span>
-						</li>
-					</ul>
 				</div>
 			</div>
 		</section>
@@ -932,18 +861,6 @@ const consumerCodeLines = [
 		background: var(--color-surface-low);
 	}
 
-	.section-band--benefits {
-		background: var(--color-background);
-	}
-
-	.section-band--quickstart {
-		background: var(--color-surface-low);
-	}
-
-	.section-band--consumer {
-		background: var(--color-background);
-	}
-
 	.footer-band {
 		background: var(--color-surface-high);
 	}
@@ -1065,8 +982,6 @@ const consumerCodeLines = [
 	.hero-copy,
 	.section-heading p,
 	.feature-card p,
-	.benefit-card p,
-	.quickstart-copy p,
 	.page-footer p {
 		color: var(--color-text-muted);
 		line-height: 1.75;
@@ -1131,9 +1046,8 @@ const consumerCodeLines = [
 	}
 
 	.section-heading h2,
+	.spotlight-row h3,
 	.feature-card h3,
-	.benefit-card h3,
-	.quickstart-copy h2,
 	.footer-brand {
 		margin: 0;
 		font-family: var(--font-headline);
@@ -1148,50 +1062,200 @@ const consumerCodeLines = [
 		margin-bottom: 1.25rem;
 	}
 
-	.feature-grid,
-	.benefit-grid {
-		display: grid;
-		grid-template-columns: repeat(1, minmax(0, 1fr));
-		gap: 1rem;
+	.section-band--components .section-heading {
+		margin-bottom: 3.25rem;
 	}
 
-	.feature-card,
-	.benefit-card,
-	.install-card,
-	.code-window {
+	.spotlight-stack {
+		container: spotlight-stack / inline-size;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6.25rem;
+		padding-block-end: 4.5rem;
+		margin-block-end: 4rem;
+		border-block-end: 1px solid color-mix(in srgb, var(--color-outline-variant) 35%, transparent);
+	}
+
+	.spotlight-row {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2.25rem;
+		align-items: center;
+	}
+
+	@container spotlight-stack (inline-size >= 52rem) {
+		.spotlight-row {
+			grid-template-columns: minmax(0, 0.62fr) minmax(0, 0.38fr);
+			gap: 5rem;
+		}
+
+		.spotlight-row--forge {
+			grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
+		}
+
+		.spotlight-row--forge .spotlight-visual {
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		.spotlight-row--forge .spotlight-copy {
+			grid-column: 2;
+			grid-row: 1;
+		}
+	}
+
+	.spotlight-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 1.15rem;
+		min-width: 0;
+	}
+
+	.spotlight-header {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.75rem 0.95rem;
+	}
+
+	.spotlight-header .icon-chip {
+		margin-bottom: 0;
+		flex-shrink: 0;
+	}
+
+	.spotlight-row h3 {
+		font-size: clamp(1.35rem, 1.8vw, 1.65rem);
+		overflow-wrap: anywhere;
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.spotlight-description {
+		margin: 0;
+		font-size: 1.02rem;
+		line-height: 1.65;
+		color: var(--color-text-muted);
+	}
+
+	.spotlight-footer {
+		padding-top: 0.25rem;
+	}
+
+	.spotlight-visual {
+		--color-verified: #34d399;
+		position: relative;
+		inline-size: 100%;
+		background: transparent;
+		overflow: visible;
+	}
+
+	:global(:root[data-theme='light']) .spotlight-visual {
+		--color-verified: #0c8558;
+	}
+
+	.forge-diagram {
+		display: block;
+	}
+
+	.forge-diagram-img {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.choreo-svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.22));
+	}
+
+	:global(:root[data-theme='light']) .choreo-svg {
+		filter: drop-shadow(0 4px 10px rgba(15, 28, 36, 0.12));
+	}
+
+	.choreo-edge-group path {
+		fill: none;
+		stroke: var(--color-primary);
+		stroke-width: 2.2;
+		stroke-linecap: round;
+	}
+
+	.choreo-edge-diff path {
+		fill: none;
+		stroke: var(--color-verified);
+		stroke-width: 2.2;
+		stroke-linecap: round;
+	}
+
+	.sticky-txt {
+		fill: #151a1d;
+		font-family: var(--font-headline);
+		font-size: 12.5px;
+		font-weight: 800;
+	}
+
+	.feature-grid {
+		display: grid;
+		grid-template-columns: repeat(1, minmax(0, 1fr));
+		gap: 0.9rem;
+	}
+
+	.feature-card {
 		border: 1px solid color-mix(in srgb, var(--color-outline-variant) 38%, transparent);
 		background: var(--color-surface-container);
 		box-shadow: var(--shadow-soft);
 	}
 
-	.feature-card,
-	.benefit-card {
-		padding: 1.6rem;
-		border-radius: 1.5rem;
+	.feature-card {
+		position: relative;
+		grid-row: span 3;
+		display: grid;
+		grid-template-rows: auto 1fr auto;
+		grid-template-rows: subgrid;
+		gap: 0.75rem;
+		padding: 1.25rem 1.35rem;
+		border-radius: 1.15rem;
 	}
 
-	.feature-card {
+	.card-read-more:hover {
+		color: var(--color-on-background);
+		transform: translateX(2px);
+	}
+
+	.card-read-more:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 4px;
+		border-radius: 0.35rem;
+	}
+
+	.feature-card-header {
 		display: flex;
-		flex-direction: column;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.65rem 0.75rem;
+		min-width: 0;
+	}
+
+	.feature-card-header .icon-chip {
+		width: 2.35rem;
+		height: 2.35rem;
+		border-radius: 0.75rem;
+		margin-bottom: 0;
+		flex-shrink: 0;
+	}
+
+	.feature-card-header .icon-chip .material-symbols-outlined {
+		font-size: 1.25rem;
 	}
 
 	.feature-card h3 {
-		font-size: clamp(0.96rem, 1.05vw, 1.12rem);
-		letter-spacing: -0.03em;
+		font-size: 1.02rem;
+		letter-spacing: -0.025em;
 		overflow-wrap: anywhere;
-	}
-
-	.feature-card-top {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 0.75rem;
-		margin-bottom: 1rem;
-	}
-
-	.feature-card-top .icon-chip {
-		margin-bottom: 0;
-		flex-shrink: 0;
+		flex: 1 1 auto;
+		min-width: 0;
 	}
 
 	.feature-badges {
@@ -1200,9 +1264,10 @@ const consumerCodeLines = [
 		justify-content: flex-end;
 		gap: 0.4rem;
 		flex-wrap: wrap;
-		margin: 0;
+		margin: 0 0 0 auto;
 		padding: 0;
 		list-style: none;
+		flex-shrink: 0;
 	}
 
 	.feature-badge {
@@ -1233,6 +1298,18 @@ const consumerCodeLines = [
 		color: var(--color-tertiary);
 	}
 
+	.feature-card p {
+		margin: 0;
+		font-size: 0.92rem;
+		line-height: 1.55;
+	}
+
+	.feature-card footer {
+		display: flex;
+		justify-content: flex-end;
+		padding-top: 0.25rem;
+	}
+
 	.sr-only {
 		position: absolute;
 		width: 1px;
@@ -1245,8 +1322,7 @@ const consumerCodeLines = [
 		border: 0;
 	}
 
-	.icon-chip,
-	.benefit-icon {
+	.icon-chip {
 		width: 3rem;
 		height: 3rem;
 		display: inline-flex;
@@ -1256,8 +1332,7 @@ const consumerCodeLines = [
 		margin-bottom: 1rem;
 	}
 
-	.icon-chip--primary,
-	.benefit-icon {
+	.icon-chip--primary {
 		background: color-mix(in srgb, var(--color-primary-strong) 15%, transparent);
 		color: var(--color-primary);
 	}
@@ -1269,139 +1344,6 @@ const consumerCodeLines = [
 
 	.icon-chip--secondary {
 		background: color-mix(in srgb, var(--color-secondary-soft) 24%, transparent);
-		color: var(--color-secondary);
-	}
-
-	.feature-card .card-read-more {
-		margin-top: auto;
-		align-self: flex-end;
-		padding-top: 1.25rem;
-	}
-
-	.quickstart-section {
-		display: grid;
-		grid-template-columns: 1fr;
-		gap: 1.5rem;
-		align-items: start;
-	}
-
-	.install-card {
-		padding: 1rem 1.1rem;
-		border-radius: 1rem;
-		background: var(--color-surface-high);
-	}
-
-	.install-card-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: 0.75rem;
-		font-size: 0.78rem;
-		font-weight: 700;
-		letter-spacing: 0.1em;
-		text-transform: uppercase;
-		color: var(--color-outline);
-	}
-
-	.install-card code {
-		display: block;
-		font-size: 1rem;
-		color: var(--color-primary);
-		word-break: break-all;
-	}
-
-	.proof-points {
-		padding: 0;
-		margin: 1.5rem 0 0;
-		list-style: none;
-		display: grid;
-		gap: 1rem;
-	}
-
-	.proof-points li {
-		display: flex;
-		align-items: flex-start;
-		gap: 0.8rem;
-		color: var(--color-text-muted);
-		line-height: 1.65;
-	}
-
-	.proof-points .material-symbols-outlined {
-		margin-top: 0.1rem;
-		color: var(--color-primary);
-	}
-
-	.code-window {
-		overflow: hidden;
-		border-radius: 1rem;
-		background: var(--color-surface-lowest);
-	}
-
-	.code-window-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0.85rem 1rem;
-		background: var(--color-surface-high);
-		border-bottom: 1px solid color-mix(in srgb, var(--color-outline-variant) 38%, transparent);
-	}
-
-	.window-controls {
-		display: flex;
-		gap: 0.45rem;
-	}
-
-	.window-controls span {
-		width: 0.7rem;
-		height: 0.7rem;
-		border-radius: 999px;
-	}
-
-	.window-controls span:nth-child(1) {
-		background: #ff5f57;
-	}
-
-	.window-controls span:nth-child(2) {
-		background: #febc2e;
-	}
-
-	.window-controls span:nth-child(3) {
-		background: #28c840;
-	}
-
-	.code-file {
-		font-size: 0.75rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--color-outline);
-	}
-
-	.code-window pre {
-		margin: 0;
-		padding: 1.4rem;
-		overflow-x: auto;
-		font-size: 0.9rem;
-		line-height: 1.8;
-		color: var(--color-on-background);
-	}
-
-	.code-line {
-		display: block;
-	}
-
-	:global(.token-keyword) {
-		color: var(--color-primary);
-	}
-
-	:global(.token-string) {
-		color: var(--color-tertiary);
-	}
-
-	:global(.token-function) {
-		color: var(--color-primary-strong);
-	}
-
-	:global(.token-number) {
 		color: var(--color-secondary);
 	}
 
@@ -1457,22 +1399,8 @@ const consumerCodeLines = [
 	}
 
 	@media (min-width: 48rem) {
-		.feature-grid,
-		.benefit-grid {
+		.feature-grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-
-		.quickstart-section {
-			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-			gap: 2rem;
-		}
-
-		.quickstart-section--consumer .code-window {
-			order: 1;
-		}
-
-		.quickstart-section--consumer .quickstart-copy {
-			order: 2;
 		}
 	}
 
@@ -1483,12 +1411,8 @@ const consumerCodeLines = [
 			padding-inline: 2rem;
 		}
 
-		.benefit-grid {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-		}
-
 		.feature-grid {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
 	}
 

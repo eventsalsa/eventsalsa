@@ -363,6 +363,13 @@ site-search.docs-search button[data-open-modal] svg {
 	box-shadow: var(--shadow-soft);
 }
 
+.sl-markdown .diagram-transparent img {
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+}
+
 .diagram-light {
 	display: none;
 }
