@@ -30,7 +30,7 @@ const (
 	AddonConsumer Addon = "consumer"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
-	// AddonFactory adds the architect-led AI Factory operational workflow across spec negotiation, isolated build stages, and Oracle verification.
+	// AddonFactory adds the architect-led AI Factory operational workflow across spec negotiation, cohesive building, and Oracle verification.
 	AddonFactory Addon = "factory"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
@@ -42,7 +42,7 @@ const (
 	AddonOpenAPIOgen Addon = "openapi-ogen"
 	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Brief->spectest traceability, blind acceptance tests, fidelity audits).
 	AddonOracle Addon = "oracle"
-	// AddonPackageLayout adds single-responsibility file decomposition, cohesive infra packaging, and domain-named integration suite guidance.
+	// AddonPackageLayout adds single-responsibility layer decomposition, cohesive infra packaging, and flat entrypoint-aligned integration suite guidance.
 	AddonPackageLayout Addon = "package-layout"
 	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
 	AddonPostgres Addon = "postgres"

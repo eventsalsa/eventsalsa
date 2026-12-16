@@ -29,10 +29,11 @@ Verify two 1:1 mappings across specs and tests:
 
 ## 3. Blind Acceptance Probes (Isolated Session From Domain & Infra Internals)
 
-Run this stage in a **separate clean-room session** that reads **only** `.choreo` specs, the Domain Brief, public contracts/endpoints, and wiring entrypoints—strictly without reading `<ctx>/domain` (including `domain/*_test.go` `spectest` files) or `<ctx>/infra` internals—and organize test files after the business workflows and capabilities they verify:
+Run this stage in a **separate clean-room session** that reads **only** `.choreo` specs, the Domain Brief, public contracts/endpoints, and wiring entrypoints—strictly without reading `<ctx>/domain` (including `domain/*_test.go` `spectest` files) or `<ctx>/infra` internals:
 
-- Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling.
-- Flag any defect exposed through public delivery or broker boundaries even when developer unit and integration tests passed.
+- Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling against wired public entrypoints.
+- Run probes ephemerally during verification or—when promoting lasting acceptance regressions into the repository—place them inside the shared flat integration package organized by API component and public CQRS command or query (reusing the existing `TestMain` container fixture, and keeping failure or stress probes untraced unless tagged to a declared `.choreo` scenario).
+- Report any defect exposed through public delivery or broker boundaries as a **`FAIL`** finding even when existing developer tests passed.
 
 ## 4. Clean-Room Semantic Fidelity & Diff Audit
 

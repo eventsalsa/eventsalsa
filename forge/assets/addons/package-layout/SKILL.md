@@ -1,20 +1,19 @@
 ---
 name: eventsalsa-package-layout
 addon: package-layout
-summary: Single-responsibility file decomposition, cohesive infra adapters, and domain-named integration suites
-description: Organize domain, infrastructure, delivery, and integration test packages into cohesive single-responsibility Go files aligned with bounded-context capabilities.
+summary: Single-responsibility layer decomposition and flat entrypoint-aligned integration suites
+description: Organize domain, infrastructure, delivery, and flat entrypoint-aligned integration test suites into cohesive single-responsibility Go files.
 ---
 
 # Package & File Decomposition (`eventsalsa-package-layout`)
 
-Keep bounded contexts navigable and merge-friendly by organizing Go code into cohesive, single-responsibility files aligned with capabilities rather than collapsing unrelated concerns into monolithic catch-all files.
+Keep bounded contexts navigable and merge-friendly by separating architectural layers cleanly and organizing Go code into cohesive, single-responsibility files rather than collapsing unrelated concerns into monolithic catch-all files. Honor the repository's existing directory conventions across domain, public, infra, transport, and composition roots rather than forcing one rigid folder hierarchy.
 
-## 1. Domain & Delivery File Separation
+## 1. Domain Core (`<context>/domain`)
 
-- **Focused domain files (`<context>/domain`):** Keep aggregate state transitions, each cohesive command or decision flow, domain events (using `events/vN/` packages when persisting versioned schemas), exported domain error sentinels, and individual domain policies in separate, well-scoped files so edits remain localized.
-- **Focused transport files (`http/`, `delivery/http/`, `grpc/`):** Organize delivery adapters by resource or endpoint group alongside separate authentication/authorization middleware and error-mapping files, delegating directly to `*/public` contracts and wired buses.
+Keep aggregate state transitions, individual command or decision flows, domain events (using `events/vN/` packages when persisting versioned schemas), exported domain error sentinels, and individual domain policies in separate, well-scoped files so invariants remain localized and easy to verify via `spectest`.
 
-## 2. Single-Responsibility `<context>/infra` Separation
+## 2. Single-Responsibility Infrastructure (`<context>/infra`)
 
 Divide infrastructure code by role rather than mixing persistence, bus registration, projections, and messaging inside one file:
 
@@ -22,8 +21,13 @@ Divide infrastructure code by role rather than mixing persistence, bus registrat
 - **CQRS handlers (`cqrs` or command/query handler files):** Bridge `*/public` contracts to domain models, translate domain rejections, and register concrete typed handlers on `command.Bus` and `query.Bus`.
 - **Read models & async reactions (`projections`, `subscribers`, `messaging`):** Isolate async projectors, reactors, outbound integration relays, inbound Anti-Corruption Layers (ACLs), and router wiring into cohesive unit-per-concern files.
 
-*(Honor the repository's existing layout conventions across domain, public, infra, transport, and composition roots without imposing one mandatory directory hierarchy.)*
+## 3. Delivery Adapters (`http/`, `delivery/http/`, `grpc/`)
 
-## 3. Domain-Named Integration Suites
+Keep external transport adapters isolated from domain and infrastructure internals. Organize endpoints by API resource or component alongside dedicated authentication/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
 
-Name and organize integration and acceptance test packages and files after the **business workflows and domain capabilities** they exercise—such as reservation lifecycles, billing policies, authorization boundaries, or concurrent state updates—rather than internal test harnesses or technical layers.
+## 4. Entrypoint-Aligned Integration Suites
+
+Black-box integration suites exercise wired flow-activation entrypoints rather than internal domain units:
+
+- **Single flat integration package:** Keep integration tests in one flat package (for example `integration_test/`) alongside one shared container and database setup file (`TestMain` and shared test helpers) so Go compiles and runs all suites cleanly as a single binary.
+- **One concern per activation entrypoint:** Organize test files after the entrypoints they activate—one suite per API component or endpoint group (HTTP/gRPC delivery), and one suite per public CQRS command or query dispatched through `*/public` contracts on `command.Bus` and `query.Bus`.
