@@ -45,7 +45,7 @@ forge --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.2"
+$Version = "0.0.3"
 $Archive = "forge_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/checksums.txt" -OutFile checksums.txt
@@ -65,19 +65,19 @@ go install eventsalsa.dev/forge/cmd/forge@latest
 ## Quick Start
 
 ```bash
-# Install the universal AGENTS.md + .agents/skills/ baseline (Clean Architecture, DDD/CQRS, domain modeling)
+# Install the universal AGENTS.md + .agents/skills/ baseline (Clean Architecture + unified eventsalsa-ddd skill)
 forge init
 
 # Optionally add Claude Code compatibility symlinks (CLAUDE.md -> AGENTS.md, .claude/skills/* -> ../../.agents/skills/*)
 forge init -targets claude
 
-# Opt into a curated stack pack (cqrs-postgres, event-sourcing, or ai-factory) + extra add-ons
+# Opt into the full AI Factory pack + extra standalone add-ons
 forge init -packs ai-factory -addons openapi-ogen
 
 # Refresh installed baseline, symlinks, and previously enabled packs/add-ons without overwriting custom prose
 forge sync
 
-# Inspect compatibility targets, core skills, curated packs, and optional add-ons
+# Inspect compatibility targets, core skill, curated pack, and optional add-ons
 forge list
 
 # Enforce Clean Architecture boundaries using go-arch-lint across any folder layout
@@ -89,18 +89,14 @@ forge check-events -dir . -against main
 forge check-events -dir . -against main -discovery eventmap-gen
 ```
 
-## Core Base & Curated Packs (`-packs` / `-addons`)
+## Core Base & AI Factory Pack (`-packs` / `-addons`)
 
-Base rules define Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, and when to choose Event Sourcing (`Decider` + `store`) vs. State-Based persistence (`StateRepository` + SQL outbox). Core skills (`eventsalsa-domain`, `eventsalsa-cqrs`) map those tactical concepts to Go implementations; stack-specific tooling and integrations stay opt-in:
+Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, and Event-Sourced vs. State-Based selection criteria. The unified core skill (`eventsalsa-ddd`) presents one opinionated **Tactical Definition -> Implementation Interpretation** blueprint covering `.choreo` specifications, pure `Decider` domains (`spectest`), CQRS pipelines, reactive policies/ACLs, and `choreo/trace` verification. Stack-specific runtime guides and the independent Oracle verification stage come from opt-in add-ons or `-packs ai-factory`:
 
-- **Curated Packs (`-packs`):**
-  - `cqrs-postgres`: `go-arch-lint`, `postgres`, `testcontainers`
-  - `event-sourcing`: `consumer`, `event-sourcing`, `go-arch-lint`, `postgres`, `testcontainers`, `watermill`
-  - `ai-factory`: `choreo`, `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
+- **Curated Pack (`-packs ai-factory`):** `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
-  - **Components:** `postgres`, `event-sourcing`, `consumer`, `watermill`, `choreo`
-  - **Ecosystem & CI:** `proto-buf`, `testcontainers`, `go-arch-lint`, `github-ci`
-  - **Standalone (outside curated packs):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
+  - **Runtime & Verification:** `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
+  - **Standalone (outside `ai-factory`):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
 
 ## Enforced Event Schema Rules (`forge check-events`)
 

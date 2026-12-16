@@ -90,4 +90,4 @@ scenario "invalid-dates-rejected" {
 ```
 
 ## Companion Domain Brief (`.md`) — Always Produce at Handoff
-Deliver a concise brief covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (exact thresholds/formulas); (3) **Context Boundaries** (boundary rationale plus competing options under `hypothetical`); (4) **Read Consumers & SLAs**; (5) **Open Decisions**.
+Deliver a concise brief covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (numbered rules with exact thresholds/formulas for 1:1 `spectest` traceability); (3) **Context Boundaries** (boundary rationale plus competing options under `hypothetical`); (4) **Read Consumers & SLAs**; (5) **Open Decisions**.

@@ -4,7 +4,7 @@ Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` G
 
 ## 1. Clean Architecture & Bounded Context Isolation
 
-- **Domain core (`<context>/domain`):** Depends solely on itself, the Go standard library (`eventsalsa.dev/spectest` in `*_test.go`), and an optional minimal Shared Kernel. Keep any Shared Kernel tiny (immutable value primitives only) and never use it to leak domain state or weaken bounded-context containment. Define business refusals as exported `errors.New(...)` sentinels classified centrally on the command bus.
+- **Domain core (`<context>/domain`):** Depends solely on itself, the Go standard library (plus `eventsalsa.dev/spectest` in `*_test.go`), and an optional minimal Shared Kernel. Keep any Shared Kernel tiny (immutable value primitives only) and never use it to leak domain state or weaken bounded-context containment. Define business refusals as exported `errors.New(...)` sentinels classified centrally on the command bus.
 - **Outer adapters (`<context>/infra`) and delivery edges:** `<context>/infra` adapters depend inward on their own context's `<context>/domain` and `<context>/public`, plus external `*/public` contracts via Anti-Corruption Layers (ACL)—never on another context's Domain or Infra. Delivery entrypoints (`http/`, `grpc/`, CLI) depend solely on `*/public` contracts and wired buses rather than `<context>/domain` or `<context>/infra`.
 - **Published contracts:** Cross-context integration flows exclusively through immutable, versioned **Published Contracts** translated at Outbound and Inbound ACLs.
 - **Composition root (`bootstrap`):** Instantiates and wires domain and adapter components into runnable CQRS buses and background daemons without containing business rules or owning external transport servers and routes. External delivery packages mount servers and CLI handlers over those wired buses.
@@ -19,7 +19,7 @@ Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` G
 
 ## 3. Tactical Definition vs. Implementation Interpretation
 
-- Keep tactical modeling (aggregates, commands, events, domain policies, read models, published contracts, ACLs) decoupled from persistence and messaging mechanics. Choose **Event Sourcing** (`Decider`, `eventsalsa.dev/store`, `eventsalsa.dev/consumer`) when full audit history, temporal replay, or append-only event streams are needed, and **State-Based CQRS** (`StateRepository`, relational tables, SQL outbox) when current relational state suffices. Enabled skills and add-ons specify how those tactical elements map to each Go stack.
+- Keep tactical modeling (aggregates, commands, events, domain policies, read models, published contracts, ACLs) decoupled from persistence and messaging mechanics. Express aggregate decisions cleanly with `Decider` (`eventsalsa.dev/cqrs/persistence`), choosing **Event Sourcing** (`eventsalsa.dev/store`, `eventsalsa.dev/consumer`) when full audit history, temporal replay, or append-only event streams are needed, and **State-Based CQRS** (`StateRepository`, relational tables, SQL outbox) when current relational state suffices. Enabled skills and add-ons specify how those tactical elements map to each Go stack.
 
 ## 4. Baseline Verification Gates
 
