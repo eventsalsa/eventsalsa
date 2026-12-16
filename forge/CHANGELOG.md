@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.3...forge/v0.0.4) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **forge:** standardize on .agents/AGENTS.md baseline with claude symlinks ([#157](https://github.com/eventsalsa/eventsalsa/issues/157))
+
+### Bug Fixes
+
+* **forge:** harden skills and docs from [#156](https://github.com/eventsalsa/eventsalsa/issues/156) Iteration 1 benchmark ([#167](https://github.com/eventsalsa/eventsalsa/issues/167)) ([9a04479](https://github.com/eventsalsa/eventsalsa/commit/9a044795b9406b0a7eba0c70b5904613760178ff))
+
+
+### Code Refactoring
+
+* **forge:** standardize on .agents/AGENTS.md baseline with claude symlinks ([#157](https://github.com/eventsalsa/eventsalsa/issues/157)) ([0611c38](https://github.com/eventsalsa/eventsalsa/commit/0611c38ca65a961c4c3e4f982efcab91e086e46e))
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.2...forge/v0.0.3) (2026-12-15)
 
 
