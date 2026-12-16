@@ -241,8 +241,8 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 14 {
-		t.Fatalf("expected 14 add-on packs, got %d", len(packs))
+	if len(packs) != 13 {
+		t.Fatalf("expected 13 add-on packs, got %d", len(packs))
 	}
 	var seenFx, seenPRWorkflows, seenStorming bool
 	for _, p := range packs {
@@ -273,8 +273,8 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 14 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 14", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 13 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 13", all, err)
 	}
 	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
@@ -407,6 +407,58 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	if len(baseAddons) != 1 || baseAddons[0] != forge.AddonGitHubCI {
 		t.Fatalf("baseline DetectInstalledAddons = %v, want [github-ci]", baseAddons)
 	}
+
+	// Upgrading past a retired add-on cleans up Forge-managed files while keeping surviving add-ons.
+	retiredDir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: retiredDir,
+		Targets:    []forge.Target{forge.TargetClaude},
+		Addons:     []forge.Addon{forge.AddonPostgres},
+	}); err != nil {
+		t.Fatalf("seed retiredDir: %v", err)
+	}
+	rawRetiredAgents, err := os.ReadFile(filepath.Join(retiredDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read retiredDir AGENTS.md: %v", err)
+	}
+	withRetiredMarker := strings.Replace(
+		string(rawRetiredAgents),
+		"<!-- eventsalsa-forge-addons: postgres -->",
+		"<!-- eventsalsa-forge-addons: encryption,postgres -->",
+		1,
+	)
+	if wErr := os.WriteFile(filepath.Join(retiredDir, "AGENTS.md"), []byte(withRetiredMarker), 0o600); wErr != nil {
+		t.Fatalf("seed retired marker: %v", wErr)
+	}
+	retiredSkill := filepath.Join(retiredDir, ".agents", "skills", "eventsalsa-encryption", "SKILL.md")
+	if mkErr := os.MkdirAll(filepath.Dir(retiredSkill), 0o750); mkErr != nil {
+		t.Fatalf("mkdir retiredSkill: %v", mkErr)
+	}
+	if wErr := os.WriteFile(retiredSkill, []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("write retiredSkill: %v", wErr)
+	}
+	if sErr := os.Symlink("../../.agents/skills/eventsalsa-encryption", filepath.Join(retiredDir, ".claude", "skills", "eventsalsa-encryption")); sErr != nil {
+		t.Fatalf("symlink retiredSkill: %v", sErr)
+	}
+	survived := forge.DetectInstalledAddons(retiredDir)
+	if len(survived) != 1 || survived[0] != forge.AddonPostgres {
+		t.Fatalf("DetectInstalledAddons with retired marker = %v, want [postgres]", survived)
+	}
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: retiredDir,
+		Targets:    forge.DetectInstalledTargets(retiredDir),
+		Addons:     survived,
+	}); err != nil {
+		t.Fatalf("sync past retired addon: %v", err)
+	}
+	for _, gone := range []string{
+		retiredSkill,
+		filepath.Join(retiredDir, ".claude", "skills", "eventsalsa-encryption"),
+	} {
+		if _, statErr := os.Lstat(gone); !os.IsNotExist(statErr) {
+			t.Errorf("expected retired artifact %s removed, err=%v", gone, statErr)
+		}
+	}
 }
 
 func TestPacksParseExpandAndInstall(t *testing.T) {
@@ -480,8 +532,8 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ExpandPacks(event-sourcing) = (%v, %v), want 6", esExp, err)
 	}
 	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
-	if err != nil || len(aiExp) != 10 {
-		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 10", aiExp, err)
+	if err != nil || len(aiExp) != 9 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 9", aiExp, err)
 	}
 	if multi, err := forge.ExpandPacks(forge.PackCQRSPostgres, forge.PackEventSourcing); err != nil || len(multi) != 6 {
 		t.Fatalf("ExpandPacks multi-pack dedup = (%v, %v), want 6", multi, err)

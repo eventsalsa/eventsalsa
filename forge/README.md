@@ -96,9 +96,9 @@ Base rules define Clean Architecture, bounded-context isolation, tactical CQRS (
 - **Curated Packs (`-packs`):**
   - `cqrs-postgres`: `go-arch-lint`, `postgres`, `testcontainers`
   - `event-sourcing`: `consumer`, `event-sourcing`, `go-arch-lint`, `postgres`, `testcontainers`, `watermill`
-  - `ai-factory`: `choreo`, `consumer`, `encryption`, `event-sourcing`, `github-ci`, `go-arch-lint`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
+  - `ai-factory`: `choreo`, `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
-  - **Components:** `postgres`, `event-sourcing`, `consumer`, `watermill`, `encryption`, `choreo`
+  - **Components:** `postgres`, `event-sourcing`, `consumer`, `watermill`, `choreo`
   - **Ecosystem & CI:** `proto-buf`, `testcontainers`, `go-arch-lint`, `github-ci`
   - **Standalone (outside curated packs):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
 

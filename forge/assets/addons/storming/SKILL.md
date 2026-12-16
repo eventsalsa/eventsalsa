@@ -31,14 +31,14 @@ Facilitate Event Storming with a domain expert or stakeholder—delivering two a
 ```text
 actor Guest
 
-context bookings {
+context booking {
   aggregate Booking
 
   projection booking_summaries {
     on BookingRequested, BookingVerified
   }
 
-  contract bookings.integration.booking_requested.v1
+  contract booking.integration.booking_requested.v1
 
   event BookingRequested v1 frozen {
     aggregate Booking
@@ -67,7 +67,7 @@ context bookings {
   }
 
   on BookingRequested {
-    publishes bookings.integration.booking_requested.v1 via "BookingRequested Outbound ACL"
+    publishes booking.integration.booking_requested.v1 via "BookingRequested Outbound ACL"
   }
 
   policy VerificationPolicy {
@@ -78,14 +78,14 @@ context bookings {
 }
 
 scenario "happy-booking" {
-  flow bookings.RequestBooking by Guest -> succeeded {
-    reaches bookings.BookingRequested, bookings.BookingVerified
-    publishes bookings.integration.booking_requested.v1
+  flow booking.RequestBooking by Guest -> succeeded {
+    reaches booking.BookingRequested, booking.BookingVerified
+    publishes booking.integration.booking_requested.v1
   }
 }
 
 scenario "invalid-dates-rejected" {
-  flow bookings.RequestBooking by Guest -> rejected
+  flow booking.RequestBooking by Guest -> rejected
 }
 ```
 

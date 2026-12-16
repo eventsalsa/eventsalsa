@@ -30,8 +30,6 @@ const (
 	AddonChoreo Addon = "choreo"
 	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
 	AddonConsumer Addon = "consumer"
-	// AddonEncryption adds PII/secret envelope encryption, key-lifecycle rules, KMS, and blind indexing.
-	AddonEncryption Addon = "encryption"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
@@ -126,7 +124,6 @@ func AllAddons() []Addon {
 	return []Addon{
 		AddonChoreo,
 		AddonConsumer,
-		AddonEncryption,
 		AddonEventSourcing,
 		AddonFx,
 		AddonGitHubCI,
@@ -146,11 +143,10 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackAIFactory,
-			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, go-arch-lint, CI)",
+			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, Event Sourcing, go-arch-lint, CI)",
 			Addons: []Addon{
 				AddonChoreo,
 				AddonConsumer,
-				AddonEncryption,
 				AddonEventSourcing,
 				AddonGitHubCI,
 				AddonGoArchLint,
@@ -430,11 +426,14 @@ func readAddonsMarker(path string) []Addon {
 	if end < 0 {
 		return nil
 	}
-	parsed, err := ParseAddons(rest[:end])
-	if err != nil {
-		return nil
+	var out []Addon
+	for _, raw := range strings.Split(rest[:end], ",") {
+		a := Addon(strings.ToLower(strings.TrimSpace(raw)))
+		if isValidAddon(a) {
+			out = append(out, a)
+		}
 	}
-	return parsed
+	return MergeAddons(out)
 }
 
 // RulesContent returns the embedded authoritative Eventsalsa rules markdown document.
@@ -688,9 +687,13 @@ func planBaseline(
 }
 
 func planLegacyRuleCleanup(root string, plan *installPlan) {
-	// Clean up obsolete Forge-managed rule files from deprecated targets while keeping user files intact.
+	// Clean up obsolete Forge-managed rule and retired add-on files while keeping user files intact.
 	plan.removals[filepath.Join(root, ".agents", "rules", "eventsalsa.md")] = true
 	plan.removals[filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")] = true
+	plan.removals[filepath.Join(root, ".agents", "skills", "eventsalsa-encryption", "SKILL.md")] = true
+	plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", "eventsalsa-encryption")] = symlinkSpec{
+		targetRel: "../../.agents/skills/eventsalsa-encryption",
+	}
 	plan.fencedCleanups[filepath.Join(root, ".rules")] = true
 }
 

@@ -20,10 +20,10 @@ description: Drive architecture and integration conformance with tactical .chore
 ```text
 actor Guest
 
-context bookings {
+context booking {
   aggregate Booking { snapshot every 3 }
   projection booking_summaries { delivery inline; on BookingRequested, BookingVerified }
-  contract bookings.integration.booking_requested.v1
+  contract booking.integration.booking_requested.v1
 
   event BookingRequested v1 frozen {
     aggregate Booking
@@ -38,14 +38,14 @@ context bookings {
   }
   command VerifyBooking { aggregate Booking; emits BookingVerified }
 
-  on BookingRequested { publishes bookings.integration.booking_requested.v1 via "BookingRequested Outbound ACL" }
+  on BookingRequested { publishes booking.integration.booking_requested.v1 via "BookingRequested Outbound ACL" }
   policy VerificationPolicy { on BookingRequested { dispatches VerifyBooking } }
 }
 
 scenario "happy-booking" {
-  flow bookings.RequestBooking by Guest -> succeeded {
-    reaches bookings.BookingRequested, bookings.BookingVerified
-    publishes bookings.integration.booking_requested.v1
+  flow booking.RequestBooking by Guest -> succeeded {
+    reaches booking.BookingRequested, booking.BookingVerified
+    publishes booking.integration.booking_requested.v1
   }
 }
 ```
