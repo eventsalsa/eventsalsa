@@ -20,13 +20,13 @@ AI coding assistants work far better when a codebase gives them concrete archite
 
 When you pair `forge` with `eventsalsa.dev/choreo` (via the `ai-factory` pack or individual add-ons), humans and AI agents operate inside a closed 4-step feedback loop where `.choreo` serves as both the input specification and the live verification oracle:
 
-<div class="diagram-light">
+<div class="diagram-light diagram-transparent">
 
 ![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build, 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture.png)
 
 </div>
 
-<div class="diagram-dark">
+<div class="diagram-dark diagram-transparent">
 
 ![How eventsalsa.dev/forge works schematic showing the 4-step closed loop: 1. Specify (.choreo), 2. Build, 3. Check and Integrate, and 4. Verify and Diff closing back against .choreo](../../../../assets/diagrams/forge-architecture-dark.png)
 

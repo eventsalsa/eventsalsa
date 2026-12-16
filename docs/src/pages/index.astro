@@ -228,13 +228,12 @@ const libraryCards: LibraryCard[] = [
 			<div class="section">
 				<div class="section-heading">
 					<h2>Components</h2>
-					<p>Start with the AI Factory workflow and live choreography spec loop, then pick the Go packages your service needs.</p>
 				</div>
 
 				<div class="spotlight-stack">
 					{
 						featuredComponents.map((item) => (
-							<article class:list={['spotlight-card', `spotlight-card--${item.id}`]}>
+							<article class:list={['spotlight-row', `spotlight-row--${item.id}`]}>
 								<div class="spotlight-copy">
 									<div class="spotlight-header">
 										<div class={`icon-chip icon-chip--${item.tone}`} aria-hidden="true">
@@ -281,8 +280,7 @@ const libraryCards: LibraryCard[] = [
 											</div>
 										</div>
 									) : (
-										<div class="choreo-canvas">
-											<svg viewBox="10 18 518 188" class="choreo-svg" role="presentation">
+										<svg viewBox="10 18 518 188" class="choreo-svg" role="presentation">
 												<defs>
 													<marker id="choreo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
 														<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--color-primary, #5dd4ff)" />
@@ -339,8 +337,7 @@ const libraryCards: LibraryCard[] = [
 													<text x="54" y="29" text-anchor="middle" class="sticky-txt" fill="#151a1d">Order</text>
 													<text x="54" y="46" text-anchor="middle" class="sticky-txt" fill="#151a1d">Summary</text>
 												</g>
-											</svg>
-										</div>
+										</svg>
 									)}
 								</div>
 							</article>
@@ -1049,7 +1046,7 @@ const libraryCards: LibraryCard[] = [
 	}
 
 	.section-heading h2,
-	.spotlight-card h3,
+	.spotlight-row h3,
 	.feature-card h3,
 	.footer-brand {
 		margin: 0;
@@ -1065,36 +1062,54 @@ const libraryCards: LibraryCard[] = [
 		margin-bottom: 1.25rem;
 	}
 
-	.spotlight-stack {
-		display: grid;
-		grid-template-columns: 1fr;
-		gap: 1.5rem;
-		margin-bottom: 1.75rem;
+	.section-band--components .section-heading {
+		margin-bottom: 3.25rem;
 	}
 
-	.spotlight-card {
+	.spotlight-stack {
+		container: spotlight-stack / inline-size;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6.25rem;
+		padding-block-end: 4.5rem;
+		margin-block-end: 4rem;
+		border-block-end: 1px solid color-mix(in srgb, var(--color-outline-variant) 35%, transparent);
+	}
+
+	.spotlight-row {
 		position: relative;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 0;
-		padding: 0;
-		overflow: hidden;
-		border-radius: 1.5rem;
-		border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--color-outline-variant) 50%);
-		background: linear-gradient(
-			155deg,
-			color-mix(in srgb, var(--color-surface-high) 76%, var(--color-surface-container)) 0%,
-			var(--color-surface-container) 100%
-		);
-		box-shadow: var(--shadow-panel);
+		gap: 2.25rem;
+		align-items: center;
+	}
+
+	@container spotlight-stack (inline-size >= 52rem) {
+		.spotlight-row {
+			grid-template-columns: minmax(0, 0.62fr) minmax(0, 0.38fr);
+			gap: 5rem;
+		}
+
+		.spotlight-row--forge {
+			grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
+		}
+
+		.spotlight-row--forge .spotlight-visual {
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		.spotlight-row--forge .spotlight-copy {
+			grid-column: 2;
+			grid-row: 1;
+		}
 	}
 
 	.spotlight-copy {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 1.15rem;
 		min-width: 0;
-		padding: 1.85rem 2.15rem 1.65rem;
 	}
 
 	.spotlight-header {
@@ -1109,7 +1124,7 @@ const libraryCards: LibraryCard[] = [
 		flex-shrink: 0;
 	}
 
-	.spotlight-card h3 {
+	.spotlight-row h3 {
 		font-size: clamp(1.35rem, 1.8vw, 1.65rem);
 		overflow-wrap: anywhere;
 		flex: 1 1 auto;
@@ -1124,16 +1139,15 @@ const libraryCards: LibraryCard[] = [
 	}
 
 	.spotlight-footer {
-		padding-top: 0.35rem;
+		padding-top: 0.25rem;
 	}
 
 	.spotlight-visual {
 		--color-verified: #34d399;
 		position: relative;
-		width: 100%;
-		border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 45%, transparent);
-		background: var(--color-surface-lowest);
-		overflow: hidden;
+		inline-size: 100%;
+		background: transparent;
+		overflow: visible;
 	}
 
 	:global(:root[data-theme='light']) .spotlight-visual {
@@ -1150,18 +1164,15 @@ const libraryCards: LibraryCard[] = [
 		height: auto;
 	}
 
-	.choreo-canvas {
-		background-image: radial-gradient(
-			color-mix(in srgb, var(--color-outline) 24%, transparent) 1px,
-			transparent 1px
-		);
-		background-size: 16px 16px;
-	}
-
 	.choreo-svg {
 		display: block;
 		width: 100%;
 		height: auto;
+		filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.22));
+	}
+
+	:global(:root[data-theme='light']) .choreo-svg {
+		filter: drop-shadow(0 4px 10px rgba(15, 28, 36, 0.12));
 	}
 
 	.choreo-edge-group path {
@@ -1415,10 +1426,6 @@ const libraryCards: LibraryCard[] = [
 		.section,
 		.page-footer {
 			padding-inline: 1.25rem;
-		}
-
-		.spotlight-copy {
-			padding: 1.35rem 1.35rem 1.25rem;
 		}
 
 		.topbar-left {

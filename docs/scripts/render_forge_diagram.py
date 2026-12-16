@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Procedural PyCairo renderer for eventsalsa.dev/forge principle diagrams.
+"""Procedural PyCairo renderer for eventsalsa.dev/forge transparent principle diagrams.
 
-Generates dual-theme PNG diagrams consumed by both the homepage Forge spotlight tile
-and `documentation/components/forge`:
+Generates dual-theme RGBA PNG diagrams (transparent canvas, orbital 4-step loop)
+consumed by both the homepage Forge spotlight row and `documentation/components/forge`:
   - docs/src/assets/diagrams/forge-architecture.png
   - docs/src/assets/diagrams/forge-architecture-dark.png
 """
@@ -14,54 +14,46 @@ from pathlib import Path
 
 import cairo
 
-W, H = 1080, 596
+W, H = 900, 356
+CX, CY = 450.0, 178.0
+RING_R = 134.0
+ORB_R = 30.0
+HALO_R = 37.0
 DEFAULT_OUT_DIR = Path(__file__).resolve().parent.parent / "src" / "assets" / "diagrams"
 
 THEMES = {
     "light": {
-        "bg": "#f5faff",
-        "grid_dot": "#c2d2dc",
-        "banner_bg": "#e7f3fa",
-        "banner_border": "#7dc3e0",
-        "banner_title": "#00668a",
-        "banner_sub": "#3b4b54",
-        "card_bg": "#ffffff",
-        "card_border": "#cfdce5",
-        "title": "#142026",
-        "body": "#44535c",
-        "arrow": "#4b6270",
+        "title": "#0e1a20",
+        "body": "#40515a",
+        "hub_ring": "#8cb5c9",
+        "hub_fill": (0.0, 0.51, 0.68, 0.07),
+        "hub_title": "#00668a",
+        "hub_sub": "#0b6e49",
+        "hub_meta": "#4d616b",
+        "arrow": "#4c6a7a",
         "oracle_arrow": "#0c8558",
-        "oracle_pill_bg": "#e4f5ed",
-        "oracle_pill_border": "#6bc29d",
-        "oracle_text": "#0b6e49",
         "steps": [
-            {"num_bg": "#ddf3fc", "num_fg": "#00668a", "accent": "#0082ad"},
-            {"num_bg": "#e3f1ff", "num_fg": "#1a5fb4", "accent": "#2d74c7"},
-            {"num_bg": "#eceaff", "num_fg": "#5b43c2", "accent": "#7056d6"},
-            {"num_bg": "#e4f5ed", "num_fg": "#0b6e49", "accent": "#138f61"},
+            {"fill": (0.0, 0.51, 0.68, 0.13), "stroke": "#0082ad", "halo": (0.0, 0.51, 0.68, 0.22), "num": "#00668a"},
+            {"fill": (0.18, 0.45, 0.78, 0.13), "stroke": "#2d74c7", "halo": (0.18, 0.45, 0.78, 0.22), "num": "#1a5fb4"},
+            {"fill": (0.44, 0.34, 0.84, 0.13), "stroke": "#7056d6", "halo": (0.44, 0.34, 0.84, 0.22), "num": "#5b43c2"},
+            {"fill": (0.07, 0.56, 0.38, 0.13), "stroke": "#138f61", "halo": (0.07, 0.56, 0.38, 0.22), "num": "#0b6e49"},
         ],
     },
     "dark": {
-        "bg": "#0b1216",
-        "grid_dot": "#26353d",
-        "banner_bg": "#111f27",
-        "banner_border": "#2a556a",
-        "banner_title": "#78d6ff",
-        "banner_sub": "#a9bac4",
-        "card_bg": "#121c22",
-        "card_border": "#273741",
         "title": "#eaf3f8",
-        "body": "#9fb1bc",
-        "arrow": "#7592a3",
+        "body": "#a4b6c1",
+        "hub_ring": "#3a5f72",
+        "hub_fill": (0.36, 0.83, 1.0, 0.07),
+        "hub_title": "#78d6ff",
+        "hub_sub": "#34d399",
+        "hub_meta": "#9bb0bc",
+        "arrow": "#7597aa",
         "oracle_arrow": "#34d399",
-        "oracle_pill_bg": "#0e2922",
-        "oracle_pill_border": "#1f6f54",
-        "oracle_text": "#5eead4",
         "steps": [
-            {"num_bg": "#0f2e3b", "num_fg": "#78d6ff", "accent": "#4cc4f0"},
-            {"num_bg": "#132944", "num_fg": "#8cc8ff", "accent": "#5aa8f5"},
-            {"num_bg": "#211d3d", "num_fg": "#c2b0ff", "accent": "#9882f2"},
-            {"num_bg": "#0e2b22", "num_fg": "#5eead4", "accent": "#34d399"},
+            {"fill": (0.30, 0.77, 0.94, 0.17), "stroke": "#4cc4f0", "halo": (0.30, 0.77, 0.94, 0.22), "num": "#8be0ff"},
+            {"fill": (0.35, 0.66, 0.96, 0.17), "stroke": "#5aa8f5", "halo": (0.35, 0.66, 0.96, 0.22), "num": "#9ed0ff"},
+            {"fill": (0.60, 0.51, 0.95, 0.17), "stroke": "#9882f2", "halo": (0.60, 0.51, 0.95, 0.22), "num": "#c8baff"},
+            {"fill": (0.20, 0.83, 0.60, 0.17), "stroke": "#34d399", "halo": (0.20, 0.83, 0.60, 0.22), "num": "#6ee7b7"},
         ],
     },
 }
@@ -72,15 +64,6 @@ def hex_rgba(h: str, alpha: float = 1.0) -> tuple[float, float, float, float]:
     return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0, alpha)
 
 
-def round_rect(ctx: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
-    ctx.new_sub_path()
-    ctx.arc(x + w - r, y + r, r, -math.pi / 2.0, 0.0)
-    ctx.arc(x + w - r, y + h - r, r, 0.0, math.pi / 2.0)
-    ctx.arc(x + r, y + h - r, r, math.pi / 2.0, math.pi)
-    ctx.arc(x + r, y + r, r, math.pi, 3.0 * math.pi / 2.0)
-    ctx.close_path()
-
-
 def set_font(ctx: cairo.Context, size: float, bold: bool = False, mono: bool = False) -> None:
     family = "JetBrains Mono" if mono else "DejaVu Sans"
     weight = cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL
@@ -88,45 +71,58 @@ def set_font(ctx: cairo.Context, size: float, bold: bool = False, mono: bool = F
     ctx.set_font_size(size)
 
 
-def draw_wrapped(
+def draw_text(
     ctx: cairo.Context,
-    lines: list[str],
+    text: str,
     x: float,
     y: float,
-    line_h: float,
-    color: str,
+    align: str,
+    color: tuple[float, float, float, float],
 ) -> None:
-    ctx.set_source_rgba(*hex_rgba(color))
-    for i, line in enumerate(lines):
-        ctx.move_to(x, y + i * line_h)
-        ctx.show_text(line)
+    ext = ctx.text_extents(text)
+    if align == "right":
+        tx = x - ext.width - ext.x_bearing
+    elif align == "center":
+        tx = x - ext.width * 0.5 - ext.x_bearing
+    else:
+        tx = x - ext.x_bearing
+    ctx.new_path()
+    ctx.set_source_rgba(*color)
+    ctx.move_to(tx, y)
+    ctx.show_text(text)
+    ctx.new_path()
 
 
-def draw_arrow(
+def draw_orbital_arc(
     ctx: cairo.Context,
-    p0: tuple[float, float],
-    p1: tuple[float, float],
+    start_deg: float,
+    end_deg: float,
     color: str,
     width: float = 3.0,
     dashed: bool = False,
 ) -> None:
+    a0 = math.radians(start_deg)
+    a1 = math.radians(end_deg)
     ctx.save()
+    ctx.new_path()
     ctx.set_source_rgba(*hex_rgba(color))
     ctx.set_line_width(width)
     ctx.set_line_cap(cairo.LINE_CAP_ROUND)
     if dashed:
-        ctx.set_dash([8.0, 7.0])
-    ctx.move_to(*p0)
-    ctx.line_to(*p1)
+        ctx.set_dash([7.0, 6.0])
+    ctx.arc(CX, CY, RING_R, a0, a1)
     ctx.stroke()
 
     ctx.set_dash([])
-    ang = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
-    hl = 11.5
-    ctx.move_to(p1[0] - hl * math.cos(ang - 0.44), p1[1] - hl * math.sin(ang - 0.44))
-    ctx.line_to(*p1)
-    ctx.line_to(p1[0] - hl * math.cos(ang + 0.44), p1[1] - hl * math.sin(ang + 0.44))
+    ctx.new_path()
+    tip_x = CX + RING_R * math.cos(a1)
+    tip_y = CY + RING_R * math.sin(a1)
+    tangent = a1 + math.pi / 2.0
+    hl = 11.0
     ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+    ctx.move_to(tip_x - hl * math.cos(tangent - 0.45), tip_y - hl * math.sin(tangent - 0.45))
+    ctx.line_to(tip_x, tip_y)
+    ctx.line_to(tip_x - hl * math.cos(tangent + 0.45), tip_y - hl * math.sin(tangent + 0.45))
     ctx.stroke()
     ctx.restore()
 
@@ -137,157 +133,111 @@ def render_diagram(mode: str, out_path: Path) -> None:
     ctx = cairo.Context(surface)
     ctx.set_antialias(cairo.Antialias.GRAY)
 
-    # Background + subtle dot grid
-    ctx.set_source_rgba(*hex_rgba(th["bg"]))
-    ctx.paint()
-    dr, dg, db, _ = hex_rgba(th["grid_dot"])
-    ctx.set_source_rgba(dr, dg, db, 0.35)
-    for gx in range(20, W, 32):
-        for gy in range(20, H, 32):
-            ctx.arc(gx, gy, 1.15, 0.0, 2.0 * math.pi)
-            ctx.fill()
+    # Central circular hub (transparent outer canvas; zero rectangles)
+    ctx.new_path()
+    ctx.arc(CX, CY, 68.0, 0.0, 2.0 * math.pi)
+    ctx.set_source_rgba(*th["hub_fill"])
+    ctx.fill()
 
-    # Top Forge guardrail canopy bar
-    bx, by, bw, bh = 12.0, 12.0, W - 24.0, 68.0
-    round_rect(ctx, bx, by, bw, bh, 16.0)
-    ctx.set_source_rgba(*hex_rgba(th["banner_bg"]))
-    ctx.fill_preserve()
-    ctx.set_source_rgba(*hex_rgba(th["banner_border"]))
-    ctx.set_line_width(2.0)
+    ctx.save()
+    ctx.new_path()
+    ctx.arc(CX, CY, 68.0, 0.0, 2.0 * math.pi)
+    ctx.set_source_rgba(*hex_rgba(th["hub_ring"], 0.75))
+    ctx.set_line_width(1.6)
+    ctx.set_dash([5.0, 5.0])
     ctx.stroke()
+    ctx.restore()
 
-    set_font(ctx, 22.0, bold=True)
-    ctx.set_source_rgba(*hex_rgba(th["banner_title"]))
-    title_txt = "eventsalsa.dev/forge"
-    t_ext = ctx.text_extents(title_txt)
-    set_font(ctx, 19.0, bold=False)
-    sub_txt = "  —  Rules, opt-in skills & architectural boundaries"
-    s_ext = ctx.text_extents(sub_txt)
-    start_x = W * 0.5 - (t_ext.width + s_ext.width) * 0.5
+    set_font(ctx, 25.0, bold=True)
+    draw_text(ctx, "forge", CX, CY - 10.0, "center", hex_rgba(th["hub_title"]))
+    set_font(ctx, 18.0, bold=True, mono=True)
+    draw_text(ctx, ".choreo", CX, CY + 15.0, "center", hex_rgba(th["hub_sub"]))
+    set_font(ctx, 14.0, bold=False)
+    draw_text(ctx, "spec ⇄ verify", CX, CY + 36.0, "center", hex_rgba(th["hub_meta"]))
 
-    set_font(ctx, 22.0, bold=True)
-    ctx.set_source_rgba(*hex_rgba(th["banner_title"]))
-    ctx.move_to(start_x, by + 42.0)
-    ctx.show_text(title_txt)
-    set_font(ctx, 19.0, bold=False)
-    ctx.set_source_rgba(*hex_rgba(th["banner_sub"]))
-    ctx.move_to(start_x + t_ext.width, by + 41.0)
-    ctx.show_text(sub_txt)
+    # Clockwise orbital arcs along RING_R (orbs at 225°, 315°, 45°, 135°)
+    draw_orbital_arc(ctx, 249.0, 291.0, th["arrow"], width=3.0)          # 1 -> 2
+    draw_orbital_arc(ctx, -21.0, 21.0, th["arrow"], width=3.0)           # 2 -> 3
+    draw_orbital_arc(ctx, 69.0, 111.0, th["arrow"], width=3.0)           # 3 -> 4
+    draw_orbital_arc(ctx, 159.0, 201.0, th["oracle_arrow"], 3.2, True)   # 4 -> 1
 
-    # 2x2 clockwise 4-step principle cards
-    cards = [
+    set_font(ctx, 14.5, bold=True)
+    draw_text(ctx, "verify", CX - RING_R - 12.0, CY + 5.0, "right", hex_rgba(th["oracle_arrow"]))
+
+    nodes = [
         {
             "num": "1",
+            "deg": 225.0,
+            "align": "right",
+            "tx": 284.0,
             "title": "Specify (.choreo)",
-            "lines": [
-                "Model domain flows, contracts &",
-                "rules as the input specification.",
-            ],
-            "x": 12.0,
-            "y": 114.0,
+            "lines": ["Model domain flows &", "rules as input spec."],
         },
         {
             "num": "2",
+            "deg": 315.0,
+            "align": "left",
+            "tx": 616.0,
             "title": "Build",
-            "lines": [
-                "Agents implement behavior",
-                "within Forge guardrails.",
-            ],
-            "x": 582.0,
-            "y": 114.0,
+            "lines": ["Agents implement behavior", "within Forge guardrails."],
         },
         {
             "num": "3",
+            "deg": 45.0,
+            "align": "left",
+            "tx": 616.0,
             "title": "Check & Integrate",
-            "lines": [
-                "Enforce boundaries, schemas & run",
-                "integration tests emitting traces.",
-            ],
-            "x": 582.0,
-            "y": 390.0,
+            "lines": ["Boundaries, schemas &", "trace integration tests."],
         },
         {
             "num": "4",
+            "deg": 135.0,
+            "align": "right",
+            "tx": 284.0,
             "title": "Verify & Diff",
-            "lines": [
-                "Validate traces back to .choreo",
-                "& visually diff flows on PRs.",
-            ],
-            "x": 12.0,
-            "y": 390.0,
+            "lines": ["Validate traces back to", ".choreo & PR flow diffs."],
         },
     ]
-    cw, ch = 486.0, 192.0
 
-    # Canopy guide arrows into Specify & Build
-    draw_arrow(ctx, (825.0, by + bh), (825.0, 108.0), th["banner_border"], width=2.4, dashed=True)
-    draw_arrow(ctx, (255.0, by + bh), (255.0, 108.0), th["banner_border"], width=2.4, dashed=True)
+    title_color = hex_rgba(th["title"])
+    body_color = hex_rgba(th["body"])
 
-    # Draw cards
-    for idx, c in enumerate(cards):
+    for idx, node in enumerate(nodes):
         st = th["steps"][idx]
-        x, y = c["x"], c["y"]
-        round_rect(ctx, x, y, cw, ch, 18.0)
-        ctx.set_source_rgba(*hex_rgba(th["card_bg"]))
-        ctx.fill_preserve()
-        ctx.set_source_rgba(*hex_rgba(th["card_border"]))
-        ctx.set_line_width(2.0)
+        rad = math.radians(node["deg"])
+        nx = CX + RING_R * math.cos(rad)
+        ny = CY + RING_R * math.sin(rad)
+
+        # Outer halo ring
+        ctx.new_path()
+        ctx.arc(nx, ny, HALO_R, 0.0, 2.0 * math.pi)
+        ctx.set_source_rgba(*st["halo"])
+        ctx.set_line_width(1.6)
         ctx.stroke()
 
-        # Left accent bar
-        ctx.save()
-        round_rect(ctx, x, y, cw, ch, 18.0)
-        ctx.clip()
-        ctx.rectangle(x, y, 7.0, ch)
-        ctx.set_source_rgba(*hex_rgba(st["accent"]))
-        ctx.fill()
-        ctx.restore()
+        # Inner step orb
+        ctx.new_path()
+        ctx.arc(nx, ny, ORB_R, 0.0, 2.0 * math.pi)
+        ctx.set_source_rgba(*st["fill"])
+        ctx.fill_preserve()
+        ctx.set_source_rgba(*hex_rgba(st["stroke"]))
+        ctx.set_line_width(2.5)
+        ctx.stroke()
 
-        # Step badge circle
-        bx_c, by_c = x + 46.0, y + 48.0
-        ctx.arc(bx_c, by_c, 20.0, 0.0, 2.0 * math.pi)
-        ctx.set_source_rgba(*hex_rgba(st["num_bg"]))
-        ctx.fill()
-        set_font(ctx, 20.0, bold=True)
-        n_ext = ctx.text_extents(c["num"])
-        ctx.set_source_rgba(*hex_rgba(st["num_fg"]))
-        ctx.move_to(bx_c - n_ext.width * 0.5 - n_ext.x_bearing, by_c + 7.5)
-        ctx.show_text(c["num"])
+        set_font(ctx, 26.0, bold=True)
+        n_ext = ctx.text_extents(node["num"])
+        ctx.new_path()
+        ctx.set_source_rgba(*hex_rgba(st["num"]))
+        ctx.move_to(nx - n_ext.width * 0.5 - n_ext.x_bearing, ny - n_ext.height * 0.5 - n_ext.y_bearing)
+        ctx.show_text(node["num"])
+        ctx.new_path()
 
-        # Step title
-        set_font(ctx, 24.0, bold=True)
-        ctx.set_source_rgba(*hex_rgba(th["title"]))
-        ctx.move_to(x + 80.0, y + 56.0)
-        ctx.show_text(c["title"])
-
-        # Step body lines
+        # Labels neatly aligned outside the circular orbit
+        set_font(ctx, 25.5, bold=True)
+        draw_text(ctx, node["title"], node["tx"], ny - 13.0, node["align"], title_color)
         set_font(ctx, 19.5, bold=False)
-        draw_wrapped(ctx, c["lines"], x + 32.0, y + 114.0, 30.0, th["body"])
-
-    # Clockwise loop connectors:
-    # 1 -> 2
-    draw_arrow(ctx, (504.0, 210.0), (576.0, 210.0), th["arrow"], width=3.2)
-    # 2 -> 3
-    draw_arrow(ctx, (825.0, 312.0), (825.0, 384.0), th["arrow"], width=3.2)
-    # 3 -> 4
-    draw_arrow(ctx, (576.0, 486.0), (504.0, 486.0), th["arrow"], width=3.2)
-
-    # 4 -> 1 closed feedback oracle loop highlighting .choreo's dual role
-    draw_arrow(ctx, (255.0, 384.0), (255.0, 314.0), th["oracle_arrow"], width=3.4, dashed=True)
-    pill_txt = "verified against .choreo"
-    set_font(ctx, 16.5, bold=True)
-    p_ext = ctx.text_extents(pill_txt)
-    pw, ph = p_ext.width + 30.0, 32.0
-    px, py = 255.0 - pw * 0.5, 332.0
-    round_rect(ctx, px, py, pw, ph, 16.0)
-    ctx.set_source_rgba(*hex_rgba(th["oracle_pill_bg"]))
-    ctx.fill_preserve()
-    ctx.set_source_rgba(*hex_rgba(th["oracle_pill_border"]))
-    ctx.set_line_width(1.6)
-    ctx.stroke()
-    ctx.set_source_rgba(*hex_rgba(th["oracle_text"]))
-    ctx.move_to(255.0 - p_ext.width * 0.5 - p_ext.x_bearing, py + 22.0)
-    ctx.show_text(pill_txt)
+        for li, line in enumerate(node["lines"]):
+            draw_text(ctx, line, node["tx"], ny + 18.0 + li * 25.0, node["align"], body_color)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     surface.write_to_png(str(out_path))
