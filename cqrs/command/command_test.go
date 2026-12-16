@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
@@ -478,6 +479,103 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		// Bus middleware replacing cmd type fails Register handler type assertion.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "corrupt-type"}); dErr == nil {
 			t.Fatal("expected type mismatch error when bus middleware replaces command type")
+		}
+	})
+
+	t.Run("ErrorClassifier runs before middlewares so RetryMiddleware and observers see IsRejected immediately", func(t *testing.T) {
+		t.Parallel()
+
+		var classifierCalls int
+		var middlewareSawRejected bool
+		var attempts int
+
+		observerMW := func(next command.UntypedFunc) command.UntypedFunc {
+			return func(ctx context.Context, cmd any) error {
+				err := next(ctx, cmd)
+				middlewareSawRejected = command.IsRejected(err)
+				return err
+			}
+		}
+
+		retryMW := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			BaseBackoff: time.Millisecond,
+			MaxBackoff:  2 * time.Millisecond,
+			RetryIf: func(err error) bool {
+				return !command.IsRejected(err)
+			},
+		})
+
+		bus, err := command.NewBus(
+			command.WithErrorClassifier(func(e error) error {
+				classifierCalls++
+				if errors.Is(e, errDomain) {
+					return command.Reject(e)
+				}
+				return e
+			}),
+			command.WithMiddleware(observerMW, retryMW),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+
+		errOuter := errors.New("outer commit failure")
+		outerFailMW := func(next command.UntypedFunc) command.UntypedFunc {
+			return func(ctx context.Context, cmd any) error {
+				if err := next(ctx, cmd); err != nil {
+					return err
+				}
+				return errOuter
+			}
+		}
+
+		var outerClassifierCalls int
+		busWithOuterMW, err := command.NewBus(
+			command.WithErrorClassifier(func(e error) error {
+				outerClassifierCalls++
+				if errors.Is(e, errOuter) {
+					return command.Reject(e)
+				}
+				return e
+			}),
+			command.WithMiddleware(outerFailMW),
+		)
+		if err != nil {
+			t.Fatalf("NewBus outer: %v", err)
+		}
+
+		command.MustRegister(bus, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
+			attempts++
+			if c.Fail == "domain" {
+				return errDomain
+			}
+			return nil
+		}))
+		command.MustRegister(busWithOuterMW, command.Func[domainCmd](func(_ context.Context, _ domainCmd) error {
+			return nil
+		}))
+
+		got := bus.Dispatch(context.Background(), domainCmd{Fail: "domain"})
+		if !errors.Is(got, errDomain) || !command.IsRejected(got) {
+			t.Fatalf("expected classified errDomain, got %v", got)
+		}
+		if attempts != 1 {
+			t.Fatalf("RetryMiddleware retried classified domain rejection (%d attempts), want 1", attempts)
+		}
+		if !middlewareSawRejected {
+			t.Fatal("outer middleware did not observe IsRejected(err) == true")
+		}
+		if classifierCalls != 1 {
+			t.Fatalf("classifierCalls = %d, want 1", classifierCalls)
+		}
+
+		outerGot := busWithOuterMW.Dispatch(context.Background(), domainCmd{})
+		if !errors.Is(outerGot, errOuter) || !command.IsRejected(outerGot) {
+			t.Fatalf("expected outer middleware failure to be classified, got %v", outerGot)
+		}
+		if outerClassifierCalls != 1 {
+			t.Fatalf("outerClassifierCalls = %d, want 1", outerClassifierCalls)
 		}
 	})
 }
