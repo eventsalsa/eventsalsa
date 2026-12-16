@@ -181,8 +181,8 @@ Always installed regardless of `-packs` or `-addons`, keeping universal tactical
 
 | Artifact | Focus |
 | :--- | :--- |
-| `rules/eventsalsa.md` | Dependency Rule (domain pure + tiny optional Shared Kernel, adapters depend inward, cross-context contracts via ACLs), Composition Root (`bootstrap` wires buses/daemons without owning delivery endpoints), test-only `choreo`, tactical CQRS write/read split, single-command/single-aggregate atomicity, middleware pipeline order, Event-Sourced vs. State-Based criteria, and baseline gates (`go-arch-lint check`, `forge check-events`) |
-| `eventsalsa-ddd` | **Unified Tactical Definition -> Go Runtime Interpretation:** `.choreo` tactical grammar (`context`, `aggregate`, `command`, `event`, `policy` directly on events, `projection`, `rejects`, `scenario`) + Domain Brief -> functional `Decider[S, E]` (`FromEventRepository` or `FromStateRepository`) + pure policy functions + deterministic `spectest` (1:1 traceability per Domain Brief rule/invariant), `command.Bus` / `query.Execute[R]`, middleware pipeline order, causation propagation, async policy execution (`consumer.Reactor` default in ES vs. SQL outbox/broker routes), and test-only `choreo/trace` conformance (`WithFlowKey`, `WithPolicyName`, `WithReactorAsRelay`) |
+| `rules/eventsalsa.md` | Dependency Rule (domain pure + tiny optional Shared Kernel, adapters depend inward, cross-context contracts via ACLs), Composition Root (`bootstrap` wires buses/daemons without owning delivery endpoints), test-only `choreo`, tactical CQRS write/read split, single-command/single-aggregate atomicity, middleware pipeline & framework sentinel classification (`ErrEmptyTargetID`, `ErrConcurrencyConflict`), projection SQL migrations, Event-Sourced vs. State-Based criteria, and baseline gates (`go-arch-lint check`, `forge check-events`) |
+| `eventsalsa-ddd` | **Unified Tactical Definition -> Go Runtime Interpretation:** `.choreo` tactical grammar (`context`, `aggregate`, `command`, `event`, `policy` directly on events, `projection`, `rejects`, `scenario`) + Domain Brief -> functional `Decider[S, E]` (`FromEventRepository` or `FromStateRepository`) + pure policy functions + deterministic `spectest` (1:1 traceability per Domain Brief rule/invariant), `command.Bus` / `query.Execute[R]`, middleware pipeline order (`Observability -> optional inner/tracing -> Retry -> optional Tx`), `ErrEmptyTargetID`/`ErrConcurrencyConflict` handling, causation propagation, async policy execution (`consumer.Reactor` default in ES vs. SQL outbox/broker routes), and test-only `choreo/trace` conformance (`WithFlowKey`, `WithTraceState`, `WithPolicyName`, `WithReactorAsRelay`) |
 
 ## Spec-to-live-trace workflow (`with-event-sourcing`)
 
@@ -510,10 +510,10 @@ choreo check -diff diff.json -fail-on-removed-contracts
 | `bootstrap` (`bootstrap/**`) | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (`pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
 | `entrypoints` (`cmd/**`) | `bootstrap`, `transport`, `*/public` | Lifecycle/runtime flags |
 
-Note that `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integration_test/`) from production dependency checks so test packages freely import `bootstrap`, `transport`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go`.
+Note that `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integration_test/`) from production dependency checks so test packages freely import `bootstrap`, `transport`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go`. Run `go-arch-lint` `v1.19.3+` on Go `1.27+` toolchains and declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` whenever `<ctx>/domain` imports versioned subpackages such as `events/v1`.
 
 ```yaml
-# .go-arch-lint.yml (excerpt — zero-dependency domain leaves omitted from deps:)
+# .go-arch-lint.yml (excerpt — include self-dependency when domain imports events/v1 subpackages)
 version: 3
 allow:
   depOnAnyVendor: false
@@ -532,6 +532,10 @@ components:
   entrypoints:     { in: cmd/** }
 
 deps:
+  ordering/domain:
+    mayDependOn: [ordering/domain]
+  payments/domain:
+    mayDependOn: [payments/domain]
   ordering/public:
     anyVendorDeps: true
   payments/public:
