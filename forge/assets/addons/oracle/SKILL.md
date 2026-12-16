@@ -1,13 +1,13 @@
 ---
 name: eventsalsa-oracle
 addon: oracle
-summary: Clean-room verification oracle enforcing Brief-to-spectest traceability, holdout acceptance probes, semantic fidelity audits, and choreo diff checks
-description: Run independent verification passes (symbolic gates, holdout acceptance tests, Brief-to-spectest traceability, and clean-room semantic fidelity audits) isolated from implementation builders.
+summary: Clean-room verification oracle enforcing Brief-to-spectest traceability, blind acceptance probes, semantic fidelity audits, and choreo diff checks
+description: Run independent verification passes (symbolic gates, blind acceptance tests, Brief-to-spectest traceability, and clean-room semantic fidelity audits) isolated from implementation builders.
 ---
 
 # AI Factory Oracle Verification (`eventsalsa-oracle`)
 
-Independent verification stage bundled with the `ai-factory` workflow. Run oracle passes in clean-room contexts isolated from builder implementation sessions, treating specifications (`.choreo`, Domain Brief `.md`, and `*/public` contracts) as the source of truth.
+Independent verification stage bundled with the `ai-factory` workflow. Run oracle passes isolated from builder implementation sessions, treating `.choreo` specifications and the Domain Brief as the behavioral source of truth against which `*/public` contracts, adapters, and delivery surfaces are verified.
 
 ## 1. Symbolic Verification Gates (Prerequisite)
 
@@ -15,10 +15,10 @@ Confirm zero warnings or failures across deterministic project gates before beha
 
 1. `test -z "$(gofmt -l .)"` and `go vet ./...`
 2. `go test -race -count=1 ./...`
-3. `go-arch-lint check`
+3. `go-arch-lint check` (when `.go-arch-lint.yml` is configured)
 4. `forge check-events -dir . [-against main]`
-5. `choreo lint -strict [-base <base-specs>] ./specs`
-6. `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./integration_test` (or your integration test package), `choreo verify -spec ./specs -trace <path>`, and (when comparing against a baseline) `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta)
+5. `choreo lint -strict [-base <base-specs>] <specs>`
+6. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and when comparing against a materialized baseline run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
 
 ## 2. Specification Traceability Audit
 
@@ -27,16 +27,16 @@ Verify two 1:1 mappings across specs and tests:
 1. **Domain Brief -> `spectest` (1:1):** Every numbered invariant, threshold, formula, and refusal reason documented in the Domain Brief must map to an explicit `spectest` transition, boundary, or `ThenErrorIs` assertion.
 2. **`.choreo` Scenario -> `WithFlowKey` (1:1):** Every declared `scenario "<slug>"` in `.choreo` must execute through public delivery entrypoints tagged via test-only context/header middleware (`choreo.WithFlowKey(ctx, "<slug>")` or equivalent `choreo.WithTraceState` inside `*_test.go`) so `choreo verify` proves live behavioral conformance.
 
-## 3. Holdout Acceptance Probes (Spec-Only, Blind to Domain & Infra Internals)
+## 3. Blind Acceptance Probes (Isolated Session From Domain & Infra Internals)
 
-Author or audit holdout integration suites reading **only** `.choreo` specs, the Domain Brief, and `*/public` contracts/endpoints (without reading `<ctx>/domain` or `<ctx>/infra`):
+Run this stage in a **separate clean-room session** that reads **only** `.choreo` specs, the Domain Brief, public contracts/endpoints, and wiring entrypoints—strictly without reading `<ctx>/domain` (including `domain/*_test.go` `spectest` files) or `<ctx>/infra` internals—and organize test files after the business workflows and capabilities they verify:
 
-- Exercise boundary payloads, unauthorized or unauthenticated callers (`401`/`403`), optimistic concurrency conflicts (`Exact(n)` / row-version races), duplicate delivery idempotency, and poison/DLQ handling.
-- Flag any failure exposed through public HTTP/gRPC endpoints or broker contracts even when the builder's own tests passed.
+- Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling.
+- Flag any defect exposed through public delivery or broker boundaries even when developer unit and integration tests passed.
 
 ## 4. Clean-Room Semantic Fidelity & Diff Audit
 
-Inspect `<ctx>/domain/**` (`Decide`, `Evolve`, pure policies) and `<ctx>/infra/**` alongside rendered choreography diffs (`choreo diff [-base <base.json>] -head <path> -md-out <diff.md> -html-out <diff.html>`) from a cold-start context:
+Inspect `<ctx>/domain/**` (`Decide`, `Evolve`, pure policies) and `<ctx>/infra/**` alongside rendered choreography diffs (`choreo diff [-base <base.json>] -head <path> -md-out <diff.md> -html-out <diff.html>`):
 
 1. **Predicate & formula fidelity:** Verify `Decide` guards and domain policy calculations enforce the Domain Brief's exact rules rather than shallow stubs or test-specific shortcuts that mechanically pass `choreo verify`.
 2. **Test authenticity:** Verify suites exercise real repositories, brokers, and boundaries without mocks bypassing transactional or concurrency checks.
