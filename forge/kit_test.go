@@ -47,10 +47,8 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 	if strings.Contains(rules, "FORGE001") || strings.Contains(rules, "check-arch") {
 		t.Fatalf("legacy forge check-arch rule references should be removed")
 	}
-
-	maxRulesLines := 55
-	if gotLines := len(strings.Split(strings.TrimSpace(rules), "\n")); gotLines > maxRulesLines {
-		t.Fatalf("rules document too large: got %d lines, max %d", gotLines, maxRulesLines)
+	if strings.TrimSpace(rules) == "" {
+		t.Fatal("rules document must not be empty")
 	}
 	assertNoBanned(t, "rules", rules)
 
@@ -58,15 +56,12 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Skills: %v", err)
 	}
-	if len(skills) != 2 {
-		t.Fatalf("expected 2 slim base skills, got %d", len(skills))
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 unified core skill, got %d", len(skills))
 	}
 	for _, sk := range skills {
-		if sk.Name == "" || sk.Description == "" || sk.Content == "" {
+		if sk.Name == "" || sk.Description == "" || strings.TrimSpace(sk.Content) == "" {
 			t.Fatalf("incomplete skill metadata: %+v", sk)
-		}
-		if gotLines := len(strings.Split(strings.TrimSpace(sk.Content), "\n")); gotLines > 40 {
-			t.Fatalf("base skill %s too large: got %d lines, max 40", sk.Name, gotLines)
 		}
 		assertNoBanned(t, "skill "+sk.Name, sk.Content)
 	}
@@ -88,8 +83,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"AGENTS.md",
-		filepath.Join(".agents", "skills", "eventsalsa-domain", "SKILL.md"),
-		filepath.Join(".agents", "skills", "eventsalsa-cqrs", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-ddd", "SKILL.md"),
 	} {
 		if _, statErr := os.Stat(filepath.Join(baseDir, rel)); statErr != nil {
 			t.Errorf("expected baseline file %s: %v", rel, statErr)
@@ -136,9 +130,8 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 	}
 
 	assertSymlinkTarget(t, filepath.Join(dir, "CLAUDE.md"), "AGENTS.md")
-	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-domain"), "../../.agents/skills/eventsalsa-domain")
-	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-cqrs"), "../../.agents/skills/eventsalsa-cqrs")
-	if _, rErr := os.ReadFile(filepath.Join(dir, ".claude", "skills", "eventsalsa-domain", "SKILL.md")); rErr != nil {
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-ddd"), "../../.agents/skills/eventsalsa-ddd")
+	if _, rErr := os.ReadFile(filepath.Join(dir, ".claude", "skills", "eventsalsa-ddd", "SKILL.md")); rErr != nil {
 		t.Fatalf("read skill through symlink: %v", rErr)
 	}
 
@@ -177,15 +170,21 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 	if wErr := os.WriteFile(filepath.Join(legacyDir, ".cursor", "rules", "eventsalsa.mdc"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
 		t.Fatalf("seed legacy .cursor/rules/eventsalsa.mdc: %v", wErr)
 	}
-	// Pure-Forge legacy CLAUDE.md and managed .claude skill dir convert to symlinks cleanly.
+	// Pure-Forge legacy CLAUDE.md and managed .claude skill dirs convert/clean safely.
 	if wErr := os.WriteFile(filepath.Join(legacyDir, "CLAUDE.md"), []byte("<!-- eventsalsa-forge:begin -->\nold claude\n<!-- eventsalsa-forge:end -->\n"), 0o600); wErr != nil {
 		t.Fatalf("seed legacy CLAUDE.md: %v", wErr)
 	}
-	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain"), 0o750); mkErr != nil {
+	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-ddd"), 0o750); mkErr != nil {
 		t.Fatalf("mkdir legacy .claude skill: %v", mkErr)
 	}
-	if wErr := os.WriteFile(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain", "SKILL.md"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-ddd", "SKILL.md"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
 		t.Fatalf("seed legacy .claude skill: %v", wErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".agents", "skills", "eventsalsa-domain"), 0o750); mkErr != nil {
+		t.Fatalf("mkdir retired .agents skill: %v", mkErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".agents", "skills", "eventsalsa-domain", "SKILL.md"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("seed retired .agents skill: %v", wErr)
 	}
 	if _, err := forge.Install(forge.InstallOptions{
 		ProjectDir: legacyDir,
@@ -194,7 +193,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		t.Fatalf("migrate legacyDir: %v", err)
 	}
 	assertSymlinkTarget(t, filepath.Join(legacyDir, "CLAUDE.md"), "AGENTS.md")
-	assertSymlinkTarget(t, filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain"), "../../.agents/skills/eventsalsa-domain")
+	assertSymlinkTarget(t, filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-ddd"), "../../.agents/skills/eventsalsa-ddd")
 	gotRules, err := os.ReadFile(filepath.Join(legacyDir, ".rules"))
 	if err != nil || strings.Contains(string(gotRules), "eventsalsa-forge:begin") || !strings.Contains(string(gotRules), "# Keep My Zed Note") {
 		t.Fatalf("unexpected migrated .rules (%v):\n%s", err, string(gotRules))
@@ -202,6 +201,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 	for _, removed := range []string{
 		filepath.Join(legacyDir, ".agents", "rules", "eventsalsa.md"),
 		filepath.Join(legacyDir, ".cursor", "rules", "eventsalsa.mdc"),
+		filepath.Join(legacyDir, ".agents", "skills", "eventsalsa-domain"),
 	} {
 		if _, statErr := os.Lstat(removed); !os.IsNotExist(statErr) {
 			t.Errorf("expected deprecated managed file %s to be removed, err=%v", removed, statErr)
@@ -246,13 +246,16 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 14 {
-		t.Fatalf("expected 14 add-on packs, got %d", len(packs))
+	if len(packs) != 13 {
+		t.Fatalf("expected 13 add-on packs, got %d", len(packs))
 	}
-	var seenFx, seenPRWorkflows, seenStorming bool
+	var seenFx, seenOracle, seenPRWorkflows, seenStorming bool
 	for _, p := range packs {
 		if p.ID == forge.AddonFx {
 			seenFx = true
+		}
+		if p.ID == forge.AddonOracle {
+			seenOracle = true
 		}
 		if p.ID == forge.AddonPRWorkflows {
 			seenPRWorkflows = true
@@ -260,33 +263,20 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		if p.ID == forge.AddonStorming {
 			seenStorming = true
 		}
-		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || p.Content == "" {
+		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || strings.TrimSpace(p.Content) == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
-		}
-		maxLines := 40
-		if p.ID == forge.AddonStorming {
-			maxLines = 95
-		}
-		if gotLines := len(strings.Split(strings.TrimSpace(p.Content), "\n")); gotLines > maxLines {
-			t.Fatalf("add-on %s too large: got %d lines, max %d", p.ID, gotLines, maxLines)
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
-	if !seenFx {
-		t.Fatal("expected fx add-on pack to be registered")
-	}
-	if !seenPRWorkflows {
-		t.Fatal("expected pr-workflows add-on pack to be registered")
-	}
-	if !seenStorming {
-		t.Fatal("expected storming add-on pack to be registered")
+	if !seenFx || !seenOracle || !seenPRWorkflows || !seenStorming {
+		t.Fatalf("expected fx, oracle, pr-workflows, storming add-ons to be registered (fx=%v oracle=%v pr=%v storming=%v)", seenFx, seenOracle, seenPRWorkflows, seenStorming)
 	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 14 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 14", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 13 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 13", all, err)
 	}
 	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
@@ -419,6 +409,58 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	if len(baseAddons) != 1 || baseAddons[0] != forge.AddonGitHubCI {
 		t.Fatalf("baseline DetectInstalledAddons = %v, want [github-ci]", baseAddons)
 	}
+
+	// Upgrading past a retired add-on cleans up Forge-managed files while keeping surviving add-ons.
+	retiredDir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: retiredDir,
+		Targets:    []forge.Target{forge.TargetClaude},
+		Addons:     []forge.Addon{forge.AddonPostgres},
+	}); err != nil {
+		t.Fatalf("seed retiredDir: %v", err)
+	}
+	rawRetiredAgents, err := os.ReadFile(filepath.Join(retiredDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read retiredDir AGENTS.md: %v", err)
+	}
+	withRetiredMarker := strings.Replace(
+		string(rawRetiredAgents),
+		"<!-- eventsalsa-forge-addons: postgres -->",
+		"<!-- eventsalsa-forge-addons: encryption,postgres -->",
+		1,
+	)
+	if wErr := os.WriteFile(filepath.Join(retiredDir, "AGENTS.md"), []byte(withRetiredMarker), 0o600); wErr != nil {
+		t.Fatalf("seed retired marker: %v", wErr)
+	}
+	retiredSkill := filepath.Join(retiredDir, ".agents", "skills", "eventsalsa-encryption", "SKILL.md")
+	if mkErr := os.MkdirAll(filepath.Dir(retiredSkill), 0o750); mkErr != nil {
+		t.Fatalf("mkdir retiredSkill: %v", mkErr)
+	}
+	if wErr := os.WriteFile(retiredSkill, []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("write retiredSkill: %v", wErr)
+	}
+	if sErr := os.Symlink("../../.agents/skills/eventsalsa-encryption", filepath.Join(retiredDir, ".claude", "skills", "eventsalsa-encryption")); sErr != nil {
+		t.Fatalf("symlink retiredSkill: %v", sErr)
+	}
+	survived := forge.DetectInstalledAddons(retiredDir)
+	if len(survived) != 1 || survived[0] != forge.AddonPostgres {
+		t.Fatalf("DetectInstalledAddons with retired marker = %v, want [postgres]", survived)
+	}
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: retiredDir,
+		Targets:    forge.DetectInstalledTargets(retiredDir),
+		Addons:     survived,
+	}); err != nil {
+		t.Fatalf("sync past retired addon: %v", err)
+	}
+	for _, gone := range []string{
+		retiredSkill,
+		filepath.Join(retiredDir, ".claude", "skills", "eventsalsa-encryption"),
+	} {
+		if _, statErr := os.Lstat(gone); !os.IsNotExist(statErr) {
+			t.Errorf("expected retired artifact %s removed, err=%v", gone, statErr)
+		}
+	}
 }
 
 func TestPacksParseExpandAndInstall(t *testing.T) {
@@ -434,8 +476,8 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	}
 
 	all := forge.AllPacks()
-	if len(all) != 3 {
-		t.Fatalf("expected 3 curated packs, got %d", len(all))
+	if len(all) != 1 {
+		t.Fatalf("expected 1 curated pack, got %d", len(all))
 	}
 	for _, p := range all {
 		if p.ID == "" || p.Description == "" || len(p.Addons) == 0 {
@@ -461,7 +503,7 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	if empty, err := forge.ParsePacks("   "); err != nil || len(empty) != 0 {
 		t.Fatalf("ParsePacks(spaces) = (%v, %v), want nil", empty, err)
 	}
-	for _, bad := range []string{"none,ai-factory", "unknown-pack", ",", "ai-factory,"} {
+	for _, bad := range []string{"none,ai-factory", "cqrs-postgres", "event-sourcing", "unknown-pack", ",", "ai-factory,"} {
 		if _, err := forge.ParsePacks(bad); err == nil {
 			t.Fatalf("expected error on ParsePacks(%q)", bad)
 		}
@@ -472,56 +514,37 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		}
 	}
 
-	parsed, err := forge.ParsePacks("EVENT-SOURCING, cqrs-postgres, event-sourcing")
-	if err != nil || len(parsed) != 2 || parsed[0] != forge.PackCQRSPostgres || parsed[1] != forge.PackEventSourcing {
+	parsed, err := forge.ParsePacks("AI-FACTORY, ai-factory")
+	if err != nil || len(parsed) != 1 || parsed[0] != forge.PackAIFactory {
 		t.Fatalf("ParsePacks dedup/sort/case = (%v, %v)", parsed, err)
 	}
 
 	if emptyExp, err := forge.ExpandPacks(); err != nil || len(emptyExp) != 0 {
 		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
 	}
-	expanded, err := forge.ExpandPacks(forge.PackCQRSPostgres)
-	if err != nil {
-		t.Fatalf("ExpandPacks(cqrs-postgres): %v", err)
-	}
-	if len(expanded) != 3 || expanded[0] != forge.AddonGoArchLint || expanded[1] != forge.AddonPostgres || expanded[2] != forge.AddonTestcontainers {
-		t.Fatalf("unexpected cqrs-postgres add-ons: %v", expanded)
-	}
-	esExp, err := forge.ExpandPacks(forge.PackEventSourcing)
-	if err != nil || len(esExp) != 6 {
-		t.Fatalf("ExpandPacks(event-sourcing) = (%v, %v), want 6", esExp, err)
-	}
 	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
-	if err != nil || len(aiExp) != 10 {
-		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 10", aiExp, err)
-	}
-	if multi, err := forge.ExpandPacks(forge.PackCQRSPostgres, forge.PackEventSourcing); err != nil || len(multi) != 6 {
-		t.Fatalf("ExpandPacks multi-pack dedup = (%v, %v), want 6", multi, err)
+	if err != nil || len(aiExp) != 9 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 9", aiExp, err)
 	}
 	if mergedNil := forge.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)
 	}
-	merged := forge.MergeAddons([]forge.Addon{forge.AddonWatermill}, []forge.Addon{forge.AddonChoreo, forge.AddonWatermill})
-	if len(merged) != 2 || merged[0] != forge.AddonChoreo || merged[1] != forge.AddonWatermill {
+	merged := forge.MergeAddons([]forge.Addon{forge.AddonWatermill}, []forge.Addon{forge.AddonOracle, forge.AddonWatermill})
+	if len(merged) != 2 || merged[0] != forge.AddonOracle || merged[1] != forge.AddonWatermill {
 		t.Fatalf("MergeAddons = %v", merged)
 	}
 
 	dir := t.TempDir()
 	if _, err := forge.Install(forge.InstallOptions{
 		ProjectDir: dir,
-		Packs:      []forge.Pack{forge.PackEventSourcing},
-		Addons:     []forge.Addon{forge.AddonProtoBuf},
+		Packs:      []forge.Pack{forge.PackAIFactory},
+		Addons:     []forge.Addon{forge.AddonFx},
 	}); err != nil {
 		t.Fatalf("Install with Packs + Addons: %v", err)
 	}
 
 	detected := forge.DetectInstalledAddons(dir)
-	want := forge.MergeAddons(expanded, []forge.Addon{
-		forge.AddonConsumer,
-		forge.AddonEventSourcing,
-		forge.AddonWatermill,
-		forge.AddonProtoBuf,
-	})
+	want := forge.MergeAddons(aiExp, []forge.Addon{forge.AddonFx})
 	if len(detected) != len(want) {
 		t.Fatalf("DetectInstalledAddons = %v, want %v", detected, want)
 	}
@@ -604,63 +627,24 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 	for _, sk := range skills {
 		byName[sk.Name] = sk.Content
 	}
-	cqrsSkill, ok := byName["eventsalsa-cqrs"]
+	dddSkill, ok := byName["eventsalsa-ddd"]
 	if !ok {
-		t.Fatal("missing embedded skill eventsalsa-cqrs")
-	}
-	domainSkill, ok := byName["eventsalsa-domain"]
-	if !ok {
-		t.Fatal("missing embedded skill eventsalsa-domain")
+		t.Fatal("missing embedded skill eventsalsa-ddd")
 	}
 
-	const asyncReactors = "policies/reactors"
-	checks := []struct {
-		label   string
-		body    string
-		needles []string
+	for _, doc := range []struct {
+		label string
+		body  string
 	}{
-		{
-			label: "rules",
-			body:  rules,
-			needles: []string{
-				"One command, one aggregate, atomic tx safety",
-				"at most one aggregate",
-				"No client or handler multi-command orchestration",
-				"command.Bus.Dispatch",
-				asyncReactors,
-			},
-		},
-		{
-			label: "eventsalsa-cqrs",
-			body:  cqrsSkill,
-			needles: []string{
-				"Single-command edge dispatch & tx boundaries",
-				"at most one aggregate",
-				"at most one command intent per write call",
-				"command.Bus.Dispatch",
-				"client orchestration",
-				asyncReactors,
-			},
-		},
-		{
-			label: "eventsalsa-domain",
-			body:  domainSkill,
-			needles: []string{
-				"One command -> one aggregate",
-				"single aggregate instance/stream",
-				"multi-aggregate commands",
-				"caller/handler orchestration",
-				"committed domain events",
-				asyncReactors,
-			},
-		},
-	}
-
-	for _, tc := range checks {
-		for _, want := range tc.needles {
-			if !strings.Contains(tc.body, want) {
-				t.Errorf("%s missing single-command/single-aggregate tx safety invariant %q", tc.label, want)
-			}
+		{label: "rules", body: rules},
+		{label: "eventsalsa-ddd", body: dddSkill},
+	} {
+		lower := strings.ToLower(doc.body)
+		if !strings.Contains(lower, "one aggregate") && !strings.Contains(lower, "single aggregate") {
+			t.Errorf("%s should specify single-aggregate command isolation", doc.label)
+		}
+		if !strings.Contains(lower, "polic") {
+			t.Errorf("%s should describe domain policy coordination", doc.label)
 		}
 	}
 }

@@ -26,12 +26,8 @@ const (
 type Addon string
 
 const (
-	// AddonChoreo adds .choreo spec-driven 4-step AI Factory workflow and test tracing rules.
-	AddonChoreo Addon = "choreo"
 	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
 	AddonConsumer Addon = "consumer"
-	// AddonEncryption adds PII/secret envelope encryption, key-lifecycle rules, KMS, and blind indexing.
-	AddonEncryption Addon = "encryption"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
@@ -42,6 +38,8 @@ const (
 	AddonGoArchLint Addon = "go-arch-lint"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
+	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Brief->spectest traceability, holdout tests, fidelity audits).
+	AddonOracle Addon = "oracle"
 	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
 	AddonPostgres Addon = "postgres"
 	// AddonPRWorkflows adds guidance for fitting eventsalsa choreography diffs and graph previews into PR workflows.
@@ -84,12 +82,8 @@ type AddonPack struct {
 type Pack string
 
 const (
-	// PackAIFactory enables the full spec-driven Event Sourcing AI Factory add-on suite.
+	// PackAIFactory enables the opinionated spec-driven Event Sourcing + Oracle AI Factory add-on suite.
 	PackAIFactory Pack = "ai-factory"
-	// PackCQRSPostgres enables relational CQRS on PostgreSQL with testcontainers-go suites.
-	PackCQRSPostgres Pack = "cqrs-postgres"
-	// PackEventSourcing enables Event Sourcing, async consumer, Watermill, Postgres, and testcontainers add-ons.
-	PackEventSourcing Pack = "event-sourcing"
 )
 
 // PackDefinition describes a curated bundle of optional add-on IDs.
@@ -124,14 +118,13 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
-		AddonChoreo,
 		AddonConsumer,
-		AddonEncryption,
 		AddonEventSourcing,
 		AddonFx,
 		AddonGitHubCI,
 		AddonGoArchLint,
 		AddonOpenAPIOgen,
+		AddonOracle,
 		AddonPostgres,
 		AddonPRWorkflows,
 		AddonProtoBuf,
@@ -146,37 +139,15 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackAIFactory,
-			Description: "Full spec-driven DDD AI Factory (.choreo, Protobuf, crypto-shredding, go-arch-lint, CI)",
+			Description: "Opinionated spec-driven DDD AI Factory (Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, oracle, CI)",
 			Addons: []Addon{
-				AddonChoreo,
 				AddonConsumer,
-				AddonEncryption,
 				AddonEventSourcing,
 				AddonGitHubCI,
 				AddonGoArchLint,
+				AddonOracle,
 				AddonPostgres,
 				AddonProtoBuf,
-				AddonTestcontainers,
-				AddonWatermill,
-			},
-		},
-		{
-			ID:          PackCQRSPostgres,
-			Description: "Relational CQRS with PostgreSQL transactions, testcontainers-go, and go-arch-lint",
-			Addons: []Addon{
-				AddonGoArchLint,
-				AddonPostgres,
-				AddonTestcontainers,
-			},
-		},
-		{
-			ID:          PackEventSourcing,
-			Description: "Schema-isolated Event Sourcing (store/snapshot, consumer, Watermill, PostgreSQL, go-arch-lint)",
-			Addons: []Addon{
-				AddonConsumer,
-				AddonEventSourcing,
-				AddonGoArchLint,
-				AddonPostgres,
 				AddonTestcontainers,
 				AddonWatermill,
 			},
@@ -430,11 +401,14 @@ func readAddonsMarker(path string) []Addon {
 	if end < 0 {
 		return nil
 	}
-	parsed, err := ParseAddons(rest[:end])
-	if err != nil {
-		return nil
+	var out []Addon
+	for _, raw := range strings.Split(rest[:end], ",") {
+		a := Addon(strings.ToLower(strings.TrimSpace(raw)))
+		if isValidAddon(a) {
+			out = append(out, a)
+		}
 	}
-	return parsed
+	return MergeAddons(out)
 }
 
 // RulesContent returns the embedded authoritative Eventsalsa rules markdown document.
@@ -688,9 +662,20 @@ func planBaseline(
 }
 
 func planLegacyRuleCleanup(root string, plan *installPlan) {
-	// Clean up obsolete Forge-managed rule files from deprecated targets while keeping user files intact.
+	// Clean up obsolete Forge-managed rule and retired skill files while keeping user files intact.
 	plan.removals[filepath.Join(root, ".agents", "rules", "eventsalsa.md")] = true
 	plan.removals[filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")] = true
+	for _, retired := range []string{
+		"eventsalsa-choreo",
+		"eventsalsa-cqrs",
+		"eventsalsa-domain",
+		"eventsalsa-encryption",
+	} {
+		plan.removals[filepath.Join(root, ".agents", "skills", retired, "SKILL.md")] = true
+		plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", retired)] = symlinkSpec{
+			targetRel: "../../.agents/skills/" + retired,
+		}
+	}
 	plan.fencedCleanups[filepath.Join(root, ".rules")] = true
 }
 

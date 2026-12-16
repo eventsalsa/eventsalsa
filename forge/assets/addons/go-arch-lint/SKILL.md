@@ -1,27 +1,77 @@
 ---
 name: eventsalsa-go-arch-lint
 addon: go-arch-lint
-summary: Per-context .go-arch-lint.yml Clean Architecture & vendor boundary enforcement
-description: Configure .go-arch-lint.yml (v3) descriptive per-context components and vendor allowlists across single-service or monorepo Go layouts.
+summary: Clean Architecture & bounded-context isolation in .go-arch-lint.yml (v3) with per-context domain, public, and unified infra components
+description: Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Context isolation across single-service or monorepo Go layouts.
 ---
 
 # Clean Architecture Verification (`go-arch-lint`)
 
-Enforce Eventsalsa's dependency invariants via `.go-arch-lint.yml` (`version: 3`, using `workdir` for monorepo services).
+Enforce the Clean Architecture Dependency Rule and DDD Bounded Context isolation via `.go-arch-lint.yml` (`version: 3`, setting `workdir` to the Go module source root in monorepos).
 
-**Prefer descriptive per-context / per-package entries** (`ordering_domain`, `ordering_infra_persistence`, `shipments_domain`, etc.) rather than collapsing distinct bounded contexts under wildcard globs like `component/*/domain/**` or `**/domain/**`. Wildcard globs merge sibling contexts into a single `go-arch-lint` component and will **not** catch `orders/domain` importing `shipments/domain` or bypassing ACLs, whereas descriptive entries let `go-arch-lint` enforce strict per-context isolation alone.
+## Dependency Rules
 
-| Component Entry (`<ctx>_<role>`) | Allowed Project Imports | Allowed External SDKs |
+Declare explicit per-context components using `/` naming (`ordering/domain`, `ordering/public`, `ordering/infra`, `payments/domain`, etc.) rather than wildcard globs like `**/domain/**`. Keep each context's `<ctx>/infra` as one cohesive outer adapter layer for persistence, projections, reactors, relays, and inbound ACLs. Keep the composition root (`bootstrap`) dedicated to wiring domain and adapter components into runnable buses and daemons, leaving protocol delivery and entrypoints to `transport` and `entrypoints` (`cmd/`).
+
+| Component | Allowed Project Imports | Allowed External SDKs |
 | :--- | :--- | :--- |
-| `<ctx>_domain` (`<ctx>/domain/**`) | Own `<ctx>_domain` only | Stdlib (`spectest` in `*_test.go`; explicit value libs if configured) |
-| `<ctx>_public` (`<ctx>/public/**`) | Own `<ctx>_public` | Stdlib + contract serialization (`protobuf`) |
-| `<ctx>_infra_persistence` | Own `<ctx>_domain` *(never sibling infra)* | `store`, `snapshot`, `encryption`, `cqrs/persistence`, `pgx` |
-| `<ctx>_infra_projections` | Own `<ctx>_domain`, own `persistence` *(codecs/types)* | `store`, `consumer`, `pgx` |
-| `<ctx>_infra_reactors` | Own `<ctx>_domain`, `<ctx>_public`, own `persistence`, `projections` *(read-only)* | `store`, `consumer`, `pgx` *(read-only)*, broker SDK |
-| `<ctx>_infra_subscribers` | Own `<ctx>_domain`, external `*_public` *(events)*, own `projections` *(read-only)* | `cqrs`, `cqrs/command`, `encryption/hash`, `protobuf`, `pgx` *(read-only)*, broker SDK |
-| `<ctx>_infra_cqrs` | Own `<ctx>_domain`, `<ctx>_public`, own `persistence` | `cqrs`, `cqrs/persistence`, `pgx` *(query/adapters)* |
-| `transport` (`http/**`, `delivery/http/**`, `grpc/**`) | `*_public` `{commands,queries}` *(never `domain`/`infra`)* | `net/http`, `cqrs/{command,query}`, `protojson`/`ogen` |
-| `bootstrap` (`bootstrap/**`) | Modules' `domain`, `infra/**` *(never `http`/`net/http`)* | `pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx` |
-| `integration_test` (`integration_test/**`, `*_test.go`) | `bootstrap`, `transport`, `*_public` | `choreo`, `choreo/trace`, `testcontainers` |
+| `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel value primitives only)* | Stdlib (`spectest` in `*_test.go`) |
+| `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization (`protobuf`) |
+| `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), `protobuf`, broker SDKs |
+| `transport` | `*/public` *(commands, queries)* | Transport & codec frameworks (`net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
+| `bootstrap` | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (`pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
+| `entrypoints` (`cmd/**`) | `bootstrap`, `transport`, `*/public` | Lifecycle/runtime flags |
 
-Run `go-arch-lint check` (under explicit CI timeouts) with `excludeFiles: ["_test\\.go$"]` on production components so `eventsalsa.dev/choreo` remains strictly inside tests.
+Note: `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integration_test/`) from production dependency checks so test packages freely import `bootstrap`, `transport`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go`.
+
+## Example Configuration
+
+Omit zero-dependency `<ctx>/domain` components from `deps:` when they use only stdlib (under `allow.depOnAnyVendor: false`, omitted components cannot import project packages or vendors; if using a tiny `shared` kernel, add `<ctx>/domain: { mayDependOn: [shared] }`). Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+
+```yaml
+version: 3
+allow:
+  depOnAnyVendor: false
+excludeFiles:
+  - _test\.go$
+
+components:
+  ordering/domain: { in: internal/ordering/domain/** }
+  ordering/public: { in: internal/ordering/public/** }
+  ordering/infra:  { in: internal/ordering/infra/** }
+  payments/domain: { in: internal/payments/domain/** }
+  payments/public: { in: internal/payments/public/** }
+  payments/infra:  { in: internal/payments/infra/** }
+  transport:       { in: http/** }
+  bootstrap:       { in: bootstrap/** }
+  entrypoints:     { in: cmd/** }
+
+deps:
+  ordering/public:
+    anyVendorDeps: true # narrow with vendors: + canUse: in strict repos
+  payments/public:
+    anyVendorDeps: true
+  ordering/infra:
+    mayDependOn: [ordering/domain, ordering/public, payments/public]
+    anyVendorDeps: true
+  payments/infra:
+    mayDependOn: [payments/domain, payments/public, ordering/public]
+    anyVendorDeps: true
+  transport:
+    mayDependOn: [ordering/public, payments/public]
+    anyVendorDeps: true
+  bootstrap:
+    mayDependOn:
+      - ordering/domain
+      - ordering/public
+      - ordering/infra
+      - payments/domain
+      - payments/public
+      - payments/infra
+    anyVendorDeps: true
+  entrypoints:
+    mayDependOn: [bootstrap, transport, ordering/public, payments/public]
+    anyVendorDeps: true
+```
+
+Run `go-arch-lint check` locally and in CI.

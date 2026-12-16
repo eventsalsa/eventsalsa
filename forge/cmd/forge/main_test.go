@@ -24,9 +24,9 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}
 	if !strings.Contains(listOut.String(), "claude") ||
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
-		!strings.Contains(listOut.String(), "eventsalsa-domain") ||
-		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
+		!strings.Contains(listOut.String(), "eventsalsa-ddd") ||
 		!strings.Contains(listOut.String(), "ai-factory") ||
+		!strings.Contains(listOut.String(), "oracle") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
 		!strings.Contains(listOut.String(), "proto-buf") ||
@@ -101,16 +101,16 @@ func TestCLI_InitSyncList(t *testing.T) {
 		t.Fatalf("expected removed add-on skill files on -addons none:\n%s", addonClearOut.String())
 	}
 
-	// Verify -packs expands bundle + merges additional -addons and preserves across sync.
+	// Verify -packs expands ai-factory + merges additional -addons and preserves across sync.
 	packDir := t.TempDir()
 	var packInitOut bytes.Buffer
 	if err := run([]string{
 		"init", "-dir", packDir, "-targets", "claude",
-		"-packs", "cqrs-postgres", "-addons", "openapi-ogen",
+		"-packs", "ai-factory", "-addons", "openapi-ogen",
 	}, &packInitOut); err != nil {
 		t.Fatalf("forge init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-postgres", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}
@@ -123,28 +123,24 @@ func TestCLI_InitSyncList(t *testing.T) {
 		t.Fatalf("expected unchanged sync for pack-installed dir, got:\n%s", packSyncOut.String())
 	}
 	var conflictOut bytes.Buffer
-	if err := run([]string{"init", "-dir", packDir, "-packs", "cqrs-postgres", "-addons", "none"}, &conflictOut); err == nil {
+	if err := run([]string{"init", "-dir", packDir, "-packs", "ai-factory", "-addons", "none"}, &conflictOut); err == nil {
 		t.Fatal("expected error combining -packs with -addons none")
 	}
-	if err := run([]string{"sync", "-dir", packDir, "-packs", "cqrs-postgres", "-addons", "none"}, &conflictOut); err == nil {
+	if err := run([]string{"sync", "-dir", packDir, "-packs", "ai-factory", "-addons", "none"}, &conflictOut); err == nil {
 		t.Fatal("expected sync error combining -packs with -addons none")
 	}
 	if err := run([]string{"sync", "-dir", packDir, "-packs", ","}, &conflictOut); err == nil {
 		t.Fatal("expected error for malformed comma-only -packs")
 	}
-	var replaceOut bytes.Buffer
-	if err := run([]string{"sync", "-dir", packDir, "-packs", "event-sourcing"}, &replaceOut); err != nil {
-		t.Fatalf("forge sync -packs event-sourcing: %v", err)
-	}
-	if !strings.Contains(replaceOut.String(), "removed") || !strings.Contains(replaceOut.String(), "eventsalsa-watermill") {
-		t.Fatalf("expected replaced add-ons in sync -packs output, got:\n%s", replaceOut.String())
+	if err := run([]string{"sync", "-dir", packDir, "-packs", "cqrs-postgres"}, &conflictOut); err == nil {
+		t.Fatal("expected error for removed cqrs-postgres pack")
 	}
 	var dropPackKeepAddon bytes.Buffer
 	if err := run([]string{"sync", "-dir", packDir, "-packs", "none", "-addons", "proto-buf"}, &dropPackKeepAddon); err != nil {
 		t.Fatalf("forge sync -packs none -addons proto-buf: %v", err)
 	}
 	if !strings.Contains(dropPackKeepAddon.String(), "eventsalsa-proto-buf") || !strings.Contains(dropPackKeepAddon.String(), "removed") {
-		t.Fatalf("expected proto-buf added & pack removed, got:\n%s", dropPackKeepAddon.String())
+		t.Fatalf("expected proto-buf kept & pack removed, got:\n%s", dropPackKeepAddon.String())
 	}
 	var clearPacksOut bytes.Buffer
 	if err := run([]string{"sync", "-dir", packDir, "-packs", "none"}, &clearPacksOut); err != nil {
