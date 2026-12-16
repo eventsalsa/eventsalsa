@@ -1,16 +1,62 @@
 ---
 name: eventsalsa-choreo
 addon: choreo
-summary: 4-step AI Factory loop, non-generative .choreo specs (input & trace oracle), layout, and test tracing
-description: Drive architecture and integration conformance with non-generative .choreo specs (Step 1 input + EVENT005/choreo verify oracle), choreo diff, and test-only trace wrappers.
+summary: 4-step .choreo tactical specification, integration trace conformance oracle, and Go choreo/trace mapping
+description: Drive architecture and integration conformance with tactical .choreo specifications, test-only choreo/trace wrappers, choreo verify, and choreography diffs.
 ---
 
-# Choreography Specs & AI Factory Loop (`eventsalsa/choreo`)
+# Choreography Specifications & Trace Verification (`eventsalsa/choreo`)
 
-Conventions for spec-driven DDD workflows using `.choreo` specifications, live traces, and choreography PR diffs.
+## Tactical Specification (`.choreo`)
 
-1. **4-step AI Factory loop:** (a) **Step 1 (Input spec):** Design structured `.choreo` specs (`choreo fmt -w` + `choreo lint -strict`); (b) **Step 2:** Implement pure domain rules & deterministic `spectest`; (c) **Step 3:** Wire infra/edges and pass `go-arch-lint check` + `forge check-events` (`EVENT005` anchors `.choreo` event parity); (d) **Step 4 (Output conformance oracle):** Run `integration_test/` scenarios exporting `CHOREO_TRACE_OUT` -> `choreo verify -spec <specs> -trace <trace.json>` (keep `choreo render`/`diff`/`check` outside test files).
-2. **Non-generative & intentionally loose `.choreo`:** `.choreo` is **not a compiled/code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL. Deliberately omit runtime boolean guards/payload predicates (`when ...`), full nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics; express branching semantics via distinct domain events/scenarios and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
-3. **Structured multi-file specs (recommended, not tool-enforced):** Avoid piling everything into one monolithic file or one flat `scenarios.choreo` / `scenarios/` folder. Keep shared `actor` declarations in `specs/actors.choreo`, give each bounded context its own directory (`specs/<context>/<context>.choreo` or split `events.choreo`/`commands.choreo`/`policies.choreo`, or colocated `internal/<mod>/specs/`), scope initiated flows inside `specs/<context>/scenarios/<flow>.choreo`, and reserve `specs/journeys/` for cross-context multi-command sagas.
-4. **Strict Event Storming semantics:** Separate `projection <Name> { delivery inline|async; on ... }` from `policy <Name> { on <Event> { dispatches ... } }` and context-level `on <Event> { publishes ... }` (`CHOREO104`/`CHOREO004`), omit `.choreo` encryption annotations until unified `@encrypt` lands (#149), and bind `public by <Actor>` only to genuine external roles (`CHOREO004`; split unified multi-actor commands when intentions diverge, and model automated reactions via `policy`, never `"TheSystem"`).
-5. **Test-only tracing pitfalls:** Attach `choreo/trace` exclusively in test files. `trace.WrapEventStore` implements `store.EventStore` + `StreamReader` only—pass the raw `*storepostgres.Store` to `consumer.New` and the wrapped store to `cqrspostgres`. Pass `trace.WithReactorAsRelay()` on transparent outbox-free boundary relays (and `trace.WithPolicyName(...)` on `consumer.Reactor` policy handlers), pass `trace.WithActorExtractor` on `CommandMiddleware` (fires on root commands only), and keep replay/upcasting tests untraced so `choreo verify` remains scenario-pure.
+1. **4-step AI Factory loop:**
+   - **Specify:** Author behavioral specs (`choreo fmt -w`, `choreo lint -strict`) modeling actors, contexts, aggregates, commands, events, policies, read models, published contracts, and scenarios.
+   - **Build:** Implement isolated `domain/` models and deterministic unit suites.
+   - **Integrate & Check:** Wire adapters and verify architectural boundaries (`go-arch-lint check`) plus schema evolution and spec parity (`forge check-events` `EVENT005`).
+   - **Verify & Diff:** Run integration tests exporting `CHOREO_TRACE_OUT` -> validate traces with `choreo verify -spec <specs> -trace <trace.json>`, and run `choreo render`, `choreo diff`, and `choreo check` as external CLI/CI steps over exported traces.
+2. **Contract vs. implementation boundary:** `.choreo` is a tactical behavioral contract and trace conformance oracle—not code generation. Express business branching via distinct domain events, command `rejects`, and scenarios, while keeping runtime predicates, deep nested value-object structs, HTTP/gRPC route shapes, SQL tables/codecs, and repository transactions in Go, Protobuf, and SQL.
+3. **Multi-file organization & grammar hygiene:** Keep shared `actor` declarations in `specs/actors.choreo`, place each bounded context under `specs/<context>/`, scope context flows in `specs/<context>/scenarios/`, and place multi-context sagas in `specs/journeys/`. Keep read-only `projection <Name> { delivery inline|async; on ... }` separate from `policy <Name> { on <Event> { dispatches ... } }`, outbound context contracts `on <Event> { publishes <contract> via "<Outbound ACL>" }`, and inbound contract rules `policy <Name> { on contract <contract> via "<Inbound ACL>" { dispatches ... } }` (`CHOREO004`/`CHOREO104`). Bind `public by <Actor>` only to genuine external human or partner system actors, and model automated internal steps via `policy`.
+
+```text
+actor Guest
+
+context bookings {
+  aggregate Booking { snapshot every 3 }
+  projection booking_summaries { delivery inline; on BookingRequested, BookingVerified }
+  contract bookings.integration.booking_requested.v1
+
+  event BookingRequested v1 frozen {
+    aggregate Booking
+    fields { booking_id: uuid; guest_id: uuid; nights: int64; promo_code: string? }
+  }
+  event BookingVerified v1 { aggregate Booking }
+
+  command RequestBooking public by Guest {
+    aggregate Booking
+    rejects "invalid dates"
+    emits BookingRequested
+  }
+  command VerifyBooking { aggregate Booking; emits BookingVerified }
+
+  on BookingRequested { publishes bookings.integration.booking_requested.v1 via "BookingRequested Outbound ACL" }
+  policy VerificationPolicy { on BookingRequested { dispatches VerifyBooking } }
+}
+
+scenario "happy-booking" {
+  flow bookings.RequestBooking by Guest -> succeeded {
+    reaches bookings.BookingRequested, bookings.BookingVerified
+    publishes bookings.integration.booking_requested.v1
+  }
+}
+```
+
+## Implementation Interpretation (Go + `choreo/trace`)
+
+Attach `eventsalsa.dev/choreo` and `eventsalsa.dev/choreo/trace` exclusively inside integration test helpers (`*_test.go`):
+
+- **Scenarios & export:** Wrap scenario entry contexts with `choreo.WithFlowKey(ctx, "<scenario>")` and write traces on test teardown via `rec.WriteSnapshotOrRaw(os.Getenv("CHOREO_TRACE_OUT"))` (keep migration, replay, and key-erasure stress tests untraced when exporting `CHOREO_TRACE_OUT` for `choreo verify`).
+- **Public commands & actors** → `trace.CommandMiddleware` with `trace.WithActorExtractor`.
+- **Domain events** → `trace.WrapEventStore(rec, "<bc>", rawStore)` for `cqrspostgres`, passing the raw `*storepostgres.Store` to `consumer.New` (requires `EventReader` + `HeadReader`).
+- **Read models** → `trace.WrapInlineProjection`, `trace.WrapTxProjection`, or `trace.WrapDetachedProjection`.
+- **Direct intra-context `policy`** → `trace.WrapReactor(rec, "<bc>", r, trace.WithPolicyName("<PolicyName>"))`.
+- **Broker relays, ACLs & integration contracts** → wrap outbound relay reactors with `trace.WrapReactor(rec, "<bc>", relay, trace.WithReactorAsRelay())`. Because `choreo/trace` includes no broker-specific middleware, implement thin test-only publisher and router wrappers using `choreo.TraceStateFromContext`, `rec.BoundedContext(...).RecordStepCtx`/`RunInStep`, and message headers to emit `BoundaryOutboundACL`, `BoundaryIntegrationEvent`, `BoundaryInboundACL`, and `KindPolicy`.

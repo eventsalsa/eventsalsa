@@ -1,13 +1,19 @@
 ---
 name: eventsalsa-cqrs
-description: Separate command.Bus writes from presentation-only query.Execute reads, error classification, middleware order, and causal observability.
+description: CQRS write/read separation, bus registration, error classification, middleware ordering, immutable public contracts, and async policy causation.
 ---
 
-# CQRS Boundaries, Classification & Observability
+# CQRS Boundaries, Classification & Causation
 
-1. **Strict presentation vs write split:** `command.Bus` handles business rules and state writes inside authoritative repository/stream transactions. `query.Bus` (`query.Execute[R](ctx, bus, q)`) serves only disposable UI/API/report reads—never invoke `query.Bus` from command handlers, subscribers, or reactors.
-2. **Single-command edge dispatch & tx boundaries:** Commit each command atomically in one transaction mutating **at most one aggregate** (plus optional same-tx inline projections); commit projector checkpoints atomically per batch. A delivery handler (`http/`, `grpc/`, CLI) or inbound subscriber executes **at most one command intent per write call**—never sequence multiple `command.Bus.Dispatch` calls, composite multi-aggregate write endpoints, or client orchestration across multiple aggregates in one logical request (a later failure leaves earlier mutations committed with no rollback). Coordinate cross-aggregate flows asynchronously via committed events -> policies/reactors issuing independent commands.
-3. **Exact handler registration:** `command.Register` and `query.Register` match exact dynamic concrete types (`T` vs `*T`); never register interface types or dispatch nil/typed-nil pointers.
-4. **Error classification & passthrough:** Configure `command.WithErrorClassifier` to wrap domain refusals with `command.Reject(err)` so callers (`http/`, `WithOnRejected`, outer broker DLQ/retry filters) observe `command.IsRejected(err)`. Because `WithErrorClassifier` runs after bus middlewares return, set `command.RetryMiddleware`'s `RetryIf` to explicitly match transient faults only. Keep default passthrough on `command.NewBus` unless opting into `command.WithMaskRejections` or `command.WithStrictOpaqueDispatch`.
-5. **Middleware & causal lineage:** Mount `command.ObservabilityMiddleware` outside `command.RetryMiddleware`, with optional transaction middleware inside so retries share one `CommandID` on a fresh transaction. Keep intra-module commands synchronous on `command.Bus`; across modules, publish integration contracts and restore incoming `TraceID` + `CausationID` (`event_id`) with an empty `CommandID` before dispatching downstream commands.
-6. **Versioned public contracts (all types):** Explicitly version every public contract category (`public/commands`, `public/queries`, `public/events`, topic constants, and API packages/routes, e.g., `v1` -> `v2`). Treat published contract schemas as immutable; add a new versioned contract and transition adapter rather than making breaking edits in place.
+## Tactical Definition
+
+1. **Write/read split:** Route state mutations through `command.Bus` (`error`) and thin UI/API/report reads through `query.Bus` (`query.Execute[R](ctx, bus, q)`). Execute at most one command intent per delivery or inbound ACL request, committing at most one aggregate mutation per transaction.
+2. **Immutable public contracts:** Version published schemas, topic strings (`*.v1` -> `*.v2`), and transport routes (`v1` -> `v2`), introducing side-by-side Go packages (`public/commands`, `public/queries`, `public/events`) whenever wire shapes diverge.
+
+## Implementation Interpretation
+
+1. **Exact bus registration:** `command.Register` and `query.Register` match exact dynamic concrete types (`T` vs `*T`); register and dispatch consistent pointer/value types and guard against nil pointers.
+2. **Error classification & middleware order:** Wrap domain sentinels with `command.Reject(err)` inside `command.WithErrorClassifier` so HTTP handlers (`command.IsRejected(err)`), `WithOnRejected`, and broker DLQs distinguish business refusals from transient failures. Mount middlewares outermost-first: `command.ObservabilityMiddleware` -> `command.RetryMiddleware` (with `RetryIf` matching transient faults only) -> optional transaction middleware. Keep default passthrough rejections unless explicitly hiding details behind `command.WithMaskRejections` or opaque edge gateways behind `command.WithStrictOpaqueDispatch`.
+3. **Asynchronous policy execution & causation:**
+   - *Intra-context policy (Event-Sourced default):* Drive pure `domain` policies directly from a `consumer.Reactor` (`eventsalsa.dev/consumer`) in `<ctx>/infra`, restoring causation via `eventsalsa.dev/cqrs/persistence/postgres` (`ContextWithEventCausation`) before calling `command.Bus.Dispatch`.
+   - *Broker-routed policy (cross-context ACLs, State-Based SQL outbox, or broker-decoupled intra-context flows):* Forward `event_id` and `trace_id` on broker message metadata, then restore `TraceID` and `CausationID = event_id` with an empty `CommandID` via `cqrs.WithObservability` inside the subscriber before dispatching onto `command.Bus` so `ObservabilityMiddleware` mints a fresh `CommandID`.

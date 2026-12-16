@@ -7,7 +7,7 @@ description: Wire Protobuf public contracts safely across commands, queries, HTT
 
 # Protobuf Public Contracts
 
-Applies when defining public cross-module integration events or typed command/query contracts in `.proto`.
+Applies when defining public cross-module integration events or typed command/query contracts in `.proto` under `<ctx>/public/{commands,queries,events}` alongside versioned topic constants (`topics.go`).
 
 1. **Pointer discipline (`copylocks`):** Always register and pass generated `*.pb.go` messages by pointer (`*pb.Msg`) across `command.Bus`, `query.Bus`, transport handlers, and Watermill (`proto.Marshal`/`proto.Unmarshal`) so `protoimpl.MessageState` locks are never copied.
 2. **Timestamp & numeric bounds:** Guard `(*timestamppb.Timestamp)(nil).AsTime()` (returns Unix epoch rather than zero `time.Time{}`) with `if ts != nil && ts.IsValid()`. Bounds-check integer conversions (`int` -> `int32`) in outbound mappers so `gosec` (`G115`) stays clean.

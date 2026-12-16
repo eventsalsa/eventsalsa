@@ -1,25 +1,29 @@
 # Eventsalsa Architectural Rules
 
-Universal architectural, transactional, and CQRS invariants for `eventsalsa` Go services (with or without Event Sourcing).
+Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` Go services.
 
-## 1. Modularity & Clean Architecture
+## 1. Clean Architecture & Bounded Context Isolation
 
-- **Dependency direction over rigid trees:** Organize bounded modules by vertical slice (`domain`, `public`, `infra`) alongside thin delivery edges (`http`/`grpc`) and composition wiring (`bootstrap`)—following your repository's conventions (for example top-level `internal/<module>/{domain,public,infra}`, nested `internal/component/<ctx>` + `internal/delivery/http`, or multi-service monorepo layouts). Split unrelated handlers, events, and policies into focused files by single responsibility.
-- **Pure domain:** Keep domain packages free of databases, brokers, transports, and framework serialization (only Go stdlib, local domain subpackages, `eventsalsa.dev/spectest` in `*_test.go`, plus explicit value-object libraries if needed). Model domain rejections as plain sentinel errors classified at the command bus, never via domain methods.
-- **Module & layer isolation:** Modules communicate across context boundaries only through published integration contracts translated by inbound adapters. Keep composition roots (`bootstrap`) free of HTTP/gRPC transport packages, keep transport delivery handlers free of `domain` and `infra` internals, keep persistence isolated from sibling projections/reactors/subscribers, and keep `eventsalsa.dev/choreo` tracing strictly inside tests.
-- **Versioned public contracts & domain events:** Explicitly version **all public contracts** (commands, queries, integration events/topics, transport routes/APIs) as well as **domain events** (`events/v1`, `v2`, ...). Treat released schemas as immutable—never break existing contracts or persisted wire keys in place; introduce `v(N+1)` cleanly alongside migration/upcasting adapters.
-- **`.choreo` specs are non-generative:** When using `.choreo`, treat specs strictly as input design specs and output conformance oracles (`forge check-events` `EVENT005` + live-trace `choreo verify`), never as a compiled/code-generating DSL. Keep runtime predicates, nested value-object structs, HTTP/gRPC route shapes, and storage mechanics in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+- **Domain core (`<context>/domain`):** Depends solely on itself, the Go standard library (`eventsalsa.dev/spectest` in `*_test.go`), and an optional minimal Shared Kernel. Keep any Shared Kernel tiny (immutable value primitives only) and never use it to leak domain state or weaken bounded-context containment. Define business refusals as exported `errors.New(...)` sentinels classified centrally on the command bus.
+- **Outer adapters (`<context>/infra`) and delivery edges:** `<context>/infra` adapters depend inward on their own context's `<context>/domain` and `<context>/public`, plus external `*/public` contracts via Anti-Corruption Layers (ACL)—never on another context's Domain or Infra. Delivery entrypoints (`http/`, `grpc/`, CLI) depend solely on `*/public` contracts and wired buses rather than `<context>/domain` or `<context>/infra`.
+- **Published contracts:** Cross-context integration flows exclusively through immutable, versioned **Published Contracts** translated at Outbound and Inbound ACLs.
+- **Composition root (`bootstrap`):** Instantiates and wires domain and adapter components into runnable CQRS buses and background daemons without containing business rules or owning external transport servers and routes. External delivery packages mount servers and CLI handlers over those wired buses.
+- **Test tracing isolation:** Keep choreography tracing (`eventsalsa.dev/choreo`, when enabled) strictly in test packages (`*_test.go`).
 
-## 2. CQRS, Edges & Transactional Safety
+## 2. Tactical CQRS & Transactional Consistency
 
-- **Write/read separation:** Use `command.Bus` (`error` return) for domain state changes and `query.Bus` (`query.Execute[R]`) strictly for thin, side-effect-free **presentation, API, and reporting reads**. Never invoke `query.Bus` inside write workflows, subscribers, or reactors; load authoritative write state inside the command/event boundary. Match exact concrete types (`T` vs `*T`) across buses.
-- **One command, one aggregate, atomic tx safety:** Commit every command atomically in one transaction mutating **at most one aggregate** (alongside optional same-tx inline projections); commit projector checkpoints atomically per batch. Edge handlers and inbound ACL subscribers must not perform out-of-band state mutations before dispatching commands; side-effect-free reads stay distinct from state writes.
-- **No client or handler multi-command orchestration:** Never circumvent single-aggregate command boundaries by chaining multiple `command.Bus.Dispatch` calls (or sequential write API calls) inside a single HTTP/gRPC/CLI handler, inbound subscriber, or client workflow, or by introducing composite multi-aggregate write endpoints. Partial failure after the first committed command leaves the system permanently inconsistent without rollback—coordinate cross-aggregate workflows asynchronously through persisted domain events -> policies/reactors issuing independent commands.
-- **Edge auth & middleware order:** Authenticate callers at the transport edge before `command.Bus` (zero test-only bypass headers in production). Mount command middlewares outermost-first: `command.ObservabilityMiddleware` -> `command.RetryMiddleware` -> optional transaction middleware. Keep `command.Bus` passthrough error behavior by default so callers and DLQs inspect `command.IsRejected(err)`.
+- **Write/read separation:** Mutate state exclusively via `command.Bus` (`error`) and serve presentation, API, and reporting reads via `query.Bus` (`query.Execute[R]`). Load authoritative write state inside the command/event boundary rather than invoking `query.Bus` inside write workflows or event handlers. Match exact concrete types (`T` vs `*T`) across buses.
+- **Single-command, single-aggregate atomicity:** Dispatch at most one command intent per delivery or inbound ACL request, committing **at most one aggregate** mutation per database transaction (alongside optional same-transaction inline projections). Coordinate multi-aggregate workflows asynchronously through committed events triggering pure domain policies that issue independent follow-up commands.
+- **Edge auth & command pipeline:** Authenticate callers and enforce authorization at the delivery edge before `command.Bus`. Order command middlewares outermost-first: `command.ObservabilityMiddleware -> command.RetryMiddleware -> optional transaction middleware`, keeping rejections distinguishable via `command.IsRejected(err)`.
+- **Immutable versioned contracts:** Explicitly version all public commands, queries, integration contracts, and persisted domain event schemas (`v1`, `v2`, ...), introducing new versions side-by-side rather than mutating released schemas in place.
 
-## 3. Baseline Verification Gates
+## 3. Tactical Definition vs. Implementation Interpretation
 
-1. `gofmt -l .` and `go vet ./...` report zero issues.
+- Keep tactical modeling (aggregates, commands, events, domain policies, read models, published contracts, ACLs) decoupled from persistence and messaging mechanics. Choose **Event Sourcing** (`Decider`, `eventsalsa.dev/store`, `eventsalsa.dev/consumer`) when full audit history, temporal replay, or append-only event streams are needed, and **State-Based CQRS** (`StateRepository`, relational tables, SQL outbox) when current relational state suffices. Enabled skills and add-ons specify how those tactical elements map to each Go stack.
+
+## 4. Baseline Verification Gates
+
+1. `gofmt -l .` returns empty output and `go vet ./...` passes.
 2. `go test -race -count=1 ./...` passes.
-3. `go-arch-lint check` enforces your Clean Architecture, module contract, and layer rules in `.go-arch-lint.yml` across any repo or monorepo layout.
-4. `forge check-events -dir . [-against main] [-discovery auto|eventmap-gen]` passes when domain events exist (use `-discovery eventmap-gen` for strict `eventmap-gen`-only discovery with zero folder guessing).
+3. `go-arch-lint check` passes when `.go-arch-lint.yml` is configured.
+4. `forge check-events -dir . [-against main] [-discovery auto|eventmap-gen]` passes when domain events exist (use `-discovery eventmap-gen` for `eventmap-gen`-only discovery).

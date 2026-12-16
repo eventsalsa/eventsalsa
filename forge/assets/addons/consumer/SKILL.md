@@ -1,14 +1,20 @@
 ---
 name: eventsalsa-consumer
 addon: consumer
-summary: Async Projectors vs WithStartFromHead Reactors, failure policies, pool sizing, PgBouncer leases
-description: Run async Projectors and Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
+summary: Implementation interpretation for async projections (WithStartFromBeginning) and Reactors (WithStartFromHead), DLQs, pools, and PgBouncer
+description: Implement async read-model Projectors and reactive side-effect/policy Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
 ---
 
 # Async Consumer Projectors & Reactors (`eventsalsa/consumer`)
 
-Applies to asynchronous projections and side-effecting reactors tailing `eventsalsa/store`.
+## Implementation Interpretation
 
-1. **Projectors vs. Reactors:** Implement `TxProjection`/`TxBatchProjection` (same-DB SQL atomic with checkpoints) or `DetachedProjection`/`DetachedBatchProjection` (external stores; only `DetachedProjection` supports opt-in `WithPartialBatchCommit`), both defaulting to `WithStartFromBeginning()`. Implement `Reactor` (`React(ctx, pe)`) for single-event side effects, which enables partial commit and defaults to **`WithStartFromHead()`** so new reactors skip history; await `Daemon.WaitReady(ctx)` before seeding tests/traffic.
-2. **Failure policies & DLQ:** Classify errors with `failure.Retryable` / `failure.Permanent` and configure `WithFailurePolicy(FailurePolicyRetry)` + `WithMaxRetries` + `WithPoisonHandler` (default retry policy for `Reactor` and detached projections) so permanent or exhausted failures dead-letter before checkpoint advance. Update `consumer.OnEventTypes(...)` filters whenever new domain events are added.
-3. **Pools, PgBouncer & visibility horizon:** Keep `consumer/migrations` table names matched with `consumer.Config`. Size shared `*pgxpool.Pool` across concurrent daemons (`>= NumDaemons * (1 + MaxConcurrentHandlers) + Headroom`), pair `LeaderStrategyLease` with `DispatcherStrategyPoll` (default) behind PgBouncer tx pooling (`LeaderStrategyAdvisory` otherwise), and set `idle_in_transaction_session_timeout` so short transactions never pin `pg_snapshot_xmin`.
+1. **Async read models (`projection ... { delivery async }`):** Implement `TxProjection`/`TxBatchProjection` (checkpoint committed atomically in same PostgreSQL tx) or `DetachedProjection`/`DetachedBatchProjection` (external read stores; opt-in `WithPartialBatchCommit`). Projections default to **`WithStartFromBeginning()`** `(0, 0)` so read models rebuild deterministically from history.
+2. **Reactive handlers & event relays (`Reactor`):** Implement `Reactor` (`React(ctx, pe)`) for single-event execution with per-event partial commit and **`WithStartFromHead()`** by default (skipping historical events when newly attached). Always await `Daemon.WaitReady(ctx)` before seeding tests or live traffic. A `Reactor` fulfills two distinct infrastructure roles while tactical policy decisions remain pure inside `<ctx>/domain`:
+   - **Direct same-context policy driver (Event-Sourced default):** Calls a pure `domain` policy, restores causation via `cqrspostgres.ContextWithEventCausation` (`eventsalsa.dev/cqrs/persistence/postgres`), and dispatches follow-up commands via `command.Bus` (`eventsalsa.dev/choreo/trace`: `trace.WithPolicyName(...)`), or performs external side effects such as emails/webhooks.
+   - **Outbox-free broker relay (`EventRelay`):** Publishes settled domain events onto broker topics (`trace.WithReactorAsRelay()` in tests) for cross-context integration contracts or broker-routed intra-context handling.
+
+## Operational Guardrails
+
+1. **Failure classification & poison DLQ:** Wrap errors with `failure.Retryable` / `failure.Permanent` (`eventsalsa.dev/consumer/failure`). `FailurePolicyRetry` is default on `Reactor` and detached projections; explicitly register `WithMaxRetries` + `WithPoisonHandler` (alongside `WithFailurePolicy(FailurePolicyRetry)` where desired) so permanent or exhausted failures dead-letter before checkpoint advance. Keep `consumer.OnStreamTypes(...)` and `consumer.OnEventTypes(...)` filters aligned when adding aggregates or domain events.
+2. **Pool sizing & PostgreSQL visibility horizon:** Match `consumer/migrations` schema/table names using `consumer.WithInstancesTable`, `WithAssignmentsTable`, `WithCheckpointsTable`, and `WithLeaderLeasesTable`. Size shared `*pgxpool.Pool` across concurrent daemons (`>= NumDaemons * (1 + max concurrent handlers) + Headroom`), pair `LeaderStrategyLease` with `DispatcherStrategyPoll` (default) behind PgBouncer transaction pooling (`LeaderStrategyAdvisory` otherwise), and configure `idle_in_transaction_session_timeout` so idle transactions never pin `pg_snapshot_xmin`.

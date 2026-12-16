@@ -1,15 +1,26 @@
 ---
 name: eventsalsa-domain
-description: Pure functional Decider design, plain sentinel rejections, domain policies, and deterministic eventsalsa/spectest suites.
+description: Tactical domain modeling (aggregates, pure policies, sentinel rejections) and functional Decider implementation with spectest across event-sourced and state-based stores.
 ---
 
-# Pure Go Domain Modeling & `spectest`
+# Domain Modeling & Verification
 
-Keep `domain` packages free of databases, brokers, transports, and infrastructure SDKs.
+## Tactical Definition
 
-1. **Functional `Decider[S, E]` shape:** Implement pure functions `Initial(id string) S`, `Evolve(state S, event E) S`, and `Decide(state S, cmd C) ([]E, error)`. `persistence.Decider[S, E]` shares the exact same contract as `spectest.For(t, initial, evolve)`.
-2. **One command -> one aggregate:** Scope every command and `Decide` handler strictly to a single aggregate instance/stream (`S`). Never write multi-aggregate commands or rely on caller/handler orchestration across aggregates—coordinate multi-aggregate workflows exclusively via committed domain events and eventual policies/reactors issuing follow-up commands.
-3. **Idempotent no-ops:** Return `nil, nil` (or an empty slice) from `Decide` when a valid state transition emits no change so persistence layers skip writes cleanly.
-4. **Plain sentinel rejections & policies:** Define domain refusals as exported `errors.New(...)` sentinels classified centrally on `command.Bus`—never attach classification methods to domain types. Express cross-boundary reactions as pure policy functions mapping local notice structs to local commands.
-5. **Deterministic `spectest` verification:** Verify valid transitions (`Then`) and sentinel rejections (`ThenErrorIs`) in memory. Inject timestamps and IDs via commands instead of calling `time.Now()` inside domain logic so `reflect.DeepEqual` assertions hold; pass the inner `t` to `spectest.For` inside parallel `t.Run` subtests.
-6. **Versioned domain events:** When modeling domain events, isolate immutable event versions inside versioned Go packages (`events/v1`, `events/v2`, ...) reusing the canonical struct name rather than suffixing struct names (`V2`). Never break committed event wire keys or types in place—introduce `v(N+1)` and verify compatibility with `forge check-events`.
+1. **Pure domain core:** Keep domain packages free of databases, message brokers, transports, serialization libraries, and sibling bounded contexts (Go stdlib, optional minimal Shared Kernel value primitives, and `eventsalsa.dev/spectest` in `*_test.go` only).
+2. **One command -> one aggregate:** Scope every command and state transition strictly to a single aggregate instance. Express multi-aggregate and cross-context workflows asynchronously through committed domain events handled by domain policies that issue follow-up commands.
+3. **Pure domain policies:** Model reactive business rules—both intra-context event reactions and cross-context notice reactions—as pure domain functions or policy types mapping a domain fact/notice struct to zero or more follow-up commands. Keep broker decoding and command dispatch inside `<ctx>/infra`.
+4. **Exported sentinel rejections:** Represent domain refusals as plain exported `errors.New(...)` sentinels classified centrally on `command.Bus`, keeping transport and retry metadata off domain types.
+
+## Implementation Interpretation
+
+Implement domain behavior using `persistence.Decider[S, E]` (`eventsalsa.dev/cqrs/persistence`): pure `Initial(id string) S`, `Evolve(state S, event E) S`, and `Decide(state S, cmd C) ([]E, error)`, returning `nil, nil` on idempotent no-ops so persistence skips empty writes. Verify transitions and sentinel rejections deterministically in memory via `spectest.For(t, initial, evolve)`, passing IDs and timestamps on commands rather than reading clocks or randomness inside domain logic.
+
+Choose persistence binding by architecture:
+
+1. **Event-Sourced Path (`persistence.FromEventRepository` + `eventsalsa.dev/store`):**
+   - Choose when streams need full event history, projections, or audit trails.
+   - Isolate immutable domain events inside directory-versioned packages (`events/v1`, `events/v2`, ...) reusing canonical struct names (rather than suffixing names with `V2`), and guard schema evolution with `forge check-events`.
+2. **State-Based Path (`persistence.FromStateRepository` + `persistence.StateRepository[S]`):**
+   - Choose when current relational state suffices without an append-only event store.
+   - Enforce optimistic concurrency via row versioning (`WHERE version = $N`) inside `StateRepository[S]` and forward returned domain events through a transactional SQL outbox.
