@@ -75,11 +75,44 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 	t.Parallel()
 
+	// Baseline-only install writes AGENTS.md and .agents/skills/ without creating compatibility symlinks or legacy rule files.
+	baseDir := t.TempDir()
+	baseActions, err := forge.Install(forge.InstallOptions{
+		ProjectDir: baseDir,
+	})
+	if err != nil {
+		t.Fatalf("Install baseline: %v", err)
+	}
+	if len(baseActions) == 0 {
+		t.Fatal("expected non-empty baseline actions")
+	}
+	for _, rel := range []string{
+		"AGENTS.md",
+		filepath.Join(".agents", "skills", "eventsalsa-domain", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-cqrs", "SKILL.md"),
+	} {
+		if _, statErr := os.Stat(filepath.Join(baseDir, rel)); statErr != nil {
+			t.Errorf("expected baseline file %s: %v", rel, statErr)
+		}
+	}
+	for _, absent := range []string{
+		"CLAUDE.md",
+		".rules",
+		filepath.Join(".claude", "skills"),
+		filepath.Join(".cursor", "rules", "eventsalsa.mdc"),
+		filepath.Join(".agents", "rules", "eventsalsa.md"),
+	} {
+		if _, statErr := os.Lstat(filepath.Join(baseDir, absent)); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s to be absent on baseline-only install, got err=%v", absent, statErr)
+		}
+	}
+
+	// Claude compatibility target creates relative symlinks to AGENTS.md and .agents/skills/ while preserving custom prose.
 	dir := t.TempDir()
 	agentsPath := filepath.Join(dir, "AGENTS.md")
 	initialUser := "# Custom Project Notes\n\nKeep this header intact.\n"
-	if err := os.WriteFile(agentsPath, []byte(initialUser), 0o600); err != nil {
-		t.Fatalf("seed AGENTS.md: %v", err)
+	if wErr := os.WriteFile(agentsPath, []byte(initialUser), 0o600); wErr != nil {
+		t.Fatalf("seed AGENTS.md: %v", wErr)
 	}
 
 	actions, err := forge.Install(forge.InstallOptions{
@@ -102,18 +135,11 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		t.Fatalf("AGENTS.md should preserve custom prose and append managed block:\n%s", content)
 	}
 
-	// Verify Antigravity, Claude, Cursor, and Zed files exist cleanly.
-	for _, rel := range []string{
-		".rules",
-		"CLAUDE.md",
-		filepath.Join(".agents", "rules", "eventsalsa.md"),
-		filepath.Join(".agents", "skills", "eventsalsa-domain", "SKILL.md"),
-		filepath.Join(".claude", "skills", "eventsalsa-cqrs", "SKILL.md"),
-		filepath.Join(".cursor", "rules", "eventsalsa.mdc"),
-	} {
-		if _, statErr := os.Stat(filepath.Join(dir, rel)); statErr != nil {
-			t.Errorf("expected installed file %s: %v", rel, statErr)
-		}
+	assertSymlinkTarget(t, filepath.Join(dir, "CLAUDE.md"), "AGENTS.md")
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-domain"), "../../.agents/skills/eventsalsa-domain")
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-cqrs"), "../../.agents/skills/eventsalsa-cqrs")
+	if _, rErr := os.ReadFile(filepath.Join(dir, ".claude", "skills", "eventsalsa-domain", "SKILL.md")); rErr != nil {
+		t.Fatalf("read skill through symlink: %v", rErr)
 	}
 
 	// Second install must be completely unchanged.
@@ -128,6 +154,88 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		if act.Status != "unchanged" {
 			t.Errorf("expected unchanged status on second run for %s, got %s", act.Path, act.Status)
 		}
+	}
+
+	// Legacy migration cleans up Forge-only deprecated files while preserving user prose.
+	legacyDir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{ProjectDir: legacyDir}); err != nil {
+		t.Fatalf("seed legacyDir: %v", err)
+	}
+	rulesWithUser := "<!-- eventsalsa-forge:begin -->\nold rules\n<!-- eventsalsa-forge:end -->\n\n# Keep My Zed Note\n"
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".rules"), []byte(rulesWithUser), 0o600); wErr != nil {
+		t.Fatalf("seed legacy .rules: %v", wErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".agents", "rules"), 0o750); mkErr != nil {
+		t.Fatalf("mkdir .agents/rules: %v", mkErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".agents", "rules", "eventsalsa.md"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("seed legacy .agents/rules/eventsalsa.md: %v", wErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".cursor", "rules"), 0o750); mkErr != nil {
+		t.Fatalf("mkdir .cursor/rules: %v", mkErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".cursor", "rules", "eventsalsa.mdc"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("seed legacy .cursor/rules/eventsalsa.mdc: %v", wErr)
+	}
+	// Pure-Forge legacy CLAUDE.md and managed .claude skill dir convert to symlinks cleanly.
+	if wErr := os.WriteFile(filepath.Join(legacyDir, "CLAUDE.md"), []byte("<!-- eventsalsa-forge:begin -->\nold claude\n<!-- eventsalsa-forge:end -->\n"), 0o600); wErr != nil {
+		t.Fatalf("seed legacy CLAUDE.md: %v", wErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain"), 0o750); mkErr != nil {
+		t.Fatalf("mkdir legacy .claude skill: %v", mkErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain", "SKILL.md"), []byte("<!-- managed-by: eventsalsa.dev/forge -->\nold\n"), 0o600); wErr != nil {
+		t.Fatalf("seed legacy .claude skill: %v", wErr)
+	}
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: legacyDir,
+		Targets:    []forge.Target{forge.TargetClaude},
+	}); err != nil {
+		t.Fatalf("migrate legacyDir: %v", err)
+	}
+	assertSymlinkTarget(t, filepath.Join(legacyDir, "CLAUDE.md"), "AGENTS.md")
+	assertSymlinkTarget(t, filepath.Join(legacyDir, ".claude", "skills", "eventsalsa-domain"), "../../.agents/skills/eventsalsa-domain")
+	gotRules, err := os.ReadFile(filepath.Join(legacyDir, ".rules"))
+	if err != nil || strings.Contains(string(gotRules), "eventsalsa-forge:begin") || !strings.Contains(string(gotRules), "# Keep My Zed Note") {
+		t.Fatalf("unexpected migrated .rules (%v):\n%s", err, string(gotRules))
+	}
+	for _, removed := range []string{
+		filepath.Join(legacyDir, ".agents", "rules", "eventsalsa.md"),
+		filepath.Join(legacyDir, ".cursor", "rules", "eventsalsa.mdc"),
+	} {
+		if _, statErr := os.Lstat(removed); !os.IsNotExist(statErr) {
+			t.Errorf("expected deprecated managed file %s to be removed, err=%v", removed, statErr)
+		}
+	}
+
+	// Custom non-Forge CLAUDE.md must never be silently clobbered.
+	customClaudeDir := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(customClaudeDir, "CLAUDE.md"), []byte("# Custom Team Claude Guide\n"), 0o600); wErr != nil {
+		t.Fatalf("seed custom CLAUDE.md: %v", wErr)
+	}
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: customClaudeDir,
+		Targets:    []forge.Target{forge.TargetClaude},
+	}); err == nil {
+		t.Fatal("expected error replacing non-Forge CLAUDE.md with symlink")
+	}
+}
+
+func assertSymlinkTarget(t *testing.T, linkPath, wantTarget string) {
+	t.Helper()
+	info, err := os.Lstat(linkPath)
+	if err != nil {
+		t.Fatalf("Lstat %s: %v", linkPath, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s is not a symlink (mode=%v)", linkPath, info.Mode())
+	}
+	got, err := os.Readlink(linkPath)
+	if err != nil {
+		t.Fatalf("Readlink %s: %v", linkPath, err)
+	}
+	if filepath.ToSlash(filepath.Clean(got)) != wantTarget {
+		t.Fatalf("symlink %s -> %q, want %q", linkPath, got, wantTarget)
 	}
 }
 
@@ -214,63 +322,43 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		t.Fatalf("Install with addons: %v", err)
 	}
 
-	// Verify marker & non-duplicated active skill sections across rule files.
-	for _, rel := range []string{
-		".rules",
-		"AGENTS.md",
-		"CLAUDE.md",
-	} {
-		raw, rErr := os.ReadFile(filepath.Join(dir, rel))
-		if rErr != nil {
-			t.Fatalf("read %s: %v", rel, rErr)
-		}
-		text := string(raw)
-		if !strings.Contains(text, "<!-- eventsalsa-forge-addons: proto-buf,testcontainers -->") ||
-			!strings.Contains(text, "## Active Eventsalsa Skills") ||
-			strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
-			strings.Contains(text, "forge init") ||
-			strings.Contains(text, "workflow guides below") {
-			t.Errorf("%s unexpected add-on rendering:\n%s", rel, text)
-		}
-		if strings.Count(text, "eventsalsa-proto-buf") != 1 || strings.Count(text, "eventsalsa-testcontainers") != 1 {
-			t.Errorf("%s should list each active add-on skill exactly once:\n%s", rel, text)
-		}
+	rawAgents, rErr := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if rErr != nil {
+		t.Fatalf("read AGENTS.md: %v", rErr)
 	}
-	for _, rel := range []string{
-		filepath.Join(".agents", "rules", "eventsalsa.md"),
-		filepath.Join(".cursor", "rules", "eventsalsa.mdc"),
-	} {
-		raw, rErr := os.ReadFile(filepath.Join(dir, rel))
-		if rErr != nil {
-			t.Fatalf("read %s: %v", rel, rErr)
-		}
-		text := string(raw)
-		if !strings.Contains(text, "<!-- eventsalsa-forge-addons: proto-buf,testcontainers -->") ||
-			!strings.Contains(text, "## Active Eventsalsa Stack Skills") ||
-			strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
-			strings.Contains(text, "forge init") {
-			t.Errorf("%s unexpected stack rules rendering:\n%s", rel, text)
-		}
+	text := string(rawAgents)
+	if !strings.Contains(text, "<!-- eventsalsa-forge-addons: proto-buf,testcontainers -->") ||
+		!strings.Contains(text, "## Active Eventsalsa Skills") ||
+		strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
+		strings.Contains(text, "forge init") ||
+		strings.Contains(text, "workflow guides below") {
+		t.Errorf("AGENTS.md unexpected add-on rendering:\n%s", text)
+	}
+	if strings.Count(text, "eventsalsa-proto-buf") != 1 || strings.Count(text, "eventsalsa-testcontainers") != 1 {
+		t.Errorf("AGENTS.md should list each active add-on skill exactly once:\n%s", text)
 	}
 
 	for _, rel := range []string{
 		filepath.Join(".agents", "skills", "eventsalsa-proto-buf", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-testcontainers", "SKILL.md"),
-		filepath.Join(".claude", "skills", "eventsalsa-proto-buf", "SKILL.md"),
-		filepath.Join(".claude", "skills", "eventsalsa-testcontainers", "SKILL.md"),
 	} {
 		if _, sErr := os.Stat(filepath.Join(dir, rel)); sErr != nil {
 			t.Errorf("expected add-on skill %s: %v", rel, sErr)
 		}
 	}
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-proto-buf"), "../../.agents/skills/eventsalsa-proto-buf")
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-testcontainers"), "../../.agents/skills/eventsalsa-testcontainers")
 
-	// Plant a user-authored custom skill and verify DetectInstalledAddons + safe clearing.
-	customSkill := filepath.Join(dir, ".agents", "skills", "custom-team-skill", "SKILL.md")
-	if mkErr := os.MkdirAll(filepath.Dir(customSkill), 0o750); mkErr != nil {
-		t.Fatalf("mkdir custom skill: %v", mkErr)
-	}
-	if wErr := os.WriteFile(customSkill, []byte("# Team Notes\n"), 0o600); wErr != nil {
-		t.Fatalf("write custom skill: %v", wErr)
+	// Plant custom skills in both .agents/skills and .claude/skills and verify preservation.
+	customAgentsSkill := filepath.Join(dir, ".agents", "skills", "custom-team-skill", "SKILL.md")
+	customClaudeSkill := filepath.Join(dir, ".claude", "skills", "custom-claude-skill", "SKILL.md")
+	for _, customPath := range []string{customAgentsSkill, customClaudeSkill} {
+		if mkErr := os.MkdirAll(filepath.Dir(customPath), 0o750); mkErr != nil {
+			t.Fatalf("mkdir custom skill %s: %v", customPath, mkErr)
+		}
+		if wErr := os.WriteFile(customPath, []byte("# Team Notes\n"), 0o600); wErr != nil {
+			t.Fatalf("write custom skill %s: %v", customPath, wErr)
+		}
 	}
 
 	detected := forge.DetectInstalledAddons(dir)
@@ -278,7 +366,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		t.Fatalf("DetectInstalledAddons = %v, want [proto-buf testcontainers]", detected)
 	}
 
-	// Clear add-ons: managed add-on skills must be removed while custom skill survives.
+	// Clear add-ons: managed add-on skills and symlinks must be removed while custom skills survive.
 	cleared, err := forge.Install(forge.InstallOptions{
 		ProjectDir: dir,
 		Targets:    forge.AllTargets(),
@@ -294,27 +382,42 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		}
 	}
 	if removedCount != 4 {
-		t.Fatalf("expected 4 removed managed add-on skill files, got %d (%+v)", removedCount, cleared)
+		t.Fatalf("expected 4 removed managed add-on files/symlinks, got %d (%+v)", removedCount, cleared)
 	}
-	if _, sErr := os.Stat(customSkill); sErr != nil {
-		t.Fatalf("custom user skill should remain untouched: %v", sErr)
+	for _, customPath := range []string{customAgentsSkill, customClaudeSkill} {
+		if _, sErr := os.Stat(customPath); sErr != nil {
+			t.Fatalf("custom user skill %s should remain untouched: %v", customPath, sErr)
+		}
 	}
 	if len(forge.DetectInstalledAddons(dir)) != 0 {
 		t.Fatalf("expected zero detected addons after clear, got %v", forge.DetectInstalledAddons(dir))
 	}
 
-	// Zed-only install also supports DetectInstalledAddons via .rules marker.
-	zedDir := t.TempDir()
+	// Disabling claude target cleans Forge symlinks while preserving custom .claude/skills/ and AGENTS.md.
 	if _, err := forge.Install(forge.InstallOptions{
-		ProjectDir: zedDir,
-		Targets:    []forge.Target{forge.TargetZed},
+		ProjectDir: dir,
+		Targets:    nil,
+	}); err != nil {
+		t.Fatalf("disable claude target: %v", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(dir, "CLAUDE.md")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected CLAUDE.md symlink removed when claude target disabled, err=%v", statErr)
+	}
+	if _, statErr := os.Stat(customClaudeSkill); statErr != nil {
+		t.Fatalf("custom .claude skill must remain untouched when disabling claude target: %v", statErr)
+	}
+
+	// Baseline-only install supports DetectInstalledAddons via AGENTS.md marker and .agents/skills/.
+	baseDir := t.TempDir()
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: baseDir,
 		Addons:     []forge.Addon{forge.AddonGitHubCI},
 	}); err != nil {
-		t.Fatalf("Install zed with github-ci: %v", err)
+		t.Fatalf("Install baseline with github-ci: %v", err)
 	}
-	zedAddons := forge.DetectInstalledAddons(zedDir)
-	if len(zedAddons) != 1 || zedAddons[0] != forge.AddonGitHubCI {
-		t.Fatalf("zed DetectInstalledAddons = %v, want [github-ci]", zedAddons)
+	baseAddons := forge.DetectInstalledAddons(baseDir)
+	if len(baseAddons) != 1 || baseAddons[0] != forge.AddonGitHubCI {
+		t.Fatalf("baseline DetectInstalledAddons = %v, want [github-ci]", baseAddons)
 	}
 }
 
@@ -406,7 +509,6 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := forge.Install(forge.InstallOptions{
 		ProjectDir: dir,
-		Targets:    []forge.Target{forge.TargetAntigravity},
 		Packs:      []forge.Pack{forge.PackEventSourcing},
 		Addons:     []forge.Addon{forge.AddonProtoBuf},
 	}); err != nil {
@@ -440,37 +542,49 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 func TestParseTargetsAndDetectInstalledTargets(t *testing.T) {
 	t.Parallel()
 
-	allParsed, err := forge.ParseTargets("  ")
-	if err != nil || len(allParsed) != len(forge.AllTargets()) {
-		t.Fatalf("ParseTargets(empty) = (%v, %v), want all targets", allParsed, err)
+	emptyParsed, err := forge.ParseTargets("  ")
+	if err != nil || len(emptyParsed) != 0 {
+		t.Fatalf("ParseTargets(empty) = (%v, %v), want nil", emptyParsed, err)
+	}
+	noneParsed, err := forge.ParseTargets("none")
+	if err != nil || len(noneParsed) != 0 {
+		t.Fatalf("ParseTargets(none) = (%v, %v), want nil", noneParsed, err)
 	}
 	allKeyword, err := forge.ParseTargets("ALL")
 	if err != nil || len(allKeyword) != len(forge.AllTargets()) {
 		t.Fatalf("ParseTargets(ALL) = (%v, %v), want all targets", allKeyword, err)
 	}
-	sub, err := forge.ParseTargets("ZED, claude, zed")
-	if err != nil || len(sub) != 2 || sub[0] != forge.TargetZed || sub[1] != forge.TargetClaude {
+	sub, err := forge.ParseTargets("CLAUDE, claude")
+	if err != nil || len(sub) != 1 || sub[0] != forge.TargetClaude {
 		t.Fatalf("ParseTargets(dedup) = (%v, %v)", sub, err)
 	}
-	if _, err := forge.ParseTargets("zed,unknown"); err == nil {
-		t.Fatal("expected error parsing unknown target")
+	for _, bad := range []string{"zed", "cursor", "antigravity", "agents-md", "claude,zed", "claude,none", "unknown"} {
+		if _, err := forge.ParseTargets(bad); err == nil {
+			t.Fatalf("expected error parsing target %q", bad)
+		}
+	}
+	if _, err := forge.Install(forge.InstallOptions{
+		ProjectDir: t.TempDir(),
+		Targets:    []forge.Target{forge.Target("zed")},
+	}); err == nil {
+		t.Fatal("expected error installing deprecated target zed")
 	}
 
 	emptyDir := t.TempDir()
-	if got := forge.DetectInstalledTargets(emptyDir); len(got) != len(forge.AllTargets()) {
-		t.Fatalf("DetectInstalledTargets(empty) = %v, want all", got)
+	if got := forge.DetectInstalledTargets(emptyDir); len(got) != 0 {
+		t.Fatalf("DetectInstalledTargets(empty) = %v, want nil", got)
 	}
 
-	partialDir := t.TempDir()
+	claudeDir := t.TempDir()
 	if _, err := forge.Install(forge.InstallOptions{
-		ProjectDir: partialDir,
-		Targets:    []forge.Target{forge.TargetZed, forge.TargetClaude},
+		ProjectDir: claudeDir,
+		Targets:    []forge.Target{forge.TargetClaude},
 	}); err != nil {
-		t.Fatalf("Install partial targets: %v", err)
+		t.Fatalf("Install claude target: %v", err)
 	}
-	detected := forge.DetectInstalledTargets(partialDir)
-	if len(detected) != 2 || detected[0] != forge.TargetClaude || detected[1] != forge.TargetZed {
-		t.Fatalf("DetectInstalledTargets(partial) = %v, want [claude zed]", detected)
+	detected := forge.DetectInstalledTargets(claudeDir)
+	if len(detected) != 1 || detected[0] != forge.TargetClaude {
+		t.Fatalf("DetectInstalledTargets(claude) = %v, want [claude]", detected)
 	}
 }
 

@@ -14,20 +14,12 @@ import (
 //go:embed assets/rules/eventsalsa.md assets/skills/*/SKILL.md assets/addons/*/SKILL.md
 var assetsFS embed.FS
 
-// Target identifies a supported AI coding assistant or editor rules format.
+// Target identifies an optional compatibility target installed as symlinks over the AGENTS.md / .agents baseline.
 type Target string
 
 const (
-	// TargetAgentsMD manages the shared AGENTS.md root instruction block.
-	TargetAgentsMD Target = "agents-md"
-	// TargetAntigravity installs .agents/rules/eventsalsa.md and .agents/skills/*/SKILL.md.
-	TargetAntigravity Target = "antigravity"
-	// TargetClaude manages CLAUDE.md and .claude/skills/*/SKILL.md.
+	// TargetClaude installs CLAUDE.md and .claude/skills/<name> symlinks pointing to AGENTS.md and .agents/skills/.
 	TargetClaude Target = "claude"
-	// TargetCursor installs .cursor/rules/eventsalsa.mdc.
-	TargetCursor Target = "cursor"
-	// TargetZed manages the root .rules instruction block for Zed.
-	TargetZed Target = "zed"
 )
 
 // Addon identifies an optional composable AI Factory context pack.
@@ -70,7 +62,6 @@ const (
 	managedHeader     = "<!-- managed-by: eventsalsa.dev/forge -->"
 	addonsBeginPrefix = "<!-- eventsalsa-forge-addons: "
 	addonsEndSuffix   = " -->"
-	cursorBanner      = "---\ndescription: Eventsalsa DDD, Event Sourcing & Clean Architecture Rules\nalwaysApply: true\n---\n\n"
 )
 
 // Skill describes one embedded core agent skill bundled inside eventsalsa.dev/forge.
@@ -123,14 +114,10 @@ type FileAction struct {
 	Status string `json:"status"`
 }
 
-// AllTargets returns every supported target in deterministic order.
+// AllTargets returns every supported optional compatibility target in deterministic order.
 func AllTargets() []Target {
 	return []Target{
-		TargetAgentsMD,
-		TargetAntigravity,
 		TargetClaude,
-		TargetCursor,
-		TargetZed,
 	}
 }
 
@@ -237,25 +224,39 @@ func MergeAddons(groups ...[]Addon) []Addon {
 	return out
 }
 
-// ParseTargets parses a comma-separated list of target identifiers ("all" expands to AllTargets).
+// ParseTargets parses a comma-separated list of optional compatibility targets ("none"/"" for baseline only, "all" for AllTargets).
 func ParseTargets(csv string) ([]Target, error) {
 	trimmed := strings.TrimSpace(csv)
-	if trimmed == "" || strings.EqualFold(trimmed, "all") {
+	if trimmed == "" || strings.EqualFold(trimmed, "none") {
+		return nil, nil
+	}
+	if strings.EqualFold(trimmed, "all") {
 		return AllTargets(), nil
 	}
 	parts := strings.Split(trimmed, ",")
 	seen := make(map[Target]bool, len(parts))
 	out := make([]Target, 0, len(parts))
 	for _, raw := range parts {
-		t := Target(strings.ToLower(strings.TrimSpace(raw)))
+		token := strings.ToLower(strings.TrimSpace(raw))
+		if token == "" {
+			return nil, fmt.Errorf("forge: empty target name in %q", csv)
+		}
+		if token == "none" {
+			return nil, errors.New(`forge: "none" cannot be combined with other targets`)
+		}
+		if deprecatedTarget(token) {
+			return nil, deprecatedTargetError(raw)
+		}
+		t := Target(token)
 		if !isValidTarget(t) {
-			return nil, fmt.Errorf("forge: unknown target %q (want agents-md, antigravity, claude, cursor, zed, or all)", raw)
+			return nil, fmt.Errorf("forge: unknown target %q (want claude, all, or none)", raw)
 		}
 		if !seen[t] {
 			seen[t] = true
 			out = append(out, t)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
 }
 
@@ -309,29 +310,67 @@ func parseTokenCSV[T ~string](
 	return out, nil
 }
 
-// DetectInstalledTargets inspects projectDir and returns targets that appear previously configured.
+// DetectInstalledTargets inspects projectDir and returns optional compatibility targets that appear configured.
 func DetectInstalledTargets(projectDir string) []Target {
 	root := cleanProjectDir(projectDir)
-	checks := []struct {
-		target Target
-		probe  string
-	}{
-		{TargetAgentsMD, filepath.Join(root, "AGENTS.md")},
-		{TargetAntigravity, filepath.Join(root, ".agents", "rules", "eventsalsa.md")},
-		{TargetClaude, filepath.Join(root, "CLAUDE.md")},
-		{TargetCursor, filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")},
-		{TargetZed, filepath.Join(root, ".rules")},
+	if hasClaudeTargetInstalled(root) {
+		return []Target{TargetClaude}
 	}
-	var found []Target
-	for _, ch := range checks {
-		if _, err := os.Stat(ch.probe); err == nil {
-			found = append(found, ch.target)
+	return nil
+}
+
+func hasClaudeTargetInstalled(root string) bool {
+	return hasClaudeInstructionInstalled(root) || hasClaudeSkillInstalled(root)
+}
+
+func hasClaudeInstructionInstalled(root string) bool {
+	claudeMD := filepath.Join(root, "CLAUDE.md")
+	info, err := os.Lstat(claudeMD)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, rErr := os.Readlink(claudeMD)
+		return rErr == nil && filepath.Clean(target) == "AGENTS.md"
+	}
+	// Detect legacy non-symlink Forge-managed CLAUDE.md during upgrades.
+	// #nosec G304 -- caller project directory file path
+	//nolint:gosec // G304: caller project directory file path
+	data, rErr := os.ReadFile(filepath.Clean(claudeMD))
+	return rErr == nil && strings.Contains(string(data), beginMarker)
+}
+
+func hasClaudeSkillInstalled(root string) bool {
+	skillsDir := filepath.Join(root, ".claude", "skills")
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if !strings.HasPrefix(name, "eventsalsa-") {
+			continue
+		}
+		if isManagedClaudeSkillEntry(filepath.Join(skillsDir, name), name) {
+			return true
 		}
 	}
-	if len(found) == 0 {
-		return AllTargets()
+	return false
+}
+
+func isManagedClaudeSkillEntry(entryPath, name string) bool {
+	info, err := os.Lstat(entryPath)
+	if err != nil {
+		return false
 	}
-	return found
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, rErr := os.Readlink(entryPath)
+		return rErr == nil && filepath.ToSlash(filepath.Clean(target)) == "../../.agents/skills/"+name
+	}
+	// #nosec G304 -- caller project directory skill file path
+	//nolint:gosec // G304: caller project directory skill file path
+	data, rErr := os.ReadFile(filepath.Join(entryPath, "SKILL.md"))
+	return rErr == nil && strings.Contains(string(data), managedHeader)
 }
 
 // DetectInstalledAddons inspects projectDir for previously enabled optional add-on packs.
@@ -492,22 +531,47 @@ func Install(opts InstallOptions) ([]FileAction, error) {
 	}
 
 	plan := newInstallPlan()
-	for _, t := range targets {
-		planTargetFiles(root, t, rules, skills, allPacks, selectedPacks, activeAddons, &plan)
-	}
+	planBaseline(root, rules, skills, allPacks, selectedPacks, activeAddons, &plan)
+	planLegacyRuleCleanup(root, &plan)
+	planClaudeTarget(root, containsTarget(targets, TargetClaude), skills, allPacks, activeAddons, &plan)
 	return executeInstallPlan(&plan, opts.DryRun)
 }
 
 func resolveTargets(targets []Target) ([]Target, error) {
-	if len(targets) == 0 {
-		return AllTargets(), nil
-	}
 	for _, t := range targets {
+		if deprecatedTarget(string(t)) {
+			return nil, deprecatedTargetError(string(t))
+		}
 		if !isValidTarget(t) {
 			return nil, fmt.Errorf("forge: unsupported target %q", t)
 		}
 	}
 	return targets, nil
+}
+
+func deprecatedTarget(token string) bool {
+	switch strings.ToLower(strings.TrimSpace(token)) {
+	case "agents-md", "antigravity", "cursor", "zed":
+		return true
+	default:
+		return false
+	}
+}
+
+func deprecatedTargetError(raw string) error {
+	return fmt.Errorf(
+		"forge: target %q has been removed — AGENTS.md and .agents/skills/ are always installed by default; use -targets claude only for Claude Code symlinks (or omit -targets)",
+		raw,
+	)
+}
+
+func containsTarget(targets []Target, want Target) bool {
+	for _, t := range targets {
+		if t == want {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveAddonPacks(
@@ -536,27 +600,48 @@ func resolveAddonPacks(
 	return selected, active, nil
 }
 
+type symlinkSpec struct {
+	targetRel     string
+	isInstruction bool
+}
+
 type installPlan struct {
-	writes   map[string]string
-	removals map[string]bool
+	writes          map[string]string
+	removals        map[string]bool
+	symlinks        map[string]symlinkSpec
+	symlinkRemovals map[string]symlinkSpec
+	fencedCleanups  map[string]bool
 }
 
 func newInstallPlan() installPlan {
 	return installPlan{
-		writes:   make(map[string]string),
-		removals: make(map[string]bool),
+		writes:          make(map[string]string),
+		removals:        make(map[string]bool),
+		symlinks:        make(map[string]symlinkSpec),
+		symlinkRemovals: make(map[string]symlinkSpec),
+		fencedCleanups:  make(map[string]bool),
 	}
 }
 
 func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
 	writePaths := sortedMapKeys(plan.writes)
+	symlinkPaths := sortedSymlinkKeys(plan.symlinks)
 	removePaths := sortedBoolKeys(plan.removals)
+	removeLinkPaths := sortedSymlinkKeys(plan.symlinkRemovals)
+	cleanupPaths := sortedBoolKeys(plan.fencedCleanups)
 
-	actions := make([]FileAction, 0, len(writePaths)+len(removePaths))
+	actions := make([]FileAction, 0, len(writePaths)+len(symlinkPaths)+len(removePaths)+len(removeLinkPaths)+len(cleanupPaths))
 	for _, p := range writePaths {
 		act, applyErr := applyManagedFile(p, plan.writes[p], dryRun)
 		if applyErr != nil {
 			return nil, applyErr
+		}
+		actions = append(actions, act)
+	}
+	for _, p := range symlinkPaths {
+		act, symErr := applyCompatibilitySymlink(p, plan.symlinks[p], dryRun)
+		if symErr != nil {
+			return nil, symErr
 		}
 		actions = append(actions, act)
 	}
@@ -569,37 +654,91 @@ func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
 			actions = append(actions, *act)
 		}
 	}
+	for _, p := range removeLinkPaths {
+		act, rmErr := removeCompatibilitySymlink(p, plan.symlinkRemovals[p], dryRun)
+		if rmErr != nil {
+			return nil, rmErr
+		}
+		if act != nil {
+			actions = append(actions, *act)
+		}
+	}
+	for _, p := range cleanupPaths {
+		act, clErr := cleanupLegacyFencedFile(p, dryRun)
+		if clErr != nil {
+			return nil, clErr
+		}
+		if act != nil {
+			actions = append(actions, *act)
+		}
+	}
 	return actions, nil
 }
 
-func planTargetFiles(
-	root string,
-	target Target,
-	rules string,
+func planBaseline(
+	root, rules string,
 	skills []Skill,
-	allPacks []AddonPack,
-	selectedPacks []AddonPack,
+	allPacks, selectedPacks []AddonPack,
 	activeAddons map[Addon]bool,
 	plan *installPlan,
 ) {
-	switch target {
-	case TargetAgentsMD:
-		p := filepath.Join(root, "AGENTS.md")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
-	case TargetZed:
-		p := filepath.Join(root, ".rules")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
-	case TargetClaude:
-		p := filepath.Join(root, "CLAUDE.md")
-		plan.writes[p] = renderBlockFile(p, renderCombinedBlock(rules, skills, selectedPacks))
-		planSkillDirectory(filepath.Join(root, ".claude", "skills"), skills, allPacks, activeAddons, plan)
-	case TargetAntigravity:
-		rp := filepath.Join(root, ".agents", "rules", "eventsalsa.md")
-		plan.writes[rp] = managedHeader + "\n\n" + renderRulesDocument(rules, selectedPacks) + "\n"
-		planSkillDirectory(filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
-	case TargetCursor:
-		cp := filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")
-		plan.writes[cp] = cursorBanner + managedHeader + "\n\n" + renderRulesDocument(rules, selectedPacks) + "\n"
+	agentsPath := filepath.Join(root, "AGENTS.md")
+	plan.writes[agentsPath] = renderBlockFile(agentsPath, renderCombinedBlock(rules, skills, selectedPacks))
+	planSkillDirectory(filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
+}
+
+func planLegacyRuleCleanup(root string, plan *installPlan) {
+	// Clean up obsolete Forge-managed rule files from deprecated targets while keeping user files intact.
+	plan.removals[filepath.Join(root, ".agents", "rules", "eventsalsa.md")] = true
+	plan.removals[filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")] = true
+	plan.fencedCleanups[filepath.Join(root, ".rules")] = true
+}
+
+func planClaudeTarget(
+	root string,
+	enabled bool,
+	coreSkills []Skill,
+	allPacks []AddonPack,
+	activeAddons map[Addon]bool,
+	plan *installPlan,
+) {
+	claudeMD := filepath.Join(root, "CLAUDE.md")
+	claudeSkillsDir := filepath.Join(root, ".claude", "skills")
+	if !enabled {
+		plan.symlinkRemovals[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
+		for i := range coreSkills {
+			name := coreSkills[i].Name
+			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
+				targetRel: "../../.agents/skills/" + name,
+			}
+		}
+		for i := range allPacks {
+			name := allPacks[i].Name
+			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
+				targetRel: "../../.agents/skills/" + name,
+			}
+		}
+		return
+	}
+
+	plan.symlinks[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
+	for i := range coreSkills {
+		name := coreSkills[i].Name
+		plan.symlinks[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
+			targetRel: "../../.agents/skills/" + name,
+		}
+	}
+	for i := range allPacks {
+		name := allPacks[i].Name
+		linkPath := filepath.Join(claudeSkillsDir, name)
+		spec := symlinkSpec{
+			targetRel: "../../.agents/skills/" + name,
+		}
+		if activeAddons[allPacks[i].ID] {
+			plan.symlinks[linkPath] = spec
+		} else {
+			plan.symlinkRemovals[linkPath] = spec
+		}
 	}
 }
 
@@ -638,27 +777,13 @@ func appendAddonsMarker(b *strings.Builder, selectedPacks []AddonPack) {
 	b.WriteString(addonsEndSuffix)
 }
 
-func renderRulesDocument(rules string, selectedPacks []AddonPack) string {
-	var b strings.Builder
-	b.WriteString(strings.TrimSpace(rules))
-	if len(selectedPacks) == 0 {
-		return b.String()
-	}
-	appendAddonsMarker(&b, selectedPacks)
-	b.WriteString("\n\n## Active Eventsalsa Stack Skills\n\n")
-	for i := range selectedPacks {
-		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Summary)
-	}
-	return b.String()
-}
-
 func renderCombinedBlock(rules string, skills []Skill, selectedPacks []AddonPack) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(rules))
 	appendAddonsMarker(&b, selectedPacks)
 	b.WriteString("\n\n## Active Eventsalsa Skills\n\n")
 	b.WriteString(
-		"Full skill guides live in `.agents/skills/<name>/SKILL.md` or `.claude/skills/<name>/SKILL.md` when present:\n\n",
+		"Full skill guides live in `.agents/skills/<name>/SKILL.md`:\n\n",
 	)
 	for i := range skills {
 		fmt.Fprintf(&b, "- **`%s`**: %s\n", skills[i].Name, skills[i].Description)
@@ -743,13 +868,20 @@ func applyManagedFile(path, want string, dryRun bool) (FileAction, error) {
 
 func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
 	clean := filepath.Clean(path)
-	// #nosec G304 -- caller project directory file path
-	//nolint:gosec // G304: caller project directory file path
-	existing, err := os.ReadFile(clean)
+	info, err := os.Lstat(clean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
+		return nil, fmt.Errorf("forge: stat %s: %w", clean, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return nil, nil
+	}
+	// #nosec G304 -- caller project directory file path
+	//nolint:gosec // G304: caller project directory file path
+	existing, err := os.ReadFile(clean)
+	if err != nil {
 		return nil, fmt.Errorf("forge: read %s: %w", clean, err)
 	}
 	if !strings.Contains(string(existing), managedHeader) {
@@ -761,9 +893,198 @@ func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
 		if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("forge: remove %s: %w", clean, rmErr)
 		}
-		_ = os.Remove(filepath.Dir(clean))
+		pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
 	}
 	return &FileAction{Path: clean, Status: "removed"}, nil
+}
+
+func applyCompatibilitySymlink(path string, spec symlinkSpec, dryRun bool) (FileAction, error) {
+	clean := filepath.Clean(path)
+	info, err := os.Lstat(clean)
+	status := "created"
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			gotTarget, rErr := os.Readlink(clean)
+			if rErr != nil {
+				return FileAction{}, fmt.Errorf("forge: readlink %s: %w", clean, rErr)
+			}
+			if filepath.ToSlash(filepath.Clean(gotTarget)) == spec.targetRel {
+				return FileAction{Path: clean, Status: "unchanged"}, nil
+			}
+			return FileAction{}, fmt.Errorf("forge: %s already symlinks to %q; align or remove it manually before creating link to %q", clean, gotTarget, spec.targetRel)
+		}
+		if spec.isInstruction {
+			// #nosec G304 -- caller project directory file path
+			//nolint:gosec // G304: caller project directory file path
+			raw, rErr := os.ReadFile(clean)
+			if rErr != nil {
+				return FileAction{}, fmt.Errorf("forge: read %s: %w", clean, rErr)
+			}
+			if !isOnlyForgeFencedContent(string(raw)) {
+				return FileAction{}, fmt.Errorf("forge: existing %s contains custom content; merge notes into AGENTS.md or link %s -> %s manually", clean, filepath.Base(clean), spec.targetRel)
+			}
+		} else if !isManagedSkillDirOnly(clean) {
+			return FileAction{}, fmt.Errorf("forge: existing %s is not solely forge-managed; remove or link %s -> %s manually", clean, clean, spec.targetRel)
+		}
+		status = "updated"
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return FileAction{}, fmt.Errorf("forge: stat %s: %w", clean, err)
+	}
+
+	if dryRun {
+		return FileAction{Path: clean, Status: status}, nil
+	}
+	if status == "updated" {
+		// #nosec G304,G703 -- replacing verified Forge-only file/dir with symlink
+		//nolint:gosec // G304,G703: replacing verified Forge-only file/dir
+		if rmErr := os.RemoveAll(clean); rmErr != nil {
+			return FileAction{}, fmt.Errorf("forge: replace %s: %w", clean, rmErr)
+		}
+	}
+	// #nosec G301,G703 -- caller project directory
+	//nolint:gosec // G301,G703: caller project directory
+	if mkErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkErr != nil {
+		return FileAction{}, fmt.Errorf("forge: mkdir %s: %w", filepath.Dir(clean), mkErr)
+	}
+	if symErr := os.Symlink(spec.targetRel, clean); symErr != nil {
+		return FileAction{}, fmt.Errorf("forge: symlink %s -> %s: %w", clean, spec.targetRel, symErr)
+	}
+	return FileAction{Path: clean, Status: status}, nil
+}
+
+func removeCompatibilitySymlink(path string, spec symlinkSpec, dryRun bool) (*FileAction, error) {
+	clean := filepath.Clean(path)
+	info, err := os.Lstat(clean)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("forge: stat %s: %w", clean, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		gotTarget, rErr := os.Readlink(clean)
+		if rErr != nil {
+			return nil, fmt.Errorf("forge: readlink %s: %w", clean, rErr)
+		}
+		if filepath.ToSlash(filepath.Clean(gotTarget)) != spec.targetRel {
+			return nil, nil
+		}
+		if !dryRun {
+			// #nosec G304,G703 -- removing Forge compatibility symlink only
+			//nolint:gosec // G304,G703: removing Forge compatibility symlink
+			if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return nil, fmt.Errorf("forge: remove symlink %s: %w", clean, rmErr)
+			}
+			if !spec.isInstruction {
+				pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
+			}
+		}
+		return &FileAction{Path: clean, Status: "removed"}, nil
+	}
+
+	if spec.isInstruction {
+		return cleanupLegacyFencedFile(clean, dryRun)
+	}
+	if !isManagedSkillDirOnly(clean) {
+		return nil, nil
+	}
+	if !dryRun {
+		// #nosec G304,G703 -- removing legacy Forge-only skill dir
+		//nolint:gosec // G304,G703: removing legacy Forge-only skill dir
+		if rmErr := os.RemoveAll(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("forge: remove %s: %w", clean, rmErr)
+		}
+		pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
+	}
+	return &FileAction{Path: clean, Status: "removed"}, nil
+}
+
+func cleanupLegacyFencedFile(path string, dryRun bool) (*FileAction, error) {
+	clean := filepath.Clean(path)
+	info, err := os.Lstat(clean)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("forge: stat %s: %w", clean, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return nil, nil
+	}
+	// #nosec G304 -- caller project directory file path
+	//nolint:gosec // G304: caller project directory file path
+	raw, rErr := os.ReadFile(clean)
+	if rErr != nil {
+		return nil, fmt.Errorf("forge: read %s: %w", clean, rErr)
+	}
+	stripped, hadBlock := stripForgeFencedBlock(string(raw))
+	if !hadBlock {
+		return nil, nil
+	}
+	if strings.TrimSpace(stripped) == "" {
+		if !dryRun {
+			// #nosec G304,G703 -- caller project directory managed file cleanup
+			//nolint:gosec // G304,G703: caller project directory managed file cleanup
+			if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return nil, fmt.Errorf("forge: remove %s: %w", clean, rmErr)
+			}
+		}
+		return &FileAction{Path: clean, Status: "removed"}, nil
+	}
+	if !dryRun {
+		// #nosec G306,G703 -- markdown instructions readable by editors/CLI
+		//nolint:gosec // G306,G703: markdown instructions
+		if wErr := os.WriteFile(clean, []byte(stripped), 0o600); wErr != nil {
+			return nil, fmt.Errorf("forge: write %s: %w", clean, wErr)
+		}
+	}
+	return &FileAction{Path: clean, Status: "updated"}, nil
+}
+
+func isOnlyForgeFencedContent(raw string) bool {
+	stripped, hadBlock := stripForgeFencedBlock(raw)
+	return hadBlock && strings.TrimSpace(stripped) == ""
+}
+
+func stripForgeFencedBlock(raw string) (string, bool) {
+	startIdx := strings.Index(raw, beginMarker)
+	endIdx := strings.Index(raw, endMarker)
+	if startIdx < 0 || endIdx < startIdx {
+		return raw, false
+	}
+	before := strings.TrimRight(raw[:startIdx], "\n")
+	after := strings.TrimLeft(raw[endIdx+len(endMarker):], "\n")
+	switch {
+	case before != "" && after != "":
+		return before + "\n\n" + after + "\n", true
+	case before != "":
+		return before + "\n", true
+	case after != "":
+		return after, true
+	default:
+		return "", true
+	}
+}
+
+func isManagedSkillDirOnly(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "SKILL.md" || entries[0].IsDir() {
+		return false
+	}
+	// #nosec G304 -- caller project directory skill file path
+	//nolint:gosec // G304: caller project directory skill file path
+	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	return err == nil && strings.Contains(string(data), managedHeader)
+}
+
+func pruneEmptyDirHierarchy(dir string, depth int) {
+	cur := dir
+	for i := 0; i < depth; i++ {
+		if rmErr := os.Remove(cur); rmErr != nil {
+			return
+		}
+		cur = filepath.Dir(cur)
+	}
 }
 
 func extractFrontmatterField(md, field string) string {
@@ -803,13 +1124,17 @@ func sortedBoolKeys(m map[string]bool) []string {
 	return keys
 }
 
-func isValidTarget(t Target) bool {
-	switch t {
-	case TargetAgentsMD, TargetAntigravity, TargetClaude, TargetCursor, TargetZed:
-		return true
-	default:
-		return false
+func sortedSymlinkKeys(m map[string]symlinkSpec) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
+	sort.Strings(keys)
+	return keys
+}
+
+func isValidTarget(t Target) bool {
+	return t == TargetClaude
 }
 
 func isValidAddon(a Addon) bool {
