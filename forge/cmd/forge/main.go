@@ -118,7 +118,7 @@ func formatVersion(ver, rev, built string, info *debug.BuildInfo) string {
 func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
-	targetsFlag := fs.String("targets", "all", "Comma-separated AI targets (agents-md,antigravity,claude,cursor,zed,all)")
+	targetsFlag := fs.String("targets", "none", "Optional compatibility symlink targets over AGENTS.md/.agents (claude, all, or none)")
 	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (see 'forge list', or none)")
 	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (see 'forge list', all, or none)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
@@ -151,7 +151,7 @@ func runInit(args []string, stdout io.Writer) error {
 func runSync(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
-	targetsFlag := fs.String("targets", "", "Optional comma-separated targets (defaults to detected targets)")
+	targetsFlag := fs.String("targets", "", "Optional comma-separated compatibility targets (claude, all, or none; defaults to detected)")
 	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (overrides detected add-ons; pass 'none' to clear)")
 	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (overrides detected add-ons unless both flags are omitted; pass 'none' to clear)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
@@ -230,7 +230,8 @@ func runList(args []string, stdout io.Writer) error {
 	for i, t := range targets {
 		names[i] = string(t)
 	}
-	_, _ = fmt.Fprintf(stdout, "Targets: %s\n", strings.Join(names, ", "))
+	_, _ = fmt.Fprintln(stdout, "Baseline: AGENTS.md, .agents/skills/ (always installed)")
+	_, _ = fmt.Fprintf(stdout, "Targets:  %s (optional compatibility symlinks)\n", strings.Join(names, ", "))
 	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)")
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {

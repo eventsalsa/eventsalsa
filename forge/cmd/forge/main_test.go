@@ -22,7 +22,8 @@ func TestCLI_InitSyncList(t *testing.T) {
 	if err := run([]string{"list"}, &listOut); err != nil {
 		t.Fatalf("forge list: %v", err)
 	}
-	if !strings.Contains(listOut.String(), "zed") ||
+	if !strings.Contains(listOut.String(), "claude") ||
+		!strings.Contains(listOut.String(), "AGENTS.md") ||
 		!strings.Contains(listOut.String(), "eventsalsa-domain") ||
 		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
 		!strings.Contains(listOut.String(), "ai-factory") ||
@@ -35,10 +36,10 @@ func TestCLI_InitSyncList(t *testing.T) {
 
 	tmp := t.TempDir()
 	var initOut bytes.Buffer
-	if err := run([]string{"init", "-dir", tmp, "-targets", "zed,agents-md"}, &initOut); err != nil {
+	if err := run([]string{"init", "-dir", tmp}, &initOut); err != nil {
 		t.Fatalf("forge init: %v", err)
 	}
-	if !strings.Contains(initOut.String(), "created") {
+	if !strings.Contains(initOut.String(), "created") || !strings.Contains(initOut.String(), "AGENTS.md") {
 		t.Fatalf("expected created actions in init output:\n%s", initOut.String())
 	}
 
@@ -74,11 +75,14 @@ func TestCLI_InitSyncList(t *testing.T) {
 	// Verify optional -addons lifecycle across init -> sync -> sync -addons none.
 	addonDir := t.TempDir()
 	var addonInitOut bytes.Buffer
-	if err := run([]string{"init", "-dir", addonDir, "-targets", "zed,antigravity", "-addons", "proto-buf,testcontainers"}, &addonInitOut); err != nil {
+	if err := run([]string{"init", "-dir", addonDir, "-targets", "claude", "-addons", "proto-buf,testcontainers"}, &addonInitOut); err != nil {
 		t.Fatalf("forge init -addons: %v", err)
 	}
 	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") {
 		t.Fatalf("expected proto-buf skill write in init output:\n%s", addonInitOut.String())
+	}
+	if target, lErr := os.Readlink(filepath.Join(addonDir, "CLAUDE.md")); lErr != nil || target != "AGENTS.md" {
+		t.Fatalf("expected CLAUDE.md -> AGENTS.md symlink, got %q (err=%v)", target, lErr)
 	}
 
 	var addonSyncOut bytes.Buffer
@@ -101,7 +105,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	packDir := t.TempDir()
 	var packInitOut bytes.Buffer
 	if err := run([]string{
-		"init", "-dir", packDir, "-targets", "zed,antigravity",
+		"init", "-dir", packDir, "-targets", "claude",
 		"-packs", "cqrs-postgres", "-addons", "openapi-ogen",
 	}, &packInitOut); err != nil {
 		t.Fatalf("forge init -packs: %v", err)
@@ -151,7 +155,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}
 	noneInitDir := t.TempDir()
 	var noneInitOut bytes.Buffer
-	if err := run([]string{"init", "-dir", noneInitDir, "-targets", "zed", "-packs", "none"}, &noneInitOut); err != nil {
+	if err := run([]string{"init", "-dir", noneInitDir, "-packs", "none"}, &noneInitOut); err != nil {
 		t.Fatalf("forge init -packs none: %v", err)
 	}
 }
@@ -280,8 +284,13 @@ func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
 		{},
 		{"unknown-cmd"},
 		{"init", "-targets", "bogus"},
+		{"init", "-targets", "zed"},
+		{"init", "-targets", "antigravity"},
+		{"init", "-targets", "cursor"},
+		{"init", "-targets", "agents-md"},
 		{"init", "-addons", "bogus"},
 		{"sync", "-targets", "bogus"},
+		{"sync", "-targets", "zed"},
 		{"check-events", "-discovery", "bogus"},
 		{"check-events", "-discovery", ""},
 		{"check-events", "-dir", filepath.Join(t.TempDir(), "missing")},
