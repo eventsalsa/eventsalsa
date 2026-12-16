@@ -921,51 +921,68 @@ func TestLeaderFailover_AdvisoryLock_UncleanCrash(t *testing.T) {
 
 	options := append(defaultConsumerOptions(), consumerpkg.WithLeaderStrategy(consumerpkg.LeaderStrategyAdvisory))
 
-	// Start consumer-1 (becomes leader)
+	// Start consumer-1 first so it acquires the advisory lock and both initial assignments deterministically.
 	consumer1 := startTestConsumer(t, "consumer-1", []*testProjection{
 		newTestProjection("projection-1", "consumer-1", nil),
+		newTestProjection("projection-2", "consumer-1", nil),
 	}, options...)
 
-	// Start consumer-2 (standby)
-	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
-		newTestProjection("projection-1", "consumer-2", nil),
-	}, options...)
-
-	// Wait for consumer-1 to be registered as leader
 	waitForErr(t, defaultWaitTimeout, func() error {
+		if !consumer1.daemon.IsLeader() {
+			return fmt.Errorf("consumer-1 is not leader yet")
+		}
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[consumer1.daemon.ID()] != 1 {
-			return fmt.Errorf("consumer-1 assignments=%v want 1", counts)
+		if counts[consumer1.daemon.ID()] != 2 || len(counts) != 1 {
+			return fmt.Errorf("consumer-1 assignments=%v want 2", counts)
 		}
 		return nil
 	})
 
-	// Retrieve the pg backend PID holding the advisory lock
+	// Retrieve the pg backend PID holding consumer-1's advisory lock before starting standby.
 	var pid int
-	err := controlDB.QueryRow(context.Background(), `
-		SELECT pid FROM pg_locks 
-		WHERE locktype = 'advisory' 
-		  AND classid = 1685110 AND objid = 407961287
-		LIMIT 1
-	`).Scan(&pid)
-	if err != nil {
-		t.Fatalf("failed to query advisory lock pid: %v", err)
-	}
+	waitForErr(t, defaultWaitTimeout, func() error {
+		return controlDB.QueryRow(context.Background(), `
+			SELECT pid FROM pg_locks
+			WHERE locktype = 'advisory'
+			  AND ((classid::bigint << 32) | objid::bigint) = $1
+			LIMIT 1
+		`, consumerpostgres.LeaderLockKey).Scan(&pid)
+	})
 
-	// Terminate the database session of consumer-1's leader connection (unclean crash)
-	_, err = controlDB.Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid)
+	// Start consumer-2 (standby) and confirm balanced 1/1 assignments while consumer-1 remains leader.
+	consumer2 := startTestConsumer(t, "consumer-2", []*testProjection{
+		newTestProjection("projection-1", "consumer-2", nil),
+		newTestProjection("projection-2", "consumer-2", nil),
+	}, options...)
+
+	waitForErr(t, defaultWaitTimeout, func() error {
+		if !consumer1.daemon.IsLeader() || consumer2.daemon.IsLeader() {
+			return fmt.Errorf("leaders=(%v, %v), want (true, false)", consumer1.daemon.IsLeader(), consumer2.daemon.IsLeader())
+		}
+		counts := assignedProjectionCounts(getAssignments(t, controlDB))
+		if counts[consumer1.daemon.ID()] != 1 || counts[consumer2.daemon.ID()] != 1 || len(counts) != 2 {
+			return fmt.Errorf("pre-crash assignments=%v want [1, 1]", counts)
+		}
+		return nil
+	})
+
+	// Terminate the database session of consumer-1's leader connection (unclean crash).
+	_, err := controlDB.Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid)
 	if err != nil {
 		t.Fatalf("failed to terminate leader backend session: %v", err)
 	}
 
-	// Cancel consumer1's context to simulate the process dying
+	// Cancel consumer1's context to simulate the process dying.
 	consumer1.cancel()
 
-	// Verify consumer-2 takes over leadership and assignments
+	// Verify consumer-2 takes over leadership and both assignments.
 	waitForErr(t, defaultWaitTimeout, func() error {
+		if !consumer2.daemon.IsLeader() {
+			return fmt.Errorf("consumer-2 is not leader yet")
+		}
 		counts := assignedProjectionCounts(getAssignments(t, controlDB))
-		if counts[consumer2.daemon.ID()] != 1 || len(counts) != 1 {
-			return fmt.Errorf("post-crash assignments=%v want consumer-2 => 1", counts)
+		if counts[consumer2.daemon.ID()] != 2 || len(counts) != 1 {
+			return fmt.Errorf("post-crash assignments=%v want consumer-2 => 2", counts)
 		}
 		return nil
 	})
