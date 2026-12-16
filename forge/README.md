@@ -19,7 +19,7 @@ Verify the archive against the release `checksums.txt`, extract the binary (`for
 
 ```bash
 # Example (Linux amd64 — replace version and OS/arch as needed; use `shasum -a 256 -c -` on macOS)
-VERSION="0.0.3"
+VERSION="0.0.4"
 ARCHIVE="forge_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/checksums.txt"
@@ -33,7 +33,7 @@ forge --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/forge`):
 
 ```bash
-VERSION="0.0.3"
+VERSION="0.0.4"
 DEB="forge_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/checksums.txt"
@@ -45,7 +45,7 @@ forge --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.3"
+$Version = "0.0.4"
 $Archive = "forge_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/checksums.txt" -OutFile checksums.txt
@@ -93,9 +93,9 @@ forge check-events -dir . -against main -discovery eventmap-gen
 
 Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, and Event-Sourced vs. State-Based selection criteria. The unified core skill (`eventsalsa-ddd`) presents one opinionated **Tactical Definition -> Implementation Interpretation** blueprint covering `.choreo` specifications, pure `Decider` domains (`spectest`), CQRS pipelines, reactive policies/ACLs, and `choreo/trace` verification. Stack-specific runtime guides and the independent Oracle verification stage come from opt-in add-ons or `-packs ai-factory`:
 
-- **Curated Pack (`-packs ai-factory`):** `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
+- **Curated Pack (`-packs ai-factory`):** `consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
-  - **Runtime & Verification:** `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
+  - **AI Factory Workflow & Stack (`ai-factory`):** `factory`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
   - **Standalone (outside `ai-factory`):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
 
 ## Enforced Event Schema Rules (`forge check-events`)

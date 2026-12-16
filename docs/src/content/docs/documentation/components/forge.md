@@ -8,7 +8,7 @@ AI coding assistants work far better when a codebase gives them concrete archite
 `eventsalsa.dev/forge` gives both human teams and AI agents a **three-layer architecture kit** for Go services—paired with `go-arch-lint` Clean Architecture enforcement and a pure-stdlib AST domain event schema checker (`forge check-events`) in local tests and CI:
 
 - **Universal `.agents` + `AGENTS.md` Base (`forge init`):** Installs Clean Architecture and tactical CQRS rules in **`AGENTS.md`** plus the unified core skill (`eventsalsa-ddd`) in **`.agents/skills/`** for modern coding agents (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.). Pass `-targets claude` when you also need Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`).
-- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 13 focused skills (`postgres`, `event-sourcing`, `consumer`, `watermill`, `oracle`, `storming`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
+- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 14 focused skills (`factory`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `oracle`, `storming`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
 - **Single-flag `-packs`:** Bootstrap the opinionated full-stack AI Factory in one command (`-packs ai-factory`, bundling Event Sourcing, PostgreSQL, Consumer, Watermill, Protobuf, `go-arch-lint`, CI, and independent Oracle verification), optionally layering standalone `-addons` on top.
 - **Boundary & event gates (`go-arch-lint check` & `forge check-events`):** Enforce per-context Clean Architecture import boundaries via `.go-arch-lint.yml`, automatically discover `eventmap-gen`-backed or conventional domain events (`-discovery auto|eventmap-gen`), guard committed `events/v1`..`vN` structs against breaking changes (`EVENT001`–`EVENT004`), and enforce parity with `.choreo` event declarations (`EVENT005`).
 
@@ -61,7 +61,7 @@ Verify the download against `checksums.txt`, ensure the extracted binary is exec
 
 ```bash
 # Example for Linux amd64 (use `shasum -a 256 -c -` on macOS and replace OS/arch as needed)
-VERSION="0.0.3"
+VERSION="0.0.4"
 ARCHIVE="forge_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/checksums.txt"
@@ -75,7 +75,7 @@ forge --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/forge`):
 
 ```bash
-VERSION="0.0.3"
+VERSION="0.0.4"
 DEB="forge_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${VERSION}/checksums.txt"
@@ -87,7 +87,7 @@ forge --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.3"
+$Version = "0.0.4"
 $Archive = "forge_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/forge/v${Version}/checksums.txt" -OutFile checksums.txt
@@ -121,10 +121,11 @@ Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
 Skills (1):
   - eventsalsa-ddd           Opinionated interpretation of Tactical Design (.choreo specs and domain briefs) into Go domains (Decider, policies, spectest), CQRS buses, Event-Sourced or State-Based persistence, and choreo/trace verification.
 Packs (1, opt-in via -packs):
-  - ai-factory               Opinionated spec-driven DDD AI Factory (Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, oracle, CI) [consumer, event-sourcing, github-ci, go-arch-lint, oracle, postgres, proto-buf, testcontainers, watermill]
-Add-ons (13, opt-in via -addons):
+  - ai-factory               Opinionated spec-driven DDD AI Factory (factory workflow, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI) [consumer, event-sourcing, factory, github-ci, go-arch-lint, oracle, postgres, proto-buf, testcontainers, watermill]
+Add-ons (14, opt-in via -addons):
   - consumer                 Implement async read-model Projectors and reactive side-effect/policy Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
   - event-sourcing           Model immutable event streams with eventsalsa/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
+  - factory                  Run an architect-led AI Factory workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo specs first before dispatching isolated build and clean-room Oracle stages.
   - fx                       Compose Eventsalsa composition root modules with Uber fx while keeping delivery endpoints separate and runtime bindings overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
   - go-arch-lint             Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Context isolation across single-service or monorepo Go layouts.
@@ -181,8 +182,8 @@ Always installed regardless of `-packs` or `-addons`, keeping universal tactical
 
 | Artifact | Focus |
 | :--- | :--- |
-| `rules/eventsalsa.md` | Dependency Rule (domain pure + tiny optional Shared Kernel, adapters depend inward, cross-context contracts via ACLs), Composition Root (`bootstrap` wires buses/daemons without owning delivery endpoints), test-only `choreo`, tactical CQRS write/read split, single-command/single-aggregate atomicity, middleware pipeline & framework sentinel classification (`ErrEmptyTargetID`, `ErrConcurrencyConflict`), projection SQL migrations, Event-Sourced vs. State-Based criteria, and baseline gates (`go-arch-lint check`, `forge check-events`) |
-| `eventsalsa-ddd` | **Unified Tactical Definition -> Go Runtime Interpretation:** `.choreo` tactical grammar (`context`, `aggregate`, `command`, `event`, `policy` directly on events, `projection`, `rejects`, `scenario`) + Domain Brief -> functional `Decider[S, E]` (`FromEventRepository` or `FromStateRepository`) + pure policy functions + deterministic `spectest` (1:1 traceability per Domain Brief rule/invariant), `command.Bus` / `query.Execute[R]`, middleware pipeline order (`Observability -> optional inner/tracing -> Retry -> optional Tx`), `ErrEmptyTargetID`/`ErrConcurrencyConflict` handling, causation propagation, async policy execution (`consumer.Reactor` default in ES vs. SQL outbox/broker routes), and test-only `choreo/trace` conformance (`WithFlowKey`, `WithTraceState`, `WithPolicyName`, `WithReactorAsRelay`) |
+| `rules/eventsalsa.md` | Dependency Rule (domain pure + tiny optional Shared Kernel, adapters depend inward, cross-context contracts via ACLs), Composition Root (`bootstrap` wires buses/daemons without owning delivery endpoints), test-only `choreo`, tactical CQRS write/read split, single-command/single-aggregate atomicity, middleware pipeline order, Event-Sourced vs. State-Based criteria, and baseline gates (`go-arch-lint check`, `forge check-events`) |
+| `eventsalsa-ddd` | **Unified Tactical Definition -> Go Runtime Interpretation:** `.choreo` tactical grammar (`context`, `aggregate`, `command`, `event`, `policy` directly on events, `projection`, `rejects`, `scenario`) + Domain Brief -> functional `Decider[S, E]` (`FromEventRepository` or `FromStateRepository`) + pure policy functions + deterministic `spectest` (1:1 traceability per Domain Brief rule/invariant), `command.Bus` / `query.Execute[R]`, middleware pipeline order, causation propagation, async policy execution (`consumer.Reactor` default in ES vs. SQL outbox/broker routes), and test-only `choreo/trace` conformance (`WithFlowKey`, `WithTraceState`, `WithPolicyName`, `WithReactorAsRelay`) |
 
 ## Spec-to-live-trace workflow (`with-event-sourcing`)
 
@@ -510,7 +511,7 @@ choreo check -diff diff.json -fail-on-removed-contracts
 | `bootstrap` (`bootstrap/**`) | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (`pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
 | `entrypoints` (`cmd/**`) | `bootstrap`, `transport`, `*/public` | Lifecycle/runtime flags |
 
-Note that `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integration_test/`) from production dependency checks so test packages freely import `bootstrap`, `transport`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go`. Run `go-arch-lint` `v1.19.3+` on Go `1.27+` toolchains and declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` whenever `<ctx>/domain` imports versioned subpackages such as `events/v1`.
+Note that `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integration_test/`) from production dependency checks so test packages freely import `bootstrap`, `transport`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go`. Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` whenever `<ctx>/domain` imports versioned subpackages such as `events/v1`.
 
 ```yaml
 # .go-arch-lint.yml (excerpt — include self-dependency when domain imports events/v1 subpackages)
@@ -672,19 +673,20 @@ Do not combine `-packs` with `-addons none` in the same invocation (for example 
 Start with the baseline (`eventsalsa-ddd` + `AGENTS.md`), compose explicit `-addons` for simpler relational services, or enable the opinionated `-packs ai-factory` bundle (and layer extra standalone `-addons` such as `-addons fx,openapi-ogen` when needed):
 
 - **Base only (no flags):** Core Tactical Design -> Go Runtime Interpretation (`eventsalsa-ddd` + `AGENTS.md`: `.choreo` specs, `Decider` + `FromEventRepository` / `FromStateRepository`, `spectest`, `cqrs/command`, `cqrs/query`, `choreo/trace`).
-- **`-packs ai-factory`:** Opinionated spec-driven DDD AI Factory bundling 9 stack & verification add-ons (`consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill`).
-- **Standalone (`-addons ...`):** Opt in explicitly to `fx`, `openapi-ogen`, `pr-workflows`, and `storming` (intentionally excluded from `ai-factory` unless requested), or pick any subset of the 13 add-ons directly with `-packs none -addons ...`.
+- **`-packs ai-factory`:** Opinionated spec-driven DDD AI Factory bundling 10 workflow, stack & verification add-ons (`consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill`).
+- **Standalone (`-addons ...`):** Opt in explicitly to `fx`, `openapi-ogen`, `pr-workflows`, and `storming` (intentionally excluded from `ai-factory` unless requested), or pick any subset of the 14 add-ons directly with `-packs none -addons ...`.
 
 ### Curated packs (`-packs`)
 
 | Pack ID | Included Add-Ons | Target Architecture |
 | :--- | :--- | :--- |
-| `ai-factory` | `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill` | Opinionated spec-driven DDD AI Factory with Event Sourcing, Postgres, consumer, Watermill, Protobuf, `go-arch-lint`, CI gates, and built-in `oracle` verification |
+| `ai-factory` | `consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `postgres`, `proto-buf`, `testcontainers`, `watermill` | Opinionated spec-driven DDD AI Factory with `factory` role workflow, Event Sourcing, Postgres, consumer, Watermill, Protobuf, `go-arch-lint`, CI gates, and built-in `oracle` verification |
 
-### All 13 opt-in add-ons (`-addons`)
+### All 14 opt-in add-ons (`-addons`)
 
 | Add-On ID | Installed Skill | Focus & Key Guardrails |
 | :--- | :--- | :--- |
+| `factory` | `eventsalsa-factory` | Built into `ai-factory`: architect-led operational workflow enforcing Step-1 `.choreo` spec negotiation/freeze (including `.choreo diff` on modifications/eliminations), sequential Domain -> Integration role stages, and isolated Clean-Room Oracle verification |
 | `postgres` | `eventsalsa-postgres` | [CQRS Persistence](../cqrs/persistence/): narrow `InTx`/`InReadTx` vs `MustTxMiddleware`, `StateRepository[S]` version OCC, inline `cqrspostgres.Projection` idempotency (`WHERE version < $N`), pre-`InTx` `EventCodec.Encode` pool wiring, and PgBouncer execution modes / `LISTEN` rules |
 | `event-sourcing` | `eventsalsa-event-sourcing` | [Store](../store/) & [Snapshot](../snapshot/): OCC (`NoStream`, `Exact`, `Any`), numeric `global_position` partitioning (`stream_heads` unpartitioned), directory-versioned `events/vN` + `eventmap-gen` (omit `-module`), self-contained domain events, `forge check-events`, savepoint snapshot saves, and avoiding unbatched `DELETE FROM snapshots` |
 | `consumer` | `eventsalsa-consumer` | [Consumer](../consumer/): `TxProjection` / `DetachedProjection` (`WithStartFromBeginning`) vs `Reactor` (direct same-BC policy executor via `WithPolicyName` or transparent relay via `WithReactorAsRelay`, `WithStartFromHead`, `WaitReady`), `eventsalsa.dev/consumer/failure` + DLQ (`WithMaxRetries`, `WithPoisonHandler`), `With*Table` options, `pgxpool` headroom, PgBouncer leases, and `idle_in_transaction_session_timeout` |
