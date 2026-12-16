@@ -173,6 +173,20 @@ func NewBus(opts ...BusOption) (*Bus, error) {
 	}, nil
 }
 
+type classifyStateKey struct{}
+
+type classifyState struct {
+	ran bool
+}
+
+func classifyStateFromContext(ctx context.Context) (*classifyState, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	st, ok := ctx.Value(classifyStateKey{}).(*classifyState)
+	return st, ok && st != nil
+}
+
 // Register binds a handler for concrete command type C onto bus with optional
 // command-specific middlewares. Returns cqrs.ErrInvalidMessageType if C is an interface
 // type and cqrs.ErrDuplicateHandler if C is already registered.
@@ -194,7 +208,18 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 		if !ok {
 			return fmt.Errorf("command: unexpected type %T", raw)
 		}
-		return h.Handle(ctx, cmd)
+		st, hasState := classifyStateFromContext(ctx)
+		if hasState {
+			st.ran = false
+		}
+		handleErr := h.Handle(ctx, cmd)
+		if handleErr == nil {
+			return nil
+		}
+		if hasState {
+			st.ran = true
+		}
+		return bus.classifyError(handleErr)
 	}))
 
 	bus.mu.Lock()
@@ -237,12 +262,18 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 		return ctxErr
 	}
 
-	err := handler(ctx, cmd)
+	var st classifyState
+	dispatchCtx := context.WithValue(ctx, classifyStateKey{}, &st)
+
+	err := handler(dispatchCtx, cmd)
 	if err == nil {
 		return nil
 	}
 
-	classified := b.classifyError(err)
+	classified := err
+	if !st.ran {
+		classified = b.classifyError(err)
+	}
 	switch b.policy {
 	case policyPassthrough:
 		b.notifyRejected(ctx, cmd, classified)
@@ -264,6 +295,9 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 }
 
 func (b *Bus) classifyError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if b.classifier != nil {
 		if mapped := b.classifier(err); mapped != nil {
 			return mapped
