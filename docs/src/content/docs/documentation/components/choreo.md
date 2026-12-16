@@ -92,7 +92,7 @@ Verify the download against `checksums.txt`, mark the extracted binary executabl
 
 ```bash
 # Example for Linux amd64 (use `shasum -a 256 -c -` on macOS and replace OS/arch as needed)
-VERSION="0.0.7"
+VERSION="0.0.8"
 ARCHIVE="choreo_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
@@ -106,7 +106,7 @@ choreo --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/choreo`):
 
 ```bash
-VERSION="0.0.7"
+VERSION="0.0.8"
 DEB="choreo_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
@@ -118,7 +118,7 @@ choreo --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.7"
+$Version = "0.0.8"
 $Archive = "choreo_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/checksums.txt" -OutFile checksums.txt

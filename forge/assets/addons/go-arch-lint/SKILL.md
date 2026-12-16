@@ -7,7 +7,7 @@ description: Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Con
 
 # Clean Architecture Verification (`go-arch-lint`)
 
-Enforce the Clean Architecture Dependency Rule and DDD Bounded Context isolation via `.go-arch-lint.yml` (`version: 3`, setting `workdir` to the Go module source root in monorepos).
+Enforce the Clean Architecture Dependency Rule and DDD Bounded Context isolation via `.go-arch-lint.yml` (`version: 3`, setting `workdir` to the Go module source root in monorepos and running `go-arch-lint` `v1.19.3+` on Go `1.27+` toolchains—never disable `allow.deepScan: false` to work around stale binaries). When a service module lives inside a subdirectory without a root `go.mod` (e.g., `services/api`), run `go-arch-lint check` inside that module directory (`--project-path ./services/api` or `env -C services/api`) with one canonical `.go-arch-lint.yml` rather than maintaining duplicate configs.
 
 ## Dependency Rules
 
@@ -26,7 +26,7 @@ Note: `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integra
 
 ## Example Configuration
 
-Omit zero-dependency `<ctx>/domain` components from `deps:` when they use only stdlib (under `allow.depOnAnyVendor: false`, omitted components cannot import project packages or vendors; if using a tiny `shared` kernel, add `<ctx>/domain: { mayDependOn: [shared] }`). Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+Always declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1` (under `allow.depOnAnyVendor: false`, omitting `<ctx>/domain` from `deps:` blocks intra-component subpackage imports too; omit a domain component from `deps:` only when it is a flat single package or add `shared` to `mayDependOn` if using a tiny shared kernel). Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
 
 ```yaml
 version: 3
@@ -47,6 +47,10 @@ components:
   entrypoints:     { in: cmd/** }
 
 deps:
+  ordering/domain:
+    mayDependOn: [ordering/domain]
+  payments/domain:
+    mayDependOn: [payments/domain]
   ordering/public:
     anyVendorDeps: true # narrow with vendors: + canUse: in strict repos
   payments/public:

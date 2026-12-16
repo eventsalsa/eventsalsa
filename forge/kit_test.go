@@ -647,4 +647,23 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 			t.Errorf("%s should describe domain policy coordination", doc.label)
 		}
 	}
+
+	if !strings.Contains(dddSkill, "ErrEmptyTargetID") || !strings.Contains(dddSkill, "ErrConcurrencyConflict") {
+		t.Error("eventsalsa-ddd should document classifying ErrEmptyTargetID and ErrConcurrencyConflict")
+	}
+
+	addons, err := forge.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+	var archAddon string
+	for _, a := range addons {
+		if a.ID == forge.AddonGoArchLint {
+			archAddon = a.Content
+			break
+		}
+	}
+	if !strings.Contains(archAddon, "mayDependOn: [ordering/domain]") {
+		t.Error("go-arch-lint add-on example should declare self-dependency for domain subpackages (e.g., events/v1)")
+	}
 }
