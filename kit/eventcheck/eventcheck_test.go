@@ -1,0 +1,1456 @@
+package eventcheck_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"eventsalsa.dev/kit/eventcheck"
+)
+
+func TestCheckDir_WithEventSourcingExamplePasses(t *testing.T) {
+	t.Parallel()
+
+	exampleDir := filepath.Join("..", "..", "choreo", "examples", "with-event-sourcing")
+	violations, err := eventcheck.CheckDir(exampleDir)
+	if err != nil {
+		t.Fatalf("CheckDir(with-event-sourcing): %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations in with-event-sourcing, got %+v", violations)
+	}
+}
+
+func TestCheck_SingleEventsDirTestdataPasses(t *testing.T) {
+	t.Parallel()
+
+	eventsDir := filepath.Join("..", "..", "store", "eventmap", "testdata", "events")
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: eventsDir})
+	if err != nil {
+		t.Fatalf("Check(testdata/events): %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations on testdata/events, got %+v", violations)
+	}
+}
+
+func TestCheck_DetectsAllBreakingRulesAgainstFilesystem(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	head := t.TempDir()
+
+	// Baseline events across ordering (v1 + flat default v1) and billing (v1).
+	writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, base, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	CustomerID string `+"`json:\"customer_id\"`"+`
+}
+`)
+	// EVENT003: "total_cents" int64 -> string (incompatible), "currency" alias string -> int64 (incompatible),
+	//           "scale" int64 -> int32 (narrowing), "price" float64 -> int64 (incompatible),
+	//           "nullable" *string -> string (pointer narrowing), "str_num" toggled json:",string".
+	// EVENT004: "item_count" int32 -> int64 (compatible mutation on committed v1), "note" omitempty removed,
+	//           "legacy_flag" omitzero removed, added "coupon_code" field on committed v1.
+	// Note: OccurredAt changing import alias (tm.Time -> time.Time) must NOT trigger a violation.
+	writeTestFile(t, base, "internal/ordering/domain/events/v1/order_placed.go", `package v1
+import tm "time"
+type Currency string
+type OrderPlaced struct {
+	CustomerID string   `+"`json:\"customer_id\"`"+`
+	TotalCents int64    `+"`json:\"total_cents\"`"+`
+	ItemCount  int32    `+"`json:\"item_count\"`"+`
+	Currency   Currency `+"`json:\"currency\"`"+`
+	Scale      int64    `+"`json:\"scale\"`"+`
+	Price      float64  `+"`json:\"price\"`"+`
+	Nullable   *string  `+"`json:\"nullable\"`"+`
+	StrNum     int64    `+"`json:\"str_num\"`"+`
+	Note       string   `+"`json:\"note,omitempty\"`"+`
+	LegacyFlag bool     `+"`json:\"legacy_flag,omitzero\"`"+`
+	OccurredAt tm.Time  `+"`json:\"occurred_at\"`"+`
+	DashKey    string   `+"`json:\"-,\"`"+`
+	Internal   string   `+"`json:\"-\"`"+`
+	Untagged   string
+}
+`)
+	writeTestFile(t, base, "internal/ordering/domain/events/order_legacy.go", `package events
+type OrderLegacy struct {
+	Reason string `+"`json:\"reason\"`"+`
+}
+`)
+
+	// Head introduces violations EVENT001-EVENT004 plus clean v2 evolution and new v1 event.
+	writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, head, "internal/ordering/domain/events/v1/order_placed.go", `package v1
+import "time"
+type Currency int64
+type OrderPlaced struct {
+	CustomerID string    `+"`json:\"buyer_id\"`"+`
+	TotalCents string    `+"`json:\"total_cents\"`"+`
+	ItemCount  int64     `+"`json:\"item_count\"`"+`
+	Currency   Currency  `+"`json:\"currency\"`"+`
+	Scale      int32     `+"`json:\"scale\"`"+`
+	Price      int64     `+"`json:\"price\"`"+`
+	Nullable   string    `+"`json:\"nullable\"`"+`
+	StrNum     int64     `+"`json:\"str_num,string\"`"+`
+	Note       string    `+"`json:\"note\"`"+`
+	LegacyFlag bool      `+"`json:\"legacy_flag\"`"+`
+	OccurredAt time.Time `+"`json:\"occurred_at\"`"+`
+	DashKey    string    `+"`json:\"-,\"`"+`
+	CouponCode string    `+"`json:\"coupon_code\"`"+`
+	Secret     string    `+"`json:\"-\"`"+`
+}
+`)
+	// Clean v2 addition and brand-new v1 event should produce zero violations.
+	writeTestFile(t, head, "internal/ordering/domain/events/v2/order_placed.go", `package v2
+type OrderPlaced struct {
+	CustomerID string `+"`json:\"customer_id\"`"+`
+	TotalCents int64  `+"`json:\"total_cents\"`"+`
+	CouponCode string `+"`json:\"coupon_code\"`"+`
+}
+`)
+	writeTestFile(t, head, "internal/ordering/domain/events/v1/order_refunded.go", `package v1
+type OrderRefunded struct {
+	AmountCents int64 `+"`json:\"amount_cents\"`"+`
+}
+`)
+	writeTestFile(t, head, "internal/ordering/domain/events/v1/order_placed_test.go", `package v1
+type HelperTestOnly struct {
+	Debug string
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     head,
+		Against: base,
+	})
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+
+	counts := make(map[string]int)
+	for i := range violations {
+		counts[violations[i].Code]++
+		if violations[i].Event == "OrderPlaced" && violations[i].Version == 2 {
+			t.Errorf("unexpected violation on new v2.OrderPlaced: %+v", violations[i])
+		}
+		if violations[i].Event == "OrderRefunded" {
+			t.Errorf("unexpected violation on brand-new OrderRefunded: %+v", violations[i])
+		}
+		if violations[i].Field == "occurred_at" {
+			t.Errorf("import alias resolution failed for occurred_at: %+v", violations[i])
+		}
+		if violations[i].Field == "Secret" || violations[i].Field == "Internal" {
+			t.Errorf("json:\"-\" field should be ignored: %+v", violations[i])
+		}
+	}
+
+	for _, wantCode := range []string{
+		eventcheck.CodeEventDeleted,
+		eventcheck.CodeFieldRemoved,
+		eventcheck.CodeTypeChange,
+		eventcheck.CodeVersionMutated,
+	} {
+		if counts[wantCode] == 0 {
+			t.Errorf("expected at least one %s violation, got %+v", wantCode, violations)
+		}
+	}
+	if counts[eventcheck.CodeEventDeleted] != 2 {
+		t.Errorf("expected 2 EVENT001 violations (OrderCreated + OrderLegacy), got %d (%+v)", counts[eventcheck.CodeEventDeleted], violations)
+	}
+	if counts[eventcheck.CodeFieldRemoved] != 2 {
+		t.Errorf("expected 2 EVENT002 violations (customer_id + Untagged), got %d (%+v)", counts[eventcheck.CodeFieldRemoved], violations)
+	}
+	if counts[eventcheck.CodeTypeChange] != 6 {
+		t.Errorf("expected 6 EVENT003 violations (total_cents, currency, scale, price, nullable, str_num), got %d (%+v)", counts[eventcheck.CodeTypeChange], violations)
+	}
+}
+
+func TestCheck_CleanEvolutionAndEquivalencesPass(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	head := t.TempDir()
+
+	writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, base, "internal/billing/domain/events/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	Raw      []byte      `+"`json:\"raw\"`"+`
+	Payload  interface{} `+"`json:\"payload\"`"+`
+	Letter   rune        `+"`json:\"letter\"`"+`
+}
+`)
+
+	writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, head, "internal/billing/domain/events/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	Raw     []uint8 `+"`json:\"raw\"`"+`
+	Payload any     `+"`json:\"payload\"`"+`
+	Letter  int32   `+"`json:\"letter\"`"+`
+}
+`)
+	writeTestFile(t, head, "internal/billing/domain/events/v2/invoice_issued.go", `package v2
+type InvoiceIssued struct {
+	Raw     []byte `+"`json:\"raw\"`"+`
+	Payload any    `+"`json:\"payload\"`"+`
+	TaxID   string `+"`json:\"tax_id\"`"+`
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     head,
+		Against: base,
+	})
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations for equivalent v1 + new v2, got %+v", violations)
+	}
+}
+
+func TestCheck_GitBaselines(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	svcSub := filepath.Join("services", "orders")
+	orderPlacedRel := filepath.Join(svcSub, "internal", "ordering", "domain", "events", "v1", "order_placed.go")
+	writeTestFile(t, repo, filepath.Join(svcSub, "go.mod"), "module example.com/orders\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, orderPlacedRel, `package v1
+type OrderPlaced struct {
+	OrderID    string `+"`json:\"order_id\"`"+`
+	TotalCents int64  `+"`json:\"total_cents\"`"+`
+}
+`)
+	gitCommit(t, repo, "feat: initial v1 order event")
+	gitExec(t, repo, "tag", "v1.0.0")
+
+	// Branch off main and introduce a breaking change in v1 plus a clean service addition.
+	gitExec(t, repo, "checkout", "-b", "feat/breaking")
+	writeTestFile(t, repo, orderPlacedRel, `package v1
+type OrderPlaced struct {
+	OrderID    string `+"`json:\"order_id\"`"+`
+	TotalCents string `+"`json:\"total_cents\"`"+`
+	Extra      string `+"`json:\"extra\"`"+`
+}
+`)
+	gitCommit(t, repo, "feat: mutate v1 order placed")
+
+	svcDir := filepath.Join(repo, svcSub)
+	statusBefore := string(gitExec(t, repo, "status", "--porcelain"))
+
+	for _, against := range []string{
+		"main",
+		"HEAD~1",
+		filepath.Join(repo, ".git") + "#branch=main",
+		filepath.Join(repo, ".git") + "#ref=HEAD~1",
+		filepath.Join(repo, ".git") + "#tag=v1.0.0",
+		filepath.Join(repo, ".git") + "#branch=main,subdir=services/orders",
+	} {
+		violations, err := eventcheck.Check(eventcheck.Options{
+			Dir:     svcDir,
+			Against: against,
+		})
+		if err != nil {
+			t.Fatalf("Check(%q) error: %v", against, err)
+		}
+		if len(violations) != 2 {
+			t.Fatalf("Check(%q) expected 2 violations (EVENT003 + EVENT004), got %+v", against, violations)
+		}
+	}
+
+	// Single events/ dir pointed directly against main must scope correctly.
+	singleEventsDir := filepath.Join(svcDir, "internal", "ordering", "domain", "events")
+	singleViolations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     singleEventsDir,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check(singleEventsDir, main): %v", err)
+	}
+	if len(singleViolations) != 2 {
+		t.Fatalf("expected 2 violations for single events dir against main, got %+v", singleViolations)
+	}
+
+	// Ensure git baseline reads never mutated working tree or HEAD.
+	statusAfter := string(gitExec(t, repo, "status", "--porcelain"))
+	if statusBefore != statusAfter {
+		t.Fatalf("git status changed after Check: before=%q after=%q", statusBefore, statusAfter)
+	}
+	branchAfter := strings.TrimSpace(string(gitExec(t, repo, "rev-parse", "--abbrev-ref", "HEAD")))
+	if branchAfter != "feat/breaking" {
+		t.Fatalf("HEAD branch changed to %q", branchAfter)
+	}
+
+	// Newly added service not present in main passes with 0 violations.
+	newSvcDir := filepath.Join(repo, "services", "shipping")
+	writeTestFile(t, newSvcDir, "go.mod", "module example.com/shipping\n\ngo 1.27.4\n")
+	writeTestFile(t, newSvcDir, "internal/dispatch/domain/events/v1/shipment_created.go", `package v1
+type ShipmentCreated struct {
+	ShipmentID string `+"`json:\"shipment_id\"`"+`
+}
+`)
+	newSvcViolations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     newSvcDir,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check(newSvcDir, main): %v", err)
+	}
+	if len(newSvcViolations) != 0 {
+		t.Fatalf("expected 0 violations for brand-new service against main, got %+v", newSvcViolations)
+	}
+}
+
+func TestCheck_RuleEVENT005_SpecParity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid_full_type_and_trait_parity_colocated_and_specs", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeTestFile(t, dir, "go.mod", "module example.com/shop\n\ngo 1.27.4\n")
+		writeTestFile(t, dir, "specs/ordering.choreo", `// Ordering spec
+context ordering {
+  aggregate Order
+
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      order_id: uuid
+      customer_id: string
+      email_token: string
+      quantity: int
+      total_cents: int64
+      discount: float64
+      confirmed: bool
+      occurred_at: timestamp
+      tags: []string
+      codes: list<int64>
+      note: string?
+      promo_code: optional<string>
+      gift_msg: string @optional
+    }
+  }
+}
+
+context unimplemented_bc {
+  event PendingThing v1
+}
+`)
+		// Colocated .choreo for payments context.
+		writeTestFile(t, dir, "internal/payments/payments.choreo", `context payments {
+  event PaymentCaptured v1 frozen {
+    fields {
+      payment_id: uuid
+      amount_cents: int64
+    }
+  }
+}
+`)
+		writeTestFile(t, dir, "internal/ordering/domain/events/v1/order_placed.go", `package v1
+import (
+	"time"
+	"uuid"
+)
+type OrderPlaced struct {
+	OrderID    uuid.UUID `+"`json:\"order_id\"`"+`
+	CustomerID string    `+"`json:\"customer_id\"`"+`
+	EmailToken string    `+"`json:\"email_token\"`"+`
+	Quantity   int       `+"`json:\"quantity\"`"+`
+	TotalCents int64     `+"`json:\"total_cents\"`"+`
+	Discount   float64   `+"`json:\"discount\"`"+`
+	Confirmed  bool      `+"`json:\"confirmed\"`"+`
+	OccurredAt time.Time `+"`json:\"occurred_at\"`"+`
+	Tags       []string  `+"`json:\"tags\"`"+`
+	Codes      []int64   `+"`json:\"codes\"`"+`
+	Note       *string   `+"`json:\"note,omitempty\"`"+`
+	PromoCode  string    `+"`json:\"promo_code,omitzero\"`"+`
+	GiftMsg    string    `+"`json:\"gift_msg,omitempty\"`"+`
+}
+`)
+		writeTestFile(t, dir, "internal/payments/domain/events/v1/payment_captured.go", `package v1
+type PaymentCaptured struct {
+	PaymentID   string `+"`json:\"payment_id\"`"+`
+	AmountCents int64  `+"`json:\"amount_cents\"`"+`
+}
+`)
+
+		violations, err := eventcheck.CheckDir(dir)
+		if err != nil {
+			t.Fatalf("CheckDir failed: %v", err)
+		}
+		if len(violations) != 0 {
+			t.Fatalf("expected 0 violations, got %+v", violations)
+		}
+	})
+
+	t.Run("detects_presence_field_type_and_optionality_drift", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeTestFile(t, dir, "go.mod", "module example.com/shop\n\ngo 1.27.4\n")
+		writeTestFile(t, dir, "specs/ordering.choreo", `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      order_id: uuid
+      total_cents: int64
+      occurred_at: timestamp
+      tags: []string
+      note: string?
+      required_code: string
+      missing_in_go: string
+    }
+  }
+  event MissingGoEvent v1
+}
+`)
+		writeTestFile(t, dir, "internal/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID      int64   `+"`json:\"order_id\"`"+`
+	TotalCents   int32   `+"`json:\"total_cents\"`"+`
+	OccurredAt   string  `+"`json:\"occurred_at\"`"+`
+	Tags         string  `+"`json:\"tags\"`"+`
+	Note         string  `+"`json:\"note\"`"+`
+	RequiredCode *string `+"`json:\"required_code\"`"+`
+	ExtraInGo    string  `+"`json:\"extra_in_go\"`"+`
+}
+`)
+		writeTestFile(t, dir, "internal/ordering/domain/events/v1/undeclared_go.go", `package v1
+type UndeclaredGo struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+
+		violations, err := eventcheck.Check(eventcheck.Options{Dir: dir})
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+
+		seenFields := make(map[string]bool)
+		seenEvents := make(map[string]bool)
+		for i := range violations {
+			v := &violations[i]
+			if v.Code != eventcheck.CodeSpecParityDrift {
+				t.Errorf("expected only EVENT005, got %+v", v)
+			}
+			if v.Field != "" {
+				seenFields[v.Field] = true
+			} else {
+				seenEvents[v.Event] = true
+			}
+		}
+
+		for _, wantField := range []string{
+			"order_id",
+			"total_cents",
+			"occurred_at",
+			"tags",
+			"note",
+			"required_code",
+			"missing_in_go",
+			"extra_in_go",
+		} {
+			if !seenFields[wantField] {
+				t.Errorf("expected EVENT005 for field %q, got %+v", wantField, violations)
+			}
+		}
+		for _, wantEv := range []string{"MissingGoEvent", "UndeclaredGo"} {
+			if !seenEvents[wantEv] {
+				t.Errorf("expected EVENT005 for event %q, got %+v", wantEv, violations)
+			}
+		}
+	})
+
+	t.Run("rejects_removed_pii_and_blind_index_attributes", func(t *testing.T) {
+		t.Parallel()
+
+		for _, attr := range []string{"@pii", "@blind_index"} {
+			attr := attr
+			t.Run(attr, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				writeTestFile(t, dir, "go.mod", "module example.com/shop\n\ngo 1.27.4\n")
+				writeTestFile(t, dir, "specs/ordering.choreo", "context ordering {\n  event OrderPlaced v1 {\n    fields {\n      email: string "+attr+"\n    }\n  }\n}\n")
+				writeTestFile(t, dir, "internal/ordering/domain/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tEmail string `json:\"email\"`\n}\n")
+
+				_, err := eventcheck.CheckDir(dir)
+				if err == nil || !strings.Contains(err.Error(), attr) || !strings.Contains(err.Error(), "#149") {
+					t.Fatalf("expected removed %s error referencing #149, got %v", attr, err)
+				}
+			})
+		}
+	})
+}
+
+func TestCheck_ErrorAndEdgeInputs(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	filePath := filepath.Join(tmp, "not_a_dir.txt")
+	if err := os.WriteFile(filePath, []byte("hi"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	if _, err := eventcheck.CheckDir(filepath.Join(tmp, "missing")); err == nil {
+		t.Fatal("expected error for missing directory")
+	}
+	if _, err := eventcheck.CheckDir(filePath); err == nil {
+		t.Fatal("expected error when -dir points to a file")
+	}
+	if _, err := eventcheck.Check(eventcheck.Options{Dir: tmp, Against: "-upload-pack=evil"}); err == nil {
+		t.Fatal("expected error for git ref starting with '-'")
+	}
+	if _, err := eventcheck.Check(eventcheck.Options{Dir: tmp, Specs: filepath.Join(tmp, "nope.choreo")}); err == nil {
+		t.Fatal("expected error for missing explicit -specs")
+	}
+
+	v := eventcheck.Violation{
+		Code:    eventcheck.CodeEventDeleted,
+		File:    "internal/ordering/domain/events/v1/order_placed.go",
+		Line:    12,
+		Message: "event deleted",
+	}
+	if got := v.String(); got != "internal/ordering/domain/events/v1/order_placed.go:12: [EVENT001] event deleted" {
+		t.Fatalf("unexpected Violation.String(): %q", got)
+	}
+}
+
+func TestCheck_RelativeGitFragmentAndMergedSpecs(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	writeTestFile(t, repo, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, "specs/part1.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      order_id: uuid
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "specs/part2.choreo", `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      total_cents: int64
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+	writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	TotalCents int64 `+"`json:\"total_cents\"`"+`
+}
+`)
+	gitCommit(t, repo, "feat: baseline")
+
+	t.Chdir(repo)
+	violations, err := eventcheck.Check(eventcheck.Options{
+		Dir:     ".",
+		Against: ".git#branch=main",
+	})
+	if err != nil {
+		t.Fatalf("Check with .git#branch=main failed: %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations, got %+v", violations)
+	}
+
+	// Remove internal/ordering/domain/events files to ensure EVENT001 + EVENT005 trigger.
+	if rmErr := os.RemoveAll(filepath.Join(repo, "internal", "ordering", "domain", "events")); rmErr != nil {
+		t.Fatalf("remove events: %v", rmErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Join(repo, "internal", "ordering", "domain", "events"), 0o750); mkErr != nil {
+		t.Fatalf("mkdir empty events: %v", mkErr)
+	}
+	drift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     ".",
+		Against: ".git#branch=main",
+	})
+	if err != nil {
+		t.Fatalf("Check after removing events failed: %v", err)
+	}
+	var saw001, saw005 bool
+	for i := range drift {
+		if drift[i].Code == eventcheck.CodeEventDeleted {
+			saw001 = true
+		}
+		if drift[i].Code == eventcheck.CodeSpecParityDrift {
+			saw005 = true
+		}
+	}
+	if !saw001 || !saw005 {
+		t.Fatalf("expected both EVENT001 and EVENT005 when events dir emptied, got %+v", drift)
+	}
+}
+
+func TestCheck_ChoreoPolicyProjectorAndExternalForwardCompat(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	writeTestFile(t, tmp, "specs/orders.choreo", `
+actor Customer
+external StripeGateway
+
+context ordering {
+  aggregate Order
+
+  projection order_summaries {
+    delivery inline
+    on OrderCreated
+  }
+
+  contract ordering.integration.order_created.v1
+
+  event OrderCreated v1 frozen {
+    aggregate Order
+    fields {
+      order_id: string
+    }
+  }
+
+  on OrderCreated {
+    publishes ordering.integration.order_created.v1 via "OrderCreated Outbound ACL"
+  }
+
+  policy OrderNotifyPolicy {
+    on OrderCreated {
+      dispatches NotifyCustomer
+    }
+  }
+}
+`)
+	writeTestFile(t, tmp, "internal/ordering/domain/events/v1/order_created.go", `package v1
+
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: tmp})
+	if err != nil {
+		t.Fatalf("Check with policy/external .choreo constructs failed: %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations, got %+v", violations)
+	}
+}
+
+func TestCheck_NestedComponentAndMonorepoLayouts(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	writeTestFile(t, repo, "go.mod", "module example.com/mono\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/ordering.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      order_id: uuid
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+	writeTestFile(t, repo, "services/billing/internal/invoicing/specs/invoicing.choreo", `context invoicing {
+  event InvoiceIssued v1 {
+    fields {
+      invoice_id: string
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/billing/internal/invoicing/domain/events/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	InvoiceID string `+"`json:\"invoice_id\"`"+`
+}
+`)
+	// Zed dev-extension grammar caches alongside extension.toml and nested .git checkouts must both be ignored.
+	writeTestFile(t, repo, "tools/zed/extension.toml", "id = \"test\"\n")
+	writeTestFile(t, repo, "tools/zed/grammars/clone/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	LegacyField string `+"`json:\"legacy\"`"+`
+}
+`)
+
+	gitCommit(t, repo, "feat: baseline nested monorepo")
+
+	writeTestFile(t, repo, "scratch/other-repo/.git/HEAD", "ref: refs/heads/main\n")
+	writeTestFile(t, repo, "scratch/other-repo/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OtherField string `+"`json:\"other\"`"+`
+}
+`)
+
+	clean, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("expected clean nested monorepo check, got err=%v", err)
+	}
+	if len(clean) != 0 {
+		t.Fatalf("expected 0 violations on nested monorepo baseline, got %+v", clean)
+	}
+
+	// Mutate nested v1 event in working tree -> must detect EVENT004 and EVENT005.
+	writeTestFile(t, repo, "services/sales/internal/component/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID   string `+"`json:\"order_id\"`"+`
+	ExtraNote string `+"`json:\"extra_note\"`"+`
+}
+`)
+	drift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check after mutating nested v1 event failed: %v", err)
+	}
+	var saw004, saw005 bool
+	for i := range drift {
+		if drift[i].Code == eventcheck.CodeVersionMutated {
+			saw004 = true
+		}
+		if drift[i].Code == eventcheck.CodeSpecParityDrift {
+			saw005 = true
+		}
+	}
+	if !saw004 || !saw005 {
+		t.Fatalf("expected EVENT004 and EVENT005 on mutated nested v1 event, got %+v", drift)
+	}
+}
+
+func TestCheck_SniffsEventmapGenLayouts(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	writeTestFile(t, repo, "go.work", "go 1.27.4\n\nuse (\n\t./services/sales\n\t./services/billing\n)\n")
+
+	// Service 1: discovered solely via //go:generate ... eventmap-gen -input ... (no domain/ or events/ path).
+	writeTestFile(t, repo, "services/sales/go.mod", "module example.com/sales\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, "services/sales/component/orders/orders.choreo", `context orders {
+  event OrderPlaced v1 {
+    fields {
+      order_id: uuid
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/sales/component/orders/adapters/pg/generate.go", `package pg
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../model -output . -package pg
+`)
+	writeTestFile(t, repo, "services/sales/component/orders/model/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+	// Integration contracts in public/events must be ignored when eventmap-gen targets are sniffed.
+	writeTestFile(t, repo, "services/sales/component/orders/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	PublicID string `+"`json:\"public_id\"`"+`
+}
+`)
+
+	// Service 2: discovered solely via generated eventmap-gen banner & go.mod import resolution (multi-version).
+	writeTestFile(t, repo, "services/billing/go.mod", "module example.com/billing\n\ngo 1.27.4\n")
+	writeTestFile(t, repo, "services/billing/pkg/invoicing/invoicing.choreo", `context invoicing {
+  event InvoiceIssued v1 {
+    fields {
+      invoice_id: string
+    }
+  }
+  event InvoiceIssued v2 {
+    fields {
+      invoice_id: string
+      tax_code: string
+    }
+  }
+}
+`)
+	writeTestFile(t, repo, "services/billing/adapters/store/event_mapping.gen.go", `// Code generated by eventmap-gen. DO NOT EDIT.
+
+package store
+
+import (
+	"eventsalsa.dev/store"
+
+	v1 "example.com/billing/pkg/invoicing/facts/v1"
+	v2 "example.com/billing/pkg/invoicing/facts/v2"
+)
+
+var (
+	_ = v1.InvoiceIssued{}
+	_ = v2.InvoiceIssued{}
+	_ store.Event
+)
+`)
+	writeTestFile(t, repo, "services/billing/pkg/invoicing/facts/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	InvoiceID string `+"`json:\"invoice_id\"`"+`
+}
+`)
+	writeTestFile(t, repo, "services/billing/pkg/invoicing/facts/v2/invoice_issued.go", `package v2
+type InvoiceIssued struct {
+	InvoiceID string `+"`json:\"invoice_id\"`"+`
+	TaxCode   string `+"`json:\"tax_code\"`"+`
+}
+`)
+
+	gitCommit(t, repo, "feat: baseline custom eventmap-gen layouts")
+
+	// Mutating public/events alone must produce zero domain-event violations.
+	writeTestFile(t, repo, "services/sales/component/orders/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	RenamedPublicID string `+"`json:\"renamed_public_id\"`"+`
+}
+`)
+	clean, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check with eventmap-gen sniffing failed: %v", err)
+	}
+	if len(clean) != 0 {
+		t.Fatalf("expected 0 violations when only public/events changed, got %+v", clean)
+	}
+
+	// Running scoped directly on services/billing also passes cleanly.
+	billingClean, err := eventcheck.Check(eventcheck.Options{
+		Dir:     filepath.Join(repo, "services", "billing"),
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check scoped to services/billing failed: %v", err)
+	}
+	if len(billingClean) != 0 {
+		t.Fatalf("expected 0 violations scoped to services/billing, got %+v", billingClean)
+	}
+
+	// Mutating both sniffed domain event targets (no domain/ or events/ in path) triggers EVENT004 + EVENT005.
+	writeTestFile(t, repo, "services/sales/component/orders/model/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+	Extra   string `+"`json:\"extra\"`"+`
+}
+`)
+	writeTestFile(t, repo, "services/billing/pkg/invoicing/facts/v1/invoice_issued.go", `package v1
+type InvoiceIssued struct {
+	InvoiceID string `+"`json:\"invoice_id\"`"+`
+	LegacyTag string `+"`json:\"legacy_tag\"`"+`
+}
+`)
+	drift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     repo,
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check on mutated eventmap-gen targets failed: %v", err)
+	}
+
+	seenModules := make(map[string]bool)
+	var saw004, saw005 bool
+	for i := range drift {
+		if drift[i].Code == eventcheck.CodeVersionMutated {
+			saw004 = true
+			seenModules[drift[i].Module] = true
+		}
+		if drift[i].Code == eventcheck.CodeSpecParityDrift {
+			saw005 = true
+		}
+	}
+	if !saw004 || !saw005 {
+		t.Fatalf("expected EVENT004 and EVENT005 across sniffed targets, got %+v", drift)
+	}
+	if len(seenModules) != 2 {
+		t.Fatalf("expected violations in 2 distinct modules, got %+v", seenModules)
+	}
+
+	// Pointing -dir directly at a custom events leaf dir (model/) against main also works.
+	singleDrift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     filepath.Join(repo, "services", "sales", "component", "orders", "model"),
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check scoped directly to custom model/ dir failed: %v", err)
+	}
+	if len(singleDrift) != 1 || singleDrift[0].Code != eventcheck.CodeVersionMutated {
+		t.Fatalf("expected 1 EVENT004 violation on direct model/ check, got %+v", singleDrift)
+	}
+
+	// Single-go.mod monorepo checked from a sub-directory via ancestor go.mod + eventmap-gen banner.
+	singleModRepo := t.TempDir()
+	initGitRepo(t, singleModRepo)
+	writeTestFile(t, singleModRepo, "go.mod", "module example.com/mono\n\ngo 1.27.4\n")
+	writeTestFile(t, singleModRepo, "services/ledger/adapters/store/event_mapping.gen.go", `// Code generated by eventmap-gen. DO NOT EDIT.
+package store
+import (
+	"eventsalsa.dev/store"
+	v1 "example.com/mono/services/ledger/journal/entries/v1"
+)
+var _ = v1.LedgerPosted{}
+var _ store.Event
+`)
+	writeTestFile(t, singleModRepo, "services/ledger/journal/entries/v1/ledger_posted.go", `package v1
+type LedgerPosted struct {
+	EntryID string `+"`json:\"entry_id\"`"+`
+}
+`)
+	gitCommit(t, singleModRepo, "feat: baseline single-gomod monorepo")
+
+	writeTestFile(t, singleModRepo, "services/ledger/journal/entries/v1/ledger_posted.go", `package v1
+type LedgerPosted struct {
+	EntryID string `+"`json:\"entry_id\"`"+`
+	Memo    string `+"`json:\"memo\"`"+`
+}
+`)
+	ledgerDrift, err := eventcheck.Check(eventcheck.Options{
+		Dir:     filepath.Join(singleModRepo, "services", "ledger"),
+		Against: "main",
+	})
+	if err != nil {
+		t.Fatalf("Check on sub-dir with ancestor go.mod failed: %v", err)
+	}
+	if len(ledgerDrift) != 1 || ledgerDrift[0].Code != eventcheck.CodeVersionMutated {
+		t.Fatalf("expected 1 EVENT004 violation with ancestor go.mod resolution, got %+v", ledgerDrift)
+	}
+}
+
+func TestCheck_EventmapGenDirectiveVariantsAndEdgeFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("flag_variants_ignored_directives_and_root_dot_input", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/variants\n\ngo 1.27.4\n")
+		// Doc comments, $VAR, escaping paths, and flags without -input must be ignored without breaking discovery.
+		writeTestFile(t, repo, "tools/gen/generate.go", `package gen
+
+// Usage example (must be ignored):
+//	go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../nonexistent
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input $ENV_DIR
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../../../outside
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input=../../ctx1/facts_a -output .
+//go:generate go tool eventmap-gen --input ../../ctx2/facts_b -package store
+//go:generate go run eventmap-gen --input="../../ctx3/event dir"
+//go:generate go -C ../alt run eventsalsa.dev/store/cmd/eventmap-gen -input ../ctx4/ledger
+`)
+		writeTestFile(t, repo, "ctx1/facts_a/v1/a.go", `package v1
+type AlphaHappened struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "ctx2/facts_b/v1/b.go", `package v1
+type BetaHappened struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "ctx3/event dir/v1/c.go", `package v1
+type GammaHappened struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "ctx4/ledger/v1/d.go", `package v1
+type DeltaHappened struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		gitCommit(t, repo, "feat: flag variants baseline")
+
+		if clean, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"}); err != nil || len(clean) != 0 {
+			t.Fatalf("expected clean baseline across flag variants, got err=%v violations=%+v", err, clean)
+		}
+
+		// Delete ctx2 directory on HEAD while leaving generate.go -> must report EVENT001 cleanly (no I/O error).
+		if err := os.RemoveAll(filepath.Join(repo, "ctx2")); err != nil {
+			t.Fatalf("remove ctx2: %v", err)
+		}
+		deletedViolations, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"})
+		if err != nil {
+			t.Fatalf("Check with deleted sniffed dir failed: %v", err)
+		}
+		if len(deletedViolations) != 1 || deletedViolations[0].Code != eventcheck.CodeEventDeleted || deletedViolations[0].Event != "BetaHappened" {
+			t.Fatalf("expected single EVENT001 for BetaHappened, got %+v", deletedViolations)
+		}
+	})
+
+	t.Run("root_dot_input_skips_vendor_grammars_and_git_symlink", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/rootev\n\ngo 1.27.4\n")
+		writeTestFile(t, repo, "gen.go", `package rootev
+//go:generate eventmap-gen -input .
+`)
+		writeTestFile(t, repo, "v1/root_ev.go", `package v1
+type RootEvent struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "vendor/dep/fake.go", `package dep
+type VendorIgnored struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "zedext/extension.toml", "id = \"ext\"\n")
+		writeTestFile(t, repo, "zedext/grammars/g/v1/root_ev.go", `package v1
+type RootEvent struct {
+	GrammarField string `+"`json:\"grammar\"`"+`
+}
+`)
+		// A git symlink to non-Go target must be skipped cleanly when loading git baselines.
+		if err := os.Symlink("/nonexistent/target", filepath.Join(repo, "v1", "broken_link.go")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		gitCommit(t, repo, "feat: root input baseline")
+
+		clean, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"})
+		if err != nil || len(clean) != 0 {
+			t.Fatalf("expected 0 violations with root '.' input + git symlink, got err=%v violations=%+v", err, clean)
+		}
+	})
+
+	t.Run("unresolvable_gen_banner_falls_back_consistently_and_bad_go_errors", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+		writeTestFile(t, repo, "go.mod", "module example.com/fallback\n\ngo 1.27.4\n")
+		writeTestFile(t, repo, "adapters/store/stale.gen.go", `// Code generated by eventmap-gen. DO NOT EDIT.
+package store
+import (
+	"eventsalsa.dev/store"
+	ext "other.example.com/external/events/v1"
+)
+var _ = ext.Something
+var _ store.Event
+`)
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		gitCommit(t, repo, "feat: unresolvable banner + fallback")
+
+		// Mutate fallback v1 in HEAD -> disk and git baseline must both resolve fallback and report EVENT004.
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+	Added   string `+"`json:\"added\"`"+`
+}
+`)
+		drift, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"})
+		if err != nil {
+			t.Fatalf("Check with unresolvable banner + fallback failed: %v", err)
+		}
+		if len(drift) != 1 || drift[0].Code != eventcheck.CodeVersionMutated {
+			t.Fatalf("expected 1 EVENT004 via consistent fallback, got %+v", drift)
+		}
+
+		// Corrupt Go syntax in event file must fail loudly with parse error.
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", "package v1\ntype Broken struct {\n")
+		if _, err := eventcheck.CheckDir(repo); err == nil {
+			t.Fatal("expected parse error for malformed Go event file")
+		}
+	})
+}
+
+func TestCheck_FallbackEventsWithoutDomainFolderAndSpecEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fallback_non_public_events_and_monorepo_disambiguation", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/multi\n\ngo 1.27.4\n")
+		// No eventmap-gen, no domain/ folder: uses .../events/v1 while ignoring public/events/v1.
+		writeTestFile(t, repo, "services/sales/internal/ordering/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/legacy/internal/ordering/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	LegacyID string `+"`json:\"legacy_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/sales/internal/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	PublicOnly string `+"`json:\"public_only\"`"+`
+}
+`)
+		// Colocated .choreo in services/sales MUST disambiguate to services/sales/internal/ordering (not services/legacy).
+		salesSpec := filepath.Join(repo, "services", "sales", "internal", "ordering", "ordering.choreo")
+		writeTestFile(t, repo, "services/sales/internal/ordering/ordering.choreo", `/* block comment */
+context ordering {
+  event OrderPlaced v1 {
+    fields {
+      order_id: string
+    }
+  }
+  event UnwrittenEvent v1 {
+    fields {
+      id: uuid
+    }
+  }
+}
+`)
+		gitCommit(t, repo, "feat: baseline fallback without domain folder")
+
+		// Mutate public/events on HEAD -> ignored.
+		writeTestFile(t, repo, "services/sales/internal/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	Mutated string `+"`json:\"mutated\"`"+`
+}
+`)
+		// Passing explicit single-file -specs verifies disambiguation and real directory message (not /domain/events).
+		violations, err := eventcheck.Check(eventcheck.Options{
+			Dir:     repo,
+			Against: "main",
+			Specs:   salesSpec,
+		})
+		if err != nil {
+			t.Fatalf("Check with explicit single spec failed: %v", err)
+		}
+		if len(violations) != 1 || violations[0].Code != eventcheck.CodeSpecParityDrift {
+			t.Fatalf("expected 1 EVENT005 missing event violation, got %+v", violations)
+		}
+		if !strings.Contains(violations[0].Message, "services/sales/internal/ordering/events") || strings.Contains(violations[0].Message, "domain/events") {
+			t.Fatalf("expected real event directory in diagnostic, got %q", violations[0].Message)
+		}
+	})
+
+	t.Run("single_module_spec_match_malformed_choreo_and_violation_string", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeTestFile(t, dir, "go.mod", "module example.com/single\n\ngo 1.27.4\n")
+		writeTestFile(t, dir, "internal/domain/events/v1/item.go", `package v1
+type ItemAdded struct {
+	ItemIDs []string `+"`json:\"item_ids\"`"+`
+	Qty     *int32   `+"`json:\"qty,omitempty\"`"+`
+}
+`)
+		writeTestFile(t, dir, "specs/inventory.choreo", `/* Multi-line
+block comment */
+context inventory {
+  event ItemAdded v1 {
+    fields {
+      item_ids: []string
+      qty: optional<int32>
+    }
+  }
+}
+`)
+		clean, err := eventcheck.CheckDir(dir)
+		if err != nil || len(clean) != 0 {
+			t.Fatalf("expected 0 violations on single-module spec match, got err=%v violations=%+v", err, clean)
+		}
+
+		// Malformed .choreo syntax and Go-only field types (*string / time.Time) must fail cleanly.
+		badSpec := filepath.Join(dir, "specs", "bad.choreo")
+		writeTestFile(t, dir, "specs/bad.choreo", "context broken { event Foo \"unterminated }\n")
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: badSpec}); err == nil {
+			t.Fatal("expected error parsing malformed .choreo spec")
+		}
+		goStarSpec := filepath.Join(dir, "specs", "gostar.choreo")
+		writeTestFile(t, dir, "specs/gostar.choreo", "context inventory {\n  event ItemAdded v1 {\n    fields {\n      qty: *int32\n    }\n  }\n}\n")
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: goStarSpec}); err == nil {
+			t.Fatal("expected error for Go pointer syntax '*int32' in .choreo")
+		}
+		goDotSpec := filepath.Join(dir, "specs", "godot.choreo")
+		writeTestFile(t, dir, "specs/godot.choreo", "context inventory {\n  event ItemAdded v1 {\n    fields {\n      occurred_at: time.Time\n    }\n  }\n}\n")
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: dir, Specs: goDotSpec}); err == nil {
+			t.Fatal("expected error for Go qualified type 'time.Time' in .choreo")
+		}
+
+		noLine := eventcheck.Violation{Code: "EVENT001", File: "a.go", Message: "m"}
+		if got := noLine.String(); got != "a.go: [EVENT001] m" {
+			t.Fatalf("unexpected String without line: %q", got)
+		}
+		noFile := eventcheck.Violation{Code: "EVENT005", Message: "n"}
+		if got := noFile.String(); got != "[EVENT005] n" {
+			t.Fatalf("unexpected String without file: %q", got)
+		}
+	})
+}
+
+func TestCheck_DiscoveryModes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("auto_unions_eventmap_gen_and_domain_events_while_eventmap_gen_is_strict", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
+		// Context 1: custom facts/ dir discovered via eventmap-gen.
+		writeTestFile(t, repo, "services/payments/adapters/pg/generate.go", `package pg
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../facts -output . -package pg
+`)
+		writeTestFile(t, repo, "services/payments/facts/v1/payment_captured.go", `package v1
+type PaymentCaptured struct {
+	PaymentID string `+"`json:\"payment_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/payments/payments.choreo", `context payments {
+  event PaymentCaptured v1 {
+    fields {
+      payment_id: string
+    }
+  }
+}
+`)
+
+		// Context 2: un-migrated domain/events dir without eventmap-gen.
+		writeTestFile(t, repo, "services/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/ordering.choreo", `context ordering {
+  event OrderPlaced v1 {
+    fields {
+      order_id: string
+    }
+  }
+}
+`)
+
+		// Ignored when union (eventmap-gen U domain/events) is non-empty: plain events/ and public/events/.
+		writeTestFile(t, repo, "services/misc/events/v1/misc_event.go", `package v1
+type MiscEvent struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	PublicID string `+"`json:\"public_id\"`"+`
+}
+`)
+
+		gitCommit(t, repo, "feat: mixed baseline")
+
+		// Snapshot baseline filesystem copy before mutating HEAD.
+		fsBase := t.TempDir()
+		copyFile := func(rel, content string) {
+			writeTestFile(t, fsBase, rel, content)
+		}
+		copyFile("go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
+		copyFile("services/payments/adapters/pg/generate.go", "package pg\n\n//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../facts -output . -package pg\n")
+		copyFile("services/payments/facts/v1/payment_captured.go", "package v1\ntype PaymentCaptured struct {\n\tPaymentID string `json:\"payment_id\"`\n}\n")
+		copyFile("services/ordering/domain/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tOrderID string `json:\"order_id\"`\n}\n")
+		copyFile("services/misc/events/v1/misc_event.go", "package v1\ntype MiscEvent struct {\n\tID string `json:\"id\"`\n}\n")
+		copyFile("services/ordering/public/events/v1/order_placed.go", "package v1\ntype OrderPlaced struct {\n\tPublicID string `json:\"public_id\"`\n}\n")
+
+		// Mutate only plain events/ and public/events/ -> both auto and eventmap-gen report 0 violations.
+		writeTestFile(t, repo, "services/misc/events/v1/misc_event.go", `package v1
+type MiscEvent struct {
+	Changed string `+"`json:\"changed\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/public/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	Changed string `+"`json:\"changed\"`"+`
+}
+`)
+		for _, mode := range []eventcheck.DiscoveryMode{"", eventcheck.DiscoveryAuto, eventcheck.DiscoveryEventmapGen} {
+			for _, against := range []string{"main", fsBase} {
+				clean, err := eventcheck.Check(eventcheck.Options{
+					Dir:       repo,
+					Against:   against,
+					Discovery: mode,
+				})
+				if err != nil {
+					t.Fatalf("Check(mode=%q, against=%q) failed: %v", mode, against, err)
+				}
+				if len(clean) != 0 {
+					t.Fatalf("expected 0 violations when only plain/public events changed (mode=%q, against=%q), got %+v", mode, against, clean)
+				}
+			}
+		}
+
+		// Now mutate BOTH payments (eventmap-gen) AND ordering (un-annotated domain/events).
+		writeTestFile(t, repo, "services/payments/facts/v1/payment_captured.go", `package v1
+type PaymentCaptured struct {
+	PaymentID string `+"`json:\"payment_id\"`"+`
+	ExtraPay  string `+"`json:\"extra_pay\"`"+`
+}
+`)
+		writeTestFile(t, repo, "services/ordering/domain/events/v1/order_placed.go", `package v1
+type OrderPlaced struct {
+	OrderID    string `+"`json:\"order_id\"`"+`
+	ExtraOrder string `+"`json:\"extra_order\"`"+`
+}
+`)
+
+		// DiscoveryAuto must catch BOTH payments AND ordering on both Git and FS baselines.
+		for _, mode := range []eventcheck.DiscoveryMode{"", eventcheck.DiscoveryAuto} {
+			for _, against := range []string{"main", fsBase} {
+				violations, err := eventcheck.Check(eventcheck.Options{
+					Dir:       repo,
+					Against:   against,
+					Discovery: mode,
+				})
+				if err != nil {
+					t.Fatalf("Auto Check(mode=%q, against=%q) failed: %v", mode, against, err)
+				}
+				seenEv := make(map[string]bool)
+				for i := range violations {
+					seenEv[violations[i].Event] = true
+				}
+				if !seenEv["PaymentCaptured"] || !seenEv["OrderPlaced"] {
+					t.Fatalf("DiscoveryAuto(%q, %q) must union eventmap-gen and domain/events, got %+v", mode, against, violations)
+				}
+			}
+		}
+
+		// DiscoveryEventmapGen must catch ONLY payments and ignore un-annotated domain/events on both Git and FS.
+		for _, against := range []string{"main", fsBase} {
+			violations, err := eventcheck.Check(eventcheck.Options{
+				Dir:       repo,
+				Against:   against,
+				Discovery: eventcheck.DiscoveryEventmapGen,
+			})
+			if err != nil {
+				t.Fatalf("EventmapGen Check(against=%q) failed: %v", against, err)
+			}
+			if len(violations) == 0 {
+				t.Fatalf("expected PaymentCaptured violations in eventmap-gen mode (against=%q)", against)
+			}
+			for i := range violations {
+				if violations[i].Event != "PaymentCaptured" {
+					t.Fatalf("DiscoveryEventmapGen(against=%q) leaked non-eventmap-gen event: %+v", against, violations[i])
+				}
+			}
+		}
+	})
+
+	t.Run("eventmap_gen_without_targets_returns_zero_events_and_invalid_mode_errors", func(t *testing.T) {
+		t.Parallel()
+
+		repo := t.TempDir()
+		initGitRepo(t, repo)
+
+		writeTestFile(t, repo, "go.mod", "module example.com/legacy\n\ngo 1.27.4\n")
+		writeTestFile(t, repo, "specs/ordering.choreo", `context ordering {
+  event OrderCreated v1 {
+    fields {
+      order_id: string
+    }
+  }
+}
+`)
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+		gitCommit(t, repo, "feat: domain/events without eventmap-gen")
+
+		// Mutate v1 in working tree.
+		writeTestFile(t, repo, "internal/ordering/domain/events/v1/order_created.go", `package v1
+type OrderCreated struct {
+	OrderID int64 `+"`json:\"order_id\"`"+`
+}
+`)
+
+		// Auto detects the breaking change & spec drift.
+		autoDrift, err := eventcheck.Check(eventcheck.Options{
+			Dir:       repo,
+			Against:   "main",
+			Discovery: eventcheck.DiscoveryAuto,
+		})
+		if err != nil || len(autoDrift) == 0 {
+			t.Fatalf("expected auto discovery to detect drift, got err=%v violations=%+v", err, autoDrift)
+		}
+
+		// Strictly eventmap-gen finds 0 targets and returns 0 violations cleanly (even on leaf domain/events dir).
+		for _, dir := range []string{repo, filepath.Join(repo, "internal", "ordering", "domain", "events")} {
+			strictViolations, strictErr := eventcheck.Check(eventcheck.Options{
+				Dir:       dir,
+				Against:   "main",
+				Discovery: eventcheck.DiscoveryEventmapGen,
+			})
+			if strictErr != nil {
+				t.Fatalf("Check(dir=%s, eventmap-gen) unexpected error: %v", dir, strictErr)
+			}
+			if len(strictViolations) != 0 {
+				t.Fatalf("expected 0 violations in eventmap-gen mode with zero targets (dir=%s), got %+v", dir, strictViolations)
+			}
+		}
+
+		// Invalid discovery mode must return a clear error.
+		if _, err := eventcheck.Check(eventcheck.Options{
+			Dir:       repo,
+			Discovery: eventcheck.DiscoveryMode("bogus"),
+		}); err == nil {
+			t.Fatal("expected error for unsupported DiscoveryMode")
+		}
+	})
+}
+
+func writeTestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", rel, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	gitExec(t, dir, "init", "-b", "main")
+	gitExec(t, dir, "config", "user.email", "test@eventsalsa.dev")
+	gitExec(t, dir, "config", "user.name", "Test Runner")
+	gitExec(t, dir, "config", "commit.gpgsign", "false")
+	gitExec(t, dir, "config", "tag.gpgsign", "false")
+	gitExec(t, dir, "config", "tag.forceSignAnnotated", "false")
+}
+
+func gitCommit(t *testing.T, dir, msg string) {
+	t.Helper()
+	gitExec(t, dir, "add", ".")
+	gitExec(t, dir, "commit", "-m", msg)
+}
+
+func gitExec(t *testing.T, dir string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+	return out
+}

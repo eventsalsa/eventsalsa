@@ -46,7 +46,7 @@ export default defineConfig({
 				{
 					label: 'Components',
 					items: [
-						{ label: 'Forge', slug: 'documentation/components/forge' },
+						{ label: 'Kit', slug: 'documentation/components/kit' },
 						{ label: 'Choreography', slug: 'documentation/components/choreo' },
 						{
 							label: 'CQRS',

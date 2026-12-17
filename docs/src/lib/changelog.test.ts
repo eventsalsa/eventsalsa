@@ -32,7 +32,7 @@ test('loadAllChangelogs loads all manifest packages cleanly', () => {
 		'spectest',
 		'choreo',
 		...(Object.hasOwn(manifest, 'choreo/trace') ? ['choreo/trace'] : []),
-		...(Object.hasOwn(manifest, 'forge') ? ['forge'] : []),
+		...(Object.hasOwn(manifest, 'kit') ? ['kit'] : []),
 	]);
 
 	const store = changelogs.find((c) => c.key === 'store');

@@ -94,9 +94,9 @@
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"
     },
-    "forge": {
+    "kit": {
       "release-type": "go",
-      "component": "forge",
+      "component": "kit",
       "initial-version": "0.0.1",
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"

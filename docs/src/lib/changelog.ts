@@ -164,11 +164,11 @@ export const KNOWN_MODULES: readonly ModuleMetadata[] = [
 		order: 12,
 	},
 	{
-		key: 'forge',
-		displayName: 'eventsalsa.dev/forge',
-		importPath: 'eventsalsa.dev/forge',
-		anchorId: 'eventsalsadevforge',
-		docsPath: 'documentation/components/forge/',
+		key: 'kit',
+		displayName: 'eventsalsa.dev/kit',
+		importPath: 'eventsalsa.dev/kit',
+		anchorId: 'eventsalsadevkit',
+		docsPath: 'documentation/components/kit/',
 		order: 13,
 	},
 ];
