@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/kit/eventcheck"
+	"eventsalsa.dev/kit/speccheck"
 )
 
 func TestCLI_InitSyncList(t *testing.T) {
@@ -63,6 +64,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		{[]string{"list", "-h"}, "Usage: eventsalsa list"},
 		{[]string{"check-events", "-h"}, "-discovery"},
 		{[]string{"check-events", "-h"}, "-against"},
+		{[]string{"check-specs", "-h"}, "-level"},
 	} {
 		var helpOut bytes.Buffer
 		if err := run(sub.args, &helpOut); err != nil {
@@ -407,5 +409,50 @@ func TestCLI_VersionAndLDFlags(t *testing.T) {
 	want := "eventsalsa version 2.3.4 (commit feedface, built 2026-12-15T18:00:00Z)"
 	if strings.TrimSpace(string(out)) != want {
 		t.Fatalf("built binary --version = %q, want %q", strings.TrimSpace(string(out)), want)
+	}
+}
+
+func TestCLI_CheckSpecs(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	writeCLIFile(t, repo, "specs/actors.choreo", "actor Customer\n")
+	writeCLIFile(t, repo, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeCLIFile(t, repo, "specs/ordering/domain.md", "# Ordering\n1. Positive quantities.\n")
+	writeCLIFile(t, repo, "specs/ordering/scenarios/create.choreo", "scenario \"create\" {}\n")
+
+	var passOut bytes.Buffer
+	if err := run([]string{"check-specs", "-dir", repo}, &passOut); err != nil {
+		t.Fatalf("check-specs strict pass: %v\n%s", err, passOut.String())
+	}
+	if !strings.Contains(passOut.String(), "Specs bundle check passed") {
+		t.Fatalf("expected pass banner, got:\n%s", passOut.String())
+	}
+
+	writeCLIFile(t, repo, "specs/ordering/scenarios/bad.md", "# Scenario notes\n## Open Decisions\n- TBD\n")
+	var jsonOut bytes.Buffer
+	err := run([]string{"check-specs", "-dir", repo, "-format", "json"}, &jsonOut)
+	if err == nil {
+		t.Fatal("expected check-specs failure for scenario md + Open Decisions")
+	}
+	var decoded []speccheck.Violation
+	if jErr := json.Unmarshal(jsonOut.Bytes(), &decoded); jErr != nil {
+		t.Fatalf("unmarshal check-specs JSON: %v\n%s", jErr, jsonOut.String())
+	}
+	if len(decoded) < 2 {
+		t.Fatalf("expected at least 2 violations, got %+v", decoded)
+	}
+
+	looseRepo := t.TempDir()
+	writeCLIFile(t, looseRepo, "specs/quick.choreo", "context quick {\n  aggregate Quick\n}\n")
+	var looseOut bytes.Buffer
+	if err := run([]string{"check-specs", "-dir", looseRepo, "-level", "loose"}, &looseOut); err != nil {
+		t.Fatalf("check-specs loose: %v\n%s", err, looseOut.String())
+	}
+	if err := run([]string{"check-specs", "-dir", looseRepo, "-level", "invalid"}, &looseOut); err == nil {
+		t.Fatal("expected error for invalid -level")
+	}
+	if err := run([]string{"check-specs", "unexpected-arg"}, &looseOut); err == nil {
+		t.Fatal("expected error for positional arg")
 	}
 }

@@ -1,0 +1,303 @@
+package speccheck_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"eventsalsa.dev/kit/speccheck"
+)
+
+func writeSpecFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", full, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
+}
+
+func hasCode(vs []speccheck.Violation, code string) bool {
+	for _, v := range vs {
+		if v.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCheck_ValidStrictBundlePasses(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/actors.choreo", "actor Customer\nexternal Gateway\n")
+	writeSpecFile(t, dir, "specs/infra.md", "# Service Infra\n- Shared pgxpool MaxConns = 40\n")
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  command PlaceOrder public by Customer {\n    aggregate Order\n  }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering Domain\n1. Order must be positive.\n\n    - See [Refunds](refunds.md#rules)\n    - See [Adjustments][adj]\n\n[adj]: adjustments.md\n")
+	writeSpecFile(t, dir, "specs/ordering/refunds.md", "# Refunds\n## Rules\n1. Refund requires paid order.\n")
+	writeSpecFile(t, dir, "specs/ordering/adjustments.md", "# Adjustments\n## Rules\n1. Positive adjustments require manager approval.\n")
+	writeSpecFile(t, dir, "specs/ordering/refunds.choreo", "context ordering {\n  command RefundOrder public by Customer {\n    aggregate Order\n  }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/infra.md", "# Ordering Infra\n- State-based persistence.\n")
+	writeSpecFile(t, dir, "specs/ordering/scenarios/place_order.choreo", "scenario \"place\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/journeys/checkout.choreo", "scenario \"checkout\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/journeys/checkout.md", "# Checkout SLA\nEnd-to-end payment settles within 30s.\n")
+
+	vs, err := speccheck.Check(speccheck.Options{Dir: dir})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	if vs == nil {
+		t.Fatal("expected non-nil empty Violations slice")
+	}
+	if len(vs) != 0 {
+		t.Fatalf("expected 0 violations on valid bundle, got: %v", vs)
+	}
+}
+
+func TestCheck_AllowlistRejectsArbitraryAndRootDomainFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/actors.choreo", "actor Customer\n")
+	writeSpecFile(t, dir, "specs/domain.md", "# Root God Doc\n")
+	writeSpecFile(t, dir, "specs/brief.md", "# Brief\n")
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Rule\n")
+	writeSpecFile(t, dir, "specs/ordering/scenarios/place.md", "# Scenario MD\n")
+	writeSpecFile(t, dir, "specs/extra.choreo", "scenario \"stray\" {}\n")
+
+	strictVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	if !hasCode(strictVs, speccheck.CodeDisallowedPath) {
+		t.Fatalf("expected %s for disallowed files, got: %v", speccheck.CodeDisallowedPath, strictVs)
+	}
+
+	looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
+	if err != nil {
+		t.Fatalf("Check loose: %v", err)
+	}
+	// In loose mode, stray extra.choreo is allowed while disallowed .md paths still fail SPEC001.
+	for _, v := range looseVs {
+		if strings.Contains(v.File, "extra.choreo") {
+			t.Fatalf("did not expect extra.choreo violation in loose mode, got: %v", v)
+		}
+	}
+	if len(looseVs) != 3 {
+		t.Fatalf("expected 3 disallowed .md path violations in loose mode (domain.md, brief.md, scenarios/place.md), got %d: %v", len(looseVs), looseVs)
+	}
+}
+
+func TestCheck_OpenDecisionsAndFencedBlocks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n```markdown\n## Open Decisions\nIgnored inside fence\n```\n    ## Open Decisions\n    See [ignored](missing_in_indent.md)\n1. Example:\n\n    ```md\n    ## Open Decisions\n    ```\n\n## Open Decisions\nTBD threshold\n")
+
+	for _, lvl := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: lvl})
+		if err != nil {
+			t.Fatalf("Check(%s): %v", lvl, err)
+		}
+		var openCount int
+		for _, v := range vs {
+			if v.Code == speccheck.CodeBrokenOrOrphan {
+				t.Fatalf("level %s: unexpected broken link violation in indented code: %v", lvl, v)
+			}
+			if v.Code == speccheck.CodeOpenDecisions {
+				openCount++
+				if v.Line != 14 {
+					t.Errorf("expected Open Decisions on line 14, got line %d", v.Line)
+				}
+			}
+		}
+		if openCount != 1 {
+			t.Fatalf("level %s: expected exactly 1 SPEC002 violation, got %d (%v)", lvl, openCount, vs)
+		}
+	}
+}
+
+func TestCheck_LinksAndOrphans(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\nSee `[ignored](missing_in_code.md)` and [Broken](missing.md) and [HTTP](https://example.com) and `#local`.\n")
+	writeSpecFile(t, dir, "specs/ordering/unlinked.md", "# Unlinked split\n")
+	writeSpecFile(t, dir, "specs/journeys/orphan.md", "# Orphan journey\n")
+
+	strictVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	var broken, unlinked, orphan bool
+	for _, v := range strictVs {
+		if v.Code != speccheck.CodeBrokenOrOrphan {
+			continue
+		}
+		switch {
+		case strings.Contains(v.Message, "missing.md"):
+			broken = true
+		case strings.Contains(v.Message, "unlinked.md"):
+			unlinked = true
+		case strings.Contains(v.Message, "orphan.md"):
+			orphan = true
+		}
+	}
+	if !broken || !unlinked || !orphan {
+		t.Fatalf("expected broken, unlinked, and orphan SPEC003 violations, got: %v", strictVs)
+	}
+
+	looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
+	if err != nil {
+		t.Fatalf("Check loose: %v", err)
+	}
+	if len(looseVs) != 1 || !strings.Contains(looseVs[0].Message, "missing.md") {
+		t.Fatalf("loose mode should catch broken link missing.md only, got: %v", looseVs)
+	}
+}
+
+func TestCheck_ContextParityAndInlineActors(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "actor InlineUser\nexternal InlineExt\ncontext ordering {\n  aggregate Order\n}\ncontext billing {\n  aggregate Invoice\n}\n")
+	writeSpecFile(t, dir, "specs/legacy/domain.md", "# Stale context directory\n")
+
+	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	if !hasCode(vs, speccheck.CodeInlineActor) {
+		t.Fatalf("expected %s for inline actor/external, got: %v", speccheck.CodeInlineActor, vs)
+	}
+	var missingOrderingMD, missingBillingChoreo, staleLegacyDir bool
+	for _, v := range vs {
+		if v.Code != speccheck.CodeContextMismatch {
+			continue
+		}
+		switch {
+		case strings.Contains(v.Message, "specs/ordering/domain.md"):
+			missingOrderingMD = true
+		case strings.Contains(v.Message, "specs/billing/billing.choreo"):
+			missingBillingChoreo = true
+		case strings.Contains(v.Message, "specs/legacy/"):
+			staleLegacyDir = true
+		}
+	}
+	if !missingOrderingMD || !missingBillingChoreo || !staleLegacyDir {
+		t.Fatalf("expected missing ordering domain.md, missing billing.choreo, and stale legacy dir, got: %v", vs)
+	}
+}
+
+func TestCheck_WithEventSourcingExamplePassesLoose(t *testing.T) {
+	t.Parallel()
+
+	exampleSpecs := filepath.Join("..", "..", "choreo", "examples", "with-event-sourcing", "specs")
+	if _, err := os.Stat(exampleSpecs); err != nil {
+		t.Skipf("with-event-sourcing specs not present: %v", err)
+	}
+
+	looseVs, err := speccheck.Check(speccheck.Options{
+		Specs: exampleSpecs,
+		Level: speccheck.LevelLoose,
+	})
+	if err != nil {
+		t.Fatalf("Check loose on example: %v", err)
+	}
+	if len(looseVs) != 0 {
+		t.Fatalf("expected 0 violations in loose mode on with-event-sourcing, got: %v", looseVs)
+	}
+
+	strictVs, err := speccheck.Check(speccheck.Options{
+		Specs: exampleSpecs,
+		Level: speccheck.LevelStrict,
+	})
+	if err != nil {
+		t.Fatalf("Check strict on example: %v", err)
+	}
+	if !hasCode(strictVs, speccheck.CodeContextMismatch) {
+		t.Fatalf("expected SPEC004 missing domain.md on .choreo-only example in strict mode, got: %v", strictVs)
+	}
+}
+
+func TestCheck_RelativeSpecsResolutionUnterminatedStringAndContextPlacement(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	writeSpecFile(t, base, "specs/unscoped_file.txt", "keep\n")
+	writeSpecFile(t, base, "svc/specs/actors.choreo", "actor Customer\ncontext billing { aggregate Invoice }\n")
+	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "// unterminated string should not swallow declarations on subsequent lines\n\"unterminated\ncontext ordering {\n  aggregate Order\n}\n\"second unterminated\nactor BadInline\n")
+	writeSpecFile(t, base, "svc/specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+	writeSpecFile(t, base, "svc/specs/ordering/scenarios/s.choreo", "context phantom {\n  aggregate Ghost\n}\n")
+	writeSpecFile(t, base, "svc/specs/openapi.yaml", "openapi: 3.1.0\n")
+
+	// When passing Dir + relative Specs from another CWD, baseDir/Specs resolves first without touching base/specs.
+	vs, err := speccheck.Check(speccheck.Options{
+		Dir:   filepath.Join(base, "svc"),
+		Specs: "specs",
+	})
+	if err != nil {
+		t.Fatalf("Check svc/specs: %v", err)
+	}
+	var badActorsCtx, badScenarioCtx, missingBilling, recoveredActor, orderingMisplaced bool
+	for _, v := range vs {
+		if v.Code == speccheck.CodeInlineActor && strings.Contains(v.Message, "BadInline") && v.Line == 7 {
+			recoveredActor = true
+		}
+		if v.Code != speccheck.CodeContextMismatch {
+			continue
+		}
+		if strings.Contains(v.File, "actors.choreo") && strings.Contains(v.Message, "must be declared under specs/billing/") {
+			badActorsCtx = true
+		}
+		if strings.Contains(v.File, "scenarios/s.choreo") && strings.Contains(v.Message, "must be declared under specs/phantom/") {
+			badScenarioCtx = true
+		}
+		if strings.Contains(v.Message, "specs/billing/billing.choreo") {
+			missingBilling = true
+		}
+		if v.Context == "ordering" {
+			orderingMisplaced = true
+		}
+	}
+	if !badActorsCtx || !badScenarioCtx || !missingBilling || !recoveredActor || orderingMisplaced {
+		t.Fatalf("unexpected context placement or unterminated-string recovery results (actors=%v scenario=%v billing=%v recoveredActor=%v orderingMisplaced=%v): %v", badActorsCtx, badScenarioCtx, missingBilling, recoveredActor, orderingMisplaced, vs)
+	}
+
+	// Empty-of-choreo/md specs directory under auto-discovery must not crash strict mode.
+	nonSpecDir := t.TempDir()
+	writeSpecFile(t, nonSpecDir, "specs/openapi.yaml", "openapi: 3.1.0\n")
+	nonSpecVs, err := speccheck.Check(speccheck.Options{Dir: nonSpecDir})
+	if err != nil {
+		t.Fatalf("Check auto non-choreo specs: %v", err)
+	}
+	if len(nonSpecVs) != 0 {
+		t.Fatalf("expected 0 violations on specs dir with only openapi.yaml, got: %v", nonSpecVs)
+	}
+}
+
+func TestCheck_RelativeSpecsPrefersDirOverCWD(t *testing.T) {
+	base := t.TempDir()
+	writeSpecFile(t, base, "specs/broken.md", "# Broken root in CWD\n")
+	writeSpecFile(t, base, "svc/specs/actors.choreo", "actor Customer\n")
+	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, base, "svc/specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+
+	t.Chdir(base)
+	vs, err := speccheck.Check(speccheck.Options{
+		Dir:   filepath.Join(base, "svc"),
+		Specs: "specs",
+	})
+	if err != nil {
+		t.Fatalf("Check with CWD specs present: %v", err)
+	}
+	if len(vs) != 0 {
+		t.Fatalf("expected svc/specs to win over CWD specs and pass, got: %v", vs)
+	}
+}

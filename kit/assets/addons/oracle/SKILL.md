@@ -17,13 +17,13 @@ Confirm zero warnings or failures across deterministic project gates before beha
 2. Where deterministic `//go:generate` directives exist and their generators are installed, `go generate ./...` completes cleanly without introducing generated-file drift
 3. `go test -race -count=1 ./...`
 4. `go-arch-lint check` (when `.go-arch-lint.yml` is configured)
-5. `eventsalsa check-events -dir . [-against main]`
+5. `eventsalsa check-specs -dir .` and `eventsalsa check-events -dir . [-against main]`
 6. `choreo lint -strict [-base <base-specs>] <specs>`
 7. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and when comparing against a materialized baseline run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
 
 ## 2. Spec Closure & Traceability Audit
 
-Resolve the governing **Spec Closure** for the changed slice before auditing so split or cross-context specifications are never missed: `specs/actors.choreo`, touched `specs/<ctx>/*.choreo` and `specs/<ctx>/scenarios/*.choreo`, touched `specs/journeys/*.choreo`, `specs/domain.md`, every touched `specs/<ctx>/domain.md` (including contexts participating in a touched journey), any capability files linked from that context's `domain.md` (`specs/<ctx>/<capability>.md`), touched `specs/journeys/<journey>.md`, and `specs/infra.md` / touched `specs/<ctx>/infra.md`. Verify across that closure and tests:
+Resolve the governing **Spec Closure** for the changed slice before auditing so split or cross-context specifications are never missed: `specs/actors.choreo`, touched `specs/<ctx>/*.choreo` and `specs/<ctx>/scenarios/*.choreo`, touched `specs/journeys/*.choreo`, every touched `specs/<ctx>/domain.md` (including contexts participating in a touched journey), any capability files linked from that context's `domain.md` (`specs/<ctx>/<capability>.md`), touched `specs/journeys/<journey>.md`, and `specs/infra.md` / touched `specs/<ctx>/infra.md`. Verify across that closure and tests:
 
 1. **`domain.md` -> `spectest` (1:1):** Every plain Markdown numbered invariant, threshold, formula, and refusal reason in the governing `domain.md` closure must map to an explicit `spectest` transition, boundary, or `ThenErrorIs` assertion.
 2. **`.choreo` Scenario -> `WithFlowKey` (1:1):** Every declared `scenario "<slug>"` in `.choreo` must execute through public delivery entrypoints and external system boundaries tagged via test-only context/header/transport wrappers (`choreo.WithFlowKey(ctx, "<slug>")`, `choreo.WithTraceState`, `trace.WrapHTTPClient`, `trace.ExternalWebhookMiddleware` inside `*_test.go`) so `choreo verify` proves live behavioral conformance.

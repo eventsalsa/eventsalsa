@@ -1,6 +1,6 @@
 # eventsalsa/kit
 
-`eventsalsa.dev/kit` installs a universal `AGENTS.md` + `.agents/skills/` baseline separating tactical DDD/CQRS definitions from runtime implementation interpretations (with optional `-targets claude` compatibility symlinks, opt-in stack `-addons`, and curated `-packs`) alongside a layout-agnostic domain event compatibility & `.choreo` spec parity linter (`eventsalsa check-events`).
+`eventsalsa.dev/kit` installs a universal `AGENTS.md` + `.agents/skills/` baseline separating tactical DDD/CQRS definitions from runtime implementation interpretations (with optional `-targets claude` compatibility symlinks, opt-in stack `-addons`, and curated `-packs`) alongside a `specs/` bundle linter (`eventsalsa check-specs`) and a layout-agnostic domain event compatibility & `.choreo` spec parity linter (`eventsalsa check-events`).
 
 ## Installation
 
@@ -83,6 +83,10 @@ eventsalsa list
 # Enforce Clean Architecture boundaries using go-arch-lint across any folder layout
 go-arch-lint check
 
+# Enforce specs/ bundle structure and Markdown hygiene (strict default, or loose for prototypes)
+eventsalsa check-specs -dir .
+eventsalsa check-specs -dir . -level loose
+
 # Enforce domain event compatibility and .choreo spec parity (EVENT001-EVENT005)
 eventsalsa check-events -dir .
 eventsalsa check-events -dir . -against main
@@ -112,3 +116,18 @@ Base rules establish Clean Architecture, bounded-context isolation, tactical CQR
 | `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible field type or `json:",string"` changes on existing `(module, StructName, vN)` fields |
 | `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs (new fields, `omitempty`/`omitzero` changes, field renames) in favor of `v(N+1)/<event>.go` + upcaster |
 | `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event` declarations (`-specs`, auto-detecting `.choreo` specs under `-dir`) against Go structs, wire fields, types, and optionality |
+
+## Enforced `specs/` Bundle Rules (`eventsalsa check-specs`)
+
+`eventsalsa check-specs` supports `-level strict` (default) and `-level loose`:
+
+- **`strict` (default):** Enforces the allowlisted `specs/` layout (`specs/actors.choreo`, `specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context symmetry with `.choreo` `context` declarations, top-level `actor`/`external` placement in `specs/actors.choreo`, valid local links, and zero `Open Decisions` headings.
+- **`loose`:** Relaxes `.choreo` folder layout and per-context `domain.md` requirements for prototypes and `.choreo`-only repositories while still enforcing the Markdown allowlist, local link validity, and zero `Open Decisions` headings.
+
+| Code | Rule | Check |
+| :--- | :--- | :--- |
+| `SPEC001` | `disallowed-spec-path` | Rejects Markdown files outside the `specs/` allowlist (both levels) and `.choreo` files outside the canonical tree (`strict`) |
+| `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (both levels) |
+| `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `journeys/*.md` without matching `.choreo` (`strict`) |
+| `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`) |
+| `SPEC005` | `inline-actor-or-external` | Requires top-level `actor` and `external` declarations to live in `specs/actors.choreo` (`strict`) |

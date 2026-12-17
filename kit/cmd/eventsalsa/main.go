@@ -1,4 +1,4 @@
-// Command eventsalsa installs Eventsalsa rules and skills and enforces domain event schema invariants.
+// Command eventsalsa installs Eventsalsa rules and skills and validates specs/ bundles and domain event schemas.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"eventsalsa.dev/kit"
 	"eventsalsa.dev/kit/eventcheck"
+	"eventsalsa.dev/kit/speccheck"
 )
 
 var (
@@ -31,7 +32,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("eventsalsa: missing subcommand (init, sync, list, check-events, version)")
+		return errors.New("eventsalsa: missing subcommand (init, sync, list, check-events, check-specs, version)")
 	}
 	switch args[0] {
 	case "init":
@@ -42,18 +43,20 @@ func run(args []string, stdout io.Writer) error {
 		return runList(args[1:], stdout)
 	case "check-events":
 		return runCheckEvents(args[1:], stdout)
+	case "check-specs":
+		return runCheckSpecs(args[1:], stdout)
 	case "version", "-version", "--version":
 		return runVersion(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, sync, list, check-events, or version)", args[0])
+		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, sync, list, check-events, check-specs, or version)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|sync|list|check-events|version> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|sync|list|check-events|check-specs|version> [flags]")
 }
 
 func runVersion(args []string, stdout io.Writer) error {
@@ -282,6 +285,9 @@ func runCheckEvents(args []string, stdout io.Writer) error {
 		return err
 	}
 	if *format == "json" {
+		if violations == nil {
+			violations = []eventcheck.Violation{}
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if eErr := enc.Encode(violations); eErr != nil {
@@ -297,6 +303,63 @@ func runCheckEvents(args []string, stdout io.Writer) error {
 	}
 	if *format == "text" {
 		_, _ = fmt.Fprintf(stdout, "Event schema check passed (%s)\n", *dir)
+	}
+	return nil
+}
+
+func runCheckSpecs(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("check-specs", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Go service root or monorepo root directory to scan for specs/")
+	specs := fs.String("specs", "", "Optional explicit specs directory (auto-detects **/specs under -dir)")
+	levelFlag := fs.String("level", string(speccheck.LevelStrict), "Strictness level (strict or loose)")
+	format := fs.String("format", "text", "Output format (text or json)")
+	if helped, err := parseFlags(fs, "Usage: eventsalsa check-specs [flags]", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("eventsalsa check-specs: unexpected positional arguments %v (use -dir or -specs)", fs.Args())
+	}
+	level, err := speccheck.ParseLevel(*levelFlag)
+	if err != nil {
+		return err
+	}
+	if *format != "text" && *format != "json" {
+		return fmt.Errorf("eventsalsa check-specs: unsupported -format %q (want text or json)", *format)
+	}
+
+	violations, err := speccheck.Check(speccheck.Options{
+		Dir:   *dir,
+		Specs: *specs,
+		Level: level,
+	})
+	if err != nil {
+		return err
+	}
+	if *format == "json" {
+		if violations == nil {
+			violations = []speccheck.Violation{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if eErr := enc.Encode(violations); eErr != nil {
+			return eErr
+		}
+	} else {
+		for i := range violations {
+			_, _ = fmt.Fprintln(stdout, violations[i].String())
+		}
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("eventsalsa check-specs failed: %d violation(s)", len(violations))
+	}
+	if *format == "text" {
+		target := *dir
+		if strings.TrimSpace(*specs) != "" {
+			target = *specs
+		}
+		_, _ = fmt.Fprintf(stdout, "Specs bundle check passed (%s)\n", target)
 	}
 	return nil
 }
