@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.4...choreo/trace/v0.0.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **choreo:** allow deprecated contract tombstones and add routed trace middleware ([#180](https://github.com/eventsalsa/eventsalsa/issues/180)) ([b6dfd61](https://github.com/eventsalsa/eventsalsa/commit/b6dfd61f2ce0498f869f2f135afd7c785a805859)), refs [#156](https://github.com/eventsalsa/eventsalsa/issues/156)
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.3...choreo/trace/v0.0.4) (2026-12-17)
 
 

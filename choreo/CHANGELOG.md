@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.9...choreo/v0.0.10) (2026-12-17)
+
+
+### Features
+
+* **choreo:** add Event Storming stickies viewer themes and standalone actor nodes ([#178](https://github.com/eventsalsa/eventsalsa/issues/178)) ([e3d9865](https://github.com/eventsalsa/eventsalsa/commit/e3d98658033ff3deec4c1c28c23c118ed1c8d59e)), refs [#102](https://github.com/eventsalsa/eventsalsa/issues/102)
+* **choreo:** model external systems as Event Storming pink stickies ([#182](https://github.com/eventsalsa/eventsalsa/issues/182)) ([07d1fda](https://github.com/eventsalsa/eventsalsa/commit/07d1fda96a236b9bdf8567451ef4224eb204c86f)), refs [#95](https://github.com/eventsalsa/eventsalsa/issues/95)
+
+
+### Bug Fixes
+
+* **choreo:** allow deprecated contract tombstones and add routed trace middleware ([#180](https://github.com/eventsalsa/eventsalsa/issues/180)) ([b6dfd61](https://github.com/eventsalsa/eventsalsa/commit/b6dfd61f2ce0498f869f2f135afd7c785a805859)), refs [#156](https://github.com/eventsalsa/eventsalsa/issues/156)
+
 ## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.8...choreo/v0.0.9) (2026-12-17)
 
 
