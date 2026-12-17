@@ -7,13 +7,23 @@ When software grows around domain events, one action often sets off a chain of r
 
 `eventsalsa.dev/choreo` turns your existing test runs into a living visual map of how your application collaborates, and highlights structural changes on every pull request:
 
-- **See the whole story at a glance:** Render an interactive dark-mode Event Storming map (`choreography-map.html`) directly from test traces so your architecture diagrams stay accurate instead of drifting out of date.
+- **See the whole story at a glance:** Render an interactive Event Storming sticky-note map (`choreography-map.html`, with dark slate and light whiteboard themes) directly from test traces so your architecture diagrams stay accurate instead of drifting out of date.
 - **Review pull requests by behavior, not just line diffs:** Compare your branch against `main` (`choreo/diff`) to spotlight newly added flows, modified reactions, rejected paths, and dropped integration contracts—via an interactive diff viewer (`choreography-diff.html`), a Markdown PR summary, and automated CI checks.
 - **Zero production baggage:** Tracing attaches strictly inside integration tests without polluting domain logic, application infrastructure packages, or event schemas.
 
+<div class="diagram-light">
+
+![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests in Light Whiteboard theme](../../../../assets/diagrams/choreo-viewer-preview-light.png)
+
+</div>
+
+<div class="diagram-dark">
+
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
-*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into unique public flows across `ordering` and `payments` with docked yellow Event Storming actor stickies on every public root command.*
+</div>
+
+*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into unique public flows across `ordering` and `payments` with standalone yellow Event Storming actor stickies connected to every public root command.*
 
 ## How it works
 
@@ -34,13 +44,23 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
-4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping ACL hexagons snapped along their walls on the grid (with Integration Events floating between or outside boundaries), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
+4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
 ## Reviewing pull requests with `choreo/diff`
 
 Reading line diffs across five packages rarely tells a reviewer whether a PR accidentally dropped an integration contract or forgot a failure branch. `choreo/diff` compares two canonical snapshots (`main` vs. PR `head`) and answers those questions directly:
 
+<div class="diagram-light">
+
+![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment flow and updated PlaceOrder actors in Light Whiteboard theme](../../../../assets/diagrams/choreo-diff-preview-light.png)
+
+</div>
+
+<div class="diagram-dark">
+
 ![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment flow and updated PlaceOrder actors](../../../../assets/diagrams/choreo-diff-preview.png)
+
+</div>
 
 The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps, actor assignments, and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
 
@@ -49,8 +69,8 @@ The diff viewer opens in **Touched Only** mode by default so reviewers focus imm
 
 **Comparison:** `main` -> `feat/fulfillment`
 
-- **Nodes:** +7 added / -0 removed / ~1 changed / 38 unchanged
-- **Edges:** +7 added / -0 removed
+- **Nodes:** +6 added / -0 removed / ~1 changed / 23 unchanged
+- **Edges:** +6 added / -0 removed
 - **Contracts:** 2 changed (0 removed)
 - **Touched flows:** 1 of 3
 
