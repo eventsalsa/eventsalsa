@@ -670,13 +670,13 @@ func TestDomainEventSchemaAndSpecParity(t *testing.T) {
 [`eventsalsa.dev/kit/speccheck`](https://pkg.go.dev/eventsalsa.dev/kit/speccheck) keeps `specs/` directories clean over multi-year projects using explicit path allowlists and two configurable strictness levels (`-level strict|loose`, defaulting to `strict`), while leaving `.choreo` syntax/trace tools layout-agnostic:
 
 - **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/actors.choreo`, `specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo`, top-level `actor`/`external` placement in `specs/actors.choreo`, valid local links, and zero `Open Decisions` headings.
-- **`-level loose`:** Suited for early prototypes or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs)—relaxes `.choreo` folder layout and per-context `domain.md` requirements while still enforcing the Markdown allowlist, local link validity, and zero `Open Decisions` headings.
+- **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs)—relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` sections while still enforcing the Markdown allowlist and local link validity.
 
 ```bash
 # Enforce full specs/ bundle structure and hygiene (default: -level strict)
 eventsalsa check-specs -dir .
 
-# Allow flat .choreo layouts or .choreo-only prototypes while checking Markdown hygiene
+# Allow flat .choreo layouts, .choreo-only prototypes, or WIP Open Decisions during discovery
 eventsalsa check-specs -dir . -level loose
 
 # Point explicitly at a specs directory with JSON output
@@ -686,7 +686,7 @@ eventsalsa check-specs -specs ./specs -format json
 | Code | Rule | What it checks |
 | :--- | :--- | :--- |
 | `SPEC001` | `disallowed-spec-path` | Rejects Markdown files outside the `specs/` allowlist (both levels) and `.choreo` files outside the canonical tree (`strict`). |
-| `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (outside fenced code blocks, both levels). |
+| `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (outside fenced code blocks, `strict` only so discovery sessions can capture open questions cleanly before Gate 1). |
 | `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `specs/journeys/<name>.md` without matching `.choreo` (`strict`). |
 | `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context <ctx>` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`). |
 | `SPEC005` | `inline-actor-or-external` | Requires top-level `actor` and `external` declarations to live in `specs/actors.choreo` (`strict`). |
@@ -748,7 +748,7 @@ Start with the baseline (`eventsalsa-ddd` + `AGENTS.md`), compose explicit `-add
 | `oracle` | `eventsalsa-oracle` | Built into `recommended`: independent verification isolating spec-only checks (`go test`, `go-arch-lint check`, `eventsalsa check-specs`, `eventsalsa check-events`, `choreo lint/verify`, security scans), Spec Closure traceability (`domain.md` -> `spectest` & `.choreo` -> `WithFlowKey`), spec rot & blind acceptance probes, `package-layout` & `//go:generate` audits, whole-system `infra.md` coherence checks, and clean-room semantic fidelity diffs |
 | `fx` | `eventsalsa-fx` | Uber `fx` (`go.uber.org/fx`) composition root wiring (`bootstrap/fx/` wiring buses and daemons while `cmd/` entrypoints mount transport servers), overridable runtime bindings (`fx.Decorate`), extensible inner command middleware value groups (`group:"..."`), and concrete `*storepostgres.Store` (`consumer.New`) alongside `store.EventStore` (`fx.Annotate` + `fx.Decorate`) |
 | `pr-workflows` | `eventsalsa-pr-workflows` | Fitting `eventsalsa` choreography diffs, `choreo check`, and visual graph previews into feature/bugfix PRs without tracking generated artifacts |
-| `storming` | `eventsalsa-storming` | *(Standalone via `-addons storming` or raw URL `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`)* Interactive Event Storming across progressive levels (`narrow-scope`, `hypothetical`, `tutor` flags) producing validated `.choreo` specs and living `domain.md` files (with open questions resolved prior to handoff) |
+| `storming` | `eventsalsa-storming` | *(Standalone via `-addons storming` or raw URL `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`)* Interactive Event Storming across progressive levels (`narrow-scope`, `hypothetical`, `tutor` flags) producing validated `.choreo` specs (non-strict `choreo lint` during discovery) and living `domain.md` files (optional `Open Decisions` allowed until Gate 1 / `-level strict`) |
 | `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `<ctx>/public/{commands,queries,events}` placement, committed `//go:generate` stub generation, `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson`, `buf lint` / `buf breaking`, and `gosec -exclude-generated` |
 | `openapi-ogen` | `eventsalsa-openapi-ogen` | Thin contract-first OpenAPI + `ogen` handlers (`//go:generate` in `http/` targeting a dedicated generated package) receiving wired buses from `bootstrap`, delegating to `command.Bus.Dispatch` & `query.Execute[R]`, mapping `command.IsRejected(err)` to `4xx`/`422`, and enforcing `401`/`403` auth inside `SecurityHandler` |
 | `testcontainers` | `eventsalsa-testcontainers` | `//go:build integration` isolation in `integration_test/` (`gopls` `"buildFlags": ["-tags=integration"]`), shared `TestMain` PostgreSQL container lifecycle, `pgxpool` sizing headroom, and entrypoint scenario testing |

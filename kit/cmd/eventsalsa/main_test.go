@@ -445,6 +445,7 @@ func TestCLI_CheckSpecs(t *testing.T) {
 
 	looseRepo := t.TempDir()
 	writeCLIFile(t, looseRepo, "specs/quick.choreo", "context quick {\n  aggregate Quick\n}\n")
+	writeCLIFile(t, looseRepo, "specs/quick/domain.md", "# Quick\n## Open Decisions\n- Pending legal sign-off.\n")
 	var looseOut bytes.Buffer
 	if err := run([]string{"check-specs", "-dir", looseRepo, "-level", "loose"}, &looseOut); err != nil {
 		t.Fatalf("check-specs loose: %v\n%s", err, looseOut.String())
