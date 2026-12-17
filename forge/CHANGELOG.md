@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.6...forge/v0.0.7) (2026-12-17)
+
+
+### Features
+
+* **forge:** enforce go:generate baseline and oracle layout audit ([#181](https://github.com/eventsalsa/eventsalsa/issues/181)) ([66c35da](https://github.com/eventsalsa/eventsalsa/commit/66c35da1ab2ac28d13da054c2254c91d6f7aa103)), refs [#156](https://github.com/eventsalsa/eventsalsa/issues/156)
+
 ## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.5...forge/v0.0.6) (2026-12-17)
 
 
