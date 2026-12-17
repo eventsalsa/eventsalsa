@@ -92,7 +92,7 @@ func TestAnalyze_DetectsAllDiagnosticCodes(t *testing.T) {
 context ordering {
   aggregate Order
   aggregate Order
-  contract ordering.unused.v1 deprecated
+  contract ordering.unused.v1
   contract ordering.old.v1 deprecated
   event SecretCaptured v1 {
     aggregate Order
@@ -429,5 +429,97 @@ context ordering {
 		assertFrozenDrift("nullable_attr_removed", "      note: string @nullable", "      note: string")
 		assertFrozenDrift("optional_suffix_changed", "      note: string", "      note: string?")
 		assertFrozenDrift("collection_wrapper_changed", "      tags: []string", "      tags: list<string>")
+	})
+
+	t.Run("deprecated_contract_tombstone_supports_single_wave_cutover_and_subsequent_removal", func(t *testing.T) {
+		t.Parallel()
+
+		baseLive := parseWorkspace(t, map[string]string{
+			"specs.choreo": `
+context expenses {
+  contract expenses.integration.expense_approved.v1
+  event ExpenseApproved v1 frozen
+  command ApproveExpense public {
+    emits ExpenseApproved
+  }
+  on ExpenseApproved {
+    publishes expenses.integration.expense_approved.v1
+  }
+}
+context reimbursement {
+  event PayoutScheduled v1
+  command SchedulePayout {
+    emits PayoutScheduled
+  }
+  policy SchedulePayoutPolicy {
+    on contract expenses.integration.expense_approved.v1 {
+      dispatches SchedulePayout
+    }
+  }
+}
+`,
+		})
+
+		headCutover := parseWorkspace(t, map[string]string{
+			"specs.choreo": `
+context expenses {
+  contract expenses.integration.expense_approved.v1 deprecated
+  contract expenses.integration.expense_approved.v2
+  event ExpenseApproved v1 frozen
+  command ApproveExpense public {
+    emits ExpenseApproved
+  }
+  on ExpenseApproved {
+    publishes expenses.integration.expense_approved.v2
+  }
+}
+context reimbursement {
+  event PayoutScheduled v1
+  command SchedulePayout {
+    emits PayoutScheduled
+  }
+  policy SchedulePayoutPolicy {
+    on contract expenses.integration.expense_approved.v2 {
+      dispatches SchedulePayout
+    }
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(headCutover, lint.Config{BaseWorkspace: baseLive}); len(diags) != 0 {
+			t.Fatalf("expected 0 diagnostics when cutting over to v2 with deprecated v1 tombstone, got %+v", diags)
+		}
+
+		headRemovedAfterDeprecation := parseWorkspace(t, map[string]string{
+			"specs.choreo": `
+context expenses {
+  contract expenses.integration.expense_approved.v2
+  event ExpenseApproved v1 frozen
+  command ApproveExpense public {
+    emits ExpenseApproved
+  }
+  on ExpenseApproved {
+    publishes expenses.integration.expense_approved.v2
+  }
+}
+context reimbursement {
+  event PayoutScheduled v1
+  command SchedulePayout {
+    emits PayoutScheduled
+  }
+  policy SchedulePayoutPolicy {
+    on contract expenses.integration.expense_approved.v2 {
+      dispatches SchedulePayout
+    }
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(headRemovedAfterDeprecation, lint.Config{BaseWorkspace: headCutover}); len(diags) != 0 {
+			t.Fatalf("expected 0 diagnostics when removing previously deprecated contract, got %+v", diags)
+		}
+		if diags := lint.Analyze(headRemovedAfterDeprecation, lint.Config{BaseWorkspace: baseLive}); !hasCode(diags, "CHOREO006") {
+			t.Fatalf("expected CHOREO006 when removing non-deprecated baseline contract, got %+v", diags)
+		}
 	})
 }

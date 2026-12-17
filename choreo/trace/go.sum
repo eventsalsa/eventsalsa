@@ -1,11 +1,11 @@
 dario.cat/mergo v1.0.2 h1:85+piFYR1tMbRrLcDwR18y4UKJ3aH1Tbzi24VRW1TK8=
 dario.cat/mergo v1.0.2/go.mod h1:E/hbnu0NxMFBjpMIE34DRGLWqDy0g5FuKDhCb31ngxA=
-eventsalsa.dev/choreo v0.0.8 h1:ZYnLZ3v5YfCq0U0DlOUgqj6Hmyz6MhjKoRhLObXorKc=
-eventsalsa.dev/choreo v0.0.8/go.mod h1:mBOhj+u269uxM3pmXGbkzxnVdTYTBgCj1CsKjz8IWiI=
+eventsalsa.dev/choreo v0.0.9 h1:dxnx3jaZiLZ/aJ318GrZ9rqKzExe5IaC8vSgRYz9OUQ=
+eventsalsa.dev/choreo v0.0.9/go.mod h1:mBOhj+u269uxM3pmXGbkzxnVdTYTBgCj1CsKjz8IWiI=
 eventsalsa.dev/consumer v0.8.2 h1:kWAS6+EuUmp8LGl599LXVKhjvURzvjglSn1xP9bYyaQ=
 eventsalsa.dev/consumer v0.8.2/go.mod h1:M4uaz5khVls+lqv+jigIJafq6SsNwhetto79MrHgx+4=
-eventsalsa.dev/cqrs v0.0.3 h1:Z8A6LtfyUHsnxPx9MBhl5pijJwi0jq346A5Q+p60irQ=
-eventsalsa.dev/cqrs v0.0.3/go.mod h1:q7Lf9A24RXI/WpVfHuHLPOgqOaakunc5DhaIuvDjf7w=
+eventsalsa.dev/cqrs v0.0.4 h1:v+596i5uqd6rUFS7OHE+lW6qtRTGLXN24A11HfUpPBs=
+eventsalsa.dev/cqrs v0.0.4/go.mod h1:q7Lf9A24RXI/WpVfHuHLPOgqOaakunc5DhaIuvDjf7w=
 eventsalsa.dev/cqrs/persistence v0.0.3 h1:tfbdfGCzdlEe4pzyu+0pJ7BlRDbWXy2GqgP+tlqrs9E=
 eventsalsa.dev/cqrs/persistence v0.0.3/go.mod h1:J4ItDbopB4NOHN1Wv4TvrT7gXODXSB/wM1Hzc73mV+A=
 eventsalsa.dev/cqrs/persistence/postgres v0.0.2 h1:TQV40RZglg3Y879krDAETdxVQFmWccQpQwUUdCRvTx8=

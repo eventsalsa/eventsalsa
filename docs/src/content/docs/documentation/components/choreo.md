@@ -161,7 +161,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter (`CHOREO002`–`CHOREO104`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
-| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
+| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for local workflows and CI |
@@ -188,7 +188,7 @@ cmdBus, err := bootstrap.NewOrderingCommandBus(
 		rec,
 		"ordering",
 		trace.WithActorExtractor(apphttp.ActorFromContext),
-	), // mounted between ObservabilityMiddleware and RetryMiddleware
+	), // mounted between ObservabilityMiddleware and RetryMiddleware (or trace.RoutedCommandMiddleware on shared multi-BC buses)
 )
 if err != nil {
 	return err

@@ -534,3 +534,58 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 		t.Fatalf("RelayBridge with WithReactorAsRelay must not emit a node, got %+v", byName["RelayBridge"])
 	}
 }
+
+func TestRoutedCommandMiddleware(t *testing.T) {
+	t.Parallel()
+
+	type capturePaymentCmd struct{ ID string }
+
+	rec := choreo.NewRecorder()
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.RoutedCommandMiddleware(rec, func(cmd any) string {
+				switch cmd.(type) {
+				case placeOrderCmd:
+					return "ordering"
+				case capturePaymentCmd:
+					return "payments"
+				default:
+					return ""
+				}
+			}),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+
+	command.MustRegister(bus, command.Func[placeOrderCmd](func(context.Context, placeOrderCmd) error {
+		return nil
+	}))
+	command.MustRegister(bus, command.Func[capturePaymentCmd](func(context.Context, capturePaymentCmd) error {
+		return nil
+	}))
+
+	if dErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "order"), placeOrderCmd{OrderID: "o1"}); dErr != nil {
+		t.Fatalf("Dispatch ordering: %v", dErr)
+	}
+	if dErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "pay"), capturePaymentCmd{ID: "p1"}); dErr != nil {
+		t.Fatalf("Dispatch payments: %v", dErr)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	byName := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		byName[n.Name] = n
+	}
+	if byName["placeOrderCmd"].BC != "ordering" {
+		t.Fatalf("placeOrderCmd BC = %q, want ordering", byName["placeOrderCmd"].BC)
+	}
+	if byName["capturePaymentCmd"].BC != "payments" {
+		t.Fatalf("capturePaymentCmd BC = %q, want payments", byName["capturePaymentCmd"].BC)
+	}
+}

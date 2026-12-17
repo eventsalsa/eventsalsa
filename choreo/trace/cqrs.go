@@ -65,6 +65,17 @@ func WithActorExtractor(fn func(context.Context) string) CommandOption {
 // under bounded context bc. Mount it immediately inside command.ObservabilityMiddleware and
 // outside RetryMiddleware so Obs.CommandID links cleanly to appended events.
 func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) command.Middleware {
+	return RoutedCommandMiddleware(rec, func(any) string { return bc }, opts...)
+}
+
+// RoutedCommandMiddleware returns a command.Middleware resolving each dispatched command's
+// bounded context via resolveBC before recording execution into rec. Use it when multiple
+// bounded contexts share a single *command.Bus.
+func RoutedCommandMiddleware(
+	rec *choreo.Recorder,
+	resolveBC func(cmd any) string,
+	opts ...CommandOption,
+) command.Middleware {
 	if rec == nil {
 		return func(next command.UntypedFunc) command.UntypedFunc { return next }
 	}
@@ -78,11 +89,14 @@ func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) c
 		}
 	}
 
-	bcHandle := rec.BoundedContext(bc)
 	return func(next command.UntypedFunc) command.UntypedFunc {
 		return func(ctx context.Context, cmd any) error {
+			bc := ""
+			if resolveBC != nil {
+				bc = resolveBC(cmd)
+			}
 			resolvedCtx, step := buildCommandStep(ctx, rec, cfg, cmd)
-			return bcHandle.RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
+			return rec.BoundedContext(bc).RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
 				execErr := next(stepCtx, cmd)
 				if execErr != nil && cfg.rejectionFunc != nil && cfg.rejectionFunc(execErr) {
 					if parentState, ok := choreo.TraceStateFromContext(resolvedCtx); ok && parentState.CurrentStepID != "" {
