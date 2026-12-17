@@ -382,11 +382,31 @@ if !report.OK {
 
 From the captured trace, `choreo render` and `choreo diff` produce offline interactive HTML maps and PR behavioral diffs without touching production service code:
 
+<div class="diagram-light">
+
+![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests in Light Whiteboard theme](../../../../assets/diagrams/choreo-viewer-preview-light.png)
+
+</div>
+
+<div class="diagram-dark">
+
 ![Interactive Choreography Map of Ordering and Payments bounded contexts rendered from integration tests](../../../../assets/diagrams/choreo-viewer-preview.png)
 
-*Live Event Storming choreography map rendered via `choreo render` from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing test runs into unique public flows with docked actor stickies.*
+</div>
+
+*Live Event Storming choreography map rendered via `choreo render` from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing test runs into unique public flows with standalone actor stickies.*
+
+<div class="diagram-light">
+
+![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment flow and updated PlaceOrder actors in Light Whiteboard theme](../../../../assets/diagrams/choreo-diff-preview-light.png)
+
+</div>
+
+<div class="diagram-dark">
 
 ![Interactive PR Diff Viewer in Touched Only mode highlighting newly added Fulfillment flow and updated PlaceOrder actors](../../../../assets/diagrams/choreo-diff-preview.png)
+
+</div>
 
 *PR behavioral diff rendered via `choreo diff`, spotlighting newly added (`+`), modified (`~`), and removed (`-`) steps, actor changes, and cross-context contracts.*
 

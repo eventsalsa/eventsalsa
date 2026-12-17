@@ -33,8 +33,8 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 		t.Fatalf("RenderSnapshot bundled: %v", err)
 	}
 	bundledStr := string(bundled)
-	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) || !strings.Contains(bundledStr, `id="toggleSnapGrid"`) || !strings.Contains(bundledStr, `id="toggleFlowGrouping"`) || !strings.Contains(bundledStr, "buildUniqueRootDataset") {
-		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, or sticky ACL helpers")
+	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) || !strings.Contains(bundledStr, `id="toggleSnapGrid"`) || !strings.Contains(bundledStr, `id="toggleFlowGrouping"`) || !strings.Contains(bundledStr, "buildUniqueRootDataset") || !strings.Contains(bundledStr, `id="themeToggle"`) || !strings.Contains(bundledStr, `data-theme-option="system"`) {
+		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, theme toggle, or sticky ACL helpers")
 	}
 	if strings.Contains(bundledStr, "cdn.jsdelivr.net") {
 		t.Fatal("bundled viewer must not emit external CDN URLs")
@@ -92,15 +92,24 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 	for _, want := range []string{
 		`"actor":"Customer"`,
 		`"data:image/svg+xml`,
-		`buildActorStickyIcon`,
+		`buildStickyNodeSvg`,
+		`stickFigureSvgElements`,
+		`deriveCommandActorsForRender`,
+		`visualKind: "actor"`,
 		`getActors`,
-		`id="toggleActorStickies"`,
-		`data-legend-kind="actor-sticky"`,
+		`id="toggleActors"`,
+		`data-legend-kind="actor"`,
 		`.actor-pill`,
+		`return "intent"`,
+		`node[rawKind = "boundary"].hovered, node[rawKind = "boundary"].highlighted`,
+		`>ACL</text>`,
 	} {
 		if !strings.Contains(singleStr, want) {
 			t.Fatalf("single-actor rendered HTML missing %q", want)
 		}
+	}
+	if strings.Contains(singleStr, `buildActorStickyIcon`) || strings.Contains(singleStr, `toggleActorStickies`) || strings.Contains(singleStr, `blueprint`) {
+		t.Fatal("rendered HTML must not contain legacy glued actor sticky overlay or deprecated blueprint theme")
 	}
 
 	multiSnap, err := choreo.Canonicalize([]choreo.RawNode{
@@ -185,11 +194,93 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		`"actor":"SupportAgent"`,
 		`"before":"Customer"`,
 		`"after":"Admin, Customer"`,
-		`buildActorStickyIcon`,
+		`deriveCommandActorsForRender`,
+		`stickFigureSvgElements`,
 	} {
 		if !strings.Contains(diffStr, want) {
 			t.Fatalf("actor diff rendered HTML missing %q", want)
 		}
+	}
+}
+
+func TestRenderThemes_PresetsAndValidation(t *testing.T) {
+	t.Parallel()
+
+	snap := buildTestSnapshot(t)
+	d, err := diff.Compare(snap, snap, diff.WithRefs("main", "feat/themes"))
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+
+	cases := []struct {
+		inputTheme  string
+		wantTheme   string
+		wantMode    string
+		wantScheme  string
+		wantPayload string
+	}{
+		{inputTheme: "", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark"},
+		{inputTheme: "default", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark", wantPayload: `"theme":"system"`},
+		{inputTheme: viewer.ThemeSystem, wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark", wantPayload: `"theme":"system"`},
+		{inputTheme: "dark", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
+		{inputTheme: viewer.ThemeStickiesDark, wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
+		{inputTheme: "whiteboard", wantTheme: viewer.ThemeStickiesLight, wantMode: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
+		{inputTheme: viewer.ThemeStickiesLight, wantTheme: viewer.ThemeStickiesLight, wantMode: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
+	}
+
+	for _, tc := range cases {
+		htmlBytes, rErr := viewer.RenderSnapshot(snap, viewer.Options{
+			Theme:        tc.inputTheme,
+			BundleAssets: true,
+		})
+		if rErr != nil {
+			t.Fatalf("RenderSnapshot(theme=%q): %v", tc.inputTheme, rErr)
+		}
+		s := string(htmlBytes)
+		if !strings.Contains(s, `data-theme="`+tc.wantTheme+`"`) {
+			t.Fatalf("theme %q: missing data-theme=%q", tc.inputTheme, tc.wantTheme)
+		}
+		if !strings.Contains(s, `data-theme-mode="`+tc.wantMode+`"`) {
+			t.Fatalf("theme %q: missing data-theme-mode=%q", tc.inputTheme, tc.wantMode)
+		}
+		if !strings.Contains(s, `<meta name="color-scheme" content="`+tc.wantScheme+`"`) {
+			t.Fatalf("theme %q: missing color-scheme=%q", tc.inputTheme, tc.wantScheme)
+		}
+		if tc.wantPayload != "" && !strings.Contains(s, tc.wantPayload) {
+			t.Fatalf("theme %q: missing JSON payload %s", tc.inputTheme, tc.wantPayload)
+		}
+		for _, marker := range []string{`buildStickyNodeSvg`, `tinyStickyArtSvg`, `id="themeToggle"`, `data-theme-option="system"`, `stickies-light`, `stickies-dark`} {
+			if !strings.Contains(s, marker) {
+				t.Fatalf("theme %q: missing marker %q", tc.inputTheme, marker)
+			}
+		}
+		if strings.Contains(s, `id="themeSelect"`) {
+			t.Fatalf("theme %q: unexpected legacy themeSelect dropdown", tc.inputTheme)
+		}
+
+		diffHTML, dErr := viewer.RenderDiff(d, viewer.Options{
+			Theme:        tc.inputTheme,
+			BundleAssets: true,
+		})
+		if dErr != nil {
+			t.Fatalf("RenderDiff(theme=%q): %v", tc.inputTheme, dErr)
+		}
+		if !strings.Contains(string(diffHTML), `data-theme-mode="`+tc.wantMode+`"`) {
+			t.Fatalf("diff theme %q: missing data-theme-mode=%q", tc.inputTheme, tc.wantMode)
+		}
+	}
+
+	if _, badErr := viewer.NormalizeTheme("blueprint"); badErr == nil {
+		t.Fatal("expected NormalizeTheme to reject deprecated blueprint theme")
+	}
+	if _, badErr := viewer.NormalizeTheme("neon-pink"); badErr == nil {
+		t.Fatal("expected NormalizeTheme to reject unknown theme")
+	}
+	if _, badErr := viewer.RenderSnapshot(snap, viewer.Options{Theme: "neon-pink"}); badErr == nil {
+		t.Fatal("expected RenderSnapshot to reject unknown theme")
+	}
+	if _, badErr := viewer.RenderDiff(d, viewer.Options{Theme: "neon-pink"}); badErr == nil {
+		t.Fatal("expected RenderDiff to reject unknown theme")
 	}
 }
 
@@ -232,9 +323,9 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 	for _, want := range []string{
 		`data-legend-kind="policy"`,
 		`node[visualKind = "policy"]`,
-		`#d8b4fe`,
-		`#7e22ce`,
-		`node[visualKind = "projection"][delivery = "async"]`,
+		`#cf8fff`,
+		`#974fd9`,
+		`delivery === "async"`,
 		`Read Model · Inline`,
 		`Read Model · Async`,
 		`"kind":"policy"`,

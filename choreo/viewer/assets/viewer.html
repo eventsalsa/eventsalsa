@@ -1,34 +1,228 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{.InitialTheme}}" data-theme-mode="{{.ThemeMode}}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="{{.ColorScheme}}" />
 <title>{{.Title}}</title>
+<script>
+(function () {
+  var allowed = { "system": 1, "stickies-dark": 1, "stickies-light": 1 };
+  var aliases = { "system": "system", "auto": "system", "default": "system", "dark": "stickies-dark", "dark-stickies": "stickies-dark", "light": "stickies-light", "light-stickies": "stickies-light", "whiteboard": "stickies-light" };
+  function norm(v) {
+    if (!v) return "";
+    var k = String(v).trim().toLowerCase();
+    var m = aliases[k] || k;
+    return allowed[m] ? m : "";
+  }
+  var q = "";
+  try { q = norm(new URLSearchParams(window.location.search).get("theme")); } catch (_) {}
+  var attrMode = norm(document.documentElement.getAttribute("data-theme-mode"));
+  var stored = "";
+  try { stored = norm(localStorage.getItem("choreo-viewer-theme")); } catch (_) {}
+  var mode = q || ((attrMode === "stickies-dark" || attrMode === "stickies-light") ? attrMode : "") || stored || "system";
+  var prefersLight = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+  var resolved = mode === "system" ? (prefersLight ? "stickies-light" : "stickies-dark") : mode;
+  document.documentElement.setAttribute("data-theme", resolved);
+  document.documentElement.setAttribute("data-theme-mode", mode);
+  var m = document.querySelector('meta[name="color-scheme"]');
+  if (m) m.setAttribute("content", mode === "system" ? "light dark" : (resolved === "stickies-light" ? "light" : "dark"));
+})();
+</script>
 <style>
   :root {
-    --bg: #0f172a;
-    --panel: #1e293b;
-    --panel-border: #334155;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --blue: #3b82f6;
-    --orange: #fb923c;
-    --lilac: #d8b4fe;
-    --acl: #14b8a6;
-    --boundary: #fbbf24;
-    --added: #22c55e;
-    --removed: #ef4444;
-    --changed: #eab308;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-sticky: "Comic Neue", "Chalkboard SE", "Comic Sans MS", "Segoe Print", ui-rounded, system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --bg: #0e1417;
+    --panel: #151b1f;
+    --panel-elevated: #0e1417;
+    --panel-subtle: #0b1013;
+    --panel-border: #2a343a;
+    --text: #dee3e7;
+    --muted: #98a6af;
+
+    --control-bg: #0e1417;
+    --control-hover: #1c262c;
+    --control-hover-border: #4a5a63;
+    --accent: #5dd4ff;
+    --accent-soft: rgba(93, 212, 255, 0.16);
+    --accent-text: #a8e8ff;
+    --accent-border: #00abd6;
+    --focus-ring: #5dd4ff;
+
+    --mode-badge-bg: rgba(93, 212, 255, 0.18);
+    --mode-badge-fg: #8ee2ff;
+    --mode-badge-border: rgba(93, 212, 255, 0.42);
+    --diff-badge-bg: rgba(234, 179, 8, 0.18);
+    --diff-badge-fg: #fde047;
+    --diff-badge-border: rgba(234, 179, 8, 0.45);
+
+    --legend-chip-bg: rgba(27, 34, 38, 0.88);
+    --legend-chip-fg: #dee3e7;
+    --legend-chip-border: #2f3b42;
+    --legend-chip-off-bg: rgba(14, 20, 23, 0.72);
+    --legend-chip-off-fg: #66757f;
+
+    --flow-item-bg: #0e1417;
+    --flow-item-hover-bg: #172127;
+    --flow-item-hover-border: #5dd4ff;
+    --flow-item-active-bg: rgba(0, 171, 214, 0.18);
+    --flow-item-active-ring: rgba(93, 212, 255, 0.35);
+    --flow-dot-bg: #93d3ff;
+    --flow-dot-border: #4ea5e0;
+    --flow-dot-rej-bg: #ef4444;
+    --flow-dot-rej-border: #fca5a5;
+
+    --rejected-bg: rgba(127, 29, 29, 0.45);
+    --rejected-fg: #fca5a5;
+    --diff-added-bg: rgba(34, 197, 94, 0.2);
+    --diff-added-fg: #86efac;
+    --diff-added-border: #22c55e;
+    --diff-removed-bg: rgba(239, 68, 68, 0.2);
+    --diff-removed-fg: #fca5a5;
+    --diff-removed-border: #ef4444;
+    --diff-changed-bg: rgba(234, 179, 8, 0.2);
+    --diff-changed-fg: #fde047;
+    --diff-changed-border: #eab308;
+    --diff-unchanged-bg: rgba(100, 116, 139, 0.2);
+    --diff-unchanged-fg: #cbd5e1;
+    --diff-unchanged-border: #475569;
+
+    --actor-pill-bg: #ffe86b;
+    --actor-pill-border: #d4b52a;
+    --actor-pill-fg: #151a1d;
+
+    --canvas-bg: #0e1417;
+    --canvas-pattern:
+      radial-gradient(circle at 1px 1px, rgba(52, 66, 73, 0.55) 1.25px, transparent 0),
+      radial-gradient(circle at 24% 28%, rgba(0, 155, 194, 0.15), transparent 52%),
+      radial-gradient(circle at 78% 72%, rgba(199, 125, 32, 0.12), transparent 50%);
+    --canvas-pattern-size: 28px 28px, 100% 100%, 100% 100%;
+    --hint-bg: rgba(14, 20, 23, 0.88);
+    --neighbor-bg: #1b2226;
+    --before-fg: #fca5a5;
+    --after-fg: #86efac;
+    --error-fg: #fca5a5;
+    --proj-inline-bg: rgba(34, 197, 94, 0.2);
+    --proj-inline-fg: #86efac;
+    --proj-inline-border: #22c55e;
+    --proj-async-bg: rgba(56, 189, 248, 0.2);
+    --proj-async-fg: #7dd3fc;
+    --proj-async-border: #38bdf8;
+    --scrollbar-thumb: #3c4a52;
+    --scrollbar-track: #0e1417;
+
+    color-scheme: light dark;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
-  * { box-sizing: border-box; }
-  html, body {
+
+  :root[data-theme-mode="stickies-dark"] {
+    color-scheme: dark;
+  }
+
+  :root[data-theme="stickies-light"] {
+    --bg: #f5faff;
+    --panel: #ffffff;
+    --panel-elevated: #f8fbfe;
+    --panel-subtle: #eaf1f6;
+    --panel-border: #c5d1d8;
+    --text: #161b1f;
+    --muted: #4b5963;
+
+    --control-bg: #ffffff;
+    --control-hover: #e6f5fb;
+    --control-hover-border: #0082a3;
+    --accent: #006782;
+    --accent-soft: rgba(0, 171, 214, 0.14);
+    --accent-text: #005167;
+    --accent-border: #0082a3;
+    --focus-ring: #006782;
+
+    --mode-badge-bg: rgba(0, 103, 130, 0.12);
+    --mode-badge-fg: #005167;
+    --mode-badge-border: rgba(0, 103, 130, 0.35);
+    --diff-badge-bg: #fef3c7;
+    --diff-badge-fg: #92400e;
+    --diff-badge-border: #d97706;
+
+    --legend-chip-bg: #ffffff;
+    --legend-chip-fg: #1e293b;
+    --legend-chip-border: #cbd5e1;
+    --legend-chip-off-bg: #f1f5f9;
+    --legend-chip-off-fg: #64748b;
+
+    --flow-item-bg: #ffffff;
+    --flow-item-hover-bg: #f0f9ff;
+    --flow-item-hover-border: #0284c7;
+    --flow-item-active-bg: #e0f2fe;
+    --flow-item-active-ring: rgba(2, 132, 199, 0.25);
+    --flow-dot-bg: #38bdf8;
+    --flow-dot-border: #0284c7;
+    --flow-dot-rej-bg: #ef4444;
+    --flow-dot-rej-border: #b91c1c;
+
+    --rejected-bg: #fee2e2;
+    --rejected-fg: #991b1b;
+    --diff-added-bg: rgba(34, 197, 94, 0.16);
+    --diff-added-fg: #166534;
+    --diff-added-border: #16a34a;
+    --diff-removed-bg: rgba(239, 68, 68, 0.14);
+    --diff-removed-fg: #991b1b;
+    --diff-removed-border: #dc2626;
+    --diff-changed-bg: rgba(234, 179, 8, 0.18);
+    --diff-changed-fg: #854d0e;
+    --diff-changed-border: #ca8a04;
+    --diff-unchanged-bg: rgba(100, 116, 139, 0.14);
+    --diff-unchanged-fg: #334155;
+    --diff-unchanged-border: #94a3b8;
+
+    --actor-pill-bg: #ffe761;
+    --actor-pill-border: #d9b823;
+    --actor-pill-fg: #161b1f;
+
+    --canvas-bg: #f5faff;
+    --canvas-pattern:
+      radial-gradient(circle at 1px 1px, rgba(160, 178, 190, 0.52) 1.25px, transparent 0),
+      radial-gradient(circle at 24% 30%, rgba(140, 226, 250, 0.36), transparent 52%),
+      radial-gradient(circle at 76% 70%, rgba(255, 215, 173, 0.30), transparent 50%);
+    --canvas-pattern-size: 28px 28px, 100% 100%, 100% 100%;
+    --hint-bg: rgba(255, 255, 255, 0.92);
+    --neighbor-bg: #f1f5f9;
+    --before-fg: #b91c1c;
+    --after-fg: #15803d;
+    --error-fg: #b91c1c;
+    --proj-inline-bg: #dcfce7;
+    --proj-inline-fg: #166534;
+    --proj-inline-border: #16a34a;
+    --proj-async-bg: #e0f2fe;
+    --proj-async-fg: #0369a1;
+    --proj-async-border: #0284c7;
+    --scrollbar-thumb: #94a3b8;
+    --scrollbar-track: #e2e8f0;
+    color-scheme: light;
+  }
+
+  html {
+    box-sizing: border-box;
     margin: 0;
     padding: 0;
     width: 100%;
     height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+  body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
     overflow: hidden;
   }
   .layout {
@@ -69,14 +263,14 @@
     letter-spacing: 0.05em;
     padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(59, 130, 246, 0.22);
-    color: #93c5fd;
-    border: 1px solid rgba(59, 130, 246, 0.45);
+    background: var(--mode-badge-bg);
+    color: var(--mode-badge-fg);
+    border: 1px solid var(--mode-badge-border);
   }
   .mode-badge.is-diff {
-    background: rgba(234, 179, 8, 0.18);
-    color: #fde047;
-    border-color: rgba(234, 179, 8, 0.45);
+    background: var(--diff-badge-bg);
+    color: var(--diff-badge-fg);
+    border-color: var(--diff-badge-border);
   }
   .title-group p {
     margin: 2px 0 0;
@@ -90,13 +284,14 @@
     flex-wrap: wrap;
   }
   button, select, input.search-input {
-    background: #0f172a;
+    background: var(--control-bg);
     color: var(--text);
     border: 1px solid var(--panel-border);
     border-radius: 6px;
     padding: 6px 10px;
     font-size: 12px;
     font-weight: 500;
+    font-family: inherit;
   }
   button, select {
     cursor: pointer;
@@ -104,32 +299,60 @@
     align-items: center;
     gap: 6px;
   }
-  button:hover, select:hover {
-    border-color: #64748b;
-    background: #172554;
+  button:hover:not(:disabled), select:hover:not(:disabled) {
+    border-color: var(--control-hover-border);
+    background: var(--control-hover);
   }
   button.is-active {
-    border-color: #3b82f6;
-    background: rgba(59, 130, 246, 0.22);
-    color: #bfdbfe;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
-  :where(button, select):focus-visible {
-    outline: 2px solid #93c5fd;
+  :where(button, select, input.search-input):focus-visible {
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    background: var(--control-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+  }
+  .theme-toggle-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 4px;
+    padding: 4px 7px;
+    line-height: 1;
+    justify-content: center;
+  }
+  .theme-toggle-btn:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--control-hover);
+    border-color: transparent;
+  }
+  .theme-toggle-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+  }
   input.search-input {
-    width: 240px;
+    width: 225px;
     outline: none;
   }
   input.search-input:focus {
-    border-color: #3b82f6;
+    border-color: var(--accent-border);
   }
   .legend {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     padding: 8px 18px;
-    background: #0b1220;
+    background: var(--panel-subtle);
     border-bottom: 1px solid var(--panel-border);
     font-size: 12px;
     color: var(--muted);
@@ -143,30 +366,48 @@
   button.legend-item {
     padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(30, 41, 59, 0.78);
-    border: 1px solid #334155;
-    color: #e2e8f0;
+    background: var(--legend-chip-bg);
+    border: 1px solid var(--legend-chip-border);
+    color: var(--legend-chip-fg);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
   }
   button.legend-item:hover {
-    border-color: #64748b;
-    background: #172554;
+    border-color: var(--control-hover-border);
+    background: var(--control-hover);
   }
   button.legend-item[aria-pressed="false"] {
-    opacity: 0.42;
+    opacity: 0.45;
     border-style: dashed;
-    background: rgba(15, 23, 42, 0.6);
-    color: #64748b;
+    background: var(--legend-chip-off-bg);
+    color: var(--legend-chip-off-fg);
     text-decoration: line-through;
+  }
+  .legend-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
   .swatch {
     width: 13px;
     height: 13px;
     border-radius: 3px;
     display: inline-block;
-    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    border: 1.5px solid rgba(128, 128, 128, 0.35);
+    flex-shrink: 0;
+  }
+  .swatch-boundary-added { border: 2.5px solid #22c55e; background: transparent; }
+  .swatch-boundary-changed { border: 2.5px solid #eab308; background: transparent; }
+  .swatch-boundary-removed { border: 2.5px dashed #ef4444; background: transparent; }
+  .diff-legend-chips {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    margin-left: 6px;
+    padding-left: 10px;
+    border-left: 1px solid var(--panel-border);
   }
   .main {
     display: grid;
@@ -228,7 +469,7 @@
     flex-shrink: 0;
     padding: 10px 14px 12px;
     border-top: 1px solid var(--panel-border);
-    background: #0b1220;
+    background: var(--panel-subtle);
   }
   .flow-item {
     text-align: left;
@@ -239,19 +480,19 @@
     gap: 5px;
     padding: 10px;
     border-radius: 8px;
-    background: #0f172a;
+    background: var(--flow-item-bg);
     border: 1px solid var(--panel-border);
     color: var(--text);
     cursor: pointer;
   }
   .flow-item:hover {
-    border-color: #60a5fa;
-    background: #13203b;
+    border-color: var(--flow-item-hover-border);
+    background: var(--flow-item-hover-bg);
   }
   .flow-item.active {
-    border-color: #3b82f6;
-    background: rgba(59, 130, 246, 0.16);
-    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+    border-color: var(--accent-border);
+    background: var(--flow-item-active-bg);
+    box-shadow: 0 0 0 1px var(--flow-item-active-ring);
   }
   .flow-title-row {
     display: flex;
@@ -270,13 +511,13 @@
     width: 10px;
     height: 10px;
     border-radius: 2px;
-    background: #3b82f6;
-    border: 1px solid #93c5fd;
+    background: var(--flow-dot-bg);
+    border: 1px solid var(--flow-dot-border);
     flex-shrink: 0;
   }
   .flow-dot.is-rejected {
-    background: #ef4444;
-    border-color: #fca5a5;
+    background: var(--flow-dot-rej-bg);
+    border-color: var(--flow-dot-rej-border);
   }
   .flow-steps {
     font-size: 11px;
@@ -293,8 +534,8 @@
   }
   .flow-rejected {
     font-size: 10px;
-    color: #fca5a5;
-    background: rgba(127, 29, 29, 0.45);
+    color: var(--rejected-fg);
+    background: var(--rejected-bg);
     padding: 1px 6px;
     border-radius: 999px;
     font-weight: 600;
@@ -306,10 +547,10 @@
     border-radius: 999px;
     text-transform: uppercase;
   }
-  .diff-added { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
-  .diff-removed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
-  .diff-changed { background: rgba(234, 179, 8, 0.2); color: #fde047; border: 1px solid #eab308; }
-  .diff-unchanged { background: rgba(100, 116, 139, 0.2); color: #cbd5e1; border: 1px solid #475569; }
+  .diff-added { background: var(--diff-added-bg); color: var(--diff-added-fg); border: 1px solid var(--diff-added-border); }
+  .diff-removed { background: var(--diff-removed-bg); color: var(--diff-removed-fg); border: 1px solid var(--diff-removed-border); }
+  .diff-changed { background: var(--diff-changed-bg); color: var(--diff-changed-fg); border: 1px solid var(--diff-changed-border); }
+  .diff-unchanged { background: var(--diff-unchanged-bg); color: var(--diff-unchanged-fg); border: 1px solid var(--diff-unchanged-border); }
   .flow-counts {
     font-size: 11px;
     color: var(--muted);
@@ -334,13 +575,13 @@
     gap: 4px;
     padding: 1px 7px;
     border-radius: 999px;
-    background: #fde047;
-    border: 1px solid #ca8a04;
-    color: #422006;
+    background: var(--actor-pill-bg);
+    border: 1px solid var(--actor-pill-border);
+    color: var(--actor-pill-fg);
     font-size: 10px;
     font-weight: 700;
     line-height: 1.4;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
     max-width: 100%;
     word-break: break-word;
   }
@@ -348,13 +589,14 @@
     position: relative;
     min-width: 0;
     min-height: 0;
+    background-color: var(--canvas-bg);
   }
   #cy {
     width: 100%;
     height: 100%;
-    background:
-      radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.12) 1px, transparent 0);
-    background-size: 24px 24px;
+    background-color: var(--canvas-bg);
+    background-image: var(--canvas-pattern);
+    background-size: var(--canvas-pattern-size);
   }
   .hint {
     position: absolute;
@@ -362,7 +604,7 @@
     bottom: 12px;
     font-size: 11px;
     color: var(--muted);
-    background: rgba(15, 23, 42, 0.88);
+    background: var(--hint-bg);
     border: 1px solid var(--panel-border);
     padding: 4px 10px;
     border-radius: 6px;
@@ -378,7 +620,7 @@
     gap: 14px;
   }
   .card {
-    background: #0f172a;
+    background: var(--panel-elevated);
     border: 1px solid var(--panel-border);
     border-radius: 8px;
     padding: 12px;
@@ -399,6 +641,16 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
+  .delivery-pill-inline {
+    background: var(--proj-inline-bg);
+    color: var(--proj-inline-fg);
+    border: 1px solid var(--proj-inline-border);
+  }
+  .delivery-pill-async {
+    background: var(--proj-async-bg);
+    color: var(--proj-async-fg);
+    border: 1px solid var(--proj-async-border);
+  }
   .kv {
     display: grid;
     grid-template-columns: 100px 1fr;
@@ -413,17 +665,20 @@
   .kv .v {
     color: var(--text);
     word-break: break-word;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
   }
+  .kv .v.is-error {
+    color: var(--error-fg);
+  }
   .change-box {
-    border-left: 3px solid #eab308;
+    border-left: 3px solid var(--diff-changed-border);
     padding-left: 8px;
     margin-top: 8px;
     font-size: 11px;
   }
-  .before { color: #fca5a5; text-decoration: line-through; }
-  .after { color: #86efac; }
+  .before { color: var(--before-fg); text-decoration: line-through; }
+  .after { color: var(--after-fg); }
   .neighbor-list {
     list-style: none;
     margin: 0;
@@ -436,12 +691,12 @@
     font-size: 12px;
     padding: 6px 8px;
     border-radius: 6px;
-    background: #1e293b;
+    background: var(--neighbor-bg);
     cursor: pointer;
     border: 1px solid transparent;
   }
   .neighbor-list li:hover {
-    border-color: #64748b;
+    border-color: var(--control-hover-border);
   }
   .empty-hint {
     color: var(--muted);
@@ -467,6 +722,25 @@
     </div>
     <div class="controls">
       <input id="search-box" class="search-input" type="search" placeholder="Search commands, actors, events, BCs..." />
+      <div id="themeToggle" class="theme-toggle" role="group" aria-label="Color theme">
+        <button type="button" class="theme-toggle-btn is-active" data-theme-option="system" aria-pressed="true" aria-label="System theme" title="System theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.75" y="2.25" width="12.5" height="8.5" rx="1.5" />
+            <path d="M5.5 13.75h5M8 10.75v3" />
+          </svg>
+        </button>
+        <button type="button" class="theme-toggle-btn" data-theme-option="stickies-light" aria-pressed="false" aria-label="Light (Whiteboard) theme" title="Light (Whiteboard) theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.5v1.4M8 13.1v1.4M3.4 3.4l1 1M11.6 11.6l1 1M1.5 8h1.4M13.1 8h1.4M3.4 12.6l1-1M11.6 4.4l1-1" />
+          </svg>
+        </button>
+        <button type="button" class="theme-toggle-btn" data-theme-option="stickies-dark" aria-pressed="false" aria-label="Dark theme" title="Dark theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.4 10.1A5.6 5.6 0 0 1 5.9 2.6a5.7 5.7 0 1 0 7.5 7.5Z" />
+          </svg>
+        </button>
+      </div>
       <button id="toggleDir" type="button">Direction: TB</button>
       <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
       <button id="fitBtn" type="button">Fit View</button>
@@ -476,18 +750,18 @@
   </header>
 
   <div id="legend-bar" class="legend">
-    <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>Intent / Command</button>
-    <button id="toggleActorStickies" type="button" class="legend-item" data-legend-kind="actor-sticky" aria-pressed="true" title="Toggle Actor Stickies on Commands"><svg width="16" height="14" viewBox="0 0 18 16" aria-hidden="true" style="flex-shrink:0"><rect x="1" y="1" width="16" height="14" rx="2.5" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/><circle cx="9" cy="6" r="2.1" fill="#422006"/><path d="M4.8 12.6 C5.2 10 6.8 9.2 9 9.2 C11.2 9.2 12.8 10 13.2 12.6 Z" fill="#422006"/></svg>Actor</button>
-    <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>Domain Event / Fact</button>
-    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Domain Policies"><span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>Policy</button>
-    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Model Projectors (Inline &amp; Async)"><span class="swatch" style="background:#4ade80;border-color:#15803d"></span>Read Model / Projector</button>
-    <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><polygon points="42,6 73,20 73,44 42,58 11,44 11,20" fill="#14b8a6" stroke="#0f766e" stroke-width="5"/></svg>ACL (Outbound / Inbound)</button>
-    <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true" style="flex-shrink:0"><rect x="10" y="14" width="64" height="36" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="5"/><path d="M12 17 L42 36 L72 17" fill="none" stroke="#b45309" stroke-width="5"/></svg>Integration Event / Contract</button>
-    <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="swatch" style="background:transparent;border:2px dashed #64748b"></span>BC Boundary</button>
-    <span id="diff-legend-chips" style="display:none;align-items:center;gap:10px;margin-left:6px;padding-left:10px;border-left:1px solid #334155;">
-      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #22c55e"></span>+ Added</span>
-      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px solid #eab308"></span>~ Changed</span>
-      <span class="legend-item"><span class="swatch" style="background:transparent;border:2.5px dashed #ef4444"></span>- Removed</span>
+    <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="legend-glyph" data-legend-glyph="command"></span>Intent / Command</button>
+    <button id="toggleActors" type="button" class="legend-item" data-legend-kind="actor" aria-pressed="true" title="Toggle Initiating Actors"><span class="legend-glyph" data-legend-glyph="actor"></span>Actor</button>
+    <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="legend-glyph" data-legend-glyph="event"></span>Domain Event / Fact</button>
+    <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Domain Policies"><span class="legend-glyph" data-legend-glyph="policy"></span>Policy</button>
+    <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Model Projectors (Inline &amp; Async)"><span class="legend-glyph" data-legend-glyph="projection"></span>Read Model / Projector</button>
+    <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><span class="legend-glyph" data-legend-glyph="acl"></span>ACL (Outbound / Inbound)</button>
+    <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><span class="legend-glyph" data-legend-glyph="contract-boundary"></span>Integration Event / Contract</button>
+    <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="legend-glyph" data-legend-glyph="bc-group"></span>BC Boundary</button>
+    <span id="diff-legend-chips" class="diff-legend-chips">
+      <span class="legend-item"><span class="swatch swatch-boundary-added"></span>+ Added</span>
+      <span class="legend-item"><span class="swatch swatch-boundary-changed"></span>~ Changed</span>
+      <span class="legend-item"><span class="swatch swatch-boundary-removed"></span>- Removed</span>
     </span>
   </div>
 
@@ -512,14 +786,14 @@
 
     <div class="canvas-wrap">
       <div id="cy"></div>
-      <div class="hint">Scroll to zoom · Drag canvas or BCs · Drag ACLs along BC perimeter edges</div>
+      <div class="hint">Scroll to zoom · Hover ACLs/contracts or click nodes to reveal captions · Drag BCs or ACLs along walls</div>
     </div>
 
     <aside id="inspector" class="inspector">
       <div class="card">
         <h2 id="inspector-title">Inspector</h2>
         <p class="empty-hint">
-          Select a public intention flow on the left, or click any sticky note, ACL hexagon, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
+          Select a public intention flow on the left, or click any sticky note, actor, ACL, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
         </p>
       </div>
     </aside>
@@ -537,11 +811,166 @@
   const rawEdges = isDiff ? diff.edges : snapshot.edges;
   const rawFlows = isDiff ? diff.flows : snapshot.flows;
 
-  const VISUAL_ICONS = {
-    outboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%2314b8a6%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Crect%20x%3D%2223%22%20y%3D%2225%22%20width%3D%227%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23134e4a%22%2F%3E%3Cpath%20d%3D%22M34%2032%20H54%20M48%2025%20L56%2032%20L48%2039%22%20fill%3D%22none%22%20stroke%3D%22%23f0fdfa%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
-    inboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%230d9488%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M27%2022%20H57%20L46%2034%20V43%20L38%2046%20V34%20Z%22%20fill%3D%22%23f0fdfa%22%20stroke%3D%22%23134e4a%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
-    contractBoundary: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Crect%20x%3D%2210%22%20y%3D%2214%22%20width%3D%2264%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23fbbf24%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%2F%3E%3Cpath%20d%3D%22M12%2017%20L42%2036%20L72%2017%22%20fill%3D%22none%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M13%2047%20L31%2032%20M71%2047%20L53%2032%22%20fill%3D%22none%22%20stroke%3D%22%23d97706%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2242%22%20cy%3D%2236%22%20r%3D%226%22%20fill%3D%22%23fef3c7%22%20stroke%3D%22%2392400e%22%20stroke-width%3D%221.8%22%2F%3E%3Cpath%20d%3D%22M39.5%2036%20L41.5%2038%20L45%2034%22%20fill%3D%22none%22%20stroke%3D%22%2378350f%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"
+  const STICKY_FONT = "'Comic Neue', 'Chalkboard SE', 'Comic Sans MS', 'Segoe Print', ui-rounded, system-ui, sans-serif";
+  const THEME_STORAGE_KEY = "choreo-viewer-theme";
+  const THEME_ALIASES = {
+    "system": "system",
+    "auto": "system",
+    "default": "system",
+    "dark": "stickies-dark",
+    "dark-stickies": "stickies-dark",
+    "light": "stickies-light",
+    "light-stickies": "stickies-light",
+    "whiteboard": "stickies-light"
   };
+
+  const THEMES = {
+    "stickies-dark": {
+      id: "stickies-dark",
+      colorScheme: "dark",
+      canvasBg: "#0e1417",
+      glow1: "rgba(0, 155, 194, 0.16)",
+      glow2: "rgba(199, 125, 32, 0.12)",
+      gridDot: "rgba(52, 66, 73, 0.55)",
+      edgeColor: "#dce7ed",
+      edgeLabelColor: "#dce7ed",
+      edgeLabelBg: "#0e1417",
+      crossBcColor: "#ffd15c",
+      arrowShape: "vee",
+      bcBorder: "#566b76",
+      bcLabelColor: "#dce7ed",
+      bcLabelBg: "#0e1417",
+      bcFillColor: "#ffffff",
+      bcFillOpacity: 0.025,
+      aclText: "#ccfbf1",
+      contractText: "#fde68a",
+      boundaryTextBg: "#0e1417",
+      highlightColor: "#5dd4ff",
+      ink: "#151a1d",
+      shadowRgb: "0,0,0",
+      shadowAlpha: 0.50,
+      paperEdge: "rgba(255,255,255,0.16)",
+      roles: {
+        actor: { top: "#ffe86b", mid: "#fff08a", bot: "#ffe359", edge: "#d4b52a" },
+        command: { top: "#93d3ff", mid: "#a8ddff", bot: "#82caff", edge: "#4ea5e0" },
+        event: { top: "#ffac4d", mid: "#ffb969", bot: "#ffa036", edge: "#d97a16" },
+        policy: { top: "#cf8fff", mid: "#daa6ff", bot: "#c47dff", edge: "#974fd9" },
+        projection: { top: "#9ee87d", mid: "#b1f095", bot: "#8ee06a", edge: "#5cb538" },
+        "outbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
+        "inbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
+        "contract-boundary": { top: "#ffd25a", mid: "#ffe082", bot: "#ffc236", edge: "#cc8d14" }
+      },
+      badges: {
+        actor: "background:#ffe86b;color:#151a1d",
+        command: "background:#93d3ff;color:#151a1d",
+        event: "background:#ffac4d;color:#151a1d",
+        policy: "background:#cf8fff;color:#151a1d",
+        projection: "background:#9ee87d;color:#151a1d",
+        "outbound-acl": "background:#6be8d8;color:#151a1d",
+        "inbound-acl": "background:#6be8d8;color:#151a1d",
+        "contract-boundary": "background:#ffd25a;color:#151a1d",
+        default: "background:#303638;color:#dee3e7"
+      }
+    },
+    "stickies-light": {
+      id: "stickies-light",
+      colorScheme: "light",
+      canvasBg: "#f5faff",
+      glow1: "rgba(140, 226, 250, 0.36)",
+      glow2: "rgba(255, 215, 173, 0.30)",
+      gridDot: "rgba(160, 178, 190, 0.52)",
+      edgeColor: "#2b3840",
+      edgeLabelColor: "#2b3840",
+      edgeLabelBg: "#f5faff",
+      crossBcColor: "#b45309",
+      arrowShape: "vee",
+      bcBorder: "#64748b",
+      bcLabelColor: "#1e293b",
+      bcLabelBg: "#f5faff",
+      bcFillColor: "#ffffff",
+      bcFillOpacity: 0.36,
+      aclText: "#0f4c45",
+      contractText: "#78350f",
+      boundaryTextBg: "#f5faff",
+      highlightColor: "#0284c7",
+      ink: "#161b1f",
+      shadowRgb: "20,41,56",
+      shadowAlpha: 0.22,
+      paperEdge: "rgba(0,0,0,0.08)",
+      roles: {
+        actor: { top: "#ffe761", mid: "#fff088", bot: "#ffe14d", edge: "#d9b823" },
+        command: { top: "#8cd0ff", mid: "#a3dbff", bot: "#7cc6fc", edge: "#4aa0db" },
+        event: { top: "#ffa745", mid: "#ffb663", bot: "#fa982e", edge: "#d47613" },
+        policy: { top: "#cc8aff", mid: "#d9a3ff", bot: "#bf75fc", edge: "#9347d6" },
+        projection: { top: "#96e673", mid: "#aaef8b", bot: "#86dc60", edge: "#53ad2f" },
+        "outbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
+        "inbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
+        "contract-boundary": { top: "#ffcf54", mid: "#ffdc7d", bot: "#fcbe2f", edge: "#c98810" }
+      },
+      badges: {
+        actor: "background:#ffe761;color:#161b1f",
+        command: "background:#8cd0ff;color:#161b1f",
+        event: "background:#ffa745;color:#161b1f",
+        policy: "background:#cc8aff;color:#161b1f",
+        projection: "background:#96e673;color:#161b1f",
+        "outbound-acl": "background:#63e3d4;color:#161b1f",
+        "inbound-acl": "background:#63e3d4;color:#161b1f",
+        "contract-boundary": "background:#ffcf54;color:#161b1f",
+        default: "background:#cbd5e1;color:#161b1f"
+      }
+    }
+  };
+
+  const systemLightMedia = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+  function normalizeThemeMode(raw) {
+    if (!raw) return "";
+    const key = String(raw).trim().toLowerCase();
+    const mapped = THEME_ALIASES[key] || key;
+    if (mapped === "system" || THEMES[mapped]) return mapped;
+    return "";
+  }
+
+  function resolveThemeValue(mode) {
+    if (mode === "system") {
+      return systemLightMedia && systemLightMedia.matches ? "stickies-light" : "stickies-dark";
+    }
+    return THEMES[mode] ? mode : "stickies-dark";
+  }
+
+  function readStoredThemeMode() {
+    try {
+      const saved = normalizeThemeMode(localStorage.getItem(THEME_STORAGE_KEY));
+      if (saved === "stickies-light" || saved === "stickies-dark") return saved;
+    } catch (_) {}
+    return "";
+  }
+
+  function resolveInitialThemeMode() {
+    let queryTheme = "";
+    try {
+      queryTheme = normalizeThemeMode(new URLSearchParams(window.location.search).get("theme"));
+    } catch (_) {}
+    if (queryTheme) return queryTheme;
+
+    const payloadTheme = normalizeThemeMode(payload.theme);
+    if (payloadTheme === "stickies-light" || payloadTheme === "stickies-dark") {
+      return payloadTheme;
+    }
+
+    const saved = readStoredThemeMode();
+    if (saved) return saved;
+
+    if (payloadTheme === "system") return "system";
+    return normalizeThemeMode(document.documentElement.getAttribute("data-theme-mode")) || "system";
+  }
+
+  let currentThemeMode = resolveInitialThemeMode();
+  let currentTheme = resolveThemeValue(currentThemeMode);
+
+  function getActiveTheme() {
+    return THEMES[currentTheme] || THEMES["stickies-dark"];
+  }
 
   const GRID_SIZE = 24;
   let rankDir = "TB";
@@ -556,7 +985,7 @@
 
   const visibleKinds = {
     command: true,
-    "actor-sticky": true,
+    actor: true,
     event: true,
     policy: true,
     projection: true,
@@ -598,6 +1027,16 @@
       .replace(/'/g, "&apos;");
   }
 
+  function parseActorList(str) {
+    if (!str) return [];
+    return Array.from(new Set(
+      String(str)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )).sort();
+  }
+
   function getActors(n) {
     if (!n) return [];
     const seen = new Set();
@@ -613,7 +1052,7 @@
     return Array.from(seen).sort();
   }
 
-  const ACTOR_PILL_ICON = '<svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0"><circle cx="8" cy="5" r="2.8" fill="currentColor"/><path d="M2.8 14 C3.4 10.2 5.4 9 8 9 C10.6 9 12.6 10.2 13.2 14 Z" fill="currentColor"/></svg>';
+  const ACTOR_PILL_ICON = '<svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0"><circle cx="8" cy="3.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 5.7 V10.5 M4 8.2 L8 6.8 L12 8.2 M8 10.5 L5 14.5 M8 10.5 L11 14.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   function renderActorPillsHtml(actors) {
     if (!Array.isArray(actors) || actors.length === 0) return "";
@@ -622,60 +1061,351 @@
       '</span>';
   }
 
-  const actorStickyIconCache = new Map();
+  function stickFigureSvgElements(cx, cy, ink, figScale) {
+    const s = figScale || 1.0;
+    return (
+      '<g transform="translate(' + cx + ' ' + cy + ') scale(' + s + ')" fill="none" stroke="' + ink + '" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">' +
+      '<circle cx="0" cy="-14.5" r="7.6"/>' +
+      '<line x1="0" y1="-6.8" x2="0" y2="11"/>' +
+      '<polyline points="-12,2.5 0,-2.2 12,2.5"/>' +
+      '<path d="M0 11 L-9.8 25 M0 11 L9.8 25"/>' +
+      '</g>'
+    );
+  }
 
-  function estimateStickyTextWidthPx(text) {
+  function estimateStickyTextWidthPx(text, fontSize) {
+    const scale = (fontSize || 14) / 14.0;
     let w = 0;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
-      if ("ilIjft.,:|!1 ".includes(ch)) w += 4.2;
-      else if ("MWOQmw@#%&".includes(ch)) w += 8.8;
-      else if (ch >= "A" && ch <= "Z") w += 7.4;
-      else w += 6.4;
+      if ("ilIjft.,:|!1' ".includes(ch)) w += 4.3;
+      else if ("MWOQmw@#%&".includes(ch)) w += 10.6;
+      else if (ch >= "A" && ch <= "Z") w += 8.6;
+      else w += 7.5;
     }
-    return w;
+    return w * scale;
   }
 
-  function buildActorStickyIcon(actors) {
-    const list = Array.from(new Set(
-      (Array.isArray(actors) ? actors : [])
-        .map((a) => (typeof a === "string" ? a.trim() : ""))
-        .filter(Boolean)
-    )).sort();
-    if (list.length === 0) return "";
-    const cacheKey = list.join("\u0000");
-    if (actorStickyIconCache.has(cacheKey)) {
-      return actorStickyIconCache.get(cacheKey);
-    }
+  function humanizeStickyTitle(name) {
+    return String(name || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
 
-    const MAX_CHARS = 30;
-    const MAX_TEXT_PX = 152;
-    let label = list.join(", ");
-    if (label.length > MAX_CHARS) {
-      label = label.slice(0, MAX_CHARS - 1).trimEnd() + "\u2026";
-    }
-    if (estimateStickyTextWidthPx(label) * 0.94 > MAX_TEXT_PX) {
-      let raw = label.endsWith("\u2026") ? label.slice(0, -1) : label;
-      while (raw.length > 1 && estimateStickyTextWidthPx(raw + "\u2026") * 0.94 > MAX_TEXT_PX) {
-        raw = raw.slice(0, -1);
+  function splitWordToFit(word, maxPx, fontSize) {
+    const parts = [];
+    let cur = "";
+    for (let i = 0; i < word.length; i++) {
+      const next = cur + word[i];
+      if (cur && estimateStickyTextWidthPx(next, fontSize) > maxPx) {
+        parts.push(cur);
+        cur = word[i];
+      } else {
+        cur = next;
       }
-      label = raw.trimEnd() + "\u2026";
+    }
+    if (cur) parts.push(cur);
+    return parts;
+  }
+
+  function wrapStickyLines(text, maxPx, fontSize) {
+    const paragraphs = String(text || "").split("\n");
+    const lines = [];
+    for (const para of paragraphs) {
+      const words = para.trim().split(/\s+/).filter(Boolean);
+      if (words.length === 0) continue;
+      let cur = "";
+      for (const word of words) {
+        if (estimateStickyTextWidthPx(word, fontSize) > maxPx) {
+          if (cur) {
+            lines.push(cur);
+            cur = "";
+          }
+          const pieces = splitWordToFit(word, maxPx, fontSize);
+          for (let p = 0; p < pieces.length - 1; p++) {
+            lines.push(pieces[p]);
+          }
+          cur = pieces[pieces.length - 1] || "";
+          continue;
+        }
+        const candidate = cur ? cur + " " + word : word;
+        if (cur && estimateStickyTextWidthPx(candidate, fontSize) > maxPx) {
+          lines.push(cur);
+          cur = word;
+        } else {
+          cur = candidate;
+        }
+      }
+      if (cur) lines.push(cur);
+    }
+    return lines;
+  }
+
+  function layoutStickyText(text, maxPx, maxHeightPx, baseFontSize) {
+    let fs = baseFontSize;
+    let lines = [];
+    while (fs >= 9.5) {
+      lines = wrapStickyLines(text, maxPx, fs);
+      const lineH = fs * 1.24;
+      if (lines.length * lineH <= maxHeightPx) {
+        return { fontSize: fs, lineH, lines };
+      }
+      fs -= 1.0;
+    }
+    const lineH = fs * 1.22;
+    const maxLines = Math.max(1, Math.floor(maxHeightPx / lineH));
+    if (lines.length > maxLines) {
+      lines = lines.slice(0, maxLines);
+      const last = lines[maxLines - 1];
+      lines[maxLines - 1] = last.length > 2 ? last.slice(0, Math.max(1, last.length - 1)).trimEnd() + "\u2026" : "\u2026";
+    }
+    return { fontSize: fs, lineH, lines };
+  }
+
+  function stickyTiltAngle(seedKey, isTiny) {
+    let h = 2166136261;
+    const s = String(seedKey || "sticky");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const u = ((h >>> 0) % 10000) / 10000;
+    const sign = (h & 1) === 0 ? 1 : -1;
+    const minDeg = isTiny ? 1.4 : 1.8;
+    const maxDeg = isTiny ? 3.0 : 3.6;
+    return Number((sign * (minDeg + u * (maxDeg - minDeg))).toFixed(2));
+  }
+
+  function paperRectPathD(x, y, w, h) {
+    const r = 2.0;
+    const x1 = x + r;
+    const x2 = x + w - r;
+    const y1 = y + r;
+    const y2 = y + h - r;
+    const c1x = (x + w * 0.65).toFixed(2);
+    const c1y = (y + h - 1.1).toFixed(2);
+    const c2x = (x + w * 0.35).toFixed(2);
+    const c2y = (y + h - 0.5).toFixed(2);
+    return (
+      "M " + x1.toFixed(2) + " " + y.toFixed(2) +
+      " L " + x2.toFixed(2) + " " + y.toFixed(2) +
+      " A " + r + " " + r + " 0 0 1 " + (x + w).toFixed(2) + " " + y1.toFixed(2) +
+      " L " + (x + w).toFixed(2) + " " + y2.toFixed(2) +
+      " A " + r + " " + r + " 0 0 1 " + x2.toFixed(2) + " " + (y + h).toFixed(2) +
+      " C " + c1x + " " + c1y + " " + c2x + " " + c2y + " " + x1.toFixed(2) + " " + (y + h).toFixed(2) +
+      " A " + r + " " + r + " 0 0 1 " + x.toFixed(2) + " " + y2.toFixed(2) +
+      " L " + x.toFixed(2) + " " + y1.toFixed(2) +
+      " A " + r + " " + r + " 0 0 1 " + x1.toFixed(2) + " " + y.toFixed(2) +
+      " Z"
+    );
+  }
+
+  function stickyCastShadowSvg(shadowRgb, shadowAlpha, x, y, w, h, scaleFactor) {
+    const k = scaleFactor || 1.0;
+    const layers = [
+      [5.5 * k, 4.0 * k, 9.5 * k, 0.32],
+      [2.5 * k, 2.8 * k, 6.2 * k, 0.48],
+      [1.0 * k, 1.5 * k, 3.5 * k, 0.40]
+    ];
+    let out = "";
+    for (const [expand, offX, offY, aMult] of layers) {
+      const d =
+        "M " + (x + 1).toFixed(2) + " " + (y + 2).toFixed(2) +
+        " L " + (x + w - 1).toFixed(2) + " " + (y + 2).toFixed(2) +
+        " L " + (x + w + expand + offX).toFixed(2) + " " + (y + h + offY).toFixed(2) +
+        " C " + (x + w * 0.68).toFixed(2) + " " + (y + h + offY * 0.62).toFixed(2) +
+        " " + (x + w * 0.32).toFixed(2) + " " + (y + h + offY * 0.62).toFixed(2) +
+        " " + (x - expand + offX * 0.4).toFixed(2) + " " + (y + h + offY).toFixed(2) +
+        " Z";
+      out += '<path d="' + d + '" fill="rgba(' + shadowRgb + ',' + (shadowAlpha * aMult).toFixed(3) + ')"/>';
+    }
+    return out;
+  }
+
+  function tinyStickyArtSvg(visualKind, ink) {
+    if (visualKind === "outbound-acl" || visualKind === "inbound-acl") {
+      return '<text x="0" y="5.8" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="16.5" font-weight="700" fill="' + ink + '">ACL</text>';
+    }
+    return (
+      '<g>' +
+      '<rect x="-17.5" y="-11.5" width="35" height="23" rx="3.8" fill="#fffbeb" stroke="' + ink + '" stroke-width="1.9"/>' +
+      '<path d="M-16 -9.8 L0 2.6 L16 -9.8" fill="none" stroke="' + ink + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M-15.2 9.8 L-5.5 0.8 M15.2 9.8 L5.5 0.8" fill="none" stroke="#92400e" stroke-width="1.35" stroke-linecap="round"/>' +
+      '<circle cx="0" cy="2.6" r="5" fill="#fef3c7" stroke="' + ink + '" stroke-width="1.5"/>' +
+      '<path d="M-2.1 2.6 L-0.4 4.3 L2.4 0.9" fill="none" stroke="' + ink + '" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</g>'
+    );
+  }
+
+  function stickyDimensions(visualKind) {
+    switch (visualKind) {
+      case "actor": return { w: 116, h: 112, pad: 14, isTiny: false };
+      case "projection": return { w: 142, h: 116, pad: 14, isTiny: false };
+      case "outbound-acl":
+      case "inbound-acl":
+      case "contract-boundary": return { w: 58, h: 54, pad: 12, isTiny: true };
+      default: return { w: 124, h: 114, pad: 14, isTiny: false };
+    }
+  }
+
+  function formatStickyPaperText(n, visualKind) {
+    const p = isDiff ? diffPrefix(n.status) : "";
+    if (visualKind === "actor") {
+      return p + humanizeStickyTitle(n.name);
+    }
+    if (visualKind === "projection") {
+      const del = getProjectionDelivery(n);
+      const header = del === "async" ? "Read Model · Async" : "Read Model";
+      const pretty = humanizeStickyTitle(n.name);
+      return p + header + "\n(" + pretty + ")";
+    }
+    return p + humanizeStickyTitle(n.name);
+  }
+
+  const stickySvgCache = new Map();
+
+  function buildStickyNodeSvg(opts) {
+    const theme = opts.theme;
+    const vk = opts.visualKind;
+    const roleColors = (theme.roles && theme.roles[vk]) || theme.roles.command;
+    const dims = stickyDimensions(vk);
+    const w = dims.w;
+    const h = dims.h;
+    const pad = dims.pad;
+    const vbW = w + pad * 2;
+    const vbH = h + pad * 2;
+    const angle = opts.angleDeg || 0;
+    const diffStatus = opts.diffStatus || "unchanged";
+    const outcome = opts.outcome || "succeeded";
+    const delivery = opts.delivery || "";
+    const text = opts.paperText || "";
+
+    const cacheKey = [theme.id, vk, text, delivery, outcome, diffStatus, angle].join("\u0000");
+    if (stickySvgCache.has(cacheKey)) {
+      return stickySvgCache.get(cacheKey);
     }
 
-    const textPx = estimateStickyTextWidthPx(label) * 0.94;
-    const width = Math.min(182, Math.max(68, Math.ceil(21 + textPx + 10)));
-    const height = 25;
+    const x = -w * 0.5;
+    const y = -h * 0.5;
+    const paperD = paperRectPathD(x, y, w, h);
+    const backingShift = dims.isTiny ? 1.8 : 2.5;
+    const opacityAttr = (isDiff && diffStatus === "removed") ? ' opacity="0.86"' : "";
+
+    let inner = "";
+    if (dims.isTiny) {
+      inner = tinyStickyArtSvg(vk, theme.ink);
+    } else if (vk === "actor") {
+      const layout = layoutStickyText(text, w - 18, 36, 13.8);
+      const lineBaseY = y + (layout.lines.length > 1 ? 16.5 : 23.0);
+      for (let i = 0; i < layout.lines.length; i++) {
+        inner += '<text x="0" y="' + (lineBaseY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
+      }
+      inner += stickFigureSvgElements(0, h * 0.14, theme.ink, 1.0);
+    } else {
+      if (vk === "projection" && delivery === "async") {
+        const insetD = paperRectPathD(x + 3.5, y + 3.5, w - 7, h - 7);
+        inner += '<path d="' + insetD + '" fill="none" stroke="' + theme.ink + '" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="5 3.5"/>';
+      }
+      const layout = layoutStickyText(text, w - 20, h - 22, 14.5);
+      const totalH = layout.lines.length * layout.lineH;
+      const startY = -totalH * 0.5 + layout.lineH * 0.76;
+      for (let i = 0; i < layout.lines.length; i++) {
+        inner += '<text x="0" y="' + (startY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
+      }
+    }
+
+    let statusHalo = "";
+    if (isDiff && (diffStatus === "added" || diffStatus === "changed" || diffStatus === "removed")) {
+      const color = diffStatus === "added" ? "#22c55e" : (diffStatus === "changed" ? "#eab308" : "#ef4444");
+      const dash = diffStatus === "removed" ? ' stroke-dasharray="6 4"' : "";
+      const haloD = paperRectPathD(x - 1.5, y - 1.5, w + 3, h + 3);
+      statusHalo += '<path d="' + haloD + '" fill="none" stroke="' + color + '" stroke-opacity="0.30" stroke-width="7"/>';
+      statusHalo += '<path d="' + paperD + '" fill="none" stroke="' + color + '" stroke-width="3.0"' + dash + '/>';
+    } else if (outcome === "rejected") {
+      const haloD = paperRectPathD(x - 1.5, y - 1.5, w + 3, h + 3);
+      statusHalo += '<path d="' + haloD + '" fill="none" stroke="#ef4444" stroke-opacity="0.28" stroke-width="6.5"/>';
+      statusHalo += '<path d="' + paperD + '" fill="none" stroke="#ef4444" stroke-width="2.6"/>';
+    }
+
     const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' +
-      '<defs><clipPath id="clip"><rect x="20" y="2" width="' + (width - 26) + '" height="21"/></clipPath></defs>' +
-      '<rect x="1" y="1" width="' + (width - 2) + '" height="' + (height - 2) + '" rx="4" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>' +
-      '<circle cx="11" cy="9" r="2.4" fill="#422006"/>' +
-      '<path d="M6.5 18.5 C7 15 8.7 13.8 11 13.8 C13.3 13.8 15 15 15.5 18.5 Z" fill="#422006"/>' +
-      '<text x="20" y="16.5" clip-path="url(#clip)" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="10.5" font-weight="700" fill="#422006">' + escapeXml(label) + '</text>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(vbW * 2.5) + '" height="' + Math.round(vbH * 2.5) + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">' +
+      '<defs>' +
+      '<linearGradient id="pg" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + roleColors.top + '"/>' +
+      '<stop offset="22%" stop-color="' + roleColors.top + '"/>' +
+      '<stop offset="62%" stop-color="' + roleColors.mid + '"/>' +
+      '<stop offset="100%" stop-color="' + roleColors.bot + '"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="sh" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>' +
+      '<stop offset="65%" stop-color="#ffffff" stop-opacity="0"/>' +
+      '<stop offset="100%" stop-color="#ffffff" stop-opacity="0.16"/>' +
+      '</linearGradient>' +
+      '<clipPath id="pc"><path d="' + paperD + '"/></clipPath>' +
+      '</defs>' +
+      '<g transform="translate(' + (vbW * 0.5) + ' ' + (vbH * 0.5) + ') rotate(' + angle + ')"' + opacityAttr + '>' +
+      stickyCastShadowSvg(theme.shadowRgb, theme.shadowAlpha, x, y, w, h, dims.isTiny ? 0.68 : 1.0) +
+      '<path d="' + paperD + '" transform="translate(' + backingShift + ' ' + backingShift + ')" fill="' + roleColors.edge + '"/>' +
+      '<path d="' + paperD + '" fill="url(#pg)" stroke="' + theme.paperEdge + '" stroke-width="0.9"/>' +
+      '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="url(#sh)" clip-path="url(#pc)"/>' +
+      inner +
+      statusHalo +
+      '</g>' +
       '</svg>';
+
     const uri = "data:image/svg+xml;utf8," + encodeURIComponent(svg);
-    actorStickyIconCache.set(cacheKey, uri);
+    stickySvgCache.set(cacheKey, uri);
     return uri;
+  }
+
+  function renderLegendIcons() {
+    const theme = getActiveTheme();
+    const actorGlyph =
+      '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<rect x="3" y="3" width="18" height="18" rx="1.5" fill="' + theme.roles.actor.mid + '" stroke="' + theme.roles.actor.edge + '" stroke-width="1.4"/>' +
+      '<circle cx="12" cy="9.5" r="2.1" fill="none" stroke="' + theme.ink + '" stroke-width="1.5"/>' +
+      '<path d="M12 11.6 V15.4 M9 13.4 L12 12.2 L15 13.4 M12 15.4 L9.5 18.8 M12 15.4 L14.5 18.8" fill="none" stroke="' + theme.ink + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+
+    const aclGlyph =
+      '<svg width="18" height="16" viewBox="0 0 26 22" aria-hidden="true">' +
+      '<rect x="2" y="2" width="22" height="18" rx="1.5" fill="' + theme.roles["outbound-acl"].mid + '" stroke="' + theme.roles["outbound-acl"].edge + '" stroke-width="1.4"/>' +
+      '<text x="13" y="13.8" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="8.2" font-weight="700" fill="' + theme.ink + '">ACL</text>' +
+      '</svg>';
+
+    const contractGlyph =
+      '<svg width="16" height="15" viewBox="0 0 24 22" aria-hidden="true">' +
+      '<rect x="3" y="2" width="18" height="18" rx="1.5" fill="' + theme.roles["contract-boundary"].mid + '" stroke="' + theme.roles["contract-boundary"].edge + '" stroke-width="1.4"/>' +
+      '<rect x="6.5" y="7" width="11" height="8" rx="1.2" fill="#fffbeb" stroke="' + theme.ink + '" stroke-width="1.2"/>' +
+      '<path d="M7 7.5 L12 11.5 L17 7.5" fill="none" stroke="' + theme.ink + '" stroke-width="1.2" stroke-linecap="round"/>' +
+      '</svg>';
+
+    const swatches = {
+      command: '<span class="swatch" style="background:' + theme.roles.command.mid + ';border-color:' + theme.roles.command.edge + ';border-radius:2px"></span>',
+      event: '<span class="swatch" style="background:' + theme.roles.event.mid + ';border-color:' + theme.roles.event.edge + ';border-radius:2px"></span>',
+      policy: '<span class="swatch" style="background:' + theme.roles.policy.mid + ';border-color:' + theme.roles.policy.edge + ';border-radius:2px"></span>',
+      projection: '<span class="swatch" style="background:' + theme.roles.projection.mid + ';border-color:' + theme.roles.projection.edge + ';border-radius:2px"></span>'
+    };
+
+    const bcGlyph = '<span class="swatch" style="background:transparent;border:2px dashed ' + theme.bcBorder + '"></span>';
+
+    const map = {
+      command: swatches.command,
+      actor: actorGlyph,
+      event: swatches.event,
+      policy: swatches.policy,
+      projection: swatches.projection,
+      acl: aclGlyph,
+      "contract-boundary": contractGlyph,
+      "bc-group": bcGlyph
+    };
+    document.querySelectorAll("[data-legend-glyph]").forEach((el) => {
+      const k = el.getAttribute("data-legend-glyph");
+      if (map[k]) el.innerHTML = map[k];
+    });
   }
 
   function formatBcLabel(bc) {
@@ -716,6 +1446,7 @@
     if (!fromNode || !toNode) return "";
     const fromRole = getBoundaryRole(fromNode);
     const toRole = getBoundaryRole(toNode);
+    if (fromNode.kind === "actor" && toNode.kind === "command") return "intent";
     if (fromNode.kind === "command" && toNode.kind === "event") return "emits";
     if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
     if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
@@ -742,6 +1473,7 @@
 
   function formatNodeLabel(n) {
     const p = isDiff ? diffPrefix(n.status) : "";
+    if (n.kind === "actor") return p + n.name;
     if (n.kind === "boundary") {
       const role = getBoundaryRole(n);
       const contract = getContract(n) || n.name;
@@ -1119,6 +1851,58 @@
     if (rootNode && rootNode.length > 0) renderInspector(rootNode);
   }
 
+  function buildStickyPayloadForNode(nodeObj, visualKind, angleSeed) {
+    const theme = getActiveTheme();
+    const angle = stickyTiltAngle(angleSeed || nodeObj.id, stickyDimensions(visualKind).isTiny);
+    return {
+      stickyIcon: buildStickyNodeSvg({
+        theme: theme,
+        visualKind: visualKind,
+        rawName: nodeObj.name,
+        paperText: formatStickyPaperText(nodeObj, visualKind),
+        delivery: getProjectionDelivery(nodeObj),
+        outcome: nodeObj.outcome || "succeeded",
+        diffStatus: nodeObj.status || "unchanged",
+        angleDeg: angle
+      }),
+      stickyAngle: angle
+    };
+  }
+
+  function deriveCommandActorsForRender(cmdNode) {
+    const currentActors = getActors(cmdNode);
+    let beforeActors = null;
+    if (isDiff && cmdNode.status === "changed" && Array.isArray(cmdNode.changedFields)) {
+      for (const cf of cmdNode.changedFields) {
+        if (cf.field === "actor" || cf.field === "actors") {
+          beforeActors = parseActorList(cf.before);
+          break;
+        }
+      }
+    }
+
+    const entries = [];
+    for (const actorName of currentActors) {
+      let status = "unchanged";
+      if (isDiff) {
+        if (cmdNode.status === "added" || cmdNode.status === "removed") {
+          status = cmdNode.status;
+        } else if (beforeActors !== null) {
+          status = beforeActors.includes(actorName) ? "unchanged" : "added";
+        }
+      }
+      entries.push({ actorName, status });
+    }
+    if (isDiff && beforeActors !== null) {
+      for (const oldActor of beforeActors) {
+        if (!currentActors.includes(oldActor)) {
+          entries.push({ actorName: oldActor, status: "removed" });
+        }
+      }
+    }
+    return entries;
+  }
+
   function buildElements() {
     const ds = getActiveDataset();
     const flowNodes = ds.nodes.filter((n) => {
@@ -1181,14 +1965,14 @@
       }
       if (n.bc) activeBcs.add(n.bc);
       const nodeActors = getActors(n);
-      const actorStickyIcon = (n.kind === "command" && nodeActors.length > 0)
-        ? buildActorStickyIcon(nodeActors)
-        : "";
       const matches = !searchLower ||
         (n.name || "").toLowerCase().includes(searchLower) ||
+        humanizeStickyTitle(n.name).toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
         getContract(n).toLowerCase().includes(searchLower) ||
         nodeActors.some((a) => a.toLowerCase().includes(searchLower));
+
+      const stickyData = buildStickyPayloadForNode(n, visualKind, visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id);
 
       elements.push({
         group: "nodes",
@@ -1202,12 +1986,71 @@
           delivery: getProjectionDelivery(n),
           bc: n.bc,
           traceId: n.traceId,
-          actorStickyIcon: actorStickyIcon,
+          stickyIcon: stickyData.stickyIcon,
+          stickyAngle: stickyData.stickyAngle,
+          angleSeed: visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id,
           outcome: n.outcome || "succeeded",
           diffStatus: n.status || "unchanged",
           raw: n
         }
       });
+
+      if (n.kind === "command" && visibleKinds.actor) {
+        const actorEntries = deriveCommandActorsForRender(n);
+        for (const entry of actorEntries) {
+          const actorNodeId = "actor:" + n.id + ":" + entry.actorName;
+          const actorRaw = {
+            id: actorNodeId,
+            kind: "actor",
+            name: entry.actorName,
+            bc: n.bc,
+            traceId: n.traceId,
+            flowKey: n.flowKey,
+            targetCommand: n.name,
+            status: entry.status,
+            outcome: "succeeded"
+          };
+          const actorMatches = !searchLower ||
+            entry.actorName.toLowerCase().includes(searchLower) ||
+            humanizeStickyTitle(entry.actorName).toLowerCase().includes(searchLower) ||
+            (n.bc || "").toLowerCase().includes(searchLower) ||
+            (n.name || "").toLowerCase().includes(searchLower);
+          const actorSticky = buildStickyPayloadForNode(actorRaw, "actor", "actor:" + (n.bc || "") + ":" + entry.actorName + ":" + n.id);
+
+          elements.push({
+            group: "nodes",
+            classes: !actorMatches ? "search-dim" : "",
+            data: {
+              id: actorNodeId,
+              parent: undefined,
+              label: formatNodeLabel(actorRaw),
+              visualKind: "actor",
+              rawKind: "actor",
+              delivery: "",
+              bc: n.bc,
+              traceId: n.traceId,
+              stickyIcon: actorSticky.stickyIcon,
+              stickyAngle: actorSticky.stickyAngle,
+              angleSeed: "actor:" + (n.bc || "") + ":" + entry.actorName + ":" + n.id,
+              outcome: "succeeded",
+              diffStatus: entry.status,
+              raw: actorRaw
+            }
+          });
+
+          elements.push({
+            group: "edges",
+            data: {
+              id: "edge:" + actorNodeId + ":" + n.id,
+              source: actorNodeId,
+              target: n.id,
+              edgeKind: "intent",
+              diffStatus: entry.status,
+              label: getEdgeLabel(actorRaw, n)
+            }
+          });
+        }
+      }
     }
 
     if (visibleKinds["bc-group"]) {
@@ -1249,14 +2092,16 @@
   }
 
   function getStyle() {
+    const theme = getActiveTheme();
+
     return [
       {
         selector: 'node[visualKind = "bc-group"]',
         style: {
           "shape": "round-rectangle",
-          "background-color": "#0f172a",
-          "background-opacity": 0,
-          "border-color": "#64748b",
+          "background-color": theme.bcFillColor,
+          "background-opacity": theme.bcFillOpacity,
+          "border-color": theme.bcBorder,
           "border-width": 2,
           "border-style": "dashed",
           "padding": "76px",
@@ -1265,10 +2110,10 @@
           "text-halign": "left",
           "text-margin-x": 10,
           "text-margin-y": -10,
-          "color": "#e2e8f0",
+          "color": theme.bcLabelColor,
           "font-size": "13px",
           "font-weight": "bold",
-          "text-background-color": "#0f172a",
+          "text-background-color": theme.bcLabelBg,
           "text-background-opacity": 0.92,
           "text-background-padding": "4px",
           "text-background-shape": "roundrectangle",
@@ -1276,160 +2121,91 @@
         }
       },
       {
-        selector: 'node[visualKind = "command"]',
+        selector: 'node[visualKind = "actor"]',
         style: {
-          "shape": "round-rectangle",
-          "background-color": "#3b82f6",
-          "border-color": "#1d4ed8",
-          "border-width": 2,
-          "color": "#ffffff",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "155px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "165px",
-          "height": "54px",
-          "padding": "8px",
-          "background-image": "none",
-          "bounds-expansion": "0px",
-          "z-index": 10
-        }
-      },
-      ...(visibleKinds["actor-sticky"] ? [{
-        selector: 'node[visualKind = "command"][?actorStickyIcon]',
-        style: {
-          "background-image": "data(actorStickyIcon)",
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "border-width": 0,
+          "background-image": "data(stickyIcon)",
           "background-fit": "none",
           "background-clip": "none",
           "background-image-containment": "over",
-          "background-position-x": "6px",
-          "background-position-y": "-20px",
-          "bounds-expansion": "22px 0px 0px 0px"
-        }
-      }] : []),
-      {
-        selector: 'node[visualKind = "event"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": "#fb923c",
-          "border-color": "#c2410c",
-          "border-width": 2,
-          "color": "#1c1917",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "155px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "165px",
-          "height": "54px",
-          "padding": "8px",
-          "z-index": 10
+          "background-width": "144px",
+          "background-height": "140px",
+          "bounds-expansion": "16px",
+          "width": "116px",
+          "height": "112px",
+          "label": "",
+          "z-index": 11
         }
       },
       {
-        selector: 'node[visualKind = "policy"]',
+        selector: 'node[visualKind = "command"], node[visualKind = "event"], node[visualKind = "policy"]',
         style: {
-          "shape": "round-rectangle",
-          "background-color": "#d8b4fe",
-          "border-color": "#7e22ce",
-          "border-width": 2,
-          "color": "#1e1b4b",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "175px",
-          "height": "54px",
-          "padding": "8px",
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "border-width": 0,
+          "background-image": "data(stickyIcon)",
+          "background-fit": "none",
+          "background-clip": "none",
+          "background-image-containment": "over",
+          "background-width": "152px",
+          "background-height": "142px",
+          "bounds-expansion": "16px",
+          "width": "124px",
+          "height": "114px",
+          "label": "",
           "z-index": 10
         }
       },
       {
         selector: 'node[visualKind = "projection"]',
         style: {
-          "shape": "round-rectangle",
-          "background-color": "#4ade80",
-          "border-color": "#15803d",
-          "border-width": 2,
-          "color": "#052e16",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "175px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "185px",
-          "height": "54px",
-          "padding": "8px",
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "border-width": 0,
+          "background-image": "data(stickyIcon)",
+          "background-fit": "none",
+          "background-clip": "none",
+          "background-image-containment": "over",
+          "background-width": "170px",
+          "background-height": "144px",
+          "bounds-expansion": "16px",
+          "width": "142px",
+          "height": "116px",
+          "label": "",
           "z-index": 10
         }
       },
       {
-        selector: 'node[visualKind = "projection"][delivery = "async"]',
-        style: {
-          "border-style": "dashed"
-        }
-      },
-      {
-        selector: 'node[visualKind = "outbound-acl"]',
+        selector: 'node[visualKind = "outbound-acl"], node[visualKind = "inbound-acl"]',
         style: {
           "shape": "rectangle",
           "background-opacity": 0,
-          "background-image": VISUAL_ICONS.outboundAcl,
-          "background-fit": "contain",
+          "background-image": "data(stickyIcon)",
+          "background-fit": "none",
           "background-clip": "none",
+          "background-image-containment": "over",
+          "background-width": "82px",
+          "background-height": "78px",
+          "bounds-expansion": "14px",
           "border-width": 0,
-          "color": "#ccfbf1",
-          "label": "data(label)",
+          "color": theme.aclText,
+          "label": "",
           "text-wrap": "wrap",
           "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "right",
-          "text-margin-x": 10,
+          "text-valign": "top",
+          "text-halign": "center",
+          "text-margin-x": 0,
+          "text-margin-y": -8,
           "font-size": "10px",
           "font-weight": "bold",
-          "text-background-color": "#0f172a",
+          "text-background-color": theme.boundaryTextBg,
           "text-background-opacity": 0.92,
           "text-background-padding": "4px",
           "text-background-shape": "roundrectangle",
-          "width": "72px",
-          "height": "56px",
-          "z-index": 20
-        }
-      },
-      {
-        selector: 'node[visualKind = "inbound-acl"]',
-        style: {
-          "shape": "rectangle",
-          "background-opacity": 0,
-          "background-image": VISUAL_ICONS.inboundAcl,
-          "background-fit": "contain",
-          "background-clip": "none",
-          "border-width": 0,
-          "color": "#ccfbf1",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "right",
-          "text-margin-x": 10,
-          "font-size": "10px",
-          "font-weight": "bold",
-          "text-background-color": "#0f172a",
-          "text-background-opacity": 0.92,
-          "text-background-padding": "4px",
-          "text-background-shape": "roundrectangle",
-          "width": "72px",
-          "height": "56px",
+          "width": "58px",
+          "height": "54px",
           "z-index": 20
         }
       },
@@ -1438,69 +2214,31 @@
         style: {
           "shape": "rectangle",
           "background-opacity": 0,
-          "background-image": VISUAL_ICONS.contractBoundary,
-          "background-fit": "contain",
+          "background-image": "data(stickyIcon)",
+          "background-fit": "none",
           "background-clip": "none",
+          "background-image-containment": "over",
+          "background-width": "82px",
+          "background-height": "78px",
+          "bounds-expansion": "14px",
           "border-width": 0,
-          "color": "#fef3c7",
-          "label": "data(label)",
+          "color": theme.contractText,
+          "label": "",
           "text-wrap": "wrap",
           "text-max-width": "185px",
           "text-valign": "bottom",
           "text-halign": "center",
           "text-margin-x": 0,
-          "text-margin-y": 6,
+          "text-margin-y": 8,
           "font-size": "10px",
           "font-weight": "bold",
-          "text-background-color": "#0f172a",
+          "text-background-color": theme.boundaryTextBg,
           "text-background-opacity": 0.92,
           "text-background-padding": "4px",
           "text-background-shape": "roundrectangle",
-          "width": "74px",
-          "height": "56px",
+          "width": "58px",
+          "height": "54px",
           "z-index": 20
-        }
-      },
-      {
-        selector: 'node[outcome = "rejected"]',
-        style: {
-          "border-color": "#ef4444",
-          "border-width": 3,
-          "underlay-color": "#ef4444",
-          "underlay-padding": "5px",
-          "underlay-opacity": 0.25
-        }
-      },
-      {
-        selector: 'node[diffStatus = "added"]',
-        style: {
-          "border-color": "#22c55e",
-          "border-width": 4.5,
-          "underlay-color": "#22c55e",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.32
-        }
-      },
-      {
-        selector: 'node[diffStatus = "changed"]',
-        style: {
-          "border-color": "#eab308",
-          "border-width": 4.5,
-          "underlay-color": "#eab308",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.30
-        }
-      },
-      {
-        selector: 'node[diffStatus = "removed"]',
-        style: {
-          "border-color": "#ef4444",
-          "border-width": 4,
-          "border-style": "dashed",
-          "underlay-color": "#ef4444",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.28,
-          "opacity": 0.85
         }
       },
       {
@@ -1509,21 +2247,43 @@
       },
       {
         selector: ".highlighted",
-        style: { "opacity": 1, "border-width": 3.5 }
+        style: {
+          "opacity": 1,
+          "underlay-color": theme.highlightColor,
+          "underlay-padding": "6px",
+          "underlay-opacity": 0.24
+        }
+      },
+      {
+        selector: "node.hovered",
+        style: {
+          "opacity": 1,
+          "z-index": 35
+        }
+      },
+      {
+        selector: 'node[rawKind = "boundary"].hovered, node[rawKind = "boundary"].highlighted',
+        style: {
+          "label": "data(label)",
+          "z-index": 35
+        }
       },
       {
         selector: "edge",
         style: {
           "curve-style": "bezier",
-          "target-arrow-shape": "triangle",
-          "target-arrow-color": "#94a3b8",
-          "line-color": "#94a3b8",
-          "width": 2,
+          "target-arrow-shape": theme.arrowShape,
+          "arrow-scale": 1.15,
+          "target-arrow-color": theme.edgeColor,
+          "line-color": theme.edgeColor,
+          "width": 2.1,
           "label": "data(label)",
-          "font-size": "10px",
-          "color": "#cbd5e1",
-          "text-background-color": "#0f172a",
-          "text-background-opacity": 0.88,
+          "font-family": STICKY_FONT,
+          "font-size": "12px",
+          "font-weight": "bold",
+          "color": theme.edgeLabelColor,
+          "text-background-color": theme.edgeLabelBg,
+          "text-background-opacity": 0.85,
           "text-background-padding": "2px"
         }
       },
@@ -1531,9 +2291,9 @@
         selector: 'edge[edgeKind = "cross-bc"]',
         style: {
           "line-style": "dashed",
-          "line-color": "#fbbf24",
-          "target-arrow-color": "#fbbf24",
-          "width": 2.5
+          "line-color": theme.crossBcColor,
+          "target-arrow-color": theme.crossBcColor,
+          "width": 2.4
         }
       },
       {
@@ -1606,7 +2366,7 @@
       aclNode.style({ "text-halign": "center", "text-valign": "bottom", "text-margin-x": 0, "text-margin-y": 8 });
       return;
     }
-    // Keep ACL labels centered right above the hexagon so horizontal wires to external Integration Events stay unobstructed.
+    // Keep ACL labels centered right above the ACL marker so horizontal wires to external Integration Events stay unobstructed.
     aclNode.style({ "text-halign": "center", "text-valign": "top", "text-margin-x": 0, "text-margin-y": -8 });
   }
 
@@ -1706,13 +2466,14 @@
               dy = bCy >= aCy ? overlapY : -overlapY;
             }
 
+            const bBc = bNode.data("bc");
             bNode.children().forEach((child) => {
               const p = child.position();
               child.position({ x: p.x + dx, y: p.y + dy });
             });
-            cy.nodes().filter((n) => isPerimeterBoundaryNode(n) && n.data("bc") === bNode.data("bc")).forEach((acl) => {
-              const p = acl.position();
-              acl.position({ x: p.x + dx, y: p.y + dy });
+            cy.nodes().filter((n) => (isPerimeterBoundaryNode(n) || n.data("visualKind") === "actor") && n.data("bc") === bBc).forEach((ext) => {
+              const p = ext.position();
+              ext.position({ x: p.x + dx, y: p.y + dy });
             });
             moved = true;
           }
@@ -2017,8 +2778,10 @@
           syncingBoundaries = false;
         }
         node.scratch("_lastWrittenPos", { x: snapped.x, y: snapped.y });
-        const bcName = node.data("bc");
-        if (bcName) syncAttachedAclsForBc(bcName);
+        if (vk !== "actor") {
+          const bcName = node.data("bc");
+          if (bcName) syncAttachedAclsForBc(bcName);
+        }
         return;
       }
 
@@ -2082,7 +2845,7 @@
       } finally {
         syncingBoundaries = false;
       }
-      if (vk !== "contract-boundary") {
+      if (vk !== "contract-boundary" && vk !== "actor") {
         const bcName = node.data("bc");
         if (bcName) syncAttachedAclsForBc(bcName);
       }
@@ -2092,11 +2855,97 @@
     cy.on("position", "node", (evt) => {
       if (syncingBoundaries) return;
       const node = evt.target;
-      if (isPerimeterBoundaryNode(node) || node.data("visualKind") === "contract-boundary") return;
-      if (node.data("visualKind") === "bc-group" || isParentGroupGrabbed(node)) return;
+      const vk = node.data("visualKind");
+      if (isPerimeterBoundaryNode(node) || vk === "contract-boundary" || vk === "actor") return;
+      if (vk === "bc-group" || isParentGroupGrabbed(node)) return;
       const bcName = node.data("bc");
       if (bcName) syncAttachedAclsForBc(bcName);
     });
+  }
+
+  function snapActorsOutsideBcBoundaries() {
+    if (!cy) return;
+    const bcNodes = cy.nodes('[visualKind = "bc-group"]');
+    if (bcNodes.length === 0) return;
+
+    const bcBoxes = new Map();
+    bcNodes.forEach((bcNode) => {
+      bcBoxes.set(bcNode.data("bc"), bcNode.boundingBox({ includeLabels: false, includeOverlays: false }));
+    });
+
+    const CLEARANCE = 44;
+    const MIN_SEP = 136;
+    const placedBySide = new Map();
+
+    syncingBoundaries = true;
+    try {
+      const actors = cy.nodes('[visualKind = "actor"]').toArray();
+      actors.sort((a, b) => {
+        const pa = a.position();
+        const pb = b.position();
+        return rankDir === "LR" ? (pa.y - pb.y || pa.x - pb.x) : (pa.x - pb.x || pa.y - pb.y);
+      });
+
+      for (const actorNode of actors) {
+        const bc = actorNode.data("bc");
+        const box = bcBoxes.get(bc);
+        if (!box) continue;
+
+        const aBox = actorNode.boundingBox({ includeLabels: false, includeOverlays: false });
+        const overlapsOwnBc =
+          aBox.x2 > box.x1 - 16 &&
+          aBox.x1 < box.x2 + 16 &&
+          aBox.y2 > box.y1 - 16 &&
+          aBox.y1 < box.y2 + 16;
+
+        if (!overlapsOwnBc) continue;
+
+        const halfW = (aBox.x2 - aBox.x1) * 0.5;
+        const halfH = (aBox.y2 - aBox.y1) * 0.5;
+        const cmd = actorNode.outgoers('node[visualKind = "command"]')[0];
+        const ref = cmd ? cmd.position() : actorNode.position();
+
+        const candidates = [
+          { side: "top", x: ref.x, y: box.y1 - halfH - CLEARANCE, dist: Math.abs(ref.y - box.y1) + (rankDir === "TB" ? 0 : 120) },
+          { side: "left", x: box.x1 - halfW - CLEARANCE, y: ref.y, dist: Math.abs(ref.x - box.x1) + (rankDir === "LR" ? 0 : 120) },
+          { side: "right", x: box.x2 + halfW + CLEARANCE, y: ref.y, dist: Math.abs(box.x2 - ref.x) + 180 },
+          { side: "bottom", x: ref.x, y: box.y2 + halfH + CLEARANCE, dist: Math.abs(box.y2 - ref.y) + 220 }
+        ];
+        candidates.sort((c1, c2) => c1.dist - c2.dist);
+        const chosen = candidates[0];
+
+        const sideKey = bc + ":" + chosen.side;
+        if (!placedBySide.has(sideKey)) placedBySide.set(sideKey, []);
+        const prevCoords = placedBySide.get(sideKey);
+
+        let nx = chosen.x;
+        let ny = chosen.y;
+        const horizontalSide = chosen.side === "top" || chosen.side === "bottom";
+        for (let iter = 0; iter < 6; iter++) {
+          let adjusted = false;
+          for (const prev of prevCoords) {
+            if (horizontalSide) {
+              if (Math.abs(nx - prev.x) < MIN_SEP) {
+                nx = prev.x + (nx >= prev.x ? MIN_SEP : -MIN_SEP);
+                adjusted = true;
+              }
+            } else {
+              if (Math.abs(ny - prev.y) < MIN_SEP) {
+                ny = prev.y + (ny >= prev.y ? MIN_SEP : -MIN_SEP);
+                adjusted = true;
+              }
+            }
+          }
+          if (!adjusted) break;
+        }
+
+        const finalPos = snapToGrid ? snapPointToGrid({ x: nx, y: ny }) : { x: nx, y: ny };
+        actorNode.position(finalPos);
+        prevCoords.push(finalPos);
+      }
+    } finally {
+      syncingBoundaries = false;
+    }
   }
 
   function runLayout() {
@@ -2104,15 +2953,16 @@
     const layout = cy.layout({
       name: "dagre",
       rankDir: rankDir,
-      nodeSep: 48,
-      rankSep: 76,
-      edgeSep: 20,
+      nodeSep: 56,
+      rankSep: 88,
+      edgeSep: 24,
       padding: 36,
       animate: false
     });
     layout.on("layoutstop", () => {
       separateOverlappingBcBoxes();
       snapFreeNodesToGrid();
+      snapActorsOutsideBcBoundaries();
       snapAclsToBoundaries();
       cy.fit(undefined, 36);
     });
@@ -2120,16 +2970,8 @@
   }
 
   function badgeStyle(visualKind) {
-    switch (visualKind) {
-      case "command": return "background:#3b82f6;color:#fff";
-      case "event": return "background:#fb923c;color:#1c1917";
-      case "policy": return "background:#d8b4fe;color:#1e1b4b";
-      case "projection": return "background:#4ade80;color:#052e16";
-      case "outbound-acl":
-      case "inbound-acl": return "background:#14b8a6;color:#042f2e";
-      case "contract-boundary": return "background:#fbbf24;color:#451a03";
-      default: return "background:#475569;color:#f8fafc";
-    }
+    const badges = getActiveTheme().badges;
+    return badges[visualKind] || badges.default;
   }
 
   function renderInspector(cyNode) {
@@ -2140,7 +2982,7 @@
       el.innerHTML =
         '<div class="card"><h2>Bounded Context</h2>' +
         '<p style="margin:0 0 8px;font-weight:700">' + escapeHtml(d.label) + '</p>' +
-        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, and projectors. ACL adapters stay pinned along its edges.</p></div>';
+        '<p class="empty-hint">Dashed boundary container isolating domain commands, events, policies, and projectors. Initiating actors act from outside, and ACL adapters stay pinned along its edges.</p></div>';
       return;
     }
 
@@ -2152,10 +2994,8 @@
     html += '<span class="badge" style="' + badgeStyle(d.visualKind) + '">' + escapeHtml(d.visualKind) + '</span>';
     const projDelivery = getProjectionDelivery(raw);
     if (raw.kind === "projection" && projDelivery) {
-      const delStyle = projDelivery === "inline"
-        ? "background:rgba(34,197,94,0.2);color:#86efac;border:1px solid #22c55e"
-        : "background:rgba(56,189,248,0.2);color:#7dd3fc;border:1px solid #38bdf8";
-      html += '<span class="badge" style="' + delStyle + '">' + escapeHtml(projDelivery) + ' projector</span>';
+      const delClass = projDelivery === "inline" ? "delivery-pill-inline" : "delivery-pill-async";
+      html += '<span class="badge ' + delClass + '">' + escapeHtml(projDelivery) + ' projector</span>';
     }
     if (isDiff && d.diffStatus) {
       html += '<span class="diff-pill diff-' + escapeHtml(d.diffStatus) + '">' + escapeHtml(d.diffStatus) + '</span>';
@@ -2164,7 +3004,10 @@
     }
     html += '</div><div class="kv">';
     html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
-    html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    html += '<div class="k">' + (d.visualKind === "actor" ? "Target BC" : "BC") + '</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    if (d.visualKind === "actor" && raw.targetCommand) {
+      html += '<div class="k">Initiates</div><div class="v">' + escapeHtml(raw.targetCommand) + '</div>';
+    }
     const nodeActors = getActors(raw);
     if (nodeActors.length > 0) {
       html += '<div class="k">' + (nodeActors.length > 1 ? "Actors" : "Actor") + '</div><div class="v">' + renderActorPillsHtml(nodeActors) + '</div>';
@@ -2174,9 +3017,9 @@
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
     if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
     if (projDelivery) html += '<div class="k">Delivery</div><div class="v">' + escapeHtml(projDelivery) + '</div>';
-    if (raw.error) html += '<div class="k">Error</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.error) + '</div>';
+    if (raw.error) html += '<div class="k">Error</div><div class="v is-error">' + escapeHtml(raw.error) + '</div>';
     if (raw.hasRejectedBranch && Array.isArray(raw.rejectionErrors) && raw.rejectionErrors.length > 0 && !raw.error) {
-      html += '<div class="k">Rejections</div><div class="v" style="color:#fca5a5">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
+      html += '<div class="k">Rejections</div><div class="v is-error">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
     }
     for (const [k, v] of Object.entries(raw.metadata || {})) {
       html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
@@ -2238,6 +3081,19 @@
       wheelSensitivity: 0.25
     });
     attachBoundaryStickyListeners();
+    cy.on("mouseover", "node", (evt) => {
+      const n = evt.target;
+      if (n.data("visualKind") !== "bc-group") {
+        n.addClass("hovered");
+        const container = document.getElementById("cy");
+        if (container) container.style.cursor = "pointer";
+      }
+    });
+    cy.on("mouseout", "node", (evt) => {
+      evt.target.removeClass("hovered");
+      const container = document.getElementById("cy");
+      if (container) container.style.cursor = "";
+    });
     cy.on("tap", "node", (evt) => focusNode(evt.target));
     cy.on("tap", (evt) => {
       if (evt.target === cy) cy.elements().removeClass("highlighted dimmed");
@@ -2248,18 +3104,152 @@
     }
   }
 
+  function refreshNodeThemeAssets() {
+    if (!cy) return;
+    cy.nodes().forEach((n) => {
+      const vk = n.data("visualKind");
+      if (!vk || vk === "bc-group") return;
+      const raw = n.data("raw") || { id: n.id(), name: n.data("label") };
+      const stickyData = buildStickyPayloadForNode(raw, vk, n.data("angleSeed") || n.id());
+      n.data("stickyIcon", stickyData.stickyIcon);
+    });
+    cy.style(getStyle());
+    cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
+  }
+
+  function syncThemeToggleButtons(mode) {
+    const sysResolvedLabel = systemLightMedia && systemLightMedia.matches ? "Light" : "Dark";
+    document.querySelectorAll("#themeToggle [data-theme-option]").forEach((btn) => {
+      const opt = btn.getAttribute("data-theme-option");
+      const active = opt === mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (opt === "system") {
+        const sysLabel = "System theme (currently " + sysResolvedLabel + ")";
+        btn.setAttribute("aria-label", sysLabel);
+        btn.setAttribute("title", sysLabel);
+      }
+    });
+  }
+
+  function applyTheme(nextMode, options) {
+    const normalizedMode = normalizeThemeMode(nextMode) || "system";
+    currentThemeMode = normalizedMode;
+    currentTheme = resolveThemeValue(normalizedMode);
+    const theme = getActiveTheme();
+
+    document.documentElement.setAttribute("data-theme", currentTheme);
+    document.documentElement.setAttribute("data-theme-mode", normalizedMode);
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", normalizedMode === "system" ? "light dark" : theme.colorScheme);
+    }
+    syncThemeToggleButtons(normalizedMode);
+
+    if (options && options.persist) {
+      try {
+        if (normalizedMode === "system") {
+          localStorage.removeItem(THEME_STORAGE_KEY);
+        } else {
+          localStorage.setItem(THEME_STORAGE_KEY, normalizedMode);
+        }
+      } catch (_) {}
+    }
+
+    renderLegendIcons();
+    if (cy) refreshNodeThemeAssets();
+  }
+
+  function exportGraphPng() {
+    if (!cy) return;
+    const theme = getActiveTheme();
+    const filename = isDiff ? "choreography-diff.png" : "choreography-map.png";
+    const triggerDownload = (href) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = filename;
+      a.click();
+    };
+
+    const fgPng = cy.png({ bg: "transparent", full: true, scale: 2 });
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        triggerDownload(cy.png({ bg: theme.canvasBg, full: true, scale: 2 }));
+        return;
+      }
+      ctx.fillStyle = theme.canvasBg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const g1 = ctx.createRadialGradient(canvas.width * 0.24, canvas.height * 0.30, 10, canvas.width * 0.24, canvas.height * 0.30, Math.max(canvas.width, canvas.height) * 0.45);
+      g1.addColorStop(0, theme.glow1);
+      g1.addColorStop(1, "transparent");
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const g2 = ctx.createRadialGradient(canvas.width * 0.76, canvas.height * 0.70, 10, canvas.width * 0.76, canvas.height * 0.70, Math.max(canvas.width, canvas.height) * 0.45);
+      g2.addColorStop(0, theme.glow2);
+      g2.addColorStop(1, "transparent");
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = theme.gridDot;
+      const step = 48;
+      for (let gx = 24; gx < canvas.width; gx += step) {
+        for (let gy = 24; gy < canvas.height; gy += step) {
+          ctx.beginPath();
+          ctx.arc(gx, gy, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.drawImage(img, 0, 0);
+      try {
+        triggerDownload(canvas.toDataURL("image/png"));
+      } catch (_) {
+        triggerDownload(cy.png({ bg: theme.canvasBg, full: true, scale: 2 }));
+      }
+    };
+    img.onerror = () => triggerDownload(cy.png({ bg: theme.canvasBg, full: true, scale: 2 }));
+    img.src = fgPng;
+  }
+
   document.querySelectorAll("[data-legend-kind]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const kind = btn.getAttribute("data-legend-kind");
       visibleKinds[kind] = !visibleKinds[kind];
       syncLegendStates();
-      if (kind === "actor-sticky" && cy) {
-        cy.style(getStyle());
-        cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
-      } else {
-        renderGraph();
-      }
+      renderGraph();
     });
+  });
+
+  document.querySelectorAll("#themeToggle [data-theme-option]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTheme(btn.getAttribute("data-theme-option"), { persist: true });
+    });
+  });
+
+  if (systemLightMedia) {
+    const onSystemChange = () => {
+      if (currentThemeMode === "system") {
+        applyTheme("system", { persist: false });
+      } else {
+        syncThemeToggleButtons(currentThemeMode);
+      }
+    };
+    if (typeof systemLightMedia.addEventListener === "function") {
+      systemLightMedia.addEventListener("change", onSystemChange);
+    } else if (typeof systemLightMedia.addListener === "function") {
+      systemLightMedia.addListener(onSystemChange);
+    }
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key !== THEME_STORAGE_KEY) return;
+    applyTheme(normalizeThemeMode(e.newValue) || "system", { persist: false });
   });
 
   document.getElementById("toggleDir").addEventListener("click", (e) => {
@@ -2316,19 +3306,14 @@
     renderGraph();
   });
 
-  document.getElementById("exportPngBtn").addEventListener("click", () => {
-    if (!cy) return;
-    const a = document.createElement("a");
-    a.href = cy.png({ bg: "#0f172a", full: true, scale: 2 });
-    a.download = isDiff ? "choreography-diff.png" : "choreography-map.png";
-    a.click();
-  });
+  document.getElementById("exportPngBtn").addEventListener("click", exportGraphPng);
 
   document.getElementById("search-box").addEventListener("input", (e) => {
     searchQuery = e.target.value || "";
     renderGraph();
   });
 
+  applyTheme(currentThemeMode, { persist: false });
   syncLegendStates();
   renderFlowBrowser();
   renderGraph();
