@@ -246,13 +246,16 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 15 {
-		t.Fatalf("expected 15 add-on packs, got %d", len(packs))
+	if len(packs) != 16 {
+		t.Fatalf("expected 16 add-on packs, got %d", len(packs))
 	}
-	var seenFx, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming bool
+	var seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming bool
 	for _, p := range packs {
 		if p.ID == kit.AddonFx {
 			seenFx = true
+		}
+		if p.ID == kit.AddonMonorepo {
+			seenMonorepo = true
 		}
 		if p.ID == kit.AddonOracle {
 			seenOracle = true
@@ -274,18 +277,21 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
-	if !seenFx || !seenOracle || !seenPackageLayout || !seenPRWorkflows || !seenSpecWorkflow || !seenStorming {
-		t.Fatalf("expected fx, oracle, package-layout, pr-workflows, spec-workflow, storming add-ons to be registered (fx=%v oracle=%v package-layout=%v pr=%v spec-workflow=%v storming=%v)", seenFx, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming)
+	if !seenFx || !seenMonorepo || !seenOracle || !seenPackageLayout || !seenPRWorkflows || !seenSpecWorkflow || !seenStorming {
+		t.Fatalf("expected fx, monorepo, oracle, package-layout, pr-workflows, spec-workflow, storming add-ons to be registered (fx=%v monorepo=%v oracle=%v package-layout=%v pr=%v spec-workflow=%v storming=%v)", seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming)
 	}
 
 	if none, err := kit.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := kit.ParseAddons("all"); err != nil || len(all) != 15 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 15", all, err)
+	if all, err := kit.ParseAddons("all"); err != nil || len(all) != 16 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 16", all, err)
 	}
 	if fxOnly, err := kit.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != kit.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
+	}
+	if monorepoOnly, err := kit.ParseAddons("monorepo"); err != nil || len(monorepoOnly) != 1 || monorepoOnly[0] != kit.AddonMonorepo {
+		t.Fatalf("ParseAddons(monorepo) = (%v, %v), want [monorepo]", monorepoOnly, err)
 	}
 	if prWorkflowsOnly, err := kit.ParseAddons("pr-workflows"); err != nil || len(prWorkflowsOnly) != 1 || prWorkflowsOnly[0] != kit.AddonPRWorkflows {
 		t.Fatalf("ParseAddons(pr-workflows) = (%v, %v), want [pr-workflows]", prWorkflowsOnly, err)
@@ -517,7 +523,7 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	if empty, err := kit.ParsePacks("   "); err != nil || len(empty) != 0 {
 		t.Fatalf("ParsePacks(spaces) = (%v, %v), want nil", empty, err)
 	}
-	for _, bad := range []string{"none,recommended", "ai-factory", "cqrs-postgres", "event-sourcing", "unknown-pack", ",", "recommended,"} {
+	for _, bad := range []string{"none,recommended", "ai-factory", "cqrs-postgres", "event-sourcing", "monorepo", "unknown-pack", ",", "recommended,"} {
 		if _, err := kit.ParsePacks(bad); err == nil {
 			t.Fatalf("expected error on ParsePacks(%q)", bad)
 		}
@@ -742,5 +748,18 @@ func TestSpecsBundleConventions(t *testing.T) {
 	}
 	if !strings.Contains(docs["storming"], "-level loose") || strings.Contains(docs["storming"], "choreo lint -strict\n") {
 		t.Error("storming should guide agents to use -level loose and avoid strict workshop blocking")
+	}
+	mono := docs["monorepo"]
+	if strings.Contains(mono, "go.work") {
+		t.Error("monorepo skill must not enforce go.work")
+	}
+	if !strings.Contains(mono, "services/backend") || !strings.Contains(mono, "release-please") || !strings.Contains(mono, "Ask the user for Docker") {
+		t.Error("monorepo skill must define services/backend layout, release-please hotfix workflow, and Docker prompt guardrail")
+	}
+	if !strings.Contains(mono, "never declare an empty `mayDependOn: []`") {
+		t.Error("monorepo skill must reflect go-arch-lint v3 rule omitting zero-dep shared kernel from deps:")
+	}
+	if !strings.Contains(docs["github-ci"], "--release_created") {
+		t.Error("github-ci should document path-prefixed release-please outputs for monorepos")
 	}
 }

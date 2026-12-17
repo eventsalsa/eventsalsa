@@ -7,7 +7,7 @@ description: Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Con
 
 # Clean Architecture Verification (`go-arch-lint`)
 
-Enforce the Clean Architecture Dependency Rule and DDD Bounded Context isolation via `.go-arch-lint.yml` (`version: 3`, setting `workdir` to the Go module source root in monorepos).
+Enforce the Clean Architecture Dependency Rule and DDD Bounded Context isolation via `.go-arch-lint.yml` (`version: 3`, placed alongside each `go.mod` root using `--project-path <dir>` / working directory in multi-module monorepos, or setting `workdir:` when `go.mod` sits at repo root).
 
 ## Dependency Rules
 
@@ -26,7 +26,7 @@ Note: `excludeFiles: ["_test\\.go$"]` omits `_test.go` files (including `integra
 
 ## Example Configuration
 
-Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1` (omit `<ctx>/domain` only for flat single-package domains, or add `shared` if using a tiny shared kernel). Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1`. Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` rule. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
 
 ```yaml
 version: 3
