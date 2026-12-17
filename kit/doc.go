@@ -1,3 +1,3 @@
-// Package kit ships embedded Eventsalsa coding rules, agent skills, and
-// a domain event schema and spec parity verifier for event-sourced Go systems.
+// Package kit ships embedded Eventsalsa coding rules, agent skills, a specs/ bundle
+// structure linter, and a domain event schema and spec parity verifier for Go systems.
 package kit

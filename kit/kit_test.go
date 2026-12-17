@@ -725,4 +725,19 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(strings.ToLower(docs["spec-workflow"]), "open decision") {
 		t.Error("spec-workflow Gate 1 must explicitly block builder execution while open decisions remain")
 	}
+	for _, name := range []string{"eventsalsa-ddd", "spec-workflow", "oracle", "storming"} {
+		if strings.Contains(docs[name], "specs/domain.md") {
+			t.Errorf("%s must keep domain.md scoped per bounded context rather than defining root specs/domain.md", name)
+		}
+	}
+	rules, err := kit.RulesContent()
+	if err != nil {
+		t.Fatalf("RulesContent: %v", err)
+	}
+	docs["rules"] = rules
+	for _, name := range []string{"rules", "eventsalsa-ddd", "spec-workflow", "oracle", "github-ci"} {
+		if !strings.Contains(docs[name], "check-specs") {
+			t.Errorf("%s should reference eventsalsa check-specs", name)
+		}
+	}
 }

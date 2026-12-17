@@ -26,5 +26,5 @@ Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` G
 1. `gofmt -l .` returns empty output and `go vet ./...` passes.
 2. `go test -race -count=1 ./...` passes.
 3. `go-arch-lint check` passes when `.go-arch-lint.yml` is configured.
-4. `eventsalsa check-events -dir . [-against main] [-discovery auto|eventmap-gen]` passes when domain events exist (use `-discovery eventmap-gen` for `eventmap-gen`-only discovery).
+4. `eventsalsa check-events -dir . [-against main] [-discovery auto|eventmap-gen]` passes when domain events exist (use `-discovery eventmap-gen` for `eventmap-gen`-only discovery), and `eventsalsa check-specs -dir . [-level strict|loose]` passes when a `specs/` bundle exists.
 5. Deterministic generated Go code (such as event codecs, contract stubs, and transport servers) is anchored in committed, idempotent `//go:generate` directives inside the owning package (or module root when regenerating shared multi-context contracts)—using module-pinned `go run` / `go tool` invocations or repo-pinned schemas/configs—and kept synchronized via `go generate ./...` whenever schemas or specs change. Run one-off timestamped SQL migration generators manually rather than under `//go:generate`.
