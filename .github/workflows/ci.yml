@@ -275,4 +275,4 @@ jobs:
         with:
           distribution: goreleaser
           version: ~> v2
-          args: check choreo/.goreleaser.yaml forge/.goreleaser.yaml
+          args: check choreo/.goreleaser.yaml kit/.goreleaser.yaml

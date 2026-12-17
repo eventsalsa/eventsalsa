@@ -19,8 +19,8 @@ function escapeHtml(value: string): string {
 		.replace(/'/g, '&#39;');
 }
 
-function forgeAssetContentType(pathname: string): string | null {
-	const match = pathname.match(/^\/forge(?:@|%40)([^/]+)\/(.+)$/);
+function kitAssetContentType(pathname: string): string | null {
+	const match = pathname.match(/^\/kit(?:@|%40)([^/]+)\/(.+)$/);
 	if (match) {
 		const [, , relPath] = match;
 		if (relPath.endsWith('.md')) {
@@ -34,16 +34,16 @@ function forgeAssetContentType(pathname: string): string | null {
 		}
 		return null;
 	}
-	if (pathname === '/forge/versions.json') {
+	if (pathname === '/kit/versions.json') {
 		return 'application/json; charset=utf-8';
 	}
 	return null;
 }
 
-function forgeAssetCacheControl(pathname: string): string {
+function kitAssetCacheControl(pathname: string): string {
 	if (
-		pathname === '/forge/versions.json' ||
-		/^\/forge(?:@|%40)(?:latest|main)\//.test(pathname)
+		pathname === '/kit/versions.json' ||
+		/^\/kit(?:@|%40)(?:latest|main)\//.test(pathname)
 	) {
 		return 'public, max-age=300';
 	}
@@ -109,7 +109,7 @@ Nothing to see here; <a href="${pkgDocUrl}">see the Go package documentation for
 			}
 
 			let assetResponse = await env.ASSETS.fetch(request);
-			const contentType = forgeAssetContentType(url.pathname);
+			const contentType = kitAssetContentType(url.pathname);
 			if (contentType) {
 				const normalizedUrl = resolveEncodedAssetRedirect(url, assetResponse);
 				if (normalizedUrl) {
@@ -120,7 +120,7 @@ Nothing to see here; <a href="${pkgDocUrl}">see the Go package documentation for
 			if (contentType && assetResponse.ok) {
 				const headers = new Headers(assetResponse.headers);
 				headers.set('content-type', contentType);
-				headers.set('cache-control', forgeAssetCacheControl(url.pathname));
+				headers.set('cache-control', kitAssetCacheControl(url.pathname));
 				headers.set('access-control-allow-origin', '*');
 				return new Response(request.method === 'HEAD' ? null : assetResponse.body, {
 					status: assetResponse.status,

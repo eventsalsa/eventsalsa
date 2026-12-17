@@ -289,16 +289,16 @@ Version events from day one.
 Even if your first release only has `v1`, the explicit directory makes the intent obvious and keeps future schema evolution boring instead of dramatic.
 :::
 
-### Breaking-change linting (`forge check-events`)
+### Breaking-change linting (`eventsalsa check-events`)
 
-Once a `v1` or `vN` domain event struct has been committed and mapped with `eventmap-gen`, mutating its JSON wire keys or field types can break replay of persisted historical events. [`forge check-events`](../forge/#event-schema-verification-forge-check-events) uses `eventmap-gen`'s exact directory versioning rules (`events/v<N>/*.go` -> `vN`, flat `events/*.go` -> `v1`) to catch breaking changes before they reach production:
+Once a `v1` or `vN` domain event struct has been committed and mapped with `eventmap-gen`, mutating its JSON wire keys or field types can break replay of persisted historical events. [`eventsalsa check-events`](../kit/#event-schema-verification-eventsalsa-check-events) uses `eventmap-gen`'s exact directory versioning rules (`events/v<N>/*.go` -> `vN`, flat `events/*.go` -> `v1`) to catch breaking changes before they reach production:
 
 ```bash
 # Block deleted events, removed/renamed JSON keys, incompatible types, or committed vN edits against main
-forge check-events -dir . -against main
+eventsalsa check-events -dir . -against main
 
 # Check .choreo spec parity (EVENT005) without a git baseline
-forge check-events -dir .
+eventsalsa check-events -dir .
 ```
 
 Instead of editing a committed `v1` struct, add `events/v2/<event>.go` and upgrade `v1 -> v2` in your persistence read path (or snapshot upcaster) so historical rows continue to decode cleanly.

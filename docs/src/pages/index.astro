@@ -1,7 +1,7 @@
 ---
 import { Image } from 'astro:assets';
-import forgeDiagramDark from '../assets/diagrams/forge-architecture-dark.png';
-import forgeDiagramLight from '../assets/diagrams/forge-architecture.png';
+import kitDiagramDark from '../assets/diagrams/kit-architecture-dark.png';
+import kitDiagramLight from '../assets/diagrams/kit-architecture.png';
 import BrandMark from '../components/BrandMark.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
 
@@ -11,7 +11,7 @@ const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
 interface FeaturedComponent {
-	id: 'forge' | 'choreo';
+	id: 'kit' | 'choreo';
 	name: string;
 	icon: string;
 	tone: 'primary' | 'secondary' | 'tertiary';
@@ -36,14 +36,14 @@ const badgeClassByLabel: Record<string, string> = {
 
 const featuredComponents: FeaturedComponent[] = [
 	{
-		id: 'forge',
-		name: 'eventsalsa.dev/forge',
+		id: 'kit',
+		name: 'eventsalsa.dev/kit',
 		icon: 'robot',
 		tone: 'tertiary',
-		href: `${baseUrl}documentation/components/forge/`,
+		href: `${baseUrl}documentation/components/kit/`,
 		badges: ['NEW', 'AI'],
 		description:
-			'Unlike other AI factories, eventsalsa.dev/forge serves architects who are versed in DDD and CQRS. For eventsalsa.dev, the domain is king—securing a software product’s most vital behavioral truth in a simple, unified specification that also drives verification.',
+			'Built for architects and coding agents versed in DDD and CQRS, eventsalsa.dev/kit pairs agent rules and workflow skills with architecture and event-schema gates. For eventsalsa.dev, the domain is king—securing a system’s behavioral truth in a unified specification that drives verification.',
 	},
 	{
 		id: 'choreo',
@@ -206,7 +206,7 @@ const libraryCards: LibraryCard[] = [
 				<div class="hero-content">
 					<div class="hero-blur" aria-hidden="true"></div>
 					<h1><BrandMark /></h1>
-					<p class="hero-copy">Spec-driven AI Factory for DDD and Event Sourcing in Go</p>
+					<p class="hero-copy">Spec-driven DDD, CQRS &amp; Event Sourcing in Go</p>
 					<div class="hero-actions">
 						<a class="button button--primary" href={documentationHref}>Open documentation</a>
 						<a class="button button--secondary" href={githubHref}>View GitHub</a>
@@ -260,20 +260,20 @@ const libraryCards: LibraryCard[] = [
 								</div>
 
 								<div class:list={['spotlight-visual', `spotlight-visual--${item.id}`]} aria-hidden="true">
-									{item.id === 'forge' ? (
-										<div class="forge-diagram">
+									{item.id === 'kit' ? (
+										<div class="kit-diagram">
 											<div class="diagram-light">
 												<Image
-													class="forge-diagram-img"
-													src={forgeDiagramLight}
+													class="kit-diagram-img"
+													src={kitDiagramLight}
 													alt=""
 													loading="eager"
 												/>
 											</div>
 											<div class="diagram-dark">
 												<Image
-													class="forge-diagram-img"
-													src={forgeDiagramDark}
+													class="kit-diagram-img"
+													src={kitDiagramDark}
 													alt=""
 													loading="eager"
 												/>
@@ -1090,16 +1090,16 @@ const libraryCards: LibraryCard[] = [
 			gap: 5rem;
 		}
 
-		.spotlight-row--forge {
+		.spotlight-row--kit {
 			grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
 		}
 
-		.spotlight-row--forge .spotlight-visual {
+		.spotlight-row--kit .spotlight-visual {
 			grid-column: 1;
 			grid-row: 1;
 		}
 
-		.spotlight-row--forge .spotlight-copy {
+		.spotlight-row--kit .spotlight-copy {
 			grid-column: 2;
 			grid-row: 1;
 		}
@@ -1154,11 +1154,11 @@ const libraryCards: LibraryCard[] = [
 		--color-verified: #0c8558;
 	}
 
-	.forge-diagram {
+	.kit-diagram {
 		display: block;
 	}
 
-	.forge-diagram-img {
+	.kit-diagram-img {
 		display: block;
 		width: 100%;
 		height: auto;

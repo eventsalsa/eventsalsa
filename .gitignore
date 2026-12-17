@@ -8,7 +8,7 @@
 /bin/
 /dist/
 choreo/dist/
-forge/dist/
+kit/dist/
 
 # Coverage & security reports
 *.out

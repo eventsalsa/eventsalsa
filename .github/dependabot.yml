@@ -275,18 +275,18 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
-    directory: "/forge"
+    directory: "/kit"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "chore"
       include: "scope"
     groups:
-      forge-dependencies:
+      kit-dependencies:
         applies-to: "version-updates"
         patterns:
           - "*"
-      forge-security:
+      kit-security:
         applies-to: "security-updates"
         patterns:
           - "*"
