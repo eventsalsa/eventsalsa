@@ -122,12 +122,12 @@ Base rules establish Clean Architecture, bounded-context isolation, tactical CQR
 `eventsalsa check-specs` supports `-level strict` (default) and `-level loose`:
 
 - **`strict` (default):** Enforces the allowlisted `specs/` layout (`specs/actors.choreo`, `specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context symmetry with `.choreo` `context` declarations, top-level `actor`/`external` placement in `specs/actors.choreo`, valid local links, and zero `Open Decisions` headings.
-- **`loose`:** Relaxes `.choreo` folder layout and per-context `domain.md` requirements for prototypes and `.choreo`-only repositories while still enforcing the Markdown allowlist, local link validity, and zero `Open Decisions` headings.
+- **`loose`:** Relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` checks for Event Storming discovery, prototypes, and `.choreo`-only repositories while still enforcing the Markdown allowlist and local link validity.
 
 | Code | Rule | Check |
 | :--- | :--- | :--- |
 | `SPEC001` | `disallowed-spec-path` | Rejects Markdown files outside the `specs/` allowlist (both levels) and `.choreo` files outside the canonical tree (`strict`) |
-| `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (both levels) |
+| `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` before build handoff (`strict`) |
 | `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `journeys/*.md` without matching `.choreo` (`strict`) |
 | `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`) |
 | `SPEC005` | `inline-actor-or-external` | Requires top-level `actor` and `external` declarations to live in `specs/actors.choreo` (`strict`) |

@@ -157,7 +157,7 @@ func checkSpecsRoot(baseDir, specsRoot string, explicit bool, level Level) ([]Vi
 	var violations []Violation
 	violations = append(violations, validatePathAllowlists(choreoFiles, mdFiles, level)...)
 
-	mdDocs, mdViolations, err := validateMarkdownFiles(mdFiles)
+	mdDocs, mdViolations, err := validateMarkdownFiles(mdFiles, level)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,7 @@ func isAllowedChoreoRel(rel string) bool {
 	}
 }
 
-func validateMarkdownFiles(mdFiles []specFile) (map[string]mdDoc, []Violation, error) {
+func validateMarkdownFiles(mdFiles []specFile, level Level) (map[string]mdDoc, []Violation, error) {
 	docs := make(map[string]mdDoc, len(mdFiles))
 	var violations []Violation
 
@@ -287,14 +287,16 @@ func validateMarkdownFiles(mdFiles []specFile) (map[string]mdDoc, []Violation, e
 		scan := scanMarkdown(raw)
 		docs[f.rel] = mdDoc{file: f, scan: scan}
 
-		for _, line := range scan.openDecisionLines {
-			violations = append(violations, Violation{
-				Code:    CodeOpenDecisions,
-				Rule:    "open-decisions-present",
-				File:    f.disp,
-				Line:    line,
-				Message: "committed specs/*.md must not contain an Open Decisions section",
-			})
+		if level == LevelStrict {
+			for _, line := range scan.openDecisionLines {
+				violations = append(violations, Violation{
+					Code:    CodeOpenDecisions,
+					Rule:    "open-decisions-present",
+					File:    f.disp,
+					Line:    line,
+					Message: "committed specs/*.md must not contain an Open Decisions section",
+				})
+			}
 		}
 		for _, lnk := range scan.links {
 			if _, ok := resolveRelativeLink(f.abs, lnk.target); !ok {

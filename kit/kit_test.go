@@ -740,4 +740,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("%s should reference eventsalsa check-specs", name)
 		}
 	}
+	if !strings.Contains(docs["storming"], "-level loose") || strings.Contains(docs["storming"], "choreo lint -strict\n") {
+		t.Error("storming should guide agents to use -level loose and avoid strict workshop blocking")
+	}
 }

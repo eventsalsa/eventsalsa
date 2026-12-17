@@ -9,7 +9,7 @@ type Level string
 const (
 	// LevelStrict enforces the complete specs/ bundle layout, context parity, and anti-orphan links.
 	LevelStrict Level = "strict"
-	// LevelLoose relaxes .choreo layout and per-context domain.md requirements while enforcing Markdown hygiene.
+	// LevelLoose relaxes .choreo layout, per-context domain.md, and Open Decisions checks while enforcing Markdown allowlist and link hygiene.
 	LevelLoose Level = "loose"
 )
 

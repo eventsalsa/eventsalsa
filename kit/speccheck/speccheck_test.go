@@ -116,8 +116,12 @@ func TestCheck_OpenDecisionsAndFencedBlocks(t *testing.T) {
 				}
 			}
 		}
-		if openCount != 1 {
-			t.Fatalf("level %s: expected exactly 1 SPEC002 violation, got %d (%v)", lvl, openCount, vs)
+		wantOpen := 1
+		if lvl == speccheck.LevelLoose {
+			wantOpen = 0
+		}
+		if openCount != wantOpen {
+			t.Fatalf("level %s: expected %d SPEC002 violation(s), got %d (%v)", lvl, wantOpen, openCount, vs)
 		}
 	}
 }
