@@ -7,6 +7,7 @@
 
 [
   "actor"
+  "external"
   "context"
   "aggregate"
   "projection"
@@ -20,6 +21,7 @@
   "fields"
   "public"
   "by"
+  "from"
   "frozen"
   "deprecated"
   "upcasts"
@@ -36,6 +38,7 @@
   "emits"
   "projects"
   "publishes"
+  "calls"
   "triggers"
   "dispatches"
   "via"
@@ -63,13 +66,16 @@
 ] @punctuation.delimiter
 
 (actor_declaration name: (identifier) @type)
+(external_declaration name: (identifier) @type)
 (context_declaration name: (identifier) @namespace)
 (aggregate_declaration name: (identifier) @type)
 (projection_declaration name: (identifier) @type)
 (contract_declaration id: (contract_ref) @type)
 (event_declaration name: (identifier) @type)
 (command_declaration name: (identifier) @function)
+(external_source external: (identifier) @type)
 (policy_declaration name: (identifier) @type)
+(policy_call_rule external: (identifier) @type)
 (reaction_declaration event: (identifier) @type)
 (field_declaration name: (identifier) @property)
 (field_declaration type: (identifier) @type.builtin)
@@ -80,3 +86,4 @@
 (scenario_declaration name: (string) @title)
 (flow_declaration command: (qualified_identifier) @function)
 (flow_declaration actor: (identifier) @type)
+(flow_declaration external: (identifier) @type)

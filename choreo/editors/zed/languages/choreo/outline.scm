@@ -2,6 +2,10 @@
   "actor" @context
   name: (identifier) @name) @item
 
+(external_declaration
+  "external" @context
+  name: (identifier) @name) @item
+
 (context_declaration
   "context" @context
   name: (identifier) @name) @item

@@ -161,7 +161,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter (`CHOREO002`–`CHOREO104`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
-| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
+| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WithExternalExtractor`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, `WrapHTTPClient` / `WrapHTTPTransport`, `RunExternalCall`, `ExternalWebhookMiddleware` / `RunExternalWebhook`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) with green Projector, lilac Policy, and pink External System stickies |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for local workflows and CI |
@@ -204,6 +204,27 @@ relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactor
 
 > [!NOTE]
 > **Actors stay at the edge (`http/` + `choreo`):** Authenticate callers and enforce authorization (`401`/`403`) at the transport edge before invoking `command.Bus`, never via test-only bypass headers such as `X-Test-Actor`. `trace.WithActorExtractor` reads that verified role from `ctx` for choreography traces, while domain aggregates stay unaware of infrastructure actors and any persistence audit trail reads context inside `EventCodec.Encode(ctx, ...)`.
+
+### Tracing external HTTP gateways and webhooks in tests
+
+Keep third-party gateway clients in `<context>/infra` (Outbound ACLs) and signed webhook handlers in `http/` (Inbound ACLs) completely free of `choreo` imports. Inside `*_test.go`, point your gateway client at an `httptest.Server` stub, wrap the transport with `trace.WrapHTTPClient` (or `trace.RunExternalCall` for non-HTTP SDKs), and wrap matched webhook routes with `trace.ExternalWebhookMiddleware`:
+
+```go
+// Outbound call from a policy reactor -> BoundaryOutboundACL -> KindExternal (Stripe)
+extClient := trace.WrapHTTPClient(rec, "payments", "Stripe", prodGatewayClient,
+	trace.WithOutboundACL("Stripe Charge ACL"),
+)
+
+// Inbound webhook route -> KindExternal (Stripe) -> BoundaryInboundACL -> HandleWebhook command
+mux = trace.ExternalWebhookMiddleware(rec, "payments", "Stripe",
+	trace.WithInboundACL("Stripe Webhook ACL"),
+	trace.WithWebhookMatcher(func(r *http.Request) bool {
+		return r.Header.Get("X-Test-Flow") != "" && strings.HasPrefix(r.URL.Path, "/webhooks/stripe")
+	}),
+)(appHandler)
+```
+
+For multi-provider endpoints, pass `trace.WithWebhookResolver` (returning `(externalName, inboundACL)`) on `ExternalWebhookMiddleware`, or `trace.WithExternalExtractor(...)` on `trace.CommandMiddleware` to populate `Step.External` dynamically from context. Keep unauthenticated `401` signature-failure probes unmatched or untraced when exporting `CHOREO_TRACE_OUT`.
 
 ### Labeling test scenarios cleanly
 

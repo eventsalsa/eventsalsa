@@ -12,10 +12,11 @@ import (
 )
 
 type commandConfig struct {
-	namer          func(any) string
-	rejectionFunc  func(error) bool
-	actorExtractor func(context.Context) string
-	forcePublic    bool
+	namer             func(any) string
+	rejectionFunc     func(error) bool
+	actorExtractor    func(context.Context) string
+	externalExtractor func(context.Context) string
+	forcePublic       bool
 }
 
 // CommandOption configures CommandMiddleware.
@@ -57,6 +58,17 @@ func WithActorExtractor(fn func(context.Context) string) CommandOption {
 	return func(cfg *commandConfig) {
 		if fn != nil {
 			cfg.actorExtractor = fn
+		}
+	}
+}
+
+// WithExternalExtractor registers an edge-context extractor populating Step.External (and marking
+// PublicCommand=true) when a command is dispatched at a flow root or directly underneath a
+// BoundaryInboundACL started by RunExternalWebhook / ExternalWebhookMiddleware.
+func WithExternalExtractor(fn func(context.Context) string) CommandOption {
+	return func(cfg *commandConfig) {
+		if fn != nil {
+			cfg.externalExtractor = fn
 		}
 	}
 }
@@ -142,13 +154,28 @@ func buildCommandStep(
 		actor = strings.TrimSpace(cfg.actorExtractor(resolvedCtx))
 	}
 
+	var external string
+	isInboundACL := false
+	if state.CurrentStepID != "" {
+		if boundExt, ok := rec.LookupCorrelation(extACLKey(state.CurrentStepID)); ok && boundExt != "" {
+			external = boundExt
+			isInboundACL = true
+		}
+	}
+	if cfg.externalExtractor != nil && (state.CurrentStepID == "" || isInboundACL) {
+		if ext := strings.TrimSpace(cfg.externalExtractor(resolvedCtx)); ext != "" {
+			external = ext
+		}
+	}
+
 	step := &choreo.Step{
 		StepID:        stepID,
 		Kind:          choreo.KindCommand,
 		Name:          cfg.namer(cmd),
 		FlowKey:       flowKey,
 		Actor:         actor,
-		PublicCommand: cfg.forcePublic,
+		External:      external,
+		PublicCommand: cfg.forcePublic || external != "",
 		Metadata:      meta,
 	}
 	if !hasState || state.TraceID == "" {
