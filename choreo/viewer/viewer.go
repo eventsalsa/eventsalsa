@@ -30,6 +30,15 @@ var dagreJS string
 var cytoscapeDagreJS string
 
 const (
+	// ThemeBlueprint is the default dark slate choreography viewer theme.
+	ThemeBlueprint = "blueprint"
+	// ThemeStickiesDark renders physical Event Storming stickies over a dark board.
+	ThemeStickiesDark = "stickies-dark"
+	// ThemeStickiesLight renders physical Event Storming stickies over a light whiteboard.
+	ThemeStickiesLight = "stickies-light"
+)
+
+const (
 	cdnCytoscape      = "https://cdn.jsdelivr.net/npm/cytoscape@3.30.4/dist/cytoscape.min.js"
 	cdnDagre          = "https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"
 	cdnCytoscapeDagre = "https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.js"
@@ -40,13 +49,33 @@ var pageTmpl = template.Must(template.New("choreo-viewer").Parse(viewerHTML))
 // Options controls standalone HTML rendering behavior.
 type Options struct {
 	Title        string
+	Theme        string
 	BundleAssets bool
+}
+
+// NormalizeTheme validates and normalizes a viewer theme name or alias.
+// Empty input returns "" so callers can apply the default viewer theme.
+func NormalizeTheme(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case ThemeBlueprint, "default", "classic":
+		return ThemeBlueprint, nil
+	case ThemeStickiesDark, "dark-stickies", "dark":
+		return ThemeStickiesDark, nil
+	case ThemeStickiesLight, "light-stickies", "whiteboard", "light":
+		return ThemeStickiesLight, nil
+	default:
+		return "", fmt.Errorf("choreo/viewer: unknown theme %q (want %s, %s, or %s)", raw, ThemeBlueprint, ThemeStickiesDark, ThemeStickiesLight)
+	}
 }
 
 type viewData struct {
 	Title         string
 	ModeLabel     string
 	Subtitle      string
+	InitialTheme  string
+	ColorScheme   string
 	PayloadJSON   template.JS //nolint:gosec // G203: serialized strictly via encoding/json HTML escaping
 	VendorScripts template.HTML
 }
@@ -55,12 +84,17 @@ type jsonPayload struct {
 	Snapshot *choreo.Snapshot       `json:"snapshot,omitempty"`
 	Diff     *diff.ChoreographyDiff `json:"diff,omitempty"`
 	Mode     string                 `json:"mode"`
+	Theme    string                 `json:"theme,omitempty"`
 }
 
 // RenderSnapshot renders snap into an interactive single-file Event Storming HTML document.
 func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 	if snap == nil {
 		return nil, errors.New("choreo/viewer: snapshot cannot be nil")
+	}
+	theme, err := NormalizeTheme(opts.Theme)
+	if err != nil {
+		return nil, err
 	}
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
@@ -75,6 +109,7 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 	sub := fmt.Sprintf("%d public intention flows · %d bounded contexts", len(snap.Flows), len(bcs))
 	return executeTemplate(title, "", sub, jsonPayload{
 		Mode:     "map",
+		Theme:    theme,
 		Snapshot: snap,
 	}, opts.BundleAssets)
 }
@@ -83,6 +118,10 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 func RenderDiff(d *diff.ChoreographyDiff, opts Options) ([]byte, error) {
 	if d == nil {
 		return nil, errors.New("choreo/viewer: diff cannot be nil")
+	}
+	theme, err := NormalizeTheme(opts.Theme)
+	if err != nil {
+		return nil, err
 	}
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
@@ -93,8 +132,9 @@ func RenderDiff(d *diff.ChoreographyDiff, opts Options) ([]byte, error) {
 		sub = fmt.Sprintf("%s -> %s · %s", fallback(d.BaseRef, "base"), fallback(d.HeadRef, "head"), sub)
 	}
 	return executeTemplate(title, "Diff", sub, jsonPayload{
-		Mode: "diff",
-		Diff: d,
+		Mode:  "diff",
+		Theme: theme,
+		Diff:  d,
 	}, opts.BundleAssets)
 }
 
@@ -137,11 +177,22 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 		fmt.Fprintf(&scripts, "<script src=%q></script>", cdnCytoscapeDagre)
 	}
 
+	initialTheme := payload.Theme
+	if initialTheme == "" {
+		initialTheme = ThemeBlueprint
+	}
+	colorScheme := "dark"
+	if initialTheme == ThemeStickiesLight {
+		colorScheme = "light"
+	}
+
 	var out bytes.Buffer
 	err = pageTmpl.Execute(&out, viewData{
-		Title:     title,
-		ModeLabel: modeLabel,
-		Subtitle:  subtitle,
+		Title:        title,
+		ModeLabel:    modeLabel,
+		Subtitle:     subtitle,
+		InitialTheme: initialTheme,
+		ColorScheme:  colorScheme,
 		// #nosec G203 -- encoding/json escapes HTML metacharacters safely for JSON script blocks
 		//nolint:gosec // G203: encoding/json escapes <, >, & safely for JSON script blocks
 		PayloadJSON: template.JS(rawJSON),

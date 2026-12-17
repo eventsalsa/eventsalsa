@@ -201,6 +201,7 @@ func runRender(args []string, stdout io.Writer) error {
 	input := fs.String("input", "choreography-trace.json", "Canonical snapshot JSON input path")
 	output := fs.String("output", "choreography-map.html", "Output HTML viewer path")
 	title := fs.String("title", "", "Custom HTML page title")
+	theme := fs.String("theme", "", "Initial viewer theme (blueprint, stickies-dark, stickies-light)")
 	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets for offline use")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo render [flags]", stdout); err != nil {
 		return err
@@ -214,6 +215,7 @@ func runRender(args []string, stdout io.Writer) error {
 	}
 	if renderErr := viewer.RenderSnapshotFile(*output, snap, viewer.Options{
 		Title:        *title,
+		Theme:        *theme,
 		BundleAssets: *bundle,
 	}); renderErr != nil {
 		return renderErr
@@ -231,6 +233,7 @@ func runDiff(args []string, stdout io.Writer) error {
 	jsonOut := fs.String("json-out", "", "Semantic diff JSON output path")
 	htmlOut := fs.String("html-out", "", "Interactive diff HTML output path")
 	mdOut := fs.String("md-out", "", "GitHub PR Markdown summary output path")
+	theme := fs.String("theme", "", "Initial HTML viewer theme (blueprint, stickies-dark, stickies-light)")
 	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets into HTML output")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo diff -head <path> [flags]", stdout); err != nil {
 		return err
@@ -258,7 +261,7 @@ func runDiff(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if writeErr := writeDiffOutputs(d, *jsonOut, *htmlOut, *mdOut, *bundle); writeErr != nil {
+	if writeErr := writeDiffOutputs(d, *jsonOut, *htmlOut, *mdOut, *theme, *bundle); writeErr != nil {
 		return writeErr
 	}
 	_, _ = fmt.Fprintf(
@@ -272,14 +275,14 @@ func runDiff(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func writeDiffOutputs(d *diff.ChoreographyDiff, jsonOut, htmlOut, mdOut string, bundle bool) error {
+func writeDiffOutputs(d *diff.ChoreographyDiff, jsonOut, htmlOut, mdOut, theme string, bundle bool) error {
 	if strings.TrimSpace(jsonOut) != "" {
 		if err := diff.WriteDiffFile(jsonOut, d); err != nil {
 			return err
 		}
 	}
 	if strings.TrimSpace(htmlOut) != "" {
-		if err := viewer.RenderDiffFile(htmlOut, d, viewer.Options{BundleAssets: bundle}); err != nil {
+		if err := viewer.RenderDiffFile(htmlOut, d, viewer.Options{Theme: theme, BundleAssets: bundle}); err != nil {
 			return err
 		}
 	}

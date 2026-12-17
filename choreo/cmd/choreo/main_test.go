@@ -134,12 +134,23 @@ scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.Orde
 	}
 
 	previewHTML := filepath.Join(tmp, "spec-map.html")
-	if err := run([]string{"render", "-input", specDir, "-output", previewHTML}, &out); err != nil {
+	if err := run([]string{"render", "-input", specDir, "-output", previewHTML, "-theme", "stickies-light"}, &out); err != nil {
 		t.Fatalf("render from spec dir: %v", err)
 	}
+	previewRaw, readErr := os.ReadFile(previewHTML)
+	if readErr != nil || !strings.Contains(string(previewRaw), `data-theme="stickies-light"`) {
+		t.Fatalf("expected stickies-light theme in rendered HTML %s", previewHTML)
+	}
 	diffHTML := filepath.Join(tmp, "spec-diff.html")
-	if err := run([]string{"diff", "-base", specDir, "-head", specDir, "-html-out", diffHTML}, &out); err != nil {
+	if err := run([]string{"diff", "-base", specDir, "-head", specDir, "-html-out", diffHTML, "-theme", "stickies-dark"}, &out); err != nil {
 		t.Fatalf("diff specs: %v", err)
+	}
+	diffRaw, readDiffErr := os.ReadFile(diffHTML)
+	if readDiffErr != nil || !strings.Contains(string(diffRaw), `data-theme="stickies-dark"`) {
+		t.Fatalf("expected stickies-dark theme in diff HTML %s", diffHTML)
+	}
+	if err := run([]string{"render", "-input", specDir, "-output", previewHTML, "-theme", "invalid-theme"}, &out); err == nil {
+		t.Fatal("expected render to fail on invalid -theme value")
 	}
 
 	exampleSpecs := filepath.Join("..", "..", "examples", "with-event-sourcing", "specs")
