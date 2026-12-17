@@ -37,11 +37,12 @@ Run this stage in a **separate clean-room session** that reads **only** `.choreo
 
 ## 4. Clean-Room Semantic Fidelity & Diff Audit
 
-Inspect `<ctx>/domain/**` (`Decide`, `Evolve`, pure policies) and `<ctx>/infra/**` alongside rendered choreography diffs (`choreo diff [-base <base.json>] -head <path> -md-out <diff.md> -html-out <diff.html>`):
+Inspect `<ctx>/domain/**` (`Decide`, `Evolve`, pure policies), `<ctx>/infra/**`, composition wiring, and transport entrypoints alongside rendered choreography diffs (`choreo diff [-base <base.json>] -head <path> -md-out <diff.md> -html-out <diff.html>`):
 
 1. **Predicate & formula fidelity:** Verify `Decide` guards and domain policy calculations enforce the Domain Brief's exact rules rather than shallow stubs or test-specific shortcuts that mechanically pass `choreo verify`.
 2. **Test authenticity:** Verify suites exercise real repositories, brokers, and boundaries without mocks bypassing transactional or concurrency checks.
 3. **Choreography diff sanity:** Confirm rendered `choreo diff` flows show only intended causal steps, ACL hops, policies, and contracts with no accidental fan-out or orphaned declarations.
+4. **Command & query isolation fidelity:** Verify `command.DisallowNestedCommandMiddleware()` is mounted on `command.Bus` (outside `RetryMiddleware` and transaction middlewares) and `query.DisallowInCommandMiddleware()` is mounted on `query.Bus` (outside read-transaction middlewares). Inspect `command.Handler`s, inline projections, `consumer.Reactor` / ACL subscribers, and write transport endpoints (prior to `command.Bus.Dispatch`) to confirm none invoke `query.Execute`, and confirm `command.Handler`s never dispatch another command.
 
 ## Verdict Output
 

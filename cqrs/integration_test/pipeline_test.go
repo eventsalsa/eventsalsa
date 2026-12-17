@@ -482,3 +482,128 @@ func TestIntegration_StrictOpaquePanicRecoveryAndConcurrentStress(t *testing.T) 
 		t.Fatal(e)
 	}
 }
+
+func TestIntegration_OptionalGuardMiddlewares(t *testing.T) {
+	t.Parallel()
+
+	type queryInCmd struct{ OrderID string }
+
+	store := newMemStore()
+	var (
+		cmdRetries  atomic.Int64
+		readTxOpens atomic.Int64
+	)
+
+	qBus, err := query.NewBus(
+		query.WithMiddleware(
+			query.ObservabilityMiddleware(),
+			query.DisallowInCommandMiddleware(),
+			func(next query.UntypedFunc) query.UntypedFunc {
+				return func(ctx context.Context, q any) (any, error) {
+					readTxOpens.Add(1)
+					return next(ctx, q)
+				}
+			},
+		),
+	)
+	if err != nil {
+		t.Fatalf("query.NewBus: %v", err)
+	}
+	query.MustRegister(qBus, query.Func[getOrder, orderRecord](
+		func(_ context.Context, q getOrder) (orderRecord, error) {
+			return store.readCommitted(q.OrderID)
+		},
+	))
+
+	cmdBus, err := command.NewBus(
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			command.DisallowNestedCommandMiddleware(),
+			command.RetryMiddleware(command.RetryConfig{
+				MaxAttempts: 3,
+				BaseBackoff: time.Millisecond,
+				MaxBackoff:  5 * time.Millisecond,
+				RetryIf: func(e error) bool {
+					return errors.Is(e, errTransientConflict)
+				},
+			}),
+			store.txMiddleware(),
+		),
+	)
+	if err != nil {
+		t.Fatalf("command.NewBus: %v", err)
+	}
+
+	command.MustRegister(cmdBus, command.Func[confirmOrder](func(ctx context.Context, c confirmOrder) error {
+		return store.upsertInTx(ctx, &orderRecord{OrderID: c.OrderID, Status: "confirmed"})
+	}))
+	command.MustRegister(cmdBus, command.Func[placeOrder](func(ctx context.Context, c placeOrder) error {
+		if wErr := store.upsertInTx(ctx, &orderRecord{
+			OrderID:    c.OrderID,
+			CustomerID: c.CustomerID,
+			Status:     "placed",
+			Amount:     c.Amount,
+		}); wErr != nil {
+			return wErr
+		}
+		if c.Amount == -1 {
+			cmdRetries.Add(1)
+			return cmdBus.Dispatch(ctx, confirmOrder{OrderID: c.OrderID})
+		}
+		return nil
+	}))
+	command.MustRegister(cmdBus, command.Func[queryInCmd](func(ctx context.Context, c queryInCmd) error {
+		if wErr := store.upsertInTx(ctx, &orderRecord{
+			OrderID: c.OrderID,
+			Status:  "pending",
+		}); wErr != nil {
+			return wErr
+		}
+		_, qErr := query.Execute[orderRecord](ctx, qBus, getOrder(c))
+		return qErr
+	}))
+
+	// 1. Clean command followed by read-after-write query commits and reads back cleanly.
+	callerCtx := cqrs.WithTraceID(context.Background(), "guard-trace-1")
+	if dErr := cmdBus.Dispatch(callerCtx, placeOrder{
+		OrderID:    "ord-ok",
+		CustomerID: "cust-1",
+		Amount:     250,
+	}); dErr != nil {
+		t.Fatalf("clean placeOrder failed: %v", dErr)
+	}
+	got, qErr := query.Execute[orderRecord](callerCtx, qBus, getOrder{OrderID: "ord-ok"})
+	if qErr != nil || got.Status != "placed" || got.Amount != 250 {
+		t.Fatalf("readback got (%+v, %v), want status=placed amount=250", got, qErr)
+	}
+
+	// 2. Nested command dispatch fails cleanly with ErrNestedCommand and rolls back outer tx.
+	txStartedBeforeNested := store.started.Load()
+	nestedErr := cmdBus.Dispatch(callerCtx, placeOrder{
+		OrderID:    "ord-nested",
+		CustomerID: "cust-1",
+		Amount:     -1,
+	})
+	if !errors.Is(nestedErr, command.ErrNestedCommand) {
+		t.Fatalf("nested command got %v, want ErrNestedCommand", nestedErr)
+	}
+	if store.started.Load() != txStartedBeforeNested+1 {
+		t.Fatalf("expected only outer tx started, got delta %d", store.started.Load()-txStartedBeforeNested)
+	}
+	if _, rErr := store.readCommitted("ord-nested"); !errors.Is(rErr, errOrderNotFound) {
+		t.Fatalf("rolled back nested order still found: %v", rErr)
+	}
+
+	// 3. Query inside command fails before opening inner read tx and rolls back outer write tx.
+	readOpensBeforeBlocked := readTxOpens.Load()
+	queryErr := cmdBus.Dispatch(callerCtx, queryInCmd{OrderID: "ord-qin"})
+	if !errors.Is(queryErr, query.ErrQueryInCommand) {
+		t.Fatalf("query in command got %v, want ErrQueryInCommand", queryErr)
+	}
+	if readTxOpens.Load() != readOpensBeforeBlocked {
+		t.Fatalf("inner query tx ran %d times on blocked query", readTxOpens.Load()-readOpensBeforeBlocked)
+	}
+	if _, rErr := store.readCommitted("ord-qin"); !errors.Is(rErr, errOrderNotFound) {
+		t.Fatalf("rolled back query-in-cmd order still found: %v", rErr)
+	}
+}

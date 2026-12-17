@@ -13,7 +13,7 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 - **Zero database or broker coupling** — no `pgx`, `store`, `consumer`, HTTP router, or message-broker dependencies; works with or without Event Sourcing
 - **Clean command/query split** — separate `command` (`error`) and `query` (`(R, error)`) packages with `Bus.Dispatch` and `query.Execute[R]` entrypoints
 - **Direct handlers or central buses** — decorate individual `command.Handler[C]` or `query.Handler[Q, R]` values via `Wrap`, or register handlers centrally on `command.Bus` and `query.Bus`
-- **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware` and `command.RetryMiddleware`
+- **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware`, `command.RetryMiddleware`, `command.DisallowNestedCommandMiddleware`, and `query.DisallowInCommandMiddleware`
 - **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `WithErrorClassifier`) from infrastructure faults across explicit dispatch policies (passthrough default, `WithMaskRejections`, `WithStrictOpaqueDispatch`)
 - **Observability** — `cqrs.Observability` propagates `TraceID`, `CommandID`, and `CausationID` across nested commands and reads
 
@@ -67,6 +67,7 @@ func runCommands(ctx context.Context) error {
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
+			command.DisallowNestedCommandMiddleware(), // Optional: forbid command -> command dispatch
 			command.RetryMiddleware(command.RetryConfig{
 				MaxAttempts: 3,
 				BaseBackoff: 10 * time.Millisecond,
@@ -123,7 +124,10 @@ type OrderView struct{ OrderID, Status string }
 
 func runQueries(ctx context.Context, viewRepo OrderViewReader) (OrderView, error) {
 	qBus, err := query.NewBus(
-		query.WithMiddleware(query.ObservabilityMiddleware()),
+		query.WithMiddleware(
+			query.ObservabilityMiddleware(),
+			query.DisallowInCommandMiddleware(), // Optional: forbid executing queries inside command handlers
+		),
 	)
 	if err != nil {
 		return OrderView{}, err
