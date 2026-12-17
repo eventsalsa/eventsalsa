@@ -19,11 +19,11 @@ Divide infrastructure code by role rather than mixing persistence, bus registrat
 
 - **Persistence (`persistence` or repository files):** Own aggregate loading/saving, optimistic concurrency, event encoding, and inline projection hooks—never registering `command.Bus` or `query.Bus` handlers inside persistence files.
 - **CQRS handlers (`cqrs` or command/query handler files):** Bridge `*/public` contracts to domain models, translate domain rejections, and register concrete typed handlers on `command.Bus` and `query.Bus`.
-- **Read models & async reactions (`projections`, `subscribers`, `messaging`):** Isolate async projectors, reactors, outbound integration relays, inbound Anti-Corruption Layers (ACLs), and router wiring into cohesive unit-per-concern files.
+- **Read models, external gateways & async reactions (`projections`, `subscribers`, `messaging`):** Isolate async projectors, reactors, external gateway client adapters (Outbound ACLs), outbound integration relays, inbound contract Anti-Corruption Layers (ACLs), and router wiring into cohesive unit-per-concern files.
 
 ## 3. Delivery Adapters (`http/`, `delivery/http/`, `grpc/`)
 
-Keep external transport adapters isolated from domain and infrastructure internals. Organize endpoints by API resource or component alongside dedicated authentication/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
+Keep external transport adapters isolated from domain and infrastructure internals. Organize endpoints (including authenticated webhook Inbound ACL endpoints) by API resource or component alongside dedicated authentication/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
 
 ## 4. Entrypoint-Aligned Integration Suites
 
