@@ -93,9 +93,9 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. The unified core skill (`eventsalsa-ddd`) presents one opinionated **Tactical Definition -> Implementation Interpretation** blueprint covering the `specs/` bundle (`.choreo`, living `domain.md`, and optional `infra.md` overrides), pure `Decider` domains (`spectest`), CQRS pipelines, reactive policies/ACLs, and `choreo/trace` verification. Stack-specific runtime guides and the independent Oracle verification stage come from opt-in add-ons or `-packs recommended`:
 
-- **Curated Pack (`-packs recommended`):** `consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `testcontainers`, `watermill`
+- **Curated Pack (`-packs recommended`):** `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
-  - **Recommended Workflow & Stack (`recommended`):** `factory`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
+  - **Recommended Workflow & Stack (`recommended`):** `spec-workflow`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
   - **Standalone (outside `recommended`):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)

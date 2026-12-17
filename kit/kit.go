@@ -30,8 +30,6 @@ const (
 	AddonConsumer Addon = "consumer"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
-	// AddonFactory adds the architect-led spec-first workflow across spec negotiation, cohesive building, and Oracle verification.
-	AddonFactory Addon = "factory"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
@@ -50,6 +48,8 @@ const (
 	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
+	// AddonSpecWorkflow adds the architect-led spec-first workflow across spec negotiation, cohesive building, and Oracle verification.
+	AddonSpecWorkflow Addon = "spec-workflow"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
 	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
@@ -124,7 +124,6 @@ func AllAddons() []Addon {
 	return []Addon{
 		AddonConsumer,
 		AddonEventSourcing,
-		AddonFactory,
 		AddonFx,
 		AddonGitHubCI,
 		AddonGoArchLint,
@@ -134,6 +133,7 @@ func AllAddons() []Addon {
 		AddonPostgres,
 		AddonPRWorkflows,
 		AddonProtoBuf,
+		AddonSpecWorkflow,
 		AddonStorming,
 		AddonTestcontainers,
 		AddonWatermill,
@@ -149,13 +149,13 @@ func AllPacks() []PackDefinition {
 			Addons: []Addon{
 				AddonConsumer,
 				AddonEventSourcing,
-				AddonFactory,
 				AddonGitHubCI,
 				AddonGoArchLint,
 				AddonOracle,
 				AddonPackageLayout,
 				AddonPostgres,
 				AddonProtoBuf,
+				AddonSpecWorkflow,
 				AddonTestcontainers,
 				AddonWatermill,
 			},
@@ -678,6 +678,7 @@ func planLegacyRuleCleanup(root string, plan *installPlan) {
 		"eventsalsa-cqrs",
 		"eventsalsa-domain",
 		"eventsalsa-encryption",
+		"eventsalsa-factory",
 	} {
 		plan.removals[filepath.Join(root, ".agents", "skills", retired, "SKILL.md")] = true
 		plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", retired)] = symlinkSpec{
