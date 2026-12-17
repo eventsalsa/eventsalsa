@@ -23,13 +23,13 @@ Assign distinct, isolated roles and advance sequentially across gates—never co
 
 ### 1. Spec Architect (Negotiate & Lock Specification First)
 - **Inputs:** Stakeholder request or change brief, plus existing `specs/` and Domain Briefs.
-- **Outputs:** Updated `.choreo` specifications (`choreo fmt -w`, `choreo lint -strict [-base <base-specs>]`), numbered Domain Brief rules, and on modifications/eliminations a spec-level `choreo diff -base <base-specs> -head <specs>` against a materialized baseline.
+- **Outputs:** Updated `.choreo` specifications (`choreo fmt -w`, `choreo lint -strict [-base <base-specs>]`), numbered Domain Brief rules, and on modifications/eliminations a spec-level `choreo diff -base <base-specs> -head <specs>` against a materialized baseline (`choreo diff` accepts both `.choreo` spec paths and compiled snapshot JSONs).
 - **Gate 1 (Spec Freeze):** Complete and freeze specifications before creating or modifying `go.mod`, contracts, schemas, or application code. Present the `.choreo` model (or spec diff) for architect confirmation when working interactively before dispatching build work; in unattended execution, verify completeness and zero ambiguity against requirements before locking Step 1.
 
 ### 2. Builder (Domain, Public Contracts, Infra & Entrypoints)
 - **Inputs:** Locked `.choreo` spec and Domain Brief delta (parallelizing builders across touched bounded contexts only when independent module scope warrants it).
-- **Outputs:** Pure domain models (`Decider`, domain policies, exported sentinels, versioned event definitions) with 1:1 `spectest` unit coverage, immutable `*/public` contracts, infrastructure adapters, schema migrations, composition roots, delivery adapters, and entrypoint-aligned integration suites.
-- **Gate 2 (Build & Static Integrity):** Unit tests (`go test -race -count=1 ./...`), integration suite compilation and execution (`-tags=integration` when configured), event schema compatibility (`forge check-events [-against main]`), architecture boundaries (`go-arch-lint check`), security/lint checks, and builds pass before verification begins.
+- **Outputs:** Pure domain models (`Decider`, domain policies, exported sentinels, versioned event definitions) with 1:1 `spectest` unit coverage, immutable `*/public` contracts, infrastructure adapters, schema migrations, composition roots, delivery adapters (anchoring deterministic generated codecs, contract stubs, and transport servers with committed `//go:generate` directives), and entrypoint-aligned integration suites.
+- **Gate 2 (Build & Static Integrity):** Deterministic code generation (`go generate ./...` where installed generators exist), unit tests (`go test -race -count=1 ./...`), integration suite compilation and execution (`-tags=integration` when configured), event schema compatibility (`forge check-events [-against main]`), architecture boundaries (`go-arch-lint check`), security/lint checks, and builds pass before verification begins.
 
 ### 3. Verifier & Clean-Room Oracle (`eventsalsa-oracle`)
 - **Inputs:** For **Blind Acceptance Probes**, strictly `.choreo` specs, Domain Brief, and public surfaces (isolated from domain/infra internals); for **Semantic Fidelity**, the full diff, tests, migrations, and live trace (`CHOREO_TRACE_OUT`).
