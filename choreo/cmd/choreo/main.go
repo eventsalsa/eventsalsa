@@ -198,7 +198,7 @@ func runCompile(args []string, stdout io.Writer) error {
 
 func runRender(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
-	input := fs.String("input", "choreography-trace.json", "Canonical snapshot JSON input path")
+	input := fs.String("input", "choreography-trace.json", "Canonical snapshot JSON or .choreo spec path")
 	output := fs.String("output", "choreography-map.html", "Output HTML viewer path")
 	title := fs.String("title", "", "Custom HTML page title")
 	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets for offline use")
@@ -224,8 +224,8 @@ func runRender(args []string, stdout io.Writer) error {
 
 func runDiff(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
-	basePath := fs.String("base", "", "Baseline snapshot JSON path")
-	headPath := fs.String("head", "", "Head snapshot JSON path")
+	basePath := fs.String("base", "", "Baseline snapshot JSON or .choreo spec path")
+	headPath := fs.String("head", "", "Head snapshot JSON or .choreo spec path")
 	baseRef := fs.String("base-ref", "base", "Baseline Git ref label")
 	headRef := fs.String("head-ref", "head", "Head Git ref label")
 	jsonOut := fs.String("json-out", "", "Semantic diff JSON output path")

@@ -641,7 +641,7 @@ func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
 		a.checkCommandHygiene(bc, cmd)
 	}
 	for _, ct := range mc.Contracts {
-		if !a.idx.published[ct.ID] {
+		if !ct.Deprecated && !a.idx.published[ct.ID] {
 			a.addDiag("CHOREO102", spec.SeverityWarning, ct.NameSpan,
 				"contract %q is declared in context %q but never published", ct.ID, bc)
 		}
