@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.5...choreo/trace/v0.0.6) (2026-12-17)
+
+
+### Features
+
+* **choreo,forge:** trace external HTTP/webhooks and update Tactical/Implementation guides ([#183](https://github.com/eventsalsa/eventsalsa/issues/183)) ([6712f49](https://github.com/eventsalsa/eventsalsa/commit/6712f494ac1a8c0012af85d5c4c9c5b6736e551b)), refs [#95](https://github.com/eventsalsa/eventsalsa/issues/95)
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.4...choreo/trace/v0.0.5) (2026-12-17)
 
 

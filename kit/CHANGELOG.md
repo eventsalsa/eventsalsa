@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.7...kit/v0.0.8) (2026-12-17)
+
+
+### Features
+
+* **kit,docs:** provide eventsalsa CLI, recommended pack, and updated workflow docs ([#187](https://github.com/eventsalsa/eventsalsa/issues/187)) ([8b518f0](https://github.com/eventsalsa/eventsalsa/commit/8b518f0ca87c6366ae99bcd19508cbbde9de9ba9))
+
 ## 0.0.7 (2026-12-17)
 
 

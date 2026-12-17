@@ -9,7 +9,7 @@
   "cqrs/persistence": "0.0.3",
   "cqrs/persistence/postgres": "0.0.2",
   "consumer": "0.8.2",
-  "choreo": "0.0.10",
-  "kit": "0.0.7",
-  "choreo/trace": "0.0.5"
+  "choreo": "0.0.11",
+  "kit": "0.0.8",
+  "choreo/trace": "0.0.6"
 }
