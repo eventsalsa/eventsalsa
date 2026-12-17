@@ -30,9 +30,7 @@ var dagreJS string
 var cytoscapeDagreJS string
 
 const (
-	// ThemeBlueprint is the default dark slate choreography viewer theme.
-	ThemeBlueprint = "blueprint"
-	// ThemeStickiesDark renders physical Event Storming stickies over a dark board.
+	// ThemeStickiesDark renders physical Event Storming stickies over a dark board (default).
 	ThemeStickiesDark = "stickies-dark"
 	// ThemeStickiesLight renders physical Event Storming stickies over a light whiteboard.
 	ThemeStickiesLight = "stickies-light"
@@ -59,14 +57,12 @@ func NormalizeTheme(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return "", nil
-	case ThemeBlueprint, "default", "classic":
-		return ThemeBlueprint, nil
-	case ThemeStickiesDark, "dark-stickies", "dark":
+	case ThemeStickiesDark, "dark-stickies", "dark", "default":
 		return ThemeStickiesDark, nil
 	case ThemeStickiesLight, "light-stickies", "whiteboard", "light":
 		return ThemeStickiesLight, nil
 	default:
-		return "", fmt.Errorf("choreo/viewer: unknown theme %q (want %s, %s, or %s)", raw, ThemeBlueprint, ThemeStickiesDark, ThemeStickiesLight)
+		return "", fmt.Errorf("choreo/viewer: unknown theme %q (want %s or %s)", raw, ThemeStickiesDark, ThemeStickiesLight)
 	}
 }
 
@@ -179,7 +175,7 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 
 	initialTheme := payload.Theme
 	if initialTheme == "" {
-		initialTheme = ThemeBlueprint
+		initialTheme = ThemeStickiesDark
 	}
 	colorScheme := "dark"
 	if initialTheme == ThemeStickiesLight {

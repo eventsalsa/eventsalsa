@@ -92,7 +92,7 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 	for _, want := range []string{
 		`"actor":"Customer"`,
 		`"data:image/svg+xml`,
-		`buildBlueprintActorFigureSvg`,
+		`buildStickyNodeSvg`,
 		`stickFigureSvgElements`,
 		`deriveCommandActorsForRender`,
 		`visualKind: "actor"`,
@@ -101,13 +101,15 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		`data-legend-kind="actor"`,
 		`.actor-pill`,
 		`return "intent"`,
+		`node[rawKind = "boundary"].hovered, node[rawKind = "boundary"].highlighted`,
+		`>ACL</text>`,
 	} {
 		if !strings.Contains(singleStr, want) {
 			t.Fatalf("single-actor rendered HTML missing %q", want)
 		}
 	}
-	if strings.Contains(singleStr, `buildActorStickyIcon`) || strings.Contains(singleStr, `toggleActorStickies`) {
-		t.Fatal("rendered HTML must not contain legacy glued actor sticky overlay")
+	if strings.Contains(singleStr, `buildActorStickyIcon`) || strings.Contains(singleStr, `toggleActorStickies`) || strings.Contains(singleStr, `blueprint`) {
+		t.Fatal("rendered HTML must not contain legacy glued actor sticky overlay or deprecated blueprint theme")
 	}
 
 	multiSnap, err := choreo.Canonicalize([]choreo.RawNode{
@@ -216,10 +218,11 @@ func TestRenderThemes_PresetsAndValidation(t *testing.T) {
 		wantScheme  string
 		wantPayload string
 	}{
-		{inputTheme: "", wantTheme: viewer.ThemeBlueprint, wantScheme: "dark"},
-		{inputTheme: viewer.ThemeBlueprint, wantTheme: viewer.ThemeBlueprint, wantScheme: "dark", wantPayload: `"theme":"blueprint"`},
+		{inputTheme: "", wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark"},
+		{inputTheme: "dark", wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
 		{inputTheme: viewer.ThemeStickiesDark, wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
 		{inputTheme: "whiteboard", wantTheme: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
+		{inputTheme: viewer.ThemeStickiesLight, wantTheme: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
 	}
 
 	for _, tc := range cases {
@@ -258,6 +261,9 @@ func TestRenderThemes_PresetsAndValidation(t *testing.T) {
 		}
 	}
 
+	if _, badErr := viewer.NormalizeTheme("blueprint"); badErr == nil {
+		t.Fatal("expected NormalizeTheme to reject deprecated blueprint theme")
+	}
 	if _, badErr := viewer.NormalizeTheme("neon-pink"); badErr == nil {
 		t.Fatal("expected NormalizeTheme to reject unknown theme")
 	}
@@ -308,9 +314,9 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 	for _, want := range []string{
 		`data-legend-kind="policy"`,
 		`node[visualKind = "policy"]`,
-		`#d8b4fe`,
-		`#7e22ce`,
-		`node[visualKind = "projection"][delivery = "async"]`,
+		`#cf8fff`,
+		`#974fd9`,
+		`delivery === "async"`,
 		`Read Model · Inline`,
 		`Read Model · Async`,
 		`"kind":"policy"`,

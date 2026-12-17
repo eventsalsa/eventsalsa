@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="blueprint">
+<html lang="en" data-theme="stickies-dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,8 +7,8 @@
 <title>Choreography Diff — eventsalsa/choreo</title>
 <script>
 (function () {
-  var allowed = { "blueprint": 1, "stickies-dark": 1, "stickies-light": 1 };
-  var aliases = { "default": "blueprint", "classic": "blueprint", "dark": "stickies-dark", "dark-stickies": "stickies-dark", "light": "stickies-light", "light-stickies": "stickies-light", "whiteboard": "stickies-light" };
+  var allowed = { "stickies-dark": 1, "stickies-light": 1 };
+  var aliases = { "default": "stickies-dark", "dark": "stickies-dark", "dark-stickies": "stickies-dark", "light": "stickies-light", "light-stickies": "stickies-light", "whiteboard": "stickies-light" };
   var q = "";
   try {
     q = new URLSearchParams(window.location.search).get("theme") || "";
@@ -28,87 +28,6 @@
     --font-sticky: "Comic Neue", "Chalkboard SE", "Comic Sans MS", "Segoe Print", ui-rounded, system-ui, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    --bg: #0f172a;
-    --panel: #1e293b;
-    --panel-elevated: #0f172a;
-    --panel-subtle: #0b1220;
-    --panel-border: #334155;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-
-    --control-bg: #0f172a;
-    --control-hover: #172554;
-    --control-hover-border: #64748b;
-    --accent: #3b82f6;
-    --accent-soft: rgba(59, 130, 246, 0.22);
-    --accent-text: #bfdbfe;
-    --accent-border: #3b82f6;
-    --focus-ring: #93c5fd;
-
-    --mode-badge-bg: rgba(59, 130, 246, 0.22);
-    --mode-badge-fg: #93c5fd;
-    --mode-badge-border: rgba(59, 130, 246, 0.45);
-    --diff-badge-bg: rgba(234, 179, 8, 0.18);
-    --diff-badge-fg: #fde047;
-    --diff-badge-border: rgba(234, 179, 8, 0.45);
-
-    --legend-chip-bg: rgba(30, 41, 59, 0.78);
-    --legend-chip-fg: #e2e8f0;
-    --legend-chip-border: #334155;
-    --legend-chip-off-bg: rgba(15, 23, 42, 0.6);
-    --legend-chip-off-fg: #64748b;
-
-    --flow-item-bg: #0f172a;
-    --flow-item-hover-bg: #13203b;
-    --flow-item-hover-border: #60a5fa;
-    --flow-item-active-bg: rgba(59, 130, 246, 0.16);
-    --flow-item-active-ring: rgba(59, 130, 246, 0.35);
-    --flow-dot-bg: #3b82f6;
-    --flow-dot-border: #93c5fd;
-    --flow-dot-rej-bg: #ef4444;
-    --flow-dot-rej-border: #fca5a5;
-
-    --rejected-bg: rgba(127, 29, 29, 0.45);
-    --rejected-fg: #fca5a5;
-    --diff-added-bg: rgba(34, 197, 94, 0.2);
-    --diff-added-fg: #86efac;
-    --diff-added-border: #22c55e;
-    --diff-removed-bg: rgba(239, 68, 68, 0.2);
-    --diff-removed-fg: #fca5a5;
-    --diff-removed-border: #ef4444;
-    --diff-changed-bg: rgba(234, 179, 8, 0.2);
-    --diff-changed-fg: #fde047;
-    --diff-changed-border: #eab308;
-    --diff-unchanged-bg: rgba(100, 116, 139, 0.2);
-    --diff-unchanged-fg: #cbd5e1;
-    --diff-unchanged-border: #475569;
-
-    --actor-pill-bg: #fde047;
-    --actor-pill-border: #ca8a04;
-    --actor-pill-fg: #422006;
-
-    --canvas-bg: #0f172a;
-    --canvas-pattern: radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.12) 1px, transparent 0);
-    --canvas-pattern-size: 24px 24px;
-    --hint-bg: rgba(15, 23, 42, 0.88);
-    --neighbor-bg: #1e293b;
-    --before-fg: #fca5a5;
-    --after-fg: #86efac;
-    --error-fg: #fca5a5;
-    --proj-inline-bg: rgba(34, 197, 94, 0.2);
-    --proj-inline-fg: #86efac;
-    --proj-inline-border: #22c55e;
-    --proj-async-bg: rgba(56, 189, 248, 0.2);
-    --proj-async-fg: #7dd3fc;
-    --proj-async-border: #38bdf8;
-    --scrollbar-thumb: #475569;
-    --scrollbar-track: #0f172a;
-
-    color-scheme: dark;
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  }
-
-  :root[data-theme="stickies-dark"] {
     --bg: #0e1417;
     --panel: #151b1f;
     --panel-elevated: #0e1417;
@@ -129,6 +48,9 @@
     --mode-badge-bg: rgba(93, 212, 255, 0.18);
     --mode-badge-fg: #8ee2ff;
     --mode-badge-border: rgba(93, 212, 255, 0.42);
+    --diff-badge-bg: rgba(234, 179, 8, 0.18);
+    --diff-badge-fg: #fde047;
+    --diff-badge-border: rgba(234, 179, 8, 0.45);
 
     --legend-chip-bg: rgba(27, 34, 38, 0.88);
     --legend-chip-fg: #dee3e7;
@@ -143,6 +65,23 @@
     --flow-item-active-ring: rgba(93, 212, 255, 0.35);
     --flow-dot-bg: #93d3ff;
     --flow-dot-border: #4ea5e0;
+    --flow-dot-rej-bg: #ef4444;
+    --flow-dot-rej-border: #fca5a5;
+
+    --rejected-bg: rgba(127, 29, 29, 0.45);
+    --rejected-fg: #fca5a5;
+    --diff-added-bg: rgba(34, 197, 94, 0.2);
+    --diff-added-fg: #86efac;
+    --diff-added-border: #22c55e;
+    --diff-removed-bg: rgba(239, 68, 68, 0.2);
+    --diff-removed-fg: #fca5a5;
+    --diff-removed-border: #ef4444;
+    --diff-changed-bg: rgba(234, 179, 8, 0.2);
+    --diff-changed-fg: #fde047;
+    --diff-changed-border: #eab308;
+    --diff-unchanged-bg: rgba(100, 116, 139, 0.2);
+    --diff-unchanged-fg: #cbd5e1;
+    --diff-unchanged-border: #475569;
 
     --actor-pill-bg: #ffe86b;
     --actor-pill-border: #d4b52a;
@@ -156,9 +95,20 @@
     --canvas-pattern-size: 28px 28px, 100% 100%, 100% 100%;
     --hint-bg: rgba(14, 20, 23, 0.88);
     --neighbor-bg: #1b2226;
+    --before-fg: #fca5a5;
+    --after-fg: #86efac;
+    --error-fg: #fca5a5;
+    --proj-inline-bg: rgba(34, 197, 94, 0.2);
+    --proj-inline-fg: #86efac;
+    --proj-inline-border: #22c55e;
+    --proj-async-bg: rgba(56, 189, 248, 0.2);
+    --proj-async-fg: #7dd3fc;
+    --proj-async-border: #38bdf8;
     --scrollbar-thumb: #3c4a52;
     --scrollbar-track: #0e1417;
+
     color-scheme: dark;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
   :root[data-theme="stickies-light"] {
@@ -734,9 +684,8 @@
     <div class="controls">
       <input id="search-box" class="search-input" type="search" placeholder="Search commands, actors, events, BCs..." />
       <select id="themeSelect" aria-label="Dashboard theme" title="Switch Event Storming visual theme">
-        <option value="blueprint">Theme: Blueprint (Dark)</option>
-        <option value="stickies-light">Theme: Stickies (Light)</option>
-        <option value="stickies-dark">Theme: Stickies (Dark)</option>
+        <option value="stickies-dark">Theme: Dark</option>
+        <option value="stickies-light">Theme: Light (Whiteboard)</option>
       </select>
       <button id="toggleDir" type="button">Direction: TB</button>
       <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
@@ -783,7 +732,7 @@
 
     <div class="canvas-wrap">
       <div id="cy"></div>
-      <div class="hint">Scroll to zoom · Drag canvas or BCs · Drag ACLs along BC perimeter edges</div>
+      <div class="hint">Scroll to zoom · Hover ACLs/contracts or click nodes to reveal captions · Drag BCs or ACLs along walls</div>
     </div>
 
     <aside id="inspector" class="inspector">
@@ -5056,8 +5005,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
   const STICKY_FONT = "'Comic Neue', 'Chalkboard SE', 'Comic Sans MS', 'Segoe Print', ui-rounded, system-ui, sans-serif";
   const THEME_STORAGE_KEY = "choreo-viewer-theme";
   const THEME_ALIASES = {
-    "default": "blueprint",
-    "classic": "blueprint",
+    "default": "stickies-dark",
     "dark": "stickies-dark",
     "dark-stickies": "stickies-dark",
     "light": "stickies-light",
@@ -5066,41 +5014,8 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
   };
 
   const THEMES = {
-    blueprint: {
-      id: "blueprint",
-      mode: "blueprint",
-      colorScheme: "dark",
-      canvasBg: "#0f172a",
-      edgeColor: "#94a3b8",
-      edgeLabelColor: "#cbd5e1",
-      edgeLabelBg: "#0f172a",
-      crossBcColor: "#fbbf24",
-      arrowShape: "triangle",
-      bcBorder: "#64748b",
-      bcLabelColor: "#e2e8f0",
-      bcLabelBg: "#0f172a",
-      bcFillColor: "#0f172a",
-      bcFillOpacity: 0,
-      aclText: "#ccfbf1",
-      contractText: "#fef3c7",
-      boundaryTextBg: "#0f172a",
-      highlightColor: "#60a5fa",
-      actorCard: { bg: "#fde047", border: "#ca8a04", ink: "#422006" },
-      badges: {
-        actor: "background:#fde047;color:#422006",
-        command: "background:#3b82f6;color:#fff",
-        event: "background:#fb923c;color:#1c1917",
-        policy: "background:#d8b4fe;color:#1e1b4b",
-        projection: "background:#4ade80;color:#052e16",
-        "outbound-acl": "background:#14b8a6;color:#042f2e",
-        "inbound-acl": "background:#14b8a6;color:#042f2e",
-        "contract-boundary": "background:#fbbf24;color:#451a03",
-        default: "background:#475569;color:#f8fafc"
-      }
-    },
     "stickies-dark": {
       id: "stickies-dark",
-      mode: "stickies",
       colorScheme: "dark",
       canvasBg: "#0e1417",
       glow1: "rgba(0, 155, 194, 0.16)",
@@ -5131,7 +5046,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
         policy: { top: "#cf8fff", mid: "#daa6ff", bot: "#c47dff", edge: "#974fd9" },
         projection: { top: "#9ee87d", mid: "#b1f095", bot: "#8ee06a", edge: "#5cb538" },
         "outbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
-        "inbound-acl": { top: "#5ce0d4", mid: "#7ef0e6", bot: "#3ecdc0", edge: "#199487" },
+        "inbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
         "contract-boundary": { top: "#ffd25a", mid: "#ffe082", bot: "#ffc236", edge: "#cc8d14" }
       },
       badges: {
@@ -5141,14 +5056,13 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
         policy: "background:#cf8fff;color:#151a1d",
         projection: "background:#9ee87d;color:#151a1d",
         "outbound-acl": "background:#6be8d8;color:#151a1d",
-        "inbound-acl": "background:#5ce0d4;color:#151a1d",
+        "inbound-acl": "background:#6be8d8;color:#151a1d",
         "contract-boundary": "background:#ffd25a;color:#151a1d",
         default: "background:#303638;color:#dee3e7"
       }
     },
     "stickies-light": {
       id: "stickies-light",
-      mode: "stickies",
       colorScheme: "light",
       canvasBg: "#f5faff",
       glow1: "rgba(140, 226, 250, 0.36)",
@@ -5179,7 +5093,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
         policy: { top: "#cc8aff", mid: "#d9a3ff", bot: "#bf75fc", edge: "#9347d6" },
         projection: { top: "#96e673", mid: "#aaef8b", bot: "#86dc60", edge: "#53ad2f" },
         "outbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
-        "inbound-acl": { top: "#5ae6d0", mid: "#7ef2df", bot: "#3ed4bc", edge: "#1a8f7d" },
+        "inbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
         "contract-boundary": { top: "#ffcf54", mid: "#ffdc7d", bot: "#fcbe2f", edge: "#c98810" }
       },
       badges: {
@@ -5189,7 +5103,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
         policy: "background:#cc8aff;color:#161b1f",
         projection: "background:#96e673;color:#161b1f",
         "outbound-acl": "background:#63e3d4;color:#161b1f",
-        "inbound-acl": "background:#5ae6d0;color:#161b1f",
+        "inbound-acl": "background:#63e3d4;color:#161b1f",
         "contract-boundary": "background:#ffcf54;color:#161b1f",
         default: "background:#cbd5e1;color:#161b1f"
       }
@@ -5218,20 +5132,14 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
       if (saved) return saved;
     } catch (_) {}
 
-    return normalizeThemeName(document.documentElement.getAttribute("data-theme")) || "blueprint";
+    return normalizeThemeName(document.documentElement.getAttribute("data-theme")) || "stickies-dark";
   }
 
   let currentTheme = resolveInitialTheme();
 
   function getActiveTheme() {
-    return THEMES[currentTheme] || THEMES.blueprint;
+    return THEMES[currentTheme] || THEMES["stickies-dark"];
   }
-
-  const VISUAL_ICONS = {
-    outboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%2314b8a6%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Crect%20x%3D%2223%22%20y%3D%2225%22%20width%3D%227%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23134e4a%22%2F%3E%3Cpath%20d%3D%22M34%2032%20H54%20M48%2025%20L56%2032%20L48%2039%22%20fill%3D%22none%22%20stroke%3D%22%23f0fdfa%22%20stroke-width%3D%223.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
-    inboundAcl: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Cpolygon%20points%3D%2242%2C8%2071%2C20%2071%2C44%2042%2C56%2013%2C44%2013%2C20%22%20fill%3D%22%230d9488%22%20stroke%3D%22%230f766e%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpolygon%20points%3D%2242%2C13%2066%2C23%2066%2C41%2042%2C51%2018%2C41%2018%2C23%22%20fill%3D%22none%22%20stroke%3D%22%2399f6e4%22%20stroke-width%3D%221.2%22%20stroke-opacity%3D%220.55%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M27%2022%20H57%20L46%2034%20V43%20L38%2046%20V34%20Z%22%20fill%3D%22%23f0fdfa%22%20stroke%3D%22%23134e4a%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E",
-    contractBoundary: "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2284%22%20height%3D%2264%22%20viewBox%3D%220%200%2084%2064%22%3E%3Crect%20x%3D%2210%22%20y%3D%2214%22%20width%3D%2264%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23fbbf24%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%2F%3E%3Cpath%20d%3D%22M12%2017%20L42%2036%20L72%2017%22%20fill%3D%22none%22%20stroke%3D%22%23b45309%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M13%2047%20L31%2032%20M71%2047%20L53%2032%22%20fill%3D%22none%22%20stroke%3D%22%23d97706%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2242%22%20cy%3D%2236%22%20r%3D%226%22%20fill%3D%22%23fef3c7%22%20stroke%3D%22%2392400e%22%20stroke-width%3D%221.8%22%2F%3E%3Cpath%20d%3D%22M39.5%2036%20L41.5%2038%20L45%2034%22%20fill%3D%22none%22%20stroke%3D%22%2378350f%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"
-  };
 
   const GRID_SIZE = 24;
   let rankDir = "TB";
@@ -5332,20 +5240,6 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
       '<path d="M0 11 L-9.8 25 M0 11 L9.8 25"/>' +
       '</g>'
     );
-  }
-
-  const blueprintActorSvgCache = new Map();
-
-  function buildBlueprintActorFigureSvg(inkColor) {
-    const ink = inkColor || "#422006";
-    if (blueprintActorSvgCache.has(ink)) return blueprintActorSvgCache.get(ink);
-    const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="112" viewBox="0 0 80 56">' +
-      stickFigureSvgElements(40, 23, ink, 0.92) +
-      '</svg>';
-    const uri = "data:image/svg+xml;utf8," + encodeURIComponent(svg);
-    blueprintActorSvgCache.set(ink, uri);
-    return uri;
   }
 
   function estimateStickyTextWidthPx(text, fontSize) {
@@ -5501,22 +5395,8 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
   }
 
   function tinyStickyArtSvg(visualKind, ink) {
-    if (visualKind === "outbound-acl") {
-      return (
-        '<g>' +
-        '<polygon points="0,-16 18,-8 18,8 0,16 -18,8 -18,-8" fill="rgba(240,253,250,0.78)" stroke="' + ink + '" stroke-width="1.9" stroke-linejoin="round"/>' +
-        '<rect x="-10" y="-6.2" width="4.5" height="12.4" rx="1.2" fill="' + ink + '"/>' +
-        '<path d="M-2.2 0 H10.5 M5.4 -5 L11.2 0 L5.4 5" fill="none" stroke="' + ink + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
-        '</g>'
-      );
-    }
-    if (visualKind === "inbound-acl") {
-      return (
-        '<g>' +
-        '<polygon points="0,-16 18,-8 18,8 0,16 -18,8 -18,-8" fill="rgba(240,253,250,0.78)" stroke="' + ink + '" stroke-width="1.9" stroke-linejoin="round"/>' +
-        '<path d="M-10.5 -6.5 H10.5 L3 1.5 V8 L-3 10.5 V1.5 Z" fill="rgba(45,212,191,0.55)" stroke="' + ink + '" stroke-width="1.85" stroke-linejoin="round"/>' +
-        '</g>'
-      );
+    if (visualKind === "outbound-acl" || visualKind === "inbound-acl") {
+      return '<text x="0" y="5.8" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="16.5" font-weight="700" fill="' + ink + '">ACL</text>';
     }
     return (
       '<g>' +
@@ -5652,29 +5532,31 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
 
   function renderLegendIcons() {
     const theme = getActiveTheme();
-    const isStickies = theme.mode === "stickies";
-    const actorGlyph = isStickies
-      ? '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1.5" fill="' + theme.roles.actor.mid + '" stroke="' + theme.roles.actor.edge + '" stroke-width="1.4"/><circle cx="12" cy="9.5" r="2.1" fill="none" stroke="' + theme.ink + '" stroke-width="1.5"/><path d="M12 11.6 V15.4 M9 13.4 L12 12.2 L15 13.4 M12 15.4 L9.5 18.8 M12 15.4 L14.5 18.8" fill="none" stroke="' + theme.ink + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-      : '<svg width="16" height="14" viewBox="0 0 18 16" aria-hidden="true"><rect x="1" y="1" width="16" height="14" rx="2.5" fill="#fde047" stroke="#ca8a04" stroke-width="1.4"/><circle cx="9" cy="5.2" r="1.8" fill="none" stroke="#422006" stroke-width="1.4"/><path d="M9 7 V10.5 M6.2 8.6 L9 7.6 L11.8 8.6 M9 10.5 L6.8 13.5 M9 10.5 L11.2 13.5" fill="none" stroke="#422006" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const actorGlyph =
+      '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<rect x="3" y="3" width="18" height="18" rx="1.5" fill="' + theme.roles.actor.mid + '" stroke="' + theme.roles.actor.edge + '" stroke-width="1.4"/>' +
+      '<circle cx="12" cy="9.5" r="2.1" fill="none" stroke="' + theme.ink + '" stroke-width="1.5"/>' +
+      '<path d="M12 11.6 V15.4 M9 13.4 L12 12.2 L15 13.4 M12 15.4 L9.5 18.8 M12 15.4 L14.5 18.8" fill="none" stroke="' + theme.ink + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
 
-    const aclGlyph = isStickies
-      ? '<svg width="16" height="15" viewBox="0 0 24 22" aria-hidden="true"><rect x="3" y="2" width="18" height="18" rx="1.5" fill="' + theme.roles["outbound-acl"].mid + '" stroke="' + theme.roles["outbound-acl"].edge + '" stroke-width="1.4"/><polygon points="12,5.5 17.5,8.5 17.5,13.5 12,16.5 6.5,13.5 6.5,8.5" fill="rgba(240,253,250,0.85)" stroke="' + theme.ink + '" stroke-width="1.2"/></svg>'
-      : '<svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true"><polygon points="42,6 73,20 73,44 42,58 11,44 11,20" fill="#14b8a6" stroke="#0f766e" stroke-width="5"/></svg>';
+    const aclGlyph =
+      '<svg width="18" height="16" viewBox="0 0 26 22" aria-hidden="true">' +
+      '<rect x="2" y="2" width="22" height="18" rx="1.5" fill="' + theme.roles["outbound-acl"].mid + '" stroke="' + theme.roles["outbound-acl"].edge + '" stroke-width="1.4"/>' +
+      '<text x="13" y="13.8" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="8.2" font-weight="700" fill="' + theme.ink + '">ACL</text>' +
+      '</svg>';
 
-    const contractGlyph = isStickies
-      ? '<svg width="16" height="15" viewBox="0 0 24 22" aria-hidden="true"><rect x="3" y="2" width="18" height="18" rx="1.5" fill="' + theme.roles["contract-boundary"].mid + '" stroke="' + theme.roles["contract-boundary"].edge + '" stroke-width="1.4"/><rect x="6.5" y="7" width="11" height="8" rx="1.2" fill="#fffbeb" stroke="' + theme.ink + '" stroke-width="1.2"/><path d="M7 7.5 L12 11.5 L17 7.5" fill="none" stroke="' + theme.ink + '" stroke-width="1.2" stroke-linecap="round"/></svg>'
-      : '<svg width="16" height="14" viewBox="0 0 84 64" aria-hidden="true"><rect x="10" y="14" width="64" height="36" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="5"/><path d="M12 17 L42 36 L72 17" fill="none" stroke="#b45309" stroke-width="5"/></svg>';
+    const contractGlyph =
+      '<svg width="16" height="15" viewBox="0 0 24 22" aria-hidden="true">' +
+      '<rect x="3" y="2" width="18" height="18" rx="1.5" fill="' + theme.roles["contract-boundary"].mid + '" stroke="' + theme.roles["contract-boundary"].edge + '" stroke-width="1.4"/>' +
+      '<rect x="6.5" y="7" width="11" height="8" rx="1.2" fill="#fffbeb" stroke="' + theme.ink + '" stroke-width="1.2"/>' +
+      '<path d="M7 7.5 L12 11.5 L17 7.5" fill="none" stroke="' + theme.ink + '" stroke-width="1.2" stroke-linecap="round"/>' +
+      '</svg>';
 
-    const swatches = isStickies ? {
+    const swatches = {
       command: '<span class="swatch" style="background:' + theme.roles.command.mid + ';border-color:' + theme.roles.command.edge + ';border-radius:2px"></span>',
       event: '<span class="swatch" style="background:' + theme.roles.event.mid + ';border-color:' + theme.roles.event.edge + ';border-radius:2px"></span>',
       policy: '<span class="swatch" style="background:' + theme.roles.policy.mid + ';border-color:' + theme.roles.policy.edge + ';border-radius:2px"></span>',
       projection: '<span class="swatch" style="background:' + theme.roles.projection.mid + ';border-color:' + theme.roles.projection.edge + ';border-radius:2px"></span>'
-    } : {
-      command: '<span class="swatch" style="background:#3b82f6;border-color:#1d4ed8"></span>',
-      event: '<span class="swatch" style="background:#fb923c;border-color:#c2410c"></span>',
-      policy: '<span class="swatch" style="background:#d8b4fe;border-color:#7e22ce"></span>',
-      projection: '<span class="swatch" style="background:#4ade80;border-color:#15803d"></span>'
     };
 
     const bcGlyph = '<span class="swatch" style="background:transparent;border:2px dashed ' + theme.bcBorder + '"></span>';
@@ -6141,25 +6023,17 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
   function buildStickyPayloadForNode(nodeObj, visualKind, angleSeed) {
     const theme = getActiveTheme();
     const angle = stickyTiltAngle(angleSeed || nodeObj.id, stickyDimensions(visualKind).isTiny);
-    if (theme.mode === "stickies") {
-      return {
-        stickyIcon: buildStickyNodeSvg({
-          theme: theme,
-          visualKind: visualKind,
-          rawName: nodeObj.name,
-          paperText: formatStickyPaperText(nodeObj, visualKind),
-          delivery: getProjectionDelivery(nodeObj),
-          outcome: nodeObj.outcome || "succeeded",
-          diffStatus: nodeObj.status || "unchanged",
-          angleDeg: angle
-        }),
-        actorFigureIcon: "",
-        stickyAngle: angle
-      };
-    }
     return {
-      stickyIcon: "",
-      actorFigureIcon: visualKind === "actor" ? buildBlueprintActorFigureSvg(theme.actorCard.ink) : "",
+      stickyIcon: buildStickyNodeSvg({
+        theme: theme,
+        visualKind: visualKind,
+        rawName: nodeObj.name,
+        paperText: formatStickyPaperText(nodeObj, visualKind),
+        delivery: getProjectionDelivery(nodeObj),
+        outcome: nodeObj.outcome || "succeeded",
+        diffStatus: nodeObj.status || "unchanged",
+        angleDeg: angle
+      }),
       stickyAngle: angle
     };
   }
@@ -6282,7 +6156,6 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           bc: n.bc,
           traceId: n.traceId,
           stickyIcon: stickyData.stickyIcon,
-          actorFigureIcon: stickyData.actorFigureIcon,
           stickyAngle: stickyData.stickyAngle,
           angleSeed: visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id,
           outcome: n.outcome || "succeeded",
@@ -6326,7 +6199,6 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
               bc: n.bc,
               traceId: n.traceId,
               stickyIcon: actorSticky.stickyIcon,
-              actorFigureIcon: actorSticky.actorFigureIcon,
               stickyAngle: actorSticky.stickyAngle,
               angleSeed: "actor:" + (n.bc || "") + ":" + entry.actorName + ":" + n.id,
               outcome: "succeeded",
@@ -6390,35 +6262,33 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
 
   function getStyle() {
     const theme = getActiveTheme();
-    const isStickies = theme.mode === "stickies";
 
-    const bcStyle = {
-      selector: 'node[visualKind = "bc-group"]',
-      style: {
-        "shape": "round-rectangle",
-        "background-color": theme.bcFillColor,
-        "background-opacity": theme.bcFillOpacity,
-        "border-color": theme.bcBorder,
-        "border-width": 2,
-        "border-style": "dashed",
-        "padding": "76px",
-        "label": "data(label)",
-        "text-valign": "top",
-        "text-halign": "left",
-        "text-margin-x": 10,
-        "text-margin-y": -10,
-        "color": theme.bcLabelColor,
-        "font-size": "13px",
-        "font-weight": "bold",
-        "text-background-color": theme.bcLabelBg,
-        "text-background-opacity": 0.92,
-        "text-background-padding": "4px",
-        "text-background-shape": "roundrectangle",
-        "z-index": 1
-      }
-    };
-
-    const domainNodeStyles = isStickies ? [
+    return [
+      {
+        selector: 'node[visualKind = "bc-group"]',
+        style: {
+          "shape": "round-rectangle",
+          "background-color": theme.bcFillColor,
+          "background-opacity": theme.bcFillOpacity,
+          "border-color": theme.bcBorder,
+          "border-width": 2,
+          "border-style": "dashed",
+          "padding": "76px",
+          "label": "data(label)",
+          "text-valign": "top",
+          "text-halign": "left",
+          "text-margin-x": 10,
+          "text-margin-y": -10,
+          "color": theme.bcLabelColor,
+          "font-size": "13px",
+          "font-weight": "bold",
+          "text-background-color": theme.bcLabelBg,
+          "text-background-opacity": 0.92,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "z-index": 1
+        }
+      },
       {
         selector: 'node[visualKind = "actor"]',
         style: {
@@ -6490,7 +6360,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           "bounds-expansion": "14px",
           "border-width": 0,
           "color": theme.aclText,
-          "label": "data(label)",
+          "label": "",
           "text-wrap": "wrap",
           "text-max-width": "165px",
           "text-valign": "top",
@@ -6500,7 +6370,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           "font-size": "10px",
           "font-weight": "bold",
           "text-background-color": theme.boundaryTextBg,
-          "text-background-opacity": 0.90,
+          "text-background-opacity": 0.92,
           "text-background-padding": "4px",
           "text-background-shape": "roundrectangle",
           "width": "58px",
@@ -6522,7 +6392,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           "bounds-expansion": "14px",
           "border-width": 0,
           "color": theme.contractText,
-          "label": "data(label)",
+          "label": "",
           "text-wrap": "wrap",
           "text-max-width": "185px",
           "text-valign": "bottom",
@@ -6532,219 +6402,14 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           "font-size": "10px",
           "font-weight": "bold",
           "text-background-color": theme.boundaryTextBg,
-          "text-background-opacity": 0.90,
+          "text-background-opacity": 0.92,
           "text-background-padding": "4px",
           "text-background-shape": "roundrectangle",
           "width": "58px",
           "height": "54px",
           "z-index": 20
         }
-      }
-    ] : [
-      {
-        selector: 'node[visualKind = "actor"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": theme.actorCard.bg,
-          "border-color": theme.actorCard.border,
-          "border-width": 2,
-          "color": theme.actorCard.ink,
-          "background-image": "data(actorFigureIcon)",
-          "background-fit": "none",
-          "background-clip": "node",
-          "background-width": "74px",
-          "background-height": "52px",
-          "background-position-x": "50%",
-          "background-position-y": "34px",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "100px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "text-margin-y": "-26px",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "114px",
-          "height": "92px",
-          "padding": "6px",
-          "z-index": 11
-        }
       },
-      {
-        selector: 'node[visualKind = "command"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": "#3b82f6",
-          "border-color": "#1d4ed8",
-          "border-width": 2,
-          "color": "#ffffff",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "155px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "165px",
-          "height": "54px",
-          "padding": "8px",
-          "z-index": 10
-        }
-      },
-      {
-        selector: 'node[visualKind = "event"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": "#fb923c",
-          "border-color": "#c2410c",
-          "border-width": 2,
-          "color": "#1c1917",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "155px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "165px",
-          "height": "54px",
-          "padding": "8px",
-          "z-index": 10
-        }
-      },
-      {
-        selector: 'node[visualKind = "policy"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": "#d8b4fe",
-          "border-color": "#7e22ce",
-          "border-width": 2,
-          "color": "#1e1b4b",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "175px",
-          "height": "54px",
-          "padding": "8px",
-          "z-index": 10
-        }
-      },
-      {
-        selector: 'node[visualKind = "projection"]',
-        style: {
-          "shape": "round-rectangle",
-          "background-color": "#4ade80",
-          "border-color": "#15803d",
-          "border-width": 2,
-          "color": "#052e16",
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "175px",
-          "text-valign": "center",
-          "text-halign": "center",
-          "font-size": "11px",
-          "font-weight": "bold",
-          "width": "185px",
-          "height": "54px",
-          "padding": "8px",
-          "z-index": 10
-        }
-      },
-      {
-        selector: 'node[visualKind = "projection"][delivery = "async"]',
-        style: {
-          "border-style": "dashed"
-        }
-      },
-      {
-        selector: 'node[visualKind = "outbound-acl"]',
-        style: {
-          "shape": "rectangle",
-          "background-opacity": 0,
-          "background-image": VISUAL_ICONS.outboundAcl,
-          "background-fit": "contain",
-          "background-clip": "none",
-          "border-width": 0,
-          "color": theme.aclText,
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "right",
-          "text-margin-x": 10,
-          "font-size": "10px",
-          "font-weight": "bold",
-          "text-background-color": theme.boundaryTextBg,
-          "text-background-opacity": 0.92,
-          "text-background-padding": "4px",
-          "text-background-shape": "roundrectangle",
-          "width": "72px",
-          "height": "56px",
-          "z-index": 20
-        }
-      },
-      {
-        selector: 'node[visualKind = "inbound-acl"]',
-        style: {
-          "shape": "rectangle",
-          "background-opacity": 0,
-          "background-image": VISUAL_ICONS.inboundAcl,
-          "background-fit": "contain",
-          "background-clip": "none",
-          "border-width": 0,
-          "color": theme.aclText,
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "165px",
-          "text-valign": "center",
-          "text-halign": "right",
-          "text-margin-x": 10,
-          "font-size": "10px",
-          "font-weight": "bold",
-          "text-background-color": theme.boundaryTextBg,
-          "text-background-opacity": 0.92,
-          "text-background-padding": "4px",
-          "text-background-shape": "roundrectangle",
-          "width": "72px",
-          "height": "56px",
-          "z-index": 20
-        }
-      },
-      {
-        selector: 'node[visualKind = "contract-boundary"]',
-        style: {
-          "shape": "rectangle",
-          "background-opacity": 0,
-          "background-image": VISUAL_ICONS.contractBoundary,
-          "background-fit": "contain",
-          "background-clip": "none",
-          "border-width": 0,
-          "color": theme.contractText,
-          "label": "data(label)",
-          "text-wrap": "wrap",
-          "text-max-width": "185px",
-          "text-valign": "bottom",
-          "text-halign": "center",
-          "text-margin-x": 0,
-          "text-margin-y": 6,
-          "font-size": "10px",
-          "font-weight": "bold",
-          "text-background-color": theme.boundaryTextBg,
-          "text-background-opacity": 0.92,
-          "text-background-padding": "4px",
-          "text-background-shape": "roundrectangle",
-          "width": "74px",
-          "height": "56px",
-          "z-index": 20
-        }
-      }
-    ];
-
-    const stateStyles = isStickies ? [
       {
         selector: ".dimmed, .search-dim",
         style: { "opacity": 0.18 }
@@ -6757,77 +6422,37 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
           "underlay-padding": "6px",
           "underlay-opacity": 0.24
         }
-      }
-    ] : [
+      },
       {
-        selector: 'node[outcome = "rejected"]',
+        selector: "node.hovered",
         style: {
-          "border-color": "#ef4444",
-          "border-width": 3,
-          "underlay-color": "#ef4444",
-          "underlay-padding": "5px",
-          "underlay-opacity": 0.25
+          "opacity": 1,
+          "z-index": 35
         }
       },
       {
-        selector: 'node[diffStatus = "added"]',
+        selector: 'node[rawKind = "boundary"].hovered, node[rawKind = "boundary"].highlighted',
         style: {
-          "border-color": "#22c55e",
-          "border-width": 4.5,
-          "underlay-color": "#22c55e",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.32
+          "label": "data(label)",
+          "z-index": 35
         }
       },
-      {
-        selector: 'node[diffStatus = "changed"]',
-        style: {
-          "border-color": "#eab308",
-          "border-width": 4.5,
-          "underlay-color": "#eab308",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.30
-        }
-      },
-      {
-        selector: 'node[diffStatus = "removed"]',
-        style: {
-          "border-color": "#ef4444",
-          "border-width": 4,
-          "border-style": "dashed",
-          "underlay-color": "#ef4444",
-          "underlay-padding": "7px",
-          "underlay-opacity": 0.28,
-          "opacity": 0.85
-        }
-      },
-      {
-        selector: ".dimmed, .search-dim",
-        style: { "opacity": 0.18 }
-      },
-      {
-        selector: ".highlighted",
-        style: { "opacity": 1, "border-width": 3.5 }
-      }
-    ];
-
-    const edgeStyles = [
       {
         selector: "edge",
         style: {
           "curve-style": "bezier",
           "target-arrow-shape": theme.arrowShape,
-          "arrow-scale": isStickies ? 1.15 : 1.0,
+          "arrow-scale": 1.15,
           "target-arrow-color": theme.edgeColor,
           "line-color": theme.edgeColor,
-          "width": isStickies ? 2.1 : 2,
+          "width": 2.1,
           "label": "data(label)",
-          "font-family": isStickies ? STICKY_FONT : "ui-sans-serif, system-ui, sans-serif",
-          "font-size": isStickies ? "12px" : "10px",
-          "font-weight": isStickies ? "bold" : "normal",
+          "font-family": STICKY_FONT,
+          "font-size": "12px",
+          "font-weight": "bold",
           "color": theme.edgeLabelColor,
           "text-background-color": theme.edgeLabelBg,
-          "text-background-opacity": isStickies ? 0.85 : 0.88,
+          "text-background-opacity": 0.85,
           "text-background-padding": "2px"
         }
       },
@@ -6858,8 +6483,6 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
         }
       }
     ];
-
-    return [bcStyle, ...domainNodeStyles, ...stateStyles, ...edgeStyles];
   }
 
   function nearestPointAndAnchor(pos, box, useGrid) {
@@ -7496,12 +7119,11 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
 
   function runLayout() {
     if (!cy) return;
-    const isStickies = getActiveTheme().mode === "stickies";
     const layout = cy.layout({
       name: "dagre",
       rankDir: rankDir,
-      nodeSep: isStickies ? 56 : 48,
-      rankSep: isStickies ? 88 : 76,
+      nodeSep: 56,
+      rankSep: 88,
       edgeSep: 24,
       padding: 36,
       animate: false
@@ -7628,6 +7250,19 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
       wheelSensitivity: 0.25
     });
     attachBoundaryStickyListeners();
+    cy.on("mouseover", "node", (evt) => {
+      const n = evt.target;
+      if (n.data("visualKind") !== "bc-group") {
+        n.addClass("hovered");
+        const container = document.getElementById("cy");
+        if (container) container.style.cursor = "pointer";
+      }
+    });
+    cy.on("mouseout", "node", (evt) => {
+      evt.target.removeClass("hovered");
+      const container = document.getElementById("cy");
+      if (container) container.style.cursor = "";
+    });
     cy.on("tap", "node", (evt) => focusNode(evt.target));
     cy.on("tap", (evt) => {
       if (evt.target === cy) cy.elements().removeClass("highlighted dimmed");
@@ -7646,15 +7281,13 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
       const raw = n.data("raw") || { id: n.id(), name: n.data("label") };
       const stickyData = buildStickyPayloadForNode(raw, vk, n.data("angleSeed") || n.id());
       n.data("stickyIcon", stickyData.stickyIcon);
-      n.data("actorFigureIcon", stickyData.actorFigureIcon);
     });
     cy.style(getStyle());
     cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
   }
 
   function applyTheme(nextTheme, options) {
-    const normalized = normalizeThemeName(nextTheme) || "blueprint";
-    const prevMode = getActiveTheme().mode;
+    const normalized = normalizeThemeName(nextTheme) || "stickies-dark";
     currentTheme = normalized;
     const theme = getActiveTheme();
 
@@ -7671,13 +7304,7 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
     }
 
     renderLegendIcons();
-    if (!cy) return;
-
-    if (prevMode !== theme.mode) {
-      renderGraph();
-    } else {
-      refreshNodeThemeAssets();
-    }
+    if (cy) refreshNodeThemeAssets();
   }
 
   function exportGraphPng() {
@@ -7690,10 +7317,6 @@ module.exports = __WEBPACK_EXTERNAL_MODULE__4__;
       a.download = filename;
       a.click();
     };
-    if (theme.mode !== "stickies") {
-      triggerDownload(cy.png({ bg: theme.canvasBg, full: true, scale: 2 }));
-      return;
-    }
 
     const fgPng = cy.png({ bg: "transparent", full: true, scale: 2 });
     const img = new Image();
