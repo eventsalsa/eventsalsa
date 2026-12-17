@@ -181,15 +181,17 @@ func withTransaction(db *sql.DB) command.Middleware {
 }
 ```
 
-Two write middlewares are included in `cqrs/command`:
+Three write middlewares are included in `cqrs/command`:
 
 - **`command.ObservabilityMiddleware(opts...)`**: Generates a `CommandID` per dispatch and propagates `TraceID` and `CausationID` on `ctx` (see [Observability](#observability)).
+- **`command.DisallowNestedCommandMiddleware()`**: Optional guard enforcing single-command write boundaries at runtime—if a command handler dispatches another command onto a guarded bus or wrapped handler using its `ctx`, execution fails fast with `command.ErrNestedCommand`.
 - **`command.RetryMiddleware(cfg)`**: Retries transient errors matching `RetryConfig.RetryIf` using full-jitter exponential backoff up to `MaxAttempts`. Sleep delays are sampled uniformly from `[0, min(BaseBackoff * 2^(attempt-1), MaxBackoff)]`, defaulting `MaxBackoff` to `250ms` and `BaseBackoff` to `min(10ms, MaxBackoff)`. When `RetryIf` is `nil` or `MaxAttempts <= 1`, handlers execute once without retrying. Context cancellation aborts before each attempt and during backoff sleeps.
 
 ```go
 bus, err := command.NewBus(
 	command.WithMiddleware(
 		command.ObservabilityMiddleware(),
+		command.DisallowNestedCommandMiddleware(),
 		command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: 3,
 			BaseBackoff: 10 * time.Millisecond,
@@ -203,7 +205,7 @@ bus, err := command.NewBus(
 )
 ```
 
-Mount `ObservabilityMiddleware` **outside** `RetryMiddleware` so retry attempts share one `CommandID`, and mount transaction middlewares **inside** `RetryMiddleware` so each retry starts a clean transaction after rollback.
+Mount `ObservabilityMiddleware` **outside** `DisallowNestedCommandMiddleware` and `RetryMiddleware` so retry attempts share one `CommandID` and blocked nested calls retain trace identifiers, and mount transaction middlewares **inside** `RetryMiddleware` so each retry starts a clean transaction after rollback (and blocked nested dispatches never open transactions or trigger retries).
 
 ### Failure boundaries
 
@@ -414,9 +416,10 @@ func withDefaultTimeout(d time.Duration) query.Middleware {
 }
 ```
 
-One read middleware ships in `cqrs/query`:
+Two read middlewares ship in `cqrs/query`:
 
 - **`query.ObservabilityMiddleware(opts...)`**: Ensures an active `TraceID` exists during query execution without allocating synthetic `CommandID` values or clearing existing causal context.
+- **`query.DisallowInCommandMiddleware()`**: Optional guard rejecting queries executed inside an active command `ctx` with `query.ErrQueryInCommand`. Mount outside read-only transaction middlewares (such as `cqrspostgres.MustQueryTxMiddleware`) so misplaced reads inside commands or inline projections fail cleanly before opening transactions while keeping post-dispatch read-after-write queries unaffected.
 
 ### Execution rules
 

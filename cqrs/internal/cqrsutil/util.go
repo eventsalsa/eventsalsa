@@ -3,6 +3,7 @@
 package cqrsutil
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"uuid"
@@ -86,4 +87,40 @@ func ConvertResult[R any](raw any, mismatchErr error) (R, error) {
 		return zero, fmt.Errorf("%w: got %T, want %T", mismatchErr, raw, zero)
 	}
 	return typed, nil
+}
+
+type commandScopeKey struct{}
+
+type commandScope struct {
+	nested bool
+}
+
+// EnterCommandScope marks ctx as executing inside a command boundary while recording whether
+// ctx was already inside an enclosing command scope.
+func EnterCommandScope(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	return context.WithValue(ctx, commandScopeKey{}, commandScope{
+		nested: InCommandScope(ctx),
+	})
+}
+
+// InCommandScope reports whether ctx is currently executing inside a command scope.
+func InCommandScope(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	_, ok := ctx.Value(commandScopeKey{}).(commandScope)
+	return ok
+}
+
+// IsNestedCommandScope reports whether the active command scope entered an enclosing
+// command scope.
+func IsNestedCommandScope(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	scope, ok := ctx.Value(commandScopeKey{}).(commandScope)
+	return ok && scope.nested
 }

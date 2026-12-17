@@ -8,6 +8,10 @@ var (
 
 	// ErrNilErrorSink indicates WithStrictOpaqueDispatch received a nil error callback.
 	ErrNilErrorSink = errors.New("command: strict opaque error sink cannot be nil")
+
+	// ErrNestedCommand indicates a command was dispatched inside an active command scope
+	// while DisallowNestedCommandMiddleware is enabled.
+	ErrNestedCommand = errors.New("command: nested command dispatch is disallowed")
 )
 
 type rejectedError struct {

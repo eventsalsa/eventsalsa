@@ -35,23 +35,49 @@ func Chain(mws ...Middleware) Middleware {
 	return cqrsutil.Chain(mws...)
 }
 
+type wrappedHandler[C any] interface {
+	unwrap() Func[C]
+}
+
+type decoratedHandler[C any] struct {
+	inner Func[C]
+}
+
+func (d decoratedHandler[C]) Handle(ctx context.Context, cmd C) error {
+	return d.inner(cqrsutil.EnterCommandScope(ctx), cmd)
+}
+
+func (d decoratedHandler[C]) unwrap() Func[C] {
+	return d.inner
+}
+
+func unwrapHandler[C any](h Handler[C]) Func[C] {
+	if wh, ok := any(h).(wrappedHandler[C]); ok {
+		return wh.unwrap()
+	}
+	return h.Handle
+}
+
 // Wrap decorates typed handler h with non-generic middlewares while preserving its
 // strongly typed Handler[C] interface.
 func Wrap[C any](h Handler[C], mws ...Middleware) (Handler[C], error) {
 	if cqrsutil.IsNilValue(h) {
 		return nil, cqrs.ErrNilHandler
 	}
+	inner := unwrapHandler(h)
 	chain := Chain(mws...)
 	wrapped := chain(func(ctx context.Context, raw any) error {
 		cmd, ok := raw.(C)
 		if !ok {
 			return fmt.Errorf("command: unexpected type %T", raw)
 		}
-		return h.Handle(ctx, cmd)
+		return inner(ctx, cmd)
 	})
-	return Func[C](func(ctx context.Context, cmd C) error {
-		return wrapped(ctx, cmd)
-	}), nil
+	return decoratedHandler[C]{
+		inner: func(ctx context.Context, cmd C) error {
+			return wrapped(ctx, cmd)
+		},
+	}, nil
 }
 
 type dispatchPolicy uint8
@@ -202,6 +228,7 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 		return err
 	}
 
+	inner := unwrapHandler(h)
 	routeChain := Chain(mws...)
 	entry := bus.chain(routeChain(func(ctx context.Context, raw any) error {
 		cmd, ok := raw.(C)
@@ -212,7 +239,7 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 		if hasState {
 			st.ran = false
 		}
-		handleErr := h.Handle(ctx, cmd)
+		handleErr := inner(ctx, cmd)
 		if handleErr == nil {
 			return nil
 		}
@@ -263,7 +290,7 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 	}
 
 	var st classifyState
-	dispatchCtx := context.WithValue(ctx, classifyStateKey{}, &st)
+	dispatchCtx := context.WithValue(cqrsutil.EnterCommandScope(ctx), classifyStateKey{}, &st)
 
 	err := handler(dispatchCtx, cmd)
 	if err == nil {
