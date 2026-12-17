@@ -94,6 +94,9 @@ func collectSemanticTokens(ws *spec.Workspace, f *spec.File, src []byte) []semTo
 	for _, act := range f.Actors {
 		collector.emitSpan(act.NameSpan, semTokType, semModDeclaration)
 	}
+	for _, ext := range f.Externals {
+		collector.emitSpan(ext.NameSpan, semTokType, semModDeclaration)
+	}
 	for _, ctx := range f.Contexts {
 		collector.collectContext(ctx)
 	}
@@ -160,6 +163,12 @@ func (c *semTokenCollector) collectContextCommands(ctx *spec.ContextDecl) {
 		for _, act := range cmd.Actors {
 			c.emitSpan(act.Span, semTokType, 0)
 		}
+		for i := range cmd.ExternalSources {
+			c.emitSpan(cmd.ExternalSources[i].External.Span, semTokType, 0)
+		}
+		for i := range cmd.SideEffects {
+			c.emitSpan(cmd.SideEffects[i].External.Span, semTokType, 0)
+		}
 		c.emitSpan(cmd.Aggregate.Span, semTokClass, 0)
 		for _, em := range cmd.Emits {
 			mods := uint32(0)
@@ -197,6 +206,9 @@ func (c *semTokenCollector) collectContextPolicies(ctx *spec.ContextDecl) {
 		for _, d := range pol.Dispatches {
 			c.emitSpan(d.Span, semTokFunction, 0)
 		}
+		for i := range pol.Calls {
+			c.emitSpan(pol.Calls[i].External.Span, semTokType, 0)
+		}
 		for i := range pol.EventRules {
 			er := &pol.EventRules[i]
 			evMods := uint32(0)
@@ -207,12 +219,18 @@ func (c *semTokenCollector) collectContextPolicies(ctx *spec.ContextDecl) {
 			for _, d := range er.Dispatches {
 				c.emitSpan(d.Span, semTokFunction, 0)
 			}
+			for j := range er.Calls {
+				c.emitSpan(er.Calls[j].External.Span, semTokType, 0)
+			}
 		}
 		for i := range pol.ContractRules {
 			cr := &pol.ContractRules[i]
 			c.emitSpan(cr.Contract.Span, semTokInterface, c.contractModifiers(cr.Contract.ID))
 			for _, d := range cr.Dispatches {
 				c.emitSpan(d.Span, semTokFunction, 0)
+			}
+			for j := range cr.Calls {
+				c.emitSpan(cr.Calls[j].External.Span, semTokType, 0)
 			}
 		}
 	}
@@ -225,6 +243,10 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 	for _, fl := range sc.Flows {
 		c.emitQualified(&fl.Command, semTokFunction, 0)
 		c.emitSpan(fl.Actor.Span, semTokType, 0)
+		c.emitSpan(fl.External.Span, semTokType, 0)
+		for _, ext := range fl.Calls {
+			c.emitSpan(ext.Span, semTokType, 0)
+		}
 		for i := range fl.Reaches {
 			ev := &fl.Reaches[i]
 			mods := uint32(0)

@@ -93,6 +93,9 @@
     --actor-pill-bg: #ffe86b;
     --actor-pill-border: #d4b52a;
     --actor-pill-fg: #151a1d;
+    --external-pill-bg: #ff85b3;
+    --external-pill-border: #d43f7a;
+    --external-pill-fg: #151a1d;
 
     --canvas-bg: #0e1417;
     --canvas-pattern:
@@ -181,6 +184,9 @@
     --actor-pill-bg: #ffe761;
     --actor-pill-border: #d9b823;
     --actor-pill-fg: #161b1f;
+    --external-pill-bg: #ff7fad;
+    --external-pill-border: #c7346c;
+    --external-pill-fg: #161b1f;
 
     --canvas-bg: #f5faff;
     --canvas-pattern:
@@ -585,6 +591,11 @@
     max-width: 100%;
     word-break: break-word;
   }
+  .external-pill {
+    background: var(--external-pill-bg);
+    border: 1px solid var(--external-pill-border);
+    color: var(--external-pill-fg);
+  }
   .canvas-wrap {
     position: relative;
     min-width: 0;
@@ -755,6 +766,7 @@
     <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="legend-glyph" data-legend-glyph="event"></span>Domain Event / Fact</button>
     <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Domain Policies"><span class="legend-glyph" data-legend-glyph="policy"></span>Policy</button>
     <button type="button" class="legend-item" data-legend-kind="projection" aria-pressed="true" title="Toggle Read Model Projectors (Inline &amp; Async)"><span class="legend-glyph" data-legend-glyph="projection"></span>Read Model / Projector</button>
+    <button type="button" class="legend-item" data-legend-kind="external" aria-pressed="true" title="Toggle External Systems"><span class="legend-glyph" data-legend-glyph="external"></span>External System</button>
     <button type="button" class="legend-item" data-legend-kind="acl" aria-pressed="true" title="Toggle ACL Adapters"><span class="legend-glyph" data-legend-glyph="acl"></span>ACL (Outbound / Inbound)</button>
     <button type="button" class="legend-item" data-legend-kind="contract-boundary" aria-pressed="true" title="Toggle Integration Events / Contract Mappings"><span class="legend-glyph" data-legend-glyph="contract-boundary"></span>Integration Event / Contract</button>
     <button type="button" class="legend-item" data-legend-kind="bc-group" aria-pressed="true" title="Toggle Bounded Context Boundaries"><span class="legend-glyph" data-legend-glyph="bc-group"></span>BC Boundary</button>
@@ -856,6 +868,7 @@
         event: { top: "#ffac4d", mid: "#ffb969", bot: "#ffa036", edge: "#d97a16" },
         policy: { top: "#cf8fff", mid: "#daa6ff", bot: "#c47dff", edge: "#974fd9" },
         projection: { top: "#9ee87d", mid: "#b1f095", bot: "#8ee06a", edge: "#5cb538" },
+        external: { top: "#ff85b3", mid: "#ff9dc3", bot: "#ff6ea6", edge: "#d43f7a" },
         "outbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
         "inbound-acl": { top: "#6be8d8", mid: "#8df4e7", bot: "#4dd8c7", edge: "#1ea393" },
         "contract-boundary": { top: "#ffd25a", mid: "#ffe082", bot: "#ffc236", edge: "#cc8d14" }
@@ -866,6 +879,7 @@
         event: "background:#ffac4d;color:#151a1d",
         policy: "background:#cf8fff;color:#151a1d",
         projection: "background:#9ee87d;color:#151a1d",
+        external: "background:#ff85b3;color:#151a1d",
         "outbound-acl": "background:#6be8d8;color:#151a1d",
         "inbound-acl": "background:#6be8d8;color:#151a1d",
         "contract-boundary": "background:#ffd25a;color:#151a1d",
@@ -903,6 +917,7 @@
         event: { top: "#ffa745", mid: "#ffb663", bot: "#fa982e", edge: "#d47613" },
         policy: { top: "#cc8aff", mid: "#d9a3ff", bot: "#bf75fc", edge: "#9347d6" },
         projection: { top: "#96e673", mid: "#aaef8b", bot: "#86dc60", edge: "#53ad2f" },
+        external: { top: "#ff7fad", mid: "#ff9ac0", bot: "#f5679d", edge: "#c7346c" },
         "outbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
         "inbound-acl": { top: "#63e3d4", mid: "#88f0e4", bot: "#48d4c3", edge: "#1f998b" },
         "contract-boundary": { top: "#ffcf54", mid: "#ffdc7d", bot: "#fcbe2f", edge: "#c98810" }
@@ -913,6 +928,7 @@
         event: "background:#ffa745;color:#161b1f",
         policy: "background:#cc8aff;color:#161b1f",
         projection: "background:#96e673;color:#161b1f",
+        external: "background:#ff7fad;color:#161b1f",
         "outbound-acl": "background:#63e3d4;color:#161b1f",
         "inbound-acl": "background:#63e3d4;color:#161b1f",
         "contract-boundary": "background:#ffcf54;color:#161b1f",
@@ -989,6 +1005,7 @@
     event: true,
     policy: true,
     projection: true,
+    external: true,
     acl: true,
     "contract-boundary": true,
     "bc-group": true
@@ -1037,28 +1054,45 @@
     )).sort();
   }
 
-  function getActors(n) {
-    if (!n) return [];
+  function extractUniqueNames(single, list) {
     const seen = new Set();
     const add = (val) => {
       if (typeof val !== "string") return;
       const trimmed = val.trim();
       if (trimmed) seen.add(trimmed);
     };
-    if (Array.isArray(n.actors)) {
-      for (const a of n.actors) add(a);
+    if (Array.isArray(list)) {
+      for (const v of list) add(v);
     }
-    add(n.actor);
+    add(single);
     return Array.from(seen).sort();
   }
 
+  function getActors(n) {
+    return n ? extractUniqueNames(n.actor, n.actors) : [];
+  }
+
+  function getExternals(n) {
+    return n ? extractUniqueNames(n.external, n.externals) : [];
+  }
+
   const ACTOR_PILL_ICON = '<svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0"><circle cx="8" cy="3.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 5.7 V10.5 M4 8.2 L8 6.8 L12 8.2 M8 10.5 L5 14.5 M8 10.5 L11 14.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const EXTERNAL_PILL_ICON = '<svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0"><rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 6.2 H10.5 M5.5 9.8 H9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+  function renderNamedPillsHtml(names, extraClass, iconSvg) {
+    if (!Array.isArray(names) || names.length === 0) return "";
+    const cls = extraClass ? "actor-pill " + extraClass : "actor-pill";
+    return '<span class="actor-pills">' +
+      names.map((item) => '<span class="' + cls + '">' + iconSvg + escapeHtml(item) + '</span>').join("") +
+      '</span>';
+  }
 
   function renderActorPillsHtml(actors) {
-    if (!Array.isArray(actors) || actors.length === 0) return "";
-    return '<span class="actor-pills">' +
-      actors.map((a) => '<span class="actor-pill">' + ACTOR_PILL_ICON + escapeHtml(a) + '</span>').join("") +
-      '</span>';
+    return renderNamedPillsHtml(actors, "", ACTOR_PILL_ICON);
+  }
+
+  function renderExternalPillsHtml(externals) {
+    return renderNamedPillsHtml(externals, "external-pill", EXTERNAL_PILL_ICON);
   }
 
   function stickFigureSvgElements(cx, cy, ink, figScale) {
@@ -1244,6 +1278,7 @@
     switch (visualKind) {
       case "actor": return { w: 116, h: 112, pad: 14, isTiny: false };
       case "projection": return { w: 142, h: 116, pad: 14, isTiny: false };
+      case "external": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "outbound-acl":
       case "inbound-acl":
       case "contract-boundary": return { w: 58, h: 54, pad: 12, isTiny: true };
@@ -1261,6 +1296,9 @@
       const header = del === "async" ? "Read Model · Async" : "Read Model";
       const pretty = humanizeStickyTitle(n.name);
       return p + header + "\n(" + pretty + ")";
+    }
+    if (visualKind === "external") {
+      return p + "External System\n" + humanizeStickyTitle(n.name);
     }
     return p + humanizeStickyTitle(n.name);
   }
@@ -1387,7 +1425,8 @@
       command: '<span class="swatch" style="background:' + theme.roles.command.mid + ';border-color:' + theme.roles.command.edge + ';border-radius:2px"></span>',
       event: '<span class="swatch" style="background:' + theme.roles.event.mid + ';border-color:' + theme.roles.event.edge + ';border-radius:2px"></span>',
       policy: '<span class="swatch" style="background:' + theme.roles.policy.mid + ';border-color:' + theme.roles.policy.edge + ';border-radius:2px"></span>',
-      projection: '<span class="swatch" style="background:' + theme.roles.projection.mid + ';border-color:' + theme.roles.projection.edge + ';border-radius:2px"></span>'
+      projection: '<span class="swatch" style="background:' + theme.roles.projection.mid + ';border-color:' + theme.roles.projection.edge + ';border-radius:2px"></span>',
+      external: '<span class="swatch" style="background:' + theme.roles.external.mid + ';border-color:' + theme.roles.external.edge + ';border-radius:2px"></span>'
     };
 
     const bcGlyph = '<span class="swatch" style="background:transparent;border:2px dashed ' + theme.bcBorder + '"></span>';
@@ -1398,6 +1437,7 @@
       event: swatches.event,
       policy: swatches.policy,
       projection: swatches.projection,
+      external: swatches.external,
       acl: aclGlyph,
       "contract-boundary": contractGlyph,
       "bc-group": bcGlyph
@@ -1419,6 +1459,10 @@
 
   function getContract(n) {
     return (n && (n.contract || (n.metadata && n.metadata.contract))) || "";
+  }
+
+  function getExternalTarget(n) {
+    return (n && (n.external || (n.metadata && n.metadata.external))) || "";
   }
 
   function getMapping(n) {
@@ -1460,6 +1504,10 @@
       if (toRole === "integration-event") return "publishes";
       if (toRole === "inbound-acl") return "delivers";
     }
+    if (fromNode.kind === "boundary" && toNode.kind === "external") return "calls";
+    if (fromNode.kind === "policy" && toNode.kind === "external") return "calls";
+    if (fromNode.kind === "external" && toNode.kind === "boundary") return "delivers";
+    if (fromNode.kind === "external" && toNode.kind === "command") return "dispatches";
     if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
     if (fromNode.kind === "boundary" && toNode.kind === "command") {
       return fromRole === "inbound-acl" ? "dispatches" : "invokes";
@@ -1474,12 +1522,13 @@
   function formatNodeLabel(n) {
     const p = isDiff ? diffPrefix(n.status) : "";
     if (n.kind === "actor") return p + n.name;
+    if (n.kind === "external") return p + "External System\n" + n.name;
     if (n.kind === "boundary") {
       const role = getBoundaryRole(n);
-      const contract = getContract(n) || n.name;
-      if (role === "outbound-acl") return p + "Outbound ACL\n" + contract;
-      if (role === "inbound-acl") return p + "Inbound ACL\n" + contract;
-      return p + "Integration Event\n" + contract;
+      const target = getContract(n) || getExternalTarget(n) || n.name;
+      if (role === "outbound-acl") return p + "Outbound ACL\n" + target;
+      if (role === "inbound-acl") return p + "Inbound ACL\n" + target;
+      return p + "Integration Event\n" + target;
     }
     if (n.kind === "command") return p + "Command\n" + n.name;
     if (n.kind === "event") return p + "Event\n" + n.name;
@@ -1517,7 +1566,7 @@
     const sibCount = new Map();
     const sibOrdinal = new Map();
     for (const n of rawNodes) {
-      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|");
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n) || getExternalTarget(n)].join("|");
       const sibKey = (n.traceId || "") + "|" + (n.parentId || "") + "|" + seg;
       const ord = (sibCount.get(sibKey) || 0) + 1;
       sibCount.set(sibKey, ord);
@@ -1529,7 +1578,7 @@
       if (archIdCache.has(n.id)) return archIdCache.get(n.id);
       const f = flowByTrace.get(n.traceId);
       const rootKey = f ? rootKeyForFlow(f) : ("root:" + (n.traceId || n.id));
-      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n)].join("|") + "#" + (sibOrdinal.get(n.id) || 1);
+      const seg = [n.bc || "", n.kind || "", n.name || "", getBoundaryRole(n), getContract(n) || getExternalTarget(n)].join("|") + "#" + (sibOrdinal.get(n.id) || 1);
       let res;
       if (!n.parentId || !rawById.has(n.parentId) || (f && n.id === f.anchorNodeId)) {
         res = rootKey + "::" + seg;
@@ -1672,6 +1721,14 @@
         for (const a of getActors(anchorGrouped)) flowActorSet.add(a);
       }
       const flowActors = Array.from(flowActorSet).sort();
+      const flowExtSet = new Set();
+      for (const x of list) {
+        for (const ext of getExternals(x)) flowExtSet.add(ext);
+      }
+      if (anchorGrouped) {
+        for (const ext of getExternals(anchorGrouped)) flowExtSet.add(ext);
+      }
+      const flowExternals = Array.from(flowExtSet).sort();
       const allRej = list.every((x) => x.outcome === "rejected");
       const anyRej = list.some((x) => x.outcome === "rejected");
       const scenarioKeys = Array.from(new Set(list.map((x) => x.flowKey).filter(Boolean)));
@@ -1681,6 +1738,8 @@
         anchorNodeId: anchorNodeId,
         actor: flowActors.length === 1 ? flowActors[0] : "",
         actors: flowActors,
+        external: flowExternals.length === 1 ? flowExternals[0] : "",
+        externals: flowExternals,
         flowKey: scenarioKeys.length <= 1 ? (scenarioKeys[0] || first.bc) : (list.length + " test runs"),
         outcome: allRej ? "rejected" : "succeeded",
         hasRejectedBranch: !allRej && anyRej,
@@ -1736,10 +1795,13 @@
       }
       const flowActors = getActors(f);
       const actors = flowActors.length > 0 ? flowActors : getActors(anchor);
+      const flowExternals = getExternals(f);
+      const externals = flowExternals.length > 0 ? flowExternals : getExternals(anchor);
       return {
         flow: f,
         anchor: anchor,
         actors: actors,
+        externals: externals,
         bcs: bcs.length > 0 ? bcs : [f.bc],
         stepCount: steps
       };
@@ -1760,9 +1822,8 @@
       const f = m.flow;
       const isSelected = selectedFlowTraceId === f.traceId;
       const dotClass = f.outcome === "rejected" ? "flow-dot is-rejected" : "flow-dot";
-      const actorRow = m.actors.length > 0
-        ? '<div class="flow-actor-row">' + renderActorPillsHtml(m.actors) + '</div>'
-        : "";
+      const pillsHtml = renderActorPillsHtml(m.actors) + renderExternalPillsHtml(m.externals);
+      const actorRow = pillsHtml ? '<div class="flow-actor-row">' + pillsHtml + '</div>' : "";
 
       if (isDiff) {
         html +=
@@ -1952,10 +2013,12 @@
 
     for (const n of flowNodes) {
       let visualKind = n.kind;
-      let parent = visibleKinds["bc-group"] ? "bc:" + n.bc : undefined;
-      if (n.kind === "boundary") {
-        // ACLs and boundary contracts live outside compound interior so they attach strictly to BC perimeter walls.
+      let parent = (visibleKinds["bc-group"] && n.bc) ? "bc:" + n.bc : undefined;
+      if (n.kind === "boundary" || n.kind === "external") {
+        // ACLs, boundary contracts, and external systems live outside compound BC interiors.
         parent = undefined;
+      }
+      if (n.kind === "boundary") {
         const role = getBoundaryRole(n);
         if (role === "outbound-acl" || role === "inbound-acl") {
           visualKind = role;
@@ -1963,14 +2026,17 @@
           visualKind = "contract-boundary";
         }
       }
-      if (n.bc) activeBcs.add(n.bc);
+      if (n.kind !== "external" && n.bc) activeBcs.add(n.bc);
       const nodeActors = getActors(n);
+      const nodeExternals = getExternals(n);
       const matches = !searchLower ||
         (n.name || "").toLowerCase().includes(searchLower) ||
         humanizeStickyTitle(n.name).toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
         getContract(n).toLowerCase().includes(searchLower) ||
-        nodeActors.some((a) => a.toLowerCase().includes(searchLower));
+        getExternalTarget(n).toLowerCase().includes(searchLower) ||
+        nodeActors.some((a) => a.toLowerCase().includes(searchLower)) ||
+        nodeExternals.some((ext) => ext.toLowerCase().includes(searchLower));
 
       const stickyData = buildStickyPayloadForNode(n, visualKind, visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id);
 
@@ -2159,7 +2225,7 @@
         }
       },
       {
-        selector: 'node[visualKind = "projection"]',
+        selector: 'node[visualKind = "projection"], node[visualKind = "external"]',
         style: {
           "shape": "rectangle",
           "background-opacity": 0,
@@ -2488,8 +2554,13 @@
   function findCrossPeerAndInternal(aclNode, ownBc) {
     let internalNode = null;
     let peerBc = null;
+    let extNode = null;
     const neighbors = aclNode.neighborhood('node[visualKind != "bc-group"]');
     neighbors.forEach((nbr) => {
+      if (nbr.data("visualKind") === "external") {
+        if (!extNode) extNode = nbr;
+        return;
+      }
       if (nbr.data("visualKind") === "contract-boundary") {
         nbr.neighborhood('node[visualKind != "bc-group"]').forEach((hop2) => {
           const hop2Bc = hop2.data("bc");
@@ -2504,7 +2575,7 @@
         internalNode = nbr;
       }
     });
-    return { internalNode, peerBc };
+    return { internalNode, peerBc, extNode };
   }
 
   function wallTForPos(wall, pos, box) {
@@ -2517,17 +2588,22 @@
   }
 
   function chooseInitialWallAndT(aclNode, ownBc, box, bcBoxes) {
-    const { internalNode, peerBc } = findCrossPeerAndInternal(aclNode, ownBc);
+    const { internalNode, peerBc, extNode } = findCrossPeerAndInternal(aclNode, ownBc);
     const anchorPos = internalNode ? internalNode.position() : aclNode.position();
 
+    let targetPos = null;
     if (peerBc && bcBoxes.has(peerBc)) {
       const peerBox = bcBoxes.get(peerBc);
+      targetPos = { x: (peerBox.x1 + peerBox.x2) / 2, y: (peerBox.y1 + peerBox.y2) / 2 };
+    } else if (extNode) {
+      targetPos = extNode.position();
+    }
+
+    if (targetPos) {
       const cx = (box.x1 + box.x2) / 2;
       const cyCenter = (box.y1 + box.y2) / 2;
-      const px = (peerBox.x1 + peerBox.x2) / 2;
-      const py = (peerBox.y1 + peerBox.y2) / 2;
-      const dx = px - cx;
-      const dy = py - cyCenter;
+      const dx = targetPos.x - cx;
+      const dy = targetPos.y - cyCenter;
       const wall = Math.abs(dx) >= Math.abs(dy) * 0.45
         ? (dx >= 0 ? "right" : "left")
         : (dy >= 0 ? "bottom" : "top");
@@ -2845,7 +2921,7 @@
       } finally {
         syncingBoundaries = false;
       }
-      if (vk !== "contract-boundary" && vk !== "actor") {
+      if (vk !== "contract-boundary" && vk !== "actor" && vk !== "external") {
         const bcName = node.data("bc");
         if (bcName) syncAttachedAclsForBc(bcName);
       }
@@ -2856,7 +2932,7 @@
       if (syncingBoundaries) return;
       const node = evt.target;
       const vk = node.data("visualKind");
-      if (isPerimeterBoundaryNode(node) || vk === "contract-boundary" || vk === "actor") return;
+      if (isPerimeterBoundaryNode(node) || vk === "contract-boundary" || vk === "actor" || vk === "external") return;
       if (vk === "bc-group" || isParentGroupGrabbed(node)) return;
       const bcName = node.data("bc");
       if (bcName) syncAttachedAclsForBc(bcName);
@@ -3012,8 +3088,13 @@
     if (nodeActors.length > 0) {
       html += '<div class="k">' + (nodeActors.length > 1 ? "Actors" : "Actor") + '</div><div class="v">' + renderActorPillsHtml(nodeActors) + '</div>';
     }
+    const nodeExternals = getExternals(raw);
+    if (nodeExternals.length > 0) {
+      html += '<div class="k">' + (nodeExternals.length > 1 ? "Externals" : "External") + '</div><div class="v">' + renderExternalPillsHtml(nodeExternals) + '</div>';
+    }
     if (raw.flowKey) html += '<div class="k">Flow Key</div><div class="v">' + escapeHtml(raw.flowKey) + '</div>';
     if (getContract(raw)) html += '<div class="k">Contract</div><div class="v">' + escapeHtml(getContract(raw)) + '</div>';
+    if (getExternalTarget(raw)) html += '<div class="k">External System</div><div class="v">' + renderExternalPillsHtml([getExternalTarget(raw)]) + '</div>';
     if (getMapping(raw)) html += '<div class="k">Mapping</div><div class="v">' + escapeHtml(getMapping(raw)) + '</div>';
     if (raw.readModel) html += '<div class="k">Read Model</div><div class="v">' + escapeHtml(raw.readModel) + '</div>';
     if (projDelivery) html += '<div class="k">Delivery</div><div class="v">' + escapeHtml(projDelivery) + '</div>';

@@ -118,7 +118,7 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 			if n.Status == diff.StatusChanged && len(n.ChangedFields) == 1 && n.ChangedFields[0].Field == "mapping" {
 				sawChanged = true
 			}
-		case choreo.KindEvent, choreo.KindPolicy:
+		case choreo.KindEvent, choreo.KindPolicy, choreo.KindExternal:
 		}
 	}
 	if !sawCommand || !sawProjection {
@@ -343,5 +343,49 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 	}
 	if err := diff.Check(evolvedDiff, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
 		t.Fatalf("expected FailOnRemovedContracts to pass when v1 contract remains active in head: %v", err)
+	}
+}
+
+func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
+	t.Parallel()
+
+	base, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
+		{ID: "a1", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid ACL", External: "SendGrid"},
+		{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "SendGrid"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize base: %v", err)
+	}
+
+	head, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
+		{ID: "a2", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Postmark ACL", External: "Postmark"},
+		{ID: "x2", ParentID: "a2", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Postmark"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize head: %v", err)
+	}
+
+	d, err := diff.Compare(base, head)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if d.Summary.AddedNodes != 2 || d.Summary.RemovedNodes != 2 {
+		t.Fatalf("expected 2 added and 2 removed external/ACL nodes, got %+v", d.Summary)
+	}
+	if d.Summary.ChangedContracts != 0 || d.Summary.RemovedContracts != 0 {
+		t.Fatalf("swapping external gateways must not count as removed/changed published contracts, got %+v", d.Summary)
+	}
+	if err := diff.Check(d, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
+		t.Fatalf("FailOnRemovedContracts failed unexpectedly on external gateway swap: %v", err)
+	}
+	md := diff.RenderMarkdown(d)
+	if !strings.Contains(md, "SendGrid") || !strings.Contains(md, "Postmark") {
+		t.Fatalf("markdown diff missing external gateway details:\n%s", md)
 	}
 }

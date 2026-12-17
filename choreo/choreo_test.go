@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -437,5 +438,58 @@ func TestCanonicalize_KindPolicyDomainBoundaryAndDelivery(t *testing.T) {
 	}
 	if byName["NotifyExternal"].PublicCommand {
 		t.Fatal("command dispatched by KindPolicy must not be promoted to PublicCommand")
+	}
+}
+
+func TestCanonicalize_ExternalSystemsOutboundAndWebhookRoots(t *testing.T) {
+	t.Parallel()
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		// Outbound flow: AuthorizePayment -> PaymentAuthorized -> ChargePolicy -> OutboundACL -> Stripe
+		{ID: "c1", TraceID: "t-out", FlowKey: "card-auth", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "AuthorizePayment", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentAuthorized"},
+		{ID: "p1", ParentID: "e1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy"},
+		{ID: "acl-out", ParentID: "p1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe"},
+		{ID: "ext-out", ParentID: "acl-out", TraceID: "t-out", FlowKey: "card-auth", BC: "", Kind: choreo.KindExternal, Name: "Stripe"},
+
+		// Inbound webhook flow: Stripe -> InboundACL -> HandleStripeWebhook (anchor) -> PaymentCaptured
+		{ID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe"},
+		{ID: "acl-in", ParentID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe"},
+		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t-in", FlowKey: "stripe-webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook", PublicCommand: true},
+		{ID: "ev-in", ParentID: "cmd-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	if len(snap.Flows) != 2 {
+		t.Fatalf("Flows len = %d, want 2: %+v", len(snap.Flows), snap.Flows)
+	}
+
+	var webhookFlow *choreo.Flow
+	for i := range snap.Flows {
+		if snap.Flows[i].FlowKey == "stripe-webhook" {
+			webhookFlow = &snap.Flows[i]
+		}
+	}
+	if webhookFlow == nil || webhookFlow.Name != "HandleStripeWebhook" || webhookFlow.External != "Stripe" {
+		t.Fatalf("expected webhook Flow anchored cleanly at HandleStripeWebhook from Stripe, got %+v", webhookFlow)
+	}
+
+	var foundExtOut bool
+	for _, n := range snap.Nodes {
+		if n.Kind == choreo.KindExternal && n.BC != "" {
+			t.Fatalf("KindExternal node %q must have empty BC, got %q", n.Name, n.BC)
+		}
+		if n.Kind == choreo.KindExternal && strings.Contains(n.ParentID, "Stripe%20Charge%20ACL") {
+			foundExtOut = true
+		}
+	}
+	if !foundExtOut {
+		t.Fatalf("expected outbound KindExternal node parented by Stripe Charge ACL, got %+v", snap.Nodes)
+	}
+
+	eff := (&choreo.Node{External: "Stripe", Externals: []string{"Adyen", "Stripe"}}).EffectiveExternals()
+	if len(eff) != 2 || eff[0] != "Adyen" || eff[1] != "Stripe" {
+		t.Fatalf("EffectiveExternals() = %v, want [Adyen Stripe]", eff)
 	}
 }

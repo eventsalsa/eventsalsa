@@ -2,6 +2,7 @@ package spec_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -803,4 +804,319 @@ func TestParseFile_RejectsRemovedEncryptionSyntax(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpec_ExternalSystemsParseFormatCompileVerify(t *testing.T) {
+	t.Parallel()
+
+	src := `// Gateway actor and external provider
+actor Customer
+external Stripe
+
+context payments {
+  aggregate Payment
+
+  event ChargeRequested v1 {
+    aggregate Payment
+  }
+
+  event PaymentCaptured v1 {
+    aggregate Payment
+  }
+
+  command InitiateCharge public by Customer {
+    aggregate Payment
+    emits ChargeRequested
+  }
+
+  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+
+  policy PaymentGatewayPolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "card-payment" {
+  flow payments.InitiateCharge by Customer -> succeeded {
+    reaches payments.ChargeRequested
+    calls Stripe
+  }
+
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+	f, diags := spec.ParseFile("payments.choreo", []byte(src))
+	if len(diags) > 0 {
+		t.Fatalf("unexpected parse diagnostics: %+v", diags)
+	}
+	fmt1, err := spec.FormatSource("payments.choreo", []byte(src))
+	if err != nil {
+		t.Fatalf("FormatSource #1: %v", err)
+	}
+	fmt2, err := spec.FormatSource("payments.choreo", fmt1)
+	if err != nil {
+		t.Fatalf("FormatSource #2: %v", err)
+	}
+	if !bytes.Equal(fmt1, fmt2) {
+		t.Fatalf("FormatSource not idempotent:\n--- #1 ---\n%s\n--- #2 ---\n%s", fmt1, fmt2)
+	}
+	if !strings.Contains(string(fmt1), "external Stripe") || !strings.Contains(string(fmt1), "// Gateway actor and external provider") {
+		t.Fatalf("formatted spec dropped comment or external decl:\n%s", fmt1)
+	}
+
+	ws := spec.MergeFiles("", f)
+	compiled, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+	var sawExtNode, sawOutACL, sawInACL bool
+	for _, n := range compiled.Nodes {
+		switch n.Kind {
+		case choreo.KindExternal:
+			if n.Name == "Stripe" {
+				sawExtNode = true
+				if n.BC != "" || n.Contract != "" {
+					t.Fatalf("unexpected compiled external node: %+v", n)
+				}
+			}
+		case choreo.KindBoundary:
+			if n.BoundaryRole == choreo.BoundaryOutboundACL && n.Name == "Stripe Charge ACL" {
+				sawOutACL = true
+				if n.Contract != "" || n.External != "Stripe" {
+					t.Fatalf("unexpected outbound ACL: %+v", n)
+				}
+			}
+			if n.BoundaryRole == choreo.BoundaryInboundACL && n.Name == "Stripe Webhook ACL" {
+				sawInACL = true
+				if n.Contract != "" || n.External != "Stripe" {
+					t.Fatalf("unexpected inbound ACL: %+v", n)
+				}
+			}
+		case choreo.KindCommand, choreo.KindEvent, choreo.KindPolicy, choreo.KindProjection:
+		}
+	}
+	if !sawExtNode || !sawOutACL || !sawInACL {
+		t.Fatalf("missing compiled external nodes (ext=%v out=%v in=%v)", sawExtNode, sawOutACL, sawInACL)
+	}
+
+	live := recordExternalPaymentsLiveSnapshot(t, false, false, "")
+	report, err := spec.Verify(ws, live, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("spec.Verify: %v", err)
+	}
+	if !report.OK {
+		t.Fatalf("expected spec.Verify to pass, got mismatches: %+v", report.Mismatches)
+	}
+}
+
+func TestSpec_ExternalSystemsVerifyMismatches(t *testing.T) {
+	t.Parallel()
+
+	src := `actor Customer
+external Stripe
+
+context payments {
+  aggregate Payment
+  event ChargeRequested v1 {
+    aggregate Payment
+  }
+  event PaymentCaptured v1 {
+    aggregate Payment
+  }
+  command InitiateCharge public by Customer {
+    aggregate Payment
+    emits ChargeRequested
+  }
+  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+  policy PaymentGatewayPolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "card-payment" {
+  flow payments.InitiateCharge by Customer -> succeeded {
+    reaches payments.ChargeRequested
+    calls Stripe
+  }
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+	f, diags := spec.ParseFile("payments.choreo", []byte(src))
+	if len(diags) > 0 {
+		t.Fatalf("parse: %+v", diags)
+	}
+	ws := spec.MergeFiles("", f)
+
+	t.Run("missing_external_call", func(t *testing.T) {
+		t.Parallel()
+		live := recordExternalPaymentsLiveSnapshot(t, true, false, "")
+		report, err := spec.Verify(ws, live, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("spec.Verify: %v", err)
+		}
+		if report.OK {
+			t.Fatal("expected Verify failure when outbound external call is missing")
+		}
+		var sawScenarioMismatch bool
+		for _, m := range report.Mismatches {
+			if m.Kind == "scenario-mismatch" && strings.Contains(m.Element, "calls Stripe") {
+				sawScenarioMismatch = true
+			}
+		}
+		if !sawScenarioMismatch {
+			t.Fatalf("expected scenario-mismatch for missing calls Stripe, got %+v", report.Mismatches)
+		}
+	})
+
+	t.Run("wrong_inbound_external_source", func(t *testing.T) {
+		t.Parallel()
+		live := recordExternalPaymentsLiveSnapshot(t, false, false, "Adyen")
+		report, err := spec.Verify(ws, live, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("spec.Verify: %v", err)
+		}
+		if report.OK {
+			t.Fatal("expected Verify failure for wrong inbound external source")
+		}
+		var sawExtMismatch bool
+		for _, m := range report.Mismatches {
+			if m.Kind == "external-mismatch" {
+				sawExtMismatch = true
+			}
+		}
+		if !sawExtMismatch {
+			t.Fatalf("expected external-mismatch mismatch, got %+v", report.Mismatches)
+		}
+	})
+
+	t.Run("direct_command_to_external_bypassing_policy", func(t *testing.T) {
+		t.Parallel()
+		live := recordExternalPaymentsLiveSnapshot(t, false, true, "")
+		report, err := spec.Verify(ws, live, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("spec.Verify: %v", err)
+		}
+		if report.OK {
+			t.Fatal("expected Verify failure when command calls external directly")
+		}
+		var sawUndeclaredEdge bool
+		for _, m := range report.Mismatches {
+			if m.Kind == "undeclared-edge" {
+				sawUndeclaredEdge = true
+			}
+		}
+		if !sawUndeclaredEdge {
+			t.Fatalf("expected undeclared-edge mismatch, got %+v", report.Mismatches)
+		}
+	})
+}
+
+func recordExternalPaymentsLiveSnapshot(
+	t *testing.T,
+	skipOutboundExternal bool,
+	directCommandCall bool,
+	overrideInboundExternal string,
+) *choreo.Snapshot {
+	t.Helper()
+
+	rec := choreo.NewRecorder()
+	bc := rec.BoundedContext("payments")
+	ext := rec.BoundedContext("")
+
+	ctxOut := choreo.WithFlowKey(context.Background(), "card-payment")
+	if err := bc.RunInStep(ctxOut, &choreo.Step{
+		Kind:          choreo.KindCommand,
+		Name:          "InitiateCharge",
+		Actor:         "Customer",
+		PublicCommand: true,
+	}, func(cmdCtx context.Context) error {
+		if directCommandCall {
+			ext.RecordStep(cmdCtx, &choreo.Step{
+				Kind:     choreo.KindExternal,
+				Name:     "Stripe",
+				External: "Stripe",
+			})
+		}
+		evCtx, _ := bc.RecordStepCtx(cmdCtx, &choreo.Step{
+			Kind: choreo.KindEvent,
+			Name: "ChargeRequested",
+			Metadata: map[string]any{
+				"eventVersion": 1,
+			},
+		})
+		polCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{
+			Kind: choreo.KindPolicy,
+			Name: "PaymentGatewayPolicy",
+		})
+		if !skipOutboundExternal {
+			aclCtx, _ := bc.RecordStepCtx(polCtx, &choreo.Step{
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryOutboundACL,
+				Name:         "Stripe Charge ACL",
+				External:     "Stripe",
+			})
+			ext.RecordStep(aclCtx, &choreo.Step{
+				Kind:     choreo.KindExternal,
+				Name:     "Stripe",
+				External: "Stripe",
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("InitiateCharge RunInStep: %v", err)
+	}
+
+	inboundExt := "Stripe"
+	if overrideInboundExternal != "" {
+		inboundExt = overrideInboundExternal
+	}
+	ctxIn := choreo.WithFlowKey(context.Background(), "card-payment")
+	if err := ext.RunInStep(ctxIn, &choreo.Step{
+		Kind:     choreo.KindExternal,
+		Name:     "Stripe",
+		External: "Stripe",
+	}, func(extCtx context.Context) error {
+		inACL, _ := bc.RecordStepCtx(extCtx, &choreo.Step{
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryInboundACL,
+			Name:         "Stripe Webhook ACL",
+			External:     inboundExt,
+		})
+		cmdCtx, _ := bc.RecordStepCtx(inACL, &choreo.Step{
+			Kind:          choreo.KindCommand,
+			Name:          "HandleWebhook",
+			PublicCommand: true,
+			External:      inboundExt,
+		})
+		bc.RecordStep(cmdCtx, &choreo.Step{
+			Kind: choreo.KindEvent,
+			Name: "PaymentCaptured",
+			Metadata: map[string]any{
+				"eventVersion": 1,
+			},
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("HandleWebhook RunInStep: %v", err)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("rec.Compile: %v", err)
+	}
+	return snap
 }

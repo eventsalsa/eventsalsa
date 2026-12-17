@@ -406,6 +406,7 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 		TraceID:          traceID,
 		FlowKey:          flowKey,
 		Actor:            strings.TrimSpace(step.Actor),
+		External:         strings.TrimSpace(step.External),
 		BC:               b.bc,
 		Kind:             step.Kind,
 		Name:             step.Name,
@@ -473,6 +474,9 @@ func cloneRawNode(n *RawNode) RawNode {
 	}
 	if n.Actors != nil {
 		cp.Actors = slices.Clone(n.Actors)
+	}
+	if n.Externals != nil {
+		cp.Externals = slices.Clone(n.Externals)
 	}
 	return cp
 }

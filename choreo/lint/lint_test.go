@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"strings"
 	"testing"
 
 	"eventsalsa.dev/choreo/lint"
@@ -520,6 +521,100 @@ context reimbursement {
 		}
 		if diags := lint.Analyze(headRemovedAfterDeprecation, lint.Config{BaseWorkspace: baseLive}); !hasCode(diags, "CHOREO006") {
 			t.Fatalf("expected CHOREO006 when removing non-deprecated baseline contract, got %+v", diags)
+		}
+	})
+
+	t.Run("external_systems_rules_hygiene_and_shared_cycle_safety", func(t *testing.T) {
+		t.Parallel()
+
+		// Clean external system usage across outbound call + inbound webhook (shared Stripe across flows stays cycle-free).
+		clean := parseWorkspace(t, map[string]string{
+			"specs.choreo": `
+actor Customer
+external Stripe
+
+context payments {
+  aggregate Payment
+  event ChargeRequested v1
+  event PaymentCaptured v1
+  command RequestCharge public by Customer {
+    aggregate Payment
+    emits ChargeRequested
+  }
+  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "card-flow" {
+  flow payments.RequestCharge by Customer -> succeeded {
+    reaches payments.ChargeRequested
+    calls Stripe
+  }
+  flow payments.HandleStripeWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected 0 diagnostics for clean external system flows, got %+v", diags)
+		}
+
+		// Violations: duplicate external, unknown external, direct command -> external, internal command 'from', unused external.
+		bad := parseWorkspace(t, map[string]string{
+			"bad.choreo": `
+external Stripe
+external Stripe
+external UnusedGateway
+
+context payments {
+  aggregate Payment
+  event ChargeRequested v1
+  command RequestCharge public {
+    aggregate Payment
+    calls Stripe
+    emits ChargeRequested
+  }
+  command InternalHook from UnknownGateway {
+    aggregate Payment
+    emits ChargeRequested
+  }
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls MissingExt
+      dispatches InternalHook
+    }
+  }
+}
+
+scenario "bad-sc" {
+  flow payments.RequestCharge from MissingExt -> succeeded {
+    calls GhostGateway
+  }
+}
+`,
+		})
+		diags := lint.Analyze(bad, lint.Config{})
+		for _, want := range []string{"CHOREO002", "CHOREO003", "CHOREO004", "CHOREO102"} {
+			if !hasCode(diags, want) {
+				t.Fatalf("expected diagnostic code %s for invalid external usages, got %+v", want, diags)
+			}
+		}
+		var sawDirectCmdCall bool
+		for i := range diags {
+			if diags[i].Code == "CHOREO004" && strings.Contains(diags[i].Message, "cannot call external system") {
+				sawDirectCmdCall = true
+			}
+		}
+		if !sawDirectCmdCall {
+			t.Fatalf("expected CHOREO004 disallowing direct command->external calls, got %+v", diags)
 		}
 	})
 }

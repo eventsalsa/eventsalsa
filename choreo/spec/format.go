@@ -38,13 +38,22 @@ func FormatFile(f *File) []byte {
 		order int
 	}
 
-	items := make([]topItem, 0, len(f.Actors)+len(f.Contexts)+len(f.Scenarios))
+	items := make([]topItem, 0, len(f.Actors)+len(f.Externals)+len(f.Contexts)+len(f.Scenarios))
 	for _, act := range f.Actors {
 		a := act
 		items = append(items, topItem{
 			fn:    func() { w.line("actor " + a.Name) },
 			kind:  topActor,
 			pos:   a.Span.Start,
+			order: len(items),
+		})
+	}
+	for _, ext := range f.Externals {
+		e := ext
+		items = append(items, topItem{
+			fn:    func() { w.line("external " + e.Name) },
+			kind:  topActor,
+			pos:   e.Span.Start,
 			order: len(items),
 		})
 	}
@@ -448,7 +457,7 @@ func (w *formatter) formatEvent(ev *EventDecl) {
 	w.line("  }")
 }
 
-func (w *formatter) formatCommand(cmd *CommandDecl) {
+func formatCommandHeader(cmd *CommandDecl) string {
 	header := "  command " + cmd.Name
 	if cmd.Public {
 		header += " public"
@@ -456,13 +465,30 @@ func (w *formatter) formatCommand(cmd *CommandDecl) {
 	if len(cmd.Actors) > 0 {
 		header += " by " + joinIdentRefs(cmd.Actors)
 	}
+	if len(cmd.ExternalSources) > 0 {
+		parts := make([]string, len(cmd.ExternalSources))
+		for i := range cmd.ExternalSources {
+			src := &cmd.ExternalSources[i]
+			p := src.External.Name
+			if src.ViaACL != "" {
+				p += " via " + strconv.Quote(src.ViaACL)
+			}
+			parts[i] = p
+		}
+		header += " from " + strings.Join(parts, ", ")
+	}
+	return header
+}
+
+func (w *formatter) formatCommand(cmd *CommandDecl) {
+	header := formatCommandHeader(cmd)
 	if cmd.Aggregate.Name == "" && len(cmd.Rejects) == 0 && len(cmd.Emits) == 0 &&
-		!w.hasCommentsInRange(cmd.Span.Start, cmd.Span.End) {
+		len(cmd.SideEffects) == 0 && !w.hasCommentsInRange(cmd.Span.Start, cmd.Span.End) {
 		w.line(header)
 		return
 	}
 
-	items := make([]formatItem, 0, 3)
+	items := make([]formatItem, 0, 3+len(cmd.SideEffects))
 	if cmd.Aggregate.Name != "" {
 		items = append(items, formatItem{
 			fn:    func() { w.line("    aggregate " + cmd.Aggregate.Name) },
@@ -490,10 +516,26 @@ func (w *formatter) formatCommand(cmd *CommandDecl) {
 			order: 2,
 		})
 	}
+	for i := range cmd.SideEffects {
+		se := &cmd.SideEffects[i]
+		items = append(items, formatItem{
+			fn:    func() { w.formatCallRule("    ", se) },
+			pos:   se.Span.Start,
+			order: 3 + i,
+		})
+	}
 
 	w.line(header + " {")
 	w.emitBlockItems(items, cmd.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatCallRule(indent string, cr *CallRule) {
+	line := indent + "calls " + cr.External.Name
+	if cr.ViaACL != "" {
+		line += " via " + strconv.Quote(cr.ViaACL)
+	}
+	w.line(line)
 }
 
 func (w *formatter) formatPublishRule(indent string, pub *PublishRule) {
@@ -538,7 +580,7 @@ func (w *formatter) formatReaction(rx *ReactionDecl) {
 func (w *formatter) formatPolicy(pol *PolicyDecl) {
 	w.line("  policy " + pol.Name + " {")
 
-	items := make([]formatItem, 0, 1+len(pol.EventRules)+len(pol.ContractRules))
+	items := make([]formatItem, 0, 1+len(pol.Calls)+len(pol.EventRules)+len(pol.ContractRules))
 	if len(pol.Dispatches) > 0 {
 		items = append(items, formatItem{
 			fn:    func() { w.line("    dispatches " + joinIdentRefs(pol.Dispatches)) },
@@ -546,12 +588,21 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 			order: 0,
 		})
 	}
+	for i := range pol.Calls {
+		cr := &pol.Calls[i]
+		items = append(items, formatItem{
+			fn:    func() { w.formatCallRule("    ", cr) },
+			pos:   cr.Span.Start,
+			order: 1 + i,
+		})
+	}
+	baseOrder := 1 + len(pol.Calls)
 	for i := range pol.EventRules {
 		rule := &pol.EventRules[i]
 		items = append(items, formatItem{
 			fn:    func() { w.formatPolicyEventRule(rule) },
 			pos:   rule.Span.Start,
-			order: 1 + i,
+			order: baseOrder + i,
 		})
 	}
 	for i := range pol.ContractRules {
@@ -559,7 +610,7 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 		items = append(items, formatItem{
 			fn:    func() { w.formatPolicyContractRule(rule) },
 			pos:   rule.Span.Start,
-			order: 1 + len(pol.EventRules) + i,
+			order: baseOrder + len(pol.EventRules) + i,
 		})
 	}
 
@@ -569,7 +620,7 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 
 func (w *formatter) formatPolicyEventRule(rule *PolicyEventRule) {
 	w.line("    on " + rule.Event.Name + " {")
-	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Span.End)
+	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Calls, rule.Span.End)
 }
 
 func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
@@ -578,15 +629,27 @@ func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
 		header += " via " + strconv.Quote(rule.ViaACL)
 	}
 	w.line(header + " {")
-	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Span.End)
+	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Calls, rule.Span.End)
 }
 
-func (w *formatter) formatPolicyRuleBody(dispatches []IdentRef, dispatchesSpan Span, endPos Position) {
+func (w *formatter) formatPolicyRuleBody(dispatches []IdentRef, dispatchesSpan Span, calls []CallRule, endPos Position) {
+	items := make([]formatItem, 0, 1+len(calls))
 	if len(dispatches) > 0 {
-		w.emitCommentsBeforePos(dispatchesSpan.Start, "      ")
-		w.line("      dispatches " + joinIdentRefs(dispatches))
+		items = append(items, formatItem{
+			fn:    func() { w.line("      dispatches " + joinIdentRefs(dispatches)) },
+			pos:   dispatchesSpan.Start,
+			order: 0,
+		})
 	}
-	w.emitCommentsBeforePos(endPos, "      ")
+	for i := range calls {
+		cr := &calls[i]
+		items = append(items, formatItem{
+			fn:    func() { w.formatCallRule("      ", cr) },
+			pos:   cr.Span.Start,
+			order: 1 + i,
+		})
+	}
+	w.emitBlockItems(items, endPos, "      ")
 	w.line("    }")
 }
 
@@ -605,15 +668,18 @@ func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
 	if fl.Actor.Name != "" {
 		header += " by " + fl.Actor.Name
 	}
+	if fl.External.Name != "" {
+		header += " from " + fl.External.Name
+	}
 	header += " -> " + string(fl.Outcome)
 
-	if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 &&
+	if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 && len(fl.Calls) == 0 &&
 		!w.hasCommentsInRange(fl.Span.Start, fl.Span.End) {
 		w.line(header)
 		return
 	}
 
-	items := make([]formatItem, 0, 2)
+	items := make([]formatItem, 0, 3)
 	if len(fl.Reaches) > 0 {
 		items = append(items, formatItem{
 			fn: func() {
@@ -639,6 +705,13 @@ func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
 			},
 			pos:   fl.PublishesSpan.Start,
 			order: 1,
+		})
+	}
+	if len(fl.Calls) > 0 {
+		items = append(items, formatItem{
+			fn:    func() { w.line("    calls " + joinIdentRefs(fl.Calls)) },
+			pos:   fl.CallsSpan.Start,
+			order: 2,
 		})
 	}
 

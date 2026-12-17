@@ -27,6 +27,8 @@ const (
 	KindPolicy NodeKind = "policy"
 	// KindProjection represents a read-model update triggered by an event.
 	KindProjection NodeKind = "projection"
+	// KindExternal represents an external system or third-party gateway outside domain bounded contexts.
+	KindExternal NodeKind = "external"
 	// KindBoundary represents an integration contract emission, outbound ACL, or inbound ACL.
 	KindBoundary NodeKind = "boundary"
 )
@@ -69,6 +71,7 @@ type Step struct {
 	FallbackParentID string
 	FlowKey          string
 	Actor            string
+	External         string
 	Kind             NodeKind
 	Name             string
 	Contract         string
@@ -91,6 +94,7 @@ type RawNode struct {
 	TraceID          string         `json:"traceId"`
 	FlowKey          string         `json:"flowKey,omitempty"`
 	Actor            string         `json:"actor,omitempty"`
+	External         string         `json:"external,omitempty"`
 	BC               string         `json:"bc"`
 	Kind             NodeKind       `json:"kind"`
 	Name             string         `json:"name"`
@@ -104,6 +108,7 @@ type RawNode struct {
 	Outcome          Outcome        `json:"outcome,omitempty"`
 	Error            string         `json:"error,omitempty"`
 	Actors           []string       `json:"actors,omitempty"`
+	Externals        []string       `json:"externals,omitempty"`
 	PublicCommand    bool           `json:"publicCommand,omitempty"`
 }
 
@@ -115,6 +120,7 @@ type Node struct {
 	TraceID       string         `json:"traceId"`
 	FlowKey       string         `json:"flowKey,omitempty"`
 	Actor         string         `json:"actor,omitempty"`
+	External      string         `json:"external,omitempty"`
 	BC            string         `json:"bc"`
 	Kind          NodeKind       `json:"kind"`
 	Name          string         `json:"name"`
@@ -128,6 +134,7 @@ type Node struct {
 	Outcome       Outcome        `json:"outcome,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	Actors        []string       `json:"actors,omitempty"`
+	Externals     []string       `json:"externals,omitempty"`
 	PublicCommand bool           `json:"publicCommand,omitempty"`
 }
 
@@ -144,6 +151,7 @@ type Flow struct {
 	AnchorNodeID string   `json:"anchorNodeId"`
 	FlowKey      string   `json:"flowKey,omitempty"`
 	Actor        string   `json:"actor,omitempty"`
+	External     string   `json:"external,omitempty"`
 	BC           string   `json:"bc"`
 	Kind         NodeKind `json:"kind"`
 	Name         string   `json:"name"`
@@ -158,32 +166,54 @@ func (n *Node) EffectiveActors() []string {
 	if n == nil {
 		return nil
 	}
-	seen := make(map[string]struct{}, 1+len(n.Actors))
+	return collectUniqueNames(n.Actor, n.Actors)
+}
+
+// EffectiveExternals returns the sorted, deduplicated list of initiating external systems
+// attached to n (combining single-trace External and spec/collapsed Externals).
+func (n *Node) EffectiveExternals() []string {
+	if n == nil {
+		return nil
+	}
+	return collectUniqueNames(n.External, n.Externals)
+}
+
+// NormalizeActors appends trimmed unique actor names onto dst preserving deterministic sort order.
+func NormalizeActors(actors ...string) []string {
+	return normalizeUniqueNames(actors...)
+}
+
+// NormalizeExternals returns trimmed unique external system names in deterministic sort order.
+func NormalizeExternals(externals ...string) []string {
+	return normalizeUniqueNames(externals...)
+}
+
+func collectUniqueNames(primary string, extra []string) []string {
+	seen := make(map[string]struct{}, 1+len(extra))
 	add := func(raw string) {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" {
 			seen[trimmed] = struct{}{}
 		}
 	}
-	add(n.Actor)
-	for _, a := range n.Actors {
-		add(a)
+	add(primary)
+	for _, item := range extra {
+		add(item)
 	}
 	if len(seen) == 0 {
 		return nil
 	}
 	out := make([]string, 0, len(seen))
-	for a := range seen {
-		out = append(out, a)
+	for item := range seen {
+		out = append(out, item)
 	}
 	sort.Strings(out)
 	return out
 }
 
-// NormalizeActors appends trimmed unique actor names onto dst preserving deterministic sort order.
-func NormalizeActors(actors ...string) []string {
+func normalizeUniqueNames(items ...string) []string {
 	var out []string
-	for _, raw := range actors {
+	for _, raw := range items {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" && !slices.Contains(out, trimmed) {
 			out = append(out, trimmed)

@@ -4,6 +4,7 @@
  */
 actor Customer
 actor SupportAgent
+external Stripe
 
 context ordering {
   aggregate Order {
@@ -73,6 +74,11 @@ context ordering {
     rejects "not placed"
   }
 
+  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Order
+    emits OrderPlaced
+  }
+
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
@@ -89,6 +95,7 @@ context ordering {
 
   policy FulfillmentPolicy {
     on OrderPlaced {
+      calls Stripe via "Stripe Charge ACL"
       dispatches ConfirmOrder
     }
     dispatches ConfirmOrder
@@ -102,6 +109,10 @@ scenario "comprehensive-happy-path" {
   flow ordering.PlaceOrder by SupportAgent -> succeeded {
     reaches ordering.OrderPlaced
     publishes ordering.integration.order_placed.v1
+    calls Stripe
+  }
+  flow ordering.HandleStripeWebhook from Stripe -> succeeded {
+    reaches ordering.OrderPlaced
   }
   flow ordering.ConfirmOrder -> rejected
 }

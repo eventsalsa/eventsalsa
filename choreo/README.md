@@ -12,12 +12,12 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 
 | Module / Package | Purpose |
 | :--- | :--- |
-| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `KindProjection` (`inline`/`async`) & `KindPolicy`, JSONL export, and `Canonicalize` |
-| `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live conformance verifier |
+| `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, `KindExternal`, JSONL export, and `Canonicalize` |
+| `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live conformance verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
-| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector and lilac Policy stickies |
+| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector, lilac Policy, and pink External System stickies |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for CI workflows and local inspection |
 | [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` (`WrapReactor`, `WrapTxProjection`, `WrapInlineProjection`) |
 | [`choreo/examples`](./examples/) | Runnable multi-bounded-context Ordering + Payments choreography example with Watermill hook and PostgreSQL |

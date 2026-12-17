@@ -56,6 +56,7 @@ type DiffFlow struct { //nolint:revive // exported DiffFlow name is clearer acro
 	AnchorNodeID string          `json:"anchorNodeId"`
 	FlowKey      string          `json:"flowKey,omitempty"`
 	Actor        string          `json:"actor,omitempty"`
+	External     string          `json:"external,omitempty"`
 	BC           string          `json:"bc"`
 	Kind         choreo.NodeKind `json:"kind"`
 	Name         string          `json:"name"`
@@ -240,19 +241,8 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 	appendField("outcome", string(b.Outcome), string(h.Outcome))
 	appendField("error", b.Error, h.Error)
 
-	bActors := b.EffectiveActors()
-	hActors := h.EffectiveActors()
-	if !slices.Equal(bActors, hActors) {
-		field := "actor"
-		if len(bActors) > 1 || len(hActors) > 1 || len(b.Actors) > 0 || len(h.Actors) > 0 {
-			field = "actors"
-		}
-		changes = append(changes, FieldChange{
-			Field:  field,
-			Before: strings.Join(bActors, ", "),
-			After:  strings.Join(hActors, ", "),
-		})
-	}
+	changes = appendNamedListDiff(changes, "actor", "actors", len(b.Actors) > 0 || len(h.Actors) > 0, b.EffectiveActors(), h.EffectiveActors())
+	changes = appendNamedListDiff(changes, "external", "externals", len(b.Externals) > 0 || len(h.Externals) > 0, b.EffectiveExternals(), h.EffectiveExternals())
 
 	baseMeta := normalizedDiffMetadata(b.Metadata)
 	headMeta := normalizedDiffMetadata(h.Metadata)
@@ -264,6 +254,26 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 		})
 	}
 	return changes
+}
+
+func appendNamedListDiff(
+	changes []FieldChange,
+	singular, plural string,
+	forcePlural bool,
+	before, after []string,
+) []FieldChange {
+	if slices.Equal(before, after) {
+		return changes
+	}
+	field := singular
+	if len(before) > 1 || len(after) > 1 || forcePlural {
+		field = plural
+	}
+	return append(changes, FieldChange{
+		Field:  field,
+		Before: strings.Join(before, ", "),
+		After:  strings.Join(after, ", "),
+	})
 }
 
 var volatileMetadataKeys = map[string]bool{
@@ -327,7 +337,10 @@ func marshalCompact(v any) string {
 }
 
 func isContractNode(n *choreo.Node) bool {
-	return n.Kind == choreo.KindBoundary || strings.TrimSpace(n.Contract) != ""
+	if n.Kind == choreo.KindBoundary {
+		return n.BoundaryRole == choreo.BoundaryIntegrationEvent || strings.TrimSpace(n.Contract) != ""
+	}
+	return strings.TrimSpace(n.Contract) != ""
 }
 
 func hasContractFieldChange(changes []FieldChange) bool {
@@ -493,6 +506,7 @@ func buildDiffFlowEntry(
 		AnchorNodeID: active.AnchorNodeID,
 		FlowKey:      active.FlowKey,
 		Actor:        active.Actor,
+		External:     active.External,
 		BC:           active.BC,
 		Kind:         active.Kind,
 		Name:         active.Name,

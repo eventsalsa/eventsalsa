@@ -19,12 +19,18 @@ module.exports = grammar({
   rules: {
     source_file: $ => repeat(choice(
       $.actor_declaration,
+      $.external_declaration,
       $.context_declaration,
       $.scenario_declaration,
     )),
 
     actor_declaration: $ => seq(
       'actor',
+      field('name', $.identifier),
+    ),
+
+    external_declaration: $ => seq(
+      'external',
       field('name', $.identifier),
     ),
 
@@ -117,9 +123,17 @@ module.exports = grammar({
     command_declaration: $ => seq(
       'command',
       field('name', $.identifier),
-      optional('public'),
-      optional(seq('by', commaSep1($.identifier))),
+      repeat(choice(
+        'public',
+        seq('by', commaSep1($.identifier)),
+        seq('from', commaSep1($.external_source)),
+      )),
       optional(seq('{', repeat($._command_property), '}')),
+    ),
+
+    external_source: $ => seq(
+      field('external', $.identifier),
+      optional(seq('via', $.string)),
     ),
 
     _command_property: $ => choice(
@@ -153,15 +167,25 @@ module.exports = grammar({
 
     _policy_property: $ => choice(
       seq('dispatches', commaSep1($.identifier)),
+      $.policy_call_rule,
       $.policy_event_rule,
       $.policy_contract_rule,
+    ),
+
+    policy_call_rule: $ => seq(
+      'calls',
+      field('external', $.identifier),
+      optional(seq('via', $.string)),
     ),
 
     policy_event_rule: $ => seq(
       'on',
       field('event', $.identifier),
       '{',
-      repeat(seq('dispatches', commaSep1($.identifier))),
+      repeat(choice(
+        seq('dispatches', commaSep1($.identifier)),
+        $.policy_call_rule,
+      )),
       '}',
     ),
 
@@ -171,7 +195,10 @@ module.exports = grammar({
       $.contract_ref,
       optional(seq('via', $.string)),
       '{',
-      repeat(seq('dispatches', commaSep1($.identifier))),
+      repeat(choice(
+        seq('dispatches', commaSep1($.identifier)),
+        $.policy_call_rule,
+      )),
       '}',
     ),
 
@@ -234,7 +261,10 @@ module.exports = grammar({
     flow_declaration: $ => seq(
       'flow',
       field('command', $.qualified_identifier),
-      optional(seq('by', field('actor', $.identifier))),
+      repeat(choice(
+        seq('by', field('actor', $.identifier)),
+        seq('from', field('external', $.identifier)),
+      )),
       optional(seq('->', $.outcome)),
       optional(seq('{', repeat($._flow_property), '}')),
     ),
@@ -244,6 +274,7 @@ module.exports = grammar({
     _flow_property: $ => choice(
       seq('reaches', commaSep1($.qualified_identifier)),
       seq('publishes', commaSep1($.contract_ref)),
+      seq('calls', commaSep1($.identifier)),
     ),
 
     contract_ref: $ => choice(
