@@ -44,7 +44,7 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
-4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
+4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events and pink External System stickies floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
 ## Reviewing pull requests with `choreo/diff`
 
@@ -157,13 +157,13 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 | Package | Role |
 | --- | --- |
-| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, JSONL export, and `Canonicalize` |
-| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
+| `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, `KindExternal`, JSONL export, and `Canonicalize` |
+| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter (`CHOREO002`–`CHOREO104`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
-| `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) |
+| `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) with green Projector, lilac Policy, and pink External System stickies |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for local workflows and CI |
 
 ## Wiring integration tests (keeping app code clean)
@@ -298,9 +298,12 @@ Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` le
 
 Declare human roles or partner system actors at the top level with `actor <Name>` and bind them to `public` commands with `by` (`command PlaceOrder public by Customer, SupportAgent`). Only list multiple actors on a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` so integration tests verify every declared actor path.
 
+Declare external third-party systems (payment gateways, shipping APIs, webhook senders) outside your bounded contexts with `external <Name>` (rendered as pink External System stickies in `choreo/viewer`). Model outbound external calls exclusively on policies via `calls <External> [via "<Outbound ACL>"]` (`CHOREO004` forbids direct `command` -> `external` calls so side-effect integration stays out of aggregate command handlers), and declare asynchronous inbound webhooks or callbacks on `public` commands with `from <External> [via "<Inbound ACL>"]`. External boundaries set `External` without a `Contract`, so replacing an external provider does not fail `choreo check -fail-on-removed-contracts`.
+
 ```text
 actor Customer
 actor SupportAgent
+external Stripe
 
 context ordering {
   aggregate Order {
@@ -342,10 +345,38 @@ context ordering {
   }
 }
 
+context payments {
+  aggregate Payment
+
+  event ChargeRequested v1 {
+    aggregate Payment
+  }
+
+  event PaymentCaptured v1 {
+    aggregate Payment
+  }
+
+  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
 scenario "happy-order" {
   flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, payments.PaymentCaptured
+    reaches ordering.OrderPlaced, payments.ChargeRequested
     publishes ordering.integration.order_placed.v1
+    calls Stripe
+  }
+
+  flow payments.HandleStripeWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
   }
 }
 ```
@@ -371,7 +402,7 @@ Small one-file sketches work fine when getting started, and `choreo` intentional
 
 ```text
 specs/
-├── actors.choreo                      # Shared external roles and partner systems
+├── actors.choreo                      # Shared external actors and third-party external systems
 ├── ordering/
 │   ├── ordering.choreo                # Context model (or split into events.choreo, commands.choreo, policies.choreo)
 │   └── scenarios/                     # Scenarios rooted in ordering commands (subfolders allowed)

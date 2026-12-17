@@ -96,13 +96,22 @@ type ContractRef struct {
 type File struct {
 	Path      string
 	Actors    []*ActorDecl
+	Externals []*ExternalDecl
 	Contexts  []*ContextDecl
 	Scenarios []*ScenarioDecl
 	Comments  []Comment
 }
 
-// ActorDecl models a top-level external role, persona, or partner integration initiating public commands.
+// ActorDecl models a top-level external human or partner role initiating public commands.
 type ActorDecl struct {
+	Name     string
+	NameSpan Span
+	Span     Span
+}
+
+// ExternalDecl declares a top-level external system (Event Storming pink sticky) called via async
+// outbound adapters or pushing inbound webhooks via ACL boundaries.
+type ExternalDecl struct {
 	Name     string
 	NameSpan Span
 	Span     Span
@@ -206,20 +215,36 @@ type EventDecl struct {
 	Frozen         bool
 }
 
+// ExternalSourceRule binds a public command to an external system and optional inbound ACL label.
+type ExternalSourceRule struct {
+	External IdentRef
+	ViaACL   string
+	Span     Span
+}
+
+// CallRule binds an automated policy rule to an outbound external system call via an optional ACL.
+type CallRule struct {
+	External IdentRef
+	ViaACL   string
+	Span     Span
+}
+
 // CommandDecl declares a command intention, its entry scope, rejections, and emitted events.
 type CommandDecl struct {
-	Actors        []IdentRef
-	Rejects       []string
-	Emits         []IdentRef
-	Context       string
-	Name          string
-	NameSpan      Span
-	Aggregate     IdentRef
-	AggregateSpan Span
-	RejectsSpan   Span
-	EmitsSpan     Span
-	Span          Span
-	Public        bool
+	Actors          []IdentRef
+	ExternalSources []ExternalSourceRule
+	SideEffects     []CallRule
+	Rejects         []string
+	Emits           []IdentRef
+	Context         string
+	Name            string
+	NameSpan        Span
+	Aggregate       IdentRef
+	AggregateSpan   Span
+	RejectsSpan     Span
+	EmitsSpan       Span
+	Span            Span
+	Public          bool
 }
 
 // PublishRule links a domain reaction to an integration contract via an outbound ACL name.
@@ -244,29 +269,36 @@ type ReactionDecl struct {
 // PolicyEventRule subscribes a policy directly to a local domain event in the same bounded context.
 type PolicyEventRule struct {
 	Dispatches     []IdentRef
+	Calls          []CallRule
 	Event          IdentRef
 	DispatchesSpan Span
+	CallsSpan      Span
 	Span           Span
 }
 
 // PolicyContractRule subscribes a policy to an external integration contract via an inbound ACL.
 type PolicyContractRule struct {
 	Dispatches     []IdentRef
+	Calls          []CallRule
 	ViaACL         string
 	Contract       ContractRef
 	DispatchesSpan Span
+	CallsSpan      Span
 	Span           Span
 }
 
-// PolicyDecl declares an automated domain reaction policy dispatching follow-up commands.
+// PolicyDecl declares an automated domain reaction policy dispatching follow-up commands
+// or calling external systems asynchronously.
 type PolicyDecl struct {
 	Dispatches     []IdentRef
+	Calls          []CallRule
 	EventRules     []PolicyEventRule
 	ContractRules  []PolicyContractRule
 	Context        string
 	Name           string
 	NameSpan       Span
 	DispatchesSpan Span
+	CallsSpan      Span
 	Span           Span
 }
 
@@ -274,12 +306,15 @@ type PolicyDecl struct {
 type ScenarioFlow struct {
 	Reaches       []QualifiedRef
 	Publishes     []ContractRef
+	Calls         []IdentRef
 	Context       string
 	Outcome       choreo.Outcome
 	Actor         IdentRef
+	External      IdentRef
 	Command       QualifiedRef
 	ReachesSpan   Span
 	PublishesSpan Span
+	CallsSpan     Span
 	Span          Span
 }
 
@@ -311,5 +346,6 @@ type Workspace struct {
 	RootDir   string
 	Files     []*File
 	Actors    []*ActorDecl
+	Externals []*ExternalDecl
 	Scenarios []*ScenarioDecl
 }

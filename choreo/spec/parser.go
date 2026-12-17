@@ -48,6 +48,10 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 			if actDecl := p.parseActor(); actDecl != nil {
 				f.Actors = append(f.Actors, actDecl)
 			}
+		case tok.kind == tokIdent && tok.lexeme == "external":
+			if extDecl := p.parseExternal(); extDecl != nil {
+				f.Externals = append(f.Externals, extDecl)
+			}
 		case tok.kind == tokIdent && tok.lexeme == "context":
 			if ctxDecl := p.parseContext(); ctxDecl != nil {
 				f.Contexts = append(f.Contexts, ctxDecl)
@@ -57,7 +61,7 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 				f.Scenarios = append(f.Scenarios, scDecl)
 			}
 		default:
-			p.errorAt(tok.span, "unexpected top-level token %q (expected actor, context, or scenario)", tok.lexeme)
+			p.errorAt(tok.span, "unexpected top-level token %q (expected actor, external, context, or scenario)", tok.lexeme)
 			p.syncTopLevel()
 		}
 		p.ensureProgress(prev)
@@ -106,7 +110,7 @@ func (p *parser) errorAt(sp Span, format string, args ...any) {
 func (p *parser) syncTopLevel() {
 	for !p.atEnd() {
 		tok := p.peek()
-		if tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "context" || tok.lexeme == "scenario") {
+		if tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "external" || tok.lexeme == "context" || tok.lexeme == "scenario") {
 			return
 		}
 		p.advance()
@@ -121,6 +125,20 @@ func (p *parser) parseActor() *ActorDecl {
 		return nil
 	}
 	return &ActorDecl{
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+}
+
+func (p *parser) parseExternal() *ExternalDecl {
+	startTok := p.advance() // "external"
+	nameTok, ok := p.expectIdent("external system name")
+	if !ok {
+		p.syncTopLevel()
+		return nil
+	}
+	return &ExternalDecl{
 		Name:     nameTok.lexeme,
 		NameSpan: nameTok.span,
 		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
@@ -712,18 +730,31 @@ func (p *parser) parseCommand(ctxName string) *CommandDecl {
 		NameSpan: nameTok.span,
 		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
 	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "public" {
-		tok := p.advance()
-		cmd.Public = true
-		cmd.Span.End = tok.span.End
-	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "by" {
-		p.advance()
-		refs := p.parseIdentList()
-		cmd.Actors = append(cmd.Actors, refs...)
-		if len(refs) > 0 {
-			cmd.Span.End = refs[len(refs)-1].Span.End
+	for p.peek().kind == tokIdent {
+		switch p.peek().lexeme {
+		case "public":
+			tok := p.advance()
+			cmd.Public = true
+			cmd.Span.End = tok.span.End
+			continue
+		case "by":
+			p.advance()
+			refs := p.parseIdentList()
+			cmd.Actors = append(cmd.Actors, refs...)
+			if len(refs) > 0 {
+				cmd.Span.End = refs[len(refs)-1].Span.End
+			}
+			continue
+		case "from":
+			p.advance()
+			srcs := p.parseExternalSourceList()
+			cmd.ExternalSources = append(cmd.ExternalSources, srcs...)
+			if len(srcs) > 0 {
+				cmd.Span.End = srcs[len(srcs)-1].Span.End
+			}
+			continue
 		}
+		break
 	}
 	if p.peek().kind != tokLBrace {
 		return cmd
@@ -778,10 +809,51 @@ func (p *parser) parseCommandProperty(cmd *CommandDecl) {
 			}
 			cmd.EmitsSpan = Span{File: p.file, Start: tok.span.Start, End: end}
 		}
+	case "calls":
+		p.advance()
+		if rule, ok := p.parseCallRule("outbound ACL name"); ok {
+			rule.Span.Start = tok.span.Start
+			cmd.SideEffects = append(cmd.SideEffects, rule)
+		}
 	default:
 		p.errorAt(tok.span, "unexpected command property %q", tok.lexeme)
 		p.advance()
 	}
+}
+
+func (p *parser) parseExternalSourceList() []ExternalSourceRule {
+	var out []ExternalSourceRule
+	for {
+		if rule, ok := p.parseCallRule("inbound ACL name"); ok {
+			out = append(out, ExternalSourceRule(rule))
+		} else {
+			break
+		}
+		if p.peek().kind != tokComma {
+			break
+		}
+		p.advance()
+	}
+	return out
+}
+
+func (p *parser) parseCallRule(aclPrompt string) (CallRule, bool) {
+	extTok, ok := p.expectIdent("external system name")
+	if !ok {
+		return CallRule{}, false
+	}
+	rule := CallRule{
+		External: IdentRef{Name: extTok.lexeme, Span: extTok.span},
+		Span:     extTok.span,
+	}
+	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+		p.advance()
+		if aclTok, aclOK := p.expectString(aclPrompt); aclOK {
+			rule.ViaACL = aclTok.literal
+			rule.Span.End = aclTok.span.End
+		}
+	}
+	return rule, true
 }
 
 func (p *parser) parseReaction(ctxName string) *ReactionDecl {
@@ -883,33 +955,46 @@ func (p *parser) parsePolicy(ctxName string) *PolicyDecl {
 			pol.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
 			return pol
 		}
-		tok := p.peek()
-		switch {
-		case tok.kind == tokIdent && tok.lexeme == "dispatches":
-			p.advance()
-			refs := p.parseIdentList()
-			pol.Dispatches = append(pol.Dispatches, refs...)
-			if pol.DispatchesSpan.Start.Line == 0 {
-				pol.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
-			}
-		case tok.kind == tokIdent && tok.lexeme == "on":
-			onTok := p.advance()
-			if p.peek().kind == tokIdent && p.peek().lexeme == "contract" {
-				if cr, ok := p.parsePolicyContractRule(onTok.span.Start); ok {
-					pol.ContractRules = append(pol.ContractRules, cr)
-				}
-			} else if er, ok := p.parsePolicyEventRule(onTok.span.Start); ok {
-				pol.EventRules = append(pol.EventRules, er)
-			}
-		default:
-			p.errorAt(tok.span, "unexpected statement %q inside policy %q", tok.lexeme, pol.Name)
-			p.advance()
-		}
+		p.parsePolicyStatement(pol)
 		p.ensureProgress(prev)
 	}
 	p.errorAt(p.peek().span, "unterminated policy %q", pol.Name)
 	pol.Span = Span{File: p.file, Start: startTok.span.Start, End: p.peek().span.End}
 	return pol
+}
+
+func (p *parser) parsePolicyStatement(pol *PolicyDecl) {
+	tok := p.peek()
+	switch {
+	case tok.kind == tokIdent && tok.lexeme == "dispatches":
+		p.advance()
+		refs := p.parseIdentList()
+		pol.Dispatches = append(pol.Dispatches, refs...)
+		if pol.DispatchesSpan.Start.Line == 0 {
+			pol.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
+		}
+	case tok.kind == tokIdent && tok.lexeme == "calls":
+		p.advance()
+		if cr, ok := p.parseCallRule("outbound ACL name"); ok {
+			cr.Span.Start = tok.span.Start
+			pol.Calls = append(pol.Calls, cr)
+			if pol.CallsSpan.Start.Line == 0 {
+				pol.CallsSpan = cr.Span
+			}
+		}
+	case tok.kind == tokIdent && tok.lexeme == "on":
+		onTok := p.advance()
+		if p.peek().kind == tokIdent && p.peek().lexeme == "contract" {
+			if cr, ok := p.parsePolicyContractRule(onTok.span.Start); ok {
+				pol.ContractRules = append(pol.ContractRules, cr)
+			}
+		} else if er, ok := p.parsePolicyEventRule(onTok.span.Start); ok {
+			pol.EventRules = append(pol.EventRules, er)
+		}
+	default:
+		p.errorAt(tok.span, "unexpected statement %q inside policy %q", tok.lexeme, pol.Name)
+		p.advance()
+	}
 }
 
 func (p *parser) parsePolicyEventRule(startPos Position) (PolicyEventRule, bool) {
@@ -921,7 +1006,14 @@ func (p *parser) parsePolicyEventRule(startPos Position) (PolicyEventRule, bool)
 	rule := PolicyEventRule{
 		Event: IdentRef{Name: evTok.lexeme, Span: evTok.span},
 	}
-	span, ok := p.parsePolicyRuleDispatches("event subscription rule", &rule.Dispatches, &rule.DispatchesSpan, startPos)
+	span, ok := p.parsePolicyRuleStatements(
+		"event subscription rule",
+		&rule.Dispatches,
+		&rule.DispatchesSpan,
+		&rule.Calls,
+		&rule.CallsSpan,
+		startPos,
+	)
 	if !ok {
 		return PolicyEventRule{}, false
 	}
@@ -948,7 +1040,14 @@ func (p *parser) parsePolicyContractRule(startPos Position) (PolicyContractRule,
 			rule.ViaACL = aclTok.literal
 		}
 	}
-	span, ok := p.parsePolicyRuleDispatches("contract subscription rule", &rule.Dispatches, &rule.DispatchesSpan, startPos)
+	span, ok := p.parsePolicyRuleStatements(
+		"contract subscription rule",
+		&rule.Dispatches,
+		&rule.DispatchesSpan,
+		&rule.Calls,
+		&rule.CallsSpan,
+		startPos,
+	)
 	if !ok {
 		return PolicyContractRule{}, false
 	}
@@ -956,7 +1055,14 @@ func (p *parser) parsePolicyContractRule(startPos Position) (PolicyContractRule,
 	return rule, true
 }
 
-func (p *parser) parsePolicyRuleDispatches(kindDesc string, dispatches *[]IdentRef, dispatchesSpan *Span, startPos Position) (Span, bool) {
+func (p *parser) parsePolicyRuleStatements(
+	kindDesc string,
+	dispatches *[]IdentRef,
+	dispatchesSpan *Span,
+	calls *[]CallRule,
+	callsSpan *Span,
+	startPos Position,
+) (Span, bool) {
 	if _, ok := p.expectKind(tokLBrace, "{"); !ok {
 		p.syncInBlock()
 		return Span{}, false
@@ -968,16 +1074,26 @@ func (p *parser) parsePolicyRuleDispatches(kindDesc string, dispatches *[]IdentR
 			endTok := p.advance()
 			return Span{File: p.file, Start: startPos, End: endTok.span.End}, true
 		}
-		if p.peek().kind == tokIdent && p.peek().lexeme == "dispatches" {
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "dispatches":
 			dispTok := p.advance()
 			refs := p.parseIdentList()
 			*dispatches = append(*dispatches, refs...)
 			if dispatchesSpan.Start.Line == 0 {
 				*dispatchesSpan = spanWithIdentList(p.file, dispTok.span, refs)
 			}
-		} else {
-			tok := p.peek()
-			p.errorAt(tok.span, "unexpected token %q in %s (expected dispatches)", tok.lexeme, kindDesc)
+		case tok.kind == tokIdent && tok.lexeme == "calls":
+			callTok := p.advance()
+			if cr, ok := p.parseCallRule("outbound ACL name"); ok {
+				cr.Span.Start = callTok.span.Start
+				*calls = append(*calls, cr)
+				if callsSpan.Start.Line == 0 {
+					*callsSpan = cr.Span
+				}
+			}
+		default:
+			p.errorAt(tok.span, "unexpected token %q in %s (expected dispatches or calls)", tok.lexeme, kindDesc)
 			p.advance()
 		}
 		p.ensureProgress(prev)
@@ -1038,12 +1154,24 @@ func (p *parser) parseScenarioFlow() *ScenarioFlow {
 		Outcome: choreo.OutcomeSucceeded,
 		Span:    Span{File: p.file, Start: startTok.span.Start, End: cmdRef.Span.End},
 	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "by" {
-		p.advance()
-		if actorTok, actorOK := p.expectIdent("actor name after 'by'"); actorOK {
-			fl.Actor = IdentRef{Name: actorTok.lexeme, Span: actorTok.span}
-			fl.Span.End = actorTok.span.End
+	for p.peek().kind == tokIdent {
+		switch p.peek().lexeme {
+		case "by":
+			p.advance()
+			if actorTok, actorOK := p.expectIdent("actor name after 'by'"); actorOK {
+				fl.Actor = IdentRef{Name: actorTok.lexeme, Span: actorTok.span}
+				fl.Span.End = actorTok.span.End
+			}
+			continue
+		case "from":
+			p.advance()
+			if extTok, extOK := p.expectIdent("external system name after 'from'"); extOK {
+				fl.External = IdentRef{Name: extTok.lexeme, Span: extTok.span}
+				fl.Span.End = extTok.span.End
+			}
+			continue
 		}
+		break
 	}
 	if p.peek().kind == tokArrow {
 		p.advance()
@@ -1101,6 +1229,13 @@ func (p *parser) parseScenarioFlowStmt(fl *ScenarioFlow) {
 				end = refs[len(refs)-1].Span.End
 			}
 			fl.PublishesSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		}
+	case tok.kind == tokIdent && tok.lexeme == "calls":
+		p.advance()
+		refs := p.parseIdentList()
+		fl.Calls = append(fl.Calls, refs...)
+		if fl.CallsSpan.Start.Line == 0 {
+			fl.CallsSpan = spanWithIdentList(p.file, tok.span, refs)
 		}
 	default:
 		p.errorAt(tok.span, "unexpected token %q in scenario flow", tok.lexeme)

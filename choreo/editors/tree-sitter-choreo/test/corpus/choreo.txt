@@ -262,3 +262,69 @@ scenario "happy-order" {
         (identifier)
         (identifier))
       (outcome))))
+
+================================================================================
+External systems, policy calls, and webhook entrypoints
+================================================================================
+
+external Stripe
+
+context payments {
+  aggregate Payment
+  event ChargeSucceeded v1
+  command CollectWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits ChargeSucceeded
+  }
+  policy GatewayPolicy {
+    on ChargeSucceeded {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "gateway-flow" {
+  flow payments.CollectWebhook from Stripe -> succeeded {
+    reaches payments.ChargeSucceeded
+    calls Stripe
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (external_declaration
+    name: (identifier))
+  (context_declaration
+    name: (identifier)
+    (aggregate_declaration
+      name: (identifier))
+    (event_declaration
+      name: (identifier)
+      (version))
+    (command_declaration
+      name: (identifier)
+      (external_source
+        external: (identifier)
+        (string))
+      (identifier)
+      (identifier))
+    (policy_declaration
+      name: (identifier)
+      (policy_event_rule
+        event: (identifier)
+        (policy_call_rule
+          external: (identifier)
+          (string)))))
+  (scenario_declaration
+    name: (string)
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      external: (identifier)
+      (outcome)
+      (qualified_identifier
+        (identifier)
+        (identifier))
+      (identifier))))

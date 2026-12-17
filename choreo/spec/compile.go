@@ -19,6 +19,47 @@ type policyEventRuleRef struct {
 	rule   PolicyEventRule
 }
 
+type compiler struct {
+	ws       *Workspace
+	idx      *specIndex
+	raw      []choreo.RawNode
+	traceSeq int
+	stepSeq  int
+}
+
+func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *CallRule) {
+	aclName := cr.ViaACL
+	if aclName == "" {
+		aclName = cr.External.Name + " Outbound ACL"
+	}
+	outID := c.nextStepID()
+	c.raw = append(c.raw,
+		choreo.RawNode{
+			ID:           outID,
+			ParentID:     polID,
+			TraceID:      traceID,
+			FlowKey:      flowKey,
+			BC:           bc,
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryOutboundACL,
+			Name:         aclName,
+			External:     cr.External.Name,
+			Mapping:      fmt.Sprintf("%s.%s -> %s", bc, polName, cr.External.Name),
+			Outcome:      choreo.OutcomeSucceeded,
+		},
+		choreo.RawNode{
+			ID:       c.nextStepID(),
+			ParentID: outID,
+			TraceID:  traceID,
+			FlowKey:  flowKey,
+			BC:       "",
+			Kind:     choreo.KindExternal,
+			Name:     cr.External.Name,
+			Outcome:  choreo.OutcomeSucceeded,
+		},
+	)
+}
+
 type specIndex struct {
 	cmds            map[string]map[string]*CommandDecl
 	projs           map[string]map[string]*ProjectionDecl
@@ -118,6 +159,18 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 			if len(ws.Scenarios) > 0 && coveredPublic[key] {
 				continue
 			}
+			if len(cmd.ExternalSources) > 1 {
+				for i := range cmd.ExternalSources {
+					fl := &ScenarioFlow{
+						Context:  bc,
+						Command:  QualifiedRef{Context: bc, Name: cmd.Name},
+						External: cmd.ExternalSources[i].External,
+						Outcome:  choreo.OutcomeSucceeded,
+					}
+					c.emitScenarioFlow("", fl)
+				}
+				continue
+			}
 			fl := &ScenarioFlow{
 				Context: bc,
 				Command: QualifiedRef{Context: bc, Name: cmd.Name},
@@ -130,14 +183,6 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 	return choreo.Canonicalize(c.raw, opts...)
 }
 
-type compiler struct {
-	ws       *Workspace
-	idx      *specIndex
-	raw      []choreo.RawNode
-	traceSeq int
-	stepSeq  int
-}
-
 func (c *compiler) nextStepID() string {
 	c.stepSeq++
 	return fmt.Sprintf("spec-step-%d", c.stepSeq)
@@ -147,19 +192,98 @@ func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow) {
 	c.traceSeq++
 	traceID := fmt.Sprintf("spec-trace-%d", c.traceSeq)
 
-	targets := make(map[string]bool, len(fl.Reaches)+len(fl.Publishes))
+	targets := make(map[string]bool, len(fl.Reaches)+len(fl.Publishes)+len(fl.Calls))
 	for i := range fl.Reaches {
 		targets["event:"+fl.Reaches[i].Context+"."+fl.Reaches[i].Name] = true
 	}
 	for _, p := range fl.Publishes {
 		targets["contract:"+p.ID] = true
 	}
+	for _, ext := range fl.Calls {
+		targets["external:"+ext.Name] = true
+	}
 
-	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, true, fl.Outcome, targets, 0)
+	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, targets, 0)
+}
+
+type commandInitiation struct {
+	parentID       string
+	singleActor    string
+	multiActors    []string
+	singleExternal string
+	multiExternals []string
+}
+
+func resolvePublicActorMeta(cmd *CommandDecl, flowActor string) (single string, multi []string) {
+	switch {
+	case flowActor != "":
+		return flowActor, nil
+	case len(cmd.Actors) == 1:
+		return cmd.Actors[0].Name, nil
+	case len(cmd.Actors) > 1:
+		names := make([]string, len(cmd.Actors))
+		for i, a := range cmd.Actors {
+			names[i] = a.Name
+		}
+		return "", choreo.NormalizeActors(names...)
+	default:
+		return "", nil
+	}
+}
+
+func (c *compiler) resolvePublicInitiation(
+	traceID, flowKey, parentID, bc, flowActor, flowExternal string,
+	cmd *CommandDecl,
+) commandInitiation {
+	init := commandInitiation{parentID: parentID}
+	init.singleActor, init.multiActors = resolvePublicActorMeta(cmd, flowActor)
+
+	extName, extACL := resolveCommandExternalOrigin(cmd, flowExternal)
+	if extName != "" && init.parentID == "" {
+		init.singleExternal = extName
+		extNodeID := c.nextStepID()
+		inACL := extACL
+		if inACL == "" {
+			inACL = extName + " Inbound ACL"
+		}
+		inID := c.nextStepID()
+		c.raw = append(c.raw,
+			choreo.RawNode{
+				ID:      extNodeID,
+				TraceID: traceID,
+				FlowKey: flowKey,
+				BC:      "",
+				Kind:    choreo.KindExternal,
+				Name:    extName,
+				Outcome: choreo.OutcomeSucceeded,
+			},
+			choreo.RawNode{
+				ID:           inID,
+				ParentID:     extNodeID,
+				TraceID:      traceID,
+				FlowKey:      flowKey,
+				BC:           bc,
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryInboundACL,
+				Name:         inACL,
+				External:     extName,
+				Mapping:      fmt.Sprintf("%s -> %s.%s", extName, bc, cmd.Name),
+				Outcome:      choreo.OutcomeSucceeded,
+			},
+		)
+		init.parentID = inID
+	} else if len(cmd.ExternalSources) > 1 {
+		names := make([]string, len(cmd.ExternalSources))
+		for i := range cmd.ExternalSources {
+			names[i] = cmd.ExternalSources[i].External.Name
+		}
+		init.multiExternals = choreo.NormalizeExternals(names...)
+	}
+	return init
 }
 
 func (c *compiler) expandCommand(
-	traceID, flowKey, parentID, bc, cmdName, flowActor string,
+	traceID, flowKey, parentID, bc, cmdName, flowActor, flowExternal string,
 	isPublic bool,
 	outcome choreo.Outcome,
 	targets map[string]bool,
@@ -173,35 +297,25 @@ func (c *compiler) expandCommand(
 		return
 	}
 
-	var singleActor string
-	var multiActors []string
+	init := commandInitiation{parentID: parentID}
 	if isPublic {
-		switch {
-		case flowActor != "":
-			singleActor = flowActor
-		case len(cmd.Actors) == 1:
-			singleActor = cmd.Actors[0].Name
-		case len(cmd.Actors) > 1:
-			names := make([]string, len(cmd.Actors))
-			for i, a := range cmd.Actors {
-				names[i] = a.Name
-			}
-			multiActors = choreo.NormalizeActors(names...)
-		}
+		init = c.resolvePublicInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
 	}
 
 	cmdID := c.nextStepID()
 	node := choreo.RawNode{
 		ID:            cmdID,
-		ParentID:      parentID,
+		ParentID:      init.parentID,
 		TraceID:       traceID,
 		FlowKey:       flowKey,
-		Actor:         singleActor,
+		Actor:         init.singleActor,
+		External:      init.singleExternal,
 		BC:            bc,
 		Kind:          choreo.KindCommand,
 		Name:          cmd.Name,
 		Outcome:       outcome,
-		Actors:        multiActors,
+		Actors:        init.multiActors,
+		Externals:     init.multiExternals,
 		PublicCommand: isPublic,
 	}
 	if outcome == choreo.OutcomeRejected && len(cmd.Rejects) > 0 {
@@ -216,6 +330,24 @@ func (c *compiler) expandCommand(
 	for _, evRef := range selectedEmits {
 		c.expandEvent(traceID, flowKey, cmdID, bc, evRef.Name, targets, depth+1)
 	}
+}
+
+func resolveCommandExternalOrigin(cmd *CommandDecl, flowExternal string) (name, viaACL string) {
+	if cmd == nil || len(cmd.ExternalSources) == 0 {
+		return flowExternal, ""
+	}
+	if flowExternal != "" {
+		for i := range cmd.ExternalSources {
+			if cmd.ExternalSources[i].External.Name == flowExternal {
+				return flowExternal, cmd.ExternalSources[i].ViaACL
+			}
+		}
+		return flowExternal, ""
+	}
+	if len(cmd.ExternalSources) == 1 && len(cmd.Actors) == 0 {
+		return cmd.ExternalSources[0].External.Name, cmd.ExternalSources[0].ViaACL
+	}
+	return "", ""
 }
 
 func (c *compiler) selectEmittedEvents(bc string, emits []IdentRef, targets map[string]bool) []IdentRef {
@@ -261,7 +393,8 @@ func (c *compiler) walkEventTargets(
 	}
 	for i := range c.idx.policyEvents[curBC][curEvent] {
 		pr := &c.idx.policyEvents[curBC][curEvent][i]
-		if c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visited, depth) {
+		if c.callsReachTarget(pr.rule.Calls, targets) ||
+			c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visited, depth) {
 			return true
 		}
 	}
@@ -292,7 +425,8 @@ func (c *compiler) publishTargetsReach(
 		}
 		subs := c.idx.subscribers[pub.Contract.ID]
 		for si := range subs {
-			if c.dispatchesReachTarget(subs[si].bc, subs[si].rule.Dispatches, targets, visited, depth) {
+			if c.callsReachTarget(subs[si].rule.Calls, targets) ||
+				c.dispatchesReachTarget(subs[si].bc, subs[si].rule.Dispatches, targets, visited, depth) {
 				return true
 			}
 		}
@@ -308,9 +442,19 @@ func (c *compiler) triggerTargetsReach(
 ) bool {
 	for _, trig := range triggers {
 		if pol, ok := c.idx.policies[curBC][trig.Name]; ok {
-			if c.dispatchesReachTarget(curBC, pol.Dispatches, targets, visited, depth) {
+			if c.callsReachTarget(pol.Calls, targets) ||
+				c.dispatchesReachTarget(curBC, pol.Dispatches, targets, visited, depth) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func (c *compiler) callsReachTarget(calls []CallRule, targets map[string]bool) bool {
+	for i := range calls {
+		if targets["external:"+calls[i].External.Name] {
+			return true
 		}
 	}
 	return false
@@ -364,7 +508,7 @@ func (c *compiler) expandEvent(
 	}
 	for i := range c.idx.policyEvents[bc][evName] {
 		pr := &c.idx.policyEvents[bc][evName][i]
-		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.Dispatches, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.Dispatches, pr.rule.Calls, targets, depth)
 	}
 }
 
@@ -425,7 +569,7 @@ func (c *compiler) expandTriggers(
 		if !ok {
 			continue
 		}
-		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, pol.Dispatches, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, pol.Dispatches, pol.Calls, targets, depth)
 	}
 }
 
@@ -433,6 +577,7 @@ func (c *compiler) expandPolicyNode(
 	traceID, flowKey, parentID, bc string,
 	pol *PolicyDecl,
 	dispatches []IdentRef,
+	calls []CallRule,
 	targets map[string]bool,
 	depth int,
 ) {
@@ -447,8 +592,11 @@ func (c *compiler) expandPolicyNode(
 		Name:     pol.Name,
 		Outcome:  choreo.OutcomeSucceeded,
 	})
+	for i := range calls {
+		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
+	}
 	for _, disp := range dispatches {
-		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", false, choreo.OutcomeSucceeded, targets, depth+1)
+		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, targets, depth+1)
 	}
 }
 
@@ -519,7 +667,7 @@ func (c *compiler) expandPublish(
 			Outcome:      choreo.OutcomeSucceeded,
 		})
 
-		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.Dispatches, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.Dispatches, sub.rule.Calls, targets, depth)
 	}
 }
 

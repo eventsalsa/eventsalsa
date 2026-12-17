@@ -373,6 +373,8 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 		return completeAggregates(ws, curCtx)
 	case hasLineKeyword(prefix, "by"):
 		return completeActors(ws)
+	case hasLineKeyword(prefix, "from"), hasLineKeyword(prefix, "calls"):
+		return completeExternals(ws)
 	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "), hasLineKeyword(prefix, "reaches"):
 		return completeEvents(ws, curCtx, inScenario || hasLineKeyword(prefix, "reaches"))
 	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "flow "):
@@ -498,17 +500,36 @@ func completeActors(ws *spec.Workspace) []CompletionItem {
 	if ws == nil {
 		return nil
 	}
-	seen := make(map[string]bool, len(ws.Actors))
-	items := make([]CompletionItem, 0, len(ws.Actors))
-	for _, act := range ws.Actors {
-		if seen[act.Name] {
+	names := make([]string, len(ws.Actors))
+	for i, act := range ws.Actors {
+		names[i] = act.Name
+	}
+	return completeUniqueNamed(names, "actor", compKindClass)
+}
+
+func completeExternals(ws *spec.Workspace) []CompletionItem {
+	if ws == nil {
+		return nil
+	}
+	names := make([]string, len(ws.Externals))
+	for i, ext := range ws.Externals {
+		names[i] = ext.Name
+	}
+	return completeUniqueNamed(names, "external", compKindInterface)
+}
+
+func completeUniqueNamed(names []string, detail string, kind int) []CompletionItem {
+	seen := make(map[string]bool, len(names))
+	items := make([]CompletionItem, 0, len(names))
+	for _, name := range names {
+		if name == "" || seen[name] {
 			continue
 		}
-		seen[act.Name] = true
+		seen[name] = true
 		items = append(items, CompletionItem{
-			Label:  act.Name,
-			Detail: "actor",
-			Kind:   compKindClass,
+			Label:  name,
+			Detail: detail,
+			Kind:   kind,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
@@ -534,9 +555,9 @@ func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 
 func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
-		"actor", "context", "aggregate", "projection",
+		"actor", "external", "context", "aggregate", "projection",
 		"contract", "event", "command", "on", "policy", "scenario", "flow",
-		"public", "by", "frozen", "deprecated", "upcasts", "snapshot", "every",
+		"public", "by", "from", "calls", "frozen", "deprecated", "upcasts", "snapshot", "every",
 		"partition", "table", "delivery", "inline", "async",
 		"operation", "name", "rejects", "emits", "projects", "publishes",
 		"triggers", "dispatches", "via", "reaches", "succeeded", "rejected", "fields",

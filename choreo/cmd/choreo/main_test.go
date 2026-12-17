@@ -160,6 +160,149 @@ scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.Orde
 	}
 }
 
+func TestCLI_ExternalSystemsCompileVerifyDiffRenderE2E(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specDir := filepath.Join(tmp, "specs")
+	if err := os.MkdirAll(specDir, 0o750); err != nil {
+		t.Fatalf("mkdir specs: %v", err)
+	}
+	specSrc := `actor Customer
+external Stripe
+
+context payments {
+  aggregate Payment
+
+  event ChargeRequested v1 {
+    aggregate Payment
+  }
+
+  event PaymentCaptured v1 {
+    aggregate Payment
+  }
+
+  command RequestCharge public by Customer {
+    aggregate Payment
+    emits ChargeRequested
+  }
+
+  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "card-flow" {
+  flow payments.RequestCharge by Customer -> succeeded {
+    reaches payments.ChargeRequested
+    calls Stripe
+  }
+  flow payments.HandleStripeWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+	specPath := filepath.Join(specDir, "payments.choreo")
+	if err := os.WriteFile(specPath, []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"fmt", "-check", specPath}, &out); err != nil {
+		t.Fatalf("fmt -check: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"lint", "-strict", specDir}, &out); err != nil {
+		t.Fatalf("lint -strict: %v\n%s", err, out.String())
+	}
+
+	rawDir := filepath.Join(tmp, "raw")
+	rec := choreo.NewRecorder()
+	pay := rec.BoundedContext("payments")
+	ext := rec.BoundedContext("")
+
+	// Flow 1: Customer -> RequestCharge -> ChargeRequested -> ChargePolicy -> Outbound ACL -> Stripe
+	cCtx := choreo.WithFlowKey(t.Context(), "card-flow")
+	err := pay.RunInStep(cCtx, &choreo.Step{
+		Kind:          choreo.KindCommand,
+		Name:          "RequestCharge",
+		Actor:         "Customer",
+		PublicCommand: true,
+	}, func(ctx context.Context) error {
+		eCtx, _ := pay.RecordStepCtx(ctx, &choreo.Step{Kind: choreo.KindEvent, Name: "ChargeRequested"})
+		pCtx, _ := pay.RecordStepCtx(eCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "ChargePolicy"})
+		aCtx, _ := pay.RecordStepCtx(pCtx, &choreo.Step{
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryOutboundACL,
+			Name:         "Stripe Charge ACL",
+			External:     "Stripe",
+		})
+		return ext.RunInStep(aCtx, &choreo.Step{Kind: choreo.KindExternal, Name: "Stripe"}, func(context.Context) error {
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatalf("record flow 1: %v", err)
+	}
+
+	// Flow 2: Stripe -> Inbound ACL -> HandleStripeWebhook -> PaymentCaptured
+	wCtx := choreo.WithFlowKey(t.Context(), "card-flow")
+	extCtx, _ := ext.RecordStepCtx(wCtx, &choreo.Step{Kind: choreo.KindExternal, Name: "Stripe"})
+	inCtx, _ := pay.RecordStepCtx(extCtx, &choreo.Step{
+		Kind:         choreo.KindBoundary,
+		BoundaryRole: choreo.BoundaryInboundACL,
+		Name:         "Stripe Webhook ACL",
+		External:     "Stripe",
+	})
+	cmdCtx, _ := pay.RecordStepCtx(inCtx, &choreo.Step{
+		Kind:          choreo.KindCommand,
+		Name:          "HandleStripeWebhook",
+		External:      "Stripe",
+		PublicCommand: true,
+	})
+	_, _ = pay.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "PaymentCaptured"})
+
+	if flushErr := rec.FlushRaw(rawDir); flushErr != nil {
+		t.Fatalf("FlushRaw: %v", flushErr)
+	}
+
+	tracePath := filepath.Join(tmp, "trace.json")
+	out.Reset()
+	if err := run([]string{"compile", "-raw-dir", rawDir, "-output", tracePath}, &out); err != nil {
+		t.Fatalf("compile: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"verify", "-spec", specDir, "-trace", tracePath}, &out); err != nil {
+		t.Fatalf("verify: %v\n%s", err, out.String())
+	}
+
+	diffJSON := filepath.Join(tmp, "diff.json")
+	htmlOut := filepath.Join(tmp, "map.html")
+	out.Reset()
+	if err := run([]string{"diff", "-base", specDir, "-head", tracePath, "-json-out", diffJSON}, &out); err != nil {
+		t.Fatalf("diff: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"check", "-diff", diffJSON, "-fail-on-removed-contracts"}, &out); err != nil {
+		t.Fatalf("check: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"render", "-input", tracePath, "-output", htmlOut, "-bundle-assets=true"}, &out); err != nil {
+		t.Fatalf("render: %v\n%s", err, out.String())
+	}
+	rendered, readErr := os.ReadFile(htmlOut)
+	if readErr != nil || !strings.Contains(string(rendered), `data-legend-kind="external"`) {
+		t.Fatalf("rendered HTML missing external legend/data")
+	}
+}
+
 func TestCLI_LSPInitializeShutdownExit(t *testing.T) {
 	t.Parallel()
 

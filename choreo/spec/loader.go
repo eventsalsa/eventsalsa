@@ -214,6 +214,7 @@ func MergeFiles(rootDir string, files ...*File) *Workspace {
 			continue
 		}
 		ws.Actors = append(ws.Actors, f.Actors...)
+		ws.Externals = append(ws.Externals, f.Externals...)
 		for _, ctx := range f.Contexts {
 			mc, exists := ws.Contexts[ctx.Name]
 			if !exists {

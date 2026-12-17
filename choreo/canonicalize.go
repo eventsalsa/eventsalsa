@@ -181,6 +181,7 @@ type retryGroupKey struct {
 	kind     NodeKind
 	name     string
 	contract string
+	external string
 }
 
 func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
@@ -208,6 +209,7 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 			kind:     n.Kind,
 			name:     n.Name,
 			contract: n.Contract,
+			external: n.External,
 		}
 		grouped[key] = append(grouped[key], n)
 	}
@@ -397,6 +399,8 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 	sb.WriteByte('|')
 	sb.WriteString(strings.TrimSpace(fn.raw.Actor))
 	sb.WriteByte('|')
+	sb.WriteString(strings.TrimSpace(fn.raw.External))
+	sb.WriteByte('|')
 	sb.WriteString(string(fn.raw.Outcome))
 	sb.WriteByte('|')
 	sb.WriteString(fn.raw.Mapping)
@@ -520,6 +524,7 @@ func materializeNode(
 		TraceID:       traceAlias,
 		FlowKey:       raw.FlowKey,
 		Actor:         strings.TrimSpace(raw.Actor),
+		External:      strings.TrimSpace(raw.External),
 		BC:            raw.BC,
 		Kind:          raw.Kind,
 		Name:          raw.Name,
@@ -533,6 +538,7 @@ func materializeNode(
 		Outcome:       resolveNodeOutcome(raw),
 		Error:         raw.Error,
 		Actors:        NormalizeActors(raw.Actors...),
+		Externals:     NormalizeExternals(raw.Externals...),
 		PublicCommand: isPublic,
 	}
 }
@@ -598,6 +604,7 @@ func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow
 		AnchorNodeID: anchor.ID,
 		FlowKey:      flowKey,
 		Actor:        anchor.Actor,
+		External:     anchor.External,
 		BC:           anchor.BC,
 		Kind:         anchor.Kind,
 		Name:         anchor.Name,
@@ -617,7 +624,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 		if roots[i].node.Kind == KindCommand && roots[i].node.PublicCommand {
 			return &roots[i].node
 		}
-		if roots[i].node.Kind == KindBoundary {
+		if roots[i].node.Kind == KindBoundary || roots[i].node.Kind == KindExternal {
 			queue = append(queue, &roots[i])
 		}
 	}
@@ -630,7 +637,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 			if child.node.Kind == KindCommand && child.node.PublicCommand {
 				return &child.node
 			}
-			if child.node.Kind == KindBoundary {
+			if child.node.Kind == KindBoundary || child.node.Kind == KindExternal {
 				queue = append(queue, child)
 			}
 		}
@@ -648,10 +655,10 @@ func findPreDomainRejection(roots []walkedNode) *Node {
 		curr := queue[0]
 		queue = queue[1:]
 		if curr.node.Outcome == OutcomeRejected &&
-			(curr.node.Kind == KindBoundary || curr.node.PublicCommand) {
+			(curr.node.Kind == KindBoundary || curr.node.Kind == KindExternal || curr.node.PublicCommand) {
 			return &curr.node
 		}
-		if curr.node.Kind == KindBoundary {
+		if curr.node.Kind == KindBoundary || curr.node.Kind == KindExternal {
 			for i := range curr.children {
 				queue = append(queue, &curr.children[i])
 			}
@@ -661,12 +668,16 @@ func findPreDomainRejection(roots []walkedNode) *Node {
 }
 
 func nodeSegment(n *RawNode) string {
+	boundaryTarget := n.Contract
+	if boundaryTarget == "" && n.External != "" {
+		boundaryTarget = "ext:" + n.External
+	}
 	return strings.Join([]string{
 		escapeSegmentField(n.BC),
 		escapeSegmentField(string(n.Kind)),
 		escapeSegmentField(n.Name),
 		escapeSegmentField(n.FlowKey),
-		escapeSegmentField(n.Contract),
+		escapeSegmentField(boundaryTarget),
 	}, ":")
 }
 

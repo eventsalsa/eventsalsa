@@ -1066,3 +1066,129 @@ context ordering {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_ExternalSystemsNavigationHoverAndCompletions(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "external.choreo")
+	src := `external Stripe
+
+context payments {
+  aggregate Payment
+  event ChargeRequested v1
+  event PaymentCaptured v1
+  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
+    aggregate Payment
+    emits PaymentCaptured
+  }
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+  // from 
+  // calls 
+}
+
+scenario "webhook" {
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+    calls Stripe
+  }
+}
+`
+	if err := os.WriteFile(specPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	_ = client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	client.notify("initialized", map[string]any{})
+
+	uri := lsp.URIForPath(specPath)
+
+	// Definition on `calls Stripe` line 13 (`      calls Stripe via "Stripe Charge ACL"`).
+	defResp := client.call(2, "textDocument/definition", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 12, Character: 14},
+	})
+	var locs []lsp.Location
+	if err := json.Unmarshal(defResp.Result, &locs); err != nil {
+		t.Fatalf("unmarshal definition: %v", err)
+	}
+	if len(locs) != 1 || locs[0].Range.Start.Line != 0 {
+		t.Fatalf("expected definition pointing to line 0 external Stripe, got %+v", locs)
+	}
+
+	// Hover on `Stripe` line 0 shows Called by and Triggers summaries.
+	hovResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 0, Character: 11},
+	})
+	var hv lsp.Hover
+	if err := json.Unmarshal(hovResp.Result, &hv); err != nil {
+		t.Fatalf("unmarshal hover: %v", err)
+	}
+	if !strings.Contains(hv.Contents.Value, "Called by: payments.ChargePolicy") ||
+		!strings.Contains(hv.Contents.Value, "Triggers: payments.HandleWebhook") {
+		t.Fatalf("unexpected external hover:\n%s", hv.Contents.Value)
+	}
+
+	// References include declaration + command from + policy calls + scenario from/calls.
+	refResp := client.call(4, "textDocument/references", lsp.ReferenceParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 0, Character: 11},
+		Context:      lsp.ReferenceContext{IncludeDeclaration: true},
+	})
+	var refs []lsp.Location
+	if err := json.Unmarshal(refResp.Result, &refs); err != nil {
+		t.Fatalf("unmarshal references: %v", err)
+	}
+	if len(refs) < 4 {
+		t.Fatalf("expected >=4 references across external decl, webhook, calls, and scenario, got %+v", refs)
+	}
+
+	// Completion after `from ` and `calls ` includes Stripe.
+	for id, line := range map[int]int{5: 15, 6: 16} {
+		compResp := client.call(id, "textDocument/completion", lsp.CompletionParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+			Position:     lsp.Position{Line: line, Character: 10},
+		})
+		var cl lsp.CompletionList
+		if err := json.Unmarshal(compResp.Result, &cl); err != nil {
+			t.Fatalf("unmarshal completion: %v", err)
+		}
+		var found bool
+		for _, it := range cl.Items {
+			if it.Label == "Stripe" && it.Detail == "external" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing Stripe external completion on line %d: %+v", line, cl.Items)
+		}
+	}
+
+	_ = client.call(7, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}

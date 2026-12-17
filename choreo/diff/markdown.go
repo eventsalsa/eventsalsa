@@ -87,9 +87,9 @@ func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) {
 		}
 		switch n.Status {
 		case StatusAdded:
-			lines = append(lines, fmt.Sprintf("- **Added** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, n.Mapping)))
+			lines = append(lines, fmt.Sprintf("- **Added** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))))
 		case StatusRemoved:
-			lines = append(lines, fmt.Sprintf("- **Removed** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, n.Mapping)))
+			lines = append(lines, fmt.Sprintf("- **Removed** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))))
 		case StatusChanged:
 			fieldDiffs := make([]string, 0, len(n.ChangedFields))
 			for _, c := range n.ChangedFields {

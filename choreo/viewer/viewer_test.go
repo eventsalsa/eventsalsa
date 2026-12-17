@@ -343,3 +343,40 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 		t.Fatal("viewer HTML must not contain removed replaySafe property")
 	}
 }
+
+func TestRenderExternalSystems_PinkStickiesAndFlowPills(t *testing.T) {
+	t.Parallel()
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "ext-in", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "Stripe"},
+		{ID: "acl-in", ParentID: "ext-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe"},
+		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t1", FlowKey: "webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook", PublicCommand: true},
+		{ID: "evt-in", ParentID: "cmd-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured"},
+		{ID: "pol-in", ParentID: "evt-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindPolicy, Name: "NotifyPolicy"},
+		{ID: "acl-out", ParentID: "pol-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid Email ACL", External: "SendGrid"},
+		{ID: "ext-out", ParentID: "acl-out", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "SendGrid"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+
+	rendered, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	html := string(rendered)
+	for _, want := range []string{
+		`data-legend-kind="external"`,
+		`#ff85b3`,
+		`node[visualKind = "projection"], node[visualKind = "external"]`,
+		`External System`,
+		`.external-pill`,
+		`"kind":"external"`,
+		`"name":"Stripe"`,
+		`"name":"SendGrid"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("viewer HTML missing external system marker %q", want)
+		}
+	}
+}

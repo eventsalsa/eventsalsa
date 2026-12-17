@@ -71,10 +71,13 @@ func verifyLiveNodes(
 	liveByID map[string]*choreo.Node,
 	hasIncoming, seenNodes, seenContracts map[string]bool,
 ) []Mismatch {
-	var mismatches []Mismatch
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
 		liveByID[n.ID] = n
+	}
+	var mismatches []Mismatch
+	for i := range live.Nodes {
+		n := &live.Nodes[i]
 		key, ok := model.matchLiveNode(n, hasIncoming)
 		if !ok {
 			mismatches = append(mismatches, Mismatch{
@@ -87,12 +90,12 @@ func verifyLiveNodes(
 		}
 		seenNodes[key] = true
 		if n.Kind == choreo.KindCommand && n.PublicCommand {
-			if mm := checkCommandActors(model.cmds[key], n); mm != nil {
+			if mm := checkCommandInitiators(model.cmds[key], n, liveByID); mm != nil {
 				mismatches = append(mismatches, *mm)
 			}
 		}
-		if n.Kind == choreo.KindBoundary && n.Contract != "" {
-			seenContracts[boundaryKey(n.BC, n.BoundaryRole, n.Contract)] = true
+		if n.Kind == choreo.KindBoundary && boundaryTarget(n) != "" {
+			seenContracts[boundaryKey(n.BC, n.BoundaryRole, n.Contract, n.External)] = true
 		}
 		if n.Kind == choreo.KindEvent {
 			if mm := checkEventVersion(ws, n); mm != nil {
@@ -146,6 +149,8 @@ type verifyModel struct {
 	cmds           map[string]*CommandDecl
 	dispatchedCmds map[string]bool
 	activeEvents   map[string]bool
+	externals      map[string]bool
+	seenExpExt     map[string]bool
 	projs          map[string]*ProjectionDecl
 	policies       map[string]*PolicyDecl
 	outboundACLs   map[string]bool
@@ -175,12 +180,17 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		cmds:           make(map[string]*CommandDecl),
 		dispatchedCmds: make(map[string]bool),
 		activeEvents:   make(map[string]bool),
+		externals:      make(map[string]bool, len(ws.Externals)),
+		seenExpExt:     make(map[string]bool),
 		projs:          make(map[string]*ProjectionDecl),
 		policies:       make(map[string]*PolicyDecl),
 		outboundACLs:   make(map[string]bool),
 		pubContracts:   make(map[string]bool),
 		inboundACLs:    make(map[string]bool),
 		allowedEdges:   make(map[string]bool),
+	}
+	for _, ext := range ws.Externals {
+		m.externals[ext.Name] = true
 	}
 
 	for bc, mc := range ws.Contexts {
@@ -197,6 +207,21 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		for _, evRef := range cmd.Emits {
 			ek := m.ensureActiveEvent(bc, evRef.Name)
 			m.addEdge(k, ek)
+		}
+		for i := range cmd.ExternalSources {
+			extName := cmd.ExternalSources[i].External.Name
+			ek := m.ensureExpectedExternal(extName)
+			inK := boundaryKey(bc, choreo.BoundaryInboundACL, "", extName)
+			if !m.inboundACLs[inK] {
+				m.inboundACLs[inK] = true
+				m.expectedCons = append(m.expectedCons, expectedContract{
+					key:     inK,
+					bc:      bc,
+					element: "inbound-external-acl " + extName,
+				})
+			}
+			m.addEdge(ek, inK)
+			m.addEdge(inK, k)
 		}
 	}
 
@@ -220,15 +245,17 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 		m.policies[pk] = pol
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "policy " + pol.Name})
 		m.addPolicyDispatches(bc, pk, pol.Dispatches)
+		m.addPolicyCalls(bc, pk, pol.Calls)
 		for eri := range pol.EventRules {
 			er := &pol.EventRules[eri]
 			ek := m.ensureActiveEvent(bc, er.Event.Name)
 			m.addEdge(ek, pk)
 			m.addPolicyDispatches(bc, pk, er.Dispatches)
+			m.addPolicyCalls(bc, pk, er.Calls)
 		}
 		for cri := range pol.ContractRules {
 			cr := &pol.ContractRules[cri]
-			inK := boundaryKey(bc, choreo.BoundaryInboundACL, cr.Contract.ID)
+			inK := boundaryKey(bc, choreo.BoundaryInboundACL, cr.Contract.ID, "")
 			m.inboundACLs[inK] = true
 			m.expectedCons = append(m.expectedCons, expectedContract{
 				key:     inK,
@@ -236,13 +263,42 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 				element: "inbound-acl " + cr.Contract.ID,
 			})
 			if ct, ok := idx.contracts[cr.Contract.ID]; ok {
-				ieK := boundaryKey(ct.Context, choreo.BoundaryIntegrationEvent, cr.Contract.ID)
+				ieK := boundaryKey(ct.Context, choreo.BoundaryIntegrationEvent, cr.Contract.ID, "")
 				m.addEdge(ieK, inK)
 			}
 			m.addEdge(inK, pk)
 			m.addPolicyDispatches(bc, pk, cr.Dispatches)
+			m.addPolicyCalls(bc, pk, cr.Calls)
 		}
 	}
+}
+
+func (m *verifyModel) addPolicyCalls(bc, pk string, calls []CallRule) {
+	for i := range calls {
+		extName := calls[i].External.Name
+		ek := m.ensureExpectedExternal(extName)
+		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, "", extName)
+		if !m.outboundACLs[outK] {
+			m.outboundACLs[outK] = true
+			m.expectedCons = append(m.expectedCons, expectedContract{
+				key:     outK,
+				bc:      bc,
+				element: "outbound-external-acl " + extName,
+			})
+		}
+		m.addEdge(pk, outK)
+		m.addEdge(outK, ek)
+	}
+}
+
+func (m *verifyModel) ensureExpectedExternal(name string) string {
+	ek := extKey(name)
+	if !m.seenExpExt[ek] {
+		m.seenExpExt[ek] = true
+		m.externals[name] = true
+		m.expectedKeys = append(m.expectedKeys, expectedNode{key: ek, element: "external " + name})
+	}
+	return ek
 }
 
 func (m *verifyModel) addPolicyDispatches(bc, pk string, dispatches []IdentRef) {
@@ -278,8 +334,8 @@ func (m *verifyModel) ensureActiveEvent(bc, evName string) string {
 func (m *verifyModel) addPublishExpectations(bc, sourceKey string, publishes []PublishRule) {
 	for pi := range publishes {
 		pub := &publishes[pi]
-		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID)
-		ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID)
+		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID, "")
+		ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID, "")
 		m.outboundACLs[outK] = true
 		m.pubContracts[ieK] = true
 		m.expectedCons = append(m.expectedCons,
@@ -312,6 +368,11 @@ func (m *verifyModel) matchLiveNode(n *choreo.Node, hasIncoming map[string]bool)
 		return k, ok
 	case choreo.KindProjection:
 		return m.matchProjectionNode(n)
+	case choreo.KindExternal:
+		if !m.externals[n.Name] {
+			return "", false
+		}
+		return extKey(n.Name), true
 	case choreo.KindBoundary:
 		return m.matchBoundaryNode(n)
 	default:
@@ -353,7 +414,7 @@ func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
 }
 
 func (m *verifyModel) matchBoundaryNode(n *choreo.Node) (string, bool) {
-	k := boundaryKey(n.BC, n.BoundaryRole, n.Contract)
+	k := boundaryKey(n.BC, n.BoundaryRole, n.Contract, n.External)
 	switch n.BoundaryRole {
 	case choreo.BoundaryOutboundACL:
 		return k, m.outboundACLs[k]
@@ -524,7 +585,20 @@ func checkScenarioFlow(
 	if actorMM != nil {
 		return []Mismatch{*actorMM}
 	}
+	matchingTraces, extMM := filterScenarioExternalTraces(flowKey, fl, matchingTraces, nodesByTrace)
+	if extMM != nil {
+		return []Mismatch{*extMM}
+	}
 
+	return checkScenarioFlowExpectations(flowKey, fl, matchingTraces, nodesByTrace)
+}
+
+func checkScenarioFlowExpectations(
+	flowKey string,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) []Mismatch {
 	var out []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
@@ -546,7 +620,31 @@ func checkScenarioFlow(
 			})
 		}
 	}
+	for _, reqExt := range fl.Calls {
+		if !traceGroupHasExternal(matchingTraces, nodesByTrace, reqExt.Name) {
+			out = append(out, Mismatch{
+				Kind:    "scenario-mismatch",
+				Element: fmt.Sprintf("scenario %q calls %s", flowKey, reqExt.Name),
+				Detail:  "required external system call missing from scenario trace",
+			})
+		}
+	}
 	return out
+}
+
+func traceGroupHasExternal(
+	flows []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+	extName string,
+) bool {
+	for i := range flows {
+		for _, n := range nodesByTrace[flows[i].TraceID] {
+			if n.Kind == choreo.KindExternal && n.Name == extName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func traceGroupHasEvent(
@@ -581,37 +679,82 @@ func traceGroupHasContract(
 	return false
 }
 
-func checkCommandActors(cmd *CommandDecl, n *choreo.Node) *Mismatch {
-	if cmd == nil || len(cmd.Actors) == 0 {
+func checkCommandInitiators(cmd *CommandDecl, n *choreo.Node, liveByID map[string]*choreo.Node) *Mismatch {
+	if cmd == nil || (len(cmd.Actors) == 0 && len(cmd.ExternalSources) == 0) {
 		return nil
 	}
-	allowed := make(map[string]bool, len(cmd.Actors))
-	allowedNames := make([]string, 0, len(cmd.Actors))
-	for _, a := range cmd.Actors {
-		allowed[a.Name] = true
-		allowedNames = append(allowedNames, a.Name)
-	}
 	liveActors := n.EffectiveActors()
-	if len(liveActors) == 0 {
+	liveExternals := effectiveCommandExternals(n, liveByID)
+
+	if len(cmd.Actors) > 0 && (len(liveActors) > 0 || len(cmd.ExternalSources) == 0) {
+		allowed := make(map[string]bool, len(cmd.Actors))
+		allowedNames := make([]string, 0, len(cmd.Actors))
+		for _, a := range cmd.Actors {
+			allowed[a.Name] = true
+			allowedNames = append(allowedNames, a.Name)
+		}
+		if mm := validateInitiatorList("actor-mismatch", "initiating actor", n, liveActors, allowed, allowedNames); mm != nil {
+			return mm
+		}
+	}
+	if len(cmd.ExternalSources) > 0 && (len(liveExternals) > 0 || len(cmd.Actors) == 0) {
+		allowed := make(map[string]bool, len(cmd.ExternalSources))
+		allowedNames := make([]string, 0, len(cmd.ExternalSources))
+		for i := range cmd.ExternalSources {
+			name := cmd.ExternalSources[i].External.Name
+			allowed[name] = true
+			allowedNames = append(allowedNames, name)
+		}
+		if mm := validateInitiatorList("external-mismatch", "initiating external system", n, liveExternals, allowed, allowedNames); mm != nil {
+			return mm
+		}
+	}
+	return nil
+}
+
+func effectiveCommandExternals(n *choreo.Node, liveByID map[string]*choreo.Node) []string {
+	out := n.EffectiveExternals()
+	if len(out) > 0 || n.ParentID == "" {
+		return out
+	}
+	if parent, ok := liveByID[n.ParentID]; ok {
+		switch {
+		case parent.Kind == choreo.KindBoundary && parent.BoundaryRole == choreo.BoundaryInboundACL && parent.External != "":
+			return choreo.NormalizeExternals(parent.External)
+		case parent.Kind == choreo.KindExternal && parent.Name != "":
+			return choreo.NormalizeExternals(parent.Name)
+		}
+	}
+	return nil
+}
+
+func validateInitiatorList(
+	mismatchKind, roleLabel string,
+	n *choreo.Node,
+	live []string,
+	allowed map[string]bool,
+	allowedNames []string,
+) *Mismatch {
+	if len(live) == 0 {
 		return &Mismatch{
-			Kind:    "actor-mismatch",
+			Kind:    mismatchKind,
 			BC:      n.BC,
 			Element: formatNodeElement(n),
 			Detail: fmt.Sprintf(
-				"public command %s.%s requires an initiating actor (declared: %s), but live trace recorded none",
-				n.BC, n.Name, strings.Join(allowedNames, ", "),
+				"public command %s.%s requires an %s (declared: %s), but live trace recorded none",
+				n.BC, n.Name, roleLabel, strings.Join(allowedNames, ", "),
 			),
 		}
 	}
-	for _, act := range liveActors {
-		if !allowed[act] {
+	for _, item := range live {
+		if !allowed[item] {
 			return &Mismatch{
-				Kind:    "actor-mismatch",
+				Kind:    mismatchKind,
 				BC:      n.BC,
 				Element: formatNodeElement(n),
 				Detail: fmt.Sprintf(
-					"public command %s.%s executed under undeclared actor %q (declared: %s)",
-					n.BC, n.Name, act, strings.Join(allowedNames, ", "),
+					"public command %s.%s executed under undeclared %s %q (declared: %s)",
+					n.BC, n.Name, roleLabel, item, strings.Join(allowedNames, ", "),
 				),
 			}
 		}
@@ -661,6 +804,55 @@ func traceFlowHasActor(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, 
 	return false
 }
 
+func filterScenarioExternalTraces(
+	flowKey string,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) ([]choreo.Flow, *Mismatch) {
+	if fl.External.Name == "" {
+		return matchingTraces, nil
+	}
+	var matched []choreo.Flow
+	for i := range matchingTraces {
+		if traceFlowHasExternal(&matchingTraces[i], nodesByTrace, fl.External.Name) {
+			matched = append(matched, matchingTraces[i])
+		}
+	}
+	if len(matched) == 0 {
+		return nil, &Mismatch{
+			Kind:    "scenario-mismatch",
+			BC:      fl.Context,
+			Element: fmt.Sprintf("scenario %q flow %s.%s from %s", flowKey, fl.Context, fl.Command.Name, fl.External.Name),
+			Detail:  fmt.Sprintf("expected scenario execution initiated from external system %q", fl.External.Name),
+		}
+	}
+	return matched, nil
+}
+
+func traceFlowHasExternal(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, extName string) bool {
+	if fl.External == extName {
+		return true
+	}
+	for _, n := range nodesByTrace[fl.TraceID] {
+		if n.ID == fl.AnchorNodeID || (n.Kind == choreo.KindCommand && n.PublicCommand) {
+			for _, ext := range n.EffectiveExternals() {
+				if ext == extName {
+					return true
+				}
+			}
+		}
+		if n.Kind == choreo.KindExternal && n.Name == extName {
+			for _, other := range nodesByTrace[fl.TraceID] {
+				if other.ParentID == n.ID && other.Kind == choreo.KindBoundary && other.BoundaryRole == choreo.BoundaryInboundACL {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func cmdKey(bc, name string) string {
 	return fmt.Sprintf("cmd:%s:%s", bc, name)
 }
@@ -677,13 +869,31 @@ func policyKey(bc, name string) string {
 	return fmt.Sprintf("pol:%s:%s", bc, name)
 }
 
-func boundaryKey(bc string, role choreo.BoundaryRole, contract string) string {
-	return fmt.Sprintf("bnd:%s:%s:%s", bc, role, contract)
+func extKey(name string) string {
+	return fmt.Sprintf("ext:%s", name)
+}
+
+func boundaryKey(bc string, role choreo.BoundaryRole, contract, external string) string {
+	return fmt.Sprintf("bnd:%s:%s:%s", bc, role, boundaryTargetValue(contract, external))
+}
+
+func boundaryTargetValue(contract, external string) string {
+	if strings.TrimSpace(contract) != "" {
+		return contract
+	}
+	if strings.TrimSpace(external) != "" {
+		return "ext:" + external
+	}
+	return ""
+}
+
+func boundaryTarget(n *choreo.Node) string {
+	return boundaryTargetValue(n.Contract, n.External)
 }
 
 func formatNodeElement(n *choreo.Node) string {
-	if n.Contract != "" {
-		return fmt.Sprintf("%s:%s(%s)", n.BC, n.Name, n.Contract)
+	if t := boundaryTarget(n); t != "" {
+		return fmt.Sprintf("%s:%s(%s)", n.BC, n.Name, t)
 	}
 	return fmt.Sprintf("%s:%s:%s", n.BC, n.Kind, n.Name)
 }
