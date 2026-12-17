@@ -8,7 +8,7 @@ AI coding assistants work far better when a codebase gives them concrete archite
 `eventsalsa.dev/kit` gives both human teams and AI agents a **three-layer architecture kit** for Go services—paired with `go-arch-lint` Clean Architecture enforcement and a pure-stdlib AST domain event schema checker (`eventsalsa check-events`) in local tests and CI:
 
 - **Universal `.agents` + `AGENTS.md` Base (`eventsalsa init`):** Installs Clean Architecture and tactical CQRS rules in **`AGENTS.md`** plus the unified core skill (`eventsalsa-ddd`) in **`.agents/skills/`** for modern coding agents (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.). Pass `-targets claude` when you also need Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`).
-- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 15 focused skills (`factory`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `oracle`, `storming`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
+- **Opt-in `-addons`:** Enable only the component and ecosystem guides your service actually uses—across 15 focused skills (`spec-workflow`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `oracle`, `storming`, `fx`, `proto-buf`, `pr-workflows`, `openapi-ogen`, `testcontainers`, `go-arch-lint`, `github-ci`)—without bloating AI context windows.
 - **Single-flag `-packs`:** Bootstrap the opinionated full-stack setup in one command (`-packs recommended`, bundling Event Sourcing, PostgreSQL, Consumer, Watermill, Protobuf, `go-arch-lint`, CI, multi-stage workflow, and independent Oracle verification), optionally layering standalone `-addons` on top.
 - **Boundary & event gates (`go-arch-lint check` & `eventsalsa check-events`):** Enforce per-context Clean Architecture import boundaries via `.go-arch-lint.yml`, automatically discover `eventmap-gen`-backed or conventional domain events (`-discovery auto|eventmap-gen`), guard committed `events/v1`..`vN` structs against breaking changes (`EVENT001`–`EVENT004`), and enforce parity with `.choreo` event declarations (`EVENT005`).
 
@@ -121,11 +121,10 @@ Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
 Skills (1):
   - eventsalsa-ddd           Opinionated interpretation of Tactical Design (.choreo specs, domain.md, and optional infra.md) into Go domains (Decider, policies, spectest), CQRS buses, Event-Sourced or State-Based persistence, and choreo/trace verification.
 Packs (1, opt-in via -packs):
-  - recommended              Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI) [consumer, event-sourcing, factory, github-ci, go-arch-lint, oracle, package-layout, postgres, proto-buf, testcontainers, watermill]
+  - recommended              Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI) [consumer, event-sourcing, github-ci, go-arch-lint, oracle, package-layout, postgres, proto-buf, spec-workflow, testcontainers, watermill]
 Add-ons (15, opt-in via -addons):
   - consumer                 Implement async read-model Projectors and reactive side-effect/policy Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
   - event-sourcing           Model immutable event streams with eventsalsa/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
-  - factory                  Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
   - fx                       Compose Eventsalsa composition root modules with Uber fx while keeping delivery endpoints separate and runtime bindings overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
   - go-arch-lint             Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Context isolation across single-service or monorepo Go layouts.
@@ -135,6 +134,7 @@ Add-ons (15, opt-in via -addons):
   - postgres                 Configure PostgreSQL transactions, optimistic concurrency, inline projections, EventCodec pool wiring, and PgBouncer compatibility across Event-Sourced and State-Based backends.
   - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows.
   - proto-buf                Wire Protobuf public contracts safely across commands, queries, HTTP/protojson, and Watermill integration events.
+  - spec-workflow            Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
   - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications.
   - testcontainers           Run real PostgreSQL integration tests with shared container lifecycles and sufficient pool headroom.
   - watermill                Implement cross-context contracts, non-ES SQL outboxes, and broker-routed policies cleanly with Watermill.
@@ -154,7 +154,7 @@ eventsalsa init -targets claude
 # 3. Selective add-ons on base only (e.g., relational State-Based CQRS on PostgreSQL)
 eventsalsa init -addons go-arch-lint,postgres,testcontainers
 
-# 4. Recommended stack pack (Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, factory, oracle, CI)
+# 4. Recommended stack pack (Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, spec-workflow, oracle, CI)
 eventsalsa init -packs recommended
 
 # 5. Recommended pack + standalone add-ons + Claude symlinks
@@ -700,20 +700,20 @@ Do not combine `-packs` with `-addons none` in the same invocation (for example 
 Start with the baseline (`eventsalsa-ddd` + `AGENTS.md`), compose explicit `-addons` for simpler relational services, or enable the opinionated `-packs recommended` bundle (and layer extra standalone `-addons` such as `-addons fx,openapi-ogen` when needed):
 
 - **Base only (no flags):** Core Tactical Design -> Go Runtime Interpretation (`eventsalsa-ddd` + `AGENTS.md`: `.choreo` specs, `Decider` + `FromEventRepository` / `FromStateRepository`, `spectest`, `cqrs/command`, `cqrs/query`, `choreo/trace`).
-- **`-packs recommended`:** Opinionated spec-driven DDD stack bundling 11 workflow, layout, stack & verification add-ons (`consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `testcontainers`, `watermill`).
+- **`-packs recommended`:** Opinionated spec-driven DDD stack bundling 11 workflow, layout, stack & verification add-ons (`consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill`).
 - **Standalone (`-addons ...`):** Opt in explicitly to `fx`, `openapi-ogen`, `pr-workflows`, and `storming` (intentionally excluded from `recommended` unless requested), or pick any subset of the 15 add-ons directly with `-packs none -addons ...`.
 
 ### Curated packs (`-packs`)
 
 | Pack ID | Included Add-Ons | Target Architecture |
 | :--- | :--- | :--- |
-| `recommended` | `consumer`, `event-sourcing`, `factory`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `testcontainers`, `watermill` | Opinionated spec-driven DDD stack with `factory` agent workflow, `package-layout` SRP structure, Event Sourcing, Postgres, consumer, Watermill, Protobuf, `go-arch-lint`, CI gates, and built-in `oracle` verification |
+| `recommended` | `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill` | Opinionated spec-driven DDD stack with `spec-workflow` agent workflow, `package-layout` SRP structure, Event Sourcing, Postgres, consumer, Watermill, Protobuf, `go-arch-lint`, CI gates, and built-in `oracle` verification |
 
 ### All 15 opt-in add-ons (`-addons`)
 
 | Add-On ID | Installed Skill | Focus & Key Guardrails |
 | :--- | :--- | :--- |
-| `factory` | `eventsalsa-factory` | Built into `recommended`: architect-led operational workflow enforcing Step-1 `.choreo`, `domain.md`, and optional `infra.md` negotiation/freeze (`choreo diff` accepting `.choreo` specs or traces, blocking Builders while open decisions remain), a cohesive Builder stage (`//go:generate` codegen sync & static checks), and isolated Clean-Room Oracle verification |
+| `spec-workflow` | `eventsalsa-spec-workflow` | Built into `recommended`: architect-led operational workflow enforcing Step-1 `.choreo`, `domain.md`, and optional `infra.md` negotiation/freeze (`choreo diff` accepting `.choreo` specs or traces, blocking Builders while open decisions remain), a cohesive Builder stage (`//go:generate` codegen sync & static checks), and isolated Clean-Room Oracle verification |
 | `package-layout` | `eventsalsa-package-layout` | Single-responsibility Go file decomposition across `<ctx>/domain`, `<ctx>/infra` (`persistence`, CQRS handlers, projections/subscribers), transport adapters, and flat entrypoint-aligned integration suites (per API component and public CQRS command/query) |
 | `postgres` | `eventsalsa-postgres` | [CQRS Persistence](../cqrs/persistence/): narrow `InTx`/`InReadTx` vs `MustTxMiddleware`, `StateRepository[S]` version OCC, inline `cqrspostgres.Projection` idempotency (`WHERE version < $N`), pre-`InTx` `EventCodec.Encode` pool wiring, and PgBouncer execution modes / `LISTEN` rules |
 | `event-sourcing` | `eventsalsa-event-sourcing` | [Store](../store/) & [Snapshot](../snapshot/): OCC (`NoStream`, `Exact`, `Any`), numeric `global_position` partitioning (`stream_heads` unpartitioned), directory-versioned `events/vN` + committed `//go:generate` `eventmap-gen` directives (omit `-module`), self-contained domain events, `eventsalsa check-events`, savepoint snapshot saves, and avoiding unbatched `DELETE FROM snapshots` |

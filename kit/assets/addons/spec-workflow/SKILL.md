@@ -1,11 +1,11 @@
 ---
-name: eventsalsa-factory
-addon: factory
+name: eventsalsa-spec-workflow
+addon: spec-workflow
 summary: Architect-led workflow enforcing Gate-1 spec freeze, cohesive building, and clean-room Oracle verification
 description: Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
 ---
 
-# Architect-Led DDD Workflow (`eventsalsa-factory`)
+# Architect-Led DDD Workflow (`eventsalsa-spec-workflow`)
 
 Operational workflow for developing `eventsalsa` projects as a disciplined, spec-first pipeline rather than ad-hoc single-pass coding. Invoke this workflow explicitly when initiating a service or bounded context, modifying requirements or schemas, or retiring capabilities; routine maintenance and localized bugfixes follow `AGENTS.md` directly without multi-stage ceremony.
 
