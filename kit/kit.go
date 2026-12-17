@@ -40,7 +40,7 @@ const (
 	AddonGoArchLint Addon = "go-arch-lint"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
-	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Brief->spectest traceability, blind acceptance tests, fidelity audits).
+	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, fidelity, and infra.md drift audits).
 	AddonOracle Addon = "oracle"
 	// AddonPackageLayout adds single-responsibility layer decomposition, cohesive infra packaging, and flat entrypoint-aligned integration suite guidance.
 	AddonPackageLayout Addon = "package-layout"
@@ -50,7 +50,7 @@ const (
 	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
-	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and domain briefs.
+	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
 	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
 	AddonTestcontainers Addon = "testcontainers"
