@@ -100,7 +100,7 @@ Base rules establish Clean Architecture, bounded-context isolation, tactical CQR
 - **Curated Pack (`-packs recommended`):** `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill`
 - **Individual Add-Ons (`-addons`):**
   - **Recommended Workflow & Stack (`recommended`):** `spec-workflow`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
-  - **Standalone (outside `recommended`):** `fx`, `openapi-ogen`, `pr-workflows`, `storming`
+  - **Standalone (outside `recommended`):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)
 

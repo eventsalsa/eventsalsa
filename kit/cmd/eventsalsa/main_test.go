@@ -31,6 +31,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "oracle") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
+		!strings.Contains(listOut.String(), "monorepo") ||
 		!strings.Contains(listOut.String(), "proto-buf") ||
 		!strings.Contains(listOut.String(), "storming") {
 		t.Fatalf("unexpected eventsalsa list output:\n%s", listOut.String())
@@ -109,11 +110,11 @@ func TestCLI_InitSyncList(t *testing.T) {
 	var packInitOut bytes.Buffer
 	if err := run([]string{
 		"init", "-dir", packDir, "-targets", "claude",
-		"-packs", "recommended", "-addons", "openapi-ogen",
+		"-packs", "recommended", "-addons", "monorepo,openapi-ogen",
 	}, &packInitOut); err != nil {
 		t.Fatalf("eventsalsa init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}

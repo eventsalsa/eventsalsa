@@ -36,6 +36,8 @@ const (
 	AddonGitHubCI Addon = "github-ci"
 	// AddonGoArchLint adds .go-arch-lint.yml package & vendor allowlist matrix context.
 	AddonGoArchLint Addon = "go-arch-lint"
+	// AddonMonorepo adds monolith-first monorepo layout, blast-radius Shared Kernel, and trunk-based release/hotfix guidance.
+	AddonMonorepo Addon = "monorepo"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
 	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, fidelity, and infra.md drift audits).
@@ -127,6 +129,7 @@ func AllAddons() []Addon {
 		AddonFx,
 		AddonGitHubCI,
 		AddonGoArchLint,
+		AddonMonorepo,
 		AddonOpenAPIOgen,
 		AddonOracle,
 		AddonPackageLayout,
