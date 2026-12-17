@@ -14,11 +14,12 @@ Independent verification stage bundled with the `ai-factory` workflow. Run oracl
 Confirm zero warnings or failures across deterministic project gates before behavioral auditing:
 
 1. `test -z "$(gofmt -l .)"` and `go vet ./...`
-2. `go test -race -count=1 ./...`
-3. `go-arch-lint check` (when `.go-arch-lint.yml` is configured)
-4. `forge check-events -dir . [-against main]`
-5. `choreo lint -strict [-base <base-specs>] <specs>`
-6. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and when comparing against a materialized baseline run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
+2. Where deterministic `//go:generate` directives exist and their generators are installed, `go generate ./...` completes cleanly without introducing generated-file drift
+3. `go test -race -count=1 ./...`
+4. `go-arch-lint check` (when `.go-arch-lint.yml` is configured)
+5. `forge check-events -dir . [-against main]`
+6. `choreo lint -strict [-base <base-specs>] <specs>`
+7. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and when comparing against a materialized baseline run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
 
 ## 2. Specification Traceability Audit
 
@@ -43,6 +44,7 @@ Inspect `<ctx>/domain/**` (`Decide`, `Evolve`, pure policies), `<ctx>/infra/**`,
 2. **Test authenticity:** Verify suites exercise real repositories, brokers, and boundaries without mocks bypassing transactional or concurrency checks.
 3. **Choreography diff sanity:** Confirm rendered `choreo diff` flows show only intended causal steps, ACL hops, policies, and contracts with no accidental fan-out or orphaned declarations.
 4. **Command & query isolation fidelity:** Verify `command.DisallowNestedCommandMiddleware()` is mounted on `command.Bus` (outside `RetryMiddleware` and transaction middlewares) and `query.DisallowInCommandMiddleware()` is mounted on `query.Bus` (outside read-transaction middlewares). Inspect `command.Handler`s, inline projections, `consumer.Reactor` / ACL subscribers, and write transport endpoints (prior to `command.Bus.Dispatch`) to confirm none invoke `query.Execute`, and confirm `command.Handler`s never dispatch another command.
+5. **Package decomposition & codegen reproducibility:** When `eventsalsa-package-layout` is active, verify `<ctx>/domain`, `<ctx>/infra` (separating persistence, CQRS bus handlers, projections, and subscribers/ACLs), and transport adapters organize concerns into cohesive single-responsibility files rather than monolithic catch-all files, and confirm persisted integration suites (including any promoted blind acceptance probes) live in one flat package organized per API component and public CQRS command or query. Where generated Go code exists, verify idempotent `//go:generate` directives are committed inside the owning package (or module root for shared multi-context schemas) rather than produced by unrecorded manual commands (keeping one-off timestamped SQL migration scaffolds manual), and verify re-running `go generate ./...` (where generators are installed) introduces zero drift.
 
 ## Verdict Output
 
