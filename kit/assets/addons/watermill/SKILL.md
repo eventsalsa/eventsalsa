@@ -14,7 +14,7 @@ description: Implement cross-context contracts, non-ES SQL outboxes, and broker-
    - **State-Based (mandatory SQL outbox):** Persist aggregate state alongside `watermillsql.NewPublisher(watermillsql.TxFromPgx(tx), ...)` wrapped by `forwarder.NewPublisher` inside the exact same `pgx.Tx`, and run `forwarder.NewForwarder` inside your messaging setup to relay pending outbox rows to the broker.
 2. **Broker-routed policies & Inbound ACLs:**
    - **Cross-context contracts (`on contract ... via "<Inbound ACL>"`):** Subscribe via Watermill handlers in `<ctx>/infra` (contexts never tail another context's event store). Decode published contracts into local domain notices, call the pure `domain` policy, and dispatch onto `command.Bus`.
-   - **Intra-context broker option:** Route same-context reactions through an internal Watermill topic when key-partitioned concurrency or worker backpressure isolation is required instead of direct `consumer.Reactor` execution.
+   - **Intra-context broker option:** Route same-context reactions through an internal Watermill topic when `specs/**/infra.md` requires key-partitioned concurrency or worker backpressure isolation instead of direct `consumer.Reactor` execution, honoring any explicit topic, partition-key, or DLQ settings declared there.
 
 ## Router, DLQ & Causation Rules
 

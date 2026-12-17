@@ -669,3 +669,52 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 		t.Error("go-arch-lint add-on example should declare self-dependency for domain subpackages (e.g., events/v1)")
 	}
 }
+
+func TestSpecsBundleConventions(t *testing.T) {
+	t.Parallel()
+
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	addons, err := kit.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+
+	docs := make(map[string]string, len(skills)+len(addons))
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+	for _, a := range addons {
+		docs[string(a.ID)] = a.Content
+	}
+
+	for _, name := range []string{"eventsalsa-ddd", "factory", "oracle", "storming"} {
+		body, ok := docs[name]
+		if !ok {
+			t.Fatalf("missing embedded doc %q", name)
+		}
+		if strings.Contains(strings.ToLower(body), "domain brief") {
+			t.Errorf("%s should use living domain.md terminology instead of legacy Domain Brief wording", name)
+		}
+		if !strings.Contains(body, "domain.md") {
+			t.Errorf("%s should reference domain.md", name)
+		}
+	}
+
+	for _, name := range []string{"eventsalsa-ddd", "factory", "oracle", "consumer", "watermill", "postgres", "event-sourcing"} {
+		if !strings.Contains(docs[name], "infra.md") {
+			t.Errorf("%s should reference optional infra.md overrides", name)
+		}
+	}
+	if strings.Contains(docs["storming"], "infra.md") {
+		t.Error("storming must remain strictly domain-focused without infra.md concerns")
+	}
+	if !strings.Contains(docs["oracle"], "Spec Closure") || !strings.Contains(docs["oracle"], "infra.md") {
+		t.Error("oracle must enforce Spec Closure traceability and whole-system infra.md coherence audits")
+	}
+	if !strings.Contains(strings.ToLower(docs["factory"]), "open decision") {
+		t.Error("factory Gate 1 must explicitly block builder execution while open decisions remain")
+	}
+}
