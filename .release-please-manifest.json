@@ -4,12 +4,12 @@
   "encryption": "0.2.0",
   "encryption/kek/awskms": "0.0.1",
   "encryption/kek/gcpkms": "0.0.1",
-  "cqrs": "0.0.3",
+  "cqrs": "0.0.4",
   "spectest": "0.0.1",
   "cqrs/persistence": "0.0.3",
   "cqrs/persistence/postgres": "0.0.2",
   "consumer": "0.8.2",
-  "choreo": "0.0.8",
-  "forge": "0.0.5",
-  "choreo/trace": "0.0.3"
+  "choreo": "0.0.9",
+  "forge": "0.0.6",
+  "choreo/trace": "0.0.4"
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.5...forge/v0.0.6) (2026-12-17)
+
+
+### Features
+
+* **cqrs,forge:** add optional command/query isolation guard middlewares ([#176](https://github.com/eventsalsa/eventsalsa/issues/176)) ([512bc78](https://github.com/eventsalsa/eventsalsa/commit/512bc78b41270d9e8a9b28341804fd04bbefb65c))
+* **forge:** add package-layout skill, simplify factory to 3 roles, and refine oracle and postgres skills ([#173](https://github.com/eventsalsa/eventsalsa/issues/173)) ([9480e36](https://github.com/eventsalsa/eventsalsa/commit/9480e36dfa9d190577e642ae96d9be9818ca4e6f))
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/forge/v0.0.4...forge/v0.0.5) (2026-12-16)
 
 

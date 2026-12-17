@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.8...choreo/v0.0.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **choreo:** strip volatile metadata in diff, support CLI help, and match projection read models ([#172](https://github.com/eventsalsa/eventsalsa/issues/172)) ([6c89d46](https://github.com/eventsalsa/eventsalsa/commit/6c89d465851cc59e499176503e5c6751d08949d1)), refs [#168](https://github.com/eventsalsa/eventsalsa/issues/168)
+
 ## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.7...choreo/v0.0.8) (2026-12-15)
 
 

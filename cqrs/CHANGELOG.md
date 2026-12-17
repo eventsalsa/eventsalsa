@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.3...cqrs/v0.0.4) (2026-12-17)
+
+
+### Features
+
+* **cqrs,forge:** add optional command/query isolation guard middlewares ([#176](https://github.com/eventsalsa/eventsalsa/issues/176)) ([512bc78](https://github.com/eventsalsa/eventsalsa/commit/512bc78b41270d9e8a9b28341804fd04bbefb65c))
+
+
+### Bug Fixes
+
+* **cqrs:** classify handler errors before command middlewares run ([#171](https://github.com/eventsalsa/eventsalsa/issues/171)) ([a8c48d8](https://github.com/eventsalsa/eventsalsa/commit/a8c48d84db21c58b5cbd5b8ff11c613edaf85544)), refs [#168](https://github.com/eventsalsa/eventsalsa/issues/168)
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.2...cqrs/v0.0.3) (2026-12-14)
 
 
