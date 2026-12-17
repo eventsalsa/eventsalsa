@@ -142,12 +142,12 @@ scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.Orde
 		t.Fatalf("expected stickies-light theme in rendered HTML %s", previewHTML)
 	}
 	diffHTML := filepath.Join(tmp, "spec-diff.html")
-	if err := run([]string{"diff", "-base", specDir, "-head", specDir, "-html-out", diffHTML, "-theme", "stickies-dark"}, &out); err != nil {
+	if err := run([]string{"diff", "-base", specDir, "-head", specDir, "-html-out", diffHTML, "-theme", "system"}, &out); err != nil {
 		t.Fatalf("diff specs: %v", err)
 	}
 	diffRaw, readDiffErr := os.ReadFile(diffHTML)
-	if readDiffErr != nil || !strings.Contains(string(diffRaw), `data-theme="stickies-dark"`) {
-		t.Fatalf("expected stickies-dark theme in diff HTML %s", diffHTML)
+	if readDiffErr != nil || !strings.Contains(string(diffRaw), `data-theme-mode="system"`) {
+		t.Fatalf("expected system theme mode in diff HTML %s", diffHTML)
 	}
 	if err := run([]string{"render", "-input", specDir, "-output", previewHTML, "-theme", "invalid-theme"}, &out); err == nil {
 		t.Fatal("expected render to fail on invalid -theme value")

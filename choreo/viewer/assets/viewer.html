@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="{{.InitialTheme}}">
+<html lang="en" data-theme="{{.InitialTheme}}" data-theme-mode="{{.ThemeMode}}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,19 +7,26 @@
 <title>{{.Title}}</title>
 <script>
 (function () {
-  var allowed = { "stickies-dark": 1, "stickies-light": 1 };
-  var aliases = { "default": "stickies-dark", "dark": "stickies-dark", "dark-stickies": "stickies-dark", "light": "stickies-light", "light-stickies": "stickies-light", "whiteboard": "stickies-light" };
-  var q = "";
-  try {
-    q = new URLSearchParams(window.location.search).get("theme") || "";
-  } catch (_) {}
-  q = q.trim().toLowerCase();
-  q = aliases[q] || q;
-  if (allowed[q]) {
-    document.documentElement.setAttribute("data-theme", q);
-    var m = document.querySelector('meta[name="color-scheme"]');
-    if (m) m.setAttribute("content", q === "stickies-light" ? "light" : "dark");
+  var allowed = { "system": 1, "stickies-dark": 1, "stickies-light": 1 };
+  var aliases = { "system": "system", "auto": "system", "default": "system", "dark": "stickies-dark", "dark-stickies": "stickies-dark", "light": "stickies-light", "light-stickies": "stickies-light", "whiteboard": "stickies-light" };
+  function norm(v) {
+    if (!v) return "";
+    var k = String(v).trim().toLowerCase();
+    var m = aliases[k] || k;
+    return allowed[m] ? m : "";
   }
+  var q = "";
+  try { q = norm(new URLSearchParams(window.location.search).get("theme")); } catch (_) {}
+  var attrMode = norm(document.documentElement.getAttribute("data-theme-mode"));
+  var stored = "";
+  try { stored = norm(localStorage.getItem("choreo-viewer-theme")); } catch (_) {}
+  var mode = q || ((attrMode === "stickies-dark" || attrMode === "stickies-light") ? attrMode : "") || stored || "system";
+  var prefersLight = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+  var resolved = mode === "system" ? (prefersLight ? "stickies-light" : "stickies-dark") : mode;
+  document.documentElement.setAttribute("data-theme", resolved);
+  document.documentElement.setAttribute("data-theme-mode", mode);
+  var m = document.querySelector('meta[name="color-scheme"]');
+  if (m) m.setAttribute("content", mode === "system" ? "light dark" : (resolved === "stickies-light" ? "light" : "dark"));
 })();
 </script>
 <style>
@@ -107,8 +114,12 @@
     --scrollbar-thumb: #3c4a52;
     --scrollbar-track: #0e1417;
 
-    color-scheme: dark;
+    color-scheme: light dark;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  :root[data-theme-mode="stickies-dark"] {
+    color-scheme: dark;
   }
 
   :root[data-theme="stickies-light"] {
@@ -300,6 +311,34 @@
   :where(button, select, input.search-input):focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+  }
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    background: var(--control-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+  }
+  .theme-toggle-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 4px;
+    padding: 4px 7px;
+    line-height: 1;
+    justify-content: center;
+  }
+  .theme-toggle-btn:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--control-hover);
+    border-color: transparent;
+  }
+  .theme-toggle-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
   }
   input.search-input {
     width: 225px;
@@ -683,10 +722,25 @@
     </div>
     <div class="controls">
       <input id="search-box" class="search-input" type="search" placeholder="Search commands, actors, events, BCs..." />
-      <select id="themeSelect" aria-label="Dashboard theme" title="Switch Event Storming visual theme">
-        <option value="stickies-dark">Theme: Dark</option>
-        <option value="stickies-light">Theme: Light (Whiteboard)</option>
-      </select>
+      <div id="themeToggle" class="theme-toggle" role="group" aria-label="Color theme">
+        <button type="button" class="theme-toggle-btn is-active" data-theme-option="system" aria-pressed="true" aria-label="System theme" title="System theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.75" y="2.25" width="12.5" height="8.5" rx="1.5" />
+            <path d="M5.5 13.75h5M8 10.75v3" />
+          </svg>
+        </button>
+        <button type="button" class="theme-toggle-btn" data-theme-option="stickies-light" aria-pressed="false" aria-label="Light (Whiteboard) theme" title="Light (Whiteboard) theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.5v1.4M8 13.1v1.4M3.4 3.4l1 1M11.6 11.6l1 1M1.5 8h1.4M13.1 8h1.4M3.4 12.6l1-1M11.6 4.4l1-1" />
+          </svg>
+        </button>
+        <button type="button" class="theme-toggle-btn" data-theme-option="stickies-dark" aria-pressed="false" aria-label="Dark theme" title="Dark theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.4 10.1A5.6 5.6 0 0 1 5.9 2.6a5.7 5.7 0 1 0 7.5 7.5Z" />
+          </svg>
+        </button>
+      </div>
       <button id="toggleDir" type="button">Direction: TB</button>
       <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
       <button id="fitBtn" type="button">Fit View</button>
@@ -760,7 +814,9 @@
   const STICKY_FONT = "'Comic Neue', 'Chalkboard SE', 'Comic Sans MS', 'Segoe Print', ui-rounded, system-ui, sans-serif";
   const THEME_STORAGE_KEY = "choreo-viewer-theme";
   const THEME_ALIASES = {
-    "default": "stickies-dark",
+    "system": "system",
+    "auto": "system",
+    "default": "system",
     "dark": "stickies-dark",
     "dark-stickies": "stickies-dark",
     "light": "stickies-light",
@@ -865,32 +921,52 @@
     }
   };
 
-  function normalizeThemeName(raw) {
+  const systemLightMedia = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+  function normalizeThemeMode(raw) {
     if (!raw) return "";
     const key = String(raw).trim().toLowerCase();
     const mapped = THEME_ALIASES[key] || key;
-    return THEMES[mapped] ? mapped : "";
+    if (mapped === "system" || THEMES[mapped]) return mapped;
+    return "";
   }
 
-  function resolveInitialTheme() {
+  function resolveThemeValue(mode) {
+    if (mode === "system") {
+      return systemLightMedia && systemLightMedia.matches ? "stickies-light" : "stickies-dark";
+    }
+    return THEMES[mode] ? mode : "stickies-dark";
+  }
+
+  function readStoredThemeMode() {
+    try {
+      const saved = normalizeThemeMode(localStorage.getItem(THEME_STORAGE_KEY));
+      if (saved === "stickies-light" || saved === "stickies-dark") return saved;
+    } catch (_) {}
+    return "";
+  }
+
+  function resolveInitialThemeMode() {
     let queryTheme = "";
     try {
-      queryTheme = normalizeThemeName(new URLSearchParams(window.location.search).get("theme"));
+      queryTheme = normalizeThemeMode(new URLSearchParams(window.location.search).get("theme"));
     } catch (_) {}
     if (queryTheme) return queryTheme;
 
-    const payloadTheme = normalizeThemeName(payload.theme);
-    if (payloadTheme) return payloadTheme;
+    const payloadTheme = normalizeThemeMode(payload.theme);
+    if (payloadTheme === "stickies-light" || payloadTheme === "stickies-dark") {
+      return payloadTheme;
+    }
 
-    try {
-      const saved = normalizeThemeName(localStorage.getItem(THEME_STORAGE_KEY));
-      if (saved) return saved;
-    } catch (_) {}
+    const saved = readStoredThemeMode();
+    if (saved) return saved;
 
-    return normalizeThemeName(document.documentElement.getAttribute("data-theme")) || "stickies-dark";
+    if (payloadTheme === "system") return "system";
+    return normalizeThemeMode(document.documentElement.getAttribute("data-theme-mode")) || "system";
   }
 
-  let currentTheme = resolveInitialTheme();
+  let currentThemeMode = resolveInitialThemeMode();
+  let currentTheme = resolveThemeValue(currentThemeMode);
 
   function getActiveTheme() {
     return THEMES[currentTheme] || THEMES["stickies-dark"];
@@ -3041,20 +3117,42 @@
     cy.nodes('[visualKind = "bc-group"]').forEach((b) => syncAttachedAclsForBc(b.data("bc")));
   }
 
-  function applyTheme(nextTheme, options) {
-    const normalized = normalizeThemeName(nextTheme) || "stickies-dark";
-    currentTheme = normalized;
+  function syncThemeToggleButtons(mode) {
+    const sysResolvedLabel = systemLightMedia && systemLightMedia.matches ? "Light" : "Dark";
+    document.querySelectorAll("#themeToggle [data-theme-option]").forEach((btn) => {
+      const opt = btn.getAttribute("data-theme-option");
+      const active = opt === mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (opt === "system") {
+        const sysLabel = "System theme (currently " + sysResolvedLabel + ")";
+        btn.setAttribute("aria-label", sysLabel);
+        btn.setAttribute("title", sysLabel);
+      }
+    });
+  }
+
+  function applyTheme(nextMode, options) {
+    const normalizedMode = normalizeThemeMode(nextMode) || "system";
+    currentThemeMode = normalizedMode;
+    currentTheme = resolveThemeValue(normalizedMode);
     const theme = getActiveTheme();
 
-    document.documentElement.setAttribute("data-theme", normalized);
+    document.documentElement.setAttribute("data-theme", currentTheme);
+    document.documentElement.setAttribute("data-theme-mode", normalizedMode);
     const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.setAttribute("content", theme.colorScheme);
-    const sel = document.getElementById("themeSelect");
-    if (sel) sel.value = normalized;
+    if (meta) {
+      meta.setAttribute("content", normalizedMode === "system" ? "light dark" : theme.colorScheme);
+    }
+    syncThemeToggleButtons(normalizedMode);
 
     if (options && options.persist) {
       try {
-        localStorage.setItem(THEME_STORAGE_KEY, normalized);
+        if (normalizedMode === "system") {
+          localStorage.removeItem(THEME_STORAGE_KEY);
+        } else {
+          localStorage.setItem(THEME_STORAGE_KEY, normalizedMode);
+        }
       } catch (_) {}
     }
 
@@ -3128,8 +3226,30 @@
     });
   });
 
-  document.getElementById("themeSelect").addEventListener("change", (e) => {
-    applyTheme(e.currentTarget.value, { persist: true });
+  document.querySelectorAll("#themeToggle [data-theme-option]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTheme(btn.getAttribute("data-theme-option"), { persist: true });
+    });
+  });
+
+  if (systemLightMedia) {
+    const onSystemChange = () => {
+      if (currentThemeMode === "system") {
+        applyTheme("system", { persist: false });
+      } else {
+        syncThemeToggleButtons(currentThemeMode);
+      }
+    };
+    if (typeof systemLightMedia.addEventListener === "function") {
+      systemLightMedia.addEventListener("change", onSystemChange);
+    } else if (typeof systemLightMedia.addListener === "function") {
+      systemLightMedia.addListener(onSystemChange);
+    }
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key !== THEME_STORAGE_KEY) return;
+    applyTheme(normalizeThemeMode(e.newValue) || "system", { persist: false });
   });
 
   document.getElementById("toggleDir").addEventListener("click", (e) => {
@@ -3193,7 +3313,7 @@
     renderGraph();
   });
 
-  applyTheme(currentTheme, { persist: false });
+  applyTheme(currentThemeMode, { persist: false });
   syncLegendStates();
   renderFlowBrowser();
   renderGraph();

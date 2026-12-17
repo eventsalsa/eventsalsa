@@ -33,8 +33,8 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 		t.Fatalf("RenderSnapshot bundled: %v", err)
 	}
 	bundledStr := string(bundled)
-	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) || !strings.Contains(bundledStr, `id="toggleSnapGrid"`) || !strings.Contains(bundledStr, `id="toggleFlowGrouping"`) || !strings.Contains(bundledStr, "buildUniqueRootDataset") || !strings.Contains(bundledStr, `id="themeSelect"`) {
-		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, theme selector, or sticky ACL helpers")
+	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) || !strings.Contains(bundledStr, `id="toggleSnapGrid"`) || !strings.Contains(bundledStr, `id="toggleFlowGrouping"`) || !strings.Contains(bundledStr, "buildUniqueRootDataset") || !strings.Contains(bundledStr, `id="themeToggle"`) || !strings.Contains(bundledStr, `data-theme-option="system"`) {
+		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, theme toggle, or sticky ACL helpers")
 	}
 	if strings.Contains(bundledStr, "cdn.jsdelivr.net") {
 		t.Fatal("bundled viewer must not emit external CDN URLs")
@@ -215,14 +215,17 @@ func TestRenderThemes_PresetsAndValidation(t *testing.T) {
 	cases := []struct {
 		inputTheme  string
 		wantTheme   string
+		wantMode    string
 		wantScheme  string
 		wantPayload string
 	}{
-		{inputTheme: "", wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark"},
-		{inputTheme: "dark", wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
-		{inputTheme: viewer.ThemeStickiesDark, wantTheme: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
-		{inputTheme: "whiteboard", wantTheme: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
-		{inputTheme: viewer.ThemeStickiesLight, wantTheme: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
+		{inputTheme: "", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark"},
+		{inputTheme: "default", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark", wantPayload: `"theme":"system"`},
+		{inputTheme: viewer.ThemeSystem, wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeSystem, wantScheme: "light dark", wantPayload: `"theme":"system"`},
+		{inputTheme: "dark", wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
+		{inputTheme: viewer.ThemeStickiesDark, wantTheme: viewer.ThemeStickiesDark, wantMode: viewer.ThemeStickiesDark, wantScheme: "dark", wantPayload: `"theme":"stickies-dark"`},
+		{inputTheme: "whiteboard", wantTheme: viewer.ThemeStickiesLight, wantMode: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
+		{inputTheme: viewer.ThemeStickiesLight, wantTheme: viewer.ThemeStickiesLight, wantMode: viewer.ThemeStickiesLight, wantScheme: "light", wantPayload: `"theme":"stickies-light"`},
 	}
 
 	for _, tc := range cases {
@@ -237,16 +240,22 @@ func TestRenderThemes_PresetsAndValidation(t *testing.T) {
 		if !strings.Contains(s, `data-theme="`+tc.wantTheme+`"`) {
 			t.Fatalf("theme %q: missing data-theme=%q", tc.inputTheme, tc.wantTheme)
 		}
+		if !strings.Contains(s, `data-theme-mode="`+tc.wantMode+`"`) {
+			t.Fatalf("theme %q: missing data-theme-mode=%q", tc.inputTheme, tc.wantMode)
+		}
 		if !strings.Contains(s, `<meta name="color-scheme" content="`+tc.wantScheme+`"`) {
 			t.Fatalf("theme %q: missing color-scheme=%q", tc.inputTheme, tc.wantScheme)
 		}
 		if tc.wantPayload != "" && !strings.Contains(s, tc.wantPayload) {
 			t.Fatalf("theme %q: missing JSON payload %s", tc.inputTheme, tc.wantPayload)
 		}
-		for _, marker := range []string{`buildStickyNodeSvg`, `tinyStickyArtSvg`, `stickies-light`, `stickies-dark`} {
+		for _, marker := range []string{`buildStickyNodeSvg`, `tinyStickyArtSvg`, `id="themeToggle"`, `data-theme-option="system"`, `stickies-light`, `stickies-dark`} {
 			if !strings.Contains(s, marker) {
 				t.Fatalf("theme %q: missing marker %q", tc.inputTheme, marker)
 			}
+		}
+		if strings.Contains(s, `id="themeSelect"`) {
+			t.Fatalf("theme %q: unexpected legacy themeSelect dropdown", tc.inputTheme)
 		}
 
 		diffHTML, dErr := viewer.RenderDiff(d, viewer.Options{
@@ -256,8 +265,8 @@ func TestRenderThemes_PresetsAndValidation(t *testing.T) {
 		if dErr != nil {
 			t.Fatalf("RenderDiff(theme=%q): %v", tc.inputTheme, dErr)
 		}
-		if !strings.Contains(string(diffHTML), `data-theme="`+tc.wantTheme+`"`) {
-			t.Fatalf("diff theme %q: missing data-theme=%q", tc.inputTheme, tc.wantTheme)
+		if !strings.Contains(string(diffHTML), `data-theme-mode="`+tc.wantMode+`"`) {
+			t.Fatalf("diff theme %q: missing data-theme-mode=%q", tc.inputTheme, tc.wantMode)
 		}
 	}
 

@@ -30,7 +30,9 @@ var dagreJS string
 var cytoscapeDagreJS string
 
 const (
-	// ThemeStickiesDark renders physical Event Storming stickies over a dark board (default).
+	// ThemeSystem follows the OS prefers-color-scheme setting (default).
+	ThemeSystem = "system"
+	// ThemeStickiesDark renders physical Event Storming stickies over a dark board.
 	ThemeStickiesDark = "stickies-dark"
 	// ThemeStickiesLight renders physical Event Storming stickies over a light whiteboard.
 	ThemeStickiesLight = "stickies-light"
@@ -52,17 +54,19 @@ type Options struct {
 }
 
 // NormalizeTheme validates and normalizes a viewer theme name or alias.
-// Empty input returns "" so callers can apply the default viewer theme.
+// Empty input returns "" so callers can apply the default system theme.
 func NormalizeTheme(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return "", nil
-	case ThemeStickiesDark, "dark-stickies", "dark", "default":
+	case ThemeSystem, "auto", "default":
+		return ThemeSystem, nil
+	case ThemeStickiesDark, "dark-stickies", "dark":
 		return ThemeStickiesDark, nil
 	case ThemeStickiesLight, "light-stickies", "whiteboard", "light":
 		return ThemeStickiesLight, nil
 	default:
-		return "", fmt.Errorf("choreo/viewer: unknown theme %q (want %s or %s)", raw, ThemeStickiesDark, ThemeStickiesLight)
+		return "", fmt.Errorf("choreo/viewer: unknown theme %q (want %s, %s, or %s)", raw, ThemeSystem, ThemeStickiesDark, ThemeStickiesLight)
 	}
 }
 
@@ -71,6 +75,7 @@ type viewData struct {
 	ModeLabel     string
 	Subtitle      string
 	InitialTheme  string
+	ThemeMode     string
 	ColorScheme   string
 	PayloadJSON   template.JS //nolint:gosec // G203: serialized strictly via encoding/json HTML escaping
 	VendorScripts template.HTML
@@ -173,13 +178,19 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 		fmt.Fprintf(&scripts, "<script src=%q></script>", cdnCytoscapeDagre)
 	}
 
-	initialTheme := payload.Theme
-	if initialTheme == "" {
-		initialTheme = ThemeStickiesDark
+	themeMode := payload.Theme
+	if themeMode == "" {
+		themeMode = ThemeSystem
 	}
-	colorScheme := "dark"
-	if initialTheme == ThemeStickiesLight {
+	initialTheme := themeMode
+	colorScheme := "light dark"
+	switch themeMode {
+	case ThemeStickiesDark:
+		colorScheme = "dark"
+	case ThemeStickiesLight:
 		colorScheme = "light"
+	default:
+		initialTheme = ThemeStickiesDark
 	}
 
 	var out bytes.Buffer
@@ -188,6 +199,7 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 		ModeLabel:    modeLabel,
 		Subtitle:     subtitle,
 		InitialTheme: initialTheme,
+		ThemeMode:    themeMode,
 		ColorScheme:  colorScheme,
 		// #nosec G203 -- encoding/json escapes HTML metacharacters safely for JSON script blocks
 		//nolint:gosec // G203: encoding/json escapes <, >, & safely for JSON script blocks
