@@ -246,10 +246,10 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 14 {
-		t.Fatalf("expected 14 add-on packs, got %d", len(packs))
+	if len(packs) != 15 {
+		t.Fatalf("expected 15 add-on packs, got %d", len(packs))
 	}
-	var seenFactory, seenFx, seenOracle, seenPRWorkflows, seenStorming bool
+	var seenFactory, seenFx, seenOracle, seenPackageLayout, seenPRWorkflows, seenStorming bool
 	for _, p := range packs {
 		if p.ID == forge.AddonFactory {
 			seenFactory = true
@@ -259,6 +259,9 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		if p.ID == forge.AddonOracle {
 			seenOracle = true
+		}
+		if p.ID == forge.AddonPackageLayout {
+			seenPackageLayout = true
 		}
 		if p.ID == forge.AddonPRWorkflows {
 			seenPRWorkflows = true
@@ -271,15 +274,15 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
-	if !seenFactory || !seenFx || !seenOracle || !seenPRWorkflows || !seenStorming {
-		t.Fatalf("expected factory, fx, oracle, pr-workflows, storming add-ons to be registered (factory=%v fx=%v oracle=%v pr=%v storming=%v)", seenFactory, seenFx, seenOracle, seenPRWorkflows, seenStorming)
+	if !seenFactory || !seenFx || !seenOracle || !seenPackageLayout || !seenPRWorkflows || !seenStorming {
+		t.Fatalf("expected factory, fx, oracle, package-layout, pr-workflows, storming add-ons to be registered (factory=%v fx=%v oracle=%v package-layout=%v pr=%v storming=%v)", seenFactory, seenFx, seenOracle, seenPackageLayout, seenPRWorkflows, seenStorming)
 	}
 
 	if none, err := forge.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 14 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 14", all, err)
+	if all, err := forge.ParseAddons("all"); err != nil || len(all) != 15 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 15", all, err)
 	}
 	if fxOnly, err := forge.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != forge.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
@@ -526,8 +529,8 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
 	}
 	aiExp, err := forge.ExpandPacks(forge.PackAIFactory)
-	if err != nil || len(aiExp) != 10 {
-		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 10", aiExp, err)
+	if err != nil || len(aiExp) != 11 {
+		t.Fatalf("ExpandPacks(ai-factory) = (%v, %v), want 11", aiExp, err)
 	}
 	if mergedNil := forge.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)

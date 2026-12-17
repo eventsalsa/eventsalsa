@@ -30,7 +30,7 @@ const (
 	AddonConsumer Addon = "consumer"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
-	// AddonFactory adds the architect-led AI Factory operational workflow across spec negotiation, isolated build stages, and Oracle verification.
+	// AddonFactory adds the architect-led AI Factory operational workflow across spec negotiation, cohesive building, and Oracle verification.
 	AddonFactory Addon = "factory"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
@@ -40,8 +40,10 @@ const (
 	AddonGoArchLint Addon = "go-arch-lint"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
-	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Brief->spectest traceability, holdout tests, fidelity audits).
+	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Brief->spectest traceability, blind acceptance tests, fidelity audits).
 	AddonOracle Addon = "oracle"
+	// AddonPackageLayout adds single-responsibility layer decomposition, cohesive infra packaging, and flat entrypoint-aligned integration suite guidance.
+	AddonPackageLayout Addon = "package-layout"
 	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
 	AddonPostgres Addon = "postgres"
 	// AddonPRWorkflows adds guidance for fitting eventsalsa choreography diffs and graph previews into PR workflows.
@@ -128,6 +130,7 @@ func AllAddons() []Addon {
 		AddonGoArchLint,
 		AddonOpenAPIOgen,
 		AddonOracle,
+		AddonPackageLayout,
 		AddonPostgres,
 		AddonPRWorkflows,
 		AddonProtoBuf,
@@ -142,7 +145,7 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackAIFactory,
-			Description: "Opinionated spec-driven DDD AI Factory (factory workflow, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
+			Description: "Opinionated spec-driven DDD AI Factory (factory workflow, package layout, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
 			Addons: []Addon{
 				AddonConsumer,
 				AddonEventSourcing,
@@ -150,6 +153,7 @@ func AllPacks() []PackDefinition {
 				AddonGitHubCI,
 				AddonGoArchLint,
 				AddonOracle,
+				AddonPackageLayout,
 				AddonPostgres,
 				AddonProtoBuf,
 				AddonTestcontainers,
