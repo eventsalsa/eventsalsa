@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
 
@@ -62,14 +63,14 @@ func TestNewRepository_Validation(t *testing.T) {
 			errSubstr: "initializer cannot be nil",
 		},
 		{
-			name:   "nil apply",
+			name:   "nil apply batch",
 			reader: reader,
 			store:  snapStore,
 			cfgMod: func(c *snapshot.RepositoryConfig[*userState]) {
-				c.Apply = nil
+				c.ApplyBatch = nil
 			},
 			wantErr:   true,
-			errSubstr: "apply cannot be nil",
+			errSubstr: "apply batch cannot be nil",
 		},
 		{
 			name:   "nil codec",
@@ -537,9 +538,9 @@ func TestRepository_Load(t *testing.T) {
 		}
 	})
 
-	t.Run("apply error", func(t *testing.T) {
+	t.Run("apply batch error", func(t *testing.T) {
 		cfg := defaultTestConfig()
-		cfg.Apply = func(_ *userState, _ store.PersistedEvent) (*userState, error) {
+		cfg.ApplyBatch = func(_ context.Context, _ pgx.Tx, _ *userState, _ []store.PersistedEvent) (*userState, error) {
 			return nil, errors.New("apply event failed")
 		}
 		reader := &mockStreamReader{
@@ -556,7 +557,7 @@ func TestRepository_Load(t *testing.T) {
 		}
 		_, err = repo.Load(ctx, nil, "user-1")
 		if err == nil {
-			t.Fatal("expected error from Apply, got nil")
+			t.Fatal("expected error from ApplyBatch, got nil")
 		}
 	})
 }
@@ -581,7 +582,7 @@ func TestRepository_Save(t *testing.T) {
 
 	t.Run("codec encode error", func(t *testing.T) {
 		cfgErr := cfg
-		cfgErr.Codec = snapshot.FuncCodec(
+		cfgErr.Codec = snapshot.PureCodec(
 			func(_ *userState) ([]byte, error) {
 				return nil, errors.New("encode error")
 			},
@@ -1258,6 +1259,499 @@ func TestRepository_OnSnapshotRejected(t *testing.T) {
 
 		if rejectedReason != "snapshot version 50 not found in event log" {
 			t.Errorf("expected reason 'snapshot version 50 not found in event log', got %q", rejectedReason)
+		}
+	})
+}
+
+func TestRepository_ApplyBatch(t *testing.T) {
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "batch-ctx")
+	tx := &mockTx{id: "batch-tx"}
+
+	t.Run("calls ApplyBatch once with full batch and forwards ctx and tx", func(t *testing.T) {
+		var batchCalls int
+		var receivedBatch []store.PersistedEvent
+		var receivedTx pgx.Tx
+		var receivedCtxVal any
+
+		cfg := defaultTestConfig()
+		cfg.ApplyBatch = func(gotCtx context.Context, gotTx pgx.Tx, s *userState, events []store.PersistedEvent) (*userState, error) {
+			batchCalls++
+			receivedCtxVal = gotCtx.Value(ctxKey{})
+			receivedTx = gotTx
+			receivedBatch = events
+			for i := range events {
+				var ev userEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					s.Name = ev.Name
+				}
+				if ev.Email != "" {
+					s.Email = ev.Email
+				}
+			}
+			return s, nil
+		}
+
+		ev1, err := json.Marshal(userEvent{Name: "Alice"})
+		if err != nil {
+			t.Fatalf("marshal ev1: %v", err)
+		}
+		ev2, err := json.Marshal(userEvent{Email: "alice@example.com"})
+		if err != nil {
+			t.Fatalf("marshal ev2: %v", err)
+		}
+		ev3, err := json.Marshal(userEvent{Name: "Alice Updated"})
+		if err != nil {
+			t.Fatalf("marshal ev3: %v", err)
+		}
+
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _, _ *int64) (store.Stream, error) {
+				return store.Stream{
+					StreamType: streamType,
+					StreamID:   streamID,
+					Events: []store.PersistedEvent{
+						{StreamVersion: 1, Payload: ev1},
+						{StreamVersion: 2, Payload: ev2},
+						{StreamVersion: 3, Payload: ev3},
+					},
+				}, nil
+			},
+		}
+
+		repo, err := snapshot.NewRepository(reader, &mockSnapshotStore{}, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		res, err := repo.Load(ctx, tx, "u-batch")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+
+		if batchCalls != 1 {
+			t.Errorf("expected ApplyBatch to be called once, got %d", batchCalls)
+		}
+		if len(receivedBatch) != 3 {
+			t.Errorf("expected batch of 3 events, got %d", len(receivedBatch))
+		}
+		if receivedCtxVal != "batch-ctx" {
+			t.Errorf("expected ctx forwarded to ApplyBatch, got %v", receivedCtxVal)
+		}
+		if receivedTx != tx {
+			t.Errorf("expected tx forwarded to ApplyBatch, got %v", receivedTx)
+		}
+		if res.StreamVersion != 3 {
+			t.Errorf("expected StreamVersion 3, got %d", res.StreamVersion)
+		}
+		if res.EventsReplayed != 3 {
+			t.Errorf("expected EventsReplayed 3, got %d", res.EventsReplayed)
+		}
+		if res.State.Name != "Alice Updated" || res.State.Email != "alice@example.com" {
+			t.Errorf("unexpected state: %+v", res.State)
+		}
+	})
+
+	t.Run("does not invoke ApplyBatch when zero events are returned", func(t *testing.T) {
+		batchCalls := 0
+		cfg := defaultTestConfig()
+		cfg.ApplyBatch = func(_ context.Context, _ pgx.Tx, s *userState, _ []store.PersistedEvent) (*userState, error) {
+			batchCalls++
+			return s, nil
+		}
+
+		snapPayload, err := json.Marshal(&userState{ID: "u-head", Name: "AtHead"})
+		if err != nil {
+			t.Fatalf("marshal snapshot: %v", err)
+		}
+		snapStore := &mockSnapshotStore{
+			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
+				return snapshot.Snapshot{
+					StreamType:    streamType,
+					StreamID:      streamID,
+					StreamVersion: 4,
+					SchemaVersion: 1,
+					Payload:       snapPayload,
+				}, nil
+			},
+		}
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error) {
+				if fromVersion != nil && toVersion != nil && *fromVersion == 4 && *toVersion == 4 {
+					return store.Stream{
+						StreamType: streamType,
+						StreamID:   streamID,
+						Events:     []store.PersistedEvent{{StreamVersion: 4}},
+					}, nil
+				}
+				return store.Stream{StreamType: streamType, StreamID: streamID}, nil
+			},
+		}
+
+		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		res, err := repo.Load(ctx, tx, "u-head")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if batchCalls != 0 {
+			t.Errorf("expected 0 ApplyBatch calls when stream has no delta events, got %d", batchCalls)
+		}
+		if res.StreamVersion != 4 {
+			t.Errorf("expected StreamVersion 4, got %d", res.StreamVersion)
+		}
+	})
+}
+
+func TestRepository_SkipStreamVerification(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("skips ReadStream existence query when SkipStreamVerification=true", func(t *testing.T) {
+		readCalls := 0
+		var savedSnap *snapshot.Snapshot
+
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+				readCalls++
+				return store.Stream{}, errors.New("ReadStream must not be called")
+			},
+		}
+		snapStore := &mockSnapshotStore{
+			putFunc: func(_ context.Context, _ pgx.Tx, snap *snapshot.Snapshot) error {
+				savedSnap = snap
+				return nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.SkipStreamVerification = true
+
+		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		if err := repo.Save(ctx, nil, "u-skip", 8, &userState{ID: "u-skip", Name: "Fast"}); err != nil {
+			t.Fatalf("Save failed: %v", err)
+		}
+		if readCalls != 0 {
+			t.Errorf("expected 0 ReadStream calls when SkipStreamVerification=true, got %d", readCalls)
+		}
+		if savedSnap == nil || savedSnap.StreamVersion != 8 {
+			t.Errorf("expected saved snapshot at version 8, got %+v", savedSnap)
+		}
+	})
+
+	t.Run("still enforces version > 0 and Version parity when SkipStreamVerification=true", func(t *testing.T) {
+		cfg := defaultTestConfig()
+		cfg.SkipStreamVerification = true
+		cfg.Version = func(_ *userState) int64 { return 5 }
+
+		repo, err := snapshot.NewRepository(&mockStreamReader{}, &mockSnapshotStore{}, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		if err := repo.Save(ctx, nil, "u-skip", 0, &userState{ID: "u-skip"}); err == nil {
+			t.Error("expected error for version 0")
+		}
+		if err := repo.Save(ctx, nil, "u-skip", 6, &userState{ID: "u-skip"}); err == nil || !strings.Contains(err.Error(), "does not match save version") {
+			t.Errorf("expected version mismatch error, got: %v", err)
+		}
+	})
+}
+
+func TestRepository_ResolveSnapshot_ErrorHardening(t *testing.T) {
+	makeSnapStore := func(schemaVer int, payload []byte) *mockSnapshotStore {
+		return &mockSnapshotStore{
+			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
+				return snapshot.Snapshot{
+					StreamType:    streamType,
+					StreamID:      streamID,
+					StreamVersion: 10,
+					SchemaVersion: schemaVer,
+					Payload:       payload,
+				}, nil
+			},
+		}
+	}
+
+	assertNoFallback := func(t *testing.T, readCalls int, rejectedCalled bool, err error) {
+		t.Helper()
+		if readCalls != 0 {
+			t.Errorf("expected ReadStream NOT to be called, got %d calls", readCalls)
+		}
+		if rejectedCalled {
+			t.Error("expected OnSnapshotRejected NOT to be called on fatal error")
+		}
+		if errors.Is(err, snapshot.ErrCorruptSnapshot) {
+			t.Errorf("expected fatal error NOT to be wrapped as ErrCorruptSnapshot, got: %v", err)
+		}
+	}
+
+	t.Run("FailOnCorruptSnapshot=false fails fast on context.Canceled from Restore", func(t *testing.T) {
+		readCalls := 0
+		rejectedCalled := false
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+				readCalls++
+				return store.Stream{}, nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = false
+		cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) { rejectedCalled = true }
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, context.Canceled
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("x")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		_, err = repo.Load(context.Background(), nil, "u-1")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+		assertNoFallback(t, readCalls, rejectedCalled, err)
+	})
+
+	t.Run("FailOnCorruptSnapshot=false fails fast when ctx is canceled before/during Restore error", func(t *testing.T) {
+		readCalls := 0
+		rejectedCalled := false
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+				readCalls++
+				return store.Stream{}, nil
+			},
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = false
+		cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) { rejectedCalled = true }
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, errors.New("aborted read")
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("x")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		_, err = repo.Load(ctx, nil, "u-1")
+		if err == nil {
+			t.Fatal("expected error when ctx is canceled, got nil")
+		}
+		assertNoFallback(t, readCalls, rejectedCalled, err)
+	})
+
+	t.Run("FailOnCorruptSnapshot=false fails fast on context.DeadlineExceeded from Restore", func(t *testing.T) {
+		readCalls := 0
+		rejectedCalled := false
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+				readCalls++
+				return store.Stream{}, nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = false
+		cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) { rejectedCalled = true }
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, context.DeadlineExceeded
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("x")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		_, err = repo.Load(context.Background(), nil, "u-1")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got: %v", err)
+		}
+		assertNoFallback(t, readCalls, rejectedCalled, err)
+	})
+
+	t.Run("FailOnCorruptSnapshot=false fails fast on *pgconn.PgError from Restore", func(t *testing.T) {
+		readCalls := 0
+		rejectedCalled := false
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+				readCalls++
+				return store.Stream{}, nil
+			},
+		}
+
+		pgErrOrig := &pgconn.PgError{Code: "40001", Message: "could not serialize access due to concurrent update"}
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = false
+		cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) { rejectedCalled = true }
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, pgErrOrig
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("x")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		_, err = repo.Load(context.Background(), nil, "u-1")
+		var gotPgErr *pgconn.PgError
+		if !errors.As(err, &gotPgErr) || gotPgErr.Code != "40001" {
+			t.Fatalf("expected *pgconn.PgError 40001, got: %v", err)
+		}
+		assertNoFallback(t, readCalls, rejectedCalled, err)
+	})
+
+	t.Run("FailOnCorruptSnapshot=false fails fast on *pgconn.PgError and context.Canceled from Codec.Decode", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			retErr  error
+			checkFn func(t *testing.T, err error)
+		}{
+			{
+				name:   "pgconn.PgError",
+				retErr: &pgconn.PgError{Code: "25P02", Message: "current transaction is aborted"},
+				checkFn: func(t *testing.T, err error) {
+					t.Helper()
+					var pgErr *pgconn.PgError
+					if !errors.As(err, &pgErr) || pgErr.Code != "25P02" {
+						t.Fatalf("expected *pgconn.PgError 25P02, got: %v", err)
+					}
+				},
+			},
+			{
+				name:   "context.Canceled",
+				retErr: context.Canceled,
+				checkFn: func(t *testing.T, err error) {
+					t.Helper()
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("expected context.Canceled, got: %v", err)
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				readCalls := 0
+				rejectedCalled := false
+				reader := &mockStreamReader{
+					readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+						readCalls++
+						return store.Stream{}, nil
+					},
+				}
+
+				cfg := defaultTestConfig()
+				cfg.FailOnCorruptSnapshot = false
+				cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) { rejectedCalled = true }
+				cfg.Codec = snapshot.FuncCodec[*userState](
+					nil,
+					func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) (*userState, error) {
+						return nil, tc.retErr
+					},
+				)
+
+				repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("{}")), cfg)
+				if err != nil {
+					t.Fatalf("NewRepository: %v", err)
+				}
+
+				_, err = repo.Load(context.Background(), nil, "u-1")
+				tc.checkFn(t, err)
+				assertNoFallback(t, readCalls, rejectedCalled, err)
+			})
+		}
+	})
+
+	t.Run("FailOnCorruptSnapshot=false falls back cleanly on ErrCorruptSnapshot", func(t *testing.T) {
+		var rejectedErr error
+		evPayload, err := json.Marshal(userEvent{Name: "Recovered"})
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, fromVersion, _ *int64) (store.Stream, error) {
+				if fromVersion != nil {
+					t.Fatalf("expected full replay fromVersion=nil, got %v", *fromVersion)
+				}
+				return store.Stream{
+					StreamType: streamType,
+					StreamID:   streamID,
+					Events:     []store.PersistedEvent{{StreamVersion: 1, Payload: evPayload}},
+				}, nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = false
+		cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, err error) { rejectedErr = err }
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, snapshot.ErrCorruptSnapshot
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(reader, makeSnapStore(1, []byte("bad-mac")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		res, err := repo.Load(context.Background(), nil, "u-1")
+		if err != nil {
+			t.Fatalf("expected resilient fallback, got: %v", err)
+		}
+		if res.SnapshotHit || res.State.Name != "Recovered" || res.StreamVersion != 1 {
+			t.Errorf("unexpected fallback result: %+v", res)
+		}
+		if !errors.Is(rejectedErr, snapshot.ErrCorruptSnapshot) {
+			t.Errorf("expected rejectedErr to match ErrCorruptSnapshot, got: %v", rejectedErr)
+		}
+	})
+
+	t.Run("FailOnCorruptSnapshot=true wraps non-fatal errors with ErrCorruptSnapshot without duplicating", func(t *testing.T) {
+		baseErr := errors.New("tampered auth tag")
+		alreadyWrapped := errors.Join(snapshot.ErrCorruptSnapshot, baseErr)
+
+		cfg := defaultTestConfig()
+		cfg.FailOnCorruptSnapshot = true
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+				return nil, alreadyWrapped
+			}),
+		}
+
+		repo, err := snapshot.NewRepository(&mockStreamReader{}, makeSnapStore(1, []byte("bad")), cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		_, err = repo.Load(context.Background(), nil, "u-1")
+		if !errors.Is(err, snapshot.ErrCorruptSnapshot) || !errors.Is(err, baseErr) {
+			t.Fatalf("expected both ErrCorruptSnapshot and baseErr in chain, got: %v", err)
+		}
+		if strings.Count(err.Error(), snapshot.ErrCorruptSnapshot.Error()) != 1 {
+			t.Errorf("expected single ErrCorruptSnapshot message in error string, got %q", err.Error())
 		}
 	})
 }

@@ -3,13 +3,18 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -396,24 +401,28 @@ func TestRepositoryRehydration(t *testing.T) {
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
 
-	applyCallCount := 0
+	applyBatchCallCount := 0
+	eventsAppliedCount := 0
 	config := snapshot.RepositoryConfig[*TestUser]{
 		StreamType:    "User",
 		SchemaVersion: 1,
 		Initializer: func(id string) *TestUser {
 			return &TestUser{ID: id}
 		},
-		Apply: func(u *TestUser, e store.PersistedEvent) (*TestUser, error) {
-			applyCallCount++
-			var payload TestEvent
-			if err := json.Unmarshal(e.Payload, &payload); err != nil {
-				return nil, err
-			}
-			if payload.Name != "" {
-				u.Name = payload.Name
-			}
-			if payload.Email != "" {
-				u.Email = payload.Email
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, u *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+			applyBatchCallCount++
+			for i := range events {
+				eventsAppliedCount++
+				var payload TestEvent
+				if err := json.Unmarshal(events[i].Payload, &payload); err != nil {
+					return nil, err
+				}
+				if payload.Name != "" {
+					u.Name = payload.Name
+				}
+				if payload.Email != "" {
+					u.Email = payload.Email
+				}
 			}
 			return u, nil
 		},
@@ -440,8 +449,8 @@ func TestRepositoryRehydration(t *testing.T) {
 	if res.State.ID != id {
 		t.Errorf("expected ID %s, got %s", id, res.State.ID)
 	}
-	if applyCallCount != 0 {
-		t.Errorf("expected 0 apply calls, got %d", applyCallCount)
+	if applyBatchCallCount != 0 || eventsAppliedCount != 0 {
+		t.Errorf("expected 0 apply batch calls and 0 events, got %d calls, %d events", applyBatchCallCount, eventsAppliedCount)
 	}
 
 	// --- Case B: Load with events but no snapshot ---
@@ -451,7 +460,8 @@ func TestRepositoryRehydration(t *testing.T) {
 	_ = tx.Commit(ctx)
 
 	tx, _ = db.Begin(ctx)
-	applyCallCount = 0
+	applyBatchCallCount = 0
+	eventsAppliedCount = 0
 	res, err = repo.Load(ctx, tx, id)
 	_ = tx.Rollback(ctx)
 	if err != nil {
@@ -463,8 +473,8 @@ func TestRepositoryRehydration(t *testing.T) {
 	if res.State.Name != "Bob S." || res.State.Email != "bob@example.com" {
 		t.Errorf("incorrect state rehydrated: %+v", res.State)
 	}
-	if applyCallCount != 2 {
-		t.Errorf("expected 2 apply calls, got %d", applyCallCount)
+	if applyBatchCallCount != 1 || eventsAppliedCount != 2 {
+		t.Errorf("expected 1 apply batch call with 2 events, got %d calls, %d events", applyBatchCallCount, eventsAppliedCount)
 	}
 
 	// --- Case C: Save snapshot and load ---
@@ -481,9 +491,10 @@ func TestRepositoryRehydration(t *testing.T) {
 	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "", "bobby@example.com", store.Exact(3))
 	_ = tx.Commit(ctx)
 
-	// Load now: should read snapshot (v2) and only apply v3 and v4 (2 apply calls)
+	// Load now: should read snapshot (v2) and only apply v3 and v4 in 1 batch call
 	tx, _ = db.Begin(ctx)
-	applyCallCount = 0
+	applyBatchCallCount = 0
+	eventsAppliedCount = 0
 	res, err = repo.Load(ctx, tx, id)
 	_ = tx.Rollback(ctx)
 	if err != nil {
@@ -495,8 +506,8 @@ func TestRepositoryRehydration(t *testing.T) {
 	if res.State.Name != "Bobby" || res.State.Email != "bobby@example.com" {
 		t.Errorf("incorrect state rehydrated: %+v", res.State)
 	}
-	if applyCallCount != 2 {
-		t.Errorf("expected 2 apply calls (delta only), got %d", applyCallCount)
+	if applyBatchCallCount != 1 || eventsAppliedCount != 2 {
+		t.Errorf("expected 1 apply batch call with 2 delta events, got %d calls, %d events", applyBatchCallCount, eventsAppliedCount)
 	}
 
 	// --- Case D: Schema mismatch fallback ---
@@ -508,9 +519,10 @@ func TestRepositoryRehydration(t *testing.T) {
 	}
 
 	// Load: snapshot is version 1, repo is version 2. Snapshot must be ignored.
-	// It should replay all 4 events from version 1 (4 apply calls)
+	// It should replay all 4 events from version 1 in 1 batch call
 	tx, _ = db.Begin(ctx)
-	applyCallCount = 0
+	applyBatchCallCount = 0
+	eventsAppliedCount = 0
 	res, err = repoV2.Load(ctx, tx, id)
 	_ = tx.Rollback(ctx)
 	if err != nil {
@@ -519,8 +531,8 @@ func TestRepositoryRehydration(t *testing.T) {
 	if res.StreamVersion != 4 {
 		t.Errorf("expected version 4, got %d", res.StreamVersion)
 	}
-	if applyCallCount != 4 {
-		t.Errorf("expected 4 apply calls (full replay due to schema mismatch), got %d", applyCallCount)
+	if applyBatchCallCount != 1 || eventsAppliedCount != 4 {
+		t.Errorf("expected 1 apply batch call with 4 events (full replay), got %d calls, %d events", applyBatchCallCount, eventsAppliedCount)
 	}
 }
 
@@ -537,16 +549,18 @@ func TestRepositoryErrorBoundaries(t *testing.T) {
 		Initializer: func(id string) *TestUser {
 			return &TestUser{ID: id}
 		},
-		Apply: func(u *TestUser, e store.PersistedEvent) (*TestUser, error) {
-			var payload TestEvent
-			if err := json.Unmarshal(e.Payload, &payload); err != nil {
-				return nil, err
-			}
-			if payload.Name != "" {
-				u.Name = payload.Name
-			}
-			if payload.Email != "" {
-				u.Email = payload.Email
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, u *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+			for i := range events {
+				var payload TestEvent
+				if err := json.Unmarshal(events[i].Payload, &payload); err != nil {
+					return nil, err
+				}
+				if payload.Name != "" {
+					u.Name = payload.Name
+				}
+				if payload.Email != "" {
+					u.Email = payload.Email
+				}
 			}
 			return u, nil
 		},
@@ -637,7 +651,7 @@ func TestRepositoryErrorBoundaries(t *testing.T) {
 		t.Errorf("expected user ID %q, got %q", id, res.State.ID)
 	}
 
-	// In strict mode (FailOnCorruptSnapshot: true), Load returns the unmarshal error
+	// In strict mode (FailOnCorruptSnapshot: true), Load returns an ErrCorruptSnapshot-wrapped error
 	strictConfig := config
 	strictConfig.FailOnCorruptSnapshot = true
 	strictRepo, err := snapshot.NewRepository(es, ss, strictConfig)
@@ -647,6 +661,9 @@ func TestRepositoryErrorBoundaries(t *testing.T) {
 	_, err = strictRepo.Load(ctx, tx, id)
 	if err == nil {
 		t.Error("expected load error in strict mode due to corrupt JSON unmarshal")
+	}
+	if !errors.Is(err, snapshot.ErrCorruptSnapshot) {
+		t.Errorf("expected ErrCorruptSnapshot in strict mode, got: %v", err)
 	}
 
 	// 4. Save rejects snapshot when version does not exist in stream log
@@ -749,16 +766,18 @@ func TestRepositoryMultiVersionRollingDeploymentAndUpcasting(t *testing.T) {
 		Initializer: func(id string) *TestUser {
 			return &TestUser{ID: id}
 		},
-		Apply: func(state *TestUser, event store.PersistedEvent) (*TestUser, error) {
-			var ev TestEvent
-			if err := json.Unmarshal(event.Payload, &ev); err != nil {
-				return nil, err
-			}
-			if ev.Name != "" {
-				state.Name = ev.Name
-			}
-			if ev.Email != "" {
-				state.Email = ev.Email
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, state *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+			for i := range events {
+				var ev TestEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					state.Name = ev.Name
+				}
+				if ev.Email != "" {
+					state.Email = ev.Email
+				}
 			}
 			return state, nil
 		},
@@ -772,16 +791,18 @@ func TestRepositoryMultiVersionRollingDeploymentAndUpcasting(t *testing.T) {
 		Initializer: func(id string) *TestUserV2 {
 			return &TestUserV2{ID: id}
 		},
-		Apply: func(state *TestUserV2, event store.PersistedEvent) (*TestUserV2, error) {
-			var ev TestEvent
-			if err := json.Unmarshal(event.Payload, &ev); err != nil {
-				return nil, err
-			}
-			if ev.Name != "" {
-				state.FullName = ev.Name
-			}
-			if ev.Email != "" {
-				state.Email = ev.Email
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, state *TestUserV2, events []store.PersistedEvent) (*TestUserV2, error) {
+			for i := range events {
+				var ev TestEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					state.FullName = ev.Name
+				}
+				if ev.Email != "" {
+					state.Email = ev.Email
+				}
 			}
 			return state, nil
 		},
@@ -915,4 +936,475 @@ func TestRepositoryMultiVersionRollingDeploymentAndUpcasting(t *testing.T) {
 	if loadV2Direct.EventsReplayed != 0 {
 		t.Errorf("expected V2 direct EventsReplayed = 0, got %d", loadV2Direct.EventsReplayed)
 	}
+}
+
+type countingStreamReader struct {
+	inner store.StreamReader
+	calls int
+}
+
+func (c *countingStreamReader) ReadStream(ctx context.Context, tx pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error) {
+	c.calls++
+	return c.inner.ReadStream(ctx, tx, streamType, streamID, fromVersion, toVersion)
+}
+
+func TestRawStoreDelete(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	idA := uuid.New().String()
+	idB := uuid.New().String()
+
+	snaps := []snapshot.Snapshot{
+		{StreamType: "User", StreamID: idA, StreamVersion: 3, SchemaVersion: 1, Payload: []byte(`{"v":1}`)},
+		{StreamType: "User", StreamID: idA, StreamVersion: 5, SchemaVersion: 2, Payload: []byte(`{"v":2}`)},
+		{StreamType: "User", StreamID: idB, StreamVersion: 7, SchemaVersion: 1, Payload: []byte(`{"other":1}`)},
+		{StreamType: "Order", StreamID: idA, StreamVersion: 2, SchemaVersion: 1, Payload: []byte(`{"order":1}`)},
+	}
+	for i := range snaps {
+		if putErr := ss.Put(ctx, tx, &snaps[i]); putErr != nil {
+			t.Fatalf("Put snapshot %d failed: %v", i, putErr)
+		}
+	}
+
+	// Delete all User snapshots for idA across all schema versions
+	if err := ss.Delete(ctx, tx, "User", idA); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+
+	for _, schemaVer := range []int{1, 2} {
+		got, getErr := ss.Get(ctx, tx, "User", idA, schemaVer)
+		if getErr != nil {
+			t.Fatalf("Get deleted schema %d failed: %v", schemaVer, getErr)
+		}
+		if got.StreamVersion != 0 {
+			t.Errorf("expected deleted snapshot for schema %d to be gone, got version %d", schemaVer, got.StreamVersion)
+		}
+	}
+
+	// Other stream ID and other stream type must remain untouched
+	gotB, err := ss.Get(ctx, tx, "User", idB, 1)
+	if err != nil {
+		t.Fatalf("Get idB failed: %v", err)
+	}
+	if gotB.StreamVersion != 7 {
+		t.Errorf("expected User/%s untouched at v7, got %d", idB, gotB.StreamVersion)
+	}
+
+	gotOrder, err := ss.Get(ctx, tx, "Order", idA, 1)
+	if err != nil {
+		t.Fatalf("Get Order/%s failed: %v", idA, err)
+	}
+	if gotOrder.StreamVersion != 2 {
+		t.Errorf("expected Order/%s untouched at v2, got %d", idA, gotOrder.StreamVersion)
+	}
+
+	// Deleting again is idempotent
+	if err := ss.Delete(ctx, tx, "User", idA); err != nil {
+		t.Fatalf("idempotent second Delete failed: %v", err)
+	}
+}
+
+func TestRepositoryApplyBatchAndSkipStreamVerification(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+
+	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	reader := &countingStreamReader{inner: es}
+
+	var batchCalls int
+	var batchEvents int
+	cfg := snapshot.RepositoryConfig[*TestUser]{
+		StreamType:             "User",
+		SchemaVersion:          1,
+		SkipStreamVerification: true,
+		Initializer: func(id string) *TestUser {
+			return &TestUser{ID: id}
+		},
+		ApplyBatch: func(_ context.Context, tx pgx.Tx, state *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+			if tx == nil {
+				return nil, errors.New("expected non-nil tx in ApplyBatch")
+			}
+			batchCalls++
+			batchEvents = len(events)
+			for i := range events {
+				var ev TestEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					state.Name = ev.Name
+				}
+				if ev.Email != "" {
+					state.Email = ev.Email
+				}
+			}
+			return state, nil
+		},
+		Codec: snapshot.JSON[*TestUser](),
+	}
+
+	repo, err := snapshot.NewRepository(reader, ss, cfg)
+	if err != nil {
+		t.Fatalf("NewRepository: %v", err)
+	}
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	id := uuid.New().String()
+	appendTestEvent(t, ctx, tx, es, id, "UserCreated", "Alice", "alice@example.com", store.NoStream())
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice 2", "", store.Exact(1))
+
+	// Save at v2 with SkipStreamVerification=true must not call ReadStream
+	reader.calls = 0
+	if saveErr := repo.Save(ctx, tx, id, 2, &TestUser{ID: id, Name: "Alice 2", Email: "alice@example.com"}); saveErr != nil {
+		t.Fatalf("Save with SkipStreamVerification=true failed: %v", saveErr)
+	}
+	if reader.calls != 0 {
+		t.Errorf("expected 0 ReadStream calls during Save with SkipStreamVerification=true, got %d", reader.calls)
+	}
+
+	// Saving at a non-existent version on another stream also bypasses ReadStream when SkipStreamVerification=true
+	ghostID := uuid.New().String()
+	reader.calls = 0
+	if saveErr := repo.Save(ctx, tx, ghostID, 42, &TestUser{ID: ghostID, Name: "Ghost"}); saveErr != nil {
+		t.Fatalf("expected Save with SkipStreamVerification=true to skip existence check, got: %v", saveErr)
+	}
+	if reader.calls != 0 {
+		t.Errorf("expected 0 ReadStream calls for ghost save, got %d", reader.calls)
+	}
+
+	// Append 3 delta events (v3..v5) and Load: ApplyBatch should be called once with 3 events
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice 3", "", store.Exact(2))
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice 4", "", store.Exact(3))
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice 5", "a5@example.com", store.Exact(4))
+
+	batchCalls = 0
+	batchEvents = 0
+	res, err := repo.Load(ctx, tx, id)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if batchCalls != 1 || batchEvents != 3 {
+		t.Errorf("expected 1 ApplyBatch call with 3 events, got %d calls and %d events", batchCalls, batchEvents)
+	}
+	if res.SnapshotVersion != 2 || res.StreamVersion != 5 || res.EventsReplayed != 3 {
+		t.Errorf("unexpected versions in result: %+v", res)
+	}
+	if res.State.Name != "Alice 5" || res.State.Email != "a5@example.com" {
+		t.Errorf("unexpected state: %+v", res.State)
+	}
+}
+
+func TestRepositoryTransformerRestoreSchemaVersionAndTx(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+
+	if _, err := db.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS tx_key_bindings (
+			stream_id TEXT PRIMARY KEY,
+			binding_tag TEXT NOT NULL
+		);
+	`); err != nil {
+		t.Fatalf("create tx_key_bindings: %v", err)
+	}
+
+	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	id := uuid.New().String()
+	if _, err := tx.Exec(ctx, `INSERT INTO tx_key_bindings (stream_id, binding_tag) VALUES ($1, $2)`, id, "key-v1"); err != nil {
+		t.Fatalf("insert key binding inside tx: %v", err)
+	}
+
+	var observedRestoreMeta, observedDecodeMeta snapshot.PayloadMeta
+	txMetaTransformer := snapshot.FuncTransformer(
+		func(ctx context.Context, tx pgx.Tx, meta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+			var tag string
+			if err := tx.QueryRow(ctx, `SELECT binding_tag FROM tx_key_bindings WHERE stream_id = $1`, meta.StreamID).Scan(&tag); err != nil {
+				return nil, fmt.Errorf("lookup binding tag on transform: %w", err)
+			}
+			prefix := fmt.Sprintf("%s|%s|%s|%d|%d|", tag, meta.StreamType, meta.StreamID, meta.StreamVersion, meta.SchemaVersion)
+			return append([]byte(prefix), payload...), nil
+		},
+		func(ctx context.Context, tx pgx.Tx, meta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+			observedRestoreMeta = meta
+			var tag string
+			if err := tx.QueryRow(ctx, `SELECT binding_tag FROM tx_key_bindings WHERE stream_id = $1`, meta.StreamID).Scan(&tag); err != nil {
+				return nil, fmt.Errorf("lookup binding tag on restore: %w", err)
+			}
+			prefix := []byte(fmt.Sprintf("%s|%s|%s|%d|%d|", tag, meta.StreamType, meta.StreamID, meta.StreamVersion, meta.SchemaVersion))
+			if !bytes.HasPrefix(payload, prefix) {
+				return nil, fmt.Errorf("%w: AAD header mismatch (expected prefix %q)", snapshot.ErrCorruptSnapshot, string(prefix))
+			}
+			return bytes.TrimPrefix(payload, prefix), nil
+		},
+	)
+
+	applyV1 := func(_ context.Context, _ pgx.Tx, s *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+		for i := range events {
+			var ev TestEvent
+			if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+				return nil, err
+			}
+			if ev.Name != "" {
+				s.Name = ev.Name
+			}
+			if ev.Email != "" {
+				s.Email = ev.Email
+			}
+		}
+		return s, nil
+	}
+
+	repoV1, err := snapshot.NewRepository(es, ss, snapshot.RepositoryConfig[*TestUser]{
+		StreamType:    "User",
+		SchemaVersion: 1,
+		Initializer:   func(id string) *TestUser { return &TestUser{ID: id} },
+		ApplyBatch:    applyV1,
+		Codec:         snapshot.JSON[*TestUser](),
+		Transformers:  []snapshot.PayloadTransformer{txMetaTransformer},
+	})
+	if err != nil {
+		t.Fatalf("NewRepository v1: %v", err)
+	}
+
+	appendTestEvent(t, ctx, tx, es, id, "UserCreated", "Alice", "alice@example.com", store.NoStream())
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice V1", "", store.Exact(1))
+
+	if saveErr := repoV1.Save(ctx, tx, id, 2, &TestUser{ID: id, Name: "Alice V1", Email: "alice@example.com"}); saveErr != nil {
+		t.Fatalf("Save v1 failed: %v", saveErr)
+	}
+
+	// Append delta event v3
+	appendTestEvent(t, ctx, tx, es, id, "UserUpdated", "Alice Delta", "", store.Exact(2))
+
+	repoV2, err := snapshot.NewRepository(es, ss, snapshot.RepositoryConfig[*TestUserV2]{
+		StreamType:    "User",
+		SchemaVersion: 2,
+		Initializer:   func(id string) *TestUserV2 { return &TestUserV2{ID: id} },
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, s *TestUserV2, events []store.PersistedEvent) (*TestUserV2, error) {
+			for i := range events {
+				var ev TestEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					s.FullName = ev.Name
+				}
+				if ev.Email != "" {
+					s.Email = ev.Email
+				}
+			}
+			return s, nil
+		},
+		Codec: snapshot.FuncCodec(
+			func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, s *TestUserV2) ([]byte, error) {
+				return json.Marshal(s)
+			},
+			func(_ context.Context, _ pgx.Tx, meta snapshot.PayloadMeta, payload []byte) (*TestUserV2, error) {
+				observedDecodeMeta = meta
+				var s TestUserV2
+				if err := json.Unmarshal(payload, &s); err != nil {
+					return nil, err
+				}
+				return &s, nil
+			},
+		),
+		Transformers: []snapshot.PayloadTransformer{txMetaTransformer},
+		Upcasters: map[int]snapshot.Upcaster{
+			1: func(_ int, payload []byte) ([]byte, error) {
+				var v1 TestUser
+				if err := json.Unmarshal(payload, &v1); err != nil {
+					return nil, err
+				}
+				return json.Marshal(TestUserV2{
+					ID:       v1.ID,
+					FullName: v1.Name,
+					Email:    v1.Email,
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRepository v2: %v", err)
+	}
+
+	res, err := repoV2.Load(ctx, tx, id)
+	if err != nil {
+		t.Fatalf("Load v2 failed: %v", err)
+	}
+
+	if !res.SnapshotHit || !res.Upcasted || res.SnapshotSchemaVersion != 1 || res.SnapshotVersion != 2 || res.StreamVersion != 3 {
+		t.Fatalf("unexpected load result metadata: %+v", res)
+	}
+	if res.State.FullName != "Alice Delta" || res.State.Email != "alice@example.com" {
+		t.Errorf("unexpected state: %+v", res.State)
+	}
+	if observedRestoreMeta.SchemaVersion != 1 || observedRestoreMeta.StreamVersion != 2 {
+		t.Errorf("expected Restore meta SchemaVersion=1, StreamVersion=2, got %+v", observedRestoreMeta)
+	}
+	if observedDecodeMeta.SchemaVersion != 2 || observedDecodeMeta.StreamVersion != 2 {
+		t.Errorf("expected Decode meta SchemaVersion=2, StreamVersion=2, got %+v", observedDecodeMeta)
+	}
+}
+
+func TestRepositoryFailFastOnPgErrorAndCanceledContext(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+
+	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+
+	id := uuid.New().String()
+
+	// Seed stream and valid snapshot in committed transaction
+	seedTx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed tx: %v", err)
+	}
+	appendTestEvent(t, ctx, seedTx, es, id, "UserCreated", "Alice", "alice@example.com", store.NoStream())
+	if putErr := ss.Put(ctx, seedTx, &snapshot.Snapshot{
+		StreamType:    "User",
+		StreamID:      id,
+		StreamVersion: 1,
+		SchemaVersion: 1,
+		Payload:       []byte(`{"id":"` + id + `","name":"Alice","email":"alice@example.com"}`),
+	}); putErr != nil {
+		t.Fatalf("Put seed snapshot: %v", putErr)
+	}
+	if commitErr := seedTx.Commit(ctx); commitErr != nil {
+		t.Fatalf("commit seed tx: %v", commitErr)
+	}
+
+	baseApply := func(_ context.Context, _ pgx.Tx, s *TestUser, events []store.PersistedEvent) (*TestUser, error) {
+		for i := range events {
+			var ev TestEvent
+			if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+				return nil, err
+			}
+			s.Name = ev.Name
+			s.Email = ev.Email
+		}
+		return s, nil
+	}
+
+	t.Run("PostgreSQL error in Restore does not fall back to ReadStream (avoids 25P02)", func(t *testing.T) {
+		reader := &countingStreamReader{inner: es}
+		rejectedCalled := false
+
+		repo, err := snapshot.NewRepository(reader, ss, snapshot.RepositoryConfig[*TestUser]{
+			StreamType:            "User",
+			SchemaVersion:         1,
+			FailOnCorruptSnapshot: false,
+			Initializer:           func(id string) *TestUser { return &TestUser{ID: id} },
+			ApplyBatch:            baseApply,
+			Codec:                 snapshot.JSON[*TestUser](),
+			OnSnapshotRejected:    func(_ context.Context, _, _ string, _ error) { rejectedCalled = true },
+			Transformers: []snapshot.PayloadTransformer{
+				snapshot.FuncTransformer(nil, func(ctx context.Context, tx pgx.Tx, _ snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+					var dummy int
+					if queryErr := tx.QueryRow(ctx, `SELECT 1 FROM missing_table_causes_pg_error`).Scan(&dummy); queryErr != nil {
+						return nil, queryErr
+					}
+					return payload, nil
+				}),
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+
+		_, loadErr := repo.Load(ctx, tx, id)
+		if loadErr == nil {
+			t.Fatal("expected PostgreSQL error from Load, got nil")
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(loadErr, &pgErr) || pgErr.Code != "42P01" {
+			t.Fatalf("expected *pgconn.PgError code 42P01 (not 25P02), got: %v", loadErr)
+		}
+		if errors.Is(loadErr, snapshot.ErrCorruptSnapshot) {
+			t.Errorf("expected PgError not to be wrapped as ErrCorruptSnapshot, got: %v", loadErr)
+		}
+		if reader.calls != 0 {
+			t.Errorf("expected ReadStream NOT to be called after PgError in Restore, got %d calls", reader.calls)
+		}
+		if rejectedCalled {
+			t.Error("expected OnSnapshotRejected NOT to be called on PgError")
+		}
+		if !strings.Contains(loadErr.Error(), "transformer 0 failed to restore snapshot payload") {
+			t.Errorf("unexpected error context: %v", loadErr)
+		}
+	})
+
+	t.Run("context.Canceled in Restore does not fall back to ReadStream", func(t *testing.T) {
+		reader := &countingStreamReader{inner: es}
+		rejectedCalled := false
+
+		loadCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		repo, err := snapshot.NewRepository(reader, ss, snapshot.RepositoryConfig[*TestUser]{
+			StreamType:            "User",
+			SchemaVersion:         1,
+			FailOnCorruptSnapshot: false,
+			Initializer:           func(id string) *TestUser { return &TestUser{ID: id} },
+			ApplyBatch:            baseApply,
+			Codec:                 snapshot.JSON[*TestUser](),
+			OnSnapshotRejected:    func(_ context.Context, _, _ string, _ error) { rejectedCalled = true },
+			Transformers: []snapshot.PayloadTransformer{
+				snapshot.FuncTransformer(nil, func(ctx context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
+					cancel()
+					return nil, ctx.Err()
+				}),
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+
+		_, loadErr := repo.Load(loadCtx, tx, id)
+		if !errors.Is(loadErr, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", loadErr)
+		}
+		if errors.Is(loadErr, snapshot.ErrCorruptSnapshot) {
+			t.Errorf("expected context.Canceled not to be wrapped as ErrCorruptSnapshot, got: %v", loadErr)
+		}
+		if reader.calls != 0 {
+			t.Errorf("expected ReadStream NOT to be called on context.Canceled, got %d calls", reader.calls)
+		}
+		if rejectedCalled {
+			t.Error("expected OnSnapshotRejected NOT to be called on context.Canceled")
+		}
+	})
 }

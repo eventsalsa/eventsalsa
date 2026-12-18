@@ -370,6 +370,9 @@ func TestRepository_Upcasters(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "failed to upcast snapshot from schema version 1") {
 			t.Fatalf("expected upcast error propagation, got: %v", err)
 		}
+		if !errors.Is(err, snapshot.ErrCorruptSnapshot) {
+			t.Fatalf("expected ErrCorruptSnapshot wrapping, got: %v", err)
+		}
 	})
 
 	t.Run("upcasted payload unmarshal error falls back to full replay in resilient mode", func(t *testing.T) {
@@ -473,6 +476,9 @@ func TestRepository_Upcasters(t *testing.T) {
 		_, err = repo.Load(ctx, nil, "user-1")
 		if err == nil || !strings.Contains(err.Error(), "failed to decode snapshot") {
 			t.Fatalf("expected decode error propagation, got: %v", err)
+		}
+		if !errors.Is(err, snapshot.ErrCorruptSnapshot) {
+			t.Fatalf("expected ErrCorruptSnapshot wrapping, got: %v", err)
 		}
 	})
 }

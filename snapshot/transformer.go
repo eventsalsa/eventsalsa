@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // PayloadTransformer transforms raw snapshot payload bytes on write and read paths.
@@ -14,10 +16,10 @@ import (
 // operate on restored plaintext bytes.
 type PayloadTransformer interface {
 	// Transform applies the transformation to plaintext payload bytes before storage (e.g., compress).
-	Transform(ctx context.Context, payload []byte) ([]byte, error)
+	Transform(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
 
 	// Restore reverses the transformation on stored bytes to produce plaintext bytes (e.g., decompress).
-	Restore(ctx context.Context, payload []byte) ([]byte, error)
+	Restore(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
 }
 
 type gzipTransformer struct {
@@ -34,7 +36,7 @@ func Gzip(level ...int) PayloadTransformer {
 	return &gzipTransformer{level: lvl}
 }
 
-func (g *gzipTransformer) Transform(_ context.Context, payload []byte) ([]byte, error) {
+func (g *gzipTransformer) Transform(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w, err := gzip.NewWriterLevel(&buf, g.level)
 	if err != nil {
@@ -50,7 +52,7 @@ func (g *gzipTransformer) Transform(_ context.Context, payload []byte) ([]byte, 
 	return buf.Bytes(), nil
 }
 
-func (g *gzipTransformer) Restore(_ context.Context, payload []byte) ([]byte, error) {
+func (g *gzipTransformer) Restore(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
 	r, err := gzip.NewReader(bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("gzip new reader failed: %w", err)
@@ -68,31 +70,53 @@ func (g *gzipTransformer) Restore(_ context.Context, payload []byte) ([]byte, er
 }
 
 type funcTransformer struct {
-	transform func(ctx context.Context, payload []byte) ([]byte, error)
-	restore   func(ctx context.Context, payload []byte) ([]byte, error)
+	transform func(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
+	restore   func(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
 }
 
-func (f *funcTransformer) Transform(ctx context.Context, payload []byte) ([]byte, error) {
+func (f *funcTransformer) Transform(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error) {
 	if f.transform == nil {
 		return nil, fmt.Errorf("transform func cannot be nil")
 	}
-	return f.transform(ctx, payload)
+	return f.transform(ctx, tx, meta, payload)
 }
 
-func (f *funcTransformer) Restore(ctx context.Context, payload []byte) ([]byte, error) {
+func (f *funcTransformer) Restore(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error) {
 	if f.restore == nil {
 		return nil, fmt.Errorf("restore func cannot be nil")
 	}
-	return f.restore(ctx, payload)
+	return f.restore(ctx, tx, meta, payload)
 }
 
-// FuncTransformer creates a PayloadTransformer from explicit transform and restore functions.
+// FuncTransformer creates a PayloadTransformer from explicit transaction- and metadata-aware
+// transform and restore functions.
 func FuncTransformer(
-	transform func(ctx context.Context, payload []byte) ([]byte, error),
-	restore func(ctx context.Context, payload []byte) ([]byte, error),
+	transform func(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error),
+	restore func(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error),
 ) PayloadTransformer {
 	return &funcTransformer{
 		transform: transform,
 		restore:   restore,
 	}
+}
+
+// PureTransformer creates a PayloadTransformer from pure transform and restore functions
+// that do not require context, transaction, or metadata access.
+func PureTransformer(
+	transform func(payload []byte) ([]byte, error),
+	restore func(payload []byte) ([]byte, error),
+) PayloadTransformer {
+	var tr func(context.Context, pgx.Tx, PayloadMeta, []byte) ([]byte, error)
+	if transform != nil {
+		tr = func(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
+			return transform(payload)
+		}
+	}
+	var rs func(context.Context, pgx.Tx, PayloadMeta, []byte) ([]byte, error)
+	if restore != nil {
+		rs = func(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
+			return restore(payload)
+		}
+	}
+	return FuncTransformer(tr, rs)
 }

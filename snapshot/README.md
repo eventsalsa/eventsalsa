@@ -15,8 +15,10 @@ It is designed to be used alongside [`eventsalsa.dev/store`](https://github.com/
 - **Sequential In-Memory Upcasters**: Convert older snapshot payloads on read via `Upcasters: map[int]Upcaster` to eliminate $O(N)$ event replay spikes during schema version migrations.
 - **Resilient Fallback**: Discards corrupt or unparseable snapshot payloads and recovers automatically via event log replay.
 - **Version Parity Guard**: Optional `Version` callback verifies aggregate state version against the snapshot version to prevent state desynchronization.
-- **Low-Level and High-Level APIs**: Exposes a raw byte `Store` interface alongside a high-level `Repository[T]`.
-- **Pluggable Codecs & Transport Transformers**: Decouple serialization format (`Codec[T]`, e.g., `snapshot.JSON[T]()`) from transport-level concerns (`PayloadTransformer` chain, such as gzip compression or envelope encryption).
+- **Low-Level and High-Level APIs**: Exposes a raw byte `Store` interface (`Get`, `Put`, `Delete`) alongside a high-level `Repository[T]` with batch event folding (`ApplyBatch`).
+- **Pluggable Transactional Codecs & Transport Transformers**: Decouple serialization format (`Codec[T]`, e.g., `snapshot.JSON[T]()`, `FuncCodec[T]`, `PureCodec[T]`) from transport-level concerns (`PayloadTransformer` chain, such as `Gzip()`, `FuncTransformer`, `PureTransformer`), passing `(ctx, tx, PayloadMeta)` to both seams.
+- **Hardened Fallback & Sentinel Errors**: Non-fatal payload corruption falls back to replay (or wraps `ErrCorruptSnapshot` when `FailOnCorruptSnapshot` is enabled), while context cancellations/deadlines and PostgreSQL errors (`*pgconn.PgError`) always propagate immediately without poisoning transactions.
+- **Optional Same-Transaction Save Fast Path**: Set `SkipStreamVerification: true` when `Save` runs immediately after `Append` in the same transaction to skip the redundant existence query.
 - **Migration Generation**: Comes with a built-in SQL migration generator and CLI tool to generate PostgreSQL tables.
 
 ---
@@ -76,6 +78,8 @@ Initialize the event store, snapshot store, and the generic snapshot repository:
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"eventsalsa.dev/snapshot"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
 	"eventsalsa.dev/store"
@@ -95,12 +99,14 @@ config := snapshot.RepositoryConfig[*UserState]{
 		return &UserState{ID: id}
 	},
 
-	Apply: func(state *UserState, event store.PersistedEvent) (*UserState, error) {
-		switch event.EventType {
-		case "UserCreated":
-			// mutate state
-		case "UserEmailChanged":
-			// mutate state
+	ApplyBatch: func(ctx context.Context, tx pgx.Tx, state *UserState, events []store.PersistedEvent) (*UserState, error) {
+		for i := range events {
+			switch events[i].EventType {
+			case "UserCreated":
+				// mutate state
+			case "UserEmailChanged":
+				// mutate state
+			}
 		}
 		return state, nil
 	},
@@ -113,7 +119,7 @@ userRepo, err := snapshot.NewRepository(eventStore, snapshotStore, config)
 ```
 
 > [!TIP]
-> **Domain Purity with Codegen**: To avoid manual unmarshaling and type switches in `Apply`, use [`eventsalsa/store/cmd/eventmap-gen`](https://github.com/eventsalsa/eventsalsa/tree/main/store/cmd/eventmap-gen). It generates type-safe mappings between `store.PersistedEvent` and your typed domain events (`ToESEvents` and `FromESEvents[T]`), keeping your domain layer clean and decoupled from store infrastructure.
+> **Domain Purity with Codegen**: To avoid manual unmarshaling and type switches in `ApplyBatch`, use [`eventsalsa/store/cmd/eventmap-gen`](https://github.com/eventsalsa/eventsalsa/tree/main/store/cmd/eventmap-gen). It generates type-safe batch mapping functions (`ToESEvents` and `FromESEvents[T]`), allowing `ApplyBatch` to decode the entire batch in one call while keeping your domain layer clean and decoupled from store infrastructure.
 
 > [!NOTE]
 > **Stream Type Matching**: Streams are partitioned by `StreamType`. If `StreamType` in `RepositoryConfig` does not match the type used when events were written, `Load` will find 0 events and 0 snapshots and will return the initialized state at version 0 (empty stream semantics) without returning an error. Ensure the configured `StreamType` matches your event store writer configuration.
@@ -198,20 +204,26 @@ When your stream state struct shape changes across versions:
 3. If an upcaster in the chain is missing or encounters an error, the repository safely falls back to replaying the entire event stream from version 1.
 4. During rolling deployments, older and newer service instances operate simultaneously against the compound primary key `(stream_type, stream_id, schema_version)` without overwriting each other's snapshots.
 
-### Decoupled Encryption & Transport Transformers
+### Decoupled Encryption, Codecs & Transport Transformers
 
-In eventsalsa, sensitive fields (PII or secrets) are protected at the **field level** using custom value objects (e.g. `user.EncryptedEmail` strings) as explained in `eventsalsa/encryption` documentation. 
+Both `Codec[T]` and `PayloadTransformer` receive `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, ...)` so implementations can participate in the caller's database transaction and bind stream metadata (`StreamType`, `StreamID`, `StreamVersion`, `SchemaVersion`) as authenticated additional data (AAD) or ownership checks:
+- **`FuncCodec[T]` / `FuncTransformer`**: Full `(ctx, tx, meta, ...)` adapters for transactional codecs or key-store-backed envelope encryption.
+- **`PureCodec[T]` / `PureTransformer`**: Lightweight wrappers when your serialization or wire transform is pure and needs no `ctx`, `tx`, or full `PayloadMeta`.
+- **Schema boundary invariant**: On `Save`, `Codec.Encode` and `PayloadTransformer.Transform` receive `SchemaVersion = RepositoryConfig.SchemaVersion`. On `Load`, `PayloadTransformer.Restore` receives `SchemaVersion = persisted Snapshot.SchemaVersion` (matching the row's stored version before upcasting), upcasters convert plaintext bytes to `RepositoryConfig.SchemaVersion`, and `Codec.Decode` receives `SchemaVersion = RepositoryConfig.SchemaVersion`.
 
-Because of this design, the state fields themselves already store ciphertext in memory. Therefore:
+In eventsalsa, sensitive fields (PII or secrets) can be protected at the **field level** using custom value objects (e.g. `user.EncryptedEmail` strings) as explained in `eventsalsa/encryption` documentation, or at the **snapshot payload level** via a `PayloadTransformer`.
+
+Because of this design:
 - Standard serialization (via `Codec[T]`) automatically preserves field-level encryption inside the snapshot payload.
 - If full-payload compression or envelope encryption is desired, implement it as a `PayloadTransformer` in the repository's `Transformers` chain (e.g. `snapshot.Gzip()`, envelope encryption). Transformers run outside the schema boundary, ensuring upcasters always operate on decoded plaintext.
 
-### Table Disposability & Cache Semantics
+### Table Disposability, Error Boundaries & Cache Semantics
 
 Snapshots contain purely derived, disposable cache data intended to accelerate aggregate rehydration. The event store log remains the authoritative source of truth.
 
-- **Safe to Drop or Truncate**: At any time, you may truncate (`TRUNCATE TABLE snapshots;`) or drop and recreate the table (`DROP TABLE snapshots;`).
-- **Graceful Recovery**: If a snapshot row is missing, corrupted, or incompatible, `snapshot.Repository` transparently falls back to replaying events from version 1. It then saves a fresh snapshot according to policy.
+- **Safe to Drop, Truncate, or Delete**: At any time, you may truncate (`TRUNCATE TABLE snapshots;`), drop and recreate the table (`DROP TABLE snapshots;`), or delete all snapshots for a single stream via `Store.Delete(ctx, tx, streamType, streamID)` (for example, during GDPR crypto-shredding or cache invalidation).
+- **Graceful Recovery vs. Fail-Fast Integrity**: When `FailOnCorruptSnapshot` is `false` (default), non-fatal snapshot corruption (corrupt payloads, gzip errors, missing upcasters, decode errors, wrong-stream payloads, or `ErrCorruptSnapshot`) transparently falls back to replaying events from version 1. Context cancellations/deadlines (`ctx.Err()`, `context.Canceled`, `context.DeadlineExceeded`) and PostgreSQL errors (`*pgconn.PgError`) **never** fall back to `ReadStream` and are always returned immediately so the active transaction is not poisoned (`25P02`) and retryable errors (`40001`) are not masked. When `FailOnCorruptSnapshot` is `true`, non-fatal restore, upcast, and decode failures return errors wrapping `ErrCorruptSnapshot`.
+- **Same-Transaction Save Optimization**: By default, `Repository.Save` queries `StreamReader.ReadStream` at `[version, version]` to verify the target version exists in the event log. If `Save` is called in the same transaction immediately after `Append`, set `SkipStreamVerification: true` on `RepositoryConfig` to skip that extra query.
 - **Breaking Table DDL Changes**: On major table schema updates or during early development, dropping and recreating the `snapshots` table is the recommended upgrade path instead of running complex table migrations.
 
 ### Retention for Superseded Schema Versions
