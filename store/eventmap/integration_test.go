@@ -881,6 +881,127 @@ func TestCustomCodecRuntimeRoundTripAndFailClosed(t *testing.T) {
 	if _, err := DecodeAs[v2.OrderCreated](ctx, codec, dep, peV1); err == nil {
 		t.Fatal("DecodeAs wrong type should fail")
 	}
+
+	// Field callback error propagation (errors.Is)
+	errEncodeEmail := errors.New("encode email sentinel")
+	errDecodeSecret := errors.New("decode secret sentinel")
+	errCodecs := makeCodecs()
+	errCodecs.OrderCreatedV1Email.Encode = func(context.Context, testDeps, string, string, v1.OrderCreated, string) (json.RawMessage, error) {
+		return nil, errEncodeEmail
+	}
+	errCodecs.OrderCreatedV1Secret.Decode = func(context.Context, testDeps, store.PersistedEvent, json.RawMessage) (tp.SecretToken, error) {
+		return tp.SecretToken{}, errDecodeSecret
+	}
+	sentinelCodec, err := NewCodec(errCodecs)
+	if err != nil {
+		t.Fatalf("NewCodec(errCodecs) failed: %v", err)
+	}
+	if _, encErr := sentinelCodec.Encode(ctx, dep, "Order", "ord-1", inV1); !errors.Is(encErr, errEncodeEmail) {
+		t.Fatalf("Encode error wrapping = %v, want %v", encErr, errEncodeEmail)
+	}
+	if _, decErr := sentinelCodec.Decode(ctx, dep, peV1); !errors.Is(decErr, errDecodeSecret) {
+		t.Fatalf("Decode error wrapping = %v, want %v", decErr, errDecodeSecret)
+	}
+
+	// Invalid json.RawMessage fails Encode; nil json.RawMessage marshals as JSON null
+	badRawCodecs := makeCodecs()
+	badRawCodecs.OrderCreatedV1Email.Encode = func(context.Context, testDeps, string, string, v1.OrderCreated, string) (json.RawMessage, error) {
+		return json.RawMessage("{bad"), nil
+	}
+	badRawCodec, err := NewCodec(badRawCodecs)
+	if err != nil {
+		t.Fatalf("NewCodec(badRawCodecs) failed: %v", err)
+	}
+	if _, encErr := badRawCodec.Encode(ctx, dep, "Order", "ord-1", inV1); encErr == nil {
+		t.Fatal("Encode with invalid json.RawMessage expected error")
+	}
+
+	nilRawCodecs := makeCodecs()
+	nilRawCodecs.OrderCreatedV1Email.Encode = func(context.Context, testDeps, string, string, v1.OrderCreated, string) (json.RawMessage, error) {
+		return nil, nil
+	}
+	nilRawCodec, err := NewCodec(nilRawCodecs)
+	if err != nil {
+		t.Fatalf("NewCodec(nilRawCodecs) failed: %v", err)
+	}
+	nilRawEv, err := nilRawCodec.Encode(ctx, dep, "Order", "ord-1", inV1)
+	if err != nil {
+		t.Fatalf("Encode with nil json.RawMessage failed: %v", err)
+	}
+	var nilRawMap map[string]json.RawMessage
+	if err := json.Unmarshal(nilRawEv.Payload, &nilRawMap); err != nil {
+		t.Fatalf("unmarshal nilRawEv payload: %v", err)
+	}
+	if string(nilRawMap["email"]) != "null" {
+		t.Fatalf("wire email for nil RawMessage = %s, want null", nilRawMap["email"])
+	}
+
+	// Corrupt wire JSON fails Decode; missing key passes empty RawMessage; explicit null passes "null"
+	peCorrupt := peV1
+	peCorrupt.Payload = []byte("{invalid")
+	if _, decErr := codec.Decode(ctx, dep, peCorrupt); decErr == nil {
+		t.Fatal("Decode with corrupt JSON payload expected error")
+	}
+
+	var capEmail, capSecret json.RawMessage
+	capCodecs := makeCodecs()
+	capCodecs.OrderCreatedV1Email.Decode = func(_ context.Context, _ testDeps, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+		capEmail = append([]byte(nil), raw...)
+		return "ok-email", nil
+	}
+	capCodecs.OrderCreatedV1Secret.Decode = func(_ context.Context, _ testDeps, _ store.PersistedEvent, raw json.RawMessage) (tp.SecretToken, error) {
+		capSecret = append([]byte(nil), raw...)
+		return tp.SecretToken{Raw: "ok-secret"}, nil
+	}
+	capCodec, err := NewCodec(capCodecs)
+	if err != nil {
+		t.Fatalf("NewCodec(capCodecs) failed: %v", err)
+	}
+
+	peMissingKeys := peV1
+	peMissingKeys.Payload = []byte("{\"order_id\":\"ord-missing\"}")
+	if _, decErr := capCodec.Decode(ctx, dep, peMissingKeys); decErr != nil {
+		t.Fatalf("Decode with missing custom keys failed: %v", decErr)
+	}
+	if len(capEmail) != 0 || len(capSecret) != 0 {
+		t.Fatalf("missing keys passed raw (%q, %q), want empty", capEmail, capSecret)
+	}
+
+	peNullKeys := peV1
+	peNullKeys.Payload = []byte("{\"order_id\":\"ord-null\",\"email\":null,\"secret\":null}")
+	if _, decErr := capCodec.Decode(ctx, dep, peNullKeys); decErr != nil {
+		t.Fatalf("Decode with explicit null keys failed: %v", decErr)
+	}
+	if string(capEmail) != "null" || string(capSecret) != "null" {
+		t.Fatalf("explicit null keys passed raw (%q, %q), want (\"null\", \"null\")", capEmail, capSecret)
+	}
+
+	// Unknown event struct / unknown EventType / unknown EventVersion / zero-value &Codec[D]{} guards
+	if _, encErr := codec.Encode(ctx, dep, "Order", "ord-1", struct{}{}); !errors.Is(encErr, store.ErrUnknownEvent) {
+		t.Fatalf("Encode unknown struct err = %v, want ErrUnknownEvent", encErr)
+	}
+	if _, decErr := codec.Decode(ctx, dep, store.PersistedEvent{
+		EventType:    "DoesNotExist",
+		EventVersion: 1,
+		Payload:      []byte("{}"),
+	}); !errors.Is(decErr, store.ErrUnknownEvent) {
+		t.Fatalf("Decode unknown EventType err = %v, want ErrUnknownEvent", decErr)
+	}
+	if _, decErr := codec.Decode(ctx, dep, store.PersistedEvent{
+		EventType:    "OrderCreated",
+		EventVersion: 99,
+		Payload:      []byte("{}"),
+	}); !errors.Is(decErr, store.ErrUnknownEvent) {
+		t.Fatalf("Decode unknown EventVersion err = %v, want ErrUnknownEvent", decErr)
+	}
+
+	uninit := &Codec[testDeps]{}
+	if _, encErr := uninit.Encode(ctx, dep, "Order", "ord-1", inV1); encErr == nil {
+		t.Fatal("zero-value Codec.Encode expected error")
+	}
+	if _, decErr := uninit.Decode(ctx, dep, peV1); decErr == nil {
+		t.Fatal("zero-value Codec.Decode expected error")
+	}
 	_ = time.Now()
 	_ = uuid.New()
 }
