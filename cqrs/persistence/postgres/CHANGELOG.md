@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/postgres/v0.0.2...cqrs/persistence/postgres/v0.0.3) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **snapshot,cqrs:** explicit tx/PayloadMeta snapshots and zero-ctx-tx cqrs/persistence/postgres ([#201](https://github.com/eventsalsa/eventsalsa/issues/201))
+
+### Features
+
+* **snapshot,cqrs:** explicit tx/PayloadMeta snapshots and zero-ctx-tx cqrs/persistence/postgres ([#201](https://github.com/eventsalsa/eventsalsa/issues/201)) ([f1003c5](https://github.com/eventsalsa/eventsalsa/commit/f1003c5b34f71b47b79c84714f8312c7a8f412bc))
+
+
+### Bug Fixes
+
+* **deps:** bump cqrs/persistence/postgres to Wave 1 releases and re-enable release-please ([#207](https://github.com/eventsalsa/eventsalsa/issues/207)) ([df80fda](https://github.com/eventsalsa/eventsalsa/commit/df80fda821da1fbf803aeb1b1c1e09124c3a2540))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/postgres/v0.0.1...cqrs/persistence/postgres/v0.0.2) (2026-12-01)
 
 

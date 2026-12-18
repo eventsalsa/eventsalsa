@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.13](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.12...choreo/v0.0.13) (2026-12-18)
+
+
+### Features
+
+* **choreo/zed:** bump grammar rev and add [@encrypt](https://github.com/encrypt) highlights ([#208](https://github.com/eventsalsa/eventsalsa/issues/208)) ([2d2932b](https://github.com/eventsalsa/eventsalsa/commit/2d2932b6556c6e519ff6585f452a5f1015123f95))
+
 ## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.11...choreo/v0.0.12) (2026-12-18)
 
 
