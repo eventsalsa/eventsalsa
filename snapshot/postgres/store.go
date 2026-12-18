@@ -63,6 +63,8 @@ type Store struct {
 	config StoreConfig
 }
 
+var _ snapshot.Store = (*Store)(nil)
+
 // NewStore creates a new PostgreSQL snapshot store with the given configuration.
 func NewStore(config *StoreConfig) *Store {
 	return &Store{
@@ -179,6 +181,36 @@ func (s *Store) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) err
 				"stream_version", snap.StreamVersion,
 				"schema_version", snap.SchemaVersion)
 		}
+	}
+
+	return nil
+}
+
+// Delete implements snapshot.Store.
+// It deletes all persisted snapshots for the given stream across all schema versions.
+func (s *Store) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
+	if s.config.Logger != nil {
+		s.config.Logger.Debug(ctx, "deleting snapshots",
+			"stream_type", streamType,
+			"stream_id", streamID)
+	}
+
+	//nolint:gosec // G201: table name from trusted config, not user input
+	query := fmt.Sprintf(`
+		DELETE FROM %s
+		WHERE stream_type = $1 AND stream_id = $2
+	`, s.config.SnapshotsTable)
+
+	tag, err := tx.Exec(ctx, query, streamType, streamID)
+	if err != nil {
+		return fmt.Errorf("failed to delete snapshots: %w", err)
+	}
+
+	if s.config.Logger != nil {
+		s.config.Logger.Debug(ctx, "snapshots deleted",
+			"stream_type", streamType,
+			"stream_id", streamID,
+			"rows_affected", tag.RowsAffected())
 	}
 
 	return nil

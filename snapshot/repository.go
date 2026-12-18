@@ -2,9 +2,11 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
 )
@@ -14,17 +16,18 @@ type RepositoryConfig[T any] struct {
 	// Logger provides structured logging for repository events, warnings, and fallbacks.
 	Logger store.Logger
 
-	// Codec converts state T to and from raw payload bytes.
+	// Codec converts state T to and from raw payload bytes within tx.
 	// For standard JSON serialization, use snapshot.JSON[T]().
 	Codec Codec[T]
 
 	// Initializer creates a blank state for a new stream with the given id.
 	Initializer func(id string) T
 
-	// Apply folds an event from the event store into state T.
+	// ApplyBatch folds a non-empty batch of events from the event store into state T within tx.
+	// Load invokes ApplyBatch once whenever at least one delta or replay event is read.
 	// Tip: To keep domain aggregates decoupled from store.PersistedEvent and auto-generate
-	// type-safe event mapping code, use eventsalsa.dev/store/cmd/eventmap-gen.
-	Apply func(state T, event store.PersistedEvent) (T, error)
+	// type-safe batch mapping code, use eventsalsa.dev/store/cmd/eventmap-gen (FromESEvents).
+	ApplyBatch func(ctx context.Context, tx pgx.Tx, state T, events []store.PersistedEvent) (T, error)
 
 	// Version optionally extracts the internal stream version from state T.
 	// When provided, Save verifies that Version(state) matches the target version.
@@ -45,17 +48,26 @@ type RepositoryConfig[T any] struct {
 
 	// Transformers specifies an ordered chain of payload transformers (e.g. Gzip, envelope encryption)
 	// applied outside the schema versioning boundary.
-	// On Save (outbound), transformers execute in forward order (0 .. N-1).
-	// On Load (inbound), transformers restore in reverse order (N-1 .. 0).
+	// On Save (outbound), transformers execute in forward order (0 .. N-1) with SchemaVersion = RepositoryConfig.SchemaVersion.
+	// On Load (inbound), transformers restore in reverse order (N-1 .. 0) with SchemaVersion = persisted Snapshot.SchemaVersion.
 	// Upcasters always operate on restored plaintext bytes.
 	Transformers []PayloadTransformer
 
 	// SchemaVersion is the current snapshot schema version (must be > 0).
 	SchemaVersion int
 
-	// FailOnCorruptSnapshot determines whether snapshot decode/upcast errors fail fast
-	// (if true) or gracefully fall back to replaying all events from version 1 (if false, default).
+	// FailOnCorruptSnapshot determines whether non-fatal snapshot restore/upcast/decode errors
+	// fail fast wrapped with ErrCorruptSnapshot (if true) or gracefully fall back to replaying
+	// all events from version 1 (if false, default).
+	//
+	// Context cancellations/deadlines (ctx.Err(), context.Canceled, context.DeadlineExceeded) and
+	// PostgreSQL errors (*pgconn.PgError) never fall back regardless of this setting and are
+	// always returned immediately to prevent transaction poisoning (25P02) or masking retryable errors (40001).
 	FailOnCorruptSnapshot bool
+
+	// SkipStreamVerification disables the ReadStream(from=version, to=version) existence query in Save.
+	// Set to true when Save runs in the same transaction immediately after appending the target version.
+	SkipStreamVerification bool
 }
 
 // Repository orchestrates the loading and saving of stream states
@@ -84,8 +96,8 @@ func NewRepository[T any](
 	if config.Initializer == nil {
 		return nil, fmt.Errorf("initializer cannot be nil")
 	}
-	if config.Apply == nil {
-		return nil, fmt.Errorf("apply cannot be nil")
+	if config.ApplyBatch == nil {
+		return nil, fmt.Errorf("apply batch cannot be nil")
 	}
 	if config.Codec == nil {
 		return nil, fmt.Errorf("codec cannot be nil")
@@ -119,8 +131,16 @@ func NewRepository[T any](
 // Load rehydrates the stream state up to its current version.
 // First, it attempts to load the latest snapshot <= current SchemaVersion. If a valid
 // snapshot is found matching or upcastable to the configured SchemaVersion, it
-// deserializes the state and reads newer delta events starting from version S + 1.
+// restores and deserializes the state and reads newer delta events starting from version S + 1.
 // Otherwise, it initializes a new state and reads all events from the beginning.
+//
+// Fallback semantics:
+// When FailOnCorruptSnapshot is false, non-fatal snapshot corruption (restore errors,
+// upcast errors, missing upcasters, decode errors, wrong-stream payloads, or snapshots absent
+// from the event log) falls back to full stream replay. Context errors and PostgreSQL errors
+// (*pgconn.PgError) always propagate immediately without falling back.
+// When FailOnCorruptSnapshot is true, non-fatal restore, upcast, and decode errors fail fast
+// and wrap ErrCorruptSnapshot.
 //
 // Empty stream semantics:
 // If the stream does not exist in the event store, or if the configured StreamType
@@ -138,7 +158,7 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 	var version int64
 
 	if snap.StreamVersion > 0 {
-		state, ok, upcasted, snapErr := r.resolveSnapshot(ctx, id, &snap)
+		state, ok, upcasted, snapErr := r.resolveSnapshot(ctx, tx, id, &snap)
 		if snapErr != nil {
 			return res, snapErr
 		}
@@ -185,12 +205,16 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 		}
 	}
 
-	for i := range stream.Events {
-		res.State, err = r.config.Apply(res.State, stream.Events[i])
+	if len(stream.Events) > 0 {
+		res.State, err = r.config.ApplyBatch(ctx, tx, res.State, stream.Events)
 		if err != nil {
-			return res, fmt.Errorf("failed to apply event v%d: %w", stream.Events[i].StreamVersion, err)
+			return res, fmt.Errorf("failed to apply events (v%d..v%d): %w",
+				stream.Events[0].StreamVersion,
+				stream.Events[len(stream.Events)-1].StreamVersion,
+				err,
+			)
 		}
-		version = stream.Events[i].StreamVersion
+		version = stream.Events[len(stream.Events)-1].StreamVersion
 	}
 
 	res.StreamVersion = version
@@ -199,48 +223,25 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 	return res, nil
 }
 
-func (r *Repository[T]) resolveSnapshot(ctx context.Context, id string, snap *Snapshot) (state T, ok, upcasted bool, err error) {
+func (r *Repository[T]) resolveSnapshot(ctx context.Context, tx pgx.Tx, id string, snap *Snapshot) (state T, ok, upcasted bool, err error) {
 	var zero T
 
-	// 1. Inbound transport: restore raw bytes in reverse order (N-1 .. 0) to obtain plaintext at snap.SchemaVersion
-	rawPayload := snap.Payload
-	for i := len(r.config.Transformers) - 1; i >= 0; i-- {
-		var restoreErr error
-		rawPayload, restoreErr = r.config.Transformers[i].Restore(ctx, rawPayload)
-		if restoreErr != nil {
-			if r.config.FailOnCorruptSnapshot {
-				return zero, false, false, fmt.Errorf("transformer %d failed to restore snapshot payload: %w", i, restoreErr)
-			}
-			if r.config.Logger != nil {
-				r.config.Logger.Error(ctx, "failed to restore snapshot payload; falling back to full stream replay",
-					"stream_type", r.config.StreamType,
-					"stream_id", id,
-					"stream_version", snap.StreamVersion,
-					"schema_version", snap.SchemaVersion,
-					"transformer_index", i,
-					"error", restoreErr,
-				)
-			}
-			if r.config.OnSnapshotRejected != nil {
-				r.config.OnSnapshotRejected(ctx, id, fmt.Sprintf("transformer %d failed to restore snapshot payload", i), restoreErr)
-			}
-			return zero, false, false, nil
-		}
+	// 1. Inbound transport: restore raw bytes in reverse order (N-1 .. 0) to obtain plaintext at snap.SchemaVersion.
+	rawPayload, restored, err := r.restorePayload(ctx, tx, id, snap)
+	if err != nil || !restored {
+		return zero, false, false, err
 	}
 
-	// 2. Upcasters: sequentially transform plaintext bytes from snap.SchemaVersion to current SchemaVersion
+	// 2. Upcasters: sequentially transform plaintext bytes from snap.SchemaVersion to current SchemaVersion.
 	var payload []byte
 	switch {
 	case snap.SchemaVersion == r.config.SchemaVersion:
 		payload = rawPayload
 	case snap.SchemaVersion < r.config.SchemaVersion:
 		var chainOK bool
-		payload, chainOK, err = r.upcastPayload(ctx, id, snap.SchemaVersion, rawPayload)
-		if err != nil {
+		payload, chainOK, err = r.upcastPayload(ctx, id, snap, rawPayload)
+		if err != nil || !chainOK {
 			return zero, false, false, err
-		}
-		if !chainOK {
-			return zero, false, false, nil
 		}
 		upcasted = true
 	default:
@@ -250,37 +251,55 @@ func (r *Repository[T]) resolveSnapshot(ctx context.Context, id string, snap *Sn
 		return zero, false, false, nil
 	}
 
-	// 3. Codec: decode plaintext bytes at current SchemaVersion into domain state
-	state, err = r.config.Codec.Decode(id, payload)
+	// 3. Codec: decode plaintext bytes at current SchemaVersion into domain state.
+	decodeMeta := PayloadMeta{
+		StreamType:    r.config.StreamType,
+		StreamID:      id,
+		StreamVersion: snap.StreamVersion,
+		SchemaVersion: r.config.SchemaVersion,
+	}
+	state, err = r.config.Codec.Decode(ctx, tx, decodeMeta, payload)
 	if err != nil {
-		if r.config.FailOnCorruptSnapshot {
-			return zero, false, false, fmt.Errorf("failed to decode snapshot: %w", err)
-		}
-		if r.config.Logger != nil {
-			r.config.Logger.Error(ctx, "failed to decode snapshot payload; falling back to full stream replay",
-				"stream_type", r.config.StreamType,
-				"stream_id", id,
-				"stream_version", snap.StreamVersion,
-				"schema_version", snap.SchemaVersion,
-				"error", err,
-			)
-		}
-		if r.config.OnSnapshotRejected != nil {
-			r.config.OnSnapshotRejected(ctx, id, "failed to decode snapshot payload", err)
-		}
-		return zero, false, false, nil
+		return zero, false, false, r.handleSnapshotPayloadError(ctx, id, snap, "failed to decode snapshot payload", err)
 	}
 
 	return state, true, upcasted, nil
 }
 
-func (r *Repository[T]) upcastPayload(ctx context.Context, id string, startVersion int, initialPayload []byte) (payload []byte, complete bool, err error) {
+func (r *Repository[T]) restorePayload(ctx context.Context, tx pgx.Tx, id string, snap *Snapshot) (payload []byte, ok bool, err error) {
+	rawPayload := snap.Payload
+	restoreMeta := PayloadMeta{
+		StreamType:    r.config.StreamType,
+		StreamID:      id,
+		StreamVersion: snap.StreamVersion,
+		SchemaVersion: snap.SchemaVersion,
+	}
+
+	for i := len(r.config.Transformers) - 1; i >= 0; i-- {
+		var restoreErr error
+		rawPayload, restoreErr = r.config.Transformers[i].Restore(ctx, tx, restoreMeta, rawPayload)
+		if restoreErr != nil {
+			reason := fmt.Sprintf("transformer %d failed to restore snapshot payload", i)
+			if handledErr := r.handleSnapshotPayloadError(ctx, id, snap, reason, restoreErr, "transformer_index", i); handledErr != nil {
+				return nil, false, handledErr
+			}
+			return nil, false, nil
+		}
+	}
+
+	return rawPayload, true, nil
+}
+
+func (r *Repository[T]) upcastPayload(ctx context.Context, id string, snap *Snapshot, initialPayload []byte) (payload []byte, complete bool, err error) {
 	currentPayload := initialPayload
-	currentVer := startVersion
+	currentVer := snap.SchemaVersion
 
 	for currentVer < r.config.SchemaVersion {
 		upcaster, ok := r.config.Upcasters[currentVer]
 		if !ok {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, false, ctx.Err()
+			}
 			if r.config.Logger != nil {
 				r.config.Logger.Debug(ctx, "no upcaster found in chain; falling back to full stream replay",
 					"stream_type", r.config.StreamType,
@@ -295,23 +314,16 @@ func (r *Repository[T]) upcastPayload(ctx context.Context, id string, startVersi
 			return nil, false, nil
 		}
 
-		var err error
-		currentPayload, err = upcaster(currentVer, currentPayload)
-		if err != nil {
-			if r.config.FailOnCorruptSnapshot {
-				return nil, false, fmt.Errorf("failed to upcast snapshot from schema version %d: %w", currentVer, err)
-			}
-			if r.config.Logger != nil {
-				r.config.Logger.Error(ctx, "failed to upcast snapshot payload; falling back to full stream replay",
-					"stream_type", r.config.StreamType,
-					"stream_id", id,
-					"from_schema_version", currentVer,
-					"to_schema_version", currentVer+1,
-					"error", err,
-				)
-			}
-			if r.config.OnSnapshotRejected != nil {
-				r.config.OnSnapshotRejected(ctx, id, fmt.Sprintf("failed to upcast snapshot from schema version %d", currentVer), err)
+		var upcastErr error
+		currentPayload, upcastErr = upcaster(currentVer, currentPayload)
+		if upcastErr != nil {
+			reason := fmt.Sprintf("failed to upcast snapshot from schema version %d", currentVer)
+			if handledErr := r.handleSnapshotPayloadError(
+				ctx, id, snap, reason, upcastErr,
+				"from_schema_version", currentVer,
+				"to_schema_version", currentVer+1,
+			); handledErr != nil {
+				return nil, false, handledErr
 			}
 			return nil, false, nil
 		}
@@ -319,6 +331,60 @@ func (r *Repository[T]) upcastPayload(ctx context.Context, id string, startVersi
 	}
 
 	return currentPayload, true, nil
+}
+
+// handleSnapshotPayloadError distinguishes fatal context/PostgreSQL failures from
+// recoverable snapshot corruption. Context and pgconn errors always return non-nil so
+// callers abort immediately without touching tx; otherwise FailOnCorruptSnapshot returns
+// an ErrCorruptSnapshot-wrapped error, and resilient mode logs, notifies, and returns nil.
+func (r *Repository[T]) handleSnapshotPayloadError(
+	ctx context.Context,
+	id string,
+	snap *Snapshot,
+	reason string,
+	err error,
+	logFields ...any,
+) error {
+	if isFatalSnapshotError(ctx, err) {
+		return fmt.Errorf("%s: %w", reason, err)
+	}
+	if r.config.FailOnCorruptSnapshot {
+		return wrapCorruptSnapshot(reason, err)
+	}
+	if r.config.Logger != nil {
+		fields := make([]any, 0, 10+len(logFields))
+		fields = append(fields,
+			"stream_type", r.config.StreamType,
+			"stream_id", id,
+			"stream_version", snap.StreamVersion,
+			"schema_version", snap.SchemaVersion,
+			"error", err,
+		)
+		fields = append(fields, logFields...)
+		r.config.Logger.Error(ctx, reason+"; falling back to full stream replay", fields...)
+	}
+	if r.config.OnSnapshotRejected != nil {
+		r.config.OnSnapshotRejected(ctx, id, reason, err)
+	}
+	return nil
+}
+
+func isFatalSnapshotError(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr)
+}
+
+func wrapCorruptSnapshot(msg string, err error) error {
+	if errors.Is(err, ErrCorruptSnapshot) {
+		return fmt.Errorf("%s: %w", msg, err)
+	}
+	return fmt.Errorf("%w: %s: %w", ErrCorruptSnapshot, msg, err)
 }
 
 // verifySnapshotInStream validates that the snapshot's StreamVersion actually exists in the event log.
@@ -377,21 +443,30 @@ func (r *Repository[T]) Save(ctx context.Context, tx pgx.Tx, id string, version 
 		}
 	}
 
-	check, err := r.reader.ReadStream(ctx, tx, r.config.StreamType, id, &version, &version)
-	if err != nil {
-		return fmt.Errorf("failed to verify stream version: %w", err)
-	}
-	if check.IsEmpty() {
-		return fmt.Errorf("cannot save snapshot at version %d: stream version does not exist in event log", version)
+	if !r.config.SkipStreamVerification {
+		check, err := r.reader.ReadStream(ctx, tx, r.config.StreamType, id, &version, &version)
+		if err != nil {
+			return fmt.Errorf("failed to verify stream version: %w", err)
+		}
+		if check.IsEmpty() {
+			return fmt.Errorf("cannot save snapshot at version %d: stream version does not exist in event log", version)
+		}
 	}
 
-	payload, err := r.config.Codec.Encode(state)
+	meta := PayloadMeta{
+		StreamType:    r.config.StreamType,
+		StreamID:      id,
+		StreamVersion: version,
+		SchemaVersion: r.config.SchemaVersion,
+	}
+
+	payload, err := r.config.Codec.Encode(ctx, tx, meta, state)
 	if err != nil {
 		return fmt.Errorf("failed to encode snapshot: %w", err)
 	}
 
 	for i, t := range r.config.Transformers {
-		payload, err = t.Transform(ctx, payload)
+		payload, err = t.Transform(ctx, tx, meta, payload)
 		if err != nil {
 			return fmt.Errorf("transformer %d failed to transform snapshot payload: %w", i, err)
 		}

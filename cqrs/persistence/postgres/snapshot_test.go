@@ -183,30 +183,10 @@ func TestNewSnapshotAdapter_ValidationAndDefensiveCopies(t *testing.T) {
 			tc.mutate(&cfg)
 			_, err := postgres.NewSnapshotAdapter(cfg)
 			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-				t.Fatalf("narrow err = %v, want %v", err, tc.wantErr)
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 			if tc.errSubstr != "" && (err == nil || !strings.Contains(err.Error(), tc.errSubstr)) {
-				t.Fatalf("narrow err = %v, want substr %q", err, tc.errSubstr)
-			}
-
-			if tc.name != "nil db" && tc.name != "typed-nil db" {
-				txCfg := postgres.TxSnapshotAdapterConfig[accountState, any]{
-					Decider: cfg.Decider,
-					TxEventRepository: postgres.TxEventRepositoryConfig[any]{
-						EventStore: cfg.EventRepository.EventStore,
-						Reader:     cfg.EventRepository.Reader,
-						Codec:      cfg.EventRepository.Codec,
-						StreamType: cfg.EventRepository.StreamType,
-					},
-					Snapshot: cfg.Snapshot,
-				}
-				_, txErr := postgres.NewTxSnapshotAdapter(txCfg)
-				if tc.wantErr != nil && !errors.Is(txErr, tc.wantErr) {
-					t.Fatalf("tx err = %v, want %v", txErr, tc.wantErr)
-				}
-				if tc.errSubstr != "" && (txErr == nil || !strings.Contains(txErr.Error(), tc.errSubstr)) {
-					t.Fatalf("tx err = %v, want substr %q", txErr, tc.errSubstr)
-				}
+				t.Fatalf("err = %v, want substr %q", err, tc.errSubstr)
 			}
 		})
 	}
@@ -233,7 +213,7 @@ func TestNewSnapshotAdapter_ValidationAndDefensiveCopies(t *testing.T) {
 	}
 }
 
-func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T) {
+func TestSnapshotAdapter_NarrowLifecycleBatchDecodeAndDeltaReplay(t *testing.T) {
 	t.Parallel()
 
 	type ctxKey struct{}
@@ -243,6 +223,8 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 
 	baseCodec := jsonAccountCodec()
 	var seenDecodeCtxVals []string
+	var decodeBatchSizes []int
+	var decodeDBs []postgres.DBTX
 	var evolveCalls int
 	decider := persistence.Decider[accountState, any]{
 		Initial: accountDecider().Initial,
@@ -257,11 +239,13 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 	cfg.Decider = decider
 	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
 		EncodeFunc: baseCodec.Encode,
-		DecodeFunc: func(ctx context.Context, pe store.PersistedEvent) (any, error) {
+		DecodeFunc: func(ctx context.Context, exec postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
 			if v, ok := ctx.Value(ctxKey{}).(string); ok {
 				seenDecodeCtxVals = append(seenDecodeCtxVals, v)
 			}
-			return baseCodec.Decode(ctx, pe)
+			decodeBatchSizes = append(decodeBatchSizes, len(pes))
+			decodeDBs = append(decodeDBs, exec)
+			return baseCodec.Decode(ctx, exec, pes)
 		},
 	}
 	cfg.EventRepository.Projections = []postgres.Projection{
@@ -277,17 +261,13 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 		t.Fatalf("NewSnapshotAdapter: %v", err)
 	}
 
-	var activeTxInDecide bool
 	h := persistence.MustNewCommandHandler(adapter, depositID, func(st accountState, c depositCmd) ([]any, error) {
 		db.recordTimeline("decide")
-		if _, ok := postgres.TxFromContext(context.Background()); ok {
-			activeTxInDecide = true
-		}
 		return decideDeposit(st, c)
 	})
 
 	ctx := context.WithValue(context.Background(), ctxKey{}, "req-ctx")
-	// 1 & 2: below snapshot threshold (3) -> zero snapshot Put and zero wasted nextState fold.
+	// 1: below snapshot threshold (3) -> zero snapshot Put and zero wasted nextState fold.
 	if err := h.Handle(ctx, depositCmd{id: "acc-1", amount: 10}); err != nil {
 		t.Fatalf("cmd 1: %v", err)
 	}
@@ -319,7 +299,7 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 		t.Fatalf("after cmd 2: putCalls=%d, want 0", snapStore.putCalls)
 	}
 
-	// 3rd write -> crosses EveryNEvents(3) -> saves snapshot at v3 via savepoint commit.
+	// 3rd write -> crosses EveryNEvents(3) -> saves snapshot at v3 without redundant store:read (SkipStreamVerification: true).
 	if err := h.Handle(ctx, depositCmd{id: "acc-1", amount: 30}); err != nil {
 		t.Fatalf("cmd 3: %v", err)
 	}
@@ -335,8 +315,10 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 	if err := h.Handle(ctx, depositCmd{id: "acc-1", amount: 40}); err != nil {
 		t.Fatalf("cmd 4: %v", err)
 	}
-	// 5th write reloads snapshot v3 + replays delta v4 (verifying EventCodec.Decode received ctx!).
+	// 5th write reloads snapshot v3 + replays delta v4 (verifying batch EventCodec.Decode received ctx & live read_tx!).
 	seenDecodeCtxVals = nil
+	decodeBatchSizes = nil
+	decodeDBs = nil
 	var sawBalanceBefore int
 	hCheck := persistence.MustNewCommandHandler(adapter, depositID, func(st accountState, c depositCmd) ([]any, error) {
 		sawBalanceBefore = st.Balance
@@ -348,11 +330,11 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 	if sawBalanceBefore != 100 {
 		t.Fatalf("loaded balance from snap v3 + delta v4 = %d, want 100", sawBalanceBefore)
 	}
-	if !slices.Equal(seenDecodeCtxVals, []string{"req-ctx"}) {
-		t.Fatalf("EventCodec.Decode ctx values = %v, want [req-ctx]", seenDecodeCtxVals)
+	if !slices.Equal(seenDecodeCtxVals, []string{"req-ctx"}) || !slices.Equal(decodeBatchSizes, []int{1}) || decodeDBs[0] == nil {
+		t.Fatalf("EventCodec.Decode calls = (ctx=%v sizes=%v dbs=%v)", seenDecodeCtxVals, decodeBatchSizes, decodeDBs)
 	}
-	if len(projSeen) != 5 || activeTxInDecide {
-		t.Fatalf("projSeen=%d activeTxInDecide=%v", len(projSeen), activeTxInDecide)
+	if len(projSeen) != 5 {
+		t.Fatalf("projSeen=%d, want 5", len(projSeen))
 	}
 
 	// Explicit snapshot.Never() loads existing snapshots without writing new ones.
@@ -372,7 +354,7 @@ func TestSnapshotAdapter_NarrowLifecycleContextDecodeAndDeltaReplay(t *testing.T
 	}
 }
 
-func TestSnapshotAdapter_UpcasterFallbackTransformersAndStrictNonReentrancy(t *testing.T) {
+func TestSnapshotAdapter_UpcasterAndFallbackTransformers(t *testing.T) {
 	t.Parallel()
 
 	db := &spyDB{}
@@ -396,7 +378,12 @@ func TestSnapshotAdapter_UpcasterFallbackTransformersAndStrictNonReentrancy(t *t
 	}
 
 	gzip := snapshot.Gzip()
-	v1Compressed, err := gzip.Transform(ctx, []byte(`{"id":"acc-up","legacy_balance":50,"version":3}`))
+	v1Compressed, err := gzip.Transform(ctx, nil, snapshot.PayloadMeta{
+		StreamType:    "Account",
+		StreamID:      "acc-up",
+		StreamVersion: 3,
+		SchemaVersion: 1,
+	}, []byte(`{"id":"acc-up","legacy_balance":50,"version":3}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,25 +459,6 @@ func TestSnapshotAdapter_UpcasterFallbackTransformersAndStrictNonReentrancy(t *t
 	}
 	if err := strictH.Handle(ctx, depositCmd{id: "acc-up", amount: 5}); err != nil {
 		t.Fatalf("strict mode should succeed once v2 snapshot healed: %v", err)
-	}
-
-	// Strict non-reentrancy: mixing narrow SnapshotAdapter inside NewTxMiddleware fails with ErrTxAlreadyActive.
-	bus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(db)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	command.MustRegister(bus, h)
-	if err := bus.Dispatch(ctx, depositCmd{id: "acc-up", amount: 1}); !errors.Is(err, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("narrow inside TxMiddleware err = %v, want ErrTxAlreadyActive", err)
-	}
-
-	// Context carrying AdoptTx fails before opening narrow read tx.
-	adoptedCtx, err := postgres.AdoptTx(ctx, &spyTx{db: db})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.Handle(adoptedCtx, depositCmd{id: "acc-up", amount: 1}); !errors.Is(err, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("AdoptTx + narrow err = %v, want ErrTxAlreadyActive", err)
 	}
 }
 
@@ -589,7 +557,7 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 	}
 }
 
-func TestTxSnapshotAdapter_WideMiddlewareAndGuards(t *testing.T) {
+func TestSnapshotAdapter_SingleTxModeAndBatchDecode(t *testing.T) {
 	t.Parallel()
 
 	db := &spyDB{}
@@ -597,50 +565,90 @@ func TestTxSnapshotAdapter_WideMiddlewareAndGuards(t *testing.T) {
 	snapStore := newSpySnapshotStore(db)
 	ctx := context.Background()
 
-	adapter, err := postgres.NewTxSnapshotAdapter(postgres.TxSnapshotAdapterConfig[accountState, any]{
-		Decider: accountDecider(),
-		TxEventRepository: postgres.TxEventRepositoryConfig[any]{
-			EventStore: s,
-			StreamType: "Account",
-			Codec:      jsonAccountCodec(),
-		},
-		Snapshot: postgres.SnapshotConfig[accountState]{
-			Store:         snapStore,
-			Codec:         snapshot.JSON[accountState](),
-			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(1),
-		},
+	// Seed 2 events outside adapter so delta batch decode sees 2 events in one call.
+	seedRepo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
+		DB: db, EventStore: s, StreamType: "Account", Codec: jsonAccountCodec(),
 	})
-	if err != nil {
-		t.Fatalf("NewTxSnapshotAdapter: %v", err)
-	}
-
-	h := persistence.MustNewCommandHandler(adapter, depositID, decideDeposit)
-	if err := h.Handle(ctx, depositCmd{id: "acc-wide", amount: 15}); !errors.Is(err, postgres.ErrMissingTx) {
-		t.Fatalf("outside tx err = %v, want ErrMissingTx", err)
-	}
-
-	bus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(db)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	command.MustRegister(bus, h)
-	if err := bus.Dispatch(ctx, depositCmd{id: "acc-wide", amount: 15}); err != nil {
-		t.Fatalf("wide snapshot dispatch: %v", err)
-	}
-	if db.txCount() != 1 || snapStore.putCalls != 1 {
-		t.Fatalf("txCount=%d putCalls=%d, want 1/1", db.txCount(), snapStore.putCalls)
-	}
-	if _, ok := snapStore.latest("Account", "acc-wide", 1); !ok {
-		t.Fatal("expected snapshot written inside wide tx")
+	if err := seedRepo.Append(ctx, "acc-single", 0, []any{orderAdded{Delta: 10}, orderAdded{Delta: 20}}); err != nil {
+		t.Fatal(err)
 	}
 
-	// Zero-event inside active wide tx skips append and snapshot.
-	if err := bus.Dispatch(ctx, depositCmd{id: "acc-wide", amount: 0}); err != nil {
-		t.Fatalf("wide noop: %v", err)
+	baseCodec := jsonAccountCodec()
+	decodeCalls := 0
+	var lastDecodeLen int
+	var encodeDB, decodeDB postgres.DBTX
+
+	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg.SingleTx = true
+	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
+		EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
+			encodeDB = exec
+			return baseCodec.Encode(c, exec, st, id, evs)
+		},
+		DecodeFunc: func(c context.Context, exec postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
+			decodeCalls++
+			lastDecodeLen = len(pes)
+			decodeDB = exec
+			return baseCodec.Decode(c, exec, pes)
+		},
 	}
-	if snapStore.putCalls != 1 {
-		t.Fatalf("wide noop putCalls = %d, want 1", snapStore.putCalls)
+
+	adapter, err := postgres.NewSnapshotAdapter(cfg)
+	if err != nil {
+		t.Fatalf("NewSnapshotAdapter SingleTx: %v", err)
+	}
+
+	h := persistence.MustNewCommandHandler(adapter, depositID, func(st accountState, c depositCmd) ([]any, error) {
+		db.recordTimeline("decide")
+		return decideDeposit(st, c)
+	})
+
+	db.mu.Lock()
+	db.timeline = nil
+	db.mu.Unlock()
+	txBefore := db.txCount()
+
+	if err := h.Handle(ctx, depositCmd{id: "acc-single", amount: 15}); err != nil {
+		t.Fatalf("SingleTx handle: %v", err)
+	}
+	// Single write_tx performs snapshot:get + store:read -> decide -> store:append -> sp_begin -> snapshot:put -> sp:commit -> write_tx:commit.
+	// Crucially, SkipStreamVerification=true means only ONE store:read occurs (during Load), NOT a second one before Save!
+	wantTimeline := []string{
+		"write_tx:begin",
+		"snapshot:get",
+		"store:read",
+		"decide",
+		"store:append",
+		"write_tx:sp_begin",
+		"snapshot:put",
+		"sp:commit",
+		"write_tx:commit",
+	}
+	if !slices.Equal(db.snapshotTimeline(), wantTimeline) {
+		t.Fatalf("SingleTx timeline = %v, want %v", db.snapshotTimeline(), wantTimeline)
+	}
+	if db.txCount() != txBefore+1 || decodeCalls != 1 || lastDecodeLen != 2 {
+		t.Fatalf("txDelta=%d decodeCalls=%d lastDecodeLen=%d, want 1/1/2", db.txCount()-txBefore, decodeCalls, lastDecodeLen)
+	}
+	activeTx := pgx.Tx(db.txs[db.txCount()-1])
+	if encodeDB != activeTx || decodeDB != activeTx {
+		t.Fatalf("expected Encode and Decode to receive single write_tx as DBTX")
+	}
+	if snap, ok := snapStore.latest("Account", "acc-single", 1); !ok || snap.StreamVersion != 3 {
+		t.Fatalf("saved SingleTx snapshot = (%+v, %v), want StreamVersion=3", snap, ok)
+	}
+
+	// Zero-event decision inside SingleTx commits read/write tx without appending or snapshotting.
+	putsBefore := snapStore.putCalls
+	if err := h.Handle(ctx, depositCmd{id: "acc-single", amount: 0}); err != nil {
+		t.Fatalf("SingleTx noop: %v", err)
+	}
+	if snapStore.putCalls != putsBefore {
+		t.Fatalf("SingleTx noop putCalls = %d, want %d", snapStore.putCalls, putsBefore)
 	}
 }
 
@@ -670,17 +678,17 @@ func TestSnapshotAdapter_LoadDecodeEncodeAndDecideErrors(t *testing.T) {
 	cfg := baseSnapAdapterCfg(db, s, snapStore)
 	baseCodec := jsonAccountCodec()
 	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
-		EncodeFunc: func(c context.Context, st, id string, ev any) (store.Event, error) {
+		EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
 			if failEncode {
-				return store.Event{}, encodeErr
+				return nil, encodeErr
 			}
-			return baseCodec.Encode(c, st, id, ev)
+			return baseCodec.Encode(c, exec, st, id, evs)
 		},
-		DecodeFunc: func(c context.Context, pe store.PersistedEvent) (any, error) {
+		DecodeFunc: func(c context.Context, exec postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
 			if failDecode {
 				return nil, decodeErr
 			}
-			return baseCodec.Decode(c, pe)
+			return baseCodec.Decode(c, exec, pes)
 		},
 	}
 
@@ -713,13 +721,15 @@ func TestSnapshotAdapter_LoadDecodeEncodeAndDecideErrors(t *testing.T) {
 		t.Fatalf("expected only read_tx before decide err, got delta=%d", db.txCount()-txBeforeDecideErr)
 	}
 
-	// 4. EventCodec.Encode error skips write tx.
+	// 4. EventCodec.Encode error runs inside InTx and rolls back write tx cleanly without appending.
 	failEncode = true
 	txBeforeEncodeErr := db.txCount()
+	appendsBeforeEncodeErr := s.appendCalls
 	if err := h.Handle(ctx, depositCmd{id: "acc-err", amount: 5}); !errors.Is(err, encodeErr) {
 		t.Fatalf("encode err = %v, want %v", err, encodeErr)
 	}
-	if db.txCount() != txBeforeEncodeErr+1 {
-		t.Fatalf("expected only read_tx before encode err, got delta=%d", db.txCount()-txBeforeEncodeErr)
+	if db.txCount() != txBeforeEncodeErr+2 || !db.txs[db.txCount()-1].rolledBack || s.appendCalls != appendsBeforeEncodeErr {
+		t.Fatalf("expected write_tx rolled back before EventStore.Append (txDelta=%d, rolledBack=%v, appendDelta=%d)",
+			db.txCount()-txBeforeEncodeErr, db.txs[db.txCount()-1].rolledBack, s.appendCalls-appendsBeforeEncodeErr)
 	}
 }

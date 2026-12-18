@@ -5,7 +5,6 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,12 +111,15 @@ func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T
 		StreamType:    "SnapAccount",
 		SchemaVersion: 1,
 		Initializer:   versionedDecider().Initial,
-		Apply: func(st versionedAccount, pe store.PersistedEvent) (versionedAccount, error) {
-			ev, decErr := codec.Decode(ctx, pe)
+		ApplyBatch: func(c context.Context, tx pgx.Tx, st versionedAccount, pes []store.PersistedEvent) (versionedAccount, error) {
+			evs, decErr := codec.Decode(c, tx, pes)
 			if decErr != nil {
 				return versionedAccount{}, decErr
 			}
-			return versionedDecider().Evolve(st, ev), nil
+			for i := range evs {
+				st = versionedDecider().Evolve(st, evs[i])
+			}
+			return st, nil
 		},
 		Codec:        snapshot.JSON[versionedAccount](),
 		Transformers: []snapshot.PayloadTransformer{snapshot.Gzip()},
@@ -371,7 +373,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 	}
 }
 
-func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
+func TestSnapshotAdapter_PostgresSingleTxModeAndConcurrentOCC(t *testing.T) {
 	pool := setupPool(t, func(c *pgxpool.Config) {
 		c.MaxConns = 4
 	})
@@ -384,40 +386,14 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 		t.Fatalf("codec: %v", err)
 	}
 
-	// Narrow SnapshotAdapter inside TxMiddleware must fail loudly with ErrTxAlreadyActive.
-	narrowSnap, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
-		Decider: versionedDecider(),
+	// SingleTx SnapshotAdapter participates in one write tx atomically and survives OCC retries.
+	singleTxSnap, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
+		Decider:  versionedDecider(),
+		SingleTx: true,
 		EventRepository: postgres.EventRepositoryConfig[any]{
-			DB: pool, EventStore: es, StreamType: "WideSnap", Codec: codec,
-		},
-		Snapshot: postgres.SnapshotConfig[versionedAccount]{
-			Store: snapStore, Codec: snapshot.JSON[versionedAccount](), SchemaVersion: 1, Policy: snapshot.EveryNEvents(1),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	badWideBus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(pool)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	command.MustRegister(badWideBus, persistence.MustNewCommandHandler(
-		narrowSnap,
-		func(c snapCreditCmd) string { return c.id },
-		func(_ versionedAccount, c snapCreditCmd) ([]any, error) {
-			return []any{accountCredited{Amount: c.amount}}, nil
-		},
-	))
-	if err := badWideBus.Dispatch(ctx, snapCreditCmd{id: "bad-" + uuid.New().String(), amount: 5}); !errors.Is(err, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("narrow SnapshotAdapter inside TxMiddleware err = %v, want ErrTxAlreadyActive", err)
-	}
-
-	// Wide TxSnapshotAdapter participates in MustTxMiddleware atomically and survives OCC retries.
-	wideSnap, err := postgres.NewTxSnapshotAdapter(postgres.TxSnapshotAdapterConfig[versionedAccount, any]{
-		Decider: versionedDecider(),
-		TxEventRepository: postgres.TxEventRepositoryConfig[any]{
+			DB:          pool,
 			EventStore:  es,
-			StreamType:  "WideSnap",
+			StreamType:  "SingleTxSnap",
 			Codec:       codec,
 			Projections: []postgres.Projection{accountBalanceProjection(codec)},
 		},
@@ -433,16 +409,13 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wideHandler := persistence.MustNewCommandHandler(
-		wideSnap,
+	singleHandler := persistence.MustNewCommandHandler(
+		singleTxSnap,
 		func(c snapCreditCmd) string { return c.id },
 		func(_ versionedAccount, c snapCreditCmd) ([]any, error) {
 			return []any{accountCredited{Amount: c.amount}}, nil
 		},
 	)
-	if err := wideHandler.Handle(ctx, snapCreditCmd{id: "no-tx", amount: 1}); !errors.Is(err, postgres.ErrMissingTx) {
-		t.Fatalf("wide outside tx err = %v, want ErrMissingTx", err)
-	}
 
 	bus, err := command.NewBus(command.WithMiddleware(
 		command.RetryMiddleware(command.RetryConfig{
@@ -451,15 +424,14 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 			MaxBackoff:  15 * time.Millisecond,
 			RetryIf:     postgres.IsConcurrencyConflict,
 		}),
-		postgres.MustTxMiddleware(pool),
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
-	command.MustRegister(bus, wideHandler)
+	command.MustRegister(bus, singleHandler)
 
 	const workers = 8
-	id := "wide-occ-" + uuid.New().String()
+	id := "single-occ-" + uuid.New().String()
 	var (
 		wg   sync.WaitGroup
 		errs = make(chan error, workers)
@@ -475,34 +447,34 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		if e != nil {
-			t.Fatalf("concurrent wide snapshot dispatch failed: %v", e)
+			t.Fatalf("concurrent singleTx snapshot dispatch failed: %v", e)
 		}
 	}
 
-	// Under PostgreSQL READ COMMITTED concurrent retries, an intervening commit between snapshot.Get
-	// and store.ReadStream can trigger EveryNEvents(2) at version 7 or 8; verify invariant bounds
-	// (7 <= snapVer <= 8) AND full state reconstitution via snapshot + delta replay.
 	var snapVer int64
 	if err := pool.QueryRow(ctx, `
 		SELECT stream_version FROM snapshots
-		WHERE stream_type = 'WideSnap' AND stream_id = $1 AND schema_version = 1
+		WHERE stream_type = 'SingleTxSnap' AND stream_id = $1 AND schema_version = 1
 	`, id).Scan(&snapVer); err != nil {
 		t.Fatalf("query snapshots: %v", err)
 	}
 	if snapVer < 7 || snapVer > 8 {
-		t.Fatalf("wide snapshot stream_version = %d, want 7 or 8", snapVer)
+		t.Fatalf("singleTx snapshot stream_version = %d, want 7 or 8", snapVer)
 	}
 
 	verifyRepo, err := snapshot.NewRepository(es, snapStore, snapshot.RepositoryConfig[versionedAccount]{
-		StreamType:    "WideSnap",
+		StreamType:    "SingleTxSnap",
 		SchemaVersion: 1,
 		Initializer:   versionedDecider().Initial,
-		Apply: func(st versionedAccount, pe store.PersistedEvent) (versionedAccount, error) {
-			ev, decErr := codec.Decode(ctx, pe)
+		ApplyBatch: func(c context.Context, tx pgx.Tx, st versionedAccount, pes []store.PersistedEvent) (versionedAccount, error) {
+			evs, decErr := codec.Decode(c, tx, pes)
 			if decErr != nil {
 				return versionedAccount{}, decErr
 			}
-			return versionedDecider().Evolve(st, ev), nil
+			for i := range evs {
+				st = versionedDecider().Evolve(st, evs[i])
+			}
+			return st, nil
 		},
 		Codec: snapshot.JSON[versionedAccount](),
 	})
@@ -519,7 +491,7 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 	}
 	if !loadRes.SnapshotHit || loadRes.SnapshotVersion != snapVer ||
 		loadRes.StreamVersion != 8 || loadRes.State.Balance != 80 || loadRes.State.Version != 8 {
-		t.Fatalf("unexpected concurrent wide loadRes: %+v (snapVer=%d)", loadRes, snapVer)
+		t.Fatalf("unexpected concurrent singleTx loadRes: %+v (snapVer=%d)", loadRes, snapVer)
 	}
 
 	var projBal int
@@ -527,7 +499,7 @@ func TestTxSnapshotAdapter_PostgresWideAtomicityAndConcurrentOCC(t *testing.T) {
 		t.Fatal(err)
 	}
 	if projBal != 80 {
-		t.Fatalf("wide projection balance = %d, want 80", projBal)
+		t.Fatalf("singleTx projection balance = %d, want 80", projBal)
 	}
 }
 
@@ -547,4 +519,8 @@ func (s splitSnapshotStore) Get(
 
 func (s splitSnapshotStore) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error {
 	return s.putStore.Put(ctx, tx, snap)
+}
+
+func (s splitSnapshotStore) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
+	return s.getStore.Delete(ctx, tx, streamType, streamID)
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/store"
@@ -111,12 +112,23 @@ func newUserRepoConfig(schemaVersion int) snapshot.RepositoryConfig[*User] {
 		Initializer: func(id string) *User {
 			return &User{ID: id}
 		},
-		Apply: applyUserEvent,
-		Codec: snapshot.JSON[*User](),
+		ApplyBatch: applyUserEvents,
+		Codec:      snapshot.JSON[*User](),
 	}
 }
 
-func applyUserEvent(u *User, event store.PersistedEvent) (*User, error) { //nolint:gocritic // hugeParam: matches snapshot.RepositoryConfig Apply signature
+func applyUserEvents(_ context.Context, _ pgx.Tx, u *User, events []store.PersistedEvent) (*User, error) {
+	for i := range events {
+		var err error
+		u, err = applyUserEvent(u, &events[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return u, nil
+}
+
+func applyUserEvent(u *User, event *store.PersistedEvent) (*User, error) {
 	fmt.Printf("  [Apply Event] Replaying %s (v%d)\n", event.EventType, event.StreamVersion)
 	switch event.EventType {
 	case "UserCreated":

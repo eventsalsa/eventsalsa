@@ -19,12 +19,13 @@ import (
 
 func TestGzipTransformer(t *testing.T) {
 	ctx := context.Background()
+	meta := snapshot.PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1}
 
 	t.Run("default compression roundtrip", func(t *testing.T) {
 		gt := snapshot.Gzip()
 		original := []byte(strings.Repeat("payload data to be compressed with gzip ", 50))
 
-		compressed, err := gt.Transform(ctx, original)
+		compressed, err := gt.Transform(ctx, nil, meta, original)
 		if err != nil {
 			t.Fatalf("Transform failed: %v", err)
 		}
@@ -37,7 +38,7 @@ func TestGzipTransformer(t *testing.T) {
 			t.Errorf("expected compression to reduce size: original %d, compressed %d", len(original), len(compressed))
 		}
 
-		restored, err := gt.Restore(ctx, compressed)
+		restored, err := gt.Restore(ctx, nil, meta, compressed)
 		if err != nil {
 			t.Fatalf("Restore failed: %v", err)
 		}
@@ -52,17 +53,17 @@ func TestGzipTransformer(t *testing.T) {
 		gtBestCompression := snapshot.Gzip(gzip.BestCompression)
 		original := []byte(strings.Repeat("test repetitively compressible text data ", 100))
 
-		speedCompressed, err := gtBestSpeed.Transform(ctx, original)
+		speedCompressed, err := gtBestSpeed.Transform(ctx, nil, meta, original)
 		if err != nil {
 			t.Fatalf("Transform (BestSpeed) failed: %v", err)
 		}
 
-		bestCompressed, err := gtBestCompression.Transform(ctx, original)
+		bestCompressed, err := gtBestCompression.Transform(ctx, nil, meta, original)
 		if err != nil {
 			t.Fatalf("Transform (BestCompression) failed: %v", err)
 		}
 
-		restoredSpeed, err := gtBestSpeed.Restore(ctx, speedCompressed)
+		restoredSpeed, err := gtBestSpeed.Restore(ctx, nil, meta, speedCompressed)
 		if err != nil {
 			t.Fatalf("Restore (BestSpeed) failed: %v", err)
 		}
@@ -70,7 +71,7 @@ func TestGzipTransformer(t *testing.T) {
 			t.Errorf("restored payload mismatch for BestSpeed")
 		}
 
-		restoredBest, err := gtBestCompression.Restore(ctx, bestCompressed)
+		restoredBest, err := gtBestCompression.Restore(ctx, nil, meta, bestCompressed)
 		if err != nil {
 			t.Fatalf("Restore (BestCompression) failed: %v", err)
 		}
@@ -81,7 +82,7 @@ func TestGzipTransformer(t *testing.T) {
 
 	t.Run("invalid compression level returns error on transform", func(t *testing.T) {
 		gt := snapshot.Gzip(9999)
-		_, err := gt.Transform(ctx, []byte("data"))
+		_, err := gt.Transform(ctx, nil, meta, []byte("data"))
 		if err == nil || !strings.Contains(err.Error(), "gzip new writer failed") {
 			t.Errorf("expected gzip new writer error, got: %v", err)
 		}
@@ -89,7 +90,7 @@ func TestGzipTransformer(t *testing.T) {
 
 	t.Run("restore non-gzip payload returns error", func(t *testing.T) {
 		gt := snapshot.Gzip()
-		_, err := gt.Restore(ctx, []byte("this is not gzipped"))
+		_, err := gt.Restore(ctx, nil, meta, []byte("this is not gzipped"))
 		if err == nil || !strings.Contains(err.Error(), "gzip new reader failed") {
 			t.Errorf("expected gzip new reader error, got: %v", err)
 		}
@@ -97,12 +98,12 @@ func TestGzipTransformer(t *testing.T) {
 
 	t.Run("restore truncated gzip payload returns error", func(t *testing.T) {
 		gt := snapshot.Gzip()
-		compressed, err := gt.Transform(ctx, []byte(strings.Repeat("hello world", 20)))
+		compressed, err := gt.Transform(ctx, nil, meta, []byte(strings.Repeat("hello world", 20)))
 		if err != nil {
 			t.Fatalf("Transform failed: %v", err)
 		}
 		truncated := compressed[:len(compressed)/2]
-		_, err = gt.Restore(ctx, truncated)
+		_, err = gt.Restore(ctx, nil, meta, truncated)
 		if err == nil || !strings.Contains(err.Error(), "gzip read failed") {
 			t.Errorf("expected gzip read failed error, got: %v", err)
 		}
@@ -110,14 +111,23 @@ func TestGzipTransformer(t *testing.T) {
 }
 
 func TestFuncTransformer(t *testing.T) {
-	ctx := context.Background()
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "ctx-val")
+	tx := &mockTx{id: "tx-tr"}
+	meta := snapshot.PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 9, SchemaVersion: 2}
 
-	t.Run("successful transform and restore", func(t *testing.T) {
+	t.Run("successful transform and restore forwards ctx, tx, and meta", func(t *testing.T) {
 		ft := snapshot.FuncTransformer(
-			func(_ context.Context, payload []byte) ([]byte, error) {
+			func(gotCtx context.Context, gotTx pgx.Tx, gotMeta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+				if gotCtx.Value(ctxKey{}) != "ctx-val" || gotTx != tx || gotMeta != meta {
+					return nil, errors.New("transform arguments not forwarded")
+				}
 				return append([]byte("prefix:"), payload...), nil
 			},
-			func(_ context.Context, payload []byte) ([]byte, error) {
+			func(gotCtx context.Context, gotTx pgx.Tx, gotMeta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+				if gotCtx.Value(ctxKey{}) != "ctx-val" || gotTx != tx || gotMeta != meta {
+					return nil, errors.New("restore arguments not forwarded")
+				}
 				if !bytes.HasPrefix(payload, []byte("prefix:")) {
 					return nil, errors.New("missing prefix")
 				}
@@ -125,7 +135,7 @@ func TestFuncTransformer(t *testing.T) {
 			},
 		)
 
-		transformed, err := ft.Transform(ctx, []byte("hello"))
+		transformed, err := ft.Transform(ctx, tx, meta, []byte("hello"))
 		if err != nil {
 			t.Fatalf("Transform failed: %v", err)
 		}
@@ -133,7 +143,7 @@ func TestFuncTransformer(t *testing.T) {
 			t.Errorf("expected 'prefix:hello', got %q", string(transformed))
 		}
 
-		restored, err := ft.Restore(ctx, transformed)
+		restored, err := ft.Restore(ctx, tx, meta, transformed)
 		if err != nil {
 			t.Fatalf("Restore failed: %v", err)
 		}
@@ -143,20 +153,75 @@ func TestFuncTransformer(t *testing.T) {
 	})
 
 	t.Run("nil transform function returns error", func(t *testing.T) {
-		ft := snapshot.FuncTransformer(nil, func(_ context.Context, payload []byte) ([]byte, error) {
+		ft := snapshot.FuncTransformer(nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, payload []byte) ([]byte, error) {
 			return payload, nil
 		})
-		_, err := ft.Transform(ctx, []byte("hello"))
+		_, err := ft.Transform(ctx, tx, meta, []byte("hello"))
 		if err == nil || !strings.Contains(err.Error(), "transform func cannot be nil") {
 			t.Errorf("expected nil transform error, got: %v", err)
 		}
 	})
 
 	t.Run("nil restore function returns error", func(t *testing.T) {
-		ft := snapshot.FuncTransformer(func(_ context.Context, payload []byte) ([]byte, error) {
+		ft := snapshot.FuncTransformer(func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, payload []byte) ([]byte, error) {
 			return payload, nil
 		}, nil)
-		_, err := ft.Restore(ctx, []byte("hello"))
+		_, err := ft.Restore(ctx, tx, meta, []byte("hello"))
+		if err == nil || !strings.Contains(err.Error(), "restore func cannot be nil") {
+			t.Errorf("expected nil restore error, got: %v", err)
+		}
+	})
+}
+
+func TestPureTransformer(t *testing.T) {
+	ctx := context.Background()
+	meta := snapshot.PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1}
+
+	t.Run("successful transform and restore", func(t *testing.T) {
+		pt := snapshot.PureTransformer(
+			func(payload []byte) ([]byte, error) {
+				return append([]byte("pure:"), payload...), nil
+			},
+			func(payload []byte) ([]byte, error) {
+				if !bytes.HasPrefix(payload, []byte("pure:")) {
+					return nil, errors.New("missing pure prefix")
+				}
+				return bytes.TrimPrefix(payload, []byte("pure:")), nil
+			},
+		)
+
+		transformed, err := pt.Transform(ctx, nil, meta, []byte("world"))
+		if err != nil {
+			t.Fatalf("Transform failed: %v", err)
+		}
+		if string(transformed) != "pure:world" {
+			t.Errorf("expected 'pure:world', got %q", string(transformed))
+		}
+
+		restored, err := pt.Restore(ctx, nil, meta, transformed)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		if string(restored) != "world" {
+			t.Errorf("expected 'world', got %q", string(restored))
+		}
+	})
+
+	t.Run("nil transform function returns error", func(t *testing.T) {
+		pt := snapshot.PureTransformer(nil, func(payload []byte) ([]byte, error) {
+			return payload, nil
+		})
+		_, err := pt.Transform(ctx, nil, meta, []byte("hello"))
+		if err == nil || !strings.Contains(err.Error(), "transform func cannot be nil") {
+			t.Errorf("expected nil transform error, got: %v", err)
+		}
+	})
+
+	t.Run("nil restore function returns error", func(t *testing.T) {
+		pt := snapshot.PureTransformer(func(payload []byte) ([]byte, error) {
+			return payload, nil
+		}, nil)
+		_, err := pt.Restore(ctx, nil, meta, []byte("hello"))
 		if err == nil || !strings.Contains(err.Error(), "restore func cannot be nil") {
 			t.Errorf("expected nil restore error, got: %v", err)
 		}
@@ -231,11 +296,11 @@ func TestRepository_Transformers_RoundTrip(t *testing.T) {
 func TestRepository_Transformers_Ordering(t *testing.T) {
 	ctx := context.Background()
 
-	t1 := snapshot.FuncTransformer(
-		func(_ context.Context, payload []byte) ([]byte, error) {
+	t1 := snapshot.PureTransformer(
+		func(payload []byte) ([]byte, error) {
 			return append([]byte("[T1]"), append(payload, []byte("[/T1]")...)...), nil
 		},
-		func(_ context.Context, payload []byte) ([]byte, error) {
+		func(payload []byte) ([]byte, error) {
 			if !bytes.HasPrefix(payload, []byte("[T1]")) || !bytes.HasSuffix(payload, []byte("[/T1]")) {
 				return nil, fmt.Errorf("T1 restore: missing [T1] wrapper, got %q", string(payload))
 			}
@@ -245,11 +310,11 @@ func TestRepository_Transformers_Ordering(t *testing.T) {
 		},
 	)
 
-	t2 := snapshot.FuncTransformer(
-		func(_ context.Context, payload []byte) ([]byte, error) {
+	t2 := snapshot.PureTransformer(
+		func(payload []byte) ([]byte, error) {
 			return append([]byte("[T2]"), append(payload, []byte("[/T2]")...)...), nil
 		},
-		func(_ context.Context, payload []byte) ([]byte, error) {
+		func(payload []byte) ([]byte, error) {
 			if !bytes.HasPrefix(payload, []byte("[T2]")) || !bytes.HasSuffix(payload, []byte("[/T2]")) {
 				return nil, fmt.Errorf("T2 restore: missing [T2] wrapper, got %q", string(payload))
 			}
@@ -315,7 +380,7 @@ func TestRepository_Transformers_WithUpcasters(t *testing.T) {
 	gt := snapshot.Gzip()
 
 	s1Plaintext := []byte(`{"id":"u-upcast","name":"OldName"}`)
-	s1Compressed, err := gt.Transform(ctx, s1Plaintext)
+	s1Compressed, err := gt.Transform(ctx, nil, snapshot.PayloadMeta{}, s1Plaintext)
 	if err != nil {
 		t.Fatalf("compress s1: %v", err)
 	}
@@ -392,6 +457,171 @@ func TestRepository_Transformers_WithUpcasters(t *testing.T) {
 	}
 }
 
+func TestRepository_PayloadMeta_And_Tx_Propagation(t *testing.T) {
+	ctx := context.Background()
+	tx := &mockTx{id: "tx-meta"}
+
+	t.Run("Save passes config.SchemaVersion and tx to Encode and Transform", func(t *testing.T) {
+		var encodeMeta, transformMeta snapshot.PayloadMeta
+		var encodeTx, transformTx pgx.Tx
+
+		cfg := defaultTestConfig()
+		cfg.SchemaVersion = 3
+		cfg.Codec = snapshot.FuncCodec(
+			func(_ context.Context, gotTx pgx.Tx, meta snapshot.PayloadMeta, s *userState) ([]byte, error) {
+				encodeTx = gotTx
+				encodeMeta = meta
+				return json.Marshal(s)
+			},
+			nil,
+		)
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(
+				func(_ context.Context, gotTx pgx.Tx, meta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+					transformTx = gotTx
+					transformMeta = meta
+					return payload, nil
+				},
+				nil,
+			),
+		}
+
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _, _ *int64) (store.Stream, error) {
+				return store.Stream{
+					StreamType: streamType,
+					StreamID:   streamID,
+					Events:     []store.PersistedEvent{{StreamVersion: 7}},
+				}, nil
+			},
+		}
+
+		repo, err := snapshot.NewRepository(reader, &mockSnapshotStore{}, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		if err := repo.Save(ctx, tx, "u-meta", 7, &userState{ID: "u-meta", Name: "Alice"}); err != nil {
+			t.Fatalf("Save failed: %v", err)
+		}
+
+		wantMeta := snapshot.PayloadMeta{
+			StreamType:    "User",
+			StreamID:      "u-meta",
+			StreamVersion: 7,
+			SchemaVersion: 3,
+		}
+		if encodeTx != tx || transformTx != tx {
+			t.Errorf("expected tx %v to be forwarded to Encode (%v) and Transform (%v)", tx, encodeTx, transformTx)
+		}
+		if encodeMeta != wantMeta {
+			t.Errorf("Encode meta mismatch: got %+v, want %+v", encodeMeta, wantMeta)
+		}
+		if transformMeta != wantMeta {
+			t.Errorf("Transform meta mismatch: got %+v, want %+v", transformMeta, wantMeta)
+		}
+	})
+
+	t.Run("Load passes snap.SchemaVersion to Restore and config.SchemaVersion to Decode", func(t *testing.T) {
+		var restoreMeta, decodeMeta snapshot.PayloadMeta
+		var restoreTx, decodeTx pgx.Tx
+
+		v1Payload, err := json.Marshal(&userState{ID: "u-meta", Name: "Alice"})
+		if err != nil {
+			t.Fatalf("marshal v1 payload: %v", err)
+		}
+
+		snapStore := &mockSnapshotStore{
+			getFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _ int) (snapshot.Snapshot, error) {
+				// Simulate a mock store returning stale/missing StreamType/StreamID fields to prove
+				// Repository populates PayloadMeta from config.StreamType and requested id.
+				return snapshot.Snapshot{
+					StreamVersion: 5,
+					SchemaVersion: 1,
+					Payload:       append([]byte("aad:"), v1Payload...),
+				}, nil
+			},
+		}
+
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error) {
+				if fromVersion != nil && toVersion != nil && *fromVersion == 5 && *toVersion == 5 {
+					return store.Stream{
+						StreamType: streamType,
+						StreamID:   streamID,
+						Events:     []store.PersistedEvent{{StreamVersion: 5}},
+					}, nil
+				}
+				return store.Stream{StreamType: streamType, StreamID: streamID}, nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.SchemaVersion = 3
+		cfg.Upcasters = map[int]snapshot.Upcaster{
+			1: func(_ int, p []byte) ([]byte, error) { return p, nil },
+			2: func(_ int, p []byte) ([]byte, error) { return p, nil },
+		}
+		cfg.Transformers = []snapshot.PayloadTransformer{
+			snapshot.FuncTransformer(
+				nil,
+				func(_ context.Context, gotTx pgx.Tx, meta snapshot.PayloadMeta, payload []byte) ([]byte, error) {
+					restoreTx = gotTx
+					restoreMeta = meta
+					return bytes.TrimPrefix(payload, []byte("aad:")), nil
+				},
+			),
+		}
+		cfg.Codec = snapshot.FuncCodec(
+			nil,
+			func(_ context.Context, gotTx pgx.Tx, meta snapshot.PayloadMeta, payload []byte) (*userState, error) {
+				decodeTx = gotTx
+				decodeMeta = meta
+				var s userState
+				if err := json.Unmarshal(payload, &s); err != nil {
+					return nil, err
+				}
+				return &s, nil
+			},
+		)
+
+		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+
+		res, err := repo.Load(ctx, tx, "u-meta")
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if !res.SnapshotHit || !res.Upcasted {
+			t.Fatalf("expected SnapshotHit=true and Upcasted=true, got hit=%v, upcasted=%v", res.SnapshotHit, res.Upcasted)
+		}
+
+		wantRestoreMeta := snapshot.PayloadMeta{
+			StreamType:    "User",
+			StreamID:      "u-meta",
+			StreamVersion: 5,
+			SchemaVersion: 1,
+		}
+		wantDecodeMeta := snapshot.PayloadMeta{
+			StreamType:    "User",
+			StreamID:      "u-meta",
+			StreamVersion: 5,
+			SchemaVersion: 3,
+		}
+		if restoreTx != tx || decodeTx != tx {
+			t.Errorf("expected tx %v to be forwarded to Restore (%v) and Decode (%v)", tx, restoreTx, decodeTx)
+		}
+		if restoreMeta != wantRestoreMeta {
+			t.Errorf("Restore meta mismatch: got %+v, want %+v", restoreMeta, wantRestoreMeta)
+		}
+		if decodeMeta != wantDecodeMeta {
+			t.Errorf("Decode meta mismatch: got %+v, want %+v", decodeMeta, wantDecodeMeta)
+		}
+	})
+}
+
 func TestRepository_Transformers_ErrorHandling(t *testing.T) {
 	ctx := context.Background()
 
@@ -416,11 +646,11 @@ func TestRepository_Transformers_ErrorHandling(t *testing.T) {
 
 		cfg := defaultTestConfig()
 		cfg.Transformers = []snapshot.PayloadTransformer{
-			snapshot.FuncTransformer(
-				func(_ context.Context, _ []byte) ([]byte, error) {
+			snapshot.PureTransformer(
+				func(_ []byte) ([]byte, error) {
 					return nil, errors.New("simulated transform failure")
 				},
-				func(_ context.Context, payload []byte) ([]byte, error) {
+				func(payload []byte) ([]byte, error) {
 					return payload, nil
 				},
 			),
@@ -531,6 +761,9 @@ func TestRepository_Transformers_ErrorHandling(t *testing.T) {
 		_, err = repo.Load(ctx, nil, "u-corrupt")
 		if err == nil || !strings.Contains(err.Error(), "transformer 0 failed to restore snapshot payload") {
 			t.Errorf("expected error containing 'transformer 0 failed to restore snapshot payload', got: %v", err)
+		}
+		if !errors.Is(err, snapshot.ErrCorruptSnapshot) {
+			t.Errorf("expected error wrapping ErrCorruptSnapshot, got: %v", err)
 		}
 	})
 }

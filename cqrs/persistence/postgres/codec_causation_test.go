@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"uuid"
+
+	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
@@ -19,24 +22,47 @@ func TestFuncAndEventMapCodec(t *testing.T) {
 	ctx := context.Background()
 
 	var emptyCodec postgres.FuncEventCodec[any]
-	if _, err := emptyCodec.Encode(ctx, "Order", "1", orderAdded{Delta: 1}); !errors.Is(err, postgres.ErrNilCodec) {
+	if _, err := emptyCodec.Encode(ctx, nil, "Order", "1", []any{orderAdded{Delta: 1}}); !errors.Is(err, postgres.ErrNilCodec) {
 		t.Fatalf("empty Encode err = %v, want ErrNilCodec", err)
 	}
-	if _, err := emptyCodec.Decode(ctx, store.PersistedEvent{}); !errors.Is(err, postgres.ErrNilCodec) {
+	if _, err := emptyCodec.Decode(ctx, nil, []store.PersistedEvent{{}}); !errors.Is(err, postgres.ErrNilCodec) {
 		t.Fatalf("empty Decode err = %v, want ErrNilCodec", err)
 	}
 
 	encodeOnly := postgres.FuncEventCodec[any]{
 		EncodeFunc: jsonAccountCodec().Encode,
 	}
-	if _, err := encodeOnly.Decode(ctx, store.PersistedEvent{}); !errors.Is(err, postgres.ErrNilCodec) {
+	if _, err := encodeOnly.Decode(ctx, nil, []store.PersistedEvent{{}}); !errors.Is(err, postgres.ErrNilCodec) {
 		t.Fatalf("encodeOnly Decode err = %v, want ErrNilCodec", err)
 	}
 	decodeOnly := postgres.FuncEventCodec[any]{
 		DecodeFunc: jsonAccountCodec().Decode,
 	}
-	if _, err := decodeOnly.Encode(ctx, "Order", "1", orderAdded{Delta: 1}); !errors.Is(err, postgres.ErrNilCodec) {
+	if _, err := decodeOnly.Encode(ctx, nil, "Order", "1", []any{orderAdded{Delta: 1}}); !errors.Is(err, postgres.ErrNilCodec) {
 		t.Fatalf("decodeOnly Encode err = %v, want ErrNilCodec", err)
+	}
+
+	// FuncEventCodec forwards explicit DBTX (such as pgx.Tx) to batch callbacks.
+	liveTx := &spyTx{db: &spyDB{}, id: 7}
+	var encDB, decDB postgres.DBTX
+	txForwardCodec := postgres.FuncEventCodec[any]{
+		EncodeFunc: func(c context.Context, db postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
+			encDB = db
+			return jsonAccountCodec().Encode(c, db, st, id, evs)
+		},
+		DecodeFunc: func(c context.Context, db postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
+			decDB = db
+			return jsonAccountCodec().Decode(c, db, pes)
+		},
+	}
+	if _, err := txForwardCodec.Encode(ctx, liveTx, "Order", "ord-tx", []any{orderAdded{Delta: 1}}); err != nil {
+		t.Fatalf("txForwardCodec.Encode: %v", err)
+	}
+	if _, err := txForwardCodec.Decode(ctx, liveTx, []store.PersistedEvent{{Payload: []byte(`{"delta":1}`)}}); err != nil {
+		t.Fatalf("txForwardCodec.Decode: %v", err)
+	}
+	if encDB != pgx.Tx(liveTx) || decDB != pgx.Tx(liveTx) {
+		t.Fatalf("DBTX forwarding = (%v, %v), want liveTx %v", encDB, decDB, liveTx)
 	}
 
 	if _, err := postgres.NewEventMapCodec[any](nil, func(store.PersistedEvent) (any, error) { return nil, nil }); !errors.Is(err, postgres.ErrNilCodec) {
@@ -69,26 +95,26 @@ func TestFuncAndEventMapCodec(t *testing.T) {
 		t.Fatalf("NewEventMapCodec: %v", err)
 	}
 
-	encoded, err := codec.Encode(ctx, "Order", "ord-1", orderAdded{Delta: 42})
+	encoded, err := codec.Encode(ctx, nil, "Order", "ord-1", []any{orderAdded{Delta: 42}, orderAdded{Delta: 8}})
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if encoded.StreamType != "Order" || encoded.StreamID != "ord-1" ||
-		encoded.EventType != "OrderAdded" || encoded.EventVersion != 2 {
+	if len(encoded) != 2 || encoded[0].StreamType != "Order" || encoded[0].StreamID != "ord-1" ||
+		encoded[0].EventType != "OrderAdded" || encoded[0].EventVersion != 2 {
 		t.Fatalf("unexpected encoded metadata: %+v", encoded)
 	}
-	if _, err := codec.Encode(ctx, "Order", "ord-1", "bad-type"); !errors.Is(err, marshalErr) {
+	if _, err := codec.Encode(ctx, nil, "Order", "ord-1", []any{"bad-type"}); !errors.Is(err, marshalErr) {
 		t.Fatalf("expected marshalErr, got: %v", err)
 	}
 
-	decoded, err := codec.Decode(ctx, store.PersistedEvent{Payload: encoded.Payload})
+	decoded, err := codec.Decode(ctx, nil, []store.PersistedEvent{{Payload: encoded[0].Payload}, {Payload: encoded[1].Payload}})
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if add, ok := decoded.(orderAdded); !ok || add.Delta != 42 {
-		t.Fatalf("decoded = %#v, want orderAdded{Delta: 42}", decoded)
+	if !slices.Equal(decoded, []any{orderAdded{Delta: 42}, orderAdded{Delta: 8}}) {
+		t.Fatalf("decoded = %#v, want [Delta:42, Delta:8]", decoded)
 	}
-	if _, err := codec.Decode(ctx, store.PersistedEvent{Payload: []byte(`{invalid`)}); !errors.Is(err, unmarshalErr) {
+	if _, err := codec.Decode(ctx, nil, []store.PersistedEvent{{Payload: []byte(`{invalid`)}}); !errors.Is(err, unmarshalErr) {
 		t.Fatalf("expected unmarshalErr, got: %v", err)
 	}
 
@@ -107,12 +133,12 @@ func TestFuncAndEventMapCodec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventMapCodec[orderAdded]: %v", err)
 	}
-	encTyped, err := typedCodec.Encode(ctx, "Order", "ord-typed", orderAdded{Delta: 99})
+	encTyped, err := typedCodec.Encode(ctx, nil, "Order", "ord-typed", []orderAdded{{Delta: 99}})
 	if err != nil {
 		t.Fatalf("typedCodec.Encode: %v", err)
 	}
-	decTyped, err := typedCodec.Decode(ctx, store.PersistedEvent{Payload: encTyped.Payload})
-	if err != nil || decTyped.Delta != 99 {
+	decTyped, err := typedCodec.Decode(ctx, nil, []store.PersistedEvent{{Payload: encTyped[0].Payload}})
+	if err != nil || len(decTyped) != 1 || decTyped[0].Delta != 99 {
 		t.Fatalf("typedCodec.Decode = (%+v, %v), want Delta=99", decTyped, err)
 	}
 }

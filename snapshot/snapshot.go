@@ -2,10 +2,32 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// ErrCorruptSnapshot indicates that a persisted snapshot payload could not be
+// restored, upcasted, or decoded.
+//
+// When RepositoryConfig.FailOnCorruptSnapshot is true, Repository.Load wraps
+// non-fatal restore, upcast, and decode errors with ErrCorruptSnapshot.
+// Custom Codec and PayloadTransformer implementations may also return or wrap
+// ErrCorruptSnapshot to classify payload corruption or integrity failures.
+var ErrCorruptSnapshot = errors.New("corrupt snapshot")
+
+// PayloadMeta carries stream coordinates and schema metadata for a snapshot payload.
+//
+// Codec and PayloadTransformer implementations receive PayloadMeta on encode,
+// decode, transform, and restore calls for context-aware serialization, stream
+// ownership validation, or authenticated additional data (AAD) binding.
+type PayloadMeta struct {
+	StreamType    string
+	StreamID      string
+	StreamVersion int64
+	SchemaVersion int
+}
 
 // Snapshot represents a persisted stream state snapshot at a specific version.
 type Snapshot struct {
@@ -63,4 +85,8 @@ type Store interface {
 	// Put saves (inserts or updates) a snapshot for the stream and schema version.
 	// Preserves monotonicity for the (stream_type, stream_id, schema_version) tuple.
 	Put(ctx context.Context, tx pgx.Tx, snapshot *Snapshot) error
+
+	// Delete removes all persisted snapshots for the given stream across all schema versions.
+	// It is idempotent and returns nil if no snapshots exist for the stream.
+	Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error
 }

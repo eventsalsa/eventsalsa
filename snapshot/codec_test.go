@@ -16,16 +16,24 @@ import (
 )
 
 func TestJSONCodec(t *testing.T) {
+	ctx := context.Background()
+	meta := snapshot.PayloadMeta{
+		StreamType:    "User",
+		StreamID:      "u-123",
+		StreamVersion: 1,
+		SchemaVersion: 1,
+	}
+
 	t.Run("pointer type encode and decode", func(t *testing.T) {
 		codec := snapshot.JSON[*userState]()
 		original := &userState{ID: "u-123", Name: "Alice", Email: "alice@example.com"}
 
-		data, err := codec.Encode(original)
+		data, err := codec.Encode(ctx, nil, meta, original)
 		if err != nil {
 			t.Fatalf("Encode failed: %v", err)
 		}
 
-		decoded, err := codec.Decode("u-123", data)
+		decoded, err := codec.Decode(ctx, nil, meta, data)
 		if err != nil {
 			t.Fatalf("Decode failed: %v", err)
 		}
@@ -38,13 +46,14 @@ func TestJSONCodec(t *testing.T) {
 	t.Run("value type encode and decode", func(t *testing.T) {
 		codec := snapshot.JSON[userState]()
 		original := userState{ID: "u-456", Name: "Bob", Email: "bob@example.com"}
+		valMeta := snapshot.PayloadMeta{StreamType: "User", StreamID: "u-456", StreamVersion: 2, SchemaVersion: 1}
 
-		data, err := codec.Encode(original)
+		data, err := codec.Encode(ctx, nil, valMeta, original)
 		if err != nil {
 			t.Fatalf("Encode failed: %v", err)
 		}
 
-		decoded, err := codec.Decode("u-456", data)
+		decoded, err := codec.Decode(ctx, nil, valMeta, data)
 		if err != nil {
 			t.Fatalf("Decode failed: %v", err)
 		}
@@ -56,7 +65,7 @@ func TestJSONCodec(t *testing.T) {
 
 	t.Run("corrupt payload decode error", func(t *testing.T) {
 		codec := snapshot.JSON[*userState]()
-		_, err := codec.Decode("u-123", []byte(`{invalid-json`))
+		_, err := codec.Decode(ctx, nil, meta, []byte(`{invalid-json`))
 		if err == nil {
 			t.Error("expected error for corrupt JSON payload")
 		}
@@ -64,13 +73,41 @@ func TestJSONCodec(t *testing.T) {
 }
 
 func TestFuncCodec(t *testing.T) {
-	t.Run("successful encode and decode", func(t *testing.T) {
+	type ctxKey struct{}
+	ctx := context.WithValue(context.Background(), ctxKey{}, "ctx-val")
+	tx := &mockTx{id: "tx-1"}
+	meta := snapshot.PayloadMeta{
+		StreamType:    "User",
+		StreamID:      "u-1",
+		StreamVersion: 7,
+		SchemaVersion: 2,
+	}
+
+	t.Run("successful encode and decode forwards ctx, tx, and meta", func(t *testing.T) {
 		fc := snapshot.FuncCodec(
-			func(s *userState) ([]byte, error) {
+			func(gotCtx context.Context, gotTx pgx.Tx, gotMeta snapshot.PayloadMeta, s *userState) ([]byte, error) {
+				if gotCtx.Value(ctxKey{}) != "ctx-val" {
+					return nil, errors.New("ctx not forwarded")
+				}
+				if gotTx != tx {
+					return nil, errors.New("tx not forwarded")
+				}
+				if gotMeta != meta {
+					return nil, fmt.Errorf("unexpected meta: %+v", gotMeta)
+				}
 				return []byte(s.ID + ":" + s.Name), nil
 			},
-			func(streamID string, payload []byte) (*userState, error) {
-				if streamID == "" {
+			func(gotCtx context.Context, gotTx pgx.Tx, gotMeta snapshot.PayloadMeta, payload []byte) (*userState, error) {
+				if gotCtx.Value(ctxKey{}) != "ctx-val" {
+					return nil, errors.New("ctx not forwarded")
+				}
+				if gotTx != tx {
+					return nil, errors.New("tx not forwarded")
+				}
+				if gotMeta != meta {
+					return nil, fmt.Errorf("unexpected meta: %+v", gotMeta)
+				}
+				if gotMeta.StreamID == "" {
 					return nil, errors.New("empty streamID")
 				}
 				parts := strings.Split(string(payload), ":")
@@ -78,7 +115,7 @@ func TestFuncCodec(t *testing.T) {
 			},
 		)
 
-		encoded, err := fc.Encode(&userState{ID: "u-1", Name: "Test"})
+		encoded, err := fc.Encode(ctx, tx, meta, &userState{ID: "u-1", Name: "Test"})
 		if err != nil {
 			t.Fatalf("Encode failed: %v", err)
 		}
@@ -86,7 +123,7 @@ func TestFuncCodec(t *testing.T) {
 			t.Errorf("expected 'u-1:Test', got %q", string(encoded))
 		}
 
-		decoded, err := fc.Decode("u-1", encoded)
+		decoded, err := fc.Decode(ctx, tx, meta, encoded)
 		if err != nil {
 			t.Fatalf("Decode failed: %v", err)
 		}
@@ -96,22 +133,83 @@ func TestFuncCodec(t *testing.T) {
 	})
 
 	t.Run("nil encode function returns error", func(t *testing.T) {
-		fc := snapshot.FuncCodec[*userState](nil, func(_ string, _ []byte) (*userState, error) {
+		fc := snapshot.FuncCodec[*userState](nil, func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) (*userState, error) {
 			return &userState{}, nil
 		})
 
-		_, err := fc.Encode(&userState{})
+		_, err := fc.Encode(ctx, tx, meta, &userState{})
 		if err == nil || !strings.Contains(err.Error(), "encode func cannot be nil") {
 			t.Errorf("expected nil encode error, got: %v", err)
 		}
 	})
 
 	t.Run("nil decode function returns error", func(t *testing.T) {
-		fc := snapshot.FuncCodec[*userState](func(_ *userState) ([]byte, error) {
+		fc := snapshot.FuncCodec[*userState](func(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ *userState) ([]byte, error) {
 			return []byte("data"), nil
 		}, nil)
 
-		_, err := fc.Decode("id", []byte("data"))
+		_, err := fc.Decode(ctx, tx, meta, []byte("data"))
+		if err == nil || !strings.Contains(err.Error(), "decode func cannot be nil") {
+			t.Errorf("expected nil decode error, got: %v", err)
+		}
+	})
+}
+
+func TestPureCodec(t *testing.T) {
+	ctx := context.Background()
+	meta := snapshot.PayloadMeta{
+		StreamType:    "User",
+		StreamID:      "u-pure",
+		StreamVersion: 3,
+		SchemaVersion: 1,
+	}
+
+	t.Run("successful encode and decode passes meta.StreamID", func(t *testing.T) {
+		pc := snapshot.PureCodec(
+			func(s *userState) ([]byte, error) {
+				return []byte(s.ID + ":" + s.Name), nil
+			},
+			func(streamID string, payload []byte) (*userState, error) {
+				if streamID != "u-pure" {
+					return nil, fmt.Errorf("unexpected streamID %q", streamID)
+				}
+				parts := strings.Split(string(payload), ":")
+				return &userState{ID: parts[0], Name: parts[1]}, nil
+			},
+		)
+
+		encoded, err := pc.Encode(ctx, nil, meta, &userState{ID: "u-pure", Name: "Pure"})
+		if err != nil {
+			t.Fatalf("Encode failed: %v", err)
+		}
+		if string(encoded) != "u-pure:Pure" {
+			t.Errorf("expected 'u-pure:Pure', got %q", string(encoded))
+		}
+
+		decoded, err := pc.Decode(ctx, nil, meta, encoded)
+		if err != nil {
+			t.Fatalf("Decode failed: %v", err)
+		}
+		if decoded.ID != "u-pure" || decoded.Name != "Pure" {
+			t.Errorf("unexpected decoded state: %+v", decoded)
+		}
+	})
+
+	t.Run("nil encode function returns error", func(t *testing.T) {
+		pc := snapshot.PureCodec[*userState](nil, func(_ string, _ []byte) (*userState, error) {
+			return &userState{}, nil
+		})
+		_, err := pc.Encode(ctx, nil, meta, &userState{})
+		if err == nil || !strings.Contains(err.Error(), "encode func cannot be nil") {
+			t.Errorf("expected nil encode error, got: %v", err)
+		}
+	})
+
+	t.Run("nil decode function returns error", func(t *testing.T) {
+		pc := snapshot.PureCodec[*userState](func(_ *userState) ([]byte, error) {
+			return []byte("data"), nil
+		}, nil)
+		_, err := pc.Decode(ctx, nil, meta, []byte("data"))
 		if err == nil || !strings.Contains(err.Error(), "decode func cannot be nil") {
 			t.Errorf("expected nil decode error, got: %v", err)
 		}
@@ -123,7 +221,7 @@ func TestRepository_Codec_StreamIDValidation(t *testing.T) {
 
 	t.Run("decode receives streamID and can reject foreign stream payloads", func(t *testing.T) {
 		cfg := defaultTestConfig()
-		cfg.Codec = snapshot.FuncCodec(
+		cfg.Codec = snapshot.PureCodec(
 			func(s *userState) ([]byte, error) {
 				return json.Marshal(s)
 			},

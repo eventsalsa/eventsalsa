@@ -22,9 +22,16 @@ type userEvent struct {
 	Email string `json:"email"`
 }
 
+type mockTx struct {
+	pgx.Tx
+	id string
+}
+
 type mockStreamReader struct {
 	readStreamFunc func(ctx context.Context, tx pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error)
 }
+
+var _ store.StreamReader = (*mockStreamReader)(nil)
 
 func (m *mockStreamReader) ReadStream(ctx context.Context, tx pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error) {
 	if m.readStreamFunc != nil {
@@ -34,9 +41,12 @@ func (m *mockStreamReader) ReadStream(ctx context.Context, tx pgx.Tx, streamType
 }
 
 type mockSnapshotStore struct {
-	getFunc func(ctx context.Context, tx pgx.Tx, streamType, streamID string, maxSchemaVersion int) (snapshot.Snapshot, error)
-	putFunc func(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error
+	getFunc    func(ctx context.Context, tx pgx.Tx, streamType, streamID string, maxSchemaVersion int) (snapshot.Snapshot, error)
+	putFunc    func(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error
+	deleteFunc func(ctx context.Context, tx pgx.Tx, streamType, streamID string) error
 }
+
+var _ snapshot.Store = (*mockSnapshotStore)(nil)
 
 func (m *mockSnapshotStore) Get(ctx context.Context, tx pgx.Tx, streamType, streamID string, maxSchemaVersion int) (snapshot.Snapshot, error) {
 	if m.getFunc != nil {
@@ -48,6 +58,13 @@ func (m *mockSnapshotStore) Get(ctx context.Context, tx pgx.Tx, streamType, stre
 func (m *mockSnapshotStore) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error {
 	if m.putFunc != nil {
 		return m.putFunc(ctx, tx, snap)
+	}
+	return nil
+}
+
+func (m *mockSnapshotStore) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
+	if m.deleteFunc != nil {
+		return m.deleteFunc(ctx, tx, streamType, streamID)
 	}
 	return nil
 }
@@ -73,16 +90,18 @@ func defaultTestConfig() snapshot.RepositoryConfig[*userState] {
 		Initializer: func(id string) *userState {
 			return &userState{ID: id}
 		},
-		Apply: func(s *userState, e store.PersistedEvent) (*userState, error) {
-			var ev userEvent
-			if err := json.Unmarshal(e.Payload, &ev); err != nil {
-				return nil, err
-			}
-			if ev.Name != "" {
-				s.Name = ev.Name
-			}
-			if ev.Email != "" {
-				s.Email = ev.Email
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, s *userState, events []store.PersistedEvent) (*userState, error) {
+			for i := range events {
+				var ev userEvent
+				if err := json.Unmarshal(events[i].Payload, &ev); err != nil {
+					return nil, err
+				}
+				if ev.Name != "" {
+					s.Name = ev.Name
+				}
+				if ev.Email != "" {
+					s.Email = ev.Email
+				}
 			}
 			return s, nil
 		},

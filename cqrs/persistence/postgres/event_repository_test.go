@@ -57,29 +57,11 @@ func TestNewRepositories_ValidationAndSliceIsolation(t *testing.T) {
 		{name: "nil batch projection", cfg: postgres.EventRepositoryConfig[any]{DB: db, EventStore: s, StreamType: "Order", Codec: codec, BatchProjections: []postgres.BatchProjection{nil}}, wantErr: postgres.ErrNilProjection},
 		{name: "typed-nil batch projection", cfg: postgres.EventRepositoryConfig[any]{DB: db, EventStore: s, StreamType: "Order", Codec: codec, BatchProjections: []postgres.BatchProjection{typedNilBatch}}, wantErr: postgres.ErrNilProjection},
 	} {
-		t.Run("narrow/"+tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			repo, err := postgres.NewEventRepository(tc.cfg)
 			if repo != nil || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("NewEventRepository = (%v, %v), want (nil, %v)", repo, err, tc.wantErr)
-			}
-		})
-
-		if errors.Is(tc.wantErr, postgres.ErrNilDB) {
-			continue
-		}
-		t.Run("tx/"+tc.name, func(t *testing.T) {
-			t.Parallel()
-			repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]{
-				EventStore:       tc.cfg.EventStore,
-				Reader:           tc.cfg.Reader,
-				Codec:            tc.cfg.Codec,
-				StreamType:       tc.cfg.StreamType,
-				Projections:      tc.cfg.Projections,
-				BatchProjections: tc.cfg.BatchProjections,
-			})
-			if repo != nil || !errors.Is(err, tc.wantErr) {
-				t.Fatalf("NewTxEventRepository = (%v, %v), want (nil, %v)", repo, err, tc.wantErr)
 			}
 		})
 	}
@@ -128,21 +110,28 @@ func TestEventRepository_LifecycleMetadataAndMultiEventProjections(t *testing.T)
 	}
 
 	var projected []string
+	var encodeDBs, decodeDBs []postgres.DBTX
 	repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 		DB:         db,
 		EventStore: splitEventStore{es: s},
 		Reader:     s,
 		StreamType: "Order",
 		Codec: postgres.FuncEventCodec[any]{
-			EncodeFunc: func(_ context.Context, _, _ string, ev any) (store.Event, error) {
-				base, encErr := jsonAccountCodec().Encode(context.Background(), "", "", ev)
+			EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
+				encodeDBs = append(encodeDBs, exec)
+				base, encErr := jsonAccountCodec().Encode(c, exec, st, id, evs)
 				if encErr != nil {
-					return store.Event{}, encErr
+					return nil, encErr
 				}
-				base.EventVersion = 0 // force default EventVersion = 1
+				for i := range base {
+					base[i].EventVersion = 0 // force default EventVersion = 1
+				}
 				return base, nil
 			},
-			DecodeFunc: jsonAccountCodec().Decode,
+			DecodeFunc: func(c context.Context, exec postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
+				decodeDBs = append(decodeDBs, exec)
+				return jsonAccountCodec().Decode(c, exec, pes)
+			},
 		},
 		BatchProjections: []postgres.BatchProjection{
 			postgres.BatchProjectionFunc(func(_ context.Context, tx pgx.Tx, events []store.PersistedEvent) error {
@@ -197,7 +186,7 @@ func TestEventRepository_LifecycleMetadataAndMultiEventProjections(t *testing.T)
 		t.Fatalf("Load(missing) = (%v, %d, %v), want (nil, 0, nil)", emptyLoaded, emptyVer, err)
 	}
 
-	// Append 2 events -> auto-fills metadata, runs BatchProjection once with 2 events and Projection twice.
+	// Append 2 events -> 1 batch Encode inside write_tx, auto-fills metadata, runs BatchProjection once and Projection twice.
 	ctx := cqrs.WithObservability(context.Background(), cqrs.Observability{
 		CommandID:   "cmd-1",
 		TraceID:     "trace-1",
@@ -206,15 +195,22 @@ func TestEventRepository_LifecycleMetadataAndMultiEventProjections(t *testing.T)
 	if err := repo.Append(ctx, "ord-1", 0, []any{orderAdded{Delta: 50}, orderAdded{Delta: 25}}); err != nil {
 		t.Fatalf("Append(2): %v", err)
 	}
+	if len(encodeDBs) != 1 || encodeDBs[0] != pgx.Tx(db.txs[db.txCount()-1]) {
+		t.Fatalf("expected 1 Encode call receiving live write_tx, got %v", encodeDBs)
+	}
 	if err := repo.Append(cqrs.WithObservability(context.Background(), cqrs.Observability{
 		CausationID: "fallback-cause-only",
 	}), "ord-1", 2, []any{orderAdded{Delta: 5}}); err != nil {
 		t.Fatalf("Append(ver=2): %v", err)
 	}
 
+	decodeDBs = nil
 	loaded, ver, err := repo.Load(ctx, "ord-1")
 	if err != nil || ver != 3 || len(loaded) != 3 {
 		t.Fatalf("Load = (%v, %d, %v), want 3 events at ver 3", loaded, ver, err)
+	}
+	if len(decodeDBs) != 1 || decodeDBs[0] != pgx.Tx(db.txs[db.txCount()-1]) {
+		t.Fatalf("expected 1 batch Decode call receiving live read_tx, got %v", decodeDBs)
 	}
 	wantLoaded := []any{orderAdded{Delta: 50}, orderAdded{Delta: 25}, orderAdded{Delta: 5}}
 	if !slices.Equal(loaded, wantLoaded) {
@@ -253,21 +249,25 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 		EventStore: s,
 		StreamType: "Order",
 		Codec: postgres.FuncEventCodec[any]{
-			EncodeFunc: func(_ context.Context, _, _ string, ev any) (store.Event, error) {
-				if _, ok := ev.(string); ok {
-					return store.Event{}, errors.New("encode fail on string")
+			EncodeFunc: func(_ context.Context, _ postgres.DBTX, _, _ string, evs []any) ([]store.Event, error) {
+				out := make([]store.Event, len(evs))
+				for i, ev := range evs {
+					if _, ok := ev.(string); ok {
+						return nil, errors.New("encode fail on string")
+					}
+					out[i] = store.Event{
+						StreamType:   "Order",
+						StreamID:     "ord-pre",
+						EventID:      presetID,
+						EventType:    "CustomEvent",
+						EventVersion: 3,
+						Payload:      []byte(`{}`),
+						TraceID:      store.NullString{String: "codec-trace", Valid: true},
+						CausationID:  store.NullString{String: "codec-cause", Valid: true},
+						CreatedAt:    presetTime,
+					}
 				}
-				return store.Event{
-					StreamType:   "Order",
-					StreamID:     "ord-pre",
-					EventID:      presetID,
-					EventType:    "CustomEvent",
-					EventVersion: 3,
-					Payload:      []byte(`{}`),
-					TraceID:      store.NullString{String: "codec-trace", Valid: true},
-					CausationID:  store.NullString{String: "codec-cause", Valid: true},
-					CreatedAt:    presetTime,
-				}, nil
+				return out, nil
 			},
 			DecodeFunc: jsonAccountCodec().Decode,
 		},
@@ -276,12 +276,13 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 		t.Fatalf("NewEventRepository: %v", err)
 	}
 
-	// Failure on 2nd event encode opens zero write txs.
+	// Failure inside Encode runs inside InTx and rolls back cleanly without calling EventStore.Append.
+	appendsBefore := s.appendCalls
 	if err := repo.Append(context.Background(), "ord-pre", 0, []any{orderAdded{Delta: 1}, "boom"}); err == nil {
 		t.Fatal("expected encode error on 2nd event")
 	}
-	if db.txCount() != 0 {
-		t.Fatalf("opened %d txs on encode error, want 0", db.txCount())
+	if !db.txs[db.txCount()-1].rolledBack || s.appendCalls != appendsBefore {
+		t.Fatalf("expected write_tx rolled back and appendCalls=%d unchanged (got %d)", appendsBefore, s.appendCalls)
 	}
 
 	// Pre-populated codec metadata overrides defaults cleanly.
@@ -301,21 +302,24 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 		t.Fatalf("preset metadata overwritten: %+v", stored)
 	}
 
-	// Codec mismatches (StreamType, StreamID, blank EventType) abort before opening write tx.
+	// Codec mismatches (StreamType, StreamID, blank EventType) and count mismatch roll back write_tx cleanly before EventStore.Append.
 	for _, tc := range []struct {
 		name    string
-		se      store.Event
+		encoded []store.Event
 		wantErr error
 	}{
-		{name: "wrong streamType", se: store.Event{StreamType: "Wrong", StreamID: "ord-1", EventType: "X"}, wantErr: postgres.ErrStreamMismatch},
-		{name: "wrong streamID", se: store.Event{StreamType: "Order", StreamID: "wrong-id", EventType: "X"}, wantErr: postgres.ErrStreamMismatch},
-		{name: "blank eventType", se: store.Event{StreamType: "Order", StreamID: "ord-1", EventType: "  "}, wantErr: postgres.ErrEmptyEventType},
+		{name: "wrong streamType", encoded: []store.Event{{StreamType: "Wrong", StreamID: "ord-1", EventType: "X"}}, wantErr: postgres.ErrStreamMismatch},
+		{name: "wrong streamID", encoded: []store.Event{{StreamType: "Order", StreamID: "wrong-id", EventType: "X"}}, wantErr: postgres.ErrStreamMismatch},
+		{name: "blank eventType", encoded: []store.Event{{StreamType: "Order", StreamID: "ord-1", EventType: "  "}}, wantErr: postgres.ErrEmptyEventType},
+		{name: "count mismatch", encoded: []store.Event{}, wantErr: postgres.ErrCodecCountMismatch},
 	} {
-		txsBefore := db.txCount()
+		appendsBefore = s.appendCalls
 		badRepo, mkErr := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 			DB: db, EventStore: s, StreamType: "Order",
 			Codec: postgres.FuncEventCodec[any]{
-				EncodeFunc: func(context.Context, string, string, any) (store.Event, error) { return tc.se, nil },
+				EncodeFunc: func(context.Context, postgres.DBTX, string, string, []any) ([]store.Event, error) {
+					return tc.encoded, nil
+				},
 				DecodeFunc: jsonAccountCodec().Decode,
 			},
 		})
@@ -325,8 +329,8 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 		if err := badRepo.Append(context.Background(), "ord-1", 0, []any{orderAdded{Delta: 1}}); !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%s err = %v, want %v", tc.name, err, tc.wantErr)
 		}
-		if db.txCount() != txsBefore {
-			t.Fatalf("%s opened unexpected write tx", tc.name)
+		if !db.txs[db.txCount()-1].rolledBack || s.appendCalls != appendsBefore {
+			t.Fatalf("%s did not roll back cleanly before EventStore.Append", tc.name)
 		}
 	}
 
@@ -397,20 +401,35 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 	}
 	s.appendErr = nil
 
-	// ReadStream error & Decode error roll back read_tx cleanly.
+	// ReadStream error & Decode count mismatch roll back read_tx cleanly.
 	readErr := errors.New("read fail")
 	s.readErr = readErr
 	if _, _, err := repo.Load(context.Background(), "ord-1"); !errors.Is(err, readErr) || !db.txs[db.txCount()-1].rolledBack {
 		t.Fatalf("ReadStream err=%v rolledBack=%v", err, db.txs[db.txCount()-1].rolledBack)
 	}
 	s.readErr = nil
+
+	mismatchDecRepo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
+		DB: db, EventStore: s, StreamType: "Order",
+		Codec: postgres.FuncEventCodec[any]{
+			EncodeFunc: jsonAccountCodec().Encode,
+			DecodeFunc: func(context.Context, postgres.DBTX, []store.PersistedEvent) ([]any, error) {
+				return nil, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("mismatchDecRepo: %v", err)
+	}
+	if _, _, err := mismatchDecRepo.Load(context.Background(), "ord-pre"); !errors.Is(err, postgres.ErrCodecCountMismatch) || !db.txs[db.txCount()-1].rolledBack {
+		t.Fatalf("Load count mismatch err=%v rolledBack=%v", err, db.txs[db.txCount()-1].rolledBack)
+	}
 }
 
-func TestNarrowVsTxEventRepository_StrictOwnershipAndExplicitTx(t *testing.T) {
+func TestEventRepository_ExplicitTxAndStateRepository(t *testing.T) {
 	t.Parallel()
 
-	// 1. Narrow EventRepository closes read_tx before decide, opens write_tx after decide,
-	//    and errors with ErrTxAlreadyActive if called inside NewTxMiddleware / AdoptTx (even on no-op).
+	// 1. Narrow EventRepository closes read_tx before decide and opens write_tx after decide.
 	narrowDB := &spyDB{}
 	narrowStore := newSpyStore(narrowDB)
 	narrowRepo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
@@ -446,79 +465,15 @@ func TestNarrowVsTxEventRepository_StrictOwnershipAndExplicitTx(t *testing.T) {
 		t.Fatalf("narrow timeline = %v, want %v", narrowDB.snapshotTimeline(), wantNarrow)
 	}
 
-	// Mixing NewTxMiddleware with narrow EventRepository fails loudly with ErrTxAlreadyActive.
-	badMixedBus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(narrowDB)))
-	if err != nil {
-		t.Fatalf("NewBus mixed: %v", err)
-	}
-	command.MustRegister(badMixedBus, narrowHandler)
-	if mixedErr := badMixedBus.Dispatch(context.Background(), 5); !errors.Is(mixedErr, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("mixed wide middleware + narrow repo err = %v, want ErrTxAlreadyActive", mixedErr)
-	}
-	activeCtx, adoptErr := postgres.AdoptTx(context.Background(), &spyTx{db: narrowDB, id: 55})
-	if adoptErr != nil {
-		t.Fatalf("AdoptTx: %v", adoptErr)
-	}
-	if appErr := narrowRepo.Append(activeCtx, "ord-n", 1, nil); !errors.Is(appErr, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("narrowRepo.Append(empty) inside active tx err = %v, want ErrTxAlreadyActive", appErr)
-	}
-
-	// 2. TxEventRepository requires active ctx tx (ErrMissingTx outside), works inside MustTxMiddleware
-	//    without starting/committing/rolling back its own tx, and verifies Load Decode errors roll back.
-	wideDB := &spyDB{}
-	wideStore := newSpyStore(wideDB)
-	txRepo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]{
-		EventStore: wideStore, StreamType: "Order", Codec: jsonAccountCodec(),
-	})
-	if err != nil {
-		t.Fatalf("NewTxEventRepository: %v", err)
-	}
-
-	if _, _, missErr := txRepo.Load(context.Background(), "ord-w"); !errors.Is(missErr, postgres.ErrMissingTx) {
-		t.Fatalf("txRepo.Load(no tx) err = %v, want ErrMissingTx", missErr)
-	}
-	if missErr := txRepo.Append(context.Background(), "ord-w", 0, nil); !errors.Is(missErr, postgres.ErrMissingTx) {
-		t.Fatalf("txRepo.Append(no tx, empty) err = %v, want ErrMissingTx", missErr)
-	}
-
-	wideHandler := persistence.MustNewCommandHandler(
-		persistence.FromEventRepository(txRepo, accountDecider()),
-		func(delta int) string { return "ord-w" },
-		func(_ accountState, delta int) ([]any, error) {
-			wideDB.recordTimeline("decide")
-			return []any{orderAdded{Delta: delta}}, nil
-		},
-	)
-	wideBus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(wideDB)))
-	if err != nil {
-		t.Fatalf("NewBus wide: %v", err)
-	}
-	command.MustRegister(wideBus, wideHandler)
-	if dispatchErr := wideBus.Dispatch(context.Background(), 10); dispatchErr != nil {
-		t.Fatalf("Dispatch wide: %v", dispatchErr)
-	}
-	wantWide := []string{
-		"write_tx:begin",
-		"store:read",
-		"decide",
-		"store:append",
-		"write_tx:commit",
-	}
-	if !slices.Equal(wideDB.snapshotTimeline(), wantWide) {
-		t.Fatalf("wide timeline = %v, want %v", wideDB.snapshotTimeline(), wantWide)
-	}
-
-	// Verify explicit LoadTx / AppendTx guards and round-trip on both repository types.
+	// 2. Explicit LoadTx / AppendTx guards and round-trip with caller-managed InTx.
 	var typedNilTx *spyTx
-	manualTx := &spyTx{db: wideDB, id: 88}
+	manualTx := &spyTx{db: narrowDB, id: 88}
 	for _, fn := range []struct {
 		name string
 		call func(context.Context, pgx.Tx, string) error
 	}{
 		{name: "EventRepository.LoadTx", call: func(c context.Context, tx pgx.Tx, id string) error { _, _, e := narrowRepo.LoadTx(c, tx, id); return e }},
 		{name: "EventRepository.AppendTx", call: func(c context.Context, tx pgx.Tx, id string) error { return narrowRepo.AppendTx(c, tx, id, 0, nil) }},
-		{name: "TxEventRepository.LoadTx", call: func(c context.Context, tx pgx.Tx, id string) error { _, _, e := txRepo.LoadTx(c, tx, id); return e }},
-		{name: "TxEventRepository.AppendTx", call: func(c context.Context, tx pgx.Tx, id string) error { return txRepo.AppendTx(c, tx, id, 0, nil) }},
 	} {
 		if e := fn.call(nil, manualTx, "x"); !errors.Is(e, persistence.ErrNilContext) {
 			t.Fatalf("%s(nil ctx) = %v", fn.name, e)
@@ -536,35 +491,35 @@ func TestNarrowVsTxEventRepository_StrictOwnershipAndExplicitTx(t *testing.T) {
 	if e := narrowRepo.AppendTx(context.Background(), manualTx, "x", -1, nil); !errors.Is(e, persistence.ErrInvalidVersion) {
 		t.Fatalf("AppendTx(-1) = %v", e)
 	}
-	if e := txRepo.AppendTx(context.Background(), manualTx, "ord-manual", 0, []any{orderAdded{Delta: 77}}); e != nil {
-		t.Fatalf("txRepo.AppendTx: %v", e)
-	}
-	evs, ver, err := txRepo.LoadTx(context.Background(), manualTx, "ord-w")
-	if err != nil || ver != 1 || len(evs) != 1 || evs[0] != (orderAdded{Delta: 10}) {
-		t.Fatalf("txRepo.LoadTx = (%v, %d, %v), want [Delta:10] ver=1", evs, ver, err)
-	}
-	if e := narrowRepo.AppendTx(context.Background(), manualTx, "ord-n", 1, []any{orderAdded{Delta: 5}}); e != nil {
-		t.Fatalf("narrowRepo.AppendTx: %v", e)
-	}
-	nEvs, nVer, err := narrowRepo.LoadTx(context.Background(), manualTx, "ord-n")
-	if err != nil || nVer != 2 || !slices.Equal(nEvs, []any{orderAdded{Delta: 25}, orderAdded{Delta: 5}}) {
-		t.Fatalf("narrowRepo.LoadTx = (%v, %d, %v), want [25, 5] ver=2", nEvs, nVer, err)
+	if inTxErr := postgres.InTx(context.Background(), narrowDB, func(txCtx context.Context, tx pgx.Tx) error {
+		if appErr := narrowRepo.AppendTx(txCtx, tx, "ord-n", 1, []any{orderAdded{Delta: 5}}); appErr != nil {
+			return appErr
+		}
+		nEvs, nVer, loadErr := narrowRepo.LoadTx(txCtx, tx, "ord-n")
+		if loadErr != nil || nVer != 2 || !slices.Equal(nEvs, []any{orderAdded{Delta: 25}, orderAdded{Delta: 5}}) {
+			return fmt.Errorf("unexpected LoadTx result: %v ver=%d err=%w", nEvs, nVer, loadErr)
+		}
+		return nil
+	}); inTxErr != nil {
+		t.Fatalf("explicit InTx LoadTx/AppendTx failed: %v", inTxErr)
 	}
 
 	// Verify Load Decode error rolls back read_tx cleanly.
 	decodeFail := errors.New("corrupt json")
 	badDecRepo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
-		DB: wideDB, EventStore: wideStore, StreamType: "Order",
+		DB: narrowDB, EventStore: narrowStore, StreamType: "Order",
 		Codec: postgres.FuncEventCodec[any]{
 			EncodeFunc: jsonAccountCodec().Encode,
-			DecodeFunc: func(context.Context, store.PersistedEvent) (any, error) { return nil, decodeFail },
+			DecodeFunc: func(context.Context, postgres.DBTX, []store.PersistedEvent) ([]any, error) {
+				return nil, decodeFail
+			},
 		},
 	})
 	if err != nil {
 		t.Fatalf("NewEventRepository badDec: %v", err)
 	}
-	if _, _, loadErr := badDecRepo.Load(context.Background(), "ord-w"); !errors.Is(loadErr, decodeFail) || !wideDB.txs[wideDB.txCount()-1].rolledBack {
-		t.Fatalf("Load decode error=%v rolledBack=%v", loadErr, wideDB.txs[wideDB.txCount()-1].rolledBack)
+	if _, _, loadErr := badDecRepo.Load(context.Background(), "ord-n"); !errors.Is(loadErr, decodeFail) || !narrowDB.txs[narrowDB.txCount()-1].rolledBack {
+		t.Fatalf("Load decode error=%v rolledBack=%v", loadErr, narrowDB.txs[narrowDB.txCount()-1].rolledBack)
 	}
 }
 
@@ -620,7 +575,7 @@ func (r *sqlStateRepo) Save(ctx context.Context, id string, expectedVersion int6
 	})
 }
 
-func TestStateRepository_InReadTxAndInTxNarrowStrictness(t *testing.T) {
+func TestStateRepository_InReadTxAndInTxNarrow(t *testing.T) {
 	t.Parallel()
 
 	db := &spyDB{}
@@ -644,15 +599,5 @@ func TestStateRepository_InReadTxAndInTxNarrowStrictness(t *testing.T) {
 	}
 	if !slices.Equal(db.snapshotTimeline(), want) {
 		t.Fatalf("state repo timeline = %v, want %v", db.snapshotTimeline(), want)
-	}
-
-	// Mixing NewTxMiddleware with a narrow InReadTx/InTx StateRepository fails loudly with ErrTxAlreadyActive.
-	bus, err := command.NewBus(command.WithMiddleware(postgres.MustTxMiddleware(db)))
-	if err != nil {
-		t.Fatalf("NewBus: %v", err)
-	}
-	command.MustRegister(bus, h)
-	if mixedErr := bus.Dispatch(context.Background(), 5); !errors.Is(mixedErr, postgres.ErrTxAlreadyActive) {
-		t.Fatalf("state repo inside TxMiddleware err = %v, want ErrTxAlreadyActive", mixedErr)
 	}
 }

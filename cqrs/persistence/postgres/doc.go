@@ -1,20 +1,16 @@
-// Package postgres provides PostgreSQL-native transaction scoping, EventRepository and
-// TxEventRepository wiring over eventsalsa.dev/store, inline projection hooks, event mapping
-// helpers, and causal event bridging for eventsalsa.dev/cqrs/persistence.
+// Package postgres provides PostgreSQL-native transaction scoping, EventRepository wiring
+// over eventsalsa.dev/store, inline projection hooks, explicit-DBTX batch event mapping, and
+// causal event bridging for eventsalsa.dev/cqrs/persistence.
 //
-// Explicit transaction ownership (no silent transaction inheritance):
-//   - Every transaction starter (InReadTx, InTx, NewTxMiddleware, NewQueryTxMiddleware,
-//     AdoptTx) is strictly non-reentrant and fails immediately with ErrTxAlreadyActive if a
-//     transaction is already active in context.Context.
-//   - Narrow by default: EventRepository (NewEventRepository) owns its own short pgx.ReadOnly
-//     transaction on Load and short read-write transaction on Append, releasing read locks
-//     before domain decision logic runs. Calling narrow Load/Append inside an active context
-//     transaction fails loudly with ErrTxAlreadyActive.
-//   - Wide by composition: mount NewTxMiddleware / MustTxMiddleware (or AdoptTx) when multi-
-//     stream or SQL+stream atomicity is needed, and pair it either with NewTxEventRepository
-//     (which uses RequireTx and returns ErrMissingTx if absent) or explicit LoadTx / AppendTx
-//     calls with caller-managed pgx.Tx.
-//   - Snapshotted event sourcing: NewSnapshotAdapter and NewTxSnapshotAdapter pair
-//     eventsalsa.dev/snapshot (periodic Save with savepoint isolation or atomic rollback,
-//     upcasters, and payload transformers) with eventsalsa.dev/cqrs/persistence.Adapter.
+// Explicit transaction ownership (no context-carried transactions):
+//   - Narrow by default: EventRepository (NewEventRepository) and NewSnapshotAdapter manage
+//     short pgx.ReadOnly transactions on reads (Load) and short read-write transactions on writes
+//     (Append, inline projections, and optional snapshot Save), releasing read connections before
+//     domain decision logic runs.
+//   - Explicit composition: open explicit transactions with InTx / InReadTx and compose
+//     LoadTx / AppendTx (with caller-managed pgx.Tx), or set SnapshotAdapterConfig.SingleTx when
+//     Load -> Decide -> Append -> Save must share a single write transaction.
+//   - Explicit DBTX codecs: EventCodec[E] operates over event batches and receives an explicit
+//     DBTX executor (tx inside InTx/InReadTx) for auxiliary database queries such as keystore
+//     lookups during Encode (inside InTx) and Decode.
 package postgres

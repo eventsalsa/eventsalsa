@@ -1,6 +1,8 @@
 package snapshot_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -26,6 +28,35 @@ func TestSnapshot_Fields(t *testing.T) {
 	}
 	if !snap.CreatedAt.Equal(now) {
 		t.Errorf("unexpected CreatedAt: %v", snap.CreatedAt)
+	}
+}
+
+func TestPayloadMeta_Fields(t *testing.T) {
+	meta := snapshot.PayloadMeta{
+		StreamType:    "Order",
+		StreamID:      "ord-42",
+		StreamVersion: 17,
+		SchemaVersion: 3,
+	}
+
+	if meta.StreamType != "Order" || meta.StreamID != "ord-42" {
+		t.Errorf("unexpected stream identifier: %s/%s", meta.StreamType, meta.StreamID)
+	}
+	if meta.StreamVersion != 17 || meta.SchemaVersion != 3 {
+		t.Errorf("unexpected versions: stream=%d, schema=%d", meta.StreamVersion, meta.SchemaVersion)
+	}
+}
+
+func TestErrCorruptSnapshot(t *testing.T) {
+	if snapshot.ErrCorruptSnapshot == nil {
+		t.Fatal("expected non-nil ErrCorruptSnapshot")
+	}
+	if snapshot.ErrCorruptSnapshot.Error() != "corrupt snapshot" {
+		t.Errorf("expected 'corrupt snapshot', got %q", snapshot.ErrCorruptSnapshot.Error())
+	}
+	wrapped := fmt.Errorf("bad payload: %w", snapshot.ErrCorruptSnapshot)
+	if !errors.Is(wrapped, snapshot.ErrCorruptSnapshot) {
+		t.Error("expected wrapped error to match ErrCorruptSnapshot")
 	}
 }
 

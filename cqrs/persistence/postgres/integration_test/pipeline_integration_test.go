@@ -176,29 +176,23 @@ func TestNarrowPipeline_CausalChainInlineProjectionsAndQueryReadOnly(t *testing.
 		t.Fatalf("batchSaw after multi-event = %d, want 4", batchSaw)
 	}
 
-	// Query read-only middleware serves projected view and blocks accidental writes (SQLSTATE 25006).
-	qBus, err := query.NewBus(query.WithMiddleware(postgres.MustQueryTxMiddleware(pool)))
+	// Query read-only InReadTx serves projected view and blocks accidental writes (SQLSTATE 25006).
+	qBus, err := query.NewBus()
 	if err != nil {
 		t.Fatalf("query.NewBus: %v", err)
 	}
 	query.MustRegister(qBus, query.Func[string, int](func(qCtx context.Context, targetID string) (int, error) {
-		tx, reqErr := postgres.RequireTx(qCtx)
-		if reqErr != nil {
-			return 0, reqErr
-		}
 		var bal int
-		if qErr := tx.QueryRow(qCtx, `SELECT balance FROM order_overview_v1 WHERE order_id = $1`, targetID).Scan(&bal); qErr != nil {
-			return 0, qErr
-		}
-		return bal, nil
+		qErr := postgres.InReadTx(qCtx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(txCtx, `SELECT balance FROM order_overview_v1 WHERE order_id = $1`, targetID).Scan(&bal)
+		})
+		return bal, qErr
 	}))
 	query.MustRegister(qBus, query.Func[int, string](func(qCtx context.Context, _ int) (string, error) {
-		tx, reqErr := postgres.RequireTx(qCtx)
-		if reqErr != nil {
-			return "", reqErr
-		}
-		_, execErr := tx.Exec(qCtx, `INSERT INTO audit_log (message) VALUES ('illegal read tx write')`)
-		return "", execErr
+		return "", postgres.InReadTx(qCtx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+			_, execErr := tx.Exec(txCtx, `INSERT INTO audit_log (message) VALUES ('illegal read tx write')`)
+			return execErr
+		})
 	}))
 
 	bal, err := query.Execute[int](ctx, qBus, streamID)
