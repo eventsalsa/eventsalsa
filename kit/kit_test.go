@@ -246,11 +246,14 @@ func TestAddonsAndParseAddons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Addons: %v", err)
 	}
-	if len(packs) != 16 {
-		t.Fatalf("expected 16 add-on packs, got %d", len(packs))
+	if len(packs) != 17 {
+		t.Fatalf("expected 17 add-on packs, got %d", len(packs))
 	}
-	var seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming bool
+	var seenEncryption, seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming bool
 	for _, p := range packs {
+		if p.ID == kit.AddonEncryption {
+			seenEncryption = true
+		}
 		if p.ID == kit.AddonFx {
 			seenFx = true
 		}
@@ -277,15 +280,18 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		}
 		assertNoBanned(t, "add-on "+string(p.ID), p.Content)
 	}
-	if !seenFx || !seenMonorepo || !seenOracle || !seenPackageLayout || !seenPRWorkflows || !seenSpecWorkflow || !seenStorming {
-		t.Fatalf("expected fx, monorepo, oracle, package-layout, pr-workflows, spec-workflow, storming add-ons to be registered (fx=%v monorepo=%v oracle=%v package-layout=%v pr=%v spec-workflow=%v storming=%v)", seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming)
+	if !seenEncryption || !seenFx || !seenMonorepo || !seenOracle || !seenPackageLayout || !seenPRWorkflows || !seenSpecWorkflow || !seenStorming {
+		t.Fatalf("expected encryption, fx, monorepo, oracle, package-layout, pr-workflows, spec-workflow, storming add-ons to be registered (encryption=%v fx=%v monorepo=%v oracle=%v package-layout=%v pr=%v spec-workflow=%v storming=%v)", seenEncryption, seenFx, seenMonorepo, seenOracle, seenPackageLayout, seenPRWorkflows, seenSpecWorkflow, seenStorming)
 	}
 
 	if none, err := kit.ParseAddons("none"); err != nil || len(none) != 0 {
 		t.Fatalf("ParseAddons(none) = (%v, %v), want empty nil", none, err)
 	}
-	if all, err := kit.ParseAddons("all"); err != nil || len(all) != 16 {
-		t.Fatalf("ParseAddons(all) = (%v, %v), want 16", all, err)
+	if all, err := kit.ParseAddons("all"); err != nil || len(all) != 17 {
+		t.Fatalf("ParseAddons(all) = (%v, %v), want 17", all, err)
+	}
+	if encOnly, err := kit.ParseAddons("encryption"); err != nil || len(encOnly) != 1 || encOnly[0] != kit.AddonEncryption {
+		t.Fatalf("ParseAddons(encryption) = (%v, %v), want [encryption]", encOnly, err)
 	}
 	if fxOnly, err := kit.ParseAddons("fx"); err != nil || len(fxOnly) != 1 || fxOnly[0] != kit.AddonFx {
 		t.Fatalf("ParseAddons(fx) = (%v, %v), want [fx]", fxOnly, err)
@@ -443,13 +449,13 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	withRetiredMarker := strings.Replace(
 		string(rawRetiredAgents),
 		"<!-- eventsalsa-kit-addons: postgres -->",
-		"<!-- eventsalsa-kit-addons: encryption,factory,postgres -->",
+		"<!-- eventsalsa-kit-addons: choreo,encryption,factory,postgres -->",
 		1,
 	)
 	if wErr := os.WriteFile(filepath.Join(retiredDir, "AGENTS.md"), []byte(withRetiredMarker), 0o600); wErr != nil {
 		t.Fatalf("seed retired marker: %v", wErr)
 	}
-	retiredNames := []string{"eventsalsa-encryption", "eventsalsa-factory"}
+	retiredNames := []string{"eventsalsa-choreo", "eventsalsa-factory"}
 	retiredArtifacts := make([]string, 0, len(retiredNames)*2)
 	for _, retiredName := range retiredNames {
 		retiredSkill := filepath.Join(retiredDir, ".agents", "skills", retiredName, "SKILL.md")
@@ -465,9 +471,20 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		}
 		retiredArtifacts = append(retiredArtifacts, retiredSkill, retiredLink)
 	}
+	encSkill := filepath.Join(retiredDir, ".agents", "skills", "eventsalsa-encryption", "SKILL.md")
+	if mkErr := os.MkdirAll(filepath.Dir(encSkill), 0o750); mkErr != nil {
+		t.Fatalf("mkdir eventsalsa-encryption: %v", mkErr)
+	}
+	if wErr := os.WriteFile(encSkill, []byte("<!-- managed-by: eventsalsa.dev/kit -->\nold encryption\n"), 0o600); wErr != nil {
+		t.Fatalf("write eventsalsa-encryption: %v", wErr)
+	}
+	encLink := filepath.Join(retiredDir, ".claude", "skills", "eventsalsa-encryption")
+	if sErr := os.Symlink("../../.agents/skills/eventsalsa-encryption", encLink); sErr != nil {
+		t.Fatalf("symlink eventsalsa-encryption: %v", sErr)
+	}
 	survived := kit.DetectInstalledAddons(retiredDir)
-	if len(survived) != 1 || survived[0] != kit.AddonPostgres {
-		t.Fatalf("DetectInstalledAddons with retired marker = %v, want [postgres]", survived)
+	if len(survived) != 2 || survived[0] != kit.AddonEncryption || survived[1] != kit.AddonPostgres {
+		t.Fatalf("DetectInstalledAddons with retired + encryption marker = %v, want [encryption postgres]", survived)
 	}
 	if _, err := kit.Install(kit.InstallOptions{
 		ProjectDir: retiredDir,
@@ -481,6 +498,11 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 			t.Errorf("expected retired artifact %s removed, err=%v", gone, statErr)
 		}
 	}
+	updatedEnc, encErr := os.ReadFile(encSkill)
+	if encErr != nil || !strings.Contains(string(updatedEnc), "@encrypt(erasable") {
+		t.Fatalf("expected eventsalsa-encryption preserved and updated, got err=%v content=%q", encErr, string(updatedEnc))
+	}
+	assertSymlinkTarget(t, encLink, "../../.agents/skills/eventsalsa-encryption")
 }
 
 func TestPacksParseExpandAndInstall(t *testing.T) {
@@ -543,8 +565,8 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
 	}
 	aiExp, err := kit.ExpandPacks(kit.PackRecommended)
-	if err != nil || len(aiExp) != 11 {
-		t.Fatalf("ExpandPacks(recommended) = (%v, %v), want 11", aiExp, err)
+	if err != nil || len(aiExp) != 12 {
+		t.Fatalf("ExpandPacks(recommended) = (%v, %v), want 12", aiExp, err)
 	}
 	if mergedNil := kit.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)
@@ -717,13 +739,33 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"eventsalsa-ddd", "spec-workflow", "oracle", "consumer", "watermill", "postgres", "event-sourcing"} {
+	for _, name := range []string{"eventsalsa-ddd", "spec-workflow", "oracle", "consumer", "watermill", "postgres", "event-sourcing", "encryption"} {
 		if !strings.Contains(docs[name], "infra.md") {
 			t.Errorf("%s should reference optional infra.md overrides", name)
 		}
 	}
-	if strings.Contains(docs["storming"], "infra.md") {
-		t.Error("storming must remain strictly domain-focused without infra.md concerns")
+	if !strings.Contains(docs["storming"], "@encrypt") || !strings.Contains(docs["storming"], "blind index") || !strings.Contains(docs["storming"], "infra.md") {
+		t.Error("storming should document @encrypt tactical sensitivity annotation while keeping blind indexes in infra.md")
+	}
+	for _, stale := range []string{
+		"#149",
+		"#200",
+		"ai-factory",
+		"RegistrationService",
+		"TxFromContext",
+		"MustTxMiddleware",
+		"NewTxMiddleware",
+		"NewQueryTxMiddleware",
+		"RequireTx",
+		"AdoptTx",
+		"TxEventRepository",
+		"TxSnapshotAdapter",
+	} {
+		for docName, body := range docs {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s must not contain leaked or retired identifier %q", docName, stale)
+			}
+		}
 	}
 	if !strings.Contains(docs["oracle"], "Spec Closure") || !strings.Contains(docs["oracle"], "infra.md") {
 		t.Error("oracle must enforce Spec Closure traceability and whole-system infra.md coherence audits")
@@ -741,6 +783,18 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Fatalf("RulesContent: %v", err)
 	}
 	docs["rules"] = rules
+	if strings.Contains(rules, "optional transaction middleware") || strings.Contains(rules, "read-transaction middleware") {
+		t.Error("rules/eventsalsa.md must not reference transaction middleware or read-transaction middleware")
+	}
+	for _, name := range []string{"eventsalsa-ddd", "oracle"} {
+		lower := strings.ToLower(docs[name])
+		if strings.Contains(lower, "transaction middleware") {
+			t.Errorf("%s must not reference retired transaction middlewares", name)
+		}
+	}
+	if !strings.Contains(docs["eventsalsa-ddd"], "EVENT001") || !strings.Contains(docs["eventsalsa-ddd"], "EVENT006") {
+		t.Error("eventsalsa-ddd should document EVENT001-EVENT006 check-events coverage")
+	}
 	for _, name := range []string{"rules", "eventsalsa-ddd", "spec-workflow", "oracle", "github-ci"} {
 		if !strings.Contains(docs[name], "check-specs") {
 			t.Errorf("%s should reference eventsalsa check-specs", name)

@@ -28,6 +28,8 @@ type Addon string
 const (
 	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
 	AddonConsumer Addon = "consumer"
+	// AddonEncryption adds envelope encryption, @encrypt lifecycle (erasable/rotatable), blind indexing, and crypto-shredding rules.
+	AddonEncryption Addon = "encryption"
 	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
 	AddonEventSourcing Addon = "event-sourcing"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
@@ -125,6 +127,7 @@ func AllTargets() []Target {
 func AllAddons() []Addon {
 	return []Addon{
 		AddonConsumer,
+		AddonEncryption,
 		AddonEventSourcing,
 		AddonFx,
 		AddonGitHubCI,
@@ -148,9 +151,10 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackRecommended,
-			Description: "Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
+			Description: "Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, Encryption, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
 			Addons: []Addon{
 				AddonConsumer,
+				AddonEncryption,
 				AddonEventSourcing,
 				AddonGitHubCI,
 				AddonGoArchLint,
@@ -680,7 +684,6 @@ func planLegacyRuleCleanup(root string, plan *installPlan) {
 		"eventsalsa-choreo",
 		"eventsalsa-cqrs",
 		"eventsalsa-domain",
-		"eventsalsa-encryption",
 		"eventsalsa-factory",
 	} {
 		plan.removals[filepath.Join(root, ".agents", "skills", retired, "SKILL.md")] = true

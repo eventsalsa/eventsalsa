@@ -27,6 +27,8 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
 		!strings.Contains(listOut.String(), "eventsalsa-ddd") ||
 		!strings.Contains(listOut.String(), "recommended") ||
+		!strings.Contains(listOut.String(), "Add-ons (17, opt-in via -addons):") ||
+		!strings.Contains(listOut.String(), "encryption") ||
 		!strings.Contains(listOut.String(), "spec-workflow") ||
 		!strings.Contains(listOut.String(), "oracle") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
@@ -114,7 +116,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}, &packInitOut); err != nil {
 		t.Fatalf("eventsalsa init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-postgres", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-postgres", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}
@@ -273,6 +275,49 @@ type OrderCreated struct {
 	var strictParsed []eventcheck.Violation
 	if err := json.Unmarshal(strictPass.Bytes(), &strictParsed); err != nil || len(strictParsed) != 0 {
 		t.Fatalf("expected [] JSON violations in eventmap-gen mode without eventmap-gen targets, got %s (err=%v)", strictPass.String(), err)
+	}
+
+	// Verify EVENT006 JSON output via CLI when eventmap-gen is configured without -custom for an @encrypt field.
+	encRepo := t.TempDir()
+	writeCLIFile(t, encRepo, "go.mod", "module example.com/enc\n\ngo 1.27.4\n")
+	writeCLIFile(t, encRepo, "specs/users.choreo", `context users {
+  event UserRegistered v1 {
+    fields {
+      user_id: uuid
+      email: string @encrypt(erasable)
+    }
+  }
+}
+`)
+	writeCLIFile(t, encRepo, "internal/users/domain/events/v1/user_registered.go", `package v1
+type UserRegistered struct {
+	UserID string `+"`json:\"user_id\"`"+`
+	Email  string `+"`json:\"email\"`"+`
+}
+`)
+	writeCLIFile(t, encRepo, "internal/users/infra/persistence/generate.go", `package persistence
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence
+`)
+	var encFailJSON bytes.Buffer
+	if err := run([]string{"check-events", "-dir", encRepo, "-format", "json"}, &encFailJSON); err == nil {
+		t.Fatal("expected check-events to fail with EVENT006 when -custom is omitted")
+	}
+	var encViolations []eventcheck.Violation
+	if err := json.Unmarshal(encFailJSON.Bytes(), &encViolations); err != nil {
+		t.Fatalf("unmarshal EVENT006 JSON: %v\n%s", err, encFailJSON.String())
+	}
+	if len(encViolations) != 1 || encViolations[0].Code != eventcheck.CodeEncryptionParity {
+		t.Fatalf("expected single EVENT006 violation, got %+v", encViolations)
+	}
+
+	writeCLIFile(t, encRepo, "internal/users/infra/persistence/generate.go", `package persistence
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence -custom UserRegistered.v1.Email
+`)
+	var encPassJSON bytes.Buffer
+	if err := run([]string{"check-events", "-dir", encRepo, "-format", "json"}, &encPassJSON); err != nil {
+		t.Fatalf("expected check-events to pass with -custom UserRegistered.v1.Email, got %v\n%s", err, encPassJSON.String())
 	}
 }
 
