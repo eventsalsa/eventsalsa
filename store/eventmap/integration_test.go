@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -526,4 +527,483 @@ func TestUnknownEventVersion(t *testing.T) {
 func TestMixedVersionStream(t *testing.T) {
 	// This is tested in the integration test above
 	t.Skip("Tested in TestGeneratedCodeExecution")
+}
+
+func TestGeneratedCodeExecution_CustomFields(t *testing.T) {
+	storeRoot, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve store root: %v", err)
+	}
+
+	t.Run("MixedEventsWithNonStdlibImports", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		thirdPartyDir := filepath.Join(tmpDir, "thirdparty")
+		eventsDir := filepath.Join(tmpDir, "events")
+		v1Dir := filepath.Join(eventsDir, "v1")
+		v2Dir := filepath.Join(eventsDir, "v2")
+		outputDir := filepath.Join(tmpDir, "generated")
+		for _, dir := range []string{thirdPartyDir, v1Dir, v2Dir, outputDir} {
+			if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
+				t.Fatalf("mkdir %s: %v", dir, mkErr)
+			}
+		}
+
+		writeIntegrationFile(t, filepath.Join(thirdPartyDir, "go.mod"), "module example.com/thirdparty\n\ngo 1.27.4\n")
+		writeIntegrationFile(t, filepath.Join(thirdPartyDir, "types.go"), `package thirdparty
+
+type SecretToken struct {
+	Raw string `+"`json:\"raw\"`"+`
+}
+
+type NormalMeta struct {
+	Source string `+"`json:\"source\"`"+`
+}
+`)
+
+		writeIntegrationFile(t, filepath.Join(v1Dir, "events.go"), `package v1
+
+import (
+	"net/netip"
+
+	tp "example.com/thirdparty"
+)
+
+type BaseInfo struct {
+	Actor string `+"`json:\"actor\"`"+`
+}
+
+type OrderCreated struct {
+	BaseInfo
+	OrderID   string         `+"`json:\"order_id\"`"+`
+	Email     string         `+"`json:\"email,omitempty\"`"+`
+	Secret    tp.SecretToken `+"`json:\"secret,omitempty\"`"+`
+	Meta      tp.NormalMeta  `+"`json:\"meta,omitempty\"`"+`
+	ClientIP  netip.Addr     `+"`json:\"client_ip\"`"+`
+	Transient string         `+"`json:\"-\"`"+`
+}
+
+type OrderCancelled struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+	Reason  string `+"`json:\"reason\"`"+`
+}
+`)
+
+		writeIntegrationFile(t, filepath.Join(v2Dir, "events.go"), `package v2
+
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+	Email   string `+"`json:\"email\"`"+`
+	Note    string `+"`json:\"note\"`"+`
+}
+`)
+
+		writeIntegrationFile(t, filepath.Join(tmpDir, "go.mod"), `module testevents
+
+go 1.27.4
+
+require (
+	eventsalsa.dev/store v0.0.0
+	example.com/thirdparty v0.0.0
+)
+
+replace (
+	eventsalsa.dev/store => `+storeRoot+`
+	example.com/thirdparty => ./thirdparty
+)
+`)
+
+		runCmd(t, tmpDir, "go", "mod", "download")
+		runCmd(t, tmpDir, "go", "run", "eventsalsa.dev/store/cmd/eventmap-gen",
+			"-input", eventsDir,
+			"-output", outputDir,
+			"-package", "generated",
+			"-module", "testevents/events",
+			"-custom", "OrderCreated.Email,OrderCreated.v1.Secret",
+		)
+
+		runtimeTest := `package generated
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"eventsalsa.dev/store"
+	tp "example.com/thirdparty"
+	v1 "testevents/events/v1"
+	v2 "testevents/events/v2"
+)
+
+type testDeps struct {
+	prefix string
+}
+
+type ctxKey struct{}
+
+func TestCustomCodecRuntimeRoundTripAndFailClosed(t *testing.T) {
+	var nilCodec *Codec[testDeps]
+	if _, err := nilCodec.Encode(context.Background(), testDeps{}, "Order", "o-1", v1.OrderCancelled{}); err == nil {
+		t.Fatal("expected error encoding with nil Codec")
+	}
+	if _, err := nilCodec.Decode(context.Background(), testDeps{}, store.PersistedEvent{}); err == nil {
+		t.Fatal("expected error decoding with nil Codec")
+	}
+	if _, err := DecodeAs[v1.OrderCancelled](context.Background(), nilCodec, testDeps{}, store.PersistedEvent{}); err == nil {
+		t.Fatal("expected error in DecodeAs with nil Codec")
+	}
+
+	makeCodecs := func() CustomCodecs[testDeps] {
+		return CustomCodecs[testDeps]{
+			OrderCreatedV1Email: FieldCodec[testDeps, v1.OrderCreated, string]{
+				Encode: func(ctx context.Context, dep testDeps, streamType, streamID string, ev v1.OrderCreated, val string) (json.RawMessage, error) {
+					if ctx.Value(ctxKey{}) != "trace-val" {
+						return nil, errors.New("missing context value")
+					}
+					if streamType != "Order" || streamID != ev.OrderID {
+						return nil, errors.New("unexpected stream metadata")
+					}
+					if val == "" {
+						return json.RawMessage(` + "`\"\"`" + `), nil
+					}
+					return json.Marshal(dep.prefix + val)
+				},
+				Decode: func(ctx context.Context, dep testDeps, pe store.PersistedEvent, raw json.RawMessage) (string, error) {
+					if ctx.Value(ctxKey{}) != "trace-val" {
+						return "", errors.New("missing context value")
+					}
+					if pe.EventType != "OrderCreated" || pe.EventVersion != 1 {
+						return "", errors.New("unexpected persisted event metadata")
+					}
+					var s string
+					if err := json.Unmarshal(raw, &s); err != nil {
+						return "", err
+					}
+					return strings.TrimPrefix(s, dep.prefix), nil
+				},
+			},
+			OrderCreatedV1Secret: FieldCodec[testDeps, v1.OrderCreated, tp.SecretToken]{
+				Encode: func(_ context.Context, dep testDeps, _, _ string, _ v1.OrderCreated, val tp.SecretToken) (json.RawMessage, error) {
+					return json.Marshal(map[string]string{"cipher": dep.prefix + val.Raw})
+				},
+				Decode: func(_ context.Context, dep testDeps, _ store.PersistedEvent, raw json.RawMessage) (tp.SecretToken, error) {
+					var env struct {
+						Cipher string ` + "`json:\"cipher\"`" + `
+					}
+					if err := json.Unmarshal(raw, &env); err != nil {
+						return tp.SecretToken{}, err
+					}
+					return tp.SecretToken{Raw: strings.TrimPrefix(env.Cipher, dep.prefix)}, nil
+				},
+			},
+			OrderCreatedV2Email: FieldCodec[testDeps, v2.OrderCreated, string]{
+				Encode: func(_ context.Context, dep testDeps, _, _ string, _ v2.OrderCreated, val string) (json.RawMessage, error) {
+					return json.Marshal(dep.prefix + val)
+				},
+				Decode: func(_ context.Context, dep testDeps, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+					var s string
+					if err := json.Unmarshal(raw, &s); err != nil {
+						return "", err
+					}
+					return strings.TrimPrefix(s, dep.prefix), nil
+				},
+			},
+		}
+	}
+
+	// Validate detects missing Decode/Encode callbacks
+	bad := makeCodecs()
+	bad.OrderCreatedV1Secret.Decode = nil
+	if err := bad.Validate(); err == nil {
+		t.Fatal("Validate expected error when Decode is nil")
+	}
+	if _, err := NewCodec(bad); err == nil {
+		t.Fatal("NewCodec expected error when Decode is nil")
+	}
+
+	codec, err := NewCodec(makeCodecs())
+	if err != nil {
+		t.Fatalf("NewCodec failed: %v", err)
+	}
+
+	ctx := context.WithValue(context.Background(), ctxKey{}, "trace-val")
+	dep := testDeps{prefix: "enc:"}
+
+	// Value event round-trip (including omitempty fields with empty value, embedded struct, non-stdlib normal & custom fields, stdlib netip.Addr)
+	inV1 := v1.OrderCreated{
+		BaseInfo:  v1.BaseInfo{Actor: "alice"},
+		OrderID:   "ord-1",
+		Email:     "bob@example.com",
+		Secret:    tp.SecretToken{Raw: "top-secret"},
+		Meta:      tp.NormalMeta{Source: "checkout"},
+		ClientIP:  netip.MustParseAddr("192.0.2.10"),
+		Transient: "never-serialized",
+	}
+	esV1, err := codec.Encode(ctx, dep, "Order", "ord-1", inV1, WithTraceID("tr-1"))
+	if err != nil {
+		t.Fatalf("Encode v1 failed: %v", err)
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(esV1.Payload, &rawMap); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if string(rawMap["email"]) != ` + "`\"enc:bob@example.com\"`" + ` {
+		t.Fatalf("wire email = %s, want enc:bob@example.com", rawMap["email"])
+	}
+	if !strings.Contains(string(rawMap["secret"]), "enc:top-secret") {
+		t.Fatalf("wire secret = %s, want cipher envelope", rawMap["secret"])
+	}
+	if _, hasTransient := rawMap["Transient"]; hasTransient {
+		t.Fatalf("Transient json:\"-\" field should not be serialized: %s", esV1.Payload)
+	}
+
+	// Verify omitempty was dropped on Email even when empty
+	emptyEmailEv := v1.OrderCreated{OrderID: "ord-empty"}
+	esEmpty, err := codec.Encode(ctx, dep, "Order", "ord-empty", &emptyEmailEv)
+	if err != nil {
+		t.Fatalf("Encode pointer v1 failed: %v", err)
+	}
+	var emptyMap map[string]json.RawMessage
+	if err := json.Unmarshal(esEmpty.Payload, &emptyMap); err != nil {
+		t.Fatalf("unmarshal empty payload: %v", err)
+	}
+	if _, hasEmailKey := emptyMap["email"]; !hasEmailKey {
+		t.Fatalf("expected email key present even when empty (omitempty dropped), got %s", esEmpty.Payload)
+	}
+
+	peV1 := store.PersistedEvent{
+		CreatedAt:      esV1.CreatedAt,
+		StreamType:     esV1.StreamType,
+		EventType:      esV1.EventType,
+		StreamID:       esV1.StreamID,
+		Payload:        esV1.Payload,
+		Metadata:       esV1.Metadata,
+		TraceID:        esV1.TraceID,
+		GlobalPosition: 1,
+		StreamVersion:  1,
+		EventVersion:   esV1.EventVersion,
+		EventID:        esV1.EventID,
+	}
+	outV1, err := DecodeAs[v1.OrderCreated](ctx, codec, dep, peV1)
+	if err != nil {
+		t.Fatalf("DecodeAs v1 failed: %v", err)
+	}
+	if outV1.BaseInfo.Actor != "alice" || outV1.Email != "bob@example.com" || outV1.Secret.Raw != "top-secret" || outV1.Meta.Source != "checkout" || outV1.ClientIP != inV1.ClientIP || outV1.Transient != "" {
+		t.Fatalf("decoded v1 mismatch: %+v", outV1)
+	}
+
+	// v2 customized event round-trip
+	inV2 := v2.OrderCreated{OrderID: "ord-2", Email: "carol@example.com", Note: "hello"}
+	esV2, err := codec.Encode(ctx, dep, "Order", "ord-2", inV2)
+	if err != nil {
+		t.Fatalf("Encode v2 failed: %v", err)
+	}
+	peV2 := store.PersistedEvent{
+		CreatedAt:      esV2.CreatedAt,
+		StreamType:     esV2.StreamType,
+		EventType:      esV2.EventType,
+		StreamID:       esV2.StreamID,
+		Payload:        esV2.Payload,
+		Metadata:       esV2.Metadata,
+		GlobalPosition: 2,
+		StreamVersion:  2,
+		EventVersion:   esV2.EventVersion,
+		EventID:        esV2.EventID,
+	}
+	outV2, err := DecodeAs[v2.OrderCreated](ctx, codec, dep, peV2)
+	if err != nil {
+		t.Fatalf("DecodeAs v2 failed: %v", err)
+	}
+	if outV2 != inV2 {
+		t.Fatalf("decoded v2 = %+v, want %+v", outV2, inV2)
+	}
+
+	// Uncustomized event works via both Codec and legacy helpers
+	cancelEv := v1.OrderCancelled{OrderID: "ord-1", Reason: "duplicate"}
+	esCancel, err := codec.Encode(ctx, dep, "Order", "ord-1", cancelEv)
+	if err != nil {
+		t.Fatalf("Codec.Encode uncustomized failed: %v", err)
+	}
+	peCancel := store.PersistedEvent{
+		CreatedAt:      esCancel.CreatedAt,
+		StreamType:     esCancel.StreamType,
+		EventType:      esCancel.EventType,
+		StreamID:       esCancel.StreamID,
+		Payload:        esCancel.Payload,
+		Metadata:       esCancel.Metadata,
+		GlobalPosition: 3,
+		StreamVersion:  3,
+		EventVersion:   esCancel.EventVersion,
+		EventID:        esCancel.EventID,
+	}
+	decodedCancel, err := DecodeAs[v1.OrderCancelled](ctx, codec, dep, peCancel)
+	if err != nil || decodedCancel != cancelEv {
+		t.Fatalf("DecodeAs uncustomized failed: %+v, err=%v", decodedCancel, err)
+	}
+	if _, _, _, err := MarshalEvent(cancelEv); err != nil {
+		t.Fatalf("MarshalEvent on uncustomized event failed: %v", err)
+	}
+	if _, err := ToESEvents("Order", "ord-1", []v1.OrderCancelled{cancelEv}); err != nil {
+		t.Fatalf("ToESEvents on uncustomized event failed: %v", err)
+	}
+	if _, err := FromESEventAs[v1.OrderCancelled](peCancel); err != nil {
+		t.Fatalf("FromESEventAs on uncustomized event failed: %v", err)
+	}
+	if _, err := ToOrderCancelledV1("Order", "ord-1", cancelEv); err != nil {
+		t.Fatalf("ToOrderCancelledV1 failed: %v", err)
+	}
+	if _, err := FromOrderCancelledV1(peCancel); err != nil {
+		t.Fatalf("FromOrderCancelledV1 failed: %v", err)
+	}
+
+	// Fail closed on customized events (value & pointer)
+	if _, _, _, err := MarshalEvent(&inV1); err == nil {
+		t.Fatal("MarshalEvent(&inV1) should fail closed")
+	}
+	if _, err := ToESEvents("Order", "ord-1", []any{cancelEv, inV2}); err == nil {
+		t.Fatal("ToESEvents mixed batch with customized event should fail closed")
+	}
+
+	// EventTypeOf still works for customized events
+	if et, err := EventTypeOf(inV1); err != nil || et != "OrderCreated" {
+		t.Fatalf("EventTypeOf(inV1) = (%q, %v), want (OrderCreated, nil)", et, err)
+	}
+
+	// Codec typed-nil and DecodeAs mismatch checks
+	var typedNil *v1.OrderCreated
+	if _, err := codec.Encode(ctx, dep, "Order", "ord-1", typedNil); !errors.Is(err, store.ErrUnknownEvent) {
+		t.Fatalf("Encode typed nil err = %v, want ErrUnknownEvent", err)
+	}
+	if _, err := DecodeAs[v2.OrderCreated](ctx, codec, dep, peV1); err == nil {
+		t.Fatal("DecodeAs wrong type should fail")
+	}
+	_ = time.Now()
+	_ = uuid.New()
+}
+`
+		writeIntegrationFile(t, filepath.Join(outputDir, "custom_runtime_test.go"), runtimeTest)
+		runCmd(t, tmpDir, "go", "mod", "tidy")
+		out := runCmd(t, tmpDir, "go", "test", "-v", "./generated")
+		if !strings.Contains(out, "TestCustomCodecRuntimeRoundTripAndFailClosed") {
+			t.Fatalf("expected runtime test output, got:\n%s", out)
+		}
+	})
+
+	t.Run("AllEventsCustomized", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		eventsDir := filepath.Join(tmpDir, "events")
+		v1Dir := filepath.Join(eventsDir, "v1")
+		outputDir := filepath.Join(tmpDir, "generated")
+		for _, dir := range []string{v1Dir, outputDir} {
+			if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
+				t.Fatalf("mkdir %s: %v", dir, mkErr)
+			}
+		}
+
+		writeIntegrationFile(t, filepath.Join(v1Dir, "vault.go"), `package v1
+
+type VaultSealed struct {
+	Secret string `+"`json:\"secret\"`"+`
+	Reason string `+"`json:\"reason\"`"+`
+}
+`)
+		writeIntegrationFile(t, filepath.Join(tmpDir, "go.mod"), `module testvault
+
+go 1.27.4
+
+require eventsalsa.dev/store v0.0.0
+
+replace eventsalsa.dev/store => `+storeRoot+`
+`)
+
+		runCmd(t, tmpDir, "go", "mod", "download")
+		runCmd(t, tmpDir, "go", "run", "eventsalsa.dev/store/cmd/eventmap-gen",
+			"-input", eventsDir,
+			"-output", outputDir,
+			"-package", "generated",
+			"-module", "testvault/events",
+			"-custom", "VaultSealed.Secret",
+		)
+		runCmd(t, tmpDir, "go", "mod", "tidy")
+		runCmd(t, tmpDir, "go", "test", "-v", "./generated")
+	})
+
+	t.Run("PinnedVersionOnly", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		eventsDir := filepath.Join(tmpDir, "events")
+		v1Dir := filepath.Join(eventsDir, "v1")
+		v2Dir := filepath.Join(eventsDir, "v2")
+		outputDir := filepath.Join(tmpDir, "generated")
+		for _, dir := range []string{v1Dir, v2Dir, outputDir} {
+			if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
+				t.Fatalf("mkdir %s: %v", dir, mkErr)
+			}
+		}
+
+		writeIntegrationFile(t, filepath.Join(v1Dir, "user.go"), `package v1
+
+type UserRegistered struct {
+	Email string `+"`json:\"email\"`"+`
+}
+`)
+		writeIntegrationFile(t, filepath.Join(v2Dir, "user.go"), `package v2
+
+type UserRegistered struct {
+	Email string `+"`json:\"email\"`"+`
+}
+`)
+		writeIntegrationFile(t, filepath.Join(tmpDir, "go.mod"), `module testpinned
+
+go 1.27.4
+
+require eventsalsa.dev/store v0.0.0
+
+replace eventsalsa.dev/store => `+storeRoot+`
+`)
+
+		runCmd(t, tmpDir, "go", "mod", "download")
+		runCmd(t, tmpDir, "go", "run", "eventsalsa.dev/store/cmd/eventmap-gen",
+			"-input", eventsDir,
+			"-output", outputDir,
+			"-package", "generated",
+			"-module", "testpinned/events",
+			"-custom", "UserRegistered.v2.Email",
+		)
+
+		genBytes, readErr := os.ReadFile(filepath.Join(outputDir, "event_mapping.gen.go"))
+		if readErr != nil {
+			t.Fatalf("read generated file: %v", readErr)
+		}
+		if strings.Contains(string(genBytes), "UserRegisteredV1Email") {
+			t.Fatalf("v1 should not be customized when pinned to v2")
+		}
+		if !strings.Contains(string(genBytes), "UserRegisteredV2Email") {
+			t.Fatalf("v2 should be customized")
+		}
+
+		runCmd(t, tmpDir, "go", "mod", "tidy")
+		runCmd(t, tmpDir, "go", "test", "-v", "./generated")
+	})
+}
+
+func runCmd(t *testing.T, dir, name string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), name, args...)
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %s failed: %v\nOutput:\n%s", name, strings.Join(args, " "), err, output)
+	}
+	return string(output)
+}
+
+func writeIntegrationFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
 }

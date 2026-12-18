@@ -1,8 +1,10 @@
 package eventmap
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -314,5 +316,501 @@ func TestGenerator_DuplicatePackageAliasesAndUnknownErrorWrapping(t *testing.T) 
 		if !strings.Contains(code, want) {
 			t.Errorf("generated code missing %q:\n%s", want, code)
 		}
+	}
+}
+
+func TestParseCustomFieldSpecs(t *testing.T) {
+	t.Run("empty returns nil", func(t *testing.T) {
+		specs, err := ParseCustomFieldSpecs("")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(specs) != 0 {
+			t.Fatalf("got %v, want empty", specs)
+		}
+	})
+
+	t.Run("valid specs", func(t *testing.T) {
+		specs, err := ParseCustomFieldSpecs("UserRegistered.Email, OrderCreated.v2.Total , UserEmailChanged.v10.NewEmail")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := []CustomFieldSpec{
+			{Event: "UserRegistered", Version: 0, Field: "Email"},
+			{Event: "OrderCreated", Version: 2, Field: "Total"},
+			{Event: "UserEmailChanged", Version: 10, Field: "NewEmail"},
+		}
+		if !reflect.DeepEqual(specs, want) {
+			t.Fatalf("got %+v, want %+v", specs, want)
+		}
+	})
+
+	malformed := []string{
+		",",
+		"   ",
+		"UserRegistered.Email,",
+		",UserRegistered.Email",
+		"UserRegistered.Email,,Other.Field",
+		"UserRegistered",
+		"UserRegistered.",
+		".Email",
+		"UserRegistered.v0.Email",
+		"UserRegistered.v01.Email",
+		"UserRegistered.v-1.Email",
+		"UserRegistered.V1.Email",
+		"UserRegistered.1.Email",
+		"UserRegistered.v1beta.Email",
+		"UserRegistered.v1.Email.Extra",
+		"Bad-Event.Field",
+		"Event.Bad-Field",
+		"Event.type",
+		"type.Field",
+		"User Registered.Email",
+	}
+	for _, raw := range malformed {
+		t.Run("malformed_"+raw, func(t *testing.T) {
+			if _, err := ParseCustomFieldSpecs(raw); err == nil {
+				t.Fatalf("expected error for malformed spec %q", raw)
+			}
+		})
+	}
+}
+
+func TestGenerator_ZeroCustomFieldsByteIdentical(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := Config{
+		InputDir:    "../examples/eventmap-codegen/domain/user/events",
+		OutputDir:   tmpDir,
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "persistence",
+		ModulePath:  "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events",
+	}
+	gen := NewGenerator(&cfg)
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover() failed: %v", err)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate() failed: %v", err)
+	}
+
+	for _, name := range []string{"event_mapping.gen.go", "event_mapping.gen_test.go"} {
+		wantBytes, err := os.ReadFile(filepath.Join("..", "examples", "eventmap-codegen", "infrastructure", "persistence", name))
+		if err != nil {
+			t.Fatalf("read baseline %s: %v", name, err)
+		}
+		gotBytes, err := os.ReadFile(filepath.Join(tmpDir, name))
+		if err != nil {
+			t.Fatalf("read generated %s: %v", name, err)
+		}
+		if !bytes.Equal(gotBytes, wantBytes) {
+			t.Fatalf("%s diverged from baseline when len(CustomFields) == 0", name)
+		}
+	}
+}
+
+func TestGenerator_CustomFieldsValidationErrors(t *testing.T) {
+	tmpDir := t.TempDir()
+	eventsDir := filepath.Join(tmpDir, "events")
+	sharedDir := filepath.Join(eventsDir, "shared")
+	v1Dir := filepath.Join(eventsDir, "v1")
+	v2Dir := filepath.Join(eventsDir, "v2")
+	for _, dir := range []string{sharedDir, v1Dir, v2Dir} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	writeTestFile(t, filepath.Join(sharedDir, "shared.go"), `package shared
+
+type Audit struct {
+	Actor string `+"`json:\"actor\"`"+`
+}
+`)
+
+	writeTestFile(t, filepath.Join(v1Dir, "events.go"), `package v1
+
+import "example.com/events/shared"
+
+type deepMeta struct {
+	DeepSecret string `+"`json:\"deep_secret\"`"+`
+}
+
+type baseInfo struct {
+	deepMeta
+	PrivateNote string `+"`json:\"private_note\"`"+`
+}
+
+type PublicBase struct {
+	TenantID string `+"`json:\"tenant_id\"`"+`
+}
+
+type UserRegistered struct {
+	Email  string `+"`json:\"email\"`"+`
+	Hidden string `+"`json:\"-\"`"+`
+}
+
+type ChildEvent struct {
+	PublicBase
+	shared.Audit
+	Email string `+"`json:\"email\"`"+`
+}
+
+type EmbeddedUnexportedEvent struct {
+	baseInfo
+	Email string `+"`json:\"email\"`"+`
+}
+
+type unexportedFieldType string
+
+type BadTypeEvent struct {
+	Secret unexportedFieldType `+"`json:\"secret\"`"+`
+}
+`)
+
+	writeTestFile(t, filepath.Join(v2Dir, "events.go"), `package v2
+
+type UserRegistered struct {
+	Email   string `+"`json:\"email\"`"+`
+	Country string `+"`json:\"country\"`"+`
+}
+`)
+
+	cases := []struct {
+		name      string
+		specs     []CustomFieldSpec
+		wantError string
+	}{
+		{
+			name:      "unknown event",
+			specs:     []CustomFieldSpec{{Event: "MissingEvent", Field: "Email"}},
+			wantError: "unknown event",
+		},
+		{
+			name:      "unknown version",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 9, Field: "Email"}},
+			wantError: "unknown version",
+		},
+		{
+			name:      "unknown field on pinned version",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 1, Field: "Country"}},
+			wantError: "unknown field",
+		},
+		{
+			name:      "unknown field across all versions",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 0, Field: "NoSuchField"}},
+			wantError: "matched zero versions",
+		},
+		{
+			name:      "json dash field",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 1, Field: "Hidden"}},
+			wantError: `json:"-"`,
+		},
+		{
+			name:      "json dash field via versionless spec",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 0, Field: "Hidden"}},
+			wantError: `json:"-"`,
+		},
+		{
+			name: "duplicate exact specs",
+			specs: []CustomFieldSpec{
+				{Event: "UserRegistered", Version: 1, Field: "Email"},
+				{Event: "UserRegistered", Version: 1, Field: "Email"},
+			},
+			wantError: "duplicate custom field spec",
+		},
+		{
+			name: "overlapping versionless and versioned specs",
+			specs: []CustomFieldSpec{
+				{Event: "UserRegistered", Version: 0, Field: "Email"},
+				{Event: "UserRegistered", Version: 1, Field: "Email"},
+			},
+			wantError: "duplicate custom field match",
+		},
+		{
+			name:      "malformed empty event",
+			specs:     []CustomFieldSpec{{Event: "", Version: 0, Field: "Email"}},
+			wantError: "malformed custom field spec",
+		},
+		{
+			name:      "malformed negative version",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: -1, Field: "Email"}},
+			wantError: "malformed custom field spec",
+		},
+		{
+			name:      "malformed invalid field identifier",
+			specs:     []CustomFieldSpec{{Event: "UserRegistered", Version: 1, Field: "1bad"}},
+			wantError: "malformed custom field spec",
+		},
+		{
+			name:      "embedded struct field itself",
+			specs:     []CustomFieldSpec{{Event: "ChildEvent", Version: 1, Field: "PublicBase"}},
+			wantError: "embedded struct",
+		},
+		{
+			name:      "promoted field from exported embedded struct",
+			specs:     []CustomFieldSpec{{Event: "ChildEvent", Version: 1, Field: "TenantID"}},
+			wantError: "embedded struct",
+		},
+		{
+			name:      "promoted field from unexported embedded struct",
+			specs:     []CustomFieldSpec{{Event: "EmbeddedUnexportedEvent", Version: 1, Field: "PrivateNote"}},
+			wantError: "embedded struct",
+		},
+		{
+			name:      "promoted field from nested embedded struct",
+			specs:     []CustomFieldSpec{{Event: "EmbeddedUnexportedEvent", Version: 1, Field: "DeepSecret"}},
+			wantError: "embedded struct",
+		},
+		{
+			name:      "promoted field from cross-package embedded struct",
+			specs:     []CustomFieldSpec{{Event: "ChildEvent", Version: 1, Field: "Actor"}},
+			wantError: "embedded struct",
+		},
+		{
+			name:      "customized event embedding unexported struct",
+			specs:     []CustomFieldSpec{{Event: "EmbeddedUnexportedEvent", Version: 1, Field: "Email"}},
+			wantError: "unexported struct",
+		},
+		{
+			name:      "customized field referencing unexported type",
+			specs:     []CustomFieldSpec{{Event: "BadTypeEvent", Version: 1, Field: "Secret"}},
+			wantError: "unexported type",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outDir := filepath.Join(tmpDir, "out_"+strings.ReplaceAll(tc.name, " ", "_"))
+			gen := NewGenerator(&Config{
+				InputDir:     eventsDir,
+				OutputDir:    outDir,
+				OutputFile:   "event_mapping.gen.go",
+				PackageName:  "generated",
+				ModulePath:   "example.com/events",
+				CustomFields: tc.specs,
+			})
+			if err := gen.Discover(); err != nil {
+				t.Fatalf("Discover() failed: %v", err)
+			}
+			err := gen.Generate()
+			if err == nil {
+				t.Fatalf("Generate() succeeded, expected error containing %q", tc.wantError)
+			}
+			if !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Generate() error = %q, want substring %q", err.Error(), tc.wantError)
+			}
+			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+				t.Fatalf("output directory %s should not exist on validation failure", outDir)
+			}
+		})
+	}
+}
+
+func TestGenerator_CustomFieldsDeterminismWireTagsAndImports(t *testing.T) {
+	tmpDir := t.TempDir()
+	eventsDir := filepath.Join(tmpDir, "events")
+	v1Dir := filepath.Join(eventsDir, "v1")
+	v2Dir := filepath.Join(eventsDir, "v2")
+	for _, dir := range []string{v1Dir, v2Dir} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	writeTestFile(t, filepath.Join(v1Dir, "events.go"), `package v1
+
+import (
+	"net/netip"
+	"time"
+
+	dec "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"example.com/normalonly"
+	"example.com/unusedpkg"
+)
+
+type Status string
+
+type PublicBase struct {
+	Tenant string `+"`json:\"tenant\"`"+`
+}
+
+type PaymentCaptured struct {
+	PublicBase
+	ID          uuid.UUID         `+"`json:\"id\"`"+`
+	Amount      dec.Decimal       `+"`json:\"amount,omitempty\"`"+`
+	OmitDefault string            `+"`json:\",omitempty\"`"+`
+	NoTag       string
+	DashKey     string            `+"`json:\"-,\"`"+`
+	Ignored     string            `+"`json:\"-\"`"+`
+	ClientIP    netip.Addr        `+"`json:\"client_ip\"`"+`
+	NormalExtra normalonly.Marker `+"`json:\"normal_extra,omitempty\" db:\"normal_extra\"`"+`
+	Status      Status            `+"`json:\"status\"`"+`
+	CreatedAt   time.Time         `+"`json:\"created_at\"`"+`
+}
+
+type UncustomizedEvent struct {
+	Unused unusedpkg.Thing `+"`json:\"unused\"`"+`
+	Note   string          `+"`json:\"note\"`"+`
+}
+`)
+
+	writeTestFile(t, filepath.Join(v2Dir, "events.go"), `package v2
+
+import dec "github.com/shopspring/decimal"
+
+type PaymentCaptured struct {
+	Amount dec.Decimal `+"`json:\"amount\"`"+`
+	Memo   string      `+"`json:\"memo\"`"+`
+}
+`)
+
+	specsA := []CustomFieldSpec{
+		{Event: "PaymentCaptured", Version: 0, Field: "Amount"},
+		{Event: "PaymentCaptured", Version: 1, Field: "OmitDefault"},
+		{Event: "PaymentCaptured", Version: 1, Field: "NoTag"},
+		{Event: "PaymentCaptured", Version: 1, Field: "DashKey"},
+		{Event: "PaymentCaptured", Version: 1, Field: "ID"},
+		{Event: "PaymentCaptured", Version: 1, Field: "Status"},
+	}
+	specsB := []CustomFieldSpec{
+		{Event: "PaymentCaptured", Version: 1, Field: "Status"},
+		{Event: "PaymentCaptured", Version: 1, Field: "ID"},
+		{Event: "PaymentCaptured", Version: 1, Field: "DashKey"},
+		{Event: "PaymentCaptured", Version: 1, Field: "NoTag"},
+		{Event: "PaymentCaptured", Version: 1, Field: "OmitDefault"},
+		{Event: "PaymentCaptured", Version: 0, Field: "Amount"},
+	}
+
+	outA := filepath.Join(tmpDir, "outA")
+	outB := filepath.Join(tmpDir, "outB")
+
+	for _, pair := range []struct {
+		out   string
+		specs []CustomFieldSpec
+	}{
+		{outA, specsA},
+		{outB, specsB},
+	} {
+		gen := NewGenerator(&Config{
+			InputDir:     eventsDir,
+			OutputDir:    pair.out,
+			OutputFile:   "event_mapping.gen.go",
+			PackageName:  "generated",
+			ModulePath:   "example.com/app/events",
+			CustomFields: pair.specs,
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover() failed: %v", err)
+		}
+		if err := gen.Generate(); err != nil {
+			t.Fatalf("Generate() failed: %v", err)
+		}
+	}
+
+	genCodeA, err := os.ReadFile(filepath.Join(outA, "event_mapping.gen.go"))
+	if err != nil {
+		t.Fatalf("read outA gen: %v", err)
+	}
+	genCodeB, err := os.ReadFile(filepath.Join(outB, "event_mapping.gen.go"))
+	if err != nil {
+		t.Fatalf("read outB gen: %v", err)
+	}
+	if !bytes.Equal(genCodeA, genCodeB) {
+		t.Fatal("generated code is not deterministic across differently ordered CustomFields")
+	}
+
+	testCodeA, err := os.ReadFile(filepath.Join(outA, "event_mapping.gen_test.go"))
+	if err != nil {
+		t.Fatalf("read outA test: %v", err)
+	}
+	testCodeB, err := os.ReadFile(filepath.Join(outB, "event_mapping.gen_test.go"))
+	if err != nil {
+		t.Fatalf("read outB test: %v", err)
+	}
+	if !bytes.Equal(testCodeA, testCodeB) {
+		t.Fatal("generated test code is not deterministic across differently ordered CustomFields")
+	}
+
+	code := string(genCodeA)
+	for _, want := range []string{
+		`"context"`,
+		`"net/netip"`,
+		`dec "github.com/shopspring/decimal"`,
+		`uuid2 "github.com/google/uuid"`,
+		`normalonly "example.com/normalonly"`,
+		`type FieldCodec[D any, E any, V any] struct`,
+		`type CustomCodecs[D any] struct`,
+		`PaymentCapturedV1Amount`,
+		`FieldCodec[D, v1.PaymentCaptured, dec.Decimal]`,
+		`PaymentCapturedV1ID`,
+		`FieldCodec[D, v1.PaymentCaptured, uuid2.UUID]`,
+		`PaymentCapturedV1Status`,
+		`FieldCodec[D, v1.PaymentCaptured, v1.Status]`,
+		`PaymentCapturedV2Amount`,
+		`FieldCodec[D, v2.PaymentCaptured, dec.Decimal]`,
+		`func (c CustomCodecs[D]) Validate() error`,
+		`type Codec[D any] struct`,
+		`func NewCodec[D any](custom CustomCodecs[D]) (*Codec[D], error)`,
+		`func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID string, event any, opts ...Option) (store.Event, error)`,
+		`func (c *Codec[D]) Decode(ctx context.Context, dep D, pe store.PersistedEvent) (any, error)`,
+		`func DecodeAs[T any, D any](ctx context.Context, c *Codec[D], dep D, pe store.PersistedEvent) (T, error)`,
+		`type wirePaymentCapturedV1 struct`,
+		`v1.PublicBase`,
+		"Amount      json.RawMessage   `json:\"amount\"`",
+		"OmitDefault json.RawMessage   `json:\"OmitDefault\"`",
+		"NoTag       json.RawMessage   `json:\"NoTag\"`",
+		"DashKey     json.RawMessage   `json:\"-,\"`",
+		"Ignored     string            `json:\"-\"`",
+		"NormalExtra normalonly.Marker `json:\"normal_extra,omitempty\" db:\"normal_extra\"`",
+		`type wirePaymentCapturedV2 struct`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated code missing %q\n--- CODE ---\n%s", want, code)
+		}
+	}
+
+	if strings.Contains(code, "example.com/unusedpkg") {
+		t.Errorf("generated code should not import unusedpkg from uncustomized event:\n%s", code)
+	}
+
+	// Verify sorted order of fields in CustomCodecs[D]
+	idxV1Amount := strings.Index(code, "PaymentCapturedV1Amount")
+	idxV1Dash := strings.Index(code, "PaymentCapturedV1DashKey")
+	idxV1ID := strings.Index(code, "PaymentCapturedV1ID")
+	idxV1NoTag := strings.Index(code, "PaymentCapturedV1NoTag")
+	idxV1Omit := strings.Index(code, "PaymentCapturedV1OmitDefault")
+	idxV1Status := strings.Index(code, "PaymentCapturedV1Status")
+	idxV2Amount := strings.Index(code, "PaymentCapturedV2Amount")
+	order := []int{idxV1Amount, idxV1Dash, idxV1ID, idxV1NoTag, idxV1Omit, idxV1Status, idxV2Amount}
+	for i := 1; i < len(order); i++ {
+		if order[i] <= order[i-1] {
+			t.Fatalf("CustomCodecs fields not sorted: positions %v", order)
+		}
+	}
+
+	// Generated test file must import custom field deps (dec, uuid2) but NOT normalonly or netip or unusedpkg
+	testCode := string(testCodeA)
+	for _, want := range []string{
+		`dec "github.com/shopspring/decimal"`,
+		`uuid2 "github.com/google/uuid"`,
+		`func TestCodec(t *testing.T)`,
+		`func TestLegacyHelpersFailClosedOnCustomEvents(t *testing.T)`,
+	} {
+		if !strings.Contains(testCode, want) {
+			t.Errorf("generated test missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"example.com/normalonly", "net/netip", "example.com/unusedpkg"} {
+		if strings.Contains(testCode, unwanted) {
+			t.Errorf("generated test should not import %q", unwanted)
+		}
+	}
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
 	}
 }
