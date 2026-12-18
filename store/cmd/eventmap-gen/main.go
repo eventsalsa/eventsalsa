@@ -45,6 +45,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -52,40 +53,54 @@ import (
 )
 
 func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("eventmap-gen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
 	var (
-		inputDir    = flag.String("input", "", "Input directory containing domain events (required)")
-		outputDir   = flag.String("output", "", "Output directory for generated code (required)")
-		outputFile  = flag.String("filename", "event_mapping.gen.go", "Output filename")
-		packageName = flag.String("package", "generated", "Package name for generated code")
-		modulePath  = flag.String("module", "", "Go module path for import generation (auto-detected if empty)")
+		inputDir     = fs.String("input", "", "Input directory containing domain events (required)")
+		outputDir    = fs.String("output", "", "Output directory for generated code (required)")
+		outputFile   = fs.String("filename", "event_mapping.gen.go", "Output filename")
+		packageName  = fs.String("package", "generated", "Package name for generated code")
+		modulePath   = fs.String("module", "", "Go module path for import generation (auto-detected if empty)")
+		customFields = fs.String("custom", "", "Comma-separated custom-encoded fields (Event.Field or Event.vN.Field)")
 	)
 
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	// Validate required flags
 	if *inputDir == "" {
-		fmt.Fprintf(os.Stderr, "Error: -input flag is required\n")
-		flag.Usage()
-		os.Exit(1)
+		fs.Usage()
+		return fmt.Errorf("-input flag is required")
 	}
 
 	if *outputDir == "" {
-		fmt.Fprintf(os.Stderr, "Error: -output flag is required\n")
-		flag.Usage()
-		os.Exit(1)
+		fs.Usage()
+		return fmt.Errorf("-output flag is required")
+	}
+
+	customSpecs, err := eventmap.ParseCustomFieldSpecs(*customFields)
+	if err != nil {
+		return err
 	}
 
 	// Convert to absolute paths
 	absInputDir, err := filepath.Abs(*inputDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: invalid input directory: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("invalid input directory: %w", err)
 	}
 
 	absOutputDir, err := filepath.Abs(*outputDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: invalid output directory: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("invalid output directory: %w", err)
 	}
 
 	// Auto-detect module path if not provided
@@ -93,39 +108,39 @@ func main() {
 	if detectedModulePath == "" {
 		detectedModulePath, err = detectModulePath(absInputDir)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not auto-detect module path: %v\n", err)
-			fmt.Fprintf(os.Stderr, "Using relative import paths. Consider using -module flag.\n")
+			fmt.Fprintf(stderr, "Warning: could not auto-detect module path: %v\n", err)
+			fmt.Fprintf(stderr, "Using relative import paths. Consider using -module flag.\n")
 		}
 	}
 
 	// Configure generator
 	config := eventmap.Config{
-		InputDir:    absInputDir,
-		OutputDir:   absOutputDir,
-		OutputFile:  *outputFile,
-		PackageName: *packageName,
-		ModulePath:  detectedModulePath,
+		InputDir:     absInputDir,
+		OutputDir:    absOutputDir,
+		OutputFile:   *outputFile,
+		PackageName:  *packageName,
+		ModulePath:   detectedModulePath,
+		CustomFields: customSpecs,
 	}
 
 	// Create generator
 	generator := eventmap.NewGenerator(&config)
 
 	// Discover domain events
-	fmt.Printf("Discovering events in %s...\n", absInputDir)
+	fmt.Fprintf(stdout, "Discovering events in %s...\n", absInputDir)
 	if err := generator.Discover(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error discovering events: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("discovering events: %w", err)
 	}
 
 	// Generate code
-	fmt.Printf("Generating mapping code...\n")
+	fmt.Fprintf(stdout, "Generating mapping code...\n")
 	if err := generator.Generate(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating code: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("generating code: %w", err)
 	}
 
 	outputPath := filepath.Join(absOutputDir, *outputFile)
-	fmt.Printf("Successfully generated: %s\n", outputPath)
+	fmt.Fprintf(stdout, "Successfully generated: %s\n", outputPath)
+	return nil
 }
 
 // detectModulePath attempts to detect the Go module path from go.mod file.
