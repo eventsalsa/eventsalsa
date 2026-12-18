@@ -105,8 +105,8 @@ func registerCommandHandlers(bus *command.Bus, repo persistence.EventRepository[
 func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, error) {
 	// Narrow transactions by default: postgres.NewEventRepository reads in a short pgx.ReadOnly
 	// transaction before decide runs and writes inside a short tx bounded strictly to Append +
-	// inline projections. Add postgres.MustTxMiddleware(pool) here only when wide multi-stream
-	// transactions are required.
+	// inline projections. Open an explicit postgres.InTx and call LoadTx / AppendTx when
+	// combining event persistence with other SQL writes in one transaction.
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),

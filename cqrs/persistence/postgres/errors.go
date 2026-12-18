@@ -14,11 +14,8 @@ var (
 	// ErrNilTx indicates a nil or typed-nil pgx.Tx was supplied.
 	ErrNilTx = errors.New("postgres: tx cannot be nil")
 
-	// ErrTxAlreadyActive indicates a transaction is already active in context.
-	ErrTxAlreadyActive = errors.New("postgres: transaction already active in context")
-
-	// ErrMissingTx indicates no active pgx.Tx was found in context for RequireTx or TxEventRepository.
-	ErrMissingTx = errors.New("postgres: missing active transaction in context")
+	// ErrCodecCountMismatch indicates EventCodec returned a slice length differing from input events.
+	ErrCodecCountMismatch = errors.New("postgres: event codec returned mismatched event count")
 
 	// ErrNilFunc indicates a nil callback function was supplied.
 	ErrNilFunc = errors.New("postgres: callback func cannot be nil")

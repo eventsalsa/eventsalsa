@@ -15,9 +15,9 @@ import (
 	"eventsalsa.dev/store"
 )
 
-// EventRepositoryConfig configures a narrow-transaction PostgreSQL EventRepository backed by
-// eventsalsa.dev/store. Each Load and Append call starts and closes its own transaction via DB
-// and rejects calls made inside an active context transaction (ErrTxAlreadyActive).
+// EventRepositoryConfig configures a PostgreSQL EventRepository backed by eventsalsa.dev/store.
+// Each Load and Append call starts and closes its own narrow transaction via DB, while LoadTx
+// and AppendTx let callers compose explicit InTx transactions across multiple operations.
 type EventRepositoryConfig[E any] struct {
 	// DB starts narrow pgx.ReadOnly and write transactions for Load and Append. Required.
 	DB TxBeginner
@@ -28,7 +28,7 @@ type EventRepositoryConfig[E any] struct {
 	// Reader loads event streams. When omitted (nil), EventStore must also implement store.StreamReader.
 	Reader store.StreamReader
 
-	// Codec translates between domain events E and store.Event / store.PersistedEvent.
+	// Codec translates batches between domain events E and store.Event / store.PersistedEvent.
 	Codec EventCodec[E]
 
 	// Clock overrides time.Now when filling zero store.Event.CreatedAt timestamps.
@@ -47,35 +47,6 @@ type EventRepositoryConfig[E any] struct {
 	BatchProjections []BatchProjection
 }
 
-// TxEventRepositoryConfig configures a context-transaction TxEventRepository for use with
-// wide transaction middleware (NewTxMiddleware) or AdoptTx. It never starts, commits, or rolls
-// back transactions on its own and returns ErrMissingTx when no active transaction is in ctx.
-type TxEventRepositoryConfig[E any] struct {
-	// EventStore appends domain events atomically (for example *store/postgres.Store).
-	EventStore store.EventStore
-
-	// Reader loads event streams. When omitted (nil), EventStore must also implement store.StreamReader.
-	Reader store.StreamReader
-
-	// Codec translates between domain events E and store.Event / store.PersistedEvent.
-	Codec EventCodec[E]
-
-	// Clock overrides time.Now when filling zero store.Event.CreatedAt timestamps.
-	Clock func() time.Time
-
-	// IDGen overrides uuid.New when filling nil store.Event.EventID identifiers.
-	IDGen func() uuid.UUID
-
-	// StreamType identifies the aggregate stream partition stored in events.stream_type.
-	StreamType string
-
-	// Projections execute synchronously inside the active transaction for each persisted event.
-	Projections []Projection
-
-	// BatchProjections execute synchronously inside the active transaction for each appended batch.
-	BatchProjections []BatchProjection
-}
-
 type eventRepoCore[E any] struct {
 	eventStore       store.EventStore
 	reader           store.StreamReader
@@ -87,7 +58,7 @@ type eventRepoCore[E any] struct {
 	batchProjections []BatchProjection
 }
 
-func newEventRepoCore[E any](cfg TxEventRepositoryConfig[E]) (*eventRepoCore[E], error) { //nolint:gocritic // hugeParam: internal builder
+func newEventRepoCore[E any](cfg EventRepositoryConfig[E]) (*eventRepoCore[E], error) { //nolint:gocritic // hugeParam: internal builder
 	if isNilValue(cfg.EventStore) {
 		return nil, ErrNilEventStore
 	}
@@ -151,31 +122,19 @@ func validateCodec[E any](codec EventCodec[E]) error {
 }
 
 // EventRepository implements eventsalsa.dev/cqrs/persistence.EventRepository[E] using
-// dedicated narrow PostgreSQL transactions for Load (pgx.ReadOnly) and Append (read-write).
-//
-// Calling Load or Append when a transaction is already active in ctx fails with
-// ErrTxAlreadyActive. For explicit wide-transaction composition, use LoadTx / AppendTx or
-// construct a TxEventRepository via NewTxEventRepository.
+// dedicated narrow PostgreSQL transactions for Load (pgx.ReadOnly) and Append (read-write),
+// and exposes LoadTx / AppendTx for explicit caller-managed transactions via InTx / InReadTx.
 type EventRepository[E any] struct {
 	db   TxBeginner
 	core *eventRepoCore[E]
 }
 
-// NewEventRepository validates cfg and returns a narrow-transaction EventRepository[E].
+// NewEventRepository validates cfg and returns an EventRepository[E].
 func NewEventRepository[E any](cfg EventRepositoryConfig[E]) (*EventRepository[E], error) { //nolint:gocritic // hugeParam: value config simplifies caller literals
 	if isNilValue(cfg.DB) {
 		return nil, ErrNilDB
 	}
-	core, err := newEventRepoCore(TxEventRepositoryConfig[E]{
-		EventStore:       cfg.EventStore,
-		Reader:           cfg.Reader,
-		Codec:            cfg.Codec,
-		Clock:            cfg.Clock,
-		IDGen:            cfg.IDGen,
-		StreamType:       cfg.StreamType,
-		Projections:      cfg.Projections,
-		BatchProjections: cfg.BatchProjections,
-	})
+	core, err := newEventRepoCore(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -185,9 +144,8 @@ func NewEventRepository[E any](cfg EventRepositoryConfig[E]) (*EventRepository[E
 	}, nil
 }
 
-// Load reads and decodes the persisted event stream for id inside a short pgx.ReadOnly
-// transaction that commits and releases the connection before returning. Returns
-// ErrTxAlreadyActive if ctx already carries an active transaction.
+// Load reads and batch-decodes the persisted event stream for id inside a short pgx.ReadOnly
+// transaction that commits and releases the connection before returning.
 func (r *EventRepository[E]) Load(
 	ctx context.Context,
 	id string,
@@ -210,15 +168,12 @@ func (r *EventRepository[E]) Load(
 	return events, version, nil
 }
 
-// Append encodes domain events, stamps missing stream metadata and cqrs observability fields,
-// and appends optimistically at expectedVersion plus inline projections inside a short write
-// transaction. Returns ErrTxAlreadyActive if ctx already carries an active transaction.
+// Append batch-encodes domain events inside InTx (passing the active pgx.Tx as DBTX), stamps
+// missing stream metadata and cqrs observability fields, and appends optimistically at
+// expectedVersion alongside inline projections.
 func (r *EventRepository[E]) Append(ctx context.Context, id string, expectedVersion int64, events []E) error {
 	if ctx == nil {
 		return persistence.ErrNilContext
-	}
-	if _, ok := TxFromContext(ctx); ok {
-		return ErrTxAlreadyActive
 	}
 	if strings.TrimSpace(id) == "" {
 		return persistence.ErrEmptyTargetID
@@ -230,17 +185,12 @@ func (r *EventRepository[E]) Append(ctx context.Context, id string, expectedVers
 		return nil
 	}
 
-	storeEvents, err := r.core.encodeEvents(ctx, id, events)
-	if err != nil {
-		return err
-	}
-
 	return InTx(ctx, r.db, func(txCtx context.Context, tx pgx.Tx) error {
-		return r.core.appendEncodedInTx(txCtx, tx, expectedVersion, storeEvents)
+		return r.core.appendTx(txCtx, tx, id, expectedVersion, events)
 	})
 }
 
-// LoadTx reads and decodes the persisted event stream for id using caller-managed tx.
+// LoadTx reads and batch-decodes the persisted event stream for id using caller-managed tx.
 func (r *EventRepository[E]) LoadTx(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -249,67 +199,8 @@ func (r *EventRepository[E]) LoadTx(
 	return r.core.loadTx(ctx, tx, id)
 }
 
-// AppendTx encodes domain events and appends them with inline projections using caller-managed tx.
+// AppendTx batch-encodes domain events and appends them with inline projections using caller-managed tx.
 func (r *EventRepository[E]) AppendTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	id string,
-	expectedVersion int64,
-	events []E,
-) error {
-	return r.core.appendTx(ctx, tx, id, expectedVersion, events)
-}
-
-// TxEventRepository implements eventsalsa.dev/cqrs/persistence.EventRepository[E] using an
-// active transaction required from context (started via NewTxMiddleware or AdoptTx). It never
-// opens, commits, or rolls back transactions and returns ErrMissingTx when no transaction is
-// active in ctx.
-type TxEventRepository[E any] struct {
-	core *eventRepoCore[E]
-}
-
-// NewTxEventRepository validates cfg and returns a context-transaction TxEventRepository[E].
-func NewTxEventRepository[E any](cfg TxEventRepositoryConfig[E]) (*TxEventRepository[E], error) { //nolint:gocritic // hugeParam: value config simplifies caller literals
-	core, err := newEventRepoCore(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &TxEventRepository[E]{core: core}, nil
-}
-
-// Load retrieves the active transaction from ctx via RequireTx and loads the stream for id.
-func (r *TxEventRepository[E]) Load(
-	ctx context.Context,
-	id string,
-) (events []E, version int64, err error) {
-	tx, err := RequireTx(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-	return r.core.loadTx(ctx, tx, id)
-}
-
-// Append retrieves the active transaction from ctx via RequireTx and appends events with
-// inline projections inside that transaction.
-func (r *TxEventRepository[E]) Append(ctx context.Context, id string, expectedVersion int64, events []E) error {
-	tx, err := RequireTx(ctx)
-	if err != nil {
-		return err
-	}
-	return r.core.appendTx(ctx, tx, id, expectedVersion, events)
-}
-
-// LoadTx reads and decodes the persisted event stream for id using caller-managed tx.
-func (r *TxEventRepository[E]) LoadTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	id string,
-) (events []E, version int64, err error) {
-	return r.core.loadTx(ctx, tx, id)
-}
-
-// AppendTx encodes domain events and appends them with inline projections using caller-managed tx.
-func (r *TxEventRepository[E]) AppendTx(
 	ctx context.Context,
 	tx pgx.Tx,
 	id string,
@@ -341,15 +232,29 @@ func (c *eventRepoCore[E]) loadTx(
 	if stream.IsEmpty() {
 		return nil, 0, nil
 	}
-	decoded := make([]E, len(stream.Events))
-	for i := range stream.Events {
-		ev, decErr := c.codec.Decode(ctx, stream.Events[i])
-		if decErr != nil {
-			return nil, 0, decErr
-		}
-		decoded[i] = ev
+	decoded, err := c.decodeEvents(ctx, tx, stream.Events)
+	if err != nil {
+		return nil, 0, err
 	}
 	return decoded, stream.Version(), nil
+}
+
+func (c *eventRepoCore[E]) decodeEvents(
+	ctx context.Context,
+	db DBTX,
+	events []store.PersistedEvent,
+) ([]E, error) {
+	if len(events) == 0 {
+		return nil, nil
+	}
+	decoded, err := c.codec.Decode(ctx, db, events)
+	if err != nil {
+		return nil, err
+	}
+	if len(decoded) != len(events) {
+		return nil, ErrCodecCountMismatch
+	}
+	return decoded, nil
 }
 
 func (c *eventRepoCore[E]) appendTx(
@@ -375,29 +280,37 @@ func (c *eventRepoCore[E]) appendTx(
 		return nil
 	}
 
-	storeEvents, err := c.encodeEvents(ctx, id, events)
+	storeEvents, err := c.encodeEvents(ctx, tx, id, events)
 	if err != nil {
 		return err
 	}
 	return c.appendEncodedInTx(ctx, tx, expectedVersion, storeEvents)
 }
 
-func (c *eventRepoCore[E]) encodeEvents(ctx context.Context, id string, events []E) ([]store.Event, error) {
+func (c *eventRepoCore[E]) encodeEvents(
+	ctx context.Context,
+	db DBTX,
+	id string,
+	events []E,
+) ([]store.Event, error) {
 	obs, _ := cqrs.ObservabilityFromContext(ctx)
 	causationID := firstNonEmpty(obs.CommandID, obs.CausationID)
 
-	encoded := make([]store.Event, len(events))
-	for i := range events {
-		se, err := c.codec.Encode(ctx, c.streamType, id, events[i])
-		if err != nil {
-			return nil, err
-		}
-		if err := c.normalizeEvent(&se, id, obs.TraceID, causationID); err != nil {
-			return nil, err
-		}
-		encoded[i] = se
+	encoded, err := c.codec.Encode(ctx, db, c.streamType, id, events)
+	if err != nil {
+		return nil, err
 	}
-	return encoded, nil
+	if len(encoded) != len(events) {
+		return nil, ErrCodecCountMismatch
+	}
+
+	normalized := slices.Clone(encoded)
+	for i := range normalized {
+		if normErr := c.normalizeEvent(&normalized[i], id, obs.TraceID, causationID); normErr != nil {
+			return nil, normErr
+		}
+	}
+	return normalized, nil
 }
 
 func (c *eventRepoCore[E]) normalizeEvent(

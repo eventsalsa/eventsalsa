@@ -49,6 +49,10 @@ func (stubSnapshotStore) Put(context.Context, pgx.Tx, *snapshot.Snapshot) error 
 	return nil
 }
 
+func (stubSnapshotStore) Delete(context.Context, pgx.Tx, string, string) error {
+	return nil
+}
+
 func TestNewOrderAdapterValidation(t *testing.T) {
 	t.Parallel()
 

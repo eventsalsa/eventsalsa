@@ -75,26 +75,22 @@ func TestSimpleProtocolMode_EndToEnd(t *testing.T) {
 		t.Fatalf("SimpleProtocol Load = (%#v, %d, %v), want [30, 20] ver=2", events, ver, err)
 	}
 
-	qBus, err := query.NewBus(query.WithMiddleware(postgres.MustQueryTxMiddleware(pool)))
+	qBus, err := query.NewBus()
 	if err != nil {
 		t.Fatalf("query.NewBus: %v", err)
 	}
 	query.MustRegister(qBus, query.Func[string, int](func(qCtx context.Context, targetID string) (int, error) {
-		tx, reqErr := postgres.RequireTx(qCtx)
-		if reqErr != nil {
-			return 0, reqErr
-		}
 		var bal int
-		qErr := tx.QueryRow(qCtx, `SELECT balance FROM order_overview_v1 WHERE order_id = $1`, targetID).Scan(&bal)
+		qErr := postgres.InReadTx(qCtx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(txCtx, `SELECT balance FROM order_overview_v1 WHERE order_id = $1`, targetID).Scan(&bal)
+		})
 		return bal, qErr
 	}))
 	query.MustRegister(qBus, query.Func[int, int](func(qCtx context.Context, _ int) (int, error) {
-		tx, reqErr := postgres.RequireTx(qCtx)
-		if reqErr != nil {
-			return 0, reqErr
-		}
-		_, execErr := tx.Exec(qCtx, `INSERT INTO audit_log (message) VALUES ('illegal simple proto write')`)
-		return 0, execErr
+		return 0, postgres.InReadTx(qCtx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+			_, execErr := tx.Exec(txCtx, `INSERT INTO audit_log (message) VALUES ('illegal simple proto write')`)
+			return execErr
+		})
 	}))
 
 	bal, err := query.Execute[int](ctx, qBus, id)

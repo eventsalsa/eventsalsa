@@ -6,15 +6,19 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
-	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/persistence"
-	"eventsalsa.dev/cqrs/query"
 )
 
 const defaultRollbackTimeout = 5 * time.Second
 
-type txContextKey struct{}
+// DBTX is the minimal pgx query/exec contract satisfied by both pgx.Tx and *pgxpool.Pool.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 // TxBeginner starts PostgreSQL transactions (satisfied by *pgxpool.Pool and *pgx.Conn).
 type TxBeginner interface {
@@ -30,7 +34,7 @@ type txConfig struct {
 type TxOption func(*txConfig)
 
 // WithTxOptions sets the pgx.TxOptions used when opening a transaction.
-// Note that query middleware and InReadTx always enforce pgx.ReadOnly access mode.
+// Note that InReadTx always enforces the pgx.ReadOnly access mode.
 //
 //nolint:gocritic // hugeParam: matches pgx.TxOptions value API
 func WithTxOptions(opts pgx.TxOptions) TxOption {
@@ -64,49 +68,7 @@ func buildTxConfig(readOnly bool, opts []TxOption) txConfig {
 	return cfg
 }
 
-// AdoptTx attaches tx onto a derived context. It is strictly non-reentrant and returns
-// ErrTxAlreadyActive if ctx already carries an active transaction.
-func AdoptTx(ctx context.Context, tx pgx.Tx) (context.Context, error) {
-	if ctx == nil {
-		return nil, persistence.ErrNilContext
-	}
-	if isNilValue(tx) {
-		return nil, ErrNilTx
-	}
-	if _, ok := TxFromContext(ctx); ok {
-		return nil, ErrTxAlreadyActive
-	}
-	return context.WithValue(ctx, txContextKey{}, tx), nil
-}
-
-// TxFromContext returns the active transaction carried by ctx, if any.
-func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
-	if ctx == nil {
-		return nil, false
-	}
-	tx, ok := ctx.Value(txContextKey{}).(pgx.Tx)
-	if !ok || isNilValue(tx) {
-		return nil, false
-	}
-	return tx, true
-}
-
-// RequireTx retrieves the active transaction carried by ctx or returns ErrMissingTx if none
-// is active (returning persistence.ErrNilContext when ctx is nil).
-func RequireTx(ctx context.Context) (pgx.Tx, error) {
-	if ctx == nil {
-		return nil, persistence.ErrNilContext
-	}
-	tx, ok := TxFromContext(ctx)
-	if !ok {
-		return nil, ErrMissingTx
-	}
-	return tx, nil
-}
-
 // InTx starts and manages a new read-write transaction on db for the duration of fn.
-// It is strictly non-reentrant and returns ErrTxAlreadyActive if ctx already carries an
-// active transaction.
 func InTx(
 	ctx context.Context,
 	db TxBeginner,
@@ -117,8 +79,6 @@ func InTx(
 }
 
 // InReadTx starts and manages a short pgx.ReadOnly transaction on db for the duration of fn.
-// It is strictly non-reentrant and returns ErrTxAlreadyActive if ctx already carries an
-// active transaction.
 func InReadTx(
 	ctx context.Context,
 	db TxBeginner,
@@ -144,84 +104,8 @@ func runScopedTx(
 	if isNilValue(db) {
 		return ErrNilDB
 	}
-	if _, ok := TxFromContext(ctx); ok {
-		return ErrTxAlreadyActive
-	}
 	cfg := buildTxConfig(readOnly, opts)
 	return beginAndRunTx(ctx, db, cfg.txOptions, cfg.rollbackTimeout, fn)
-}
-
-// NewTxMiddleware returns command middleware that opens a PostgreSQL transaction per
-// command dispatch and injects it into context via AdoptTx. It is strictly non-reentrant
-// and returns ErrTxAlreadyActive if nested inside an existing transaction.
-func NewTxMiddleware(db TxBeginner, opts ...TxOption) (command.Middleware, error) {
-	if isNilValue(db) {
-		return nil, ErrNilDB
-	}
-	cfg := buildTxConfig(false, opts)
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			if ctx == nil {
-				return persistence.ErrNilContext
-			}
-			if _, ok := TxFromContext(ctx); ok {
-				return ErrTxAlreadyActive
-			}
-			return beginAndRunTx(ctx, db, cfg.txOptions, cfg.rollbackTimeout, func(txCtx context.Context, _ pgx.Tx) error {
-				return next(txCtx, cmd)
-			})
-		}
-	}, nil
-}
-
-// MustTxMiddleware calls NewTxMiddleware and panics if db is nil.
-func MustTxMiddleware(db TxBeginner, opts ...TxOption) command.Middleware {
-	mw, err := NewTxMiddleware(db, opts...)
-	if err != nil {
-		panic(err)
-	}
-	return mw
-}
-
-// NewQueryTxMiddleware returns query middleware that wraps query execution in a
-// pgx.ReadOnly transaction via AdoptTx. It is strictly non-reentrant.
-func NewQueryTxMiddleware(db TxBeginner, opts ...TxOption) (query.Middleware, error) {
-	if isNilValue(db) {
-		return nil, ErrNilDB
-	}
-	cfg := buildTxConfig(true, opts)
-	return func(next query.UntypedFunc) query.UntypedFunc {
-		return func(ctx context.Context, q any) (any, error) {
-			if ctx == nil {
-				return nil, persistence.ErrNilContext
-			}
-			if _, ok := TxFromContext(ctx); ok {
-				return nil, ErrTxAlreadyActive
-			}
-			var result any
-			err := beginAndRunTx(ctx, db, cfg.txOptions, cfg.rollbackTimeout, func(txCtx context.Context, _ pgx.Tx) error {
-				res, nextErr := next(txCtx, q)
-				if nextErr != nil {
-					return nextErr
-				}
-				result = res
-				return nil
-			})
-			if err != nil {
-				return nil, err
-			}
-			return result, nil
-		}
-	}, nil
-}
-
-// MustQueryTxMiddleware calls NewQueryTxMiddleware and panics if db is nil.
-func MustQueryTxMiddleware(db TxBeginner, opts ...TxOption) query.Middleware {
-	mw, err := NewQueryTxMiddleware(db, opts...)
-	if err != nil {
-		panic(err)
-	}
-	return mw
 }
 
 func beginAndRunTx(
@@ -238,16 +122,11 @@ func beginAndRunTx(
 	if isNilValue(tx) {
 		return ErrNilTx
 	}
-	txCtx, adoptErr := AdoptTx(ctx, tx)
-	if adoptErr != nil {
-		return errors.Join(adoptErr, rollbackTx(ctx, tx, rollbackTimeout))
-	}
-	return executeWithTx(ctx, txCtx, tx, rollbackTimeout, fn)
+	return executeWithTx(ctx, tx, rollbackTimeout, fn)
 }
 
 func executeWithTx(
-	parentCtx context.Context,
-	txCtx context.Context,
+	ctx context.Context,
 	tx pgx.Tx,
 	rollbackTimeout time.Duration,
 	fn func(ctx context.Context, tx pgx.Tx) error,
@@ -256,20 +135,20 @@ func executeWithTx(
 	defer func() {
 		if r := recover(); r != nil {
 			committed = true
-			_ = rollbackTx(parentCtx, tx, rollbackTimeout) //nolint:errcheck,gosec // best-effort rollback before preserving panic value
+			_ = rollbackTx(ctx, tx, rollbackTimeout) //nolint:errcheck,gosec // best-effort rollback before preserving panic value
 			panic(r)
 		}
 		if !committed {
-			if rbErr := rollbackTx(parentCtx, tx, rollbackTimeout); rbErr != nil {
+			if rbErr := rollbackTx(ctx, tx, rollbackTimeout); rbErr != nil {
 				retErr = errors.Join(retErr, rbErr)
 			}
 		}
 	}()
 
-	if err := fn(txCtx, tx); err != nil {
+	if err := fn(ctx, tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(parentCtx); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	committed = true

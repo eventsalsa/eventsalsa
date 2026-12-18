@@ -20,7 +20,7 @@ type SnapshotConfig[S any] struct {
 	// Store persists and loads raw snapshot payloads (for example *snapshot/postgres.Store). Required.
 	Store snapshot.Store
 
-	// Codec serializes state S to and from raw snapshot bytes (for example snapshot.JSON[S]()). Required.
+	// Codec serializes state S to and from raw snapshot bytes within tx (for example snapshot.JSON[S]()). Required.
 	Codec snapshot.Codec[S]
 
 	// Logger optionally logs snapshot fallback warnings and best-effort save failures.
@@ -32,7 +32,8 @@ type SnapshotConfig[S any] struct {
 	// Policy controls when an append triggers writing a new snapshot. Required.
 	Policy snapshot.Policy
 
-	// Version optionally checks state S's embedded version against the target snapshot version on Save.
+	// Version optionally extracts the internal stream version from state S.
+	// When provided, Save verifies that Version(state) matches the target version.
 	Version func(state S) int64
 
 	// OnSnapshotRejected is notified when a loaded snapshot is corrupt, incompatible, or missing from
@@ -58,25 +59,17 @@ type SnapshotConfig[S any] struct {
 	FailOnSnapshotSaveError bool
 }
 
-// SnapshotAdapterConfig configures a narrow-transaction snapshotted persistence.Adapter[S, E].
+// SnapshotAdapterConfig configures a snapshotted persistence.Adapter[S, E].
 //
-// Reads run inside InReadTx and release the connection before domain decide logic runs; appends,
-// inline projections, and conditional snapshot writes run inside InTx. Invoking the adapter inside
-// an active context transaction fails immediately with ErrTxAlreadyActive.
+// By default (SingleTx: false), reads run inside InReadTx and release the connection before
+// domain decide logic runs, while appends, inline projections, and conditional snapshot writes run
+// inside InTx. Setting SingleTx: true runs Load, Decide, Append, and Save inside a single write
+// transaction when strict serializable read-then-write isolation is needed.
 type SnapshotAdapterConfig[S any, E any] struct {
 	Decider         persistence.Decider[S, E]
 	EventRepository EventRepositoryConfig[E]
 	Snapshot        SnapshotConfig[S]
-}
-
-// TxSnapshotAdapterConfig configures a wide-transaction snapshotted persistence.Adapter[S, E].
-//
-// Reads, appends, inline projections, and conditional snapshot writes all run inside the active
-// transaction retrieved via RequireTx(ctx), returning ErrMissingTx when none is active.
-type TxSnapshotAdapterConfig[S any, E any] struct {
-	Decider           persistence.Decider[S, E]
-	TxEventRepository TxEventRepositoryConfig[E]
-	Snapshot          SnapshotConfig[S]
+	SingleTx        bool
 }
 
 type validatedSnapshotConfig[S any] struct {
@@ -96,33 +89,21 @@ type validatedSnapshotConfig[S any] struct {
 
 type snapshotCore[S any, E any] struct {
 	core     *eventRepoCore[E]
-	saveRepo *snapshot.Repository[S]
+	repo     *snapshot.Repository[S]
 	decider  persistence.Decider[S, E]
 	snap     validatedSnapshotConfig[S]
+	singleTx bool
 }
 
-// NewSnapshotAdapter validates cfg and returns a narrow-transaction snapshotted
-// persistence.Adapter[S, E] backed by eventsalsa.dev/store and eventsalsa.dev/snapshot.
+// NewSnapshotAdapter validates cfg and returns a snapshotted persistence.Adapter[S, E]
+// backed by eventsalsa.dev/store and eventsalsa.dev/snapshot.
 func NewSnapshotAdapter[S any, E any](
 	cfg SnapshotAdapterConfig[S, E], //nolint:gocritic // hugeParam: value config simplifies caller literals
 ) (persistence.Adapter[S, E], error) {
 	if isNilValue(cfg.EventRepository.DB) {
 		return persistence.Adapter[S, E]{}, ErrNilDB
 	}
-	sc, err := newSnapshotCore(
-		TxEventRepositoryConfig[E]{
-			EventStore:       cfg.EventRepository.EventStore,
-			Reader:           cfg.EventRepository.Reader,
-			Codec:            cfg.EventRepository.Codec,
-			Clock:            cfg.EventRepository.Clock,
-			IDGen:            cfg.EventRepository.IDGen,
-			StreamType:       cfg.EventRepository.StreamType,
-			Projections:      cfg.EventRepository.Projections,
-			BatchProjections: cfg.EventRepository.BatchProjections,
-		},
-		cfg.Decider,
-		cfg.Snapshot,
-	)
+	sc, err := newSnapshotCore(cfg.EventRepository, cfg.Decider, cfg.Snapshot, cfg.SingleTx)
 	if err != nil {
 		return persistence.Adapter[S, E]{}, err
 	}
@@ -132,25 +113,12 @@ func NewSnapshotAdapter[S any, E any](
 	}), nil
 }
 
-// NewTxSnapshotAdapter validates cfg and returns a wide-transaction snapshotted
-// persistence.Adapter[S, E] participating in an active context transaction via RequireTx.
-func NewTxSnapshotAdapter[S any, E any](
-	cfg TxSnapshotAdapterConfig[S, E], //nolint:gocritic // hugeParam: value config simplifies caller literals
-) (persistence.Adapter[S, E], error) {
-	sc, err := newSnapshotCore(cfg.TxEventRepository, cfg.Decider, cfg.Snapshot)
-	if err != nil {
-		return persistence.Adapter[S, E]{}, err
-	}
-	return persistence.NewAdapter(func(ctx context.Context, id string, decide func(state S) ([]E, error)) error {
-		return sc.execute(ctx, nil, id, decide)
-	}), nil
-}
-
 //nolint:gocritic // hugeParam: internal builder
 func newSnapshotCore[S any, E any](
-	evCfg TxEventRepositoryConfig[E],
+	evCfg EventRepositoryConfig[E],
 	decider persistence.Decider[S, E],
 	snapCfg SnapshotConfig[S],
+	singleTx bool,
 ) (*snapshotCore[S, E], error) {
 	if decider.Initial == nil {
 		return nil, persistence.ErrNilInitial
@@ -194,59 +162,41 @@ func newSnapshotCore[S any, E any](
 		failOnSnapshotSaveError: snapCfg.FailOnSnapshotSaveError,
 	}
 
-	sc := &snapshotCore[S, E]{
-		core:    core,
-		decider: decider,
-		snap:    validatedSnap,
-	}
-
-	// Validate SchemaVersion, Upcasters, and repository wiring eagerly on construction.
-	saveRepo, err := sc.newRepo(func(state S, _ store.PersistedEvent) (S, error) {
-		return state, nil
+	repo, err := snapshot.NewRepository(core.reader, validatedSnap.store, snapshot.RepositoryConfig[S]{
+		StreamType:    core.streamType,
+		SchemaVersion: validatedSnap.schemaVersion,
+		Initializer:   decider.Initial,
+		ApplyBatch: func(ctx context.Context, tx pgx.Tx, state S, events []store.PersistedEvent) (S, error) {
+			decoded, decErr := core.decodeEvents(ctx, tx, events)
+			if decErr != nil {
+				var zero S
+				return zero, decErr
+			}
+			for i := range decoded {
+				state = decider.Evolve(state, decoded[i])
+			}
+			return state, nil
+		},
+		Codec:                  validatedSnap.codec,
+		Version:                validatedSnap.version,
+		Upcasters:              validatedSnap.upcasters,
+		Transformers:           validatedSnap.transformers,
+		Logger:                 validatedSnap.logger,
+		OnSnapshotRejected:     validatedSnap.onRejected,
+		FailOnCorruptSnapshot:  validatedSnap.failOnCorruptSnapshot,
+		SkipStreamVerification: true,
 	})
 	if err != nil {
 		return nil, err
 	}
-	sc.saveRepo = saveRepo
-	return sc, nil
-}
 
-func (s *snapshotCore[S, E]) newRepo(
-	apply func(state S, event store.PersistedEvent) (S, error),
-) (*snapshot.Repository[S], error) {
-	return snapshot.NewRepository(s.core.reader, s.snap.store, snapshot.RepositoryConfig[S]{
-		StreamType:            s.core.streamType,
-		SchemaVersion:         s.snap.schemaVersion,
-		Initializer:           s.decider.Initial,
-		Apply:                 apply,
-		Codec:                 s.snap.codec,
-		Version:               s.snap.version,
-		Upcasters:             s.snap.upcasters,
-		Transformers:          s.snap.transformers,
-		Logger:                s.snap.logger,
-		OnSnapshotRejected:    s.snap.onRejected,
-		FailOnCorruptSnapshot: s.snap.failOnCorruptSnapshot,
-	})
-}
-
-func (s *snapshotCore[S, E]) loadInTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	id string,
-) (snapshot.Result[S], error) {
-	apply := func(state S, pe store.PersistedEvent) (S, error) {
-		ev, err := s.core.codec.Decode(ctx, pe)
-		if err != nil {
-			var zero S
-			return zero, err
-		}
-		return s.decider.Evolve(state, ev), nil
-	}
-	repo, err := s.newRepo(apply)
-	if err != nil {
-		return snapshot.Result[S]{}, err
-	}
-	return repo.Load(ctx, tx, id)
+	return &snapshotCore[S, E]{
+		core:     core,
+		repo:     repo,
+		decider:  decider,
+		snap:     validatedSnap,
+		singleTx: singleTx,
+	}, nil
 }
 
 func (s *snapshotCore[S, E]) execute(
@@ -265,10 +215,30 @@ func (s *snapshotCore[S, E]) execute(
 		return persistence.ErrNilDecide
 	}
 
+	if s.singleTx {
+		return InTx(ctx, db, func(txCtx context.Context, tx pgx.Tx) error {
+			loadRes, loadErr := s.repo.Load(txCtx, tx, id)
+			if loadErr != nil {
+				return loadErr
+			}
+			if loadRes.StreamVersion < 0 {
+				return persistence.ErrInvalidVersion
+			}
+			events, decErr := decide(loadRes.State)
+			if decErr != nil {
+				return decErr
+			}
+			if len(events) == 0 {
+				return nil
+			}
+			return s.commitInTx(txCtx, tx, id, loadRes, events)
+		})
+	}
+
 	var loadRes snapshot.Result[S]
-	if err := s.runInTxMode(ctx, db, true, func(txCtx context.Context, tx pgx.Tx) error {
+	if err := InReadTx(ctx, db, func(txCtx context.Context, tx pgx.Tx) error {
 		var loadErr error
-		loadRes, loadErr = s.loadInTx(txCtx, tx, id)
+		loadRes, loadErr = s.repo.Load(txCtx, tx, id)
 		return loadErr
 	}); err != nil {
 		return err
@@ -285,32 +255,9 @@ func (s *snapshotCore[S, E]) execute(
 		return nil
 	}
 
-	storeEvents, err := s.core.encodeEvents(ctx, id, events)
-	if err != nil {
-		return err
-	}
-	return s.runInTxMode(ctx, db, false, func(txCtx context.Context, tx pgx.Tx) error {
-		return s.commitInTx(txCtx, tx, id, loadRes, events, storeEvents)
+	return InTx(ctx, db, func(txCtx context.Context, tx pgx.Tx) error {
+		return s.commitInTx(txCtx, tx, id, loadRes, events)
 	})
-}
-
-func (s *snapshotCore[S, E]) runInTxMode(
-	ctx context.Context,
-	db TxBeginner,
-	readOnly bool,
-	fn func(ctx context.Context, tx pgx.Tx) error,
-) error {
-	if db != nil {
-		if readOnly {
-			return InReadTx(ctx, db, fn)
-		}
-		return InTx(ctx, db, fn)
-	}
-	tx, err := RequireTx(ctx)
-	if err != nil {
-		return err
-	}
-	return fn(ctx, tx)
 }
 
 func (s *snapshotCore[S, E]) commitInTx(
@@ -319,9 +266,8 @@ func (s *snapshotCore[S, E]) commitInTx(
 	id string,
 	loadRes snapshot.Result[S],
 	events []E,
-	storeEvents []store.Event,
 ) error {
-	if err := s.core.appendEncodedInTx(txCtx, tx, loadRes.StreamVersion, storeEvents); err != nil {
+	if err := s.core.appendTx(txCtx, tx, id, loadRes.StreamVersion, events); err != nil {
 		return err
 	}
 	if !loadRes.ShouldSnapshot(s.snap.policy, int64(len(events))) {
@@ -344,14 +290,14 @@ func (s *snapshotCore[S, E]) saveSnapshot(
 	state S,
 ) error {
 	if s.snap.failOnSnapshotSaveError {
-		return s.saveRepo.Save(txCtx, tx, id, version, state)
+		return s.repo.Save(txCtx, tx, id, version, state)
 	}
 
 	subTx, err := tx.Begin(txCtx)
 	if err != nil {
 		return err
 	}
-	if saveErr := s.saveRepo.Save(txCtx, subTx, id, version, state); saveErr != nil {
+	if saveErr := s.repo.Save(txCtx, subTx, id, version, state); saveErr != nil {
 		if txCtx.Err() != nil || errors.Is(saveErr, context.Canceled) || errors.Is(saveErr, context.DeadlineExceeded) {
 			return saveErr
 		}

@@ -7,16 +7,17 @@ import (
 )
 
 // EventCodec encodes domain events into store.Event records and decodes
-// persisted events back into domain events.
+// persisted events back into domain events over a batch, using an explicit DBTX
+// executor for auxiliary database queries (such as DEK lookups inside active transactions).
 type EventCodec[E any] interface {
-	Encode(ctx context.Context, streamType, streamID string, event E) (store.Event, error)
-	Decode(ctx context.Context, pe store.PersistedEvent) (E, error)
+	Encode(ctx context.Context, db DBTX, streamType, streamID string, events []E) ([]store.Event, error)
+	Decode(ctx context.Context, db DBTX, events []store.PersistedEvent) ([]E, error)
 }
 
 // FuncEventCodec adapts plain EncodeFunc and DecodeFunc closures to EventCodec[E].
 type FuncEventCodec[E any] struct {
-	EncodeFunc func(ctx context.Context, streamType, streamID string, event E) (store.Event, error)
-	DecodeFunc func(ctx context.Context, pe store.PersistedEvent) (E, error)
+	EncodeFunc func(ctx context.Context, db DBTX, streamType, streamID string, events []E) ([]store.Event, error)
+	DecodeFunc func(ctx context.Context, db DBTX, events []store.PersistedEvent) ([]E, error)
 }
 
 func (c FuncEventCodec[E]) validate() error {
@@ -26,23 +27,20 @@ func (c FuncEventCodec[E]) validate() error {
 	return nil
 }
 
-// Encode encodes event using EncodeFunc, returning ErrNilCodec if unset.
-func (c FuncEventCodec[E]) Encode(ctx context.Context, streamType, streamID string, event E) (store.Event, error) {
+// Encode encodes events using EncodeFunc, returning ErrNilCodec if unset.
+func (c FuncEventCodec[E]) Encode(ctx context.Context, db DBTX, streamType, streamID string, events []E) ([]store.Event, error) {
 	if c.EncodeFunc == nil {
-		return store.Event{}, ErrNilCodec
+		return nil, ErrNilCodec
 	}
-	return c.EncodeFunc(ctx, streamType, streamID, event)
+	return c.EncodeFunc(ctx, db, streamType, streamID, events)
 }
 
-// Decode decodes pe using DecodeFunc, returning ErrNilCodec if unset.
-//
-//nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
-func (c FuncEventCodec[E]) Decode(ctx context.Context, pe store.PersistedEvent) (E, error) {
+// Decode decodes events using DecodeFunc, returning ErrNilCodec if unset.
+func (c FuncEventCodec[E]) Decode(ctx context.Context, db DBTX, events []store.PersistedEvent) ([]E, error) {
 	if c.DecodeFunc == nil {
-		var zero E
-		return zero, ErrNilCodec
+		return nil, ErrNilCodec
 	}
-	return c.DecodeFunc(ctx, pe)
+	return c.DecodeFunc(ctx, db, events)
 }
 
 // NewEventMapCodec constructs an EventCodec[E] directly from MarshalEvent and
@@ -55,21 +53,33 @@ func NewEventMapCodec[E any](
 		return nil, ErrNilCodec
 	}
 	return FuncEventCodec[E]{
-		EncodeFunc: func(_ context.Context, streamType, streamID string, event E) (store.Event, error) {
-			eventType, version, payload, err := marshal(event)
-			if err != nil {
-				return store.Event{}, err
+		EncodeFunc: func(_ context.Context, _ DBTX, streamType, streamID string, events []E) ([]store.Event, error) {
+			encoded := make([]store.Event, len(events))
+			for i := range events {
+				eventType, version, payload, err := marshal(events[i])
+				if err != nil {
+					return nil, err
+				}
+				encoded[i] = store.Event{
+					StreamType:   streamType,
+					StreamID:     streamID,
+					EventType:    eventType,
+					EventVersion: version,
+					Payload:      payload,
+				}
 			}
-			return store.Event{
-				StreamType:   streamType,
-				StreamID:     streamID,
-				EventType:    eventType,
-				EventVersion: version,
-				Payload:      payload,
-			}, nil
+			return encoded, nil
 		},
-		DecodeFunc: func(_ context.Context, pe store.PersistedEvent) (E, error) {
-			return unmarshal(pe)
+		DecodeFunc: func(_ context.Context, _ DBTX, events []store.PersistedEvent) ([]E, error) {
+			decoded := make([]E, len(events))
+			for i := range events {
+				ev, err := unmarshal(events[i])
+				if err != nil {
+					return nil, err
+				}
+				decoded[i] = ev
+			}
+			return decoded, nil
 		},
 	}, nil
 }

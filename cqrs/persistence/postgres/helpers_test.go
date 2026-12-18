@@ -188,25 +188,33 @@ func accountDecider() persistence.Decider[accountState, any] {
 
 func jsonAccountCodec() postgres.EventCodec[any] {
 	return postgres.FuncEventCodec[any]{
-		EncodeFunc: func(_ context.Context, streamType, streamID string, ev any) (store.Event, error) {
-			raw, err := json.Marshal(ev)
-			if err != nil {
-				return store.Event{}, err
+		EncodeFunc: func(_ context.Context, _ postgres.DBTX, streamType, streamID string, events []any) ([]store.Event, error) {
+			encoded := make([]store.Event, len(events))
+			for i := range events {
+				raw, err := json.Marshal(events[i])
+				if err != nil {
+					return nil, err
+				}
+				encoded[i] = store.Event{
+					StreamType:   streamType,
+					StreamID:     streamID,
+					EventType:    "OrderAdded",
+					EventVersion: 1,
+					Payload:      raw,
+				}
 			}
-			return store.Event{
-				StreamType:   streamType,
-				StreamID:     streamID,
-				EventType:    "OrderAdded",
-				EventVersion: 1,
-				Payload:      raw,
-			}, nil
+			return encoded, nil
 		},
-		DecodeFunc: func(_ context.Context, pe store.PersistedEvent) (any, error) {
-			var out orderAdded
-			if err := json.Unmarshal(pe.Payload, &out); err != nil {
-				return nil, err
+		DecodeFunc: func(_ context.Context, _ postgres.DBTX, events []store.PersistedEvent) ([]any, error) {
+			decoded := make([]any, len(events))
+			for i := range events {
+				var out orderAdded
+				if err := json.Unmarshal(events[i].Payload, &out); err != nil {
+					return nil, err
+				}
+				decoded[i] = out
 			}
-			return out, nil
+			return decoded, nil
 		},
 	}
 }
@@ -353,13 +361,15 @@ func (w splitEventStore) Append(
 }
 
 type spySnapshotStore struct {
-	mu       sync.Mutex
-	db       *spyDB
-	snaps    map[string]map[int]snapshot.Snapshot
-	getErr   error
-	putErr   error
-	getCalls int
-	putCalls int
+	mu          sync.Mutex
+	db          *spyDB
+	snaps       map[string]map[int]snapshot.Snapshot
+	getErr      error
+	putErr      error
+	deleteErr   error
+	getCalls    int
+	putCalls    int
+	deleteCalls int
 }
 
 func newSpySnapshotStore(db *spyDB) *spySnapshotStore {
@@ -419,6 +429,21 @@ func (s *spySnapshotStore) Put(_ context.Context, _ pgx.Tx, snap *snapshot.Snaps
 	cp := *snap
 	cp.Payload = append([]byte(nil), snap.Payload...)
 	bySchema[snap.SchemaVersion] = cp
+	return nil
+}
+
+func (s *spySnapshotStore) Delete(_ context.Context, _ pgx.Tx, streamType, streamID string) error {
+	if s.db != nil {
+		s.db.recordTimeline("snapshot:delete")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.deleteCalls++
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	delete(s.snaps, streamKey(streamType, streamID))
 	return nil
 }
 

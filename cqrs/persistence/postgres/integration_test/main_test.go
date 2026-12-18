@@ -192,13 +192,16 @@ func eventMapAccountCodec() (postgres.EventCodec[any], error) {
 
 func accountBalanceProjection(codec postgres.EventCodec[any]) postgres.Projection {
 	return postgres.ProjectionFunc(func(ctx context.Context, tx pgx.Tx, ev store.PersistedEvent) error {
-		decoded, err := codec.Decode(ctx, ev)
+		decoded, err := codec.Decode(ctx, tx, []store.PersistedEvent{ev})
 		if err != nil {
 			return err
 		}
-		credited, ok := decoded.(accountCredited)
+		if len(decoded) != 1 {
+			return fmt.Errorf("unexpected decoded slice len %d", len(decoded))
+		}
+		credited, ok := decoded[0].(accountCredited)
 		if !ok {
-			return fmt.Errorf("unexpected decoded event %T", decoded)
+			return fmt.Errorf("unexpected decoded event %T", decoded[0])
 		}
 		_, execErr := tx.Exec(ctx, `
 			INSERT INTO order_overview_v1 (order_id, balance, version)
