@@ -2,6 +2,13 @@
 
 > **Monorepo Cutover (`v0.3.0`+):** After `v0.2.0`, `store` moved from `github.com/eventsalsa/store` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under the vanity import path `eventsalsa.dev/store`. Historical entries below are preserved from the original repository.
 
+## [0.7.0](https://github.com/eventsalsa/eventsalsa/compare/store/v0.6.0...store/v0.7.0) (2026-12-18)
+
+
+### Features
+
+* **store:** add -custom field-level codec hooks to eventmap-gen ([#203](https://github.com/eventsalsa/eventsalsa/issues/203)) ([5cdbf28](https://github.com/eventsalsa/eventsalsa/commit/5cdbf28549f6fad14dd92d1e643c68d9a8ff5042))
+
 ## [0.6.0](https://github.com/eventsalsa/eventsalsa/compare/store/v0.5.0...store/v0.6.0) (2026-12-01)
 
 

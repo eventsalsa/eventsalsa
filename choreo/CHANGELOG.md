@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.11...choreo/v0.0.12) (2026-12-18)
+
+
+### Features
+
+* **choreo:** add unified [@encrypt](https://github.com/encrypt)(erasable|rotatable) DSL, lint, LSP, and editor support ([#202](https://github.com/eventsalsa/eventsalsa/issues/202)) ([09bcd7b](https://github.com/eventsalsa/eventsalsa/commit/09bcd7b1ce82db9c9e4cfa0c1404a4424b69d3a0))
+
 ## [0.0.11](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.10...choreo/v0.0.11) (2026-12-17)
 
 

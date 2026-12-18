@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.8...kit/v0.0.9) (2026-12-18)
+
+
+### Features
+
+* **kit,docs:** add eventsalsa check-specs and remove root domain.md ([#193](https://github.com/eventsalsa/eventsalsa/issues/193)) ([6312c1d](https://github.com/eventsalsa/eventsalsa/commit/6312c1d0c145cbe629cdab858610fafeab2fb54c))
+* **kit,docs:** add standalone monorepo add-on and CI/release alignment ([#195](https://github.com/eventsalsa/eventsalsa/issues/195)) ([cef6eab](https://github.com/eventsalsa/eventsalsa/commit/cef6eab05c167df2b57f1efa386ec27f775323ab))
+* **kit,docs:** formalize specs/ bundle with domain.md and infra.md ([#190](https://github.com/eventsalsa/eventsalsa/issues/190)) ([094f138](https://github.com/eventsalsa/eventsalsa/commit/094f138eb9dc5ba433f1174c34814f82e2e54d88))
+* **kit:** add encryption add-on, EVENT006 parity, and explicit tx alignment ([#204](https://github.com/eventsalsa/eventsalsa/issues/204)) ([44b0c90](https://github.com/eventsalsa/eventsalsa/commit/44b0c900da6e7b60970465e7843f6928eebd6b81))
+
+
+### Bug Fixes
+
+* **kit,docs:** allow open decisions in loose mode and storming ([#194](https://github.com/eventsalsa/eventsalsa/issues/194)) ([a4b8d48](https://github.com/eventsalsa/eventsalsa/commit/a4b8d48c32a4433d18e93d19af768fe76b0bd372))
+
 ## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.7...kit/v0.0.8) (2026-12-17)
 
 

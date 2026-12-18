@@ -2,6 +2,17 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.3...snapshot/v0.0.4) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **snapshot,cqrs:** explicit tx/PayloadMeta snapshots and zero-ctx-tx cqrs/persistence/postgres ([#201](https://github.com/eventsalsa/eventsalsa/issues/201))
+
+### Features
+
+* **snapshot,cqrs:** explicit tx/PayloadMeta snapshots and zero-ctx-tx cqrs/persistence/postgres ([#201](https://github.com/eventsalsa/eventsalsa/issues/201)) ([f1003c5](https://github.com/eventsalsa/eventsalsa/commit/f1003c5b34f71b47b79c84714f8312c7a8f412bc))
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.2...snapshot/v0.0.3) (2026-12-01)
 
 
