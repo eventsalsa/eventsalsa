@@ -3,9 +3,7 @@
 (integer) @number
 (version) @number
 (outcome) @constant.builtin
-(attribute "@" @punctuation.special ["optional" "nullable" "encrypt"] @attribute)
-(attribute lifecycle: ["erasable" "rotatable"] @constant.builtin)
-(attribute by: (identifier) @property)
+(attribute "@" @punctuation.special ["optional" "nullable"] @attribute)
 
 [
   "actor"
@@ -54,8 +52,6 @@
 ] @operator
 
 [
-  "("
-  ")"
   "{"
   "}"
   "["
