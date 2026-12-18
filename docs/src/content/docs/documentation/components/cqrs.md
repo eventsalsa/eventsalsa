@@ -419,7 +419,7 @@ func withDefaultTimeout(d time.Duration) query.Middleware {
 Two read middlewares ship in `cqrs/query`:
 
 - **`query.ObservabilityMiddleware(opts...)`**: Ensures an active `TraceID` exists during query execution without allocating synthetic `CommandID` values or clearing existing causal context.
-- **`query.DisallowInCommandMiddleware()`**: Optional guard rejecting queries executed inside an active command `ctx` with `query.ErrQueryInCommand`. Mount outside read-only transaction middlewares (such as `cqrspostgres.MustQueryTxMiddleware`) so misplaced reads inside commands or inline projections fail cleanly before opening transactions while keeping post-dispatch read-after-write queries unaffected.
+- **`query.DisallowInCommandMiddleware()`**: Optional guard rejecting queries executed inside an active command `ctx` with `query.ErrQueryInCommand`. Mount outside custom query middlewares (such as read timeouts or read-transaction wrappers) so misplaced reads inside commands or inline projections fail cleanly before opening transactions while keeping post-dispatch read-after-write queries unaffected.
 
 ### Execution rules
 

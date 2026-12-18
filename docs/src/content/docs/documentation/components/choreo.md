@@ -158,8 +158,8 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | Package | Role |
 | --- | --- |
 | `eventsalsa.dev/choreo` | `Recorder`, `TraceState` propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, `KindExternal`, JSONL export, and `Canonicalize` |
-| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live trace verifier |
-| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter (`CHOREO002`–`CHOREO104`) |
+| `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`, `@encrypt(erasable\|rotatable [, by: <field>])`), formatter, compiler, and live trace verifier |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), field-encryption & erasure hygiene (`CHOREO003`/`CHOREO006`/`CHOREO105`), version-chain, and cycle linter (`CHOREO002`–`CHOREO105`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
 | `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WithExternalExtractor`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, `WrapHTTPClient` / `WrapHTTPTransport`, `RunExternalCall`, `ExternalWebhookMiddleware` / `RunExternalWebhook`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
@@ -405,7 +405,7 @@ scenario "happy-order" {
 Use the CLI to keep designs consistent and prove that your running application matches the spec:
 
 ```bash
-# Format .choreo files and check DDD, projector/policy boundaries, and cycle rules (CHOREO002-CHOREO104)
+# Format .choreo files and check DDD, projector/policy boundaries, encryption hygiene, and cycle rules (CHOREO002-CHOREO105)
 choreo fmt -w ./specs
 choreo lint -strict -base /path/to/main/specs ./specs
 
@@ -416,6 +416,37 @@ choreo diff -base /path/to/main/specs -head ./specs -html-out ./spec-diff.html
 # Verify live integration traces match the .choreo specification
 choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json
 ```
+
+### Field encryption attributes (`@encrypt`)
+
+Declare encryption lifecycles directly inside `event` and `contract` `fields {}` blocks using `@encrypt(erasable | rotatable [, by: <field>])`:
+
+```text
+context accounts {
+  event AccountCreated v1 frozen {
+    aggregate Account
+    fields {
+      account_id: uuid
+      customer_id: string
+      customer_email: string @encrypt(erasable, by: customer_id)
+      api_token: string @encrypt(rotatable)
+    }
+  }
+}
+```
+
+- **`@encrypt(erasable)`** marks PII protected with a non-rotatable subject-scoped DEK erased via `DestroyKeys` (`eventsalsa.dev/encryption/postgres`).
+- **`@encrypt(rotatable)`** marks operational secrets or credentials protected with a rotatable DEK (`RotateKey` / `RewrapKeys`).
+- **Optional `by: <field>`** binds the DEK scope key to another field in the same `fields {}` block when the aggregate stream ID itself is not the key subject (for example `by: customer_id` or `by: tenant_id`). Omit `by:` when the aggregate stream ID is the scope ID.
+- `choreo fmt` formats `@encrypt(...)` canonically before `@optional` / `@nullable`; bare `@encrypt` without a lifecycle and removed constructs (`@pii`, `@blind_index`, `crypto_shred`) fail parsing (`CHOREO001`). Keep blind indexes in `infra.md` and Go persistence rather than `.choreo`.
+
+`choreo lint` (`eventsalsa.dev/choreo/lint`) enforces three encryption hygiene and compatibility diagnostics:
+
+| Code | Severity | What it checks |
+| :--- | :--- | :--- |
+| `CHOREO003` | Error | Any `@encrypt(..., by: <field>)` target field must exist in the **same** `fields {}` block and must **not** itself carry `@encrypt(...)`. |
+| `CHOREO006` | Error | Mutating an `@encrypt` lifecycle (`erasable` ↔ `rotatable`) or `by: <field>` target on a `frozen` event against `-base` fails compatibility (introduce `v2 upcasts v1` instead). |
+| `CHOREO105` | Warning | Declaring `@encrypt(erasable)` on a published `contract` field emits a warning because integration contracts cross bounded-context boundaries with stateless in-transit DEKs; prefer data minimization or explicit cross-context erasure coordination (`@encrypt(rotatable)` does not warn). |
 
 ### Recommended multi-file layout
 

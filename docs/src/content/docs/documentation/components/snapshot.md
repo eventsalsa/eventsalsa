@@ -13,8 +13,8 @@ Snapshots are strictly **derived, disposable cache data**. The event stream in `
 
 | Package | Responsibility |
 | --- | --- |
-| `eventsalsa.dev/snapshot` | Generic `Repository[T]`, `Store` and `Codec[T]` interfaces, `Policy` rules, `Upcaster` chains, and `PayloadTransformer`s (`Gzip`) |
-| `eventsalsa.dev/snapshot/postgres` | PostgreSQL `Store` implementation (`Get` / `Put` over `pgx.Tx` with version monotonicity) |
+| `eventsalsa.dev/snapshot` | Generic `Repository[T]`, `PayloadMeta`, `ErrCorruptSnapshot`, `Store`, `Codec[T]` (`JSON`, `FuncCodec`, `PureCodec`), `Policy` rules, `Upcaster` chains, and `PayloadTransformer`s (`Gzip`, `FuncTransformer`, `PureTransformer`) |
+| `eventsalsa.dev/snapshot/postgres` | PostgreSQL `Store` implementation (`Get` / `Put` / `Delete` over `pgx.Tx` with version monotonicity) |
 | `eventsalsa.dev/snapshot/migrations` | Programmatic PostgreSQL DDL generator (`GeneratePostgres`) and embedded SQL (`FS`) |
 | `eventsalsa.dev/snapshot/cmd/migrate-gen` | CLI tool generating `snapshots` table SQL migrations |
 
@@ -78,7 +78,10 @@ Initialize `storepostgres.NewStore` and `snapshotpostgres.NewStore` once at star
 package persistence
 
 import (
+	"context"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/snapshot"
 	snapshotpostgres "eventsalsa.dev/snapshot/postgres"
@@ -118,15 +121,17 @@ func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 		Initializer: func(id string) *UserState {
 			return &UserState{ID: id}
 		},
-		Apply: func(state *UserState, pe store.PersistedEvent) (*UserState, error) {
-			ev, err := FromESEvent(pe)
+		ApplyBatch: func(_ context.Context, _ pgx.Tx, state *UserState, events []store.PersistedEvent) (*UserState, error) {
+			decoded, err := FromESEvents[any](events)
 			if err != nil {
 				return nil, err
 			}
-			if err := state.Apply(ev); err != nil {
-				return nil, err
+			for i, ev := range decoded {
+				if err := state.Apply(ev); err != nil {
+					return nil, err
+				}
+				state.Version = events[i].StreamVersion
 			}
-			state.Version = pe.StreamVersion
 			return state, nil
 		},
 		Codec: snapshot.JSON[*UserState](),
@@ -134,18 +139,18 @@ func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 }
 ```
 
-#### How `Initializer` and `Apply` relate to aggregate replay
+#### How `Initializer` and `ApplyBatch` relate to aggregate replay
 
-If you are already replaying streams from [`eventsalsa.dev/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.Apply` is not a separate model or second replay implementation**—it is simply the persistence hook where `snapshot.Repository` hands each `store.PersistedEvent` back to your domain replay logic:
+If you are already replaying streams from [`eventsalsa.dev/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.ApplyBatch` is not a separate model or second replay implementation**—it is the persistence hook where `snapshot.Repository` hands the non-empty slice of `store.PersistedEvent`s back to your domain replay logic in one call:
 
-1. **Snapshot hit (delta replay):** `Repository.Load` restores the cached `T` saved at version `S`, fetches only events `S + 1 .. head`, and calls `Apply(state, pe)` once per new event in order.
-2. **Snapshot miss or rejected snapshot (full replay):** `Repository.Load` calls `Initializer(id)` to construct a fresh zero-version `T`, reads from version `1`, and folds the stream through that exact same `Apply(state, pe)`.
+1. **Snapshot hit (delta replay):** `Repository.Load` restores the cached `T` saved at version `S`, fetches only delta events `S + 1 .. head`, and calls `ApplyBatch(ctx, tx, state, events)` once when at least one delta event exists.
+2. **Snapshot miss or rejected snapshot (full replay):** `Repository.Load` calls `Initializer(id)` to construct a fresh zero-version `T`, reads from version `1`, and folds the stream through that exact same `ApplyBatch(ctx, tx, state, events)`.
 
-Because `Apply` decodes `pe` with `FromESEvent(pe)` and delegates straight to `state.Apply(ev)` (or an immutable `Evolve(state, ev)` function), your domain aggregate stays untouched whether rehydrated from a snapshot or from version `1`.
+Passing `(ctx, tx, state, events)` to `ApplyBatch` lets batch decoders (such as `eventmap-gen -custom` codecs decrypting PII fields via [`eventsalsa.dev/encryption`](../encryption/)) query DEKs on `tx` and share one stack-scoped `SessionCache` across the whole delta batch, while keeping `state.Apply(ev)` (or pure `Evolve(state, ev)`) completely untouched.
 
 :::note
-- **Value and pointer types:** `Apply` receives `state T` and returns `(T, error)` so it works identically for pointer aggregates updated in place (`*UserState`) and immutable value structs returned by value (`UserState`).
-- **Keep `Apply` deterministic:** `Repository.Load` may run `Apply` across a few delta events or an entire stream on fallback. Avoid generating timestamps, IDs, or side effects inside it.
+- **Value and pointer types:** `ApplyBatch` receives `state T` and returns `(T, error)` so it works identically for pointer aggregates updated in place (`*UserState`) and immutable value structs returned by value (`UserState`).
+- **Keep `ApplyBatch` deterministic:** `Repository.Load` may run `ApplyBatch` across a few delta events or an entire stream on fallback. Avoid generating timestamps, IDs, or side effects inside it.
 :::
 
 If you customize the PostgreSQL table name or attach structured logging, configure `snapshotpostgres.NewStoreConfig(...)`:
@@ -209,12 +214,13 @@ return tx.Commit(ctx)
 | `SnapshotHit` | `true` if a valid snapshot (exact or upcasted) was used |
 | `Upcasted` | `true` if the snapshot was migrated via configured `Upcasters` |
 
-### Stream type matching and version parity guards
+### Stream type matching, version parity, and save optimization
 
-Two subtle guards help catch configuration drift early:
+Three guards and options help keep snapshots consistent and fast:
 
 - **`StreamType` parity:** `Load` filters snapshots and events by `StreamType`. If `StreamType` does not match what the event writer recorded, `Load` finds no rows and returns `Initializer(id)` at `StreamVersion == 0` with `err == nil`.
-- **State version verification (`Version`):** Optionally supply `Version func(state T) int64` on `RepositoryConfig[T]`. When set, `Save` verifies `Version(state) == version` before writing—and always checks that `version` exists in the event log—preventing stale or mismatched state from being persisted as a snapshot.
+- **State version verification (`Version`):** Optionally supply `Version func(state T) int64` on `RepositoryConfig[T]`. When set, `Save` verifies `Version(state) == version` before writing—and by default checks that `version` exists in the event log—preventing stale or mismatched state from being persisted as a snapshot.
+- **Same-transaction fast path (`SkipStreamVerification`):** By default, `Repository.Save` queries `StreamReader.ReadStream(ctx, tx, streamType, id, &version, &version)` to confirm `version` exists in `events`. When `Save` runs in the same `pgx.Tx` immediately after `Append`, set `SkipStreamVerification: true` on `RepositoryConfig[T]` to skip that redundant query.
 
 ## Snapshot policies
 
@@ -229,29 +235,55 @@ type Policy func(streamVersionAtLoad, snapshotVersionAtLoad int64, appendedCount
 
 ## Codecs and payload transformers
 
+Both `Codec[T]` and `PayloadTransformer` receive `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, ...)` so implementations can participate in the caller's PostgreSQL transaction and bind stream metadata as authenticated additional data (AAD) or ownership guards:
+
+```go
+type PayloadMeta struct {
+	StreamType    string
+	StreamID      string
+	StreamVersion int64
+	SchemaVersion int
+}
+```
+
 ### Serialization codecs (`Codec[T]`)
 
-`Codec[T]` converts state `T` to and from bytes:
+```go
+type Codec[T any] interface {
+	Encode(ctx context.Context, tx pgx.Tx, meta PayloadMeta, state T) ([]byte, error)
+	Decode(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) (T, error)
+}
+```
 
-- **`snapshot.JSON[T]()`**: Default `encoding/json` codec handling both value and pointer types and honoring custom `json.Marshaler` / `json.Unmarshaler` implementations.
-- **`snapshot.FuncCodec[T](encode, decode)`**: Custom binary or Protobuf codecs. Note that `Codec.Decode(streamID string, payload []byte)` receives the target `streamID` so custom codecs can validate embedded aggregate IDs against cross-stream transplants.
+- **`snapshot.JSON[T]()`**: Default `encoding/json` codec ignoring `(ctx, tx, meta)`, handling both value and pointer types and honoring custom `json.Marshaler` / `json.Unmarshaler` implementations.
+- **`snapshot.FuncCodec[T](encode, decode)`**: Full `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, ...)` adapter for transactional codecs (for example, per-field ciphertext DTOs querying an encryption keystore on `tx`) or `PayloadMeta` validation.
+- **`snapshot.PureCodec[T](encode, decode)`**: Lightweight wrapper for pure codecs (`encode func(state T) ([]byte, error)` and `decode func(streamID string, payload []byte) (T, error)`). `decode` receives `meta.StreamID` so pure codecs can validate embedded aggregate IDs against cross-stream transplants without importing `pgx`.
 
 ### Compression and encryption (`PayloadTransformer`)
 
+```go
+type PayloadTransformer interface {
+	Transform(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
+	Restore(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
+}
+```
+
 `Transformers []snapshot.PayloadTransformer` wrap raw serialized payloads strictly **outside** schema versioning:
 
-- On **`Save`**: transformers run forward (`0 .. N-1`), after `Codec.Encode`.
-- On **`Load`**: transformers run in reverse (`N-1 .. 0`) to restore plaintext bytes *before* `Upcasters` and `Codec.Decode` execute.
+- On **`Save`**: transformers run forward (`0 .. N-1`) after `Codec.Encode`, and both `Codec.Encode` and `PayloadTransformer.Transform` receive `meta.SchemaVersion = RepositoryConfig.SchemaVersion`.
+- On **`Load`**: transformers run in reverse (`N-1 .. 0`) receiving **`meta.SchemaVersion = snap.SchemaVersion`** (the persisted row's stored schema version before upcasting) to restore plaintext bytes *before* `Upcasters` run and before `Codec.Decode` receives `meta.SchemaVersion = RepositoryConfig.SchemaVersion`.
 
 Built-in and custom helpers include:
 
-- **`snapshot.Gzip(level...)`**: Compresses snapshot bytes with `compress/gzip` (defaults to `gzip.DefaultCompression`).
-- **`snapshot.FuncTransformer(transform, restore)`**: Wraps custom framing or [`eventsalsa.dev/encryption`](../encryption/) envelope encryption around serialized payloads.
+- **`snapshot.Gzip(level...)`**: Compresses/decompresses snapshot bytes with `compress/gzip` (defaults to `gzip.DefaultCompression`), ignoring `(ctx, tx, meta)`.
+- **`snapshot.FuncTransformer(transform, restore)`**: Full `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte)` adapter—ideal for wrapping [`eventsalsa.dev/encryption`](../encryption/) around serialized payloads on `tx` while binding `meta` (including `snap.SchemaVersion` on `Restore`) into AEAD AAD.
+- **`snapshot.PureTransformer(transform, restore)`**: Lightweight wrapper for pure `func(payload []byte) ([]byte, error)` wire transforms.
 
 :::tip
 **Protecting PII inside snapshots**
 
-If your stream state already stores field-level ciphertexts (as shown in the [Encryption](../encryption/) guide), `snapshot.JSON[T]()` preserves those ciphertexts automatically inside the snapshot row. Use a `PayloadTransformer` when you want full-payload compression (`snapshot.Gzip()`) or whole-snapshot envelope encryption at rest.
+- **Single-subject streams:** Chain `[snapshot.Gzip(), EnvelopeEncrypt]` (`snapshot.FuncTransformer`) so plaintext is compressed *before* encrypting and the transformer resolves the subject DEK on `tx` using `meta.StreamID`.
+- **Mixed, cross-subject (`by: <field>`), or erasable+rotatable streams:** Keep `Transformers` free of a single subject DEK (`snapshot.Gzip()` only) and implement a `snapshot.FuncCodec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
 :::
 
 ## Schema evolution and rolling deploys
@@ -288,16 +320,20 @@ Because the `snapshots` primary key is **`(stream_type, stream_id, schema_versio
 - Newly deployed `v2` pods query `schema_version <= 2` (taking the highest row), restore any transport transformers, upcast `1 -> 2` in memory on the fly, replay delta events, and write new `schema_version = 2` rows without overwriting `v1` rows needed during a canary or rollback.
 - `postgres.Store.Put` uses `WHERE EXCLUDED.stream_version >= snapshots.stream_version` on conflict so concurrent older writers cannot regress a newer snapshot version for the same schema.
 
-### Fallback vs. fail-fast on corrupt snapshots
+### Fallback vs. fail-fast on corrupt snapshots (`ErrCorruptSnapshot`)
 
 By default (`FailOnCorruptSnapshot: false`), if restoring a transformer, finding an upcaster step, running an upcaster, or decoding the payload fails, `Repository.Load`:
 
 1. Logs the error (if `Logger` is configured) and invokes `OnSnapshotRejected(ctx, streamID, reason, err)` if supplied.
 2. Discards the snapshot cleanly and replays the full stream from version `1`.
 
-Set `FailOnCorruptSnapshot: true` if corrupt payloads should surface as hard errors rather than triggering full replays.
+**Fail-fast hardening for context & PostgreSQL errors:** Context cancellations or deadlines (`ctx.Err()`, `context.Canceled`, `context.DeadlineExceeded`) and PostgreSQL errors (`*pgconn.PgError`) **never** fall back to `ReadStream` regardless of `FailOnCorruptSnapshot`—they always propagate immediately so the active transaction is not poisoned (`25P02`) and retryable database errors (`40001`) are never masked.
 
-### Managing retired schema versions
+Set `FailOnCorruptSnapshot: true` if non-fatal restore, upcast, or decode errors should fail fast wrapped with `snapshot.ErrCorruptSnapshot` rather than triggering full replays. Custom `Codec` and `PayloadTransformer` implementations may also return or wrap `ErrCorruptSnapshot` to classify payload integrity failures.
+
+### Deleting snapshots (`Store.Delete`) and managing retired schema versions
+
+`Store.Delete(ctx, tx, streamType, streamID)` idempotently removes all persisted snapshot rows for a stream across every `schema_version` inside `tx`—essential during GDPR crypto-shredding (`DestroyKeys`) or cache eviction so deleted PII does not linger in cached snapshot payloads.
 
 Once older application releases and their rollback windows are retired, think carefully before running broad table-wide cleanup queries:
 
@@ -327,4 +363,4 @@ If you physically truncate or archive older events from `events`, prune snapshot
 ## Using snapshots with `eventsalsa.dev/cqrs` and examples
 
 - **Full runnable example:** Explore [`snapshot/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/snapshot/examples/basic) for an end-to-end walkthrough of empty loads, incremental appends, saving snapshots, delta hits, and schema version fallback.
-- **High-level CQRS integration:** [`eventsalsa.dev/cqrs/persistence/postgres`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence/postgres) provides `NewSnapshotAdapter` (narrow transactions) and `NewTxSnapshotAdapter` (wide transactions) with savepoint isolation around snapshot writes, demonstrated in [`cqrs/examples/with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4).
+- **High-level CQRS integration:** [`eventsalsa.dev/cqrs/persistence/postgres`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence/postgres) provides `NewSnapshotAdapter` with `ApplyBatch`, `SkipStreamVerification: true`, and savepoint isolation around snapshot writes, demonstrated in [`cqrs/examples/with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4).

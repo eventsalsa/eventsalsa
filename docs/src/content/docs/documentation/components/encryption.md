@@ -468,143 +468,126 @@ func RegisterUser(
 
 If the transaction rolls back at any point, both the DEK row and the appended event are discarded together.
 
-## Domain modeling with encrypted values
+## Domain modeling and Event-Sourced persistence
 
-To preserve clean architectural boundaries, keep domain models independent of infrastructure encryption packages. Aggregates should receive already-encrypted values or emit events containing domain value types.
+To preserve clean architectural boundaries, keep `<ctx>/domain` 100% free of encryption packages, database drivers, and ciphertext wrapper types. Domain events and `Decider` functions operate strictly on plaintext Go values, while [`eventmap-gen -custom`](../store/#custom-field-codecs--custom) and [`cqrs/persistence/postgres`](../cqrs/persistence/) handle field-level encryption at the infrastructure boundary.
 
-### Define domain value types
+### Pure plaintext events and functional `Decider`
 
-Define explicit types for encrypted fields inside your domain package:
+Define versioned domain events under `events/v1` (and `events/v2` when evolving schemas) using standard Go types, and pair them with a pure functional `persistence.Decider[User, any]`:
 
 ```go
-package user
-
-type EncryptedEmail string
-type EncryptedFullName string
+// internal/user/domain/events/v1/user_events.go
+package v1
 
 type UserRegistered struct {
-	UserID             string
-	EmailCiphertext    EncryptedEmail
-	FullNameCiphertext EncryptedFullName
-	EmailBidx          string
+	UserID   string `json:"user_id"`
+	Email    string `json:"email"`
+	FullName string `json:"full_name"`
+}
+
+type UserEmailChanged struct {
+	Email string `json:"email"`
 }
 
 type UserDeleted struct {
-	UserID string
+	UserID string `json:"user_id"`
 }
-
-type User struct {
-	id          string
-	uncommitted []any
-}
-
-func Register(userID string, emailCiphertext EncryptedEmail, fullNameCiphertext EncryptedFullName, emailBidx string) *User {
-	u := &User{id: userID}
-	u.uncommitted = append(u.uncommitted, UserRegistered{
-		UserID:             userID,
-		EmailCiphertext:    emailCiphertext,
-		FullNameCiphertext: fullNameCiphertext,
-		EmailBidx:          emailBidx,
-	})
-	return u
-}
-
-func (u *User) Delete() {
-	u.uncommitted = append(u.uncommitted, UserDeleted{UserID: u.id})
-}
-
-func (u *User) UncommittedEvents() []any { return u.uncommitted }
-func (u *User) ClearUncommittedEvents()   { u.uncommitted = nil }
 ```
-
-### Coordinate encryption in application services
-
-The application service coordinates DEK creation, session-based encryption, blind-index hashing, aggregate construction, and event persistence:
 
 ```go
-package app
+// internal/user/domain/events/v2/user_registered.go
+package v2
 
-import (
-	"context"
-	"fmt"
-
-	"github.com/acme/shop/internal/domain/user"
-	"eventsalsa.dev/encryption/envelope"
-	"eventsalsa.dev/encryption/hash"
-	"eventsalsa.dev/encryption/postgres"
-	"github.com/jackc/pgx/v5"
-)
-
-type UserRepository interface {
-	Save(ctx context.Context, tx pgx.Tx, aggregate *user.User) error
-}
-
-type RegistrationService struct {
-	users  UserRepository
-	env    *envelope.Envelope
-	store  *postgres.Store
-	hasher hash.Hasher
-}
-
-func NewRegistrationService(
-	users UserRepository,
-	env *envelope.Envelope,
-	store *postgres.Store,
-	hasher hash.Hasher,
-) *RegistrationService {
-	return &RegistrationService{
-		users:  users,
-		env:    env,
-		store:  store,
-		hasher: hasher,
-	}
-}
-
-func (s *RegistrationService) Register(ctx context.Context, tx pgx.Tx, userID, email, name string) error {
-	scope := "user_pii"
-
-	// 1. Create the user's DEK in PostgreSQL
-	key, err := s.store.CreateKey(ctx, tx, scope, userID)
-	if err != nil {
-		return fmt.Errorf("create user dek: %w", err)
-	}
-
-	// 2. Open an encryption session to unwrap the DEK once for multiple fields
-	sess, err := s.env.OpenSession(ctx, key)
-	if err != nil {
-		return fmt.Errorf("open encryption session: %w", err)
-	}
-	defer sess.Close()
-
-	emailCiphertext, err := sess.EncryptString(email, nil)
-	if err != nil {
-		return fmt.Errorf("encrypt email: %w", err)
-	}
-
-	nameCiphertext, err := sess.EncryptString(name, nil)
-	if err != nil {
-		return fmt.Errorf("encrypt name: %w", err)
-	}
-
-	// 3. Compute deterministic blind index for lookups
-	emailBidx := s.hasher.Hash(email)
-
-	// 4. Instantiate domain aggregate with encrypted value objects
-	aggregate := user.Register(
-		userID,
-		user.EncryptedEmail(emailCiphertext),
-		user.EncryptedFullName(nameCiphertext),
-		emailBidx,
-	)
-
-	// 5. Persist aggregate uncommitted events to eventsalsa.dev/store
-	return s.users.Save(ctx, tx, aggregate)
+type UserRegistered struct {
+	UserID   string `json:"user_id"`
+	Email    string `json:"email"`
+	FullName string `json:"full_name"`
+	Locale   string `json:"locale"`
 }
 ```
 
-### Persist domain events with `eventsalsa.dev/store`
+Your `InitialUser`, `EvolveUser`, and `Decide*` functions stay pure and testable with `eventsalsa.dev/spectest`:
 
-The repository adapter serializes uncommitted domain events into `store.Event` records and appends them to `eventsalsa.dev/store` inside the active transaction:
+```go
+// internal/user/domain/user.go
+package domain
+
+import (
+	"errors"
+
+	v1 "github.com/acme/shop/internal/user/domain/events/v1"
+	v2 "github.com/acme/shop/internal/user/domain/events/v2"
+)
+
+var (
+	ErrAlreadyRegistered = errors.New("user already registered")
+	ErrUserDeleted       = errors.New("user deleted")
+)
+
+type User struct {
+	ID         string
+	Email      string
+	FullName   string
+	Locale     string
+	Registered bool
+	Deleted    bool
+}
+
+func InitialUser(id string) User { return User{ID: id} }
+
+func EvolveUser(state User, ev any) User {
+	switch e := ev.(type) {
+	case v2.UserRegistered:
+		state.Email = e.Email
+		state.FullName = e.FullName
+		state.Locale = e.Locale
+		state.Registered = true
+	case v1.UserEmailChanged:
+		state.Email = e.Email
+	case v1.UserDeleted:
+		state.Email = ""
+		state.FullName = ""
+		state.Deleted = true
+	}
+	return state
+}
+
+type RegisterUser struct {
+	UserID, Email, FullName, Locale string
+}
+
+func DecideRegisterUser(state User, cmd RegisterUser) ([]any, error) {
+	if state.Registered {
+		return nil, ErrAlreadyRegistered
+	}
+	return []any{v2.UserRegistered{
+		UserID:   cmd.UserID,
+		Email:    cmd.Email,
+		FullName: cmd.FullName,
+		Locale:   cmd.Locale,
+	}}, nil
+}
+```
+
+If you model flows in `.choreo`, annotate the sensitive event fields with `@encrypt(erasable)` (subject-scoped GDPR crypto-shredding) or `@encrypt(rotatable)` (versioned operational secret rotation), adding `, by: <field>` when the DEK subject is another field in the same `fields {}` block. `eventsalsa check-events` (`EVENT006`) verifies that every `@encrypt` field on an event-sourced context has a matching `-custom` entry.
+
+### Generate custom field codecs (`eventmap-gen -custom`)
+
+Anchor `eventmap-gen` in your infrastructure persistence package, passing one comma-separated `-custom` flag listing every encrypted event field (`Event.Field` matches all versions declaring that field; `Event.vN.Field` pins a single version):
+
+```go
+// internal/user/infra/persistence/generate.go
+package persistence
+
+//go:generate go tool eventmap-gen -input ../../domain/events -output . -package persistence -custom UserRegistered.Email,UserRegistered.FullName,UserEmailChanged.Email
+```
+
+`eventmap-gen` copies uncustomized fields verbatim onto internal wire DTOs while swapping only `-custom` fields to `json.RawMessage`, generating `FieldCodec[D, E, V]`, `CustomCodecs[D]`, `NewCodec[D]`, `(*Codec[D]).Encode`, `(*Codec[D]).Decode`, and `DecodeAs[T, D]`. Plain helpers (`MarshalEvent`, `ToESEvents`, `FromESEvent`, `FromESEvents`, `FromESEventAs`) fail closed on customized events so plaintext leaks cannot occur accidentally.
+
+### Explicit `DBTX` and stack-scoped `SessionCache`
+
+Never pass `pgx.Tx` or unwrapped DEK sessions through `context.Context`. Instead, instantiate an infrastructure dependency struct `D` carrying an explicit `cqrspostgres.DBTX` (`pgx.Tx` inside `InTx`/`InReadTx` or `*pgxpool.Pool` on standalone reads) and a **stack-scoped** `SessionCache` created per batch `EventCodec` call and scrubbed via `defer sessions.Close()`:
 
 ```go
 package persistence
@@ -612,55 +595,249 @@ package persistence
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"time"
-	"uuid"
 
-	"github.com/acme/shop/internal/domain/user"
-	"eventsalsa.dev/store"
-	"github.com/jackc/pgx/v5"
+	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
+	"eventsalsa.dev/encryption"
+	"eventsalsa.dev/encryption/envelope"
+	encpostgres "eventsalsa.dev/encryption/postgres"
 )
 
-type PostgresUserRepository struct {
-	eventStore store.EventStore
+type SessionCache struct {
+	env      *envelope.Envelope
+	keyStore *encpostgres.Store
+	active   map[string]*encryption.EncryptedKey
+	byVer    map[encryption.KeyScope]*encryption.EncryptedKey
+	sessions map[encryption.KeyScope]*envelope.Session
 }
 
-func NewPostgresUserRepository(eventStore store.EventStore) *PostgresUserRepository {
-	return &PostgresUserRepository{eventStore: eventStore}
+func NewSessionCache(env *envelope.Envelope, keyStore *encpostgres.Store) *SessionCache {
+	return &SessionCache{
+		env:      env,
+		keyStore: keyStore,
+		active:   make(map[string]*encryption.EncryptedKey),
+		byVer:    make(map[encryption.KeyScope]*encryption.EncryptedKey),
+		sessions: make(map[encryption.KeyScope]*envelope.Session),
+	}
 }
 
-func (r *PostgresUserRepository) Save(ctx context.Context, tx pgx.Tx, u *user.User) error {
-	events := make([]store.Event, 0, len(u.UncommittedEvents()))
+func (c *SessionCache) Close() {
+	for _, sess := range c.sessions {
+		sess.Close()
+	}
+	clear(c.sessions)
+}
 
-	for _, uncommitted := range u.UncommittedEvents() {
-		switch evt := uncommitted.(type) {
-		case user.UserRegistered:
-			payload, err := json.Marshal(evt)
-			if err != nil {
-				return fmt.Errorf("marshal UserRegistered: %w", err)
-			}
+func (c *SessionCache) sessionForKey(ctx context.Context, key *encryption.EncryptedKey) (*envelope.Session, error) {
+	ks := key.KeyScope()
+	if sess, ok := c.sessions[ks]; ok {
+		return sess, nil
+	}
+	sess, err := c.env.OpenSession(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	c.sessions[ks] = sess
+	return sess, nil
+}
 
-			events = append(events, store.Event{
-				StreamType:   "User",
-				StreamID:     evt.UserID,
-				EventID:      uuid.New(),
-				EventType:    "UserRegistered",
-				EventVersion: 1,
-				Payload:      payload,
-				Metadata:     []byte(`{}`),
-				CreatedAt:    time.Now().UTC(),
-			})
+// CreatePrimarySession creates the subject's v1 DEK once per primary creation
+// event and memoizes it across all fields of that event in the current batch.
+func (c *SessionCache) CreatePrimarySession(ctx context.Context, db cqrspostgres.DBTX, scope, subjectID string) (*envelope.Session, int, error) {
+	cacheKey := scope + "\x00" + subjectID
+	key, ok := c.active[cacheKey]
+	if !ok {
+		var err error
+		key, err = c.keyStore.CreateKey(ctx, db, scope, subjectID)
+		if err != nil {
+			return nil, 0, err
 		}
+		c.active[cacheKey] = key
+		c.byVer[key.KeyScope()] = key
 	}
-
-	if _, err := r.eventStore.Append(ctx, tx, store.NoStream(), events); err != nil {
-		return fmt.Errorf("append to event store: %w", err)
+	sess, err := c.sessionForKey(ctx, key)
+	if err != nil {
+		return nil, 0, err
 	}
+	return sess, key.KeyVersion, nil
+}
 
-	u.ClearUncommittedEvents()
-	return nil
+// ActiveSession fetches the existing active DEK without creating a new key.
+func (c *SessionCache) ActiveSession(ctx context.Context, db cqrspostgres.DBTX, scope, subjectID string) (*envelope.Session, int, error) {
+	cacheKey := scope + "\x00" + subjectID
+	key, ok := c.active[cacheKey]
+	if !ok {
+		var err error
+		key, err = c.keyStore.GetActiveKey(ctx, db, scope, subjectID)
+		if err != nil {
+			return nil, 0, err
+		}
+		c.active[cacheKey] = key
+		c.byVer[key.KeyScope()] = key
+	}
+	sess, err := c.sessionForKey(ctx, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	return sess, key.KeyVersion, nil
+}
+
+// SessionForVersion loads and caches a specific key version within the batch.
+func (c *SessionCache) SessionForVersion(ctx context.Context, db cqrspostgres.DBTX, scope, subjectID string, version int) (*envelope.Session, error) {
+	ks := encryption.KeyScope{Scope: scope, ScopeID: subjectID, KeyVersion: version}
+	key, ok := c.byVer[ks]
+	if !ok {
+		var err error
+		key, err = c.keyStore.GetKey(ctx, db, scope, subjectID, version)
+		if err != nil {
+			return nil, err
+		}
+		c.byVer[ks] = key
+	}
+	return c.sessionForKey(ctx, key)
+}
+
+type CodecDeps struct {
+	DB       cqrspostgres.DBTX
+	Sessions *SessionCache
+}
+
+type encryptedField struct {
+	Ciphertext string `json:"ciphertext"`
+	KeyVersion int    `json:"key_version"`
+}
+
+func FieldAAD(subjectID, field string) []byte {
+	return fmt.Appendf(nil, "%s:%s", subjectID, field)
 }
 ```
+
+### Wire `FieldCodec`s with key-version tracking and decrypt-before-upcast
+
+Each `FieldCodec[CodecDeps, E, string]` stores both `ciphertext` and `key_version` on the wire:
+
+- **Key creation vs. updates:** Call `CreatePrimarySession` (`Store.CreateKey`) **only** inside the primary subject creation event (`UserRegistered`). On subsequent updates (`UserEmailChanged`) or `by: <field>` secondary aggregates, call `ActiveSession` (`Store.GetActiveKey`) and fail if missing—never lazy-call `CreateKey` on `ErrKeyNotFound`, or erased subjects could be resurrected.
+- **Erasable vs. rotatable decode errors:** For `@encrypt(erasable)` fields, map `encryption.ErrKeyNotFound` to the redacted zero value (`""`) so crypto-shredded streams stay replayable. For `@encrypt(rotatable)` fields, return `ErrKeyNotFound` immediately instead of silently redacting.
+- **Decrypt before upcast:** When a stream contains historical `v1` events, `emCodec.Decode` decrypts the `v1` fields **first**, and your batch codec then upcasts the plaintext `v1` struct to `v2` before returning to `Decider.Evolve`.
+
+```go
+func newEncryptedStringCodec[E any](scope, field string, createOnEncode bool) FieldCodec[CodecDeps, E, string] {
+	return FieldCodec[CodecDeps, E, string]{
+		Encode: func(ctx context.Context, dep CodecDeps, _, streamID string, _ E, plaintext string) (json.RawMessage, error) {
+			if plaintext == "" {
+				return json.Marshal(encryptedField{})
+			}
+			var (
+				sess *envelope.Session
+				ver  int
+				err  error
+			)
+			if createOnEncode {
+				sess, ver, err = dep.Sessions.CreatePrimarySession(ctx, dep.DB, scope, streamID)
+			} else {
+				sess, ver, err = dep.Sessions.ActiveSession(ctx, dep.DB, scope, streamID)
+			}
+			if err != nil {
+				return nil, err
+			}
+			ct, err := sess.EncryptString(plaintext, FieldAAD(streamID, field))
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(encryptedField{Ciphertext: ct, KeyVersion: ver})
+		},
+		Decode: func(ctx context.Context, dep CodecDeps, pe store.PersistedEvent, raw json.RawMessage) (string, error) {
+			var wire encryptedField
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				return "", err
+			}
+			if wire.Ciphertext == "" {
+				return "", nil
+			}
+			sess, err := dep.Sessions.SessionForVersion(ctx, dep.DB, scope, pe.StreamID, wire.KeyVersion)
+			if errors.Is(err, encryption.ErrKeyNotFound) {
+				return "", nil // Erasable field shredded: return redacted zero value
+			}
+			if err != nil {
+				return "", err
+			}
+			return sess.DecryptString(wire.Ciphertext, FieldAAD(pe.StreamID, field))
+		},
+	}
+}
+```
+
+Combine the generated `*Codec[CodecDeps]` with `cqrspostgres.FuncEventCodec[any]` and `cqrspostgres.NewEventRepository` so `Encode` executes inside `InTx` (sharing `tx` with `CreateKey` and `eventStore.Append`) and `Decode` executes inside `InReadTx` with a single stack-scoped `SessionCache`:
+
+```go
+func upcastUserEvent(ev any) any {
+	if old, ok := ev.(v1.UserRegistered); ok {
+		return v2.UserRegistered{
+			UserID:   old.UserID,
+			Email:    old.Email,
+			FullName: old.FullName,
+			Locale:   "en-US", // Default for historical v1 events after decryption
+		}
+	}
+	return ev
+}
+
+func NewUserEventCodec(env *envelope.Envelope, keyStore *encpostgres.Store) (cqrspostgres.EventCodec[any], error) {
+	emCodec, err := NewCodec(CustomCodecs[CodecDeps]{
+		UserEmailChangedV1Email:   newEncryptedStringCodec[v1.UserEmailChanged]("user_pii", "email", false),
+		UserRegisteredV1Email:     newEncryptedStringCodec[v1.UserRegistered]("user_pii", "email", true),
+		UserRegisteredV1FullName:  newEncryptedStringCodec[v1.UserRegistered]("user_pii", "full_name", true),
+		UserRegisteredV2Email:     newEncryptedStringCodec[v2.UserRegistered]("user_pii", "email", true),
+		UserRegisteredV2FullName:  newEncryptedStringCodec[v2.UserRegistered]("user_pii", "full_name", true),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return cqrspostgres.FuncEventCodec[any]{
+		EncodeFunc: func(ctx context.Context, db cqrspostgres.DBTX, streamType, streamID string, events []any) ([]store.Event, error) {
+			sessions := NewSessionCache(env, keyStore)
+			defer sessions.Close()
+			dep := CodecDeps{DB: db, Sessions: sessions}
+
+			out := make([]store.Event, len(events))
+			for i, ev := range events {
+				se, encErr := emCodec.Encode(ctx, dep, streamType, streamID, ev)
+				if encErr != nil {
+					return nil, encErr
+				}
+				out[i] = se
+			}
+			return out, nil
+		},
+		DecodeFunc: func(ctx context.Context, db cqrspostgres.DBTX, events []store.PersistedEvent) ([]any, error) {
+			sessions := NewSessionCache(env, keyStore)
+			defer sessions.Close()
+			dep := CodecDeps{DB: db, Sessions: sessions}
+
+			out := make([]any, len(events))
+			for i, pe := range events {
+				// Decrypt first, then upcast plaintext v1 -> v2.
+				decoded, decErr := emCodec.Decode(ctx, dep, pe)
+				if decErr != nil {
+					return nil, decErr
+				}
+				out[i] = upcastUserEvent(decoded)
+			}
+			return out, nil
+		},
+	}, nil
+}
+```
+
+Wire that `EventCodec[any]` into `cqrspostgres.NewEventRepository` (or `cqrspostgres.NewSnapshotAdapter`) and `persistence.MustNewCommandHandler`—no application service wrapper or `pgx.Tx` in `context.Context` required.
+
+:::tip[Snapshots with encrypted aggregates]
+`eventsalsa.dev/snapshot` passes `(ctx, tx, meta)` to both `Codec[T]` and `PayloadTransformer`:
+- **Single-subject streams:** Chain `[snapshot.Gzip(), EnvelopeEncrypt]` via `snapshot.FuncTransformer` (always compress plaintext *before* encrypting, binding `PayloadMeta` as AAD).
+- **Mixed or multi-subject streams (`by: <field>` or both `erasable` and `rotatable` fields):** Leave `Transformers` unencrypted and serialize via a `snapshot.Codec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
+:::
 
 ## Projections and read models
 
@@ -669,31 +846,29 @@ Encrypted payloads in the event store are not directly queryable. In event sourc
 :::caution
 Avoid projecting decrypted plaintext into read model tables unless strictly necessary. Persisting cleartext PII or secrets in read models bypasses encryption at rest in database snapshots, replicas, and ad-hoc queries, and means deleting a DEK (`DestroyKeys`) no longer erases the data on its own.
 
-Instead, follow two rules when designing read models for sensitive data:
-1. **For retrieval**: Store the **ciphertext** and **`key_version`** in the read model table during projection, and decrypt in memory on the read path after querying the row.
-2. **For filtering and lookups**: Store a **keyed HMAC blind index** (`hash.HMACHasher`, which computes a two-pass keyed HMAC-SHA256 digest using a dedicated secret key) and **always prefer exact-match lookups** (`WHERE email_bidx = $1`) over substring, prefix, or full-text term search. Partial or token-based search indexes leak character-distribution and frequency patterns across sensitive values.
+Instead, follow three rules when designing read models for sensitive data:
+1. **For retrieval**: Store the **ciphertext** and **`key_version`** (and field-specific version when fields use independent rotatable keys) in the read model table during projection, and decrypt in memory on the read path after querying rows.
+2. **For filtering and lookups**: Store a **keyed HMAC blind index** (`hash.HMACHasher`, canonicalized before hashing) in a **nullable `UNIQUE` `*_bidx` column** (`NULL` on empty or redacted values—never `HMAC("")`) and **always prefer exact-match lookups** (`WHERE email_bidx = $1`) over substring, prefix, or full-text search.
+3. **Skip decoding non-PII events**: Filter early by `pe.EventType` (or `consumer.OnEventTypes`) so projections that do not touch encrypted fields never query `encryption_keys` or invoke KMS unwraps.
 :::
 
-### Projecting ciphertext, key version, and blind indexes
+### Nullable blind indexes and idempotent projections
 
-Store the encrypted fields alongside their `key_version` and exact-match blind index (`email_bidx`) in the read model table:
+Define ciphertext, `key_version`, and `email_bidx` as nullable columns (with `email_bidx TEXT UNIQUE` permitting multiple `NULL` rows when empty or erased):
 
 ```sql
 CREATE TABLE read_model.user_directory_v1 (
-    user_id TEXT PRIMARY KEY,
-    email_ciphertext TEXT NOT NULL,
-    full_name_ciphertext TEXT NOT NULL,
-    key_version INT NOT NULL,
-    email_bidx TEXT NOT NULL UNIQUE,
-    last_transaction_id xid8 NOT NULL DEFAULT '0',
+    user_id              TEXT PRIMARY KEY,
+    email_ciphertext     TEXT,
+    full_name_ciphertext TEXT,
+    key_version          INT,
+    email_bidx           TEXT UNIQUE,
+    last_transaction_id  xid8 NOT NULL DEFAULT '0',
     last_global_position BIGINT NOT NULL DEFAULT 0
 );
-
-CREATE INDEX idx_user_directory_v1_email_bidx
-    ON read_model.user_directory_v1 (email_bidx);
 ```
 
-During projection, persist the ciphertext and `key_version` directly without decrypting, and decrypt on the read path only when serving a query:
+During inline or consumer projection, return early on events that do not affect the read model, store ciphertext + `key_version` from the wire payload, compute `email_bidx` only when canonicalized email is non-empty (writing SQL `NULL` otherwise, including during post-erasure replays), and scrub all sensitive + blind-index columns on erasure:
 
 ```go
 package projections
@@ -703,122 +878,202 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"eventsalsa.dev/encryption/envelope"
-	"eventsalsa.dev/encryption/postgres"
+	"eventsalsa.dev/encryption/hash"
+	encpostgres "eventsalsa.dev/encryption/postgres"
 	"eventsalsa.dev/store"
+	v1 "github.com/acme/shop/internal/user/domain/events/v1"
+	v2 "github.com/acme/shop/internal/user/domain/events/v2"
+	"github.com/acme/shop/internal/user/infra/persistence"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type UserRegisteredPayload struct {
-	UserID             string `json:"user_id"`
-	EmailCiphertext    string `json:"email_ciphertext"`
-	FullNameCiphertext string `json:"full_name_ciphertext"`
-	KeyVersion         int    `json:"key_version"`
-	EmailBidx          string `json:"email_bidx"`
+type encryptedWireField struct {
+	Ciphertext string `json:"ciphertext"`
+	KeyVersion int    `json:"key_version"`
 }
 
+type userRegisteredWire struct {
+	Email    encryptedWireField `json:"email"`
+	FullName encryptedWireField `json:"full_name"`
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func nullableEmailBidx(hasher hash.Hasher, email string) *string {
+	norm := normalizeEmail(email)
+	if norm == "" {
+		return nil // Writes SQL NULL instead of HMAC("")
+	}
+	digest := hasher.Hash(norm)
+	return &digest
+}
+
+type UserDirectoryProjection struct {
+	emCodec  *persistence.Codec[persistence.CodecDeps]
+	env      *envelope.Envelope
+	keyStore *encpostgres.Store
+	hasher   hash.Hasher
+}
+
+func (p *UserDirectoryProjection) Name() string { return "user_directory_v1" }
+
+func (p *UserDirectoryProjection) Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error {
+	switch pe.EventType {
+	case "UserRegistered":
+		var wire userRegisteredWire
+		if err := json.Unmarshal(pe.Payload, &wire); err != nil {
+			return fmt.Errorf("unmarshal wire fields: %w", err)
+		}
+
+		sessions := persistence.NewSessionCache(p.env, p.keyStore)
+		defer sessions.Close()
+		ev, err := p.emCodec.Decode(ctx, persistence.CodecDeps{DB: tx, Sessions: sessions}, pe)
+		if err != nil {
+			return err
+		}
+
+		var emailPlain string
+		switch e := ev.(type) {
+		case v1.UserRegistered:
+			emailPlain = e.Email
+		case v2.UserRegistered:
+			emailPlain = e.Email
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO read_model.user_directory_v1 (
+				user_id, email_ciphertext, full_name_ciphertext, key_version, email_bidx, last_transaction_id, last_global_position
+			)
+			VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, 0), $5, $6::text::xid8, $7)
+			ON CONFLICT (user_id) DO UPDATE
+			SET email_ciphertext     = EXCLUDED.email_ciphertext,
+			    full_name_ciphertext = EXCLUDED.full_name_ciphertext,
+			    key_version          = EXCLUDED.key_version,
+			    email_bidx           = EXCLUDED.email_bidx,
+			    last_transaction_id  = EXCLUDED.last_transaction_id,
+			    last_global_position = EXCLUDED.last_global_position
+			WHERE (read_model.user_directory_v1.last_transaction_id, read_model.user_directory_v1.last_global_position)
+			    < (EXCLUDED.last_transaction_id, EXCLUDED.last_global_position)
+		`, pe.StreamID, wire.Email.Ciphertext, wire.FullName.Ciphertext, wire.Email.KeyVersion,
+			nullableEmailBidx(p.hasher, emailPlain), strconv.FormatUint(pe.TransactionID, 10), pe.GlobalPosition)
+		return err
+
+	case "UserDeleted":
+		_, err := tx.Exec(ctx, `
+			UPDATE read_model.user_directory_v1
+			SET email_ciphertext = NULL,
+			    full_name_ciphertext = NULL,
+			    key_version = NULL,
+			    email_bidx = NULL,
+			    last_transaction_id = $2::text::xid8,
+			    last_global_position = $3
+			WHERE user_id = $1
+			  AND (last_transaction_id, last_global_position) < ($2::text::xid8, $3)
+		`, pe.StreamID, strconv.FormatUint(pe.TransactionID, 10), pe.GlobalPosition)
+		return err
+
+	default:
+		// Skip decoding events that do not carry PII for this projection.
+		return nil
+	}
+}
+```
+
+### Batch read-side decryption (`InReadTx` + `SessionCache`)
+
+On `query.Bus` read paths, wrap multi-row queries in `cqrspostgres.InReadTx` (`pgx.ReadOnly`) and reuse a stack-scoped `SessionCache` (`defer sessions.Close()`) across the result slice so repeated lookups for the same `(scope, scopeID, keyVersion)` avoid N+1 `GetKey` queries and KMS calls. Map `encryption.ErrKeyNotFound` to redacted zero values for `erasable` fields, and fail fast for `rotatable` fields:
+
+```go
 type UserView struct {
 	UserID   string
 	Email    string
 	FullName string
 }
 
-type UserDirectoryProjection struct{}
-
-func (p *UserDirectoryProjection) Name() string {
-	return "user_directory_v1"
+type userRow struct {
+	userID     string
+	emailCT    *string
+	fullNameCT *string
+	keyVersion *int
 }
 
-func (p *UserDirectoryProjection) Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
-	switch event.EventType {
-	case "UserRegistered":
-		var payload UserRegisteredPayload
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return fmt.Errorf("unmarshal event payload: %w", err)
-		}
-
-		_, err := tx.Exec(ctx, `
-			INSERT INTO read_model.user_directory_v1 (
-				user_id, email_ciphertext, full_name_ciphertext, key_version, email_bidx, last_transaction_id, last_global_position
-			)
-			VALUES ($1, $2, $3, $4, $5, $6::text::xid8, $7)
-			ON CONFLICT (user_id) DO UPDATE
-			SET email_ciphertext = EXCLUDED.email_ciphertext,
-			    full_name_ciphertext = EXCLUDED.full_name_ciphertext,
-			    key_version = EXCLUDED.key_version,
-			    email_bidx = EXCLUDED.email_bidx,
-			    last_transaction_id = EXCLUDED.last_transaction_id,
-			    last_global_position = EXCLUDED.last_global_position
-			WHERE (read_model.user_directory_v1.last_transaction_id, read_model.user_directory_v1.last_global_position)
-			    < (EXCLUDED.last_transaction_id, EXCLUDED.last_global_position)
-		`, payload.UserID, payload.EmailCiphertext, payload.FullNameCiphertext, payload.KeyVersion, payload.EmailBidx, strconv.FormatUint(event.TransactionID, 10), event.GlobalPosition)
-		return err
-
-	case "UserDeleted":
-		_, err := tx.Exec(ctx, `
-			DELETE FROM read_model.user_directory_v1
-			WHERE user_id = $1
-		`, event.StreamID)
-		return err
-	}
-
-	return nil
-}
-
-// FindUserByEmailBidx queries by exact-match blind index and decrypts after read.
-func FindUserByEmailBidx(
+func ListUsers(
 	ctx context.Context,
 	pool *pgxpool.Pool,
-	keyStore *postgres.Store,
+	keyStore *encpostgres.Store,
 	env *envelope.Envelope,
-	emailBidx string,
-) (*UserView, error) {
-	var (
-		userID             string
-		emailCiphertext    string
-		fullNameCiphertext string
-		keyVersion         int
-	)
-	err := pool.QueryRow(ctx, `
-		SELECT user_id, email_ciphertext, full_name_ciphertext, key_version
-		FROM read_model.user_directory_v1
-		WHERE email_bidx = $1
-	`, emailBidx).Scan(&userID, &emailCiphertext, &fullNameCiphertext, &keyVersion)
-	if err != nil {
-		return nil, fmt.Errorf("query user by blind index: %w", err)
-	}
+	limit int,
+) ([]UserView, error) {
+	var rowsData []userRow
+	var views []UserView
 
-	key, err := keyStore.GetKey(ctx, pool, "user_pii", userID, keyVersion)
-	if err != nil {
-		return nil, fmt.Errorf("fetch dek v%d: %w", keyVersion, err)
-	}
+	err := cqrspostgres.InReadTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT user_id, email_ciphertext, full_name_ciphertext, key_version
+			FROM read_model.user_directory_v1
+			ORDER BY user_id
+			LIMIT $1
+		`, limit)
+		if err != nil {
+			return fmt.Errorf("query users: %w", err)
+		}
+		defer rows.Close()
 
-	sess, err := env.OpenSession(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("open session: %w", err)
-	}
-	defer sess.Close()
+		for rows.Next() {
+			var r userRow
+			if err := rows.Scan(&r.userID, &r.emailCT, &r.fullNameCT, &r.keyVersion); err != nil {
+				return err
+			}
+			rowsData = append(rowsData, r)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 
-	email, err := sess.DecryptString(emailCiphertext, nil)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt email: %w", err)
-	}
-	fullName, err := sess.DecryptString(fullNameCiphertext, nil)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt full name: %w", err)
-	}
+		sessions := persistence.NewSessionCache(env, keyStore)
+		defer sessions.Close()
 
-	return &UserView{
-		UserID:   userID,
-		Email:    email,
-		FullName: fullName,
-	}, nil
+		views = make([]UserView, len(rowsData))
+		for i, r := range rowsData {
+			view := UserView{UserID: r.userID}
+			if r.keyVersion == nil {
+				views[i] = view // Already redacted
+				continue
+			}
+			sess, err := sessions.SessionForVersion(ctx, tx, "user_pii", r.userID, *r.keyVersion)
+			if errors.Is(err, encryption.ErrKeyNotFound) {
+				views[i] = view // Erasable DEK shredded: return redacted view
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("resolve session for %s v%d: %w", r.userID, *r.keyVersion, err)
+			}
+			if r.emailCT != nil {
+				view.Email, err = sess.DecryptString(*r.emailCT, persistence.FieldAAD(r.userID, "email"))
+				if err != nil {
+					return err
+				}
+			}
+			if r.fullNameCT != nil {
+				view.FullName, err = sess.DecryptString(*r.fullNameCT, persistence.FieldAAD(r.userID, "full_name"))
+				if err != nil {
+					return err
+				}
+			}
+			views[i] = view
+		}
+		return nil
+	})
+	return views, err
 }
 ```
 
-This projection can run synchronously inside the append transaction or asynchronously via `eventsalsa.dev/consumer`.
+For exact-match lookups (`FindUserByEmail`), canonicalize the input with `normalizeEmail(email)` before hashing with `hasher.Hash(...)`, query `WHERE email_bidx = $1` (returning early if empty input), and decrypt through the same `SessionForVersion` helper.
 
 ## GDPR crypto-shredding (Right to Erasure)
 
@@ -827,71 +1082,63 @@ Under privacy regulations such as GDPR (Article 17 — Right to Erasure), users 
 Crypto-shredding solves this problem:
 
 1. Each subject is assigned a dedicated DEK (for example, `scope="user_pii", scopeID=userID`).
-2. When an erasure request is processed, the DEK is permanently deleted from PostgreSQL via `store.DestroyKeys`.
-3. Without the DEK, historical events remain in the event store but are **permanently and mathematically undecryptable**.
+2. When an erasure command (`DeleteUser`) emits `UserDeleted`, an **inline `cqrspostgres.Projection`** executes inside the **exact same `pgx.Tx`** as the append—permanently deleting the DEK via `keyStore.DestroyKeys` and purging all cached snapshots for the stream via `snapshotStore.Delete`.
+3. Any `kek.CachingKeyring` is invalidated **strictly post-commit** so cached DEKs cannot survive on the process heap while failed transactions never purge cache state.
 
 ```go
-package app
+package projections
 
 import (
 	"context"
 	"fmt"
-	"time"
-	"uuid"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"eventsalsa.dev/encryption/postgres"
+	encpostgres "eventsalsa.dev/encryption/postgres"
+	"eventsalsa.dev/snapshot"
 	"eventsalsa.dev/store"
+	"github.com/jackc/pgx/v5"
 )
 
-func HandleErasureRequest(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	keyStore *postgres.Store,
-	eventStore store.EventStore,
-	userID string,
-	currentStreamVersion int64,
-) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
+type UserErasureProjection struct {
+	keyStore      *encpostgres.Store
+	snapshotStore snapshot.Store
+}
 
-	// 1. Permanently delete the DEK from PostgreSQL (crypto-shredding)
-	if err := keyStore.DestroyKeys(ctx, tx, "user_pii", userID); err != nil {
+func (p *UserErasureProjection) Handle(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error {
+	if pe.EventType != "UserDeleted" {
+		return nil
+	}
+
+	// 1. Permanently delete the subject's DEK inside the write transaction.
+	if err := p.keyStore.DestroyKeys(ctx, tx, "user_pii", pe.StreamID); err != nil {
 		return fmt.Errorf("destroy pii keys: %w", err)
 	}
 
-	// 2. Append UserDeleted event to eventsalsa.dev/store to record the domain fact
-	deleteEvent := store.Event{
-		StreamType:   "User",
-		StreamID:     userID,
-		EventID:      uuid.New(),
-		EventType:    "UserDeleted",
-		EventVersion: 1,
-		Payload:      []byte(`{}`),
-		Metadata:     []byte(`{}`),
-		CreatedAt:    time.Now().UTC(),
+	// 2. Evict all cached snapshots across schema versions for this stream.
+	if err := p.snapshotStore.Delete(ctx, tx, pe.StreamType, pe.StreamID); err != nil {
+		return fmt.Errorf("delete user snapshots: %w", err)
 	}
 
-	if _, err := eventStore.Append(ctx, tx, store.Exact(currentStreamVersion), []store.Event{deleteEvent}); err != nil {
-		return fmt.Errorf("append delete event: %w", err)
-	}
-
-	return tx.Commit(ctx)
+	return nil
 }
 ```
 
-After `DestroyKeys` runs:
+Attach `UserErasureProjection` (and `UserDirectoryProjection`, which scrubs `email_ciphertext`, `full_name_ciphertext`, `key_version`, and `email_bidx = NULL`) to `cqrspostgres.EventRepositoryConfig.Projections` (or `SnapshotAdapterConfig.EventRepository.Projections`), then invalidate the DEK cache **strictly after** the command commits:
+
+```go
+if err := cmdBus.Dispatch(ctx, DeleteUser{UserID: userID}); err != nil {
+	return err
+}
+// Post-commit only: never invalidate solely before commit while tx could roll back.
+cachingKeyring.Invalidate()
+```
+
+After `DestroyKeys`, `snapshotStore.Delete`, and post-commit `cachingKeyring.Invalidate()` run:
 - The DEK row is hard-deleted from PostgreSQL (`DELETE`, not a soft revocation).
-- If you use `kek.CachingKeyring`, call `cachedKeyring.Invalidate()` so any cached copy of the DEK is scrubbed immediately.
-- Any subsequent attempt to call `store.GetActiveKey` or `store.GetKey` returns `encryption.ErrKeyNotFound`.
-- Full stream replays encountering past PII payloads cannot decrypt them, ensuring personal data is unrecoverable.
+- Every cached snapshot row for the stream is gone across all `schema_version` values, and no DEK remains in `CachingKeyring` (configure `kek.CacheConfig.TTL` within your erasure SLA so sibling replicas also evict promptly).
+- Any subsequent attempt to call `store.GetActiveKey` or `store.GetKey` returns `encryption.ErrKeyNotFound`, and `@encrypt(erasable)` codecs redact the missing fields cleanly during stream replay.
 
 :::caution
-Revocation (`store.RevokeKeys`) is insufficient for GDPR compliance because revoked keys remain stored in the database for historical audit decryption. Complete erasure requires `store.DestroyKeys`.
+Revocation (`store.RevokeKeys`) is insufficient for GDPR compliance because revoked keys remain stored in the database for historical audit decryption. Complete erasure requires `store.DestroyKeys`, `snapshot.Store.Delete`, read-model `*_bidx = NULL` scrubbing, and post-commit `CachingKeyring.Invalidate()`.
 :::
 
 ## Secret rotation and historical retention
@@ -1050,7 +1297,7 @@ func main() {
 ```
 
 Use deterministic blind indexes for:
-- Enforcing uniqueness constraints in database tables (e.g., `email_bidx TEXT UNIQUE`).
+- Enforcing uniqueness constraints in database tables using nullable `UNIQUE` columns (e.g., `email_bidx TEXT UNIQUE` or a partial index `WHERE email_bidx IS NOT NULL`)—canonicalizing inputs (such as `strings.TrimSpace` + `strings.ToLower`) before hashing and writing SQL `NULL` (never `HMAC("")`) on empty or redacted values.
 - Locating records by sensitive identifiers without storing plaintext.
 - Generating deterministic stream IDs from sensitive keys.
 

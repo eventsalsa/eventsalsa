@@ -8,7 +8,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 `eventsalsa.dev/cqrs` root modules remain completely free of database drivers and event stores. When you are ready to persist domain decisions, two optional submodules connect your pure command logic cleanly to storage:
 
 - **`eventsalsa.dev/cqrs/persistence`**: Database-agnostic `Decider[S, E]`, `StateRepository[S]`, `EventRepository[E]`, `Adapter[S, E]`, and `NewCommandHandler`—zero `pgx` or `store` dependencies.
-- **`eventsalsa.dev/cqrs/persistence/postgres`**: PostgreSQL-native transaction management (`pgx/v5`), `EventRepository` / `TxEventRepository` over [`eventsalsa.dev/store`](../../store/), `eventmap-gen` codec helpers, inline projections, and snapshotted adapters via [`eventsalsa.dev/snapshot`](../../snapshot/).
+- **`eventsalsa.dev/cqrs/persistence/postgres`**: PostgreSQL-native explicit transactions (`InTx`, `InReadTx`), `DBTX`-scoped batch `EventCodec[E]`, `EventRepository` (`Load` / `Append` and `LoadTx` / `AppendTx`) over [`eventsalsa.dev/store`](../../store/), `eventmap-gen` codec helpers, inline projections, and `NewSnapshotAdapter` via [`eventsalsa.dev/snapshot`](../../snapshot/).
 
 You do not have to use these submodules to adopt `eventsalsa.dev/cqrs`—plain `command.Func` and `query.Func` handlers work directly against SQL or `store`. Reach for `cqrs/persistence` when you want uniform optimistic concurrency handling, pure functional `Initial` / `Evolve` / `Decide` logic, and zero per-command repository boilerplate.
 
@@ -17,7 +17,7 @@ You do not have to use these submodules to adopt `eventsalsa.dev/cqrs`—plain `
 | Module | Role |
 | --- | --- |
 | `eventsalsa.dev/cqrs/persistence` | Pure `Decider[S, E]`, `StateRepository[S]`, `EventRepository[E]`, `Adapter[S, E]`, and `NewCommandHandler` |
-| `eventsalsa.dev/cqrs/persistence/postgres` | Narrow & wide `pgx.Tx` ownership, `eventsalsa.dev/store` adapters, inline projections, `IsConcurrencyConflict`, and snapshot adapters |
+| `eventsalsa.dev/cqrs/persistence/postgres` | Explicit `pgx.Tx` (`InTx` / `InReadTx` + `LoadTx` / `AppendTx`), batch `DBTX` `EventCodec[E]`, `eventsalsa.dev/store` adapters, inline projections, `IsConcurrencyConflict`, and `NewSnapshotAdapter` |
 
 ## Installation
 
@@ -96,18 +96,38 @@ placeHandler := persistence.MustNewCommandHandler(
   </TabItem>
 </Tabs>
 
-When appending through `postgres.NewEventRepository`, unset metadata fields (`EventID`, `CreatedAt`) and `cqrs.Observability` identifiers (`TraceID`, `CausationID = CommandID` from context) are stamped onto outbound `store.Event`s automatically. You can also wrap custom persistence flows into `persistence.NewAdapter(fn)`.
+When appending through `postgres.EventRepository`, unset metadata fields (`EventID`, `CreatedAt`) and `cqrs.Observability` identifiers (`TraceID`, `CausationID = CommandID` from context) are stamped onto outbound `store.Event`s automatically. You can also wrap custom persistence flows into `persistence.NewAdapter(fn)`.
+
+### Batch-native `EventCodec[E]` with explicit `DBTX`
+
+`EventCodec[E]` translates batches of domain events with an explicit `DBTX` executor (`Exec`, `Query`, `QueryRow`—satisfied by `pgx.Tx` and `*pgxpool.Pool`) instead of smuggling database handles through `context.Context`:
+
+```go
+type DBTX interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type EventCodec[E any] interface {
+	Encode(ctx context.Context, db DBTX, streamType, streamID string, events []E) ([]store.Event, error)
+	Decode(ctx context.Context, db DBTX, events []store.PersistedEvent) ([]E, error)
+}
+```
+
+- **`postgres.NewEventMapCodec(marshal, unmarshal)`**: Adapts standard `eventmap-gen` functions (`MarshalEvent`, `FromESEventAs[E]`) into a batch `EventCodec[E]` with zero boilerplate.
+- **`postgres.FuncEventCodec[E]`**: Accepts batch `EncodeFunc` and `DecodeFunc` closures receiving `(ctx, db DBTX, ...)` directly. Because `EventRepository.Append` and `NewSnapshotAdapter` run `Encode` **inside `InTx`** (passing the write `pgx.Tx`) and `Load` runs `Decode` inside `InReadTx` (passing the read `pgx.Tx`), codecs that touch auxiliary PostgreSQL tables (such as [`eventsalsa.dev/encryption`](../../encryption/) keystores with stack-scoped `SessionCache`s) share the exact transaction with zero `context.Context` lookups.
 
 ## Transaction boundaries in PostgreSQL
 
-`cqrs/persistence/postgres` enforces **explicit transaction ownership with zero silent inheritance**. Every transaction starter (`InReadTx`, `InTx`, `NewTxMiddleware`, `MustTxMiddleware`, `NewQueryTxMiddleware`, `MustQueryTxMiddleware`, and `AdoptTx`) is strictly **non-reentrant** and fails immediately with `postgres.ErrTxAlreadyActive` if `context.Context` already carries an active `pgx.Tx`.
+`cqrs/persistence/postgres` keeps **database transactions explicit in Go parameters**—it never stores or reads `pgx.Tx` from `context.Context`.
 
 <Tabs>
   <TabItem label="Narrow transactions (default)">
 `postgres.NewEventRepository` manages its own short transactions automatically:
 
-1. `Load` runs inside a brief `pgx.ReadOnly` transaction (`InReadTx`) and releases the connection **before** `Decide` runs.
-2. `Append` and inline projections run inside a brief read-write transaction (`InTx`) checked by `expectedVersion`.
+1. `Load` runs inside a brief `pgx.ReadOnly` transaction (`InReadTx`), batch-decoding events on `tx` and releasing the connection **before** `Decide` runs.
+2. `Append` runs `EventCodec.Encode(ctx, tx, ...)` **inside** a brief read-write transaction (`InTx`) alongside `store.EventStore.Append` (checked by `expectedVersion`) and inline projections.
 
 ```go
 bus, err := command.NewBus(
@@ -120,7 +140,7 @@ bus, err := command.NewBus(
 	),
 )
 
-// No tx middleware mounted: NewEventRepository owns read/write transactions per step.
+// NewEventRepository owns short InReadTx / InTx transactions per step.
 repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 	DB:          pool,
 	EventStore:  es,
@@ -130,43 +150,50 @@ repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 })
 ```
   </TabItem>
-  <TabItem label="Wide transactions (by composition)">
-When one command must atomically update multiple streams or mix application SQL tables with event appends inside a single ACID unit of work, mount `postgres.MustTxMiddleware(pool)` on `command.Bus` and pair it with `postgres.NewTxEventRepository` (which reads `RequireTx(ctx)` and fails with `ErrMissingTx` if no outer transaction is active):
+  <TabItem label="Explicit InTx + LoadTx / AppendTx">
+In the rare case where one command must atomically combine a stream append with auxiliary SQL writes (or read multiple tables in a single snapshot), open an explicit transaction with `postgres.InTx` / `postgres.InReadTx` and pass `tx` directly to `repo.LoadTx` / `repo.AppendTx` inside `persistence.NewAdapter`:
 
 ```go
-bus, err := command.NewBus(
-	command.WithMiddleware(
-		command.ObservabilityMiddleware(),
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			RetryIf:     postgres.IsConcurrencyConflict,
-		}),
-		postgres.MustTxMiddleware(pool),
-	),
-)
+orders := persistence.NewAdapter(func(ctx context.Context, id string, decide func(domain.Order) ([]any, error)) error {
+	return postgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+		history, version, err := repo.LoadTx(txCtx, tx, id)
+		if err != nil {
+			return err
+		}
 
-repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]{
-	EventStore:  es,
-	StreamType:  "Order",
-	Codec:       codec,
-	Projections: []postgres.Projection{&OrderOverviewProjection{}},
+		state := domain.InitialOrder(id)
+		for _, ev := range history {
+			state = domain.EvolveOrder(state, ev)
+		}
+
+		emitted, err := decide(state)
+		if err != nil || len(emitted) == 0 {
+			return err
+		}
+
+		if err := repo.AppendTx(txCtx, tx, id, version, emitted); err != nil {
+			return err
+		}
+
+		_, err = tx.Exec(txCtx, `UPDATE order_counters SET total = total + 1 WHERE order_id = $1`, id)
+		return err
+	})
 })
 ```
   </TabItem>
 </Tabs>
 
-For read queries and custom `StateRepository` implementations:
+For read queries and standalone `StateRepository[S]` adapters:
 
-- **`postgres.InReadTx` / `postgres.InTx`**: Wrap narrow SQL reads and writes inside standalone `StateRepository` adapters (`WithTxOptions` and `WithRollbackTimeout` customize transaction options and detached-context rollback budgets, defaulting to `5s`).
-- **`postgres.NewQueryTxMiddleware` / `postgres.MustQueryTxMiddleware`**: Wraps `query.Bus` handlers in `pgx.ReadOnly` transactions via `AdoptTx` so multiple reads observe a single consistent snapshot.
-- **`LoadTx` / `AppendTx` and `AdoptTx`**: Integrate with caller-started `pgx.Tx` transactions directly when orchestrating custom transactions outside `command.Bus` middleware.
+- **`postgres.InReadTx` / `postgres.InTx`**: Wrap narrow SQL reads (`pgx.ReadOnly`) and writes inside standalone `StateRepository` adapters and `query.Handler`s (`WithTxOptions` and `WithRollbackTimeout` customize transaction options and detached-context rollback budgets, defaulting to `5s`).
+- **`LoadTx` / `AppendTx`**: Accept a caller-managed `pgx.Tx` directly inside explicit `InTx` or `pgx.BeginFunc` workflows without touching `context.Context`.
 
 ## Optimistic concurrency and retries
 
 Whenever an append or `StateRepository.Save` detects a concurrent modification:
 
 - `postgres` wraps store conflicts cleanly so **`postgres.IsConcurrencyConflict(err)`** matches both `persistence.ErrConcurrencyConflict` and `store.ErrOptimisticConcurrency`.
-- Mount `command.RetryMiddleware` **outside** `postgres.MustTxMiddleware` (when using wide transactions) and **inside** `command.ObservabilityMiddleware` so retries share one `CommandID` while each retry starts on a fresh rolled-back transaction.
+- Mount `command.RetryMiddleware` **inside** `command.ObservabilityMiddleware` so retries share one `CommandID` while each retry opens a fresh `InTx` transaction after the previous attempt rolled back.
 
 ## Inline projections inside the append transaction
 
@@ -224,11 +251,7 @@ func (*OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, pe store.
 
 #### 2. Wire it into your repository config (`Projections` / `BatchProjections`)
 
-Attach the projection directly to the `Projections` slice (or `BatchProjections` for batch handlers implementing `Handle(ctx, tx, []store.PersistedEvent) error`) when constructing your repository—the transaction mode decides which `tx` is handed to `Handle`:
-
-<Tabs>
-  <TabItem label="Narrow transaction (NewEventRepository)">
-Pass `Projections` to `postgres.EventRepositoryConfig` (also used inside `SnapshotAdapterConfig.EventRepository`). `EventRepository.Append` starts a short `InTx`, appends the events, calls `projection.Handle(txCtx, tx, pe)` for each persisted event using that same `tx`, and commits both together:
+Attach the projection directly to the `Projections` slice (or `BatchProjections` for batch handlers implementing `Handle(ctx, tx, []store.PersistedEvent) error`) inside `postgres.EventRepositoryConfig` (also reused inside `SnapshotAdapterConfig.EventRepository`). Both `EventRepository.Append` and `EventRepository.AppendTx` run `BatchProjections` first and then per-event `Projections` inside the active `pgx.Tx` right after `eventStore.Append` succeeds, before `tx.Commit`:
 
 ```go
 repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
@@ -241,35 +264,8 @@ repo, err := postgres.NewEventRepository(postgres.EventRepositoryConfig[any]{
 	},
 })
 ```
-  </TabItem>
-  <TabItem label="Wide transaction (TxEventRepository)">
-Pass `Projections` to `postgres.TxEventRepositoryConfig` (also used inside `TxSnapshotAdapterConfig.TxEventRepository`) and mount `postgres.MustTxMiddleware(pool)` on `command.Bus`. `TxEventRepository.Append` retrieves the active transaction via `RequireTx(ctx)`, appends the events, and calls `projection.Handle(ctx, tx, pe)` inside that shared outer transaction:
 
-```go
-bus, err := command.NewBus(
-	command.WithMiddleware(
-		command.ObservabilityMiddleware(),
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			RetryIf:     postgres.IsConcurrencyConflict,
-		}),
-		postgres.MustTxMiddleware(pool),
-	),
-)
-
-repo, err := postgres.NewTxEventRepository(postgres.TxEventRepositoryConfig[any]{
-	EventStore: es,
-	StreamType: "Order",
-	Codec:      codec,
-	Projections: []postgres.Projection{
-		&OrderOverviewProjection{},
-	},
-})
-```
-  </TabItem>
-</Tabs>
-
-When both slices are set, `BatchProjections` execute first per appended batch followed by per-event `Projections`. Use `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc` for inline closures, and add `Name() string` plus monotonic `version` guards if you may later move the same struct to an async `consumer.Registry`.
+Use `postgres.ProjectionFunc` / `postgres.BatchProjectionFunc` for inline closures, and add `Name() string` plus monotonic `version` guards if you may later move the same struct to an async `consumer.Registry`.
 
 ### Bridging settled events back into follow-up commands
 
@@ -291,7 +287,7 @@ If your `consumer.Reactor` relays committed events onto a **Watermill** topic fo
 
 ## Stream snapshots (`eventsalsa.dev/snapshot`)
 
-For high-volume streams, **`postgres.NewSnapshotAdapter`** (narrow transactions) and **`postgres.NewTxSnapshotAdapter`** (wide transactions via `RequireTx`) compose [`eventsalsa.dev/snapshot`](../../snapshot/) directly behind a standard `persistence.Adapter[S, E]`:
+For high-volume streams, **`postgres.NewSnapshotAdapter`** composes [`eventsalsa.dev/snapshot`](../../snapshot/) directly behind a standard `persistence.Adapter[S, E]`, constructing the `snapshot.Repository[S]` once with `ApplyBatch` (calling `EventCodec.Decode(ctx, tx, events)` in a single batch inside `InReadTx`):
 
 ```go
 orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
@@ -319,8 +315,9 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 
 Two important execution guarantees come built in:
 
-- **Lazy post-append state folding:** Newly emitted events are folded via `Decider.Evolve` only when `SnapshotConfig.Policy` triggers a save (after `Append` and inline projections succeed inside the write transaction, before commit).
+- **Lazy post-append encoding and state folding:** Inside `InTx`, `NewSnapshotAdapter` runs `EventCodec.Encode(ctx, tx, ...)` on `tx`, appends events, executes inline projections, and folds newly emitted events via `Decider.Evolve` only when `SnapshotConfig.Policy` triggers a `Save` (skipping redundant stream existence queries via `SkipStreamVerification: true`).
 - **Savepoint isolation by default (`FailOnSnapshotSaveError: false`):** Snapshot writes run inside a PostgreSQL savepoint (`tx.Begin`). Transient snapshot or KMS errors invoke `OnSnapshotSaveError` without rolling back valid domain events; set `FailOnSnapshotSaveError: true` if snapshot writes must roll back atomically with the event append.
+- **Optional single-transaction mode (`SingleTx: true`):** When strict serializable read-then-write isolation is needed across load and save, set `SingleTx: true` on `SnapshotAdapterConfig` to run `Load`, `Decide`, `Append`, and conditional `Save` inside one `InTx` write transaction.
 
 See the [Snapshot](../../snapshot/) component docs for migration setup, compression/encryption `PayloadTransformer`s, and rolling schema `Upcasters`.
 

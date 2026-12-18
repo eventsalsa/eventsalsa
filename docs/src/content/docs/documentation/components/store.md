@@ -289,6 +289,16 @@ Version events from day one.
 Even if your first release only has `v1`, the explicit directory makes the intent obvious and keeps future schema evolution boring instead of dramatic.
 :::
 
+### Custom field codecs (`-custom`)
+
+When specific event fields need custom wire encoding—such as field-level envelope encryption via [`eventsalsa.dev/encryption`](../encryption/)—pass one comma-separated `-custom` flag listing `Event.Field` (matches every version declaring `Field`) or `Event.vN.Field` (pins a single version):
+
+```go
+//go:generate go tool eventmap-gen -input ../../../domain/user/events -output . -package persistence -custom UserRegistered.Email,UserRegistered.v1.Secret
+```
+
+Pass all specs in a single comma-separated `-custom` flag because Go's `flag` parser overwrites repeated flags. With `-custom` set, `eventmap-gen` preserves uncustomized fields verbatim on internal wire DTOs, swaps customized fields to `json.RawMessage`, and generates `FieldCodec[D, E, V]`, `CustomCodecs[D]`, `NewCodec[D]`, `(*Codec[D]).Encode`, `(*Codec[D]).Decode`, and `DecodeAs[T, D]`. Plain helpers (`MarshalEvent`, `ToESEvents`, `FromESEvent`, `FromESEvents`, `FromESEventAs`, `To<Event>V<N>`, `From<Event>V<N>`) fail closed on customized events while continuing to work unchanged for uncustomized events. See [`eventsalsa check-events` (`EVENT006`)](../kit/#event-schema-verification-eventsalsa-check-events) for spec parity verification.
+
 ### Breaking-change linting (`eventsalsa check-events`)
 
 Once a `v1` or `vN` domain event struct has been committed and mapped with `eventmap-gen`, mutating its JSON wire keys or field types can break replay of persisted historical events. [`eventsalsa check-events`](../kit/#event-schema-verification-eventsalsa-check-events) uses `eventmap-gen`'s exact directory versioning rules (`events/v<N>/*.go` -> `vN`, flat `events/*.go` -> `v1`) to catch breaking changes before they reach production:
