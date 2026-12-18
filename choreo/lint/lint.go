@@ -13,7 +13,7 @@ type Config struct {
 	BaseWorkspace *spec.Workspace
 }
 
-// Analyze inspects ws and returns sorted semantic diagnostics (CHOREO002–CHOREO104).
+// Analyze inspects ws and returns sorted semantic diagnostics (CHOREO002–CHOREO105).
 func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 	if ws == nil {
 		return nil
@@ -294,11 +294,15 @@ func (a *analyzer) checkReferencesAndCoupling() {
 }
 
 func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
+	for _, ct := range mc.Contracts {
+		a.checkFieldEncryptionRefs(bc, "contract", ct.ID, ct.Fields)
+	}
 	for _, ev := range mc.Events {
 		if ev.Aggregate.Name != "" && a.idx.aggs[bc][ev.Aggregate.Name] == nil {
 			a.addDiag("CHOREO003", spec.SeverityError, ev.Aggregate.Span,
 				"unknown aggregate %q on event %q in context %q", ev.Aggregate.Name, ev.Name, bc)
 		}
+		a.checkFieldEncryptionRefs(bc, "event", fmt.Sprintf("%s v%d", ev.Name, ev.Version), ev.Fields)
 	}
 	for _, pr := range mc.Projections {
 		a.checkProjectionRefs(bc, pr)
@@ -311,6 +315,44 @@ func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
 	}
 	for _, pol := range mc.Policies {
 		a.checkPolicyRefs(bc, pol)
+	}
+}
+
+func (a *analyzer) checkFieldEncryptionRefs(bc, ownerKind, ownerName string, fields []spec.FieldDecl) {
+	if len(fields) == 0 {
+		return
+	}
+	byName := make(map[string]*spec.FieldDecl, len(fields))
+	for i := range fields {
+		f := &fields[i]
+		if f.Name == "" {
+			continue
+		}
+		if _, exists := byName[f.Name]; !exists {
+			byName[f.Name] = f
+		}
+	}
+	for i := range fields {
+		f := &fields[i]
+		if f.Encrypt == nil || f.Encrypt.ByField == "" {
+			continue
+		}
+		sp := f.Encrypt.ByFieldSpan
+		if sp.Start.Line == 0 {
+			sp = f.Span
+		}
+		target := byName[f.Encrypt.ByField]
+		if target == nil {
+			a.addDiag("CHOREO003", spec.SeverityError, sp,
+				"unknown @encrypt scope field %q on field %q of %s %q in context %q (must exist in the same fields block)",
+				f.Encrypt.ByField, f.Name, ownerKind, ownerName, bc)
+			continue
+		}
+		if target.Encrypt != nil {
+			a.addDiag("CHOREO003", spec.SeverityError, sp,
+				"@encrypt scope field %q on field %q of %s %q in context %q cannot itself be @encrypt",
+				f.Encrypt.ByField, f.Name, ownerKind, ownerName, bc)
+		}
 	}
 }
 
@@ -627,11 +669,19 @@ func equalFields(a, b []spec.FieldDecl) bool {
 		if a[i].Name != b[i].Name ||
 			a[i].Type != b[i].Type ||
 			a[i].Optional != b[i].Optional ||
-			a[i].Nullable != b[i].Nullable {
+			a[i].Nullable != b[i].Nullable ||
+			!equalEncryptSpec(a[i].Encrypt, b[i].Encrypt) {
 			return false
 		}
 	}
 	return true
+}
+
+func equalEncryptSpec(a, b *spec.EncryptSpec) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Lifecycle == b.Lifecycle && a.ByField == b.ByField
 }
 
 func (a *analyzer) checkCausalCycles() {
@@ -753,6 +803,18 @@ func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
 		if !ct.Deprecated && !a.idx.published[ct.ID] {
 			a.addDiag("CHOREO102", spec.SeverityWarning, ct.NameSpan,
 				"contract %q is declared in context %q but never published", ct.ID, bc)
+		}
+		for i := range ct.Fields {
+			f := &ct.Fields[i]
+			if f.Encrypt != nil && f.Encrypt.Lifecycle == spec.EncryptErasable {
+				sp := f.Encrypt.Span
+				if sp.Start.Line == 0 {
+					sp = f.Span
+				}
+				a.addDiag("CHOREO105", spec.SeverityWarning, sp,
+					"contract %q field %q uses @encrypt(erasable): integration contracts cross bounded-context boundaries with stateless in-transit DEKs; prefer data minimization or explicit cross-context erasure coordination",
+					ct.ID, f.Name)
+			}
 		}
 	}
 	for _, pol := range mc.Policies {

@@ -449,3 +449,70 @@ func TestCLI_AllSubcommandsSupportHelpFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestCLI_EncryptSpecFmtAndLint(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	baseDir := filepath.Join(tmp, "base")
+	headDir := filepath.Join(tmp, "head")
+	for _, dir := range []string{baseDir, headDir} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	baseSrc := `context accounts {
+  contract accounts.integration.account_created.v1 {
+    fields {
+      account_id: uuid
+      api_token: string @encrypt(rotatable, by: account_id)
+    }
+  }
+
+  event AccountCreated v1 frozen {
+    fields {
+      account_id: uuid
+      email: string @encrypt(erasable, by: account_id)
+    }
+  }
+
+  command CreateAccount public {
+    emits AccountCreated
+  }
+
+  on AccountCreated {
+    publishes accounts.integration.account_created.v1
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(baseDir, "accounts.choreo"), []byte(baseSrc), 0o600); err != nil {
+		t.Fatalf("write base spec: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"fmt", "-check", baseDir}, &out); err != nil {
+		t.Fatalf("fmt -check clean @encrypt spec: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"lint", "-strict", "-base", baseDir, baseDir}, &out); err != nil {
+		t.Fatalf("lint -strict clean @encrypt spec: %v\n%s", err, out.String())
+	}
+
+	// Contract with @encrypt(erasable) passes non-strict lint (CHOREO105 warning) and fails -strict.
+	warnSrc := strings.Replace(baseSrc, "api_token: string @encrypt(rotatable, by: account_id)", "email: string @encrypt(erasable, by: account_id)", 1)
+	if err := os.WriteFile(filepath.Join(headDir, "accounts.choreo"), []byte(warnSrc), 0o600); err != nil {
+		t.Fatalf("write head spec: %v", err)
+	}
+	out.Reset()
+	if err := run([]string{"lint", headDir}, &out); err != nil {
+		t.Fatalf("expected non-strict lint to pass with CHOREO105 warning, got: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "CHOREO105") {
+		t.Fatalf("expected CHOREO105 warning in lint stdout:\n%s", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"lint", "-strict", headDir}, &out); err == nil {
+		t.Fatal("expected lint -strict to fail on CHOREO105 warning")
+	}
+}

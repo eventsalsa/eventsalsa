@@ -177,8 +177,28 @@ type ProjectionDecl struct {
 	ExplicitOperation bool
 }
 
-// FieldDecl declares a typed schema field with optional nullability traits.
+// EncryptLifecycle classifies how an @encrypt field's Data Encryption Key (DEK) is managed.
+type EncryptLifecycle string
+
+const (
+	// EncryptErasable marks personal data protected with a non-rotatable subject-scoped DEK erased via DestroyKeys.
+	EncryptErasable EncryptLifecycle = "erasable"
+	// EncryptRotatable marks operational secrets or credentials protected with a rotatable DEK via RotateKey/RewrapKeys.
+	EncryptRotatable EncryptLifecycle = "rotatable"
+)
+
+// EncryptSpec captures an @encrypt(erasable|rotatable [, by: <field>]) field attribute.
+type EncryptSpec struct {
+	Lifecycle     EncryptLifecycle
+	ByField       string
+	Span          Span
+	LifecycleSpan Span
+	ByFieldSpan   Span
+}
+
+// FieldDecl declares a typed schema field with optional encryption and nullability traits.
 type FieldDecl struct {
+	Encrypt  *EncryptSpec
 	Name     string
 	Type     string
 	NameSpan Span

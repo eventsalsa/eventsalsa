@@ -19,6 +19,8 @@ const (
 	tokRBrace
 	tokLBracket
 	tokRBracket
+	tokLParen
+	tokRParen
 	tokLAngle
 	tokRAngle
 	tokQuestion
@@ -199,41 +201,35 @@ func (l *lexer) nextToken() token {
 	return token{kind: tokIllegal, lexeme: string(bad), span: sp}
 }
 
+var singleCharTokens = map[byte]tokenKind{
+	'{': tokLBrace,
+	'}': tokRBrace,
+	'[': tokLBracket,
+	']': tokRBracket,
+	'(': tokLParen,
+	')': tokRParen,
+	'<': tokLAngle,
+	'>': tokRAngle,
+	'?': tokQuestion,
+	',': tokComma,
+	'.': tokDot,
+	':': tokColon,
+	';': tokSemi,
+	'@': tokAt,
+}
+
 func (l *lexer) scanSymbolOrPunct(start Position) (token, bool) {
-	var kind tokenKind
-	switch l.peek() {
-	case '{':
-		kind = tokLBrace
-	case '}':
-		kind = tokRBrace
-	case '[':
-		kind = tokLBracket
-	case ']':
-		kind = tokRBracket
-	case '<':
-		kind = tokLAngle
-	case '>':
-		kind = tokRAngle
-	case '?':
-		kind = tokQuestion
-	case ',':
-		kind = tokComma
-	case '.':
-		kind = tokDot
-	case ':':
-		kind = tokColon
-	case ';':
-		kind = tokSemi
-	case '@':
-		kind = tokAt
-	case '-':
-		if l.peekNext() == '>' {
-			l.advance()
-			l.advance()
-			return token{kind: tokArrow, lexeme: "->", span: Span{File: l.file, Start: start, End: l.pos()}}, true
-		}
+	r := l.peek()
+	if r == '-' && l.peekNext() == '>' {
+		l.advance()
+		l.advance()
+		return token{kind: tokArrow, lexeme: "->", span: Span{File: l.file, Start: start, End: l.pos()}}, true
+	}
+	if r <= 0 || r > 0x7f {
 		return token{}, false
-	default:
+	}
+	kind, ok := singleCharTokens[byte(r)]
+	if !ok {
 		return token{}, false
 	}
 	ch := l.advance()

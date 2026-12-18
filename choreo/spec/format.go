@@ -727,6 +727,9 @@ func (w *formatter) formatFields(indent string, fields []FieldDecl, endPos Posit
 		fd := &fields[i]
 		w.emitCommentsBeforePos(fd.Span.Start, innerIndent)
 		line := innerIndent + fd.Name + ": " + fd.Type
+		if fd.Encrypt != nil {
+			line += " " + formatEncryptAttr(fd.Encrypt)
+		}
 		if fd.Optional {
 			line += " @optional"
 		}
@@ -737,6 +740,13 @@ func (w *formatter) formatFields(indent string, fields []FieldDecl, endPos Posit
 	}
 	w.emitCommentsBeforePos(endPos, innerIndent)
 	w.line(indent + "}")
+}
+
+func formatEncryptAttr(enc *EncryptSpec) string {
+	if enc.ByField != "" {
+		return fmt.Sprintf("@encrypt(%s, by: %s)", enc.Lifecycle, enc.ByField)
+	}
+	return fmt.Sprintf("@encrypt(%s)", enc.Lifecycle)
 }
 
 func joinIdentRefs(refs []IdentRef) string {

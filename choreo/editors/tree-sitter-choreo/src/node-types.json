@@ -48,7 +48,32 @@
   {
     "type": "attribute",
     "named": true,
-    "fields": {}
+    "fields": {
+      "by": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "lifecycle": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "erasable",
+            "named": false
+          },
+          {
+            "type": "rotatable",
+            "named": false
+          }
+        ]
+      }
+    }
   },
   {
     "type": "command_declaration",
@@ -843,6 +868,14 @@
     }
   },
   {
+    "type": "(",
+    "named": false
+  },
+  {
+    "type": ")",
+    "named": false
+  },
+  {
     "type": ",",
     "named": false
   },
@@ -937,6 +970,14 @@
   },
   {
     "type": "emits",
+    "named": false
+  },
+  {
+    "type": "encrypt",
+    "named": false
+  },
+  {
+    "type": "erasable",
     "named": false
   },
   {
@@ -1037,6 +1078,10 @@
   },
   {
     "type": "rejects",
+    "named": false
+  },
+  {
+    "type": "rotatable",
     "named": false
   },
   {

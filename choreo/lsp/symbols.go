@@ -108,9 +108,15 @@ func (idx *symbolIndex) indexContext(mc *spec.MergedContext) {
 	}
 	for _, ct := range mc.Contracts {
 		idx.addDef("contract:"+ct.ID, "contract", ct.ID, formatContractHover(bc, ct), ct.NameSpan)
+		idx.indexFieldDefs("field:ct:"+ct.ID+":", "contract "+ct.ID, ct.Fields)
 	}
 	for _, ev := range mc.Events {
 		idx.addDef("event:"+bc+"."+ev.Name, "event", ev.Name, formatEventHover(bc, ev), ev.NameSpan)
+		idx.indexFieldDefs(
+			fmt.Sprintf("field:ev:%s.%s@v%d:", bc, ev.Name, ev.Version),
+			fmt.Sprintf("%s.%s v%d", bc, ev.Name, ev.Version),
+			ev.Fields,
+		)
 	}
 	for _, cmd := range mc.Commands {
 		idx.addDef("cmd:"+bc+"."+cmd.Name, "command", cmd.Name, formatCommandHover(bc, cmd), cmd.NameSpan)
@@ -122,6 +128,22 @@ func (idx *symbolIndex) indexContext(mc *spec.MergedContext) {
 	idx.indexContextReferences(mc)
 }
 
+func (idx *symbolIndex) indexFieldDefs(prefix, owner string, fields []spec.FieldDecl) {
+	for i := range fields {
+		f := &fields[i]
+		idx.addDef(prefix+f.Name, "field", f.Name, formatFieldHover(owner, f), f.NameSpan)
+	}
+}
+
+func (idx *symbolIndex) indexFieldEncryptRefs(prefix string, fields []spec.FieldDecl) {
+	for i := range fields {
+		f := &fields[i]
+		if f.Encrypt != nil && f.Encrypt.ByField != "" {
+			idx.addRef(prefix+f.Encrypt.ByField, f.Encrypt.ByFieldSpan)
+		}
+	}
+}
+
 func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 	bc := mc.Name
 	for _, pr := range mc.Projections {
@@ -129,11 +151,21 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 			idx.addRef("event:"+bc+"."+evRef.Name, evRef.Span)
 		}
 	}
+	for _, ct := range mc.Contracts {
+		idx.indexFieldEncryptRefs("field:ct:"+ct.ID+":", ct.Fields)
+	}
 	for _, ev := range mc.Events {
 		if ev.Aggregate.Name != "" {
 			idx.addRef("agg:"+bc+"."+ev.Aggregate.Name, ev.Aggregate.Span)
 		}
+		idx.indexFieldEncryptRefs(fmt.Sprintf("field:ev:%s.%s@v%d:", bc, ev.Name, ev.Version), ev.Fields)
 	}
+	idx.indexCommandReferences(bc, mc)
+	idx.indexReactionReferences(bc, mc)
+	idx.indexPolicyReferences(bc, mc)
+}
+
+func (idx *symbolIndex) indexCommandReferences(bc string, mc *spec.MergedContext) {
 	for _, cmd := range mc.Commands {
 		if cmd.Aggregate.Name != "" {
 			idx.addRef("agg:"+bc+"."+cmd.Aggregate.Name, cmd.Aggregate.Span)
@@ -151,6 +183,9 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 			idx.addRef("event:"+bc+"."+em.Name, em.Span)
 		}
 	}
+}
+
+func (idx *symbolIndex) indexReactionReferences(bc string, mc *spec.MergedContext) {
 	for _, rx := range mc.Reactions {
 		idx.addRef("event:"+bc+"."+rx.Event.Name, rx.Event.Span)
 		for _, pr := range rx.Projects {
@@ -163,7 +198,6 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 			idx.addRef("policy:"+bc+"."+trig.Name, trig.Span)
 		}
 	}
-	idx.indexPolicyReferences(bc, mc)
 }
 
 func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext) {
@@ -449,6 +483,9 @@ func appendFieldsHover(b *strings.Builder, fields []spec.FieldDecl) {
 		f := &fields[i]
 		fmt.Fprintf(b, "\n  - `%s: %s`", f.Name, f.Type)
 		var traits []string
+		if f.Encrypt != nil {
+			traits = append(traits, formatEncryptTrait(f.Encrypt))
+		}
 		if f.Optional {
 			traits = append(traits, "@optional")
 		}
@@ -459,6 +496,92 @@ func appendFieldsHover(b *strings.Builder, fields []spec.FieldDecl) {
 			fmt.Fprintf(b, " (%s)", strings.Join(traits, " "))
 		}
 	}
+}
+
+func formatEncryptTrait(enc *spec.EncryptSpec) string {
+	if enc.ByField != "" {
+		return fmt.Sprintf("@encrypt(%s, by: %s)", enc.Lifecycle, enc.ByField)
+	}
+	return fmt.Sprintf("@encrypt(%s)", enc.Lifecycle)
+}
+
+func formatFieldHover(owner string, f *spec.FieldDecl) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**field** `%s: %s` (in `%s`)", f.Name, f.Type, owner)
+	if f.Encrypt != nil {
+		fmt.Fprintf(&b, "\n- Encryption: `%s`", formatEncryptTrait(f.Encrypt))
+		if f.Encrypt.Lifecycle == spec.EncryptErasable {
+			b.WriteString(" — GDPR crypto-shredding via `DestroyKeys` (non-rotatable DEK)")
+		} else {
+			b.WriteString(" — operational secret rotation via `RotateKey` / `RewrapKeys`")
+		}
+		if f.Encrypt.ByField != "" {
+			fmt.Fprintf(&b, "\n- Scope key field: `%s`", f.Encrypt.ByField)
+		}
+	}
+	if f.Optional {
+		b.WriteString("\n- `@optional`")
+	}
+	if f.Nullable {
+		b.WriteString("\n- `@nullable`")
+	}
+	return b.String()
+}
+
+func hoverEncryptAt(f *spec.File, line, col int) string {
+	if f == nil {
+		return ""
+	}
+	for _, ctx := range f.Contexts {
+		for _, ct := range ctx.Contracts {
+			if h := hoverEncryptInFields(ct.Fields, line, col); h != "" {
+				return h
+			}
+		}
+		for _, ev := range ctx.Events {
+			if h := hoverEncryptInFields(ev.Fields, line, col); h != "" {
+				return h
+			}
+		}
+	}
+	return ""
+}
+
+func hoverEncryptInFields(fields []spec.FieldDecl, line, col int) string {
+	for i := range fields {
+		fd := &fields[i]
+		if fd.Encrypt == nil || !fd.Encrypt.Span.Contains(line, col) {
+			continue
+		}
+		if fd.Encrypt.LifecycleSpan.Contains(line, col) {
+			return formatEncryptLifecycleHover(fd.Encrypt.Lifecycle)
+		}
+		return formatEncryptAttrHover(fd)
+	}
+	return ""
+}
+
+func formatEncryptLifecycleHover(lc spec.EncryptLifecycle) string {
+	if lc == spec.EncryptErasable {
+		return "**erasable** (`@encrypt(erasable)`)\n\n" +
+			"Personal data protected with a non-rotatable, subject-scoped DEK erased via `Store.DestroyKeys` (GDPR crypto-shredding)."
+	}
+	return "**rotatable** (`@encrypt(rotatable)`)\n\n" +
+		"Operational credentials or secrets protected with a rotatable DEK managed via `Store.RotateKey` and `RewrapKeys`."
+}
+
+func formatEncryptAttrHover(fd *spec.FieldDecl) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "`%s` on field `%s: %s`\n\n", formatEncryptTrait(fd.Encrypt), fd.Name, fd.Type)
+	if fd.Encrypt.Lifecycle == spec.EncryptErasable {
+		b.WriteString("Lifecycle: `erasable` — GDPR crypto-shredding via `Store.DestroyKeys` (non-rotatable DEK).")
+	} else {
+		b.WriteString("Lifecycle: `rotatable` — operational secret rotation via `Store.RotateKey` / `RewrapKeys`.")
+	}
+	if fd.Encrypt.ByField != "" {
+		fmt.Fprintf(&b, "\n- DEK scope key: `%s` (sibling field in same `fields` block)", fd.Encrypt.ByField)
+	}
+	return b.String()
 }
 
 func formatCommandHover(bc string, cmd *spec.CommandDecl) string {

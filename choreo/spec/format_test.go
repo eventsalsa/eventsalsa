@@ -414,4 +414,36 @@ context blocks_with_comments {
 			t.Fatalf("multi-dispatch policy mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 		}
 	})
+
+	t.Run("encrypt_attributes_formatted_canonically_with_comments", func(t *testing.T) {
+		t.Parallel()
+		src := `context accounts {
+  event AccountCreated v1 frozen {
+    fields {
+      // unencrypted key
+      account_id: uuid
+      /* erasable email */
+      email: string @optional @encrypt( erasable , by : account_id ) @nullable
+      secret: string @nullable @encrypt(rotatable)
+    }
+  }
+}
+`
+		got := assertFormatIdempotent(t, "encrypt_comments.choreo", src)
+		want := `context accounts {
+  event AccountCreated v1 frozen {
+    fields {
+      // unencrypted key
+      account_id: uuid
+      /* erasable email */
+      email: string @encrypt(erasable, by: account_id) @optional @nullable
+      secret: string @encrypt(rotatable) @nullable
+    }
+  }
+}
+`
+		if got != want {
+			t.Fatalf("formatted encrypt fields mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+		}
+	})
 }

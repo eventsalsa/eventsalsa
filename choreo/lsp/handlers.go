@@ -179,7 +179,7 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) 
 				Save:      true,
 			},
 			CompletionProvider: &CompletionOptions{
-				TriggerCharacters: []string{".", " ", "@"},
+				TriggerCharacters: []string{".", " ", "@", "(", ":"},
 			},
 			SemanticTokensProvider:     defaultSemanticTokensOptions(),
 			HoverProvider:              true,
@@ -249,16 +249,23 @@ func (s *Server) handleHover(params json.RawMessage) (any, *ResponseError) {
 		return nil, nil
 	}
 	line, col, _ := PositionToSpec(dc.src, p.Position)
-	ent := dc.idx.lookupAt(dc.path, line, col)
-	if ent == nil || ent.hover == "" {
-		return nil, nil
+	if ent := dc.idx.lookupAt(dc.path, line, col); ent != nil && ent.hover != "" {
+		return &Hover{
+			Contents: MarkupContent{
+				Kind:  "markdown",
+				Value: ent.hover,
+			},
+		}, nil
 	}
-	return &Hover{
-		Contents: MarkupContent{
-			Kind:  "markdown",
-			Value: ent.hover,
-		},
-	}, nil
+	if hover := hoverEncryptAt(dc.fileAST, line, col); hover != "" {
+		return &Hover{
+			Contents: MarkupContent{
+				Kind:  "markdown",
+				Value: hover,
+			},
+		}, nil
+	}
+	return nil, nil
 }
 
 func (s *Server) handleDocumentSymbol(params json.RawMessage) (any, *ResponseError) {
@@ -312,11 +319,18 @@ func (s *Server) handleCompletion(params json.RawMessage) (any, *ResponseError) 
 	if err != nil {
 		return nil, &ResponseError{Code: -32602, Message: err.Error()}
 	}
-	prefix := strings.TrimSpace(linePrefixAt(dc.src, p.Position))
+	rawPrefix := linePrefixAt(dc.src, p.Position)
 	curLine1 := p.Position.Line + 1
-	curCtx, inScenario := activeScopeAtLine(dc.fileAST, curLine1)
-
-	items := completeForPrefix(prefix, dc.ws, curCtx, inScenario)
+	var items []CompletionItem
+	if encItems, ok := completeEncryptContext(rawPrefix, dc.fileAST, curLine1); ok {
+		items = encItems
+	} else if isFieldAttrPrefix(rawPrefix) {
+		items = fieldAttrCompletions()
+	} else {
+		prefix := strings.TrimSpace(rawPrefix)
+		curCtx, inScenario := activeScopeAtLine(dc.fileAST, curLine1)
+		items = completeForPrefix(prefix, dc.ws, curCtx, inScenario)
+	}
 	return CompletionList{
 		IsIncomplete: false,
 		Items:        items,
@@ -359,10 +373,7 @@ func activeScopeAtLine(f *spec.File, line1 int) (ctxName string, inScenario bool
 func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScenario bool) []CompletionItem {
 	switch {
 	case strings.HasSuffix(prefix, "@"):
-		return []CompletionItem{
-			{Label: "optional", Detail: "Optional event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
-			{Label: "nullable", Detail: "Nullable event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
-		}
+		return fieldAttrCompletions()
 	case hasLineKeyword(prefix, "publishes"), hasLineKeyword(prefix, "on contract"):
 		return completeContracts(ws)
 	case hasLineKeyword(prefix, "projects"):
@@ -382,6 +393,145 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 	default:
 		return defaultKeywordCompletions()
 	}
+}
+
+func fieldAttrCompletions() []CompletionItem {
+	return []CompletionItem{
+		{Label: "encrypt", Detail: "Envelope-encrypted field (@encrypt(erasable|rotatable [, by: <field>]))", Kind: compKindProperty},
+		{Label: "optional", Detail: "Optional event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
+		{Label: "nullable", Detail: "Nullable event field (Go pointer or omitempty/omitzero)", Kind: compKindProperty},
+	}
+}
+
+func isFieldAttrPrefix(rawPrefix string) bool {
+	at := strings.LastIndexByte(rawPrefix, '@')
+	if at < 0 {
+		return false
+	}
+	if at > 0 && rawPrefix[at-1] != ' ' && rawPrefix[at-1] != '\t' {
+		return false
+	}
+	rest := rawPrefix[at+1:]
+	for i := 0; i < len(rest); i++ {
+		if !isSemIdentStart(rune(rest[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+func completeEncryptContext(rawPrefix string, f *spec.File, line1 int) ([]CompletionItem, bool) {
+	idx := strings.LastIndex(rawPrefix, "@encrypt(")
+	if idx < 0 {
+		return nil, false
+	}
+	inside := rawPrefix[idx+len("@encrypt("):]
+	if strings.ContainsRune(inside, ')') {
+		return nil, false
+	}
+	commaIdx := strings.IndexByte(inside, ',')
+	if commaIdx < 0 {
+		return []CompletionItem{
+			{
+				Label:  "erasable",
+				Detail: "GDPR crypto-shredding via DestroyKeys (non-rotatable DEK)",
+				Kind:   compKindKeyword,
+			},
+			{
+				Label:  "rotatable",
+				Detail: "Operational secret rotation via RotateKey / RewrapKeys",
+				Kind:   compKindKeyword,
+			},
+		}, true
+	}
+	afterComma := inside[commaIdx+1:]
+	if !strings.ContainsRune(afterComma, ':') {
+		return []CompletionItem{
+			{
+				Label:      "by:",
+				Detail:     "Explicit DEK scope key field in this fields block",
+				InsertText: "by: ",
+				Kind:       compKindKeyword,
+			},
+		}, true
+	}
+	return completeScopeFieldsAtLine(f, line1, currentFieldNameFromPrefix(rawPrefix)), true
+}
+
+func currentFieldNameFromPrefix(rawPrefix string) string {
+	segment := rawPrefix
+	if semi := strings.LastIndexByte(segment, ';'); semi >= 0 {
+		segment = segment[semi+1:]
+	}
+	colon := strings.IndexByte(segment, ':')
+	if colon <= 0 {
+		return ""
+	}
+	parts := strings.Fields(segment[:colon])
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts[len(parts)-1]
+}
+
+func completeScopeFieldsAtLine(f *spec.File, line1 int, curField string) []CompletionItem {
+	fields := findFieldsBlockAtLine(f, line1)
+	if len(fields) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(fields))
+	var items []CompletionItem
+	for i := range fields {
+		fd := &fields[i]
+		if fd.Name == "" || fd.Name == curField || fd.Encrypt != nil || seen[fd.Name] {
+			continue
+		}
+		seen[fd.Name] = true
+		items = append(items, CompletionItem{
+			Label:  fd.Name,
+			Detail: "field (" + fd.Type + ")",
+			Kind:   compKindProperty,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items
+}
+
+func findFieldsBlockAtLine(f *spec.File, line1 int) []spec.FieldDecl {
+	if f == nil {
+		return nil
+	}
+	for _, ctx := range f.Contexts {
+		for _, ct := range ctx.Contracts {
+			if spanLineRangeContains(ct.FieldsSpan, ct.Span, line1, ct.Fields) {
+				return ct.Fields
+			}
+		}
+		for _, ev := range ctx.Events {
+			if spanLineRangeContains(ev.FieldsSpan, ev.Span, line1, ev.Fields) {
+				return ev.Fields
+			}
+		}
+	}
+	return nil
+}
+
+func spanLineRangeContains(fieldsSpan, ownerSpan spec.Span, line1 int, fields []spec.FieldDecl) bool {
+	if fieldsSpan.Start.Line > 0 {
+		endLine := fieldsSpan.End.Line
+		if endLine < fieldsSpan.Start.Line {
+			endLine = ownerSpan.End.Line
+		}
+		if line1 >= fieldsSpan.Start.Line && (endLine == 0 || line1 <= endLine) {
+			return true
+		}
+	}
+	for i := range fields {
+		if fields[i].Span.Start.Line == line1 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasLineKeyword(prefix, kw string) bool {

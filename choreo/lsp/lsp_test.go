@@ -1192,3 +1192,242 @@ scenario "webhook" {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_EncryptSemanticTokensCompletionsHoverNavAndFormatting(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "accounts.choreo")
+	src := `context accounts {
+  aggregate Account
+
+  contract accounts.integration.account_created.v1 {
+    fields {
+      account_id: uuid
+      tenant_id: string
+      api_token: string @optional @encrypt( rotatable , by : tenant_id )
+    }
+  }
+
+  event AccountCreated v1 frozen {
+    aggregate Account
+    fields {
+      /* 😀 */ erasable: string
+      customer_id: string
+      email: string @encrypt(erasable, by: customer_id) @optional
+      secret_ref: string @encrypt(rotatable, by: erasable)
+      masked: string @encrypt(erasable)
+    }
+  }
+
+  command CreateAccount public {
+    aggregate Account
+    emits AccountCreated
+  }
+
+  on AccountCreated {
+    publishes accounts.integration.account_created.v1
+  }
+}
+`
+	if err := os.WriteFile(specPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write %s: %v", specPath, err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	var initRes lsp.InitializeResult
+	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	legend := initRes.Capabilities.SemanticTokensProvider.Legend
+	client.notify("initialized", map[string]any{})
+	uri := lsp.URIForPath(specPath)
+
+	// 1. Semantic tokens for @encrypt, lifecycle tokens, by keyword, and by: <field> property.
+	tokResp := client.call(2, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+	})
+	var sem lsp.SemanticTokens
+	if err := json.Unmarshal(tokResp.Result, &sem); err != nil {
+		t.Fatalf("unmarshal tokens: %v", err)
+	}
+	toks := decodeSemTokens(src, legend, sem.Data)
+	hasTok := func(line int, text, tokType, wantMod string) bool {
+		for _, tk := range toks {
+			if tk.line == line && tk.text == text && tk.tokType == tokType &&
+				(wantMod == "" || slices.Contains(tk.mods, wantMod)) {
+				return true
+			}
+		}
+		return false
+	}
+	// Line 16: `      email: string @encrypt(erasable, by: customer_id) @optional`
+	if !hasTok(16, "@encrypt", "decorator", "modification") ||
+		!hasTok(16, "erasable", "enumMember", "") ||
+		!hasTok(16, "by", "keyword", "") ||
+		!hasTok(16, "customer_id", "property", "") ||
+		!hasTok(16, "@optional", "decorator", "") {
+		t.Fatalf("missing expected semantic tokens on line 16: %+v", toks)
+	}
+	// Line 17: `      secret_ref: string @encrypt(rotatable, by: erasable)` (target field named erasable -> property!)
+	if !hasTok(17, "rotatable", "enumMember", "") ||
+		!hasTok(17, "by", "keyword", "") ||
+		!hasTok(17, "erasable", "property", "") {
+		t.Fatalf("expected rotatable enumMember and erasable property on line 17: %+v", toks)
+	}
+
+	// 2. Event hover includes @encrypt traits; hover on @encrypt and lifecycle returns docs.
+	evHoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 11, Character: 10},
+	})
+	var evHover lsp.Hover
+	if err := json.Unmarshal(evHoverResp.Result, &evHover); err != nil {
+		t.Fatalf("unmarshal event hover: %v", err)
+	}
+	for _, want := range []string{"@encrypt(erasable, by: customer_id)", "@encrypt(rotatable, by: erasable)", "@encrypt(erasable)"} {
+		if !strings.Contains(evHover.Contents.Value, want) {
+			t.Fatalf("expected %q in event hover, got:\n%s", want, evHover.Contents.Value)
+		}
+	}
+
+	encHoverResp := client.call(4, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 16, Character: 21}, // on @encrypt
+	})
+	var encHover lsp.Hover
+	if err := json.Unmarshal(encHoverResp.Result, &encHover); err != nil {
+		t.Fatalf("unmarshal encrypt hover: %v", err)
+	}
+	if !strings.Contains(encHover.Contents.Value, "DestroyKeys") || !strings.Contains(encHover.Contents.Value, "customer_id") {
+		t.Fatalf("unexpected @encrypt hover: %+v", encHover)
+	}
+
+	lcHoverResp := client.call(5, "textDocument/hover", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 17, Character: 36}, // on rotatable
+	})
+	var lcHover lsp.Hover
+	if err := json.Unmarshal(lcHoverResp.Result, &lcHover); err != nil {
+		t.Fatalf("unmarshal lifecycle hover: %v", err)
+	}
+	if !strings.Contains(lcHover.Contents.Value, "rotatable") || !strings.Contains(lcHover.Contents.Value, "RotateKey") {
+		t.Fatalf("unexpected lifecycle hover: %+v", lcHover)
+	}
+
+	// 3. Go-to-definition and references on `by: customer_id` (line 16, col 43 -> line 15 `customer_id`).
+	defResp := client.call(6, "textDocument/definition", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 16, Character: 43},
+	})
+	var defs []lsp.Location
+	if err := json.Unmarshal(defResp.Result, &defs); err != nil {
+		t.Fatalf("unmarshal field definition: %v", err)
+	}
+	if len(defs) != 1 || defs[0].Range.Start.Line != 15 {
+		t.Fatalf("expected definition pointing to line 15 customer_id, got %+v", defs)
+	}
+
+	refResp := client.call(7, "textDocument/references", lsp.ReferenceParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     lsp.Position{Line: 15, Character: 8},
+		Context:      lsp.ReferenceContext{IncludeDeclaration: true},
+	})
+	var refs []lsp.Location
+	if err := json.Unmarshal(refResp.Result, &refs); err != nil {
+		t.Fatalf("unmarshal field references: %v", err)
+	}
+	if len(refs) != 2 {
+		t.Fatalf("expected 2 locations (def line 15 + ref line 16) for customer_id, got %+v", refs)
+	}
+
+	// 4. Formatting normalizes `@optional @encrypt( rotatable , by : tenant_id )` -> `@encrypt(rotatable, by: tenant_id) @optional`.
+	fmtResp := client.call(8, "textDocument/formatting", lsp.DocumentFormattingParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+	})
+	var edits []lsp.TextEdit
+	if err := json.Unmarshal(fmtResp.Result, &edits); err != nil {
+		t.Fatalf("unmarshal formatting: %v", err)
+	}
+	if len(edits) != 1 || !strings.Contains(edits[0].NewText, "api_token: string @encrypt(rotatable, by: tenant_id) @optional") {
+		t.Fatalf("expected canonical @encrypt formatting edit, got %+v", edits)
+	}
+
+	// 5. Completions for @, @encrypt(, @encrypt(erasable, , and @encrypt(erasable, by:
+	editAndComplete := func(id, version int, newText string, line, char int) []string {
+		t.Helper()
+		client.notify("textDocument/didChange", lsp.DidChangeTextDocumentParams{
+			TextDocument: lsp.VersionedTextDocumentIdentifier{URI: uri, Version: version},
+			ContentChanges: []lsp.TextDocumentContentChangeEvent{{
+				Text: newText,
+			}},
+		})
+		resp := client.call(id, "textDocument/completion", lsp.CompletionParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+			Position:     lsp.Position{Line: line, Character: char},
+		})
+		var cl lsp.CompletionList
+		if err := json.Unmarshal(resp.Result, &cl); err != nil {
+			t.Fatalf("unmarshal completion id=%d: %v", id, err)
+		}
+		labels := make([]string, 0, len(cl.Items))
+		for _, it := range cl.Items {
+			labels = append(labels, it.Label)
+		}
+		return labels
+	}
+
+	atSrc := strings.Replace(src, "masked: string @encrypt(erasable)", "masked: string @", 1)
+	atLabels := editAndComplete(9, 2, atSrc, 18, len("      masked: string @"))
+	for _, want := range []string{"encrypt", "optional", "nullable"} {
+		if !slices.Contains(atLabels, want) {
+			t.Fatalf("expected @%s completion, got %v", want, atLabels)
+		}
+	}
+
+	lcSrc := strings.Replace(src, "masked: string @encrypt(erasable)", "masked: string @encrypt(", 1)
+	lcLabels := editAndComplete(10, 3, lcSrc, 18, len("      masked: string @encrypt("))
+	for _, want := range []string{"erasable", "rotatable"} {
+		if !slices.Contains(lcLabels, want) {
+			t.Fatalf("expected %s lifecycle completion, got %v", want, lcLabels)
+		}
+	}
+
+	commaSrc := strings.Replace(src, "masked: string @encrypt(erasable)", "masked: string @encrypt(erasable, ", 1)
+	commaLabels := editAndComplete(11, 4, commaSrc, 18, len("      masked: string @encrypt(erasable, "))
+	if !slices.Contains(commaLabels, "by:") {
+		t.Fatalf("expected by: completion after comma (not actors), got %v", commaLabels)
+	}
+
+	bySrc := strings.Replace(src, "masked: string @encrypt(erasable)", "masked: string @encrypt(erasable, by: ", 1)
+	byLabels := editAndComplete(12, 5, bySrc, 18, len("      masked: string @encrypt(erasable, by: "))
+	if !slices.Contains(byLabels, "customer_id") || !slices.Contains(byLabels, "erasable") {
+		t.Fatalf("expected unencrypted sibling fields in by: completion, got %v", byLabels)
+	}
+	if slices.Contains(byLabels, "email") || slices.Contains(byLabels, "masked") || slices.Contains(byLabels, "secret_ref") {
+		t.Fatalf("did not expect self or already-encrypted fields in by: completion, got %v", byLabels)
+	}
+
+	_ = client.call(13, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
