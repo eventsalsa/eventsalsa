@@ -87,7 +87,7 @@ go-arch-lint check
 eventsalsa check-specs -dir .
 eventsalsa check-specs -dir . -level loose
 
-# Enforce domain event compatibility and .choreo spec parity (EVENT001-EVENT005)
+# Enforce domain event compatibility, .choreo spec parity, and encryption codec parity (EVENT001-EVENT006)
 eventsalsa check-events -dir .
 eventsalsa check-events -dir . -against main
 eventsalsa check-events -dir . -against main -discovery eventmap-gen
@@ -95,12 +95,41 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Core Base & Recommended Pack (`-packs` / `-addons`)
 
-Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. The unified core skill (`eventsalsa-ddd`) presents one opinionated **Tactical Definition -> Implementation Interpretation** blueprint covering the `specs/` bundle (`.choreo`, living `domain.md`, and optional `infra.md` overrides), pure `Decider` domains (`spectest`), CQRS pipelines, reactive policies/ACLs, and `choreo/trace` verification. Stack-specific runtime guides and the independent Oracle verification stage come from opt-in add-ons or `-packs recommended`:
+Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. The unified core skill (`eventsalsa-ddd`) presents one opinionated **Tactical Definition -> Implementation Interpretation** blueprint covering the `specs/` bundle (`.choreo`, living `domain.md`, and optional `infra.md` overrides), pure `Decider` domains (`spectest`), CQRS pipelines, reactive policies/ACLs, and `choreo/trace` verification. Stack-specific runtime guides and the independent Oracle verification stage come from 17 opt-in add-ons or `-packs recommended` (12 add-ons):
 
-- **Curated Pack (`-packs recommended`):** `consumer`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill`
-- **Individual Add-Ons (`-addons`):**
-  - **Recommended Workflow & Stack (`recommended`):** `spec-workflow`, `package-layout`, `postgres`, `event-sourcing`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
-  - **Standalone (outside `recommended`):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`
+- **Curated Pack (`-packs recommended`, 12):** `consumer`, `encryption`, `event-sourcing`, `github-ci`, `go-arch-lint`, `oracle`, `package-layout`, `postgres`, `proto-buf`, `spec-workflow`, `testcontainers`, `watermill`
+- **Individual Add-Ons (`-addons`, 17):**
+  - **Recommended Workflow & Stack (`recommended`, 12):** `spec-workflow`, `package-layout`, `postgres`, `event-sourcing`, `encryption`, `consumer`, `watermill`, `proto-buf`, `go-arch-lint`, `testcontainers`, `github-ci`, `oracle`
+  - **Standalone (outside `recommended`, 5):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`
+
+```text
+$ eventsalsa list
+Baseline: AGENTS.md, .agents/skills/ (always installed)
+Targets:  claude (optional compatibility symlinks)
+Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
+Skills (1):
+  - eventsalsa-ddd           Opinionated interpretation of Tactical Design (.choreo specs, domain.md, and optional infra.md) into Go domains (Decider, policies, spectest), CQRS buses, Event-Sourced or State-Based persistence, and choreo/trace verification.
+Packs (1, opt-in via -packs):
+  - recommended              Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, Encryption, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI) [consumer, encryption, event-sourcing, github-ci, go-arch-lint, oracle, package-layout, postgres, proto-buf, spec-workflow, testcontainers, watermill]
+Add-ons (17, opt-in via -addons):
+  - consumer                 Implement async read-model Projectors and reactive side-effect/policy Reactors reliably behind pg_snapshot_xmin with eventsalsa/consumer.
+  - encryption               Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
+  - event-sourcing           Model immutable event streams with eventsalsa/store, schema evolution (eventmap-gen), check-events, and snapshot adapters.
+  - fx                       Compose Eventsalsa composition root modules with Uber fx while keeping delivery endpoints separate and runtime bindings overridable in integration tests.
+  - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
+  - go-arch-lint             Configure .go-arch-lint.yml (v3) Clean Architecture and Bounded Context isolation across single-service or monorepo Go layouts.
+  - monorepo                 Structure monolith-first monorepos (specs/, services/backend/, contracts/, clients/, infra/, testing/) with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
+  - openapi-ogen             Build contract-first REST handlers via ogen delegating to CQRS command/query boundaries without domain/infra coupling.
+  - oracle                   Run independent verification passes (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, clean-room semantic fidelity, and whole-system infra.md drift audits) isolated from implementation builders.
+  - package-layout           Organize domain, infrastructure, delivery, and flat entrypoint-aligned integration test suites into cohesive single-responsibility Go files.
+  - postgres                 Configure PostgreSQL transactions, optimistic concurrency, inline projections, explicit DBTX batch EventCodec wiring, and PgBouncer compatibility across Event-Sourced and State-Based backends.
+  - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows.
+  - proto-buf                Wire Protobuf public contracts safely across commands, queries, HTTP/protojson, and Watermill integration events.
+  - spec-workflow            Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
+  - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications.
+  - testcontainers           Run real PostgreSQL integration tests with shared container lifecycles and sufficient pool headroom.
+  - watermill                Implement cross-context contracts, non-ES SQL outboxes, and broker-routed policies cleanly with Watermill.
+```
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)
 
@@ -116,6 +145,7 @@ Base rules establish Clean Architecture, bounded-context isolation, tactical CQR
 | `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible field type or `json:",string"` changes on existing `(module, StructName, vN)` fields |
 | `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs (new fields, `omitempty`/`omitzero` changes, field renames) in favor of `v(N+1)/<event>.go` + upcaster |
 | `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event` declarations (`-specs`, auto-detecting `.choreo` specs under `-dir`) against Go structs, wire fields, types, and optionality |
+| `EVENT006` | `encryption-codec-parity` | Verifies `@encrypt(erasable \| rotatable [, by: <field>])` fields on event-sourced contexts with `eventmap-gen` configured match `-custom` directives and generated `CustomCodecs` fields |
 
 ## Enforced `specs/` Bundle Rules (`eventsalsa check-specs`)
 

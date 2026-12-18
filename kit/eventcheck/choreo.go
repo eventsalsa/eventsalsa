@@ -28,12 +28,15 @@ type specEvent struct {
 }
 
 type specField struct {
-	name     string
-	baseType string
-	file     string
-	line     int
-	optional bool
-	isSlice  bool
+	name             string
+	baseType         string
+	file             string
+	encryptLifecycle string
+	encryptBy        string
+	line             int
+	optional         bool
+	isSlice          bool
+	encrypted        bool
 }
 
 func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation, error) {
@@ -201,7 +204,11 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 
 		goEvents := goByMod[goMod]
 		targetLoc := resolveTargetLoc(headSnap, goMod)
-		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents)...)
+		var emCfg *eventmapRootConfig
+		if headSnap != nil && headSnap.eventmapConfigs != nil {
+			emCfg = headSnap.eventmapConfigs[targetLoc]
+		}
+		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg)...)
 	}
 	return violations
 }
@@ -311,7 +318,7 @@ func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
 	return matched
 }
 
-func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo) []Violation {
+func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo, emCfg *eventmapRootConfig) []Violation {
 	type evVerKey struct {
 		name    string
 		version int
@@ -344,7 +351,7 @@ func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEven
 			continue
 		}
 		if len(se.fields) > 0 {
-			violations = append(violations, compareSpecFieldsToGo(bc, se, ge)...)
+			violations = append(violations, compareSpecFieldsToGo(bc, targetLoc, se, ge, emCfg)...)
 		}
 	}
 
@@ -368,7 +375,7 @@ func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEven
 	return violations
 }
 
-func compareSpecFieldsToGo(bc string, se *specEvent, ge *EventInfo) []Violation {
+func compareSpecFieldsToGo(bc, targetLoc string, se *specEvent, ge *EventInfo, emCfg *eventmapRootConfig) []Violation {
 	goByWire := make(map[string]FieldInfo, len(ge.Fields))
 	for _, gf := range ge.Fields {
 		goByWire[gf.WireKey] = gf
@@ -381,7 +388,8 @@ func compareSpecFieldsToGo(bc string, se *specEvent, ge *EventInfo) []Violation 
 	evLabel := formatEventName(bc, ge.Name, ge.Version)
 	var violations []Violation
 
-	for _, sf := range se.fields {
+	for i := range se.fields {
+		sf := &se.fields[i]
 		gf, exists := goByWire[sf.name]
 		if !exists {
 			violations = append(violations, Violation{
@@ -410,6 +418,11 @@ func compareSpecFieldsToGo(bc string, se *specEvent, ge *EventInfo) []Violation 
 				Message: fmt.Sprintf("field %q on %s mismatches .choreo spec (%s:%d): %s", sf.name, evLabel, sf.file, sf.line, reason),
 			})
 		}
+		if sf.encrypted && emCfg != nil {
+			if v, missing := checkEncryptionFieldParity(bc, targetLoc, evLabel, sf, ge, &gf, emCfg); missing {
+				violations = append(violations, v)
+			}
+		}
 	}
 
 	for i := range ge.Fields {
@@ -433,7 +446,105 @@ func compareSpecFieldsToGo(bc string, se *specEvent, ge *EventInfo) []Violation 
 	return violations
 }
 
-func isSpecFieldCompatible(sf specField, gf *FieldInfo) (ok bool, reason string) {
+func checkEncryptionFieldParity(
+	bc, targetLoc, evLabel string,
+	sf *specField,
+	ge *EventInfo,
+	gf *FieldInfo,
+	emCfg *eventmapRootConfig,
+) (Violation, bool) {
+	hasDirectives := len(emCfg.directives) > 0
+	hasGenerated := len(emCfg.generatedFiles) > 0
+	if !hasDirectives && !hasGenerated {
+		return Violation{}, false
+	}
+
+	directiveOK := !hasDirectives || anyDirectiveCoversField(emCfg.directives, ge, gf)
+	generatedOK := !hasGenerated || anyGeneratedCoversField(emCfg.generatedFiles, targetLoc, ge, gf)
+	if directiveOK && generatedOK {
+		return Violation{}, false
+	}
+
+	var file string
+	var line int
+	var msg string
+
+	switch {
+	case !directiveOK && hasGenerated && !generatedOK:
+		file = emCfg.directives[0].file
+		line = emCfg.directives[0].line
+		msg = fmt.Sprintf(
+			"encrypted field %q on %s (@encrypt(%s), %s:%d) is missing -custom in eventmap-gen directive and CustomCodecs field in %s",
+			sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, emCfg.generatedFiles[0].file,
+		)
+	case !directiveOK:
+		file = emCfg.directives[0].file
+		line = emCfg.directives[0].line
+		if generatedOK {
+			msg = fmt.Sprintf(
+				"encrypted field %q on %s (@encrypt(%s), %s:%d) is covered in CustomCodecs but missing from eventmap-gen -custom directive",
+				sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line,
+			)
+		} else {
+			msg = fmt.Sprintf(
+				"encrypted field %q on %s (@encrypt(%s), %s:%d) is missing from eventmap-gen -custom directive",
+				sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line,
+			)
+		}
+	default:
+		gen := emCfg.generatedFiles[0]
+		file = gen.file
+		line = gen.customCodecsLine
+		if line == 0 {
+			line = 1
+		}
+		msg = fmt.Sprintf(
+			"encrypted field %q on %s (@encrypt(%s), %s:%d) is missing from CustomCodecs in %s; run go generate",
+			sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, gen.file,
+		)
+	}
+
+	return Violation{
+		Code:    CodeEncryptionParity,
+		Rule:    "encryption-codec-parity",
+		File:    file,
+		Line:    line,
+		Module:  bc,
+		Event:   ge.Name,
+		Version: ge.Version,
+		Field:   sf.name,
+		Message: msg,
+	}, true
+}
+
+func anyDirectiveCoversField(directives []eventmapDirective, ge *EventInfo, gf *FieldInfo) bool {
+	for i := range directives {
+		d := &directives[i]
+		for j := range d.customSpecs {
+			if matchesCustomSpec(&d.customSpecs[j], ge, gf) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func anyGeneratedCoversField(genFiles []eventmapGeneratedFile, targetLoc string, ge *EventInfo, gf *FieldInfo) bool {
+	for i := range genFiles {
+		g := &genFiles[i]
+		if !g.hasCustomCodecs {
+			continue
+		}
+		for j := range g.customFields {
+			if matchesCustomCodecField(&g.customFields[j], targetLoc, ge, gf) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSpecFieldCompatible(sf *specField, gf *FieldInfo) (ok bool, reason string) {
 	goOptional := gf.IsPointer || gf.OmitEmpty || gf.OmitZero
 	if sf.optional && !goOptional {
 		return false, fmt.Sprintf("spec marks field optional, but Go field %s (%s) is neither pointer nor omitempty/omitzero", gf.Name, gf.Type)
@@ -524,6 +635,9 @@ const (
 	ctRBracket
 	ctLAngle
 	ctRAngle
+	ctLParen
+	ctRParen
+	ctComma
 	ctQuestion
 	ctColon
 	ctSemi
@@ -543,6 +657,9 @@ var choreoPunctMap = map[byte]choreoTokKind{
 	']': ctRBracket,
 	'<': ctLAngle,
 	'>': ctRAngle,
+	'(': ctLParen,
+	')': ctRParen,
+	',': ctComma,
 	'?': ctQuestion,
 	':': ctColon,
 	';': ctSemi,
@@ -1048,15 +1165,67 @@ func (p *choreoParser) parseFieldsBlock() ([]specField, error) {
 			}
 			p.advance()
 			switch attrTok.lexeme {
-			case "pii", "blind_index":
-				return nil, fmt.Errorf("kit/eventcheck: %s:%d: @%s was removed from .choreo (unified @encrypt support is tracked in issue #149)", p.file, attrTok.line, attrTok.lexeme)
+			case "pii":
+				return nil, fmt.Errorf("kit/eventcheck: %s:%d: @pii was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>])", p.file, attrTok.line)
+			case "blind_index":
+				return nil, fmt.Errorf("kit/eventcheck: %s:%d: @blind_index was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>]) and declare blind indexes in infra.md", p.file, attrTok.line)
 			case "optional", "nullable":
 				sf.optional = true
+			case "encrypt":
+				if sf.encrypted {
+					return nil, fmt.Errorf("kit/eventcheck: %s:%d: duplicate @encrypt attribute on field %q", p.file, attrTok.line, sf.name)
+				}
+				lifecycle, byField, encErr := p.parseEncryptAttr()
+				if encErr != nil {
+					return nil, encErr
+				}
+				sf.encrypted = true
+				sf.encryptLifecycle = lifecycle
+				sf.encryptBy = byField
 			}
 		}
 		fields = append(fields, sf)
 	}
 	return nil, fmt.Errorf("kit/eventcheck: %s:%d: unterminated fields block", p.file, openTok.line)
+}
+
+func (p *choreoParser) parseEncryptAttr() (lifecycle, byField string, err error) {
+	if p.peek().kind != ctLParen {
+		return "", "", fmt.Errorf("kit/eventcheck: %s:%d: expected '(' after @encrypt", p.file, p.peek().line)
+	}
+	openTok := p.advance() // "("
+
+	lifeTok := p.peek()
+	if lifeTok.kind != ctIdent || (lifeTok.lexeme != "erasable" && lifeTok.lexeme != "rotatable") {
+		return "", "", fmt.Errorf("kit/eventcheck: %s:%d: @encrypt lifecycle must be erasable or rotatable, got %q", p.file, lifeTok.line, lifeTok.lexeme)
+	}
+	p.advance()
+	lifecycle = lifeTok.lexeme
+
+	if p.peek().kind == ctComma {
+		p.advance() // ","
+		byKey := p.peek()
+		if byKey.kind != ctIdent || byKey.lexeme != "by" {
+			return "", "", fmt.Errorf("kit/eventcheck: %s:%d: expected 'by: <field>' after ',' in @encrypt, got %q", p.file, byKey.line, byKey.lexeme)
+		}
+		p.advance()
+		if p.peek().kind != ctColon {
+			return "", "", fmt.Errorf("kit/eventcheck: %s:%d: expected ':' after 'by' in @encrypt", p.file, p.peek().line)
+		}
+		p.advance()
+		fieldTok := p.peek()
+		if fieldTok.kind != ctIdent {
+			return "", "", fmt.Errorf("kit/eventcheck: %s:%d: expected field name after 'by:' in @encrypt, got %q", p.file, fieldTok.line, fieldTok.lexeme)
+		}
+		p.advance()
+		byField = fieldTok.lexeme
+	}
+
+	if p.peek().kind != ctRParen {
+		return "", "", fmt.Errorf("kit/eventcheck: %s:%d: expected ')' closing @encrypt", p.file, openTok.line)
+	}
+	p.advance() // ")"
+	return lifecycle, byField, nil
 }
 
 func (p *choreoParser) parseFieldType() (baseType string, isSlice, isOptional bool, err error) {

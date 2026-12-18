@@ -9,11 +9,12 @@ import (
 
 // Diagnostic rule codes emitted by eventcheck.
 const (
-	CodeEventDeleted    = "EVENT001"
-	CodeFieldRemoved    = "EVENT002"
-	CodeTypeChange      = "EVENT003"
-	CodeVersionMutated  = "EVENT004"
-	CodeSpecParityDrift = "EVENT005"
+	CodeEventDeleted     = "EVENT001"
+	CodeFieldRemoved     = "EVENT002"
+	CodeTypeChange       = "EVENT003"
+	CodeVersionMutated   = "EVENT004"
+	CodeSpecParityDrift  = "EVENT005"
+	CodeEncryptionParity = "EVENT006"
 )
 
 // DiscoveryMode controls how eventcheck locates domain event packages on disk and in Git baselines.
@@ -105,7 +106,8 @@ func CheckDir(dir string) ([]Violation, error) {
 	return Check(Options{Dir: dir})
 }
 
-// Check runs all applicable domain event breaking-change (EVENT001-EVENT004) and spec-parity (EVENT005) checks.
+// Check runs all applicable domain event breaking-change (EVENT001-EVENT004),
+// spec-parity (EVENT005), and encryption-codec-parity (EVENT006) checks.
 func Check(opts Options) ([]Violation, error) {
 	mode, err := normalizeDiscoveryMode(opts.Discovery)
 	if err != nil {

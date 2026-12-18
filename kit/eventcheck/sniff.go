@@ -2,6 +2,7 @@ package eventcheck
 
 import (
 	"bytes"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -24,10 +25,76 @@ type generatedImportCandidate struct {
 	importPath string
 }
 
+type customFieldSpec struct {
+	eventName string
+	fieldName string
+	version   int
+}
+
+type eventmapDirectiveCandidate struct {
+	relGoFile   string
+	eventDir    string
+	customSpecs []customFieldSpec
+	line        int
+	hasCustom   bool
+}
+
+type customCodecFieldSig struct {
+	fieldDeclName  string
+	parentDeclName string
+	eventImport    string
+	eventName      string
+	valueType      string
+	tagWireKey     string
+	line           int
+}
+
+type eventmapGeneratedCandidate struct {
+	relGoDir         string
+	relGoFile        string
+	imports          []string
+	customFields     []customCodecFieldSig
+	customCodecsLine int
+	hasCustomCodecs  bool
+}
+
+type eventmapDirective struct {
+	file        string
+	customSpecs []customFieldSpec
+	line        int
+	hasCustom   bool
+}
+
+type customCodecField struct {
+	file           string
+	fieldDeclName  string
+	parentDeclName string
+	eventRootDir   string
+	eventName      string
+	valueType      string
+	tagWireKey     string
+	eventVersion   int
+	line           int
+}
+
+type eventmapGeneratedFile struct {
+	file             string
+	customFields     []customCodecField
+	customCodecsLine int
+	hasCustomCodecs  bool
+}
+
+type eventmapRootConfig struct {
+	directives     []eventmapDirective
+	generatedFiles []eventmapGeneratedFile
+}
+
 type sniffCollector struct {
-	goMods     []goModEntry
-	rawGenDirs []string
-	genImports []generatedImportCandidate
+	goMods         []goModEntry
+	rawGenDirs     []string
+	genImports     []generatedImportCandidate
+	directives     []eventmapDirectiveCandidate
+	generatedFiles []eventmapGeneratedCandidate
 }
 
 func (c *sniffCollector) addGoMod(relGoModDir, modToScanRel, modulePath string) {
@@ -58,28 +125,43 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) {
 		goDir = ""
 	}
 
-	if inputs, ok := parseGoGenerateEventmapInputs(raw); ok {
-		for _, in := range inputs {
-			if resolved, valid := resolveRelInputDir(goDir, in); valid && !hasIgnoredRelDir(resolved) {
+	if dirs, ok := parseGoGenerateEventmapDirectives(raw); ok {
+		for i := range dirs {
+			d := &dirs[i]
+			if resolved, valid := resolveRelInputDir(goDir, d.inputDir); valid && !hasIgnoredRelDir(resolved) {
 				c.rawGenDirs = append(c.rawGenDirs, resolved)
+				c.directives = append(c.directives, eventmapDirectiveCandidate{
+					relGoFile:   slashedFile,
+					eventDir:    resolved,
+					customSpecs: d.customSpecs,
+					line:        d.line,
+					hasCustom:   d.hasCustom,
+				})
 			}
 		}
 	}
 
 	if hasEventmapGeneratedBanner(raw) {
-		imps := parseGeneratedEventmapImports(slashedFile, raw)
-		for _, impPath := range imps {
-			c.genImports = append(c.genImports, generatedImportCandidate{
-				relGoDir:   goDir,
-				importPath: impPath,
-			})
+		if genCand, ok := parseGeneratedEventmapFile(slashedFile, goDir, raw); ok {
+			for _, impPath := range genCand.imports {
+				c.genImports = append(c.genImports, generatedImportCandidate{
+					relGoDir:   goDir,
+					importPath: impPath,
+				})
+			}
+			c.generatedFiles = append(c.generatedFiles, genCand)
 		}
 	}
 }
 
 func (c *sniffCollector) resolve() []string {
+	dirs, _ := c.resolveDetailed()
+	return dirs
+}
+
+func (c *sniffCollector) resolveDetailed() (eventDirs []string, configs map[string]*eventmapRootConfig) {
 	if len(c.rawGenDirs) == 0 && len(c.genImports) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	sortedMods := make([]goModEntry, len(c.goMods))
@@ -99,13 +181,126 @@ func (c *sniffCollector) resolve() []string {
 		}
 	}
 
-	return normalizeEventRootDirs(dirs)
+	normalized := normalizeEventRootDirs(dirs)
+	configs = c.buildEventmapConfigs(sortedMods)
+	return normalized, configs
+}
+
+func (c *sniffCollector) buildEventmapConfigs(sortedMods []goModEntry) map[string]*eventmapRootConfig {
+	if len(c.directives) == 0 && len(c.generatedFiles) == 0 {
+		return nil
+	}
+	configs := make(map[string]*eventmapRootConfig)
+	ensureCfg := func(eventDir string) *eventmapRootConfig {
+		cfg, ok := configs[eventDir]
+		if !ok {
+			cfg = &eventmapRootConfig{}
+			configs[eventDir] = cfg
+		}
+		return cfg
+	}
+
+	for i := range c.directives {
+		d := &c.directives[i]
+		cfg := ensureCfg(d.eventDir)
+		cfg.directives = append(cfg.directives, eventmapDirective{
+			file:        d.relGoFile,
+			customSpecs: d.customSpecs,
+			line:        d.line,
+			hasCustom:   d.hasCustom,
+		})
+	}
+
+	for i := range c.generatedFiles {
+		gf := &c.generatedFiles[i]
+		targetDirs := resolveGeneratedTargetDirs(gf, sortedMods)
+		if len(targetDirs) == 0 {
+			continue
+		}
+		resolvedFields := resolveGeneratedCustomFields(gf, sortedMods)
+		genEntry := eventmapGeneratedFile{
+			file:             gf.relGoFile,
+			customFields:     resolvedFields,
+			customCodecsLine: gf.customCodecsLine,
+			hasCustomCodecs:  gf.hasCustomCodecs,
+		}
+		for _, dir := range targetDirs {
+			cfg := ensureCfg(dir)
+			cfg.generatedFiles = append(cfg.generatedFiles, genEntry)
+		}
+	}
+
+	if len(configs) == 0 {
+		return nil
+	}
+	return configs
+}
+
+func resolveGeneratedTargetDirs(gf *eventmapGeneratedCandidate, sortedMods []goModEntry) []string {
+	seen := make(map[string]bool)
+	var dirs []string
+	for _, impPath := range gf.imports {
+		if resolved, ok := resolveGeneratedImportDir(generatedImportCandidate{
+			relGoDir:   gf.relGoDir,
+			importPath: impPath,
+		}, sortedMods); ok && !seen[resolved] {
+			seen[resolved] = true
+			dirs = append(dirs, resolved)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
+}
+
+func resolveGeneratedCustomFields(gf *eventmapGeneratedCandidate, sortedMods []goModEntry) []customCodecField {
+	if len(gf.customFields) == 0 {
+		return nil
+	}
+	out := make([]customCodecField, 0, len(gf.customFields))
+	for i := range gf.customFields {
+		sig := &gf.customFields[i]
+		rootDir := gf.relGoDir
+		if rootDir == "" {
+			rootDir = "."
+		}
+		ver := extractVersion(rootDir)
+		if sig.eventImport != "" {
+			resolvedDir, resolvedVer, ok := resolveGeneratedImportDirAndVersion(generatedImportCandidate{
+				relGoDir:   gf.relGoDir,
+				importPath: sig.eventImport,
+			}, sortedMods)
+			if ok {
+				rootDir = resolvedDir
+				ver = resolvedVer
+			} else {
+				rootDir = ""
+				ver = extractVersion(sig.eventImport)
+			}
+		}
+		out = append(out, customCodecField{
+			file:           gf.relGoFile,
+			fieldDeclName:  sig.fieldDeclName,
+			parentDeclName: sig.parentDeclName,
+			eventRootDir:   rootDir,
+			eventName:      sig.eventName,
+			valueType:      sig.valueType,
+			tagWireKey:     sig.tagWireKey,
+			eventVersion:   ver,
+			line:           sig.line,
+		})
+	}
+	return out
 }
 
 func resolveGeneratedImportDir(cand generatedImportCandidate, sortedMods []goModEntry) (string, bool) {
+	dir, _, ok := resolveGeneratedImportDirAndVersion(cand, sortedMods)
+	return dir, ok
+}
+
+func resolveGeneratedImportDirAndVersion(cand generatedImportCandidate, sortedMods []goModEntry) (dir string, version int, ok bool) {
 	for _, m := range sortedMods {
-		sub, ok := strings.CutPrefix(cand.importPath, m.modulePrefix+"/")
-		if !ok || sub == "" {
+		sub, cutOK := strings.CutPrefix(cand.importPath, m.modulePrefix+"/")
+		if !cutOK || sub == "" {
 			continue
 		}
 		pkgDir := sub
@@ -113,7 +308,11 @@ func resolveGeneratedImportDir(cand generatedImportCandidate, sortedMods []goMod
 			pkgDir = m.targetBase + "/" + sub
 		}
 		pkgDir = path.Clean(pkgDir)
+		ver := defaultEventVer
 		if majorVerPathRegexp.MatchString(path.Base(pkgDir)) {
+			if parsedVer, convErr := strconv.Atoi(strings.TrimPrefix(path.Base(pkgDir), "v")); convErr == nil && parsedVer >= defaultEventVer {
+				ver = parsedVer
+			}
 			pkgDir = path.Dir(pkgDir)
 		}
 		relSelf := cand.relGoDir
@@ -121,11 +320,11 @@ func resolveGeneratedImportDir(cand generatedImportCandidate, sortedMods []goMod
 			relSelf = "."
 		}
 		if pkgDir == relSelf || hasIgnoredRelDir(pkgDir) {
-			return "", false
+			return "", 0, false
 		}
-		return pkgDir, true
+		return pkgDir, ver, true
 	}
-	return "", false
+	return "", 0, false
 }
 
 func parseGoModModulePath(raw []byte) string {
@@ -151,9 +350,18 @@ func parseGoModModulePath(raw []byte) string {
 	return ""
 }
 
-func parseGoGenerateEventmapInputs(raw []byte) (inputs []string, ok bool) {
+type parsedEventmapDirective struct {
+	inputDir    string
+	customSpecs []customFieldSpec
+	line        int
+	hasCustom   bool
+}
+
+func parseGoGenerateEventmapDirectives(raw []byte) (dirs []parsedEventmapDirective, ok bool) {
+	lineNum := 0
 	lines := strings.SplitSeq(string(raw), "\n")
 	for rawLine := range lines {
+		lineNum++
 		line := strings.TrimSuffix(rawLine, "\r")
 		if !strings.HasPrefix(line, "//go:generate") || len(line) == len("//go:generate") {
 			continue
@@ -164,12 +372,12 @@ func parseGoGenerateEventmapInputs(raw []byte) (inputs []string, ok bool) {
 		}
 		rest := strings.TrimSpace(line[len("//go:generate"):])
 		args := splitCommandArgs(rest)
-		if inputDir, matched := extractEventmapInputArg(args); matched {
+		if parsed, matched := extractEventmapDirective(args, lineNum); matched {
 			ok = true
-			inputs = append(inputs, inputDir)
+			dirs = append(dirs, parsed)
 		}
 	}
-	return inputs, ok
+	return dirs, ok
 }
 
 func splitCommandArgs(cmd string) []string {
@@ -214,7 +422,7 @@ func splitCommandArgs(cmd string) []string {
 	return args
 }
 
-func extractEventmapInputArg(args []string) (inputDir string, matched bool) {
+func extractEventmapDirective(args []string, lineNum int) (parsedEventmapDirective, bool) {
 	toolIdx := -1
 	for i, tok := range args {
 		if isEventmapGenToolToken(tok) {
@@ -223,18 +431,36 @@ func extractEventmapInputArg(args []string) (inputDir string, matched bool) {
 		}
 	}
 	if toolIdx < 0 {
-		return "", false
+		return parsedEventmapDirective{}, false
 	}
 
 	chdir := extractGoChdirArg(args[:toolIdx])
-	inputVal := extractInputFlagValue(args[toolIdx+1:])
+	flagArgs := args[toolIdx+1:]
+	inputVal := extractInputFlagValue(flagArgs)
 	if inputVal == "" || strings.Contains(inputVal, "$") {
-		return "", false
+		return parsedEventmapDirective{}, false
 	}
+	resolvedInput := filepath.ToSlash(inputVal)
 	if chdir != "" && !filepath.IsAbs(inputVal) {
-		return filepath.ToSlash(filepath.Join(chdir, inputVal)), true
+		resolvedInput = filepath.ToSlash(filepath.Join(chdir, inputVal))
 	}
-	return filepath.ToSlash(inputVal), true
+
+	customVals, hasCustom := extractCustomFlagValues(flagArgs)
+	var customSpecs []customFieldSpec
+	for _, rawCustom := range customVals {
+		for _, item := range strings.Split(rawCustom, ",") {
+			if spec, valid := parseCustomFieldSpec(item); valid {
+				customSpecs = append(customSpecs, spec)
+			}
+		}
+	}
+
+	return parsedEventmapDirective{
+		inputDir:    resolvedInput,
+		line:        lineNum,
+		hasCustom:   hasCustom,
+		customSpecs: customSpecs,
+	}, true
 }
 
 func isEventmapGenToolToken(tok string) bool {
@@ -275,6 +501,58 @@ func extractInputFlagValue(flagArgs []string) string {
 	return ""
 }
 
+func extractCustomFlagValues(flagArgs []string) ([]string, bool) {
+	var lastVal string
+	found := false
+	for i := 0; i < len(flagArgs); i++ {
+		arg := flagArgs[i]
+		switch {
+		case (arg == "-custom" || arg == "--custom") && i+1 < len(flagArgs):
+			found = true
+			lastVal = flagArgs[i+1]
+			i++
+		case strings.HasPrefix(arg, "-custom="):
+			found = true
+			lastVal = strings.TrimPrefix(arg, "-custom=")
+		case strings.HasPrefix(arg, "--custom="):
+			found = true
+			lastVal = strings.TrimPrefix(arg, "--custom=")
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	return []string{lastVal}, true
+}
+
+func parseCustomFieldSpec(raw string) (customFieldSpec, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return customFieldSpec{}, false
+	}
+
+	parts := strings.Split(trimmed, ".")
+	switch len(parts) {
+	case 2:
+		ev := strings.TrimSpace(parts[0])
+		field := strings.TrimSpace(parts[1])
+		if ev == "" || field == "" {
+			return customFieldSpec{}, false
+		}
+		return customFieldSpec{eventName: ev, fieldName: field}, true
+	case 3:
+		ev := strings.TrimSpace(parts[0])
+		ver, ok := parseChoreoVersion(strings.TrimSpace(parts[1]))
+		field := strings.TrimSpace(parts[2])
+		if !ok || ev == "" || field == "" {
+			return customFieldSpec{}, false
+		}
+		return customFieldSpec{version: ver, eventName: ev, fieldName: field}, true
+	default:
+		return customFieldSpec{}, false
+	}
+}
+
 func resolveRelInputDir(goDir, inputArg string) (string, bool) {
 	slashed := filepath.ToSlash(inputArg)
 	if slashed == "" || strings.HasPrefix(slashed, "/") {
@@ -295,21 +573,178 @@ func hasEventmapGeneratedBanner(raw []byte) bool {
 	return bytes.Contains(raw, []byte("// Code generated by eventmap-gen"))
 }
 
-func parseGeneratedEventmapImports(relGoFile string, raw []byte) []string {
+func parseGeneratedEventmapFile(relGoFile, goDir string, raw []byte) (eventmapGeneratedCandidate, bool) {
 	fset := token.NewFileSet()
-	af, err := parser.ParseFile(fset, relGoFile, raw, parser.ImportsOnly|parser.ParseComments)
+	af, err := parser.ParseFile(fset, relGoFile, raw, parser.ParseComments)
 	if err != nil || !hasGeneratedBannerInComments(af) {
-		return nil
+		return eventmapGeneratedCandidate{}, false
 	}
-	out := make([]string, 0, len(af.Imports))
+
+	imports := make([]string, 0, len(af.Imports))
+	importMap := collectFileImports(af)
+	unaliasedVerMap := collectUnaliasedVersionImports(af)
 	for _, imp := range af.Imports {
 		impPath, uErr := strconv.Unquote(imp.Path.Value)
 		if uErr != nil || impPath == "" || impPath == "eventsalsa.dev/store" {
 			continue
 		}
-		out = append(out, impPath)
+		imports = append(imports, impPath)
+	}
+
+	cand := eventmapGeneratedCandidate{
+		relGoDir:  goDir,
+		relGoFile: relGoFile,
+		imports:   imports,
+	}
+	cand.customFields, cand.customCodecsLine, cand.hasCustomCodecs = extractCustomCodecsFromAST(fset, af, importMap, unaliasedVerMap)
+	return cand, true
+}
+
+func collectUnaliasedVersionImports(af *ast.File) map[string]string {
+	out := make(map[string]string)
+	for _, imp := range af.Imports {
+		if imp.Name != nil {
+			continue
+		}
+		impPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || impPath == "" {
+			continue
+		}
+		last := path.Base(impPath)
+		if majorVerPathRegexp.MatchString(last) {
+			out[last] = impPath
+		}
 	}
 	return out
+}
+
+func extractCustomCodecsFromAST(
+	fset *token.FileSet,
+	af *ast.File,
+	importMap map[string]string,
+	unaliasedVerMap map[string]string,
+) (fields []customCodecFieldSig, structLine int, found bool) {
+	for _, decl := range af.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok || genDecl.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range genDecl.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || ts.Name.Name != "CustomCodecs" {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			found = true
+			structLine = fset.Position(ts.Name.Pos()).Line
+			fields = append(fields, extractCustomStructFields(fset, st, "", importMap, unaliasedVerMap)...)
+		}
+	}
+	return fields, structLine, found
+}
+
+func extractCustomStructFields(
+	fset *token.FileSet,
+	st *ast.StructType,
+	parentDeclName string,
+	importMap map[string]string,
+	unaliasedVerMap map[string]string,
+) []customCodecFieldSig {
+	if st == nil || st.Fields == nil {
+		return nil
+	}
+	var out []customCodecFieldSig
+	for _, field := range st.Fields.List {
+		if nested, isStruct := field.Type.(*ast.StructType); isStruct && parentDeclName == "" {
+			for _, pName := range field.Names {
+				out = append(out, extractCustomStructFields(fset, nested, pName.Name, importMap, unaliasedVerMap)...)
+			}
+			continue
+		}
+		eventImport, eventName, valueType, ok := parseFieldCodecSignature(field.Type, importMap, unaliasedVerMap)
+		if !ok {
+			continue
+		}
+		for _, name := range field.Names {
+			wireKey, _, _, _, skip := parseJSONTag(field.Tag, name.Name)
+			tagKey := ""
+			if !skip && field.Tag != nil && wireKey != name.Name {
+				tagKey = wireKey
+			}
+			out = append(out, customCodecFieldSig{
+				fieldDeclName:  name.Name,
+				parentDeclName: parentDeclName,
+				eventImport:    eventImport,
+				eventName:      eventName,
+				valueType:      valueType,
+				tagWireKey:     tagKey,
+				line:           fset.Position(name.Pos()).Line,
+			})
+		}
+	}
+	return out
+}
+
+func parseFieldCodecSignature(
+	expr ast.Expr,
+	importMap map[string]string,
+	unaliasedVerMap map[string]string,
+) (eventImport, eventName, valueType string, ok bool) {
+	idx, isIdx := expr.(*ast.IndexListExpr)
+	if !isIdx || len(idx.Indices) != 3 || !isFieldCodecExpr(idx.X) {
+		return "", "", "", false
+	}
+	eventImport, eventName, evOK := parseFieldCodecEventType(idx.Indices[1], importMap, unaliasedVerMap)
+	if !evOK {
+		return "", "", "", false
+	}
+	valueType = renderASTType(idx.Indices[2], importMap, nil, false, 0)
+	return eventImport, eventName, valueType, true
+}
+
+func isFieldCodecExpr(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name == "FieldCodec"
+	case *ast.SelectorExpr:
+		return t.Sel.Name == "FieldCodec"
+	default:
+		return false
+	}
+}
+
+func parseFieldCodecEventType(
+	expr ast.Expr,
+	importMap map[string]string,
+	unaliasedVerMap map[string]string,
+) (eventImport, eventName string, ok bool) {
+	if star, isStar := expr.(*ast.StarExpr); isStar {
+		expr = star.X
+	}
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		id, isID := t.X.(*ast.Ident)
+		if !isID {
+			return "", "", false
+		}
+		if imp, found := importMap[id.Name]; found {
+			return imp, t.Sel.Name, true
+		}
+		if imp, found := unaliasedVerMap[id.Name]; found {
+			return imp, t.Sel.Name, true
+		}
+		return "", t.Sel.Name, true
+	case *ast.Ident:
+		if t.Name == "" {
+			return "", "", false
+		}
+		return "", t.Name, true
+	default:
+		return "", "", false
+	}
 }
 
 func hasGeneratedBannerInComments(af *ast.File) bool {
@@ -435,4 +870,68 @@ func moduleKeyFromEventDir(relEventsDir string) string {
 		prefix = strings.TrimSuffix(prefix, "/events")
 	}
 	return moduleKeyFromPrefix(prefix)
+}
+
+func normalizeFieldIdent(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, "_", ""))
+}
+
+func matchesCustomSpec(spec *customFieldSpec, ge *EventInfo, gf *FieldInfo) bool {
+	if spec.version != 0 && spec.version != ge.Version {
+		return false
+	}
+	if spec.eventName != ge.Name && (spec.version != 0 || spec.eventName != fmt.Sprintf("%sV%d", ge.Name, ge.Version)) {
+		return false
+	}
+	if spec.fieldName == gf.WireKey || spec.fieldName == gf.Name {
+		return true
+	}
+	normSpec := normalizeFieldIdent(spec.fieldName)
+	return normSpec == normalizeFieldIdent(gf.WireKey) || normSpec == normalizeFieldIdent(gf.Name)
+}
+
+func matchesCustomCodecField(cf *customCodecField, targetDir string, ge *EventInfo, gf *FieldInfo) bool {
+	if cf.eventName != ge.Name || cf.eventVersion != ge.Version {
+		return false
+	}
+	if cf.eventRootDir != "" && targetDir != "" && cf.eventRootDir != targetDir {
+		return false
+	}
+	if cf.tagWireKey != "" && cf.tagWireKey == gf.WireKey {
+		return true
+	}
+	candidate := extractCodecTargetField(cf.fieldDeclName, cf.parentDeclName, ge.Name, ge.Version)
+	if candidate == "" {
+		return false
+	}
+	if candidate == gf.Name || candidate == gf.WireKey {
+		return true
+	}
+	normCand := normalizeFieldIdent(candidate)
+	return normCand == normalizeFieldIdent(gf.Name) || normCand == normalizeFieldIdent(gf.WireKey)
+}
+
+func extractCodecTargetField(fieldDeclName, parentDeclName, eventName string, version int) string {
+	if parentDeclName != "" {
+		if parentDeclName == eventName ||
+			parentDeclName == fmt.Sprintf("%sV%d", eventName, version) ||
+			strings.EqualFold(parentDeclName, fmt.Sprintf("%s_v%d", eventName, version)) {
+			return fieldDeclName
+		}
+		return ""
+	}
+	prefixes := []string{
+		fmt.Sprintf("%sV%d_", eventName, version),
+		fmt.Sprintf("%sV%d", eventName, version),
+		fmt.Sprintf("%s_V%d_", eventName, version),
+		fmt.Sprintf("%s_v%d_", eventName, version),
+		eventName + "_",
+		eventName,
+	}
+	for _, pfx := range prefixes {
+		if after, ok := strings.CutPrefix(fieldDeclName, pfx); ok && after != "" {
+			return after
+		}
+	}
+	return fieldDeclName
 }
