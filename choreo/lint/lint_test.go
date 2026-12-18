@@ -617,4 +617,150 @@ scenario "bad-sc" {
 			t.Fatalf("expected CHOREO004 disallowing direct command->external calls, got %+v", diags)
 		}
 	})
+
+	t.Run("encrypt_by_field_CHOREO003_frozen_CHOREO006_and_contract_erasable_CHOREO105", func(t *testing.T) {
+		t.Parallel()
+
+		// Valid @encrypt usages: event erasable (with/without by:) + rotatable, and contract rotatable.
+		clean := parseWorkspace(t, map[string]string{
+			"clean.choreo": `
+context accounts {
+  contract accounts.integration.secret_rotated.v1 {
+    fields {
+      account_id: uuid
+      api_token: string @encrypt(rotatable, by: account_id)
+    }
+  }
+  event AccountCreated v1 frozen {
+    fields {
+      email: string @encrypt(erasable, by: customer_id)
+      customer_id: string
+      api_token: string @encrypt(rotatable)
+    }
+  }
+  command CreateAccount public {
+    emits AccountCreated
+  }
+  on AccountCreated {
+    publishes accounts.integration.secret_rotated.v1
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
+			t.Fatalf("expected 0 diagnostics for valid @encrypt workspace, got %+v", diags)
+		}
+
+		// Invalid by: references on event and contract fields -> CHOREO003.
+		badBy := parseWorkspace(t, map[string]string{
+			"bad_by.choreo": `
+context accounts {
+  contract accounts.integration.v1 {
+    fields {
+      missing_ref: string @encrypt(rotatable, by: nonexistent_id)
+      other_secret: string @encrypt(rotatable)
+      chained_ref: string @encrypt(rotatable, by: other_secret)
+    }
+  }
+  event OtherEv v1 {
+    fields {
+      external_id: string
+    }
+  }
+  event AccountCreated v1 {
+    fields {
+      cross_ev_ref: string @encrypt(erasable, by: external_id)
+      self_ref: string @encrypt(erasable, by: self_ref)
+      enc_key: string @encrypt(erasable)
+      enc_target: string @encrypt(erasable, by: enc_key)
+    }
+  }
+  command CreateAccount public {
+    emits AccountCreated, OtherEv
+  }
+  on AccountCreated {
+    publishes accounts.integration.v1
+  }
+}
+`,
+		})
+		badDiags := lint.Analyze(badBy, lint.Config{})
+		choreo003Count := 0
+		for i := range badDiags {
+			if badDiags[i].Code == "CHOREO003" {
+				choreo003Count++
+				if badDiags[i].Severity != spec.SeverityError {
+					t.Fatalf("expected CHOREO003 SeverityError, got %+v", badDiags[i])
+				}
+			}
+		}
+		if choreo003Count != 5 {
+			t.Fatalf("expected 5 CHOREO003 diagnostics for invalid by: targets (contract missing, contract encrypted, event cross-event, event self, event encrypted), got %d: %+v",
+				choreo003Count, badDiags)
+		}
+
+		// Contract with @encrypt(erasable) -> CHOREO105 SeverityWarning (rotatable must NOT trigger CHOREO105).
+		contractErasable := parseWorkspace(t, map[string]string{
+			"contract_erasable.choreo": `
+context accounts {
+  contract accounts.integration.account_created.v1 {
+    fields {
+      customer_id: string
+      email: string @encrypt(erasable, by: customer_id)
+      token: string @encrypt(rotatable, by: customer_id)
+    }
+  }
+  event AccountCreated v1 {
+    fields {
+      email: string @encrypt(erasable)
+    }
+  }
+  command CreateAccount public {
+    emits AccountCreated
+  }
+  on AccountCreated {
+    publishes accounts.integration.account_created.v1
+  }
+}
+`,
+		})
+		ceDiags := lint.Analyze(contractErasable, lint.Config{})
+		var choreo105Count int
+		for i := range ceDiags {
+			if ceDiags[i].Code == "CHOREO105" {
+				choreo105Count++
+				if ceDiags[i].Severity != spec.SeverityWarning || !strings.Contains(ceDiags[i].Message, "email") {
+					t.Fatalf("unexpected CHOREO105 diagnostic: %+v", ceDiags[i])
+				}
+			}
+		}
+		if choreo105Count != 1 {
+			t.Fatalf("expected exactly 1 CHOREO105 warning on contract @encrypt(erasable) field, got %d: %+v", choreo105Count, ceDiags)
+		}
+
+		// Frozen event mutation of @encrypt Lifecycle or ByField -> CHOREO006.
+		assertFrozenEncryptDrift := func(name, baseFields, headFields string) {
+			t.Helper()
+			base := parseWorkspace(t, map[string]string{
+				"base.choreo": "context accounts {\n  event AccountCreated v1 frozen {\n    fields {\n" + baseFields + "\n    }\n  }\n}\n",
+			})
+			head := parseWorkspace(t, map[string]string{
+				"head.choreo": "context accounts {\n  event AccountCreated v1 frozen {\n    fields {\n" + headFields + "\n    }\n  }\n}\n",
+			})
+			diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+			if !hasCode(diags, "CHOREO006") {
+				t.Fatalf("%s: expected CHOREO006, got %+v", name, diags)
+			}
+		}
+
+		assertFrozenEncryptDrift("encrypt_added", "      email: string", "      email: string @encrypt(erasable)")
+		assertFrozenEncryptDrift("encrypt_removed", "      email: string @encrypt(erasable)", "      email: string")
+		assertFrozenEncryptDrift("lifecycle_changed", "      secret: string @encrypt(erasable)", "      secret: string @encrypt(rotatable)")
+		assertFrozenEncryptDrift("by_field_added",
+			"      customer_id: string\n      email: string @encrypt(erasable)",
+			"      customer_id: string\n      email: string @encrypt(erasable, by: customer_id)")
+		assertFrozenEncryptDrift("by_field_changed",
+			"      customer_id: string\n      tenant_id: string\n      email: string @encrypt(erasable, by: customer_id)",
+			"      customer_id: string\n      tenant_id: string\n      email: string @encrypt(erasable, by: tenant_id)")
+	})
 }

@@ -247,7 +247,17 @@ module.exports = grammar({
 
     attribute: $ => seq(
       '@',
-      choice('optional', 'nullable'),
+      choice(
+        'optional',
+        'nullable',
+        seq(
+          'encrypt',
+          '(',
+          field('lifecycle', choice('erasable', 'rotatable')),
+          optional(seq(',', 'by', ':', field('by', $.identifier))),
+          ')',
+        ),
+      ),
     ),
 
     scenario_declaration: $ => seq(

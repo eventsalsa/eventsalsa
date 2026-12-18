@@ -378,7 +378,7 @@ func (p *parser) parseAggregateProperty(agg *AggregateDecl) {
 			end = p.advance().span.End
 		}
 		p.errorAt(Span{File: p.file, Start: tok.span.Start, End: end},
-			"crypto_shred has been removed from .choreo (unified @encrypt support is tracked in issue #149)")
+			"crypto_shred has been removed from .choreo; annotate sensitive fields with @encrypt(erasable) or @encrypt(rotatable) instead")
 	default:
 		p.errorAt(tok.span, "unexpected aggregate property %q", tok.lexeme)
 		p.advance()
@@ -1386,7 +1386,7 @@ func (p *parser) parseFieldAttributes(fd *FieldDecl) bool {
 			return true
 		}
 		atTok := p.advance()
-		attrTok, ok := p.expectIdent("field attribute (@optional or @nullable)")
+		attrTok, ok := p.expectIdent("field attribute (@encrypt, @optional, or @nullable)")
 		if !ok {
 			return false
 		}
@@ -1394,7 +1394,11 @@ func (p *parser) parseFieldAttributes(fd *FieldDecl) bool {
 		switch attrTok.lexeme {
 		case "pii", "blind_index":
 			p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: attrTok.span.End},
-				"@%s has been removed from .choreo (unified @encrypt support is tracked in issue #149)", attrTok.lexeme)
+				"@%s has been removed from .choreo; use @encrypt(erasable) or @encrypt(rotatable) instead", attrTok.lexeme)
+		case "encrypt":
+			if !p.parseEncryptAttribute(fd, &atTok, &attrTok) {
+				return false
+			}
 		case "optional":
 			fd.Optional = true
 		case "nullable":
@@ -1404,6 +1408,168 @@ func (p *parser) parseFieldAttributes(fd *FieldDecl) bool {
 		}
 	}
 	return true
+}
+
+func (p *parser) parseEncryptAttribute(fd *FieldDecl, atTok, attrTok *token) bool {
+	next := p.peek()
+	if next.kind != tokLParen || next.span.Start.Line != attrTok.span.End.Line {
+		p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: attrTok.span.End},
+			"@encrypt requires an explicit lifecycle (@encrypt(erasable) or @encrypt(rotatable))")
+		return next.kind == tokAt || next.kind == tokSemi || next.kind == tokRBrace ||
+			next.kind == tokEOF || next.span.Start.Line != attrTok.span.End.Line
+	}
+
+	lparen := p.advance() // "("
+	enc, endPos, ok := p.parseEncryptClause(atTok, &lparen)
+	fd.Span.End = endPos
+	if ok {
+		if fd.Encrypt != nil {
+			p.errorAt(enc.Span, "duplicate @encrypt attribute on field %q", fd.Name)
+		} else {
+			fd.Encrypt = enc
+		}
+	}
+	return true
+}
+
+func (p *parser) parseEncryptClause(atTok, lparen *token) (*EncryptSpec, Position, bool) {
+	attrLine := lparen.span.Start.Line
+	if p.peek().kind == tokRParen && p.peek().span.Start.Line == attrLine {
+		rp := p.advance()
+		p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: rp.span.End},
+			"@encrypt requires an explicit lifecycle (@encrypt(erasable) or @encrypt(rotatable))")
+		return nil, rp.span.End, false
+	}
+	if !p.peekSameLine(attrLine) {
+		p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: lparen.span.End},
+			"unterminated @encrypt attribute (expected erasable or rotatable)")
+		return nil, lparen.span.End, false
+	}
+	if p.peek().kind != tokIdent {
+		bad := p.peek()
+		p.errorAt(bad.span, "expected @encrypt lifecycle (erasable or rotatable), got %q", bad.lexeme)
+		end := p.skipToRParenOnLine(attrLine, bad.span.End)
+		return nil, end, false
+	}
+
+	lcTok := p.advance()
+	var lifecycle EncryptLifecycle
+	switch lcTok.lexeme {
+	case string(EncryptErasable):
+		lifecycle = EncryptErasable
+	case string(EncryptRotatable):
+		lifecycle = EncryptRotatable
+	default:
+		p.errorAt(lcTok.span, "unknown @encrypt lifecycle %q (expected erasable or rotatable)", lcTok.lexeme)
+		end := p.skipToRParenOnLine(attrLine, lcTok.span.End)
+		return nil, end, false
+	}
+
+	if p.peek().kind == tokRParen && p.peek().span.Start.Line == attrLine {
+		rp := p.advance()
+		return &EncryptSpec{
+			Lifecycle:     lifecycle,
+			Span:          Span{File: p.file, Start: atTok.span.Start, End: rp.span.End},
+			LifecycleSpan: lcTok.span,
+		}, rp.span.End, true
+	}
+	if p.peek().kind != tokComma || p.peek().span.Start.Line != attrLine {
+		if !p.peekSameLine(attrLine) {
+			p.errorAt(Span{File: p.file, Start: atTok.span.Start, End: lcTok.span.End},
+				"unterminated @encrypt attribute (missing ')')")
+			return nil, lcTok.span.End, false
+		}
+		bad := p.peek()
+		p.errorAt(bad.span, "expected ',' or ')' in @encrypt attribute, got %q", bad.lexeme)
+		end := p.skipToRParenOnLine(attrLine, lcTok.span.End)
+		return nil, end, false
+	}
+
+	commaTok := p.advance() // ","
+	byFieldTok, endPos, ok := p.parseEncryptByClause(attrLine, &commaTok)
+	if !ok {
+		return nil, endPos, false
+	}
+	return &EncryptSpec{
+		Lifecycle:     lifecycle,
+		ByField:       byFieldTok.lexeme,
+		Span:          Span{File: p.file, Start: atTok.span.Start, End: endPos},
+		LifecycleSpan: lcTok.span,
+		ByFieldSpan:   byFieldTok.span,
+	}, endPos, true
+}
+
+func (p *parser) parseEncryptByClause(attrLine int, commaTok *token) (token, Position, bool) {
+	if !p.peekSameLine(attrLine) {
+		p.errorAt(commaTok.span, "unterminated @encrypt attribute after ',' (expected 'by: <field>')")
+		return token{}, commaTok.span.End, false
+	}
+	if p.peek().kind == tokRParen {
+		rp := p.advance()
+		p.errorAt(commaTok.span, "expected 'by: <field>' after ',' in @encrypt")
+		return token{}, rp.span.End, false
+	}
+	byTok := p.peek()
+	if byTok.kind != tokIdent || byTok.lexeme != "by" {
+		p.errorAt(byTok.span, "expected 'by: <field>' in @encrypt, got %q", byTok.lexeme)
+		end := p.skipToRParenOnLine(attrLine, byTok.span.End)
+		return token{}, end, false
+	}
+	p.advance()
+
+	if !p.peekSameLine(attrLine) {
+		p.errorAt(byTok.span, "expected ':' after 'by' in @encrypt")
+		return token{}, byTok.span.End, false
+	}
+	if p.peek().kind != tokColon {
+		bad := p.peek()
+		p.errorAt(bad.span, "expected ':' after 'by' in @encrypt, got %q", bad.lexeme)
+		end := p.skipToRParenOnLine(attrLine, byTok.span.End)
+		return token{}, end, false
+	}
+	colTok := p.advance()
+
+	if !p.peekSameLine(attrLine) {
+		p.errorAt(colTok.span, "expected field name after 'by:' in @encrypt")
+		return token{}, colTok.span.End, false
+	}
+	if p.peek().kind != tokIdent {
+		bad := p.peek()
+		p.errorAt(bad.span, "expected field name after 'by:' in @encrypt, got %q", bad.lexeme)
+		end := p.skipToRParenOnLine(attrLine, colTok.span.End)
+		return token{}, end, false
+	}
+	fieldTok := p.advance()
+
+	if !p.peekSameLine(attrLine) {
+		p.errorAt(fieldTok.span, "unterminated @encrypt attribute (missing ')')")
+		return token{}, fieldTok.span.End, false
+	}
+	if p.peek().kind != tokRParen {
+		bad := p.peek()
+		p.errorAt(bad.span, "expected ')' after @encrypt(by: %s), got %q", fieldTok.lexeme, bad.lexeme)
+		end := p.skipToRParenOnLine(attrLine, fieldTok.span.End)
+		return token{}, end, false
+	}
+	rp := p.advance()
+	return fieldTok, rp.span.End, true
+}
+
+func (p *parser) peekSameLine(line int) bool {
+	tok := p.peek()
+	return tok.kind != tokEOF && tok.kind != tokRBrace && tok.kind != tokSemi && tok.span.Start.Line == line
+}
+
+func (p *parser) skipToRParenOnLine(line int, fallbackEnd Position) Position {
+	end := fallbackEnd
+	for p.peekSameLine(line) {
+		tok := p.advance()
+		end = tok.span.End
+		if tok.kind == tokRParen {
+			return end
+		}
+	}
+	return end
 }
 
 func (p *parser) checkTrailingFieldTokens(fd *FieldDecl) {

@@ -799,7 +799,10 @@ func TestParseFile_RejectsRemovedEncryptionSyntax(t *testing.T) {
 			if len(diags) != 1 {
 				t.Fatalf("expected 1 diagnostic for removed %s syntax, got %+v", tc.name, diags)
 			}
-			if diags[0].Code != "CHOREO001" || !strings.Contains(diags[0].Message, tc.wantSub) || !strings.Contains(diags[0].Message, "#149") {
+			if diags[0].Code != "CHOREO001" ||
+				!strings.Contains(diags[0].Message, tc.wantSub) ||
+				!strings.Contains(diags[0].Message, "@encrypt(erasable)") ||
+				!strings.Contains(diags[0].Message, "@encrypt(rotatable)") {
 				t.Fatalf("unexpected diagnostic for %s: %+v", tc.name, diags[0])
 			}
 		})
@@ -1119,4 +1122,152 @@ func recordExternalPaymentsLiveSnapshot(
 		t.Fatalf("rec.Compile: %v", err)
 	}
 	return snap
+}
+
+func TestFields_EncryptParseFormatAndAST(t *testing.T) {
+	t.Parallel()
+
+	src := `context accounts {
+  contract accounts.integration.account_created.v1 {
+    fields {
+      account_id: uuid
+      tenant_id: string
+      api_token: string @optional @encrypt( rotatable , by : tenant_id )
+      recovery_codes: []string? @nullable @encrypt(rotatable)
+    }
+  }
+
+  event AccountCreated v1 frozen {
+    fields {
+      account_id: uuid
+      email: string @encrypt(erasable)
+      phone: string? @optional @encrypt( erasable , by : account_id ) @nullable
+      webhook_secret: optional<string> @encrypt(rotatable)
+    }
+  }
+}
+`
+
+	first, err := spec.FormatSource("encrypt.choreo", []byte(src))
+	if err != nil {
+		t.Fatalf("FormatSource first pass: %v", err)
+	}
+	second, err := spec.FormatSource("encrypt.choreo", first)
+	if err != nil {
+		t.Fatalf("FormatSource second pass: %v", err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("FormatSource not idempotent:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+
+	formatted := string(first)
+	for _, want := range []string{
+		"api_token: string @encrypt(rotatable, by: tenant_id) @optional",
+		"recovery_codes: []string? @encrypt(rotatable) @nullable",
+		"email: string @encrypt(erasable)",
+		"phone: string? @encrypt(erasable, by: account_id) @optional @nullable",
+		"webhook_secret: optional<string> @encrypt(rotatable)",
+	} {
+		if !strings.Contains(formatted, want) {
+			t.Fatalf("formatted output missing %q:\n%s", want, formatted)
+		}
+	}
+
+	f, diags := spec.ParseFile("encrypt.choreo", first)
+	if len(diags) > 0 {
+		t.Fatalf("unexpected parse diagnostics: %+v", diags)
+	}
+	ctFields := f.Contexts[0].Contracts[0].Fields
+	if len(ctFields) != 4 {
+		t.Fatalf("expected 4 contract fields, got %d", len(ctFields))
+	}
+	apiTok := ctFields[2]
+	if apiTok.Encrypt == nil || apiTok.Encrypt.Lifecycle != spec.EncryptRotatable || apiTok.Encrypt.ByField != "tenant_id" || !apiTok.Optional {
+		t.Fatalf("unexpected api_token encrypt AST: %+v", apiTok)
+	}
+	if apiTok.Encrypt.Span.Start.Line == 0 || apiTok.Encrypt.LifecycleSpan.Start.Line == 0 || apiTok.Encrypt.ByFieldSpan.Start.Line == 0 {
+		t.Fatalf("expected populated spans on EncryptSpec: %+v", apiTok.Encrypt)
+	}
+
+	evFields := f.Contexts[0].Events[0].Fields
+	if len(evFields) != 4 {
+		t.Fatalf("expected 4 event fields, got %d", len(evFields))
+	}
+	email := evFields[1]
+	if email.Encrypt == nil || email.Encrypt.Lifecycle != spec.EncryptErasable || email.Encrypt.ByField != "" {
+		t.Fatalf("unexpected email encrypt AST: %+v", email)
+	}
+	if email.Encrypt.ByFieldSpan.Start.Line != 0 {
+		t.Fatalf("expected zero ByFieldSpan when by: is omitted, got %+v", email.Encrypt.ByFieldSpan)
+	}
+	phone := evFields[2]
+	if phone.Encrypt == nil || phone.Encrypt.Lifecycle != spec.EncryptErasable || phone.Encrypt.ByField != "account_id" || !phone.Optional || !phone.Nullable {
+		t.Fatalf("unexpected phone encrypt AST: %+v", phone)
+	}
+}
+
+func TestFields_EncryptSyntaxErrorsAndRecovery(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		line    string
+		wantSub string
+	}{
+		{name: "bare_encrypt", line: "email: string @encrypt", wantSub: "@encrypt(erasable)"},
+		{name: "bare_encrypt_before_optional", line: "email: string @encrypt @optional", wantSub: "@encrypt(erasable)"},
+		{name: "bare_encrypt_trailing_ident", line: "email: string @encrypt erasable", wantSub: "@encrypt(erasable)"},
+		{name: "empty_parens", line: "email: string @encrypt()", wantSub: "@encrypt(erasable)"},
+		{name: "unknown_lifecycle", line: "email: string @encrypt(pii)", wantSub: "unknown @encrypt lifecycle"},
+		{name: "non_ident_lifecycle", line: "email: string @encrypt(123)", wantSub: "expected @encrypt lifecycle"},
+		{name: "missing_lifecycle_by_first", line: "email: string @encrypt(by: customer_id)", wantSub: "unknown @encrypt lifecycle"},
+		{name: "trailing_comma", line: "email: string @encrypt(erasable,)", wantSub: "by: <field>"},
+		{name: "wrong_clause_key", line: "email: string @encrypt(erasable, key: customer_id)", wantSub: "by: <field>"},
+		{name: "missing_colon", line: "email: string @encrypt(erasable, by customer_id)", wantSub: "':'"},
+		{name: "missing_field_name", line: "email: string @encrypt(erasable, by:)", wantSub: "field name"},
+		{name: "non_ident_field_name", line: "email: string @encrypt(erasable, by: 123)", wantSub: "field name"},
+		{name: "missing_comma", line: "email: string @encrypt(erasable by: customer_id)", wantSub: "expected ',' or ')'"},
+		{name: "extra_clause_after_by", line: "email: string @encrypt(erasable, by: customer_id, extra)", wantSub: "expected ')'"},
+		{name: "unterminated_paren", line: "email: string @encrypt(erasable", wantSub: "unterminated @encrypt"},
+		{name: "unterminated_after_comma", line: "email: string @encrypt(erasable,", wantSub: "unterminated @encrypt"},
+		{name: "unterminated_after_by_colon", line: "email: string @encrypt(erasable, by:", wantSub: "field name"},
+		{name: "duplicate_encrypt", line: "email: string @encrypt(erasable) @encrypt(rotatable)", wantSub: "duplicate @encrypt"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := "context a {\n  event E v1 {\n    fields {\n      " + tc.line + "\n      good: string\n    }\n  }\n}\n"
+			f, diags := spec.ParseFile(tc.name+".choreo", []byte(src))
+			if len(diags) == 0 {
+				t.Fatalf("expected CHOREO001 diagnostic for %q, got none", tc.line)
+			}
+			var matched bool
+			for i := range diags {
+				if diags[i].Code != "CHOREO001" {
+					t.Fatalf("expected CHOREO001, got %+v", diags[i])
+				}
+				if strings.Contains(diags[i].Message, tc.wantSub) {
+					matched = true
+				}
+			}
+			if !matched {
+				t.Fatalf("diagnostics %+v did not contain %q", diags, tc.wantSub)
+			}
+			if len(f.Contexts) != 1 || len(f.Contexts[0].Events) != 1 {
+				t.Fatalf("expected event recovery for %s, got %+v", tc.name, f.Contexts)
+			}
+			fields := f.Contexts[0].Events[0].Fields
+			var foundGood bool
+			for i := range fields {
+				if fields[i].Name == "good" && fields[i].Type == "string" {
+					foundGood = true
+				}
+			}
+			if !foundGood {
+				t.Fatalf("expected recovery of good: string in %s, got fields %+v", tc.name, fields)
+			}
+		})
+	}
 }

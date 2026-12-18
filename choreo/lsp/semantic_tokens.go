@@ -22,6 +22,8 @@ const (
 	semTokType
 	semTokProperty
 	semTokDecorator
+	semTokKeyword
+	semTokEnumMember
 )
 
 const (
@@ -42,6 +44,8 @@ var (
 		"type",
 		"property",
 		"decorator",
+		"keyword",
+		"enumMember",
 	}
 	semanticTokenModifiers = []string{
 		"declaration",
@@ -385,7 +389,11 @@ func (c *semTokenCollector) scanFieldSegmentTokens(src []byte, startOff, endOff,
 			tokLine, tokStart, attrStart := sc.curLine, sc.curChar, sc.off
 			sc.advanceRune()
 			tokLen := 1 + sc.scanIdentRun()
-			if mods, ok := fieldAttrModifiers(string(sc.src[attrStart:sc.off])); ok {
+			attr := string(sc.src[attrStart:sc.off])
+			if attr == "@encrypt" {
+				c.appendToken(tokLine, tokStart, tokLen, semTokDecorator, semModModification)
+				c.scanEncryptClauseTokens(&sc)
+			} else if mods, ok := fieldAttrModifiers(attr); ok {
 				c.appendToken(tokLine, tokStart, tokLen, semTokDecorator, mods)
 			}
 		case isSemIdentStart(r):
@@ -397,6 +405,82 @@ func (c *semTokenCollector) scanFieldSegmentTokens(src []byte, startOff, endOff,
 				return
 			}
 		}
+	}
+}
+
+func (s *fieldSegScanner) skipHorizontalSpace() {
+	for s.off < s.endOff && (s.src[s.off] == ' ' || s.src[s.off] == '\t') {
+		s.advanceRune()
+	}
+}
+
+func (c *semTokenCollector) scanEncryptClauseTokens(sc *fieldSegScanner) {
+	sc.skipHorizontalSpace()
+	if sc.off >= sc.endOff || sc.src[sc.off] != '(' {
+		return
+	}
+	sc.advanceRune() // '('
+
+	afterColon := false
+	sawLifecycle := false
+	for sc.off < sc.endOff {
+		r, w := utf8.DecodeRune(sc.src[sc.off:])
+		if w <= 0 {
+			return
+		}
+		if r == ')' || r == '\n' {
+			sc.advanceRune()
+			return
+		}
+		if c.handleEncryptClauseToken(sc, r, &afterColon, &sawLifecycle) {
+			return
+		}
+	}
+}
+
+func (c *semTokenCollector) handleEncryptClauseToken(
+	sc *fieldSegScanner,
+	r rune,
+	afterColon, sawLifecycle *bool,
+) (stop bool) {
+	switch {
+	case r == '/' && sc.off+1 < sc.endOff && sc.src[sc.off+1] == '/':
+		sc.skipLineComment()
+		return true
+	case r == '/' && sc.off+1 < sc.endOff && sc.src[sc.off+1] == '*':
+		sc.skipBlockComment()
+	case r == ':':
+		*afterColon = true
+		sc.advanceRune()
+	case r == ',':
+		*afterColon = false
+		sc.advanceRune()
+	case isSemIdentStart(r):
+		c.emitEncryptClauseIdent(sc, afterColon, sawLifecycle)
+	default:
+		if _, cw := sc.advanceRune(); cw == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *semTokenCollector) emitEncryptClauseIdent(
+	sc *fieldSegScanner,
+	afterColon, sawLifecycle *bool,
+) {
+	tokLine, tokStart, idStart := sc.curLine, sc.curChar, sc.off
+	tokLen := sc.scanIdentRun()
+	ident := string(sc.src[idStart:sc.off])
+	switch {
+	case *afterColon:
+		c.appendToken(tokLine, tokStart, tokLen, semTokProperty, 0)
+		*afterColon = false
+	case !*sawLifecycle && (ident == "erasable" || ident == "rotatable"):
+		c.appendToken(tokLine, tokStart, tokLen, semTokEnumMember, 0)
+		*sawLifecycle = true
+	case ident == "by":
+		c.appendToken(tokLine, tokStart, tokLen, semTokKeyword, 0)
 	}
 }
 

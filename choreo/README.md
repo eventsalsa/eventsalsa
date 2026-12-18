@@ -13,8 +13,8 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 | Module / Package | Purpose |
 | :--- | :--- |
 | `eventsalsa.dev/choreo` | Thread-safe `Recorder`, `TraceState` context propagation, `KindProjection` (`inline`/`async`), `KindPolicy`, `KindExternal`, JSONL export, and `Canonicalize` |
-| `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`), formatter, compiler, and live conformance verifier |
-| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), version-chain, and cycle linter |
+| `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`, `@encrypt(erasable\|rotatable [, by: <field>])`), formatter, compiler, and live conformance verifier |
+| `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), field-encryption & erasure hygiene (`CHOREO003`/`CHOREO006`/`CHOREO105`), version-chain, and cycle linter |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
 | `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector, lilac Policy, and pink External System stickies |
@@ -114,9 +114,15 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 ## CLI Workflow
 
 ```bash
+choreo fmt -check ./specs
+choreo lint -strict ./specs
 choreo compile -raw-dir ./tmp/raw -output head.json
 choreo render -input head.json -output choreography-map.html
 choreo diff -base base.json -head head.json -base-ref main -head-ref "$GITHUB_HEAD_REF" \
   -json-out diff.json -md-out diff.md -html-out diff.html
 choreo check -diff diff.json -fail-on-removed-contracts
 ```
+
+### Field Encryption Attributes (`.choreo`)
+
+Event and contract `fields {}` declarations support `@encrypt(erasable)` (GDPR crypto-shredding via `DestroyKeys`) and `@encrypt(rotatable)` (operational secret rotation via `RotateKey`/`RewrapKeys`), with an optional explicit DEK scope key field in the same `fields {}` block (`@encrypt(erasable, by: customer_id)`). `choreo lint` enforces valid non-encrypted `by:` target fields (`CHOREO003`), `frozen` event encryption immutability (`CHOREO006`), and warns when integration contracts declare `@encrypt(erasable)` across bounded contexts (`CHOREO105`).
