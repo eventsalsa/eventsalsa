@@ -1,7 +1,5 @@
 ---
 name: eventsalsa-spec-workflow
-addon: spec-workflow
-summary: Architect-led workflow enforcing Gate-1 spec freeze, cohesive building, and clean-room Oracle verification
 description: Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
 ---
 
