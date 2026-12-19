@@ -734,6 +734,14 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 	if !strings.Contains(boundaries, "Package != Single File") {
 		t.Error("eventsalsa-boundaries must state the generic anti-stacking cohesion rule")
 	}
+	for _, subpkg := range []string{"persistence/", "cqrs/", "projections/", "reactors/", "subscribers/", "messaging/", "gateways/"} {
+		if !strings.Contains(boundaries, subpkg) {
+			t.Errorf("eventsalsa-boundaries must define canonical <ctx>/infra/%s subpackage", subpkg)
+		}
+	}
+	if !strings.Contains(boundaries, "`persistence/` never imports `cqrs/`, `reactors/`, `subscribers/`, or `messaging/`") {
+		t.Error("eventsalsa-boundaries must document one-way internal infra import hygiene")
+	}
 }
 
 func TestSpecsBundleConventions(t *testing.T) {

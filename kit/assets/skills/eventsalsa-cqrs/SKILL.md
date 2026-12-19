@@ -36,5 +36,6 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 
 - **Public surface (`<ctx>/public/{commands,queries,events}`):** Expose versioned command/query contracts, integration event payloads, and topic constants (`<ctx>.integration.<event>.v1`, `v2`, ...) without mutating released schemas. Introduce `v2` side-by-side during transition periods.
 - **Outbound & Inbound ACLs:**
-  - **Outbound ACL:** Translates settled module events into published `*/public/events` contracts or third-party external gateway requests (HTTP/gRPC/SDK calls inside `<ctx>/infra` behind a domain-free interface injected from `bootstrap`).
+  - **Outbound ACL:** Translates settled module events into published `*/public/events` contracts or third-party external gateway requests (HTTP/gRPC/SDK calls behind a domain-free interface injected from `bootstrap`).
   - **Inbound ACL:** Translates external integration contracts (or verified webhook payloads at delivery edges) into local domain notices or one `*/public/commands` struct before dispatching via `command.Bus`, relying on aggregate/command idempotency for duplicate deliveries.
+- **Package placement (`eventsalsa-boundaries`):** Place `command.Handler`/`query.Handler` wiring, error classification, and thin `*/public/{commands,queries}` -> `domain` contract adapters inside `<ctx>/infra/cqrs/`. Intra-BC policies dispatch `domain` commands directly onto `command.Bus` without contract translation or ACL wrappers.

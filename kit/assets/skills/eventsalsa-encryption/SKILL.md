@@ -5,7 +5,7 @@ description: Implement subject-scoped erasable crypto-shredding, rotatable envel
 
 # Envelope Encryption, Crypto-Shredding & Blind Indexes (`eventsalsa/encryption`)
 
-Applies when domain events, aggregate state, snapshots, outbox payloads, or read models contain sensitive or personal data protected by envelope encryption (`eventsalsa.dev/encryption`).
+Applies when domain events, aggregate state, snapshots, outbox payloads, or read models contain sensitive or personal data protected by envelope encryption (`eventsalsa.dev/encryption`). Per `eventsalsa-boundaries`, keep `FieldCodec`, `SessionCache`, and `HMACHasher` helpers inside `<ctx>/infra/persistence/` when only DB/event/snapshot codecs use them, or extract `<ctx>/infra/crypto/` only when shared with `gateways/` or `messaging/` (for example sealing outbox rows).
 
 ## 1. Tactical Definition (`.choreo` & `domain.md`) vs. `infra.md`
 
