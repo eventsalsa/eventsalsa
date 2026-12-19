@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.9...kit/v0.0.10) (2026-12-19)
+
+
+### Bug Fixes
+
+* **kit:** guide migrate-gen invocation via module-qualified go run ([#216](https://github.com/eventsalsa/eventsalsa/issues/216)) ([58671bb](https://github.com/eventsalsa/eventsalsa/commit/58671bbd04bf72fd0a348da25db2fe6b6e642942)), refs [#212](https://github.com/eventsalsa/eventsalsa/issues/212)
+* **kit:** note watermill-sql JSON text adaptation for pgx QueryExecModeExec ([#217](https://github.com/eventsalsa/eventsalsa/issues/217)) ([d3e3e21](https://github.com/eventsalsa/eventsalsa/commit/d3e3e21581ebc4f0bae10ee45c58cf2cf290a0b8)), refs [#212](https://github.com/eventsalsa/eventsalsa/issues/212)
+
 ## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.8...kit/v0.0.9) (2026-12-18)
 
 
