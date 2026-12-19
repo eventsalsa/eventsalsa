@@ -25,12 +25,21 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}
 	if !strings.Contains(listOut.String(), "claude") ||
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
-		!strings.Contains(listOut.String(), "eventsalsa-ddd") ||
+		!strings.Contains(listOut.String(), "Skills (10):") ||
+		!strings.Contains(listOut.String(), "eventsalsa-tactical") ||
+		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
+		!strings.Contains(listOut.String(), "eventsalsa-boundaries") ||
+		!strings.Contains(listOut.String(), "eventsalsa-event-sourcing") ||
+		!strings.Contains(listOut.String(), "eventsalsa-state-based") ||
+		!strings.Contains(listOut.String(), "eventsalsa-choreo") ||
+		!strings.Contains(listOut.String(), "eventsalsa-choreo-trace") ||
+		!strings.Contains(listOut.String(), "eventsalsa-encryption") ||
+		!strings.Contains(listOut.String(), "eventsalsa-spec-workflow") ||
+		!strings.Contains(listOut.String(), "eventsalsa-oracle") ||
 		!strings.Contains(listOut.String(), "recommended") ||
-		!strings.Contains(listOut.String(), "Add-ons (17, opt-in via -addons):") ||
-		!strings.Contains(listOut.String(), "encryption") ||
-		!strings.Contains(listOut.String(), "spec-workflow") ||
-		!strings.Contains(listOut.String(), "oracle") ||
+		!strings.Contains(listOut.String(), "Add-ons (8, opt-in via -addons):") ||
+		!strings.Contains(listOut.String(), "github-ci") ||
+		!strings.Contains(listOut.String(), "watermill") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
 		!strings.Contains(listOut.String(), "monorepo") ||
@@ -81,11 +90,11 @@ func TestCLI_InitSyncList(t *testing.T) {
 	// Verify optional -addons lifecycle across init -> sync -> sync -addons none.
 	addonDir := t.TempDir()
 	var addonInitOut bytes.Buffer
-	if err := run([]string{"init", "-dir", addonDir, "-targets", "claude", "-addons", "proto-buf,testcontainers"}, &addonInitOut); err != nil {
+	if err := run([]string{"init", "-dir", addonDir, "-targets", "claude", "-addons", "proto-buf,watermill"}, &addonInitOut); err != nil {
 		t.Fatalf("eventsalsa init -addons: %v", err)
 	}
-	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") {
-		t.Fatalf("expected proto-buf skill write in init output:\n%s", addonInitOut.String())
+	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") || !strings.Contains(addonInitOut.String(), "eventsalsa-watermill") {
+		t.Fatalf("expected proto-buf and watermill skill writes in init output:\n%s", addonInitOut.String())
 	}
 	if target, lErr := os.Readlink(filepath.Join(addonDir, "CLAUDE.md")); lErr != nil || target != "AGENTS.md" {
 		t.Fatalf("expected CLAUDE.md -> AGENTS.md symlink, got %q (err=%v)", target, lErr)
@@ -116,9 +125,9 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}, &packInitOut); err != nil {
 		t.Fatalf("eventsalsa init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-postgres", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-testcontainers", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-github-ci", "eventsalsa-proto-buf", "eventsalsa-watermill", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
-			t.Fatalf("expected %s from -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
+			t.Fatalf("expected %s from baseline + -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}
 	}
 	var packSyncOut bytes.Buffer
