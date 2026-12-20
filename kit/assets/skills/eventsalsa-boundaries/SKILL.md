@@ -9,11 +9,11 @@ Combines static Clean Architecture enforcement (`.go-arch-lint.yml`, `version: 3
 
 ## 1. Dependency Rules (`.go-arch-lint.yml`, `version: 3`)
 
-Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <dir>` in multi-module repos, or `workdir:` when `go.mod` sits at repo root). Declare explicit per-context components (`ordering/domain`, `ordering/public`, `ordering/infra`, etc.) rather than wildcard globs like `**/domain/**`, keeping each `<ctx>/infra` as one cohesive outer adapter layer.
+Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <dir>` in multi-module repos, or `workdir:` when `go.mod` sits at repo root). Declare explicit per-context components (`ordering/domain`, `ordering/public`, `ordering/infra`, etc.) rather than wildcard globs like `**/domain/**`, keeping each `<ctx>/infra` as one outer adapter layer.
 
 | Component | Allowed Project Imports | Allowed External SDKs |
 | :--- | :--- | :--- |
-| `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel value primitives only)* | Stdlib (`spectest` in `*_test.go`) |
+| `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel primitives only)* | Stdlib (`spectest` in `*_test.go`) |
 | `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization (e.g., `protobuf`) |
 | `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), serialization (e.g., `protobuf`), broker SDKs |
 | `delivery` | `*/public` *(commands, queries)* | Transport & codec frameworks (e.g., `net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
@@ -22,14 +22,12 @@ Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <d
 
 - **Test isolation (`excludeFiles: ["_test\\.go$"]`):** Keeps `_test.go` files (including `integration_test/`) free to import `bootstrap`, `delivery`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go` while keeping production code clean.
 - **Subpackages & zero-dep kernels:** Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1`. Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` entry, which `go-arch-lint` v3 rejects. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
-- **Layout-neutral delivery path:** Point `delivery` at whichever package path holds the repository's transport adapters (for example `internal/delivery/**`, avoiding exporting a module-root `http/` package that shadows `net/http` conceptually).
+- **Layout-neutral delivery path:** Point `delivery` at whichever package path holds transport adapters (for example `internal/delivery/**`, avoiding exporting a module-root `http/` package that shadows `net/http` conceptually).
 
 ```yaml
 version: 3
-allow:
-  depOnAnyVendor: false
-excludeFiles:
-  - _test\.go$
+allow: { depOnAnyVendor: false }
+excludeFiles: [_test\.go$]
 
 components:
   ordering/domain: { in: internal/ordering/domain/** }
@@ -43,58 +41,38 @@ components:
   entrypoints:     { in: cmd/** }
 
 deps:
-  ordering/domain:
-    mayDependOn: [ordering/domain]
-  payments/domain:
-    mayDependOn: [payments/domain]
-  ordering/public:
-    anyVendorDeps: true # narrow with vendors: + canUse: in strict repos
-  payments/public:
-    anyVendorDeps: true
-  ordering/infra:
-    mayDependOn: [ordering/domain, ordering/public, payments/public]
-    anyVendorDeps: true
-  payments/infra:
-    mayDependOn: [payments/domain, payments/public, ordering/public]
-    anyVendorDeps: true
-  delivery:
-    mayDependOn: [ordering/public, payments/public]
-    anyVendorDeps: true
-  bootstrap:
-    mayDependOn:
-      - ordering/domain
-      - ordering/public
-      - ordering/infra
-      - payments/domain
-      - payments/public
-      - payments/infra
-    anyVendorDeps: true
-  entrypoints:
-    mayDependOn: [bootstrap, delivery, ordering/public, payments/public]
-    anyVendorDeps: true
+  ordering/domain: { mayDependOn: [ordering/domain] }
+  payments/domain: { mayDependOn: [payments/domain] }
+  ordering/public: { anyVendorDeps: true } # narrow with vendors: + canUse: in strict repos
+  payments/public: { anyVendorDeps: true }
+  ordering/infra:  { mayDependOn: [ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
+  payments/infra:  { mayDependOn: [payments/domain, payments/public, ordering/public], anyVendorDeps: true }
+  delivery:        { mayDependOn: [ordering/public, payments/public], anyVendorDeps: true }
+  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra], anyVendorDeps: true }
+  entrypoints:     { mayDependOn: [bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }
 ```
 
 Run `go-arch-lint check` locally and in CI.
 
 ## 2. File Cohesion & Anti-Stacking Rule (`Package != Single File`)
 
-A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy** (collecting unrelated commands, events, handlers, projections, policies, endpoints, or tests together purely because they share a syntactic category) and **group by behavioral unit or capability** instead—keeping shared package foundations thin and splitting independent units into cohesive single-purpose files:
+A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy** and **group by behavioral unit or capability** instead—keeping shared package foundations thin and splitting independent units into cohesive single-purpose files:
 
-- **`<ctx>/domain/` & `events/vN/`:** Keep aggregate state/evolution, exported sentinels, individual command decision flows, individual domain policies, and individual versioned event structs under `events/vN/` in separate focused files so invariants and schema diffs stay localized.
-- **`<ctx>/public/`:** Separate independent public command, query, and integration contract definitions and versioned topic constants into focused files rather than one omnibus contract dump.
-- **`<ctx>/infra/`:** Separate responsibilities across the canonical subpackages below (keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**` rather than splitting one component per subpackage, and enforce one-way internal hygiene: `persistence/` never imports `cqrs/`, `reactors/`, `subscribers/`, or `messaging/`; inbound external webhooks remain outside `<ctx>/infra/` in delivery adapters):
+- **`<ctx>/domain/` & `events/vN/`:** Keep aggregate state/evolution, exported sentinels, individual command decision flows, individual domain policies, and individual versioned event structs under `events/vN/` in separate focused files.
+- **`<ctx>/public/`:** Separate independent public command, query, and integration contract definitions and versioned topic constants into focused files.
+- **`<ctx>/infra/`:** Separate responsibilities across the canonical subpackages below (keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and enforce one-way internal hygiene: `persistence/` never imports `cqrs/`, `reactors/`, `subscribers/`, or `messaging/`; inbound external webhooks stay outside `<ctx>/infra/` in delivery adapters):
 
 ```text
 <ctx>/infra/
-├── persistence/    # store/snapshot adapters, eventmap-gen, StateRepository, schema, DB codecs (encryption helpers when DB-scoped; optional crypto/ only if shared with gateways/ or messaging/)
-├── cqrs/           # command/query handlers, error classifier, thin */public -> domain contract adapters (not acl/ or inbound/; intra-BC policies dispatch domain commands directly)
-├── projections/    # inline cqrspostgres.Projection + async Tx/DetachedProjection (WithStartFromBeginning); SQL query handlers stay in cqrs/ when thin or here when SQL-heavy
-├── reactors/       # consumer.Reactor (policy drivers, outbox-free relays + PoisonHandler encoding domain/events -> */public/events, external callers, stateless side-effect workers; WithStartFromHead)
-├── subscribers/    # broker/Watermill inbound handlers (cross-BC Inbound ACLs + intra-BC broker-routed events)
-├── messaging/      # broker/Watermill Router routes, retry/poison middleware, State-Based SQL outbox forwarder and query-mode schema adapter (injected into persistence/ via bootstrap interface)
-└── gateways/       # Outbound ACL clients for third-party external HTTP/gRPC/SDKs (transports injected from bootstrap)
+├── persistence/    # store/snapshot adapters, eventmap-gen, StateRepository, schema, DB codecs (+ encryption helpers; crypto/ only if shared)
+├── cqrs/           # handlers, error classifier, */public -> domain adapters (not acl/ or inbound/; intra-BC policies dispatch domain commands directly)
+├── projections/    # inline cqrspostgres.Projection + async Tx/DetachedProjection (WithStartFromBeginning); SQL queries if SQL-heavy
+├── reactors/       # consumer.Reactor (policy drivers, relays + PoisonHandler encoding domain/events -> */public/events, external callers; WithStartFromHead)
+├── subscribers/    # broker/Watermill inbound handlers (cross-BC Inbound ACLs + intra-BC routed events)
+├── messaging/      # broker/Watermill Router, retry/poison middleware, SQL outbox forwarder & schema adapter (injected via bootstrap)
+└── gateways/       # Outbound ACL clients for third-party HTTP/gRPC/SDKs (transports injected via bootstrap)
 ```
 
 - **Delivery adapters:** Organize endpoints (including authenticated webhook Inbound ACL handlers) by API resource or component alongside dedicated auth/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
 - **Composition root (`bootstrap/`):** Split bus construction, persistence pools, consumers/routers, and module wiring into cohesive files rather than one monolithic wiring file.
-- **Flat integration suites (`integration_test/`):** Keep black-box integration tests in **one flat package** with one shared container/database fixture file (`TestMain` and shared helpers) so Go compiles and runs suites as one binary, while organizing test files by **activation entrypoint**—one suite per API component/endpoint group and one suite per public CQRS command or query rather than one omnibus suite file.
+- **Flat integration suites (`integration_test/`):** Keep black-box integration tests in **one flat package** with one shared container/database fixture file (`TestMain` and shared helpers) so Go compiles and runs suites as one binary, organized into focused suite files per API component/endpoint group or cohesive command/query capability (never one omnibus suite file).
