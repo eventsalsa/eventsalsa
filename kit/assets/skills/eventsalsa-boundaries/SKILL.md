@@ -15,7 +15,7 @@ Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <d
 | :--- | :--- | :--- |
 | `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel value primitives only)* | Stdlib (`spectest` in `*_test.go`) |
 | `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization (e.g., `protobuf`) |
-| `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), e.g., `protobuf`, broker SDKs |
+| `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), serialization (e.g., `protobuf`), broker SDKs |
 | `delivery` | `*/public` *(commands, queries)* | Transport & codec frameworks (e.g., `net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
 | `bootstrap` | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (e.g., `pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
 | `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public` | Lifecycle/runtime flags |
@@ -82,7 +82,19 @@ A Go package groups related boundaries; it does **not** mean stacking every item
 
 - **`<ctx>/domain/` & `events/vN/`:** Keep aggregate state/evolution, exported sentinels, individual command decision flows, individual domain policies, and individual versioned event structs under `events/vN/` in separate focused files so invariants and schema diffs stay localized.
 - **`<ctx>/public/`:** Separate independent public command, query, and integration contract definitions and versioned topic constants into focused files rather than one omnibus contract dump.
-- **`<ctx>/infra/`:** Separate responsibilities across cohesive packages/files—persistence/repositories/codecs (never registering `command.Bus` or `query.Bus` handlers inside persistence files), CQRS bus handlers (one behavioral unit per file), projections, reactors/relays, outbound gateway client adapters (Outbound ACLs), and inbound contract ACLs/subscribers.
+- **`<ctx>/infra/`:** Separate responsibilities across the canonical subpackages below (keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**` rather than splitting one component per subpackage, and enforce one-way internal hygiene: `persistence/` never imports `cqrs/`, `reactors/`, `subscribers/`, or `messaging/`; inbound external webhooks remain outside `<ctx>/infra/` in delivery adapters):
+
+```text
+<ctx>/infra/
+├── persistence/    # store/snapshot adapters, eventmap-gen, StateRepository, schema, DB codecs (encryption helpers when DB-scoped; optional crypto/ only if shared with gateways/ or messaging/)
+├── cqrs/           # command/query handlers, error classifier, thin */public -> domain contract adapters (not acl/ or inbound/; intra-BC policies dispatch domain commands directly)
+├── projections/    # inline cqrspostgres.Projection + async Tx/DetachedProjection (WithStartFromBeginning); SQL query handlers stay in cqrs/ when thin or here when SQL-heavy
+├── reactors/       # consumer.Reactor (policy drivers, outbox-free relays + PoisonHandler encoding domain/events -> */public/events, external callers, stateless side-effect workers; WithStartFromHead)
+├── subscribers/    # broker/Watermill inbound handlers (cross-BC Inbound ACLs + intra-BC broker-routed events)
+├── messaging/      # broker/Watermill Router routes, retry/poison middleware, State-Based SQL outbox forwarder and query-mode schema adapter (injected into persistence/ via bootstrap interface)
+└── gateways/       # Outbound ACL clients for third-party external HTTP/gRPC/SDKs (transports injected from bootstrap)
+```
+
 - **Delivery adapters:** Organize endpoints (including authenticated webhook Inbound ACL handlers) by API resource or component alongside dedicated auth/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
 - **Composition root (`bootstrap/`):** Split bus construction, persistence pools, consumers/routers, and module wiring into cohesive files rather than one monolithic wiring file.
 - **Flat integration suites (`integration_test/`):** Keep black-box integration tests in **one flat package** with one shared container/database fixture file (`TestMain` and shared helpers) so Go compiles and runs suites as one binary, while organizing test files by **activation entrypoint**—one suite per API component/endpoint group and one suite per public CQRS command or query rather than one omnibus suite file.
