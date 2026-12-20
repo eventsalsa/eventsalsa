@@ -17,6 +17,7 @@ Per `eventsalsa-boundaries`, place inbound broker handlers (cross-BC Inbound ACL
 2. **Broker-routed policies & Inbound ACLs:**
    - **Cross-context contracts (`on contract ... via "<Inbound ACL>"`):** Subscribe via Watermill handlers in `<ctx>/infra/subscribers/` (contexts never tail another context's event store). Decode published contracts into local domain notices, call the pure `domain` policy, and dispatch onto `command.Bus`.
    - **Intra-context broker option:** Route same-context reactions through an internal Watermill topic when `specs/**/infra.md` requires key-partitioned concurrency or worker backpressure isolation instead of direct `consumer.Reactor` execution, honoring any explicit topic, partition-key, or DLQ settings declared there.
+3. **Integration fixture reset (`resetDB`):** When truncating Watermill PostgreSQL tables between tests against a running subscriber or forwarder, truncate `watermill_offsets_*` **before** the outbox table and re-seed the zero offset (`'0'`) to avoid lock-order deadlocks.
 
 ## Router, DLQ & Causation Rules
 

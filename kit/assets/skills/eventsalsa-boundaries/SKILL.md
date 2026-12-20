@@ -16,12 +16,14 @@ Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <d
 | `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel primitives only)* | Stdlib (`spectest` in `*_test.go`) |
 | `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization (e.g., `protobuf`) |
 | `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), serialization (e.g., `protobuf`), broker SDKs |
-| `delivery` | `*/public` *(commands, queries)* | Transport & codec frameworks (e.g., `net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
+| `delivery` | `*/public` *(commands, queries, errors)* | Transport & codec frameworks (e.g., `net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
 | `bootstrap` | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (e.g., `pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
 | `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public` | Lifecycle/runtime flags |
 
 - **Test isolation (`excludeFiles: ["_test\\.go$"]`):** Keeps `_test.go` files (including `integration_test/`) free to import `bootstrap`, `delivery`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go` while keeping production code clean.
-- **Subpackages & zero-dep kernels:** Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1`. Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` entry, which `go-arch-lint` v3 rejects. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+- **Subpackages & zero-dep kernels:** Declare self-dependencies in `deps:` when packages import their own subpackages—both `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` (for versioned `<ctx>/domain/events/v1`) and `<ctx>/infra: { mayDependOn: [<ctx>/infra, ...] }` (so sibling subpackages `cqrs`, `projections`, `reactors`, `subscribers`, `messaging`, and `gateways` can import `<ctx>/infra/persistence` or shared infra helpers). Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` entry, which `go-arch-lint` v3 rejects. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+- **Embedded migrations & `//go:generate` anchors:** Declare an explicit component entry in `.go-arch-lint.yml` for embedded `migrations/` packages. Avoid unattached module-root `gen.go` files (rejected by `go-arch-lint`); place `//go:generate` directives inside owning packages (for example `public/events/` or `infra/persistence/`).
+- **Delivery error mapping:** Map stdlib-only `<ctx>/public/errors.go` sentinels in `delivery/` rather than importing `<ctx>/domain` or `cqrs/persistence`.
 - **Layout-neutral delivery path:** Point `delivery` at whichever package path holds transport adapters (for example `internal/delivery/**`, avoiding exporting a module-root `http/` package that shadows `net/http` conceptually).
 
 ```yaml
@@ -45,8 +47,8 @@ deps:
   payments/domain: { mayDependOn: [payments/domain] }
   ordering/public: { anyVendorDeps: true } # narrow with vendors: + canUse: in strict repos
   payments/public: { anyVendorDeps: true }
-  ordering/infra:  { mayDependOn: [ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
-  payments/infra:  { mayDependOn: [payments/domain, payments/public, ordering/public], anyVendorDeps: true }
+  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
+  payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public], anyVendorDeps: true }
   delivery:        { mayDependOn: [ordering/public, payments/public], anyVendorDeps: true }
   bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra], anyVendorDeps: true }
   entrypoints:     { mayDependOn: [bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }

@@ -38,7 +38,7 @@ Applies when persisting bounded-context state as append-only event streams using
    - **Direct same-context policy driver or external caller (Event-Sourced default):** Calls a pure `domain` policy, restores causation via `cqrspostgres.ContextWithEventCausation`, and dispatches follow-up commands via `command.Bus`, or invokes injected `<ctx>/infra/gateways/` adapters.
    - **Outbox-free broker relay:** Publishes settled domain events onto broker topics for cross-context integration contracts or when `specs/**/infra.md` routes intra-context reactions via a broker topic.
 3. **Failure classification & poison DLQ:** Wrap errors with `failure.Retryable` / `failure.Permanent` (`eventsalsa.dev/consumer/failure`). Register `WithMaxRetries` + `WithPoisonHandler` (honoring retry/DLQ limits in `specs/**/infra.md`) so permanent or exhausted failures dead-letter before checkpoint advance. Keep `consumer.OnStreamTypes(...)` and `consumer.OnEventTypes(...)` filters aligned when adding aggregates or events.
-4. **Table options:** Match `consumer/migrations` schema/table names with `consumer.WithInstancesTable`, `WithAssignmentsTable`, `WithCheckpointsTable`, and `WithLeaderLeasesTable`.
+4. **Table options:** Match `consumer/migrations` schema/table names with `consumer.WithInstancesTable`, `WithAssignmentsTable`, `WithCheckpointsTable`, and `WithLeaderLeasesTable`. When running separate daemons per bounded-context store, schema-qualify consumer tables per bounded context (`<bc>.consumer_*`)—sharing consumer tables across distinct stores misroutes handlers.
 
 ## 6. PgBouncer, Pools & `LISTEN/NOTIFY`
 
