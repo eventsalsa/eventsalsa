@@ -27,4 +27,4 @@ Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` G
 2. `go test -race -count=1 ./...` passes.
 3. `go-arch-lint check` passes when `.go-arch-lint.yml` is configured.
 4. `eventsalsa check-events -dir . [-against main]` passes when domain events exist, and `eventsalsa check-specs -dir . [-level strict|loose]` passes when a `specs/` bundle exists.
-5. Anchor deterministic Go codegen in committed, idempotent `//go:generate` directives (`go generate ./...` stays clean); run one-off/timestamped migration generators manually.
+5. Anchor deterministic Go codegen in committed, idempotent `//go:generate` directives using module-pinned `go run` / `go tool` invocations (`go generate ./...` stays clean); run one-off/timestamped migration generators manually.

@@ -12,7 +12,7 @@ Applies when domain events, aggregate state, snapshots, outbox payloads, or read
 - **`.choreo` sensitivity annotation (`@encrypt`):** Mark sensitive `event` fields with `@encrypt(erasable[, by: <field>])` for subject-scoped crypto-shredding (GDPR right to erasure) or `@encrypt(rotatable[, by: <field>])` for long-lived confidential fields requiring periodic DEK rotation without erasure.
   - Omit `by: <field>` when the aggregate stream ID itself identifies the key subject.
   - Specify `by: <field>` when an event belongs to a secondary aggregate or cross-aggregate flow whose encrypting key belongs to another entity or tenant (for example `customer_email: string @encrypt(erasable, by: customer_id)` or `tax_id: string @encrypt(rotatable, by: tenant_id)`).
-  - Never declare unsupported `@pii`, `@blind_index`, or `crypto_shred` constructs in `.choreo`.
+  - Only `@encrypt(erasable|rotatable [, by: <field>])` is supported in `.choreo`; blind indexes and key configuration belong in `infra.md`.
 - **Pure `<ctx>/domain`:** Keep `<ctx>/domain` structs, `Decide`, `Evolve`, pure policies, and `spectest` cases operating strictly on plaintext domain types (`string`, etc.) with zero imports from `eventsalsa.dev/encryption`, `pgx`, or KMS SDKs.
 - **`domain.md` vs. `infra.md`:** Document data-sensitivity invariants, erasure commands/events, and post-erasure domain behavior as plain numbered rules in `specs/<ctx>/domain.md`. Declare infrastructure choices—KMS/KEK provider (`kek/awskms`, `kek/gcpkms`, `kek/local`), KEK IDs, `encryption/postgres` schema/table overrides, DEK `scope` naming, `kek.CachingKeyring` TTL/capacity bounds, KEK rotation cadence, exact-match blind-index columns and dedicated HMAC secret sourcing, and snapshot retention—inside `specs/infra.md` or `specs/<ctx>/infra.md`.
 
@@ -39,11 +39,11 @@ Applies when domain events, aggregate state, snapshots, outbox payloads, or read
 
 ## 4. Snapshots (`eventsalsa/snapshot`)
 
-- **Explicit `(ctx, tx, meta)` with `[Gzip, EnvelopeEncrypt]`:** Snapshot `PayloadTransformer`s accept explicit `(ctx, tx, meta)` so an envelope-encrypting transformer (constructed via `snapshot.FuncTransformer`, e.g., `EnvelopeEncrypt`) resolves the subject DEK on `tx` from `meta` without `context.Context` transaction lookups. Always order `Transformers` as **`[snapshot.Gzip(), EnvelopeEncrypt]`** (compress plaintext first, then encrypt ciphertext; never compress encrypted bytes).
+- **Explicit `(ctx, tx, meta)` with `[Gzip, encrypt]`:** Snapshot `PayloadTransformer`s accept explicit `(ctx, tx, meta)` so a custom envelope-encrypting transformer built with `snapshot.FuncTransformer` resolves the subject DEK on `tx` from `meta` without `context.Context` transaction lookups. Always order `Transformers` as **`[snapshot.Gzip(), <encryptTransformer>]`** (compress plaintext first, then encrypt ciphertext; never compress encrypted bytes).
 - **Single-subject `PayloadTransformer` vs. mixed/cross-subject `Codec[T]` wire DTOs:**
-  - Use `[snapshot.Gzip(), EnvelopeEncrypt]` when an entire aggregate snapshot belongs to one encryption subject (`meta.StreamID`).
+  - Use `[snapshot.Gzip(), <encryptTransformer>]` when an entire aggregate snapshot belongs to one encryption subject (`meta.StreamID`).
   - When an aggregate snapshot holds mixed non-PII and encrypted state—or spans multiple subjects (`by: <field>`) or both `erasable` and `rotatable` keys—keep `Transformers` free of a single subject DEK and implement a `snapshot.Codec[T]` using wire DTOs with per-field ciphertext and key scope/version metadata so each field decrypts or zero-redacts independently.
-- **Erasure cleanup:** Always call `snapshot.Store.Delete(ctx, tx, streamType, streamID)` inside the erasure inline `cqrspostgres.Projection` alongside `keyStore.DestroyKeys` so cached snapshots never retain pre-erasure state.
+- **Erasure cleanup:** Purge snapshots alongside `keyStore.DestroyKeys` in the erasure inline projection as required in §2 so cached snapshots never retain pre-erasure state.
 
 ## 5. State-Based Repositories (`persistence.NewAdapter` + `pgx.BeginFunc`)
 
@@ -59,4 +59,4 @@ Applies when domain events, aggregate state, snapshots, outbox payloads, or read
   - **Canonicalize inputs before hashing** (for example `strings.TrimSpace` + `strings.ToLower` for emails) so equivalent lookup inputs produce identical digests.
   - Define `*_bidx` as a **nullable `UNIQUE`** column (or `UNIQUE` partial index `WHERE *_bidx IS NOT NULL`) and **write SQL `NULL` (never `HMAC("")`) on empty or redacted values** so absent or erased values never collide on `HMAC("")`.
   - **Scrub `*_bidx = NULL`** alongside ciphertext columns on erasure so deleted subjects cannot be correlated via dictionary probes.
-- **Batch/memoize `GetKey` in `query.Bus` list queries:** Wrap list/search reads in a read transaction (`InReadTx` / `pgx.ReadOnly`), memoize or batch-fetch `Store.GetKey` / `Store.GetActiveKey` per distinct `(scope, scopeID, keyVersion)` across result rows, and reuse a stack-scoped `SessionCache` (`defer sessions.Close()`, scrubbing each `*envelope.Session` via `Session.Close()`) to avoid N+1 database key lookups and KMS unwrap calls. Redact `ErrKeyNotFound` on `erasable` fields cleanly to zero values; fail fast on `rotatable` fields.
+- **Batch/memoize `GetKey` in `query.Bus` list queries:** Wrap list/search reads in a read transaction (`InReadTx` / `pgx.ReadOnly`), memoize or batch-fetch `Store.GetKey` / `Store.GetActiveKey` per distinct `(scope, scopeID, keyVersion)` across result rows, and reuse the stack-scoped `SessionCache` pattern from §3 (`defer sessions.Close()`) to avoid N+1 DB lookups and KMS unwraps. Apply the §2 `ErrKeyNotFound` rules (zero-redact `erasable`; fail fast on `rotatable`).

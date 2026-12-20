@@ -12,12 +12,14 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 - **Commands mutate (`command.Bus` -> `error`):** Execute at most one command intent per delivery or inbound ACL request, committing at most one aggregate mutation per transaction.
 - **Queries read (`query.Bus` -> `query.Execute[R]`):** Serve presentation, API, and reporting reads solely via `query.Bus`. Never invoke `query.Execute` or rely on async/presentation read models for write invariants; enforce genuine set-based or cross-aggregate constraints inside the write transaction via DB constraints, reservation tables, or same-transaction inline lookup tables.
 - **Exact type matching:** Register and dispatch matching concrete Go types (`T` vs. `*T`) across both buses—never mix value registration with pointer dispatch or vice versa.
+- **Explicit read transactions:** Open read transactions explicitly inside query handlers; never store transactions in `context.Context`.
 
-## 2. Rejections, Retries & Edge Auth
+## 2. Middleware Pipelines, Rejections & Edge Auth
 
-- **Pipeline details:** Follow the `AGENTS.md` middleware order. `command.RetryMiddleware` retries transient concurrency/transport faults only (never business rejections), and test-only tracing wrappers slot in the inner command middleware position.
-- **Rejection classification:** Classify expected domain and persistence refusals centrally via `command.Reject(err)` inside `command.WithErrorClassifier` so delivery edges and broker retry filters distinguish business refusals via `command.IsRejected(err)` (unless explicitly wrapped behind `WithMaskRejections` or `WithStrictOpaqueDispatch`).
-- **Edge authentication:** Authenticate and authorize callers (including webhook signature/replay verification) at the delivery edge before `command.Bus.Dispatch`; never add test-only authentication bypasses to production handlers.
+1. **Command bus ordering (outermost first):** `command.ObservabilityMiddleware` -> `command.DisallowNestedCommandMiddleware` (prevents `command.Handler` -> `command.Bus.Dispatch`) -> optional inner middlewares (including test-only tracing wrappers from `*_test.go`) -> `command.RetryMiddleware` (transient concurrency/transport faults only, never business rejections).
+2. **Query bus ordering (outermost first):** `query.ObservabilityMiddleware` -> `query.DisallowInCommandMiddleware` (blocks `query.Execute` inside active command execution scopes).
+3. **Rejection classification:** Classify expected domain and persistence refusals centrally via `command.Reject(err)` inside `command.WithErrorClassifier` so delivery edges and broker retry filters distinguish business refusals via `command.IsRejected(err)` (unless explicitly wrapped behind `WithMaskRejections` or `WithStrictOpaqueDispatch`).
+4. **Edge authentication:** Authenticate and authorize callers (including webhook signature/replay verification) at the delivery edge before `command.Bus.Dispatch`; never add test-only authentication bypasses to production handlers.
 
 ## 3. Causation Propagation
 

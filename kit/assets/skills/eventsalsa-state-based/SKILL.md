@@ -11,8 +11,8 @@ Applies when persisting current aggregate state directly in relational PostgreSQ
 
 - **Zero event-store dependency:** Because `eventsalsa.dev/cqrs/persistence/postgres` depends on `eventsalsa.dev/store`, pure State-Based services manage `pgx.Tx` directly with `pgx/v5` rather than importing `cqrspostgres`.
 - **`persistence.StateRepository[S]`:** Implement `Load` mapping missing rows to `persistence.ErrNotFound`, and `Save` handling initial inserts (`expectedVersion == 0`) and version-checked updates (`WHERE version = $N`), mapping unique-key or 0-row version conflicts to `persistence.ErrConcurrencyConflict`.
-- **Atomic composition (`persistence.NewAdapter` + `pgx.BeginFunc`):** When committing a single-aggregate state update alongside inline read-model table updates, auxiliary SQL, or transactional SQL outbox inserts (when publishing integration contracts; if using Watermill SQL outbox, see `eventsalsa-watermill`), compose `persistence.NewAdapter` inside one explicit `pgx.BeginFunc` transaction—passing `pgx.Tx` explicitly rather than storing transactions in `context.Context`.
-- **Explicit read-only queries:** Open explicit read-only transactions (`pgx.TxOptions{AccessMode: pgx.ReadOnly}`) or query `*pgxpool.Pool` directly inside `query.Bus` handlers—never via context-tx wrappers.
+- **Atomic composition (`persistence.NewAdapter` + `pgx.BeginFunc`):** When committing a single-aggregate state update alongside DB constraints, reservation or inline lookup tables, inline read-model table updates, auxiliary SQL, or transactional SQL outbox inserts (when publishing integration contracts; if using Watermill SQL outbox, see `eventsalsa-watermill`), compose `persistence.NewAdapter` inside one explicit `pgx.BeginFunc` transaction—passing `pgx.Tx` explicitly rather than storing transactions in `context.Context`.
+- **Explicit read-only queries:** Open explicit read-only transactions (`pgx.TxOptions{AccessMode: pgx.ReadOnly}`) or query `*pgxpool.Pool` directly inside `query.Bus` handlers; never store transactions in `context.Context`.
 - **Outbox event schemas:** When publishing integration contracts via a transactional SQL outbox, define emitted domain events under `domain/events/vN/` so `eventsalsa check-events` verifies schema immutability and `.choreo` parity (`EVENT001`–`EVENT005`).
 
 ## 2. PgBouncer & Pool Sizing
@@ -24,4 +24,4 @@ Applies when persisting current aggregate state directly in relational PostgreSQ
 
 - Gate live DB suites behind `//go:build integration` in a single flat `integration_test/` package (`gopls` `"buildFlags": ["-tags=integration"]`) using `testcontainers-go/modules/postgres`.
 - Start one PostgreSQL container in `TestMain` (isolating tests via truncated tables, schemas, or per-test databases) and terminate it after `m.Run()`.
-- Size test `pgxpool` `MaxConns` with sufficient headroom for concurrent requests and background forwarders under low `GOMAXPROCS`, and exercise real authenticated public entrypoints awaiting observable state rather than inspecting internal tables or queues directly.
+- Size test `pgxpool` `MaxConns` with sufficient headroom for concurrent requests and background forwarders, and exercise real authenticated public entrypoints awaiting observable state rather than inspecting internal tables or queues directly.
