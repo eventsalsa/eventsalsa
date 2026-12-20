@@ -1,0 +1,88 @@
+---
+name: eventsalsa-boundaries
+description: .go-arch-lint.yml (v3) dependency boundaries across any layout and generic file cohesion rules preventing taxonomy-based stacking inside Go packages.
+---
+
+# Architecture Boundaries & Package Cohesion (`eventsalsa-boundaries`)
+
+Combines static Clean Architecture enforcement (`.go-arch-lint.yml`, `version: 3`) with cohesive Go file decomposition across single-service and monorepo layouts.
+
+## 1. Dependency Rules (`.go-arch-lint.yml`, `version: 3`)
+
+Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <dir>` in multi-module repos, or `workdir:` when `go.mod` sits at repo root). Declare explicit per-context components (`ordering/domain`, `ordering/public`, `ordering/infra`, etc.) rather than wildcard globs like `**/domain/**`, keeping each `<ctx>/infra` as one cohesive outer adapter layer.
+
+| Component | Allowed Project Imports | Allowed External SDKs |
+| :--- | :--- | :--- |
+| `<ctx>/domain` | Own `<ctx>/domain` *(optional tiny `shared` kernel value primitives only)* | Stdlib (`spectest` in `*_test.go`) |
+| `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization (e.g., `protobuf`) |
+| `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, external `*/public` *(events/contracts)* | Persistence (`store`, `snapshot`, `pgx`, `encryption`, `cqrs`), async consumers (`consumer`), e.g., `protobuf`, broker SDKs |
+| `delivery` | `*/public` *(commands, queries)* | Transport & codec frameworks (e.g., `net/http`, `grpc`, `cqrs/{command,query}`, `protojson`/`ogen`) |
+| `bootstrap` | Modules' `*/domain`, `*/infra`, `*/public` | Lifecycle, pools & DI (e.g., `pgxpool`, `store/postgres`, `snapshot/postgres`, `cqrs`, `consumer`, broker SDK, `fx`) |
+| `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public` | Lifecycle/runtime flags |
+
+- **Test isolation (`excludeFiles: ["_test\\.go$"]`):** Keeps `_test.go` files (including `integration_test/`) free to import `bootstrap`, `delivery`, `eventsalsa.dev/choreo`, `eventsalsa.dev/spectest`, and `testcontainers-go` while keeping production code clean.
+- **Subpackages & zero-dep kernels:** Declare `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` in `deps:` when domain code imports versioned subpackages such as `<ctx>/domain/events/v1`. Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` entry, which `go-arch-lint` v3 rejects. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
+- **Layout-neutral delivery path:** Point `delivery` at whichever package path holds the repository's transport adapters (for example `internal/delivery/**`, avoiding exporting a module-root `http/` package that shadows `net/http` conceptually).
+
+```yaml
+version: 3
+allow:
+  depOnAnyVendor: false
+excludeFiles:
+  - _test\.go$
+
+components:
+  ordering/domain: { in: internal/ordering/domain/** }
+  ordering/public: { in: internal/ordering/public/** }
+  ordering/infra:  { in: internal/ordering/infra/** }
+  payments/domain: { in: internal/payments/domain/** }
+  payments/public: { in: internal/payments/public/** }
+  payments/infra:  { in: internal/payments/infra/** }
+  delivery:        { in: <delivery-adapters-path>/** }
+  bootstrap:       { in: internal/bootstrap/** }
+  entrypoints:     { in: cmd/** }
+
+deps:
+  ordering/domain:
+    mayDependOn: [ordering/domain]
+  payments/domain:
+    mayDependOn: [payments/domain]
+  ordering/public:
+    anyVendorDeps: true # narrow with vendors: + canUse: in strict repos
+  payments/public:
+    anyVendorDeps: true
+  ordering/infra:
+    mayDependOn: [ordering/domain, ordering/public, payments/public]
+    anyVendorDeps: true
+  payments/infra:
+    mayDependOn: [payments/domain, payments/public, ordering/public]
+    anyVendorDeps: true
+  delivery:
+    mayDependOn: [ordering/public, payments/public]
+    anyVendorDeps: true
+  bootstrap:
+    mayDependOn:
+      - ordering/domain
+      - ordering/public
+      - ordering/infra
+      - payments/domain
+      - payments/public
+      - payments/infra
+    anyVendorDeps: true
+  entrypoints:
+    mayDependOn: [bootstrap, delivery, ordering/public, payments/public]
+    anyVendorDeps: true
+```
+
+Run `go-arch-lint check` locally and in CI.
+
+## 2. File Cohesion & Anti-Stacking Rule (`Package != Single File`)
+
+A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy** (collecting unrelated commands, events, handlers, projections, policies, endpoints, or tests together purely because they share a syntactic category) and **group by behavioral unit or capability** instead—keeping shared package foundations thin and splitting independent units into cohesive single-purpose files:
+
+- **`<ctx>/domain/` & `events/vN/`:** Keep aggregate state/evolution, exported sentinels, individual command decision flows, individual domain policies, and individual versioned event structs under `events/vN/` in separate focused files so invariants and schema diffs stay localized.
+- **`<ctx>/public/`:** Separate independent public command, query, and integration contract definitions and versioned topic constants into focused files rather than one omnibus contract dump.
+- **`<ctx>/infra/`:** Separate responsibilities across cohesive packages/files—persistence/repositories/codecs (never registering `command.Bus` or `query.Bus` handlers inside persistence files), CQRS bus handlers (one behavioral unit per file), projections, reactors/relays, outbound gateway client adapters (Outbound ACLs), and inbound contract ACLs/subscribers.
+- **Delivery adapters:** Organize endpoints (including authenticated webhook Inbound ACL handlers) by API resource or component alongside dedicated auth/authorization middleware and error-mapping files, delegating directly through `*/public` contracts and wired buses.
+- **Composition root (`bootstrap/`):** Split bus construction, persistence pools, consumers/routers, and module wiring into cohesive files rather than one monolithic wiring file.
+- **Flat integration suites (`integration_test/`):** Keep black-box integration tests in **one flat package** with one shared container/database fixture file (`TestMain` and shared helpers) so Go compiles and runs suites as one binary, while organizing test files by **activation entrypoint**—one suite per API component/endpoint group and one suite per public CQRS command or query rather than one omnibus suite file.

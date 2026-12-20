@@ -1,7 +1,5 @@
 ---
 name: eventsalsa-encryption
-addon: encryption
-summary: Envelope encryption (@encrypt erasable/rotatable), eventmap-gen -custom codecs, snapshots, blind indexes, and crypto-shredding
 description: Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
 ---
 

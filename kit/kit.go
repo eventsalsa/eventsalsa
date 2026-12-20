@@ -26,38 +26,20 @@ const (
 type Addon string
 
 const (
-	// AddonConsumer adds async consumer Projector/Reactor, pool sizing, and DLQ guidance.
-	AddonConsumer Addon = "consumer"
-	// AddonEncryption adds envelope encryption, @encrypt lifecycle (erasable/rotatable), blind indexing, and crypto-shredding rules.
-	AddonEncryption Addon = "encryption"
-	// AddonEventSourcing adds store partitioning, directory-versioned eventmap-gen upcasting, and snapshots.
-	AddonEventSourcing Addon = "event-sourcing"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
 	AddonGitHubCI Addon = "github-ci"
-	// AddonGoArchLint adds .go-arch-lint.yml package & vendor allowlist matrix context.
-	AddonGoArchLint Addon = "go-arch-lint"
 	// AddonMonorepo adds monolith-first monorepo layout, blast-radius Shared Kernel, and trunk-based release/hotfix guidance.
 	AddonMonorepo Addon = "monorepo"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
 	AddonOpenAPIOgen Addon = "openapi-ogen"
-	// AddonOracle adds clean-room verification oracle stages (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, fidelity, and infra.md drift audits).
-	AddonOracle Addon = "oracle"
-	// AddonPackageLayout adds single-responsibility layer decomposition, cohesive infra packaging, and flat entrypoint-aligned integration suite guidance.
-	AddonPackageLayout Addon = "package-layout"
-	// AddonPostgres adds cqrs/persistence/postgres tx ownership, inline projections, and PgBouncer rules.
-	AddonPostgres Addon = "postgres"
 	// AddonPRWorkflows adds guidance for fitting eventsalsa choreography diffs and graph previews into PR workflows.
 	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
-	// AddonSpecWorkflow adds the architect-led spec-first workflow across spec negotiation, cohesive building, and Oracle verification.
-	AddonSpecWorkflow Addon = "spec-workflow"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
-	// AddonTestcontainers adds PostgreSQL testcontainers integration & scenario purity context.
-	AddonTestcontainers Addon = "testcontainers"
 	// AddonWatermill adds outbox-free Reactor relays, SQL outboxes, shared Router, and causation rules.
 	AddonWatermill Addon = "watermill"
 )
@@ -90,7 +72,7 @@ type AddonPack struct {
 type Pack string
 
 const (
-	// PackRecommended enables the opinionated spec-driven Event Sourcing, CQRS, and Oracle verification add-on suite.
+	// PackRecommended enables the opinionated CI, Protobuf contracts, and Watermill messaging add-on bundle.
 	PackRecommended Pack = "recommended"
 )
 
@@ -126,22 +108,13 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
-		AddonConsumer,
-		AddonEncryption,
-		AddonEventSourcing,
 		AddonFx,
 		AddonGitHubCI,
-		AddonGoArchLint,
 		AddonMonorepo,
 		AddonOpenAPIOgen,
-		AddonOracle,
-		AddonPackageLayout,
-		AddonPostgres,
 		AddonPRWorkflows,
 		AddonProtoBuf,
-		AddonSpecWorkflow,
 		AddonStorming,
-		AddonTestcontainers,
 		AddonWatermill,
 	}
 }
@@ -151,19 +124,10 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackRecommended,
-			Description: "Opinionated spec-driven DDD stack (agent workflow, package layout, Event Sourcing, Postgres, Encryption, consumer, Watermill, Protobuf, go-arch-lint, testcontainers, oracle, CI)",
+			Description: "Opinionated CI, Protobuf contracts, and Watermill messaging add-ons",
 			Addons: []Addon{
-				AddonConsumer,
-				AddonEncryption,
-				AddonEventSourcing,
 				AddonGitHubCI,
-				AddonGoArchLint,
-				AddonOracle,
-				AddonPackageLayout,
-				AddonPostgres,
 				AddonProtoBuf,
-				AddonSpecWorkflow,
-				AddonTestcontainers,
 				AddonWatermill,
 			},
 		},
@@ -681,10 +645,14 @@ func planLegacyRuleCleanup(root string, plan *installPlan) {
 	plan.removals[filepath.Join(root, ".agents", "rules", "eventsalsa.md")] = true
 	plan.removals[filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")] = true
 	for _, retired := range []string{
-		"eventsalsa-choreo",
-		"eventsalsa-cqrs",
+		"eventsalsa-consumer",
+		"eventsalsa-ddd",
 		"eventsalsa-domain",
 		"eventsalsa-factory",
+		"eventsalsa-go-arch-lint",
+		"eventsalsa-package-layout",
+		"eventsalsa-postgres",
+		"eventsalsa-testcontainers",
 	} {
 		plan.removals[filepath.Join(root, ".agents", "skills", retired, "SKILL.md")] = true
 		plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", retired)] = symlinkSpec{
