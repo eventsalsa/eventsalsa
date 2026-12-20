@@ -67,12 +67,12 @@ func setupPostgres(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("create schema: %v", err)
 	}
 
-	migration, err := migrations.FS.ReadFile("001_encryption_keys.sql")
+	migration, err := migrations.SQL(postgres.Config{})
 	if err != nil {
-		t.Fatalf("read migration: %v", err)
+		t.Fatalf("render migrations: %v", err)
 	}
-	if _, err := db.Exec(ctx, string(migration)); err != nil {
-		t.Fatalf("apply migration: %v", err)
+	if _, err := db.Exec(ctx, migration); err != nil {
+		t.Fatalf("apply migrations: %v", err)
 	}
 
 	return db
@@ -334,15 +334,47 @@ func TestDestroyKeys(t *testing.T) {
 	if !errors.Is(err, encryption.ErrKeyNotFound) {
 		t.Fatalf("expected ErrKeyNotFound for v1 after destroy, got %v", err)
 	}
+
+	var firstDestroyedAt time.Time
+	if err := db.QueryRow(ctx,
+		"SELECT destroyed_at FROM infrastructure.encryption_keys_tombstones WHERE scope = 's' AND scope_id = 'id'",
+	).Scan(&firstDestroyedAt); err != nil {
+		t.Fatalf("expected tombstone row after destroy: %v", err)
+	}
+
+	// Repeating DestroyKeys is idempotent and preserves the original destroyed_at.
+	time.Sleep(10 * time.Millisecond)
+	if err := store.DestroyKeys(ctx, db, "s", "id"); err != nil {
+		t.Fatalf("repeat DestroyKeys: %v", err)
+	}
+	var secondDestroyedAt time.Time
+	if err := db.QueryRow(ctx,
+		"SELECT destroyed_at FROM infrastructure.encryption_keys_tombstones WHERE scope = 's' AND scope_id = 'id'",
+	).Scan(&secondDestroyedAt); err != nil {
+		t.Fatalf("query tombstone after repeat destroy: %v", err)
+	}
+	if !secondDestroyedAt.Equal(firstDestroyedAt) {
+		t.Fatalf("destroyed_at changed on repeat DestroyKeys: %v -> %v", firstDestroyedAt, secondDestroyedAt)
+	}
 }
 
-func TestDestroyKeys_NoKeysIsNoop(t *testing.T) {
+func TestDestroyKeys_EmptyScopeWritesTombstone(t *testing.T) {
 	db := setupPostgres(t)
 	store, _ := setupTestStore(t)
 	ctx := context.Background()
 
 	if err := store.DestroyKeys(ctx, db, "empty", "scope"); err != nil {
 		t.Fatalf("DestroyKeys on empty scope: %v", err)
+	}
+
+	if _, err := store.CreateKey(ctx, db, "empty", "scope"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey after destroying empty scope: err = %v, want ErrKeyDestroyed", err)
+	}
+	if _, err := store.RotateKey(ctx, db, "empty", "scope"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("RotateKey after destroying empty scope: err = %v, want ErrKeyDestroyed", err)
+	}
+	if _, err := store.GetActiveKey(ctx, db, "empty", "scope"); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetActiveKey after destroying empty scope: err = %v, want ErrKeyNotFound", err)
 	}
 }
 
@@ -361,17 +393,35 @@ func TestScopeIsolation(t *testing.T) {
 		t.Fatalf("scopes mismatch: %s vs %s", a.Scope, b.Scope)
 	}
 
-	_ = store.DestroyKeys(ctx, db, "scope-a", "id-1")
+	if err := store.DestroyKeys(ctx, db, "scope-a", "id-1"); err != nil {
+		t.Fatalf("DestroyKeys scope-a/id-1: %v", err)
+	}
 	_, err := store.GetActiveKey(ctx, db, "scope-a", "id-1")
 	if !errors.Is(err, encryption.ErrKeyNotFound) {
-		t.Fatalf("scope-a should be destroyed")
+		t.Fatalf("scope-a/id-1 should be destroyed")
 	}
+	if _, err := store.CreateKey(ctx, db, "scope-a", "id-1"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey on destroyed scope-a/id-1: err = %v, want ErrKeyDestroyed", err)
+	}
+
+	// Same scope, different scope_id must remain unaffected.
+	if _, err := store.CreateKey(ctx, db, "scope-a", "id-2"); err != nil {
+		t.Fatalf("CreateKey scope-a/id-2 should succeed: %v", err)
+	}
+	if _, err := store.RotateKey(ctx, db, "scope-a", "id-2"); err != nil {
+		t.Fatalf("RotateKey scope-a/id-2 should succeed: %v", err)
+	}
+
+	// Different scope, same scope_id must remain unaffected.
 	bAfter, err := store.GetActiveKey(ctx, db, "scope-b", "id-1")
 	if err != nil {
-		t.Fatalf("scope-b should still exist: %v", err)
+		t.Fatalf("scope-b/id-1 should still exist: %v", err)
 	}
 	if bAfter.KeyVersion != 1 {
-		t.Fatal("scope-b key should be untouched")
+		t.Fatal("scope-b/id-1 key should be untouched")
+	}
+	if _, err := store.RotateKey(ctx, db, "scope-b", "id-1"); err != nil {
+		t.Fatalf("RotateKey scope-b/id-1 should succeed: %v", err)
 	}
 }
 
@@ -489,6 +539,13 @@ func TestCustomSchemaAndTable(t *testing.T) {
 	if key.KeyVersion != 1 {
 		t.Fatalf("expected version 1, got %d", key.KeyVersion)
 	}
+
+	if err := store.DestroyKeys(ctx, db, "s", "id"); err != nil {
+		t.Fatalf("DestroyKeys with custom schema/table: %v", err)
+	}
+	if _, err := store.CreateKey(ctx, db, "s", "id"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey after DestroyKeys with custom schema/table: err = %v, want ErrKeyDestroyed", err)
+	}
 }
 
 func TestCreateKey_AlreadyExists(t *testing.T) {
@@ -544,10 +601,64 @@ func TestMigrationIdempotent(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
 
-	migration, _ := migrations.FS.ReadFile("001_encryption_keys.sql")
+	migration, err := migrations.SQL(postgres.Config{})
+	if err != nil {
+		t.Fatalf("render migrations: %v", err)
+	}
 
-	if _, err := db.Exec(ctx, string(migration)); err != nil {
+	if _, err := db.Exec(ctx, migration); err != nil {
 		t.Fatalf("re-applying migration should be idempotent: %v", err)
+	}
+}
+
+func TestMigrationUpgradeFrom001To002(t *testing.T) {
+	db := setupPostgres(t)
+	store, env := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := db.Exec(ctx, "DROP TABLE IF EXISTS infrastructure.encryption_keys_tombstones, infrastructure.encryption_keys"); err != nil {
+		t.Fatalf("reset tables: %v", err)
+	}
+
+	m1, err := migrations.FS.ReadFile("001_encryption_keys.sql")
+	if err != nil {
+		t.Fatalf("read 001 migration: %v", err)
+	}
+	if _, err := db.Exec(ctx, string(m1)); err != nil {
+		t.Fatalf("apply 001 migration: %v", err)
+	}
+
+	// Simulate an existing v0.2.0 row created before 002 was applied.
+	keyScope := encryption.KeyScope{Scope: "legacy", ScopeID: "u-1", KeyVersion: 1}
+	dek := makeSystemKey(9)
+	mustStoreRawEncryptedKey(t, ctx, db, aesgcm.New(), makeSystemKey(1), "kek-1", keyScope.Scope, keyScope.ScopeID, keyScope.KeyVersion, dek)
+
+	m2, err := migrations.FS.ReadFile("002_encryption_keys_tombstones.sql")
+	if err != nil {
+		t.Fatalf("read 002 migration: %v", err)
+	}
+	if _, err := db.Exec(ctx, string(m2)); err != nil {
+		t.Fatalf("apply 002 migration: %v", err)
+	}
+
+	key, err := store.GetActiveKey(ctx, db, "legacy", "u-1")
+	if err != nil {
+		t.Fatalf("GetActiveKey after upgrade: %v", err)
+	}
+	ct, err := env.EncryptString(ctx, key, "secret", nil)
+	if err != nil {
+		t.Fatalf("EncryptString after upgrade: %v", err)
+	}
+	pt, err := env.DecryptString(ctx, key, ct, nil)
+	if err != nil || pt != "secret" {
+		t.Fatalf("DecryptString after upgrade: pt=%q err=%v", pt, err)
+	}
+
+	if err := store.DestroyKeys(ctx, db, "legacy", "u-1"); err != nil {
+		t.Fatalf("DestroyKeys after upgrade: %v", err)
+	}
+	if _, err := store.CreateKey(ctx, db, "legacy", "u-1"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey after upgrade+destroy: err = %v, want ErrKeyDestroyed", err)
 	}
 }
 
@@ -931,7 +1042,7 @@ func TestRotateKey_OnEmptyScopeReturnsErrKeyNotFound(t *testing.T) {
 	}
 }
 
-func TestRecreateKeyAfterDestroy_IsolatesOldCiphertext(t *testing.T) {
+func TestDestroyKeys_PreventsKeyResurrection(t *testing.T) {
 	db := setupPostgres(t)
 	store, env := setupTestStore(t)
 	ctx := context.Background()
@@ -940,8 +1051,7 @@ func TestRecreateKeyAfterDestroy_IsolatesOldCiphertext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateKey first: %v", err)
 	}
-	oldCiphertext, err := env.EncryptString(ctx, oldV1, "sensitive-pii", nil)
-	if err != nil {
+	if _, err := env.EncryptString(ctx, oldV1, "sensitive-pii", nil); err != nil {
 		t.Fatalf("EncryptString old: %v", err)
 	}
 
@@ -949,17 +1059,179 @@ func TestRecreateKeyAfterDestroy_IsolatesOldCiphertext(t *testing.T) {
 		t.Fatalf("DestroyKeys: %v", err)
 	}
 
-	newV1, err := store.CreateKey(ctx, db, "user", "u-shred")
-	if err != nil {
-		t.Fatalf("CreateKey after destroy: %v", err)
+	if _, err := store.GetActiveKey(ctx, db, "user", "u-shred"); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetActiveKey after destroy: err = %v, want ErrKeyNotFound", err)
 	}
-	if newV1.KeyVersion != 1 {
-		t.Fatalf("KeyVersion = %d, want 1", newV1.KeyVersion)
+	if _, err := store.GetKey(ctx, db, "user", "u-shred", 1); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetKey after destroy: err = %v, want ErrKeyNotFound", err)
+	}
+	if _, err := store.CreateKey(ctx, db, "user", "u-shred"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey after destroy: err = %v, want ErrKeyDestroyed", err)
+	}
+	if _, err := store.RotateKey(ctx, db, "user", "u-shred"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("RotateKey after destroy: err = %v, want ErrKeyDestroyed", err)
 	}
 
-	// Old ciphertext encrypted under destroyed DEK must fail to decrypt with new v1 DEK
-	if _, err := env.DecryptString(ctx, newV1, oldCiphertext, nil); !errors.Is(err, encryption.ErrDecryption) {
-		t.Fatalf("DecryptString old ciphertext with new DEK: err = %v, want ErrDecryption", err)
+	var keyCount, tombstoneCount int
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM infrastructure.encryption_keys WHERE scope = 'user' AND scope_id = 'u-shred'",
+	).Scan(&keyCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'user' AND scope_id = 'u-shred'",
+	).Scan(&tombstoneCount); err != nil {
+		t.Fatal(err)
+	}
+	if keyCount != 0 || tombstoneCount != 1 {
+		t.Fatalf("counts = (keys:%d, tombstones:%d), want (0, 1)", keyCount, tombstoneCount)
+	}
+}
+
+func TestDestroyKeys_TxRollbackRemovesTombstoneAndRestoresKeys(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.CreateKey(ctx, db, "tx", "shred-rollback"); err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DestroyKeys(ctx, tx, "tx", "shred-rollback"); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("DestroyKeys in tx: %v", err)
+	}
+	if _, err := store.CreateKey(ctx, tx, "tx", "shred-rollback"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("CreateKey in same tx after DestroyKeys: err = %v, want ErrKeyDestroyed", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// After rollback, key must still exist and rotation must still work.
+	active, err := store.GetActiveKey(ctx, db, "tx", "shred-rollback")
+	if err != nil {
+		t.Fatalf("GetActiveKey after rollback: %v", err)
+	}
+	if active.KeyVersion != 1 {
+		t.Fatalf("KeyVersion = %d, want 1", active.KeyVersion)
+	}
+	if _, err := store.RotateKey(ctx, db, "tx", "shred-rollback"); err != nil {
+		t.Fatalf("RotateKey after rollback: %v", err)
+	}
+}
+
+func TestConcurrentCreateAndDestroySameScope_NoResurrection(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	for iter := 0; iter < 25; iter++ {
+		scopeID := fmt.Sprintf("race-create-destroy-%d", iter)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr, destroyErr error
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, createErr = store.CreateKey(ctx, db, "race", scopeID)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			destroyErr = store.DestroyKeys(ctx, db, "race", scopeID)
+		}()
+		close(start)
+		wg.Wait()
+
+		if destroyErr != nil {
+			t.Fatalf("iter %d DestroyKeys: %v", iter, destroyErr)
+		}
+		if createErr != nil && !errors.Is(createErr, encryption.ErrKeyDestroyed) {
+			t.Fatalf("iter %d CreateKey: unexpected err = %v", iter, createErr)
+		}
+
+		var keyCount, tombstoneCount int
+		if err := db.QueryRow(ctx,
+			"SELECT COUNT(*) FROM infrastructure.encryption_keys WHERE scope = 'race' AND scope_id = $1",
+			scopeID,
+		).Scan(&keyCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(ctx,
+			"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'race' AND scope_id = $1",
+			scopeID,
+		).Scan(&tombstoneCount); err != nil {
+			t.Fatal(err)
+		}
+		if keyCount != 0 || tombstoneCount != 1 {
+			t.Fatalf("iter %d final counts = (keys:%d, tombstones:%d), want (0, 1)", iter, keyCount, tombstoneCount)
+		}
+		if _, err := store.CreateKey(ctx, db, "race", scopeID); !errors.Is(err, encryption.ErrKeyDestroyed) {
+			t.Fatalf("iter %d follow-up CreateKey: err = %v, want ErrKeyDestroyed", iter, err)
+		}
+	}
+}
+
+func TestConcurrentRotateAndDestroySameScope_NoResurrection(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	for iter := 0; iter < 25; iter++ {
+		scopeID := fmt.Sprintf("race-rotate-destroy-%d", iter)
+		if _, err := store.CreateKey(ctx, db, "race", scopeID); err != nil {
+			t.Fatalf("iter %d CreateKey: %v", iter, err)
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var rotateErr, destroyErr error
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, rotateErr = store.RotateKey(ctx, db, "race", scopeID)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			destroyErr = store.DestroyKeys(ctx, db, "race", scopeID)
+		}()
+		close(start)
+		wg.Wait()
+
+		if destroyErr != nil {
+			t.Fatalf("iter %d DestroyKeys: %v", iter, destroyErr)
+		}
+		if rotateErr != nil && !errors.Is(rotateErr, encryption.ErrKeyDestroyed) && !errors.Is(rotateErr, encryption.ErrKeyNotFound) {
+			t.Fatalf("iter %d RotateKey: unexpected err = %v", iter, rotateErr)
+		}
+
+		var keyCount, tombstoneCount int
+		if err := db.QueryRow(ctx,
+			"SELECT COUNT(*) FROM infrastructure.encryption_keys WHERE scope = 'race' AND scope_id = $1",
+			scopeID,
+		).Scan(&keyCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(ctx,
+			"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'race' AND scope_id = $1",
+			scopeID,
+		).Scan(&tombstoneCount); err != nil {
+			t.Fatal(err)
+		}
+		if keyCount != 0 || tombstoneCount != 1 {
+			t.Fatalf("iter %d final counts = (keys:%d, tombstones:%d), want (0, 1)", iter, keyCount, tombstoneCount)
+		}
 	}
 }
 
