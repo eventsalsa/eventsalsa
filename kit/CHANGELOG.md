@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.9...kit/v0.0.10) (2026-12-20)
+
+
+### Features
+
+* **kit:** define canonical infra subpackage layout in boundaries skill ([#220](https://github.com/eventsalsa/eventsalsa/issues/220)) ([72065df](https://github.com/eventsalsa/eventsalsa/commit/72065df7c6861b7a4838bec5e4311696caeac2d2))
+* **kit:** scope storming sessions to event_storming/ and wire eventsalsa-choreo MCP ([#224](https://github.com/eventsalsa/eventsalsa/issues/224)) ([c84fd38](https://github.com/eventsalsa/eventsalsa/commit/c84fd387f496da7e070d8171f2b7c49ec5b864d0))
+
+
+### Bug Fixes
+
+* **kit:** correct storming MCP/CLI flags, -root caveat, and canonical fmt ([#226](https://github.com/eventsalsa/eventsalsa/issues/226)) ([adf4aa9](https://github.com/eventsalsa/eventsalsa/commit/adf4aa94d3356233dc06ea3d91889130e5f1c1fa)), refs [#224](https://github.com/eventsalsa/eventsalsa/issues/224)
+* **kit:** guide migrate-gen invocation via module-qualified go run ([#216](https://github.com/eventsalsa/eventsalsa/issues/216)) ([58671bb](https://github.com/eventsalsa/eventsalsa/commit/58671bbd04bf72fd0a348da25db2fe6b6e642942)), refs [#212](https://github.com/eventsalsa/eventsalsa/issues/212)
+* **kit:** note watermill-sql JSON text adaptation for pgx QueryExecModeExec ([#217](https://github.com/eventsalsa/eventsalsa/issues/217)) ([d3e3e21](https://github.com/eventsalsa/eventsalsa/commit/d3e3e21581ebc4f0bae10ee45c58cf2cf290a0b8)), refs [#212](https://github.com/eventsalsa/eventsalsa/issues/212)
+
 ## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.8...kit/v0.0.9) (2026-12-18)
 
 

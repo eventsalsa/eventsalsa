@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.14](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.13...choreo/v0.0.14) (2026-12-20)
+
+
+### Features
+
+* **choreo:** add pure-stdlib local stdio MCP server and viewer app shell ([#223](https://github.com/eventsalsa/eventsalsa/issues/223)) ([ec104c4](https://github.com/eventsalsa/eventsalsa/commit/ec104c48f9df8ab8131e6fc1d6492bf541e93e88))
+
+
+### Bug Fixes
+
+* **choreo:** comply with SEP-1865 MCP Apps initialize, resize, ping, and teardown ([#225](https://github.com/eventsalsa/eventsalsa/issues/225)) ([1d5cfa8](https://github.com/eventsalsa/eventsalsa/commit/1d5cfa8785363f2947a10862cbd80cd0ce1b9aec)), refs [#223](https://github.com/eventsalsa/eventsalsa/issues/223)
+
 ## [0.0.13](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.12...choreo/v0.0.13) (2026-12-18)
 
 
