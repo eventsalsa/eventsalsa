@@ -453,4 +453,250 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("expected Check to allow deprecated contract tombstone, got %v", err)
 	}
+	if err := diff.Check(dRemoved, diff.CheckConfig{
+		FailOnRemovedNodes:  true,
+		DeprecatedContracts: map[string]bool{"ordering.integration.placed.v1": true},
+	}); err == nil {
+		t.Fatal("expected FailOnRemovedNodes to still fail even when removed contract is deprecated")
+	}
+}
+
+func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
+	t.Parallel()
+
+	placedNodes := []choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+	}
+
+	t.Run("brand new contract across 3 roles counts as 1 changed", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize(placedNodes[:2])
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize(placedNodes)
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 0 {
+			t.Fatalf("got %+v, want 1 changed / 0 removed", d.Summary)
+		}
+	})
+
+	t.Run("removing contract from one flow when another keeps all roles counts as 0", func(t *testing.T) {
+		t.Parallel()
+		bothFlows := append([]choreo.RawNode(nil), placedNodes...)
+		bothFlows = append(bothFlows,
+			choreo.RawNode{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", PublicCommand: true},
+			choreo.RawNode{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+			choreo.RawNode{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
+			choreo.RawNode{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+		)
+		base, err := choreo.Canonicalize(bothFlows)
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize(placedNodes)
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.ChangedContracts != 0 || d.Summary.RemovedContracts != 0 {
+			t.Fatalf("got %+v, want 0 changed / 0 removed", d.Summary)
+		}
+	})
+
+	t.Run("removing single boundary role counts as 1 removed", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize(placedNodes)
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize(placedNodes[:4]) // drop InboundACL only
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 1 {
+			t.Fatalf("got %+v, want 1 changed / 1 removed", d.Summary)
+		}
+	})
+
+	t.Run("removing two distinct contracts across roles counts as 2", func(t *testing.T) {
+		t.Parallel()
+		baseNodes := append([]choreo.RawNode(nil), placedNodes...)
+		baseNodes = append(baseNodes,
+			choreo.RawNode{ID: "o2", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out2", Contract: "ordering.integration.second.v1"},
+			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Second v1", Contract: "ordering.integration.second.v1"},
+		)
+		base, err := choreo.Canonicalize(baseNodes)
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize(placedNodes[:2])
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.ChangedContracts != 2 || d.Summary.RemovedContracts != 2 {
+			t.Fatalf("got %+v, want 2 changed / 2 removed", d.Summary)
+		}
+		// Partial deprecation fails naming only the non-deprecated contract.
+		err = diff.Check(d, diff.CheckConfig{
+			FailOnRemovedContracts: true,
+			DeprecatedContracts:    map[string]bool{"ordering.integration.placed.v1": true},
+		})
+		if err == nil {
+			t.Fatal("expected Check to fail on active second.v1")
+		}
+		if !strings.Contains(err.Error(), "ordering.integration.second.v1") || strings.Contains(err.Error(), "ordering.integration.placed.v1") {
+			t.Fatalf("expected error naming only second.v1, got %v", err)
+		}
+	})
+
+	t.Run("blank contract ID is not suppressed by empty key in DeprecatedContracts", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Nameless", Contract: ""},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if err := diff.Check(d, diff.CheckConfig{
+			FailOnRemovedContracts: true,
+			DeprecatedContracts:    map[string]bool{"": true},
+		}); err == nil {
+			t.Fatal("expected blank contract ID not to be suppressed by empty DeprecatedContracts key")
+		}
+	})
+
+	t.Run("whitespace-padded removed contract matches trimmed DeprecatedContracts entry", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Padded", Contract: "  ordering.integration.legacy.v1  "},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if err := diff.Check(d, diff.CheckConfig{
+			FailOnRemovedContracts: true,
+			DeprecatedContracts:    map[string]bool{"ordering.integration.legacy.v1": true},
+		}); err != nil {
+			t.Fatalf("expected trimmed contract ID to match DeprecatedContracts, got %v", err)
+		}
+	})
+
+	t.Run("contract version bump plus second added role counts as 2 changed and 1 removed", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v2"},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		// v1 removed (1) + v2 added across 2 boundary roles deduplicated to (1).
+		if d.Summary.ChangedContracts != 2 || d.Summary.RemovedContracts != 1 {
+			t.Fatalf("got %+v, want ChangedContracts=2 RemovedContracts=1", d.Summary)
+		}
+	})
+
+	t.Run("in-place mapping change plus duplicate existing contract node counts as 1 changed", func(t *testing.T) {
+		t.Parallel()
+		base, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v1-map"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v2-map"},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 0 {
+			t.Fatalf("got %+v, want ChangedContracts=1 RemovedContracts=0", d.Summary)
+		}
+	})
+
+	t.Run("reordering rejected probes yields zero diff changes", func(t *testing.T) {
+		t.Parallel()
+		a := choreo.RawNode{ID: "a", TraceID: "t1", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "alpha"}
+		b := choreo.RawNode{ID: "b", TraceID: "t2", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "zeta"}
+		base, err := choreo.Canonicalize([]choreo.RawNode{a, b})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize([]choreo.RawNode{b, a})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 || d.Summary.ChangedNodes != 0 {
+			t.Fatalf("reordering rejected probes produced diff noise: %+v", d.Summary)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package spec_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"eventsalsa.dev/choreo/spec"
@@ -233,5 +234,213 @@ scenario "label-only" {
 	}
 	if !nodes["LabelPolicy"] || !nodes["LabelCreated"] || nodes["ManifestPolicy"] || nodes["ManifestQueued"] {
 		t.Fatalf("expected only label trigger branch, got: %+v", nodes)
+	}
+}
+
+func TestCompileSnapshot_BranchPruningEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	src := `
+actor Clerk
+external AuditAPI
+external EmailAPI
+external BillingAPI
+
+context loans {
+  projection loan_summaries {
+    on LoanReturned
+  }
+
+  event LoanReturned v1
+  event CopyRestocked v1
+  event CopyQuarantined v1
+  event NoticeLogged v1
+  event ArchivedViaEvent v1
+  contract loans.integration.a.v1
+  contract loans.integration.b.v1
+
+  command ReturnLoan public by Clerk {
+    emits LoanReturned
+  }
+  command RestockCopy { emits CopyRestocked }
+  command QuarantineCopy { emits CopyQuarantined }
+  command LogNotice { emits NoticeLogged }
+
+  on LoanReturned {
+    publishes loans.integration.a.v1 via "Out A"
+    publishes loans.integration.b.v1 via "Out B"
+  }
+
+  on LoanReturned {
+    triggers TrigA
+    triggers TrigB
+  }
+
+  policy TrigA { dispatches RestockCopy }
+  policy TrigB { dispatches QuarantineCopy }
+
+  policy MultiPolicyA {
+    on LoanReturned { dispatches RestockCopy }
+  }
+  policy MultiPolicyB {
+    on LoanReturned { dispatches QuarantineCopy }
+  }
+  policy MultiPolicyC {
+    on LoanReturned { dispatches LogNotice }
+  }
+  policy MixedActionPolicy {
+    on LoanReturned {
+      calls AuditAPI via "Audit ACL"
+      calls EmailAPI via "Email ACL"
+      dispatches LogNotice
+    }
+  }
+}
+
+context archive {
+  event ArchiveDone v1
+  command DoArchive { emits ArchiveDone }
+  policy SubA {
+    on contract loans.integration.a.v1 via "Sub A ACL" {
+      dispatches DoArchive
+    }
+  }
+  policy SubB {
+    on contract loans.integration.a.v1 via "Sub B ACL" {
+      calls BillingAPI via "Billing Sub ACL"
+    }
+  }
+  policy SubOtherContract {
+    on contract loans.integration.b.v1 via "Sub B Contract ACL" {
+      dispatches DoArchive
+    }
+  }
+}
+
+scenario "multi-match-and-projection" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned, loans.CopyRestocked, loans.CopyQuarantined
+  }
+}
+
+scenario "empty-targets-full-expansion" {
+  flow loans.ReturnLoan by Clerk -> succeeded
+}
+
+scenario "publish-matched-via-subscriber-call" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned
+    calls BillingAPI
+  }
+}
+
+scenario "mixed-policy-dispatch-only" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned, loans.NoticeLogged
+  }
+}
+
+scenario "mixed-policy-call-only" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned
+    calls AuditAPI
+  }
+}
+
+scenario "unmatched-fallback-keeps-siblings" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned, loans.ArchivedViaEvent
+  }
+}
+`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "edges.choreo")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	ws, diags, err := spec.LoadPath(dir)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("LoadPath: err=%v diags=%+v", err, diags)
+	}
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+
+	flowNodes := func(flowKey string) map[string]bool {
+		out := make(map[string]bool)
+		for _, n := range snap.Nodes {
+			if n.FlowKey == flowKey {
+				out[n.Name] = true
+			}
+		}
+		return out
+	}
+
+	multi := flowNodes("multi-match-and-projection")
+	if !multi["MultiPolicyA"] || !multi["MultiPolicyB"] || multi["MultiPolicyC"] || multi["MixedActionPolicy"] {
+		t.Fatalf("multi-match should keep both matching policies and prune others: %+v", multi)
+	}
+	if !multi["loan_summaries"] {
+		t.Fatalf("inline/subscribed projection must remain unfiltered when policies are pruned: %+v", multi)
+	}
+
+	empty := flowNodes("empty-targets-full-expansion")
+	if !empty["MultiPolicyA"] || !empty["MultiPolicyB"] || !empty["MultiPolicyC"] || !empty["Out A"] || !empty["Out B"] {
+		t.Fatalf("empty targets must retain full expansion: %+v", empty)
+	}
+
+	viaSubCall := flowNodes("publish-matched-via-subscriber-call")
+	if !viaSubCall["Out A"] || viaSubCall["Out B"] || !viaSubCall["SubB"] || !viaSubCall["BillingAPI"] || viaSubCall["SubA"] {
+		t.Fatalf("expected publish/subscriber narrowing via subscriber external call, got: %+v", viaSubCall)
+	}
+
+	dispatchOnly := flowNodes("mixed-policy-dispatch-only")
+	if !dispatchOnly["NoticeLogged"] || dispatchOnly["AuditAPI"] || dispatchOnly["EmailAPI"] {
+		t.Fatalf("expected mixed policy to keep only matching dispatch, got: %+v", dispatchOnly)
+	}
+
+	callOnly := flowNodes("mixed-policy-call-only")
+	if !callOnly["AuditAPI"] || callOnly["EmailAPI"] || callOnly["NoticeLogged"] {
+		t.Fatalf("expected mixed policy to keep only matching call, got: %+v", callOnly)
+	}
+
+	fallback := flowNodes("unmatched-fallback-keeps-siblings")
+	if !fallback["Out A"] || !fallback["Out B"] || !fallback["TrigA"] || !fallback["TrigB"] || !fallback["SubA"] || !fallback["SubB"] || !fallback["MultiPolicyA"] || !fallback["MultiPolicyC"] {
+		t.Fatalf("unmatched target must fall back to full sibling expansion: %+v", fallback)
+	}
+}
+
+func TestCompileSnapshot_CycleTerminatesWithDepthError(t *testing.T) {
+	t.Parallel()
+
+	src := `
+actor Clerk
+context loop {
+  event CycleEvent v1
+  command StartCycle public by Clerk { emits CycleEvent }
+  command CycleCmd { emits CycleEvent }
+  policy CyclePolicy {
+    on CycleEvent { dispatches CycleCmd }
+  }
+}
+scenario "cycle" {
+  flow loop.StartCycle by Clerk -> succeeded {
+    reaches loop.CycleEvent
+  }
+}
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cycle.choreo"), []byte(src), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	ws, diags, err := spec.LoadPath(dir)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("LoadPath: err=%v diags=%+v", err, diags)
+	}
+	_, err = spec.CompileSnapshot(ws)
+	if err == nil || !strings.Contains(err.Error(), "causal depth exceeds") {
+		t.Fatalf("expected causal depth error on cyclic spec, got %v", err)
 	}
 }

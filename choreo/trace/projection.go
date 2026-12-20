@@ -68,6 +68,31 @@ type inlineBatchProjectionWrapper struct {
 	op        string
 }
 
+func resolveInlineProjectionMeta(
+	inner any,
+	readModel string,
+	fallbackName string,
+	opts []ConsumerOption,
+) (name, model, op string) {
+	cfg := buildConsumerConfig(opts)
+	name = cfg.projName
+	if name == "" {
+		name = resolveNamedOrDefault(inner, readModel, fallbackName)
+	}
+	model = strings.TrimSpace(readModel)
+	if cfg.readModel != "" {
+		model = cfg.readModel
+	}
+	if model == "" {
+		model = name
+	}
+	op = cfg.operation
+	if op == "" {
+		op = "upsert"
+	}
+	return name, model, op
+}
+
 // WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
 // processed inside the write transaction emit linked KindProjection nodes in rec.
 // Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
@@ -81,23 +106,13 @@ func WrapInlineProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	cfg := buildConsumerConfig(opts)
-	name := cfg.projName
-	if name == "" {
-		name = resolveNamedOrDefault(inner, readModel, "InlineProjection")
-	}
-	if cfg.readModel != "" {
-		readModel = cfg.readModel
-	}
-	if readModel == "" {
-		readModel = name
-	}
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineProjection", opts)
 	return &inlineProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
 		name:      name,
-		readModel: readModel,
-		op:        cfg.operation,
+		readModel: model,
+		op:        op,
 		inner:     inner,
 	}
 }
@@ -140,23 +155,13 @@ func WrapInlineBatchProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	cfg := buildConsumerConfig(opts)
-	name := cfg.projName
-	if name == "" {
-		name = resolveNamedOrDefault(inner, readModel, "InlineBatchProjection")
-	}
-	if cfg.readModel != "" {
-		readModel = cfg.readModel
-	}
-	if readModel == "" {
-		readModel = name
-	}
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineBatchProjection", opts)
 	return &inlineBatchProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
 		name:      name,
-		readModel: readModel,
-		op:        cfg.operation,
+		readModel: model,
+		op:        op,
 		inner:     inner,
 	}
 }

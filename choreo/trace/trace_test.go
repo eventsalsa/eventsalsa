@@ -643,8 +643,127 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 	if got := byName["expense_claims"]; got.Kind != choreo.KindProjection || got.Operation != "update" || got.ReadModel != "expense.expense_claims" {
 		t.Fatalf("expense_claims node = %+v", got)
 	}
-	if got := byName["expense_claims_batch"]; got.Kind != choreo.KindProjection || got.ReadModel != "expense.claims_read" {
+	if got := byName["expense_claims_batch"]; got.Kind != choreo.KindProjection || got.ReadModel != "expense.claims_read" || got.Operation != "upsert" {
 		t.Fatalf("expense_claims_batch node = %+v", got)
+	}
+}
+
+func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	ev := store.PersistedEvent{
+		EventID:       uuid.New(),
+		StreamType:    "expense",
+		StreamID:      "exp-2",
+		StreamVersion: 1,
+		EventType:     "ExpenseSubmitted",
+	}
+	ctx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+		TraceID: "tr-inline-edge",
+		FlowKey: "inline-edges",
+	})
+
+	// Nil guards return inner unchanged (or nil when inner is nil).
+	inner := &fakeInlineProj{}
+	innerBatch := &fakeInlineBatchProj{}
+	if got := trace.WrapInlineProjection(nil, "expense", "m", inner, trace.WithProjectionName("x")); got != inner {
+		t.Fatalf("WrapInlineProjection(nil rec) did not return inner")
+	}
+	if got := trace.WrapInlineProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); got != nil {
+		t.Fatalf("WrapInlineProjection(nil inner) = %v, want nil", got)
+	}
+	if got := trace.WrapInlineBatchProjection(nil, "expense", "m", innerBatch, trace.WithProjectionName("x")); got != innerBatch {
+		t.Fatalf("WrapInlineBatchProjection(nil rec) did not return inner")
+	}
+	if got := trace.WrapInlineBatchProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); got != nil {
+		t.Fatalf("WrapInlineBatchProjection(nil inner) = %v, want nil", got)
+	}
+
+	// Default 4-arg batch wrapper preserves inner.Name(), defaults op to upsert, and ignores blank readModel.
+	bpDefault := trace.WrapInlineBatchProjection(rec, "expense", "   ", innerBatch)
+	if err := bpDefault.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
+		t.Fatalf("bpDefault.Handle: %v", err)
+	}
+
+	// WithReadModel alone preserves inner.Name() while overriding ReadModel; nil opt & blank op are handled safely.
+	pModelOnly := trace.WrapInlineProjection(
+		rec,
+		"expense",
+		"ignored.model",
+		inner,
+		nil,
+		trace.WithReadModel("expense.custom_model"),
+		trace.WithOperation("   "),
+	)
+	if err := pModelOnly.Handle(ctx, nil, ev); err != nil {
+		t.Fatalf("pModelOnly.Handle: %v", err)
+	}
+
+	// Blank inner.Name() and blank readModel fall back to default names.
+	pFallback := trace.WrapInlineProjection(rec, "expense", "", &unnamedInlineProj{})
+	if err := pFallback.Handle(ctx, nil, ev); err != nil {
+		t.Fatalf("pFallback.Handle: %v", err)
+	}
+	bpFallback := trace.WrapInlineBatchProjection(rec, "expense", "   ", &unnamedInlineBatchProj{})
+	if err := bpFallback.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
+		t.Fatalf("bpFallback.Handle: %v", err)
+	}
+
+	// Empty batch invokes inner and emits no extra projection node.
+	emptyCalled := 0
+	bpEmpty := trace.WrapInlineBatchProjection(rec, "expense", "empty_model", &unnamedInlineBatchProj{
+		fn: func() error { emptyCalled++; return nil },
+	}, trace.WithProjectionName("never_recorded"))
+	if err := bpEmpty.Handle(ctx, nil, nil); err != nil {
+		t.Fatalf("bpEmpty.Handle: %v", err)
+	}
+	if emptyCalled != 1 {
+		t.Fatalf("empty batch inner called %d times, want 1", emptyCalled)
+	}
+
+	// Inner error propagation records rejected outcome and error text.
+	wantErr := errors.New("db write failed")
+	pErr := trace.WrapInlineProjection(rec, "expense", "err_model", &unnamedInlineProj{err: wantErr}, trace.WithProjectionName("err_inline"))
+	if err := pErr.Handle(ctx, nil, ev); !errors.Is(err, wantErr) {
+		t.Fatalf("pErr.Handle err = %v, want %v", err, wantErr)
+	}
+	bpErr := trace.WrapInlineBatchProjection(rec, "expense", "err_batch_model", &unnamedInlineBatchProj{
+		fn: func() error { return wantErr },
+	}, trace.WithProjectionName("err_batch"))
+	if err := bpErr.Handle(ctx, nil, []store.PersistedEvent{ev}); !errors.Is(err, wantErr) {
+		t.Fatalf("bpErr.Handle err = %v, want %v", err, wantErr)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	byName := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		byName[n.Name] = n
+	}
+
+	if got := byName["expense.expense_claims_batch.v1"]; got.ReadModel != "expense.expense_claims_batch.v1" || got.Operation != "upsert" {
+		t.Fatalf("bpDefault node = %+v", got)
+	}
+	if got := byName[inner.Name()]; got.ReadModel != "expense.custom_model" || got.Operation != "upsert" {
+		t.Fatalf("pModelOnly node = %+v", got)
+	}
+	if got := byName["InlineProjection"]; got.ReadModel != "InlineProjection" || got.Operation != "upsert" {
+		t.Fatalf("pFallback node = %+v", got)
+	}
+	if got := byName["InlineBatchProjection"]; got.ReadModel != "InlineBatchProjection" || got.Operation != "upsert" {
+		t.Fatalf("bpFallback node = %+v", got)
+	}
+	if _, exists := byName["never_recorded"]; exists {
+		t.Fatalf("empty batch should not emit projection node, got %+v", byName["never_recorded"])
+	}
+	if got := byName["err_inline"]; got.Outcome != choreo.OutcomeRejected || got.Error != wantErr.Error() {
+		t.Fatalf("err_inline node = %+v, want rejected with %q", got, wantErr.Error())
+	}
+	if got := byName["err_batch"]; got.Outcome != choreo.OutcomeRejected || got.Error != wantErr.Error() {
+		t.Fatalf("err_batch node = %+v, want rejected with %q", got, wantErr.Error())
 	}
 }
 
@@ -652,5 +771,26 @@ type fakeInlineBatchProj struct{}
 
 func (*fakeInlineBatchProj) Name() string { return "expense.expense_claims_batch.v1" }
 func (*fakeInlineBatchProj) Handle(context.Context, pgx.Tx, []store.PersistedEvent) error {
+	return nil
+}
+
+type unnamedInlineProj struct {
+	err error
+}
+
+func (*unnamedInlineProj) Name() string { return "   " }
+func (p *unnamedInlineProj) Handle(context.Context, pgx.Tx, store.PersistedEvent) error {
+	return p.err
+}
+
+type unnamedInlineBatchProj struct {
+	fn func() error
+}
+
+func (*unnamedInlineBatchProj) Name() string { return "" }
+func (p *unnamedInlineBatchProj) Handle(context.Context, pgx.Tx, []store.PersistedEvent) error {
+	if p.fn != nil {
+		return p.fn()
+	}
 	return nil
 }

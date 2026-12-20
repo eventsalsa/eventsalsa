@@ -349,6 +349,65 @@ context ordering {
 	if err := run([]string{"check", "-diff", diffPath, "-spec", specPath, "-fail-on-removed-contracts"}, &out); err != nil {
 		t.Fatalf("expected check with -spec deprecated tombstone to pass, got %v", err)
 	}
+	out.Reset()
+	if err := run([]string{"check", "-diff", diffPath, "-spec", specPath, "-fail-on-removed-nodes"}, &out); err == nil {
+		t.Fatal("expected -fail-on-removed-nodes to still fail on removed deprecated contract node")
+	}
+
+	// Directory spec with multiple files: deprecated tombstone passes, active removal still fails.
+	specDir := filepath.Join(tmp, "specs")
+	if mkErr := os.MkdirAll(specDir, 0o750); mkErr != nil {
+		t.Fatalf("mkdir specs: %v", mkErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(specDir, "ordering.choreo"), []byte(`
+context ordering {
+  contract ordering.integration.legacy.v1 deprecated
+  contract ordering.integration.active.v1
+  command Place public {}
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write ordering.choreo: %v", wErr)
+	}
+	if wErr := os.WriteFile(filepath.Join(specDir, "billing.choreo"), []byte(`
+context billing {
+  contract billing.integration.invoice.v1
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write billing.choreo: %v", wErr)
+	}
+	out.Reset()
+	if err := run([]string{"check", "-diff", diffPath, "-spec", specDir, "-fail-on-removed-contracts"}, &out); err != nil {
+		t.Fatalf("expected check with -spec dir tombstone to pass, got %v", err)
+	}
+
+	baseActive, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
+		{ID: "b2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Active", Contract: "ordering.integration.active.v1"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize baseActive: %v", err)
+	}
+	dMixed, err := diff.Compare(baseActive, head)
+	if err != nil {
+		t.Fatalf("Compare mixed: %v", err)
+	}
+	mixedPath := filepath.Join(tmp, "diff-mixed.json")
+	if wErr := diff.WriteDiffFile(mixedPath, dMixed); wErr != nil {
+		t.Fatalf("WriteDiffFile mixed: %v", wErr)
+	}
+	out.Reset()
+	mixedErr := run([]string{"check", "-diff", mixedPath, "-spec", specDir, "-fail-on-removed-contracts"}, &out)
+	if mixedErr == nil {
+		t.Fatal("expected check to fail when non-deprecated contract is removed alongside deprecated one")
+	}
+	if !strings.Contains(mixedErr.Error(), "ordering.integration.active.v1") || strings.Contains(mixedErr.Error(), "ordering.integration.legacy.v1") {
+		t.Fatalf("expected error to name only active contract, got %v", mixedErr)
+	}
+
+	if err := run([]string{"check", "-diff", diffPath, "-spec", filepath.Join(tmp, "does-not-exist"), "-fail-on-removed-contracts"}, &out); err == nil {
+		t.Fatal("expected check with missing -spec path to error")
+	}
 
 	badSpec := filepath.Join(tmp, "bad.choreo")
 	if wErr := os.WriteFile(badSpec, []byte("context {"), 0o600); wErr != nil {
