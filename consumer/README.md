@@ -653,10 +653,10 @@ func main() {
 
 #### Operational considerations for multi-daemon processes
 
-1. **Connection Pool Sizing:** Ensure your shared `pgxpool.Pool` has sufficient connections for all concurrent daemons:
-   $$\text{PoolSize}_{\text{min}} \ge N_{\text{daemons}} \times (1 + \text{MaxConcurrentHandlers}) + \text{Headroom}$$
+1. **Connection Pool Sizing:** `consumer` has no handler-concurrency cap option — each assigned handler runs in its own goroutine, so up to all assigned handlers in a daemon can execute batches concurrently. Ensure your shared `pgxpool.Pool` has sufficient connections for all concurrent daemons:
+   $$\text{PoolSize}_{\text{min}} \ge N_{\text{daemons}} \times (1 + H_{\text{assigned}}) + \text{Headroom}$$
 
-   Detached projections and reactors do not hold a pooled connection while running `Handle` or `React`, so they count toward `MaxConcurrentHandlers` only for their short probe and checkpoint transactions (or any downstream PostgreSQL transactions a reactor opens itself). Transactional projections hold one connection for the whole handler loop, and the advisory leader strategy pins one additional connection per daemon.
+   where $H_{\text{assigned}}$ is the maximum number of handlers assigned concurrently to a single daemon. Detached projections and reactors run `Handle` or `React` outside any daemon transaction, so they hold a pooled connection only for their short probe and checkpoint transactions (or any downstream PostgreSQL transactions a reactor opens itself). Transactional projections hold one connection for the duration of each batch transaction, and `consumer.LeaderStrategyAdvisory` pins one additional connection per daemon.
 2. **Advisory Lock Namespacing & Lease Tables:** When `consumer.LeaderStrategyAdvisory` runs with schema-qualified or custom consumer tables (such as `ordering.consumer_*` and `payments.consumer_*`), each daemon automatically derives a deterministic FNV-1a advisory lock key from its metadata table namespace (preserving `postgres.LeaderLockKey` only for default unqualified/`public` tables). Override it explicitly with `consumer.WithLeaderLockKey(key)` when daemons need custom lock isolation, or switch to `consumer.LeaderStrategyLease` with domain-specific lease tables when running behind PgBouncer in transaction pooling mode.
 3. **Distinct NOTIFY Channels:** If using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk.
 
