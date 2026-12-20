@@ -236,6 +236,120 @@
     grid-template-rows: auto auto 1fr;
     height: 100vh;
   }
+  body.is-mcp-app .layout {
+    position: relative;
+    grid-template-rows: auto 1fr;
+    height: max(100vh, 640px);
+    min-height: 640px;
+  }
+  .compact-drawer-toggles {
+    display: none;
+    align-items: center;
+    gap: 4px;
+  }
+  body.is-mcp-app .compact-drawer-toggles {
+    display: inline-flex;
+  }
+  body.is-mcp-app header {
+    padding: 6px 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    min-height: 40px;
+  }
+  body.is-mcp-app .title-group {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  body.is-mcp-app .title-group h1 {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body.is-mcp-app .title-group p,
+  body.is-mcp-app #search-box,
+  body.is-mcp-app #toggleSnapGrid,
+  body.is-mcp-app #resetBtn,
+  body.is-mcp-app #exportPngBtn,
+  body.is-mcp-app .hint {
+    display: none;
+  }
+  body.is-mcp-app .controls {
+    gap: 4px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  body.is-mcp-app .controls button {
+    padding: 4px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  body.is-mcp-app .theme-toggle {
+    padding: 1px;
+  }
+  body.is-mcp-app .theme-toggle-btn {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+  }
+  body.is-mcp-app #legend-bar {
+    display: none;
+    position: absolute;
+    top: 46px;
+    left: 8px;
+    right: 8px;
+    z-index: 25;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    padding: 8px 10px;
+    gap: 8px 12px;
+  }
+  body.is-mcp-app.show-legend #legend-bar {
+    display: flex;
+  }
+  body.is-mcp-app .main {
+    display: block;
+    position: relative;
+    height: 100%;
+    min-height: 0;
+  }
+  body.is-mcp-app .canvas-wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  body.is-mcp-app aside.flow-browser {
+    display: none;
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    bottom: 8px;
+    width: min(290px, calc(100% - 16px));
+    z-index: 20;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  }
+  body.is-mcp-app.show-flows aside.flow-browser {
+    display: flex;
+  }
+  body.is-mcp-app aside.inspector {
+    display: none;
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: min(300px, calc(100% - 16px));
+    z-index: 20;
+    grid-column: auto;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  }
+  body.is-mcp-app.show-inspector aside.inspector {
+    display: block;
+  }
   header {
     display: flex;
     align-items: center;
@@ -751,6 +865,11 @@
             <path d="M13.4 10.1A5.6 5.6 0 0 1 5.9 2.6a5.7 5.7 0 1 0 7.5 7.5Z" />
           </svg>
         </button>
+      </div>
+      <div class="compact-drawer-toggles" role="group" aria-label="View panels">
+        <button id="compactFlowsBtn" type="button" aria-pressed="false" title="Toggle flows panel">Flows</button>
+        <button id="compactLegendBtn" type="button" aria-pressed="false" title="Toggle legend">Legend</button>
+        <button id="compactInspectorBtn" type="button" aria-pressed="false" title="Toggle inspector">Info</button>
       </div>
       <button id="toggleDir" type="button">Direction: TB</button>
       <button id="toggleSnapGrid" type="button" class="is-active" title="Snap nodes to the 24px grid while moving them">Snap Grid: On</button>
@@ -3043,15 +3162,41 @@
     }
   }
 
+  function isCompactApp() {
+    return document.body && document.body.classList.contains("is-mcp-app");
+  }
+
+  function syncCompactButtons() {
+    const map = [
+      ["compactFlowsBtn", "show-flows"],
+      ["compactLegendBtn", "show-legend"],
+      ["compactInspectorBtn", "show-inspector"]
+    ];
+    map.forEach(([id, cls]) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      const active = document.body.classList.contains(cls);
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    if (isCompactApp()) {
+      const dirBtn = document.getElementById("toggleDir");
+      if (dirBtn) dirBtn.textContent = rankDir;
+      const fitBtn = document.getElementById("fitBtn");
+      if (fitBtn) fitBtn.textContent = "Fit";
+    }
+  }
+
   function runLayout() {
     if (!cy) return;
+    const pad = isCompactApp() ? 20 : 36;
     const layout = cy.layout({
       name: "dagre",
       rankDir: rankDir,
-      nodeSep: 56,
-      rankSep: 88,
+      nodeSep: isCompactApp() ? 40 : 56,
+      rankSep: isCompactApp() ? 64 : 88,
       edgeSep: 24,
-      padding: 36,
+      padding: pad,
       animate: false
     });
     layout.on("layoutstop", () => {
@@ -3059,7 +3204,8 @@
       snapFreeNodesToGrid();
       snapActorsOutsideBcBoundaries();
       snapAclsToBoundaries();
-      cy.fit(undefined, 36);
+      cy.resize();
+      cy.fit(undefined, pad);
     });
     layout.run();
   }
@@ -3169,6 +3315,11 @@
     cy.elements().not(lineage.union(parents)).addClass("dimmed");
     lineage.addClass("highlighted");
     renderInspector(cyNode);
+    if (isCompactApp()) {
+      document.body.classList.add("show-inspector");
+      document.body.classList.remove("show-legend");
+      syncCompactButtons();
+    }
   }
 
   function renderGraph() {
@@ -3196,7 +3347,13 @@
     });
     cy.on("tap", "node", (evt) => focusNode(evt.target));
     cy.on("tap", (evt) => {
-      if (evt.target === cy) cy.elements().removeClass("highlighted dimmed");
+      if (evt.target === cy) {
+        cy.elements().removeClass("highlighted dimmed");
+        if (isCompactApp()) {
+          document.body.classList.remove("show-inspector", "show-flows", "show-legend");
+          syncCompactButtons();
+        }
+      }
     });
     runLayout();
     if (!isDiff && selectedFlowTraceId !== "ALL" && flowMode === "highlight") {
@@ -3354,8 +3511,36 @@
 
   document.getElementById("toggleDir").addEventListener("click", (e) => {
     rankDir = rankDir === "TB" ? "LR" : "TB";
-    e.currentTarget.textContent = "Direction: " + rankDir;
+    e.currentTarget.textContent = isCompactApp() ? rankDir : ("Direction: " + rankDir);
     runLayout();
+  });
+
+  [
+    ["compactFlowsBtn", "show-flows", ["show-legend"]],
+    ["compactLegendBtn", "show-legend", ["show-flows", "show-inspector"]],
+    ["compactInspectorBtn", "show-inspector", ["show-legend"]]
+  ].forEach(([id, cls, others]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      const opening = !document.body.classList.contains(cls);
+      document.body.classList.toggle(cls, opening);
+      if (opening) {
+        others.forEach((o) => document.body.classList.remove(o));
+      }
+      syncCompactButtons();
+    });
+  });
+
+  let compactResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (!isCompactApp() || !cy) return;
+    if (compactResizeTimer) clearTimeout(compactResizeTimer);
+    compactResizeTimer = setTimeout(() => {
+      if (!cy) return;
+      cy.resize();
+      cy.fit(undefined, 20);
+    }, 80);
   });
 
   document.getElementById("toggleSnapGrid").addEventListener("click", (e) => {
@@ -3443,6 +3628,7 @@
     if (!subEl) return;
     if (nextPayload && nextPayload.subtitle) {
       subEl.textContent = nextPayload.subtitle;
+      if (titleEl) titleEl.setAttribute("title", nextPayload.subtitle);
       return;
     }
     if (snapshot) {
@@ -3450,7 +3636,9 @@
       rawNodes.forEach((n) => {
         if (n && typeof n.bc === "string" && n.bc.trim() !== "") bcs.add(n.bc.trim());
       });
-      subEl.textContent = rawFlows.length + " public intention flows \u00b7 " + bcs.size + " bounded contexts";
+      const subText = rawFlows.length + " public intention flows \u00b7 " + bcs.size + " bounded contexts";
+      subEl.textContent = subText;
+      if (titleEl) titleEl.setAttribute("title", subText);
     }
   }
 
@@ -3468,6 +3656,7 @@
     const searchEl = document.getElementById("search-box");
     if (searchEl) searchEl.value = "";
     syncModeUI();
+    syncCompactButtons();
     applyHeaderMeta(payload);
     if (payload && payload.theme) {
       applyTheme(normalizeThemeMode(payload.theme) || currentThemeMode, { persist: false });
@@ -3484,11 +3673,18 @@
 
   window.__choreoViewerMount = mountPayload;
   window.__choreoViewerShowMessage = showEmptyState;
+  window.__choreoViewerTeardown = function () {
+    if (cy) {
+      cy.destroy();
+      cy = null;
+    }
+  };
   window.__choreoViewerApplyTheme = function (mode) {
     applyTheme(normalizeThemeMode(mode) || "system", { persist: false });
   };
 
   applyTheme(currentThemeMode, { persist: false });
+  syncCompactButtons();
   syncLegendStates();
   if (snapshot || diff) {
     renderFlowBrowser();

@@ -4,9 +4,20 @@
   var initID = 1;
   var initialized = false;
   var themePinned = false;
+  var defaultHeight = 680;
+  var lastWidth = 0;
+  var lastHeight = 0;
+
+  if (typeof document !== "undefined" && document.body && document.body.classList) {
+    document.body.classList.add("is-mcp-app");
+  }
 
   function postJSONRPC(msg) {
     window.parent.postMessage(msg, "*");
+  }
+
+  function hasRequestID(msg) {
+    return msg.id !== undefined && msg.id !== null;
   }
 
   function mapHostTheme(theme) {
@@ -23,6 +34,30 @@
     }
   }
 
+  function reportSize(minHeight) {
+    var docEl = typeof document !== "undefined" ? document.documentElement : null;
+    var width = 0;
+    var height = minHeight || defaultHeight;
+    if (docEl) {
+      if (docEl.scrollWidth > 0) width = Math.ceil(docEl.scrollWidth);
+      if (docEl.scrollHeight > height) height = Math.ceil(docEl.scrollHeight);
+    }
+    if (window.innerWidth > 0 && width === 0) {
+      width = Math.ceil(window.innerWidth);
+    }
+    if (width === lastWidth && height === lastHeight) return;
+    lastWidth = width;
+    lastHeight = height;
+
+    var params = { height: height };
+    if (width > 0) params.width = width;
+    postJSONRPC({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: params
+    });
+  }
+
   function extractErrorText(result) {
     if (result && Array.isArray(result.content)) {
       for (var i = 0; i < result.content.length; i++) {
@@ -35,13 +70,18 @@
     return "Choreography spec could not be rendered.";
   }
 
+  function showMessage(text) {
+    if (typeof window.__choreoViewerShowMessage === "function") {
+      window.__choreoViewerShowMessage(text);
+    }
+  }
+
   function handleToolResult(params) {
     var result = params && params.result ? params.result : params;
     if (!result) return;
     if (result.isError) {
-      if (typeof window.__choreoViewerShowMessage === "function") {
-        window.__choreoViewerShowMessage(extractErrorText(result));
-      }
+      showMessage(extractErrorText(result));
+      reportSize(defaultHeight);
       return;
     }
     var sc = result.structuredContent;
@@ -57,6 +97,7 @@
         snapshot: sc.snapshot
       });
     }
+    reportSize(defaultHeight);
   }
 
   window.addEventListener("message", function (event) {
@@ -64,14 +105,45 @@
     var msg = event.data;
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
 
-    if (msg.id === initID && !initialized && msg.result) {
-      initialized = true;
-      applyHostContext(msg.result.hostContext);
+    if (msg.method === "ping" && hasRequestID(msg)) {
       postJSONRPC({
         jsonrpc: "2.0",
-        method: "ui/notifications/initialized",
-        params: {}
+        id: msg.id,
+        result: {}
       });
+      return;
+    }
+
+    if (msg.method === "ui/resource-teardown" && hasRequestID(msg)) {
+      if (typeof window.__choreoViewerTeardown === "function") {
+        window.__choreoViewerTeardown();
+      }
+      postJSONRPC({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {}
+      });
+      return;
+    }
+
+    if (msg.id === initID && !initialized) {
+      if (msg.error) {
+        var errMsg = typeof msg.error.message === "string" && msg.error.message.trim() !== ""
+          ? msg.error.message
+          : "UI initialization failed.";
+        showMessage("Choreography viewer failed to initialize: " + errMsg);
+        return;
+      }
+      if (msg.result) {
+        initialized = true;
+        applyHostContext(msg.result.hostContext);
+        postJSONRPC({
+          jsonrpc: "2.0",
+          method: "ui/notifications/initialized",
+          params: {}
+        });
+        reportSize(defaultHeight);
+      }
       return;
     }
 
@@ -95,7 +167,7 @@
         name: "choreo-viewer",
         version: "1.0.0"
       },
-      capabilities: {}
+      appCapabilities: {}
     }
   });
 })();
