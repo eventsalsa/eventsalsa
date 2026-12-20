@@ -24,7 +24,17 @@ infra/                              # Infrastructure as Code, deployment manifes
 testing/                            # Cross-surface harnesses (for example e2e/api/, e2e/clients/, e2e/performance/)
 ```
 
-- **Backend monolith & boundaries:** Keep bounded contexts inside `services/backend/` following `eventsalsa-boundaries`. Place `.go-arch-lint.yml` alongside `services/backend/go.mod` and run `go-arch-lint check --project-path services/backend` (or from `services/backend/`, using `workdir:` only when a single `go.mod` sits at repo root). Run `eventsalsa check-specs`, `eventsalsa check-events`, and `choreo lint/verify` from root across `specs/` and `services/backend/`.
+- **Backend monolith & boundaries (`services/backend/`):** Follow `eventsalsa-boundaries` inside bounded contexts and keep only `cmd/`, `migrations/`, `integration_test/`, `.go-arch-lint.yml`, and `go.mod` outside `internal/`:
+
+```text
+services/backend/internal/
+  component/<ctx>/                  # Bounded contexts: domain/, public/, infra/
+  delivery/                         # Driving adapters (e.g., http/rest/, cli/, webhooks/gRPC; auth & error mapping)
+  bootstrap/                        # Composition root wiring buses, pools, and daemons
+  shared/                           # Tiny stdlib-only immutable primitives
+```
+
+  Place `.go-arch-lint.yml` alongside `services/backend/go.mod` (mapping `delivery` to `internal/delivery/**` rather than exporting a module-root `http/` package) and run `go-arch-lint check --project-path services/backend` (or from `services/backend/`, using `workdir:` only when a single `go.mod` sits at repo root). Run `eventsalsa check-specs`, `eventsalsa check-events`, and `choreo lint/verify` from root across `specs/` and `services/backend/`.
 - **Versioned contracts (`contracts/`):** Place cross-surface schemas under versioned component trees (`contracts/openapi/<component>/v1/`, `contracts/protos/<component>/v1/`), anchoring deterministic code generation (`//go:generate`) and generated Go stubs in the consuming or owning Go service packages (`eventsalsa-openapi-ogen`, `eventsalsa-proto-buf`).
 - **Cross-surface testing (`testing/`):** Keep `testing/` open-ended for suites spanning multiple deployables (`api/`, `clients/`, `performance/`), using brief suite READMEs to explain prerequisites and harness scope rather than duplicating `services/backend/` unit or package-level integration tests.
 
