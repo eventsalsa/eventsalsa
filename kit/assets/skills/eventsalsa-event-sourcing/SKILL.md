@@ -9,21 +9,21 @@ Applies when persisting bounded-context state as append-only event streams using
 
 ## 1. Event Store, Partitioning & Migrations (`eventsalsa/store`)
 
-- **OCC & numeric range partitioning:** Use `NoStream()`, `Exact(n)`, or `Any()` with `events` partitioned by numeric `global_position` (keeping `stream_heads` unpartitioned for OCC). Align `migrations.Config` table names with `storepostgres.StoreConfig`; readers advance behind `pg_snapshot_xmin` ordered by `(transaction_id, global_position)`. Honor any `pg_partman` cadence, premake window, or archive/drop retention declared in `specs/**/infra.md`.
+- **OCC & numeric range partitioning:** Use `NoStream()`, `Exact(n)`, or `Any()` with `events` partitioned by numeric `global_position` (keeping `stream_heads` unpartitioned for OCC). Align `migrations.Config` table names with `storepostgres.StoreConfig`; readers advance behind `pg_snapshot_xmin` ordered by `(transaction_id, global_position)`. Honor any partitioning cadence (e.g., `pg_partman`), premake window, or archive/drop retention declared in `specs/**/infra.md`.
 - **Manual `migrate-gen` invocation:** Scaffold one-off SQL migrations manually via `go run eventsalsa.dev/store/cmd/migrate-gen@latest` rather than `//go:generate`—do not rely on a pre-installed `migrate-gen` binary on `PATH`, because multiple `eventsalsa.dev` modules expose `cmd/migrate-gen` under the same name.
 
 ## 2. Schema Evolution (`eventmap-gen` & `check-events`)
 
 - **Directory-versioned events:** Place domain events under `events/v1`, `events/v2`, ... reusing canonical struct names. Keep committed `vN` structs immutable and introduce `v(N+1)` side-by-side.
 - **Self-contained domain events:** Include all module-owned attributes needed by projections and outbound contracts directly on domain events rather than patching missing fields from read models during publishing.
-- **Codegen anchor:** Commit `//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input <rel-path-to-domain-events> -output . -package <pkg>` in the persistence package (omit `-module` so `eventmap-gen` derives the import path from `go.mod`; pass one comma-separated `-custom Event.Field,Event.vN.Field` flag when events contain `@encrypt(...)` or custom-encoded fields to generate `FieldCodec[D, E, V]`, `CustomCodecs[D]`, and `Codec[D]`), and regenerate via `go generate ./...`.
-- **Decoding & upcasting:** Decode historical versions via `FromESEventAs[any]` for standard events—or `(*Codec[D]).Decode` / `DecodeAs[any, D]` (wiring explicit `DBTX` + stack-scoped session cache in `D`) for `-custom` events, since `ToESEvents`/`FromESEvent`/`FromESEventAs` fail closed on customized events—and upcast `v1 -> vN` inside decode after field-level decryption. Verify with `eventsalsa check-events -dir . -against main` (`-discovery eventmap-gen` for strict discovery, enforcing `EVENT001`–`EVENT006`).
+- **Codegen anchor:** Commit `//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input <rel-path-to-domain-events> -output . -package <pkg>` in the persistence package (omit `-module` so `eventmap-gen` derives the import path from `go.mod`; pass one comma-separated `-custom Event.Field,Event.vN.Field` flag for custom/encrypted fields — see `eventsalsa-encryption`), and regenerate via `go generate ./...`.
+- **Decoding & upcasting:** Decode historical versions via `FromESEventAs[any]` for standard events—or via `Codec[D]` / `DecodeAs` for `-custom` events (`ToESEvents`/`FromESEvent`/`FromESEventAs` fail closed on customized events; see `eventsalsa-encryption`)—and upcast `v1 -> vN` inside decode after field-level decryption. Verify with `eventsalsa check-events -dir . -against main` (`-discovery eventmap-gen` for strict discovery, enforcing `EVENT001`–`EVENT006`).
 
 ## 3. Snapshots (`eventsalsa/snapshot`)
 
 - Run `CREATE SCHEMA IF NOT EXISTS` in a preceding migration before `snapshot/migrations`.
 - Configure `SchemaVersion` checks, batch stream replay via `ApplyBatch`, and `PayloadTransformer`s receiving explicit `(ctx, tx, meta)` outside schema versioning (`Load`: `Transformers.Restore` -> `Upcasters` `v -> v+1` over plaintext bytes -> `Codec.Decode`), honoring KMS/KEK or snapshot retention overrides in `specs/**/infra.md`.
-- Purge snapshots on subject erasure via `snapshot.Store.Delete(ctx, tx, streamType, streamID)`. CQRS snapshot adapters wrap saves in savepoints by default (`FailOnSnapshotSaveError: false`). Avoid unbatched `DELETE FROM snapshots WHERE schema_version < ...`, which pins `pg_snapshot_xmin`.
+- Purge snapshots when deleting a stream via `snapshot.Store.Delete(ctx, tx, streamType, streamID)`. CQRS snapshot adapters wrap saves in savepoints by default (`FailOnSnapshotSaveError: false`). Avoid unbatched `DELETE FROM snapshots WHERE schema_version < ...`, which pins `pg_snapshot_xmin`.
 
 ## 4. `cqrspostgres` Transactions, Inline Projections & Batch `EventCodec`
 
@@ -35,9 +35,9 @@ Applies when persisting bounded-context state as append-only event streams using
 
 1. **Async read models (`projection ... { delivery async }`):** Implement `TxProjection`/`TxBatchProjection` (checkpoint committed atomically in the same PostgreSQL tx) or `DetachedProjection`/`DetachedBatchProjection` (external read stores; opt-in `WithPartialBatchCommit`). Projections default to **`WithStartFromBeginning()`** `(0, 0)` so read models rebuild deterministically from history.
 2. **Reactive handlers & relays (`Reactor`):** Single-event execution with per-event partial commit and **`WithStartFromHead()`** by default. Always await `Daemon.WaitReady(ctx)` before seeding tests or live traffic. Two distinct infrastructure roles:
-   - **Direct same-context policy driver or external caller (Event-Sourced default):** Calls a pure `domain` policy, restores causation via `cqrspostgres.ContextWithEventCausation`, and dispatches follow-up commands via `command.Bus`, or invokes injected `<ctx>/infra` external gateway adapters.
+   - **Direct same-context policy driver or external caller (Event-Sourced default):** Calls a pure `domain` policy, restores causation via `cqrspostgres.ContextWithEventCausation`, and dispatches follow-up commands via `command.Bus`, or invokes injected `<ctx>/infra/gateways/` adapters.
    - **Outbox-free broker relay:** Publishes settled domain events onto broker topics for cross-context integration contracts or when `specs/**/infra.md` routes intra-context reactions via a broker topic.
-3. **Failure classification & poison DLQ:** Wrap errors with `failure.Retryable` / `failure.Permanent` (`eventsalsa.dev/consumer/failure`). Register `WithMaxRetries` + `WithPoisonHandler` (alongside `WithFailurePolicy(FailurePolicyRetry)` where desired, honoring retry/DLQ limits in `specs/**/infra.md`) so permanent or exhausted failures dead-letter before checkpoint advance. Keep `consumer.OnStreamTypes(...)` and `consumer.OnEventTypes(...)` filters aligned when adding aggregates or events.
+3. **Failure classification & poison DLQ:** Wrap errors with `failure.Retryable` / `failure.Permanent` (`eventsalsa.dev/consumer/failure`). Register `WithMaxRetries` + `WithPoisonHandler` (honoring retry/DLQ limits in `specs/**/infra.md`) so permanent or exhausted failures dead-letter before checkpoint advance. Keep `consumer.OnStreamTypes(...)` and `consumer.OnEventTypes(...)` filters aligned when adding aggregates or events.
 4. **Table options:** Match `consumer/migrations` schema/table names with `consumer.WithInstancesTable`, `WithAssignmentsTable`, `WithCheckpointsTable`, and `WithLeaderLeasesTable`.
 
 ## 6. PgBouncer, Pools & `LISTEN/NOTIFY`
@@ -50,4 +50,4 @@ Applies when persisting bounded-context state as append-only event streams using
 
 - Gate live DB suites behind `//go:build integration` in a single flat `integration_test/` package (`gopls` `"buildFlags": ["-tags=integration"]`) using `testcontainers-go/modules/postgres`.
 - Start one PostgreSQL container in `TestMain` (isolating tests via truncated tables, schemas, or per-test databases) and terminate it after `m.Run()`.
-- Size test `pgxpool` `MaxConns` with the same daemon/handler headroom formula under low `GOMAXPROCS`, and exercise real authenticated public entrypoints awaiting observable state rather than inspecting internal queues.
+- Size test `pgxpool` `MaxConns` with the same daemon/handler headroom formula, and exercise real authenticated public entrypoints awaiting observable state rather than inspecting internal queues.
