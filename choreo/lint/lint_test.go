@@ -801,6 +801,58 @@ func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
 			wantSub:  "use '-> noop'",
 		},
 		{
+			name:     "succeeded flow with publishes only allowed",
+			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { publishes loans.integration.opened.v1 }`,
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "succeeded flow with calls only allowed",
+			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { calls Webhook }`,
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "omitted arrow defaults to succeeded and errors without body",
+			flowLine: `flow loans.OpenLoan by Clerk`,
+			wantCode: "CHOREO004",
+			wantSub:  "use '-> noop'",
+		},
+		{
+			name:     "noop flow with empty braces errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> noop {}`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not have a body block",
+		},
+		{
+			name:     "rejected flow with empty braces errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> rejected {}`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not have a body block",
+		},
+		{
+			name:     "noop flow with publishes errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> noop { publishes loans.integration.opened.v1 }`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not declare reaches",
+		},
+		{
+			name:     "noop flow with calls errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> noop { calls Webhook }`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not declare reaches",
+		},
+		{
+			name:     "rejected flow with publishes errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> rejected { publishes loans.integration.opened.v1 }`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not declare reaches",
+		},
+		{
+			name:     "rejected flow with calls errors",
+			flowLine: `flow loans.OpenLoan by Clerk -> rejected { calls Webhook }`,
+			wantCode: "CHOREO004",
+			wantSub:  "must not declare reaches",
+		},
+		{
 			name:     "noop flow with reaches errors",
 			flowLine: `flow loans.OpenLoan by Clerk -> noop { reaches loans.LoanCreated }`,
 			wantCode: "CHOREO004",
@@ -855,6 +907,7 @@ func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
 actor Clerk
 external Webhook
 context loans {
+  contract loans.integration.opened.v1
   event LoanCreated v1
   event LoanClosed v1
   command OpenLoan public by Clerk {

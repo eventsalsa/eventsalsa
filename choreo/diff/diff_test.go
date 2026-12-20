@@ -727,7 +727,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		if full.Summary.ChangedNodes != 3 {
 			t.Fatalf("default Compare should report 3 changed nodes (error, metadata, mapping), got %+v", full.Summary)
 		}
-		structural, err := diff.Compare(base, head, diff.WithStructural())
+		structural, err := diff.Compare(base, head, nil, diff.WithStructural())
 		if err != nil {
 			t.Fatalf("Compare structural: %v", err)
 		}
@@ -735,22 +735,98 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 			t.Fatalf("WithStructural should ignore metadata/mapping/error, got %+v", structural.Summary)
 		}
 
-		// Real drift (changed readModel or outcome) must still be caught in structural mode.
-		headDrift, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.other_table", Operation: "upsert", Delivery: choreo.DeliveryInline},
-		})
-		if err != nil {
-			t.Fatalf("Canonicalize headDrift: %v", err)
+		// Real drift on every structural field must still be caught in structural mode.
+		fieldCases := []struct {
+			name   string
+			mutate func([]choreo.RawNode) []choreo.RawNode
+		}{
+			{
+				name: "outcome",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[0].Outcome = choreo.OutcomeSucceeded
+					return n
+				},
+			},
+			{
+				name: "readModel",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[3].ReadModel = "ordering.other_table"
+					return n
+				},
+			},
+			{
+				name: "operation",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[3].Operation = "delete"
+					return n
+				},
+			},
+			{
+				name: "delivery",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[3].Delivery = choreo.DeliveryAsync
+					return n
+				},
+			},
+			{
+				name: "actor",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[0].Actor = "SupportAgent"
+					return n
+				},
+			},
+			{
+				name: "external",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[0].External = "Webhook"
+					return n
+				},
+			},
+			{
+				name: "contract",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[2].Contract = "ordering.integration.placed.v2"
+					return n
+				},
+			},
+			{
+				name: "boundaryRole",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[2].BoundaryRole = choreo.BoundaryInboundACL
+					return n
+				},
+			},
+			{
+				name: "edge reparented",
+				mutate: func(n []choreo.RawNode) []choreo.RawNode {
+					n[3].ParentID = "c1"
+					return n
+				},
+			},
 		}
-		driftDiff, err := diff.Compare(base, headDrift, diff.WithStructural())
-		if err != nil {
-			t.Fatalf("Compare drift: %v", err)
-		}
-		if driftDiff.Summary.ChangedNodes != 2 && driftDiff.Summary.AddedNodes+driftDiff.Summary.RemovedNodes == 0 {
-			t.Fatalf("WithStructural failed to detect outcome + readModel drift: %+v", driftDiff.Summary)
+		for _, tc := range fieldCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				nodes := []choreo.RawNode{
+					{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+					{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+					{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+					{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
+				}
+				nodes = tc.mutate(nodes)
+				mutated, mErr := choreo.Canonicalize(nodes)
+				if mErr != nil {
+					t.Fatalf("Canonicalize(%s): %v", tc.name, mErr)
+				}
+				driftDiff, dErr := diff.Compare(base, mutated, diff.WithStructural())
+				if dErr != nil {
+					t.Fatalf("Compare(%s): %v", tc.name, dErr)
+				}
+				s := driftDiff.Summary
+				if s.ChangedNodes+s.AddedNodes+s.RemovedNodes+s.AddedEdges+s.RemovedEdges == 0 {
+					t.Fatalf("WithStructural failed to detect %s drift: %+v", tc.name, s)
+				}
+			})
 		}
 	})
 }

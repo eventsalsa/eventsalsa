@@ -546,13 +546,17 @@ func (a *analyzer) checkScenarioRefs() {
 func (a *analyzer) checkScenarioFlowBody(flowKey string, fl *spec.ScenarioFlow) {
 	hasExpectations := len(fl.Reaches) > 0 || len(fl.Publishes) > 0 || len(fl.Calls) > 0
 	if fl.Noop || fl.Outcome == choreo.OutcomeRejected {
+		kind := string(fl.Outcome)
+		if fl.Noop {
+			kind = "noop"
+		}
 		if hasExpectations {
-			kind := string(fl.Outcome)
-			if fl.Noop {
-				kind = "noop"
-			}
 			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
 				"scenario %q %s flow %s.%s must not declare reaches, publishes, or calls",
+				flowKey, kind, fl.Context, fl.Command.Name)
+		} else if fl.HasBody {
+			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
+				"scenario %q %s flow %s.%s must not have a body block",
 				flowKey, kind, fl.Context, fl.Command.Name)
 		}
 		return

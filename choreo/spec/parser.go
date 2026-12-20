@@ -1198,6 +1198,7 @@ func (p *parser) parseScenarioFlow() *ScenarioFlow {
 	if p.peek().kind != tokLBrace {
 		return fl
 	}
+	fl.HasBody = true
 	p.advance() // "{"
 	for !p.atEnd() {
 		prev := p.pos

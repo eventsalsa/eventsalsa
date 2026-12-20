@@ -238,14 +238,16 @@ func runVerify(args []string, stdout io.Writer) error {
 		return err
 	}
 
+	if report.OK {
+		if err := applyCompiledParity(ws, live, report, *allowUnexercised); err != nil {
+			return err
+		}
+	}
 	if err := writeVerifyReport(stdout, report, *jsonOut); err != nil {
 		return err
 	}
 	if !report.OK {
 		return fmt.Errorf("choreo verify failed: %d structural mismatch(es)", len(report.Mismatches))
-	}
-	if err := checkCompiledParity(ws, live, *allowUnexercised); err != nil {
-		return err
 	}
 	if !*jsonOut {
 		_, _ = fmt.Fprintf(stdout, "Choreography verification passed (%d context(s), %d trace node(s))\n",
@@ -266,7 +268,7 @@ func writeVerifyReport(stdout io.Writer, report *spec.VerifyReport, jsonOut bool
 	return nil
 }
 
-func checkCompiledParity(ws *spec.Workspace, live *choreo.Snapshot, allowUnexercised bool) error {
+func applyCompiledParity(ws *spec.Workspace, live *choreo.Snapshot, report *spec.VerifyReport, allowUnexercised bool) error {
 	if allowUnexercised {
 		return nil
 	}
@@ -280,10 +282,12 @@ func checkCompiledParity(ws *spec.Workspace, live *choreo.Snapshot, allowUnexerc
 	}
 	s := d.Summary
 	if s.AddedNodes+s.RemovedNodes+s.ChangedNodes+s.AddedEdges+s.RemovedEdges > 0 {
-		return fmt.Errorf(
-			"choreo verify failed: spec/trace diff is not empty (+%d / -%d / ~%d nodes, +%d / -%d edges)",
-			s.AddedNodes, s.RemovedNodes, s.ChangedNodes, s.AddedEdges, s.RemovedEdges,
-		)
+		report.OK = false
+		report.Mismatches = append(report.Mismatches, spec.Mismatch{
+			Kind:    "parity-mismatch",
+			Element: "spec/trace structural diff",
+			Detail:  fmt.Sprintf("spec/trace diff is not empty (+%d / -%d / ~%d nodes, +%d / -%d edges)", s.AddedNodes, s.RemovedNodes, s.ChangedNodes, s.AddedEdges, s.RemovedEdges),
+		})
 	}
 	return nil
 }

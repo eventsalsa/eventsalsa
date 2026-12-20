@@ -81,4 +81,11 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 	if driftReport.OK {
 		t.Fatal("expected spec.Verify to reject undeclared node in drifted trace")
 	}
+	driftDiff, err := diff.Compare(compiled, &drifted, diff.WithStructural())
+	if err != nil {
+		t.Fatalf("diff.Compare(compiled, drifted, WithStructural): %v", err)
+	}
+	if driftDiff.Summary.AddedNodes == 0 {
+		t.Fatalf("expected structural parity diff to detect undeclared node, got %+v", driftDiff.Summary)
+	}
 }

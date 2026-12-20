@@ -845,6 +845,42 @@ scenario "rejected-empty" {
 		t.Fatalf("choreo verify matching trace: %v", err)
 	}
 
+	// Reversed argument order (trace as -base, spec as -head) also auto-enables structural diff.
+	out.Reset()
+	if err := run([]string{"diff", "-base", matchPath, "-head", specPath}, &out); err != nil {
+		t.Fatalf("choreo diff trace vs spec: %v", err)
+	}
+	if !strings.Contains(out.String(), "+0 / -0 / ~0 nodes, 0 touched flows") {
+		t.Fatalf("expected zero reversed trace-vs-spec diff, got %q", out.String())
+	}
+
+	// Spec vs spec keeps full comparison (not structural mode).
+	specMappedA := filepath.Join(tmp, "map_a.choreo")
+	specMappedB := filepath.Join(tmp, "map_b.choreo")
+	specTemplate := `actor Customer
+external Webhook
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public from Webhook via "In ACL" { emits OrderPlaced }
+}
+scenario "w" {
+  flow ordering.PlaceOrder from Webhook -> succeeded { reaches ordering.OrderPlaced }
+}
+`
+	if wErr := os.WriteFile(specMappedA, []byte(specTemplate), 0o600); wErr != nil {
+		t.Fatalf("write map_a: %v", wErr)
+	}
+	if wErr := os.WriteFile(specMappedB, []byte(strings.ReplaceAll(specTemplate, "via \"In ACL\"", "via \"Alt ACL\"")), 0o600); wErr != nil {
+		t.Fatalf("write map_b: %v", wErr)
+	}
+	out.Reset()
+	if err := run([]string{"diff", "-base", specMappedA, "-head", specMappedB}, &out); err != nil {
+		t.Fatalf("choreo diff spec vs spec: %v", err)
+	}
+	if strings.Contains(out.String(), "+0 / -0 / ~0 nodes") {
+		t.Fatalf("expected spec-vs-spec diff to report ACL rename, got %q", out.String())
+	}
+
 	// Trace vs trace still compares runtime metadata and error text.
 	traceAlt, err := choreo.Canonicalize([]choreo.RawNode{
 		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
@@ -882,7 +918,59 @@ scenario "rejected-empty" {
 		t.Fatalf("WriteSnapshotFile drift: %v", wErr)
 	}
 	out.Reset()
-	if err := run([]string{"verify", "-spec", specPath, "-trace", driftPath}, &out); err == nil || !strings.Contains(err.Error(), "spec/trace diff is not empty") {
-		t.Fatalf("expected choreo verify to reject readModel drift via structural diff, got %v", err)
+	if err := run([]string{"verify", "-spec", specPath, "-trace", driftPath, "-json"}, &out); err == nil {
+		t.Fatal("expected choreo verify -json to reject readModel drift via structural diff")
+	}
+	var rep struct {
+		OK         bool `json:"ok"`
+		Mismatches []struct {
+			Kind string `json:"kind"`
+		} `json:"mismatches"`
+	}
+	if jErr := json.Unmarshal(out.Bytes(), &rep); jErr != nil {
+		t.Fatalf("verify -json output must be valid JSON, got %q: %v", out.String(), jErr)
+	}
+	if rep.OK || len(rep.Mismatches) == 0 || rep.Mismatches[0].Kind != "parity-mismatch" {
+		t.Fatalf("expected ok=false with parity-mismatch in verify -json output, got %+v", rep)
+	}
+
+	// -allow-unexercised skips compiled parity diff when AST checks pass on partial trace.
+	out.Reset()
+	if err := run([]string{"verify", "-spec", specPath, "-trace", driftPath, "-allow-unexercised"}, &out); err != nil {
+		t.Fatalf("expected -allow-unexercised to skip compiled parity check, got %v", err)
+	}
+
+	// verify rejects noop violation in live trace.
+	noopSpec := filepath.Join(tmp, "noop.choreo")
+	if wErr := os.WriteFile(noopSpec, []byte(`actor Customer
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public by Customer { emits OrderPlaced }
+}
+scenario "h" {
+  flow ordering.PlaceOrder by Customer -> succeeded { reaches ordering.OrderPlaced }
+}
+scenario "n" {
+  flow ordering.PlaceOrder by Customer -> noop
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write noop spec: %v", wErr)
+	}
+	noopBad, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "h", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "h", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "n", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "n", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize noopBad: %v", err)
+	}
+	noopBadPath := filepath.Join(tmp, "noop_bad.json")
+	if wErr := choreo.WriteSnapshotFile(noopBadPath, noopBad); wErr != nil {
+		t.Fatalf("WriteSnapshotFile noopBad: %v", wErr)
+	}
+	out.Reset()
+	if err := run([]string{"verify", "-spec", noopSpec, "-trace", noopBadPath}, &out); err == nil || !strings.Contains(out.String(), "noop flow emitted") {
+		t.Fatalf("expected choreo verify to report noop violation, err=%v out=%q", err, out.String())
 	}
 }

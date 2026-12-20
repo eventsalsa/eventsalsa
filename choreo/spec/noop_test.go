@@ -138,4 +138,116 @@ scenario "cancel-rejected" {
 	if !sawNoopMismatch {
 		t.Fatalf("expected noop flow mismatch detail, got %+v", badReport.Mismatches)
 	}
+
+	// Matrix of every violating node kind, direct outbound external call, mixed clean+violating traces, and wrong outcome.
+	matrix := []struct {
+		name   string
+		extra  []choreo.RawNode
+		cancel choreo.Outcome
+	}{
+		{name: "wrong outcome rejected", cancel: choreo.OutcomeRejected},
+		{name: "emits projection", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindProjection, Name: "views", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "emits policy", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindPolicy, Name: "P", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "emits outbound acl", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "loans.c.v1", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "emits integration event", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Ev", Contract: "loans.c.v1", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "emits child command", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindCommand, Name: "Inner", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "direct outbound external call", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded}}},
+		{name: "second trace under same flowKey violates", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{
+			{ID: "c1b", TraceID: "t1b", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1b", ParentID: "c1b", TraceID: "t1b", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+		}},
+	}
+	for _, tc := range matrix {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			nodes := []choreo.RawNode{
+				{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: tc.cancel},
+				{ID: "ext", TraceID: "t2", FlowKey: "webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in", ParentID: "ext", TraceID: "t2", FlowKey: "webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c2", ParentID: "in", TraceID: "t2", FlowKey: "webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+				{ID: "c3", TraceID: "t3", FlowKey: "cancel-rejected", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+			}
+			nodes = append(nodes, tc.extra...)
+			snap, cErr := choreo.Canonicalize(nodes)
+			if cErr != nil {
+				t.Fatalf("Canonicalize: %v", cErr)
+			}
+			rep, vErr := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+			if vErr != nil {
+				t.Fatalf("spec.Verify: %v", vErr)
+			}
+			if rep.OK {
+				t.Fatalf("expected spec.Verify to fail for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestNoop_InvalidOutcomeContextOnlyAndEmptyFlowKey(t *testing.T) {
+	t.Parallel()
+
+	// Invalid outcome reports expected diagnostic wording.
+	_, diags := spec.ParseFile("bad_outcome.choreo", []byte(`
+actor Clerk
+context loans { command Cancel public by Clerk {} }
+scenario "bad" { flow loans.Cancel by Clerk -> bogus }
+`))
+	var sawMsg bool
+	for _, d := range diags {
+		if strings.Contains(d.Message, "succeeded, noop, or rejected") {
+			sawMsg = true
+		}
+	}
+	if !sawMsg {
+		t.Fatalf("expected outcome diagnostic listing succeeded, noop, or rejected, got %+v", diags)
+	}
+
+	// Context-only spec (zero scenarios) still synthesizes full topology.
+	dirOnly := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(dirOnly, "ctx.choreo"), []byte(`
+actor Clerk
+context loans {
+  event LoanCanceled v1
+  command CancelLoan public by Clerk { emits LoanCanceled }
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write ctx spec: %v", wErr)
+	}
+	wsOnly, pDiags, err := spec.LoadPath(dirOnly)
+	if err != nil || len(pDiags) > 0 {
+		t.Fatalf("LoadPath ctx-only: err=%v diags=%+v", err, pDiags)
+	}
+	snapOnly, err := spec.CompileSnapshot(wsOnly)
+	if err != nil {
+		t.Fatalf("CompileSnapshot ctx-only: %v", err)
+	}
+	if len(snapOnly.Nodes) != 2 {
+		t.Fatalf("expected synthesized command + event nodes, got %+v", snapOnly.Nodes)
+	}
+
+	// Declared scenario "" with bare succeeded does not collide with synthesized flows.
+	dirEmptyKey := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(dirEmptyKey, "empty_key.choreo"), []byte(`
+actor Clerk
+context loans {
+  event LoanCanceled v1
+  command CancelLoan public by Clerk { emits LoanCanceled }
+}
+scenario "" {
+  flow loans.CancelLoan by Clerk -> succeeded
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write empty_key spec: %v", wErr)
+	}
+	wsEmpty, pDiags, err := spec.LoadPath(dirEmptyKey)
+	if err != nil || len(pDiags) > 0 {
+		t.Fatalf("LoadPath empty key: err=%v diags=%+v", err, pDiags)
+	}
+	snapEmpty, err := spec.CompileSnapshot(wsEmpty)
+	if err != nil {
+		t.Fatalf("CompileSnapshot empty key: %v", err)
+	}
+	if len(snapEmpty.Nodes) != 1 {
+		t.Fatalf("declared scenario \"\" without targets must emit only command node, got %+v", snapEmpty.Nodes)
+	}
 }
