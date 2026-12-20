@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	serverName            = "choreo"
+	serverName            = "eventsalsa-choreo"
 	latestProtocolVersion = "2025-11-25"
 	uiExtensionID         = "io.modelcontextprotocol/ui"
 )

@@ -170,7 +170,7 @@ func TestServer_LifecycleAndErrors(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawInit), &initRes); err != nil {
 		t.Fatalf("unmarshal init result: %v", err)
 	}
-	if initRes.ProtocolVersion != "2025-06-18" || initRes.ServerInfo.Name != "choreo" || initRes.ServerInfo.Version != "1.2.3" {
+	if initRes.ProtocolVersion != "2025-06-18" || initRes.ServerInfo.Name != "eventsalsa-choreo" || initRes.ServerInfo.Version != "1.2.3" {
 		t.Fatalf("unexpected init result: %+v", initRes)
 	}
 	if initRes.Capabilities.Tools == nil || initRes.Capabilities.Resources == nil {

@@ -143,7 +143,7 @@ Example stdio MCP client configuration:
 ```json
 {
   "mcpServers": {
-    "choreo": {
+    "eventsalsa-choreo": {
       "command": "choreo",
       "args": ["mcp"]
     }
