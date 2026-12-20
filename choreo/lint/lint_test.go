@@ -1038,4 +1038,38 @@ context treasury {
 			t.Fatalf("expected clean lint when events differ, got %+v", diags)
 		}
 	})
+
+	t.Run("cross_file_merged_context_reports_CHOREO104", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"proj.choreo": `
+context treasury {
+  projection ExpenseBoard {
+    on ExpenseSubmitted
+  }
+  event ExpenseSubmitted v1
+}
+`,
+			"rx.choreo": `
+context treasury {
+  command SubmitExpense public {
+    emits ExpenseSubmitted
+  }
+  on ExpenseSubmitted {
+    projects ExpenseBoard
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var found bool
+		for _, d := range diags {
+			if d.Code == "CHOREO104" && d.Severity == spec.SeverityWarning && strings.Contains(d.Message, "redundantly projects") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected cross-file redundant CHOREO104 warning, got %+v", diags)
+		}
+	})
 }

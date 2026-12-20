@@ -693,8 +693,16 @@ func checkNoopFlowTraces(
 			cleanCount++
 		}
 	}
-	if hasSucceededSibling && cleanCount >= declaredNoop {
-		return nil
+	if hasSucceededSibling {
+		if cleanCount >= declaredNoop {
+			return nil
+		}
+		return []Mismatch{{
+			Kind:    "scenario-mismatch",
+			BC:      fl.Context,
+			Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+			Detail:  fmt.Sprintf("expected %d clean noop trace(s), found %d", declaredNoop, cleanCount),
+		}}
 	}
 	if firstViolation != nil {
 		return []Mismatch{*firstViolation}

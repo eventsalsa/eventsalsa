@@ -245,3 +245,22 @@ func TestCanonicalize_IgnoresVolatileMetadataInRootSort(t *testing.T) {
 		t.Fatalf("non-volatile metadata tiebreaker failed: %+v vs %+v", sTie1.Nodes, sTie2.Nodes)
 	}
 }
+
+func TestIsVolatileMetadataKey(t *testing.T) {
+	t.Parallel()
+
+	for _, k := range []string{
+		"commandId", "command_id", "eventId", "event_id", "streamID", "stream_id",
+		"messageId", "message_id", "traceId", "trace_id", "causationId", "causation_id",
+		"correlationId", "correlation_id", "_choreo_flow",
+	} {
+		if !choreo.IsVolatileMetadataKey(k) {
+			t.Errorf("expected %q to be volatile", k)
+		}
+	}
+	for _, k := range []string{"", "tier", "streamType", "eventVersion", "CommandId"} {
+		if choreo.IsVolatileMetadataKey(k) {
+			t.Errorf("expected %q not to be volatile", k)
+		}
+	}
+}

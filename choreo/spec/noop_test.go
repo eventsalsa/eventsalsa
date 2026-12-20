@@ -411,4 +411,63 @@ scenario "one-noop" {
 	if oneNoopRep.OK {
 		t.Fatal("expected Verify to fail when 1 noop alone emits an event")
 	}
+
+	// 1 succeeded + 2 noop declared with only 1 succeeded + 1 clean noop fails with count mismatch.
+	mixedShortSrc := `actor Clerk
+context loans {
+  event CopyReturned v1
+  command ReturnCopy public by Clerk { emits CopyReturned }
+}
+scenario "mixed-short" {
+  flow loans.ReturnCopy by Clerk -> succeeded { reaches loans.CopyReturned }
+  flow loans.ReturnCopy by Clerk -> noop
+  flow loans.ReturnCopy by Clerk -> noop
+}
+`
+	mixedShortDir := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(mixedShortDir, "mixed_short.choreo"), []byte(mixedShortSrc), 0o600); wErr != nil {
+		t.Fatalf("write mixed_short spec: %v", wErr)
+	}
+	mixedShortWS, msDiags, err := spec.LoadPath(mixedShortDir)
+	if err != nil || len(msDiags) > 0 {
+		t.Fatalf("LoadPath mixed_short: err=%v diags=%+v", err, msDiags)
+	}
+	mixedShortSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "s1", TraceID: "t1", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed-short", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "n1", TraceID: "t2", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize mixedShort: %v", err)
+	}
+	msRep, err := spec.Verify(mixedShortWS, mixedShortSnap, spec.VerifyConfig{AllowUnexercised: true})
+	if err != nil {
+		t.Fatalf("Verify(mixedShort): %v", err)
+	}
+	if msRep.OK {
+		t.Fatal("expected Verify to fail when 1 succeeded + 2 noop declared but only 1 clean noop exists")
+	}
+	var sawCountMsg bool
+	for _, mm := range msRep.Mismatches {
+		if strings.Contains(mm.Detail, "expected 2 clean noop trace(s), found 1") {
+			sawCountMsg = true
+			break
+		}
+	}
+	if !sawCountMsg {
+		t.Fatalf("expected clean noop count detail, got %+v", msRep.Mismatches)
+	}
+
+	// Only 1 clean noop (missing succeeded event) fails succeeded flow's reaches assertion.
+	onlyNoopSnap, err := choreo.Canonicalize(livePass[2:3])
+	if err != nil {
+		t.Fatalf("Canonicalize onlyNoop: %v", err)
+	}
+	onlyNoopRep, err := spec.Verify(ws, onlyNoopSnap, spec.VerifyConfig{AllowUnexercised: true})
+	if err != nil {
+		t.Fatalf("Verify(onlyNoop): %v", err)
+	}
+	if onlyNoopRep.OK {
+		t.Fatal("expected Verify to fail when only noop ran without required succeeded reaches event")
+	}
 }

@@ -237,4 +237,35 @@ scenario "submit" {
 	if projCount != 1 {
 		t.Fatalf("expected exactly 1 ExpenseBoard projection node without publishes, got %d (%+v)", projCount, snap2.Nodes)
 	}
+
+	// Two separate reactions projecting the same read model without a projection { on ... } block still emit once.
+	srcTwoReactions := `actor Clerk
+context treasury {
+  projection ExpenseBoard
+  event ExpenseSubmitted v1
+  command SubmitExpense public { emits ExpenseSubmitted }
+  on ExpenseSubmitted { projects ExpenseBoard }
+  on ExpenseSubmitted { projects ExpenseBoard }
+}
+scenario "s" {
+  flow treasury.SubmitExpense by Clerk -> succeeded { reaches treasury.ExpenseSubmitted }
+}
+`
+	f3, diags3 := spec.ParseFile("treasury3.choreo", []byte(srcTwoReactions))
+	if len(diags3) > 0 {
+		t.Fatalf("unexpected parse diags3: %+v", diags3)
+	}
+	snap3, err := spec.CompileSnapshot(spec.MergeFiles("", f3))
+	if err != nil {
+		t.Fatalf("CompileSnapshot3: %v", err)
+	}
+	projCount = 0
+	for _, n := range snap3.Nodes {
+		if n.Kind == choreo.KindProjection && n.Name == "ExpenseBoard" {
+			projCount++
+		}
+	}
+	if projCount != 1 {
+		t.Fatalf("expected exactly 1 ExpenseBoard projection node across duplicate reactions, got %d (%+v)", projCount, snap3.Nodes)
+	}
 }
