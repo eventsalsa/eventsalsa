@@ -858,6 +858,15 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["storming"], "-level loose") || strings.Contains(docs["storming"], "choreo lint -strict\n") {
 		t.Error("storming should guide agents to use -level loose and avoid strict workshop blocking")
 	}
+	if !strings.Contains(docs["storming"], "event_storming/YYYY-MM-DD-<topic-slug>/") {
+		t.Error("storming must document session-scoped event_storming/YYYY-MM-DD-<topic-slug>/ output layout")
+	}
+	if !strings.Contains(docs["storming"], "eventsalsa-choreo") || !strings.Contains(docs["storming"], "choreo_render") {
+		t.Error("storming must document eventsalsa-choreo MCP tooling and choreo_render visualization")
+	}
+	if strings.Contains(strings.ToLower(docs["storming"]), "handoff") {
+		t.Error("storming must not include handoff guidance")
+	}
 	mono := docs["monorepo"]
 	if strings.Contains(mono, "go.work") {
 		t.Error("monorepo skill must not enforce go.work")
