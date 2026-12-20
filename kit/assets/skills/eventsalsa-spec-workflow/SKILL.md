@@ -9,7 +9,7 @@ Operational workflow for developing `eventsalsa` projects as a disciplined, spec
 
 ## Lifecycle Scope
 
-Treat every workflow run uniformly as a **specification transition** relative to the repository baseline (`main`):
+Treat every workflow run uniformly as a **specification transition** relative to the repository baseline (e.g., `main`):
 
 - **Greenfield:** Establish bounded contexts, actors, commands, events, policies, read models, published contracts, and core scenarios in `.choreo` alongside present-tense numbered rules in `domain.md` (and optional `infra.md` overrides when deviating from stack defaults) before initializing code or schemas.
 - **Change / Evolution:** Treat the stakeholder prompt as an ephemeral change delta and update `.choreo` specs, living `domain.md` rules, and optional `infra.md` overrides first; inspect `choreo diff` (between materialized base/head specs) to identify touched contexts, broken invariants, or required contract/event versions (`vN -> v(N+1)`), then propagate the locked delta downstream.
@@ -26,7 +26,7 @@ Assign distinct, isolated roles and advance sequentially across gates—never co
 
 ### 2. Builder (Domain, Public Contracts, Infra & Entrypoints)
 - **Inputs:** Locked `.choreo` spec, governing `domain.md` closure, and any applicable `infra.md` overrides (parallelizing builders across touched bounded contexts only when independent module scope warrants it).
-- **Outputs:** Pure domain models (`Decider`, domain policies, exported sentinels, versioned event definitions) with 1:1 `spectest` unit coverage, immutable `*/public` contracts, infrastructure adapters honoring `infra.md` overrides (persistence style, broker routing, partitioning, pools, DLQs, KMS), schema migrations, composition roots, delivery adapters (anchoring deterministic generated codecs, contract stubs, and transport servers with committed `//go:generate` directives), and entrypoint-aligned integration suites.
+- **Outputs:** Pure domain models (`Decider`, domain policies, exported sentinels, versioned event definitions) with 1:1 `spectest` unit coverage, immutable `*/public` contracts, infrastructure adapters honoring `infra.md` overrides (persistence style, broker routing, partitioning, pools, DLQs, KMS), schema migrations, composition roots, delivery adapters (anchoring deterministic generated codecs, contract stubs, and transport servers with committed `//go:generate` directives), and cohesive integration suites.
 - **Gate 2 (Build & Static Integrity):** Deterministic code generation (`go generate ./...` where installed generators exist), unit tests (`go test -race -count=1 ./...`), integration suite compilation and execution (`-tags=integration` when configured), specs bundle & event schema verification (`eventsalsa check-specs -dir .`, `eventsalsa check-events [-against main]`), architecture boundaries (`go-arch-lint check`), security/lint checks, and builds pass before verification begins.
 
 ### 3. Verifier & Clean-Room Oracle (`eventsalsa-oracle`)
