@@ -15,6 +15,7 @@ import (
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/lsp"
+	"eventsalsa.dev/choreo/mcp"
 )
 
 func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
@@ -423,6 +424,7 @@ func TestCLI_AllSubcommandsSupportHelpFlag(t *testing.T) {
 	}{
 		{name: "version", wantUsage: "Usage: choreo version"},
 		{name: "lsp", wantUsage: "Usage: choreo lsp"},
+		{name: "mcp", wantUsage: "Usage: choreo mcp", wantFlagOpt: "-cdn-assets"},
 		{name: "compile", wantUsage: "Usage: choreo compile", wantFlagOpt: "-raw-dir"},
 		{name: "render", wantUsage: "Usage: choreo render", wantFlagOpt: ".choreo spec path"},
 		{name: "diff", wantUsage: "Usage: choreo diff", wantFlagOpt: ".choreo spec path"},
@@ -514,5 +516,157 @@ func TestCLI_EncryptSpecFmtAndLint(t *testing.T) {
 	out.Reset()
 	if err := run([]string{"lint", "-strict", headDir}, &out); err == nil {
 		t.Fatal("expected lint -strict to fail on CHOREO105 warning")
+	}
+}
+
+func TestCLI_MCPStdioWorkflow(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specSrc := `actor Customer
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public by Customer {
+    emits OrderPlaced
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(tmp, "ordering.choreo"), []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	var in bytes.Buffer
+	in.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}` + "\n")
+	in.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
+	in.WriteString(`{"jsonrpc":"2.0","id":3,"method":"resources/list"}` + "\n")
+	in.WriteString(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"choreo_lint","arguments":{"path":"ordering.choreo"}}}` + "\n")
+	in.WriteString(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"choreo_render","arguments":{"path":"ordering.choreo","output_path":"out/map.html"}}}` + "\n")
+
+	var out bytes.Buffer
+	if err := runMCP([]string{"-root", tmp}, &in, &out); err != nil {
+		t.Fatalf("runMCP: %v", err)
+	}
+
+	reader := bufio.NewReader(&out)
+	count := 0
+	for {
+		line, err := mcp.ReadMessage(reader)
+		if err != nil {
+			break
+		}
+		var resp mcp.ResponseMessage
+		if uErr := json.Unmarshal(line, &resp); uErr != nil {
+			t.Fatalf("unmarshal mcp response: %v", uErr)
+		}
+		if resp.Error != nil {
+			t.Fatalf("unexpected mcp error on response %d: %+v", count+1, resp.Error)
+		}
+		count++
+	}
+	if count != 5 {
+		t.Fatalf("got %d mcp responses, want 5", count)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "out", "map.html")); err != nil {
+		t.Fatalf("expected rendered HTML file: %v", err)
+	}
+}
+
+func TestCLI_MCPSubprocessStdio(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping subprocess build in -short mode")
+	}
+
+	tmp := t.TempDir()
+	specSrc := `actor Customer
+context ordering {
+  event OrderPlaced v1
+  command PlaceOrder public by Customer {
+    rejects "empty"
+    emits OrderPlaced
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(tmp, "ordering.choreo"), []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	bin := filepath.Join(t.TempDir(), "choreo")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags", "-s -w -X main.version=9.8.7", "-o", bin, ".")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+
+	cmd := exec.CommandContext(t.Context(), bin, "mcp", "-root", tmp)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+
+	requests := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"choreo_lint","arguments":{"path":"ordering.choreo","strict":true}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"choreo_render","arguments":{"path":"ordering.choreo","output_path":"out/map.html"}}}`,
+	}
+	for _, req := range requests {
+		if _, err := stdin.Write([]byte(req + "\n")); err != nil {
+			t.Fatalf("write stdin: %v", err)
+		}
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatalf("close stdin: %v", err)
+	}
+
+	var resps []mcp.ResponseMessage
+	reader := bufio.NewReader(stdout)
+	for {
+		line, rErr := mcp.ReadMessage(reader)
+		if rErr != nil {
+			break
+		}
+		var resp mcp.ResponseMessage
+		if uErr := json.Unmarshal(line, &resp); uErr != nil {
+			t.Fatalf("non-JSON stdout line %q: %v", string(line), uErr)
+		}
+		resps = append(resps, resp)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("choreo mcp exited with error: %v (stderr=%q)", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("expected empty stderr, got %q", stderr.String())
+	}
+	if len(resps) != 5 {
+		t.Fatalf("got %d responses, want 5", len(resps))
+	}
+
+	initBytes, err := json.Marshal(resps[0].Result)
+	if err != nil {
+		t.Fatalf("marshal init result: %v", err)
+	}
+	var initRes mcp.InitializeResult
+	if err := json.Unmarshal(initBytes, &initRes); err != nil {
+		t.Fatalf("unmarshal init result: %v", err)
+	}
+	if initRes.ServerInfo.Name != "eventsalsa-choreo" || initRes.ServerInfo.Version != "9.8.7" {
+		t.Fatalf("unexpected serverInfo: %+v", initRes.ServerInfo)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "out", "map.html")); err != nil {
+		t.Fatalf("expected rendered map.html from subprocess: %v", err)
 	}
 }

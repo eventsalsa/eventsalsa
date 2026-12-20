@@ -35,7 +35,7 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify, lsp, version)")
+		return errors.New("choreo: missing subcommand (compile, render, diff, check, fmt, lint, verify, lsp, mcp, version)")
 	}
 	switch args[0] {
 	case "compile":
@@ -54,6 +54,8 @@ func run(args []string, stdout io.Writer) error {
 		return runVerify(args[1:], stdout)
 	case "lsp":
 		return runLSP(args[1:], os.Stdin, stdout)
+	case "mcp":
+		return runMCP(args[1:], os.Stdin, stdout)
 	case "version", "-version", "--version":
 		return runVersion(args[1:], stdout)
 	case "-h", "--help", "help":
@@ -61,14 +63,14 @@ func run(args []string, stdout io.Writer) error {
 		return nil
 	default:
 		return fmt.Errorf(
-			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, verify, lsp, or version)",
+			"choreo: unknown subcommand %q (want compile, render, diff, check, fmt, lint, verify, lsp, mcp, or version)",
 			args[0],
 		)
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp|version> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: choreo <compile|render|diff|check|fmt|lint|verify|lsp|mcp|version> [flags]")
 }
 
 func parseSubcommandFlags(

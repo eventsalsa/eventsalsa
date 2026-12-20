@@ -79,6 +79,7 @@ type viewData struct {
 	ColorScheme   string
 	PayloadJSON   template.JS //nolint:gosec // G203: serialized strictly via encoding/json HTML escaping
 	VendorScripts template.HTML
+	AppBridgeJS   template.HTML
 }
 
 type jsonPayload struct {
@@ -157,12 +158,7 @@ func RenderDiffFile(outPath string, d *diff.ChoreographyDiff, opts Options) erro
 	return writeViewerFile(outPath, htmlBytes)
 }
 
-func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bundle bool) ([]byte, error) {
-	rawJSON, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("marshal viewer payload: %w", err)
-	}
-
+func buildVendorScripts(bundle bool) string {
 	var scripts strings.Builder
 	if bundle {
 		scripts.WriteString("<script>\n")
@@ -172,18 +168,21 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 		scripts.WriteString("\n</script>\n<script>\n")
 		scripts.WriteString(cytoscapeDagreJS)
 		scripts.WriteString("\n</script>")
-	} else {
-		fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnCytoscape)
-		fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnDagre)
-		fmt.Fprintf(&scripts, "<script src=%q></script>", cdnCytoscapeDagre)
+		return scripts.String()
 	}
+	fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnCytoscape)
+	fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnDagre)
+	fmt.Fprintf(&scripts, "<script src=%q></script>", cdnCytoscapeDagre)
+	return scripts.String()
+}
 
-	themeMode := payload.Theme
+func resolveThemeAttrs(theme string) (themeMode, initialTheme, colorScheme string) {
+	themeMode = theme
 	if themeMode == "" {
 		themeMode = ThemeSystem
 	}
-	initialTheme := themeMode
-	colorScheme := "light dark"
+	initialTheme = themeMode
+	colorScheme = "light dark"
 	switch themeMode {
 	case ThemeStickiesDark:
 		colorScheme = "dark"
@@ -192,6 +191,15 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 	default:
 		initialTheme = ThemeStickiesDark
 	}
+	return themeMode, initialTheme, colorScheme
+}
+
+func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bundle bool) ([]byte, error) {
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal viewer payload: %w", err)
+	}
+	themeMode, initialTheme, colorScheme := resolveThemeAttrs(payload.Theme)
 
 	var out bytes.Buffer
 	err = pageTmpl.Execute(&out, viewData{
@@ -206,7 +214,7 @@ func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bun
 		PayloadJSON: template.JS(rawJSON),
 		// #nosec G203 -- embedded MIT library JS or static pinned CDN script tags
 		//nolint:gosec // G203: embedded MIT library JS or static pinned CDN script tags
-		VendorScripts: template.HTML(scripts.String()),
+		VendorScripts: template.HTML(buildVendorScripts(bundle)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("execute viewer template: %w", err)

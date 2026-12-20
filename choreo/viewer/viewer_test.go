@@ -2,6 +2,7 @@ package viewer_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -378,5 +379,160 @@ func TestRenderExternalSystems_PinkStickiesAndFlowPills(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("viewer HTML missing external system marker %q", want)
 		}
+	}
+}
+
+func TestRenderAppShell_BundledAndCDN(t *testing.T) {
+	t.Parallel()
+
+	bundled, err := viewer.RenderAppShell(viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderAppShell bundled: %v", err)
+	}
+	bundledHTML := string(bundled)
+	if !strings.Contains(bundledHTML, "ui/initialize") || !strings.Contains(bundledHTML, "ui/notifications/tool-result") {
+		t.Fatal("expected MCP Apps bridge inside bundled shell")
+	}
+	if !strings.Contains(bundledHTML, "let payload = null;") {
+		t.Fatal("expected null initial payload in app shell")
+	}
+	if strings.Contains(bundledHTML, viewer.CDNOrigin) {
+		t.Fatal("bundled shell must not reference external CDN origin")
+	}
+
+	cdn, err := viewer.RenderAppShell(viewer.Options{BundleAssets: false, Theme: viewer.ThemeStickiesLight})
+	if err != nil {
+		t.Fatalf("RenderAppShell cdn: %v", err)
+	}
+	cdnHTML := string(cdn)
+	if !strings.Contains(cdnHTML, viewer.CDNOrigin) {
+		t.Fatal("expected CDN origin in non-bundled shell")
+	}
+	if !strings.Contains(cdnHTML, `data-theme="stickies-light"`) {
+		t.Fatal("expected explicit light theme in shell")
+	}
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "cmd1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	standalone, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	if strings.Contains(string(standalone), "ui/initialize") {
+		t.Fatal("standalone RenderSnapshot must not inject MCP Apps bridge script")
+	}
+}
+
+func TestMCPAppBridge_RuntimeBehavior(t *testing.T) {
+	t.Parallel()
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS bridge runtime test")
+	}
+
+	bridgePath, err := filepath.Abs(filepath.Join("assets", "mcp_app_bridge.js"))
+	if err != nil {
+		t.Fatalf("abs bridge path: %v", err)
+	}
+	harness := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const src = fs.readFileSync(process.argv[2], "utf8");
+
+function makeHarness(sameWindow) {
+  const sent = [];
+  const listeners = {};
+  const calls = { mounts: [], messages: [], themes: [] };
+  const parent = { postMessage: (msg) => sent.push(msg) };
+  const win = {
+    parent: null,
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    __choreoViewerMount: (p) => calls.mounts.push(p),
+    __choreoViewerShowMessage: (m) => calls.messages.push(m),
+    __choreoViewerApplyTheme: (t) => calls.themes.push(t),
+  };
+  win.parent = sameWindow ? win : parent;
+  vm.runInNewContext(src, { window: win });
+  const dispatch = (data, source = parent) => {
+    for (const fn of listeners.message || []) fn({ data, source });
+  };
+  return { sent, calls, dispatch, parent };
+}
+
+// Standalone window (parent === window): no messages emitted.
+const standalone = makeHarness(true);
+assert.strictEqual(standalone.sent.length, 0);
+
+// Embedded iframe happy/fail flows.
+const h = makeHarness(false);
+assert.strictEqual(h.sent.length, 1);
+assert.strictEqual(h.sent[0].method, "ui/initialize");
+assert.strictEqual(h.sent[0].params.protocolVersion, "2026-01-26");
+
+// Ignore untrusted source and non-2.0 messages.
+h.dispatch({ jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "dark" } } }, {});
+h.dispatch({ jsonrpc: "1.0", id: 1, result: { hostContext: { theme: "dark" } } });
+assert.strictEqual(h.sent.length, 1);
+assert.strictEqual(h.calls.themes.length, 0);
+
+// Complete handshake and apply host light theme.
+h.dispatch({ jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "light" } } });
+assert.strictEqual(h.sent.length, 2);
+assert.strictEqual(h.sent[1].method, "ui/notifications/initialized");
+assert.deepStrictEqual(h.calls.themes, ["stickies-light"]);
+
+// Host theme change works while theme is unpinned.
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+assert.deepStrictEqual(h.calls.themes, ["stickies-light", "stickies-dark"]);
+
+// tool-result with direct structuredContent mounts snapshot and pins explicit theme.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { mode: "map", theme: "stickies-light", title: "Map 1", snapshot: { nodes: [1] } } }
+});
+assert.strictEqual(h.calls.mounts.length, 1);
+assert.strictEqual(h.calls.mounts[0].title, "Map 1");
+
+// Host theme change is ignored after explicit theme pin.
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+assert.strictEqual(h.calls.themes.length, 2);
+
+// Nested params.result.structuredContent mounts a second snapshot cleanly.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { result: { structuredContent: { snapshot: { nodes: [2] } } } }
+});
+assert.strictEqual(h.calls.mounts.length, 2);
+assert.deepStrictEqual(h.calls.mounts[1].snapshot, { nodes: [2] });
+
+// isError extracts text content and falls back when content is empty.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { isError: true, content: [{ type: "text", text: "lint failed" }] }
+});
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { isError: true }
+});
+assert.deepStrictEqual(h.calls.messages, ["lint failed", "Choreography spec could not be rendered."]);
+`
+	tmpScript := filepath.Join(t.TempDir(), "test_bridge.js")
+	if err := os.WriteFile(tmpScript, []byte(harness), 0o600); err != nil {
+		t.Fatalf("write harness: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), nodeBin, tmpScript, bridgePath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node bridge runtime test failed: %v\n%s", err, out)
 	}
 }

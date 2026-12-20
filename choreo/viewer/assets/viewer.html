@@ -815,13 +815,13 @@
 {{.VendorScripts}}
 <script>
 (function () {
-  const payload = {{.PayloadJSON}};
-  const isDiff = payload.mode === "diff";
-  const snapshot = isDiff ? null : payload.snapshot;
-  const diff = isDiff ? payload.diff : null;
-  const rawNodes = isDiff ? diff.nodes : snapshot.nodes;
-  const rawEdges = isDiff ? diff.edges : snapshot.edges;
-  const rawFlows = isDiff ? diff.flows : snapshot.flows;
+  let payload = {{.PayloadJSON}};
+  let isDiff = !!(payload && payload.mode === "diff");
+  let snapshot = payload && !isDiff ? (payload.snapshot || null) : null;
+  let diff = payload && isDiff ? (payload.diff || null) : null;
+  let rawNodes = isDiff ? ((diff && diff.nodes) || []) : ((snapshot && snapshot.nodes) || []);
+  let rawEdges = isDiff ? ((diff && diff.edges) || []) : ((snapshot && snapshot.edges) || []);
+  let rawFlows = isDiff ? ((diff && diff.flows) || []) : ((snapshot && snapshot.flows) || []);
 
   const STICKY_FONT = "'Comic Neue', 'Chalkboard SE', 'Comic Sans MS', 'Segoe Print', ui-rounded, system-ui, sans-serif";
   const THEME_STORAGE_KEY = "choreo-viewer-theme";
@@ -969,7 +969,7 @@
     } catch (_) {}
     if (queryTheme) return queryTheme;
 
-    const payloadTheme = normalizeThemeMode(payload.theme);
+    const payloadTheme = normalizeThemeMode(payload && payload.theme);
     if (payloadTheme === "stickies-light" || payloadTheme === "stickies-dark") {
       return payloadTheme;
     }
@@ -1011,20 +1011,39 @@
     "bc-group": true
   };
 
-  if (isDiff) {
+  function syncModeUI() {
     const modeBadge = document.getElementById("mode-badge");
-    if (modeBadge) modeBadge.classList.add("is-diff");
-    document.getElementById("diff-legend-chips").style.display = "inline-flex";
-    document.getElementById("flow-heading").textContent = "Flows in Diff";
-    document.getElementById("toggleFlowMode").style.display = "none";
+    const diffChips = document.getElementById("diff-legend-chips");
+    const flowHeading = document.getElementById("flow-heading");
+    const flowModeBtn = document.getElementById("toggleFlowMode");
     const touchedBtn = document.getElementById("toggleTouchedOnly");
-    touchedBtn.style.display = "inline-flex";
-    touchedBtn.classList.add("is-active");
-    touchedBtn.textContent = "Touched Only: On";
-    document.getElementById("flow-subtitle").textContent =
-      "Review added, modified, or removed flows across bounded contexts.";
-    document.getElementById("inspector-title").textContent = "Diff Inspector";
+    const flowSubtitle = document.getElementById("flow-subtitle");
+    const inspectorTitle = document.getElementById("inspector-title");
+    if (isDiff) {
+      if (modeBadge) modeBadge.classList.add("is-diff");
+      diffChips.style.display = "inline-flex";
+      flowHeading.textContent = "Flows in Diff";
+      flowModeBtn.style.display = "none";
+      touchedBtn.style.display = "inline-flex";
+      touchedBtn.classList.add("is-active");
+      touchedBtn.textContent = "Touched Only: On";
+      flowSubtitle.textContent =
+        "Review added, modified, or removed flows across bounded contexts.";
+      inspectorTitle.textContent = "Diff Inspector";
+      return;
+    }
+    if (modeBadge) modeBadge.classList.remove("is-diff");
+    diffChips.style.display = "none";
+    flowHeading.textContent = "Public Intention Flows";
+    flowModeBtn.style.display = "";
+    touchedBtn.style.display = "none";
+    flowSubtitle.innerHTML = flowGrouping === "unique"
+      ? 'Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
+      : 'Showing each individual test trace separately across scenario runs.';
+    inspectorTitle.textContent = "Inspector";
   }
+
+  syncModeUI();
 
   function escapeHtml(str) {
     return String(str)
@@ -3394,11 +3413,91 @@
     renderGraph();
   });
 
+  function showEmptyState(message) {
+    const flowList = document.getElementById("flowList");
+    if (flowList) flowList.innerHTML = "";
+    const flowFooter = document.getElementById("flowFooter");
+    if (flowFooter) flowFooter.textContent = "";
+    const cyEl = document.getElementById("cy");
+    if (cy) {
+      cy.destroy();
+      cy = null;
+    }
+    if (cyEl) {
+      cyEl.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "empty-hint";
+      p.style.padding = "24px";
+      p.textContent = message;
+      cyEl.appendChild(p);
+    }
+  }
+
+  function applyHeaderMeta(nextPayload) {
+    const titleEl = document.querySelector("header h1");
+    if (nextPayload && nextPayload.title) {
+      document.title = nextPayload.title;
+      if (titleEl) titleEl.textContent = nextPayload.title;
+    }
+    const subEl = document.getElementById("subtitle");
+    if (!subEl) return;
+    if (nextPayload && nextPayload.subtitle) {
+      subEl.textContent = nextPayload.subtitle;
+      return;
+    }
+    if (snapshot) {
+      const bcs = new Set();
+      rawNodes.forEach((n) => {
+        if (n && typeof n.bc === "string" && n.bc.trim() !== "") bcs.add(n.bc.trim());
+      });
+      subEl.textContent = rawFlows.length + " public intention flows \u00b7 " + bcs.size + " bounded contexts";
+    }
+  }
+
+  function mountPayload(nextPayload) {
+    payload = nextPayload || null;
+    isDiff = !!(payload && payload.mode === "diff");
+    snapshot = payload && !isDiff ? (payload.snapshot || null) : null;
+    diff = payload && isDiff ? (payload.diff || null) : null;
+    rawNodes = isDiff ? ((diff && diff.nodes) || []) : ((snapshot && snapshot.nodes) || []);
+    rawEdges = isDiff ? ((diff && diff.edges) || []) : ((snapshot && snapshot.edges) || []);
+    rawFlows = isDiff ? ((diff && diff.flows) || []) : ((snapshot && snapshot.flows) || []);
+    touchedOnly = isDiff;
+    selectedFlowTraceId = "ALL";
+    searchQuery = "";
+    const searchEl = document.getElementById("search-box");
+    if (searchEl) searchEl.value = "";
+    syncModeUI();
+    applyHeaderMeta(payload);
+    if (payload && payload.theme) {
+      applyTheme(normalizeThemeMode(payload.theme) || currentThemeMode, { persist: false });
+    }
+    if (!snapshot && !diff) {
+      showEmptyState("Waiting for choreography snapshot\u2026");
+      return;
+    }
+    const cyEl = document.getElementById("cy");
+    if (cyEl) cyEl.innerHTML = "";
+    renderFlowBrowser();
+    renderGraph();
+  }
+
+  window.__choreoViewerMount = mountPayload;
+  window.__choreoViewerShowMessage = showEmptyState;
+  window.__choreoViewerApplyTheme = function (mode) {
+    applyTheme(normalizeThemeMode(mode) || "system", { persist: false });
+  };
+
   applyTheme(currentThemeMode, { persist: false });
   syncLegendStates();
-  renderFlowBrowser();
-  renderGraph();
+  if (snapshot || diff) {
+    renderFlowBrowser();
+    renderGraph();
+  } else {
+    showEmptyState("Waiting for choreography snapshot\u2026");
+  }
 })();
 </script>
+{{.AppBridgeJS}}
 </body>
 </html>
