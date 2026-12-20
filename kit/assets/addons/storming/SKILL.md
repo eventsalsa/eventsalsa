@@ -14,7 +14,7 @@ Name every workshop session folder using ISO-8601 date + lowercase kebab-case to
 `event_storming/YYYY-MM-DD-<topic-slug>/`
 
 - Example: `event_storming/2026-12-20-checkout-flow/`
-- When running another session on the same topic and date (including competing `hypothetical` partitions), append a numeric suffix: `event_storming/2026-12-20-checkout-flow-2/`, `-3`, etc.
+- When running another session on the same topic and date, append a numeric suffix: `event_storming/2026-12-20-checkout-flow-2/`, `-3`, etc.
 - Use lowercase ASCII letters, digits, and single hyphens for `<topic-slug>`.
 - Inside the session folder, organize files as `actors.choreo`, `<ctx>/<ctx>.choreo`, `<ctx>/scenarios/<flow>.choreo`, `journeys/<saga>.choreo`, and `<ctx>/domain.md` (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md`).
 - Scope all formatting, linting, and rendering checks to **one session directory** (`event_storming/<session>/`), never `event_storming/` as a whole, so separate sessions do not trigger duplicate-declaration (`CHOREO002`) collisions.
@@ -35,7 +35,6 @@ During active discovery, keep validation non-blocking so unfinished declarations
 2. **Short, concise replies:** Favor tight bullet points and focused questions; avoid long essays unless unavoidable or explicitly requested.
 3. **Flags (combinable; default depth = Level 1):**
    - `narrow-scope`: Focus on one tight vertical slice or user flow rather than spreading across the whole domain.
-   - `hypothetical`: Propose 2–3 competing bounded-context partitions (or separate session folders) and reason through boundary trade-offs before locking `<ctx>/domain.md` **Context Boundaries** notes.
    - `tutor`: Walk through Event Storming step by step in short jargon-free turns (**Events** -> **Actors & Commands** -> **Aggregates** -> **Policies**), optionally continuing later to Bounded Contexts, Contracts, ACLs, External Systems, and Read Models.
 
 ## Progressive Depth Levels (Default: Level 1)
@@ -134,4 +133,4 @@ scenario "invalid-dates-rejected" {
 ```
 
 ## Session `domain.md` Specs
-Write concise present-tense `<ctx>/domain.md` files inside the session folder (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md` alongside capability `.choreo` slices, and adding `journeys/<saga>.md` only for cross-context SLA/compensation notes—never pair `.md` files 1:1 with `scenarios/*.choreo`) covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (plain Markdown numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas); (3) **Context Boundaries** (boundary rationale plus competing options under `hypothetical`); (4) **Read Consumers & SLAs**; (5) **Open Decisions** (optional when stakeholders pause discovery with unresolved questions).
+Write concise present-tense `<ctx>/domain.md` files inside the session folder (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md` alongside capability `.choreo` slices, and adding `journeys/<saga>.md` only for cross-context SLA/compensation notes—never pair `.md` files 1:1 with `scenarios/*.choreo`) covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (plain Markdown numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas); (3) **Context Boundaries** (boundary rationale); (4) **Read Consumers & SLAs**; (5) **Open Decisions** (optional when stakeholders pause discovery with unresolved questions).
