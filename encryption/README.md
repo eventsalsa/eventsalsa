@@ -9,7 +9,7 @@ KMS-native envelope encryption for Go systems — supporting **AWS KMS**, **Goog
 - **Confused-deputy protection via AAD** — every wrapped DEK is cryptographically bound to its `(scope, scope_id, key_version)` tuple via Additional Authenticated Data (`EncryptionContext` in AWS KMS, `AdditionalAuthenticatedData` in GCP KMS, GCM AAD locally)
 - **High-throughput `Session` & `CachingKeyring`** — unwrap a DEK once via `env.OpenSession` to encrypt/decrypt entire event streams with zero network calls, or wrap any `Keyring` in `kek.NewCachingKeyring` (bounded TTL + LRU with automatic memory scrubbing)
 - **Stateless PostgreSQL storage** — explicit connection passing (`*pgxpool.Pool`, `pgx.Tx`, `*pgx.Conn`) for clean SQL transaction participation and single-statement atomic key rotation
-- **GDPR crypto-shredding** — `store.DestroyKeys` permanently deletes scope keys, rendering historical event ciphertexts mathematically unreadable
+- **GDPR crypto-shredding** — `store.DestroyKeys` records an erasure tombstone and permanently deletes scope keys, rendering historical event ciphertexts mathematically unreadable and rejecting future `CreateKey`/`RotateKey` calls with `encryption.ErrKeyDestroyed`
 - **KEK rotation & cross-provider migration** — `postgres.RewrapKeys` migrates stored DEKs in batches (using server-side AWS KMS `ReEncrypt` when available or transparent `Unwrap` + `Wrap` across providers)
 - **Isolated Go sub-modules** — root module has zero cloud SDK dependencies; install `kek/awskms` or `kek/gcpkms` only when needed
 

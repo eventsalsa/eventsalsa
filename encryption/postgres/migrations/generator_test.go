@@ -9,21 +9,26 @@ import (
 	"eventsalsa.dev/encryption/postgres"
 )
 
-func TestSQLDefaultConfigMatchesEmbeddedMigration(t *testing.T) {
+func TestSQLDefaultConfigMatchesEmbeddedMigrations(t *testing.T) {
 	t.Parallel()
 
-	want, err := FS.ReadFile("001_encryption_keys.sql")
+	part1, err := FS.ReadFile("001_encryption_keys.sql")
 	if err != nil {
-		t.Fatalf("read embedded migration: %v", err)
+		t.Fatalf("read embedded migration 001: %v", err)
 	}
+	part2, err := FS.ReadFile("002_encryption_keys_tombstones.sql")
+	if err != nil {
+		t.Fatalf("read embedded migration 002: %v", err)
+	}
+	want := strings.TrimSpace(string(part1)) + "\n\n" + strings.TrimSpace(string(part2)) + "\n"
 
 	got, err := SQL(postgres.Config{})
 	if err != nil {
 		t.Fatalf("build migration SQL: %v", err)
 	}
 
-	if got != string(want) {
-		t.Fatalf("expected generated SQL to match embedded migration")
+	if got != want {
+		t.Fatalf("expected generated SQL to match embedded migrations")
 	}
 }
 
@@ -40,6 +45,9 @@ func TestSQLAppliesSchemaAndTableOverrides(t *testing.T) {
 
 	if !strings.Contains(got, "CREATE TABLE IF NOT EXISTS custom_schema.custom_keys") {
 		t.Fatalf("expected custom schema and table in CREATE TABLE statement")
+	}
+	if !strings.Contains(got, "CREATE TABLE IF NOT EXISTS custom_schema.custom_keys_tombstones") {
+		t.Fatalf("expected custom schema and table in tombstones CREATE TABLE statement")
 	}
 	if !strings.Contains(got, "ON custom_schema.custom_keys(scope, scope_id)") {
 		t.Fatalf("expected custom schema and table in index statement")

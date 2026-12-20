@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,20 +35,36 @@ func DefaultConfig() Config {
 	}
 }
 
-// SQL returns the PostgreSQL keystore migration SQL for the given config.
+// SQL returns the PostgreSQL keystore migration SQL for the given config,
+// combining all embedded SQL migration files in filename order.
 func SQL(cfg postgres.Config) (string, error) {
 	cfg = postgres.ApplyDefaults(cfg)
 	if err := validateConfig(cfg); err != nil {
 		return "", err
 	}
 
-	data, err := FS.ReadFile("001_encryption_keys.sql")
+	entries, err := fs.ReadDir(FS, ".")
 	if err != nil {
-		return "", fmt.Errorf("read embedded migration: %w", err)
+		return "", fmt.Errorf("read embedded migrations directory: %w", err)
+	}
+
+	var parts []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		data, err := FS.ReadFile(entry.Name())
+		if err != nil {
+			return "", fmt.Errorf("read embedded migration %s: %w", entry.Name(), err)
+		}
+		parts = append(parts, strings.TrimSpace(string(data)))
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("no embedded SQL migrations found")
 	}
 
 	defaults := postgres.DefaultConfig()
-	sql := string(data)
+	sql := strings.Join(parts, "\n\n") + "\n"
 	sql = strings.ReplaceAll(sql, defaults.Schema+"."+defaults.Table, cfg.Schema+"."+cfg.Table)
 	sql = strings.ReplaceAll(sql, "idx_"+defaults.Table+"_", "idx_"+cfg.Table+"_")
 
