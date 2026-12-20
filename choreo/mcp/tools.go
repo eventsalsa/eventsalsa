@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -271,6 +272,10 @@ func decodeArgs[T any](raw json.RawMessage) (T, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
 		return args, err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return args, errors.New("unexpected trailing JSON input")
 	}
 	return args, nil
 }
