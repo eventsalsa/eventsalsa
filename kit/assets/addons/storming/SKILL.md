@@ -1,25 +1,46 @@
 ---
 name: eventsalsa-storming
 addon: storming
-summary: Event Storming workshop for domain experts producing .choreo specs & living domain.md files
+summary: Event Storming workshop for domain experts producing session-scoped .choreo specs & domain.md files
 description: Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications.
 ---
 
-# Event Storming Workshop -> `.choreo` & `domain.md`
-Facilitate Event Storming with a domain expert or stakeholder—delivering two domain artifacts only: validated `.choreo` specification files (`choreo fmt` / `choreo lint`) and living `domain.md` files, leaving infrastructure choices out of the workshop. During active discovery, keep validation non-blocking (`choreo lint` without `-strict`, and `eventsalsa check-specs -level loose` when CLI gates run in a repository) so unfinished declarations, inline actors, or unresolved questions never stall exploration; reserve `choreo lint -strict` and `eventsalsa check-specs` (`strict`) for build-ready specs.
+# Event Storming Workshop -> `event_storming/`
+Facilitate Event Storming with a domain expert or stakeholder—delivering two domain artifacts only: validated `.choreo` specification files and `domain.md` files, leaving infrastructure choices out of the workshop. Always write Event Storming outputs inside a dedicated session folder under `event_storming/`—**never** inside canonical `specs/`.
+
+## Session Folder & Naming Standard
+Name every workshop session folder using ISO-8601 date + lowercase kebab-case topic slug:
+
+`event_storming/YYYY-MM-DD-<topic-slug>/`
+
+- Example: `event_storming/2026-12-20-checkout-flow/`
+- When running another session on the same topic and date, append a numeric suffix: `event_storming/2026-12-20-checkout-flow-2/`, `-3`, etc.
+- Use lowercase ASCII letters, digits, and single hyphens for `<topic-slug>`.
+- Inside the session folder, organize files as `actors.choreo`, `<ctx>/<ctx>.choreo`, `<ctx>/scenarios/<flow>.choreo`, `journeys/<saga>.choreo`, and `<ctx>/domain.md` (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md`).
+- Scope all formatting, linting, and rendering checks to **one session directory** (`event_storming/<session>/`), never `event_storming/` as a whole, so separate sessions do not trigger duplicate-declaration (`CHOREO002`) collisions.
+
+## Tooling (`eventsalsa-choreo` MCP & CLI Fallback)
+During active discovery, keep validation non-blocking so unfinished declarations, inline actors, or unresolved questions never stall exploration:
+
+- **If the `eventsalsa-choreo` MCP server is available**, prefer its tools:
+  - `choreo_grammar` for `.choreo` syntax lookup instead of guessing grammar rules.
+  - `choreo_fmt` to keep draft `.choreo` files canonically formatted.
+  - `choreo_lint` (with `strict: false`) targeting the session directory or inline session files.
+  - `choreo_render` to visualize the session map or a focused slice (e.g., one bounded context or scenario). **Proactively offer** to visualize the Event Storming map or parts of it so stakeholders review stickies and flows rather than DSL text.
+  - **Rendering caveat:** `choreo_render` rejects specs with lint **errors** (warnings do not block rendering). When rendering a partial inline slice, include all declarations that slice references (actors, externals, events, commands, contracts, or policies).
+- **If the `eventsalsa-choreo` MCP server is unavailable**, fall back to the `choreo` CLI (`choreo fmt`, `choreo lint` without `-strict`, `choreo render`) if installed, and `eventsalsa check-specs -specs event_storming/<session> -level loose` when CLI gates run in a repository.
 
 ## Conversation Rules & Session Flags
-1. **No `.choreo` DSL in user conversation:** Never paste `.choreo` syntax or code snippets to the user—write `.choreo` strictly inside files/artifacts.
+1. **No `.choreo` DSL in user conversation:** Never paste `.choreo` syntax or code snippets to the user—write `.choreo` strictly inside files/artifacts and offer visual renders instead.
 2. **Short, concise replies:** Favor tight bullet points and focused questions; avoid long essays unless unavoidable or explicitly requested.
 3. **Flags (combinable; default depth = Level 1):**
    - `narrow-scope`: Focus on one tight vertical slice or user flow rather than spreading across the whole domain.
-   - `hypothetical`: Propose 2–3 competing bounded-context partitions and reason through boundary trade-offs before locking `specs/<ctx>/domain.md` **Context Boundaries** notes.
    - `tutor`: Walk through Event Storming step by step in short jargon-free turns (**Events** -> **Actors & Commands** -> **Aggregates** -> **Policies**), optionally continuing later to Bounded Contexts, Contracts, ACLs, External Systems, and Read Models.
 
 ## Progressive Depth Levels (Default: Level 1)
 1. **Level 1 *(default)*:** `actor`, `context`, `command <Cmd> public by <Actor> { emits <Ev> }`, internal `command <Cmd> { emits <Ev> }`, `event <Ev> v1 { fields { ... } }` (flat types: `string`, `uuid`, `int64`, `float64`, `bool`, `timestamp`, `[]T`, `T?` / `optional<T>`), and direct `policy <Policy> { on <Ev> { dispatches <Cmd> } }`. Offer advancing when ready.
 2. **Level 2:** Split Bounded Contexts (`context <name>`), declare external systems (`external <Name>`), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), inbound webhooks (`command <Cmd> public from <External> via "<Inbound ACL>"`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded|rejected { reaches <ctx>.<Ev> } }` (plus `publishes <contract>` and `calls <External>`).
-3. **Level 3:** Mark stable events `frozen` (`v2 upcasts v1`), finalize `@encrypt(erasable|rotatable [, by: <field>])` field annotations (keeping blind indexes in `infra.md` rather than `.choreo`), organize files (`specs/actors.choreo`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/scenarios/<flow>.choreo`, `specs/journeys/<saga>.choreo`, and `specs/<ctx>/domain.md`, splitting large contexts by vertical capability `specs/<ctx>/<capability>.md` linked from `specs/<ctx>/domain.md`), document sensitive-data or retention boundaries in `domain.md`, and finalize handoff.
+3. **Level 3:** Mark stable events `frozen` (`v2 upcasts v1`), finalize `@encrypt(erasable|rotatable [, by: <field>])` field annotations (keeping blind indexes in `infra.md` rather than `.choreo`), split files cleanly within `event_storming/YYYY-MM-DD-<topic-slug>/`, and document sensitive-data or retention boundaries in `<ctx>/domain.md`.
 
 ## Hard Choreography Laws
 1. **One command -> at most one aggregate:** Challenge immediately if one action mutates two independent **aggregates**—split it into separate commands rather than bundling multiple aggregate changes into one synchronous request; coordinate follow-up changes asynchronously via Domain Events -> Policies -> independent Commands.
@@ -111,5 +132,5 @@ scenario "invalid-dates-rejected" {
 }
 ```
 
-## Living `domain.md` Specs — Always Produce at Handoff
-Write concise present-tense `specs/<ctx>/domain.md` files (splitting large contexts by vertical capability `specs/<ctx>/<capability>.md` linked from `specs/<ctx>/domain.md` alongside capability `.choreo` slices, and adding `specs/journeys/<saga>.md` only for cross-context SLA/compensation notes—never pair `.md` files 1:1 with `scenarios/*.choreo`) covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (plain Markdown numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas for 1:1 `spectest` traceability); (3) **Context Boundaries** (boundary rationale plus competing options under `hypothetical`); (4) **Read Consumers & SLAs**; (5) **Open Decisions** (optional when stakeholders pause discovery with unresolved questions; `eventsalsa-spec-workflow` Gate 1 and `eventsalsa check-specs -level strict` block entering implementation while any open decisions remain).
+## Session `domain.md` Specs
+Write concise present-tense `<ctx>/domain.md` files inside the session folder (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md` alongside capability `.choreo` slices, and adding `journeys/<saga>.md` only for cross-context SLA/compensation notes—never pair `.md` files 1:1 with `scenarios/*.choreo`) covering: (1) **Ubiquitous Language** (terms, non-goals); (2) **Business Rules & Conditionals** (plain Markdown numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas); (3) **Context Boundaries** (boundary rationale); (4) **Read Consumers & SLAs**; (5) **Open Decisions** (optional when stakeholders pause discovery with unresolved questions).
