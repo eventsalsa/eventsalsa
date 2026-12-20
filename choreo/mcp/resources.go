@@ -18,13 +18,14 @@ func (s *Server) viewerResourceURI() string {
 }
 
 func (s *Server) viewerResourceMeta() map[string]any {
-	csp := &UICSP{}
-	if s.cfg.CDNAssets {
-		csp.ResourceDomains = []string{viewer.CDNOrigin}
+	if !s.cfg.CDNAssets {
+		return nil
 	}
 	return map[string]any{
 		"ui": UIMeta{
-			CSP: csp,
+			CSP: &UICSP{
+				ResourceDomains: []string{viewer.CDNOrigin},
+			},
 		},
 	}
 }

@@ -449,32 +449,51 @@ const src = fs.readFileSync(process.argv[2], "utf8");
 function makeHarness(sameWindow) {
   const sent = [];
   const listeners = {};
-  const calls = { mounts: [], messages: [], themes: [] };
+  const bodyClasses = new Set();
+  const calls = { mounts: [], messages: [], themes: [], teardowns: 0 };
   const parent = { postMessage: (msg) => sent.push(msg) };
+  const doc = {
+    body: { classList: { add: (c) => bodyClasses.add(c) } },
+    documentElement: { scrollWidth: 960, scrollHeight: 150 },
+  };
   const win = {
     parent: null,
+    innerWidth: 960,
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
     __choreoViewerMount: (p) => calls.mounts.push(p),
     __choreoViewerShowMessage: (m) => calls.messages.push(m),
     __choreoViewerApplyTheme: (t) => calls.themes.push(t),
+    __choreoViewerTeardown: () => { calls.teardowns += 1; },
   };
   win.parent = sameWindow ? win : parent;
-  vm.runInNewContext(src, { window: win });
+  vm.runInNewContext(src, { window: win, document: doc });
   const dispatch = (data, source = parent) => {
     for (const fn of listeners.message || []) fn({ data, source });
   };
-  return { sent, calls, dispatch, parent };
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  return { sent, calls, bodyClasses, dispatch, parent, plain };
 }
 
-// Standalone window (parent === window): no messages emitted.
+// Standalone window (parent === window): no messages emitted, no embedded class added.
 const standalone = makeHarness(true);
 assert.strictEqual(standalone.sent.length, 0);
+assert.strictEqual(standalone.bodyClasses.has("is-mcp-app"), false);
+
+// Init error surfaces message and does not send initialized.
+const errHarness = makeHarness(false);
+errHarness.dispatch({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "missing appCapabilities" } });
+assert.strictEqual(errHarness.sent.length, 1);
+assert.strictEqual(errHarness.calls.messages.length, 1);
+assert.ok(errHarness.calls.messages[0].includes("missing appCapabilities"));
 
 // Embedded iframe happy/fail flows.
 const h = makeHarness(false);
+assert.strictEqual(h.bodyClasses.has("is-mcp-app"), true);
 assert.strictEqual(h.sent.length, 1);
 assert.strictEqual(h.sent[0].method, "ui/initialize");
 assert.strictEqual(h.sent[0].params.protocolVersion, "2026-01-26");
+assert.deepStrictEqual(h.plain(h.sent[0].params.appCapabilities), {});
+assert.strictEqual("capabilities" in h.sent[0].params, false);
 
 // Ignore untrusted source and non-2.0 messages.
 h.dispatch({ jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "dark" } } }, {});
@@ -482,15 +501,21 @@ h.dispatch({ jsonrpc: "1.0", id: 1, result: { hostContext: { theme: "dark" } } }
 assert.strictEqual(h.sent.length, 1);
 assert.strictEqual(h.calls.themes.length, 0);
 
-// Complete handshake and apply host light theme.
+// Complete handshake, apply host light theme, and emit size-changed.
 h.dispatch({ jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "light" } } });
-assert.strictEqual(h.sent.length, 2);
+assert.strictEqual(h.sent.length, 3);
 assert.strictEqual(h.sent[1].method, "ui/notifications/initialized");
-assert.deepStrictEqual(h.calls.themes, ["stickies-light"]);
+assert.strictEqual(h.sent[2].method, "ui/notifications/size-changed");
+assert.deepStrictEqual(h.plain(h.sent[2].params), { width: 960, height: 680 });
+assert.deepStrictEqual(h.plain(h.calls.themes), ["stickies-light"]);
+
+// Respond to ping requests.
+h.dispatch({ jsonrpc: "2.0", id: 99, method: "ping" });
+assert.deepStrictEqual(h.plain(h.sent[3]), { jsonrpc: "2.0", id: 99, result: {} });
 
 // Host theme change works while theme is unpinned.
 h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
-assert.deepStrictEqual(h.calls.themes, ["stickies-light", "stickies-dark"]);
+assert.deepStrictEqual(h.plain(h.calls.themes), ["stickies-light", "stickies-dark"]);
 
 // tool-result with direct structuredContent mounts snapshot and pins explicit theme.
 h.dispatch({
@@ -500,6 +525,8 @@ h.dispatch({
 });
 assert.strictEqual(h.calls.mounts.length, 1);
 assert.strictEqual(h.calls.mounts[0].title, "Map 1");
+// Identical size should not spam duplicate size-changed notifications.
+assert.strictEqual(h.sent.length, 4);
 
 // Host theme change is ignored after explicit theme pin.
 h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
@@ -512,7 +539,7 @@ h.dispatch({
   params: { result: { structuredContent: { snapshot: { nodes: [2] } } } }
 });
 assert.strictEqual(h.calls.mounts.length, 2);
-assert.deepStrictEqual(h.calls.mounts[1].snapshot, { nodes: [2] });
+assert.deepStrictEqual(h.plain(h.calls.mounts[1].snapshot), { nodes: [2] });
 
 // isError extracts text content and falls back when content is empty.
 h.dispatch({
@@ -525,7 +552,12 @@ h.dispatch({
   method: "ui/notifications/tool-result",
   params: { isError: true }
 });
-assert.deepStrictEqual(h.calls.messages, ["lint failed", "Choreography spec could not be rendered."]);
+assert.deepStrictEqual(h.plain(h.calls.messages), ["lint failed", "Choreography spec could not be rendered."]);
+
+// ui/resource-teardown calls teardown hook and acknowledges.
+h.dispatch({ jsonrpc: "2.0", id: 100, method: "ui/resource-teardown", params: {} });
+assert.strictEqual(h.calls.teardowns, 1);
+assert.deepStrictEqual(h.plain(h.sent[4]), { jsonrpc: "2.0", id: 100, result: {} });
 `
 	tmpScript := filepath.Join(t.TempDir(), "test_bridge.js")
 	if err := os.WriteFile(tmpScript, []byte(harness), 0o600); err != nil {

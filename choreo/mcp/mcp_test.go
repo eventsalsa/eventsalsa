@@ -445,6 +445,9 @@ func TestServer_RootConfinementAndViewerResources(t *testing.T) {
 	if !strings.Contains(bundled.Contents[0].Text, "ui/initialize") {
 		t.Fatal("expected MCP Apps bridge inside viewer shell")
 	}
+	if len(bundled.Contents[0].Meta) != 0 {
+		t.Fatalf("expected empty _meta on bundled viewer shell, got: %+v", bundled.Contents[0].Meta)
+	}
 
 	cdnResps := runSession(t, Config{CDNAssets: true},
 		`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"ui://choreo/viewer?cdn=1"}}`,

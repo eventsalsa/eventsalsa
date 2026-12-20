@@ -236,6 +236,10 @@
     grid-template-rows: auto auto 1fr;
     height: 100vh;
   }
+  body.is-mcp-app .layout {
+    height: max(100vh, 640px);
+    min-height: 640px;
+  }
   header {
     display: flex;
     align-items: center;
@@ -3484,6 +3488,12 @@
 
   window.__choreoViewerMount = mountPayload;
   window.__choreoViewerShowMessage = showEmptyState;
+  window.__choreoViewerTeardown = function () {
+    if (cy) {
+      cy.destroy();
+      cy = null;
+    }
+  };
   window.__choreoViewerApplyTheme = function (mode) {
     applyTheme(normalizeThemeMode(mode) || "system", { persist: false });
   };
