@@ -16,9 +16,10 @@ The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus 
 | `eventsalsa.dev/choreo/spec` | `.choreo` DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`, `@encrypt(erasable\|rotatable [, by: <field>])`), formatter, compiler, and live conformance verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), field-encryption & erasure hygiene (`CHOREO003`/`CHOREO006`/`CHOREO105`), version-chain, and cycle linter |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server (`choreo lsp`) |
+| `eventsalsa.dev/choreo/mcp` | Pure-stdlib Model Context Protocol stdio server (`choreo mcp`) with lint, fmt, grammar, and render tools/resources |
 | `eventsalsa.dev/choreo/diff` | Semantic diffing between base and head `Snapshot`s (`Compare`, Markdown PR summaries, CI contract checks) |
-| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`) with distinct green Projector, lilac Policy, and pink External System stickies |
-| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for CI workflows and local inspection |
+| `eventsalsa.dev/choreo/viewer` | Interactive offline HTML Event Storming map & diff viewer (`RenderSnapshot`, `RenderDiff`, `RenderAppShell`) with distinct green Projector, lilac Policy, and pink External System stickies |
+| `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `mcp`, `version`) for CI workflows and local inspection |
 | [`eventsalsa.dev/choreo/trace`](./trace/) | Non-intrusive integration-test decorators for `cqrs`, `store`, `cqrs/persistence/postgres`, and `consumer` (`WrapReactor`, `WrapTxProjection`, `WrapInlineProjection`) |
 | [`choreo/examples`](./examples/) | Runnable multi-bounded-context Ordering + Payments choreography example with Watermill hook and PostgreSQL |
 
@@ -126,3 +127,26 @@ choreo check -diff diff.json -fail-on-removed-contracts
 ### Field Encryption Attributes (`.choreo`)
 
 Event and contract `fields {}` declarations support `@encrypt(erasable)` (GDPR crypto-shredding via `DestroyKeys`) and `@encrypt(rotatable)` (operational secret rotation via `RotateKey`/`RewrapKeys`), with an optional explicit DEK scope key field in the same `fields {}` block (`@encrypt(erasable, by: customer_id)`). `choreo lint` enforces valid non-encrypted `by:` target fields (`CHOREO003`), `frozen` event encryption immutability (`CHOREO006`), and warns when integration contracts declare `@encrypt(erasable)` across bounded contexts (`CHOREO105`).
+
+## MCP Server (`choreo mcp`)
+
+`choreo mcp` runs a pure-stdlib Model Context Protocol (MCP) server over newline-delimited JSON-RPC 2.0 stdio with no external hosting or dependencies.
+
+- **Tools:** `choreo_lint` (multi-file inline or `-root`-scoped, optional baseline and `strict`), `choreo_fmt` (read-only in-memory formatting), `choreo_render` (validates, compiles, and renders a choreography map via `ui://choreo/viewer`, bounded `choreo://renders/<id>.html` `resource_link`, optional `output_path` inside `-root`, or opt-in `inline_html`), and `choreo_grammar`.
+- **Resources:** `choreo://grammar` (`text/markdown`), `ui://choreo/viewer` (`text/html;profile=mcp-app`, bundled offline by default or `ui://choreo/viewer?cdn=1` with `-cdn-assets`), and retained `choreo://renders/<id>.html` artifacts (`text/html`).
+- **Flags:**
+  - `-root <dir>` *(repeatable)*: optional workspace root confined via `os.Root` for `path`, `base_path`, and `output_path`. Omit for inline-only mode.
+  - `-cdn-assets`: load Cytoscape and Dagre from pinned jsDelivr URLs in `ui://choreo/viewer` (declared via `_meta.ui.csp.resourceDomains`) instead of bundling inline.
+
+Example stdio MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "choreo": {
+      "command": "choreo",
+      "args": ["mcp"]
+    }
+  }
+}
+```

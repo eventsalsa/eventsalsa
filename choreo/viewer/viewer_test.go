@@ -380,3 +380,48 @@ func TestRenderExternalSystems_PinkStickiesAndFlowPills(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderAppShell_BundledAndCDN(t *testing.T) {
+	t.Parallel()
+
+	bundled, err := viewer.RenderAppShell(viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderAppShell bundled: %v", err)
+	}
+	bundledHTML := string(bundled)
+	if !strings.Contains(bundledHTML, "ui/initialize") || !strings.Contains(bundledHTML, "ui/notifications/tool-result") {
+		t.Fatal("expected MCP Apps bridge inside bundled shell")
+	}
+	if !strings.Contains(bundledHTML, "let payload = null;") {
+		t.Fatal("expected null initial payload in app shell")
+	}
+	if strings.Contains(bundledHTML, viewer.CDNOrigin) {
+		t.Fatal("bundled shell must not reference external CDN origin")
+	}
+
+	cdn, err := viewer.RenderAppShell(viewer.Options{BundleAssets: false, Theme: viewer.ThemeStickiesLight})
+	if err != nil {
+		t.Fatalf("RenderAppShell cdn: %v", err)
+	}
+	cdnHTML := string(cdn)
+	if !strings.Contains(cdnHTML, viewer.CDNOrigin) {
+		t.Fatal("expected CDN origin in non-bundled shell")
+	}
+	if !strings.Contains(cdnHTML, `data-theme="stickies-light"`) {
+		t.Fatal("expected explicit light theme in shell")
+	}
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "cmd1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	standalone, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	if strings.Contains(string(standalone), "ui/initialize") {
+		t.Fatal("standalone RenderSnapshot must not inject MCP Apps bridge script")
+	}
+}
