@@ -874,10 +874,18 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(mono, "services/backend") || !strings.Contains(mono, "release-please") || !strings.Contains(mono, "Ask the user for Docker") {
 		t.Error("monorepo skill must define services/backend layout, release-please hotfix workflow, and Docker prompt guardrail")
 	}
+	for _, wantPath := range []string{"component/<ctx>/", "delivery/", "bootstrap/", "shared/"} {
+		if !strings.Contains(mono, wantPath) {
+			t.Errorf("monorepo skill must document services/backend/internal/%s layout", wantPath)
+		}
+	}
 	if !strings.Contains(mono, "never declare an empty `mayDependOn: []`") {
 		t.Error("monorepo skill must reflect go-arch-lint v3 rule omitting zero-dep shared kernel from deps:")
 	}
 	if !strings.Contains(docs["github-ci"], "--release_created") {
 		t.Error("github-ci should document path-prefixed release-please outputs for monorepos")
+	}
+	if !strings.Contains(docs["github-ci"], "--build-tags integration") || !strings.Contains(docs["github-ci"], "../../.git#") {
+		t.Error("github-ci should document --build-tags integration and relative ../../.git# buf breaking paths")
 	}
 }
