@@ -119,7 +119,7 @@ func main() {
 }
 ```
 
-`migrations.SQL` validates the schema and table names and returns the DDL for the `encryption_keys` table along with its active-key partial unique index and composite KEK rewrap index.
+`migrations.SQL` validates the schema and table names and returns the combined DDL for the `encryption_keys` table (along with its active-key partial unique index and composite KEK rewrap index) and the `<schema>.<table>_tombstones` erasure tombstone table (`002_encryption_keys_tombstones.sql`).
 
 ## Key Encryption Keys (KEKs) and keyrings
 
@@ -1133,7 +1133,7 @@ cachingKeyring.Invalidate()
 ```
 
 After `DestroyKeys`, `snapshotStore.Delete`, and post-commit `cachingKeyring.Invalidate()` run:
-- The DEK row is hard-deleted from PostgreSQL (`DELETE`, not a soft revocation).
+- The DEK row is hard-deleted from PostgreSQL (`DELETE`, not a soft revocation), and an erasure tombstone is recorded in `<schema>.<table>_tombstones` (idempotently, even on an empty scope) so subsequent `CreateKey` or `RotateKey` calls fail with `encryption.ErrKeyDestroyed` (map `errors.Is(err, encryption.ErrKeyDestroyed)` to `409 Conflict` / `410 Gone` rather than retrying).
 - Every cached snapshot row for the stream is gone across all `schema_version` values, and no DEK remains in `CachingKeyring` (configure `kek.CacheConfig.TTL` within your erasure SLA so sibling replicas also evict promptly).
 - Any subsequent attempt to call `store.GetActiveKey` or `store.GetKey` returns `encryption.ErrKeyNotFound`, and `@encrypt(erasable)` codecs redact the missing fields cleanly during stream replay.
 
