@@ -1175,20 +1175,30 @@ func (p *parser) parseScenarioFlow() *ScenarioFlow {
 	}
 	if p.peek().kind == tokArrow {
 		p.advance()
-		outTok, ok := p.expectIdent("flow outcome (succeeded or rejected)")
+		outTok, ok := p.expectIdent("flow outcome (succeeded, noop, or rejected)")
 		if ok {
-			switch choreo.Outcome(outTok.lexeme) {
-			case choreo.OutcomeSucceeded, choreo.OutcomeRejected:
-				fl.Outcome = choreo.Outcome(outTok.lexeme)
+			switch outTok.lexeme {
+			case string(choreo.OutcomeSucceeded):
+				fl.Outcome = choreo.OutcomeSucceeded
+				fl.Noop = false
+				fl.Span.End = outTok.span.End
+			case "noop":
+				fl.Outcome = choreo.OutcomeSucceeded
+				fl.Noop = true
+				fl.Span.End = outTok.span.End
+			case string(choreo.OutcomeRejected):
+				fl.Outcome = choreo.OutcomeRejected
+				fl.Noop = false
 				fl.Span.End = outTok.span.End
 			default:
-				p.errorAt(outTok.span, "flow outcome must be succeeded or rejected, got %q", outTok.lexeme)
+				p.errorAt(outTok.span, "flow outcome must be succeeded, noop, or rejected, got %q", outTok.lexeme)
 			}
 		}
 	}
 	if p.peek().kind != tokLBrace {
 		return fl
 	}
+	fl.HasBody = true
 	p.advance() // "{"
 	for !p.atEnd() {
 		prev := p.pos

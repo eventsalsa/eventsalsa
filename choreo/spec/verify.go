@@ -599,6 +599,9 @@ func checkScenarioFlowExpectations(
 	matchingTraces []choreo.Flow,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
+	if fl.Noop {
+		return checkNoopFlowTraces(flowKey, fl, matchingTraces, nodesByTrace)
+	}
 	var out []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
@@ -630,6 +633,71 @@ func checkScenarioFlowExpectations(
 		}
 	}
 	return out
+}
+
+func checkNoopFlowTraces(
+	flowKey string,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) []Mismatch {
+	var out []Mismatch
+	for i := range matchingTraces {
+		anchor := matchingTraces[i].AnchorNodeID
+		nodes := nodesByTrace[matchingTraces[i].TraceID]
+		byID := make(map[string]*choreo.Node, len(nodes))
+		for _, n := range nodes {
+			byID[n.ID] = n
+		}
+		for _, n := range nodes {
+			if isNoopViolatingNode(n, anchor, byID) {
+				out = append(out, Mismatch{
+					Kind:    "scenario-mismatch",
+					BC:      n.BC,
+					Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+					Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
+				})
+				break
+			}
+		}
+	}
+	return out
+}
+
+func isNoopViolatingNode(n *choreo.Node, anchorID string, byID map[string]*choreo.Node) bool {
+	if isDescendantOf(n, anchorID, byID) {
+		return true
+	}
+	if n.Kind == choreo.KindEvent || n.Kind == choreo.KindProjection || n.Kind == choreo.KindPolicy {
+		return true
+	}
+	if n.BoundaryRole == choreo.BoundaryOutboundACL || n.BoundaryRole == choreo.BoundaryIntegrationEvent {
+		return true
+	}
+	return n.Kind == choreo.KindCommand && n.ID != anchorID
+}
+
+func isDescendantOf(n *choreo.Node, anchorID string, byID map[string]*choreo.Node) bool {
+	if anchorID == "" || n.ID == anchorID {
+		return false
+	}
+	seen := make(map[string]bool)
+	curr := n.ParentID
+	for curr != "" {
+		if curr == anchorID {
+			return true
+		}
+		if seen[curr] {
+			return false
+		}
+		seen[curr] = true
+		parent, ok := byID[curr]
+		if !ok {
+			return false
+		}
+		curr = parent.ParentID
+	}
+	return false
 }
 
 func traceGroupHasExternal(

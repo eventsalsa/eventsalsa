@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lint"
 	"eventsalsa.dev/choreo/spec"
 )
@@ -52,6 +53,16 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 		t.Fatalf("spec conformance failed with %d mismatch(es): %+v", len(report.Mismatches), report.Mismatches)
 	}
 
+	// Spec-to-trace structural diff must report zero drift on a conforming live trace.
+	parityDiff, err := diff.Compare(compiled, live, diff.WithStructural())
+	if err != nil {
+		t.Fatalf("diff.Compare(compiled, live, WithStructural): %v", err)
+	}
+	s := parityDiff.Summary
+	if s.AddedNodes != 0 || s.RemovedNodes != 0 || s.ChangedNodes != 0 || s.AddedEdges != 0 || s.RemovedEdges != 0 || s.TouchedFlows != 0 {
+		t.Fatalf("expected +0/-0/~0 structural parity diff, got %+v", s)
+	}
+
 	// Verify catches drift between specs and the live trace.
 	drifted := *live
 	drifted.Nodes = slices.Clone(live.Nodes)
@@ -69,5 +80,12 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 	}
 	if driftReport.OK {
 		t.Fatal("expected spec.Verify to reject undeclared node in drifted trace")
+	}
+	driftDiff, err := diff.Compare(compiled, &drifted, diff.WithStructural())
+	if err != nil {
+		t.Fatalf("diff.Compare(compiled, drifted, WithStructural): %v", err)
+	}
+	if driftDiff.Summary.AddedNodes == 0 {
+		t.Fatalf("expected structural parity diff to detect undeclared node, got %+v", driftDiff.Summary)
 	}
 }

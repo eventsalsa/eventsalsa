@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/spec"
 )
 
@@ -537,7 +538,33 @@ func (a *analyzer) checkScenarioRefs() {
 						reqExt.Name, sc.FlowKey, reqExt.Name)
 				}
 			}
+			a.checkScenarioFlowBody(sc.FlowKey, fl)
 		}
+	}
+}
+
+func (a *analyzer) checkScenarioFlowBody(flowKey string, fl *spec.ScenarioFlow) {
+	hasExpectations := len(fl.Reaches) > 0 || len(fl.Publishes) > 0 || len(fl.Calls) > 0
+	if fl.Noop || fl.Outcome == choreo.OutcomeRejected {
+		kind := string(fl.Outcome)
+		if fl.Noop {
+			kind = "noop"
+		}
+		if hasExpectations {
+			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
+				"scenario %q %s flow %s.%s must not declare reaches, publishes, or calls",
+				flowKey, kind, fl.Context, fl.Command.Name)
+		} else if fl.HasBody {
+			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
+				"scenario %q %s flow %s.%s must not have a body block",
+				flowKey, kind, fl.Context, fl.Command.Name)
+		}
+		return
+	}
+	if fl.Outcome == choreo.OutcomeSucceeded && !hasExpectations {
+		a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
+			"scenario %q succeeded flow %s.%s must declare reaches, publishes, or calls (use '-> noop' for zero-event acceptance)",
+			flowKey, fl.Context, fl.Command.Name)
 	}
 }
 

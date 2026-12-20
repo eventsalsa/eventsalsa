@@ -94,11 +94,12 @@ type ChoreographyDiff struct {
 }
 
 type compareConfig struct {
-	baseRef string
-	headRef string
+	baseRef    string
+	headRef    string
+	structural bool
 }
 
-// CompareOption configures Compare metadata labels.
+// CompareOption configures Compare options.
 type CompareOption func(*compareConfig)
 
 // WithRefs labels baseRef and headRef on the resulting ChoreographyDiff.
@@ -106,6 +107,14 @@ func WithRefs(baseRef, headRef string) CompareOption {
 	return func(cfg *compareConfig) {
 		cfg.baseRef = strings.TrimSpace(baseRef)
 		cfg.headRef = strings.TrimSpace(headRef)
+	}
+}
+
+// WithStructural skips runtime-only enrichment fields (metadata, mapping prose, and raw error
+// text) when comparing a compiled .choreo specification against a live trace snapshot.
+func WithStructural() CompareOption {
+	return func(cfg *compareConfig) {
+		cfg.structural = true
 	}
 }
 
@@ -125,7 +134,7 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 		}
 	}
 
-	diffNodes, summary := diffNodesMap(base.Nodes, head.Nodes)
+	diffNodes, summary := diffNodesMap(base.Nodes, head.Nodes, cfg.structural)
 	diffEdges, addedEdges, removedEdges := diffEdgesMap(base.Edges, head.Edges)
 	summary.AddedEdges = addedEdges
 	summary.RemovedEdges = removedEdges
@@ -174,7 +183,7 @@ func collectSortedNodeIDs(baseNodes, headNodes []choreo.Node) []string {
 	return allIDs
 }
 
-func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
+func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNode, Summary) {
 	baseByID := indexNodesByID(baseNodes)
 	headByID := indexNodesByID(headNodes)
 	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
@@ -213,7 +222,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 			}
 			out = append(out, DiffNode{Node: bNode, Status: StatusRemoved})
 		default:
-			changes := compareNodeFields(&bNode, &hNode)
+			changes := compareNodeFields(&bNode, &hNode, structural)
 			st := StatusUnchanged
 			if len(changes) > 0 {
 				st = StatusChanged
@@ -234,7 +243,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 	return out, sum
 }
 
-func compareNodeFields(b, h *choreo.Node) []FieldChange {
+func compareNodeFields(b, h *choreo.Node, structural bool) []FieldChange {
 	var changes []FieldChange
 	appendField := func(name, bv, hv string) {
 		if bv != hv {
@@ -245,16 +254,21 @@ func compareNodeFields(b, h *choreo.Node) []FieldChange {
 	appendField("kind", string(b.Kind), string(h.Kind))
 	appendField("name", b.Name, h.Name)
 	appendField("contract", b.Contract, h.Contract)
-	appendField("mapping", b.Mapping, h.Mapping)
 	appendField("boundaryRole", string(b.BoundaryRole), string(h.BoundaryRole))
 	appendField("readModel", b.ReadModel, h.ReadModel)
 	appendField("operation", b.Operation, h.Operation)
 	appendField("delivery", b.Delivery, h.Delivery)
 	appendField("outcome", string(b.Outcome), string(h.Outcome))
-	appendField("error", b.Error, h.Error)
 
 	changes = appendNamedListDiff(changes, "actor", "actors", len(b.Actors) > 0 || len(h.Actors) > 0, b.EffectiveActors(), h.EffectiveActors())
 	changes = appendNamedListDiff(changes, "external", "externals", len(b.Externals) > 0 || len(h.Externals) > 0, b.EffectiveExternals(), h.EffectiveExternals())
+
+	if structural {
+		return changes
+	}
+
+	appendField("mapping", b.Mapping, h.Mapping)
+	appendField("error", b.Error, h.Error)
 
 	baseMeta := normalizedDiffMetadata(b.Metadata)
 	headMeta := normalizedDiffMetadata(h.Metadata)
