@@ -860,11 +860,27 @@ func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
 }
 
 func (a *analyzer) checkReactiveHygiene(bc string, mc *spec.MergedContext) {
+	projEvents := make(map[string]map[string]bool, len(mc.Projections))
+	for _, pr := range mc.Projections {
+		for _, evRef := range pr.On {
+			if projEvents[pr.Name] == nil {
+				projEvents[pr.Name] = make(map[string]bool)
+			}
+			projEvents[pr.Name][evRef.Name] = true
+		}
+	}
 	for _, rx := range mc.Reactions {
 		if len(rx.Projects) > 0 && (len(rx.Publishes) > 0 || len(rx.Triggers) > 0) {
 			a.addDiag("CHOREO104", spec.SeverityWarning, rx.Event.Span,
 				"reaction on %q mixes read-model projections with side-effecting publishes/triggers; separate projection and policy blocks",
 				rx.Event.Name)
+		}
+		for _, prRef := range rx.Projects {
+			if projEvents[prRef.Name][rx.Event.Name] {
+				a.addDiag("CHOREO104", spec.SeverityWarning, prRef.Span,
+					"reaction on %q redundantly projects %q, which already declares 'on %s'",
+					rx.Event.Name, prRef.Name, rx.Event.Name)
+			}
 		}
 	}
 	for _, pol := range mc.Policies {

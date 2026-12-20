@@ -111,7 +111,7 @@ on OrderCreated {
   projects order_summaries
 }
 ```
-Keep `projects` separate from `publishes` / `triggers` to avoid `CHOREO104`.
+Keep `projects` separate from `publishes` / `triggers` and avoid duplicating `projection P { on E }` with `on E { projects P }` to avoid `CHOREO104`.
 
 ### Policy (Event/Contract -> Command or External Call)
 ```choreo
@@ -162,5 +162,5 @@ Outcomes:
 | `CHOREO007` | error | Unbounded causal cycle across commands, events, policies, and contracts |
 | `CHOREO102` | warning | Unused/incomplete declaration (unreferenced external, unpublished contract, empty policy/command, un-dispatched internal command, public command missing `by`/`from`) |
 | `CHOREO103` | warning | Policy subscribes to a deprecated contract |
-| `CHOREO104` | warning | Reaction mixes `projects` with `publishes`/`triggers` |
+| `CHOREO104` | warning | Reaction mixes `projects` with `publishes`/`triggers`, or redundantly projects a read model already subscribed via `projection ... { on <Event> }` |
 | `CHOREO105` | warning | Integration contract field uses `@encrypt(erasable)` (prefer data minimization or explicit erasure coordination) |

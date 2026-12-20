@@ -414,12 +414,6 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 	sb.WriteString(fn.raw.Operation)
 	sb.WriteByte('|')
 	sb.WriteString(fn.raw.Delivery)
-	if meta := scrubMetadata(fn.raw.Metadata, cfg.scrubKeys); len(meta) > 0 {
-		if rawMeta, err := json.Marshal(meta); err == nil {
-			sb.WriteByte('|')
-			sb.Write(rawMeta)
-		}
-	}
 	if len(fn.children) > 0 {
 		sb.WriteByte('(')
 		for idx, child := range fn.children {
@@ -429,6 +423,12 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 			sb.WriteString(child.sig)
 		}
 		sb.WriteByte(')')
+	}
+	if meta := signatureMetadata(fn.raw.Metadata, cfg.scrubKeys); len(meta) > 0 {
+		if rawMeta, err := json.Marshal(meta); err == nil {
+			sb.WriteByte('|')
+			sb.Write(rawMeta)
+		}
 	}
 	fn.sig = sb.String()
 }
@@ -699,6 +699,23 @@ func escapeSegmentField(s string) string {
 		}
 	}
 	return sb.String()
+}
+
+func signatureMetadata(in map[string]any, scrubKeys map[string]bool) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	var out map[string]any
+	for k, v := range in {
+		if scrubKeys[k] || IsVolatileMetadataKey(k) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any, len(in))
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func scrubMetadata(in map[string]any, scrubKeys map[string]bool) map[string]any {

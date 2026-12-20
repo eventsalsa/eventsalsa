@@ -117,3 +117,150 @@ func TestCanonicalize_DeterministicRejectedProbeOrder(t *testing.T) {
 		t.Fatalf("duplicate/empty rejected probes collided on ID: %+v", sDup.Nodes)
 	}
 }
+
+func TestCanonicalize_IgnoresVolatileMetadataInRootSort(t *testing.T) {
+	t.Parallel()
+
+	makeRoots := func(cmdIDWithChild, cmdIDNoop string, reverse bool) []choreo.RawNode {
+		succeeded := make([]choreo.RawNode, 0, 3)
+		succeeded = append(succeeded,
+			choreo.RawNode{
+				ID:            "c-succ",
+				TraceID:       "t-succ",
+				FlowKey:       "duplicate-return-noop",
+				Actor:         "Clerk",
+				BC:            "loans",
+				Kind:          choreo.KindCommand,
+				Name:          "ReturnCopy",
+				PublicCommand: true,
+				Outcome:       choreo.OutcomeSucceeded,
+				Metadata:      map[string]any{"commandId": cmdIDWithChild, "tier": "standard"},
+			},
+			choreo.RawNode{
+				ID:       "e-succ",
+				ParentID: "c-succ",
+				TraceID:  "t-succ",
+				FlowKey:  "duplicate-return-noop",
+				BC:       "loans",
+				Kind:     choreo.KindEvent,
+				Name:     "CopyReturned",
+				Outcome:  choreo.OutcomeSucceeded,
+				Metadata: map[string]any{"eventId": "ev-" + cmdIDWithChild},
+			},
+		)
+		noop := choreo.RawNode{
+			ID:            "c-noop",
+			TraceID:       "t-noop",
+			FlowKey:       "duplicate-return-noop",
+			Actor:         "Clerk",
+			BC:            "loans",
+			Kind:          choreo.KindCommand,
+			Name:          "ReturnCopy",
+			PublicCommand: true,
+			Outcome:       choreo.OutcomeSucceeded,
+			Metadata:      map[string]any{"commandId": cmdIDNoop, "tier": "standard"},
+		}
+		if reverse {
+			return append([]choreo.RawNode{noop}, succeeded...)
+		}
+		return append(succeeded, noop)
+	}
+
+	s1, err := choreo.Canonicalize(makeRoots("zzzz-9999", "0000-1111", false))
+	if err != nil {
+		t.Fatalf("Canonicalize s1: %v", err)
+	}
+	s2, err := choreo.Canonicalize(makeRoots("1111-aaaa", "ffff-bbbb", true))
+	if err != nil {
+		t.Fatalf("Canonicalize s2: %v", err)
+	}
+	if len(s1.Nodes) != 3 || len(s2.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes in each snapshot, got %d / %d", len(s1.Nodes), len(s2.Nodes))
+	}
+	for i := range s1.Nodes {
+		if s1.Nodes[i].ID != s2.Nodes[i].ID || s1.Nodes[i].Kind != s2.Nodes[i].Kind || s1.Nodes[i].Name != s2.Nodes[i].Name {
+			t.Fatalf("canonical order/ID mismatch at %d: %+v vs %+v", i, s1.Nodes[i], s2.Nodes[i])
+		}
+	}
+
+	// Volatile commandId and non-volatile tier remain materialized on node.Metadata.
+	for _, n := range s1.Nodes {
+		if n.Kind == choreo.KindCommand {
+			if _, ok := n.Metadata["commandId"]; !ok {
+				t.Fatalf("expected commandId preserved on node.Metadata, got %+v", n.Metadata)
+			}
+			if n.Metadata["tier"] != "standard" {
+				t.Fatalf("expected non-volatile metadata preserved, got %+v", n.Metadata)
+			}
+		}
+	}
+
+	// Child structure takes precedence over non-volatile metadata, which still breaks ties when structure matches.
+	withChildHighMeta := []choreo.RawNode{
+		{
+			ID: "r1", TraceID: "t1", FlowKey: "f", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy",
+			PublicCommand: true, Outcome: choreo.OutcomeSucceeded,
+			Metadata: map[string]any{"commandId": "z", "label": "zzz"},
+		},
+		{
+			ID: "e1", ParentID: "r1", TraceID: "t1", FlowKey: "f", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned",
+			Outcome: choreo.OutcomeSucceeded,
+		},
+	}
+	noChildLowMeta := choreo.RawNode{
+		ID: "r2", TraceID: "t2", FlowKey: "f", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy",
+		PublicCommand: true, Outcome: choreo.OutcomeSucceeded,
+		Metadata: map[string]any{"commandId": "a", "label": "aaa"},
+	}
+	// '(' (40) sorts before '|' (124), so child-bearing root precedes childless root even with "zzz" > "aaa".
+	sChildFirst, err := choreo.Canonicalize(append([]choreo.RawNode{noChildLowMeta}, withChildHighMeta...))
+	if err != nil {
+		t.Fatalf("Canonicalize sChildFirst: %v", err)
+	}
+	if sChildFirst.Nodes[0].Metadata["label"] != "zzz" {
+		t.Fatalf("expected child-bearing root to sort before childless root with smaller metadata, got %+v", sChildFirst.Nodes)
+	}
+
+	// When both roots have no children, non-volatile metadata breaks the tie deterministically.
+	tieA := choreo.RawNode{
+		ID: "ta", TraceID: "t1", FlowKey: "f", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy",
+		PublicCommand: true, Outcome: choreo.OutcomeSucceeded,
+		Metadata: map[string]any{"commandId": "9999", "label": "alpha"},
+	}
+	tieB := choreo.RawNode{
+		ID: "tb", TraceID: "t2", FlowKey: "f", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy",
+		PublicCommand: true, Outcome: choreo.OutcomeSucceeded,
+		Metadata: map[string]any{"commandId": "0001", "label": "zeta"},
+	}
+	sTie1, err := choreo.Canonicalize([]choreo.RawNode{tieB, tieA})
+	if err != nil {
+		t.Fatalf("Canonicalize sTie1: %v", err)
+	}
+	sTie2, err := choreo.Canonicalize([]choreo.RawNode{tieA, tieB})
+	if err != nil {
+		t.Fatalf("Canonicalize sTie2: %v", err)
+	}
+	if sTie1.Nodes[0].Metadata["label"] != "alpha" || sTie1.Nodes[1].Metadata["label"] != "zeta" ||
+		sTie1.Nodes[0].ID != sTie2.Nodes[0].ID || sTie2.Nodes[0].Metadata["label"] != "alpha" {
+		t.Fatalf("non-volatile metadata tiebreaker failed: %+v vs %+v", sTie1.Nodes, sTie2.Nodes)
+	}
+}
+
+func TestIsVolatileMetadataKey(t *testing.T) {
+	t.Parallel()
+
+	for _, k := range []string{
+		"commandId", "command_id", "eventId", "event_id", "streamID", "stream_id",
+		"messageId", "message_id", "traceId", "trace_id", "causationId", "causation_id",
+		"correlationId", "correlation_id", "_choreo_flow",
+	} {
+		if !choreo.IsVolatileMetadataKey(k) {
+			t.Errorf("expected %q to be volatile", k)
+		}
+	}
+	for _, k := range []string{"", "tier", "streamType", "eventVersion", "CommandId"} {
+		if choreo.IsVolatileMetadataKey(k) {
+			t.Errorf("expected %q not to be volatile", k)
+		}
+	}
+}

@@ -302,31 +302,13 @@ func appendNamedListDiff(
 	})
 }
 
-var volatileMetadataKeys = map[string]bool{
-	"commandId":      true,
-	"command_id":     true,
-	"eventId":        true,
-	"event_id":       true,
-	"streamID":       true,
-	"stream_id":      true,
-	"messageId":      true,
-	"message_id":     true,
-	"traceId":        true,
-	"trace_id":       true,
-	"causationId":    true,
-	"causation_id":   true,
-	"correlationId":  true,
-	"correlation_id": true,
-	"_choreo_flow":   true,
-}
-
 func normalizedDiffMetadata(in map[string]any) map[string]any {
 	if len(in) == 0 {
 		return nil
 	}
 	var out map[string]any
 	for k, v := range in {
-		if volatileMetadataKeys[k] {
+		if choreo.IsVolatileMetadataKey(k) {
 			continue
 		}
 		if out == nil {

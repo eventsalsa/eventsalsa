@@ -231,3 +231,27 @@ type Snapshot struct {
 	Edges       []Edge `json:"edges"`
 	Flows       []Flow `json:"flows"`
 }
+
+var volatileMetadataKeys = map[string]bool{
+	"commandId":      true,
+	"command_id":     true,
+	"eventId":        true,
+	"event_id":       true,
+	"streamID":       true,
+	"stream_id":      true,
+	"messageId":      true,
+	"message_id":     true,
+	"traceId":        true,
+	"trace_id":       true,
+	"causationId":    true,
+	"causation_id":   true,
+	"correlationId":  true,
+	"correlation_id": true,
+	"_choreo_flow":   true,
+}
+
+// IsVolatileMetadataKey reports whether key is a runtime-generated correlation or identifier
+// metadata field excluded from canonical sorting signatures and semantic diffs.
+func IsVolatileMetadataKey(key string) bool {
+	return volatileMetadataKeys[key]
+}

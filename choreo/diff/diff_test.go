@@ -830,3 +830,72 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		}
 	})
 }
+
+func TestCompare_SiblingReturnCopyRootsWithVolatileCommandID(t *testing.T) {
+	t.Parallel()
+
+	makeSnap := func(succCmdID, noopCmdID string, reverse bool) *choreo.Snapshot {
+		t.Helper()
+		succeeded := make([]choreo.RawNode, 0, 3)
+		succeeded = append(succeeded,
+			choreo.RawNode{
+				ID:            "c-succ",
+				TraceID:       "t-succ",
+				FlowKey:       "duplicate-return-noop",
+				Actor:         "Clerk",
+				BC:            "loans",
+				Kind:          choreo.KindCommand,
+				Name:          "ReturnCopy",
+				PublicCommand: true,
+				Outcome:       choreo.OutcomeSucceeded,
+				Metadata:      map[string]any{"commandId": succCmdID},
+			},
+			choreo.RawNode{
+				ID:       "e-succ",
+				ParentID: "c-succ",
+				TraceID:  "t-succ",
+				FlowKey:  "duplicate-return-noop",
+				BC:       "loans",
+				Kind:     choreo.KindEvent,
+				Name:     "CopyReturned",
+				Outcome:  choreo.OutcomeSucceeded,
+				Metadata: map[string]any{"eventId": "ev-" + succCmdID},
+			},
+		)
+		noop := choreo.RawNode{
+			ID:            "c-noop",
+			TraceID:       "t-noop",
+			FlowKey:       "duplicate-return-noop",
+			Actor:         "Clerk",
+			BC:            "loans",
+			Kind:          choreo.KindCommand,
+			Name:          "ReturnCopy",
+			PublicCommand: true,
+			Outcome:       choreo.OutcomeSucceeded,
+			Metadata:      map[string]any{"commandId": noopCmdID},
+		}
+		var raw []choreo.RawNode
+		if reverse {
+			raw = append([]choreo.RawNode{noop}, succeeded...)
+		} else {
+			succeeded = append(succeeded, noop)
+			raw = succeeded
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		return snap
+	}
+
+	base := makeSnap("zzzz-9999", "0000-1111", false)
+	head := makeSnap("1111-aaaa", "ffff-bbbb", true)
+	d, err := diff.Compare(base, head)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 || d.Summary.ChangedNodes != 0 ||
+		d.Summary.AddedEdges != 0 || d.Summary.RemovedEdges != 0 || d.Summary.TouchedFlows != 0 {
+		t.Fatalf("expected 0 diff changes across volatile commandIds and input order, got %+v", d.Summary)
+	}
+}
