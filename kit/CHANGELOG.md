@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.11](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.10...kit/v0.0.11) (2026-12-20)
+
+
+### Features
+
+* **choreo,kit:** enforce spec-to-trace zero-diff parity and add -&gt; noop outcome ([#230](https://github.com/eventsalsa/eventsalsa/issues/230)) ([d9e06e0](https://github.com/eventsalsa/eventsalsa/commit/d9e06e0bd3f7e70e5d0a90b850c8f19fcb57318c))
+* **kit,docs:** finish monorepo internal layout and CI/docs parity notes ([#227](https://github.com/eventsalsa/eventsalsa/issues/227)) ([e388d0d](https://github.com/eventsalsa/eventsalsa/commit/e388d0d43940c1c1d0db7057d3713a4f74f8e527)), refs [#211](https://github.com/eventsalsa/eventsalsa/issues/211) [#212](https://github.com/eventsalsa/eventsalsa/issues/212)
+
 ## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.9...kit/v0.0.10) (2026-12-20)
 
 

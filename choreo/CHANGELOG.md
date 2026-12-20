@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.15](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.14...choreo/v0.0.15) (2026-12-20)
+
+
+### Features
+
+* **choreo,kit:** enforce spec-to-trace zero-diff parity and add -&gt; noop outcome ([#230](https://github.com/eventsalsa/eventsalsa/issues/230)) ([d9e06e0](https://github.com/eventsalsa/eventsalsa/commit/d9e06e0bd3f7e70e5d0a90b850c8f19fcb57318c))
+
+
+### Bug Fixes
+
+* **choreo,choreo/trace:** align lint/verify, prune spec branches, dedup diffs, and add inline proj opts ([#229](https://github.com/eventsalsa/eventsalsa/issues/229)) ([8a14487](https://github.com/eventsalsa/eventsalsa/commit/8a14487a8bb711b3ee09da2f13cddf4aea5826c9))
+
 ## [0.0.14](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.13...choreo/v0.0.14) (2026-12-20)
 
 
