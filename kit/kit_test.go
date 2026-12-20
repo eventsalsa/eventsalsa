@@ -728,6 +728,14 @@ func TestBaselineRules_SingleCommandAggregateTxSafety(t *testing.T) {
 	if !strings.Contains(boundaries, "mayDependOn: [ordering/domain]") {
 		t.Error("eventsalsa-boundaries example should declare self-dependency for domain subpackages (e.g., events/v1)")
 	}
+	if !strings.Contains(boundaries, "mayDependOn: [ordering/infra,") {
+		t.Error("eventsalsa-boundaries example should declare self-dependency for infra subpackages (e.g., infra/persistence)")
+	}
+	for _, want := range []string{"migrations/", "gen.go", "public/errors.go"} {
+		if !strings.Contains(boundaries, want) {
+			t.Errorf("eventsalsa-boundaries should document %q rule", want)
+		}
+	}
 	if strings.Contains(boundaries, "in: http/**") {
 		t.Error("eventsalsa-boundaries must stay layout-neutral without hardcoded root http/**")
 	}
@@ -793,8 +801,25 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["eventsalsa-event-sourcing"], "go run eventsalsa.dev/store/cmd/migrate-gen@latest") {
 		t.Error("eventsalsa-event-sourcing must instruct module-qualified go run migrate-gen@latest")
 	}
+	if !strings.Contains(docs["eventsalsa-event-sourcing"], "<bc>.consumer_*") {
+		t.Error("eventsalsa-event-sourcing must document per-BC schema-qualified consumer tables")
+	}
+	if !strings.Contains(docs["eventsalsa-choreo"], "only domain events") {
+		t.Error("eventsalsa-choreo must clarify that reaches accepts only domain events")
+	}
+	if !strings.Contains(docs["eventsalsa-state-based"], "FromStateRepository") {
+		t.Error("eventsalsa-state-based must document persistence.FromStateRepository alongside NewAdapter")
+	}
+	if !strings.Contains(docs["eventsalsa-encryption"], "FieldCodec.Encode") ||
+		!strings.Contains(docs["eventsalsa-encryption"], "ErrKeyExists") ||
+		!strings.Contains(docs["eventsalsa-encryption"], "tombstone") {
+		t.Error("eventsalsa-encryption must forbid CreateKey/ErrKeyExists fallback in FieldCodec.Encode and note erasure tombstones")
+	}
 	if !strings.Contains(docs["watermill"], "QueryExecModeExec") {
 		t.Error("watermill add-on must preserve pgx.QueryExecModeExec JSON adaptation note")
+	}
+	if !strings.Contains(docs["watermill"], "watermill_offsets_*") || !strings.Contains(docs["watermill"], "resetDB") {
+		t.Error("watermill add-on must document resetDB truncate lock order for watermill_offsets_*")
 	}
 	for _, stale := range []string{
 		"#149",
