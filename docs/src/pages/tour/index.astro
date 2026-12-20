@@ -1,0 +1,891 @@
+---
+import BrandMark from '../../components/BrandMark.astro';
+import TourStepDualLoop from '../../components/tour/TourStepDualLoop.astro';
+import TourStepInit from '../../components/tour/TourStepInit.astro';
+import TourStepPrDiff from '../../components/tour/TourStepPrDiff.astro';
+import TourStepPrompt from '../../components/tour/TourStepPrompt.astro';
+import TourStepSpec from '../../components/tour/TourStepSpec.astro';
+import TourStepWorkflow from '../../components/tour/TourStepWorkflow.astro';
+import SiteLayout from '../../layouts/SiteLayout.astro';
+import {
+	BASELINE_SKILLS,
+	DUAL_LOOP_NODES,
+	INIT_ADDONS,
+	TOUR_STEPS,
+	WORKFLOW_LIFECYCLES,
+} from '../../lib/tour-data';
+import '../../styles/tour.css';
+
+const baseUrl = import.meta.env.BASE_URL;
+const tourHref = `${baseUrl}tour/`;
+const documentationHref = `${baseUrl}documentation/`;
+const kitDocsHref = `${baseUrl}documentation/components/kit/`;
+const choreoDocsHref = `${baseUrl}documentation/components/choreo/`;
+const changelogHref = `${baseUrl}documentation/project/changelog/`;
+const githubHref = 'https://github.com/eventsalsa/eventsalsa';
+const exampleHref = 'https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing';
+
+const runtimePayload = JSON.stringify({
+	steps: TOUR_STEPS.map((s) => ({ id: s.id, num: s.num, label: s.label })),
+	baselineCount: BASELINE_SKILLS.length,
+	addons: INIT_ADDONS.map((a) => ({ id: a.id, inRecommended: Boolean(a.inRecommended) })),
+	lifecycles: WORKFLOW_LIFECYCLES,
+	dualLoopNodes: DUAL_LOOP_NODES,
+}).replace(/</g, '\\u003c');
+---
+
+<SiteLayout
+	title="Take a Tour | eventsalsa"
+	description="Interactive step-by-step walkthrough for setting up an AI software factory with eventsalsa.dev/kit and eventsalsa.dev/choreo."
+>
+	<a href="#tour-main" class="tour-skip-link tour-visually-hidden">Skip to tour content</a>
+
+	<header class="tour-topbar">
+		<div class="tour-topbar-inner">
+			<div class="tour-topbar-left">
+				<a class="tour-brand brand-font" href={baseUrl}><BrandMark /></a>
+				<nav class="tour-desktop-nav" aria-label="Primary">
+					<a class="is-active" aria-current="page" href={tourHref}>Tour</a>
+					<a href={documentationHref}>Docs</a>
+					<a href={changelogHref}>Changelog</a>
+				</nav>
+			</div>
+			<div class="tour-topbar-actions">
+				<a class="tour-icon-link" href={githubHref} aria-label="GitHub">
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 1.5A10.5 10.5 0 0 0 8.68 22c.53.1.72-.23.72-.51v-1.8c-2.93.64-3.55-1.24-3.55-1.24-.48-1.2-1.16-1.52-1.16-1.52-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.47 1.14 3.07.87.09-.68.37-1.14.67-1.41-2.34-.27-4.8-1.17-4.8-5.22 0-1.15.41-2.09 1.08-2.83-.11-.27-.47-1.36.11-2.84 0 0 .88-.28 2.89 1.08a9.93 9.93 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.58 1.48.22 2.57.11 2.84.67.74 1.08 1.68 1.08 2.83 0 4.06-2.47 4.94-4.83 5.2.38.33.72.99.72 2v2.97c0 .28.19.61.73.51A10.5 10.5 0 0 0 12 1.5Z" />
+					</svg>
+				</a>
+				<button class="tour-theme-toggle" data-theme-toggle type="button">
+					<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
+				</button>
+			</div>
+		</div>
+	</header>
+
+	<div class="tour-page">
+		<section class="tour-intro">
+			<div class="tour-shell">
+				<div class="tour-intro-row">
+					<div>
+						<span class="tour-eyebrow">
+							<span class="material-symbols-outlined" aria-hidden="true">explore</span>
+							<span>Interactive walkthrough · 6 steps</span>
+						</span>
+						<h1>Set up an AI software factory</h1>
+						<p class="tour-intro-copy">
+							Follow the real <code>eventsalsa.dev</code> loop—from <code>eventsalsa init</code> and agent prompts to locked <code>.choreo</code> specs, live integration-test verification, and visual PR diffs.
+						</p>
+					</div>
+					<div class="tour-intro-meta">
+						<span class="tour-shortcut-pill">
+							<kbd>&larr;</kbd><kbd>&rarr;</kbd>
+							<span>Navigate steps</span>
+						</span>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<div class="tour-stepper-bar">
+			<div class="tour-shell">
+				<div class="tour-stepper-inner" role="tablist" aria-label="Tour steps" id="tour-main-tablist">
+					{TOUR_STEPS.map((step, idx) => (
+						<button
+							type="button"
+							role="tab"
+							id={`tour-tab-${step.id}`}
+							class="tour-step-tab"
+							data-step-tab={step.id}
+							data-step-index={idx}
+							aria-selected={idx === 0 ? 'true' : 'false'}
+							tabindex={idx === 0 ? 0 : -1}
+						>
+							<span class="tour-step-num">{step.num}</span>
+							<span class="material-symbols-outlined" style="font-size: 1.05rem;" aria-hidden="true">{step.icon}</span>
+							<span>{step.label}</span>
+						</button>
+					))}
+				</div>
+			</div>
+			<div class="tour-step-progress" aria-hidden="true">
+				<div class="tour-step-progress-fill" id="tour-progress-fill"></div>
+			</div>
+		</div>
+
+		<main class="tour-main" id="tour-main" tabindex="-1">
+			<div class="tour-shell tour-stage">
+				<div class="tour-panels-grid">
+					{TOUR_STEPS.map((step, idx) => (
+						<div
+							role="tabpanel"
+							class="tour-panel"
+							id={`tour-panel-${step.id}`}
+							aria-labelledby={`tour-tab-${step.id}`}
+							data-step-panel={step.id}
+							hidden={idx === 0 ? undefined : 'until-found'}
+						>
+							<div class="tour-panel-inner">
+								<div class="tour-step-head">
+									<div>
+										<p class="tour-step-kicker">Step {step.num} of {TOUR_STEPS.length} · {step.label}</p>
+										<h2>{step.title}</h2>
+										<p>{step.subtitle}</p>
+									</div>
+								</div>
+
+								{step.id === 'init' && <TourStepInit />}
+								{step.id === 'prompt' && <TourStepPrompt />}
+								{step.id === 'spec' && <TourStepSpec />}
+								{step.id === 'workflow' && <TourStepWorkflow />}
+								{step.id === 'loop' && <TourStepDualLoop />}
+								{step.id === 'pr-diff' && <TourStepPrDiff />}
+							</div>
+						</div>
+					))}
+				</div>
+
+				<nav class="tour-step-nav" aria-label="Tour step navigation">
+					<button type="button" class="tour-action-btn" id="tour-prev-btn" disabled>
+						<span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+						<span id="tour-prev-label">Previous</span>
+					</button>
+
+					<span class="tour-step-counter" id="tour-step-counter" aria-live="polite">Step 1 of 6</span>
+
+					<button type="button" class="tour-action-btn tour-action-btn--primary" id="tour-next-btn">
+						<span id="tour-next-label">Next: Prompt</span>
+						<span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
+					</button>
+				</nav>
+
+				<section class="tour-cta-strip" aria-label="Next resources">
+					<div>
+						<h3>Ready to try it in a real Go repo?</h3>
+						<p>Explore the Kit and Choreography guides or inspect the runnable Ordering &lt;-&gt; Payments example.</p>
+					</div>
+					<div class="tour-btn-row">
+						<a class="tour-action-btn tour-action-btn--primary" href={kitDocsHref}>Read Kit docs</a>
+						<a class="tour-action-btn" href={choreoDocsHref}>Choreography docs</a>
+						<a class="tour-action-btn" href={exampleHref}>Example on GitHub</a>
+						<button type="button" class="tour-action-btn" id="tour-restart-btn">
+							<span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
+							<span>Restart tour</span>
+						</button>
+					</div>
+				</section>
+			</div>
+		</main>
+
+		<footer class="tour-footer-band">
+			<div class="tour-footer">
+				<div>
+					<div class="tour-footer-brand">eventsalsa</div>
+					<p>Spec-driven DDD, CQRS &amp; Event Sourcing in Go.</p>
+				</div>
+				<nav aria-label="Footer">
+					<a href={baseUrl}>Home</a>
+					<a href={tourHref}>Tour</a>
+					<a href={documentationHref}>Documentation</a>
+					<a href={changelogHref}>Changelog</a>
+					<a href={githubHref}>GitHub</a>
+				</nav>
+			</div>
+		</footer>
+	</div>
+
+	<nav class="tour-mobile-nav" aria-label="Mobile">
+		<a href={baseUrl}>
+			<span class="material-symbols-outlined">home</span>
+			<span>Home</span>
+		</a>
+		<a class="is-active" aria-current="page" href={tourHref}>
+			<span class="material-symbols-outlined">explore</span>
+			<span>Tour</span>
+		</a>
+		<a href={documentationHref}>
+			<span class="material-symbols-outlined">auto_stories</span>
+			<span>Docs</span>
+		</a>
+		<a href={changelogHref}>
+			<span class="material-symbols-outlined">update</span>
+			<span>Changelog</span>
+		</a>
+	</nav>
+
+	<script id="tour-runtime-data" type="application/json" set:html={runtimePayload}></script>
+</SiteLayout>
+
+<script>
+	interface TourRuntimeStep {
+		id: string;
+		num: number;
+		label: string;
+	}
+	interface TourAddonMeta {
+		id: string;
+		inRecommended: boolean;
+	}
+	interface TourLifecycle {
+		id: string;
+		label: string;
+		tagline: string;
+		stage1Focus: string;
+		stage2Focus: string;
+		stage3Focus: string;
+		gate1Cmd: string;
+		gate2Cmd: string;
+		gate3Cmd: string;
+	}
+	interface DualLoopInfo {
+		id: string;
+		title: string;
+		badge: string;
+		track: string;
+		summary: string;
+		command?: string;
+	}
+	interface TourRuntimeData {
+		steps: TourRuntimeStep[];
+		baselineCount: number;
+		addons: TourAddonMeta[];
+		lifecycles: TourLifecycle[];
+		dualLoopNodes: Record<string, DualLoopInfo>;
+	}
+
+	const dataEl = document.getElementById('tour-runtime-data');
+	const runtime: TourRuntimeData | null = dataEl ? JSON.parse(dataEl.textContent || 'null') : null;
+	const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+	// --- Copy button (Invoker Commands + fallback + live status bubble) ---
+	const copyTimers = new WeakMap<Element, number>();
+	let lastCopyMsg = '';
+
+	function legacyCopy(text: string): boolean {
+		const previousFocus = document.activeElement as HTMLElement | null;
+		const field = Object.assign(document.createElement('textarea'), { value: text });
+		field.setAttribute('readonly', '');
+		field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+		document.body.append(field);
+		field.select();
+		try {
+			return document.execCommand('copy');
+		} finally {
+			field.remove();
+			previousFocus?.focus({ preventScroll: true });
+		}
+	}
+
+	function reportCopy(button: HTMLButtonElement, ok: boolean): void {
+		const tip = button.nextElementSibling;
+		if (!tip) return;
+		const prevTimer = copyTimers.get(button);
+		if (prevTimer) window.clearTimeout(prevTimer);
+		button.removeAttribute('data-copied');
+		button.removeAttribute('data-failed');
+		let message = ok ? 'Copied' : 'Copy failed';
+		if (message === lastCopyMsg) message += '\u00A0';
+		lastCopyMsg = message;
+		tip.textContent = '';
+		void button.offsetWidth;
+		button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+		requestAnimationFrame(() => {
+			tip.textContent = message;
+		});
+		copyTimers.set(
+			button,
+			window.setTimeout(() => {
+				button.removeAttribute('data-copied');
+				button.removeAttribute('data-failed');
+				tip.textContent = '';
+			}, 2000),
+		);
+	}
+
+	async function performCopy(button: HTMLButtonElement, target: HTMLElement): Promise<void> {
+		const text =
+			target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+				? target.value
+				: target.innerText.trim();
+		if (!text) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			reportCopy(button, true);
+		} catch {
+			if (legacyCopy(text)) {
+				reportCopy(button, true);
+			} else {
+				reportCopy(button, false);
+			}
+		}
+	}
+
+	if ('CommandEvent' in window) {
+		document.addEventListener(
+			'command',
+			(event: Event) => {
+				const cmdEvent = event as Event & {
+					command?: string;
+					source?: Element | null;
+					target?: EventTarget | null;
+				};
+				if (
+					cmdEvent.command === '--copy' &&
+					cmdEvent.source instanceof HTMLButtonElement &&
+					cmdEvent.target instanceof HTMLElement
+				) {
+					void performCopy(cmdEvent.source, cmdEvent.target);
+				}
+			},
+			true,
+		);
+	} else {
+		document.addEventListener('click', (event) => {
+			if (event.defaultPrevented) return;
+			const targetEl = event.target as Element | null;
+			const button = targetEl?.closest('button[command="--copy"]');
+			if (!(button instanceof HTMLButtonElement)) return;
+			const id = button.getAttribute('commandfor');
+			if (!id) return;
+			const target = document.getElementById(id);
+			if (target) void performCopy(button, target);
+		});
+	}
+
+	// --- Generic accessible tablist helper for nested tabs ---
+	function wireTabGroup(
+		tablistId: string,
+		tabAttr: string,
+		panelAttr: string,
+		onSelect?: (id: string) => void,
+	): (id: string, focusTab?: boolean) => void {
+		const tablist = document.getElementById(tablistId);
+		if (!tablist) return () => {};
+		const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>(`[${tabAttr}]`));
+		const panels = tabs
+			.map((t) => document.querySelector<HTMLElement>(`[${panelAttr}="${t.getAttribute(tabAttr)}"]`))
+			.filter((p): p is HTMLElement => p !== null);
+
+		const select = (id: string, focusTab = false) => {
+			for (const tab of tabs) {
+				const isMatch = tab.getAttribute(tabAttr) === id;
+				tab.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+				tab.tabIndex = isMatch ? 0 : -1;
+				if (isMatch && focusTab) tab.focus();
+			}
+			for (const panel of panels) {
+				const isMatch = panel.getAttribute(panelAttr) === id;
+				if (isMatch) {
+					panel.removeAttribute('hidden');
+				} else {
+					panel.setAttribute('hidden', 'until-found');
+				}
+			}
+			onSelect?.(id);
+		};
+
+		for (const tab of tabs) {
+			tab.addEventListener('click', () => {
+				const id = tab.getAttribute(tabAttr);
+				if (id) select(id);
+			});
+		}
+
+		tablist.addEventListener('keydown', (event) => {
+			const idx = tabs.indexOf(document.activeElement as HTMLButtonElement);
+			if (idx < 0) return;
+			let nextIdx = -1;
+			if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+			else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+			else if (event.key === 'Home') nextIdx = 0;
+			else if (event.key === 'End') nextIdx = tabs.length - 1;
+			if (nextIdx >= 0) {
+				event.preventDefault();
+				const nextId = tabs[nextIdx].getAttribute(tabAttr);
+				if (nextId) select(nextId, true);
+			}
+		});
+
+		for (const panel of panels) {
+			panel.addEventListener('beforematch', () => {
+				const id = panel.getAttribute(panelAttr);
+				if (id) select(id);
+			});
+		}
+
+		return select;
+	}
+
+	if (runtime) {
+		// --- Main 6-step Tour Stepper with directional View Transitions ---
+		const mainTablist = document.getElementById('tour-main-tablist');
+		const mainTabs = mainTablist
+			? Array.from(mainTablist.querySelectorAll<HTMLButtonElement>('[data-step-tab]'))
+			: [];
+		const mainPanels = Array.from(document.querySelectorAll<HTMLElement>('[data-step-panel]'));
+		const progressFill = document.getElementById('tour-progress-fill');
+		const prevBtn = document.getElementById('tour-prev-btn') as HTMLButtonElement | null;
+		const nextBtn = document.getElementById('tour-next-btn') as HTMLButtonElement | null;
+		const prevLabel = document.getElementById('tour-prev-label');
+		const nextLabel = document.getElementById('tour-next-label');
+		const counter = document.getElementById('tour-step-counter');
+		const restartBtn = document.getElementById('tour-restart-btn');
+		const visited = new Set<string>([runtime.steps[0].id]);
+		let activeIndex = 0;
+
+		const applyStepDom = (nextIndex: number, focusTab: boolean) => {
+			const clamped = Math.max(0, Math.min(runtime.steps.length - 1, nextIndex));
+			const step = runtime.steps[clamped];
+			activeIndex = clamped;
+			visited.add(step.id);
+
+			for (const tab of mainTabs) {
+				const id = tab.getAttribute('data-step-tab') || '';
+				const isMatch = id === step.id;
+				tab.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+				tab.tabIndex = isMatch ? 0 : -1;
+				tab.classList.toggle('is-visited', visited.has(id));
+				if (isMatch) {
+					tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+					if (focusTab) tab.focus({ preventScroll: true });
+				}
+			}
+			for (const panel of mainPanels) {
+				const isMatch = panel.getAttribute('data-step-panel') === step.id;
+				if (isMatch) panel.removeAttribute('hidden');
+				else panel.setAttribute('hidden', 'until-found');
+			}
+			if (progressFill) {
+				const ratio = (clamped + 1) / runtime.steps.length;
+				progressFill.style.transform = `scaleX(${ratio})`;
+			}
+			if (counter) {
+				counter.textContent = `Step ${clamped + 1} of ${runtime.steps.length}`;
+			}
+			if (prevBtn && prevLabel) {
+				prevBtn.disabled = clamped === 0;
+				prevLabel.textContent =
+					clamped === 0 ? 'Previous' : `Back: ${runtime.steps[clamped - 1].label}`;
+			}
+			if (nextBtn && nextLabel) {
+				const isLast = clamped === runtime.steps.length - 1;
+				nextLabel.textContent = isLast
+					? 'Open Kit docs'
+					: `Next: ${runtime.steps[clamped + 1].label}`;
+			}
+			document.title = `Step ${clamped + 1}: ${step.label} | Take a Tour | eventsalsa`;
+			try {
+				history.replaceState(null, '', `#${step.id}`);
+			} catch {
+				// Ignore history errors in restricted origins.
+			}
+		};
+
+		const goToStep = (nextIndex: number, opts: { focusTab?: boolean; scrollStage?: boolean } = {}) => {
+			const clamped = Math.max(0, Math.min(runtime.steps.length - 1, nextIndex));
+			if (clamped === activeIndex) return;
+			const direction = clamped > activeIndex ? 'forward' : 'backward';
+			const update = () => applyStepDom(clamped, Boolean(opts.focusTab));
+			const startVT = (document as Document & {
+				startViewTransition?: (arg: { update: () => void; types: string[] }) => unknown;
+			}).startViewTransition;
+
+			if (startVT && !reducedMotionQuery.matches) {
+				try {
+					startVT.call(document, { update, types: [direction] });
+				} catch {
+					update();
+				}
+			} else {
+				update();
+			}
+			if (opts.scrollStage) {
+				const mainEl = document.getElementById('tour-main');
+				if (mainEl && mainEl.getBoundingClientRect().top < 40) {
+					mainEl.scrollIntoView({ behavior: reducedMotionQuery.matches ? 'auto' : 'smooth', block: 'start' });
+				}
+			}
+		};
+
+		for (const tab of mainTabs) {
+			tab.addEventListener('click', () => {
+				const idx = Number.parseInt(tab.getAttribute('data-step-index') || '0', 10);
+				goToStep(idx);
+			});
+		}
+
+		mainTablist?.addEventListener('keydown', (event) => {
+			const idx = mainTabs.indexOf(document.activeElement as HTMLButtonElement);
+			if (idx < 0) return;
+			if (event.key === 'ArrowRight') {
+				event.preventDefault();
+				goToStep((idx + 1) % mainTabs.length, { focusTab: true });
+			} else if (event.key === 'ArrowLeft') {
+				event.preventDefault();
+				goToStep((idx - 1 + mainTabs.length) % mainTabs.length, { focusTab: true });
+			} else if (event.key === 'Home') {
+				event.preventDefault();
+				goToStep(0, { focusTab: true });
+			} else if (event.key === 'End') {
+				event.preventDefault();
+				goToStep(mainTabs.length - 1, { focusTab: true });
+			}
+		});
+
+		document.addEventListener('keydown', (event) => {
+			const target = event.target as HTMLElement | null;
+			if (!target) return;
+			if (target.closest('input, textarea, select, [role="tablist"], pre, .tour-svg-node')) return;
+			if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+			if (event.key === 'ArrowRight' && activeIndex < runtime.steps.length - 1) {
+				goToStep(activeIndex + 1, { scrollStage: true });
+			} else if (event.key === 'ArrowLeft' && activeIndex > 0) {
+				goToStep(activeIndex - 1, { scrollStage: true });
+			}
+		});
+
+		for (const panel of mainPanels) {
+			panel.addEventListener('beforematch', () => {
+				const id = panel.getAttribute('data-step-panel');
+				const idx = runtime.steps.findIndex((s) => s.id === id);
+				if (idx >= 0) applyStepDom(idx, false);
+			});
+		}
+
+		prevBtn?.addEventListener('click', () => {
+			goToStep(activeIndex - 1, { scrollStage: true });
+		});
+		nextBtn?.addEventListener('click', () => {
+			if (activeIndex === runtime.steps.length - 1) {
+				window.location.href = `${import.meta.env.BASE_URL}documentation/components/kit/`;
+				return;
+			}
+			goToStep(activeIndex + 1, { scrollStage: true });
+		});
+		restartBtn?.addEventListener('click', () => {
+			goToStep(0, { scrollStage: true });
+		});
+
+		// Restore initial hash deep-link without animation & sync on hashchange
+		const syncFromHash = () => {
+			const h = window.location.hash.replace(/^#/, '');
+			const idx = runtime.steps.findIndex((s) => s.id === h);
+			if (idx >= 0 && idx !== activeIndex) applyStepDom(idx, false);
+		};
+		syncFromHash();
+		window.addEventListener('hashchange', syncFromHash);
+
+		// --- Nested tablists ---
+		wireTabGroup('tour-prompt-tablist', 'data-prompt-tab', 'data-prompt-panel');
+		const selectSpecTab = wireTabGroup('tour-spec-tablist', 'data-spec-tab', 'data-spec-panel', (id) => {
+			for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-spec-jump]')) {
+				btn.classList.toggle('is-selected', btn.getAttribute('data-spec-jump') === id);
+			}
+		});
+		wireTabGroup('tour-pr-tablist', 'data-pr-tab', 'data-pr-panel');
+
+		// --- Step 1: Init configurator ---
+		const claudeBtn = document.querySelector<HTMLButtonElement>('[data-init-toggle="claude"]');
+		const recBtn = document.querySelector<HTMLButtonElement>('[data-init-toggle="recommended"]');
+		const addonBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-init-addon]'));
+		const initCmdEl = document.getElementById('tour-init-cmd');
+		const statSkills = document.getElementById('tour-init-stat-skills');
+		const statAddons = document.getElementById('tour-init-stat-addons');
+		const statLinks = document.getElementById('tour-init-stat-links');
+		const claudeDirLabel = document.getElementById('tour-init-claude-dir');
+		const recIds = runtime.addons.filter((a) => a.inRecommended).map((a) => a.id);
+
+		const syncInitView = () => {
+			const claudeOn = claudeBtn?.getAttribute('aria-pressed') === 'true';
+			const activeAddons = addonBtns
+				.filter((b) => b.getAttribute('aria-pressed') === 'true')
+				.map((b) => b.getAttribute('data-init-addon') || '');
+			const hasFullRec = recIds.every((id) => activeAddons.includes(id));
+			recBtn?.setAttribute('aria-pressed', hasFullRec ? 'true' : 'false');
+
+			const extraAddons = hasFullRec
+				? activeAddons.filter((id) => !recIds.includes(id))
+				: activeAddons;
+
+			const parts = ['eventsalsa init'];
+			if (claudeOn) parts.push('-targets claude');
+			if (hasFullRec) parts.push('-packs recommended');
+			if (extraAddons.length > 0) parts.push(`-addons ${extraAddons.join(',')}`);
+			if (initCmdEl) initCmdEl.textContent = parts.join(' ');
+
+			const totalSkills = runtime.baselineCount + activeAddons.length;
+			const claudeLinks = claudeOn ? 1 + totalSkills : 0;
+			if (statSkills) statSkills.textContent = String(totalSkills);
+			if (statAddons) statAddons.textContent = String(activeAddons.length);
+			if (statLinks) statLinks.textContent = String(claudeLinks);
+			if (claudeDirLabel) {
+				claudeDirLabel.textContent = `.claude/skills/* -> ../../.agents/skills/* (${totalSkills} links)`;
+			}
+
+			for (const el of document.querySelectorAll<HTMLElement>('[data-tree-claude]')) {
+				el.hidden = !claudeOn;
+			}
+			for (const el of document.querySelectorAll<HTMLElement>('[data-tree-addon]')) {
+				const id = el.getAttribute('data-tree-addon') || '';
+				el.hidden = !activeAddons.includes(id);
+			}
+		};
+
+		claudeBtn?.addEventListener('click', () => {
+			const next = claudeBtn.getAttribute('aria-pressed') !== 'true';
+			claudeBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+			syncInitView();
+		});
+		recBtn?.addEventListener('click', () => {
+			const next = recBtn.getAttribute('aria-pressed') !== 'true';
+			for (const btn of addonBtns) {
+				if (btn.getAttribute('data-in-recommended') === 'true') {
+					btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+				}
+			}
+			syncInitView();
+		});
+		for (const btn of addonBtns) {
+			btn.addEventListener('click', () => {
+				const next = btn.getAttribute('aria-pressed') !== 'true';
+				btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+				syncInitView();
+			});
+		}
+
+		// --- Step 3: Spec sticky jump & Gate 1 simulation ---
+		for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-spec-jump]')) {
+			btn.addEventListener('click', () => {
+				const id = btn.getAttribute('data-spec-jump');
+				if (id) selectSpecTab(id);
+			});
+		}
+
+		const gate1Btns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-gate1-mode]'));
+		const gate1Choreo = document.querySelector('[data-gate1-choreo]');
+		const gate1Specs = document.querySelector('[data-gate1-specs]');
+		const gate1Msg = document.getElementById('tour-gate1-msg');
+
+		for (const btn of gate1Btns) {
+			btn.addEventListener('click', () => {
+				const mode = btn.getAttribute('data-gate1-mode');
+				for (const b of gate1Btns) b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+				if (!gate1Choreo || !gate1Specs || !gate1Msg) return;
+
+				if (mode === 'clean') {
+					gate1Choreo.className = 'is-pass';
+					gate1Choreo.lastElementChild!.textContent = 'PASS (2 ctx, 4 scen)';
+					gate1Specs.className = 'is-pass';
+					gate1Specs.lastElementChild!.textContent = 'PASS (SPEC001–SPEC005)';
+					gate1Msg.textContent =
+						'Zero open decisions and clean boundaries: Gate 1 is ready to lock before creating Go files.';
+				} else if (mode === 'open-decision') {
+					gate1Choreo.className = 'is-pass';
+					gate1Choreo.lastElementChild!.textContent = 'PASS (2 ctx, 4 scen)';
+					gate1Specs.className = 'is-fail';
+					gate1Specs.lastElementChild!.textContent = 'FAIL SPEC002';
+					gate1Msg.textContent =
+						'Blocked at Gate 1: specs/ordering/domain.md still contains an "Open Decisions" heading. Resolve ambiguity before dispatching Builder work.';
+				} else {
+					gate1Choreo.className = 'is-fail';
+					gate1Choreo.lastElementChild!.textContent = 'FAIL CHOREO004';
+					gate1Specs.className = 'is-pass';
+					gate1Specs.lastElementChild!.textContent = 'PASS (SPEC001–SPEC005)';
+					gate1Msg.textContent =
+						'Blocked at Gate 1: projections are read-only and may never publish integration contracts or dispatch commands (CHOREO004).';
+				}
+			});
+		}
+
+		// --- Step 4: Workflow lifecycle switcher + animated pipeline ---
+		const wfBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wf-lifecycle]'));
+		const wfTagline = document.getElementById('tour-wf-tagline');
+		const wfS1Text = document.getElementById('tour-wf-s1-text');
+		const wfS2Text = document.getElementById('tour-wf-s2-text');
+		const wfS3Text = document.getElementById('tour-wf-s3-text');
+		const wfS1Cmd = document.getElementById('tour-wf-s1-cmd');
+		const wfS2Cmd = document.getElementById('tour-wf-s2-cmd');
+		const wfS3Cmd = document.getElementById('tour-wf-s3-cmd');
+		const wfRunBtn = document.getElementById('tour-wf-run');
+		const wfFailBtn = document.getElementById('tour-wf-fail-sim');
+		const wfStatus = document.getElementById('tour-wf-status');
+		const wfFeedbackEdge = document.getElementById('wf-feedback-edge');
+		const wfFeedbackLabel = document.getElementById('wf-feedback-label');
+		const wfNodes = Array.from(document.querySelectorAll<SVGGElement>('[data-wf-node]'));
+		const wfCards = Array.from(document.querySelectorAll<HTMLElement>('[data-wf-card]'));
+		let wfTimers: number[] = [];
+
+		const clearWfTimers = () => {
+			for (const t of wfTimers) window.clearTimeout(t);
+			wfTimers = [];
+		};
+
+		const setWfNodeState = (stepNum: number, state: 'idle' | 'active' | 'done' | 'fail') => {
+			const node = wfNodes.find((n) => Number(n.getAttribute('data-wf-node')) === stepNum);
+			if (node) {
+				node.classList.remove('is-active', 'is-done', 'is-fail');
+				if (state !== 'idle') node.classList.add(`is-${state}`);
+			}
+			const card = wfCards.find((c) => Number(c.getAttribute('data-wf-card')) === stepNum);
+			if (card) {
+				card.classList.remove('is-active', 'is-done', 'is-fail');
+				if (state !== 'idle') card.classList.add(`is-${state}`);
+			}
+		};
+
+		const runWfSequence = (simulateFail: boolean) => {
+			clearWfTimers();
+			for (let i = 1; i <= 5; i++) setWfNodeState(i, 'idle');
+			wfFeedbackEdge?.setAttribute('opacity', '0.35');
+			wfFeedbackLabel?.setAttribute('opacity', '0.65');
+
+			const frames: Array<{ delay: number; fn: () => void }> = simulateFail
+				? [
+						{ delay: 0, fn: () => { setWfNodeState(1, 'active'); if (wfStatus) wfStatus.textContent = 'Stage 1: Locking .choreo and domain.md...'; } },
+						{ delay: 500, fn: () => { setWfNodeState(1, 'done'); setWfNodeState(2, 'done'); setWfNodeState(3, 'active'); if (wfStatus) wfStatus.textContent = 'Gate 1 locked -> Stage 2: Building domain, contracts & traces...'; } },
+						{ delay: 1150, fn: () => { setWfNodeState(3, 'done'); setWfNodeState(4, 'done'); setWfNodeState(5, 'fail'); wfFeedbackEdge?.setAttribute('opacity', '1'); wfFeedbackLabel?.setAttribute('opacity', '1'); if (wfStatus) wfStatus.textContent = 'Oracle FAIL: FulfillmentRequested missing from live trace — routing defect back to Builder.'; } },
+						{ delay: 2050, fn: () => { setWfNodeState(5, 'idle'); setWfNodeState(3, 'active'); if (wfStatus) wfStatus.textContent = 'Builder fixes FulfillmentPolicy wiring -> re-running Gate 2...'; } },
+						{ delay: 2700, fn: () => { setWfNodeState(3, 'done'); setWfNodeState(4, 'done'); setWfNodeState(5, 'done'); if (wfStatus) wfStatus.textContent = 'Re-verification PASS: 100% conformance with locked specs/.'; } },
+					]
+				: [
+						{ delay: 0, fn: () => { setWfNodeState(1, 'active'); if (wfStatus) wfStatus.textContent = 'Stage 1: Spec Architect drafts .choreo + domain.md...'; } },
+						{ delay: 480, fn: () => { setWfNodeState(1, 'done'); setWfNodeState(2, 'active'); if (wfStatus) wfStatus.textContent = 'Gate 1: choreo lint -strict & check-specs (zero Open Decisions)...'; } },
+						{ delay: 920, fn: () => { setWfNodeState(2, 'done'); setWfNodeState(3, 'active'); if (wfStatus) wfStatus.textContent = 'Stage 2: Builder writes Decider, spectest, infra & integration tests...'; } },
+						{ delay: 1520, fn: () => { setWfNodeState(3, 'done'); setWfNodeState(4, 'active'); if (wfStatus) wfStatus.textContent = 'Gate 2: go-arch-lint, check-events & -race tests passing...'; } },
+						{ delay: 2000, fn: () => { setWfNodeState(4, 'done'); setWfNodeState(5, 'done'); if (wfStatus) wfStatus.textContent = 'Stage 3: Clean-Room Oracle PASS — ready for PR choreography diff.'; } },
+					];
+
+			if (reducedMotionQuery.matches) {
+				frames[frames.length - 1].fn();
+				return;
+			}
+			for (const f of frames) {
+				wfTimers.push(window.setTimeout(f.fn, f.delay));
+			}
+		};
+
+		for (const btn of wfBtns) {
+			btn.addEventListener('click', () => {
+				const id = btn.getAttribute('data-wf-lifecycle');
+				const lc = runtime.lifecycles.find((l) => l.id === id);
+				if (!lc) return;
+				for (const b of wfBtns) b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+				if (wfTagline) wfTagline.textContent = lc.tagline;
+				if (wfS1Text) wfS1Text.textContent = lc.stage1Focus;
+				if (wfS2Text) wfS2Text.textContent = lc.stage2Focus;
+				if (wfS3Text) wfS3Text.textContent = lc.stage3Focus;
+				if (wfS1Cmd) wfS1Cmd.textContent = lc.gate1Cmd;
+				if (wfS2Cmd) wfS2Cmd.textContent = lc.gate2Cmd;
+				if (wfS3Cmd) wfS3Cmd.textContent = lc.gate3Cmd;
+			});
+		}
+		wfRunBtn?.addEventListener('click', () => runWfSequence(false));
+		wfFailBtn?.addEventListener('click', () => runWfSequence(true));
+
+		// --- Step 5: Dual Loop animation, PASS/FAIL toggle & node inspector ---
+		const loopMotionBtn = document.getElementById('tour-loop-motion-toggle');
+		const loopMotionIcon = document.getElementById('tour-loop-motion-icon');
+		const loopMotionLabel = document.getElementById('tour-loop-motion-label');
+		const loopAnimEls = Array.from(document.querySelectorAll('[data-loop-anim]'));
+		let loopPaused = reducedMotionQuery.matches;
+
+		const syncLoopMotion = () => {
+			for (const el of loopAnimEls) {
+				el.classList.toggle('tour-loop-flow-dash--paused', loopPaused && el.classList.contains('tour-loop-flow-dash'));
+				el.classList.toggle('tour-pulse-dot--paused', loopPaused && el.classList.contains('tour-pulse-dot'));
+			}
+			const action = loopPaused ? 'Play' : 'Pause';
+			if (loopMotionBtn) loopMotionBtn.setAttribute('aria-label', `${action} diagram animation`);
+			if (loopMotionIcon) loopMotionIcon.textContent = loopPaused ? 'play_arrow' : 'pause';
+			if (loopMotionLabel) loopMotionLabel.textContent = action;
+		};
+		loopMotionBtn?.addEventListener('click', () => {
+			loopPaused = !loopPaused;
+			syncLoopMotion();
+		});
+		syncLoopMotion();
+
+		const loopScenarioBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-loop-scenario]'));
+		const verifyRect = document.getElementById('tour-loop-verify-rect');
+		const verifyDot = document.getElementById('tour-loop-verify-dot');
+		const verifyVerdict = document.getElementById('tour-loop-verify-verdict');
+		const oracleEdge = document.getElementById('tour-loop-oracle-edge');
+		const lastChip = document.getElementById('tour-loop-last-chip');
+
+		for (const btn of loopScenarioBtns) {
+			btn.addEventListener('click', () => {
+				const isPass = btn.getAttribute('data-loop-scenario') === 'pass';
+				for (const b of loopScenarioBtns) b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+				const color = isPass ? 'var(--tour-verified)' : 'var(--tour-danger)';
+				const arrow = isPass ? 'url(#loop-arrow-ok)' : 'url(#loop-arrow-err)';
+				verifyRect?.setAttribute('stroke', color);
+				verifyDot?.setAttribute('fill', color);
+				oracleEdge?.setAttribute('stroke', color);
+				oracleEdge?.setAttribute('marker-end', arrow);
+				if (verifyVerdict) {
+					verifyVerdict.setAttribute('fill', color);
+					verifyVerdict.textContent = isPass ? 'PASS (99 nodes)' : 'FAIL (1 mismatch)';
+				}
+				if (lastChip) {
+					lastChip.className = isPass ? 'tour-match-chip is-ok' : 'tour-match-chip is-err';
+					lastChip.textContent = isPass
+						? 'FulfillmentRequested ✓'
+						: 'FulfillmentRequested ✗ missing';
+				}
+			});
+		}
+
+		const inspTitle = document.getElementById('tour-loop-insp-title');
+		const inspTrack = document.getElementById('tour-loop-insp-track');
+		const inspBadge = document.getElementById('tour-loop-insp-badge');
+		const inspSummary = document.getElementById('tour-loop-insp-summary');
+		const inspCmdWrap = document.getElementById('tour-loop-insp-cmd-wrap');
+		const inspCmd = document.getElementById('tour-loop-insp-cmd');
+		const loopNodes = Array.from(document.querySelectorAll<SVGGElement>('[data-loop-node]'));
+
+		const selectLoopNode = (id: string) => {
+			const info = runtime.dualLoopNodes[id];
+			if (!info) return;
+			for (const n of loopNodes) {
+				n.classList.toggle('is-selected', n.getAttribute('data-loop-node') === id);
+			}
+			if (inspTitle) inspTitle.textContent = info.title;
+			if (inspTrack) inspTrack.textContent = info.track;
+			if (inspBadge) inspBadge.textContent = info.badge;
+			if (inspSummary) inspSummary.textContent = info.summary;
+			if (inspCmdWrap && inspCmd) {
+				if (info.command) {
+					inspCmdWrap.hidden = false;
+					inspCmd.textContent = info.command;
+				} else {
+					inspCmdWrap.hidden = true;
+				}
+			}
+		};
+
+		for (const node of loopNodes) {
+			const id = node.getAttribute('data-loop-node');
+			if (!id) continue;
+			node.addEventListener('click', () => selectLoopNode(id));
+			node.addEventListener('keydown', (event) => {
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					selectLoopNode(id);
+				}
+			});
+		}
+
+		// --- Step 6: PR Visual Diff mode toggle ---
+		const prViewBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-pr-view]'));
+		const prImgTouched = document.getElementById('tour-pr-img-touched');
+		const prImgFull = document.getElementById('tour-pr-img-full');
+		for (const btn of prViewBtns) {
+			btn.addEventListener('click', () => {
+				const isTouched = btn.getAttribute('data-pr-view') === 'touched';
+				for (const b of prViewBtns) b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+				if (prImgTouched) prImgTouched.hidden = !isTouched;
+				if (prImgFull) prImgFull.hidden = isTouched;
+			});
+		}
+	}
+</script>

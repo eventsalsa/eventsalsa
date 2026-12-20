@@ -1,0 +1,33 @@
+---
+interface Props {
+	id: string;
+	code: string;
+	label: string;
+	langLabel?: string;
+	wrap?: boolean;
+}
+
+const { id, code, label, langLabel, wrap = false } = Astro.props;
+---
+
+<div class="tour-code-wrap">
+	<div class="tour-code-head">
+		<span class="tour-code-lang">{langLabel ?? 'shell'}</span>
+		<span class="tour-copy">
+			<button
+				type="button"
+				class="tour-copy-btn"
+				command="--copy"
+				commandfor={id}
+				aria-label={`Copy ${label}`}
+			>
+				<span class="material-symbols-outlined tour-copy-icon tour-copy-icon--idle" aria-hidden="true">content_copy</span>
+				<span class="material-symbols-outlined tour-copy-icon tour-copy-icon--ok" aria-hidden="true">check</span>
+				<span class="material-symbols-outlined tour-copy-icon tour-copy-icon--err" aria-hidden="true">error</span>
+				<span class="tour-copy-text">Copy</span>
+			</button>
+			<span class="tour-copy-tip" role="status"></span>
+		</span>
+	</div>
+	<pre class:list={['tour-code-pre', wrap && 'tour-code-pre--wrap']} tabindex="0"><code id={id}>{code}</code></pre>
+</div>

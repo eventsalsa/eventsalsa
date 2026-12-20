@@ -6,6 +6,7 @@ import BrandMark from '../components/BrandMark.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
 
 const baseUrl = import.meta.env.BASE_URL;
+const tourHref = `${baseUrl}tour/`;
 const documentationHref = `${baseUrl}documentation/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
@@ -118,6 +119,7 @@ const libraryCards: LibraryCard[] = [
 				<div class="topbar-left">
 					<a class="brand brand-font" href={baseUrl}><BrandMark /></a>
 					<nav class="desktop-nav" aria-label="Primary">
+						<a href={tourHref}>Tour</a>
 						<a href={documentationHref}>Docs</a>
 						<a href={changelogHref}>Changelog</a>
 					</nav>
@@ -208,7 +210,11 @@ const libraryCards: LibraryCard[] = [
 					<h1><BrandMark /></h1>
 					<p class="hero-copy">Spec-driven DDD, CQRS &amp; Event Sourcing in Go</p>
 					<div class="hero-actions">
-						<a class="button button--primary" href={documentationHref}>Open documentation</a>
+						<a class="button button--primary" href={tourHref}>
+							<span class="material-symbols-outlined button-icon" aria-hidden="true">explore</span>
+							<span>Take a tour</span>
+						</a>
+						<a class="button button--secondary" href={documentationHref}>Open documentation</a>
 						<a class="button button--secondary" href={githubHref}>View GitHub</a>
 					</div>
 				</div>
@@ -386,6 +392,7 @@ const libraryCards: LibraryCard[] = [
 						<p>A component-based stack for event sourcing in Go.</p>
 					</div>
 					<nav aria-label="Footer">
+						<a href={tourHref}>Take a tour</a>
 						<a href={documentationHref}>Documentation</a>
 						<a href={changelogHref}>Changelog</a>
 						<a href={githubHref}>GitHub</a>
@@ -399,6 +406,10 @@ const libraryCards: LibraryCard[] = [
 		<a class="is-active" href={baseUrl}>
 			<span class="material-symbols-outlined">home</span>
 			<span>Home</span>
+		</a>
+		<a href={tourHref}>
+			<span class="material-symbols-outlined">explore</span>
+			<span>Tour</span>
 		</a>
 		<a href={documentationHref}>
 			<span class="material-symbols-outlined">auto_stories</span>
@@ -1008,6 +1019,7 @@ const libraryCards: LibraryCard[] = [
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+		gap: 0.45rem;
 		border-radius: 0.75rem;
 		padding: 0.95rem 1.35rem;
 		text-decoration: none;
@@ -1016,6 +1028,10 @@ const libraryCards: LibraryCard[] = [
 			transform 0.2s ease,
 			background-color 0.2s ease,
 			color 0.2s ease;
+	}
+
+	.button-icon {
+		font-size: 1.15rem;
 	}
 
 	.button:hover {
@@ -1376,7 +1392,7 @@ const libraryCards: LibraryCard[] = [
 		inset: auto 0 0;
 		z-index: 55;
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		align-items: center;
 		padding: 0.65rem 0.5rem;
 		background: color-mix(in srgb, var(--color-background) 92%, transparent);

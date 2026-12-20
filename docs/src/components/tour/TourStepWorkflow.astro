@@ -1,0 +1,151 @@
+---
+import { WORKFLOW_LIFECYCLES } from '../../lib/tour-data';
+---
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;">
+	<div class="tour-btn-row" role="group" aria-label="Workflow lifecycle mode">
+		{WORKFLOW_LIFECYCLES.map((lc, idx) => (
+			<button
+				type="button"
+				class="tour-pill-toggle"
+				data-wf-lifecycle={lc.id}
+				aria-pressed={idx === 0 ? 'true' : 'false'}
+			>
+				<span>{lc.label}</span>
+			</button>
+		))}
+	</div>
+
+	<div class="tour-btn-row">
+		<button type="button" class="tour-action-btn tour-action-btn--primary" id="tour-wf-run">
+			<span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+			<span>Run workflow</span>
+		</button>
+		<button type="button" class="tour-action-btn" id="tour-wf-fail-sim">
+			<span class="material-symbols-outlined" aria-hidden="true">replay</span>
+			<span>Simulate Oracle FAIL</span>
+		</button>
+	</div>
+</div>
+
+<p id="tour-wf-tagline" style="margin: 0; font-size: 0.92rem; color: var(--color-text-muted);">
+	{WORKFLOW_LIFECYCLES[0].tagline}
+</p>
+
+<div class="tour-dot-canvas" style="padding: 1rem;">
+	<div style="overflow-x: auto;">
+		<svg
+			viewBox="0 0 880 185"
+			class="tour-pipeline-svg"
+			role="img"
+			aria-label="Three-stage gated workflow diagram: Spec Architect through Gate 1 to Builder, through Gate 2 to Clean-Room Oracle, with a defect feedback loop back to Builder"
+		>
+			<title>Architect, Builder, and Clean-Room Oracle pipeline</title>
+			<defs>
+				<marker id="wf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--color-outline)" />
+				</marker>
+				<marker id="wf-arrow-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--tour-verified)" />
+				</marker>
+				<marker id="wf-arrow-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--tour-danger)" />
+				</marker>
+			</defs>
+
+			<!-- Forward connectors -->
+			<line x1="205" y1="68" x2="245" y2="68" stroke="var(--color-outline)" stroke-width="2.4" marker-end="url(#wf-arrow)" />
+			<line x1="305" y1="68" x2="345" y2="68" stroke="var(--color-outline)" stroke-width="2.4" marker-end="url(#wf-arrow)" />
+			<line x1="525" y1="68" x2="565" y2="68" stroke="var(--color-outline)" stroke-width="2.4" marker-end="url(#wf-arrow)" />
+			<line x1="625" y1="68" x2="665" y2="68" stroke="var(--color-outline)" stroke-width="2.4" marker-end="url(#wf-arrow)" />
+
+			<!-- Feedback loop (FAIL -> Builder) -->
+			<path
+				id="wf-feedback-edge"
+				d="M 755 112 L 755 152 L 435 152 L 435 114"
+				fill="none"
+				stroke="var(--tour-danger)"
+				stroke-width="2.2"
+				stroke-dasharray="6 6"
+				opacity="0.35"
+				marker-end="url(#wf-arrow-err)"
+			/>
+			<text id="wf-feedback-label" x="595" y="144" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--tour-danger)" opacity="0.65">
+				FAIL cycles defects back to Builder
+			</text>
+
+			<!-- Stage 1 -->
+			<g class="tour-pipeline-node is-active" data-wf-node="1">
+				<rect x="25" y="26" width="180" height="84" rx="14" class="tour-pipeline-box" />
+				<text x="115" y="56" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="14" fill="var(--color-on-background)">1. Spec Architect</text>
+				<text x="115" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="var(--color-text-muted)">.choreo + domain.md</text>
+				<text x="115" y="93" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--color-primary)">optional infra.md</text>
+			</g>
+
+			<!-- Gate 1 -->
+			<g class="tour-pipeline-node" data-wf-node="2">
+				<rect x="245" y="42" width="60" height="52" rx="10" class="tour-pipeline-box" />
+				<text x="275" y="65" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="11" fill="var(--color-on-background)">Gate 1</text>
+				<text x="275" y="81" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="var(--color-text-muted)">freeze</text>
+			</g>
+
+			<!-- Stage 2 -->
+			<g class="tour-pipeline-node" data-wf-node="3">
+				<rect x="345" y="26" width="180" height="84" rx="14" class="tour-pipeline-box" />
+				<text x="435" y="56" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="14" fill="var(--color-on-background)">2. Builder</text>
+				<text x="435" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="var(--color-text-muted)">Decider + spectest</text>
+				<text x="435" y="93" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--color-primary)">infra + integration</text>
+			</g>
+
+			<!-- Gate 2 -->
+			<g class="tour-pipeline-node" data-wf-node="4">
+				<rect x="565" y="42" width="60" height="52" rx="10" class="tour-pipeline-box" />
+				<text x="595" y="65" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="11" fill="var(--color-on-background)">Gate 2</text>
+				<text x="595" y="81" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="var(--color-text-muted)">static</text>
+			</g>
+
+			<!-- Stage 3 -->
+			<g class="tour-pipeline-node" data-wf-node="5">
+				<rect x="665" y="26" width="190" height="84" rx="14" class="tour-pipeline-box" />
+				<text x="760" y="56" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="14" fill="var(--color-on-background)">3. Clean-Room Oracle</text>
+				<text x="760" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="var(--color-text-muted)">isolated session</text>
+				<text x="760" y="93" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--tour-verified)">choreo verify</text>
+			</g>
+		</svg>
+	</div>
+	<p id="tour-wf-status" role="status" style="margin: 0.45rem 0 0; font-family: var(--font-mono); font-size: 0.78rem; color: var(--color-primary); text-align: center;">
+		Ready — click "Run workflow" to step through Gate 1 -&gt; Gate 2 -&gt; Oracle PASS.
+	</p>
+</div>
+
+<div class="tour-pipeline-stages">
+	<article class="tour-stage-card is-active" data-wf-card="1">
+		<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
+			<span class="tour-badge tour-badge--primary">Stage 1</span>
+			<span class="tour-badge">Gate 1</span>
+		</div>
+		<h3>Spec Architect</h3>
+		<p id="tour-wf-s1-text">{WORKFLOW_LIFECYCLES[0].stage1Focus}</p>
+		<div class="tour-stage-gate" id="tour-wf-s1-cmd">{WORKFLOW_LIFECYCLES[0].gate1Cmd}</div>
+	</article>
+
+	<article class="tour-stage-card" data-wf-card="3">
+		<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
+			<span class="tour-badge tour-badge--primary">Stage 2</span>
+			<span class="tour-badge">Gate 2</span>
+		</div>
+		<h3>Builder (parallelizable per BC)</h3>
+		<p id="tour-wf-s2-text">{WORKFLOW_LIFECYCLES[0].stage2Focus}</p>
+		<div class="tour-stage-gate" id="tour-wf-s2-cmd">{WORKFLOW_LIFECYCLES[0].gate2Cmd}</div>
+	</article>
+
+	<article class="tour-stage-card" data-wf-card="5">
+		<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;">
+			<span class="tour-badge tour-badge--ok">Stage 3</span>
+			<span class="tour-badge">isolated</span>
+		</div>
+		<h3>Clean-Room Oracle</h3>
+		<p id="tour-wf-s3-text">{WORKFLOW_LIFECYCLES[0].stage3Focus}</p>
+		<div class="tour-stage-gate" id="tour-wf-s3-cmd">{WORKFLOW_LIFECYCLES[0].gate3Cmd}</div>
+	</article>
+</div>

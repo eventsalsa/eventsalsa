@@ -1,0 +1,105 @@
+---
+import { PROMPT_SCENARIOS } from '../../lib/tour-data';
+import CopySnippet from './CopySnippet.astro';
+---
+
+<div class="tour-btn-row" role="tablist" aria-label="Starter prompt scenarios" id="tour-prompt-tablist">
+	{PROMPT_SCENARIOS.map((sc, idx) => (
+		<button
+			type="button"
+			role="tab"
+			id={`tour-prompt-tab-${sc.id}`}
+			class="tour-pill-toggle"
+			data-prompt-tab={sc.id}
+			aria-selected={idx === 0 ? 'true' : 'false'}
+			tabindex={idx === 0 ? 0 : -1}
+		>
+			<span class="material-symbols-outlined" aria-hidden="true">{sc.icon}</span>
+			<span>{sc.tabLabel}</span>
+		</button>
+	))}
+</div>
+
+<div class="tour-panels-grid">
+	{PROMPT_SCENARIOS.map((sc, idx) => (
+		<div
+			role="tabpanel"
+			id={`tour-prompt-panel-${sc.id}`}
+			aria-labelledby={`tour-prompt-tab-${sc.id}`}
+			data-prompt-panel={sc.id}
+			hidden={idx === 0 ? undefined : 'until-found'}
+		>
+			<div class="tour-grid-2">
+				<div class="tour-card" style="display: flex; flex-direction: column; gap: 0.9rem;">
+					<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+						<h3 class="tour-card-title" style="margin: 0;">
+							<span class="material-symbols-outlined" aria-hidden="true">person</span>
+							What you tell the agent
+						</h3>
+						<span class="tour-badge tour-badge--primary">{sc.badge}</span>
+					</div>
+
+					<CopySnippet
+						id={`tour-prompt-text-${sc.id}`}
+						code={sc.userPrompt}
+						label={`${sc.tabLabel} prompt`}
+						langLabel="prompt (copy & paste)"
+						wrap={true}
+					/>
+
+					<div>
+						<div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-text-muted); margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.04em;">
+							Skills automatically activated
+						</div>
+						<div class="tour-btn-row">
+							{sc.agentSkills.map((skill) => (
+								<span class="tour-badge tour-badge--ok">{skill}</span>
+							))}
+						</div>
+					</div>
+
+					<div class="tour-callout">
+						<span class="material-symbols-outlined" aria-hidden="true">tips_and_updates</span>
+						<span>{sc.note}</span>
+					</div>
+				</div>
+
+				<div class="tour-dot-canvas" style="display: flex; flex-direction: column; gap: 0.95rem;">
+					<div class="tour-chat-bubble">
+						<div class="tour-chat-role">
+							<span class="material-symbols-outlined" aria-hidden="true">smart_toy</span>
+							<span>Agent response playbook</span>
+						</div>
+						<ol class="tour-agent-timeline">
+							{sc.agentSteps.map((step, sIdx) => (
+								<li>
+									<strong>{sIdx + 1}. {step.phase}</strong>
+									<span>{step.detail}</span>
+									{step.artifact && (
+										<span style="margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.73rem; color: var(--color-primary);">
+											-&gt; {step.artifact}
+										</span>
+									)}
+								</li>
+							))}
+						</ol>
+					</div>
+
+					<div>
+						<div style="font-family: var(--font-mono); font-size: 0.71rem; color: var(--color-text-muted); margin-bottom: 0.5rem;">
+							Artifacts sketched into visual stickies
+						</div>
+						<div class="tour-sticky-mini-board" aria-hidden="true">
+							<div class="tour-sticky tour-sticky--actor">Customer<small>actor</small></div>
+							<div class="tour-sticky tour-sticky--command">PlaceOrder<small>command</small></div>
+							<div class="tour-sticky tour-sticky--event">OrderPlaced<small>event v1</small></div>
+							<div class="tour-sticky tour-sticky--policy">CollectionPolicy<small>policy</small></div>
+							<div class="tour-sticky tour-sticky--contract">order_placed.v1<small>contract + ACL</small></div>
+							<div class="tour-sticky tour-sticky--projection">order_summaries<small>projection</small></div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	))}
+</div>

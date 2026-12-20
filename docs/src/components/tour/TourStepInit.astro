@@ -1,0 +1,147 @@
+---
+import { BASELINE_SKILLS, INIT_ADDONS } from '../../lib/tour-data';
+import CopySnippet from './CopySnippet.astro';
+
+const installCmd = 'go install eventsalsa.dev/kit/cmd/eventsalsa@latest';
+const defaultInitCmd = 'eventsalsa init -targets claude -packs recommended -addons storming,pr-workflows';
+---
+
+<div class="tour-grid-2">
+	<div class="tour-card">
+		<h3 class="tour-card-title">
+			<span class="material-symbols-outlined" aria-hidden="true">tune</span>
+			Configure your repository baseline
+		</h3>
+		<p style="margin: 0 0 0.9rem; font-size: 0.9rem; color: var(--color-text-muted); line-height: 1.55;">
+			<code>eventsalsa init</code> always installs <code>AGENTS.md</code> and <strong>10 core skills</strong> under <code>.agents/skills/</code>. Toggle compatibility symlinks, the curated pack, or standalone add-ons to preview the exact command and files written.
+		</p>
+
+		<div style="margin-bottom: 0.85rem;">
+			<div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-text-muted); margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.04em;">
+				Compatibility &amp; Pack
+			</div>
+			<div class="tour-btn-row">
+				<button type="button" class="tour-pill-toggle" data-init-toggle="claude" aria-pressed="true">
+					<span class="material-symbols-outlined" aria-hidden="true">link</span>
+					<span>-targets claude</span>
+				</button>
+				<button type="button" class="tour-pill-toggle" data-init-toggle="recommended" aria-pressed="true">
+					<span class="material-symbols-outlined" aria-hidden="true">inventory_2</span>
+					<span>-packs recommended</span>
+				</button>
+			</div>
+		</div>
+
+		<div style="margin-bottom: 1rem;">
+			<div style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-text-muted); margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.04em;">
+				Individual add-ons
+			</div>
+			<div class="tour-btn-row">
+				{INIT_ADDONS.map((addon) => {
+					const activeByDefault = addon.inRecommended || addon.id === 'storming' || addon.id === 'pr-workflows';
+					return (
+						<button
+							type="button"
+							class="tour-pill-toggle"
+							data-init-addon={addon.id}
+							data-in-recommended={addon.inRecommended ? 'true' : 'false'}
+							aria-pressed={activeByDefault ? 'true' : 'false'}
+							title={addon.summary}
+						>
+							<span>{addon.label}</span>
+						</button>
+					);
+				})}
+			</div>
+		</div>
+
+		<CopySnippet id="tour-init-cmd" code={defaultInitCmd} label="eventsalsa init command" langLabel="1. Initialize repo" wrap={true} />
+
+		<div class="tour-stat-row" aria-live="polite">
+			<div class="tour-stat">
+				<strong id="tour-init-stat-skills">15</strong>
+				<span>Skills installed</span>
+			</div>
+			<div class="tour-stat">
+				<strong id="tour-init-stat-addons">5</strong>
+				<span>Add-ons active</span>
+			</div>
+			<div class="tour-stat">
+				<strong id="tour-init-stat-links">16</strong>
+				<span>Claude symlinks</span>
+			</div>
+		</div>
+
+		<details style="margin-top: 0.95rem; font-size: 0.85rem; color: var(--color-text-muted);">
+			<summary style="cursor: pointer; font-weight: 600; color: var(--color-on-background);">
+				Need to install the CLI first?
+			</summary>
+			<div style="margin-top: 0.65rem;">
+				<CopySnippet id="tour-install-cmd" code={installCmd} label="go install eventsalsa command" langLabel="Go 1.27.4+ (stdlib only)" />
+				<p style="margin: 0.5rem 0 0; font-size: 0.8rem;">
+					Prebuilt static binaries and <code>.deb</code> packages are also attached to <code>kit/v*</code> GitHub Releases. Run <code>eventsalsa sync</code> later to refresh managed files without touching custom prose.
+				</p>
+			</div>
+		</details>
+	</div>
+
+	<div class="tour-dot-canvas" aria-label="Generated repository files preview">
+		<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem;">
+			<h3 class="tour-card-title" style="margin: 0;">
+				<span class="material-symbols-outlined" aria-hidden="true">folder_open</span>
+				Live repository preview
+			</h3>
+			<span class="tour-badge tour-badge--ok">zero bloat</span>
+		</div>
+
+		<ul class="tour-tree" id="tour-init-tree">
+			<li class="tour-tree-item">
+				<span class="tour-tree-path">
+					<span class="material-symbols-outlined" aria-hidden="true">description</span>
+					<span>AGENTS.md</span>
+				</span>
+				<span class="tour-tree-tag">managed block</span>
+			</li>
+			<li class="tour-tree-item tour-tree-item--symlink" data-tree-claude>
+				<span class="tour-tree-path">
+					<span class="material-symbols-outlined" aria-hidden="true">link</span>
+					<span>CLAUDE.md -&gt; AGENTS.md</span>
+				</span>
+				<span class="tour-tree-tag">symlink</span>
+			</li>
+			{BASELINE_SKILLS.map((skill) => (
+				<li class="tour-tree-item" title={skill.role}>
+					<span class="tour-tree-path">
+						<span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
+						<span>.agents/skills/{skill.name}/SKILL.md</span>
+					</span>
+					<span class="tour-tree-tag">baseline</span>
+				</li>
+			))}
+			{INIT_ADDONS.map((addon) => {
+				const activeByDefault = addon.inRecommended || addon.id === 'storming' || addon.id === 'pr-workflows';
+				return (
+					<li
+						class="tour-tree-item tour-tree-item--addon"
+						data-tree-addon={addon.id}
+						hidden={!activeByDefault}
+						title={addon.summary}
+					>
+						<span class="tour-tree-path">
+							<span class="material-symbols-outlined" aria-hidden="true">extension</span>
+							<span>.agents/skills/{addon.skill}/SKILL.md</span>
+						</span>
+						<span class="tour-tree-tag">{addon.inRecommended ? 'recommended' : 'add-on'}</span>
+					</li>
+				);
+			})}
+			<li class="tour-tree-item tour-tree-item--symlink" data-tree-claude>
+				<span class="tour-tree-path">
+					<span class="material-symbols-outlined" aria-hidden="true">folder_copy</span>
+					<span id="tour-init-claude-dir">.claude/skills/* -&gt; ../../.agents/skills/* (15 links)</span>
+				</span>
+				<span class="tour-tree-tag">claude target</span>
+			</li>
+		</ul>
+	</div>
+</div>

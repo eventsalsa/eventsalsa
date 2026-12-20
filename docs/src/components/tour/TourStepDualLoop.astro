@@ -1,0 +1,181 @@
+---
+import { DUAL_LOOP_NODES } from '../../lib/tour-data';
+---
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;">
+	<div class="tour-btn-row" role="group" aria-label="Verification outcome simulation">
+		<button type="button" class="tour-pill-toggle" data-loop-scenario="pass" aria-pressed="true">
+			<span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+			<span>happy-order (PASS)</span>
+		</button>
+		<button type="button" class="tour-pill-toggle" data-loop-scenario="fail" aria-pressed="false">
+			<span class="material-symbols-outlined" aria-hidden="true">warning</span>
+			<span>missing-policy-drift (FAIL)</span>
+		</button>
+	</div>
+
+	<div class="tour-btn-row">
+		<button type="button" class="tour-action-btn" id="tour-loop-motion-toggle" aria-label="Pause diagram animation">
+			<span class="material-symbols-outlined" id="tour-loop-motion-icon" aria-hidden="true">pause</span>
+			<span id="tour-loop-motion-label">Pause</span>
+		</button>
+	</div>
+</div>
+
+<div class="tour-dot-canvas">
+	<div class="tour-loop-svg-wrap">
+		<svg
+			viewBox="0 0 920 350"
+			class="tour-loop-svg"
+			role="img"
+			aria-label="Animated dual-use diagram showing how the locked specs bundle feeds both the Development track and the Integration Test choreo/trace capture track, both converging into choreo verify"
+		>
+			<title>One spec drives both development and integration test verification</title>
+			<defs>
+				<marker id="loop-arrow-dev" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--color-primary)" />
+				</marker>
+				<marker id="loop-arrow-test" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--tour-policy-text)" />
+				</marker>
+				<marker id="loop-arrow-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--tour-verified)" />
+				</marker>
+				<marker id="loop-arrow-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+					<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--tour-danger)" />
+				</marker>
+			</defs>
+
+			<!-- Track labels -->
+			<text x="458" y="28" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="var(--color-primary)">
+				JOB 1 — DEVELOPMENT (SPEC AS INPUT CONTRACT)
+			</text>
+			<text x="458" y="330" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="var(--tour-policy-text)">
+				JOB 2 — INTEGRATION TEST OUTPUT (TRACE CAPTURED IN *_test.go)
+			</text>
+
+			<!-- Subtle lane frames -->
+			<rect x="214" y="40" width="490" height="106" rx="14" fill="color-mix(in srgb, var(--color-primary) 5%, transparent)" stroke="color-mix(in srgb, var(--color-primary) 26%, transparent)" stroke-dasharray="5 5" />
+			<rect x="214" y="206" width="490" height="106" rx="14" fill="color-mix(in srgb, var(--tour-policy-text) 6%, transparent)" stroke="color-mix(in srgb, var(--tour-policy-text) 34%, transparent)" stroke-dasharray="5 5" />
+
+			<!-- Static base edges -->
+			<path d="M 176 154 C 198 154, 198 92, 232 92" class="tour-loop-edge" stroke="color-mix(in srgb, var(--color-primary) 35%, transparent)" />
+			<path d="M 380 92 L 408 92" class="tour-loop-edge" stroke="color-mix(in srgb, var(--color-primary) 35%, transparent)" />
+			<path d="M 526 92 L 552 92" class="tour-loop-edge" stroke="color-mix(in srgb, var(--color-primary) 35%, transparent)" />
+			<!-- Expected spec edge directly curving over to Verify -->
+			<path d="M 176 172 L 732 172" class="tour-loop-edge" stroke="color-mix(in srgb, var(--tour-verified) 32%, transparent)" />
+			<!-- Dev feeds running app tested by Integration Tests -->
+			<path d="M 622 132 C 622 186, 315 162, 315 218" class="tour-loop-edge" stroke="color-mix(in srgb, var(--color-outline) 35%, transparent)" />
+			<!-- Test output trace path -->
+			<path d="M 412 258 L 490 258" class="tour-loop-edge" stroke="color-mix(in srgb, var(--tour-policy-text) 38%, transparent)" />
+			<path d="M 678 258 C 718 258, 708 192, 734 192" class="tour-loop-edge" stroke="color-mix(in srgb, var(--tour-policy-text) 38%, transparent)" />
+
+			<!-- Animated dashed flow overlays -->
+			<path d="M 176 154 C 198 154, 198 92, 232 92" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--color-primary)" marker-end="url(#loop-arrow-dev)" data-loop-anim />
+			<path d="M 380 92 L 408 92" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--color-primary)" marker-end="url(#loop-arrow-dev)" data-loop-anim />
+			<path d="M 526 92 L 552 92" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--color-primary)" marker-end="url(#loop-arrow-dev)" data-loop-anim />
+			<path d="M 176 172 L 732 172" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--tour-verified)" marker-end="url(#loop-arrow-ok)" data-loop-anim id="tour-loop-oracle-edge" />
+			<path d="M 412 258 L 490 258" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--tour-policy-text)" marker-end="url(#loop-arrow-test)" data-loop-anim />
+			<path d="M 678 258 C 718 258, 708 192, 734 192" class="tour-loop-edge tour-loop-flow-dash" stroke="var(--tour-policy-text)" marker-end="url(#loop-arrow-test)" data-loop-anim id="tour-loop-trace-edge" />
+
+			<!-- Spec expected pill label on middle line -->
+			<rect x="372" y="158" width="184" height="24" rx="12" fill="var(--color-surface-container)" stroke="color-mix(in srgb, var(--tour-verified) 50%, transparent)" />
+			<text x="464" y="174" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.2" font-weight="600" fill="var(--tour-verified)">expected .choreo contract</text>
+
+			<!-- Node: Locked specs/ -->
+			<g class="tour-svg-node is-selected" data-loop-node="spec" tabindex="0" role="button" aria-label="Inspect Locked specs bundle">
+				<rect x="18" y="118" width="158" height="106" rx="12" fill="var(--tour-actor)" class="tour-svg-node-ring" stroke="#d4af00" stroke-width="2" />
+				<text x="97" y="148" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="13.5" fill="#11181c">Locked specs/</text>
+				<text x="97" y="169" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#253036">.choreo</text>
+				<text x="97" y="186" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#253036">domain.md</text>
+				<text x="97" y="203" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#3a464c">optional infra.md</text>
+			</g>
+
+			<!-- Node: Domain & Contracts -->
+			<g class="tour-svg-node" data-loop-node="domain" tabindex="0" role="button" aria-label="Inspect Pure Domain and Contracts">
+				<rect x="234" y="56" width="146" height="72" rx="10" fill="var(--tour-command)" class="tour-svg-node-ring" stroke="transparent" stroke-width="2" />
+				<text x="307" y="84" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="12.5" fill="#11181c">Pure Go Domain</text>
+				<text x="307" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.8" fill="#1c2a33">Decider[S, E]</text>
+				<text x="307" y="116" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#1c2a33">events/vN + public</text>
+			</g>
+
+			<!-- Node: spectest -->
+			<g class="tour-svg-node" data-loop-node="spectest" tabindex="0" role="button" aria-label="Inspect spectest unit proofs">
+				<rect x="410" y="56" width="116" height="72" rx="10" fill="var(--tour-projection)" class="tour-svg-node-ring" stroke="transparent" stroke-width="2" />
+				<text x="468" y="85" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="12.5" fill="#11181c">spectest</text>
+				<text x="468" y="103" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#1c2a33">Given/When/Then</text>
+				<text x="468" y="117" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#1c2a33">1:1 domain.md</text>
+			</g>
+
+			<!-- Node: Static Gates -->
+			<g class="tour-svg-node" data-loop-node="gates" tabindex="0" role="button" aria-label="Inspect static architecture and event gates">
+				<rect x="554" y="56" width="134" height="72" rx="10" fill="var(--tour-acl)" class="tour-svg-node-ring" stroke="transparent" stroke-width="2" />
+				<text x="621" y="84" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="12" fill="#11181c">Static Gates</text>
+				<text x="621" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#0f2529">go-arch-lint</text>
+				<text x="621" y="116" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.2" fill="#0f2529">check-events</text>
+			</g>
+
+			<!-- Node: Integration Tests + choreo/trace -->
+			<g class="tour-svg-node" data-loop-node="tests" tabindex="0" role="button" aria-label="Inspect integration tests with choreo/trace">
+				<rect x="234" y="222" width="178" height="72" rx="10" fill="var(--tour-policy)" class="tour-svg-node-ring" stroke="transparent" stroke-width="2" />
+				<text x="323" y="250" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="12.2" fill="#11181c">Integration Tests</text>
+				<text x="323" y="268" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.4" fill="#23192d">choreo/trace (*_test.go)</text>
+				<text x="323" y="282" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#23192d">Postgres + Watermill</text>
+			</g>
+
+			<!-- Node: choreography-trace.json -->
+			<g class="tour-svg-node" data-loop-node="trace" tabindex="0" role="button" aria-label="Inspect choreography-trace.json snapshot">
+				<rect x="492" y="222" width="186" height="72" rx="10" fill="var(--tour-event)" class="tour-svg-node-ring" stroke="transparent" stroke-width="2" />
+				<text x="585" y="250" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="12" fill="#11181c">CHOREO_TRACE_OUT</text>
+				<text x="585" y="268" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#2d1d0c">choreography-trace.json</text>
+				<text x="585" y="282" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#2d1d0c">deterministic snapshot</text>
+			</g>
+
+			<!-- Node: choreo verify -->
+			<g class="tour-svg-node" data-loop-node="verify" tabindex="0" role="button" aria-label="Inspect choreo verify oracle">
+				<rect id="tour-loop-verify-rect" x="734" y="122" width="168" height="106" rx="14" fill="var(--color-surface-container)" class="tour-svg-node-ring" stroke="var(--tour-verified)" stroke-width="3" />
+				<circle id="tour-loop-verify-dot" cx="882" cy="140" r="6.5" fill="var(--tour-verified)" class="tour-pulse-dot" data-loop-anim />
+				<text x="818" y="156" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="13.5" fill="var(--color-on-background)">choreo verify</text>
+				<text x="818" y="176" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="var(--color-text-muted)">spec vs live trace</text>
+				<text id="tour-loop-verify-verdict" x="818" y="203" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="12" fill="var(--tour-verified)">PASS (99 nodes)</text>
+			</g>
+		</svg>
+	</div>
+
+	<div class="tour-legend" aria-hidden="true">
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-actor);"></span>Spec / Actor</span>
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-command);"></span>Command / Domain</span>
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-projection);"></span>Projection / spectest</span>
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-acl);"></span>ACL / Gate</span>
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-policy);"></span>Policy / Test Trace</span>
+		<span class="tour-legend-item"><span class="tour-legend-swatch" style="background: var(--tour-event);"></span>Event / Snapshot</span>
+	</div>
+
+	<div class="tour-trace-match-row" id="tour-loop-match-row" aria-live="polite">
+		<span class="tour-match-chip is-ok">OrderCreated ✓</span>
+		<span class="tour-match-chip is-ok">OrderItemAdded ✓</span>
+		<span class="tour-match-chip is-ok">OrderPlaced ✓</span>
+		<span class="tour-match-chip is-ok">PaymentCaptured ✓</span>
+		<span class="tour-match-chip is-ok">OrderConfirmed ✓</span>
+		<span class="tour-match-chip is-ok" id="tour-loop-last-chip">FulfillmentRequested ✓</span>
+	</div>
+</div>
+
+<div class="tour-card" id="tour-loop-inspector" aria-live="polite">
+	<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.45rem;">
+		<h3 class="tour-card-title" style="margin: 0;">
+			<span class="material-symbols-outlined" aria-hidden="true">travel_explore</span>
+			<span id="tour-loop-insp-title">{DUAL_LOOP_NODES.spec.title}</span>
+		</h3>
+		<div class="tour-btn-row">
+			<span class="tour-badge tour-badge--primary" id="tour-loop-insp-track">{DUAL_LOOP_NODES.spec.track}</span>
+			<span class="tour-badge" id="tour-loop-insp-badge">{DUAL_LOOP_NODES.spec.badge}</span>
+		</div>
+	</div>
+	<p id="tour-loop-insp-summary" style="margin: 0; font-size: 0.9rem; line-height: 1.55; color: var(--color-text-muted);">
+		{DUAL_LOOP_NODES.spec.summary}
+	</p>
+	<div id="tour-loop-insp-cmd-wrap" style="margin-top: 0.7rem;">
+		<div class="tour-stage-gate" id="tour-loop-insp-cmd">{DUAL_LOOP_NODES.spec.command}</div>
+	</div>
+</div>

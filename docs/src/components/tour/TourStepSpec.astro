@@ -1,0 +1,145 @@
+---
+import { SPEC_FILE_TABS } from '../../lib/tour-data';
+import CopySnippet from './CopySnippet.astro';
+---
+
+<div class="tour-grid-2 tour-grid-2--wide-left">
+	<div class="tour-dot-canvas tour-spec-board">
+		<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+			<h3 class="tour-card-title" style="margin: 0;">
+				<span class="material-symbols-outlined" aria-hidden="true">sticky_note_2</span>
+				Click a sticky to inspect its spec file
+			</h3>
+			<span class="tour-badge">specs/</span>
+		</div>
+
+		<div class="tour-spec-row">
+			<button type="button" class="tour-sticky tour-sticky--actor tour-sticky-btn" data-spec-jump="actors">
+				Customer / SupportAgent
+				<small>actors.choreo</small>
+			</button>
+			<button type="button" class="tour-sticky tour-sticky--contract tour-sticky-btn" data-spec-jump="infra">
+				Watermill + Postgres
+				<small>infra.md (optional)</small>
+			</button>
+		</div>
+
+		<div class="tour-bc-box">
+			<div class="tour-bc-label">context ordering</div>
+			<div class="tour-spec-row tour-spec-row--3">
+				<button type="button" class="tour-sticky tour-sticky--command tour-sticky-btn is-selected" data-spec-jump="ordering">
+					PlaceOrder
+					<small>command</small>
+				</button>
+				<button type="button" class="tour-sticky tour-sticky--event tour-sticky-btn" data-spec-jump="ordering">
+					OrderPlaced
+					<small>event v1 frozen</small>
+				</button>
+				<button type="button" class="tour-sticky tour-sticky--projection tour-sticky-btn" data-spec-jump="ordering">
+					order_summaries
+					<small>projection</small>
+				</button>
+			</div>
+			<div class="tour-spec-row" style="margin-top: 0.55rem;">
+				<button type="button" class="tour-sticky tour-sticky--policy tour-sticky-btn" data-spec-jump="domain">
+					Business Rules #1–#4
+					<small>domain.md -&gt; spectest</small>
+				</button>
+				<button type="button" class="tour-sticky tour-sticky--acl tour-sticky-btn" data-spec-jump="scenario">
+					"happy-order"
+					<small>scenarios/fulfillment.choreo</small>
+				</button>
+			</div>
+		</div>
+
+		<div class="tour-bc-box">
+			<div class="tour-bc-label">context payments</div>
+			<div class="tour-spec-row">
+				<button type="button" class="tour-sticky tour-sticky--policy tour-sticky-btn" data-spec-jump="payments">
+					CollectionPolicy
+					<small>on contract order_placed.v1</small>
+				</button>
+				<button type="button" class="tour-sticky tour-sticky--event tour-sticky-btn" data-spec-jump="payments">
+					PaymentCaptured
+					<small>emitted -&gt; contract</small>
+				</button>
+			</div>
+		</div>
+
+		<div class="tour-card tour-card--compact" style="margin-top: 0.2rem;">
+			<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.55rem;">
+				<strong style="font-size: 0.85rem; display: inline-flex; align-items: center; gap: 0.35rem;">
+					<span class="material-symbols-outlined" style="font-size: 1.05rem; color: var(--color-primary);" aria-hidden="true">shield</span>
+					Try Gate 1 checks before writing Go
+				</strong>
+			</div>
+			<div class="tour-btn-row" role="group" aria-label="Simulate Gate 1 validation">
+				<button type="button" class="tour-pill-toggle" data-gate1-mode="clean" aria-pressed="true">Clean spec</button>
+				<button type="button" class="tour-pill-toggle" data-gate1-mode="open-decision" aria-pressed="false">Add Open Decision</button>
+				<button type="button" class="tour-pill-toggle" data-gate1-mode="choreo004" aria-pressed="false">Projection publishes</button>
+			</div>
+			<ul class="tour-gate-list" id="tour-gate1-results" aria-live="polite">
+				<li class="is-pass" data-gate1-choreo>
+					<span>choreo lint -strict ./specs</span>
+					<span>PASS (2 ctx, 4 scen)</span>
+				</li>
+				<li class="is-pass" data-gate1-specs>
+					<span>eventsalsa check-specs -dir .</span>
+					<span>PASS (SPEC001–SPEC005)</span>
+				</li>
+			</ul>
+			<p id="tour-gate1-msg" style="margin: 0.55rem 0 0; font-size: 0.8rem; line-height: 1.45; color: var(--color-text-muted);">
+				Zero open decisions and clean boundaries: Gate 1 is ready to lock before creating Go files.
+			</p>
+		</div>
+	</div>
+
+	<div class="tour-card" style="display: flex; flex-direction: column; gap: 0.8rem;">
+		<div class="tour-btn-row" role="tablist" aria-label="Specification files" id="tour-spec-tablist">
+			{SPEC_FILE_TABS.map((tab) => (
+				<button
+					type="button"
+					role="tab"
+					id={`tour-spec-tab-${tab.id}`}
+					class="tour-pill-toggle"
+					data-spec-tab={tab.id}
+					aria-selected={tab.id === 'ordering' ? 'true' : 'false'}
+					tabindex={tab.id === 'ordering' ? 0 : -1}
+				>
+					<span>{tab.shortLabel}</span>
+				</button>
+			))}
+		</div>
+
+		<div class="tour-panels-grid">
+			{SPEC_FILE_TABS.map((tab) => (
+				<div
+					role="tabpanel"
+					id={`tour-spec-panel-${tab.id}`}
+					aria-labelledby={`tour-spec-tab-${tab.id}`}
+					data-spec-panel={tab.id}
+					hidden={tab.id === 'ordering' ? undefined : 'until-found'}
+				>
+					<div style="display: flex; flex-direction: column; gap: 0.7rem;">
+						<CopySnippet
+							id={`tour-spec-code-${tab.id}`}
+							code={tab.code}
+							label={tab.filename}
+							langLabel={`${tab.filename} · ${tab.role}`}
+						/>
+						<p style="margin: 0; font-size: 0.84rem; line-height: 1.55; color: var(--color-text-muted);">
+							{tab.note}
+						</p>
+					</div>
+				</div>
+			))}
+		</div>
+
+		<div class="tour-callout">
+			<span class="material-symbols-outlined" aria-hidden="true">info</span>
+			<span>
+				<strong>Not a code-generating DSL:</strong> <code>.choreo</code> never emits Go code, Protobuf, or SQL. It captures behavioral contracts tightly while leaving runtime guards, nested structs, and transport routes to Go.
+			</span>
+		</div>
+	</div>
+</div>

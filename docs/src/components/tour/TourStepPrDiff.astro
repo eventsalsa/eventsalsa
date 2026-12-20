@@ -1,0 +1,140 @@
+---
+import { Image } from 'astro:assets';
+import choreoDiffDark from '../../assets/diagrams/choreo-diff-preview.png';
+import choreoDiffLight from '../../assets/diagrams/choreo-diff-preview-light.png';
+import choreoViewerDark from '../../assets/diagrams/choreo-viewer-preview.png';
+import choreoViewerLight from '../../assets/diagrams/choreo-viewer-preview-light.png';
+import { PR_DIFF_MARKDOWN, PR_SPEC_DIFF_LINES } from '../../lib/tour-data';
+import CopySnippet from './CopySnippet.astro';
+
+const prCliCmd = `# Generate untracked diff & visual HTML artifacts from main vs head traces
+choreo diff \\
+  -base /tmp/main-trace.json \\
+  -head /tmp/head-trace.json \\
+  -base-ref main -head-ref feat/fulfillment \\
+  -json-out /tmp/choreo/choreography-diff.json \\
+  -md-out /tmp/choreo/choreography-diff.md \\
+  -html-out /tmp/choreo/choreography-diff.html
+
+# Gate PRs against accidental contract removals
+choreo check -diff /tmp/choreo/choreography-diff.json -fail-on-removed-contracts`;
+---
+
+<div class="tour-pr-card">
+	<div class="tour-pr-header">
+		<div>
+			<h3 class="tour-pr-title">
+				feat(ordering): add fulfillment request and <code>SupportAgent</code> placement
+			</h3>
+			<div class="tour-pr-meta">
+				<span class="tour-badge tour-badge--ok">pr-workflows skill</span>
+				<span><code>main</code> &lt;- <code>feat/fulfillment</code></span>
+				<span>+6 added · ~1 changed · -0 removed</span>
+			</div>
+		</div>
+		<div class="tour-pr-checks">
+			<span class="tour-badge tour-badge--ok">choreo lint ✓</span>
+			<span class="tour-badge tour-badge--ok">check-specs ✓</span>
+			<span class="tour-badge tour-badge--ok">check-events ✓</span>
+			<span class="tour-badge tour-badge--ok">choreo check ✓</span>
+		</div>
+	</div>
+
+	<div class="tour-pr-tabs" role="tablist" aria-label="Pull request choreography diff views" id="tour-pr-tablist">
+		<button type="button" role="tab" id="tour-pr-tab-visual" class="tour-pr-tab" data-pr-tab="visual" aria-selected="true" tabindex="0">
+			Visual Diff
+		</button>
+		<button type="button" role="tab" id="tour-pr-tab-md" class="tour-pr-tab" data-pr-tab="md" aria-selected="false" tabindex="-1">
+			PR Markdown
+		</button>
+		<button type="button" role="tab" id="tour-pr-tab-spec" class="tour-pr-tab" data-pr-tab="spec" aria-selected="false" tabindex="-1">
+			Spec Diff (.choreo)
+		</button>
+		<button type="button" role="tab" id="tour-pr-tab-ci" class="tour-pr-tab" data-pr-tab="ci" aria-selected="false" tabindex="-1">
+			CI &amp; Artifacts
+		</button>
+	</div>
+
+	<div class="tour-pr-body">
+		<div class="tour-panels-grid">
+			<!-- Visual Diff panel -->
+			<div role="tabpanel" id="tour-pr-panel-visual" aria-labelledby="tour-pr-tab-visual" data-pr-panel="visual">
+				<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; margin-bottom: 0.9rem;">
+					<span style="font-size: 0.88rem; color: var(--color-text-muted);">
+						Actual rendered preview from <code>choreo/examples/with-event-sourcing</code>:
+					</span>
+					<div class="tour-btn-row" role="group" aria-label="Choreography preview mode">
+						<button type="button" class="tour-pill-toggle" data-pr-view="touched" aria-pressed="true">Touched Only</button>
+						<button type="button" class="tour-pill-toggle" data-pr-view="full" aria-pressed="false">Full Map</button>
+					</div>
+				</div>
+
+				<div id="tour-pr-img-touched">
+					<div class="diagram-dark">
+						<Image class="tour-pr-preview-img" src={choreoDiffDark} alt="Choreography PR diff viewer in dark theme highlighting newly added Fulfillment flow and changed PlaceOrder actors" />
+					</div>
+					<div class="diagram-light">
+						<Image class="tour-pr-preview-img" src={choreoDiffLight} alt="Choreography PR diff viewer in light whiteboard theme highlighting newly added Fulfillment flow and changed PlaceOrder actors" />
+					</div>
+				</div>
+
+				<div id="tour-pr-img-full" hidden>
+					<div class="diagram-dark">
+						<Image class="tour-pr-preview-img" src={choreoViewerDark} alt="Full interactive choreography map in dark theme covering ordering and payments bounded contexts" />
+					</div>
+					<div class="diagram-light">
+						<Image class="tour-pr-preview-img" src={choreoViewerLight} alt="Full interactive choreography map in light whiteboard theme covering ordering and payments bounded contexts" />
+					</div>
+				</div>
+			</div>
+
+			<!-- PR Markdown panel -->
+			<div role="tabpanel" id="tour-pr-panel-md" aria-labelledby="tour-pr-tab-md" data-pr-panel="md" hidden="until-found">
+				<CopySnippet
+					id="tour-pr-md-snippet"
+					code={PR_DIFF_MARKDOWN}
+					label="PR choreography diff markdown"
+					langLabel="choreography-diff.md (pasted into PR body)"
+				/>
+			</div>
+
+			<!-- Spec Diff panel -->
+			<div role="tabpanel" id="tour-pr-panel-spec" aria-labelledby="tour-pr-tab-spec" data-pr-panel="spec" hidden="until-found">
+				<div class="tour-diff-table" tabindex="0" aria-label="Unified .choreo specification diff">
+					{PR_SPEC_DIFF_LINES.map((line) => (
+						<div class:list={['tour-diff-line', line.kind !== 'ctx' && `tour-diff-line--${line.kind}`]}>{line.text}</div>
+					))}
+				</div>
+			</div>
+
+			<!-- CI & Artifacts panel -->
+			<div role="tabpanel" id="tour-pr-panel-ci" aria-labelledby="tour-pr-tab-ci" data-pr-panel="ci" hidden="until-found">
+				<CopySnippet
+					id="tour-pr-ci-snippet"
+					code={prCliCmd}
+					label="choreo diff and check commands"
+					langLabel="CI / local PR workflow"
+				/>
+			</div>
+		</div>
+
+		<div class="tour-pr-rules">
+			<div class="tour-pr-rule">
+				<strong>1. Augment selectively</strong>
+				<span>Include choreography diffs only when PRs touch <code>.choreo</code> specs, flows, routes, or traced tests—skip on pure docs or dependency bumps.</span>
+			</div>
+			<div class="tour-pr-rule">
+				<strong>2. Keep generated diffs out of Git</strong>
+				<span>Write <code>.json</code>, <code>.md</code>, <code>.html</code>, and <code>.png</code> outputs into temp/CI artifact paths so repositories stay clean.</span>
+			</div>
+			<div class="tour-pr-rule">
+				<strong>3. Visually inspect the PNG</strong>
+				<span>Capture <code>choreography-diff.html</code> in headless Chromium (<code>&gt;= 1440x900</code>) after Cytoscape/dagre settles (<code>Fit View</code>, <code>Touched Only</code>).</span>
+			</div>
+			<div class="tour-pr-rule">
+				<strong>4. Enforce contract safety in CI</strong>
+				<span>Run <code>choreo check -diff ... -fail-on-removed-contracts</code> so accidental drops fail fast before merge.</span>
+			</div>
+		</div>
+	</div>
+</div>
