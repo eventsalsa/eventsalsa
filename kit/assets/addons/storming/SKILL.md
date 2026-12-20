@@ -20,15 +20,16 @@ Name every workshop session folder using ISO-8601 date + lowercase kebab-case to
 - Scope all formatting, linting, and rendering checks to **one session directory** (`event_storming/<session>/`), never `event_storming/` as a whole, so separate sessions do not trigger duplicate-declaration (`CHOREO002`) collisions.
 
 ## Tooling (`eventsalsa-choreo` MCP & CLI Fallback)
-During active discovery, keep validation non-blocking so unfinished declarations, inline actors, or unresolved questions never stall exploration:
+During active discovery, keep validation non-blocking so unfinished declarations, top-level actor declarations inside draft context files, or unresolved questions never stall exploration:
 
 - **If the `eventsalsa-choreo` MCP server is available**, prefer its tools:
   - `choreo_grammar` for `.choreo` syntax lookup instead of guessing grammar rules.
-  - `choreo_fmt` to keep draft `.choreo` files canonically formatted.
+  - `choreo_fmt` to format draft `.choreo` files in memory (it does not write to disk; write back `structuredContent.files[].formatted` when updating files).
   - `choreo_lint` (with `strict: false`) targeting the session directory or inline session files.
   - `choreo_render` to visualize the session map or a focused slice (e.g., one bounded context or scenario). **Proactively offer** to visualize the Event Storming map or parts of it so stakeholders review stickies and flows rather than DSL text.
+  - **Path access caveat:** MCP `path`, `base_path`, and `output_path` require the server to be started with `-root <dir>`; otherwise pass inline `files: [{path, content}]`.
   - **Rendering caveat:** `choreo_render` rejects specs with lint **errors** (warnings do not block rendering). When rendering a partial inline slice, include all declarations that slice references (actors, externals, events, commands, contracts, or policies).
-- **If the `eventsalsa-choreo` MCP server is unavailable**, fall back to the `choreo` CLI (`choreo fmt`, `choreo lint` without `-strict`, `choreo render`) if installed, and `eventsalsa check-specs -specs event_storming/<session> -level loose` when CLI gates run in a repository.
+- **If the `eventsalsa-choreo` MCP server is unavailable**, fall back to the `choreo` CLI (`choreo fmt -w event_storming/<session>`, `choreo lint event_storming/<session>` without `-strict`, `choreo render -input event_storming/<session> -output <file>.html` with optional `-bundle-assets`, `-theme`, `-title`) if installed, and `eventsalsa check-specs -specs event_storming/<session> -level loose` when CLI gates run in a repository.
 
 ## Conversation Rules & Session Flags
 1. **No `.choreo` DSL in user conversation:** Never paste `.choreo` syntax or code snippets to the user—write `.choreo` strictly inside files/artifacts and offer visual renders instead.
@@ -121,7 +122,6 @@ scenario "happy-booking" {
     publishes booking.integration.booking_requested.v1
     calls PaymentGateway
   }
-
   flow booking.HandleGatewayWebhook from PaymentGateway -> succeeded {
     reaches booking.BookingVerified, booking.BookingConfirmed
   }
