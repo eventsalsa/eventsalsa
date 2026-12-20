@@ -1,5 +1,45 @@
 # Upgrading Guide
 
+## Upgrading from `v0.2.0` to `v0.3.0`
+
+This release adds **native erasure tombstones** to `eventsalsa.dev/encryption/postgres` so that calling `DestroyKeys` permanently blocks DEK resurrection for a destroyed `(scope, scope_id)` pair.
+
+### Step 1: Apply the Additive PostgreSQL Migration
+
+Run the new embedded migration [`postgres/migrations/002_encryption_keys_tombstones.sql`](postgres/migrations/002_encryption_keys_tombstones.sql) against your database (replace `infrastructure.encryption_keys` if you configured a custom schema or table name; the tombstone table name is always `<schema>.<table>_tombstones`):
+
+```sql
+CREATE TABLE IF NOT EXISTS infrastructure.encryption_keys_tombstones (
+    scope TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    destroyed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (scope, scope_id),
+    CONSTRAINT scope_not_empty CHECK (scope <> ''),
+    CONSTRAINT scope_id_not_empty CHECK (scope_id <> '')
+);
+```
+
+For fresh installations (or to print the combined `001` + `002` DDL with custom schema/table overrides), use `migrate-gen`:
+
+```bash
+go run eventsalsa.dev/encryption/cmd/migrate-gen -output migrations
+# Or with custom schema/table names:
+go run eventsalsa.dev/encryption/cmd/migrate-gen -schema my_schema -table my_keys -stdout
+```
+
+> **Note:** Existing rows in `encryption_keys` are untouched and no DEK re-wrapping is required.
+
+### Step 2: Account for Erasure Tombstone Behavior
+
+- `DestroyKeys(ctx, conn, scope, scopeID)` validates non-empty `scope` and `scopeID` (returning `encryption.ErrInvalidConfig` if empty), acquires a transaction-scoped advisory lock (`pg_advisory_xact_lock`) for `(fqtn, scope, scopeID)`, inserts a tombstone with `ON CONFLICT (scope, scope_id) DO NOTHING`, and deletes all matching rows from `encryption_keys`.
+- Calling `DestroyKeys` on a scope with no existing keys **also records a tombstone** to prevent delayed or out-of-order writes from creating a key after an erasure request. Repeated `DestroyKeys` calls are idempotent and preserve the original `destroyed_at` timestamp.
+- `GetKey` and `GetActiveKey` continue returning `encryption.ErrKeyNotFound` after erasure (crypto-shredding reads are unchanged).
+- `CreateKey` and `RotateKey` now return `encryption.ErrKeyDestroyed` (matched via `errors.Is(err, encryption.ErrKeyDestroyed)`) after `DestroyKeys` has run for that `(scope, scope_id)`. Applications should map `encryption.ErrKeyDestroyed` to an explicit rejection (e.g., `409 Conflict` / `410 Gone`) instead of treating it as a retryable error or falling back to key creation.
+- **Race safety:** `CreateKey`, `RotateKey`, and `DestroyKeys` serialize per `(fqtn, scope, scopeID)` via `pg_advisory_xact_lock`, wrapping `*pgxpool.Pool` / `*pgx.Conn` calls in a short local transaction after `WrapDEK` finishes (so KMS RPCs never hold database locks). When callers pass a `pgx.Tx`, the lock and statements execute directly in that transaction so rollbacks atomically revert both tombstone writes and key deletions.
+- **Caching keyring invalidation:** `postgres.Store` does not hold a reference to `kek.CachingKeyring`. If your service wraps its keyring with `kek.NewCachingKeyring`, call `cachedKeyring.Invalidate()` **after** `DestroyKeys` returns (or after the caller's `pgx.Tx` commits) to immediately scrub any cached plaintext DEK from memory rather than waiting for TTL expiry.
+
+---
+
 ## Upgrading from `v0.0.5` to `v0.0.6`
 
 `v0.0.6` redesigns `eventsalsa.dev/encryption` for KMS-native Key Encryption Key (KEK) providers (`kek/local`, `kek/awskms`, `kek/gcpkms`), introduces mandatory Additional Authenticated Data (AAD) scope binding on wrapped Data Encryption Keys (DEKs), and refines the PostgreSQL keystore schema.
