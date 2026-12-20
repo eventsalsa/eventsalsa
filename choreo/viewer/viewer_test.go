@@ -399,6 +399,17 @@ func TestRenderAppShell_BundledAndCDN(t *testing.T) {
 	if strings.Contains(bundledHTML, viewer.CDNOrigin) {
 		t.Fatal("bundled shell must not reference external CDN origin")
 	}
+	for _, marker := range []string{
+		"body.is-mcp-app .main",
+		"body.is-mcp-app #legend-bar",
+		"compactFlowsBtn",
+		"compactLegendBtn",
+		"compactInspectorBtn",
+	} {
+		if !strings.Contains(bundledHTML, marker) {
+			t.Fatalf("expected compact MCP Apps layout marker %q in app shell", marker)
+		}
+	}
 
 	cdn, err := viewer.RenderAppShell(viewer.Options{BundleAssets: false, Theme: viewer.ThemeStickiesLight})
 	if err != nil {
