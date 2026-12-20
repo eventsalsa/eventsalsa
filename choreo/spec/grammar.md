@@ -139,9 +139,15 @@ scenario "happy-order" {
     calls Stripe
   }
   flow ordering.PlaceOrder by Customer -> rejected
+  flow ordering.CancelOrder by Customer -> noop
 }
 ```
-Outcomes: `succeeded` or `rejected` (defaults to `succeeded` if omitted). `from <External>` may replace `by <Actor>` for external-triggered flows.
+Outcomes:
+- `succeeded { ... }` (default if omitted): must declare at least one `reaches`, `publishes`, or `calls` checkpoint. `context` fills in the intermediate projections, policies, and outbound publishes automatically.
+- `noop`: command accepted idempotently with zero emitted events or downstream nodes (forbids `reaches`/`publishes`/`calls`; maps to live `outcome: "succeeded"`).
+- `rejected`: command refused with zero downstream nodes (forbids `reaches`/`publishes`/`calls`).
+
+`from <External>` may replace `by <Actor>` for external-triggered flows.
 
 ## Diagnostic Codes
 

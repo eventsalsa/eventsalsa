@@ -336,6 +336,7 @@ type ScenarioFlow struct {
 	PublishesSpan Span
 	CallsSpan     Span
 	Span          Span
+	Noop          bool
 }
 
 // ScenarioDecl groups named choreography flows for visualization and conformance verification.

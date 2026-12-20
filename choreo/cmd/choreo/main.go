@@ -260,7 +260,11 @@ func runDiff(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	d, err := diff.Compare(baseSnap, headSnap, diff.WithRefs(*baseRef, *headRef))
+	compareOpts := []diff.CompareOption{diff.WithRefs(*baseRef, *headRef)}
+	if strings.TrimSpace(*basePath) != "" && spec.IsSpecPath(*basePath) != spec.IsSpecPath(*headPath) {
+		compareOpts = append(compareOpts, diff.WithStructural())
+	}
+	d, err := diff.Compare(baseSnap, headSnap, compareOpts...)
 	if err != nil {
 		return err
 	}

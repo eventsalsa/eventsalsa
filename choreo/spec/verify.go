@@ -599,6 +599,24 @@ func checkScenarioFlowExpectations(
 	matchingTraces []choreo.Flow,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
+	if fl.Noop {
+		var out []Mismatch
+		for i := range matchingTraces {
+			anchor := matchingTraces[i].AnchorNodeID
+			for _, n := range nodesByTrace[matchingTraces[i].TraceID] {
+				if isNoopViolatingNode(n, anchor) {
+					out = append(out, Mismatch{
+						Kind:    "scenario-mismatch",
+						BC:      n.BC,
+						Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+						Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
+					})
+					break
+				}
+			}
+		}
+		return out
+	}
 	var out []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
@@ -630,6 +648,16 @@ func checkScenarioFlowExpectations(
 		}
 	}
 	return out
+}
+
+func isNoopViolatingNode(n *choreo.Node, anchorID string) bool {
+	if n.Kind == choreo.KindEvent || n.Kind == choreo.KindProjection || n.Kind == choreo.KindPolicy {
+		return true
+	}
+	if n.BoundaryRole == choreo.BoundaryOutboundACL || n.BoundaryRole == choreo.BoundaryIntegrationEvent {
+		return true
+	}
+	return n.Kind == choreo.KindCommand && n.ID != anchorID
 }
 
 func traceGroupHasExternal(

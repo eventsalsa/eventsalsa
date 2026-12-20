@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lint"
 	"eventsalsa.dev/choreo/spec"
 )
@@ -237,24 +238,52 @@ func runVerify(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	if *jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if eErr := enc.Encode(report); eErr != nil {
-			return eErr
-		}
-	} else {
-		for _, mm := range report.Mismatches {
-			_, _ = fmt.Fprintf(stdout, "[%s] %s: %s\n", mm.Kind, mm.Element, mm.Detail)
-		}
+	if err := writeVerifyReport(stdout, report, *jsonOut); err != nil {
+		return err
 	}
-
 	if !report.OK {
 		return fmt.Errorf("choreo verify failed: %d structural mismatch(es)", len(report.Mismatches))
+	}
+	if err := checkCompiledParity(ws, live, *allowUnexercised); err != nil {
+		return err
 	}
 	if !*jsonOut {
 		_, _ = fmt.Fprintf(stdout, "Choreography verification passed (%d context(s), %d trace node(s))\n",
 			len(ws.Contexts), len(live.Nodes))
+	}
+	return nil
+}
+
+func writeVerifyReport(stdout io.Writer, report *spec.VerifyReport, jsonOut bool) error {
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	}
+	for _, mm := range report.Mismatches {
+		_, _ = fmt.Fprintf(stdout, "[%s] %s: %s\n", mm.Kind, mm.Element, mm.Detail)
+	}
+	return nil
+}
+
+func checkCompiledParity(ws *spec.Workspace, live *choreo.Snapshot, allowUnexercised bool) error {
+	if allowUnexercised {
+		return nil
+	}
+	compiled, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		return err
+	}
+	d, err := diff.Compare(compiled, live, diff.WithStructural())
+	if err != nil {
+		return err
+	}
+	s := d.Summary
+	if s.AddedNodes+s.RemovedNodes+s.ChangedNodes+s.AddedEdges+s.RemovedEdges > 0 {
+		return fmt.Errorf(
+			"choreo verify failed: spec/trace diff is not empty (+%d / -%d / ~%d nodes, +%d / -%d edges)",
+			s.AddedNodes, s.RemovedNodes, s.ChangedNodes, s.AddedEdges, s.RemovedEdges,
+		)
 	}
 	return nil
 }

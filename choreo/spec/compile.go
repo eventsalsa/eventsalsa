@@ -203,7 +203,8 @@ func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow) {
 		targets["external:"+ext.Name] = true
 	}
 
-	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, targets, 0)
+	noDownstream := fl.Noop || (flowKey != "" && len(targets) == 0)
+	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, noDownstream, targets, 0)
 }
 
 type commandInitiation struct {
@@ -286,6 +287,7 @@ func (c *compiler) expandCommand(
 	traceID, flowKey, parentID, bc, cmdName, flowActor, flowExternal string,
 	isPublic bool,
 	outcome choreo.Outcome,
+	noop bool,
 	targets map[string]bool,
 	depth int,
 ) {
@@ -318,11 +320,8 @@ func (c *compiler) expandCommand(
 		Externals:     init.multiExternals,
 		PublicCommand: isPublic,
 	}
-	if outcome == choreo.OutcomeRejected && len(cmd.Rejects) > 0 {
-		node.Error = cmd.Rejects[0]
-	}
 	c.raw = append(c.raw, node)
-	if outcome == choreo.OutcomeRejected {
+	if noop || outcome == choreo.OutcomeRejected {
 		return
 	}
 
@@ -599,7 +598,7 @@ func (c *compiler) expandPolicyNode(
 		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
 	}
 	for _, disp := range dispatches {
-		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, targets, depth+1)
+		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, false, targets, depth+1)
 	}
 }
 

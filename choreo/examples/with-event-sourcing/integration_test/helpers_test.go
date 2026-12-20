@@ -82,6 +82,7 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 			"ordering",
 			"ordering.order_summaries",
 			&orderingprojections.OrderSummaryProjection{},
+			trace.WithProjectionName("order_summaries"),
 		),
 	)
 	if err != nil {

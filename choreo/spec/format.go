@@ -671,7 +671,11 @@ func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
 	if fl.External.Name != "" {
 		header += " from " + fl.External.Name
 	}
-	header += " -> " + string(fl.Outcome)
+	if fl.Noop {
+		header += " -> noop"
+	} else {
+		header += " -> " + string(fl.Outcome)
+	}
 
 	if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 && len(fl.Calls) == 0 &&
 		!w.hasCommentsInRange(fl.Span.Start, fl.Span.End) {

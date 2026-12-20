@@ -784,3 +784,105 @@ context ordering {
 		t.Fatalf("expected rendered map.html from subprocess: %v", err)
 	}
 }
+
+func TestCLI_DiffAutoStructuralAndVerifyParity(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	specSrc := `actor Customer
+
+context ordering {
+  projection order_summaries {
+    delivery inline
+    on OrderPlaced
+  }
+  event OrderPlaced v1
+  command PlaceOrder public by Customer {
+    rejects "empty order"
+    emits OrderPlaced
+  }
+}
+
+scenario "happy" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+}
+
+scenario "rejected-empty" {
+  flow ordering.PlaceOrder by Customer -> rejected
+}
+`
+	if wErr := os.WriteFile(specPath, []byte(specSrc), 0o600); wErr != nil {
+		t.Fatalf("write spec: %v", wErr)
+	}
+
+	traceMatch, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1, "streamVersion": 1}},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "ordering: order must contain at least one item"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize traceMatch: %v", err)
+	}
+	matchPath := filepath.Join(tmp, "match.json")
+	if wErr := choreo.WriteSnapshotFile(matchPath, traceMatch); wErr != nil {
+		t.Fatalf("WriteSnapshotFile match: %v", wErr)
+	}
+
+	// Spec vs trace automatically ignores metadata/mapping/error -> +0/-0/~0 and verify passes.
+	var out bytes.Buffer
+	if err := run([]string{"diff", "-base", specPath, "-head", matchPath}, &out); err != nil {
+		t.Fatalf("choreo diff spec vs trace: %v", err)
+	}
+	if !strings.Contains(out.String(), "+0 / -0 / ~0 nodes, 0 touched flows") {
+		t.Fatalf("expected zero spec-vs-trace diff, got %q", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"verify", "-spec", specPath, "-trace", matchPath}, &out); err != nil {
+		t.Fatalf("choreo verify matching trace: %v", err)
+	}
+
+	// Trace vs trace still compares runtime metadata and error text.
+	traceAlt, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1, "streamVersion": 9}},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "ordering: different error"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize traceAlt: %v", err)
+	}
+	altPath := filepath.Join(tmp, "alt.json")
+	if wErr := choreo.WriteSnapshotFile(altPath, traceAlt); wErr != nil {
+		t.Fatalf("WriteSnapshotFile alt: %v", wErr)
+	}
+	out.Reset()
+	if err := run([]string{"diff", "-base", matchPath, "-head", altPath}, &out); err != nil {
+		t.Fatalf("choreo diff trace vs trace: %v", err)
+	}
+	if !strings.Contains(out.String(), "~2 nodes") {
+		t.Fatalf("expected trace-vs-trace diff to retain metadata/error diffs (~2 nodes), got %q", out.String())
+	}
+
+	// Verify catches structural projection readModel drift via parity diff even if node names match.
+	traceDrift, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.wrong_table", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize traceDrift: %v", err)
+	}
+	driftPath := filepath.Join(tmp, "drift.json")
+	if wErr := choreo.WriteSnapshotFile(driftPath, traceDrift); wErr != nil {
+		t.Fatalf("WriteSnapshotFile drift: %v", wErr)
+	}
+	out.Reset()
+	if err := run([]string{"verify", "-spec", specPath, "-trace", driftPath}, &out); err == nil || !strings.Contains(err.Error(), "spec/trace diff is not empty") {
+		t.Fatalf("expected choreo verify to reject readModel drift via structural diff, got %v", err)
+	}
+}

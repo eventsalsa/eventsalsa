@@ -323,7 +323,11 @@ scenario "multi-match-and-projection" {
   }
 }
 
-scenario "empty-targets-full-expansion" {
+scenario "noop-emits-only-command" {
+  flow loans.ReturnLoan by Clerk -> noop
+}
+
+scenario "bare-succeeded-emits-only-command" {
   flow loans.ReturnLoan by Clerk -> succeeded
 }
 
@@ -386,9 +390,14 @@ scenario "unmatched-fallback-keeps-siblings" {
 		t.Fatalf("inline/subscribed projection must remain unfiltered when policies are pruned: %+v", multi)
 	}
 
-	empty := flowNodes("empty-targets-full-expansion")
-	if !empty["MultiPolicyA"] || !empty["MultiPolicyB"] || !empty["MultiPolicyC"] || !empty["Out A"] || !empty["Out B"] {
-		t.Fatalf("empty targets must retain full expansion: %+v", empty)
+	noopNodes := flowNodes("noop-emits-only-command")
+	if len(noopNodes) != 1 || !noopNodes["ReturnLoan"] {
+		t.Fatalf("noop flow must emit only root command node, got: %+v", noopNodes)
+	}
+
+	bareNodes := flowNodes("bare-succeeded-emits-only-command")
+	if len(bareNodes) != 1 || !bareNodes["ReturnLoan"] {
+		t.Fatalf("bare succeeded flow without targets must not expand downstream nodes, got: %+v", bareNodes)
 	}
 
 	viaSubCall := flowNodes("publish-matched-via-subscriber-call")
