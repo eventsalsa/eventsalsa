@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.6...choreo/trace/v0.0.7) (2026-12-20)
+
+
+### Bug Fixes
+
+* **choreo,choreo/trace:** align lint/verify, prune spec branches, dedup diffs, and add inline proj opts ([#229](https://github.com/eventsalsa/eventsalsa/issues/229)) ([8a14487](https://github.com/eventsalsa/eventsalsa/commit/8a14487a8bb711b3ee09da2f13cddf4aea5826c9))
+
 ## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.5...choreo/trace/v0.0.6) (2026-12-17)
 
 
