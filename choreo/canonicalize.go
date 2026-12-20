@@ -403,6 +403,8 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 	sb.WriteByte('|')
 	sb.WriteString(string(fn.raw.Outcome))
 	sb.WriteByte('|')
+	sb.WriteString(strings.TrimSpace(fn.raw.Error))
+	sb.WriteByte('|')
 	sb.WriteString(fn.raw.Mapping)
 	sb.WriteByte('|')
 	sb.WriteString(string(fn.raw.BoundaryRole))

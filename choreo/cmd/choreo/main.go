@@ -16,6 +16,7 @@ import (
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lsp"
+	"eventsalsa.dev/choreo/spec"
 	"eventsalsa.dev/choreo/viewer"
 )
 
@@ -307,6 +308,7 @@ func writeDiffOutputs(d *diff.ChoreographyDiff, jsonOut, htmlOut, mdOut, theme s
 func runCheck(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	diffPath := fs.String("diff", "choreography-diff.json", "Semantic diff JSON input path")
+	specPath := fs.String("spec", "", "Optional .choreo spec file or directory allowing deprecated contract tombstones")
 	failRemovedContracts := fs.Bool("fail-on-removed-contracts", false, "Fail if any published contract boundary disappeared")
 	failRemovedNodes := fs.Bool("fail-on-removed-nodes", false, "Fail if any canonical node disappeared")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo check [flags]", stdout); err != nil {
@@ -319,7 +321,15 @@ func runCheck(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var deprecated map[string]bool
+	if strings.TrimSpace(*specPath) != "" {
+		deprecated, err = loadDeprecatedContracts(*specPath)
+		if err != nil {
+			return err
+		}
+	}
 	if chkErr := diff.Check(d, diff.CheckConfig{
+		DeprecatedContracts:    deprecated,
 		FailOnRemovedContracts: *failRemovedContracts,
 		FailOnRemovedNodes:     *failRemovedNodes,
 	}); chkErr != nil {
@@ -327,4 +337,25 @@ func runCheck(args []string, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(stdout, "Choreography check passed (%s)\n", *diffPath)
 	return nil
+}
+
+func loadDeprecatedContracts(specPath string) (map[string]bool, error) {
+	ws, parseDiags, err := spec.LoadPath(specPath)
+	if err != nil {
+		return nil, err
+	}
+	for i := range parseDiags {
+		if parseDiags[i].Severity == spec.SeverityError {
+			return nil, fmt.Errorf("spec parse failed: %s", parseDiags[i].String())
+		}
+	}
+	out := make(map[string]bool)
+	for _, mc := range ws.Contexts {
+		for _, ct := range mc.Contracts {
+			if ct.Deprecated && strings.TrimSpace(ct.ID) != "" {
+				out[strings.TrimSpace(ct.ID)] = true
+			}
+		}
+	}
+	return out, nil
 }

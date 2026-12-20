@@ -508,9 +508,12 @@ func (a *analyzer) checkScenarioRefs() {
 			if a.ws.Contexts[fl.Context] == nil {
 				a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
 					"unknown context %q in scenario %q", fl.Context, sc.FlowKey)
-			} else if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
+			} else if cmd := a.idx.cmds[fl.Context][fl.Command.Name]; cmd == nil {
 				a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
 					"unknown command %q in context %q (scenario %q)", fl.Command.Name, fl.Context, sc.FlowKey)
+			} else if !cmd.Public {
+				a.addDiag("CHOREO004", spec.SeverityError, fl.Command.Span,
+					"scenario %q flow must anchor on a public command (%s.%s is internal)", sc.FlowKey, fl.Context, fl.Command.Name)
 			}
 			a.checkScenarioActorRef(sc.FlowKey, fl)
 			a.checkScenarioExternalRef(sc.FlowKey, fl)

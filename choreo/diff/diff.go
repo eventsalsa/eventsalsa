@@ -181,6 +181,15 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 
 	var sum Summary
 	headContracts := activeContractSet(headNodes)
+	baseContractIDs := activeContractIDSet(baseNodes)
+	seenChangedContracts := make(map[string]bool)
+	seenRemovedContracts := make(map[string]bool)
+	markOnce := func(seen map[string]bool, key string, count *int) {
+		if !seen[key] {
+			seen[key] = true
+			*count++
+		}
+	}
 	out := make([]DiffNode, 0, len(allIDs))
 	for _, id := range allIDs {
 		bNode, inBase := baseByID[id]
@@ -190,14 +199,17 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 		case !inBase && inHead:
 			sum.AddedNodes++
 			if isContractNode(&hNode) {
-				sum.ChangedContracts++
+				if cid := uniqueContractKey(&hNode); !baseContractIDs[cid] {
+					markOnce(seenChangedContracts, cid, &sum.ChangedContracts)
+				}
 			}
 			out = append(out, DiffNode{Node: hNode, Status: StatusAdded})
 		case inBase && !inHead:
 			sum.RemovedNodes++
 			if isContractNode(&bNode) && !headContracts[contractIdentity(&bNode)] {
-				sum.RemovedContracts++
-				sum.ChangedContracts++
+				cid := uniqueContractKey(&bNode)
+				markOnce(seenRemovedContracts, cid, &sum.RemovedContracts)
+				markOnce(seenChangedContracts, cid, &sum.ChangedContracts)
 			}
 			out = append(out, DiffNode{Node: bNode, Status: StatusRemoved})
 		default:
@@ -207,7 +219,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node) ([]DiffNode, Summary) {
 				st = StatusChanged
 				sum.ChangedNodes++
 				if hasContractFieldChange(changes) {
-					sum.ChangedContracts++
+					markOnce(seenChangedContracts, uniqueContractKey(&hNode), &sum.ChangedContracts)
 				}
 			} else {
 				sum.UnchangedNodes++
@@ -319,6 +331,23 @@ func activeContractSet(nodes []choreo.Node) map[string]bool {
 		}
 	}
 	return out
+}
+
+func activeContractIDSet(nodes []choreo.Node) map[string]bool {
+	out := make(map[string]bool)
+	for i := range nodes {
+		if isContractNode(&nodes[i]) {
+			out[uniqueContractKey(&nodes[i])] = true
+		}
+	}
+	return out
+}
+
+func uniqueContractKey(n *choreo.Node) string {
+	if cid := strings.TrimSpace(n.Contract); cid != "" {
+		return cid
+	}
+	return contractIdentity(n)
 }
 
 func contractIdentity(n *choreo.Node) string {
@@ -542,6 +571,7 @@ func flowIdentity(f *choreo.Flow) string {
 
 // CheckConfig controls policy validation performed by Check.
 type CheckConfig struct {
+	DeprecatedContracts    map[string]bool
 	FailOnRemovedContracts bool
 	FailOnRemovedNodes     bool
 }
@@ -552,28 +582,7 @@ func Check(d *ChoreographyDiff, cfg CheckConfig) error {
 		return errors.New("choreo/diff: diff cannot be nil")
 	}
 	if cfg.FailOnRemovedContracts {
-		activeContracts := make(map[string]bool)
-		for i := range d.Nodes {
-			n := &d.Nodes[i]
-			if n.Status != StatusRemoved && isContractNode(&n.Node) {
-				activeContracts[contractIdentity(&n.Node)] = true
-			}
-		}
-		var removed []string
-		seenRemoved := make(map[string]bool)
-		for i := range d.Nodes {
-			n := &d.Nodes[i]
-			if n.Status == StatusRemoved && isContractNode(&n.Node) {
-				id := contractIdentity(&n.Node)
-				if activeContracts[id] || seenRemoved[id] {
-					continue
-				}
-				seenRemoved[id] = true
-				removed = append(removed, fmt.Sprintf("%s %s (%s)", n.BC, n.Name, n.Contract))
-			}
-		}
-		if len(removed) > 0 {
-			sort.Strings(removed)
+		if removed := findRemovedContracts(d.Nodes, cfg.DeprecatedContracts); len(removed) > 0 {
 			return fmt.Errorf("choreo check failed: %d removed contract(s): %s", len(removed), strings.Join(removed, ", "))
 		}
 	}
@@ -581,6 +590,35 @@ func Check(d *ChoreographyDiff, cfg CheckConfig) error {
 		return fmt.Errorf("choreo check failed: %d node(s) removed", d.Summary.RemovedNodes)
 	}
 	return nil
+}
+
+func findRemovedContracts(nodes []DiffNode, deprecated map[string]bool) []string {
+	activeContracts := make(map[string]bool)
+	for i := range nodes {
+		n := &nodes[i]
+		if n.Status != StatusRemoved && isContractNode(&n.Node) {
+			activeContracts[contractIdentity(&n.Node)] = true
+		}
+	}
+	var removed []string
+	seenRemoved := make(map[string]bool)
+	for i := range nodes {
+		n := &nodes[i]
+		if n.Status != StatusRemoved || !isContractNode(&n.Node) {
+			continue
+		}
+		if cid := strings.TrimSpace(n.Contract); cid != "" && deprecated[cid] {
+			continue
+		}
+		id := contractIdentity(&n.Node)
+		if activeContracts[id] || seenRemoved[id] {
+			continue
+		}
+		seenRemoved[id] = true
+		removed = append(removed, fmt.Sprintf("%s %s (%s)", n.BC, n.Name, n.Contract))
+	}
+	sort.Strings(removed)
+	return removed
 }
 
 // WriteDiffFile writes d as formatted JSON to path.

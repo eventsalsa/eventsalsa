@@ -764,3 +764,100 @@ context accounts {
 			"      customer_id: string\n      tenant_id: string\n      email: string @encrypt(erasable, by: tenant_id)")
 	})
 }
+
+func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		flowLine string
+		wantCode string
+		wantSub  string
+		forbid   string
+	}{
+		{
+			name:     "public actor command allowed",
+			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { reaches loans.LoanCreated }`,
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "public external command allowed",
+			flowLine: `flow loans.HandleWebhook from Webhook -> succeeded { reaches loans.LoanCreated }`,
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "internal command succeeded errors",
+			flowLine: `flow loans.CloseLoan -> succeeded { reaches loans.LoanClosed }`,
+			wantCode: "CHOREO004",
+			wantSub:  "public command",
+		},
+		{
+			name:     "internal command rejected errors",
+			flowLine: `flow loans.CloseLoan -> rejected`,
+			wantCode: "CHOREO004",
+			wantSub:  "public command",
+		},
+		{
+			name:     "internal command with actor still errors",
+			flowLine: `flow loans.CloseLoan by Clerk -> succeeded { reaches loans.LoanClosed }`,
+			wantCode: "CHOREO004",
+			wantSub:  "public command",
+		},
+		{
+			name:     "unknown command in valid context reports CHOREO003",
+			flowLine: `flow loans.MissingCmd -> succeeded`,
+			wantCode: "CHOREO003",
+			wantSub:  "unknown command",
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "unknown context reports CHOREO003",
+			flowLine: `flow missing.OpenLoan -> succeeded`,
+			wantCode: "CHOREO003",
+			wantSub:  "unknown context",
+			forbid:   "CHOREO004",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ws := parseWorkspace(t, map[string]string{
+				"internal_flow.choreo": `
+actor Clerk
+external Webhook
+context loans {
+  event LoanCreated v1
+  event LoanClosed v1
+  command OpenLoan public by Clerk {
+    emits LoanCreated
+  }
+  command HandleWebhook public from Webhook {
+    emits LoanCreated
+  }
+  command CloseLoan {
+    emits LoanClosed
+  }
+}
+scenario "root-check" {
+  ` + tc.flowLine + `
+}
+`,
+			})
+			diags := lint.Analyze(ws, lint.Config{})
+			var foundWant bool
+			for _, d := range diags {
+				if tc.forbid != "" && d.Code == tc.forbid {
+					t.Fatalf("unexpected diagnostic %s: %+v", tc.forbid, d)
+				}
+				if tc.wantCode != "" && d.Code == tc.wantCode && d.Severity == spec.SeverityError && strings.Contains(d.Message, tc.wantSub) {
+					foundWant = true
+				}
+			}
+			if tc.wantCode != "" && !foundWant {
+				t.Fatalf("expected %s error containing %q, got %+v", tc.wantCode, tc.wantSub, diags)
+			}
+		})
+	}
+}

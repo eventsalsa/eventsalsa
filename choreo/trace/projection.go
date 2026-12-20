@@ -68,27 +68,51 @@ type inlineBatchProjectionWrapper struct {
 	op        string
 }
 
+func resolveInlineProjectionMeta(
+	inner any,
+	readModel string,
+	fallbackName string,
+	opts []ConsumerOption,
+) (name, model, op string) {
+	cfg := buildConsumerConfig(opts)
+	name = cfg.projName
+	if name == "" {
+		name = resolveNamedOrDefault(inner, readModel, fallbackName)
+	}
+	model = strings.TrimSpace(readModel)
+	if cfg.readModel != "" {
+		model = cfg.readModel
+	}
+	if model == "" {
+		model = name
+	}
+	op = cfg.operation
+	if op == "" {
+		op = "upsert"
+	}
+	return name, model, op
+}
+
 // WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
 // processed inside the write transaction emit linked KindProjection nodes in rec.
+// Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineProjection(
 	rec *choreo.Recorder,
 	bc string,
 	readModel string,
 	inner cqrspostgres.Projection,
+	opts ...ConsumerOption,
 ) cqrspostgres.Projection {
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name := resolveNamedOrDefault(inner, readModel, "InlineProjection")
-	if readModel == "" {
-		readModel = name
-	}
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineProjection", opts)
 	return &inlineProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
 		name:      name,
-		readModel: readModel,
-		op:        "upsert",
+		readModel: model,
+		op:        op,
 		inner:     inner,
 	}
 }
@@ -120,25 +144,24 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 
 // WrapInlineBatchProjection wraps a cqrs/persistence/postgres inline BatchProjection so persisted
 // events emit linked KindProjection spans in rec.
+// Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
 	readModel string,
 	inner cqrspostgres.BatchProjection,
+	opts ...ConsumerOption,
 ) cqrspostgres.BatchProjection {
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name := resolveNamedOrDefault(inner, readModel, "InlineBatchProjection")
-	if readModel == "" {
-		readModel = name
-	}
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineBatchProjection", opts)
 	return &inlineBatchProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
 		name:      name,
-		readModel: readModel,
-		op:        "upsert",
+		readModel: model,
+		op:        op,
 		inner:     inner,
 	}
 }
