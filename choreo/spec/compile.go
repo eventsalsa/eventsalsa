@@ -503,11 +503,12 @@ func (c *compiler) expandEvent(
 	for _, proj := range c.idx.projSubscribers[bc][evName] {
 		c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj)
 	}
-	for _, rx := range c.idx.reactions[bc][evName] {
+	for _, rx := range c.selectReactions(bc, c.idx.reactions[bc][evName], targets) {
 		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets, depth)
 	}
-	for i := range c.idx.policyEvents[bc][evName] {
-		pr := &c.idx.policyEvents[bc][evName][i]
+	policyEvents := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
+	for i := range policyEvents {
+		pr := &policyEvents[i]
 		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.Dispatches, pr.rule.Calls, targets, depth)
 	}
 }
@@ -551,11 +552,12 @@ func (c *compiler) expandReaction(
 		c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name])
 	}
 
-	for i := range rx.Publishes {
-		c.expandPublish(traceID, flowKey, evID, bc, evName, &rx.Publishes[i], targets, depth)
+	pubs := c.selectPublishes(rx.Publishes, targets)
+	for i := range pubs {
+		c.expandPublish(traceID, flowKey, evID, bc, evName, &pubs[i], targets, depth)
 	}
 
-	c.expandTriggers(traceID, flowKey, evID, bc, rx.Triggers, targets, depth)
+	c.expandTriggers(traceID, flowKey, evID, bc, c.selectTriggers(bc, rx.Triggers, targets), targets, depth)
 }
 
 func (c *compiler) expandTriggers(
@@ -592,12 +594,124 @@ func (c *compiler) expandPolicyNode(
 		Name:     pol.Name,
 		Outcome:  choreo.OutcomeSucceeded,
 	})
+	calls, dispatches = c.selectPolicyActions(bc, calls, dispatches, targets)
 	for i := range calls {
 		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
 	}
 	for _, disp := range dispatches {
 		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, targets, depth+1)
 	}
+}
+
+func (c *compiler) selectReactions(bc string, rxs []*ReactionDecl, targets map[string]bool) []*ReactionDecl {
+	if len(rxs) <= 1 || len(targets) == 0 {
+		return rxs
+	}
+	var matched []*ReactionDecl
+	for _, rx := range rxs {
+		if c.reactionReachesTarget(bc, rx, targets, make(map[string]bool), 0) {
+			matched = append(matched, rx)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return rxs
+}
+
+func (c *compiler) selectPolicyEvents(bc string, prs []policyEventRuleRef, targets map[string]bool) []policyEventRuleRef {
+	if len(prs) <= 1 || len(targets) == 0 {
+		return prs
+	}
+	var matched []policyEventRuleRef
+	for i := range prs {
+		pr := &prs[i]
+		if c.callsReachTarget(pr.rule.Calls, targets) ||
+			c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), 0) {
+			matched = append(matched, *pr)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return prs
+}
+
+func (c *compiler) selectPublishes(pubs []PublishRule, targets map[string]bool) []PublishRule {
+	if len(pubs) <= 1 || len(targets) == 0 {
+		return pubs
+	}
+	var matched []PublishRule
+	for i := range pubs {
+		if c.publishTargetsReach(pubs[i:i+1], targets, make(map[string]bool), 0) {
+			matched = append(matched, pubs[i])
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return pubs
+}
+
+func (c *compiler) selectTriggers(bc string, triggers []IdentRef, targets map[string]bool) []IdentRef {
+	if len(triggers) <= 1 || len(targets) == 0 {
+		return triggers
+	}
+	var matched []IdentRef
+	for _, trig := range triggers {
+		if c.triggerTargetsReach(bc, []IdentRef{trig}, targets, make(map[string]bool), 0) {
+			matched = append(matched, trig)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return triggers
+}
+
+func (c *compiler) selectSubscribers(subs []subscriberRef, targets map[string]bool) []subscriberRef {
+	if len(subs) <= 1 || len(targets) == 0 {
+		return subs
+	}
+	var matched []subscriberRef
+	for i := range subs {
+		sub := &subs[i]
+		if c.callsReachTarget(sub.rule.Calls, targets) ||
+			c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), 0) {
+			matched = append(matched, *sub)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return subs
+}
+
+func (c *compiler) selectPolicyActions(
+	bc string,
+	calls []CallRule,
+	dispatches []IdentRef,
+	targets map[string]bool,
+) ([]CallRule, []IdentRef) {
+	if len(targets) == 0 || (len(calls)+len(dispatches)) <= 1 {
+		return calls, dispatches
+	}
+	var mCalls []CallRule
+	for i := range calls {
+		if targets["external:"+calls[i].External.Name] {
+			mCalls = append(mCalls, calls[i])
+		}
+	}
+	var mDispatches []IdentRef
+	for _, disp := range dispatches {
+		if c.dispatchesReachTarget(bc, []IdentRef{disp}, targets, make(map[string]bool), 0) {
+			mDispatches = append(mDispatches, disp)
+		}
+	}
+	if len(mCalls) > 0 || len(mDispatches) > 0 {
+		return mCalls, mDispatches
+	}
+	return calls, dispatches
 }
 
 func (c *compiler) expandPublish(
@@ -646,7 +760,7 @@ func (c *compiler) expandPublish(
 		Outcome:      choreo.OutcomeSucceeded,
 	})
 
-	subs := c.idx.subscribers[pub.Contract.ID]
+	subs := c.selectSubscribers(c.idx.subscribers[pub.Contract.ID], targets)
 	for si := range subs {
 		sub := &subs[si]
 		inACL := sub.rule.ViaACL

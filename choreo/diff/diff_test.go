@@ -389,3 +389,68 @@ func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
 		t.Fatalf("markdown diff missing external gateway details:\n%s", md)
 	}
 }
+
+func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
+	t.Parallel()
+
+	base, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize base: %v", err)
+	}
+
+	// Adding a second flow that references the exact same unchanged contract must report 0 changed contracts.
+	headAddedFlow, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+		{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", PublicCommand: true},
+		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+		{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+		{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
+		{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize headAddedFlow: %v", err)
+	}
+	dAdded, err := diff.Compare(base, headAddedFlow)
+	if err != nil {
+		t.Fatalf("Compare added flow: %v", err)
+	}
+	if dAdded.Summary.ChangedContracts != 0 || dAdded.Summary.RemovedContracts != 0 {
+		t.Fatalf("unchanged contract in new flow must not inflate contract counts: %+v", dAdded.Summary)
+	}
+
+	// Removing one contract across all 3 boundary roles counts as 1 changed / 1 removed,
+	// and Check skips it when explicitly listed in DeprecatedContracts.
+	headRemoved, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize headRemoved: %v", err)
+	}
+	dRemoved, err := diff.Compare(base, headRemoved)
+	if err != nil {
+		t.Fatalf("Compare removed: %v", err)
+	}
+	if dRemoved.Summary.ChangedContracts != 1 || dRemoved.Summary.RemovedContracts != 1 {
+		t.Fatalf("expected 1 changed / 1 removed unique contract, got %+v", dRemoved.Summary)
+	}
+	if err := diff.Check(dRemoved, diff.CheckConfig{FailOnRemovedContracts: true}); err == nil {
+		t.Fatal("expected Check to fail without DeprecatedContracts")
+	}
+	if err := diff.Check(dRemoved, diff.CheckConfig{
+		FailOnRemovedContracts: true,
+		DeprecatedContracts:    map[string]bool{"ordering.integration.placed.v1": true},
+	}); err != nil {
+		t.Fatalf("expected Check to allow deprecated contract tombstone, got %v", err)
+	}
+}

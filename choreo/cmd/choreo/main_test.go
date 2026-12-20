@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lsp"
 	"eventsalsa.dev/choreo/mcp"
 )
@@ -301,6 +302,60 @@ scenario "card-flow" {
 	rendered, readErr := os.ReadFile(htmlOut)
 	if readErr != nil || !strings.Contains(string(rendered), `data-legend-kind="external"`) {
 		t.Fatalf("rendered HTML missing external legend/data")
+	}
+}
+
+func TestCLI_CheckAllowsDeprecatedContractsWithSpec(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	base, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize base: %v", err)
+	}
+	head, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize head: %v", err)
+	}
+	d, err := diff.Compare(base, head)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	diffPath := filepath.Join(tmp, "diff.json")
+	if wErr := diff.WriteDiffFile(diffPath, d); wErr != nil {
+		t.Fatalf("WriteDiffFile: %v", wErr)
+	}
+
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	if wErr := os.WriteFile(specPath, []byte(`
+context ordering {
+  contract ordering.integration.legacy.v1 deprecated
+  command Place public {}
+}
+`), 0o600); wErr != nil {
+		t.Fatalf("write spec: %v", wErr)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"check", "-diff", diffPath, "-fail-on-removed-contracts"}, &out); err == nil {
+		t.Fatal("expected check without -spec to fail on removed contract")
+	}
+	out.Reset()
+	if err := run([]string{"check", "-diff", diffPath, "-spec", specPath, "-fail-on-removed-contracts"}, &out); err != nil {
+		t.Fatalf("expected check with -spec deprecated tombstone to pass, got %v", err)
+	}
+
+	badSpec := filepath.Join(tmp, "bad.choreo")
+	if wErr := os.WriteFile(badSpec, []byte("context {"), 0o600); wErr != nil {
+		t.Fatalf("write bad spec: %v", wErr)
+	}
+	if err := run([]string{"check", "-diff", diffPath, "-spec", badSpec, "-fail-on-removed-contracts"}, &out); err == nil {
+		t.Fatal("expected check with invalid -spec to error")
 	}
 }
 

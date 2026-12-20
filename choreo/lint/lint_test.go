@@ -764,3 +764,39 @@ context accounts {
 			"      customer_id: string\n      tenant_id: string\n      email: string @encrypt(erasable, by: tenant_id)")
 	})
 }
+
+func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
+	t.Parallel()
+
+	ws := parseWorkspace(t, map[string]string{
+		"internal_flow.choreo": `
+actor Clerk
+context loans {
+  event LoanCreated v1
+  event LoanClosed v1
+  command OpenLoan public by Clerk {
+    emits LoanCreated
+  }
+  command CloseLoan {
+    emits LoanClosed
+  }
+}
+scenario "bad-root" {
+  flow loans.CloseLoan -> succeeded {
+    reaches loans.LoanClosed
+  }
+}
+`,
+	})
+	diags := lint.Analyze(ws, lint.Config{})
+	var found bool
+	for _, d := range diags {
+		if d.Code == "CHOREO004" && d.Severity == spec.SeverityError && strings.Contains(d.Message, "public command") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected CHOREO004 error for internal-command scenario flow root, got %+v", diags)
+	}
+}

@@ -589,3 +589,68 @@ func TestRoutedCommandMiddleware(t *testing.T) {
 		t.Fatalf("capturePaymentCmd BC = %q, want payments", byName["capturePaymentCmd"].BC)
 	}
 }
+
+func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	ev := store.PersistedEvent{
+		EventID:       uuid.New(),
+		StreamType:    "expense",
+		StreamID:      "exp-1",
+		StreamVersion: 1,
+		EventType:     "ExpenseSubmitted",
+	}
+	ctx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+		TraceID: "tr-inline",
+		FlowKey: "inline-opts",
+	})
+
+	// Named override replaces inner.Name() without breaking default 4-arg callers.
+	p := trace.WrapInlineProjection(
+		rec,
+		"expense",
+		"expense.expense_claims",
+		&fakeInlineProj{},
+		trace.WithProjectionName("expense_claims"),
+		trace.WithOperation("update"),
+	)
+	if err := p.Handle(ctx, nil, ev); err != nil {
+		t.Fatalf("WrapInlineProjection.Handle: %v", err)
+	}
+
+	bp := trace.WrapInlineBatchProjection(
+		rec,
+		"expense",
+		"expense.expense_claims_batch",
+		&fakeInlineBatchProj{},
+		trace.WithProjectionName("expense_claims_batch"),
+		trace.WithReadModel("expense.claims_read"),
+		trace.WithOperation("upsert"),
+	)
+	if err := bp.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
+		t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	byName := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		byName[n.Name] = n
+	}
+	if got := byName["expense_claims"]; got.Kind != choreo.KindProjection || got.Operation != "update" || got.ReadModel != "expense.expense_claims" {
+		t.Fatalf("expense_claims node = %+v", got)
+	}
+	if got := byName["expense_claims_batch"]; got.Kind != choreo.KindProjection || got.ReadModel != "expense.claims_read" {
+		t.Fatalf("expense_claims_batch node = %+v", got)
+	}
+}
+
+type fakeInlineBatchProj struct{}
+
+func (*fakeInlineBatchProj) Name() string { return "expense.expense_claims_batch.v1" }
+func (*fakeInlineBatchProj) Handle(context.Context, pgx.Tx, []store.PersistedEvent) error {
+	return nil
+}

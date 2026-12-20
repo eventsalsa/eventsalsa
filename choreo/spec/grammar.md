@@ -138,7 +138,7 @@ scenario "happy-order" {
     publishes ordering.integration.order_placed.v1
     calls Stripe
   }
-  flow ordering.ConfirmOrder -> rejected
+  flow ordering.PlaceOrder by Customer -> rejected
 }
 ```
 Outcomes: `succeeded` or `rejected` (defaults to `succeeded` if omitted). `from <External>` may replace `by <Actor>` for external-triggered flows.
