@@ -812,8 +812,10 @@ func TestSpecsBundleConventions(t *testing.T) {
 	}
 	if !strings.Contains(docs["eventsalsa-encryption"], "FieldCodec.Encode") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "ErrKeyExists") ||
+		!strings.Contains(docs["eventsalsa-encryption"], "ErrKeyDestroyed") ||
+		!strings.Contains(docs["eventsalsa-encryption"], "_tombstones") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "tombstone") {
-		t.Error("eventsalsa-encryption must forbid CreateKey/ErrKeyExists fallback in FieldCodec.Encode and note erasure tombstones")
+		t.Error("eventsalsa-encryption must forbid CreateKey/ErrKeyExists fallback in FieldCodec.Encode and document native erasure tombstones and ErrKeyDestroyed")
 	}
 	if !strings.Contains(docs["watermill"], "QueryExecModeExec") {
 		t.Error("watermill add-on must preserve pgx.QueryExecModeExec JSON adaptation note")
