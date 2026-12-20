@@ -499,11 +499,16 @@ func (c *compiler) expandEvent(
 		Outcome:  choreo.OutcomeSucceeded,
 	})
 
+	emittedProjs := make(map[string]bool)
 	for _, proj := range c.idx.projSubscribers[bc][evName] {
+		if emittedProjs[proj.Name] {
+			continue
+		}
+		emittedProjs[proj.Name] = true
 		c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj)
 	}
 	for _, rx := range c.selectReactions(bc, c.idx.reactions[bc][evName], targets) {
-		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets, depth)
+		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, emittedProjs, targets, depth)
 	}
 	policyEvents := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
 	for i := range policyEvents {
@@ -544,10 +549,15 @@ func (c *compiler) emitProjectionNode(
 func (c *compiler) expandReaction(
 	traceID, flowKey, evID, bc, evName string,
 	rx *ReactionDecl,
+	emittedProjs map[string]bool,
 	targets map[string]bool,
 	depth int,
 ) {
 	for _, projRef := range rx.Projects {
+		if emittedProjs[projRef.Name] {
+			continue
+		}
+		emittedProjs[projRef.Name] = true
 		c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name])
 	}
 

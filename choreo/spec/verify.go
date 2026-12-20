@@ -538,18 +538,19 @@ func checkScenarios(ws *Workspace, live *choreo.Snapshot, _ *verifyModel) []Mism
 
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
-			out = append(out, checkScenarioFlow(sc.FlowKey, fl, live, nodesByTrace)...)
+			out = append(out, checkScenarioFlow(sc, fl, live, nodesByTrace)...)
 		}
 	}
 	return out
 }
 
 func checkScenarioFlow(
-	flowKey string,
+	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	live *choreo.Snapshot,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
+	flowKey := sc.FlowKey
 	var matchedFlows []choreo.Flow
 	for i := range live.Flows {
 		lf := &live.Flows[i]
@@ -590,17 +591,18 @@ func checkScenarioFlow(
 		return []Mismatch{*extMM}
 	}
 
-	return checkScenarioFlowExpectations(flowKey, fl, matchingTraces, nodesByTrace)
+	return checkScenarioFlowExpectations(sc, fl, matchingTraces, nodesByTrace)
 }
 
 func checkScenarioFlowExpectations(
-	flowKey string,
+	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
+	flowKey := sc.FlowKey
 	if fl.Noop {
-		return checkNoopFlowTraces(flowKey, fl, matchingTraces, nodesByTrace)
+		return checkNoopFlowTraces(sc, fl, matchingTraces, nodesByTrace)
 	}
 	var out []Mismatch
 	for i := range fl.Reaches {
@@ -635,13 +637,36 @@ func checkScenarioFlowExpectations(
 	return out
 }
 
+func countScenarioSiblingFlows(sc *ScenarioDecl, fl *ScenarioFlow) (declaredNoop int, hasSucceeded bool) {
+	if sc == nil {
+		return 1, false
+	}
+	for _, other := range sc.Flows {
+		if other.Context != fl.Context ||
+			other.Command.Name != fl.Command.Name ||
+			other.Actor.Name != fl.Actor.Name ||
+			other.External.Name != fl.External.Name {
+			continue
+		}
+		if other.Noop {
+			declaredNoop++
+		} else if other.Outcome == choreo.OutcomeSucceeded {
+			hasSucceeded = true
+		}
+	}
+	return declaredNoop, hasSucceeded
+}
+
 func checkNoopFlowTraces(
-	flowKey string,
+	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
-	var out []Mismatch
+	flowKey := sc.FlowKey
+	declaredNoop, hasSucceededSibling := countScenarioSiblingFlows(sc, fl)
+	cleanCount := 0
+	var firstViolation *Mismatch
 	for i := range matchingTraces {
 		anchor := matchingTraces[i].AnchorNodeID
 		nodes := nodesByTrace[matchingTraces[i].TraceID]
@@ -649,19 +674,40 @@ func checkNoopFlowTraces(
 		for _, n := range nodes {
 			byID[n.ID] = n
 		}
+		var violated bool
 		for _, n := range nodes {
 			if isNoopViolatingNode(n, anchor, byID) {
-				out = append(out, Mismatch{
-					Kind:    "scenario-mismatch",
-					BC:      n.BC,
-					Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
-					Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
-				})
+				if firstViolation == nil {
+					firstViolation = &Mismatch{
+						Kind:    "scenario-mismatch",
+						BC:      n.BC,
+						Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+						Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
+					}
+				}
+				violated = true
 				break
 			}
 		}
+		if !violated {
+			cleanCount++
+		}
 	}
-	return out
+	if hasSucceededSibling && cleanCount >= declaredNoop {
+		return nil
+	}
+	if firstViolation != nil {
+		return []Mismatch{*firstViolation}
+	}
+	if cleanCount < declaredNoop {
+		return []Mismatch{{
+			Kind:    "scenario-mismatch",
+			BC:      fl.Context,
+			Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+			Detail:  fmt.Sprintf("expected %d clean noop trace(s), found %d", declaredNoop, cleanCount),
+		}}
+	}
+	return nil
 }
 
 func isNoopViolatingNode(n *choreo.Node, anchorID string, byID map[string]*choreo.Node) bool {

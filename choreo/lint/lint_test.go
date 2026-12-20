@@ -941,3 +941,101 @@ scenario "root-check" {
 		})
 	}
 }
+
+func TestAnalyze_RedundantReactionProjectionCHOREO104(t *testing.T) {
+	t.Parallel()
+
+	t.Run("redundant_projects_only", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"redundant.choreo": `
+context treasury {
+  projection ExpenseBoard {
+    on ExpenseSubmitted
+  }
+  event ExpenseSubmitted v1
+  command SubmitExpense public {
+    emits ExpenseSubmitted
+  }
+  on ExpenseSubmitted {
+    projects ExpenseBoard
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var count int
+		for _, d := range diags {
+			if d.Code == "CHOREO104" {
+				count++
+				if d.Severity != spec.SeverityWarning || !strings.Contains(d.Message, "redundantly projects") {
+					t.Fatalf("unexpected CHOREO104 diagnostic: %+v", d)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected 1 CHOREO104 warning, got %d: %+v", count, diags)
+		}
+	})
+
+	t.Run("redundant_projects_with_publishes_reports_both", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"both.choreo": `
+context treasury {
+  contract treasury.integration.expense_submitted.v1
+  projection ExpenseBoard {
+    on ExpenseSubmitted
+  }
+  event ExpenseSubmitted v1
+  command SubmitExpense public {
+    emits ExpenseSubmitted
+  }
+  on ExpenseSubmitted {
+    projects ExpenseBoard
+    publishes treasury.integration.expense_submitted.v1
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var sawMixed, sawRedundant bool
+		for _, d := range diags {
+			if d.Code == "CHOREO104" && d.Severity == spec.SeverityWarning {
+				if strings.Contains(d.Message, "mixes read-model projections") {
+					sawMixed = true
+				}
+				if strings.Contains(d.Message, "redundantly projects") {
+					sawRedundant = true
+				}
+			}
+		}
+		if !sawMixed || !sawRedundant {
+			t.Fatalf("expected both mixed and redundant CHOREO104 warnings, got %+v", diags)
+		}
+	})
+
+	t.Run("distinct_event_subscription_is_clean", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"clean.choreo": `
+context treasury {
+  projection ExpenseBoard {
+    on ExpenseApproved
+  }
+  event ExpenseSubmitted v1
+  event ExpenseApproved v1
+  command SubmitExpense public {
+    emits ExpenseSubmitted, ExpenseApproved
+  }
+  on ExpenseSubmitted {
+    projects ExpenseBoard
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(ws, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected clean lint when events differ, got %+v", diags)
+		}
+	})
+}

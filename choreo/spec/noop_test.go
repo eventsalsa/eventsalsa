@@ -251,3 +251,164 @@ scenario "" {
 		t.Fatalf("declared scenario \"\" without targets must emit only command node, got %+v", snapEmpty.Nodes)
 	}
 }
+
+func TestNoop_SiblingSucceededAndNoopInSameScenario(t *testing.T) {
+	t.Parallel()
+
+	src := `actor Clerk
+external Webhook
+
+context loans {
+  event CopyReturned v1
+
+  command ReturnCopy public by Clerk {
+    emits CopyReturned
+  }
+
+  command HandleWebhook public from Webhook via "Webhook Inbound ACL" {
+    emits CopyReturned
+  }
+}
+
+scenario "duplicate-return-noop" {
+  flow loans.ReturnCopy by Clerk -> succeeded {
+    reaches loans.CopyReturned
+  }
+  flow loans.ReturnCopy by Clerk -> noop
+}
+
+scenario "duplicate-webhook-noop" {
+  flow loans.HandleWebhook from Webhook -> succeeded {
+    reaches loans.CopyReturned
+  }
+  flow loans.HandleWebhook from Webhook -> noop
+}
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sibling.choreo"), []byte(src), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	ws, diags, err := spec.LoadPath(dir)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("LoadPath: err=%v diags=%+v", err, diags)
+	}
+
+	// Verify spec.CompileSnapshot passes against itself when succeeded and noop share a scenario.
+	compiled, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+	selfReport, err := spec.Verify(ws, compiled, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify(compiled): %v", err)
+	}
+	if !selfReport.OK {
+		t.Fatalf("expected spec.Verify to pass on compiled sibling noop snapshot, got %+v", selfReport.Mismatches)
+	}
+
+	// Live snapshot with 1 succeeded + 1 noop for both actor command and external webhook passes.
+	livePass := []choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "in1", ParentID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "w1", ParentID: "in1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "we1", ParentID: "w1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "in2", ParentID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "w2", ParentID: "in2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+	}
+	passSnap, err := choreo.Canonicalize(livePass)
+	if err != nil {
+		t.Fatalf("Canonicalize livePass: %v", err)
+	}
+	passReport, err := spec.Verify(ws, passSnap, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify(livePass): %v", err)
+	}
+	if !passReport.OK {
+		t.Fatalf("expected live sibling succeeded+noop to pass, got %+v", passReport.Mismatches)
+	}
+
+	// 1 succeeded + 0 noop fails.
+	missingNoopSnap, err := choreo.Canonicalize(livePass[:2])
+	if err != nil {
+		t.Fatalf("Canonicalize missingNoop: %v", err)
+	}
+	missingNoopRep, err := spec.Verify(ws, missingNoopSnap, spec.VerifyConfig{AllowUnexercised: true})
+	if err != nil {
+		t.Fatalf("Verify(missingNoop): %v", err)
+	}
+	if missingNoopRep.OK {
+		t.Fatal("expected Verify to fail when 1 succeeded + 0 noop traces exist")
+	}
+
+	// 2 noop declared + only 1 clean noop + 1 violating fails.
+	twoNoopSrc := `actor Clerk
+context loans {
+  event CopyReturned v1
+  command ReturnCopy public by Clerk { emits CopyReturned }
+}
+scenario "two-noop" {
+  flow loans.ReturnCopy by Clerk -> noop
+  flow loans.ReturnCopy by Clerk -> noop
+}
+`
+	twoNoopDir := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(twoNoopDir, "two_noop.choreo"), []byte(twoNoopSrc), 0o600); wErr != nil {
+		t.Fatalf("write two_noop spec: %v", wErr)
+	}
+	twoNoopWS, twoNoopDiags, err := spec.LoadPath(twoNoopDir)
+	if err != nil || len(twoNoopDiags) > 0 {
+		t.Fatalf("LoadPath two_noop: err=%v diags=%+v", err, twoNoopDiags)
+	}
+	twoNoopSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "n1", TraceID: "t1", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "n2", TraceID: "t2", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "n2", TraceID: "t2", FlowKey: "two-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize twoNoop: %v", err)
+	}
+	twoNoopRep, err := spec.Verify(twoNoopWS, twoNoopSnap, spec.VerifyConfig{AllowUnexercised: true})
+	if err != nil {
+		t.Fatalf("Verify(twoNoop): %v", err)
+	}
+	if twoNoopRep.OK {
+		t.Fatal("expected Verify to fail when 2 noop declared but only 1 clean noop + 1 violating exist")
+	}
+
+	// 1 noop alone with event fails.
+	oneNoopSrc := `actor Clerk
+context loans {
+  event CopyReturned v1
+  command ReturnCopy public by Clerk { emits CopyReturned }
+}
+scenario "one-noop" {
+  flow loans.ReturnCopy by Clerk -> noop
+}
+`
+	oneNoopDir := t.TempDir()
+	if wErr := os.WriteFile(filepath.Join(oneNoopDir, "one_noop.choreo"), []byte(oneNoopSrc), 0o600); wErr != nil {
+		t.Fatalf("write one_noop spec: %v", wErr)
+	}
+	oneNoopWS, oneNoopDiags, err := spec.LoadPath(oneNoopDir)
+	if err != nil || len(oneNoopDiags) > 0 {
+		t.Fatalf("LoadPath one_noop: err=%v diags=%+v", err, oneNoopDiags)
+	}
+	oneNoopSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "n1", TraceID: "t1", FlowKey: "one-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "n1", TraceID: "t1", FlowKey: "one-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize oneNoop: %v", err)
+	}
+	oneNoopRep, err := spec.Verify(oneNoopWS, oneNoopSnap, spec.VerifyConfig{AllowUnexercised: true})
+	if err != nil {
+		t.Fatalf("Verify(oneNoop): %v", err)
+	}
+	if oneNoopRep.OK {
+		t.Fatal("expected Verify to fail when 1 noop alone emits an event")
+	}
+}
