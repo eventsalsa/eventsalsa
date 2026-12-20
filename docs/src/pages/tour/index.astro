@@ -1,0 +1,728 @@
+---
+import { Image } from 'astro:assets';
+import choreoDiffDark from '../../assets/diagrams/choreo-diff-preview.png';
+import choreoDiffLight from '../../assets/diagrams/choreo-diff-preview-light.png';
+import BrandMark from '../../components/BrandMark.astro';
+import SiteLayout from '../../layouts/SiteLayout.astro';
+import '../../styles/tour.css';
+
+const baseUrl = import.meta.env.BASE_URL;
+const docsHref = `${baseUrl}documentation/`;
+const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff'];
+---
+
+<SiteLayout
+	title="Take a Tour | eventsalsa"
+	description="A calm, visual 6-step walkthrough of how eventsalsa.dev turns a single spec into code, verified tests, and visual PR diffs."
+>
+	<div class="tour" id="tour-root">
+		<header class="tour-top">
+			<a class="tour-logo" href={baseUrl} aria-label="eventsalsa home"><BrandMark /></a>
+
+			<div class="tour-dots" role="tablist" aria-label="Tour steps" id="tour-dots">
+				{stepNames.map((name, i) => (
+					<button
+						type="button"
+						role="tab"
+						class="tour-dot"
+						data-step-btn={i}
+						aria-label={`Step ${i + 1}: ${name}`}
+						aria-selected={i === 0 ? 'true' : 'false'}
+						tabindex={i === 0 ? 0 : -1}
+					/>
+				))}
+			</div>
+
+			<div class="tour-top-right">
+				<button class="tour-icon-btn" data-theme-toggle type="button">
+					<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
+				</button>
+				<a class="tour-icon-btn" href={baseUrl} aria-label="Exit tour" title="Exit tour (Esc)">
+					<span class="material-symbols-outlined" aria-hidden="true">close</span>
+				</a>
+			</div>
+		</header>
+
+		<main class="tour-stage" id="tour-stage" aria-live="polite">
+			<!-- Slide 1: Install -->
+			<section class="tour-slide" data-slide="0" role="tabpanel" aria-label="Step 1: Install">
+				<div class="tour-heading">
+					<h1>Start in one command</h1>
+					<p>Install the architecture rules and skills your coding agent follows.</p>
+				</div>
+
+				<div class="t-terminal">
+					<div class="t-term-bar">
+						<div class="t-term-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+						<span class="t-copy-wrap">
+							<button
+								type="button"
+								class="t-copy-btn"
+								command="--copy"
+								commandfor="t-init-cmd"
+								aria-label="Copy eventsalsa init command"
+							>
+								<span class="material-symbols-outlined t-ic-idle" style="font-size: 0.95rem;" aria-hidden="true">content_copy</span>
+								<span class="material-symbols-outlined t-ic-ok" style="font-size: 0.95rem;" aria-hidden="true">check</span>
+								<span>Copy</span>
+							</button>
+							<span class="t-copy-tip" role="status"></span>
+						</span>
+					</div>
+					<div class="t-term-body">
+						<div class="t-term-cmd">
+							<span class="t-term-prompt">$</span>
+							<code id="t-init-cmd">eventsalsa init -packs recommended -addons storming,pr-workflows</code>
+						</div>
+						<div class="t-term-out">
+							<span><span class="t-term-check">✓</span><strong>AGENTS.md</strong> — clean architecture rules</span>
+							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons</span>
+						</div>
+					</div>
+				</div>
+
+				<div class="t-seg" role="group" aria-label="Install preset">
+					<button type="button" data-init-preset="full" aria-pressed="true">With PR &amp; Storming</button>
+					<button type="button" data-init-preset="minimal" aria-pressed="false">Minimal</button>
+				</div>
+			</section>
+
+			<!-- Slide 2: Prompt -->
+			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: Ask your agent" hidden>
+				<div class="tour-heading">
+					<h2>Just describe the feature</h2>
+					<p>No DSL needed. Your agent plans the flow before writing code.</p>
+				</div>
+
+				<div class="t-chat is-playing" id="t-chat">
+					<div class="t-msg t-msg--user">
+						<span class="t-msg-who">You</span>
+						<div class="t-msg-bubble">
+							Build an order flow: place an order, charge payment, then fulfill.
+						</div>
+					</div>
+
+					<div class="t-msg t-msg--agent">
+						<span class="t-msg-who">Agent</span>
+						<div class="t-msg-bubble">
+							Got it. I'll draft the flow and business rules first—no code yet.
+							<div class="t-chat-stickies" aria-hidden="true">
+								<span class="t-mini-sticky" style="background: var(--s-actor);">Customer</span>
+								<span class="t-mini-arrow">→</span>
+								<span class="t-mini-sticky" style="background: var(--s-cmd);">Place Order</span>
+								<span class="t-mini-arrow">→</span>
+								<span class="t-mini-sticky" style="background: var(--s-event);">Order Placed</span>
+								<span class="t-mini-arrow">→</span>
+								<span class="t-mini-sticky" style="background: var(--s-policy);">Fulfillment</span>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<button type="button" class="t-link-btn" id="t-chat-replay">
+					<span class="material-symbols-outlined" aria-hidden="true">replay</span>
+					<span>Replay</span>
+				</button>
+			</section>
+
+			<!-- Slide 3: Compose the spec -->
+			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Compose the spec" hidden>
+				<div class="tour-heading">
+					<h2>Shape the spec together</h2>
+					<p>Click a sticky note to see the simple rule it maps to.</p>
+				</div>
+
+				<div class="t-spec-pair">
+					<div class="t-sticky-col" role="group" aria-label="Order flow sticky notes">
+						<button type="button" class="t-sticky-btn is-active" style="background: var(--s-actor);" data-hl="actor">Customer</button>
+						<span class="t-sticky-connector" aria-hidden="true">↓</span>
+						<button type="button" class="t-sticky-btn" style="background: var(--s-cmd);" data-hl="cmd">Place Order</button>
+						<span class="t-sticky-connector" aria-hidden="true">↓</span>
+						<button type="button" class="t-sticky-btn" style="background: var(--s-event);" data-hl="event">Order Placed</button>
+						<span class="t-sticky-connector" aria-hidden="true">↓</span>
+						<button type="button" class="t-sticky-btn" style="background: var(--s-policy);" data-hl="policy">Fulfillment Policy</button>
+					</div>
+
+					<div class="t-code-card">
+						<div class="t-code-tabs" role="tablist" aria-label="Spec files">
+							<button type="button" role="tab" data-sfile="choreo" aria-selected="true">ordering.choreo</button>
+							<button type="button" role="tab" data-sfile="domain" aria-selected="false">domain.md</button>
+						</div>
+
+						<div class="t-code-lines" id="t-sfile-choreo">
+							<div class="t-line is-lit" data-line="actor">actor Customer</div>
+							<div class="t-line">&nbsp;</div>
+							<div class="t-line" data-line="cmd">command PlaceOrder public by Customer {'{'}</div>
+							<div class="t-line" data-line="cmd">  emits OrderPlaced</div>
+							<div class="t-line" data-line="cmd">{'}'}</div>
+							<div class="t-line">&nbsp;</div>
+							<div class="t-line" data-line="event">event OrderPlaced v1 frozen</div>
+							<div class="t-line">&nbsp;</div>
+							<div class="t-line" data-line="policy">policy FulfillmentPolicy {'{'}</div>
+							<div class="t-line" data-line="policy">  on OrderConfirmed {'{'} dispatches RequestFulfillment {'}'}</div>
+							<div class="t-line" data-line="policy">{'}'}</div>
+						</div>
+
+						<div class="t-code-lines" id="t-sfile-domain" hidden>
+							<div class="t-line">1. Empty orders are rejected.</div>
+							<div class="t-line">2. Customer or SupportAgent may place an order.</div>
+							<div class="t-line">3. Payment must succeed before confirmation.</div>
+							<div class="t-line">4. Confirmed orders trigger fulfillment.</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 4: Workflow -->
+			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Three-step workflow" hidden>
+				<div class="tour-heading">
+					<h2>Run the three-step workflow</h2>
+					<p>Every change moves through three calm, gated stages.</p>
+				</div>
+
+				<div class="t-flow3">
+					<svg
+						viewBox="0 0 760 190"
+						class="t-flow3-svg"
+						role="img"
+						aria-label="Three-step workflow: Spec, Build, and Verify, with failure looping back to Build"
+					>
+						<title>Spec, Build, Verify workflow</title>
+						<defs>
+							<marker id="f3-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-subtle)" />
+							</marker>
+							<marker id="f3-arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-err)" />
+							</marker>
+						</defs>
+
+						<line x1="226" y1="68" x2="278" y2="68" stroke="var(--t-subtle)" stroke-width="1.8" marker-end="url(#f3-arr)" />
+						<line x1="482" y1="68" x2="534" y2="68" stroke="var(--t-subtle)" stroke-width="1.8" marker-end="url(#f3-arr)" />
+
+						<path
+							id="t-wf-loop"
+							d="M 634 114 L 634 156 L 380 156 L 380 116"
+							fill="none"
+							stroke="var(--t-err)"
+							stroke-width="1.8"
+							stroke-dasharray="5 5"
+							opacity="0"
+							marker-end="url(#f3-arr-err)"
+						/>
+						<text
+							id="t-wf-loop-txt"
+							x="507"
+							y="147"
+							text-anchor="middle"
+							font-family="Inter, sans-serif"
+							font-size="12"
+							font-weight="600"
+							fill="var(--t-err)"
+							opacity="0"
+						>
+							Fix &amp; re-verify
+						</text>
+
+						<g class="t-wf-node is-done" data-wf="1">
+							<rect x="26" y="24" width="200" height="88" rx="16" />
+							<text x="126" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">1. Spec</text>
+							<text x="126" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Freeze flow &amp; rules</text>
+						</g>
+
+						<g class="t-wf-node is-active" data-wf="2">
+							<rect x="280" y="24" width="200" height="88" rx="16" />
+							<text x="380" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">2. Build</text>
+							<text x="380" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Go code &amp; tests</text>
+						</g>
+
+						<g class="t-wf-node" data-wf="3">
+							<rect x="534" y="24" width="200" height="88" rx="16" />
+							<text x="634" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">3. Verify</text>
+							<text x="634" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Independent oracle</text>
+						</g>
+					</svg>
+					<p class="t-flow3-caption" id="t-wf-caption">Spec locked — Builder implements code and tests.</p>
+				</div>
+
+				<div class="t-controls">
+					<div class="t-seg" role="group" aria-label="Workflow outcome">
+						<button type="button" data-wf-mode="pass" aria-pressed="true">Play happy path</button>
+						<button type="button" data-wf-mode="fail" aria-pressed="false">Show failure loop</button>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 5: One spec, two jobs (centerpiece animated diagram) -->
+			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: One spec, two jobs" hidden>
+				<div class="tour-heading">
+					<h2>One spec, two jobs</h2>
+					<p>It guides development—and checks your real integration test output.</p>
+				</div>
+
+				<div class="t-dual-wrap">
+					<svg
+						viewBox="0 0 860 300"
+						class="t-dual-svg"
+						id="t-dual-svg"
+						role="img"
+						aria-label="Diagram showing order.choreo feeding both development (Go code and running app) and verification against integration test trace output, meeting at choreo verify"
+					>
+						<title>One spec drives development and integration test verification</title>
+						<defs>
+							<marker id="dl-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-subtle)" />
+							</marker>
+							<marker id="dl-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-ok)" />
+							</marker>
+							<marker id="dl-arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-err)" />
+							</marker>
+						</defs>
+
+						<!-- Subtle lane labels -->
+						<text x="430" y="28" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="var(--t-muted)">Builds the app</text>
+						<text x="430" y="284" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="var(--t-muted)">Checks integration tests</text>
+
+						<!-- Static clean paths -->
+						<path id="dl-path-dev" d="M 164 134 C 210 134, 210 74, 260 74 L 450 74" fill="none" stroke="var(--t-border-strong)" stroke-width="2" />
+						<path id="dl-path-expect" d="M 164 150 L 672 150" fill="none" stroke="var(--t-ok)" stroke-width="2" marker-end="url(#dl-arr-ok)" />
+						<path id="dl-path-run" d="M 524 102 C 524 188, 339 164, 339 196" fill="none" stroke="var(--t-border-strong)" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#dl-arr)" />
+						<path id="dl-path-trace" d="M 416 226 L 598 226 C 640 226, 636 168, 672 168" fill="none" stroke="var(--t-border-strong)" stroke-width="2" marker-end="url(#dl-arr)" />
+
+						<!-- Calm traveling beads (no laser dashes!) -->
+						<circle r="5" fill="var(--t-accent)" class="t-dual-dot">
+							<animateMotion dur="3.4s" repeatCount="indefinite" path="M 164 134 C 210 134, 210 74, 260 74 L 450 74" />
+						</circle>
+						<circle r="5" fill="var(--t-ok)" id="dl-bead-expect" class="t-dual-dot">
+							<animateMotion dur="3.4s" repeatCount="indefinite" path="M 164 150 L 672 150" />
+						</circle>
+						<circle r="5" fill="var(--t-accent)" class="t-dual-dot">
+							<animateMotion dur="3.4s" begin="1.1s" repeatCount="indefinite" path="M 416 226 L 598 226 C 640 226, 636 168, 672 168" />
+						</circle>
+
+						<!-- Left: Spec sticky -->
+						<g transform="translate(24, 108)">
+							<rect width="140" height="84" rx="10" fill="var(--s-actor)" />
+							<text x="70" y="38" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="14.5" fill="var(--s-ink)">order.choreo</text>
+							<text x="70" y="59" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="#423b16">Locked spec</text>
+						</g>
+
+						<!-- Top: Dev nodes -->
+						<g transform="translate(262, 46)">
+							<rect width="154" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
+							<text x="77" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Go code &amp; tests</text>
+						</g>
+
+						<g transform="translate(450, 46)">
+							<rect width="148" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
+							<text x="74" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Running app</text>
+						</g>
+
+						<!-- Middle label pill -->
+						<g transform="translate(362, 136)">
+							<rect width="138" height="28" rx="14" fill="var(--t-bg)" stroke="var(--t-border)" />
+							<text x="69" y="18" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="var(--t-muted)">expected flow</text>
+						</g>
+
+						<!-- Bottom: Integration test trace -->
+						<g transform="translate(262, 198)">
+							<rect width="154" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
+							<text x="77" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Integration tests</text>
+						</g>
+
+						<g transform="translate(450, 198)">
+							<rect width="148" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
+							<text x="74" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Real flow trace</text>
+						</g>
+
+						<!-- Right: Match / Verify -->
+						<g transform="translate(674, 108)">
+							<rect id="dl-verdict-box" width="162" height="84" rx="16" fill="var(--t-ok-soft)" stroke="var(--t-ok)" stroke-width="2" />
+							<text id="dl-verdict-title" x="81" y="39" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="17" fill="var(--t-ok)">Matches ✓</text>
+							<text id="dl-verdict-sub" x="81" y="61" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="var(--t-muted)">Spec = actual trace</text>
+						</g>
+					</svg>
+				</div>
+
+				<div class="t-controls">
+					<div class="t-seg" role="group" aria-label="Compare outcome">
+						<button type="button" data-dl-mode="ok" aria-pressed="true">Matches</button>
+						<button type="button" data-dl-mode="drift" aria-pressed="false">Drift caught</button>
+					</div>
+					<button type="button" class="t-link-btn" id="t-dl-pause" aria-label="Pause diagram animation">
+						<span class="material-symbols-outlined" id="t-dl-pause-ic" aria-hidden="true">pause</span>
+						<span id="t-dl-pause-lbl">Pause</span>
+					</button>
+				</div>
+			</section>
+
+			<!-- Slide 6: PR Diff -->
+			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: PR Diff" hidden>
+				<div class="tour-heading">
+					<h2>Review PRs at a glance</h2>
+					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
+				</div>
+
+				<div class="t-pr-frame">
+					<div class="t-pr-head">
+						<span class="t-pr-title">Add fulfillment &amp; SupportAgent</span>
+						<div class="t-pr-stat" aria-label="Diff summary">
+							<span class="is-add">+6 added</span>
+							<span class="is-mod">~1 changed</span>
+							<span class="is-del">-0 removed</span>
+						</div>
+					</div>
+
+					<div id="t-pr-graph">
+						<div class="diagram-dark">
+							<Image class="t-pr-img" src={choreoDiffDark} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in dark mode" />
+						</div>
+						<div class="diagram-light">
+							<Image class="t-pr-img" src={choreoDiffLight} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in light mode" />
+						</div>
+					</div>
+
+					<div class="t-code-lines" id="t-pr-spec" hidden>
+						<div class="t-line t-line--add">+ actor SupportAgent</div>
+						<div class="t-line t-line--del">- command PlaceOrder public by Customer {'{'}</div>
+						<div class="t-line t-line--add">+ command PlaceOrder public by Customer, SupportAgent {'{'}</div>
+						<div class="t-line t-line--add">+ event FulfillmentRequested v1 frozen</div>
+						<div class="t-line t-line--add">+ policy FulfillmentPolicy {'{'} on OrderConfirmed {'{'} dispatches RequestFulfillment {'}'} {'}'}</div>
+					</div>
+				</div>
+
+				<div class="t-controls">
+					<div class="t-seg" role="group" aria-label="PR diff view">
+						<button type="button" data-pr-mode="graph" aria-pressed="true">Graph diff</button>
+						<button type="button" data-pr-mode="spec" aria-pressed="false">Spec diff</button>
+					</div>
+				</div>
+				<p class="t-pr-note">Generated in CI as untracked artifacts—your Git history stays clean.</p>
+			</section>
+		</main>
+
+		<footer class="tour-bottom">
+			<div class="tour-bottom-left">
+				<button type="button" class="t-nav-btn t-nav-btn--ghost" id="t-prev" aria-hidden="true">
+					<span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+					<span>Back</span>
+				</button>
+			</div>
+
+			<span class="tour-bottom-center" id="t-counter">1 of 6</span>
+
+			<div class="tour-bottom-right">
+				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
+					<span id="t-next-lbl">Next</span>
+					<span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
+				</button>
+			</div>
+		</footer>
+	</div>
+</SiteLayout>
+
+<script>
+	const root = document.getElementById('tour-root');
+	if (root) {
+		const slides = Array.from(root.querySelectorAll<HTMLElement>('[data-slide]'));
+		const dots = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-step-btn]'));
+		const prevBtn = document.getElementById('t-prev') as HTMLButtonElement | null;
+		const nextBtn = document.getElementById('t-next') as HTMLButtonElement | null;
+		const nextLbl = document.getElementById('t-next-lbl');
+		const counter = document.getElementById('t-counter');
+		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const hashes = ['install', 'ask', 'spec', 'workflow', 'dual-loop', 'pr-diff'];
+		let current = 0;
+
+		const go = (next: number, opts: { instant?: boolean; focusDot?: boolean } = {}) => {
+			const clamped = Math.max(0, Math.min(slides.length - 1, next));
+			if (clamped === current && !opts.instant) return;
+			const dir = clamped >= current ? 'next' : 'prev';
+			current = clamped;
+
+			slides.forEach((s, i) => {
+				s.classList.remove('is-enter-next', 'is-enter-prev');
+				if (i === clamped) {
+					s.hidden = false;
+					if (!opts.instant) s.classList.add(dir === 'next' ? 'is-enter-next' : 'is-enter-prev');
+				} else {
+					s.hidden = true;
+				}
+			});
+			dots.forEach((d, i) => {
+				d.setAttribute('aria-selected', i === clamped ? 'true' : 'false');
+				d.classList.toggle('is-done', i < clamped);
+				d.tabIndex = i === clamped ? 0 : -1;
+				if (i === clamped && opts.focusDot) d.focus();
+			});
+			if (prevBtn) prevBtn.setAttribute('aria-hidden', clamped === 0 ? 'true' : 'false');
+			if (nextLbl) nextLbl.textContent = clamped === slides.length - 1 ? 'Open docs' : 'Next';
+			if (counter) counter.textContent = `${clamped + 1} of ${slides.length}`;
+			try {
+				history.replaceState(null, '', `#${hashes[clamped]}`);
+			} catch {
+				// Ignore restricted history contexts.
+			}
+			if (clamped === 1) replayChat();
+			if (clamped === 3) runWorkflow('pass');
+		};
+
+		// Restore hash
+		const syncHash = () => {
+			const idx = hashes.indexOf(window.location.hash.replace(/^#/, ''));
+			if (idx >= 0) go(idx, { instant: true });
+		};
+		syncHash();
+		window.addEventListener('hashchange', syncHash);
+
+		dots.forEach((d, i) => d.addEventListener('click', () => go(i)));
+		prevBtn?.addEventListener('click', () => go(current - 1));
+		nextBtn?.addEventListener('click', () => {
+			if (current === slides.length - 1) {
+				window.location.href = nextBtn.dataset.docsHref || '/documentation/';
+				return;
+			}
+			go(current + 1);
+		});
+
+		document.addEventListener('keydown', (e) => {
+			if (e.altKey || e.ctrlKey || e.metaKey) return;
+			const t = e.target as HTMLElement | null;
+			if (t?.closest('input, textarea, select')) return;
+			if (e.key === 'ArrowRight' && current < slides.length - 1) go(current + 1);
+			else if (e.key === 'ArrowLeft' && current > 0) go(current - 1);
+			else if (e.key === 'Escape') window.location.href = import.meta.env.BASE_URL;
+		});
+
+		// Touch swipe
+		let touchStartX = 0;
+		const stage = document.getElementById('tour-stage');
+		stage?.addEventListener('touchstart', (e) => {
+			touchStartX = e.changedTouches[0]?.clientX ?? 0;
+		}, { passive: true });
+		stage?.addEventListener('touchend', (e) => {
+			const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX;
+			if (Math.abs(dx) < 55) return;
+			if (dx < 0 && current < slides.length - 1) go(current + 1);
+			else if (dx > 0 && current > 0) go(current - 1);
+		}, { passive: true });
+
+		// Copy button (Invoker Commands + fallback + live status)
+		const copyTimers = new WeakMap<Element, number>();
+		let lastMsg = '';
+		const legacyCopy = (text: string) => {
+			const prev = document.activeElement as HTMLElement | null;
+			const el = Object.assign(document.createElement('textarea'), { value: text });
+			el.setAttribute('readonly', '');
+			el.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+			document.body.append(el);
+			el.select();
+			try { return document.execCommand('copy'); } finally { el.remove(); prev?.focus({ preventScroll: true }); }
+		};
+		const reportCopy = (btn: HTMLButtonElement, ok: boolean) => {
+			const tip = btn.nextElementSibling;
+			if (!tip) return;
+			const prev = copyTimers.get(btn);
+			if (prev) clearTimeout(prev);
+			btn.removeAttribute('data-copied');
+			btn.removeAttribute('data-failed');
+			let msg = ok ? 'Copied' : 'Copy failed';
+			if (msg === lastMsg) msg += '\u00A0';
+			lastMsg = msg;
+			tip.textContent = '';
+			void btn.offsetWidth;
+			btn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+			requestAnimationFrame(() => { tip.textContent = msg; });
+			copyTimers.set(btn, window.setTimeout(() => {
+				btn.removeAttribute('data-copied');
+				btn.removeAttribute('data-failed');
+				tip.textContent = '';
+			}, 1800));
+		};
+		const doCopy = async (btn: HTMLButtonElement, target: HTMLElement) => {
+			const txt = target.innerText.trim();
+			if (!txt) return;
+			try {
+				await navigator.clipboard.writeText(txt);
+				reportCopy(btn, true);
+			} catch {
+				reportCopy(btn, legacyCopy(txt));
+			}
+		};
+		if ('CommandEvent' in window) {
+			document.addEventListener('command', (ev: Event) => {
+				const ce = ev as Event & { command?: string; source?: Element | null; target?: EventTarget | null };
+				if (ce.command === '--copy' && ce.source instanceof HTMLButtonElement && ce.target instanceof HTMLElement) {
+					void doCopy(ce.source, ce.target);
+				}
+			}, true);
+		} else {
+			document.addEventListener('click', (ev) => {
+				const btn = (ev.target as Element | null)?.closest('button[command="--copy"]');
+				if (!(btn instanceof HTMLButtonElement)) return;
+				const target = document.getElementById(btn.getAttribute('commandfor') || '');
+				if (target) void doCopy(btn, target);
+			});
+		}
+
+		// Slide 1: Install preset toggle
+		const initCmd = document.getElementById('t-init-cmd');
+		const initSkills = document.getElementById('t-init-skills');
+		const initPresets = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-init-preset]'));
+		initPresets.forEach((b) => {
+			b.addEventListener('click', () => {
+				const full = b.dataset.initPreset === 'full';
+				initPresets.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+				if (initCmd) {
+					initCmd.textContent = full
+						? 'eventsalsa init -packs recommended -addons storming,pr-workflows'
+						: 'eventsalsa init';
+				}
+				if (initSkills) {
+					initSkills.innerHTML = full
+						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons'
+						: '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core skills';
+				}
+			});
+		});
+
+		// Slide 2: Chat replay
+		const chatEl = document.getElementById('t-chat');
+		function replayChat() {
+			if (!chatEl || reducedMotion.matches) return;
+			chatEl.classList.remove('is-playing');
+			void chatEl.offsetWidth;
+			chatEl.classList.add('is-playing');
+		}
+		document.getElementById('t-chat-replay')?.addEventListener('click', replayChat);
+
+		// Slide 3: Sticky <-> spec highlight + file tabs
+		const stickyBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-hl]'));
+		const specLines = Array.from(root.querySelectorAll<HTMLElement>('#t-sfile-choreo .t-line'));
+		const sfileBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-sfile]'));
+		const sfileChoreo = document.getElementById('t-sfile-choreo');
+		const sfileDomain = document.getElementById('t-sfile-domain');
+
+		const setSpecTab = (which: 'choreo' | 'domain') => {
+			sfileBtns.forEach((b) => b.setAttribute('aria-selected', b.dataset.sfile === which ? 'true' : 'false'));
+			if (sfileChoreo) sfileChoreo.hidden = which !== 'choreo';
+			if (sfileDomain) sfileDomain.hidden = which !== 'domain';
+		};
+		sfileBtns.forEach((b) => b.addEventListener('click', () => setSpecTab(b.dataset.sfile as 'choreo' | 'domain')));
+
+		stickyBtns.forEach((btn) => {
+			const key = btn.dataset.hl;
+			const activate = () => {
+				setSpecTab('choreo');
+				stickyBtns.forEach((x) => x.classList.toggle('is-active', x === btn));
+				specLines.forEach((l) => l.classList.toggle('is-lit', l.dataset.line === key));
+			};
+			btn.addEventListener('click', activate);
+			btn.addEventListener('mouseenter', activate);
+		});
+
+		// Slide 4: 3-step workflow playback
+		const wfBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-wf-mode]'));
+		const wfNodes = Array.from(root.querySelectorAll<SVGGElement>('[data-wf]'));
+		const wfCap = document.getElementById('t-wf-caption');
+		const wfLoop = document.getElementById('t-wf-loop');
+		const wfLoopTxt = document.getElementById('t-wf-loop-txt');
+		let wfTimers: number[] = [];
+
+		function setWf(n: number, cls: 'idle' | 'active' | 'done' | 'fail') {
+			const el = wfNodes.find((x) => Number(x.dataset.wf) === n);
+			if (!el) return;
+			el.classList.remove('is-active', 'is-done', 'is-fail');
+			if (cls !== 'idle') el.classList.add(`is-${cls}`);
+		}
+
+		function runWorkflow(mode: 'pass' | 'fail') {
+			wfTimers.forEach((t) => clearTimeout(t));
+			wfTimers = [];
+			wfBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.wfMode === mode ? 'true' : 'false'));
+			wfLoop?.setAttribute('opacity', '0');
+			wfLoopTxt?.setAttribute('opacity', '0');
+			[1, 2, 3].forEach((n) => setWf(n, 'idle'));
+
+			const steps: Array<[number, () => void]> = mode === 'fail'
+				? [
+						[0, () => { setWf(1, 'done'); setWf(2, 'done'); setWf(3, 'fail'); wfLoop?.setAttribute('opacity', '1'); wfLoopTxt?.setAttribute('opacity', '1'); if (wfCap) wfCap.textContent = 'Missing step caught — loops back to Build.'; }],
+						[1300, () => { setWf(3, 'idle'); setWf(2, 'active'); if (wfCap) wfCap.textContent = 'Agent fixes the gap and re-runs tests.'; }],
+						[2400, () => { setWf(2, 'done'); setWf(3, 'done'); wfLoop?.setAttribute('opacity', '0'); wfLoopTxt?.setAttribute('opacity', '0'); if (wfCap) wfCap.textContent = 'Verified — ready to open a PR.'; }],
+					]
+				: [
+						[0, () => { setWf(1, 'active'); if (wfCap) wfCap.textContent = 'Flow and rules locked before writing code.'; }],
+						[700, () => { setWf(1, 'done'); setWf(2, 'active'); if (wfCap) wfCap.textContent = 'Agent builds Go code, contracts, and tests.'; }],
+						[1500, () => { setWf(2, 'done'); setWf(3, 'done'); if (wfCap) wfCap.textContent = 'Verified independently against the spec.'; }],
+					];
+
+			if (reducedMotion.matches) {
+				steps[steps.length - 1][1]();
+				return;
+			}
+			steps.forEach(([ms, fn]) => wfTimers.push(window.setTimeout(fn, ms)));
+		}
+
+		wfBtns.forEach((b) => b.addEventListener('click', () => runWorkflow(b.dataset.wfMode as 'pass' | 'fail')));
+
+		// Slide 5: Dual Loop toggle + pause
+		const dlSvg = document.getElementById('t-dual-svg');
+		const dlPauseBtn = document.getElementById('t-dl-pause');
+		const dlPauseIc = document.getElementById('t-dl-pause-ic');
+		const dlPauseLbl = document.getElementById('t-dl-pause-lbl');
+		let dlPaused = reducedMotion.matches;
+
+		const syncDlPause = () => {
+			dlSvg?.classList.toggle('is-paused', dlPaused);
+			if (dlPauseBtn) dlPauseBtn.setAttribute('aria-label', dlPaused ? 'Play diagram animation' : 'Pause diagram animation');
+			if (dlPauseIc) dlPauseIc.textContent = dlPaused ? 'play_arrow' : 'pause';
+			if (dlPauseLbl) dlPauseLbl.textContent = dlPaused ? 'Play' : 'Pause';
+		};
+		dlPauseBtn?.addEventListener('click', () => {
+			dlPaused = !dlPaused;
+			syncDlPause();
+		});
+		syncDlPause();
+
+		const dlBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-dl-mode]'));
+		const dlBox = document.getElementById('dl-verdict-box');
+		const dlTitle = document.getElementById('dl-verdict-title');
+		const dlSub = document.getElementById('dl-verdict-sub');
+		const dlPath = document.getElementById('dl-path-expect');
+		const dlBead = document.getElementById('dl-bead-expect');
+
+		dlBtns.forEach((b) => {
+			b.addEventListener('click', () => {
+				const ok = b.dataset.dlMode === 'ok';
+				dlBtns.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+				const stroke = ok ? 'var(--t-ok)' : 'var(--t-err)';
+				const fill = ok ? 'var(--t-ok-soft)' : 'var(--t-err-soft)';
+				dlBox?.setAttribute('stroke', stroke);
+				dlBox?.setAttribute('fill', fill);
+				dlPath?.setAttribute('stroke', stroke);
+				dlPath?.setAttribute('marker-end', ok ? 'url(#dl-arr-ok)' : 'url(#dl-arr-err)');
+				dlBead?.setAttribute('fill', stroke);
+				if (dlTitle) {
+					dlTitle.setAttribute('fill', stroke);
+					dlTitle.textContent = ok ? 'Matches ✓' : 'Drift caught';
+				}
+				if (dlSub) dlSub.textContent = ok ? 'Spec = actual trace' : 'Missing fulfillment step';
+			});
+		});
+
+		// Slide 6: PR Graph / Spec diff switch
+		const prBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-pr-mode]'));
+		const prGraph = document.getElementById('t-pr-graph');
+		const prSpec = document.getElementById('t-pr-spec');
+		prBtns.forEach((b) => {
+			b.addEventListener('click', () => {
+				const isGraph = b.dataset.prMode === 'graph';
+				prBtns.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+				if (prGraph) prGraph.hidden = !isGraph;
+				if (prSpec) prSpec.hidden = isGraph;
+			});
+		});
+	}
+</script>
