@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.16](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.15...choreo/v0.0.16) (2026-12-21)
+
+
+### Features
+
+* **choreo/editors:** add noop outcome to tree-sitter-choreo grammar ([#244](https://github.com/eventsalsa/eventsalsa/issues/244)) ([84c3d27](https://github.com/eventsalsa/eventsalsa/commit/84c3d276e69a7cd225ab0fc7539ea57e7392faa5))
+
+
+### Bug Fixes
+
+* **choreo,choreo/spec:** fix sibling noop verify, volatile sort, and redundant projects ([#236](https://github.com/eventsalsa/eventsalsa/issues/236)) ([f1027eb](https://github.com/eventsalsa/eventsalsa/commit/f1027ebd5ea41a20a63d4a0db21abf6267354e57)), refs [#232](https://github.com/eventsalsa/eventsalsa/issues/232)
+
 ## [0.0.15](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.14...choreo/v0.0.15) (2026-12-20)
 
 

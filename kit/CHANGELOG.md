@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.11...kit/v0.0.12) (2026-12-21)
+
+
+### Features
+
+* **encryption:** add DeleteKeys for reusable scopes without tombstones ([#243](https://github.com/eventsalsa/eventsalsa/issues/243)) ([b4795c6](https://github.com/eventsalsa/eventsalsa/commit/b4795c6cc442ab9b08a772a658c7e857e31fe7f0))
+
 ## [0.0.11](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.10...kit/v0.0.11) (2026-12-20)
 
 
