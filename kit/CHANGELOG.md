@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.14](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.13...kit/v0.0.14) (2026-12-21)
+
+
+### Features
+
+* **choreo/trace,kit:** add WithEventStepID, TxBuffer, and test-only boundary docs ([#262](https://github.com/eventsalsa/eventsalsa/issues/262)) ([da2ad64](https://github.com/eventsalsa/eventsalsa/commit/da2ad64cbb1eb3310ff7461963bdc8f8f94f1000)), refs [#250](https://github.com/eventsalsa/eventsalsa/issues/250)
+
 ## [0.0.13](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.12...kit/v0.0.13) (2026-12-21)
 
 

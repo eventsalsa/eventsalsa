@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.8...choreo/trace/v0.0.9) (2026-12-21)
+
+
+### Features
+
+* **choreo/trace,kit:** add WithEventStepID, TxBuffer, and test-only boundary docs ([#262](https://github.com/eventsalsa/eventsalsa/issues/262)) ([da2ad64](https://github.com/eventsalsa/eventsalsa/commit/da2ad64cbb1eb3310ff7461963bdc8f8f94f1000)), refs [#250](https://github.com/eventsalsa/eventsalsa/issues/250)
+
+
+### Bug Fixes
+
+* **choreo/trace:** bump eventsalsa.dev/choreo to v0.0.17 ([#261](https://github.com/eventsalsa/eventsalsa/issues/261)) ([787ad0c](https://github.com/eventsalsa/eventsalsa/commit/787ad0cecdfa44c0aa1fee0af6f66d8b0b5680d2)), refs [#252](https://github.com/eventsalsa/eventsalsa/issues/252)
+
 ## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.7...choreo/trace/v0.0.8) (2026-12-21)
 
 
