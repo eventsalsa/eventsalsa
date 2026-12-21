@@ -1,0 +1,179 @@
+{
+	"name": "choreo",
+	"scopeName": "source.choreo",
+	"fileTypes": ["choreo"],
+	"patterns": [
+		{ "include": "#comments" },
+		{ "include": "#strings" },
+		{ "include": "#attributes" },
+		{ "include": "#scenario-decl" },
+		{ "include": "#flow-decl" },
+		{ "include": "#context-decl" },
+		{ "include": "#command-decl" },
+		{ "include": "#contract-decl" },
+		{ "include": "#type-decl" },
+		{ "include": "#reaction-header" },
+		{ "include": "#field-decl" },
+		{ "include": "#outcomes" },
+		{ "include": "#keywords" },
+		{ "include": "#builtin-types" },
+		{ "include": "#versions" },
+		{ "include": "#numbers" },
+		{ "include": "#operators" },
+		{ "include": "#punctuation" }
+	],
+	"repository": {
+		"comments": {
+			"patterns": [
+				{
+					"name": "comment.line.double-slash.choreo",
+					"match": "//.*$"
+				},
+				{
+					"name": "comment.block.choreo",
+					"begin": "/\\*",
+					"end": "\\*/"
+				}
+			]
+		},
+		"strings": {
+			"name": "string.quoted.double.choreo",
+			"begin": "\"",
+			"end": "\"",
+			"patterns": [
+				{
+					"name": "constant.character.escape.choreo",
+					"match": "\\\\."
+				}
+			]
+		},
+		"attributes": {
+			"patterns": [
+				{
+					"match": "(@)(encrypt)\\b",
+					"captures": {
+						"1": { "name": "punctuation.definition.annotation.choreo" },
+						"2": { "name": "entity.other.attribute-name.choreo" }
+					}
+				},
+				{
+					"match": "(@)(optional|nullable)\\b",
+					"captures": {
+						"1": { "name": "punctuation.definition.annotation.choreo" },
+						"2": { "name": "entity.other.attribute-name.choreo" }
+					}
+				},
+				{
+					"match": "\\b(by)(:)\\s*([A-Za-z_][A-Za-z0-9_-]*)",
+					"captures": {
+						"1": { "name": "keyword.control.choreo" },
+						"2": { "name": "keyword.operator.choreo" },
+						"3": { "name": "variable.other.property.choreo" }
+					}
+				}
+			]
+		},
+		"scenario-decl": {
+			"match": "\\b(scenario)\\s+(\"(?:\\\\.|[^\"\\\\])*\")",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.section.choreo" }
+			}
+		},
+		"flow-decl": {
+			"match": "\\b(flow)\\s+([A-Za-z_][A-Za-z0-9_-]*)(\\.)([A-Za-z_][A-Za-z0-9_-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.namespace.choreo" },
+				"3": { "name": "punctuation.delimiter.choreo" },
+				"4": { "name": "entity.name.function.choreo" }
+			}
+		},
+		"context-decl": {
+			"match": "\\b(context)\\s+([A-Za-z_][A-Za-z0-9_-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.namespace.choreo" }
+			}
+		},
+		"command-decl": {
+			"match": "\\b(command)\\s+([A-Za-z_][A-Za-z0-9_-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.function.choreo" }
+			}
+		},
+		"contract-decl": {
+			"match": "\\b(contract)\\s+([A-Za-z_][A-Za-z0-9_.-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.type.choreo" }
+			}
+		},
+		"type-decl": {
+			"match": "\\b(actor|external|aggregate|projection|event|policy)\\s+([A-Za-z_][A-Za-z0-9_-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.type.choreo" }
+			}
+		},
+		"reaction-header": {
+			"match": "\\b(on)\\s+(?!contract\\b)([A-Za-z_][A-Za-z0-9_-]*)",
+			"captures": {
+				"1": { "name": "keyword.control.choreo" },
+				"2": { "name": "entity.name.type.choreo" }
+			}
+		},
+		"field-decl": {
+			"match": "\\b([A-Za-z_][A-Za-z0-9_-]*)\\s*(:)",
+			"captures": {
+				"1": { "name": "variable.other.property.choreo" },
+				"2": { "name": "keyword.operator.choreo" }
+			}
+		},
+		"outcomes": {
+			"name": "constant.language.choreo",
+			"match": "\\b(succeeded|rejected|noop|inline|async|erasable|rotatable)\\b"
+		},
+		"keywords": {
+			"name": "keyword.control.choreo",
+			"match": "\\b(actor|external|context|aggregate|projection|contract|event|command|on|policy|scenario|flow|fields|public|by|from|frozen|deprecated|upcasts|snapshot|every|partition|table|delivery|operation|name|rejects|emits|projects|publishes|calls|triggers|dispatches|via|reaches)\\b"
+		},
+		"builtin-types": {
+			"patterns": [
+				{
+					"name": "keyword.control.choreo",
+					"match": "\\b(list|array|optional)(?=\\s*<)"
+				},
+				{
+					"name": "support.type.choreo",
+					"match": "\\b(string|bool|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|float32|float64|bytes|uuid|time|duration|decimal|any)\\b"
+				}
+			]
+		},
+		"versions": {
+			"name": "constant.numeric.version.choreo",
+			"match": "\\bv[0-9]+\\b"
+		},
+		"numbers": {
+			"name": "constant.numeric.integer.choreo",
+			"match": "\\b[0-9]+\\b"
+		},
+		"operators": {
+			"name": "keyword.operator.choreo",
+			"match": "->|:|\\?"
+		},
+		"punctuation": {
+			"patterns": [
+				{
+					"name": "punctuation.bracket.choreo",
+					"match": "[(){}\\[\\]<>]"
+				},
+				{
+					"name": "punctuation.delimiter.choreo",
+					"match": "[,.]"
+				}
+			]
+		}
+	}
+}

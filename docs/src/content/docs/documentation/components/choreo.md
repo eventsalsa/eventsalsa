@@ -321,7 +321,7 @@ Declare human roles or partner system actors **inside** the bounded context with
 
 Declare external third-party systems (payment gateways, shipping APIs, webhook senders) **inside** each bounded context that interacts with them using `external <Name>` (rendered as pink External System stickies in `choreo/viewer`). Use bare `external <Name>` for outbound-only systems and `external <Name> { dispatches <Cmd> [via "<Inbound ACL>"] }` for asynchronous inbound webhooks or callbacks. Model outbound external calls exclusively on policies via `calls <External> [via "<Outbound ACL>"]` (`CHOREO004` forbids direct `command` -> `external` calls so side-effect integration stays out of aggregate command handlers). External boundaries set `External` without a `Contract`, so replacing an external provider does not fail `choreo check -fail-on-removed-contracts`.
 
-```text
+```choreo
 context ordering {
   aggregate Order {
     snapshot every 3
@@ -424,7 +424,7 @@ choreo verify -spec ./specs -trace ./artifacts/choreography-trace.json
 
 Declare encryption lifecycles directly inside `event` and `contract` `fields {}` blocks using `@encrypt(erasable | rotatable [, by: <field>])`:
 
-```text
+```choreo
 context accounts {
   event AccountCreated v1 frozen {
     aggregate Account

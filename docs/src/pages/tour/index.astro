@@ -37,6 +37,7 @@ const stepNames = [
 	'Deterministic',
 	'Install',
 	'Ask',
+	'Map',
 	'Spec',
 	'Workflow',
 	'Dual loop',
@@ -353,58 +354,43 @@ const stepNames = [
 			</section>
 
 			<!-- Slide 10: Prompt & collaborate -->
-			<section class="tour-slide tour-slide--wide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
+			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
 				<div class="tour-heading">
 					<h2>Just describe the feature</h2>
-					<p>No DSL needed. You and your agent clarify the domain rules and draft the visual spec together.</p>
+					<p>No DSL needed. Clarify the domain rules with your agent before writing any code.</p>
 				</div>
 
-				<div class="t-collab is-playing" id="t-chat">
-					<div class="t-chat" aria-label="Example architect and agent spec conversation">
-						<div class="t-msg t-msg--user" data-turn="1">
-							<span class="t-msg-who">You (architect)</span>
-							<div class="t-msg-bubble">
-								We need an ordering flow: place an order, handle payment, and update order summaries. Draft the spec first—no code yet.
-							</div>
-						</div>
-
-						<div class="t-msg t-msg--agent" data-turn="2">
-							<span class="t-msg-who">Agent</span>
-							<div class="t-msg-bubble">
-								Before locking <code>ordering.choreo</code>, three quick questions:
-								<ul class="t-msg-list">
-									<li>Can support agents place orders too?</li>
-									<li>What happens if payment fails?</li>
-									<li>Which rejections belong on <code>PlaceOrder</code>?</li>
-								</ul>
-							</div>
-						</div>
-
-						<div class="t-msg t-msg--user" data-turn="3">
-							<span class="t-msg-who">You (architect)</span>
-							<div class="t-msg-bubble">
-								Add <code>SupportAgent</code>. Failed payments cancel the order, and reject empty or already placed orders. Publish <code>order_confirmed.v1</code>.
-							</div>
-						</div>
-
-						<div class="t-msg t-msg--agent" data-turn="4">
-							<span class="t-msg-who">Agent</span>
-							<div class="t-msg-bubble">
-								Done—<code>ordering.choreo</code> passed lint with zero errors. Rendered the map with <code>choreo_render</code>.
-							</div>
+				<div class="t-chat is-playing" id="t-chat" aria-label="Example architect and agent spec conversation">
+					<div class="t-msg t-msg--user" data-turn="1">
+						<span class="t-msg-who">You (architect)</span>
+						<div class="t-msg-bubble">
+							We need an ordering flow: place an order, handle payment, and update order summaries. Draft the spec first—no code yet.
 						</div>
 					</div>
 
-					<div class="t-mcp-card" data-turn="5">
-						<div class="t-mcp-head">
-							<span class="t-mcp-file">ordering.choreo</span>
-							<span class="t-mcp-tool">choreo_render</span>
+					<div class="t-msg t-msg--agent" data-turn="2">
+						<span class="t-msg-who">Agent</span>
+						<div class="t-msg-bubble">
+							Before locking <code>ordering.choreo</code>, three quick questions:
+							<ul class="t-msg-list">
+								<li>Can support agents place orders too?</li>
+								<li>What happens if payment fails?</li>
+								<li>Which rejections belong on <code>PlaceOrder</code>?</li>
+							</ul>
 						</div>
-						<div class="diagram-dark">
-							<Image class="t-mcp-img" src={choreoSpecDark} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+					</div>
+
+					<div class="t-msg t-msg--user" data-turn="3">
+						<span class="t-msg-who">You (architect)</span>
+						<div class="t-msg-bubble">
+							Add <code>SupportAgent</code>. Failed payments cancel the order, and reject empty or already placed orders. Publish <code>order_confirmed.v1</code>.
 						</div>
-						<div class="diagram-light">
-							<Image class="t-mcp-img" src={choreoSpecLight} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+					</div>
+
+					<div class="t-msg t-msg--agent" data-turn="4">
+						<span class="t-msg-who">Agent</span>
+						<div class="t-msg-bubble">
+							Done—<code>ordering.choreo</code> passed lint with zero errors. Next, let&rsquo;s review the rendered map.
 						</div>
 					</div>
 				</div>
@@ -415,8 +401,29 @@ const stepNames = [
 				</button>
 			</section>
 
-			<!-- Slide 11: Compose the spec -->
-			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: Compose the spec" hidden>
+			<!-- Slide 11: Visual map from choreo_render -->
+			<section class="tour-slide tour-slide--wide" data-slide="10" role="tabpanel" aria-label="Step 11: Visual map" hidden>
+				<div class="tour-heading">
+					<h2>Review the visual map</h2>
+					<p>Your agent renders the real Event Storming map via <code>choreo_render</code>—spot missing steps before writing Go code.</p>
+				</div>
+
+				<div class="t-map-frame">
+					<div class="t-mcp-head">
+						<span class="t-mcp-file">ordering.choreo</span>
+						<span class="t-mcp-tool">choreo_render</span>
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-map-img" src={choreoSpecDark} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+					</div>
+					<div class="diagram-light">
+						<Image class="t-map-img" src={choreoSpecLight} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 12: Compose the spec -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: Compose the spec" hidden>
 				<div class="tour-heading">
 					<h2>Shape the spec together</h2>
 					<p>Click a sticky note to see the simple rule it maps to.</p>
@@ -440,16 +447,16 @@ const stepNames = [
 						</div>
 
 						<div class="t-code-lines" id="t-sfile-choreo">
-							<div class="t-line is-lit" data-line="actor">actor Customer</div>
+							<div class="t-line is-lit" data-line="actor"><span class="tok-kw">actor</span> <span class="tok-type">Customer</span></div>
 							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="cmd">command PlaceOrder public by Customer {'{'}</div>
-							<div class="t-line" data-line="cmd">  emits OrderPlaced</div>
+							<div class="t-line" data-line="cmd"><span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span> {'{'}</div>
+							<div class="t-line" data-line="cmd">  <span class="tok-kw">emits</span> <span class="tok-type">OrderPlaced</span></div>
 							<div class="t-line" data-line="cmd">{'}'}</div>
 							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="event">event OrderPlaced v1 frozen</div>
+							<div class="t-line" data-line="event"><span class="tok-kw">event</span> <span class="tok-type">OrderPlaced</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
 							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="policy">policy FulfillmentPolicy {'{'}</div>
-							<div class="t-line" data-line="policy">  on OrderConfirmed {'{'} dispatches RequestFulfillment {'}'}</div>
+							<div class="t-line" data-line="policy"><span class="tok-kw">policy</span> <span class="tok-type">FulfillmentPolicy</span> {'{'}</div>
+							<div class="t-line" data-line="policy">  <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'} <span class="tok-kw">dispatches</span> <span class="tok-fn">RequestFulfillment</span> {'}'}</div>
 							<div class="t-line" data-line="policy">{'}'}</div>
 						</div>
 
@@ -463,8 +470,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 12: Workflow -->
-			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: Three-step workflow" hidden>
+			<!-- Slide 13: Workflow -->
+			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: Three-step workflow" hidden>
 				<div class="tour-heading">
 					<h2>Run the three-step workflow</h2>
 					<p>Every change moves through three calm, gated stages.</p>
@@ -543,8 +550,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 13: One spec, two jobs (centerpiece animated diagram) -->
-			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: One spec, two jobs" hidden>
+			<!-- Slide 14: One spec, two jobs (centerpiece animated diagram) -->
+			<section class="tour-slide" data-slide="13" role="tabpanel" aria-label="Step 14: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
 					<p>It guides development—and checks your real integration test output.</p>
@@ -648,8 +655,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 14: PR Diff -->
-			<section class="tour-slide" data-slide="13" role="tabpanel" aria-label="Step 14: PR Diff" hidden>
+			<!-- Slide 15: PR Diff -->
+			<section class="tour-slide" data-slide="14" role="tabpanel" aria-label="Step 15: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
 					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
@@ -675,11 +682,11 @@ const stepNames = [
 					</div>
 
 					<div class="t-code-lines" id="t-pr-spec" hidden>
-						<div class="t-line t-line--add">+ actor SupportAgent</div>
-						<div class="t-line t-line--del">- command PlaceOrder public by Customer {'{'}</div>
-						<div class="t-line t-line--add">+ command PlaceOrder public by Customer, SupportAgent {'{'}</div>
-						<div class="t-line t-line--add">+ event FulfillmentRequested v1 frozen</div>
-						<div class="t-line t-line--add">+ policy FulfillmentPolicy {'{'} on OrderConfirmed {'{'} dispatches RequestFulfillment {'}'} {'}'}</div>
+						<div class="t-line t-line--add">+ <span class="tok-kw">actor</span> <span class="tok-type">SupportAgent</span></div>
+						<div class="t-line t-line--del">- <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span> {'{'}</div>
+						<div class="t-line t-line--add">+ <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span>, <span class="tok-type">SupportAgent</span> {'{'}</div>
+						<div class="t-line t-line--add">+ <span class="tok-kw">event</span> <span class="tok-type">FulfillmentRequested</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
+						<div class="t-line t-line--add">+ <span class="tok-kw">policy</span> <span class="tok-type">FulfillmentPolicy</span> {'{'} <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'} <span class="tok-kw">dispatches</span> <span class="tok-fn">RequestFulfillment</span> {'}'} {'}'}</div>
 					</div>
 				</div>
 
@@ -701,7 +708,7 @@ const stepNames = [
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 14</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 15</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -734,6 +741,7 @@ const stepNames = [
 			'deterministic',
 			'install',
 			'ask',
+			'map',
 			'spec',
 			'workflow',
 			'dual-loop',
@@ -771,7 +779,7 @@ const stepNames = [
 				// Ignore restricted history contexts.
 			}
 			if (clamped === 9) replayChat();
-			if (clamped === 11) runWorkflow('pass');
+			if (clamped === 12) runWorkflow('pass');
 		};
 
 		// Restore hash
