@@ -1595,6 +1595,257 @@ func TestDestroyKeys_PGXConnExecutor(t *testing.T) {
 	}
 }
 
+func TestDeleteKeys_DeletesAllVersionsAndAllowsRecreate(t *testing.T) {
+	db := setupPostgres(t)
+	store, env := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.CreateKey(ctx, db, "secret", "stripe"); err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	v2, err := store.RotateKey(ctx, db, "secret", "stripe")
+	if err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	oldCiphertext, err := env.EncryptString(ctx, v2, "tok_live_secret", nil)
+	if err != nil {
+		t.Fatalf("EncryptString: %v", err)
+	}
+
+	if err := store.DeleteKeys(ctx, db, "secret", "stripe"); err != nil {
+		t.Fatalf("DeleteKeys: %v", err)
+	}
+
+	if _, err := store.GetActiveKey(ctx, db, "secret", "stripe"); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetActiveKey after DeleteKeys: err = %v, want ErrKeyNotFound", err)
+	}
+	if _, err := store.GetKey(ctx, db, "secret", "stripe", 1); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetKey(1) after DeleteKeys: err = %v, want ErrKeyNotFound", err)
+	}
+	if _, err := store.GetKey(ctx, db, "secret", "stripe", 2); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetKey(2) after DeleteKeys: err = %v, want ErrKeyNotFound", err)
+	}
+
+	var tombstoneCount int
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'secret' AND scope_id = 'stripe'",
+	).Scan(&tombstoneCount); err != nil {
+		t.Fatal(err)
+	}
+	if tombstoneCount != 0 {
+		t.Fatalf("tombstoneCount = %d, want 0 after DeleteKeys", tombstoneCount)
+	}
+
+	recreated, err := store.CreateKey(ctx, db, "secret", "stripe")
+	if err != nil {
+		t.Fatalf("CreateKey after DeleteKeys: %v", err)
+	}
+	if recreated.KeyVersion != 1 {
+		t.Fatalf("recreated KeyVersion = %d, want 1", recreated.KeyVersion)
+	}
+	if _, err := env.DecryptString(ctx, recreated, oldCiphertext, nil); !errors.Is(err, encryption.ErrDecryption) {
+		t.Fatalf("DecryptString old ciphertext with recreated DEK: err = %v, want ErrDecryption", err)
+	}
+	rotated, err := store.RotateKey(ctx, db, "secret", "stripe")
+	if err != nil {
+		t.Fatalf("RotateKey after recreate: %v", err)
+	}
+	if rotated.KeyVersion != 2 {
+		t.Fatalf("rotated KeyVersion = %d, want 2", rotated.KeyVersion)
+	}
+}
+
+func TestDeleteKeys_EmptyScopeWritesNoTombstone(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	if err := store.DeleteKeys(ctx, db, "secret", "never-existed"); err != nil {
+		t.Fatalf("DeleteKeys on empty scope: %v", err)
+	}
+
+	var tombstoneCount int
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'secret' AND scope_id = 'never-existed'",
+	).Scan(&tombstoneCount); err != nil {
+		t.Fatal(err)
+	}
+	if tombstoneCount != 0 {
+		t.Fatalf("tombstoneCount = %d, want 0", tombstoneCount)
+	}
+
+	if _, err := store.CreateKey(ctx, db, "secret", "never-existed"); err != nil {
+		t.Fatalf("CreateKey after DeleteKeys on empty scope: %v", err)
+	}
+}
+
+func TestDeleteKeys_DoesNotClearExistingTombstone(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.CreateKey(ctx, db, "user", "u-shred"); err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	if err := store.DestroyKeys(ctx, db, "user", "u-shred"); err != nil {
+		t.Fatalf("DestroyKeys: %v", err)
+	}
+	if err := store.DeleteKeys(ctx, db, "user", "u-shred"); err != nil {
+		t.Fatalf("DeleteKeys after DestroyKeys: %v", err)
+	}
+
+	var tombstoneCount int
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM infrastructure.encryption_keys_tombstones WHERE scope = 'user' AND scope_id = 'u-shred'",
+	).Scan(&tombstoneCount); err != nil {
+		t.Fatal(err)
+	}
+	if tombstoneCount != 1 {
+		t.Fatalf("tombstoneCount = %d, want 1", tombstoneCount)
+	}
+	if _, err := store.CreateKey(ctx, db, "user", "u-shred"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("CreateKey after DestroyKeys+DeleteKeys: err = %v, want ErrKeyDestroyed", err)
+	}
+	if _, err := store.RotateKey(ctx, db, "user", "u-shred"); !errors.Is(err, encryption.ErrKeyDestroyed) {
+		t.Fatalf("RotateKey after DestroyKeys+DeleteKeys: err = %v, want ErrKeyDestroyed", err)
+	}
+}
+
+func TestDeleteKeys_ScopeIsolation(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.CreateKey(ctx, db, "scope-a", "id-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateKey(ctx, db, "scope-a", "id-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateKey(ctx, db, "scope-b", "id-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteKeys(ctx, db, "scope-a", "id-1"); err != nil {
+		t.Fatalf("DeleteKeys scope-a/id-1: %v", err)
+	}
+	if _, err := store.GetActiveKey(ctx, db, "scope-a", "id-1"); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("scope-a/id-1 err = %v, want ErrKeyNotFound", err)
+	}
+	if _, err := store.GetActiveKey(ctx, db, "scope-a", "id-2"); err != nil {
+		t.Fatalf("scope-a/id-2 should remain intact: %v", err)
+	}
+	if _, err := store.GetActiveKey(ctx, db, "scope-b", "id-1"); err != nil {
+		t.Fatalf("scope-b/id-1 should remain intact: %v", err)
+	}
+}
+
+func TestDeleteKeys_TxRollbackRestoresKeys(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.CreateKey(ctx, db, "tx", "delete-rollback"); err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteKeys(ctx, tx, "tx", "delete-rollback"); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("DeleteKeys in tx: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	active, err := store.GetActiveKey(ctx, db, "tx", "delete-rollback")
+	if err != nil {
+		t.Fatalf("GetActiveKey after rollback: %v", err)
+	}
+	if active.KeyVersion != 1 {
+		t.Fatalf("KeyVersion = %d, want 1", active.KeyVersion)
+	}
+	if _, err := store.RotateKey(ctx, db, "tx", "delete-rollback"); err != nil {
+		t.Fatalf("RotateKey after rollback: %v", err)
+	}
+}
+
+func TestDeleteKeys_CustomSchemaAndTable(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+
+	if _, err := db.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS custom_del_schema"); err != nil {
+		t.Fatal(err)
+	}
+	customSQL, err := migrations.SQL(postgres.Config{
+		Schema: "custom_del_schema",
+		Table:  "custom_del_keys",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, customSQL); err != nil {
+		t.Fatal(err)
+	}
+
+	keyring, err := local.NewKeyringFromMap(map[string][]byte{"kek-1": makeSystemKey(1)}, "kek-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := postgres.NewStore(envelope.New(keyring, aesgcm.New()), postgres.Config{
+		Schema: "custom_del_schema",
+		Table:  "custom_del_keys",
+	})
+
+	if _, err := store.CreateKey(ctx, db, "s", "id"); err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	if err := store.DeleteKeys(ctx, db, "s", "id"); err != nil {
+		t.Fatalf("DeleteKeys: %v", err)
+	}
+
+	var tombstones int
+	if err := db.QueryRow(ctx,
+		"SELECT COUNT(*) FROM custom_del_schema.custom_del_keys_tombstones WHERE scope = 's' AND scope_id = 'id'",
+	).Scan(&tombstones); err != nil {
+		t.Fatal(err)
+	}
+	if tombstones != 0 {
+		t.Fatalf("custom tombstones = %d, want 0", tombstones)
+	}
+	if _, err := store.CreateKey(ctx, db, "s", "id"); err != nil {
+		t.Fatalf("CreateKey after DeleteKeys with custom schema/table: %v", err)
+	}
+}
+
+func TestDeleteKeys_PGXConnExecutor(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	conn, err := pgx.Connect(ctx, db.Config().ConnString())
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+
+	if _, err := store.CreateKey(ctx, conn, "conn-del", "u-1"); err != nil {
+		t.Fatalf("CreateKey via *pgx.Conn: %v", err)
+	}
+	if err := store.DeleteKeys(ctx, conn, "conn-del", "u-1"); err != nil {
+		t.Fatalf("DeleteKeys via *pgx.Conn: %v", err)
+	}
+	if _, err := store.GetActiveKey(ctx, conn, "conn-del", "u-1"); !errors.Is(err, encryption.ErrKeyNotFound) {
+		t.Fatalf("GetActiveKey via *pgx.Conn: err = %v, want ErrKeyNotFound", err)
+	}
+	if _, err := store.CreateKey(ctx, conn, "conn-del", "u-1"); err != nil {
+		t.Fatalf("CreateKey after DeleteKeys via *pgx.Conn: %v", err)
+	}
+}
+
 type countingWrapper struct {
 	kek.Wrapper
 	unwrapCalls atomic.Int32
