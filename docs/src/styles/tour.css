@@ -93,7 +93,7 @@
 }
 
 .tour-dot {
-	width: 1.75rem;
+	width: 1.45rem;
 	height: 1.5rem;
 	padding: 0;
 	border: 0;
@@ -320,6 +320,139 @@
 	align-items: center;
 	justify-content: center;
 	gap: 0.75rem;
+}
+
+/* ---------- Slides 1 & 2: Problem / Solution mirror ---------- */
+.t-compare {
+	width: 100%;
+	max-width: 48rem;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.9rem;
+	align-items: center;
+}
+
+@media (min-width: 44rem) {
+	.t-compare {
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+		gap: 0.75rem;
+	}
+}
+
+.t-cnode {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35rem;
+	min-height: 7.75rem;
+	padding: 1.2rem 1rem;
+	border-radius: 1rem;
+	background: var(--t-surface);
+	border: 1.5px solid var(--t-border-strong);
+	box-shadow: var(--t-shadow-sm);
+}
+
+.t-cnode--dashed {
+	border-style: dashed;
+	background: var(--t-surface-alt);
+}
+
+.t-cnode--sticky {
+	background: var(--s-actor);
+	border-color: transparent;
+	color: var(--s-ink);
+}
+
+.t-cnode--sticky .t-cnode-sub {
+	color: #423b16;
+}
+
+.t-cnode--warn {
+	border-color: color-mix(in srgb, #d97706 55%, transparent);
+	background: color-mix(in srgb, #f59e0b 8%, var(--t-surface));
+}
+
+:root:not([data-theme='light']) .t-cnode--warn {
+	border-color: color-mix(in srgb, #fbbf24 45%, transparent);
+	background: color-mix(in srgb, #fbbf24 8%, var(--t-surface));
+}
+
+.t-cnode--ok {
+	border-color: var(--t-ok);
+	background: var(--t-ok-soft);
+}
+
+.t-cnode-icon {
+	font-size: 1.45rem;
+	color: var(--t-muted);
+	margin-bottom: 0.1rem;
+}
+
+.t-cnode--sticky .t-cnode-icon {
+	color: #423b16;
+}
+
+.t-cnode--warn .t-cnode-icon {
+	color: #d97706;
+}
+
+:root:not([data-theme='light']) .t-cnode--warn .t-cnode-icon {
+	color: #fbbf24;
+}
+
+.t-cnode--ok .t-cnode-icon {
+	color: var(--t-ok);
+}
+
+.t-cnode-title {
+	font-family: var(--font-headline);
+	font-size: 0.98rem;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: var(--t-ink);
+}
+
+.t-cnode--sticky .t-cnode-title {
+	color: var(--s-ink);
+}
+
+.t-cnode-sub {
+	font-size: 0.8rem;
+	line-height: 1.35;
+	color: var(--t-muted);
+}
+
+.t-cnode-mono {
+	font-family: var(--font-mono);
+	font-size: 0.86rem;
+	font-weight: 600;
+}
+
+.t-carrow {
+	color: var(--t-subtle);
+	font-size: 1.15rem;
+	user-select: none;
+}
+
+@media (max-width: 43.999rem) {
+	.t-carrow {
+		transform: rotate(90deg);
+	}
+	.t-carrow--in {
+		transform: rotate(90deg);
+	}
+	.t-cnode {
+		min-height: 5.5rem;
+		padding: 0.95rem 1rem;
+	}
+}
+
+.t-compare-note {
+	margin: 0;
+	font-size: 0.84rem;
+	color: var(--t-subtle);
 }
 
 /* ---------- Slide 1: Terminal ---------- */
@@ -881,7 +1014,7 @@
 /* Mobile tweaks */
 @media (max-width: 47.999rem) {
 	.tour-dot {
-		width: 1.1rem;
+		width: 0.9rem;
 	}
 	.tour-slide {
 		gap: 1.4rem;

@@ -8,12 +8,12 @@ import '../../styles/tour.css';
 
 const baseUrl = import.meta.env.BASE_URL;
 const docsHref = `${baseUrl}documentation/`;
-const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff'];
+const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff'];
 ---
 
 <SiteLayout
 	title="Take a Tour | eventsalsa"
-	description="A calm, visual 6-step walkthrough of how eventsalsa.dev turns a single spec into code, verified tests, and visual PR diffs."
+	description="A calm, visual 8-step walkthrough of how eventsalsa.dev turns a structured spec into code, deterministic test verification, and visual PR diffs."
 >
 	<div class="tour" id="tour-root">
 		<header class="tour-top">
@@ -44,10 +44,78 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 		</header>
 
 		<main class="tour-stage" id="tour-stage" aria-live="polite">
-			<!-- Slide 1: Install -->
-			<section class="tour-slide" data-slide="0" role="tabpanel" aria-label="Step 1: Install">
+			<!-- Slide 1: The Problem -->
+			<section class="tour-slide" data-slide="0" role="tabpanel" aria-label="Step 1: The problem">
 				<div class="tour-heading">
-					<h1>Start in one command</h1>
+					<h1>You still have to trust the agent</h1>
+					<p>Most AI spec kits review Markdown with another AI pass—not what your app actually did.</p>
+				</div>
+
+				<div class="t-compare" aria-label="Comparison showing AI reviewing a Markdown spec without checking the running app">
+					<div class="t-cnode">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">description</span>
+						<span class="t-cnode-title t-cnode-mono">spec.md</span>
+						<span class="t-cnode-sub">Plain English rules</span>
+					</div>
+
+					<span class="t-carrow" aria-hidden="true">→</span>
+
+					<div class="t-cnode t-cnode--dashed">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">psychology</span>
+						<span class="t-cnode-title">AI check</span>
+						<span class="t-cnode-sub">&ldquo;Looks right to me&rdquo;</span>
+					</div>
+
+					<span class="t-carrow" aria-hidden="true">→</span>
+
+					<div class="t-cnode t-cnode--warn">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">help</span>
+						<span class="t-cnode-title">Real app</span>
+						<span class="t-cnode-sub">Did every step happen?</span>
+					</div>
+				</div>
+
+				<p class="t-compare-note">Judgment can drift between runs. You want proof, not a confident summary.</p>
+			</section>
+
+			<!-- Slide 2: The Solution -->
+			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: The solution" hidden>
+				<div class="tour-heading">
+					<h2>Verify behavior, don&rsquo;t guess it</h2>
+					<p>eventsalsa checks what your running app actually did against a structured flow spec.</p>
+				</div>
+
+				<div class="t-compare" aria-label="Diagram showing a structured .choreo spec deterministically verified against the real app trace with no AI involved">
+					<div class="t-cnode t-cnode--sticky">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">sticky_note_2</span>
+						<span class="t-cnode-title t-cnode-mono">order.choreo</span>
+						<span class="t-cnode-sub">Structured flow</span>
+					</div>
+
+					<span class="t-carrow" aria-hidden="true">→</span>
+
+					<div class="t-cnode">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">rule</span>
+						<span class="t-cnode-title t-cnode-mono">choreo verify</span>
+						<span class="t-cnode-sub">Deterministic · no AI</span>
+					</div>
+
+					<span class="t-carrow t-carrow--in" aria-hidden="true">←</span>
+
+					<div class="t-cnode t-cnode--ok">
+						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">check_circle</span>
+						<span class="t-cnode-title">Real app trace</span>
+						<span class="t-cnode-sub">Same result every run</span>
+					</div>
+				</div>
+
+				<p class="t-compare-note">If a step is skipped or out of order, verification fails immediately—no AI opinion needed.</p>
+			</section>
+
+			<!-- Slide 3: Install -->
+			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Install" hidden>
+				<div class="tour-heading">
+					<h2>Start in one command</h2>
 					<p>Install the architecture rules and skills your coding agent follows.</p>
 				</div>
 
@@ -87,8 +155,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</div>
 			</section>
 
-			<!-- Slide 2: Prompt -->
-			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: Ask your agent" hidden>
+			<!-- Slide 4: Prompt -->
+			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Ask your agent" hidden>
 				<div class="tour-heading">
 					<h2>Just describe the feature</h2>
 					<p>No DSL needed. Your agent plans the flow before writing code.</p>
@@ -125,8 +193,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</button>
 			</section>
 
-			<!-- Slide 3: Compose the spec -->
-			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Compose the spec" hidden>
+			<!-- Slide 5: Compose the spec -->
+			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: Compose the spec" hidden>
 				<div class="tour-heading">
 					<h2>Shape the spec together</h2>
 					<p>Click a sticky note to see the simple rule it maps to.</p>
@@ -173,8 +241,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</div>
 			</section>
 
-			<!-- Slide 4: Workflow -->
-			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Three-step workflow" hidden>
+			<!-- Slide 6: Workflow -->
+			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: Three-step workflow" hidden>
 				<div class="tour-heading">
 					<h2>Run the three-step workflow</h2>
 					<p>Every change moves through three calm, gated stages.</p>
@@ -253,8 +321,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</div>
 			</section>
 
-			<!-- Slide 5: One spec, two jobs (centerpiece animated diagram) -->
-			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: One spec, two jobs" hidden>
+			<!-- Slide 7: One spec, two jobs (centerpiece animated diagram) -->
+			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
 					<p>It guides development—and checks your real integration test output.</p>
@@ -358,8 +426,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</div>
 			</section>
 
-			<!-- Slide 6: PR Diff -->
-			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: PR Diff" hidden>
+			<!-- Slide 8: PR Diff -->
+			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
 					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
@@ -411,7 +479,7 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 6</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 8</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -433,7 +501,7 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 		const nextLbl = document.getElementById('t-next-lbl');
 		const counter = document.getElementById('t-counter');
 		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-		const hashes = ['install', 'ask', 'spec', 'workflow', 'dual-loop', 'pr-diff'];
+		const hashes = ['problem', 'solution', 'install', 'ask', 'spec', 'workflow', 'dual-loop', 'pr-diff'];
 		let current = 0;
 
 		const go = (next: number, opts: { instant?: boolean; focusDot?: boolean } = {}) => {
@@ -465,8 +533,8 @@ const stepNames = ['Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff']
 			} catch {
 				// Ignore restricted history contexts.
 			}
-			if (clamped === 1) replayChat();
-			if (clamped === 3) runWorkflow('pass');
+			if (clamped === 3) replayChat();
+			if (clamped === 5) runWorkflow('pass');
 		};
 
 		// Restore hash
