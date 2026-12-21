@@ -344,6 +344,28 @@ func (s *Store) DeleteKeys(ctx context.Context, conn pgxConn, scope, scopeID str
 	})
 }
 
+// IsDestroyed reports whether an erasure tombstone exists for the given
+// (scope, scopeID). It allows secondary-aggregate writes to fail early with
+// encryption.ErrKeyDestroyed without querying the internal tombstone table
+// directly.
+//
+// Unlike GetActiveKey and GetKey—which remain tombstone-free for hot-path read
+// performance and return encryption.ErrKeyNotFound after DestroyKeys—IsDestroyed
+// queries the tombstone table directly. It returns (false, nil) for active,
+// missing, or DeleteKeys-deleted scopes, and (true, nil) after DestroyKeys
+// (including when DestroyKeys was called on an empty scope). When conn is a
+// pgx.Tx, IsDestroyed observes uncommitted tombstones written in that
+// transaction.
+func (s *Store) IsDestroyed(ctx context.Context, conn pgxConn, scope, scopeID string) (bool, error) {
+	if scope == "" {
+		return false, fmt.Errorf("postgres is destroyed: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return false, fmt.Errorf("postgres is destroyed: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+	return s.isDestroyed(ctx, conn, scope, scopeID)
+}
+
 func (s *Store) withScopeTx(ctx context.Context, conn pgxConn, scope, scopeID string, fn func(pgxConn) error) error {
 	if _, isTx := conn.(pgx.Tx); !isTx {
 		if beginner, ok := conn.(txBeginner); ok {
