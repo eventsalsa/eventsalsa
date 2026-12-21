@@ -647,9 +647,6 @@
 	.t-thinking-dots span {
 		animation: t-dot-pulse 1.1s ease-in-out infinite;
 	}
-	.t-subagent:not(.is-done) .t-sub-dot {
-		animation: t-dot-pulse 1.15s ease-in-out infinite;
-	}
 }
 
 .t-chat-ellipsis {
@@ -809,57 +806,28 @@
 	color: var(--t-muted);
 }
 
-/* Phase 2: spec-workflow gate cards, subagent rows, and blurred build lines */
-.t-msg--agent-wide {
-	max-width: min(94%, 34rem);
+/* Phase 2: separate subagent bubbles, blurred build lines, single verdict accent */
+.t-msg--sub {
+	margin-left: 1.35rem;
+	max-width: 82%;
 }
 
-.t-msg--agent-wide .t-msg-bubble {
-	width: 100%;
-	box-sizing: border-box;
-	display: flex;
-	flex-direction: column;
-	gap: 0.52rem;
-}
-
-.t-subagent {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 0.42rem;
-	padding: 0.38rem 0.68rem;
-	border-radius: 0.55rem;
-	background: var(--t-surface-alt);
-	border: 1px solid var(--t-border);
-	font-size: 0.76rem;
-	color: var(--t-ink);
-}
-
-.t-sub-dot {
-	width: 0.42rem;
-	height: 0.42rem;
-	border-radius: 999px;
-	background: var(--t-accent);
-	flex-shrink: 0;
-}
-
-.t-subagent.is-done .t-sub-dot {
-	background: var(--t-ok);
-}
-
-.t-sub-detail {
-	color: var(--t-subtle);
+.t-msg--sub .t-msg-who {
 	font-family: var(--font-mono);
-	font-size: 0.7rem;
+	font-size: 0.68rem;
+}
+
+.t-msg--sub .t-msg-bubble {
+	background: var(--t-surface-alt);
+	border-left: 2px solid var(--t-border-strong);
 }
 
 .t-build-blur {
 	display: flex;
 	flex-direction: column;
-	gap: 0.16rem;
-	padding: 0.35rem 0.6rem;
+	gap: 0.14rem;
 	filter: blur(2.6px);
-	opacity: 0.46;
+	opacity: 0.45;
 	font-family: var(--font-mono);
 	font-size: 0.7rem;
 	color: var(--t-muted);
@@ -867,67 +835,16 @@
 	pointer-events: none;
 }
 
-.t-gate-card {
-	padding: 0.62rem 0.82rem;
-	border-radius: 0.68rem;
-	background: var(--t-bg);
-	border: 1px solid var(--t-border-strong);
-	display: flex;
-	flex-direction: column;
-	gap: 0.18rem;
-}
-
-.t-gate-card.is-highlight {
-	border-color: var(--t-accent);
-	background: var(--t-accent-soft);
-}
-
-.t-gate-card.is-verdict {
-	border-color: var(--t-ok);
-	background: var(--t-ok-soft);
-}
-
-.t-gate-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-}
-
-.t-gate-eyebrow {
-	font-family: var(--font-mono);
-	font-size: 0.66rem;
-	font-weight: 700;
-	letter-spacing: 0.03em;
-	text-transform: uppercase;
-	color: var(--t-subtle);
-}
-
-.t-gate-card.is-highlight .t-gate-eyebrow { color: var(--t-accent); }
-.t-gate-card.is-verdict .t-gate-eyebrow { color: var(--t-ok); }
-
-.t-gate-badge {
-	padding: 0.08rem 0.42rem;
-	border-radius: 999px;
-	background: var(--t-ok-soft);
-	color: var(--t-ok);
-	font-family: var(--font-mono);
-	font-size: 0.62rem;
-	font-weight: 700;
-	letter-spacing: 0.04em;
-}
-
-.t-gate-title {
-	font-family: var(--font-headline);
+.t-verdict-line {
+	margin: 0.45rem 0 0;
 	font-size: 0.84rem;
-	font-weight: 700;
-	color: var(--t-ink);
+	color: var(--t-muted);
 }
 
-.t-gate-detail {
+.t-verdict-pass {
 	font-family: var(--font-mono);
-	font-size: 0.7rem;
-	color: var(--t-muted);
+	font-weight: 700;
+	color: var(--t-ok);
 }
 
 .t-attach-row {

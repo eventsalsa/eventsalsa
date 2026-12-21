@@ -960,24 +960,10 @@ const stepNames = [
 		// Phase 2 on Slide 10 (triggered by clicking Next / "Run workflow" instead of leaving the slide)
 		const askTitle = document.getElementById('t-ask-title');
 		const askSub = document.getElementById('t-ask-sub');
-		const makeSubagentRow = (name: string, detail: string) => {
-			const row = document.createElement('div');
-			row.className = 't-subagent t-msg--enter';
-			row.innerHTML = `<span class="t-sub-dot" aria-hidden="true"></span><strong>${name}</strong><span class="t-sub-detail">${detail}</span>`;
-			return row;
-		};
-		const markSubagentDone = (row: HTMLElement, text?: string) => {
-			row.classList.add('is-done');
-			if (text) {
-				const d = row.querySelector('.t-sub-detail');
-				if (d) d.textContent = text;
-			}
-		};
-		const makeGateCard = (eyebrow: string, title: string, detail: string, variant: '' | 'highlight' | 'verdict' = '') => {
-			const card = document.createElement('div');
-			card.className = `t-gate-card t-msg--enter${variant ? ` is-${variant}` : ''}`;
-			card.innerHTML = `<div class="t-gate-head"><span class="t-gate-eyebrow">${eyebrow}</span><span class="t-gate-badge">PASS</span></div><div class="t-gate-title">${title}</div><div class="t-gate-detail">${detail}</div>`;
-			return card;
+		const makeSubMsg = (label: string) => {
+			const m = makeChatMsg('agent', label);
+			m.wrap.classList.add('t-msg--sub');
+			return m;
 		};
 
 		async function runSpecWorkflowInChat() {
@@ -987,7 +973,7 @@ const stepNames = [
 			askPhase = 'build';
 			syncAskNext();
 			if (askTitle) askTitle.textContent = 'Build & verify from the spec';
-			if (askSub) askSub.innerHTML = 'Clicking Next invokes <code>eventsalsa-spec-workflow</code>: isolated Builder, deterministic trace check, and clean-room Oracle.';
+			if (askSub) askSub.innerHTML = 'Your agent runs <code>eventsalsa-spec-workflow</code>: isolated Builder and Oracle subagents, then checks the live test trace.';
 
 			// Ensure Phase 1 settled content is visible above so it feels like the exact same chat thread
 			if (chatTrack.children.length < 3 || reducedMotion.matches) {
@@ -996,127 +982,138 @@ const stepNames = [
 
 			if (reducedMotion.matches) {
 				const u = makeChatMsg('user', 'You');
-				u.bubble.innerHTML = '<code>/eventsalsa-spec-workflow</code> — looks great. Build ordering from <code>event_storming/2026-12-21-ordering/</code>.';
-				const a = makeChatMsg('agent', 'Agent');
-				a.wrap.classList.add('t-msg--agent-wide');
-				a.bubble.append(
-					makeGateCard('Gate 1 · Spec Architect', 'Spec locked in specs/ordering/', 'choreo lint -strict · eventsalsa check-specs'),
-					(() => { const r = makeSubagentRow('Subagent · Builder', 'ordering context'); markSubagentDone(r); return r; })(),
-					makeGateCard('Gate 2 · Build & static checks', 'Domain, contracts, migrations & tests ready', 'go test -race · check-events · go-arch-lint'),
-					makeGateCard('Deterministic check', 'Integration tests → CHOREO_TRACE_OUT', 'choreo verify matched 4/4 scenarios — no AI involved', 'highlight'),
-					(() => { const r = makeSubagentRow('Subagent · eventsalsa-oracle', 'clean-room · isolated from Builder'); markSubagentDone(r); return r; })(),
-					makeGateCard('Clean-room verdict', 'Oracle passed all checks', 'Traceability (domain.md ↔ spectest) · blind probes · semantic fidelity', 'verdict'),
-				);
-				const done = document.createElement('p');
-				done.className = 't-agent-outro';
-				done.textContent = 'All gates passed—ready to open a PR.';
-				a.bubble.append(done);
-				chatTrack.append(u.wrap, a.wrap);
+				u.bubble.innerHTML = '<code>/eventsalsa-spec-workflow</code> — looks great, start building according to the ordering spec slice.';
+
+				const a1 = makeChatMsg('agent', 'Agent');
+				a1.bubble.innerHTML = 'Locking <code>specs/ordering/</code> and spawning a Builder subagent.';
+
+				const b = makeSubMsg('Builder subagent');
+				b.bubble.innerHTML = 'Implemented domain, contracts, migrations, and tests. Unit tests, race checks, and <code>go-arch-lint</code> passed.';
+
+				const a2 = makeChatMsg('agent', 'Agent');
+				a2.bubble.innerHTML = 'Running integration tests with <code>CHOREO_TRACE_OUT</code> and <code>choreo verify</code>.<p class="t-agent-outro">Trace matched 4/4 scenarios.</p>';
+
+				const o = makeSubMsg('Oracle subagent');
+				o.bubble.innerHTML = 'Reviewed traceability, blind probes, and semantic fidelity against <code>specs/ordering/</code>.<p class="t-verdict-line">Verdict: <span class="t-verdict-pass">PASS</span></p>';
+
+				const a3 = makeChatMsg('agent', 'Agent');
+				a3.bubble.textContent = 'Ready to open a PR.';
+
+				chatTrack.append(u.wrap, a1.wrap, b.wrap, a2.wrap, o.wrap, a3.wrap);
 				requestAnimationFrame(() => { chatWin.scrollTop = chatWin.scrollHeight; });
 				return;
 			}
 
-			// 1. User types the spec workflow prompt inside the same conversation
+			// 1. User asks to start building from the locked spec slice
 			const uWf = makeChatMsg('user', 'You');
 			chatTrack.append(uWf.wrap);
 			glideScrollBottom(260, runId);
 			if (!(await typeParts(uWf.bubble, [
 				{ text: '/eventsalsa-spec-workflow', code: true },
-				{ text: ' — looks great. Build ordering from ' },
-				{ text: 'event_storming/2026-12-21-ordering/', code: true },
-				{ text: '.' },
-			], 36, runId))) return;
-			await chatSleep(650);
+				{ text: ' — looks great, start building according to the ordering spec slice.' },
+			], 40, runId))) return;
+			await chatSleep(700);
 			if (runId !== chatRunId) return;
 
-			// 2. Agent Thinking -> Gate 1 (Spec Architect freezes specs/)
-			const aWf = makeChatMsg('agent', 'Agent');
-			aWf.wrap.classList.add('t-msg--agent-wide');
-			chatTrack.append(aWf.wrap);
-			aWf.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
-			glideScrollBottom(240, runId);
-			await chatSleep(1450);
-			if (runId !== chatRunId) return;
-
-			aWf.bubble.textContent = '';
-			const intro = document.createElement('p');
-			intro.className = 't-agent-lead';
-			aWf.bubble.append(intro);
-			if (!(await streamAgent(aWf.bubble, [
-				{ text: 'Running the gated workflow—freezing ' },
+			// 2. Agent locks spec and spawns Builder subagent
+			const a1 = makeChatMsg('agent', 'Agent');
+			chatTrack.append(a1.wrap);
+			if (!(await streamAgent(a1.bubble, [
+				{ text: 'Locking ' },
 				{ text: 'specs/ordering/', code: true },
-				{ text: ' first:' },
-			], 0, 105, runId, intro))) return;
-			await chatSleep(350);
+				{ text: ' and spawning a Builder subagent.' },
+			], 1300, 105, runId))) return;
+			await chatSleep(700);
 			if (runId !== chatRunId) return;
 
-			aWf.bubble.append(makeGateCard('Gate 1 · Spec Architect', 'Spec locked in specs/ordering/', 'choreo lint -strict · eventsalsa check-specs'));
-			glideScrollBottom(280, runId);
-			await chatSleep(1050);
-			if (runId !== chatRunId) return;
-
-			// 3. Spawn isolated Builder subagent + blurred accelerating build log -> Gate 2
-			const builderRow = makeSubagentRow('Subagent · Builder', 'implementing ordering…');
-			aWf.bubble.append(builderRow);
-			glideScrollBottom(220, runId);
-			await chatSleep(680);
-			if (runId !== chatRunId) return;
-
-			const buildSteps = [
-				{ text: 'domain/order.go — pure Decider & exported sentinels', delay: 420 },
-				{ text: 'domain/order_test.go — 1:1 spectest rule coverage', delay: 320 },
-				{ text: 'public/ — immutable contract & event types', delay: 245 },
-				{ text: 'infra/persistence/ — migrations & eventmap-gen', delay: 190 },
-				{ text: 'infra/projections/ — inline order_summaries', delay: 150 },
-				{ text: 'infra/http/ — delivery adapter & wiring', delay: 120 },
-				{ text: 'integration_test/ — WithFlowKey scenarios', delay: 95 },
-				{ text: 'go test -race · check-events · go-arch-lint', delay: 80 },
-			];
+			// 3. Builder subagent enters with its own bubble + blurred accelerating build work
+			const builder = makeSubMsg('Builder subagent');
+			chatTrack.append(builder.wrap);
 			const buildLog = document.createElement('div');
 			buildLog.className = 't-build-blur';
 			buildLog.setAttribute('aria-hidden', 'true');
-			aWf.bubble.append(buildLog);
+			builder.bubble.append(buildLog);
+			const buildSteps = [
+				{ text: 'domain/order.go — Decider & sentinels', delay: 420 },
+				{ text: 'domain/order_test.go — spectest suite', delay: 320 },
+				{ text: 'public/ — contracts & events', delay: 245 },
+				{ text: 'infra/persistence/ — migrations & codegen', delay: 190 },
+				{ text: 'infra/projections/ — order_summaries', delay: 150 },
+				{ text: 'infra/http/ — handlers & wiring', delay: 120 },
+				{ text: 'go test -race · check-events · go-arch-lint', delay: 90 },
+			];
 			for (const step of buildSteps) {
 				if (runId !== chatRunId) return;
 				const line = document.createElement('div');
-				line.className = 't-build-line';
 				line.textContent = step.text;
 				buildLog.append(line);
 				glideScrollBottom(Math.max(45, step.delay * 0.85), runId);
 				await chatSleep(step.delay);
 			}
-			markSubagentDone(builderRow, 'ordering built');
-			aWf.bubble.append(makeGateCard('Gate 2 · Build & static checks', 'Domain, contracts, migrations & tests ready', 'go test -race · check-events · go-arch-lint'));
-			glideScrollBottom(280, runId);
-			await chatSleep(1150);
+			const bDone = document.createElement('p');
+			bDone.className = 't-agent-lead';
+			bDone.style.marginTop = '0.45rem';
+			builder.bubble.append(bDone);
+			if (!(await streamAgent(builder.bubble, [
+				{ text: 'Implemented domain, contracts, migrations, and tests. Unit tests, race checks, and ' },
+				{ text: 'go-arch-lint', code: true },
+				{ text: ' passed.' },
+			], 0, 95, runId, bDone))) return;
+			await chatSleep(1050);
 			if (runId !== chatRunId) return;
 
-			// 4. Pause & highlight: Integration tests produce live trace -> deterministic choreo verify
-			const traceCard = makeGateCard('Deterministic check', 'Integration tests → CHOREO_TRACE_OUT', 'choreo verify matched 4/4 scenarios — no AI involved', 'highlight');
-			aWf.bubble.append(traceCard);
-			glideScrollBottom(340, runId);
-			await chatSleep(1900);
+			// 4. Pause & highlight: Integration test trace verified with choreo verify
+			const aTrace = makeChatMsg('agent', 'Agent');
+			chatTrack.append(aTrace.wrap);
+			if (!(await streamAgent(aTrace.bubble, [
+				{ text: 'Running integration tests with ' },
+				{ text: 'CHOREO_TRACE_OUT', code: true },
+				{ text: ' and ' },
+				{ text: 'choreo verify', code: true },
+				{ text: '.' },
+			], 1100, 100, runId))) return;
+			await chatSleep(1250);
 			if (runId !== chatRunId) return;
-
-			// 5. Pause & highlight: Isolated clean-room eventsalsa-oracle subagent
-			const oracleRow = makeSubagentRow('Subagent · eventsalsa-oracle', 'clean-room · isolated from Builder');
-			aWf.bubble.append(oracleRow);
+			const traceRes = document.createElement('p');
+			traceRes.className = 't-agent-outro t-msg--enter';
+			traceRes.textContent = 'Trace matched 4/4 scenarios.';
+			aTrace.bubble.append(traceRes);
 			glideScrollBottom(260, runId);
-			await chatSleep(1450);
+			await chatSleep(1400);
 			if (runId !== chatRunId) return;
 
-			markSubagentDone(oracleRow, 'clean-room audit complete');
-			aWf.bubble.append(makeGateCard('Clean-room verdict', 'Oracle passed all checks', 'Traceability (domain.md ↔ spectest) · blind probes · semantic fidelity', 'verdict'));
-			glideScrollBottom(340, runId);
+			// 5. Oracle subagent enters with its own bubble
+			const oracle = makeSubMsg('Oracle subagent');
+			chatTrack.append(oracle.wrap);
+			oracle.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+			glideScrollBottom(260, runId);
+			await chatSleep(1650);
+			if (runId !== chatRunId) return;
+			oracle.bubble.textContent = '';
+			const oLead = document.createElement('p');
+			oLead.className = 't-agent-lead';
+			oracle.bubble.append(oLead);
+			if (!(await streamAgent(oracle.bubble, [
+				{ text: 'Reviewed traceability, blind probes, and semantic fidelity against ' },
+				{ text: 'specs/ordering/', code: true },
+				{ text: '.' },
+			], 0, 98, runId, oLead))) return;
+			await chatSleep(450);
+			if (runId !== chatRunId) return;
+			const verdict = document.createElement('p');
+			verdict.className = 't-verdict-line t-msg--enter';
+			verdict.innerHTML = 'Verdict: <span class="t-verdict-pass">PASS</span>';
+			oracle.bubble.append(verdict);
+			glideScrollBottom(260, runId);
 			await chatSleep(1100);
 			if (runId !== chatRunId) return;
 
-			const wfOutro = document.createElement('p');
-			wfOutro.className = 't-agent-outro';
-			aWf.bubble.append(wfOutro);
-			await streamAgent(aWf.bubble, [
-				{ text: 'All gates passed—ready to open a PR.' },
-			], 0, 105, runId, wfOutro);
+			// 6. Final short reply
+			const aDone = makeChatMsg('agent', 'Agent');
+			chatTrack.append(aDone.wrap);
+			await streamAgent(aDone.bubble, [
+				{ text: 'Ready to open a PR.' },
+			], 650, 105, runId);
 		}
 
 		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
