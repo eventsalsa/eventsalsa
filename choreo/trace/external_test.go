@@ -325,18 +325,42 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 		t.Fatalf("Compile: %v", err)
 	}
 
-	specSrc := `actor Customer
-external Stripe
+	nodesByID := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		nodesByID[n.ID] = n
+	}
+	var sawWebhookCmd bool
+	for _, n := range snap.Nodes {
+		if n.Kind == choreo.KindCommand && n.Name == "handleWebhookCmd" {
+			sawWebhookCmd = true
+			parent, hasParent := nodesByID[n.ParentID]
+			if n.External != "Stripe" || n.Actor != "" || !hasParent || parent.BoundaryRole != choreo.BoundaryInboundACL {
+				t.Fatalf("handleWebhookCmd = %+v (parent=%+v), want External=Stripe Actor=\"\" under BoundaryInboundACL",
+					n, parent)
+			}
+		}
+	}
+	if !sawWebhookCmd {
+		t.Fatalf("missing handleWebhookCmd node in snapshot: %+v", snap.Nodes)
+	}
 
-context payments {
+	specSrc := `context payments {
+  actor Customer {
+    dispatches requestChargeCmd
+  }
+
+  external Stripe {
+    dispatches handleWebhookCmd via "Stripe Webhook ACL"
+  }
+
   event ChargeRequested v1
   event PaymentCaptured v1
 
-  command requestChargeCmd public by Customer {
+  command requestChargeCmd {
     emits ChargeRequested
   }
 
-  command handleWebhookCmd public from Stripe via "Stripe Webhook ACL" {
+  command handleWebhookCmd {
     emits PaymentCaptured
   }
 

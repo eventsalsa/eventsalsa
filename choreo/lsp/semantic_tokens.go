@@ -95,12 +95,6 @@ func collectSemanticTokens(ws *spec.Workspace, f *spec.File, src []byte) []semTo
 	}
 	collector := &semTokenCollector{ws: ws, src: src}
 
-	for _, act := range f.Actors {
-		collector.emitSpan(act.NameSpan, semTokType, semModDeclaration)
-	}
-	for _, ext := range f.Externals {
-		collector.emitSpan(ext.NameSpan, semTokType, semModDeclaration)
-	}
 	for _, ctx := range f.Contexts {
 		collector.collectContext(ctx)
 	}
@@ -129,6 +123,18 @@ func (c *semTokenCollector) collectContext(ctx *spec.ContextDecl) {
 }
 
 func (c *semTokenCollector) collectContextEntities(ctx *spec.ContextDecl) {
+	for _, act := range ctx.Actors {
+		c.emitSpan(act.NameSpan, semTokType, semModDeclaration)
+		for _, d := range act.Dispatches {
+			c.emitSpan(d.Span, semTokFunction, 0)
+		}
+	}
+	for _, ext := range ctx.Externals {
+		c.emitSpan(ext.NameSpan, semTokType, semModDeclaration)
+		for i := range ext.Dispatches {
+			c.emitSpan(ext.Dispatches[i].Command.Span, semTokFunction, 0)
+		}
+	}
 	for _, agg := range ctx.Aggregates {
 		c.emitSpan(agg.NameSpan, semTokClass, semModDeclaration)
 	}
@@ -164,12 +170,6 @@ func (c *semTokenCollector) collectContextEntities(ctx *spec.ContextDecl) {
 func (c *semTokenCollector) collectContextCommands(ctx *spec.ContextDecl) {
 	for _, cmd := range ctx.Commands {
 		c.emitSpan(cmd.NameSpan, semTokFunction, semModDeclaration)
-		for _, act := range cmd.Actors {
-			c.emitSpan(act.Span, semTokType, 0)
-		}
-		for i := range cmd.ExternalSources {
-			c.emitSpan(cmd.ExternalSources[i].External.Span, semTokType, 0)
-		}
 		for i := range cmd.SideEffects {
 			c.emitSpan(cmd.SideEffects[i].External.Span, semTokType, 0)
 		}

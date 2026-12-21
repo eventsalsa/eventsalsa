@@ -43,10 +43,14 @@ context ordering {
     }
   }
 
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order"
     emits OrderPlaced
+  }
+
+  actor Customer {
+    dispatches PlaceOrder
   }
 
   on OrderPlaced {
@@ -56,7 +60,7 @@ context ordering {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced
     publishes ordering.integration.order_placed.v1
   }
@@ -139,9 +143,12 @@ context ordering {
     name "OrderPlaced v1"
   }
   event OrderPlaced v1
-  command PlaceOrder public {
+  command PlaceOrder {
     rejects "empty order"
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     projects order_summaries
@@ -162,7 +169,7 @@ context payments {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder -> succeeded {
+  flow ordering.PlaceOrder by Customer -> succeeded {
     reaches ordering.OrderPlaced, payments.PaymentCaptured
     publishes ordering.integration.order_placed.v1
   }
@@ -309,19 +316,24 @@ func TestActors_ParseFormatCompileAndVerify(t *testing.T) {
 	t.Parallel()
 
 	src := `// Domain roles
-actor Customer
-actor SupportAgent
-
 context ordering {
   event OrderPlaced v1
   event OrderCanceled v1
 
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     emits OrderPlaced
   }
 
-  command CancelOrder public by Customer, SupportAgent {
+  command CancelOrder {
     emits OrderCanceled
+  }
+
+  actor Customer {
+    dispatches PlaceOrder, CancelOrder
+  }
+
+  actor SupportAgent {
+    dispatches CancelOrder
   }
 }
 
@@ -349,8 +361,8 @@ scenario "agent-cancel" {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("FormatSource with actors not idempotent:\n%s\n---\n%s", first, second)
 	}
-	if !strings.Contains(string(first), "command CancelOrder public by Customer, SupportAgent") {
-		t.Fatalf("formatted output dropped command actors:\n%s", first)
+	if !strings.Contains(string(first), "dispatches PlaceOrder, CancelOrder") {
+		t.Fatalf("formatted output dropped actor dispatches:\n%s", first)
 	}
 
 	f, diags := spec.ParseFile("actors.choreo", first)
@@ -516,9 +528,12 @@ context ordering {
     }
   }
 
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `
@@ -813,9 +828,6 @@ func TestSpec_ExternalSystemsParseFormatCompileVerify(t *testing.T) {
 	t.Parallel()
 
 	src := `// Gateway actor and external provider
-actor Customer
-external Stripe
-
 context payments {
   aggregate Payment
 
@@ -827,14 +839,22 @@ context payments {
     aggregate Payment
   }
 
-  command InitiateCharge public by Customer {
+  command InitiateCharge {
     aggregate Payment
     emits ChargeRequested
   }
 
-  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleWebhook {
     aggregate Payment
     emits PaymentCaptured
+  }
+
+  actor Customer {
+    dispatches InitiateCharge
+  }
+
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
   }
 
   policy PaymentGatewayPolicy {
@@ -922,10 +942,7 @@ scenario "card-payment" {
 func TestSpec_ExternalSystemsVerifyMismatches(t *testing.T) {
 	t.Parallel()
 
-	src := `actor Customer
-external Stripe
-
-context payments {
+	src := `context payments {
   aggregate Payment
   event ChargeRequested v1 {
     aggregate Payment
@@ -933,13 +950,19 @@ context payments {
   event PaymentCaptured v1 {
     aggregate Payment
   }
-  command InitiateCharge public by Customer {
+  command InitiateCharge {
     aggregate Payment
     emits ChargeRequested
   }
-  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleWebhook {
     aggregate Payment
     emits PaymentCaptured
+  }
+  actor Customer {
+    dispatches InitiateCharge
+  }
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
   }
   policy PaymentGatewayPolicy {
     on ChargeRequested {
@@ -1042,10 +1065,9 @@ func recordExternalPaymentsLiveSnapshot(
 
 	ctxOut := choreo.WithFlowKey(context.Background(), "card-payment")
 	if err := bc.RunInStep(ctxOut, &choreo.Step{
-		Kind:          choreo.KindCommand,
-		Name:          "InitiateCharge",
-		Actor:         "Customer",
-		PublicCommand: true,
+		Kind:  choreo.KindCommand,
+		Name:  "InitiateCharge",
+		Actor: "Customer",
 	}, func(cmdCtx context.Context) error {
 		if directCommandCall {
 			ext.RecordStep(cmdCtx, &choreo.Step{
@@ -1100,10 +1122,9 @@ func recordExternalPaymentsLiveSnapshot(
 			External:     inboundExt,
 		})
 		cmdCtx, _ := bc.RecordStepCtx(inACL, &choreo.Step{
-			Kind:          choreo.KindCommand,
-			Name:          "HandleWebhook",
-			PublicCommand: true,
-			External:      inboundExt,
+			Kind:     choreo.KindCommand,
+			Name:     "HandleWebhook",
+			External: inboundExt,
 		})
 		bc.RecordStep(cmdCtx, &choreo.Step{
 			Kind: choreo.KindEvent,
@@ -1267,6 +1288,66 @@ func TestFields_EncryptSyntaxErrorsAndRecovery(t *testing.T) {
 			}
 			if !foundGood {
 				t.Fatalf("expected recovery of good: string in %s, got fields %+v", tc.name, fields)
+			}
+		})
+	}
+}
+
+func TestParseFile_RejectsRemovedTriggerAndPublicSyntax(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		src     string
+		wantSub string
+	}{
+		{
+			name:    "top_level_actor",
+			src:     "actor Customer\ncontext ordering {}\n",
+			wantSub: "top-level actor declarations have been removed",
+		},
+		{
+			name:    "top_level_external",
+			src:     "external Stripe\ncontext payments {}\n",
+			wantSub: "top-level external declarations have been removed",
+		},
+		{
+			name:    "command_public_modifier",
+			src:     "context ordering { command PlaceOrder public {} }\n",
+			wantSub: "'public' has been removed",
+		},
+		{
+			name:    "command_by_modifier",
+			src:     "context ordering { command PlaceOrder by Customer {} }\n",
+			wantSub: "'by' has been removed",
+		},
+		{
+			name:    "command_from_modifier",
+			src:     "context ordering { command Hook from Stripe via \"ACL\" {} }\n",
+			wantSub: "'from' has been removed",
+		},
+		{
+			name:    "command_public_property",
+			src:     "context ordering { command PlaceOrder { public } }\n",
+			wantSub: "'public' has been removed",
+		},
+		{
+			name:    "actor_dispatches_via",
+			src:     "context ordering { actor Customer { dispatches PlaceOrder via \"ACL\" } }\n",
+			wantSub: "actor dispatches cannot declare 'via'",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, diags := spec.ParseFile(tc.name+".choreo", []byte(tc.src))
+			if f == nil || len(diags) != 1 {
+				t.Fatalf("expected exactly 1 CHOREO001 diagnostic for %s, got %+v", tc.name, diags)
+			}
+			if diags[0].Code != "CHOREO001" || !strings.Contains(diags[0].Message, tc.wantSub) {
+				t.Fatalf("unexpected diagnostic for %s: %+v (want %q)", tc.name, diags[0], tc.wantSub)
 			}
 		})
 	}

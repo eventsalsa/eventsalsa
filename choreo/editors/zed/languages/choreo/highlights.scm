@@ -21,7 +21,6 @@
   "scenario"
   "flow"
   "fields"
-  "public"
   "by"
   "from"
   "frozen"
@@ -77,7 +76,6 @@
 (contract_declaration id: (contract_ref) @type)
 (event_declaration name: (identifier) @type)
 (command_declaration name: (identifier) @function)
-(external_source external: (identifier) @type)
 (policy_declaration name: (identifier) @type)
 (policy_call_rule external: (identifier) @type)
 (reaction_declaration event: (identifier) @type)

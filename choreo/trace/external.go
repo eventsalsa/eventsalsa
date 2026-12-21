@@ -251,8 +251,8 @@ func (t *externalTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 // RunExternalWebhook opens a KindExternal -> BoundaryInboundACL root span and binds the ACL step
-// so downstream CommandMiddleware dispatches automatically attribute PublicCommand=true and
-// External=externalName.
+// so downstream CommandMiddleware dispatches automatically attribute External=externalName.
+// Causal topology determines entry vs policy-dispatched commands.
 func RunExternalWebhook(
 	ctx context.Context,
 	rec *choreo.Recorder,

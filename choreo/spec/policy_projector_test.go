@@ -13,9 +13,7 @@ import (
 func TestSpec_ProjectionOnAndPolicyEventRulesRoundTripCompileAndVerify(t *testing.T) {
 	t.Parallel()
 
-	orderingSrc := `actor Customer
-
-context ordering {
+	orderingSrc := `context ordering {
   aggregate Order
 
   contract ordering.integration.order_placed.v1 {
@@ -47,7 +45,7 @@ context ordering {
     aggregate Order
   }
 
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
   }
@@ -60,6 +58,10 @@ context ordering {
   command RecordAudit {
     aggregate Order
     emits AuditLogged
+  }
+
+  actor Customer {
+    dispatches PlaceOrder
   }
 
   on OrderPlaced {
@@ -175,16 +177,17 @@ scenario "place-order" {
 func TestCompileSnapshot_DeduplicatesRedundantReactionProjection(t *testing.T) {
 	t.Parallel()
 
-	src := `actor Clerk
-
-context treasury {
+	src := `context treasury {
   contract treasury.integration.expense_submitted.v1
   projection ExpenseBoard {
     on ExpenseSubmitted
   }
   event ExpenseSubmitted v1
-  command SubmitExpense public by Clerk {
+  command SubmitExpense {
     emits ExpenseSubmitted
+  }
+  actor Clerk {
+    dispatches SubmitExpense
   }
   on ExpenseSubmitted {
     projects ExpenseBoard
@@ -239,11 +242,11 @@ scenario "submit" {
 	}
 
 	// Two separate reactions projecting the same read model without a projection { on ... } block still emit once.
-	srcTwoReactions := `actor Clerk
-context treasury {
+	srcTwoReactions := `context treasury {
   projection ExpenseBoard
   event ExpenseSubmitted v1
-  command SubmitExpense public { emits ExpenseSubmitted }
+  command SubmitExpense { emits ExpenseSubmitted }
+  actor Clerk { dispatches SubmitExpense }
   on ExpenseSubmitted { projects ExpenseBoard }
   on ExpenseSubmitted { projects ExpenseBoard }
 }

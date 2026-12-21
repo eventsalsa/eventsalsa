@@ -308,18 +308,23 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		t.Fatalf("rec.Compile: %v", err)
 	}
 
-	specSrc := `actor Customer
-external Stripe
+	specSrc := `context payments {
+  actor Customer {
+    dispatches requestExtCharge
+  }
 
-context payments {
+  external Stripe {
+    dispatches handleExtWebhook via "Stripe Webhook ACL"
+  }
+
   event ChargeRequested v1
   event PaymentCaptured v1
 
-  command requestExtCharge public by Customer {
+  command requestExtCharge {
     emits ChargeRequested
   }
 
-  command handleExtWebhook public from Stripe via "Stripe Webhook ACL" {
+  command handleExtWebhook {
     emits PaymentCaptured
   }
 

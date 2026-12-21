@@ -152,10 +152,14 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
     }
   }
 
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order"
     emits OrderPlaced
+  }
+
+  actor Customer {
+    dispatches PlaceOrder
   }
 
   on OrderPlaced {
@@ -326,7 +330,7 @@ func TestLSP_LifecycleDiagnosticsNavigationCompletionFormatting(t *testing.T) {
 	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
 		t.Fatalf("unmarshal hover: %v", err)
 	}
-	if !strings.Contains(hv.Contents.Value, "PlaceOrder") || !strings.Contains(hv.Contents.Value, "public") {
+	if !strings.Contains(hv.Contents.Value, "PlaceOrder") || !strings.Contains(hv.Contents.Value, "Customer") {
 		t.Fatalf("unexpected hover card: %q", hv.Contents.Value)
 	}
 
@@ -452,9 +456,7 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndAttrs(t *testing.T) {
 	paymentsPath := filepath.Join(tmp, "payments.choreo")
 	scenariosPath := filepath.Join(tmp, "scenarios.choreo")
 
-	orderingSrc := `actor Customer
-
-context ordering {
+	orderingSrc := `context ordering {
   aggregate Order
   contract ordering.integration.order_placed.v1 deprecated {
     name "OrderPlaced v1"
@@ -465,9 +467,12 @@ context ordering {
       customer_email: string @optional
     }
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
@@ -590,7 +595,7 @@ context ordering {
 	assertHasToken(scToks, "OrderPlaced", "event", "readonly")
 	assertHasToken(scToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
 
-	// Hover on actor Customer shows Initiates list.
+	// Hover on actor Customer shows Dispatches list.
 	actorHoverResp := client.call(6, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(scenariosPath)},
 		Position:     lsp.Position{Line: 1, Character: 32},
@@ -599,14 +604,14 @@ context ordering {
 	if err := json.Unmarshal(actorHoverResp.Result, &actorHover); err != nil {
 		t.Fatalf("unmarshal actor hover: %v", err)
 	}
-	if !strings.Contains(actorHover.Contents.Value, "Customer") || !strings.Contains(actorHover.Contents.Value, "ordering.PlaceOrder") {
-		t.Fatalf("expected actor hover referencing ordering.PlaceOrder, got %+v", actorHover)
+	if !strings.Contains(actorHover.Contents.Value, "Customer") || !strings.Contains(actorHover.Contents.Value, "PlaceOrder") {
+		t.Fatalf("expected actor hover referencing PlaceOrder, got %+v", actorHover)
 	}
 
-	// Completion after `by ` suggests declared actors.
+	// Completion after `by ` in scenario suggests declared actors for ordering.
 	byCompResp := client.call(7, "textDocument/completion", lsp.CompletionParams{
-		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(orderingPath)},
-		Position:     lsp.Position{Line: 13, Character: 31},
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(scenariosPath)},
+		Position:     lsp.Position{Line: 1, Character: 30},
 	})
 	var byList lsp.CompletionList
 	if err := json.Unmarshal(byCompResp.Result, &byList); err != nil {
@@ -634,17 +639,18 @@ func TestLSP_ProjectorsAndPoliciesSymbolsHoverTokensAndRefs(t *testing.T) {
 
 	tmp := t.TempDir()
 	specPath := filepath.Join(tmp, "ordering.choreo")
-	src := `actor Customer
-
-context ordering {
+	src := `context ordering {
   aggregate Order
   contract ordering.integration.order_placed.v1
   event OrderPlaced v1 frozen {
     aggregate Order
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   command NotifyCustomer {
     aggregate Order
@@ -717,10 +723,10 @@ context ordering {
 		t.Fatalf("expected projection (async) and policy symbols, got %+v", syms)
 	}
 
-	// Hover on NotificationPolicy name (line 23, col 10 -> "  policy NotificationPolicy {").
+	// Hover on NotificationPolicy name (line 24, col 10 -> "  policy NotificationPolicy {").
 	polHoverResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
-		Position:     lsp.Position{Line: 23, Character: 10},
+		Position:     lsp.Position{Line: 24, Character: 10},
 	})
 	var polHover lsp.Hover
 	if err := json.Unmarshal(polHoverResp.Result, &polHover); err != nil {
@@ -745,10 +751,10 @@ context ordering {
 		if tk.text == "NotificationPolicy" && tk.tokType == "type" && slices.Contains(tk.mods, "declaration") {
 			sawPolicyTok = true
 		}
-		if tk.text == "OrderPlaced" && tk.line == 18 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+		if tk.text == "OrderPlaced" && tk.line == 19 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
 			sawProjEventTok = true
 		}
-		if tk.text == "OrderPlaced" && tk.line == 24 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+		if tk.text == "OrderPlaced" && tk.line == 25 && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
 			sawPolicyEventTok = true
 		}
 	}
@@ -756,10 +762,10 @@ context ordering {
 		t.Fatalf("missing semantic tokens (policy=%v, projEvent=%v, policyEvent=%v) in %+v", sawPolicyTok, sawProjEventTok, sawPolicyEventTok, toks)
 	}
 
-	// References on OrderPlaced declaration (line 5, col 9) include projection.on (line 18), on (line 20), and policy.on (line 24).
+	// References on OrderPlaced declaration (line 3, col 9) include projection.on (line 19), on (line 21), and policy.on (line 25).
 	refResp := client.call(5, "textDocument/references", lsp.ReferenceParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
-		Position:     lsp.Position{Line: 5, Character: 9},
+		Position:     lsp.Position{Line: 3, Character: 9},
 	})
 	var refs []lsp.Location
 	if err := json.Unmarshal(refResp.Result, &refs); err != nil {
@@ -769,8 +775,8 @@ context ordering {
 	for _, rf := range refs {
 		refLines = append(refLines, rf.Range.Start.Line)
 	}
-	if !slices.Contains(refLines, 18) || !slices.Contains(refLines, 20) || !slices.Contains(refLines, 24) {
-		t.Fatalf("expected OrderPlaced refs at projection (18), reaction (20), and policy (24), got lines %v", refLines)
+	if !slices.Contains(refLines, 19) || !slices.Contains(refLines, 21) || !slices.Contains(refLines, 25) {
+		t.Fatalf("expected OrderPlaced refs at projection (19), reaction (21), and policy (25), got lines %v", refLines)
 	}
 
 	_ = client.call(6, "shutdown", nil)
@@ -796,7 +802,7 @@ func TestLSP_ScopesMonorepoServicesAndSkipsDuplicates(t *testing.T) {
 		t.Fatalf("write go.mod: %v", err)
 	}
 
-	specBody := "actor Customer\n\ncontext payments {\n  aggregate Payment\n}\n"
+	specBody := "context payments {\n  aggregate Payment\n}\n"
 	if err := os.WriteFile(svcAPath, []byte(specBody), 0o600); err != nil {
 		t.Fatalf("write svcA: %v", err)
 	}
@@ -855,7 +861,7 @@ func TestLSP_ScopesMonorepoServicesAndSkipsDuplicates(t *testing.T) {
 	// Hovering aggregate Payment inside alpha works cleanly even when beta is also open.
 	hoverResp := client.call(2, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(svcAPath)},
-		Position:     lsp.Position{Line: 3, Character: 13},
+		Position:     lsp.Position{Line: 1, Character: 13},
 	})
 	var hv lsp.Hover
 	if err := json.Unmarshal(hoverResp.Result, &hv); err != nil {
@@ -901,7 +907,7 @@ context ordering {
       note: optional<string> @nullable
     }
   }
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
   }
@@ -1072,15 +1078,16 @@ func TestLSP_ExternalSystemsNavigationHoverAndCompletions(t *testing.T) {
 
 	tmp := t.TempDir()
 	specPath := filepath.Join(tmp, "external.choreo")
-	src := `external Stripe
-
-context payments {
-  aggregate Payment
+	src := `context payments {
+  aggregate Account
   event ChargeRequested v1
   event PaymentCaptured v1
-  command HandleWebhook public from Stripe via "Stripe Webhook ACL" {
-    aggregate Payment
+  command HandleWebhook {
+    aggregate Account
     emits PaymentCaptured
+  }
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
   }
   policy ChargePolicy {
     on ChargeRequested {
@@ -1127,34 +1134,34 @@ scenario "webhook" {
 	// Definition on `calls Stripe` line 13 (`      calls Stripe via "Stripe Charge ACL"`).
 	defResp := client.call(2, "textDocument/definition", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-		Position:     lsp.Position{Line: 12, Character: 14},
+		Position:     lsp.Position{Line: 13, Character: 14},
 	})
 	var locs []lsp.Location
 	if err := json.Unmarshal(defResp.Result, &locs); err != nil {
 		t.Fatalf("unmarshal definition: %v", err)
 	}
-	if len(locs) != 1 || locs[0].Range.Start.Line != 0 {
-		t.Fatalf("expected definition pointing to line 0 external Stripe, got %+v", locs)
+	if len(locs) != 1 || locs[0].Range.Start.Line != 8 {
+		t.Fatalf("expected definition pointing to line 8 external Stripe, got %+v", locs)
 	}
 
-	// Hover on `Stripe` line 0 shows Called by and Triggers summaries.
+	// Hover on `Stripe` line 8 shows Called by and Dispatches summaries.
 	hovResp := client.call(3, "textDocument/hover", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-		Position:     lsp.Position{Line: 0, Character: 11},
+		Position:     lsp.Position{Line: 8, Character: 13},
 	})
 	var hv lsp.Hover
 	if err := json.Unmarshal(hovResp.Result, &hv); err != nil {
 		t.Fatalf("unmarshal hover: %v", err)
 	}
-	if !strings.Contains(hv.Contents.Value, "Called by: payments.ChargePolicy") ||
-		!strings.Contains(hv.Contents.Value, "Triggers: payments.HandleWebhook") {
+	if !strings.Contains(hv.Contents.Value, "Called by: ChargePolicy") ||
+		!strings.Contains(hv.Contents.Value, "Dispatches: HandleWebhook") {
 		t.Fatalf("unexpected external hover:\n%s", hv.Contents.Value)
 	}
 
-	// References include declaration + command from + policy calls + scenario from/calls.
+	// References include declaration + policy calls + scenario from/calls.
 	refResp := client.call(4, "textDocument/references", lsp.ReferenceParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-		Position:     lsp.Position{Line: 0, Character: 11},
+		Position:     lsp.Position{Line: 8, Character: 13},
 		Context:      lsp.ReferenceContext{IncludeDeclaration: true},
 	})
 	var refs []lsp.Location
@@ -1162,11 +1169,11 @@ scenario "webhook" {
 		t.Fatalf("unmarshal references: %v", err)
 	}
 	if len(refs) < 4 {
-		t.Fatalf("expected >=4 references across external decl, webhook, calls, and scenario, got %+v", refs)
+		t.Fatalf("expected >=4 references across external decl, calls, and scenario, got %+v", refs)
 	}
 
 	// Completion after `from ` and `calls ` includes Stripe.
-	for id, line := range map[int]int{5: 15, 6: 16} {
+	for id, line := range map[int]int{5: 16, 6: 17} {
 		compResp := client.call(id, "textDocument/completion", lsp.CompletionParams{
 			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
 			Position:     lsp.Position{Line: line, Character: 10},
@@ -1177,7 +1184,7 @@ scenario "webhook" {
 		}
 		var found bool
 		for _, it := range cl.Items {
-			if it.Label == "Stripe" && it.Detail == "external" {
+			if it.Label == "Stripe" && strings.HasPrefix(it.Detail, "external") {
 				found = true
 			}
 		}
@@ -1220,7 +1227,7 @@ func TestLSP_EncryptSemanticTokensCompletionsHoverNavAndFormatting(t *testing.T)
     }
   }
 
-  command CreateAccount public {
+  command CreateAccount {
     aggregate Account
     emits AccountCreated
   }

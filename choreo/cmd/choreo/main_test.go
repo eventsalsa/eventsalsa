@@ -17,6 +17,7 @@ import (
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lsp"
 	"eventsalsa.dev/choreo/mcp"
+	"eventsalsa.dev/choreo/spec"
 )
 
 func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
@@ -112,10 +113,11 @@ func TestCLI_SpecFmtLintRenderDiffVerifyWorkflow(t *testing.T) {
 	unformatted := `context ordering{projection order_summaries{table "ordering.order_summaries";on OrderPlaced}
 contract ordering.integration.order_placed.v1
 event OrderPlaced v1
-command PlaceOrder public{rejects "empty order";emits OrderPlaced}
+command PlaceOrder{rejects "empty order";emits OrderPlaced}
+actor Customer{dispatches PlaceOrder}
 on OrderPlaced{publishes ordering.integration.order_placed.v1}
 }
-scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.OrderPlaced}}
+scenario "happy-order"{flow ordering.PlaceOrder by Customer->succeeded{reaches ordering.OrderPlaced}}
 `
 	if err := os.WriteFile(specFile, []byte(unformatted), 0o600); err != nil {
 		t.Fatalf("write spec: %v", err)
@@ -155,10 +157,23 @@ scenario "happy-order"{flow ordering.PlaceOrder->succeeded{reaches ordering.Orde
 		t.Fatal("expected render to fail on invalid -theme value")
 	}
 
-	exampleSpecs := filepath.Join("..", "..", "examples", "with-event-sourcing", "specs")
-	exampleTrace := filepath.Join("..", "..", "examples", "with-event-sourcing", "artifacts", "choreography-trace.json")
-	if err := run([]string{"verify", "-spec", exampleSpecs, "-trace", exampleTrace}, &out); err != nil {
-		t.Fatalf("verify example conformance: %v\n%s", err, out.String())
+	tracePathForVerify := filepath.Join(tmp, "compiled-spec-trace.json")
+	if err := run([]string{"render", "-input", specDir, "-output", previewHTML, "-theme", "stickies-light"}, &out); err != nil {
+		t.Fatalf("render from spec dir: %v", err)
+	}
+	specWS, _, err := spec.LoadPath(specDir)
+	if err != nil {
+		t.Fatalf("LoadPath specDir: %v", err)
+	}
+	specSnap, err := spec.CompileSnapshot(specWS)
+	if err != nil {
+		t.Fatalf("CompileSnapshot specDir: %v", err)
+	}
+	if err := choreo.WriteSnapshotFile(tracePathForVerify, specSnap); err != nil {
+		t.Fatalf("WriteSnapshotFile tracePathForVerify: %v", err)
+	}
+	if err := run([]string{"verify", "-spec", specDir, "-trace", tracePathForVerify}, &out); err != nil {
+		t.Fatalf("verify spec conformance: %v\n%s", err, out.String())
 	}
 }
 
@@ -170,10 +185,7 @@ func TestCLI_ExternalSystemsCompileVerifyDiffRenderE2E(t *testing.T) {
 	if err := os.MkdirAll(specDir, 0o750); err != nil {
 		t.Fatalf("mkdir specs: %v", err)
 	}
-	specSrc := `actor Customer
-external Stripe
-
-context payments {
+	specSrc := `context payments {
   aggregate Payment
 
   event ChargeRequested v1 {
@@ -184,14 +196,22 @@ context payments {
     aggregate Payment
   }
 
-  command RequestCharge public by Customer {
+  command RequestCharge {
     aggregate Payment
     emits ChargeRequested
   }
 
-  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleStripeWebhook {
     aggregate Payment
     emits PaymentCaptured
+  }
+
+  actor Customer {
+    dispatches RequestCharge
+  }
+
+  external Stripe {
+    dispatches HandleStripeWebhook via "Stripe Webhook ACL"
   }
 
   policy ChargePolicy {
@@ -233,10 +253,9 @@ scenario "card-flow" {
 	// Flow 1: Customer -> RequestCharge -> ChargeRequested -> ChargePolicy -> Outbound ACL -> Stripe
 	cCtx := choreo.WithFlowKey(t.Context(), "card-flow")
 	err := pay.RunInStep(cCtx, &choreo.Step{
-		Kind:          choreo.KindCommand,
-		Name:          "RequestCharge",
-		Actor:         "Customer",
-		PublicCommand: true,
+		Kind:  choreo.KindCommand,
+		Name:  "RequestCharge",
+		Actor: "Customer",
 	}, func(ctx context.Context) error {
 		eCtx, _ := pay.RecordStepCtx(ctx, &choreo.Step{Kind: choreo.KindEvent, Name: "ChargeRequested"})
 		pCtx, _ := pay.RecordStepCtx(eCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "ChargePolicy"})
@@ -264,10 +283,9 @@ scenario "card-flow" {
 		External:     "Stripe",
 	})
 	cmdCtx, _ := pay.RecordStepCtx(inCtx, &choreo.Step{
-		Kind:          choreo.KindCommand,
-		Name:          "HandleStripeWebhook",
-		External:      "Stripe",
-		PublicCommand: true,
+		Kind:     choreo.KindCommand,
+		Name:     "HandleStripeWebhook",
+		External: "Stripe",
 	})
 	_, _ = pay.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "PaymentCaptured"})
 
@@ -310,14 +328,14 @@ func TestCLI_CheckAllowsDeprecatedContractsWithSpec(t *testing.T) {
 
 	tmp := t.TempDir()
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize base: %v", err)
 	}
 	head, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize head: %v", err)
@@ -335,7 +353,7 @@ func TestCLI_CheckAllowsDeprecatedContractsWithSpec(t *testing.T) {
 	if wErr := os.WriteFile(specPath, []byte(`
 context ordering {
   contract ordering.integration.legacy.v1 deprecated
-  command Place public {}
+  command Place {}
 }
 `), 0o600); wErr != nil {
 		t.Fatalf("write spec: %v", wErr)
@@ -363,7 +381,7 @@ context ordering {
 context ordering {
   contract ordering.integration.legacy.v1 deprecated
   contract ordering.integration.active.v1
-  command Place public {}
+  command Place {}
 }
 `), 0o600); wErr != nil {
 		t.Fatalf("write ordering.choreo: %v", wErr)
@@ -381,7 +399,7 @@ context billing {
 	}
 
 	baseActive, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
 		{ID: "b2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Active", Contract: "ordering.integration.active.v1"},
 	})
@@ -593,8 +611,12 @@ func TestCLI_EncryptSpecFmtAndLint(t *testing.T) {
     }
   }
 
-  command CreateAccount public {
+  command CreateAccount {
     emits AccountCreated
+  }
+
+  actor Admin {
+    dispatches CreateAccount
   }
 
   on AccountCreated {
@@ -637,11 +659,13 @@ func TestCLI_MCPStdioWorkflow(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	specSrc := `actor Customer
-context ordering {
+	specSrc := `context ordering {
   event OrderPlaced v1
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `
@@ -692,12 +716,14 @@ func TestCLI_MCPSubprocessStdio(t *testing.T) {
 	}
 
 	tmp := t.TempDir()
-	specSrc := `actor Customer
-context ordering {
+	specSrc := `context ordering {
   event OrderPlaced v1
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     rejects "empty"
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `
@@ -790,17 +816,18 @@ func TestCLI_DiffAutoStructuralAndVerifyParity(t *testing.T) {
 
 	tmp := t.TempDir()
 	specPath := filepath.Join(tmp, "ordering.choreo")
-	specSrc := `actor Customer
-
-context ordering {
+	specSrc := `context ordering {
   projection order_summaries {
     delivery inline
     on OrderPlaced
   }
   event OrderPlaced v1
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     rejects "empty order"
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 
@@ -819,10 +846,10 @@ scenario "rejected-empty" {
 	}
 
 	traceMatch, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1, "streamVersion": 1}},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "ordering: order must contain at least one item"},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "ordering: order must contain at least one item"},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize traceMatch: %v", err)
@@ -857,11 +884,10 @@ scenario "rejected-empty" {
 	// Spec vs spec keeps full comparison (not structural mode).
 	specMappedA := filepath.Join(tmp, "map_a.choreo")
 	specMappedB := filepath.Join(tmp, "map_b.choreo")
-	specTemplate := `actor Customer
-external Webhook
-context ordering {
+	specTemplate := `context ordering {
   event OrderPlaced v1
-  command PlaceOrder public from Webhook via "In ACL" { emits OrderPlaced }
+  command PlaceOrder { emits OrderPlaced }
+  external Webhook { dispatches PlaceOrder via "In ACL" }
 }
 scenario "w" {
   flow ordering.PlaceOrder from Webhook -> succeeded { reaches ordering.OrderPlaced }
@@ -883,10 +909,10 @@ scenario "w" {
 
 	// Trace vs trace still compares runtime metadata and error text.
 	traceAlt, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1, "streamVersion": 9}},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "ordering: different error"},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "ordering: different error"},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize traceAlt: %v", err)
@@ -905,10 +931,10 @@ scenario "w" {
 
 	// Verify catches structural projection readModel drift via parity diff even if node names match.
 	traceDrift, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.wrong_table", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize traceDrift: %v", err)
@@ -942,10 +968,10 @@ scenario "w" {
 
 	// verify rejects noop violation in live trace.
 	noopSpec := filepath.Join(tmp, "noop.choreo")
-	if wErr := os.WriteFile(noopSpec, []byte(`actor Customer
-context ordering {
+	if wErr := os.WriteFile(noopSpec, []byte(`context ordering {
   event OrderPlaced v1
-  command PlaceOrder public by Customer { emits OrderPlaced }
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
 }
 scenario "h" {
   flow ordering.PlaceOrder by Customer -> succeeded { reaches ordering.OrderPlaced }
@@ -957,9 +983,9 @@ scenario "n" {
 		t.Fatalf("write noop spec: %v", wErr)
 	}
 	noopBad, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "h", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "h", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "h", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", TraceID: "t2", FlowKey: "n", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "n", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "n", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {

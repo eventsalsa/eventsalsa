@@ -13,18 +13,21 @@ func TestCompileSnapshot_PrunesUnselectedConditionalBranches(t *testing.T) {
 	t.Parallel()
 
 	src := `
-actor Clerk
-external AuditAPI
-external EmailAPI
-
 context loans {
+  actor Clerk
+  external AuditAPI
+  external EmailAPI
+
   event LoanReturned v1
   event CopyRestocked v1
   event CopyQuarantined v1
   contract loans.integration.loan_returned.v1
 
-  command ReturnLoan public by Clerk {
+  command ReturnLoan {
     emits LoanReturned
+  }
+  actor Clerk {
+    dispatches ReturnLoan
   }
   command RestockCopy {
     emits CopyRestocked
@@ -163,8 +166,6 @@ func TestCompileSnapshot_PrunesReactionsPublishesAndTriggers(t *testing.T) {
 	t.Parallel()
 
 	src := `
-actor Clerk
-
 context shipping {
   event ShipmentReady v1
   event LabelCreated v1
@@ -172,8 +173,11 @@ context shipping {
   contract shipping.integration.label.v1
   contract shipping.integration.manifest.v1
 
-  command PrepareShipment public by Clerk {
+  command PrepareShipment {
     emits ShipmentReady
+  }
+  actor Clerk {
+    dispatches PrepareShipment
   }
   command CreateLabel {
     emits LabelCreated
@@ -241,12 +245,10 @@ func TestCompileSnapshot_BranchPruningEdgeCases(t *testing.T) {
 	t.Parallel()
 
 	src := `
-actor Clerk
-external AuditAPI
-external EmailAPI
-external BillingAPI
-
 context loans {
+  external AuditAPI
+  external EmailAPI
+
   projection loan_summaries {
     on LoanReturned
   }
@@ -259,8 +261,11 @@ context loans {
   contract loans.integration.a.v1
   contract loans.integration.b.v1
 
-  command ReturnLoan public by Clerk {
+  command ReturnLoan {
     emits LoanReturned
+  }
+  actor Clerk {
+    dispatches ReturnLoan
   }
   command RestockCopy { emits CopyRestocked }
   command QuarantineCopy { emits CopyQuarantined }
@@ -298,6 +303,7 @@ context loans {
 }
 
 context archive {
+  external BillingAPI
   event ArchiveDone v1
   command DoArchive { emits ArchiveDone }
   policy SubA {
@@ -425,10 +431,10 @@ func TestCompileSnapshot_CycleTerminatesWithDepthError(t *testing.T) {
 	t.Parallel()
 
 	src := `
-actor Clerk
 context loop {
   event CycleEvent v1
-  command StartCycle public by Clerk { emits CycleEvent }
+  command StartCycle { emits CycleEvent }
+  actor Clerk { dispatches StartCycle }
   command CycleCmd { emits CycleEvent }
   policy CyclePolicy {
     on CycleEvent { dispatches CycleCmd }

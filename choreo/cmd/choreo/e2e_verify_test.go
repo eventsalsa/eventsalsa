@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,26 +13,106 @@ import (
 	"eventsalsa.dev/choreo/spec"
 )
 
+func writeE2ESpecFixture(t *testing.T) (specDir, tracePath string) {
+	t.Helper()
+
+	tmp := t.TempDir()
+	specDir = filepath.Join(tmp, "specs")
+	orderingDir := filepath.Join(specDir, "ordering")
+	if err := os.MkdirAll(orderingDir, 0o750); err != nil {
+		t.Fatalf("mkdir orderingDir: %v", err)
+	}
+
+	orderingSrc := `context ordering {
+  aggregate Order
+
+  projection order_summaries {
+    table "ordering.order_summaries"
+    delivery inline
+    operation "upsert"
+    on OrderPlaced
+  }
+
+  event OrderPlaced v1 frozen {
+    aggregate Order
+    fields {
+      order_id: string
+    }
+  }
+
+  event OrderCanceled v1 {
+    aggregate Order
+  }
+
+  command PlaceOrder {
+    aggregate Order
+    rejects "empty order"
+    emits OrderPlaced
+  }
+
+  command CancelOrder {
+    aggregate Order
+    emits OrderCanceled
+  }
+
+  actor Customer {
+    dispatches PlaceOrder
+  }
+
+  policy FulfillmentPolicy {
+    on OrderPlaced {
+      dispatches CancelOrder
+    }
+  }
+}
+`
+	scenarioSrc := `scenario "happy-order" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced, ordering.OrderCanceled
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(orderingDir, "ordering.choreo"), []byte(orderingSrc), 0o600); err != nil {
+		t.Fatalf("write ordering.choreo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(orderingDir, "scenarios.choreo"), []byte(scenarioSrc), 0o600); err != nil {
+		t.Fatalf("write scenarios.choreo: %v", err)
+	}
+
+	ws, diags, err := spec.LoadPath(specDir)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("LoadPath fixture: err=%v diags=%+v", err, diags)
+	}
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot fixture: %v", err)
+	}
+	tracePath = filepath.Join(tmp, "choreography-trace.json")
+	if err := choreo.WriteSnapshotFile(tracePath, snap); err != nil {
+		t.Fatalf("WriteSnapshotFile fixture: %v", err)
+	}
+	return specDir, tracePath
+}
+
 func TestCLI_E2ESpecVerifyAndRawCompilePipeline(t *testing.T) {
 	t.Parallel()
 
-	exampleSpecs := filepath.Join("..", "..", "examples", "with-event-sourcing", "specs")
-	exampleTrace := filepath.Join("..", "..", "examples", "with-event-sourcing", "artifacts", "choreography-trace.json")
+	exampleSpecs, exampleTrace := writeE2ESpecFixture(t)
 
-	// 1. Validate canonical formatting & strict linting on the real multi-file example specs.
+	// 1. Validate canonical formatting & strict linting on the multi-file fixture.
 	var out bytes.Buffer
 	if err := run([]string{"fmt", "-check", exampleSpecs}, &out); err != nil {
-		t.Fatalf("fmt -check example specs failed: %v\n%s", err, out.String())
+		t.Fatalf("fmt -check fixture specs failed: %v\n%s", err, out.String())
 	}
 	out.Reset()
 	if err := run([]string{"lint", "-strict", exampleSpecs}, &out); err != nil {
-		t.Fatalf("lint -strict example specs failed: %v\n%s", err, out.String())
+		t.Fatalf("lint -strict fixture specs failed: %v\n%s", err, out.String())
 	}
 
-	// 2. Verify JSON report output matches the committed integration-test choreography trace cleanly.
+	// 2. Verify JSON report output matches the compiled choreography trace cleanly.
 	out.Reset()
 	if err := run([]string{"verify", "-json", "-spec", exampleSpecs, "-trace", exampleTrace}, &out); err != nil {
-		t.Fatalf("verify -json example trace failed: %v\n%s", err, out.String())
+		t.Fatalf("verify -json fixture trace failed: %v\n%s", err, out.String())
 	}
 	var report spec.VerifyReport
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
@@ -51,26 +132,25 @@ func TestCLI_E2ESpecVerifyAndRawCompilePipeline(t *testing.T) {
 	rec := choreo.NewRecorder()
 	for _, n := range liveSnap.Nodes {
 		raw := choreo.RawNode{
-			ID:            n.ID,
-			ParentID:      n.ParentID,
-			TraceID:       n.TraceID,
-			Timestamp:     n.Timestamp,
-			FlowKey:       n.FlowKey,
-			Actor:         n.Actor,
-			Actors:        slices.Clone(n.Actors),
-			PublicCommand: n.PublicCommand,
-			BC:            n.BC,
-			Kind:          n.Kind,
-			BoundaryRole:  n.BoundaryRole,
-			Name:          n.Name,
-			Contract:      n.Contract,
-			Mapping:       n.Mapping,
-			ReadModel:     n.ReadModel,
-			Operation:     n.Operation,
-			Delivery:      n.Delivery,
-			Outcome:       n.Outcome,
-			Error:         n.Error,
-			Metadata:      n.Metadata,
+			ID:           n.ID,
+			ParentID:     n.ParentID,
+			TraceID:      n.TraceID,
+			Timestamp:    n.Timestamp,
+			FlowKey:      n.FlowKey,
+			Actor:        n.Actor,
+			Actors:       slices.Clone(n.Actors),
+			BC:           n.BC,
+			Kind:         n.Kind,
+			BoundaryRole: n.BoundaryRole,
+			Name:         n.Name,
+			Contract:     n.Contract,
+			Mapping:      n.Mapping,
+			ReadModel:    n.ReadModel,
+			Operation:    n.Operation,
+			Delivery:     n.Delivery,
+			Outcome:      n.Outcome,
+			Error:        n.Error,
+			Metadata:     n.Metadata,
 		}
 		rec.AppendRaw(raw)
 	}
@@ -110,8 +190,7 @@ func TestCLI_E2ESpecVerifyAndRawCompilePipeline(t *testing.T) {
 func TestCLI_E2EVerifyDetectsSpecViolations(t *testing.T) {
 	t.Parallel()
 
-	exampleSpecs := filepath.Join("..", "..", "examples", "with-event-sourcing", "specs")
-	exampleTrace := filepath.Join("..", "..", "examples", "with-event-sourcing", "artifacts", "choreography-trace.json")
+	exampleSpecs, exampleTrace := writeE2ESpecFixture(t)
 	baseSnap, err := choreo.ReadSnapshotFile(exampleTrace)
 	if err != nil {
 		t.Fatalf("ReadSnapshotFile(%s): %v", exampleTrace, err)
@@ -148,21 +227,21 @@ func TestCLI_E2EVerifyDetectsSpecViolations(t *testing.T) {
 			name:     "undeclared_edge",
 			wantKind: "undeclared-edge",
 			mutate: func(s *choreo.Snapshot) {
-				var evtID, polID string
+				var cmdID, projID string
 				for _, n := range s.Nodes {
-					if evtID == "" && n.Kind == choreo.KindEvent && n.BC == "ordering" && n.Name == "OrderPlaced" {
-						evtID = n.ID
+					if cmdID == "" && n.Kind == choreo.KindCommand && n.BC == "ordering" && n.Name == "PlaceOrder" {
+						cmdID = n.ID
 					}
-					if polID == "" && n.Kind == choreo.KindPolicy && n.BC == "ordering" && n.Name == "FulfillmentPolicy" {
-						polID = n.ID
+					if projID == "" && n.Kind == choreo.KindProjection && n.BC == "ordering" && n.Name == "order_summaries" {
+						projID = n.ID
 					}
 				}
-				if evtID == "" || polID == "" {
-					t.Fatalf("missing anchor nodes in trace (evt=%q pol=%q)", evtID, polID)
+				if cmdID == "" || projID == "" {
+					t.Fatalf("missing anchor nodes in trace (cmd=%q proj=%q)", cmdID, projID)
 				}
 				s.Edges = append(s.Edges, choreo.Edge{
-					From:    evtID,
-					To:      polID,
+					From:    cmdID,
+					To:      projID,
 					TraceID: s.Nodes[0].TraceID,
 				})
 			},
@@ -196,7 +275,7 @@ func TestCLI_E2EVerifyDetectsSpecViolations(t *testing.T) {
 			wantKind: "actor-mismatch",
 			mutate: func(s *choreo.Snapshot) {
 				for i := range s.Nodes {
-					if s.Nodes[i].Kind == choreo.KindCommand && s.Nodes[i].Name == "PlaceOrder" && s.Nodes[i].PublicCommand {
+					if s.Nodes[i].Kind == choreo.KindCommand && s.Nodes[i].Name == "PlaceOrder" && s.Nodes[i].ParentID == "" {
 						s.Nodes[i].Actor = "Intruder"
 						s.Nodes[i].Actors = []string{"Intruder"}
 						break

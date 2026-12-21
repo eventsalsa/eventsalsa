@@ -29,27 +29,27 @@ type symbolEntry struct {
 }
 
 type symbolIndex struct {
-	byKey map[string]*symbolEntry
-	order []*symbolEntry
+	byKey       map[string]*symbolEntry
+	extContexts map[string][]string
+	order       []*symbolEntry
 }
 
 func buildSymbolIndex(ws *spec.Workspace) *symbolIndex {
 	idx := &symbolIndex{
-		byKey: make(map[string]*symbolEntry),
+		byKey:       make(map[string]*symbolEntry),
+		extContexts: make(map[string][]string),
 	}
 	if ws == nil {
 		return idx
 	}
 
-	for _, act := range ws.Actors {
-		idx.addDef("actor:"+act.Name, "actor", act.Name, formatActorHover(act, ws), act.NameSpan)
-	}
-	for _, ext := range ws.Externals {
-		idx.addDef("external:"+ext.Name, "external", ext.Name, formatExternalHover(ext, ws), ext.NameSpan)
-	}
-	for _, name := range sortedContextKeys(ws) {
+	ctxKeys := sortedContextKeys(ws)
+	for _, name := range ctxKeys {
 		mc := ws.Contexts[name]
-		idx.indexContext(mc)
+		idx.indexContextDefs(mc)
+	}
+	for _, name := range ctxKeys {
+		idx.indexContextReferences(ws.Contexts[name])
 	}
 	for _, sc := range ws.Scenarios {
 		idx.indexScenario(sc)
@@ -94,12 +94,26 @@ func (idx *symbolIndex) addRef(key string, sp spec.Span) {
 	}
 }
 
-func (idx *symbolIndex) indexContext(mc *spec.MergedContext) {
+func (idx *symbolIndex) indexContextDefs(mc *spec.MergedContext) {
 	bc := mc.Name
 	ctxHover := fmt.Sprintf("**context** %#q", bc)
 	for _, sp := range mc.NameSpans {
 		idx.addDef("ctx:"+bc, "context", bc, ctxHover, sp)
 	}
+	seenActors := make(map[string]bool)
+	for _, act := range mc.Actors {
+		seenActors[act.Name] = true
+		idx.addDef("actor:"+bc+"."+act.Name, "actor", act.Name, formatActorHover(bc, act.Name, mc), act.NameSpan)
+	}
+	seenExts := make(map[string]bool)
+	for _, ext := range mc.Externals {
+		if !seenExts[ext.Name] {
+			seenExts[ext.Name] = true
+			idx.extContexts[ext.Name] = append(idx.extContexts[ext.Name], bc)
+		}
+		idx.addDef("external:"+bc+"."+ext.Name, "external", ext.Name, formatExternalHover(bc, ext.Name, mc), ext.NameSpan)
+	}
+	_ = seenActors
 	for _, agg := range mc.Aggregates {
 		idx.addDef("agg:"+bc+"."+agg.Name, "aggregate", agg.Name, formatAggregateHover(bc, agg), agg.NameSpan)
 	}
@@ -119,13 +133,11 @@ func (idx *symbolIndex) indexContext(mc *spec.MergedContext) {
 		)
 	}
 	for _, cmd := range mc.Commands {
-		idx.addDef("cmd:"+bc+"."+cmd.Name, "command", cmd.Name, formatCommandHover(bc, cmd), cmd.NameSpan)
+		idx.addDef("cmd:"+bc+"."+cmd.Name, "command", cmd.Name, formatCommandHover(bc, cmd, mc), cmd.NameSpan)
 	}
 	for _, pol := range mc.Policies {
 		idx.addDef("policy:"+bc+"."+pol.Name, "policy", pol.Name, formatPolicyHover(bc, pol), pol.NameSpan)
 	}
-
-	idx.indexContextReferences(mc)
 }
 
 func (idx *symbolIndex) indexFieldDefs(prefix, owner string, fields []spec.FieldDecl) {
@@ -166,18 +178,22 @@ func (idx *symbolIndex) indexContextReferences(mc *spec.MergedContext) {
 }
 
 func (idx *symbolIndex) indexCommandReferences(bc string, mc *spec.MergedContext) {
+	for _, act := range mc.Actors {
+		for _, d := range act.Dispatches {
+			idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
+		}
+	}
+	for _, ext := range mc.Externals {
+		for i := range ext.Dispatches {
+			idx.addRef("cmd:"+bc+"."+ext.Dispatches[i].Command.Name, ext.Dispatches[i].Command.Span)
+		}
+	}
 	for _, cmd := range mc.Commands {
 		if cmd.Aggregate.Name != "" {
 			idx.addRef("agg:"+bc+"."+cmd.Aggregate.Name, cmd.Aggregate.Span)
 		}
-		for _, act := range cmd.Actors {
-			idx.addRef("actor:"+act.Name, act.Span)
-		}
-		for i := range cmd.ExternalSources {
-			idx.addRef("external:"+cmd.ExternalSources[i].External.Name, cmd.ExternalSources[i].External.Span)
-		}
 		for i := range cmd.SideEffects {
-			idx.addRef("external:"+cmd.SideEffects[i].External.Name, cmd.SideEffects[i].External.Span)
+			idx.addRef("external:"+bc+"."+cmd.SideEffects[i].External.Name, cmd.SideEffects[i].External.Span)
 		}
 		for _, em := range cmd.Emits {
 			idx.addRef("event:"+bc+"."+em.Name, em.Span)
@@ -206,7 +222,7 @@ func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext)
 			idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
 		}
 		for i := range pol.Calls {
-			idx.addRef("external:"+pol.Calls[i].External.Name, pol.Calls[i].External.Span)
+			idx.addRef("external:"+bc+"."+pol.Calls[i].External.Name, pol.Calls[i].External.Span)
 		}
 		for i := range pol.EventRules {
 			er := &pol.EventRules[i]
@@ -215,7 +231,7 @@ func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext)
 				idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
 			}
 			for j := range er.Calls {
-				idx.addRef("external:"+er.Calls[j].External.Name, er.Calls[j].External.Span)
+				idx.addRef("external:"+bc+"."+er.Calls[j].External.Name, er.Calls[j].External.Span)
 			}
 		}
 		for i := range pol.ContractRules {
@@ -225,7 +241,7 @@ func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext)
 				idx.addRef("cmd:"+bc+"."+d.Name, d.Span)
 			}
 			for j := range cr.Calls {
-				idx.addRef("external:"+cr.Calls[j].External.Name, cr.Calls[j].External.Span)
+				idx.addRef("external:"+bc+"."+cr.Calls[j].External.Name, cr.Calls[j].External.Span)
 			}
 		}
 	}
@@ -236,10 +252,10 @@ func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
 	idx.addDef("scenario:"+sc.FlowKey, "scenario", sc.FlowKey, hover, sc.NameSpan)
 	for _, fl := range sc.Flows {
 		if fl.Actor.Name != "" {
-			idx.addRef("actor:"+fl.Actor.Name, fl.Actor.Span)
+			idx.addRef("actor:"+fl.Context+"."+fl.Actor.Name, fl.Actor.Span)
 		}
 		if fl.External.Name != "" {
-			idx.addRef("external:"+fl.External.Name, fl.External.Span)
+			idx.addRef("external:"+fl.Context+"."+fl.External.Name, fl.External.Span)
 		}
 		idx.addRef("cmd:"+fl.Command.Context+"."+fl.Command.Name, fl.Command.Span)
 		for i := range fl.Reaches {
@@ -250,7 +266,14 @@ func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
 			idx.addRef("contract:"+pub.ID, pub.Span)
 		}
 		for _, ext := range fl.Calls {
-			idx.addRef("external:"+ext.Name, ext.Span)
+			localKey := "external:" + fl.Context + "." + ext.Name
+			if _, ok := idx.byKey[localKey]; ok {
+				idx.addRef(localKey, ext.Span)
+				continue
+			}
+			for _, extBC := range idx.extContexts[ext.Name] {
+				idx.addRef("external:"+extBC+"."+ext.Name, ext.Span)
+			}
 		}
 	}
 }
@@ -297,25 +320,7 @@ func docSymbolsForFile(f *spec.File, src []byte) []DocumentSymbol {
 	if f == nil {
 		return nil
 	}
-	out := make([]DocumentSymbol, 0, len(f.Actors)+len(f.Externals)+len(f.Contexts)+len(f.Scenarios))
-	for _, act := range f.Actors {
-		out = append(out, DocumentSymbol{
-			Name:           act.Name,
-			Detail:         "actor",
-			Kind:           symbolKindClass,
-			Range:          SpanToRange(src, act.Span),
-			SelectionRange: SpanToRange(src, act.NameSpan),
-		})
-	}
-	for _, ext := range f.Externals {
-		out = append(out, DocumentSymbol{
-			Name:           ext.Name,
-			Detail:         "external",
-			Kind:           symbolKindInterface,
-			Range:          SpanToRange(src, ext.Span),
-			SelectionRange: SpanToRange(src, ext.NameSpan),
-		})
-	}
+	out := make([]DocumentSymbol, 0, len(f.Contexts)+len(f.Scenarios))
 	for _, ctx := range f.Contexts {
 		sym := DocumentSymbol{
 			Name:           ctx.Name,
@@ -352,9 +357,27 @@ func docSymbolsForFile(f *spec.File, src []byte) []DocumentSymbol {
 }
 
 func contextChildrenSymbols(ctx *spec.ContextDecl, src []byte) []DocumentSymbol {
-	total := len(ctx.Aggregates) + len(ctx.Projections) + len(ctx.Contracts) +
-		len(ctx.Events) + len(ctx.Commands) + len(ctx.Policies)
+	total := len(ctx.Actors) + len(ctx.Externals) + len(ctx.Aggregates) + len(ctx.Projections) +
+		len(ctx.Contracts) + len(ctx.Events) + len(ctx.Commands) + len(ctx.Policies)
 	children := make([]DocumentSymbol, 0, total)
+	for _, act := range ctx.Actors {
+		children = append(children, DocumentSymbol{
+			Name:           act.Name,
+			Detail:         "actor",
+			Kind:           symbolKindClass,
+			Range:          SpanToRange(src, act.Span),
+			SelectionRange: SpanToRange(src, act.NameSpan),
+		})
+	}
+	for _, ext := range ctx.Externals {
+		children = append(children, DocumentSymbol{
+			Name:           ext.Name,
+			Detail:         "external",
+			Kind:           symbolKindInterface,
+			Range:          SpanToRange(src, ext.Span),
+			SelectionRange: SpanToRange(src, ext.NameSpan),
+		})
+	}
 	for _, agg := range ctx.Aggregates {
 		children = append(children, DocumentSymbol{
 			Name:           agg.Name,
@@ -392,13 +415,9 @@ func contextChildrenSymbols(ctx *spec.ContextDecl, src []byte) []DocumentSymbol 
 		})
 	}
 	for _, cmd := range ctx.Commands {
-		detail := "command"
-		if cmd.Public {
-			detail = "public command"
-		}
 		children = append(children, DocumentSymbol{
 			Name:           cmd.Name,
-			Detail:         detail,
+			Detail:         "command",
 			Kind:           symbolKindMethod,
 			Range:          SpanToRange(src, cmd.Span),
 			SelectionRange: SpanToRange(src, cmd.NameSpan),
@@ -584,18 +603,21 @@ func formatEncryptAttrHover(fd *spec.FieldDecl) string {
 	return b.String()
 }
 
-func formatCommandHover(bc string, cmd *spec.CommandDecl) string {
+func formatCommandHover(bc string, cmd *spec.CommandDecl, mc *spec.MergedContext) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**command** `%s.%s`", bc, cmd.Name)
-	if cmd.Public {
-		b.WriteString(" (`public`)")
+	var actors, externals, policies []string
+	if mc != nil {
+		actors, externals, policies = commandDispatchers(cmd.Name, mc)
 	}
-	if len(cmd.Actors) > 0 {
-		actors := make([]string, len(cmd.Actors))
-		for i, a := range cmd.Actors {
-			actors[i] = a.Name
-		}
+	if len(actors) > 0 {
 		fmt.Fprintf(&b, "\n- Actors: %s", strings.Join(actors, ", "))
+	}
+	if len(externals) > 0 {
+		fmt.Fprintf(&b, "\n- Externals: %s", strings.Join(externals, ", "))
+	}
+	if len(policies) > 0 {
+		fmt.Fprintf(&b, "\n- Policies: %s", strings.Join(policies, ", "))
 	}
 	if cmd.Aggregate.Name != "" {
 		fmt.Fprintf(&b, "\n- Aggregate: `%s`", cmd.Aggregate.Name)
@@ -613,54 +635,111 @@ func formatCommandHover(bc string, cmd *spec.CommandDecl) string {
 	return b.String()
 }
 
-func formatActorHover(act *spec.ActorDecl, ws *spec.Workspace) string {
-	var usedBy []string
-	if ws != nil {
-		for _, bc := range sortedContextKeys(ws) {
-			for _, cmd := range ws.Contexts[bc].Commands {
-				for _, a := range cmd.Actors {
-					if a.Name == act.Name {
-						usedBy = append(usedBy, bc+"."+cmd.Name)
-						break
-					}
-				}
+func commandDispatchers(cmdName string, mc *spec.MergedContext) (actors, externals, policies []string) {
+	actSet := make(map[string]bool)
+	for _, act := range mc.Actors {
+		for _, d := range act.Dispatches {
+			if d.Name == cmdName {
+				actSet[act.Name] = true
 			}
 		}
 	}
-	if len(usedBy) == 0 {
-		return fmt.Sprintf("**actor** %#q", act.Name)
+	extSet := make(map[string]bool)
+	for _, ext := range mc.Externals {
+		for i := range ext.Dispatches {
+			if ext.Dispatches[i].Command.Name == cmdName {
+				extSet[ext.Name] = true
+			}
+		}
 	}
-	return fmt.Sprintf("**actor** %#q\n- Initiates: %s", act.Name, strings.Join(usedBy, ", "))
+	polSet := make(map[string]bool)
+	for _, pol := range mc.Policies {
+		if policyDispatchesCmd(pol, cmdName) {
+			polSet[pol.Name] = true
+		}
+	}
+	return sortedSetKeys(actSet), sortedSetKeys(extSet), sortedSetKeys(polSet)
 }
 
-func formatExternalHover(ext *spec.ExternalDecl, ws *spec.Workspace) string {
-	var calledBy []string
-	var webhooks []string
-	if ws != nil {
-		for _, bc := range sortedContextKeys(ws) {
-			mc := ws.Contexts[bc]
-			for _, cmd := range mc.Commands {
-				for i := range cmd.ExternalSources {
-					if cmd.ExternalSources[i].External.Name == ext.Name {
-						webhooks = append(webhooks, bc+"."+cmd.Name)
-						break
-					}
-				}
+func policyDispatchesCmd(pol *spec.PolicyDecl, cmdName string) bool {
+	for _, d := range pol.Dispatches {
+		if d.Name == cmdName {
+			return true
+		}
+	}
+	for i := range pol.EventRules {
+		for _, d := range pol.EventRules[i].Dispatches {
+			if d.Name == cmdName {
+				return true
 			}
-			for _, pol := range mc.Policies {
-				if policyCallsExternal(pol, ext.Name) {
-					calledBy = append(calledBy, bc+"."+pol.Name)
-				}
+		}
+	}
+	for i := range pol.ContractRules {
+		for _, d := range pol.ContractRules[i].Dispatches {
+			if d.Name == cmdName {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sortedSetKeys(m map[string]bool) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func formatActorHover(bc, name string, mc *spec.MergedContext) string {
+	dispatched := make(map[string]bool)
+	if mc != nil {
+		for _, act := range mc.Actors {
+			if act.Name != name {
+				continue
+			}
+			for _, d := range act.Dispatches {
+				dispatched[d.Name] = true
+			}
+		}
+	}
+	usedBy := sortedSetKeys(dispatched)
+	if len(usedBy) == 0 {
+		return fmt.Sprintf("**actor** `%s.%s`", bc, name)
+	}
+	return fmt.Sprintf("**actor** `%s.%s`\n- Dispatches: %s", bc, name, strings.Join(usedBy, ", "))
+}
+
+func formatExternalHover(bc, name string, mc *spec.MergedContext) string {
+	calledBy := make(map[string]bool)
+	dispatched := make(map[string]bool)
+	if mc != nil {
+		for _, ext := range mc.Externals {
+			if ext.Name != name {
+				continue
+			}
+			for i := range ext.Dispatches {
+				dispatched[ext.Dispatches[i].Command.Name] = true
+			}
+		}
+		for _, pol := range mc.Policies {
+			if policyCallsExternal(pol, name) {
+				calledBy[pol.Name] = true
 			}
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "**external** %#q", ext.Name)
-	if len(calledBy) > 0 {
-		fmt.Fprintf(&b, "\n- Called by: %s", strings.Join(calledBy, ", "))
+	fmt.Fprintf(&b, "**external** `%s.%s`", bc, name)
+	if list := sortedSetKeys(calledBy); len(list) > 0 {
+		fmt.Fprintf(&b, "\n- Called by: %s", strings.Join(list, ", "))
 	}
-	if len(webhooks) > 0 {
-		fmt.Fprintf(&b, "\n- Triggers: %s", strings.Join(webhooks, ", "))
+	if list := sortedSetKeys(dispatched); len(list) > 0 {
+		fmt.Fprintf(&b, "\n- Dispatches: %s", strings.Join(list, ", "))
 	}
 	return b.String()
 }

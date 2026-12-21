@@ -70,11 +70,8 @@ func TestRecorder_PublicCommandDeterminismAndScrubbing(t *testing.T) {
 	if firstCmd.ID != secondCmd.ID {
 		t.Fatalf("canonical root command invariance violated: %q != %q", firstCmd.ID, secondCmd.ID)
 	}
-	if !firstCmd.PublicCommand {
-		t.Fatal("expected root PlaceOrder command to have PublicCommand = true")
-	}
 	if firstCmd.ParentID != "" {
-		t.Fatalf("expected public root command without parent, got %q", firstCmd.ParentID)
+		t.Fatalf("expected entry root command without parent, got %q", firstCmd.ParentID)
 	}
 	if _, leaked := firstCmd.Metadata["messageId"]; leaked {
 		t.Fatal("expected messageId to be scrubbed")
@@ -229,14 +226,15 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 	for _, n := range snap.Nodes {
 		byName[n.Name] = n
 	}
-	if !byName["CollectPayment"].PublicCommand {
-		t.Fatal("delivery-prefix command must be promoted to PublicCommand")
-	}
-	if byName["CancelOrder"].PublicCommand {
-		t.Fatal("downstream reactive command must remain PublicCommand = false")
-	}
 	if byName["OrderPlacedInbound"].ParentID != byName["PaymentRequestedWebhook"].ID {
 		t.Fatalf("expected FallbackParentID attachment onto webhook boundary, got parent %q", byName["OrderPlacedInbound"].ParentID)
+	}
+	// Ingress boundary invariance: CollectPayment sits directly under inbound boundary with no domain ancestor.
+	if byName["CollectPayment"].ID == "" || strings.Contains(byName["CollectPayment"].ID, "/") {
+		t.Fatalf("delivery-prefix command ID must remain root-scoped, got %q", byName["CollectPayment"].ID)
+	}
+	if !strings.Contains(byName["CancelOrder"].ID, "/") {
+		t.Fatalf("downstream reactive command ID must nest under causal parent, got %q", byName["CancelOrder"].ID)
 	}
 }
 
@@ -346,14 +344,13 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 	compileWithActor := func(actor string) *choreo.Snapshot {
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
 			{
-				ID:            "cmd-1",
-				TraceID:       "t1",
-				FlowKey:       "cancel",
-				Actor:         actor,
-				BC:            "ordering",
-				Kind:          choreo.KindCommand,
-				Name:          "CancelOrder",
-				PublicCommand: true,
+				ID:      "cmd-1",
+				TraceID: "t1",
+				FlowKey: "cancel",
+				Actor:   actor,
+				BC:      "ordering",
+				Kind:    choreo.KindCommand,
+				Name:    "CancelOrder",
 			},
 			{
 				ID:       "evt-1",
@@ -392,10 +389,9 @@ func TestCanonicalize_KindPolicyDomainBoundaryAndDelivery(t *testing.T) {
 	rec := choreo.NewRecorder()
 	bc := rec.BoundedContext("ordering")
 	err := bc.RunInStep(t.Context(), &choreo.Step{
-		FlowKey:       "order",
-		Kind:          choreo.KindCommand,
-		Name:          "PlaceOrder",
-		PublicCommand: true,
+		FlowKey: "order",
+		Kind:    choreo.KindCommand,
+		Name:    "PlaceOrder",
 	}, func(ctx context.Context) error {
 		evCtx, _ := bc.RecordStepCtx(ctx, &choreo.Step{
 			Kind: choreo.KindEvent,
@@ -436,8 +432,8 @@ func TestCanonicalize_KindPolicyDomainBoundaryAndDelivery(t *testing.T) {
 	if polNode.Kind != choreo.KindPolicy {
 		t.Fatalf("OrderNotificationPolicy = %+v, want KindPolicy", polNode)
 	}
-	if byName["NotifyExternal"].PublicCommand {
-		t.Fatal("command dispatched by KindPolicy must not be promoted to PublicCommand")
+	if !strings.Contains(byName["NotifyExternal"].ID, "/") {
+		t.Fatalf("command dispatched by KindPolicy must nest under causal parent, got %q", byName["NotifyExternal"].ID)
 	}
 }
 
@@ -446,7 +442,7 @@ func TestCanonicalize_ExternalSystemsOutboundAndWebhookRoots(t *testing.T) {
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
 		// Outbound flow: AuthorizePayment -> PaymentAuthorized -> ChargePolicy -> OutboundACL -> Stripe
-		{ID: "c1", TraceID: "t-out", FlowKey: "card-auth", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "AuthorizePayment", PublicCommand: true},
+		{ID: "c1", TraceID: "t-out", FlowKey: "card-auth", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "AuthorizePayment"},
 		{ID: "e1", ParentID: "c1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentAuthorized"},
 		{ID: "p1", ParentID: "e1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy"},
 		{ID: "acl-out", ParentID: "p1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe"},
@@ -455,7 +451,7 @@ func TestCanonicalize_ExternalSystemsOutboundAndWebhookRoots(t *testing.T) {
 		// Inbound webhook flow: Stripe -> InboundACL -> HandleStripeWebhook (anchor) -> PaymentCaptured
 		{ID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe"},
 		{ID: "acl-in", ParentID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe"},
-		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t-in", FlowKey: "stripe-webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook", PublicCommand: true},
+		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t-in", FlowKey: "stripe-webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook"},
 		{ID: "ev-in", ParentID: "cmd-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured"},
 	})
 	if err != nil {

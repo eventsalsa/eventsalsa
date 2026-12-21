@@ -13,13 +13,12 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 	t.Helper()
 	raw := []choreo.RawNode{
 		{
-			ID:            "cmd-1",
-			TraceID:       "t1",
-			FlowKey:       "place-order",
-			BC:            "ordering",
-			Kind:          choreo.KindCommand,
-			Name:          "PlaceOrder",
-			PublicCommand: true,
+			ID:      "cmd-1",
+			TraceID: "t1",
+			FlowKey: "place-order",
+			BC:      "ordering",
+			Kind:    choreo.KindCommand,
+			Name:    "PlaceOrder",
 		},
 		{
 			ID:       "evt-1",
@@ -106,7 +105,7 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 	for _, n := range d.Nodes {
 		switch n.Kind {
 		case choreo.KindCommand:
-			if n.PublicCommand {
+			if n.ParentID == "" {
 				sawCommand = true
 			}
 		case choreo.KindProjection:
@@ -158,14 +157,13 @@ func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
 	makeSnap := func(actor string) *choreo.Snapshot {
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
 			{
-				ID:            "cmd-1",
-				TraceID:       "t1",
-				FlowKey:       "cancel",
-				Actor:         actor,
-				BC:            "ordering",
-				Kind:          choreo.KindCommand,
-				Name:          "CancelOrder",
-				PublicCommand: true,
+				ID:      "cmd-1",
+				TraceID: "t1",
+				FlowKey: "cancel",
+				Actor:   actor,
+				BC:      "ordering",
+				Kind:    choreo.KindCommand,
+				Name:    "CancelOrder",
 			},
 			{
 				ID:       "evt-1",
@@ -209,7 +207,7 @@ func TestCompare_DetectsDeliveryChangesWithPolicyNodes(t *testing.T) {
 	makeSnap := func(delivery string) *choreo.Snapshot {
 		return &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true},
+				{ID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
 				{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
 				{ID: "proj-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindProjection, Name: "OrderSummary", Delivery: delivery},
 				{ID: "pol-1", ParentID: "evt-1", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindPolicy, Name: "WebhookPolicy"},
@@ -248,14 +246,13 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 	snapWith := func(cmdID, streamID, v1FlowContract, extraLegacyFlowContract string, ver int) *choreo.Snapshot {
 		raw := []choreo.RawNode{
 			{
-				ID:            "cmd-1",
-				TraceID:       "t1",
-				FlowKey:       "primary",
-				BC:            "expense",
-				Kind:          choreo.KindCommand,
-				Name:          "ApproveExpense",
-				PublicCommand: true,
-				Metadata:      map[string]any{"commandId": cmdID},
+				ID:       "cmd-1",
+				TraceID:  "t1",
+				FlowKey:  "primary",
+				BC:       "expense",
+				Kind:     choreo.KindCommand,
+				Name:     "ApproveExpense",
+				Metadata: map[string]any{"commandId": cmdID},
 			},
 			{
 				ID:       "evt-1",
@@ -282,14 +279,13 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 		if extraLegacyFlowContract != "" {
 			raw = append(raw,
 				choreo.RawNode{
-					ID:            "cmd-legacy",
-					TraceID:       "t2",
-					FlowKey:       "legacy-v1",
-					BC:            "expense",
-					Kind:          choreo.KindCommand,
-					Name:          "ApproveExpense",
-					PublicCommand: true,
-					Metadata:      map[string]any{"commandId": "legacy-" + cmdID},
+					ID:       "cmd-legacy",
+					TraceID:  "t2",
+					FlowKey:  "legacy-v1",
+					BC:       "expense",
+					Kind:     choreo.KindCommand,
+					Name:     "ApproveExpense",
+					Metadata: map[string]any{"commandId": "legacy-" + cmdID},
 				},
 				choreo.RawNode{
 					ID:           "bnd-legacy",
@@ -350,7 +346,7 @@ func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
 	t.Parallel()
 
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
 		{ID: "a1", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid ACL", External: "SendGrid"},
@@ -361,7 +357,7 @@ func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
 	}
 
 	head, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
 		{ID: "a2", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Postmark ACL", External: "Postmark"},
@@ -394,7 +390,7 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 	t.Parallel()
 
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
@@ -406,12 +402,12 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 
 	// Adding a second flow that references the exact same unchanged contract must report 0 changed contracts.
 	headAddedFlow, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
 		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
-		{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", PublicCommand: true},
+		{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace"},
 		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 		{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 		{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
@@ -431,7 +427,7 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 	// Removing one contract across all 3 boundary roles counts as 1 changed / 1 removed,
 	// and Check skips it when explicitly listed in DeprecatedContracts.
 	headRemoved, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 	})
 	if err != nil {
@@ -465,7 +461,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Parallel()
 
 	placedNodes := []choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
@@ -495,7 +491,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		t.Parallel()
 		bothFlows := append([]choreo.RawNode(nil), placedNodes...)
 		bothFlows = append(bothFlows,
-			choreo.RawNode{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", PublicCommand: true},
+			choreo.RawNode{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace"},
 			choreo.RawNode{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 			choreo.RawNode{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
@@ -575,14 +571,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("blank contract ID is not suppressed by empty key in DeprecatedContracts", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Nameless", Contract: ""},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -602,14 +598,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("whitespace-padded removed contract matches trimmed DeprecatedContracts entry", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Padded", Contract: "  ordering.integration.legacy.v1  "},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -629,14 +625,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("contract version bump plus second added role counts as 2 changed and 1 removed", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1"},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v2"},
 			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2"},
 		})
@@ -656,14 +652,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("in-place mapping change plus duplicate existing contract node counts as 1 changed", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v1-map"},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
 			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v2-map"},
 			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 		})
@@ -681,8 +677,8 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 
 	t.Run("reordering rejected probes yields zero diff changes", func(t *testing.T) {
 		t.Parallel()
-		a := choreo.RawNode{ID: "a", TraceID: "t1", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "alpha"}
-		b := choreo.RawNode{ID: "b", TraceID: "t2", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "zeta"}
+		a := choreo.RawNode{ID: "a", TraceID: "t1", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "alpha"}
+		b := choreo.RawNode{ID: "b", TraceID: "t2", FlowKey: "rejects", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "zeta"}
 		base, err := choreo.Canonicalize([]choreo.RawNode{a, b})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
@@ -703,7 +699,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("WithStructural ignores metadata, mapping, and error but catches real drift", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: ""},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected, Error: ""},
 			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1"},
 			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
@@ -712,7 +708,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true, Outcome: choreo.OutcomeRejected, Error: "ordering: empty order"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected, Error: "ordering: empty order"},
 			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Metadata: map[string]any{"eventVersion": 1, "streamVersion": 3}},
 			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1 (Protobuf)"},
 			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
@@ -808,7 +804,7 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				nodes := []choreo.RawNode{
-					{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+					{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected},
 					{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
 					{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
 					{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
@@ -839,16 +835,15 @@ func TestCompare_SiblingReturnCopyRootsWithVolatileCommandID(t *testing.T) {
 		succeeded := make([]choreo.RawNode, 0, 3)
 		succeeded = append(succeeded,
 			choreo.RawNode{
-				ID:            "c-succ",
-				TraceID:       "t-succ",
-				FlowKey:       "duplicate-return-noop",
-				Actor:         "Clerk",
-				BC:            "loans",
-				Kind:          choreo.KindCommand,
-				Name:          "ReturnCopy",
-				PublicCommand: true,
-				Outcome:       choreo.OutcomeSucceeded,
-				Metadata:      map[string]any{"commandId": succCmdID},
+				ID:       "c-succ",
+				TraceID:  "t-succ",
+				FlowKey:  "duplicate-return-noop",
+				Actor:    "Clerk",
+				BC:       "loans",
+				Kind:     choreo.KindCommand,
+				Name:     "ReturnCopy",
+				Outcome:  choreo.OutcomeSucceeded,
+				Metadata: map[string]any{"commandId": succCmdID},
 			},
 			choreo.RawNode{
 				ID:       "e-succ",
@@ -863,16 +858,15 @@ func TestCompare_SiblingReturnCopyRootsWithVolatileCommandID(t *testing.T) {
 			},
 		)
 		noop := choreo.RawNode{
-			ID:            "c-noop",
-			TraceID:       "t-noop",
-			FlowKey:       "duplicate-return-noop",
-			Actor:         "Clerk",
-			BC:            "loans",
-			Kind:          choreo.KindCommand,
-			Name:          "ReturnCopy",
-			PublicCommand: true,
-			Outcome:       choreo.OutcomeSucceeded,
-			Metadata:      map[string]any{"commandId": noopCmdID},
+			ID:       "c-noop",
+			TraceID:  "t-noop",
+			FlowKey:  "duplicate-return-noop",
+			Actor:    "Clerk",
+			BC:       "loans",
+			Kind:     choreo.KindCommand,
+			Name:     "ReturnCopy",
+			Outcome:  choreo.OutcomeSucceeded,
+			Metadata: map[string]any{"commandId": noopCmdID},
 		}
 		var raw []choreo.RawNode
 		if reverse {

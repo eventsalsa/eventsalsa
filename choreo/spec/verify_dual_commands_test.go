@@ -10,9 +10,7 @@ import (
 	"eventsalsa.dev/choreo/spec"
 )
 
-const dualCommandSpec = `actor Operator
-
-context orders {
+const dualCommandSpec = `context orders {
   aggregate Order
 
   contract orders.integration.cancel_requested.v1
@@ -29,17 +27,17 @@ context orders {
     aggregate Order
   }
 
-  command CreateOrder public by Operator {
+  command CreateOrder {
     aggregate Order
     emits OrderCreated
   }
 
-  command CancelOrder public by Operator {
+  command CancelOrder {
     aggregate Order
     emits OrderCanceled
   }
 
-  command ReconcileOrder public by Operator {
+  command ReconcileOrder {
     aggregate Order
     emits OrderReconciled
   }
@@ -49,9 +47,13 @@ context orders {
     emits OrderCanceled
   }
 
-  command PurePublicCommand public by Operator {
+  command PureEntryCommand {
     aggregate Order
     emits OrderCreated
+  }
+
+  actor Operator {
+    dispatches CreateOrder, CancelOrder, ReconcileOrder, PureEntryCommand
   }
 
   on OrderCreated {
@@ -93,8 +95,8 @@ scenario "direct-reconcile" {
   }
 }
 
-scenario "pure-public" {
-  flow orders.PurePublicCommand by Operator -> succeeded {
+scenario "pure-entry" {
+  flow orders.PureEntryCommand by Operator -> succeeded {
     reaches orders.OrderCreated
   }
 }
@@ -122,10 +124,9 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	//    -> { EscalationPolicy -> CancelOrder (internal!), ReconcilePolicy -> ReconcileOrder (internal!), outbound/inbound ACL -> InternalCleanup }
 	ctxAuto := choreo.WithFlowKey(context.Background(), "auto-escalation")
 	if err := bc.RunInStep(ctxAuto, &choreo.Step{
-		Kind:          choreo.KindCommand,
-		Name:          "CreateOrder",
-		Actor:         "Operator",
-		PublicCommand: true,
+		Kind:  choreo.KindCommand,
+		Name:  "CreateOrder",
+		Actor: "Operator",
 	}, func(cmdCtx context.Context) error {
 		evCtx, _ := bc.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCreated"})
 
@@ -167,7 +168,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 		t.Fatalf("auto-escalation RunInStep: %v", err)
 	}
 
-	// 2. Direct public executions of dual-mode commands + pure public command.
+	// 2. Direct entry executions of dual-mode commands + pure entry command.
 	for _, flow := range []struct {
 		key string
 		cmd string
@@ -175,7 +176,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	}{
 		{key: "direct-cancel", cmd: "CancelOrder", evt: "OrderCanceled"},
 		{key: "direct-reconcile", cmd: "ReconcileOrder", evt: "OrderReconciled"},
-		{key: "pure-public", cmd: "PurePublicCommand", evt: "OrderCreated"},
+		{key: "pure-entry", cmd: "PureEntryCommand", evt: "OrderCreated"},
 	} {
 		ctx := choreo.WithFlowKey(context.Background(), flow.key)
 		if err := bc.RunInStep(ctx, &choreo.Step{
@@ -227,13 +228,14 @@ func TestVerify_DualPublicAndPolicyCommands_CompiledAndLive(t *testing.T) {
 func TestVerify_DualCommand_ContractRuleDispatchesPublicCommand(t *testing.T) {
 	t.Parallel()
 
-	src := `actor Operator
-
-context ordering {
+	src := `context ordering {
   contract ordering.integration.order_placed.v1
   event OrderPlaced v1
-  command PlaceOrder public by Operator {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Operator {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1
@@ -242,8 +244,11 @@ context ordering {
 
 context payments {
   event PaymentCaptured v1
-  command CollectPayment public by Operator {
+  command CollectPayment {
     emits PaymentCaptured
+  }
+  actor Operator {
+    dispatches CollectPayment
   }
   policy CollectionPolicy {
     on contract ordering.integration.order_placed.v1 {
@@ -296,11 +301,11 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		return false
 	}
 
-	t.Run("public_execution_missing_actor_fails", func(t *testing.T) {
+	t.Run("entry_execution_missing_actor_fails", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
 		for i := range snap.Nodes {
-			if snap.Nodes[i].Name == "CancelOrder" && snap.Nodes[i].PublicCommand {
+			if snap.Nodes[i].Name == "CancelOrder" && snap.Nodes[i].ParentID == "" {
 				snap.Nodes[i].Actor = ""
 				snap.Nodes[i].Actors = nil
 			}
@@ -310,15 +315,15 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 			t.Fatalf("Verify: %v", err)
 		}
 		if rep.OK || !hasMismatch(rep, "actor-mismatch", "CancelOrder") {
-			t.Fatalf("expected actor-mismatch on public CancelOrder without actor, got %+v", rep.Mismatches)
+			t.Fatalf("expected actor-mismatch on entry CancelOrder without actor, got %+v", rep.Mismatches)
 		}
 	})
 
-	t.Run("public_execution_wrong_actor_fails", func(t *testing.T) {
+	t.Run("entry_execution_wrong_actor_fails", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
 		for i := range snap.Nodes {
-			if snap.Nodes[i].Name == "CancelOrder" && snap.Nodes[i].PublicCommand {
+			if snap.Nodes[i].Name == "CancelOrder" && snap.Nodes[i].ParentID == "" {
 				snap.Nodes[i].Actor = "Intruder"
 			}
 		}
@@ -331,46 +336,27 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}
 	})
 
-	t.Run("with_public_commands_on_downstream_policy_trips_actor_mismatch", func(t *testing.T) {
-		t.Parallel()
-		snap := cloneSnap(baseLive)
-		for i := range snap.Nodes {
-			if snap.Nodes[i].Name == "CancelOrder" && !snap.Nodes[i].PublicCommand {
-				// Simulate misconfigured WithPublicCommands() on a shared bus: PublicCommand=true with Actor="".
-				snap.Nodes[i].PublicCommand = true
-			}
-		}
-		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
-		if err != nil {
-			t.Fatalf("Verify: %v", err)
-		}
-		if rep.OK || !hasMismatch(rep, "actor-mismatch", "CancelOrder") {
-			t.Fatalf("expected actor-mismatch when downstream command forced PublicCommand=true without actor, got %+v", rep.Mismatches)
-		}
-	})
-
-	t.Run("internal_only_command_executed_publicly_fails", func(t *testing.T) {
+	t.Run("policy_only_command_executed_as_root_fails", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
 		snap.Nodes = append(snap.Nodes, choreo.Node{
-			ID:            "illegal-pub-internal",
-			TraceID:       "trace-x",
-			FlowKey:       "auto-escalation",
-			BC:            "orders",
-			Kind:          choreo.KindCommand,
-			Name:          "InternalCleanup",
-			PublicCommand: true,
+			ID:      "illegal-root-internal",
+			TraceID: "trace-x",
+			FlowKey: "auto-escalation",
+			BC:      "orders",
+			Kind:    choreo.KindCommand,
+			Name:    "InternalCleanup",
 		})
 		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
 		if rep.OK || !hasMismatch(rep, "undeclared-node", "InternalCleanup") {
-			t.Fatalf("expected undeclared-node for internal command exposed publicly, got %+v", rep.Mismatches)
+			t.Fatalf("expected undeclared-node for policy-only command executed as root, got %+v", rep.Mismatches)
 		}
 	})
 
-	t.Run("public_command_without_policy_executed_internally_fails", func(t *testing.T) {
+	t.Run("entry_command_without_policy_executed_internally_fails", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
 		var polID string
@@ -381,26 +367,25 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 			}
 		}
 		snap.Nodes = append(snap.Nodes, choreo.Node{
-			ID:            "illegal-internal-pure-pub",
-			ParentID:      polID,
-			TraceID:       "trace-x",
-			FlowKey:       "auto-escalation",
-			BC:            "orders",
-			Kind:          choreo.KindCommand,
-			Name:          "PurePublicCommand",
-			PublicCommand: false,
+			ID:       "illegal-internal-pure-entry",
+			ParentID: polID,
+			TraceID:  "trace-x",
+			FlowKey:  "auto-escalation",
+			BC:       "orders",
+			Kind:     choreo.KindCommand,
+			Name:     "PureEntryCommand",
 		})
 		snap.Edges = append(snap.Edges, choreo.Edge{
 			From:    polID,
-			To:      "illegal-internal-pure-pub",
+			To:      "illegal-internal-pure-entry",
 			TraceID: "trace-x",
 		})
 		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasMismatch(rep, "undeclared-node", "PurePublicCommand") {
-			t.Fatalf("expected failure for internal execution of public-only command, got %+v", rep.Mismatches)
+		if rep.OK || !hasMismatch(rep, "undeclared-node", "PureEntryCommand") {
+			t.Fatalf("expected failure for internal execution of entry-only command, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -416,14 +401,13 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}
 		// ReconcilePolicy dispatches ReconcileOrder, NOT CancelOrder.
 		snap.Nodes = append(snap.Nodes, choreo.Node{
-			ID:            "wrong-parent-cancel",
-			ParentID:      polID,
-			TraceID:       "trace-x",
-			FlowKey:       "auto-escalation",
-			BC:            "orders",
-			Kind:          choreo.KindCommand,
-			Name:          "CancelOrder",
-			PublicCommand: false,
+			ID:       "wrong-parent-cancel",
+			ParentID: polID,
+			TraceID:  "trace-x",
+			FlowKey:  "auto-escalation",
+			BC:       "orders",
+			Kind:     choreo.KindCommand,
+			Name:     "CancelOrder",
 		})
 		snap.Edges = append(snap.Edges, choreo.Edge{
 			From:    polID,
@@ -439,24 +423,88 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}
 	})
 
-	t.Run("dual_command_unparented_root_with_public_false_fails", func(t *testing.T) {
+	t.Run("entry_command_actor_plus_external_plus_policy", func(t *testing.T) {
 		t.Parallel()
-		snap := cloneSnap(baseLive)
-		snap.Nodes = append(snap.Nodes, choreo.Node{
-			ID:            "forged-root-nonpublic",
-			TraceID:       "trace-x",
-			FlowKey:       "direct-cancel",
-			BC:            "orders",
-			Kind:          choreo.KindCommand,
-			Name:          "CancelOrder",
-			PublicCommand: false,
-		})
-		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+		src := `context orders {
+  event OrderCanceled v1
+  event OrderExpired v1
+  command CancelOrder { emits OrderCanceled }
+  command ExpireOrder { emits OrderExpired }
+  actor Customer { dispatches CancelOrder }
+  actor Scheduler { dispatches ExpireOrder }
+  external Stripe {
+    dispatches CancelOrder via "Stripe Cancel ACL"
+  }
+  external BareWebhook {
+    dispatches CancelOrder
+  }
+  external BankGateway
+  policy ExpiryPolicy {
+    on OrderExpired {
+      dispatches CancelOrder
+      calls BankGateway
+    }
+  }
+}
+scenario "by-customer" {
+  flow orders.CancelOrder by Customer -> succeeded { reaches orders.OrderCanceled }
+}
+scenario "from-stripe" {
+  flow orders.CancelOrder from Stripe -> succeeded { reaches orders.OrderCanceled }
+}
+scenario "from-bare-webhook" {
+  flow orders.CancelOrder from BareWebhook -> succeeded { reaches orders.OrderCanceled }
+}
+scenario "from-policy" {
+  flow orders.ExpireOrder by Scheduler -> succeeded {
+    reaches orders.OrderExpired, orders.OrderCanceled
+    calls BankGateway
+  }
+}
+`
+		triWS := parseDualCommandWorkspace(t, src)
+		compiled, err := spec.CompileSnapshot(triWS)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var sawStripeACL, sawDefaultACL bool
+		for _, n := range compiled.Nodes {
+			if n.Kind == choreo.KindBoundary && n.BoundaryRole == choreo.BoundaryInboundACL {
+				if n.Name == "Stripe Cancel ACL" {
+					sawStripeACL = true
+				}
+				if n.Name == "BareWebhook Inbound ACL" {
+					sawDefaultACL = true
+				}
+			}
+		}
+		if !sawStripeACL || !sawDefaultACL {
+			t.Fatalf("expected custom and default inbound ACL labels (stripe=%t default=%t)", sawStripeACL, sawDefaultACL)
+		}
+		rep, err := spec.Verify(triWS, compiled, spec.VerifyConfig{})
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasMismatch(rep, "undeclared-node", "CancelOrder") {
-			t.Fatalf("expected undeclared-node for unparented PublicCommand=false dual command, got %+v", rep.Mismatches)
+		if !rep.OK {
+			t.Fatalf("expected actor+external+policy command to verify cleanly, got %+v", rep.Mismatches)
+		}
+
+		// Entry execution missing both actor and external must fail verification.
+		missingInit := cloneSnap(compiled)
+		for i := range missingInit.Nodes {
+			if missingInit.Nodes[i].Name == "CancelOrder" && missingInit.Nodes[i].ParentID == "" {
+				missingInit.Nodes[i].Actor = ""
+				missingInit.Nodes[i].Actors = nil
+				missingInit.Nodes[i].External = ""
+				missingInit.Nodes[i].Externals = nil
+			}
+		}
+		missRep, err := spec.Verify(triWS, missingInit, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("Verify missingInit: %v", err)
+		}
+		if missRep.OK || !hasMismatch(missRep, "actor-mismatch", "CancelOrder") {
+			t.Fatalf("expected actor-mismatch when actor+external entry records neither, got %+v", missRep.Mismatches)
 		}
 	})
 
@@ -478,7 +526,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}
 	})
 
-	t.Run("public_only_exercised_missing_policy_edge_reports_missing_edge", func(t *testing.T) {
+	t.Run("entry_only_exercised_missing_policy_edge_reports_missing_edge", func(t *testing.T) {
 		t.Parallel()
 		rec := choreo.NewRecorder()
 		bc := rec.BoundedContext("orders")
@@ -489,7 +537,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		}{
 			{key: "direct-cancel", cmd: "CancelOrder", evt: "OrderCanceled"},
 			{key: "direct-reconcile", cmd: "ReconcileOrder", evt: "OrderReconciled"},
-			{key: "pure-public", cmd: "PurePublicCommand", evt: "OrderCreated"},
+			{key: "pure-entry", cmd: "PureEntryCommand", evt: "OrderCreated"},
 		} {
 			ctx := choreo.WithFlowKey(context.Background(), flow.key)
 			if err := bc.RunInStep(ctx, &choreo.Step{

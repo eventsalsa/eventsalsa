@@ -1,5 +1,7 @@
 [
   (context_declaration)
+  (actor_declaration)
+  (external_declaration)
   (aggregate_declaration)
   (projection_declaration)
   (contract_declaration)

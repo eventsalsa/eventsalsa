@@ -158,7 +158,15 @@ func TestServer_ResourcesListAndNotFound(t *testing.T) {
 func TestServer_MultiFileInlineAndValidationErrors(t *testing.T) {
 	t.Parallel()
 
-	actorsFile := InlineFile{Path: "specs/actors.choreo", Content: "actor Customer\n"}
+	actorsFile := InlineFile{
+		Path: "specs/ordering/customer.choreo",
+		Content: `context ordering {
+  actor Customer {
+    dispatches PlaceOrder
+  }
+}
+`,
+	}
 	ctxFile := InlineFile{
 		Path: "specs/ordering/ordering.choreo",
 		Content: `context ordering {
@@ -166,7 +174,7 @@ func TestServer_MultiFileInlineAndValidationErrors(t *testing.T) {
   event OrderPlaced v1 {
     aggregate Order
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     aggregate Order
     rejects "empty"
     emits OrderPlaced
@@ -356,7 +364,7 @@ func TestRootSet_MultiRootSkipDirsAndSymlinkWrites(t *testing.T) {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	writeFile(filepath.Join(rootA, "specs", "a.choreo"), "actor Alice\n")
+	writeFile(filepath.Join(rootA, "specs", "a.choreo"), "context a {}\n")
 	writeFile(filepath.Join(rootA, "specs", ".hidden", "skip.choreo"), "bad syntax {")
 	writeFile(filepath.Join(rootA, "specs", "node_modules", "skip.choreo"), "bad syntax {")
 	writeFile(filepath.Join(rootA, "specs", "vendor", "skip.choreo"), "bad syntax {")
@@ -367,10 +375,10 @@ func TestRootSet_MultiRootSkipDirsAndSymlinkWrites(t *testing.T) {
 	writeFile(filepath.Join(rootA, "specs", "nested-repo", "skip.choreo"), "bad syntax {")
 	writeFile(filepath.Join(rootA, "specs", "zed-ext", "extension.toml"), "id = \"x\"\n")
 	writeFile(filepath.Join(rootA, "specs", "zed-ext", "grammars", "skip.choreo"), "bad syntax {")
-	writeFile(filepath.Join(rootA, "specs", "grammars", "keep.choreo"), "actor Bob\n")
+	writeFile(filepath.Join(rootA, "specs", "grammars", "keep.choreo"), "context b {}\n")
 	writeFile(filepath.Join(rootA, "empty", "readme.txt"), "none")
 	writeFile(filepath.Join(rootA, "big", "huge.choreo"), strings.Repeat(" ", maxSpecFileBytes+1))
-	writeFile(filepath.Join(rootB, "base", "b.choreo"), "actor Carol\n")
+	writeFile(filepath.Join(rootB, "base", "b.choreo"), "context c {}\n")
 
 	// Symlinked directory and target file pointing outside rootA.
 	if err := os.Symlink(outside, filepath.Join(rootA, "symdir")); err != nil {
@@ -398,7 +406,7 @@ func TestRootSet_MultiRootSkipDirsAndSymlinkWrites(t *testing.T) {
 	}
 	// Single file read + cross-root read in rootB.
 	single, err := rs.LoadSpecPath("base/b.choreo")
-	if err != nil || len(single) != 1 || single[0].Content != "actor Carol\n" {
+	if err != nil || len(single) != 1 || single[0].Content != "context c {}\n" {
 		t.Fatalf("LoadSpecPath(base/b.choreo): got %+v err=%v", single, err)
 	}
 
@@ -439,14 +447,14 @@ func TestRootSet_MultiRootSkipDirsAndSymlinkWrites(t *testing.T) {
 	}
 
 	// base_path compatibility check + read-only choreo_fmt on disk.
-	unformatted := "actor Dan\ncontext c{event E v1\ncommand C public by Dan{emits E}}\n"
+	unformatted := "context c{event E v1\ncommand C{emits E}\nactor Dan{dispatches C}}\n"
 	unfmtPath := filepath.Join(rootB, "unfmt.choreo")
 	writeFile(unfmtPath, unformatted)
 
 	resps := runSession(t, Config{Roots: []string{rootA, rootB}},
 		callReq(t, 1, "choreo_fmt", map[string]any{"path": "unfmt.choreo"}),
 		callReq(t, 2, "choreo_lint", map[string]any{
-			"files":     []InlineFile{{Path: "head.choreo", Content: "actor Carol\n"}},
+			"files":     []InlineFile{{Path: "head.choreo", Content: "context c {}\n"}},
 			"base_path": "base/b.choreo",
 		}),
 	)

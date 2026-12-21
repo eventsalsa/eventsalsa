@@ -60,8 +60,15 @@ func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *Cal
 	)
 }
 
+type cmdExternalSource struct {
+	name   string
+	viaACL string
+}
+
 type specIndex struct {
 	cmds            map[string]map[string]*CommandDecl
+	cmdActors       map[string][]string
+	cmdExternals    map[string][]cmdExternalSource
 	projs           map[string]map[string]*ProjectionDecl
 	projSubscribers map[string]map[string][]*ProjectionDecl
 	reactions       map[string]map[string][]*ReactionDecl
@@ -74,6 +81,8 @@ type specIndex struct {
 func buildIndex(ws *Workspace) *specIndex {
 	idx := &specIndex{
 		cmds:            make(map[string]map[string]*CommandDecl, len(ws.Contexts)),
+		cmdActors:       make(map[string][]string),
+		cmdExternals:    make(map[string][]cmdExternalSource),
 		projs:           make(map[string]map[string]*ProjectionDecl, len(ws.Contexts)),
 		projSubscribers: make(map[string]map[string][]*ProjectionDecl, len(ws.Contexts)),
 		reactions:       make(map[string]map[string][]*ReactionDecl, len(ws.Contexts)),
@@ -87,6 +96,7 @@ func buildIndex(ws *Workspace) *specIndex {
 		for _, c := range mc.Commands {
 			idx.cmds[bc][c.Name] = c
 		}
+		indexContextDispatchers(idx, bc, mc)
 		idx.projs[bc] = make(map[string]*ProjectionDecl, len(mc.Projections))
 		idx.projSubscribers[bc] = make(map[string][]*ProjectionDecl)
 		for _, pr := range mc.Projections {
@@ -126,6 +136,50 @@ func buildIndex(ws *Workspace) *specIndex {
 	return idx
 }
 
+func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) {
+	actorSets := make(map[string]map[string]bool)
+	for _, act := range mc.Actors {
+		for _, d := range act.Dispatches {
+			k := bc + "." + d.Name
+			if actorSets[k] == nil {
+				actorSets[k] = make(map[string]bool)
+			}
+			actorSets[k][act.Name] = true
+		}
+	}
+	for k, set := range actorSets {
+		names := make([]string, 0, len(set))
+		for name := range set {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		idx.cmdActors[k] = names
+	}
+
+	extMaps := make(map[string]map[string]cmdExternalSource)
+	for _, ext := range mc.Externals {
+		for i := range ext.Dispatches {
+			d := &ext.Dispatches[i]
+			k := bc + "." + d.Command.Name
+			if extMaps[k] == nil {
+				extMaps[k] = make(map[string]cmdExternalSource)
+			}
+			prev, exists := extMaps[k][ext.Name]
+			if !exists || (prev.viaACL == "" && d.ViaACL != "") {
+				extMaps[k][ext.Name] = cmdExternalSource{name: ext.Name, viaACL: d.ViaACL}
+			}
+		}
+	}
+	for k, m := range extMaps {
+		sources := make([]cmdExternalSource, 0, len(m))
+		for _, src := range m {
+			sources = append(sources, src)
+		}
+		sort.Slice(sources, func(i, j int) bool { return sources[i].name < sources[j].name })
+		idx.cmdExternals[k] = sources
+	}
+}
+
 // CompileSnapshot compiles a parsed Workspace into a canonical deterministic choreo.Snapshot.
 func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
 	if ws == nil {
@@ -137,11 +191,11 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		idx: idx,
 	}
 
-	coveredPublic := make(map[string]bool)
+	coveredEntry := make(map[string]bool)
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
 			key := fl.Context + "." + fl.Command.Name
-			coveredPublic[key] = true
+			coveredEntry[key] = true
 			c.emitScenarioFlow(sc.FlowKey, fl, false)
 		}
 	}
@@ -152,19 +206,29 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		cmds := append([]*CommandDecl(nil), mc.Commands...)
 		sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 		for _, cmd := range cmds {
-			if !cmd.Public {
-				continue
-			}
 			key := bc + "." + cmd.Name
-			if len(ws.Scenarios) > 0 && coveredPublic[key] {
+			actors := idx.cmdActors[key]
+			exts := idx.cmdExternals[key]
+			if len(actors) == 0 && len(exts) == 0 {
 				continue
 			}
-			if len(cmd.ExternalSources) > 1 {
-				for i := range cmd.ExternalSources {
+			if len(ws.Scenarios) > 0 && coveredEntry[key] {
+				continue
+			}
+			if len(exts) > 0 {
+				if len(actors) > 0 {
+					fl := &ScenarioFlow{
+						Context: bc,
+						Command: QualifiedRef{Context: bc, Name: cmd.Name},
+						Outcome: choreo.OutcomeSucceeded,
+					}
+					c.emitScenarioFlow("", fl, true)
+				}
+				for i := range exts {
 					fl := &ScenarioFlow{
 						Context:  bc,
 						Command:  QualifiedRef{Context: bc, Name: cmd.Name},
-						External: cmd.ExternalSources[i].External,
+						External: IdentRef{Name: exts[i].name},
 						Outcome:  choreo.OutcomeSucceeded,
 					}
 					c.emitScenarioFlow("", fl, true)
@@ -215,31 +279,33 @@ type commandInitiation struct {
 	multiExternals []string
 }
 
-func resolvePublicActorMeta(cmd *CommandDecl, flowActor string) (single string, multi []string) {
+func resolveEntryActorMeta(actors []string, flowActor, flowExternal string) (single string, multi []string) {
 	switch {
 	case flowActor != "":
 		return flowActor, nil
-	case len(cmd.Actors) == 1:
-		return cmd.Actors[0].Name, nil
-	case len(cmd.Actors) > 1:
-		names := make([]string, len(cmd.Actors))
-		for i, a := range cmd.Actors {
-			names[i] = a.Name
-		}
-		return "", choreo.NormalizeActors(names...)
+	case flowExternal != "":
+		return "", nil
+	case len(actors) == 1:
+		return actors[0], nil
+	case len(actors) > 1:
+		return "", choreo.NormalizeActors(actors...)
 	default:
 		return "", nil
 	}
 }
 
-func (c *compiler) resolvePublicInitiation(
+func (c *compiler) resolveEntryInitiation(
 	traceID, flowKey, parentID, bc, flowActor, flowExternal string,
 	cmd *CommandDecl,
 ) commandInitiation {
-	init := commandInitiation{parentID: parentID}
-	init.singleActor, init.multiActors = resolvePublicActorMeta(cmd, flowActor)
+	key := bc + "." + cmd.Name
+	actors := c.idx.cmdActors[key]
+	exts := c.idx.cmdExternals[key]
 
-	extName, extACL := resolveCommandExternalOrigin(cmd, flowExternal)
+	init := commandInitiation{parentID: parentID}
+	init.singleActor, init.multiActors = resolveEntryActorMeta(actors, flowActor, flowExternal)
+
+	extName, extACL := resolveCommandExternalOrigin(actors, exts, flowExternal)
 	if extName != "" && init.parentID == "" {
 		init.singleExternal = extName
 		extNodeID := c.nextStepID()
@@ -273,10 +339,10 @@ func (c *compiler) resolvePublicInitiation(
 			},
 		)
 		init.parentID = inID
-	} else if len(cmd.ExternalSources) > 1 {
-		names := make([]string, len(cmd.ExternalSources))
-		for i := range cmd.ExternalSources {
-			names[i] = cmd.ExternalSources[i].External.Name
+	} else if len(actors) == 0 && len(exts) > 1 {
+		names := make([]string, len(exts))
+		for i := range exts {
+			names[i] = exts[i].name
 		}
 		init.multiExternals = choreo.NormalizeExternals(names...)
 	}
@@ -285,7 +351,7 @@ func (c *compiler) resolvePublicInitiation(
 
 func (c *compiler) expandCommand(
 	traceID, flowKey, parentID, bc, cmdName, flowActor, flowExternal string,
-	isPublic bool,
+	isEntry bool,
 	outcome choreo.Outcome,
 	noop bool,
 	targets map[string]bool,
@@ -300,25 +366,24 @@ func (c *compiler) expandCommand(
 	}
 
 	init := commandInitiation{parentID: parentID}
-	if isPublic {
-		init = c.resolvePublicInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
+	if isEntry {
+		init = c.resolveEntryInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
 	}
 
 	cmdID := c.nextStepID()
 	node := choreo.RawNode{
-		ID:            cmdID,
-		ParentID:      init.parentID,
-		TraceID:       traceID,
-		FlowKey:       flowKey,
-		Actor:         init.singleActor,
-		External:      init.singleExternal,
-		BC:            bc,
-		Kind:          choreo.KindCommand,
-		Name:          cmd.Name,
-		Outcome:       outcome,
-		Actors:        init.multiActors,
-		Externals:     init.multiExternals,
-		PublicCommand: isPublic,
+		ID:        cmdID,
+		ParentID:  init.parentID,
+		TraceID:   traceID,
+		FlowKey:   flowKey,
+		Actor:     init.singleActor,
+		External:  init.singleExternal,
+		BC:        bc,
+		Kind:      choreo.KindCommand,
+		Name:      cmd.Name,
+		Outcome:   outcome,
+		Actors:    init.multiActors,
+		Externals: init.multiExternals,
 	}
 	c.raw = append(c.raw, node)
 	if noop || outcome == choreo.OutcomeRejected {
@@ -331,20 +396,20 @@ func (c *compiler) expandCommand(
 	}
 }
 
-func resolveCommandExternalOrigin(cmd *CommandDecl, flowExternal string) (name, viaACL string) {
-	if cmd == nil || len(cmd.ExternalSources) == 0 {
+func resolveCommandExternalOrigin(actors []string, exts []cmdExternalSource, flowExternal string) (name, viaACL string) {
+	if len(exts) == 0 {
 		return flowExternal, ""
 	}
 	if flowExternal != "" {
-		for i := range cmd.ExternalSources {
-			if cmd.ExternalSources[i].External.Name == flowExternal {
-				return flowExternal, cmd.ExternalSources[i].ViaACL
+		for i := range exts {
+			if exts[i].name == flowExternal {
+				return flowExternal, exts[i].viaACL
 			}
 		}
 		return flowExternal, ""
 	}
-	if len(cmd.ExternalSources) == 1 && len(cmd.Actors) == 0 {
-		return cmd.ExternalSources[0].External.Name, cmd.ExternalSources[0].ViaACL
+	if len(exts) == 1 && len(actors) == 0 {
+		return exts[0].name, exts[0].viaACL
 	}
 	return "", ""
 }

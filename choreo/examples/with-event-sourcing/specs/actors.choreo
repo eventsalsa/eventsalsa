@@ -1,3 +1,0 @@
-// External Event Storming actors initiating public commands across bounded contexts.
-actor Customer
-actor SupportAgent

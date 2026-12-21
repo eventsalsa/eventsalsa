@@ -381,7 +381,6 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 	traceID := resolveTraceID(parent, hasParent)
 	parentID := resolveStepParentID(parent, hasParent, step.ParentID)
 	flowKey := resolveStepFlowKey(parent, hasParent, step.FlowKey)
-	publicCmd := step.PublicCommand || (step.Kind == KindCommand && parentID == "")
 
 	ts := strings.TrimSpace(step.Timestamp)
 	if ts == "" {
@@ -419,7 +418,6 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 		Delivery:         step.Delivery,
 		Outcome:          outcome,
 		Error:            step.Error,
-		PublicCommand:    publicCmd,
 	}
 
 	nextState := TraceState{

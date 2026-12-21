@@ -16,7 +16,6 @@ type commandConfig struct {
 	rejectionFunc     func(error) bool
 	actorExtractor    func(context.Context) string
 	externalExtractor func(context.Context) string
-	forcePublic       bool
 }
 
 // CommandOption configures CommandMiddleware.
@@ -31,17 +30,6 @@ func WithCommandNamer(fn func(cmd any) string) CommandOption {
 	}
 }
 
-// WithPublicCommands forces every command observed by this middleware to be marked PublicCommand.
-// Root commands (with no causal parent) are already marked PublicCommand automatically by
-// choreo.Recorder, so only pass WithPublicCommands on public ingress command buses (for example,
-// when wrapped under an HTTP boundary span). Do not enable it on buses shared with downstream
-// policy or reactor dispatches, which must remain internal (PublicCommand=false, actor-less).
-func WithPublicCommands() CommandOption {
-	return func(cfg *commandConfig) {
-		cfg.forcePublic = true
-	}
-}
-
 // WithRejectionClassifier customizes how non-nil errors are categorized in step metadata.
 func WithRejectionClassifier(fn func(error) bool) CommandOption {
 	return func(cfg *commandConfig) {
@@ -52,7 +40,7 @@ func WithRejectionClassifier(fn func(error) bool) CommandOption {
 }
 
 // WithActorExtractor registers an edge-context extractor populating Step.Actor ONLY for
-// root public commands (where active causal state has no parent step). Automated downstream
+// root entry commands (where active causal state has no parent step). Automated downstream
 // policy commands remain actor-less.
 func WithActorExtractor(fn func(context.Context) string) CommandOption {
 	return func(cfg *commandConfig) {
@@ -62,9 +50,10 @@ func WithActorExtractor(fn func(context.Context) string) CommandOption {
 	}
 }
 
-// WithExternalExtractor registers an edge-context extractor populating Step.External (and marking
-// PublicCommand=true) when a command is dispatched at a flow root or directly underneath a
-// BoundaryInboundACL started by RunExternalWebhook / ExternalWebhookMiddleware.
+// WithExternalExtractor registers an edge-context extractor populating Step.External when a
+// command is dispatched at a flow root or directly underneath a BoundaryInboundACL started by
+// RunExternalWebhook / ExternalWebhookMiddleware. Causal topology determines entry vs
+// policy-dispatched commands.
 func WithExternalExtractor(fn func(context.Context) string) CommandOption {
 	return func(cfg *commandConfig) {
 		if fn != nil {
@@ -169,14 +158,13 @@ func buildCommandStep(
 	}
 
 	step := &choreo.Step{
-		StepID:        stepID,
-		Kind:          choreo.KindCommand,
-		Name:          cfg.namer(cmd),
-		FlowKey:       flowKey,
-		Actor:         actor,
-		External:      external,
-		PublicCommand: cfg.forcePublic || external != "",
-		Metadata:      meta,
+		StepID:   stepID,
+		Kind:     choreo.KindCommand,
+		Name:     cfg.namer(cmd),
+		FlowKey:  flowKey,
+		Actor:    actor,
+		External: external,
+		Metadata: meta,
 	}
 	if !hasState || state.TraceID == "" {
 		resolvedCtx = choreo.WithTraceState(resolvedCtx, choreo.TraceState{

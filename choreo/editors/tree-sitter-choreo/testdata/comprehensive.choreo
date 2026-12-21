@@ -2,11 +2,29 @@
 /* Multi-line block comment
  * covering field types, attributes, projections, policies, and scenarios.
  */
-actor Customer
-actor SupportAgent
-external Stripe
-
 context ordering {
+  actor Customer {
+    dispatches CreateOrder, PlaceOrder, ConfirmOrder
+  }
+
+  actor SupportAgent {
+    dispatches PlaceOrder
+  }
+
+  external Stripe {
+    dispatches HandleStripeWebhook via "Stripe Webhook ACL"
+  }
+
+  external Adyen {
+    dispatches HandleDispute, HandleRefund via "Adyen Webhook ACL"
+  }
+
+  external PayPal {
+    dispatches HandlePayPalWebhook
+  }
+
+  external BankGateway
+
   aggregate Order {
     snapshot every 3
     partition customer_id
@@ -63,13 +81,13 @@ context ordering {
     }
   }
 
-  command CreateOrder public by Customer {
+  command CreateOrder {
     aggregate Order
     rejects "empty customer id"
     emits OrderCreated
   }
 
-  command PlaceOrder public by Customer, SupportAgent {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
@@ -80,7 +98,22 @@ context ordering {
     rejects "not placed"
   }
 
-  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleStripeWebhook {
+    aggregate Order
+    emits OrderPlaced
+  }
+
+  command HandleDispute {
+    aggregate Order
+    emits OrderPlaced
+  }
+
+  command HandleRefund {
+    aggregate Order
+    emits OrderPlaced
+  }
+
+  command HandlePayPalWebhook {
     aggregate Order
     emits OrderPlaced
   }
@@ -102,6 +135,7 @@ context ordering {
   policy FulfillmentPolicy {
     on OrderPlaced {
       calls Stripe via "Stripe Charge ACL"
+      calls BankGateway
       dispatches ConfirmOrder
     }
     dispatches ConfirmOrder

@@ -188,10 +188,10 @@ func verifyLiveNegativeDrift(ws *spec.Workspace, base *choreo.Snapshot) error {
 		return &cp
 	}
 
-	// 1. Removing initiating actor from public root PlaceOrder must trigger actor-mismatch.
+	// 1. Removing initiating actor from root PlaceOrder must trigger actor-mismatch.
 	missingActor := clone()
 	for i := range missingActor.Nodes {
-		if missingActor.Nodes[i].Name == "PlaceOrder" && missingActor.Nodes[i].PublicCommand {
+		if missingActor.Nodes[i].Kind == choreo.KindCommand && missingActor.Nodes[i].Name == "PlaceOrder" && missingActor.Nodes[i].ParentID == "" {
 			missingActor.Nodes[i].Actor = ""
 			missingActor.Nodes[i].Actors = nil
 			break
