@@ -988,7 +988,7 @@ const stepNames = [
 				a1.bubble.innerHTML = 'Locking <code>specs/ordering/</code> and spawning a Builder subagent.';
 
 				const b = makeSubMsg('Builder subagent');
-				b.bubble.innerHTML = 'Implemented domain, contracts, migrations, and tests. Unit tests, race checks, and <code>go-arch-lint</code> passed.';
+				b.bubble.innerHTML = 'Implemented domain, CQRS, contracts, migrations, infra adapters (consumers, subscribers, gateways), API with OpenAPI contracts, and tests. Unit tests, race checks, and <code>go-arch-lint</code> passed.';
 
 				const a2 = makeChatMsg('agent', 'Agent');
 				a2.bubble.innerHTML = 'Running integration tests and checking the trace with <code>choreo verify</code>.<p class="t-agent-outro">Trace matched 4/4 scenarios.</p>';
@@ -1037,10 +1037,13 @@ const stepNames = [
 				{ text: 'domain/order.go — Decider & sentinels', delay: 420 },
 				{ text: 'domain/order_test.go — spectest suite', delay: 320 },
 				{ text: 'public/ — contracts & events', delay: 245 },
-				{ text: 'infra/persistence/ — migrations & codegen', delay: 190 },
+				{ text: 'infra/cqrs/ — commands & queries', delay: 205 },
+				{ text: 'infra/persistence/ — migrations & codegen', delay: 175 },
 				{ text: 'infra/projections/ — order_summaries', delay: 150 },
-				{ text: 'infra/http/ — handlers & wiring', delay: 120 },
-				{ text: 'go test -race · check-events · go-arch-lint', delay: 90 },
+				{ text: 'infra/consumers/ & subscribers/ — reactors, ACLs', delay: 130 },
+				{ text: 'infra/gateways/ — external adapters', delay: 112 },
+				{ text: 'api/ — OpenAPI contracts & HTTP handlers', delay: 98 },
+				{ text: 'go test -race · check-events · go-arch-lint', delay: 85 },
 			];
 			for (const step of buildSteps) {
 				if (runId !== chatRunId) return;
@@ -1055,7 +1058,7 @@ const stepNames = [
 			bDone.style.marginTop = '0.45rem';
 			builder.bubble.append(bDone);
 			if (!(await streamAgent(builder.bubble, [
-				{ text: 'Implemented domain, contracts, migrations, and tests. Unit tests, race checks, and ' },
+				{ text: 'Implemented domain, CQRS, contracts, migrations, infra adapters (consumers, subscribers, gateways), API with OpenAPI contracts, and tests. Unit tests, race checks, and ' },
 				{ text: 'go-arch-lint', code: true },
 				{ text: ' passed.' },
 			], 0, 95, runId, bDone))) return;
