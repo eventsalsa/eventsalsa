@@ -23,6 +23,8 @@ type ProjectionStep struct {
 }
 
 // RecordProjectionUpdate records a KindProjection span beneath ctx's current causal step.
+// For parity with the spec compiler's default read-model identifier, pass ReadModel in
+// "<bc>.<projection_name>" format (or an explicit schema-qualified table name).
 func RecordProjectionUpdate(
 	ctx context.Context,
 	rec *choreo.Recorder,
@@ -69,6 +71,7 @@ type inlineBatchProjectionWrapper struct {
 }
 
 func resolveInlineProjectionMeta(
+	bc string,
 	inner any,
 	readModel string,
 	fallbackName string,
@@ -86,6 +89,10 @@ func resolveInlineProjectionMeta(
 	if model == "" {
 		model = name
 	}
+	trimmedBC := strings.TrimSpace(bc)
+	if trimmedBC != "" && model != "" && !strings.Contains(model, ".") {
+		model = trimmedBC + "." + model
+	}
 	op = cfg.operation
 	if op == "" {
 		op = "upsert"
@@ -95,6 +102,8 @@ func resolveInlineProjectionMeta(
 
 // WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
 // processed inside the write transaction emit linked KindProjection nodes in rec.
+// When bc is non-empty and the resolved readModel contains no ".", it is prefixed with bc + "."
+// to match the spec compiler's default <bc>.<projection_name> format.
 // Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineProjection(
 	rec *choreo.Recorder,
@@ -106,7 +115,7 @@ func WrapInlineProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineProjection", opts)
+	name, model, op := resolveInlineProjectionMeta(bc, inner, readModel, "InlineProjection", opts)
 	return &inlineProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
@@ -144,6 +153,8 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 
 // WrapInlineBatchProjection wraps a cqrs/persistence/postgres inline BatchProjection so persisted
 // events emit linked KindProjection spans in rec.
+// When bc is non-empty and the resolved readModel contains no ".", it is prefixed with bc + "."
+// to match the spec compiler's default <bc>.<projection_name> format.
 // Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineBatchProjection(
 	rec *choreo.Recorder,
@@ -155,7 +166,7 @@ func WrapInlineBatchProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineBatchProjection", opts)
+	name, model, op := resolveInlineProjectionMeta(bc, inner, readModel, "InlineBatchProjection", opts)
 	return &inlineBatchProjectionWrapper{
 		rec:       rec,
 		bc:        bc,

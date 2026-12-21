@@ -17,14 +17,14 @@ go get eventsalsa.dev/choreo/trace
 
 | Helper | Wraps | What it records |
 | :--- | :--- | :--- |
-| `trace.CommandMiddleware` / `RoutedCommandMiddleware` | `cqrs/command.Bus` middleware | Public/internal `command` spans (single-context or dynamically routed across BCs), optional root `actor` via `WithActorExtractor`, webhook `external` origin via `WithExternalExtractor`, and domain rejections (even under default masking) |
+| `trace.CommandMiddleware` / `RoutedCommandMiddleware` | `cqrs/command.Bus` middleware | Entry/policy-dispatched `command` spans (single-context or dynamically routed across BCs), optional root `actor` via `WithActorExtractor`, webhook `external` origin via `WithExternalExtractor`, and domain rejections (even under default masking) |
 | `trace.WrapEventStore` | `store.EventStore` (+ `store.StreamReader`) | Persisted domain `event` spans linked via `CommandID`/`CausationID`, without altering stored metadata |
-| `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit (optional `WithProjectionName`, `WithReadModel`, `WithOperation`) |
+| `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit (normalizes bare `readModel` to `<bc>.<model>`; optional `WithProjectionName`, `WithReadModel`, `WithOperation`) |
 | `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` (`delivery: "async"`) spans |
 | `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` (`delivery: "async"`) spans |
 | `trace.WrapReactor` | `consumer.Reactor` | Async domain `policy` (`KindPolicy`) spans (`WithPolicyName` override, or `WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
 | `trace.WrapHTTPClient` / `WrapHTTPTransport` / `RunExternalCall` | Outbound HTTP clients & non-HTTP SDK calls inside policies | `BoundaryOutboundACL` (`External`, default `"<External> Outbound ACL"`) -> `KindExternal` spans without polluting domain/prod code |
-| `trace.ExternalWebhookMiddleware` / `RunExternalWebhook` | Inbound HTTP webhook routes & external callbacks | `KindExternal` -> `BoundaryInboundACL` (`External`, default `"<External> Inbound ACL"`) linking downstream webhook commands cleanly as `PublicCommand` |
+| `trace.ExternalWebhookMiddleware` / `RunExternalWebhook` | Inbound HTTP webhook routes & external callbacks | `KindExternal` -> `BoundaryInboundACL` (`External`, default `"<External> Inbound ACL"`) linking downstream webhook commands cleanly as entry commands |
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
 | `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` | Plain state-based persistence | Lightweight spans when using `cqrs/persistence` without an Event Store |
 

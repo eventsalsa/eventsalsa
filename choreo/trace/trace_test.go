@@ -155,8 +155,8 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 		}
 		t.Fatalf("expected 3 nodes (command, event, projection), got %d:\n%s", len(snap.Nodes), b)
 	}
-	if !snap.Nodes[0].PublicCommand || snap.Nodes[0].FlowKey != "happy" {
-		t.Fatalf("expected public root command under flow happy, got %+v", snap.Nodes[0])
+	if snap.Nodes[0].Kind != choreo.KindCommand || snap.Nodes[0].ParentID != "" || snap.Nodes[0].FlowKey != "happy" {
+		t.Fatalf("expected root command under flow happy, got %+v", snap.Nodes[0])
 	}
 }
 
@@ -394,14 +394,14 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	for _, n := range snap.Nodes {
 		if n.Name == "placeOrderCmd" {
 			foundRoot = true
-			if n.Actor != "Customer" || !n.PublicCommand {
-				t.Fatalf("root command node = %+v, want Actor=Customer PublicCommand=true", n)
+			if n.Actor != "Customer" || n.ParentID != "" {
+				t.Fatalf("root command node = %+v, want Actor=Customer ParentID=\"\"", n)
 			}
 		}
 		if n.Name == "internalCmd" {
 			foundChild = true
-			if n.Actor != "" || n.PublicCommand {
-				t.Fatalf("downstream internal command MUST remain actor-less and non-public, got %+v", n)
+			if n.Actor != "" || n.ParentID == "" {
+				t.Fatalf("downstream policy command MUST remain actor-less with active causal parent, got %+v", n)
 			}
 		}
 	}
@@ -750,10 +750,10 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	if got := byName[inner.Name()]; got.ReadModel != "expense.custom_model" || got.Operation != "upsert" {
 		t.Fatalf("pModelOnly node = %+v", got)
 	}
-	if got := byName["InlineProjection"]; got.ReadModel != "InlineProjection" || got.Operation != "upsert" {
+	if got := byName["InlineProjection"]; got.ReadModel != "expense.InlineProjection" || got.Operation != "upsert" {
 		t.Fatalf("pFallback node = %+v", got)
 	}
-	if got := byName["InlineBatchProjection"]; got.ReadModel != "InlineBatchProjection" || got.Operation != "upsert" {
+	if got := byName["InlineBatchProjection"]; got.ReadModel != "expense.InlineBatchProjection" || got.Operation != "upsert" {
 		t.Fatalf("bpFallback node = %+v", got)
 	}
 	if _, exists := byName["never_recorded"]; exists {
@@ -764,6 +764,124 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	}
 	if got := byName["err_batch"]; got.Outcome != choreo.OutcomeRejected || got.Error != wantErr.Error() {
 		t.Fatalf("err_batch node = %+v, want rejected with %q", got, wantErr.Error())
+	}
+}
+
+func TestWrapInlineProjection_NormalizesReadModel(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		bc            string
+		readModel     string
+		batch         bool
+		opts          []trace.ConsumerOption
+		wantNodeName  string
+		wantReadModel string
+	}{
+		{
+			name:          "bare readModel prefixed with bc",
+			bc:            "ordering",
+			readModel:     "order_summaries",
+			wantNodeName:  "order_summary",
+			wantReadModel: "ordering.order_summaries",
+		},
+		{
+			name:          "already qualified with bc left unchanged",
+			bc:            "ordering",
+			readModel:     "ordering.order_summaries",
+			wantNodeName:  "order_summary",
+			wantReadModel: "ordering.order_summaries",
+		},
+		{
+			name:          "already qualified with custom schema left unchanged",
+			bc:            "ordering",
+			readModel:     "custom_schema.order_summaries",
+			wantNodeName:  "order_summary",
+			wantReadModel: "custom_schema.order_summaries",
+		},
+		{
+			name:          "WithReadModel bare override normalized",
+			bc:            "ordering",
+			readModel:     "ignored.table",
+			opts:          []trace.ConsumerOption{trace.WithReadModel("order_summaries")},
+			wantNodeName:  "order_summary",
+			wantReadModel: "ordering.order_summaries",
+		},
+		{
+			name:          "empty readModel with WithProjectionName normalized",
+			bc:            "ordering",
+			readModel:     "",
+			opts:          []trace.ConsumerOption{trace.WithProjectionName("order_summaries")},
+			wantNodeName:  "order_summaries",
+			wantReadModel: "ordering.order_summaries",
+		},
+		{
+			name:          "empty bc leaves bare readModel without leading dot",
+			bc:            "",
+			readModel:     "order_summaries",
+			wantNodeName:  "order_summary",
+			wantReadModel: "order_summaries",
+		},
+		{
+			name:          "whitespace bc leaves bare readModel without leading dot",
+			bc:            "   ",
+			readModel:     "order_summaries",
+			wantNodeName:  "order_summary",
+			wantReadModel: "order_summaries",
+		},
+		{
+			name:          "batch projection bare readModel normalized",
+			bc:            "ordering",
+			readModel:     "order_summaries_batch",
+			batch:         true,
+			wantNodeName:  "expense.expense_claims_batch.v1",
+			wantReadModel: "ordering.order_summaries_batch",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := choreo.NewRecorder()
+			ev := store.PersistedEvent{
+				EventID:       uuid.New(),
+				StreamType:    "Order",
+				StreamID:      "ord-norm",
+				StreamVersion: 1,
+				EventType:     "OrderPlaced",
+			}
+			ctx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+				TraceID: "tr-norm",
+				FlowKey: "norm-flow",
+			})
+
+			if tc.batch {
+				bp := trace.WrapInlineBatchProjection(rec, tc.bc, tc.readModel, &fakeInlineBatchProj{}, tc.opts...)
+				if err := bp.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
+					t.Fatalf("Handle batch: %v", err)
+				}
+			} else {
+				p := trace.WrapInlineProjection(rec, tc.bc, tc.readModel, &fakeInlineProj{}, tc.opts...)
+				if err := p.Handle(ctx, nil, ev); err != nil {
+					t.Fatalf("Handle: %v", err)
+				}
+			}
+
+			snap, err := rec.Compile()
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if len(snap.Nodes) != 1 {
+				t.Fatalf("got %d nodes, want 1: %+v", len(snap.Nodes), snap.Nodes)
+			}
+			got := snap.Nodes[0]
+			if got.Name != tc.wantNodeName || got.ReadModel != tc.wantReadModel {
+				t.Fatalf("node Name=%q ReadModel=%q, want Name=%q ReadModel=%q",
+					got.Name, got.ReadModel, tc.wantNodeName, tc.wantReadModel)
+			}
+		})
 	}
 }
 

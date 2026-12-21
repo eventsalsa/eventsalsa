@@ -7,15 +7,15 @@ require (
 	eventsalsa.dev/consumer v0.8.2
 	eventsalsa.dev/cqrs v0.0.4
 	eventsalsa.dev/cqrs/persistence v0.0.3
-	eventsalsa.dev/cqrs/persistence/postgres v0.0.2
-	eventsalsa.dev/store v0.6.0
+	eventsalsa.dev/cqrs/persistence/postgres v0.0.3
+	eventsalsa.dev/store v0.7.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 )
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
-	eventsalsa.dev/snapshot v0.0.3 // indirect
+	eventsalsa.dev/snapshot v0.0.4 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect

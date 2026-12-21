@@ -325,6 +325,25 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 		t.Fatalf("Compile: %v", err)
 	}
 
+	nodesByID := make(map[string]choreo.Node, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		nodesByID[n.ID] = n
+	}
+	var sawWebhookCmd bool
+	for _, n := range snap.Nodes {
+		if n.Kind == choreo.KindCommand && n.Name == "handleWebhookCmd" {
+			sawWebhookCmd = true
+			parent, hasParent := nodesByID[n.ParentID]
+			if n.External != "Stripe" || n.Actor != "" || !hasParent || parent.BoundaryRole != choreo.BoundaryInboundACL {
+				t.Fatalf("handleWebhookCmd = %+v (parent=%+v), want External=Stripe Actor=\"\" under BoundaryInboundACL",
+					n, parent)
+			}
+		}
+	}
+	if !sawWebhookCmd {
+		t.Fatalf("missing handleWebhookCmd node in snapshot: %+v", snap.Nodes)
+	}
+
 	specSrc := `actor Customer
 external Stripe
 
