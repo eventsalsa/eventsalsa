@@ -5,7 +5,7 @@ description: Write/read bus separation (command.Bus vs. query.Bus), concrete typ
 
 # Tactical CQRS Buses & Public Contracts (`eventsalsa-cqrs`)
 
-Standardizes command/query pipelines, rejection handling, causation restoration, and immutable published contracts across delivery edges and `<ctx>/infra/cqrs/`.
+Standardizes command/query pipelines, rejection handling, causation restoration, and immutable published contracts across delivery edges and `<ctx>/infra/cqrs/`. Note that `eventsalsa.dev/cqrs/persistence`, `eventsalsa.dev/cqrs/persistence/postgres`, and `eventsalsa.dev/choreo/trace` are standalone Go modules rather than packages inside `eventsalsa.dev/cqrs` or `eventsalsa.dev/choreo`—fetch them explicitly with `go get`.
 
 ## 1. Write/Read Separation & Concrete Type Matching
 

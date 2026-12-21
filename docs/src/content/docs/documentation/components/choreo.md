@@ -23,7 +23,7 @@ When software grows around domain events, one action often sets off a chain of r
 
 </div>
 
-*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into unique public flows across `ordering` and `payments` with standalone yellow Event Storming actor stickies connected to every public root command.*
+*Interactive viewer generated from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing all test runs into unique entry flows across `ordering` and `payments` with standalone yellow Event Storming actor stickies connected to every entry command.*
 
 ## How it works
 
@@ -41,7 +41,7 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 
 </div>
 
-1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from public root commands (delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
+1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from entry commands—commands with no domain ancestor (delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
 4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events and pink External System stickies floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
@@ -168,7 +168,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 ## Wiring integration tests (keeping app code clean)
 
-`eventsalsa.dev/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from public root commands rather than HTTP endpoints, keeping transport delivery separate. When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
+`eventsalsa.dev/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from entry commands rather than HTTP endpoints, keeping transport delivery separate, and entry vs. policy-dispatched commands derive strictly from causal topology (no domain ancestor vs. underneath an event or policy). When wrapping inline projections with `trace.WrapInlineProjection`, pass `readModel` as `<bc>.<projection_name>` (matching the spec compiler default; bare `<projection_name>` produces `~readModel` diffs). When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
 
 ```go
 rec := choreo.NewRecorder()
@@ -317,15 +317,11 @@ Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` le
 > [!NOTE]
 > **Specification & conformance oracle—never codegen:** Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits runtime boolean guards/payload predicates (`when ...`), nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
 
-Declare human roles or partner system actors at the top level with `actor <Name>` and bind them to `public` commands with `by` (`command PlaceOrder public by Customer, SupportAgent`). Only list multiple actors on a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` so integration tests verify every declared actor path.
+Declare human roles or partner system actors **inside** the bounded context with forward `dispatches`, symmetric with `policy` (`actor Customer { dispatches PlaceOrder }`, `actor SupportAgent { dispatches PlaceOrder }`). A `command` declaration specifies only `aggregate`, `rejects`, and `emits`—never `public`, `by`, or `from`. Repeated `actor <Name>` / `external <Name>` blocks merge across capability slices in the same context (`CHOREO002` fires only on duplicate `dispatches <Cmd>` inside the same `(bc, actor)` or `(bc, external)`). The same command may be triggered by any combination of `actor`, `external`, and `policy`, while transport/edge exposure (HTTP/CLI/gRPC routes and auth termination) lives in `infra.md` and delivery adapters. Only allow multiple actors to dispatch a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` (`CHOREO004` verifies it matches a declared `dispatches` in that context, protecting policy-only commands from accidental edge exposure).
 
-Declare external third-party systems (payment gateways, shipping APIs, webhook senders) outside your bounded contexts with `external <Name>` (rendered as pink External System stickies in `choreo/viewer`). Model outbound external calls exclusively on policies via `calls <External> [via "<Outbound ACL>"]` (`CHOREO004` forbids direct `command` -> `external` calls so side-effect integration stays out of aggregate command handlers), and declare asynchronous inbound webhooks or callbacks on `public` commands with `from <External> [via "<Inbound ACL>"]`. External boundaries set `External` without a `Contract`, so replacing an external provider does not fail `choreo check -fail-on-removed-contracts`.
+Declare external third-party systems (payment gateways, shipping APIs, webhook senders) **inside** each bounded context that interacts with them using `external <Name>` (rendered as pink External System stickies in `choreo/viewer`). Use bare `external <Name>` for outbound-only systems and `external <Name> { dispatches <Cmd> [via "<Inbound ACL>"] }` for asynchronous inbound webhooks or callbacks. Model outbound external calls exclusively on policies via `calls <External> [via "<Outbound ACL>"]` (`CHOREO004` forbids direct `command` -> `external` calls so side-effect integration stays out of aggregate command handlers). External boundaries set `External` without a `Contract`, so replacing an external provider does not fail `choreo check -fail-on-removed-contracts`.
 
 ```text
-actor Customer
-actor SupportAgent
-external Stripe
-
 context ordering {
   aggregate Order {
     snapshot every 3
@@ -349,11 +345,14 @@ context ordering {
     }
   }
 
-  command PlaceOrder public by Customer, SupportAgent {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
   }
+
+  actor Customer { dispatches PlaceOrder }
+  actor SupportAgent { dispatches PlaceOrder }
 
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
@@ -377,9 +376,13 @@ context payments {
     aggregate Payment
   }
 
-  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleStripeWebhook {
     aggregate Payment
     emits PaymentCaptured
+  }
+
+  external Stripe {
+    dispatches HandleStripeWebhook via "Stripe Webhook ACL"
   }
 
   policy ChargePolicy {
@@ -454,9 +457,8 @@ Small one-file sketches work fine when getting started, and `choreo` intentional
 
 ```text
 specs/
-├── actors.choreo                      # Shared external actors and third-party external systems
 ├── ordering/
-│   ├── ordering.choreo                # Context model (or split into events.choreo, commands.choreo, policies.choreo)
+│   ├── ordering.choreo                # Context model (including actor/external blocks; or split into capability slices)
 │   └── scenarios/                     # Scenarios rooted in ordering commands (subfolders allowed)
 │       ├── fulfillment.choreo
 │       └── cancellation.choreo
@@ -468,7 +470,7 @@ specs/
     └── checkout_dispute.choreo
 ```
 
-Teams preferring module-owned specs can use the same layout colocated at `internal/<module>/specs/` alongside shared `specs/actors.choreo` and `specs/journeys/`.
+Teams preferring module-owned specs can use the same layout colocated at `internal/<module>/specs/` alongside shared `specs/journeys/`.
 
 ### Editor Support (`choreo lsp` & Zed)
 
@@ -478,4 +480,4 @@ For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [
 
 ## Runnable example
 
-Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) context-scoped multi-file layout—[`specs/actors.choreo`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs/actors.choreo), `specs/ordering/`, and `specs/payments/`—and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with signed HMAC bearer authentication in top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http) (`http/auth.go`, rejecting invalid callers with `401`/`403` before `command.Bus`), pure `bootstrap/` DI, `choreo/trace` (`trace.WithActorExtractor`), a PostgreSQL + Watermill integration suite covering `Customer`, `SupportAgent`, and auth rejection scenarios while optionally emitting traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying live traces against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.
+Explore [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing) (its [`specs/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs) context-scoped multi-file layout—`specs/ordering/` and `specs/payments/`—and generated outputs under [`artifacts/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/artifacts)), which extends the [`cqrs` Iteration 5](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) Ordering + Payments system with signed HMAC bearer authentication in top-level [`http/`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/http) (`http/auth.go`, rejecting invalid callers with `401`/`403` before `command.Bus`), pure `bootstrap/` DI, `choreo/trace` (`trace.WithActorExtractor`), a PostgreSQL + Watermill integration suite covering `Customer`, `SupportAgent`, and auth rejection scenarios while optionally emitting traces (`CHOREO_TRACE_OUT`), and `spec_conformance_test.go` verifying live traces against `.choreo`—with zero `choreo` dependencies inside `internal/`, `bootstrap/`, or `http/`.

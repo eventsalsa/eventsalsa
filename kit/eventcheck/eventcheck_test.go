@@ -647,6 +647,49 @@ type OrderCreated struct {
 	}
 }
 
+func TestCheck_ChoreoContextScopedActorsAndBareExternal(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	writeTestFile(t, tmp, "specs/ordering/ordering.choreo", `
+context ordering {
+  aggregate Order
+  external BankGateway
+  actor Customer
+  actor SupportAgent {
+    dispatches PlaceOrder
+  }
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+  event OrderCreated v1 frozen {
+    aggregate Order
+    fields {
+      order_id: string
+    }
+  }
+  command PlaceOrder {
+    aggregate Order
+    emits OrderCreated
+  }
+}
+`)
+	writeTestFile(t, tmp, "internal/ordering/domain/events/v1/order_created.go", `package v1
+
+type OrderCreated struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: tmp})
+	if err != nil {
+		t.Fatalf("Check with context-scoped actor/external failed: %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected 0 violations, got %+v", violations)
+	}
+}
+
 func TestCheck_NestedComponentAndMonorepoLayouts(t *testing.T) {
 	t.Parallel()
 

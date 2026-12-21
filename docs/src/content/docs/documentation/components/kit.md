@@ -10,7 +10,7 @@ AI coding assistants work far better when a codebase gives them concrete archite
 - **Mandatory `.agents` + `AGENTS.md` Baseline (`eventsalsa init`):** Installs core Clean Architecture and tactical CQRS invariants in **`AGENTS.md`** plus **10 focused baseline skills** in **`.agents/skills/`** (`eventsalsa-tactical`, `eventsalsa-cqrs`, `eventsalsa-boundaries`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-choreo`, `eventsalsa-choreo-trace`, `eventsalsa-encryption`, `eventsalsa-spec-workflow`, `eventsalsa-oracle`) for modern coding agents (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.). Pass `-targets claude` when you also need Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`).
 - **Opt-in `-addons`:** Enable only the ecosystem integrations your service actually uses—across **8 focused add-ons** (`fx`, `github-ci`, `monorepo`, `openapi-ogen`, `pr-workflows`, `proto-buf`, `storming`, `watermill`)—without bloating AI context windows.
 - **Single-flag `-packs`:** Bootstrap the opinionated CI, Protobuf, and Watermill bundle in one command (`-packs recommended`: `github-ci`, `proto-buf`, `watermill`), optionally layering standalone `-addons` on top.
-- **Boundary, specs & event gates (`go-arch-lint check`, `eventsalsa check-specs`, & `eventsalsa check-events`):** Enforce per-context Clean Architecture import boundaries via `.go-arch-lint.yml`, validate `specs/` allowlist structure and Markdown hygiene (`SPEC001`–`SPEC005`), automatically discover `eventmap-gen`-backed or conventional domain events (`-discovery auto|eventmap-gen`), guard committed `events/v1`..`vN` structs against breaking changes (`EVENT001`–`EVENT004`), enforce parity with `.choreo` event declarations (`EVENT005`), and verify `@encrypt` event fields against `eventmap-gen -custom` codecs (`EVENT006`).
+- **Boundary, specs & event gates (`go-arch-lint check`, `eventsalsa check-specs`, & `eventsalsa check-events`):** Enforce per-context Clean Architecture import boundaries via `.go-arch-lint.yml`, validate `specs/` allowlist structure and Markdown hygiene (`SPEC001`–`SPEC004`), automatically discover `eventmap-gen`-backed or conventional domain events (`-discovery auto|eventmap-gen`), guard committed `events/v1`..`vN` structs against breaking changes (`EVENT001`–`EVENT004`), enforce parity with `.choreo` event declarations (`EVENT005`), and verify `@encrypt` event fields against `eventmap-gen -custom` codecs (`EVENT006`).
 
 ![Editor workspace split view showing .choreo syntax highlighting, inline choreo lsp CHOREO004 diagnostic, managed AGENTS.md with layout-agnostic Clean Architecture rules and eventsalsa-kit markers, and passing go-arch-lint check, eventsalsa check-events, and choreo verify output](../../../../assets/diagrams/kit-zed-workspace.png)
 
@@ -120,7 +120,7 @@ Targets:  claude (optional compatibility symlinks)
 Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
 Skills (10):
   - eventsalsa-boundaries    .go-arch-lint.yml (v3) dependency boundaries across any layout and generic file cohesion rules preventing taxonomy-based stacking inside Go packages.
-  - eventsalsa-choreo        .choreo specification grammar, specs/ bundle layout (actors.choreo, domain.md, optional infra.md, scenarios, journeys), choreo CLI (fmt/lint/verify/diff/check), and eventsalsa check-specs/check-events gates.
+  - eventsalsa-choreo        .choreo specification grammar, context-scoped specs/ bundle layout (<ctx>/<ctx>.choreo, domain.md, optional infra.md, scenarios, journeys), choreo CLI (fmt/lint/verify/diff/check), and eventsalsa check-specs/check-events gates.
   - eventsalsa-choreo-trace  Test-only eventsalsa.dev/choreo/trace instrumentation for Event-Sourced and State-Based flows, projections (WrapInlineProjection and RecordProjectionUpdate), reactors, relays, ACLs, external calls, and CHOREO_TRACE_OUT export.
   - eventsalsa-cqrs          Write/read bus separation (command.Bus vs. query.Bus), concrete type matching, middleware ordering, rejection classification, causation propagation, versioned public contracts, and ACLs.
   - eventsalsa-encryption    Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
@@ -209,8 +209,8 @@ Always installed regardless of `-packs` or `-addons`, keeping universal tactical
 | `eventsalsa-boundaries` | Layout-neutral `.go-arch-lint.yml` (`version: 3`, no hardcoded root `http/**`), canonical `<ctx>/infra/` subpackages (`persistence/`, `cqrs/`, `projections/`, `reactors/`, `subscribers/`, `messaging/`, `gateways/` with one-way internal hygiene and optional `crypto/` when shared), and the generic anti-stacking cohesion rule (grouping by behavioral unit rather than technical taxonomy: `Package != Single File`) |
 | `eventsalsa-event-sourcing` | [Store](../store/), [Snapshot](../snapshot/), [CQRS Persistence](../cqrs/persistence/), [Consumer](../consumer/), and `testcontainers-go`: `global_position` partitioning, manual `go run eventsalsa.dev/store/cmd/migrate-gen@latest`, `eventmap-gen` (`//go:generate`), `ApplyBatch` + `(ctx, tx, meta)` transformers, explicit `InTx`/`InReadTx`/`DBTX`, inline `cqrspostgres.Projection`, async `TxProjection`/`Reactor`, DLQs, PgBouncer/pools, and flat `integration_test/` suites |
 | `eventsalsa-state-based` | Pure State-Based PostgreSQL CQRS without `store`/`cqrspostgres`: `persistence.StateRepository[S]`, `persistence.NewAdapter` + `pgx.BeginFunc`, `WHERE version = $N` OCC, explicit read-only tx, outbox schema evolution, PgBouncer/pools, and `testcontainers-go` |
-| `eventsalsa-choreo` | `.choreo` grammar (`context`, `aggregate`, `command`, `event`, `policy`, `projection`, `external`, `rejects`, `scenario`), `specs/` bundle (`actors.choreo`, `<ctx>/<ctx>.choreo`, `domain.md`, optional `infra.md`, `scenarios/`, `journeys/`), and `choreo fmt/lint/verify/diff/check` + `eventsalsa check-specs`/`check-events` (`EVENT001`–`EVENT006`, `SPEC001`–`SPEC005`) |
-| `eventsalsa-choreo-trace` | Test-only `eventsalsa.dev/choreo/trace` wiring: `WithFlowKey`, `WithTraceState`, `WrapEventStore`, `RecordEventEmission`, `WrapInlineProjection`, `RecordProjectionUpdate` (`ProjectionStep.Name`), `WrapTxProjection`/`WrapDetachedProjection`, `WrapReactor` (`WithPolicyName`, `WithReactorAsRelay`), `WrapHTTPClient`/`ExternalWebhookMiddleware`, and `CHOREO_TRACE_OUT` export |
+| `eventsalsa-choreo` | `.choreo` grammar (`context`, `aggregate`, `command`, `event`, `policy`, `projection`, `actor`, `external` with forward `dispatches`, `rejects`, `scenario`), context-scoped `specs/` bundle (`<ctx>/<ctx>.choreo`, `domain.md`, optional `infra.md`, `scenarios/`, `journeys/`), and `choreo fmt/lint/verify/diff/check` + `eventsalsa check-specs`/`check-events` (`EVENT001`–`EVENT006`, `SPEC001`–`SPEC004`) |
+| `eventsalsa-choreo-trace` | Test-only standalone `eventsalsa.dev/choreo/trace` module wiring: causal-topology entry commands, `WithFlowKey`, `WithTraceState`, `WrapEventStore`, `RecordEventEmission`, `WrapInlineProjection` (`readModel` = `<bc>.<projection_name>`), `RecordProjectionUpdate` (`ProjectionStep.Name`), `WrapTxProjection`/`WrapDetachedProjection`, `WrapReactor` (`WithPolicyName`, `WithReactorAsRelay`), `WrapHTTPClient`/`ExternalWebhookMiddleware`, and `CHOREO_TRACE_OUT` export |
 | `eventsalsa-encryption` | [Encryption](../encryption/): `@encrypt(erasable\|rotatable [, by: <field>])`, `eventmap-gen -custom` (`FieldCodec[D, E, V]`, explicit `DBTX` + stack-scoped `SessionCache`), `snapshot` `[Gzip, EnvelopeEncrypt]` vs. per-field `Codec[T]`, erasure (`DestroyKeys` with native tombstones + `ErrKeyDestroyed` vs. reusable `DeleteKeys`, `snapshot.Store.Delete`, and post-commit `CachingKeyring.Invalidate()`), State-Based sealing, nullable `UNIQUE` `*_bidx` columns, and `InReadTx` query key memoization |
 | `eventsalsa-spec-workflow` | Architect-led multi-stage workflow enforcing Gate-1 spec freeze (`.choreo`, `domain.md`, optional `infra.md`, zero Open Decisions), cohesive Builder stage (`//go:generate` sync & static gates), and isolated Clean-Room Oracle verification |
 | `eventsalsa-oracle` | Independent clean-room verification: symbolic gates, Spec Closure traceability (`domain.md` -> `spectest`, `.choreo` -> `WithFlowKey`), blind acceptance probes, command/query & `DBTX` isolation, `eventsalsa-boundaries` anti-stacking & codegen audits, whole-system `infra.md` coherence, and semantic fidelity diffs |
@@ -221,13 +221,7 @@ To see how all 4 steps of the spec-first loop work in real Go code, inspect [`ch
 
 ### 1. Design and lint `.choreo` specs (`specs/`)
 
-External roles live in [`specs/actors.choreo`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/specs/actors.choreo), each bounded context declares its model in `specs/<context>/<context>.choreo`, and scenarios live under `specs/<context>/scenarios/`:
-
-```text
-// specs/actors.choreo
-actor Customer
-actor SupportAgent
-```
+Each bounded context declares its model (including context-scoped `actor` and `external` triggers using forward `dispatches`) in `specs/<context>/<context>.choreo`, and scenarios live under `specs/<context>/scenarios/`:
 
 ```text
 // specs/ordering/ordering.choreo (excerpt)
@@ -246,11 +240,14 @@ context ordering {
     aggregate Order
   }
 
-  command PlaceOrder public by Customer, SupportAgent {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
   }
+
+  actor Customer { dispatches PlaceOrder }
+  actor SupportAgent { dispatches PlaceOrder }
 
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
@@ -429,7 +426,7 @@ From the captured trace, `choreo render` and `choreo diff` produce offline inter
 
 </div>
 
-*Live Event Storming choreography map rendered via `choreo render` from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing test runs into unique public flows with standalone actor stickies.*
+*Live Event Storming choreography map rendered via `choreo render` from [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing), collapsing test runs into unique entry flows with standalone actor stickies.*
 
 <div class="diagram-light">
 
@@ -699,7 +696,7 @@ func TestDomainEventSchemaAndSpecParity(t *testing.T) {
 
 [`eventsalsa.dev/kit/speccheck`](https://pkg.go.dev/eventsalsa.dev/kit/speccheck) keeps `specs/` directories clean over multi-year projects using explicit path allowlists and two configurable strictness levels (`-level strict|loose`, defaulting to `strict`), while leaving `.choreo` syntax/trace tools layout-agnostic:
 
-- **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/actors.choreo`, `specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo`, top-level `actor`/`external` placement in `specs/actors.choreo`, valid local links, and zero `Open Decisions` headings.
+- **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo` (with `actor`/`external` declared inside `context { ... }`), valid local links, and zero `Open Decisions` headings.
 - **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs)—relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` sections while still enforcing the Markdown allowlist and local link validity.
 
 ```bash
@@ -719,7 +716,6 @@ eventsalsa check-specs -specs ./specs -format json
 | `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (outside fenced code blocks, `strict` only so discovery sessions can capture open questions cleanly before Gate 1). |
 | `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `specs/journeys/<name>.md` without a matching-basename `specs/journeys/<name>.choreo` (`strict`). |
 | `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context <ctx>` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`). |
-| `SPEC005` | `inline-actor-or-external` | Requires top-level `actor` and `external` declarations to live in `specs/actors.choreo` (`strict`). |
 
 ## Safe customization & upgrades (`eventsalsa sync`)
 
@@ -774,6 +770,6 @@ Start with the baseline (`AGENTS.md` + 10 baseline skills), add individual `-add
 | `monorepo` | `eventsalsa-monorepo` | *(Standalone via `-addons monorepo`)* Monolith-first monorepo layout (`specs/`, `contracts/{openapi,protos}/<ctx>/vN`, `services/backend/`, `clients/`, `infra/`, open-ended `testing/`), blast-radius-scoped shared kernels, manifest `release-please` + trunk-based hotfixes, and prompting users before configuring Docker deployment pipelines |
 | `openapi-ogen` | `eventsalsa-openapi-ogen` | Thin contract-first OpenAPI + `ogen` handlers (`//go:generate` targeting a dedicated generated package) receiving wired buses from `bootstrap`, delegating to `command.Bus.Dispatch` & `query.Execute[R]`, mapping `command.IsRejected(err)` to `4xx`/`422`, and enforcing `401`/`403` auth inside `SecurityHandler` |
 | `pr-workflows` | `eventsalsa-pr-workflows` | Fitting `eventsalsa` choreography diffs, `choreo check`, and visual graph previews into feature/bugfix PRs without tracking generated artifacts |
-| `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `<ctx>/public/{commands,queries,events}` placement, committed `//go:generate` stub generation, `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson`, `buf lint` / `buf breaking`, and `gosec -exclude-generated` |
+| `proto-buf` | `eventsalsa-proto-buf` | Pointer discipline (`*pb.Msg`) across `command.Bus`, `query.Bus`, and Watermill (`copylocks`), `<ctx>/public/{commands,queries,events}` placement, committed `//go:generate` stub generation (`-I .../contracts/protos` with relative `<ctx>/v1/commands.proto` to avoid `protoregistry` collisions), `timestamppb.Timestamp` nil/validity guards, bounds-checked integer conversions (`G115`), `protojson`, `buf lint` (`PACKAGE_SAME_GO_PACKAGE`) / `buf breaking`, and `gosec -exclude-generated` |
 | `storming` | `eventsalsa-storming` | *(Standalone via `-addons storming` or raw URL `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`)* Interactive Event Storming across progressive levels (`narrow-scope`, `tutor` flags) writing session-scoped `.choreo` specs (with `@encrypt(erasable\|rotatable [, by: <field>])` annotations in Levels 2–3 while keeping blind indexes in `infra.md`; preferring `eventsalsa-choreo` MCP tools with non-strict linting and visual renders, or CLI fallback with `-level loose`) and `domain.md` files under `event_storming/YYYY-MM-DD-<topic-slug>/` |
-| `watermill` | `eventsalsa-watermill` | Event-Sourced `consumer.Reactor` relays vs mandatory State-Based `watermillsql.NewPublisher` (`TxFromPgx`) + `forwarder.NewPublisher`/`NewForwarder` (adapting `[]byte` payload/metadata to text when pairing `DefaultPostgreSQLSchema` `JSON` columns with `pgx.QueryExecModeExec`), shared `Router` (`PoisonQueueWithFilter -> Retry -> Recoverer`), topic-per-event `public/events` Inbound ACLs -> domain policy -> `command.Bus`, broker-routed intra-BC option, and causation propagation |
+| `watermill` | `eventsalsa-watermill` | Event-Sourced `consumer.Reactor` relays vs mandatory State-Based `watermillsql.NewPublisher` (`TxFromPgx`) + `forwarder.NewPublisher`/`NewForwarder` (`DefaultPostgreSQLSchema` per-topic tables vs `GenerateMessagesTableName` single-table `watermill_outbox`, adapting `[]byte` payload/metadata to text with `pgx.QueryExecModeExec`), shared `Router` (`PoisonQueueWithFilter -> Retry -> Recoverer`; `watermill v1.5.3` `AddNoPublisherHandler` expects `func(*message.Message) error`), topic-per-event `public/events` Inbound ACLs -> domain policy -> `command.Bus`, broker-routed intra-BC option, and causation propagation |

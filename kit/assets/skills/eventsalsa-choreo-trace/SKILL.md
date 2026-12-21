@@ -5,7 +5,7 @@ description: Test-only eventsalsa.dev/choreo/trace instrumentation for Event-Sou
 
 # Choreography Trace Instrumentation (`eventsalsa-choreo-trace`)
 
-Attaches `eventsalsa.dev/choreo/trace` strictly inside test packages (`*_test.go` and `integration_test/`) so live integration runs export `CHOREO_TRACE_OUT` traces verified against `.choreo` specs via `choreo verify`. Keep production packages free of `eventsalsa.dev/choreo` imports and test bypass flags.
+Attaches `eventsalsa.dev/choreo/trace` strictly inside test packages (`*_test.go` and `integration_test/`) so live integration runs export `CHOREO_TRACE_OUT` traces verified against `.choreo` specs via `choreo verify`. Keep production packages free of `eventsalsa.dev/choreo` imports and test bypass flags. Note that `eventsalsa.dev/choreo/trace` is a standalone Go module rather than a package inside `eventsalsa.dev/choreo` (fetch it separately via `go get eventsalsa.dev/choreo/trace`).
 
 ## 1. Scenario Tagging & Trace Export
 
@@ -15,15 +15,15 @@ Attaches `eventsalsa.dev/choreo/trace` strictly inside test packages (`*_test.go
 
 ## 2. Attachment Points (`*_test.go` Only)
 
-- **Commands & Actors:** Attach `trace.CommandMiddleware(rec, "<bc>", ...)` or `trace.RoutedCommandMiddleware` inside the command bus inner middleware slot with `trace.WithActorExtractor(...)` (and optional `trace.WithExternalExtractor(...)` for dynamic partner identities).
+- **Commands & Actors:** Attach `trace.CommandMiddleware(rec, "<bc>", ...)` or `trace.RoutedCommandMiddleware` inside the command bus inner middleware slot with `trace.WithActorExtractor(...)` (and optional `trace.WithExternalExtractor(...)` for dynamic partner identities). Entry commands vs. policy-dispatched commands derive strictly from causal topology (no domain ancestor—`parentID == ""` or parent is `KindBoundary{BoundaryInboundACL}` / `KindExternal`—vs. underneath an event or policy); do not mark commands manually.
 - **Events:**
   - **Event-Sourced (`cqrspostgres`):** Wrap the store with `trace.WrapEventStore(rec, "<bc>", rawStore)` while passing the **raw** `*storepostgres.Store` to `consumer.New` (requires `EventReader` + `HeadReader`).
   - **State-Based:** Record emitted domain events around state writes via `trace.RecordEventEmission` or `trace.RunEventEmission`.
 - **Projections:**
-  - **Event-Sourced inline (`cqrspostgres`):** Wrap `cqrspostgres.Projection` / `BatchProjection` with `trace.WrapInlineProjection`.
-  - **State-Based inline:** Call `trace.RecordProjectionUpdate(ctx, rec, "<bc>", trace.ProjectionStep{Name: "<projection>", ReadModel: "<read_model>", Operation: "upsert", Delivery: "inline"})` so `KindProjection` nodes attach beneath the current causal step.
+  - **Event-Sourced inline (`cqrspostgres`):** Wrap `cqrspostgres.Projection` / `BatchProjection` with `trace.WrapInlineProjection`. Pass `readModel` as `<bc>.<projection_name>` (matching the spec compiler default; passing bare `<projection_name>` causes `~readModel` diffs in `choreo verify` / `choreo diff`).
+  - **State-Based inline:** Call `trace.RecordProjectionUpdate(ctx, rec, "<bc>", trace.ProjectionStep{Name: "<projection>", ReadModel: "<bc>.<projection_name>", Operation: "upsert", Delivery: "inline"})` so `KindProjection` nodes attach beneath the current causal step.
   - **Async consumers:** Wrap with `trace.WrapTxProjection` or `trace.WrapDetachedProjection`.
 - **Direct `policy` reactors:** Wrap with `trace.WrapReactor(rec, "<bc>", r, trace.WithPolicyName("<PolicyName>"))`.
 - **Outbound external calls (`policy ... { calls <External> via "<Outbound ACL>" }`):** Wire the real `<ctx>/infra/gateways/` adapter against a protocol stub (e.g., `httptest.Server`) and instrument outbound traffic via `trace.WrapHTTPClient`, `trace.WrapHTTPTransport`, or `trace.RunExternalCall` (`trace.WithOutboundACL`).
-- **Inbound webhooks (`command <Cmd> public from <External> via "<Inbound ACL>"`):** Wrap the real signed webhook delivery handler with `trace.ExternalWebhookMiddleware` (`trace.WithInboundACL`, `trace.WithWebhookMatcher`, `trace.WithWebhookResolver`) or `trace.RunExternalWebhook` (`trace.WithInboundACL`).
+- **Inbound webhooks (`external <External> { dispatches <Cmd> via "<Inbound ACL>" }`):** Wrap the real signed webhook delivery handler with `trace.ExternalWebhookMiddleware` (`trace.WithInboundACL`, `trace.WithWebhookMatcher`, `trace.WithWebhookResolver`) or `trace.RunExternalWebhook` (`trace.WithInboundACL`).
 - **Broker relays & ACLs:** Wrap outbound relay reactors with `trace.WrapReactor(rec, "<bc>", relay, trace.WithReactorAsRelay())`. Add thin test publisher and router wrappers using `choreo.TraceStateFromContext`, `rec.BoundedContext(...).RecordStepCtx`/`RunInStep`, and message headers to emit `BoundaryOutboundACL`, `BoundaryIntegrationEvent`, `BoundaryInboundACL`, and `KindPolicy`.

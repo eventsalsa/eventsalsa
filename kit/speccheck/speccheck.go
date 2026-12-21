@@ -240,7 +240,7 @@ func validatePathAllowlists(choreoFiles, mdFiles []specFile, level Level) []Viol
 					Code:    CodeDisallowedPath,
 					Rule:    "disallowed-spec-path",
 					File:    f.disp,
-					Message: fmt.Sprintf(".choreo spec %q is outside the strict specs/ layout (expected actors.choreo, <ctx>/<ctx>.choreo, <ctx>/<capability>.choreo, <ctx>/scenarios/<flow>.choreo, or journeys/<journey>.choreo)", f.rel),
+					Message: fmt.Sprintf(".choreo spec %q is outside the strict specs/ layout (expected <ctx>/<ctx>.choreo, <ctx>/<capability>.choreo, <ctx>/scenarios/<flow>.choreo, or journeys/<journey>.choreo)", f.rel),
 				})
 			}
 		}
@@ -263,8 +263,6 @@ func isAllowedMarkdownRel(rel string) bool {
 func isAllowedChoreoRel(rel string) bool {
 	parts := strings.Split(rel, "/")
 	switch len(parts) {
-	case 1:
-		return parts[0] == "actors.choreo"
 	case 2:
 		return parts[0] != "scenarios" && strings.HasSuffix(parts[1], ".choreo")
 	case 3:
@@ -342,31 +340,21 @@ func collectChoreoContextDecls(choreoFiles []specFile) (map[string]specFile, []V
 			return nil, nil, err
 		}
 		for _, d := range scanTopLevelDecls(raw) {
-			switch d.kind {
-			case "actor", "external":
-				if cf.rel != "actors.choreo" {
-					violations = append(violations, Violation{
-						Code:    CodeInlineActor,
-						Rule:    "inline-actor-or-external",
-						File:    cf.disp,
-						Line:    d.line,
-						Message: fmt.Sprintf("%s %q must be declared in specs/actors.choreo", d.kind, d.name),
-					})
-				}
-			case "context":
-				if _, seen := declaredCtxs[d.name]; !seen {
-					declaredCtxs[d.name] = cf
-				}
-				if !isContextDeclAllowedInRel(cf.rel, d.name) {
-					violations = append(violations, Violation{
-						Code:    CodeContextMismatch,
-						Rule:    "context-spec-mismatch",
-						File:    cf.disp,
-						Context: d.name,
-						Line:    d.line,
-						Message: fmt.Sprintf("context %q must be declared under specs/%s/ (not %s)", d.name, d.name, cf.rel),
-					})
-				}
+			if d.kind != "context" {
+				continue
+			}
+			if _, seen := declaredCtxs[d.name]; !seen {
+				declaredCtxs[d.name] = cf
+			}
+			if !isContextDeclAllowedInRel(cf.rel, d.name) {
+				violations = append(violations, Violation{
+					Code:    CodeContextMismatch,
+					Rule:    "context-spec-mismatch",
+					File:    cf.disp,
+					Context: d.name,
+					Line:    d.line,
+					Message: fmt.Sprintf("context %q must be declared under specs/%s/ (not %s)", d.name, d.name, cf.rel),
+				})
 			}
 		}
 	}

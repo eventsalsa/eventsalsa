@@ -33,13 +33,12 @@ func TestCheck_ValidStrictBundlePasses(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	writeSpecFile(t, dir, "specs/actors.choreo", "actor Customer\nexternal Gateway\n")
 	writeSpecFile(t, dir, "specs/infra.md", "# Service Infra\n- Shared pgxpool MaxConns = 40\n")
-	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  command PlaceOrder public by Customer {\n    aggregate Order\n  }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  command PlaceOrder {\n    aggregate Order\n  }\n  actor Customer {\n    dispatches PlaceOrder\n  }\n  external Gateway\n}\n")
 	writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering Domain\n1. Order must be positive.\n\n    - See [Refunds](refunds.md#rules)\n    - See [Adjustments][adj]\n\n[adj]: adjustments.md\n")
 	writeSpecFile(t, dir, "specs/ordering/refunds.md", "# Refunds\n## Rules\n1. Refund requires paid order.\n")
 	writeSpecFile(t, dir, "specs/ordering/adjustments.md", "# Adjustments\n## Rules\n1. Positive adjustments require manager approval.\n")
-	writeSpecFile(t, dir, "specs/ordering/refunds.choreo", "context ordering {\n  command RefundOrder public by Customer {\n    aggregate Order\n  }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/refunds.choreo", "context ordering {\n  command RefundOrder {\n    aggregate Order\n  }\n  actor Customer {\n    dispatches RefundOrder\n  }\n  external RefundWebhook {\n    dispatches RefundOrder via \"Refund Webhook ACL\"\n  }\n}\n")
 	writeSpecFile(t, dir, "specs/ordering/infra.md", "# Ordering Infra\n- State-based persistence.\n")
 	writeSpecFile(t, dir, "specs/ordering/scenarios/place_order.choreo", "scenario \"place\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
 	writeSpecFile(t, dir, "specs/journeys/checkout.choreo", "scenario \"checkout\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
@@ -57,7 +56,7 @@ func TestCheck_ValidStrictBundlePasses(t *testing.T) {
 	}
 }
 
-func TestCheck_AllowlistRejectsArbitraryAndRootDomainFiles(t *testing.T) {
+func TestCheck_AllowlistRejectsArbitraryActorsFileAndRootDomainFiles(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -73,18 +72,30 @@ func TestCheck_AllowlistRejectsArbitraryAndRootDomainFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check strict: %v", err)
 	}
-	if !hasCode(strictVs, speccheck.CodeDisallowedPath) {
-		t.Fatalf("expected %s for disallowed files, got: %v", speccheck.CodeDisallowedPath, strictVs)
+	var actorsRejected, extraRejected bool
+	for _, v := range strictVs {
+		if v.Code == "SPEC005" {
+			t.Fatalf("SPEC005 must never be emitted, got: %v", v)
+		}
+		if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "actors.choreo") {
+			actorsRejected = true
+		}
+		if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "extra.choreo") {
+			extraRejected = true
+		}
+	}
+	if !actorsRejected || !extraRejected {
+		t.Fatalf("expected SPEC001 for both actors.choreo and extra.choreo in strict mode, got: %v", strictVs)
 	}
 
 	looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
 	if err != nil {
 		t.Fatalf("Check loose: %v", err)
 	}
-	// In loose mode, stray extra.choreo is allowed while disallowed .md paths still fail SPEC001.
+	// In loose mode, stray .choreo files (including actors.choreo and extra.choreo) are allowed while disallowed .md paths still fail SPEC001.
 	for _, v := range looseVs {
-		if strings.Contains(v.File, "extra.choreo") {
-			t.Fatalf("did not expect extra.choreo violation in loose mode, got: %v", v)
+		if strings.Contains(v.File, ".choreo") {
+			t.Fatalf("did not expect .choreo violation in loose mode, got: %v", v)
 		}
 	}
 	if len(looseVs) != 3 {
@@ -166,19 +177,19 @@ func TestCheck_LinksAndOrphans(t *testing.T) {
 	}
 }
 
-func TestCheck_ContextParityAndInlineActors(t *testing.T) {
+func TestCheck_ContextParityAndNoSPEC005(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "actor InlineUser\nexternal InlineExt\ncontext ordering {\n  aggregate Order\n}\ncontext billing {\n  aggregate Invoice\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "actor LegacyTopLevel\nexternal LegacyExt\ncontext ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n  external Gateway\n}\ncontext billing {\n  aggregate Invoice\n}\n")
 	writeSpecFile(t, dir, "specs/legacy/domain.md", "# Stale context directory\n")
 
 	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
 	if err != nil {
 		t.Fatalf("Check strict: %v", err)
 	}
-	if !hasCode(vs, speccheck.CodeInlineActor) {
-		t.Fatalf("expected %s for inline actor/external, got: %v", speccheck.CodeInlineActor, vs)
+	if hasCode(vs, "SPEC005") {
+		t.Fatalf("expected zero SPEC005 violations, got: %v", vs)
 	}
 	var missingOrderingMD, missingBillingChoreo, staleLegacyDir bool
 	for _, v := range vs {
@@ -235,8 +246,8 @@ func TestCheck_RelativeSpecsResolutionUnterminatedStringAndContextPlacement(t *t
 
 	base := t.TempDir()
 	writeSpecFile(t, base, "specs/unscoped_file.txt", "keep\n")
-	writeSpecFile(t, base, "svc/specs/actors.choreo", "actor Customer\ncontext billing { aggregate Invoice }\n")
-	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "// unterminated string should not swallow declarations on subsequent lines\n\"unterminated\ncontext ordering {\n  aggregate Order\n}\n\"second unterminated\nactor BadInline\n")
+	writeSpecFile(t, base, "svc/specs/ordering/billing_misplaced.choreo", "context billing { aggregate Invoice }\n")
+	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "// unterminated string should not swallow declarations on subsequent lines\n\"unterminated\ncontext ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n\"second unterminated\ncontext after_unterm { aggregate Recover }\n")
 	writeSpecFile(t, base, "svc/specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
 	writeSpecFile(t, base, "svc/specs/ordering/scenarios/s.choreo", "context phantom {\n  aggregate Ghost\n}\n")
 	writeSpecFile(t, base, "svc/specs/openapi.yaml", "openapi: 3.1.0\n")
@@ -249,16 +260,16 @@ func TestCheck_RelativeSpecsResolutionUnterminatedStringAndContextPlacement(t *t
 	if err != nil {
 		t.Fatalf("Check svc/specs: %v", err)
 	}
-	var badActorsCtx, badScenarioCtx, missingBilling, recoveredActor, orderingMisplaced bool
+	var badBillingCtx, badScenarioCtx, missingBilling, recoveredCtx, orderingMisplaced bool
 	for _, v := range vs {
-		if v.Code == speccheck.CodeInlineActor && strings.Contains(v.Message, "BadInline") && v.Line == 7 {
-			recoveredActor = true
+		if v.Code == "SPEC005" {
+			t.Fatalf("SPEC005 must never be emitted, got: %v", v)
 		}
 		if v.Code != speccheck.CodeContextMismatch {
 			continue
 		}
-		if strings.Contains(v.File, "actors.choreo") && strings.Contains(v.Message, "must be declared under specs/billing/") {
-			badActorsCtx = true
+		if strings.Contains(v.File, "billing_misplaced.choreo") && strings.Contains(v.Message, "must be declared under specs/billing/") {
+			badBillingCtx = true
 		}
 		if strings.Contains(v.File, "scenarios/s.choreo") && strings.Contains(v.Message, "must be declared under specs/phantom/") {
 			badScenarioCtx = true
@@ -266,12 +277,15 @@ func TestCheck_RelativeSpecsResolutionUnterminatedStringAndContextPlacement(t *t
 		if strings.Contains(v.Message, "specs/billing/billing.choreo") {
 			missingBilling = true
 		}
+		if v.Context == "after_unterm" && v.Line == 8 {
+			recoveredCtx = true
+		}
 		if v.Context == "ordering" {
 			orderingMisplaced = true
 		}
 	}
-	if !badActorsCtx || !badScenarioCtx || !missingBilling || !recoveredActor || orderingMisplaced {
-		t.Fatalf("unexpected context placement or unterminated-string recovery results (actors=%v scenario=%v billing=%v recoveredActor=%v orderingMisplaced=%v): %v", badActorsCtx, badScenarioCtx, missingBilling, recoveredActor, orderingMisplaced, vs)
+	if !badBillingCtx || !badScenarioCtx || !missingBilling || !recoveredCtx || orderingMisplaced {
+		t.Fatalf("unexpected context placement or unterminated-string recovery results (billing=%v scenario=%v missingBilling=%v recoveredCtx=%v orderingMisplaced=%v): %v", badBillingCtx, badScenarioCtx, missingBilling, recoveredCtx, orderingMisplaced, vs)
 	}
 
 	// Empty-of-choreo/md specs directory under auto-discovery must not crash strict mode.
@@ -289,8 +303,7 @@ func TestCheck_RelativeSpecsResolutionUnterminatedStringAndContextPlacement(t *t
 func TestCheck_RelativeSpecsPrefersDirOverCWD(t *testing.T) {
 	base := t.TempDir()
 	writeSpecFile(t, base, "specs/broken.md", "# Broken root in CWD\n")
-	writeSpecFile(t, base, "svc/specs/actors.choreo", "actor Customer\n")
-	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, base, "svc/specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
 	writeSpecFile(t, base, "svc/specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
 
 	t.Chdir(base)
