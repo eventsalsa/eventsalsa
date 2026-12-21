@@ -1,7 +1,7 @@
 ---
 import { Image } from 'astro:assets';
-import choreoDiffDark from '../../assets/tour/choreo-diff-clean-dark.png';
-import choreoDiffLight from '../../assets/tour/choreo-diff-clean-light.png';
+import choreoDiffDark from '../../assets/tour/choreo-diff-tb-dark.png';
+import choreoDiffLight from '../../assets/tour/choreo-diff-tb-light.png';
 import choreoSpecDark from '../../assets/tour/choreo-spec-tb-dark.png';
 import choreoSpecLight from '../../assets/tour/choreo-spec-tb-light.png';
 import dddAiDark from '../../assets/tour/ddd-ai-dark.png';
@@ -558,32 +558,54 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 13: PR Diff (visual diff only, zero toggle buttons) -->
+			<!-- Slide 13: PR Diff (vertical choreography diff + domain review takeaways) -->
 			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
-					<p>eventsalsa diffs your choreography&mdash;so flow changes stand out the second you open a PR.</p>
+					<p>Judge what changed in the domain first&mdash;before reading a single line of code.</p>
 				</div>
 
-				<div class="t-pr-frame">
-					<div class="t-pr-head">
-						<span class="t-pr-title">Add fulfillment &amp; SupportAgent</span>
-						<div class="t-pr-stat" aria-label="Diff summary">
-							<span class="is-add">+6 added</span>
-							<span class="is-mod">~1 changed</span>
-							<span class="is-del">-0 removed</span>
+				<div class="t-pr-split">
+					<div class="t-pr-frame t-pr-frame--tb">
+						<div class="t-pr-head">
+							<span class="t-pr-title">Add fulfillment &amp; SupportAgent</span>
+							<div class="t-pr-stat" aria-label="Diff summary">
+								<span class="is-add">+6</span>
+								<span class="is-mod">~1</span>
+								<span class="is-del">&minus;0</span>
+							</div>
+						</div>
+
+						<div class="diagram-dark">
+							<Image class="t-pr-img t-pr-img--tb" src={choreoDiffDark} alt="Vertical choreography PR diff showing added Support Agent, changed Place Order, added Fulfillment Policy, Request Fulfillment, Fulfillment Requested, Read Model, ACL, and outbound envelope in dark mode" />
+						</div>
+						<div class="diagram-light">
+							<Image class="t-pr-img t-pr-img--tb" src={choreoDiffLight} alt="Vertical choreography PR diff showing added Support Agent, changed Place Order, added Fulfillment Policy, Request Fulfillment, Fulfillment Requested, Read Model, ACL, and outbound envelope in light mode" />
 						</div>
 					</div>
 
-					<div class="diagram-dark">
-						<Image class="t-pr-img" src={choreoDiffDark} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in dark mode" />
-					</div>
-					<div class="diagram-light">
-						<Image class="t-pr-img" src={choreoDiffLight} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in light mode" />
+					<div class="t-pr-notes">
+						<div class="t-pr-item">
+							<strong>What changed at the entry point</strong>
+							<span>A new <em>+ Support Agent</em> can now trigger <em>~ Place Order</em> alongside <em>Customer</em>.</span>
+						</div>
+						<div class="t-pr-item">
+							<strong>New downstream flow</strong>
+							<span><em>+ Fulfillment Policy</em> dispatches <em>+ Request Fulfillment</em> and emits <em>+ Fulfillment Requested</em>.</span>
+						</div>
+						<div class="t-pr-item">
+							<strong>New contract &amp; read model</strong>
+							<span>Translates through an <em>ACL</em> to publish an event and updates <em>order summaries</em>.</span>
+						</div>
+
+						<div class="t-pr-takeaway">
+							<strong>The review shortcut</strong>
+							<span>Verify the domain change matches intent first&mdash;then dive into the code only where it actually matters.</span>
+						</div>
+
+						<p class="t-pr-note">Generated in CI via the <code>pr-workflows</code> add-on&mdash;your Git history stays clean.</p>
 					</div>
 				</div>
-
-				<p class="t-pr-note">Generated in CI via the <code>pr-workflows</code> add-on&mdash;your Git history stays clean.</p>
 			</section>
 		</main>
 
