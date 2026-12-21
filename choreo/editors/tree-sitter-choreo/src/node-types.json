@@ -13,6 +13,31 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "actor_dispatch_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "actor_dispatch_rule",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -95,10 +120,6 @@
       "required": false,
       "types": [
         {
-          "type": "external_source",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -129,6 +150,10 @@
       "required": false,
       "types": [
         {
+          "type": "actor_declaration",
+          "named": true
+        },
+        {
           "type": "aggregate_declaration",
           "named": true
         },
@@ -142,6 +167,10 @@
         },
         {
           "type": "event_declaration",
+          "named": true
+        },
+        {
+          "type": "external_declaration",
           "named": true
         },
         {
@@ -276,13 +305,38 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "external_dispatch_rule",
+          "named": true
+        }
+      ]
     }
   },
   {
-    "type": "external_source",
+    "type": "external_dispatch_rule",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "external_dispatch_target",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "external_dispatch_target",
     "named": true,
     "fields": {
-      "external": {
+      "command": {
         "multiple": false,
         "required": true,
         "types": [
@@ -830,15 +884,7 @@
       "required": false,
       "types": [
         {
-          "type": "actor_declaration",
-          "named": true
-        },
-        {
           "type": "context_declaration",
-          "named": true
-        },
-        {
-          "type": "external_declaration",
           "named": true
         },
         {
@@ -1062,10 +1108,6 @@
   },
   {
     "type": "projects",
-    "named": false
-  },
-  {
-    "type": "public",
     "named": false
   },
   {

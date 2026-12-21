@@ -7,8 +7,14 @@ Actors and comments
 /* Multi-line
  * block comment
  */
-actor Customer
-actor SupportAgent
+context ordering {
+  actor Customer {
+    dispatches CreateOrder, PlaceOrder
+  }
+  actor SupportAgent {
+    dispatches PlaceOrder
+  }
+}
 
 --------------------------------------------------------------------------------
 
@@ -16,10 +22,17 @@ actor SupportAgent
   (comment)
   (comment)
   (comment)
-  (actor_declaration
-    name: (identifier))
-  (actor_declaration
-    name: (identifier)))
+  (context_declaration
+    name: (identifier)
+    (actor_declaration
+      name: (identifier)
+      (actor_dispatch_rule
+        (identifier)
+        (identifier)))
+    (actor_declaration
+      name: (identifier)
+      (actor_dispatch_rule
+        (identifier)))))
 
 ================================================================================
 Aggregate, projection, and contract declarations
@@ -147,10 +160,23 @@ context ordering {
     }
   }
 
-  command PlaceOrder public by Customer, SupportAgent {
+  actor Customer {
+    dispatches PlaceOrder, ConfirmOrder
+  }
+
+  actor SupportAgent {
+    dispatches PlaceOrder
+  }
+
+  command PlaceOrder {
     aggregate Order
     rejects "empty order", "already placed"
     emits OrderPlaced
+  }
+
+  command ConfirmOrder {
+    aggregate Order
+    rejects "not placed"
   }
 
   on OrderConfirmed {
@@ -194,14 +220,25 @@ context ordering {
           type: (generic_type
             element: (generic_type
               element: (identifier))))))
+    (actor_declaration
+      name: (identifier)
+      (actor_dispatch_rule
+        (identifier)
+        (identifier)))
+    (actor_declaration
+      name: (identifier)
+      (actor_dispatch_rule
+        (identifier)))
     (command_declaration
       name: (identifier)
-      (identifier)
-      (identifier)
       (identifier)
       (string)
       (string)
       (identifier))
+    (command_declaration
+      name: (identifier)
+      (identifier)
+      (string))
     (reaction_declaration
       event: (identifier)
       (identifier)
@@ -300,18 +337,36 @@ scenario "idempotent-noop" {
 External systems, policy calls, and webhook entrypoints
 ================================================================================
 
-external Stripe
-
 context payments {
+  external Stripe {
+    dispatches CollectWebhook via "Stripe Webhook ACL"
+  }
+  external Adyen {
+    dispatches HandleDispute, HandleRefund via "Adyen Webhook ACL"
+  }
+  external PayPal {
+    dispatches HandlePayPalWebhook
+  }
+  external Braintree {
+    dispatches HandleChargeback via "Chargeback ACL", HandleSettlement via "Settlement ACL"
+  }
+  external BankGateway
+
   aggregate Payment
   event ChargeSucceeded v1
-  command CollectWebhook public from Stripe via "Stripe Webhook ACL" {
+  command CollectWebhook {
     aggregate Payment
     emits ChargeSucceeded
   }
+  command HandleDispute
+  command HandleRefund
+  command HandlePayPalWebhook
+  command HandleChargeback
+  command HandleSettlement
   policy GatewayPolicy {
     on ChargeSucceeded {
       calls Stripe via "Stripe Charge ACL"
+      calls BankGateway
     }
   }
 }
@@ -326,10 +381,38 @@ scenario "gateway-flow" {
 --------------------------------------------------------------------------------
 
 (source_file
-  (external_declaration
-    name: (identifier))
   (context_declaration
     name: (identifier)
+    (external_declaration
+      name: (identifier)
+      (external_dispatch_rule
+        (external_dispatch_target
+          command: (identifier)
+          (string))))
+    (external_declaration
+      name: (identifier)
+      (external_dispatch_rule
+        (external_dispatch_target
+          command: (identifier))
+        (external_dispatch_target
+          command: (identifier)
+          (string))))
+    (external_declaration
+      name: (identifier)
+      (external_dispatch_rule
+        (external_dispatch_target
+          command: (identifier))))
+    (external_declaration
+      name: (identifier)
+      (external_dispatch_rule
+        (external_dispatch_target
+          command: (identifier)
+          (string))
+        (external_dispatch_target
+          command: (identifier)
+          (string))))
+    (external_declaration
+      name: (identifier))
     (aggregate_declaration
       name: (identifier))
     (event_declaration
@@ -337,18 +420,27 @@ scenario "gateway-flow" {
       (version))
     (command_declaration
       name: (identifier)
-      (external_source
-        external: (identifier)
-        (string))
       (identifier)
       (identifier))
+    (command_declaration
+      name: (identifier))
+    (command_declaration
+      name: (identifier))
+    (command_declaration
+      name: (identifier))
+    (command_declaration
+      name: (identifier))
+    (command_declaration
+      name: (identifier))
     (policy_declaration
       name: (identifier)
       (policy_event_rule
         event: (identifier)
         (policy_call_rule
           external: (identifier)
-          (string)))))
+          (string))
+        (policy_call_rule
+          external: (identifier)))))
   (scenario_declaration
     name: (string)
     (flow_declaration
