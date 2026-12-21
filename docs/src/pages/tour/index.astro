@@ -2,22 +2,43 @@
 import { Image } from 'astro:assets';
 import choreoDiffDark from '../../assets/diagrams/choreo-diff-preview.png';
 import choreoDiffLight from '../../assets/diagrams/choreo-diff-preview-light.png';
+import dddDark from '../../assets/tour/ddd-dark.png';
+import dddLight from '../../assets/tour/ddd-light.png';
+import deterministicDark from '../../assets/tour/deterministic-dark.png';
+import deterministicLight from '../../assets/tour/deterministic-light.png';
 import problemDark from '../../assets/tour/problem-dark.png';
 import problemLight from '../../assets/tour/problem-light.png';
 import solutionDark from '../../assets/tour/solution-dark.png';
 import solutionLight from '../../assets/tour/solution-light.png';
+import stormingDark from '../../assets/tour/storming-dark.png';
+import stormingLight from '../../assets/tour/storming-light.png';
+import vibeDark from '../../assets/tour/vibe-dark.png';
+import vibeLight from '../../assets/tour/vibe-light.png';
 import BrandMark from '../../components/BrandMark.astro';
 import SiteLayout from '../../layouts/SiteLayout.astro';
 import '../../styles/tour.css';
 
 const baseUrl = import.meta.env.BASE_URL;
 const docsHref = `${baseUrl}documentation/`;
-const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 'Dual loop', 'PR diff'];
+const stepNames = [
+	'Problem',
+	'Complexity',
+	'DDD',
+	'Event Storming',
+	'Visual spec',
+	'Deterministic',
+	'Install',
+	'Ask',
+	'Spec',
+	'Workflow',
+	'Dual loop',
+	'PR diff',
+];
 ---
 
 <SiteLayout
 	title="Take a Tour | eventsalsa"
-	description="A calm, visual 8-step walkthrough of how eventsalsa.dev turns a structured spec into code, deterministic test verification, and visual PR diffs."
+	description="A calm, visual walkthrough of why AI coding breaks down as complexity grows, how DDD and Event Storming help, and how eventsalsa verifies real app flows deterministically."
 >
 	<div class="tour" id="tour-root">
 		<header class="tour-top">
@@ -71,11 +92,100 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</ul>
 			</section>
 
-			<!-- Slide 2: The Solution -->
-			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: The solution" hidden>
+			<!-- Slide 2: Vibe coding & growing complexity -->
+			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: Complexity over time" hidden>
 				<div class="tour-heading">
-					<h2>How eventsalsa keeps AI on track</h2>
-					<p>It gives your agent clear boundaries, checks real test runs automatically, and shows what changed on every pull request.</p>
+					<h2>Fast at first.<br />Messy over time.</h2>
+					<p>As features pile up, quick AI edits compound into code nobody&mdash;not even the agent&mdash;can safely change.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={vibeLight} alt="Illustration of two neat blocks growing into an uneven, tangled stack of cards across iterations" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={vibeDark} alt="Illustration of two neat blocks growing into an uneven, tangled stack of cards across iterations" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Silent regressions</strong>
+						<span>New changes quietly break flows that worked yesterday.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Growing tangles</strong>
+						<span>Business rules scatter across files with no clear boundaries.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Contradicting edits</strong>
+						<span>Later prompts drift away from earlier design decisions.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 3: Domain-Driven Design -->
+			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Domain-Driven Design" hidden>
+				<div class="tour-heading">
+					<h2>How Domain-Driven Design<br />tames complexity</h2>
+					<p>Long before AI, DDD showed how to keep growing software clear: model the business itself, and split big systems into independent parts.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddLight} alt="Illustration of a tangled loop cluster splitting cleanly into three separate bounded areas" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddDark} alt="Illustration of a tangled loop cluster splitting cleanly into three separate bounded areas" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Shared language</strong>
+						<span>Code uses the exact terms the business uses.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Clear boundaries</strong>
+						<span>Each area changes without breaking the rest.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Explicit rules</strong>
+						<span>Important logic lives in one obvious place.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 4: Event Storming -->
+			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Event Storming" hidden>
+				<div class="tour-heading">
+					<h2>Map the business<br />before writing code</h2>
+					<p>Event Storming is a simple workshop where you trace what happens in order using color-coded sticky notes.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={stormingLight} alt="Illustration of five color-coded Event Storming sticky notes arranged in sequence" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={stormingDark} alt="Illustration of five color-coded Event Storming sticky notes arranged in sequence" loading="eager" />
+					</div>
+				</div>
+
+				<ul class="t-sticky-legend" aria-label="Event Storming sticky note colors">
+					<li><span class="t-swatch" style="background: #fbe57e;"></span><strong>Actor</strong><span>who starts it</span></li>
+					<li><span class="t-swatch" style="background: #a6d8ff;"></span><strong>Command</strong><span>what they ask</span></li>
+					<li><span class="t-swatch" style="background: #ffbe73;"></span><strong>Event</strong><span>what happened</span></li>
+					<li><span class="t-swatch" style="background: #d6b4ff;"></span><strong>Policy</strong><span>what reacts</span></li>
+					<li><span class="t-swatch" style="background: #a7e8a1;"></span><strong>Read model</strong><span>what users see</span></li>
+				</ul>
+			</section>
+
+			<!-- Slide 5: The Gist — visualizable Event Storming spec used twice -->
+			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: One visual spec used twice" hidden>
+				<div class="tour-heading">
+					<h2>One visual spec.<br />Used twice.</h2>
+					<p>eventsalsa turns those sticky notes into a visualizable spec&mdash;guiding the build up front and checking real test runs afterward.</p>
 				</div>
 
 				<div class="t-illus-wrap">
@@ -87,24 +197,48 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 					</div>
 				</div>
 
-				<div class="t-pillars">
+				<div class="t-pillars t-pillars--2">
 					<div class="t-pillar">
-						<strong>Guardrails</strong>
-						<span>Rules and skills your agent follows from day one.</span>
+						<strong>At the start (input)</strong>
+						<span>Humans and agents agree on the flow before writing Go code.</span>
 					</div>
 					<div class="t-pillar">
-						<strong>Real verification</strong>
-						<span>Tests prove every step ran, with no AI involved.</span>
-					</div>
-					<div class="t-pillar">
-						<strong>Visual PR diffs</strong>
-						<span>Review behavior changes, not hundreds of lines.</span>
+						<strong>After tests run (verification)</strong>
+						<span>The same spec deterministically checks what actually ran.</span>
 					</div>
 				</div>
 			</section>
 
-			<!-- Slide 3: Install -->
-			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Install" hidden>
+			<!-- Slide 6: What deterministic means -->
+			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: What deterministic means" hidden>
+				<div class="tour-heading">
+					<h2>What deterministic<br />actually means</h2>
+					<p>Same input, same result&mdash;every single time. No AI decides whether a test passes or fails.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={deterministicLight} alt="Contrast of wandering dashed paths scattering around a target on the left versus straight parallel lines passing through a check gate into a crisp emerald checkmark on the right" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={deterministicDark} alt="Contrast of wandering dashed paths scattering around a target on the left versus straight parallel lines passing through a check gate into a crisp emerald checkmark on the right" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars t-pillars--2">
+					<div class="t-pillar">
+						<strong>Probabilistic (AI review)</strong>
+						<span>Run it twice and you can get two different answers&mdash;a confident summary can still miss a bug.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Deterministic (eventsalsa)</strong>
+						<span>A plain rule-based check compares your spec to the test trace. Same code, same verdict in CI.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 7: Install -->
+			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: Install" hidden>
 				<div class="tour-heading">
 					<h2>Start in one command</h2>
 					<p>Install the architecture rules and skills your coding agent follows.</p>
@@ -146,8 +280,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</div>
 			</section>
 
-			<!-- Slide 4: Prompt -->
-			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Ask your agent" hidden>
+			<!-- Slide 8: Prompt -->
+			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: Ask your agent" hidden>
 				<div class="tour-heading">
 					<h2>Just describe the feature</h2>
 					<p>No DSL needed. Your agent plans the flow before writing code.</p>
@@ -184,8 +318,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</button>
 			</section>
 
-			<!-- Slide 5: Compose the spec -->
-			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: Compose the spec" hidden>
+			<!-- Slide 9: Compose the spec -->
+			<section class="tour-slide" data-slide="8" role="tabpanel" aria-label="Step 9: Compose the spec" hidden>
 				<div class="tour-heading">
 					<h2>Shape the spec together</h2>
 					<p>Click a sticky note to see the simple rule it maps to.</p>
@@ -232,8 +366,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</div>
 			</section>
 
-			<!-- Slide 6: Workflow -->
-			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: Three-step workflow" hidden>
+			<!-- Slide 10: Workflow -->
+			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Three-step workflow" hidden>
 				<div class="tour-heading">
 					<h2>Run the three-step workflow</h2>
 					<p>Every change moves through three calm, gated stages.</p>
@@ -312,8 +446,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</div>
 			</section>
 
-			<!-- Slide 7: One spec, two jobs (centerpiece animated diagram) -->
-			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: One spec, two jobs" hidden>
+			<!-- Slide 11: One spec, two jobs (centerpiece animated diagram) -->
+			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
 					<p>It guides development—and checks your real integration test output.</p>
@@ -417,8 +551,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</div>
 			</section>
 
-			<!-- Slide 8: PR Diff -->
-			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: PR Diff" hidden>
+			<!-- Slide 12: PR Diff -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
 					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
@@ -470,7 +604,7 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 8</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 12</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -492,7 +626,20 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 		const nextLbl = document.getElementById('t-next-lbl');
 		const counter = document.getElementById('t-counter');
 		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-		const hashes = ['problem', 'solution', 'install', 'ask', 'spec', 'workflow', 'dual-loop', 'pr-diff'];
+		const hashes = [
+			'problem',
+			'complexity',
+			'ddd',
+			'event-storming',
+			'spec-twice',
+			'deterministic',
+			'install',
+			'ask',
+			'spec',
+			'workflow',
+			'dual-loop',
+			'pr-diff',
+		];
 		let current = 0;
 
 		const go = (next: number, opts: { instant?: boolean; focusDot?: boolean } = {}) => {
@@ -524,8 +671,8 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 			} catch {
 				// Ignore restricted history contexts.
 			}
-			if (clamped === 3) replayChat();
-			if (clamped === 5) runWorkflow('pass');
+			if (clamped === 7) replayChat();
+			if (clamped === 9) runWorkflow('pass');
 		};
 
 		// Restore hash
