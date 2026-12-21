@@ -183,6 +183,11 @@
 	transform: translateX(0);
 }
 
+.tour-slide--wide {
+	max-width: 74rem;
+	gap: 1.5rem;
+}
+
 .tour-slide[hidden] {
 	display: none;
 }
@@ -589,21 +594,35 @@
 	margin-right: 0.45rem;
 }
 
-/* ---------- Slide 2: Minimal Chat ---------- */
+/* ---------- Slide 10: Architect + Agent collaboration & choreo_render preview ---------- */
+.t-collab {
+	width: 100%;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.25rem;
+	align-items: center;
+}
+
+@media (min-width: 56rem) {
+	.t-collab {
+		grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+		gap: 1.75rem;
+	}
+}
+
 .t-chat {
 	width: 100%;
-	max-width: 36rem;
 	display: flex;
 	flex-direction: column;
-	gap: 1.15rem;
+	gap: 0.72rem;
 	text-align: left;
 }
 
 .t-msg {
 	display: flex;
 	flex-direction: column;
-	gap: 0.3rem;
-	max-width: 86%;
+	gap: 0.22rem;
+	max-width: 92%;
 }
 
 .t-msg--user {
@@ -617,70 +636,108 @@
 }
 
 .t-msg-who {
-	font-size: 0.72rem;
+	font-size: 0.69rem;
 	font-weight: 600;
 	color: var(--t-subtle);
-	padding-inline: 0.3rem;
+	padding-inline: 0.25rem;
 }
 
 .t-msg-bubble {
-	padding: 0.9rem 1.15rem;
-	border-radius: 1.15rem;
-	font-size: 0.95rem;
-	line-height: 1.5;
+	padding: 0.68rem 0.92rem;
+	border-radius: 1rem;
+	font-size: 0.82rem;
+	line-height: 1.45;
 	box-shadow: var(--t-shadow-sm);
+}
+
+.t-msg-bubble code {
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+	padding: 0.08em 0.3em;
+	border-radius: 0.3rem;
 }
 
 .t-msg--user .t-msg-bubble {
 	background: var(--t-btn-bg);
 	color: var(--t-btn-ink);
-	border-bottom-right-radius: 0.3rem;
+	border-bottom-right-radius: 0.28rem;
+}
+
+.t-msg--user .t-msg-bubble code {
+	background: color-mix(in srgb, var(--t-btn-ink) 14%, transparent);
 }
 
 .t-msg--agent .t-msg-bubble {
 	background: var(--t-surface);
 	color: var(--t-ink);
 	border: 1px solid var(--t-border);
-	border-bottom-left-radius: 0.3rem;
+	border-bottom-left-radius: 0.28rem;
 }
 
-.t-chat-stickies {
-	margin-top: 0.45rem;
+.t-msg--agent .t-msg-bubble code {
+	background: var(--t-surface-alt);
+}
+
+.t-msg-list {
+	margin: 0.38rem 0 0;
+	padding-left: 1.15rem;
+	display: grid;
+	gap: 0.16rem;
+	color: var(--t-muted);
+}
+
+.t-mcp-card {
+	width: 100%;
+	border-radius: 1rem;
+	background: var(--t-surface);
+	border: 1px solid var(--t-border);
+	box-shadow: var(--t-shadow);
+	overflow: hidden;
+	text-align: left;
+}
+
+.t-mcp-head {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.45rem;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 0.58rem 0.95rem;
+	border-bottom: 1px solid var(--t-border);
 }
 
-.t-mini-sticky {
-	padding: 0.42rem 0.72rem;
-	border-radius: 0.35rem;
-	font-family: var(--font-headline);
+.t-mcp-file {
+	font-family: var(--font-mono);
 	font-size: 0.76rem;
-	font-weight: 800;
-	color: var(--s-ink);
-	box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+	font-weight: 600;
+	color: var(--t-ink);
 }
 
-.t-mini-arrow {
+.t-mcp-tool {
+	font-family: var(--font-mono);
+	font-size: 0.7rem;
 	color: var(--t-subtle);
-	font-size: 0.85rem;
+}
+
+.t-mcp-img {
+	display: block;
+	width: 100%;
+	height: auto;
+	background: #0e1417;
+}
+
+:root[data-theme='light'] .t-mcp-img {
+	background: #eef6fc;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	.t-chat.is-playing .t-msg--agent {
-		animation: t-pop-up 0.42s 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+	.t-collab.is-playing [data-turn] {
+		animation: t-pop-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
-	.t-chat.is-playing .t-chat-stickies > * {
-		animation: t-pop-up 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
-	}
-	.t-chat.is-playing .t-chat-stickies > :nth-child(1) { animation-delay: 0.8s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(2) { animation-delay: 0.9s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(3) { animation-delay: 0.98s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(4) { animation-delay: 1.08s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(5) { animation-delay: 1.16s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(6) { animation-delay: 1.26s; }
-	.t-chat.is-playing .t-chat-stickies > :nth-child(7) { animation-delay: 1.34s; }
+	.t-collab.is-playing [data-turn='1'] { animation-delay: 0.05s; }
+	.t-collab.is-playing [data-turn='2'] { animation-delay: 0.42s; }
+	.t-collab.is-playing [data-turn='3'] { animation-delay: 0.85s; }
+	.t-collab.is-playing [data-turn='4'] { animation-delay: 1.25s; }
+	.t-collab.is-playing [data-turn='5'] { animation-delay: 1.48s; }
 }
 
 @keyframes t-pop-up {
@@ -880,7 +937,7 @@
 /* ---------- Slide 6: PR Showcase ---------- */
 .t-pr-frame {
 	width: 100%;
-	max-width: 50rem;
+	max-width: 56rem;
 	border-radius: 1rem;
 	background: var(--t-surface);
 	border: 1px solid var(--t-border);
@@ -921,13 +978,14 @@
 .t-pr-img {
 	display: block;
 	width: 100%;
-	max-height: 25rem;
+	height: auto;
+	max-height: 26rem;
 	object-fit: contain;
-	background: #0d1316;
+	background: #0e1417;
 }
 
 :root[data-theme='light'] .t-pr-img {
-	background: #f2f8fc;
+	background: #eef6fc;
 }
 
 .t-pr-note {

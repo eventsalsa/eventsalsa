@@ -1,7 +1,9 @@
 ---
 import { Image } from 'astro:assets';
-import choreoDiffDark from '../../assets/diagrams/choreo-diff-preview.png';
-import choreoDiffLight from '../../assets/diagrams/choreo-diff-preview-light.png';
+import choreoDiffDark from '../../assets/tour/choreo-diff-clean-dark.png';
+import choreoDiffLight from '../../assets/tour/choreo-diff-clean-light.png';
+import choreoSpecDark from '../../assets/tour/choreo-spec-dark.png';
+import choreoSpecLight from '../../assets/tour/choreo-spec-light.png';
 import dddAiDark from '../../assets/tour/ddd-ai-dark.png';
 import dddAiLight from '../../assets/tour/ddd-ai-light.png';
 import dddDark from '../../assets/tour/ddd-dark.png';
@@ -121,7 +123,7 @@ const stepNames = [
 					</div>
 					<div class="t-pillar">
 						<strong>Growing tangles</strong>
-						<span>Business rules scatter across files with no clear boundaries.</span>
+						<span>Domain rules scatter across files with no clear boundaries.</span>
 					</div>
 					<div class="t-pillar">
 						<strong>Contradicting edits</strong>
@@ -134,7 +136,7 @@ const stepNames = [
 			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Domain-Driven Design" hidden>
 				<div class="tour-heading">
 					<h2>How Domain-Driven Design<br />tames complexity</h2>
-					<p>Long before AI, DDD showed how to keep growing software clear: model the business itself, and split big systems into independent parts.</p>
+					<p>Long before AI, DDD tackled complexity by discovering the language of the problem you&rsquo;re solving&mdash;and drawing boundaries where meanings change.</p>
 				</div>
 
 				<div class="t-illus-wrap">
@@ -148,12 +150,12 @@ const stepNames = [
 
 				<div class="t-pillars">
 					<div class="t-pillar">
-						<strong>Shared language</strong>
-						<span>Code uses the exact terms the business uses.</span>
+						<strong>Language discovery</strong>
+						<span>Teams and code converge on the exact terms of the domain.</span>
 					</div>
 					<div class="t-pillar">
 						<strong>Clear boundaries</strong>
-						<span>Each area changes without breaking the rest.</span>
+						<span>Mark where each term and rule keeps one clear meaning.</span>
 					</div>
 					<div class="t-pillar">
 						<strong>Explicit rules</strong>
@@ -229,7 +231,7 @@ const stepNames = [
 			<!-- Slide 6: Event Storming -->
 			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: Event Storming" hidden>
 				<div class="tour-heading">
-					<h2>Map the business<br />before writing code</h2>
+					<h2>Map your domain<br />before writing code</h2>
 					<p>Event Storming is a workshop where you trace what happens in order using color-coded sticky notes.</p>
 				</div>
 
@@ -350,34 +352,59 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Prompt -->
-			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
+			<!-- Slide 10: Prompt & collaborate -->
+			<section class="tour-slide tour-slide--wide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
 				<div class="tour-heading">
 					<h2>Just describe the feature</h2>
-					<p>No DSL needed. Your agent plans the flow before writing code.</p>
+					<p>No DSL needed. You and your agent clarify the domain rules and draft the visual spec together.</p>
 				</div>
 
-				<div class="t-chat is-playing" id="t-chat">
-					<div class="t-msg t-msg--user">
-						<span class="t-msg-who">You</span>
-						<div class="t-msg-bubble">
-							Build an order flow: place an order, charge payment, then fulfill.
+				<div class="t-collab is-playing" id="t-chat">
+					<div class="t-chat" aria-label="Example architect and agent spec conversation">
+						<div class="t-msg t-msg--user" data-turn="1">
+							<span class="t-msg-who">You (architect)</span>
+							<div class="t-msg-bubble">
+								We need an ordering flow: place an order, handle payment, and update order summaries. Draft the spec first—no code yet.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent" data-turn="2">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Before locking <code>ordering.choreo</code>, three quick questions:
+								<ul class="t-msg-list">
+									<li>Can support agents place orders too?</li>
+									<li>What happens if payment fails?</li>
+									<li>Which rejections belong on <code>PlaceOrder</code>?</li>
+								</ul>
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--user" data-turn="3">
+							<span class="t-msg-who">You (architect)</span>
+							<div class="t-msg-bubble">
+								Add <code>SupportAgent</code>. Failed payments cancel the order, and reject empty or already placed orders. Publish <code>order_confirmed.v1</code>.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent" data-turn="4">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Done—<code>ordering.choreo</code> passed lint with zero errors. Rendered the map with <code>choreo_render</code>.
+							</div>
 						</div>
 					</div>
 
-					<div class="t-msg t-msg--agent">
-						<span class="t-msg-who">Agent</span>
-						<div class="t-msg-bubble">
-							Got it. I'll draft the flow and business rules first—no code yet.
-							<div class="t-chat-stickies" aria-hidden="true">
-								<span class="t-mini-sticky" style="background: var(--s-actor);">Customer</span>
-								<span class="t-mini-arrow">→</span>
-								<span class="t-mini-sticky" style="background: var(--s-cmd);">Place Order</span>
-								<span class="t-mini-arrow">→</span>
-								<span class="t-mini-sticky" style="background: var(--s-event);">Order Placed</span>
-								<span class="t-mini-arrow">→</span>
-								<span class="t-mini-sticky" style="background: var(--s-policy);">Fulfillment</span>
-							</div>
+					<div class="t-mcp-card" data-turn="5">
+						<div class="t-mcp-head">
+							<span class="t-mcp-file">ordering.choreo</span>
+							<span class="t-mcp-tool">choreo_render</span>
+						</div>
+						<div class="diagram-dark">
+							<Image class="t-mcp-img" src={choreoSpecDark} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+						</div>
+						<div class="diagram-light">
+							<Image class="t-mcp-img" src={choreoSpecLight} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
 						</div>
 					</div>
 				</div>
