@@ -427,6 +427,15 @@ site-search.docs-search button[data-open-modal] svg {
 	color: var(--color-on-primary);
 }
 
+.diagram-portrait img {
+	display: block;
+	width: 100%;
+	max-width: 24rem;
+	height: auto;
+	margin-inline: auto;
+	border-radius: 0.75rem;
+}
+
 .docs-component-grid .docs-section-heading {
 	margin: 2.25rem 0 0.85rem;
 	font-size: 1.25rem;

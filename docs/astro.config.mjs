@@ -70,6 +70,10 @@ export default defineConfig({
 				{
 					label: 'Event Sourcing',
 					items: [
+						{
+							label: 'Understanding event sourcing',
+							slug: 'documentation/event-sourcing/understanding-event-sourcing',
+						},
 						{ label: 'Store', slug: 'documentation/components/store' },
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 						{ label: 'Consumer', slug: 'documentation/components/consumer' },
