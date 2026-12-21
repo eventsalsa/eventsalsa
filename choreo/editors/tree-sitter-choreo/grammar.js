@@ -66,7 +66,11 @@ module.exports = grammar({
 
     external_dispatch_rule: $ => seq(
       'dispatches',
-      commaSep1($.identifier),
+      commaSep1($.external_dispatch_target),
+    ),
+
+    external_dispatch_target: $ => seq(
+      field('command', $.identifier),
       optional(seq('via', $.string)),
     ),
 

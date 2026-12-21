@@ -326,9 +326,31 @@
       "required": true,
       "types": [
         {
-          "type": "identifier",
+          "type": "external_dispatch_target",
           "named": true
-        },
+        }
+      ]
+    }
+  },
+  {
+    "type": "external_dispatch_target",
+    "named": true,
+    "fields": {
+      "command": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
         {
           "type": "string",
           "named": true

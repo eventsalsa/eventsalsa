@@ -266,7 +266,7 @@
           "members": [
             {
               "type": "SYMBOL",
-              "name": "identifier"
+              "name": "external_dispatch_target"
             },
             {
               "type": "REPEAT",
@@ -279,12 +279,25 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "identifier"
+                    "name": "external_dispatch_target"
                   }
                 ]
               }
             }
           ]
+        }
+      ]
+    },
+    "external_dispatch_target": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "command",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
         },
         {
           "type": "CHOICE",
