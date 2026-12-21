@@ -4,6 +4,7 @@ import ThemeToggleScript from '../ThemeToggleScript.astro';
 import Search from 'virtual:starlight/components/Search';
 
 const baseUrl = import.meta.env.BASE_URL;
+const tourHref = `${baseUrl}tour/`;
 const documentationHref = `${baseUrl}documentation/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
@@ -16,6 +17,7 @@ const isDocs = pathname.startsWith(documentationHref) && !isChangelog;
 	<div class="docs-topbar-left">
 		<a class="docs-brand brand-font" href={baseUrl}><BrandMark /></a>
 		<nav class="docs-desktop-nav" aria-label="Primary">
+			<a href={tourHref}>Tour</a>
 			<a class:list={{ 'is-active': isDocs }} href={documentationHref}>Docs</a>
 			<a class:list={{ 'is-active': isChangelog }} href={changelogHref}>Changelog</a>
 		</nav>

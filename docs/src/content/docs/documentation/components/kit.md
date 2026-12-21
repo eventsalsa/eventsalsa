@@ -223,7 +223,7 @@ To see how all 4 steps of the spec-first loop work in real Go code, inspect [`ch
 
 Each bounded context declares its model (including context-scoped `actor` and `external` triggers using forward `dispatches`) in `specs/<context>/<context>.choreo`, and scenarios live under `specs/<context>/scenarios/`:
 
-```text
+```choreo
 // specs/ordering/ordering.choreo (excerpt)
 context ordering {
   aggregate Order {
@@ -273,7 +273,7 @@ context ordering {
 
 Scenarios in [`specs/ordering/scenarios/fulfillment.choreo`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/specs/ordering/scenarios/fulfillment.choreo) specify the initiating actor and expected downstream cross-context outcomes:
 
-```text
+```choreo
 scenario "happy-order" {
   flow ordering.CreateOrder by Customer -> succeeded {
     reaches ordering.OrderCreated
@@ -481,7 +481,7 @@ type OrderPlaced struct {
 
 Declare the new version chain in `.choreo` (keeping `v1 frozen` so `CHOREO006` guards it and adding `upcasts v1` so `CHOREO005` passes):
 
-```text
+```choreo
 event OrderPlaced v1 frozen {
   aggregate Order
   fields {

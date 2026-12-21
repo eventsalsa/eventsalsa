@@ -1,0 +1,1251 @@
+---
+import { Image } from 'astro:assets';
+import choreoDiffDark from '../../assets/tour/choreo-diff-tb-dark.png';
+import choreoDiffLight from '../../assets/tour/choreo-diff-tb-light.png';
+import choreoSpecDark from '../../assets/tour/choreo-spec-tb-dark.png';
+import choreoSpecLight from '../../assets/tour/choreo-spec-tb-light.png';
+import dddAiDark from '../../assets/tour/ddd-ai-dark.png';
+import dddAiLight from '../../assets/tour/ddd-ai-light.png';
+import dddDark from '../../assets/tour/ddd-dark.png';
+import dddFrictionDark from '../../assets/tour/ddd-friction-dark.png';
+import dddFrictionLight from '../../assets/tour/ddd-friction-light.png';
+import dddLight from '../../assets/tour/ddd-light.png';
+import deterministicDark from '../../assets/tour/deterministic-dark.png';
+import deterministicLight from '../../assets/tour/deterministic-light.png';
+import problemDark from '../../assets/tour/problem-dark.png';
+import problemLight from '../../assets/tour/problem-light.png';
+import solutionDark from '../../assets/tour/solution-dark.png';
+import solutionLight from '../../assets/tour/solution-light.png';
+import stormingDark from '../../assets/tour/storming-dark.png';
+import stormingLight from '../../assets/tour/storming-light.png';
+import vibeDark from '../../assets/tour/vibe-dark.png';
+import vibeLight from '../../assets/tour/vibe-light.png';
+import BrandMark from '../../components/BrandMark.astro';
+import SiteLayout from '../../layouts/SiteLayout.astro';
+import '../../styles/tour.css';
+
+const baseUrl = import.meta.env.BASE_URL;
+const docsHref = `${baseUrl}documentation/`;
+const stepNames = [
+	'Problem',
+	'Complexity',
+	'DDD',
+	'DDD friction',
+	'DDD + AI',
+	'Event Storming',
+	'Visual spec',
+	'Deterministic',
+	'Install',
+	'Ask',
+	'Dual loop',
+	'PR problem',
+	'PR diff',
+];
+---
+
+<SiteLayout
+	title="Take a Tour | eventsalsa"
+	description="A calm, visual walkthrough of why AI coding breaks down as complexity grows, how DDD and Event Storming help, and how eventsalsa verifies real app flows deterministically."
+>
+	<div class="tour" id="tour-root">
+		<header class="tour-top">
+			<a class="tour-logo" href={baseUrl} aria-label="eventsalsa home"><BrandMark /></a>
+
+			<div class="tour-dots" role="tablist" aria-label="Tour steps" id="tour-dots">
+				{stepNames.map((name, i) => (
+					<button
+						type="button"
+						role="tab"
+						class="tour-dot"
+						data-step-btn={i}
+						aria-label={`Step ${i + 1}: ${name}`}
+						aria-selected={i === 0 ? 'true' : 'false'}
+						tabindex={i === 0 ? 0 : -1}
+					/>
+				))}
+			</div>
+
+			<div class="tour-top-right">
+				<button class="tour-icon-btn" data-theme-toggle type="button">
+					<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
+				</button>
+				<a class="tour-icon-btn" href={baseUrl} aria-label="Exit tour" title="Exit tour (Esc)">
+					<span class="material-symbols-outlined" aria-hidden="true">close</span>
+				</a>
+			</div>
+		</header>
+
+		<main class="tour-stage" id="tour-stage" aria-live="polite">
+			<!-- Slide 1: The Problem -->
+			<section class="tour-slide" data-slide="0" role="tabpanel" aria-label="Step 1: The problem">
+				<div class="tour-heading">
+					<h1>AI writes code fast.<br />Knowing it works as expected is hard.</h1>
+					<p>An agent can change a dozen files and get green tests—while quietly dropping a step or shifting how your app behaves.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={problemLight} alt="Illustration of passing code sheets fanning into tangled paths ending in an amber question mark" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={problemDark} alt="Illustration of passing code sheets fanning into tangled paths ending in an amber question mark" loading="eager" />
+					</div>
+				</div>
+
+				<ul class="t-questions" aria-label="Open questions after AI-generated changes">
+					<li>Did every step run?</li>
+					<li>Did an edge case break?</li>
+					<li>What changed in the flow?</li>
+				</ul>
+			</section>
+
+			<!-- Slide 2: Vibe coding & growing complexity -->
+			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: Complexity over time" hidden>
+				<div class="tour-heading">
+					<h2>Fast at first.<br />Messy over time.</h2>
+					<p>As features pile up, quick AI edits compound into code nobody&mdash;not even the agent&mdash;can safely change.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={vibeLight} alt="Illustration of two neat blocks growing into an uneven, tangled stack of cards across iterations" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={vibeDark} alt="Illustration of two neat blocks growing into an uneven, tangled stack of cards across iterations" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Silent regressions</strong>
+						<span>New changes quietly break flows that worked yesterday.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Growing tangles</strong>
+						<span>Domain rules scatter across files with no clear boundaries.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Contradicting edits</strong>
+						<span>Later prompts drift away from earlier design decisions.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 3: Domain-Driven Design -->
+			<section class="tour-slide" data-slide="2" role="tabpanel" aria-label="Step 3: Domain-Driven Design" hidden>
+				<div class="tour-heading">
+					<h2>How Domain-Driven Design<br />tames complexity</h2>
+					<p>Long before AI, DDD tackled complexity by discovering the language of the problem you&rsquo;re solving&mdash;and drawing boundaries where meanings change.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddLight} alt="Illustration of a tangled loop cluster splitting cleanly into three separate bounded areas" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddDark} alt="Illustration of a tangled loop cluster splitting cleanly into three separate bounded areas" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Language discovery</strong>
+						<span>Teams and code converge on the exact terms of the domain.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Clear boundaries</strong>
+						<span>Mark where each term and rule keeps one clear meaning.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Explicit rules</strong>
+						<span>Important logic lives in one obvious place.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 4: Why DDD has been hard to adopt -->
+			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Why DDD has been hard to adopt" hidden>
+				<div class="tour-heading">
+					<h2>Why DDD has been<br />hard to adopt</h2>
+					<p>The ideas work well&mdash;but putting them into practice takes experience and steady discipline.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddFrictionLight} alt="Illustration of tall ascending stair-step hurdles with an amber friction bar leading up to a small bounded zone" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddFrictionDark} alt="Illustration of tall ascending stair-step hurdles with an amber friction bar leading up to a small bounded zone" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Steep learning curve</strong>
+						<span>Takes years of practice to draw the right boundaries.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Slow to start</strong>
+						<span>Lots of modeling and boilerplate before the first feature ships.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Hard to maintain</strong>
+						<span>Tight deadlines push teams back into shortcuts.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 5: How AI makes DDD accessible -->
+			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: How AI makes DDD accessible" hidden>
+				<div class="tour-heading">
+					<h2>How AI makes DDD<br />accessible</h2>
+					<p>AI lowers the barrier&mdash;absorbing the heavy modeling, translation, and boilerplate so more teams can use it.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddAiLight} alt="Illustration of a smooth arched cyan bridge connecting directly into two neat bounded zones" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddAiDark} alt="Illustration of a smooth arched cyan bridge connecting directly into two neat bounded zones" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Faster modeling</strong>
+						<span>Explore domains, edge cases, and trade-offs through conversation.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Less boilerplate</strong>
+						<span>Agents scaffold clean boundaries and repetitive wiring quickly.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Consistent discipline</strong>
+						<span>Written rules help keep every iteration aligned.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 6: Event Storming -->
+			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: Event Storming" hidden>
+				<div class="tour-heading">
+					<h2>Map your domain<br />before writing code</h2>
+					<p>Event Storming is a workshop where you trace what happens in order using color-coded sticky notes.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={stormingLight} alt="Illustration of five color-coded Event Storming sticky notes arranged in sequence" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={stormingDark} alt="Illustration of five color-coded Event Storming sticky notes arranged in sequence" loading="eager" />
+					</div>
+				</div>
+
+				<ul class="t-sticky-legend" aria-label="Event Storming sticky note colors">
+					<li><span class="t-swatch" style="background: #fbe57e;"></span><strong>Actor</strong><span>who starts it</span></li>
+					<li><span class="t-swatch" style="background: #a6d8ff;"></span><strong>Command</strong><span>what they ask</span></li>
+					<li><span class="t-swatch" style="background: #ffbe73;"></span><strong>Event</strong><span>what happened</span></li>
+					<li><span class="t-swatch" style="background: #d6b4ff;"></span><strong>Policy</strong><span>what reacts</span></li>
+					<li><span class="t-swatch" style="background: #a7e8a1;"></span><strong>Read model</strong><span>what users see</span></li>
+				</ul>
+			</section>
+
+			<!-- Slide 7: The Gist — visualizable Event Storming spec used twice -->
+			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: One visual spec used twice" hidden>
+				<div class="tour-heading">
+					<h2>One visual spec.<br />Used twice.</h2>
+					<p>eventsalsa turns those sticky notes into a visualizable spec&mdash;guiding the build up front and checking real test runs afterward.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={solutionLight} alt="Illustration of four ordered pastel workflow cards leading cleanly into an emerald verification checkmark" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={solutionDark} alt="Illustration of four ordered pastel workflow cards leading cleanly into an emerald verification checkmark" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars t-pillars--2">
+					<div class="t-pillar">
+						<strong>At the start (input)</strong>
+						<span>Humans and agents agree on the flow before writing Go code.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>After tests run (verification)</strong>
+						<span>The same spec deterministically checks what actually ran.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 8: What deterministic means -->
+			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: What deterministic means" hidden>
+				<div class="tour-heading">
+					<h2>What deterministic<br />actually means</h2>
+					<p>Same input, same result&mdash;every single time. No AI decides whether a test passes or fails.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={deterministicLight} alt="Contrast of wandering dashed paths scattering around a target on the left versus straight parallel lines passing through a check gate into a crisp emerald checkmark on the right" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={deterministicDark} alt="Contrast of wandering dashed paths scattering around a target on the left versus straight parallel lines passing through a check gate into a crisp emerald checkmark on the right" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars t-pillars--2">
+					<div class="t-pillar">
+						<strong>Probabilistic (AI review)</strong>
+						<span>Run it twice and you can get two different answers&mdash;a confident summary can still miss a bug.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Deterministic (eventsalsa)</strong>
+						<span>A plain rule-based check compares your spec to the test trace. Same code, same verdict in CI.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 9: Install -->
+			<section class="tour-slide" data-slide="8" role="tabpanel" aria-label="Step 9: Install" hidden>
+				<div class="tour-heading">
+					<h2>Start in one command</h2>
+					<p>Install the architecture rules and skills your coding agent follows.</p>
+				</div>
+
+				<div class="t-terminal">
+					<div class="t-term-bar">
+						<div class="t-term-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+						<span class="t-copy-wrap">
+							<button
+								type="button"
+								class="t-copy-btn"
+								command="--copy"
+								commandfor="t-init-cmd"
+								aria-label="Copy eventsalsa init command"
+							>
+								<span class="material-symbols-outlined t-ic-idle" style="font-size: 0.95rem;" aria-hidden="true">content_copy</span>
+								<span class="material-symbols-outlined t-ic-ok" style="font-size: 0.95rem;" aria-hidden="true">check</span>
+								<span>Copy</span>
+							</button>
+							<span class="t-copy-tip" role="status"></span>
+						</span>
+					</div>
+					<div class="t-term-body">
+						<div class="t-term-cmd">
+							<span class="t-term-prompt">$</span>
+							<code id="t-init-cmd">eventsalsa init -packs recommended -addons storming,pr-workflows</code>
+						</div>
+						<div class="t-term-out">
+							<span><span class="t-term-check">✓</span><strong>AGENTS.md</strong> — clean architecture rules</span>
+							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons</span>
+						</div>
+					</div>
+				</div>
+
+				<div class="t-seg" role="group" aria-label="Install preset">
+					<button type="button" data-init-preset="full" aria-pressed="true">With PR &amp; Storming</button>
+					<button type="button" data-init-preset="minimal" aria-pressed="false">Minimal</button>
+				</div>
+			</section>
+
+			<!-- Slide 10: Storming workshop -> clicking Next runs /eventsalsa-spec-workflow in the same chat -->
+			<section class="tour-slide tour-slide--chat" data-slide="9" role="tabpanel" aria-label="Step 10: Storming and spec workflow" hidden>
+				<div class="tour-heading">
+					<h2 id="t-ask-title">Start from your events</h2>
+					<p id="t-ask-sub">Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;then run the spec workflow to build and verify.</p>
+				</div>
+
+				<div class="t-chat-win" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
+					<div class="t-chat-track" id="t-chat-track">
+						<div class="t-msg t-msg--user">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Great start. Who can trigger <code>PlaceOrder</code>, and should declined payments cancel the order?
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Customer and SupportAgent can place orders. Declined payments should cancel the order right away.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Got it. Can an empty order be placed, or should we reject that before emitting OrderPlaced?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Reject empty orders and already placed orders.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Are Customer and SupportAgent obeying the exact same invariants on PlaceOrder?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes, same rule—both just initiate the order placement intent.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">What should happen when PaymentCaptured arrives—new command or direct state change?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">PaymentPolicy should dispatch ConfirmOrder, which emits OrderConfirmed.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">And on PaymentDeclined, PaymentPolicy dispatches CancelOrder emitting OrderCanceled?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Exactly. Keep one aggregate per command and no command calling another command.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Should we define a read model for tracking order status across those events?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes—order_summaries updated from OrderPlaced, OrderConfirmed, and OrderCanceled.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Inline or async projection delivery for order_summaries?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Inline so reads stay immediately consistent after commands finish.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Does OrderConfirmed cross into another bounded context via an integration contract?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Should OrderConfirmed stay frozen at v1 for backward compatibility?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Freeze OrderPlaced, OrderConfirmed, and OrderCanceled at v1.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Any snapshot cadence on the Order aggregate?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Snapshot every 3 events to keep replays fast.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Checking domain rules for domain.md—any edge cases on duplicate cancellations?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Idempotent no-op if already canceled; reject if already confirmed.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">All invariants line up cleanly across ordering. Ready whenever you are.</div></div>
+
+						<div class="t-msg t-msg--user">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								Looks right&mdash;create the spec and render the choreography.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent t-msg--agent-map">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								<p class="t-agent-lead">Done&mdash;saved in <code>event_storming/</code> and rendered the map:</p>
+								<div class="t-attach-row" aria-label="Attached specification files">
+									<span class="t-attach"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>ordering.choreo</span>
+									<span class="t-attach"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>domain.md</span>
+								</div>
+								<div class="t-chat-map-wrap">
+									<div class="diagram-dark">
+										<Image class="t-chat-map" src={choreoSpecDark} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+									</div>
+									<div class="diagram-light">
+										<Image class="t-chat-map" src={choreoSpecLight} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+									</div>
+								</div>
+								<p class="t-agent-outro">Take a look&mdash;let me know if anything looks off before we start building.</p>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<button type="button" class="t-link-btn" id="t-chat-replay">
+					<span class="material-symbols-outlined" aria-hidden="true">replay</span>
+					<span>Replay</span>
+				</button>
+			</section>
+
+			<!-- Slide 11: One spec, two jobs (closed-loop diagram) -->
+			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: One spec, two jobs" hidden>
+				<div class="tour-heading">
+					<h2>One spec, two jobs</h2>
+					<p>It drives the build, then verifies the runtime trace&mdash;making integration tests first-class.</p>
+				</div>
+
+				<div class="t-loop" role="img" aria-label="Closed-loop diagram: one spec serves two jobs—as input to build code, run first-class integration tests, and produce a runtime trace, which is then verified back against the same spec.">
+					<svg class="t-loop-svg" viewBox="0 0 840 310" aria-hidden="true">
+						<defs>
+							<marker id="t-arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+							<marker id="t-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+							<marker id="t-arr-mid" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-subtle)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+						</defs>
+						<!-- 1 · Input: SPEC -> Build -->
+						<path class="t-loop-path t-loop-path--in" d="M 312 56 H 148 C 90 56 64 94 64 149 C 64 204 90 242 132 242" marker-end="url(#t-arr-in)" />
+						<!-- Flow inside bottom row -->
+						<line class="t-loop-mid" x1="288" y1="242" x2="322" y2="242" marker-end="url(#t-arr-mid)" />
+						<line class="t-loop-mid" x1="514" y1="242" x2="548" y2="242" marker-end="url(#t-arr-mid)" />
+						<!-- 2 · Verify: Runtime trace -> SPEC -->
+						<path class="t-loop-path t-loop-path--ok" d="M 704 242 H 710 C 750 242 776 204 776 149 C 776 94 750 56 692 56 H 532" marker-end="url(#t-arr-ok)" />
+					</svg>
+
+					<div class="t-loop-spec">
+						<strong>SPEC</strong>
+						<span>One source of truth</span>
+					</div>
+
+					<div class="t-loop-pill t-loop-pill--in">1 &middot; Input</div>
+
+					<div class="t-loop-node t-loop-node--build">
+						<span class="t-loop-icon" aria-hidden="true">&#123; &#125;</span>
+						<strong>Build</strong>
+					</div>
+
+					<span class="t-loop-mobile-arrow" aria-hidden="true">&darr;</span>
+
+					<div class="t-loop-node t-loop-node--tests">
+						<strong>Integration tests</strong>
+						<span>First-class</span>
+					</div>
+
+					<span class="t-loop-mobile-arrow" aria-hidden="true">&darr;</span>
+
+					<div class="t-loop-node t-loop-node--trace">
+						<span class="material-symbols-outlined t-loop-mat" aria-hidden="true">vital_signs</span>
+						<strong>Runtime trace</strong>
+					</div>
+
+					<div class="t-loop-pill t-loop-pill--ok">
+						<span class="material-symbols-outlined" aria-hidden="true">check</span>
+						<span>2 &middot; Verify</span>
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Input</strong>
+						<span>Guides the code, contracts, and tests from one source of truth.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>First-class tests</strong>
+						<span>Integration tests produce the runtime trace, turning them into proof of behavior.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Verification</strong>
+						<span>The same spec checks what actually ran&mdash;deterministically.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 12: PR review bottleneck -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR review bottleneck" hidden>
+				<div class="tour-heading">
+					<h2>PRs stack up faster than you can review</h2>
+					<p>AI ships hundreds of lines per change. Spotting what actually shifted in domain behavior gets buried fast.</p>
+				</div>
+
+				<div class="t-pr-stack" aria-label="Illustration of stacked pull request diffs filled with files and code lines">
+					<div class="t-pr-ghost t-pr-ghost--2" aria-hidden="true"></div>
+					<div class="t-pr-ghost t-pr-ghost--1" aria-hidden="true"></div>
+					<div class="t-pr-wall">
+						<div class="t-pr-wall-head">
+							<span class="t-pr-wall-title">#148 &middot; Add fulfillment &amp; SupportAgent</span>
+							<span class="t-pr-wall-stat">
+								<span class="is-files">38 files</span>
+								<span class="is-add">+842</span>
+								<span class="is-del">&minus;319</span>
+							</span>
+						</div>
+						<ul class="t-pr-files" aria-hidden="true">
+							<li><span class="t-pr-fname">ordering/domain/order.go</span><span class="t-pr-bars"><i class="is-a" style="width:2.6rem"></i><i class="is-d" style="width:0.9rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/domain/order_test.go</span><span class="t-pr-bars"><i class="is-a" style="width:3.4rem"></i><i class="is-d" style="width:0.4rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/consumers/payment.go</span><span class="t-pr-bars"><i class="is-a" style="width:2.2rem"></i><i class="is-d" style="width:1.4rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/subscribers/fulfillment.go</span><span class="t-pr-bars"><i class="is-a" style="width:3.8rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/projections/orders.go</span><span class="t-pr-bars"><i class="is-a" style="width:1.8rem"></i><i class="is-d" style="width:1.1rem"></i></span></li>
+							<li><span class="t-pr-fname">api/openapi/ordering.yaml</span><span class="t-pr-bars"><i class="is-a" style="width:2.9rem"></i><i class="is-d" style="width:0.6rem"></i></span></li>
+							<li><span class="t-pr-fname">migrations/004_fulfillment.sql</span><span class="t-pr-bars"><i class="is-a" style="width:2.1rem"></i></span></li>
+							<li><span class="t-pr-fname">bootstrap/wire.go</span><span class="t-pr-bars"><i class="is-a" style="width:1.5rem"></i><i class="is-d" style="width:0.8rem"></i></span></li>
+						</ul>
+						<div class="t-pr-fade" aria-hidden="true"><span>+30 more files&hellip;</span></div>
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Walls of lines</strong>
+						<span>Generated wiring, tests, and migrations drown out the real rule change.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Hidden flow shifts</strong>
+						<span>A subtle change to a policy or event sequence is hard to catch line by line.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Rubber-stamp fatigue</strong>
+						<span>As PRs pile up, reviewers skim past diffs and hope CI caught it.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 13: PR Diff (vertical choreography diff + domain review takeaways) -->
+			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: PR Diff" hidden>
+				<div class="tour-heading">
+					<h2>Review PRs at a glance</h2>
+					<p>Judge what changed in the domain first&mdash;before reading a single line of code.</p>
+				</div>
+
+				<div class="t-pr-split">
+					<div class="t-pr-frame t-pr-frame--tb">
+						<div class="t-pr-head">
+							<span class="t-pr-title">Add fulfillment &amp; SupportAgent</span>
+							<div class="t-pr-stat" aria-label="Diff summary">
+								<span class="is-add">+6</span>
+								<span class="is-mod">~1</span>
+								<span class="is-del">&minus;0</span>
+							</div>
+						</div>
+
+						<div class="diagram-dark">
+							<Image class="t-pr-img t-pr-img--tb" src={choreoDiffDark} alt="Vertical choreography PR diff showing added Support Agent, changed Place Order, added Fulfillment Policy, Request Fulfillment, Fulfillment Requested, Read Model, ACL, and outbound envelope in dark mode" />
+						</div>
+						<div class="diagram-light">
+							<Image class="t-pr-img t-pr-img--tb" src={choreoDiffLight} alt="Vertical choreography PR diff showing added Support Agent, changed Place Order, added Fulfillment Policy, Request Fulfillment, Fulfillment Requested, Read Model, ACL, and outbound envelope in light mode" />
+						</div>
+					</div>
+
+					<div class="t-pr-notes">
+						<div class="t-pr-item">
+							<strong>What changed at the entry point</strong>
+							<span>A new <em>+ Support Agent</em> can now trigger <em>~ Place Order</em> alongside <em>Customer</em>.</span>
+						</div>
+						<div class="t-pr-item">
+							<strong>New downstream flow</strong>
+							<span><em>+ Fulfillment Policy</em> dispatches <em>+ Request Fulfillment</em> and emits <em>+ Fulfillment Requested</em>.</span>
+						</div>
+						<div class="t-pr-item">
+							<strong>New contract &amp; read model</strong>
+							<span>Translates through an <em>ACL</em> to publish an event and updates <em>order summaries</em>.</span>
+						</div>
+
+						<div class="t-pr-takeaway">
+							<strong>The review shortcut</strong>
+							<span>Verify the domain change matches intent first&mdash;then dive into the code only where it actually matters.</span>
+						</div>
+
+						<p class="t-pr-note">Generated in CI via the <code>pr-workflows</code> add-on&mdash;your Git history stays clean.</p>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<footer class="tour-bottom">
+			<div class="tour-bottom-left">
+				<button type="button" class="t-nav-btn t-nav-btn--ghost" id="t-prev" aria-hidden="true">
+					<span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+					<span>Back</span>
+				</button>
+			</div>
+
+			<span class="tour-bottom-center" id="t-counter">1 of 13</span>
+
+			<div class="tour-bottom-right">
+				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
+					<span id="t-next-lbl">Next</span>
+					<span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
+				</button>
+			</div>
+		</footer>
+	</div>
+</SiteLayout>
+
+<script>
+	const root = document.getElementById('tour-root');
+	if (root) {
+		const slides = Array.from(root.querySelectorAll<HTMLElement>('[data-slide]'));
+		const dots = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-step-btn]'));
+		const prevBtn = document.getElementById('t-prev') as HTMLButtonElement | null;
+		const nextBtn = document.getElementById('t-next') as HTMLButtonElement | null;
+		const nextLbl = document.getElementById('t-next-lbl');
+		const counter = document.getElementById('t-counter');
+		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const hashes = [
+			'problem',
+			'complexity',
+			'ddd',
+			'ddd-friction',
+			'ddd-with-ai',
+			'event-storming',
+			'spec-twice',
+			'deterministic',
+			'install',
+			'ask',
+			'dual-loop',
+			'pr-problem',
+			'pr-diff',
+		];
+		let current = 0;
+		let askPhase: 'storm' | 'build' = 'storm';
+
+		const syncAskNext = () => {
+			if (!nextLbl) return;
+			if (current === slides.length - 1) nextLbl.textContent = 'Open docs';
+			else if (current === 9 && askPhase === 'storm') nextLbl.textContent = 'Run workflow';
+			else nextLbl.textContent = 'Next';
+		};
+
+		const go = (next: number, opts: { instant?: boolean; focusDot?: boolean } = {}) => {
+			const clamped = Math.max(0, Math.min(slides.length - 1, next));
+			if (clamped === current && !opts.instant) return;
+			const dir = clamped >= current ? 'next' : 'prev';
+			current = clamped;
+
+			slides.forEach((s, i) => {
+				s.classList.remove('is-enter-next', 'is-enter-prev');
+				if (i === clamped) {
+					s.hidden = false;
+					if (!opts.instant) s.classList.add(dir === 'next' ? 'is-enter-next' : 'is-enter-prev');
+				} else {
+					s.hidden = true;
+				}
+			});
+			dots.forEach((d, i) => {
+				d.setAttribute('aria-selected', i === clamped ? 'true' : 'false');
+				d.classList.toggle('is-done', i < clamped);
+				d.tabIndex = i === clamped ? 0 : -1;
+				if (i === clamped && opts.focusDot) d.focus();
+			});
+			if (prevBtn) prevBtn.setAttribute('aria-hidden', clamped === 0 ? 'true' : 'false');
+			if (counter) counter.textContent = `${clamped + 1} of ${slides.length}`;
+			try {
+				history.replaceState(null, '', `#${hashes[clamped]}`);
+			} catch {
+				// Ignore restricted history contexts.
+			}
+			if (clamped === 9) {
+				askPhase = 'storm';
+				void replayChat();
+			} else {
+				stopChat();
+			}
+			syncAskNext();
+		};
+
+		const advance = () => {
+			if (current === 9 && askPhase === 'storm') {
+				void runSpecWorkflowInChat();
+				return;
+			}
+			if (current === slides.length - 1) {
+				window.location.href = nextBtn?.dataset.docsHref || '/documentation/';
+				return;
+			}
+			go(current + 1);
+		};
+
+		// Restore hash (invoked after all slide controllers are initialized)
+		const syncHash = () => {
+			const idx = hashes.indexOf(window.location.hash.replace(/^#/, ''));
+			if (idx >= 0) go(idx, { instant: true });
+		};
+
+		dots.forEach((d, i) => d.addEventListener('click', () => go(i)));
+		prevBtn?.addEventListener('click', () => go(current - 1));
+		nextBtn?.addEventListener('click', advance);
+
+		document.addEventListener('keydown', (e) => {
+			if (e.altKey || e.ctrlKey || e.metaKey) return;
+			const t = e.target as HTMLElement | null;
+			if (t?.closest('input, textarea, select')) return;
+			if (e.key === 'ArrowRight' && (current < slides.length - 1 || (current === 9 && askPhase === 'storm'))) advance();
+			else if (e.key === 'ArrowLeft' && current > 0) go(current - 1);
+			else if (e.key === 'Escape') window.location.href = import.meta.env.BASE_URL;
+		});
+
+		// Touch swipe
+		let touchStartX = 0;
+		const stage = document.getElementById('tour-stage');
+		stage?.addEventListener('touchstart', (e) => {
+			touchStartX = e.changedTouches[0]?.clientX ?? 0;
+		}, { passive: true });
+		stage?.addEventListener('touchend', (e) => {
+			const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX;
+			if (Math.abs(dx) < 55) return;
+			if (dx < 0 && current < slides.length - 1) advance();
+			else if (dx > 0 && current > 0) go(current - 1);
+		}, { passive: true });
+
+		// Copy button (Invoker Commands + fallback + live status)
+		const copyTimers = new WeakMap<Element, number>();
+		let lastMsg = '';
+		const legacyCopy = (text: string) => {
+			const prev = document.activeElement as HTMLElement | null;
+			const el = Object.assign(document.createElement('textarea'), { value: text });
+			el.setAttribute('readonly', '');
+			el.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+			document.body.append(el);
+			el.select();
+			try { return document.execCommand('copy'); } finally { el.remove(); prev?.focus({ preventScroll: true }); }
+		};
+		const reportCopy = (btn: HTMLButtonElement, ok: boolean) => {
+			const tip = btn.nextElementSibling;
+			if (!tip) return;
+			const prev = copyTimers.get(btn);
+			if (prev) clearTimeout(prev);
+			btn.removeAttribute('data-copied');
+			btn.removeAttribute('data-failed');
+			let msg = ok ? 'Copied' : 'Copy failed';
+			if (msg === lastMsg) msg += '\u00A0';
+			lastMsg = msg;
+			tip.textContent = '';
+			void btn.offsetWidth;
+			btn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+			requestAnimationFrame(() => { tip.textContent = msg; });
+			copyTimers.set(btn, window.setTimeout(() => {
+				btn.removeAttribute('data-copied');
+				btn.removeAttribute('data-failed');
+				tip.textContent = '';
+			}, 1800));
+		};
+		const doCopy = async (btn: HTMLButtonElement, target: HTMLElement) => {
+			const txt = target.innerText.trim();
+			if (!txt) return;
+			try {
+				await navigator.clipboard.writeText(txt);
+				reportCopy(btn, true);
+			} catch {
+				reportCopy(btn, legacyCopy(txt));
+			}
+		};
+		if ('CommandEvent' in window) {
+			document.addEventListener('command', (ev: Event) => {
+				const ce = ev as Event & { command?: string; source?: Element | null; target?: EventTarget | null };
+				if (ce.command === '--copy' && ce.source instanceof HTMLButtonElement && ce.target instanceof HTMLElement) {
+					void doCopy(ce.source, ce.target);
+				}
+			}, true);
+		} else {
+			document.addEventListener('click', (ev) => {
+				const btn = (ev.target as Element | null)?.closest('button[command="--copy"]');
+				if (!(btn instanceof HTMLButtonElement)) return;
+				const target = document.getElementById(btn.getAttribute('commandfor') || '');
+				if (target) void doCopy(btn, target);
+			});
+		}
+
+		// Slide 3: Install preset toggle
+		const initCmd = document.getElementById('t-init-cmd');
+		const initSkills = document.getElementById('t-init-skills');
+		const initPresets = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-init-preset]'));
+		initPresets.forEach((b) => {
+			b.addEventListener('click', () => {
+				const full = b.dataset.initPreset === 'full';
+				initPresets.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+				if (initCmd) {
+					initCmd.textContent = full
+						? 'eventsalsa init -packs recommended -addons storming,pr-workflows'
+						: 'eventsalsa init';
+				}
+				if (initSkills) {
+					initSkills.innerHTML = full
+						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons'
+						: '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core skills';
+				}
+			});
+		});
+
+		// Slide 10: Slower typing + Thinking + user 3-dots -> blurring -> 10x accelerating scroll -> paperclips + inline vertical map
+		const chatWin = document.getElementById('t-chat');
+		const chatTrack = document.getElementById('t-chat-track');
+		const settledNodes = chatTrack ? Array.from(chatTrack.children).map((el) => el.cloneNode(true)) : [];
+		const mapTplNode = chatTrack?.querySelector('.t-chat-map-wrap')?.cloneNode(true) ?? null;
+		let chatRunId = 0;
+
+		const chatSleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+		const stopChat = () => {
+			chatRunId += 1;
+		};
+		const glideScrollBottom = (durMs: number, runId: number) => {
+			if (!chatWin) return;
+			const start = chatWin.scrollTop;
+			const target = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+			if (target <= start + 1 || durMs <= 0) {
+				chatWin.scrollTop = target;
+				return;
+			}
+			const t0 = performance.now();
+			const step = (now: number) => {
+				if (runId !== chatRunId) return;
+				const p = Math.min(1, (now - t0) / durMs);
+				const ease = 1 - Math.pow(1 - p, 3);
+				chatWin.scrollTop = start + (target - start) * ease;
+				if (p < 1) requestAnimationFrame(step);
+			};
+			requestAnimationFrame(step);
+		};
+		const makeChatMsg = (who: 'user' | 'agent', label: string, blur = false) => {
+			const wrap = document.createElement('div');
+			wrap.className = `t-msg t-msg--${who}${blur ? ' t-msg--blur' : ' t-msg--enter'}`;
+			if (blur) {
+				wrap.setAttribute('aria-hidden', 'true');
+			} else {
+				const cap = document.createElement('span');
+				cap.className = 't-msg-who';
+				cap.textContent = label;
+				wrap.append(cap);
+			}
+			const bubble = document.createElement('div');
+			bubble.className = 't-msg-bubble';
+			wrap.append(bubble);
+			return { wrap, bubble };
+		};
+		const makeDots = () => '<span class="t-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+		const typeParts = async (
+			bubble: HTMLElement,
+			parts: Array<{ text: string; code?: boolean }>,
+			msPerChar: number,
+			runId: number,
+		) => {
+			const caret = document.createElement('span');
+			caret.className = 't-caret';
+			caret.setAttribute('aria-hidden', 'true');
+			bubble.append(caret);
+			for (const part of parts) {
+				const node = part.code ? document.createElement('code') : document.createTextNode('');
+				bubble.insertBefore(node, caret);
+				for (const ch of part.text) {
+					if (runId !== chatRunId) return false;
+					if (part.code) (node as HTMLElement).textContent += ch;
+					else node.textContent += ch;
+					if (chatWin) chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+					const pause = ch === ',' || ch === '.' || ch === '?' || ch === '—' ? msPerChar * 3.4 : msPerChar;
+					await chatSleep(pause);
+				}
+			}
+			caret.remove();
+			return runId === chatRunId;
+		};
+		const streamAgent = async (
+			bubble: HTMLElement,
+			parts: Array<{ text: string; code?: boolean }>,
+			thinkMs: number,
+			msPerWord: number,
+			runId: number,
+			targetEl?: HTMLElement,
+		) => {
+			if (thinkMs > 0) {
+				bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+				glideScrollBottom(260, runId);
+				await chatSleep(thinkMs);
+				if (runId !== chatRunId) return false;
+				if (!targetEl) bubble.textContent = '';
+			}
+			const out = targetEl ?? bubble;
+			for (const part of parts) {
+				if (part.code) {
+					const el = document.createElement('code');
+					el.textContent = part.text;
+					out.append(el);
+					glideScrollBottom(140, runId);
+					await chatSleep(msPerWord * 1.4);
+				} else {
+					const node = document.createTextNode('');
+					out.append(node);
+					for (const tok of part.text.split(/(\s+)/)) {
+						if (runId !== chatRunId) return false;
+						node.textContent += tok;
+						if (tok.trim()) {
+							glideScrollBottom(140, runId);
+							await chatSleep(msPerWord);
+						}
+					}
+				}
+			}
+			return runId === chatRunId;
+		};
+
+		const blurredWorkshop: Array<{ who: 'user' | 'agent'; text: string; delay: number }> = [
+			{ who: 'agent', text: 'Got it. Can an empty order be placed, or should we reject that before emitting OrderPlaced?', delay: 780 },
+			{ who: 'user', text: 'Reject empty orders and already placed orders.', delay: 620 },
+			{ who: 'agent', text: 'Are Customer and SupportAgent obeying the exact same invariants on PlaceOrder?', delay: 500 },
+			{ who: 'user', text: 'Yes, same rule—both just initiate the order placement intent.', delay: 410 },
+			{ who: 'agent', text: 'What should happen when PaymentCaptured arrives—new command or direct state change?', delay: 335 },
+			{ who: 'user', text: 'PaymentPolicy should dispatch ConfirmOrder, which emits OrderConfirmed.', delay: 275 },
+			{ who: 'agent', text: 'And on PaymentDeclined, PaymentPolicy dispatches CancelOrder emitting OrderCanceled?', delay: 225 },
+			{ who: 'user', text: 'Exactly. Keep one aggregate per command and no command calling another command.', delay: 185 },
+			{ who: 'agent', text: 'Should we define a read model for tracking order status across those events?', delay: 155 },
+			{ who: 'user', text: 'Yes—order_summaries updated from OrderPlaced, OrderConfirmed, and OrderCanceled.', delay: 130 },
+			{ who: 'agent', text: 'Inline or async projection delivery for order_summaries?', delay: 112 },
+			{ who: 'user', text: 'Inline so reads stay immediately consistent after commands finish.', delay: 96 },
+			{ who: 'agent', text: 'Does OrderConfirmed cross into another bounded context via an integration contract?', delay: 84 },
+			{ who: 'user', text: 'Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.', delay: 74 },
+			{ who: 'agent', text: 'Should OrderConfirmed stay frozen at v1 for backward compatibility?', delay: 66 },
+			{ who: 'user', text: 'Freeze OrderPlaced, OrderConfirmed, and OrderCanceled at v1.', delay: 60 },
+			{ who: 'agent', text: 'Any snapshot cadence on the Order aggregate?', delay: 56 },
+			{ who: 'user', text: 'Snapshot every 3 events to keep replays fast.', delay: 52 },
+			{ who: 'agent', text: 'Checking domain rules for domain.md—any edge cases on duplicate cancellations?', delay: 48 },
+			{ who: 'user', text: 'Idempotent no-op if already canceled; reject if already confirmed.', delay: 46 },
+			{ who: 'agent', text: 'Checking naming alignment between events, commands, and ordering context.', delay: 44 },
+			{ who: 'user', text: 'Looks completely aligned—no lingering open questions.', delay: 42 },
+		];
+
+		async function replayChat() {
+			if (!chatWin || !chatTrack) return;
+			stopChat();
+			const runId = chatRunId;
+			if (reducedMotion.matches) {
+				chatTrack.replaceChildren(...settledNodes.map((n) => n.cloneNode(true)));
+				requestAnimationFrame(() => {
+					chatWin.scrollTop = chatWin.scrollHeight;
+				});
+				return;
+			}
+			chatTrack.replaceChildren();
+			chatWin.scrollTop = 0;
+
+			// 1. User slowly types initial storming prompt
+			const u1 = makeChatMsg('user', 'You');
+			chatTrack.append(u1.wrap);
+			if (!(await typeParts(u1.bubble, [
+				{ text: '/eventsalsa-storming', code: true },
+				{ text: ' — my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.' },
+			], 44, runId))) return;
+			await chatSleep(800);
+			if (runId !== chatRunId) return;
+
+			// 2. Agent thinks, then slowly streams reply
+			const a1 = makeChatMsg('agent', 'Agent');
+			chatTrack.append(a1.wrap);
+			if (!(await streamAgent(a1.bubble, [
+				{ text: 'Great start. Who can trigger ' },
+				{ text: 'PlaceOrder', code: true },
+				{ text: ', and should declined payments cancel the order?' },
+			], 1900, 130, runId))) return;
+			await chatSleep(950);
+			if (runId !== chatRunId) return;
+
+			// 3. User's NEXT prompt shows 3-dot typing indicator, then softens into blur as workshop scrolls slowly -> faster & faster
+			const u2 = makeChatMsg('user', 'You');
+			u2.bubble.innerHTML = `<span class="t-user-dots">${makeDots()}</span>`;
+			chatTrack.append(u2.wrap);
+			glideScrollBottom(260, runId);
+			await chatSleep(1250);
+			if (runId !== chatRunId) return;
+			u2.bubble.textContent = 'Customer and SupportAgent can place orders. Declined payments should cancel the order right away.';
+			u2.wrap.classList.add('t-blur-in');
+			await chatSleep(880);
+			if (runId !== chatRunId) return;
+
+			for (const turn of blurredWorkshop) {
+				if (runId !== chatRunId) return;
+				const m = makeChatMsg(turn.who, '', true);
+				m.bubble.textContent = turn.text;
+				chatTrack.append(m.wrap);
+				glideScrollBottom(Math.max(40, turn.delay * 0.9), runId);
+				await chatSleep(turn.delay);
+			}
+			await chatSleep(620);
+			if (runId !== chatRunId) return;
+
+			// 4. Slow back down cleanly for the user's final ask
+			const uEnd = makeChatMsg('user', 'You');
+			chatTrack.append(uEnd.wrap);
+			glideScrollBottom(300, runId);
+			if (!(await typeParts(uEnd.bubble, [
+				{ text: 'Looks right—create the spec and render the choreography.' },
+			], 48, runId))) return;
+			await chatSleep(720);
+			if (runId !== chatRunId) return;
+
+			// 5. Agent thinks, streams reply, and attaches unclickable paperclips + vertical map inside its bubble
+			const aEnd = makeChatMsg('agent', 'Agent');
+			aEnd.wrap.classList.add('t-msg--agent-map');
+			chatTrack.append(aEnd.wrap);
+			aEnd.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+			glideScrollBottom(260, runId);
+			await chatSleep(1750);
+			if (runId !== chatRunId) return;
+
+			aEnd.bubble.textContent = '';
+			const lead = document.createElement('p');
+			lead.className = 't-agent-lead';
+			aEnd.bubble.append(lead);
+			if (!(await streamAgent(aEnd.bubble, [
+				{ text: 'Done—saved in ' },
+				{ text: 'event_storming/', code: true },
+				{ text: ' and rendered the map:' },
+			], 0, 120, runId, lead))) return;
+
+			const attachRow = document.createElement('div');
+			attachRow.className = 't-attach-row t-msg--enter';
+			attachRow.setAttribute('aria-label', 'Attached specification files');
+			for (const fname of ['ordering.choreo', 'domain.md']) {
+				const chip = document.createElement('span');
+				chip.className = 't-attach';
+				chip.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">attach_file</span>${fname}`;
+				attachRow.append(chip);
+			}
+			aEnd.bubble.append(attachRow);
+			glideScrollBottom(240, runId);
+			await chatSleep(320);
+			if (runId !== chatRunId) return;
+
+			if (mapTplNode) {
+				const mapEl = mapTplNode.cloneNode(true) as HTMLElement;
+				mapEl.classList.add('t-msg--enter');
+				aEnd.bubble.append(mapEl);
+				glideScrollBottom(520, runId);
+				await chatSleep(650);
+				if (runId !== chatRunId) return;
+			}
+
+			const outro = document.createElement('p');
+			outro.className = 't-agent-outro';
+			aEnd.bubble.append(outro);
+			await streamAgent(aEnd.bubble, [
+				{ text: 'Take a look—let me know if anything looks off before we start building.' },
+			], 0, 115, runId, outro);
+		}
+
+		// Phase 2 on Slide 10 (triggered by clicking Next / "Run workflow" instead of leaving the slide)
+		const askTitle = document.getElementById('t-ask-title');
+		const askSub = document.getElementById('t-ask-sub');
+		const makeSubMsg = (label: string) => {
+			const m = makeChatMsg('agent', label);
+			m.wrap.classList.add('t-msg--sub');
+			return m;
+		};
+
+		async function runSpecWorkflowInChat() {
+			if (!chatWin || !chatTrack) return;
+			stopChat();
+			const runId = chatRunId;
+			askPhase = 'build';
+			syncAskNext();
+			if (askTitle) askTitle.textContent = 'Build & verify from the spec';
+			if (askSub) askSub.innerHTML = 'Your agent runs <code>eventsalsa-spec-workflow</code>: isolated Builder and Oracle subagents, then checks the live test trace.';
+
+			// Ensure Phase 1 settled content is visible above so it feels like the exact same chat thread
+			if (chatTrack.children.length < 3 || reducedMotion.matches) {
+				chatTrack.replaceChildren(...settledNodes.map((n) => n.cloneNode(true)));
+			}
+
+			if (reducedMotion.matches) {
+				const u = makeChatMsg('user', 'You');
+				u.bubble.innerHTML = '<code>/eventsalsa-spec-workflow</code> — looks great, start building according to the ordering spec slice.';
+
+				const a1 = makeChatMsg('agent', 'Agent');
+				a1.bubble.innerHTML = 'Locking <code>specs/ordering/</code> and spawning a Builder subagent.';
+
+				const b = makeSubMsg('Builder subagent');
+				b.bubble.innerHTML = 'Implemented domain, CQRS, contracts, migrations, infra adapters (consumers, subscribers, gateways), API with OpenAPI contracts, and tests. Unit tests, race checks, and <code>go-arch-lint</code> passed.';
+
+				const a2 = makeChatMsg('agent', 'Agent');
+				a2.bubble.innerHTML = 'Running integration tests and checking the trace with <code>choreo verify</code>.<p class="t-agent-outro">Trace matched 4/4 scenarios.</p>';
+
+				const o = makeSubMsg('Oracle subagent');
+				o.bubble.innerHTML = 'Probed public endpoints without reading the implementation, and verified the code enforces <code>specs/ordering/</code>.<p class="t-verdict-line">Verdict: <span class="t-verdict-pass">PASS</span></p>';
+
+				const a3 = makeChatMsg('agent', 'Agent');
+				a3.bubble.textContent = 'Ready to open a PR.';
+
+				chatTrack.append(u.wrap, a1.wrap, b.wrap, a2.wrap, o.wrap, a3.wrap);
+				requestAnimationFrame(() => { chatWin.scrollTop = chatWin.scrollHeight; });
+				return;
+			}
+
+			// 1. User asks to start building from the locked spec slice
+			const uWf = makeChatMsg('user', 'You');
+			chatTrack.append(uWf.wrap);
+			glideScrollBottom(260, runId);
+			if (!(await typeParts(uWf.bubble, [
+				{ text: '/eventsalsa-spec-workflow', code: true },
+				{ text: ' — looks great, start building according to the ordering spec slice.' },
+			], 40, runId))) return;
+			await chatSleep(700);
+			if (runId !== chatRunId) return;
+
+			// 2. Agent locks spec and spawns Builder subagent
+			const a1 = makeChatMsg('agent', 'Agent');
+			chatTrack.append(a1.wrap);
+			if (!(await streamAgent(a1.bubble, [
+				{ text: 'Locking ' },
+				{ text: 'specs/ordering/', code: true },
+				{ text: ' and spawning a Builder subagent.' },
+			], 1300, 105, runId))) return;
+			await chatSleep(700);
+			if (runId !== chatRunId) return;
+
+			// 3. Builder subagent enters with its own bubble + blurred accelerating build work
+			const builder = makeSubMsg('Builder subagent');
+			chatTrack.append(builder.wrap);
+			const buildLog = document.createElement('div');
+			buildLog.className = 't-build-blur';
+			buildLog.setAttribute('aria-hidden', 'true');
+			builder.bubble.append(buildLog);
+			const buildSteps = [
+				{ text: 'domain/order.go — Decider & sentinels', delay: 420 },
+				{ text: 'domain/order_test.go — spectest suite', delay: 320 },
+				{ text: 'public/ — contracts & events', delay: 245 },
+				{ text: 'infra/cqrs/ — commands & queries', delay: 205 },
+				{ text: 'infra/persistence/ — migrations & codegen', delay: 175 },
+				{ text: 'infra/projections/ — order_summaries', delay: 150 },
+				{ text: 'infra/consumers/ & subscribers/ — reactors, ACLs', delay: 130 },
+				{ text: 'infra/gateways/ — external adapters', delay: 112 },
+				{ text: 'api/ — OpenAPI contracts & HTTP handlers', delay: 98 },
+				{ text: 'go test -race · check-events · go-arch-lint', delay: 85 },
+			];
+			for (const step of buildSteps) {
+				if (runId !== chatRunId) return;
+				const line = document.createElement('div');
+				line.textContent = step.text;
+				buildLog.append(line);
+				glideScrollBottom(Math.max(45, step.delay * 0.85), runId);
+				await chatSleep(step.delay);
+			}
+			const bDone = document.createElement('p');
+			bDone.className = 't-agent-lead';
+			bDone.style.marginTop = '0.45rem';
+			builder.bubble.append(bDone);
+			if (!(await streamAgent(builder.bubble, [
+				{ text: 'Implemented domain, CQRS, contracts, migrations, infra adapters (consumers, subscribers, gateways), API with OpenAPI contracts, and tests. Unit tests, race checks, and ' },
+				{ text: 'go-arch-lint', code: true },
+				{ text: ' passed.' },
+			], 0, 95, runId, bDone))) return;
+			await chatSleep(1050);
+			if (runId !== chatRunId) return;
+
+			// 4. Pause & highlight: Integration test trace verified with choreo verify
+			const aTrace = makeChatMsg('agent', 'Agent');
+			chatTrack.append(aTrace.wrap);
+			if (!(await streamAgent(aTrace.bubble, [
+				{ text: 'Running integration tests and checking the trace with ' },
+				{ text: 'choreo verify', code: true },
+				{ text: '.' },
+			], 1100, 100, runId))) return;
+			await chatSleep(1250);
+			if (runId !== chatRunId) return;
+			const traceRes = document.createElement('p');
+			traceRes.className = 't-agent-outro t-msg--enter';
+			traceRes.textContent = 'Trace matched 4/4 scenarios.';
+			aTrace.bubble.append(traceRes);
+			glideScrollBottom(260, runId);
+			await chatSleep(1400);
+			if (runId !== chatRunId) return;
+
+			// 5. Oracle subagent enters with its own bubble
+			const oracle = makeSubMsg('Oracle subagent');
+			chatTrack.append(oracle.wrap);
+			oracle.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+			glideScrollBottom(260, runId);
+			await chatSleep(1650);
+			if (runId !== chatRunId) return;
+			oracle.bubble.textContent = '';
+			const oLead = document.createElement('p');
+			oLead.className = 't-agent-lead';
+			oracle.bubble.append(oLead);
+			if (!(await streamAgent(oracle.bubble, [
+				{ text: 'Probed public endpoints without reading the implementation, and verified the code enforces ' },
+				{ text: 'specs/ordering/', code: true },
+				{ text: '.' },
+			], 0, 98, runId, oLead))) return;
+			await chatSleep(450);
+			if (runId !== chatRunId) return;
+			const verdict = document.createElement('p');
+			verdict.className = 't-verdict-line t-msg--enter';
+			verdict.innerHTML = 'Verdict: <span class="t-verdict-pass">PASS</span>';
+			oracle.bubble.append(verdict);
+			glideScrollBottom(260, runId);
+			await chatSleep(1100);
+			if (runId !== chatRunId) return;
+
+			// 6. Final short reply
+			const aDone = makeChatMsg('agent', 'Agent');
+			chatTrack.append(aDone.wrap);
+			await streamAgent(aDone.bubble, [
+				{ text: 'Ready to open a PR.' },
+			], 650, 105, runId);
+		}
+
+		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
+			askPhase = 'storm';
+			if (askTitle) askTitle.textContent = 'Start from your events';
+			if (askSub) askSub.innerHTML = 'Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;then run the spec workflow to build and verify.';
+			syncAskNext();
+			void replayChat();
+		});
+
+		syncHash();
+		window.addEventListener('hashchange', syncHash);
+	}
+</script>

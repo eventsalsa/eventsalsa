@@ -1,6 +1,11 @@
 // @ts-check
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+
+const choreoGrammar = JSON.parse(
+	readFileSync(new URL('./src/syntax/choreo.tmLanguage.json', import.meta.url), 'utf8'),
+);
 
 // https://astro.build/config
 export default defineConfig({
@@ -31,6 +36,11 @@ export default defineConfig({
 				},
 			],
 			customCss: ['/src/styles/design-theme.css'],
+			expressiveCode: {
+				shiki: {
+					langs: [choreoGrammar],
+				},
+			},
 			components: {
 				Header: './src/components/starlight/Header.astro',
 			},
