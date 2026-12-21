@@ -164,6 +164,13 @@ func (s *Store) CreateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 // Returns ErrKeyDestroyed if the scope has been permanently destroyed via
 // DestroyKeys, or ErrKeyNotFound if no active key exists.
 func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID string) (*encryption.EncryptedKey, error) {
+	if scope == "" {
+		return nil, fmt.Errorf("postgres rotate key: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return nil, fmt.Errorf("postgres rotate key: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+
 	destroyed, err := s.isDestroyed(ctx, conn, scope, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("postgres rotate key: check tombstone: %w", err)
