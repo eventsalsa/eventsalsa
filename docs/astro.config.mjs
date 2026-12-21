@@ -54,23 +54,34 @@ export default defineConfig({
 					],
 				},
 				{
-					label: 'Components',
+					label: 'Spec-Driven Development',
 					items: [
-						{ label: 'Kit', slug: 'documentation/components/kit' },
+						{ label: 'AI Kit', slug: 'documentation/components/kit' },
 						{ label: 'Choreography', slug: 'documentation/components/choreo' },
-						{
-							label: 'CQRS',
-							items: [
-								{ label: 'Core', slug: 'documentation/components/cqrs' },
-								{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
-							],
-						},
-						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
-						{ label: 'Spectest', slug: 'documentation/components/spectest' },
-						{ label: 'Store', slug: 'documentation/components/store' },
-						{ label: 'Consumer', slug: 'documentation/components/consumer' },
-						{ label: 'Encryption', slug: 'documentation/components/encryption' },
 					],
+				},
+				{
+					label: 'CQRS',
+					items: [
+						{ label: 'Core', slug: 'documentation/components/cqrs' },
+						{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
+					],
+				},
+				{
+					label: 'Event Sourcing',
+					items: [
+						{ label: 'Store', slug: 'documentation/components/store' },
+						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
+						{ label: 'Consumer', slug: 'documentation/components/consumer' },
+					],
+				},
+				{
+					label: 'Security',
+					items: [{ label: 'Encryption', slug: 'documentation/components/encryption' }],
+				},
+				{
+					label: 'Testing',
+					items: [{ label: 'Spectest', slug: 'documentation/components/spectest' }],
 				},
 				{
 					label: 'Project',
