@@ -638,6 +638,7 @@ const stepNames = [
 		const nextBtn = document.getElementById('t-next') as HTMLButtonElement | null;
 		const nextLbl = document.getElementById('t-next-lbl');
 		const counter = document.getElementById('t-counter');
+		const stage = document.getElementById('tour-stage');
 		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 		const hashes = [
 			'problem',
@@ -687,6 +688,8 @@ const stepNames = [
 			});
 			if (prevBtn) prevBtn.setAttribute('aria-hidden', clamped === 0 ? 'true' : 'false');
 			if (counter) counter.textContent = `${clamped + 1} of ${slides.length}`;
+			if (stage) stage.scrollTop = 0;
+			window.scrollTo(0, 0);
 			try {
 				history.replaceState(null, '', `#${hashes[clamped]}`);
 			} catch {
@@ -734,7 +737,6 @@ const stepNames = [
 
 		// Touch swipe
 		let touchStartX = 0;
-		const stage = document.getElementById('tour-stage');
 		stage?.addEventListener('touchstart', (e) => {
 			touchStartX = e.changedTouches[0]?.clientX ?? 0;
 		}, { passive: true });
@@ -830,13 +832,22 @@ const stepNames = [
 		const settledNodes = chatTrack ? Array.from(chatTrack.children).map((el) => el.cloneNode(true)) : [];
 		const mapTplNode = chatTrack?.querySelector('.t-chat-map-wrap')?.cloneNode(true) ?? null;
 		let chatRunId = 0;
+		let scrollRafId = 0;
 
 		const chatSleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 		const stopChat = () => {
 			chatRunId += 1;
+			if (scrollRafId) {
+				cancelAnimationFrame(scrollRafId);
+				scrollRafId = 0;
+			}
 		};
 		const glideScrollBottom = (durMs: number, runId: number) => {
 			if (!chatWin) return;
+			if (scrollRafId) {
+				cancelAnimationFrame(scrollRafId);
+				scrollRafId = 0;
+			}
 			const start = chatWin.scrollTop;
 			const target = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
 			if (target <= start + 1 || durMs <= 0) {
@@ -845,13 +856,22 @@ const stepNames = [
 			}
 			const t0 = performance.now();
 			const step = (now: number) => {
-				if (runId !== chatRunId) return;
+				if (runId !== chatRunId) {
+					scrollRafId = 0;
+					return;
+				}
+				const liveTarget = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
 				const p = Math.min(1, (now - t0) / durMs);
 				const ease = 1 - Math.pow(1 - p, 3);
-				chatWin.scrollTop = start + (target - start) * ease;
-				if (p < 1) requestAnimationFrame(step);
+				chatWin.scrollTop = start + (liveTarget - start) * ease;
+				if (p < 1) {
+					scrollRafId = requestAnimationFrame(step);
+				} else {
+					scrollRafId = 0;
+					chatWin.scrollTop = liveTarget;
+				}
 			};
-			requestAnimationFrame(step);
+			scrollRafId = requestAnimationFrame(step);
 		};
 		const makeChatMsg = (who: 'user' | 'agent', label: string, blur = false) => {
 			const wrap = document.createElement('div');
@@ -887,7 +907,10 @@ const stepNames = [
 					if (runId !== chatRunId) return false;
 					if (part.code) (node as HTMLElement).textContent += ch;
 					else node.textContent += ch;
-					if (chatWin) chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+					if (chatWin) {
+						if (scrollRafId) { cancelAnimationFrame(scrollRafId); scrollRafId = 0; }
+						chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+					}
 					const pause = ch === ',' || ch === '.' || ch === '?' || ch === '—' ? msPerChar * 3.4 : msPerChar;
 					await chatSleep(pause);
 				}
