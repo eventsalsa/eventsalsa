@@ -295,7 +295,10 @@ type bufferedStep struct {
 
 // TxBuffer defers recording state-based event emission and projection update spans until a
 // surrounding database transaction commits, while still returning event TraceState immediately
-// so callers can embed it in outbox metadata or chain dependent projection updates.
+// so test wrappers can embed it in outbox metadata or chain dependent projection updates.
+// TxBuffer is strictly test-side scaffolding for integration_test/ wrappers around existing
+// bootstrap-injected persistence.Adapter or outbox ports; never pass TxBuffer into production
+// packages or add test-only commit hooks or TxRunner interfaces to internal/ to attach it.
 // TxBuffer is safe for concurrent use.
 type TxBuffer struct {
 	rec     *choreo.Recorder

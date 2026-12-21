@@ -26,6 +26,6 @@ go get eventsalsa.dev/choreo/trace
 | `trace.WrapHTTPClient` / `WrapHTTPTransport` / `RunExternalCall` | Outbound HTTP clients & non-HTTP SDK calls inside policies | `BoundaryOutboundACL` (`External`, default `"<External> Outbound ACL"`) -> `KindExternal` spans without polluting domain/prod code |
 | `trace.ExternalWebhookMiddleware` / `RunExternalWebhook` | Inbound HTTP webhook routes & external callbacks | `KindExternal` -> `BoundaryInboundACL` (`External`, default `"<External> Inbound ACL"`) linking downstream webhook commands cleanly as entry commands |
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
-| `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` / `NewTxBuffer` | Plain state-based persistence | Lightweight spans when using `cqrs/persistence` without an Event Store (`WithEventStepID` for caller-chosen event IDs; `NewTxBuffer` to defer spans until commit) |
+| `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` / `NewTxBuffer` | Plain state-based persistence | Lightweight test-only spans when using `cqrs/persistence` without an Event Store (`WithEventStepID` for caller-chosen event IDs; `NewTxBuffer` to defer spans until commit around existing `persistence.Adapter` / outbox test seams without modifying `internal/`) |
 
 See [`choreo/examples`](../examples/) for a complete end-to-end setup wiring `cqrs/command`, `store/postgres`, `consumer`, and Watermill together inside integration tests.
