@@ -912,3 +912,400 @@ func (p *unnamedInlineBatchProj) Handle(context.Context, pgx.Tx, []store.Persist
 	}
 	return nil
 }
+
+func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default generates UUID and binds evtKey", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "tr-evt-default",
+			CurrentStepID: "cmd-1",
+			FlowKey:       "happy",
+		})
+		meta := map[string]any{"source": "state"}
+		childCtx := trace.RecordEventEmission(parentCtx, rec, "ordering", "OrderPlaced", meta)
+		meta["source"] = "mutated"
+
+		st, ok := choreo.TraceStateFromContext(childCtx)
+		if !ok {
+			t.Fatal("expected TraceState on childCtx")
+		}
+		if st.CurrentStepID == "" {
+			t.Fatal("expected generated CurrentStepID")
+		}
+		if _, err := uuid.Parse(st.CurrentStepID); err != nil {
+			t.Fatalf("expected valid UUID step ID, got %q: %v", st.CurrentStepID, err)
+		}
+		if st.TraceID != "tr-evt-default" || st.FlowKey != "happy" {
+			t.Fatalf("unexpected child TraceState: %+v", st)
+		}
+
+		bound, found := rec.LookupTraceState("evt:" + st.CurrentStepID)
+		if !found || bound != st {
+			t.Fatalf("LookupTraceState = (%+v, %v), want (%+v, true)", bound, found, st)
+		}
+
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("got %d raw nodes, want 1: %+v", len(raw), raw)
+		}
+		n := raw[0]
+		if n.ID != st.CurrentStepID || n.ParentID != "cmd-1" || n.TraceID != "tr-evt-default" || n.FlowKey != "happy" {
+			t.Fatalf("unexpected raw node: %+v", n)
+		}
+		if n.Kind != choreo.KindEvent || n.Name != "OrderPlaced" || n.BC != "ordering" {
+			t.Fatalf("unexpected raw node metadata fields: %+v", n)
+		}
+		if got := n.Metadata["source"]; got != "state" {
+			t.Fatalf("metadata mutated after emission: got %v, want state", got)
+		}
+	})
+
+	t.Run("WithEventStepID preserves trimmed ID and binds evtKey", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "tr-evt-custom",
+			CurrentStepID: "cmd-custom",
+			FlowKey:       "custom-flow",
+		})
+		childCtx := trace.RecordEventEmission(
+			parentCtx,
+			rec,
+			"ordering",
+			"OrderPaid",
+			map[string]any{"amount": 42},
+			trace.WithEventStepID("  evt-custom-1  "),
+		)
+		st, ok := choreo.TraceStateFromContext(childCtx)
+		if !ok || st.CurrentStepID != "evt-custom-1" {
+			t.Fatalf("child TraceState = (%+v, %v), want CurrentStepID=evt-custom-1", st, ok)
+		}
+		bound, found := rec.LookupTraceState("evt:evt-custom-1")
+		if !found || bound != st {
+			t.Fatalf("LookupTraceState = (%+v, %v), want (%+v, true)", bound, found, st)
+		}
+		raw := rec.RawNodes()
+		if len(raw) != 1 || raw[0].ID != "evt-custom-1" || raw[0].ParentID != "cmd-custom" {
+			t.Fatalf("unexpected raw nodes: %+v", raw)
+		}
+	})
+
+	t.Run("blank WithEventStepID and nil option fall back to UUID or preserve prior ID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		ctxFallback := trace.RecordEventEmission(
+			context.Background(),
+			rec,
+			"ordering",
+			"OrderDrafted",
+			nil,
+			nil,
+			trace.WithEventStepID("   "),
+		)
+		st, ok := choreo.TraceStateFromContext(ctxFallback)
+		if !ok {
+			t.Fatal("expected TraceState on ctxFallback")
+		}
+		if _, err := uuid.Parse(st.CurrentStepID); err != nil {
+			t.Fatalf("expected generated UUID on blank step ID, got %q: %v", st.CurrentStepID, err)
+		}
+		if _, found := rec.LookupTraceState("evt:" + st.CurrentStepID); !found {
+			t.Fatalf("expected evtKey bound for generated UUID %q", st.CurrentStepID)
+		}
+
+		ctxKept := trace.RecordEventEmission(
+			context.Background(),
+			rec,
+			"ordering",
+			"OrderKept",
+			nil,
+			trace.WithEventStepID("evt-kept"),
+			trace.WithEventStepID("   "),
+			nil,
+		)
+		keptState, ok := choreo.TraceStateFromContext(ctxKept)
+		if !ok || keptState.CurrentStepID != "evt-kept" {
+			t.Fatalf("expected blank option not to overwrite prior ID, got (%+v, %v)", keptState, ok)
+		}
+	})
+
+	t.Run("nil recorder returns ctx unchanged without panic", func(t *testing.T) {
+		t.Parallel()
+
+		type markerKey struct{}
+		ctx := context.WithValue(context.Background(), markerKey{}, "present")
+		got := trace.RecordEventEmission(ctx, nil, "ordering", "OrderSkipped", map[string]any{"k": "v"}, trace.WithEventStepID("evt-x"))
+		if got != ctx {
+			t.Fatalf("expected original ctx unchanged, got %v", got)
+		}
+		var nilCtx context.Context
+		if gotNil := trace.RecordEventEmission(nilCtx, nil, "ordering", "OrderSkipped", nil); gotNil != nil {
+			t.Fatalf("expected nil ctx returned unchanged, got %v", gotNil)
+		}
+	})
+}
+
+func TestTxBuffer_HappyPath_DeferUntilCommit(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	buf := trace.NewTxBuffer(rec, "ordering")
+
+	cmdCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+		TraceID:       "tr-tx-1",
+		CurrentStepID: "cmd-tx-1",
+		FlowKey:       "checkout",
+	})
+
+	evt1Meta := map[string]any{"kind": "auto"}
+	evt1Ctx := buf.RecordEventEmission(cmdCtx, "OrderPlaced", evt1Meta)
+	evt1Meta["kind"] = "mutated-1"
+
+	evt1State, ok := choreo.TraceStateFromContext(evt1Ctx)
+	if !ok {
+		t.Fatal("expected TraceState on evt1Ctx")
+	}
+	evt1UUID, err := uuid.Parse(evt1State.CurrentStepID)
+	if err != nil {
+		t.Fatalf("expected auto UUID on evt1Ctx, got %q: %v", evt1State.CurrentStepID, err)
+	}
+	if evt1State.TraceID != "tr-tx-1" || evt1State.FlowKey != "checkout" {
+		t.Fatalf("unexpected evt1State: %+v", evt1State)
+	}
+
+	evt2Meta := map[string]any{"kind": "custom"}
+	evt2Ctx := buf.RecordEventEmission(cmdCtx, "OrderConfirmed", evt2Meta, trace.WithEventStepID("  evt-tx-custom  "))
+	evt2Meta["kind"] = "mutated-2"
+
+	evt2State, ok := choreo.TraceStateFromContext(evt2Ctx)
+	if !ok || evt2State.CurrentStepID != "evt-tx-custom" {
+		t.Fatalf("unexpected evt2State: (%+v, %v)", evt2State, ok)
+	}
+
+	projMeta := map[string]any{"table": "orders"}
+	buf.RecordProjectionUpdate(evt2Ctx, trace.ProjectionStep{
+		Name:      "orders_view",
+		ReadModel: "ordering.orders",
+		Operation: "update",
+		Delivery:  "  inline  ",
+		Metadata:  projMeta,
+	})
+	projMeta["table"] = "mutated-proj"
+
+	// Before Commit: recorder and evtKey lookups must be completely empty.
+	if got := rec.RawNodes(); len(got) != 0 {
+		t.Fatalf("expected zero raw nodes before Commit, got %+v", got)
+	}
+	if _, found := rec.LookupTraceState("evt:" + evt1State.CurrentStepID); found {
+		t.Fatal("evt1 evtKey must not be bound before Commit")
+	}
+	if _, found := rec.LookupTraceState("evt:evt-tx-custom"); found {
+		t.Fatal("evt2 evtKey must not be bound before Commit")
+	}
+
+	buf.Commit()
+
+	// After Commit: ForEvent must resolve the buffered event state using evt1UUID.
+	rehydrated := trace.ForEvent(context.Background(), rec, store.PersistedEvent{EventID: evt1UUID})
+	rehydratedState, ok := choreo.TraceStateFromContext(rehydrated)
+	if !ok || rehydratedState != evt1State {
+		t.Fatalf("ForEvent after Commit = (%+v, %v), want (%+v, true)", rehydratedState, ok, evt1State)
+	}
+	if bound2, found := rec.LookupTraceState("evt:evt-tx-custom"); !found || bound2 != evt2State {
+		t.Fatalf("evt2 LookupTraceState = (%+v, %v), want (%+v, true)", bound2, found, evt2State)
+	}
+
+	raw := rec.RawNodes()
+	if len(raw) != 3 {
+		t.Fatalf("got %d raw nodes after Commit, want 3: %+v", len(raw), raw)
+	}
+	if raw[0].ID != evt1State.CurrentStepID || raw[0].ParentID != "cmd-tx-1" || raw[0].Kind != choreo.KindEvent {
+		t.Fatalf("unexpected raw[0]: %+v", raw[0])
+	}
+	if raw[0].TraceID != "tr-tx-1" || raw[0].FlowKey != "checkout" || raw[0].Metadata["kind"] != "auto" || raw[0].Timestamp == "" {
+		t.Fatalf("unexpected raw[0] fields: %+v", raw[0])
+	}
+	if raw[1].ID != "evt-tx-custom" || raw[1].ParentID != "cmd-tx-1" || raw[1].Kind != choreo.KindEvent {
+		t.Fatalf("unexpected raw[1]: %+v", raw[1])
+	}
+	if raw[1].TraceID != "tr-tx-1" || raw[1].FlowKey != "checkout" || raw[1].Metadata["kind"] != "custom" || raw[1].Timestamp == "" {
+		t.Fatalf("unexpected raw[1] fields: %+v", raw[1])
+	}
+	if raw[2].ParentID != "evt-tx-custom" || raw[2].Kind != choreo.KindProjection || raw[2].Name != "orders_view" {
+		t.Fatalf("unexpected raw[2]: %+v", raw[2])
+	}
+	if raw[2].TraceID != "tr-tx-1" || raw[2].FlowKey != "checkout" || raw[2].ReadModel != "ordering.orders" {
+		t.Fatalf("unexpected raw[2] causal fields: %+v", raw[2])
+	}
+	if raw[2].Operation != "update" || raw[2].Delivery != "inline" || raw[2].Metadata["table"] != "orders" || raw[2].Timestamp == "" {
+		t.Fatalf("unexpected raw[2] projection fields: %+v", raw[2])
+	}
+
+	// Double Commit must be an idempotent no-op.
+	buf.Commit()
+	if got := len(rec.RawNodes()); got != 3 {
+		t.Fatalf("expected 3 nodes after second Commit, got %d", got)
+	}
+}
+
+func TestTxBuffer_DiscardAndRetryLoop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Discard prevents subsequent Commit from recording", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		buf := trace.NewTxBuffer(rec, "ordering")
+
+		evtCtx := buf.RecordEventEmission(context.Background(), "OrderRolledBack", nil, trace.WithEventStepID("evt-rb-1"))
+		buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{Name: "orders_view"})
+
+		buf.Discard()
+		buf.Discard() // idempotent
+		buf.Commit()
+
+		if got := rec.RawNodes(); len(got) != 0 {
+			t.Fatalf("expected zero nodes after Discard+Commit, got %+v", got)
+		}
+		if _, found := rec.LookupTraceState("evt:evt-rb-1"); found {
+			t.Fatal("discarded event evtKey must not be bound")
+		}
+	})
+
+	t.Run("pgx.BeginFunc retry loop commits only final attempt", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		var lastBuf *trace.TxBuffer
+
+		for attempt := 1; attempt <= 2; attempt++ {
+			buf := trace.NewTxBuffer(rec, "ordering")
+			stepID := "evt-attempt-1"
+			if attempt == 2 {
+				stepID = "evt-attempt-2"
+			}
+			evtCtx := buf.RecordEventEmission(
+				choreo.WithFlowKey(context.Background(), "retry-flow"),
+				"OrderRetried",
+				map[string]any{"attempt": attempt},
+				trace.WithEventStepID(stepID),
+			)
+			buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{
+				Name:      "orders_retry_view",
+				ReadModel: "ordering.orders_retry",
+				Delivery:  "  async  ",
+			})
+			if attempt == 1 {
+				buf.Discard()
+				continue
+			}
+			lastBuf = buf
+		}
+		lastBuf.Commit()
+
+		raw := rec.RawNodes()
+		if len(raw) != 2 {
+			t.Fatalf("expected 2 nodes from final attempt, got %d: %+v", len(raw), raw)
+		}
+		if raw[0].ID != "evt-attempt-2" || raw[0].Metadata["attempt"] != 2 {
+			t.Fatalf("unexpected committed event node: %+v", raw[0])
+		}
+		if raw[1].ParentID != "evt-attempt-2" || raw[1].Operation != "upsert" || raw[1].Delivery != "async" {
+			t.Fatalf("unexpected committed projection node: %+v", raw[1])
+		}
+		if _, found := rec.LookupTraceState("evt:evt-attempt-1"); found {
+			t.Fatal("discarded attempt 1 evtKey must not be bound")
+		}
+		if _, found := rec.LookupTraceState("evt:evt-attempt-2"); !found {
+			t.Fatal("committed attempt 2 evtKey must be bound")
+		}
+	})
+}
+
+func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil receiver and nil recorder are safe no-ops", func(t *testing.T) {
+		t.Parallel()
+
+		type markerKey struct{}
+		ctx := context.WithValue(context.Background(), markerKey{}, "keep")
+
+		var nilBuf *trace.TxBuffer
+		if got := nilBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e1")); got != ctx {
+			t.Fatalf("nil TxBuffer.RecordEventEmission changed ctx")
+		}
+		nilBuf.RecordProjectionUpdate(ctx, trace.ProjectionStep{Name: "proj"})
+		nilBuf.Commit()
+		nilBuf.Discard()
+
+		emptyRecBuf := trace.NewTxBuffer(nil, "ordering")
+		if got := emptyRecBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e2")); got != ctx {
+			t.Fatalf("NewTxBuffer(nil).RecordEventEmission changed ctx")
+		}
+		emptyRecBuf.RecordProjectionUpdate(ctx, trace.ProjectionStep{Name: "proj"})
+		emptyRecBuf.Commit()
+		emptyRecBuf.Discard()
+	})
+
+	t.Run("projection defaults operation to upsert and trims delivery", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		buf := trace.NewTxBuffer(rec, "ordering")
+		buf.RecordProjectionUpdate(context.Background(), trace.ProjectionStep{
+			Name:      "summary",
+			ReadModel: "ordering.summary",
+			Operation: "   ",
+			Delivery:  "\tinline\n",
+		})
+		buf.Commit()
+
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("expected 1 node, got %d: %+v", len(raw), raw)
+		}
+		if raw[0].Kind != choreo.KindProjection || raw[0].Operation != "upsert" || raw[0].Delivery != "inline" {
+			t.Fatalf("unexpected projection defaults: %+v", raw[0])
+		}
+	})
+
+	t.Run("concurrent buffering and commits are race-free", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		buf := trace.NewTxBuffer(rec, "ordering")
+
+		const writers = 8
+		var wg sync.WaitGroup
+		wg.Add(writers)
+		for i := range writers {
+			go func(idx int) {
+				defer wg.Done()
+				evtCtx := buf.RecordEventEmission(context.Background(), "ConcurrentEvt", map[string]any{"idx": idx})
+				buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{Name: "concurrent_proj"})
+			}(i)
+		}
+		wg.Wait()
+
+		var commitWG sync.WaitGroup
+		commitWG.Add(4)
+		for range 4 {
+			go func() {
+				defer commitWG.Done()
+				buf.Commit()
+			}()
+		}
+		commitWG.Wait()
+
+		if got := len(rec.RawNodes()); got != writers*2 {
+			t.Fatalf("expected %d nodes after concurrent buffer and commit, got %d", writers*2, got)
+		}
+	})
+}
