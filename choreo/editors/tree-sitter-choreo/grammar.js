@@ -18,21 +18,9 @@ module.exports = grammar({
 
   rules: {
     source_file: $ => repeat(choice(
-      $.actor_declaration,
-      $.external_declaration,
       $.context_declaration,
       $.scenario_declaration,
     )),
-
-    actor_declaration: $ => seq(
-      'actor',
-      field('name', $.identifier),
-    ),
-
-    external_declaration: $ => seq(
-      'external',
-      field('name', $.identifier),
-    ),
 
     comment: _ => token(choice(
       seq('//', /[^\n]*/),
@@ -48,6 +36,8 @@ module.exports = grammar({
     ),
 
     _context_member: $ => choice(
+      $.actor_declaration,
+      $.external_declaration,
       $.aggregate_declaration,
       $.projection_declaration,
       $.contract_declaration,
@@ -55,6 +45,29 @@ module.exports = grammar({
       $.command_declaration,
       $.reaction_declaration,
       $.policy_declaration,
+    ),
+
+    actor_declaration: $ => seq(
+      'actor',
+      field('name', $.identifier),
+      optional(seq('{', repeat($.actor_dispatch_rule), '}')),
+    ),
+
+    actor_dispatch_rule: $ => seq(
+      'dispatches',
+      commaSep1($.identifier),
+    ),
+
+    external_declaration: $ => seq(
+      'external',
+      field('name', $.identifier),
+      optional(seq('{', repeat($.external_dispatch_rule), '}')),
+    ),
+
+    external_dispatch_rule: $ => seq(
+      'dispatches',
+      commaSep1($.identifier),
+      optional(seq('via', $.string)),
     ),
 
     aggregate_declaration: $ => seq(
@@ -123,21 +136,10 @@ module.exports = grammar({
     command_declaration: $ => seq(
       'command',
       field('name', $.identifier),
-      repeat(choice(
-        'public',
-        seq('by', commaSep1($.identifier)),
-        seq('from', commaSep1($.external_source)),
-      )),
       optional(seq('{', repeat($._command_property), '}')),
     ),
 
-    external_source: $ => seq(
-      field('external', $.identifier),
-      optional(seq('via', $.string)),
-    ),
-
     _command_property: $ => choice(
-      'public',
       seq('aggregate', $.identifier),
       seq('rejects', commaSep1($.string)),
       seq('emits', commaSep1($.identifier)),
