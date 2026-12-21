@@ -264,6 +264,39 @@ scenario "happy-order" {
       (outcome))))
 
 ================================================================================
+Scenario noop outcome
+================================================================================
+
+scenario "idempotent-noop" {
+  flow ordering.PlaceOrder by Customer -> noop
+  flow ordering.PlaceOrder from Stripe -> noop
+  flow ordering.PlaceOrder -> noop
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (scenario_declaration
+    name: (string)
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      actor: (identifier)
+      (outcome))
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      external: (identifier)
+      (outcome))
+    (flow_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      (outcome))))
+
+================================================================================
 External systems, policy calls, and webhook entrypoints
 ================================================================================
 

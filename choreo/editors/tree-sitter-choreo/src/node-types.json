@@ -1029,6 +1029,10 @@
     "named": false
   },
   {
+    "type": "noop",
+    "named": false
+  },
+  {
     "type": "nullable",
     "named": false
   },
