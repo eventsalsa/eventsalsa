@@ -991,10 +991,10 @@ const stepNames = [
 				b.bubble.innerHTML = 'Implemented domain, contracts, migrations, and tests. Unit tests, race checks, and <code>go-arch-lint</code> passed.';
 
 				const a2 = makeChatMsg('agent', 'Agent');
-				a2.bubble.innerHTML = 'Running integration tests with <code>CHOREO_TRACE_OUT</code> and <code>choreo verify</code>.<p class="t-agent-outro">Trace matched 4/4 scenarios.</p>';
+				a2.bubble.innerHTML = 'Running integration tests and checking the trace with <code>choreo verify</code>.<p class="t-agent-outro">Trace matched 4/4 scenarios.</p>';
 
 				const o = makeSubMsg('Oracle subagent');
-				o.bubble.innerHTML = 'Reviewed traceability, blind probes, and semantic fidelity against <code>specs/ordering/</code>.<p class="t-verdict-line">Verdict: <span class="t-verdict-pass">PASS</span></p>';
+				o.bubble.innerHTML = 'Probed public endpoints without reading the implementation, and verified the code enforces <code>specs/ordering/</code>.<p class="t-verdict-line">Verdict: <span class="t-verdict-pass">PASS</span></p>';
 
 				const a3 = makeChatMsg('agent', 'Agent');
 				a3.bubble.textContent = 'Ready to open a PR.';
@@ -1066,9 +1066,7 @@ const stepNames = [
 			const aTrace = makeChatMsg('agent', 'Agent');
 			chatTrack.append(aTrace.wrap);
 			if (!(await streamAgent(aTrace.bubble, [
-				{ text: 'Running integration tests with ' },
-				{ text: 'CHOREO_TRACE_OUT', code: true },
-				{ text: ' and ' },
+				{ text: 'Running integration tests and checking the trace with ' },
 				{ text: 'choreo verify', code: true },
 				{ text: '.' },
 			], 1100, 100, runId))) return;
@@ -1094,7 +1092,7 @@ const stepNames = [
 			oLead.className = 't-agent-lead';
 			oracle.bubble.append(oLead);
 			if (!(await streamAgent(oracle.bubble, [
-				{ text: 'Reviewed traceability, blind probes, and semantic fidelity against ' },
+				{ text: 'Probed public endpoints without reading the implementation, and verified the code enforces ' },
 				{ text: 'specs/ordering/', code: true },
 				{ text: '.' },
 			], 0, 98, runId, oLead))) return;
