@@ -1846,6 +1846,151 @@ func TestDeleteKeys_PGXConnExecutor(t *testing.T) {
 	}
 }
 
+func TestIsDestroyed(t *testing.T) {
+	db := setupPostgres(t)
+	store, env := setupTestStore(t)
+	ctx := context.Background()
+
+	assertIsDestroyed := func(t *testing.T, s *postgres.Store, conn interface {
+		Query(ctx context.Context, query string, args ...any) (pgx.Rows, error)
+		QueryRow(ctx context.Context, query string, args ...any) pgx.Row
+		Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error)
+	}, scope, scopeID string, want bool) {
+		t.Helper()
+		got, err := s.IsDestroyed(ctx, conn, scope, scopeID)
+		if err != nil {
+			t.Fatalf("IsDestroyed(%q, %q): unexpected error: %v", scope, scopeID, err)
+		}
+		if got != want {
+			t.Fatalf("IsDestroyed(%q, %q) = %v, want %v", scope, scopeID, got, want)
+		}
+	}
+
+	t.Run("active key returns false", func(t *testing.T) {
+		if _, err := store.CreateKey(ctx, db, "patient", "p-active"); err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "patient", "p-active", false)
+	})
+
+	t.Run("empty scope returns false", func(t *testing.T) {
+		assertIsDestroyed(t, store, db, "patient", "p-never-existed", false)
+	})
+
+	t.Run("destroy on scope with keys returns true", func(t *testing.T) {
+		if _, err := store.CreateKey(ctx, db, "patient", "p-destroyed"); err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		if err := store.DestroyKeys(ctx, db, "patient", "p-destroyed"); err != nil {
+			t.Fatalf("DestroyKeys: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "patient", "p-destroyed", true)
+	})
+
+	t.Run("destroy on empty scope returns true", func(t *testing.T) {
+		if err := store.DestroyKeys(ctx, db, "patient", "p-empty-destroyed"); err != nil {
+			t.Fatalf("DestroyKeys on empty scope: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "patient", "p-empty-destroyed", true)
+	})
+
+	t.Run("delete without tombstone returns false", func(t *testing.T) {
+		if _, err := store.CreateKey(ctx, db, "token", "t-deleted"); err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		if err := store.DeleteKeys(ctx, db, "token", "t-deleted"); err != nil {
+			t.Fatalf("DeleteKeys: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "token", "t-deleted", false)
+	})
+
+	t.Run("scope and scope_id isolation", func(t *testing.T) {
+		if _, err := store.CreateKey(ctx, db, "iso-a", "id-1"); err != nil {
+			t.Fatalf("CreateKey iso-a/id-1: %v", err)
+		}
+		if _, err := store.CreateKey(ctx, db, "iso-a", "id-2"); err != nil {
+			t.Fatalf("CreateKey iso-a/id-2: %v", err)
+		}
+		if _, err := store.CreateKey(ctx, db, "iso-b", "id-1"); err != nil {
+			t.Fatalf("CreateKey iso-b/id-1: %v", err)
+		}
+		if err := store.DestroyKeys(ctx, db, "iso-a", "id-1"); err != nil {
+			t.Fatalf("DestroyKeys iso-a/id-1: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "iso-a", "id-1", true)
+		assertIsDestroyed(t, store, db, "iso-a", "id-2", false)
+		assertIsDestroyed(t, store, db, "iso-b", "id-1", false)
+	})
+
+	t.Run("custom schema and table override", func(t *testing.T) {
+		if _, err := db.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS custom_is_destroyed"); err != nil {
+			t.Fatalf("create custom schema: %v", err)
+		}
+		customCfg := postgres.Config{
+			Schema: "custom_is_destroyed",
+			Table:  "custom_deks",
+		}
+		customSQL, err := migrations.SQL(customCfg)
+		if err != nil {
+			t.Fatalf("migrations.SQL: %v", err)
+		}
+		if _, err := db.Exec(ctx, customSQL); err != nil {
+			t.Fatalf("apply custom migrations: %v", err)
+		}
+		customStore := postgres.NewStore(env, customCfg)
+
+		if _, err := customStore.CreateKey(ctx, db, "custom-scope", "id-1"); err != nil {
+			t.Fatalf("CreateKey custom: %v", err)
+		}
+		assertIsDestroyed(t, customStore, db, "custom-scope", "id-1", false)
+
+		if err := customStore.DestroyKeys(ctx, db, "custom-scope", "id-1"); err != nil {
+			t.Fatalf("DestroyKeys custom: %v", err)
+		}
+		assertIsDestroyed(t, customStore, db, "custom-scope", "id-1", true)
+		assertIsDestroyed(t, store, db, "custom-scope", "id-1", false)
+	})
+
+	t.Run("uncommitted destroy visible inside tx only and reverted on rollback", func(t *testing.T) {
+		if _, err := store.CreateKey(ctx, db, "tx-iso", "p-tx"); err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		if err := store.DestroyKeys(ctx, tx, "tx-iso", "p-tx"); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("DestroyKeys in tx: %v", err)
+		}
+		assertIsDestroyed(t, store, tx, "tx-iso", "p-tx", true)
+		assertIsDestroyed(t, store, db, "tx-iso", "p-tx", false)
+
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		assertIsDestroyed(t, store, db, "tx-iso", "p-tx", false)
+	})
+
+	t.Run("standalone pgx.Conn executor", func(t *testing.T) {
+		conn, err := pgx.Connect(ctx, db.Config().ConnString())
+		if err != nil {
+			t.Fatalf("pgx.Connect: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close(ctx) })
+
+		if _, err := store.CreateKey(ctx, conn, "conn-iso", "p-conn"); err != nil {
+			t.Fatalf("CreateKey via *pgx.Conn: %v", err)
+		}
+		assertIsDestroyed(t, store, conn, "conn-iso", "p-conn", false)
+
+		if err := store.DestroyKeys(ctx, conn, "conn-iso", "p-conn"); err != nil {
+			t.Fatalf("DestroyKeys via *pgx.Conn: %v", err)
+		}
+		assertIsDestroyed(t, store, conn, "conn-iso", "p-conn", true)
+	})
+}
+
 type countingWrapper struct {
 	kek.Wrapper
 	unwrapCalls atomic.Int32

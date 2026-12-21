@@ -132,3 +132,36 @@ func TestRotateKeyValidatesScope(t *testing.T) {
 		})
 	}
 }
+
+func TestIsDestroyedValidatesScope(t *testing.T) {
+	t.Parallel()
+
+	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
+	store := NewStore(env, Config{})
+
+	tests := []struct {
+		name    string
+		scope   string
+		scopeID string
+		wantErr string
+	}{
+		{name: "empty scope", scope: "", scopeID: "u-1", wantErr: "scope is required"},
+		{name: "empty scope ID", scope: "user", scopeID: "", wantErr: "scope ID is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			destroyed, err := store.IsDestroyed(context.Background(), nil, tt.scope, tt.scopeID)
+			if destroyed {
+				t.Fatalf("destroyed = true, want false on invalid config")
+			}
+			if !errors.Is(err, encryption.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
