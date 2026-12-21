@@ -360,52 +360,48 @@ const stepNames = [
 					<p>Invoke the <code>eventsalsa-storming</code> skill with the events your team discovered&mdash;no DSL required.</p>
 				</div>
 
-				<div class="t-chat-win is-playing" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
-					<div class="t-chat-track">
-						<div class="t-msg t-msg--user" data-turn="1">
+				<div class="t-chat-win" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
+					<div class="t-chat-track" id="t-chat-track">
+						<div class="t-msg t-msg--user">
 							<span class="t-msg-who">You</span>
 							<div class="t-msg-bubble">
-								<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering:
-								<div class="t-ev-chips" aria-label="Discovered events">
-									<span class="t-ev-chip">OrderPlaced</span>
-									<span class="t-ev-chip">PaymentCaptured</span>
-									<span class="t-ev-chip">PaymentDeclined</span>
-									<span class="t-ev-chip">OrderConfirmed</span>
-									<span class="t-ev-chip">OrderCanceled</span>
-								</div>
+								<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.
 							</div>
 						</div>
 
-						<div class="t-msg t-msg--agent" data-turn="2">
+						<div class="t-msg t-msg--agent">
 							<span class="t-msg-who">Agent</span>
 							<div class="t-msg-bubble">
 								Great start. Who can trigger <code>PlaceOrder</code>, and should declined payments cancel the order?
 							</div>
 						</div>
 
-						<!-- Blurred middle exchanges convey iterative discovery without filler text -->
-						<div class="t-chat-blur" data-turn="3" aria-hidden="true">
-							<div class="t-msg t-msg--user t-msg--blur">
-								<div class="t-msg-bubble">Customer and SupportAgent. Empty orders get rejected before anything is emitted.</div>
-							</div>
-							<div class="t-msg t-msg--agent t-msg--blur">
-								<div class="t-msg-bubble">Noted. Should order summaries update inline, and does OrderConfirmed publish a contract?</div>
-							</div>
-							<div class="t-msg t-msg--user t-msg--blur">
-								<div class="t-msg-bubble">Yes, inline read model and publish ordering.integration.order_confirmed.v1 via an ACL.</div>
-							</div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
+							<div class="t-msg-bubble">Customer and SupportAgent. Empty orders get rejected before anything is emitted.</div>
+						</div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true">
+							<div class="t-msg-bubble">Got it. What should happen to the order summary read model when OrderPlaced fires?</div>
+						</div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
+							<div class="t-msg-bubble">Update order_summaries inline across OrderPlaced, OrderConfirmed, and OrderCanceled.</div>
+						</div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true">
+							<div class="t-msg-bubble">Should OrderConfirmed publish an integration contract outside ordering?</div>
+						</div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
+							<div class="t-msg-bubble">Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.</div>
 						</div>
 
-						<div class="t-chat-ellipsis" data-turn="3b">Refining actors, rules &amp; boundaries</div>
+						<div class="t-chat-ellipsis">Refining actors, rules &amp; boundaries</div>
 
-						<div class="t-msg t-msg--user" data-turn="4">
+						<div class="t-msg t-msg--user">
 							<span class="t-msg-who">You</span>
 							<div class="t-msg-bubble">
 								Looks right&mdash;create the spec and render the choreography.
 							</div>
 						</div>
 
-						<div class="t-msg t-msg--agent" data-turn="5">
+						<div class="t-msg t-msg--agent">
 							<span class="t-msg-who">Agent</span>
 							<div class="t-msg-bubble">
 								Saved <code>ordering.choreo</code> and <code>domain.md</code> in <code>event_storming/</code>&mdash;lint passed with zero errors.
@@ -848,16 +844,15 @@ const stepNames = [
 				// Ignore restricted history contexts.
 			}
 			if (clamped === 9) replayChat();
+			else stopChat();
 			if (clamped === 12) runWorkflow('pass');
 		};
 
-		// Restore hash
+		// Restore hash (invoked after all slide controllers are initialized)
 		const syncHash = () => {
 			const idx = hashes.indexOf(window.location.hash.replace(/^#/, ''));
 			if (idx >= 0) go(idx, { instant: true });
 		};
-		syncHash();
-		window.addEventListener('hashchange', syncHash);
 
 		dots.forEach((d, i) => d.addEventListener('click', () => go(i)));
 		prevBtn?.addEventListener('click', () => go(current - 1));
@@ -970,15 +965,198 @@ const stepNames = [
 			});
 		});
 
-		// Slide 10: Chat replay
-		const chatEl = document.getElementById('t-chat');
-		function replayChat() {
-			if (!chatEl || reducedMotion.matches) return;
-			chatEl.classList.remove('is-playing');
-			void chatEl.offsetWidth;
-			chatEl.classList.add('is-playing');
+		// Slide 10: Typing + Thinking + accelerating blurred scroll workshop
+		const chatWin = document.getElementById('t-chat');
+		const chatTrack = document.getElementById('t-chat-track');
+		const settledChatHTML = chatTrack?.innerHTML ?? '';
+		let chatRunId = 0;
+
+		const chatSleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+		const stopChat = () => {
+			chatRunId += 1;
+		};
+		const glideScrollBottom = (durMs: number, runId: number) => {
+			if (!chatWin) return;
+			const start = chatWin.scrollTop;
+			const target = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+			if (target <= start + 1 || durMs <= 0) {
+				chatWin.scrollTop = target;
+				return;
+			}
+			const t0 = performance.now();
+			const step = (now: number) => {
+				if (runId !== chatRunId) return;
+				const p = Math.min(1, (now - t0) / durMs);
+				const ease = 1 - Math.pow(1 - p, 3);
+				chatWin.scrollTop = start + (target - start) * ease;
+				if (p < 1) requestAnimationFrame(step);
+			};
+			requestAnimationFrame(step);
+		};
+		const makeChatMsg = (who: 'user' | 'agent', label: string, blur = false) => {
+			const wrap = document.createElement('div');
+			wrap.className = `t-msg t-msg--${who}${blur ? ' t-msg--blur' : ' t-msg--enter'}`;
+			if (blur) {
+				wrap.setAttribute('aria-hidden', 'true');
+			} else {
+				const cap = document.createElement('span');
+				cap.className = 't-msg-who';
+				cap.textContent = label;
+				wrap.append(cap);
+			}
+			const bubble = document.createElement('div');
+			bubble.className = 't-msg-bubble';
+			wrap.append(bubble);
+			return { wrap, bubble };
+		};
+		const typeParts = async (
+			bubble: HTMLElement,
+			parts: Array<{ text: string; code?: boolean }>,
+			msPerChar: number,
+			runId: number,
+		) => {
+			const caret = document.createElement('span');
+			caret.className = 't-caret';
+			caret.setAttribute('aria-hidden', 'true');
+			bubble.append(caret);
+			for (const part of parts) {
+				const node = part.code ? document.createElement('code') : document.createTextNode('');
+				bubble.insertBefore(node, caret);
+				for (const ch of part.text) {
+					if (runId !== chatRunId) return false;
+					if (part.code) (node as HTMLElement).textContent += ch;
+					else node.textContent += ch;
+					if (chatWin) chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+					const pause = ch === ',' || ch === '.' || ch === '?' || ch === '—' ? msPerChar * 3.2 : msPerChar;
+					await chatSleep(pause);
+				}
+			}
+			caret.remove();
+			return runId === chatRunId;
+		};
+		const streamAgent = async (
+			bubble: HTMLElement,
+			parts: Array<{ text: string; code?: boolean }>,
+			thinkMs: number,
+			msPerWord: number,
+			runId: number,
+		) => {
+			bubble.innerHTML = '<span class="t-thinking">Thinking<span class="t-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span></span>';
+			glideScrollBottom(240, runId);
+			await chatSleep(thinkMs);
+			if (runId !== chatRunId) return false;
+			bubble.textContent = '';
+			for (const part of parts) {
+				if (part.code) {
+					const el = document.createElement('code');
+					el.textContent = part.text;
+					bubble.append(el);
+					glideScrollBottom(120, runId);
+					await chatSleep(msPerWord * 1.3);
+				} else {
+					const node = document.createTextNode('');
+					bubble.append(node);
+					const tokens = part.text.split(/(\s+)/);
+					for (const tok of tokens) {
+						if (runId !== chatRunId) return false;
+						node.textContent += tok;
+						if (tok.trim()) {
+							glideScrollBottom(120, runId);
+							await chatSleep(msPerWord);
+						}
+					}
+				}
+			}
+			return runId === chatRunId;
+		};
+
+		async function replayChat() {
+			if (!chatWin || !chatTrack) return;
+			stopChat();
+			const runId = chatRunId;
+			if (reducedMotion.matches) {
+				chatTrack.innerHTML = settledChatHTML;
+				chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
+				return;
+			}
+			chatTrack.innerHTML = '';
+			chatWin.scrollTop = 0;
+
+			// 1. User slowly types initial storming prompt
+			const u1 = makeChatMsg('user', 'You');
+			chatTrack.append(u1.wrap);
+			if (!(await typeParts(u1.bubble, [
+				{ text: '/eventsalsa-storming', code: true },
+				{ text: ' — my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.' },
+			], 28, runId))) return;
+			await chatSleep(650);
+			if (runId !== chatRunId) return;
+
+			// 2. Agent thinks, then responds
+			const a1 = makeChatMsg('agent', 'Agent');
+			chatTrack.append(a1.wrap);
+			if (!(await streamAgent(a1.bubble, [
+				{ text: 'Great start. Who can trigger ' },
+				{ text: 'PlaceOrder', code: true },
+				{ text: ', and should declined payments cancel the order?' },
+			], 1500, 92, runId))) return;
+			await chatSleep(950);
+			if (runId !== chatRunId) return;
+
+			// 3. Workshop accelerates through blurred discovery turns, scrolling faster and faster
+			const blurredTurns: Array<{ who: 'user' | 'agent'; text: string; delay: number }> = [
+				{ who: 'user', text: 'Customer and SupportAgent. Empty orders get rejected before anything is emitted.', delay: 540 },
+				{ who: 'agent', text: 'Got it. Should order summaries update inline when OrderPlaced fires?', delay: 420 },
+				{ who: 'user', text: 'Yes, inline read model across OrderPlaced, OrderConfirmed, and OrderCanceled.', delay: 320 },
+				{ who: 'agent', text: 'What happens after PaymentCaptured—confirm inside ordering or emit a contract?', delay: 235 },
+				{ who: 'user', text: 'Dispatch ConfirmOrder, then publish ordering.integration.order_confirmed.v1 via an ACL.', delay: 170 },
+				{ who: 'agent', text: 'Checking invariants: one aggregate per command, no direct command-to-command calls.', delay: 125 },
+				{ who: 'user', text: 'Also keep snapshot every 3 on Order and mark events frozen at v1.', delay: 95 },
+			];
+			for (const turn of blurredTurns) {
+				if (runId !== chatRunId) return;
+				const m = makeChatMsg(turn.who, '', true);
+				m.bubble.textContent = turn.text;
+				chatTrack.append(m.wrap);
+				glideScrollBottom(Math.max(70, turn.delay * 0.85), runId);
+				await chatSleep(turn.delay);
+			}
+			if (runId !== chatRunId) return;
+
+			const divider = document.createElement('div');
+			divider.className = 't-chat-ellipsis t-msg--enter';
+			divider.textContent = 'Refining actors, rules & boundaries';
+			chatTrack.append(divider);
+			glideScrollBottom(260, runId);
+			await chatSleep(520);
+			if (runId !== chatRunId) return;
+
+			// 4. Slow down cleanly for the user's final ask
+			const uEnd = makeChatMsg('user', 'You');
+			chatTrack.append(uEnd.wrap);
+			glideScrollBottom(220, runId);
+			if (!(await typeParts(uEnd.bubble, [
+				{ text: 'Looks right—create the spec and render the choreography.' },
+			], 38, runId))) return;
+			await chatSleep(580);
+			if (runId !== chatRunId) return;
+
+			// 5. Agent thinks briefly, then confirms spec generation
+			const aEnd = makeChatMsg('agent', 'Agent');
+			chatTrack.append(aEnd.wrap);
+			await streamAgent(aEnd.bubble, [
+				{ text: 'Saved ' },
+				{ text: 'ordering.choreo', code: true },
+				{ text: ' and ' },
+				{ text: 'domain.md', code: true },
+				{ text: ' in ' },
+				{ text: 'event_storming/', code: true },
+				{ text: '—lint passed with zero errors.' },
+			], 1300, 88, runId);
 		}
-		document.getElementById('t-chat-replay')?.addEventListener('click', replayChat);
+		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
+			void replayChat();
+		});
 
 		// Slide 11: Generated session output tabs (Choreography / ordering.choreo / domain.md)
 		const mfileBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mfile]'));
@@ -1123,5 +1301,8 @@ const stepNames = [
 				if (prSpec) prSpec.hidden = isGraph;
 			});
 		});
+
+		syncHash();
+		window.addEventListener('hashchange', syncHash);
 	}
 </script>
