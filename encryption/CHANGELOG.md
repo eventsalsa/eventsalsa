@@ -2,6 +2,23 @@
 
 > **Monorepo Cutover (`v0.1.0`+):** After `v0.0.6`, `encryption` moved from `github.com/eventsalsa/encryption` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/encryption` (with `kek/awskms` and `kek/gcpkms` tagged starting at `v0.0.1`). Historical entries below are preserved from the original repository.
 
+## [0.3.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.2.0...encryption/v0.3.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** Requires applying additive migration 002_encryption_keys_tombstones.sql (or regenerating via migrate-gen). CreateKey and RotateKey now return encryption.ErrKeyDestroyed after DestroyKeys (including when DestroyKeys ran on an empty scope), and DestroyKeys rejects empty scope/scopeID with encryption.ErrInvalidConfig.
+
+### Features
+
+* **encryption:** add DeleteKeys for reusable scopes without tombstones ([#243](https://github.com/eventsalsa/eventsalsa/issues/243)) ([b4795c6](https://github.com/eventsalsa/eventsalsa/commit/b4795c6cc442ab9b08a772a658c7e857e31fe7f0))
+* **encryption:** add native erasure tombstones ([#238](https://github.com/eventsalsa/eventsalsa/issues/238)) ([fd89159](https://github.com/eventsalsa/eventsalsa/commit/fd89159aa245457ec0a30c82a3f86b0501cea652)), refs [#233](https://github.com/eventsalsa/eventsalsa/issues/233)
+
+
+### Bug Fixes
+
+* **encryption/postgres:** validate scope and scopeID up front in RotateKey ([#247](https://github.com/eventsalsa/eventsalsa/issues/247)) ([e0d73e5](https://github.com/eventsalsa/eventsalsa/commit/e0d73e585a7f7f4789342d27f785fc1fb2ae87e9))
+
 ## [0.2.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.1.0...encryption/v0.2.0) (2026-12-01)
 
 
