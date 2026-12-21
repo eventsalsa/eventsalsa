@@ -9,7 +9,7 @@ languages = ["languages/choreo"]
 
 [grammars.choreo]
 repository = "https://github.com/eventsalsa/eventsalsa"
-rev = "09bcd7b1ce82db9c9e4cfa0c1404a4424b69d3a0"
+rev = "84c3d276e69a7cd225ab0fc7539ea57e7392faa5"
 path = "choreo/editors/tree-sitter-choreo"
 
 [language_servers.choreo-lsp]
