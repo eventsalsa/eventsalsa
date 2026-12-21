@@ -69,7 +69,9 @@
 ] @punctuation.delimiter
 
 (actor_declaration name: (identifier) @type)
+(actor_dispatch_rule (identifier) @function)
 (external_declaration name: (identifier) @type)
+(external_dispatch_target command: (identifier) @function)
 (context_declaration name: (identifier) @namespace)
 (aggregate_declaration name: (identifier) @type)
 (projection_declaration name: (identifier) @type)
