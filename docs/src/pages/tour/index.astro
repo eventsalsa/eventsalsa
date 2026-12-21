@@ -12,8 +12,6 @@ import dddFrictionLight from '../../assets/tour/ddd-friction-light.png';
 import dddLight from '../../assets/tour/ddd-light.png';
 import deterministicDark from '../../assets/tour/deterministic-dark.png';
 import deterministicLight from '../../assets/tour/deterministic-light.png';
-import dualLoopDark from '../../assets/tour/dual-loop-dark.png';
-import dualLoopLight from '../../assets/tour/dual-loop-light.png';
 import problemDark from '../../assets/tour/problem-dark.png';
 import problemLight from '../../assets/tour/problem-light.png';
 import solutionDark from '../../assets/tour/solution-dark.png';
@@ -433,30 +431,79 @@ const stepNames = [
 				</button>
 			</section>
 
-			<!-- Slide 11: One spec, two jobs (Nano Banana editorial illustration) -->
+			<!-- Slide 11: One spec, two jobs (closed-loop diagram) -->
 			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
-					<p>It guides the build&mdash;and deterministically checks what your integration tests actually ran.</p>
+					<p>It drives the build, then verifies the runtime trace&mdash;making integration tests first-class.</p>
 				</div>
 
-				<div class="t-illus-wrap">
-					<div class="diagram-light">
-						<Image class="t-illus" src={dualLoopLight} alt="Illustration of one yellow spec card branching into an upper build and running app path and a straight emerald verification line meeting integration test trace cards at a checkmark badge" loading="eager" />
+				<div class="t-loop" role="img" aria-label="Closed-loop diagram: one spec serves two jobs—as input to build code, run first-class integration tests, and produce a runtime trace, which is then verified back against the same spec.">
+					<svg class="t-loop-svg" viewBox="0 0 840 310" aria-hidden="true">
+						<defs>
+							<marker id="t-arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+							<marker id="t-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+							<marker id="t-arr-mid" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+								<path d="M1.5 1.5L8.5 5L1.5 8.5" fill="none" stroke="var(--t-subtle)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+							</marker>
+						</defs>
+						<!-- 1 · Input: SPEC -> Build -->
+						<path class="t-loop-path t-loop-path--in" d="M 312 56 H 148 C 90 56 64 94 64 149 C 64 204 90 242 132 242" marker-end="url(#t-arr-in)" />
+						<!-- Flow inside bottom row -->
+						<line class="t-loop-mid" x1="288" y1="242" x2="322" y2="242" marker-end="url(#t-arr-mid)" />
+						<line class="t-loop-mid" x1="514" y1="242" x2="548" y2="242" marker-end="url(#t-arr-mid)" />
+						<!-- 2 · Verify: Runtime trace -> SPEC -->
+						<path class="t-loop-path t-loop-path--ok" d="M 704 242 H 710 C 750 242 776 204 776 149 C 776 94 750 56 692 56 H 532" marker-end="url(#t-arr-ok)" />
+					</svg>
+
+					<div class="t-loop-spec">
+						<strong>SPEC</strong>
+						<span>One source of truth</span>
 					</div>
-					<div class="diagram-dark">
-						<Image class="t-illus" src={dualLoopDark} alt="Illustration of one yellow spec card branching into an upper build and running app path and a straight emerald verification line meeting integration test trace cards at a checkmark badge" loading="eager" />
+
+					<div class="t-loop-pill t-loop-pill--in">1 &middot; Input</div>
+
+					<div class="t-loop-node t-loop-node--build">
+						<span class="t-loop-icon" aria-hidden="true">&#123; &#125;</span>
+						<strong>Build</strong>
+					</div>
+
+					<span class="t-loop-mobile-arrow" aria-hidden="true">&darr;</span>
+
+					<div class="t-loop-node t-loop-node--tests">
+						<strong>Integration tests</strong>
+						<span>First-class</span>
+					</div>
+
+					<span class="t-loop-mobile-arrow" aria-hidden="true">&darr;</span>
+
+					<div class="t-loop-node t-loop-node--trace">
+						<span class="material-symbols-outlined t-loop-mat" aria-hidden="true">vital_signs</span>
+						<strong>Runtime trace</strong>
+					</div>
+
+					<div class="t-loop-pill t-loop-pill--ok">
+						<span class="material-symbols-outlined" aria-hidden="true">check</span>
+						<span>2 &middot; Verify</span>
 					</div>
 				</div>
 
-				<div class="t-pillars t-pillars--2">
+				<div class="t-pillars">
 					<div class="t-pillar">
-						<strong>Guides the build</strong>
-						<span>Drives Go code, contracts, and tests from one source of truth.</span>
+						<strong>Input</strong>
+						<span>Guides the code, contracts, and tests from one source of truth.</span>
 					</div>
 					<div class="t-pillar">
-						<strong>Verifies the trace</strong>
-						<span>Compares real integration test output directly against the same spec.</span>
+						<strong>First-class tests</strong>
+						<span>Integration tests produce the runtime trace, turning them into proof of behavior.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Verification</strong>
+						<span>The same spec checks what actually ran&mdash;deterministically.</span>
 					</div>
 				</div>
 			</section>
