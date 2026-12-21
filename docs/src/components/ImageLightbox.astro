@@ -1,0 +1,275 @@
+---
+// Global docs image lightbox using native <dialog> (top layer, Esc, focus return, closedby light dismiss).
+---
+
+<dialog
+	id="docs-image-lightbox"
+	class="docs-lightbox"
+	closedby="any"
+	aria-label="Full-size image viewer"
+>
+	<div class="docs-lightbox-bar">
+		<a
+			class="docs-lightbox-open"
+			data-lightbox-open
+			href=""
+			target="_blank"
+			rel="noopener noreferrer"
+		>
+			Open original &#8599;
+		</a>
+		<form method="dialog">
+			<button
+				class="docs-lightbox-close"
+				type="submit"
+				aria-label="Close full-size image"
+				autofocus
+			>
+				&times;
+			</button>
+		</form>
+	</div>
+	<figure class="docs-lightbox-figure">
+		<img class="docs-lightbox-img" data-lightbox-img alt="" />
+		<figcaption class="docs-lightbox-caption" data-lightbox-caption hidden></figcaption>
+	</figure>
+</dialog>
+
+<script is:inline>
+	(() => {
+		const dialog = document.getElementById('docs-image-lightbox');
+		if (!(dialog instanceof HTMLDialogElement)) return;
+		const fullImg = dialog.querySelector('[data-lightbox-img]');
+		const caption = dialog.querySelector('[data-lightbox-caption]');
+		const openLink = dialog.querySelector('[data-lightbox-open]');
+		if (!(fullImg instanceof HTMLImageElement) || !(caption instanceof HTMLElement) || !(openLink instanceof HTMLAnchorElement)) return;
+
+		const getImgSrc = (img) => img.currentSrc || img.getAttribute('src') || '';
+
+		const enhanceImages = () => {
+			const imgs = document.querySelectorAll('.sl-markdown-content img');
+			for (const img of imgs) {
+				if (!(img instanceof HTMLImageElement)) continue;
+				if (img.dataset.lightboxBound === '1') continue;
+				if (img.hasAttribute('data-no-lightbox')) continue;
+				if (img.closest('a, dialog, .docs-lightbox')) continue;
+				const src = getImgSrc(img);
+				if (!src) continue;
+
+				const link = document.createElement('a');
+				link.className = 'docs-img-zoom-link';
+				link.href = src;
+				link.target = '_blank';
+				link.rel = 'noopener noreferrer';
+				const alt = (img.getAttribute('alt') || '').trim();
+				link.setAttribute(
+					'aria-label',
+					alt ? `View full-size image: ${alt} (Ctrl+click opens in a new tab)` : 'View full-size image (Ctrl+click opens in a new tab)',
+				);
+				link.title = 'Click to enlarge · Ctrl+click to open in a new tab';
+
+				img.dataset.lightboxBound = '1';
+				img.parentNode?.insertBefore(link, img);
+				link.appendChild(img);
+
+				link.addEventListener('click', (event) => {
+					// Preserve native browser behavior for Ctrl/Cmd/Shift/Alt/middle-click.
+					if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+						return;
+					}
+					const current = getImgSrc(img);
+					if (!current) return;
+					event.preventDefault();
+					link.href = current;
+					fullImg.src = current;
+					fullImg.alt = alt;
+					openLink.href = current;
+					if (alt) {
+						caption.textContent = alt;
+						caption.hidden = false;
+					} else {
+						caption.textContent = '';
+						caption.hidden = true;
+					}
+					if (img.closest('.diagram-transparent')) {
+						dialog.dataset.surface = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+					} else {
+						delete dialog.dataset.surface;
+					}
+					dialog.showModal();
+				});
+			}
+		};
+
+		dialog.addEventListener('close', () => {
+			fullImg.removeAttribute('src');
+			dialog.returnValue = '';
+		});
+
+		// Fallback for browsers without <dialog closedby="any"> support (e.g. Safari).
+		if (!('closedBy' in HTMLDialogElement.prototype)) {
+			const isOutside = (event) => {
+				const rect = dialog.getBoundingClientRect();
+				return (
+					event.clientX < rect.left ||
+					event.clientX > rect.right ||
+					event.clientY < rect.top ||
+					event.clientY > rect.bottom
+				);
+			};
+			let pressedOutside = false;
+			dialog.addEventListener('pointerdown', (event) => {
+				pressedOutside = isOutside(event);
+			});
+			dialog.addEventListener('pointerup', (event) => {
+				if (pressedOutside && isOutside(event)) {
+					dialog.close();
+				}
+			});
+		}
+
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', enhanceImages, { once: true });
+		} else {
+			enhanceImages();
+		}
+		document.addEventListener('astro:page-load', enhanceImages);
+	})();
+</script>
+
+<style is:global>
+	.docs-img-zoom-link {
+		display: block;
+		max-width: 100%;
+		cursor: zoom-in;
+		border-radius: 0.65rem;
+		text-decoration: none;
+	}
+
+	.diagram-portrait .docs-img-zoom-link {
+		max-width: 24rem;
+		margin-inline: auto;
+	}
+
+	.docs-img-zoom-link:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 3px;
+	}
+
+	dialog.docs-lightbox {
+		margin: auto;
+		padding: 0;
+		overflow: hidden;
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		border-radius: 0.9rem;
+		background: rgba(16, 20, 24, 0.96);
+		color: #eef2f5;
+		max-width: min(96vw, 100rem);
+		max-height: 94dvh;
+		width: fit-content;
+		box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+	}
+
+	dialog.docs-lightbox[open] {
+		display: flex;
+		flex-direction: column;
+	}
+
+	dialog.docs-lightbox:modal {
+		overscroll-behavior: contain;
+	}
+
+	dialog.docs-lightbox::backdrop {
+		background: rgba(8, 12, 16, 0.84);
+		backdrop-filter: blur(4px);
+		overflow: hidden;
+		overscroll-behavior: contain;
+	}
+
+	dialog.docs-lightbox[data-surface='light'] {
+		background: #f8fafc;
+		color: #0f172a;
+		border-color: rgba(15, 23, 42, 0.14);
+	}
+
+	.docs-lightbox-bar {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.6rem;
+		padding: 0.55rem 0.75rem;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+		flex: none;
+	}
+
+	dialog.docs-lightbox[data-surface='light'] .docs-lightbox-bar {
+		border-bottom-color: rgba(15, 23, 42, 0.09);
+	}
+
+	.docs-lightbox-open {
+		font-size: 0.78rem;
+		font-weight: 600;
+		color: inherit;
+		opacity: 0.82;
+		text-decoration: none;
+		padding: 0.25rem 0.55rem;
+		border-radius: 0.45rem;
+	}
+
+	.docs-lightbox-open:hover {
+		opacity: 1;
+		background: rgba(148, 163, 184, 0.16);
+	}
+
+	.docs-lightbox-close {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2rem;
+		height: 2rem;
+		border: 0;
+		border-radius: 0.45rem;
+		background: transparent;
+		color: inherit;
+		font-size: 1.4rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.docs-lightbox-close:hover {
+		background: rgba(148, 163, 184, 0.2);
+	}
+
+	.docs-lightbox-bar :where(a, button):focus-visible {
+		outline: 2px solid #5dd4ff;
+		outline-offset: 2px;
+	}
+
+	.docs-lightbox-figure {
+		margin: 0;
+		padding: 0.85rem;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.6rem;
+		overflow: auto;
+	}
+
+	.docs-lightbox-img {
+		display: block;
+		max-width: min(92vw, 96rem);
+		max-height: calc(94dvh - 9rem);
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		border-radius: 0.4rem;
+	}
+
+	.docs-lightbox-caption {
+		max-width: 60ch;
+		font-size: 0.8rem;
+		line-height: 1.45;
+		text-align: center;
+		opacity: 0.78;
+	}
+</style>

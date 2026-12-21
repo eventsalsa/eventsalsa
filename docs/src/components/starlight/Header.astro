@@ -1,5 +1,6 @@
 ---
 import BrandMark from '../BrandMark.astro';
+import ImageLightbox from '../ImageLightbox.astro';
 import ThemeToggleScript from '../ThemeToggleScript.astro';
 import Search from 'virtual:starlight/components/Search';
 
@@ -36,3 +37,4 @@ const isDocs = pathname.startsWith(documentationHref) && !isChangelog;
 </div>
 
 <ThemeToggleScript />
+<ImageLightbox />
