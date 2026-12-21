@@ -344,18 +344,23 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 		t.Fatalf("missing handleWebhookCmd node in snapshot: %+v", snap.Nodes)
 	}
 
-	specSrc := `actor Customer
-external Stripe
+	specSrc := `context payments {
+  actor Customer {
+    dispatches requestChargeCmd
+  }
 
-context payments {
+  external Stripe {
+    dispatches handleWebhookCmd via "Stripe Webhook ACL"
+  }
+
   event ChargeRequested v1
   event PaymentCaptured v1
 
-  command requestChargeCmd public by Customer {
+  command requestChargeCmd {
     emits ChargeRequested
   }
 
-  command handleWebhookCmd public from Stripe via "Stripe Webhook ACL" {
+  command handleWebhookCmd {
     emits PaymentCaptured
   }
 
