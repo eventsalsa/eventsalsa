@@ -10,7 +10,7 @@
     "preview": "astro preview",
     "test": "node --test src/lib/*.test.ts",
     "hero:media": "python3 scripts/render_hero_videos.py --encode",
-    "kit:diagram": "python3 scripts/render_kit_diagram.py && python3 scripts/render_kit_workspace.py",
+    "kit:diagram": "python3 scripts/render_kit_diagram.py",
     "astro": "astro"
   },
   "dependencies": {

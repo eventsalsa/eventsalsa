@@ -15,6 +15,7 @@ from pathlib import Path
 import cairo
 
 W, H = 900, 356
+SCALE = 2
 CX, CY = 450.0, 178.0
 RING_R = 134.0
 ORB_R = 30.0
@@ -129,9 +130,15 @@ def draw_orbital_arc(
 
 def render_diagram(mode: str, out_path: Path) -> None:
     th = THEMES[mode]
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W * SCALE, H * SCALE)
     ctx = cairo.Context(surface)
+    ctx.scale(SCALE, SCALE)
     ctx.set_antialias(cairo.Antialias.GRAY)
+    font_opts = cairo.FontOptions()
+    font_opts.set_antialias(cairo.Antialias.GRAY)
+    font_opts.set_subpixel_order(cairo.SubpixelOrder.DEFAULT)
+    font_opts.set_hint_style(cairo.HintStyle.SLIGHT)
+    ctx.set_font_options(font_opts)
 
     # Central circular hub (transparent outer canvas; zero rectangles)
     ctx.new_path()
@@ -179,7 +186,7 @@ def render_diagram(mode: str, out_path: Path) -> None:
             "align": "left",
             "tx": 616.0,
             "title": "Build",
-            "lines": ["Implement domain behavior", "within Kit guardrails."],
+            "lines": ["Implement domain behavior", "within AI Kit guardrails."],
         },
         {
             "num": "3",
