@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.18](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.17...choreo/v0.0.18) (2026-12-21)
+
+
+### Bug Fixes
+
+* **choreo/diff:** match unchanged downstream subgraphs across contract version bumps ([#263](https://github.com/eventsalsa/eventsalsa/issues/263)) ([a986bd5](https://github.com/eventsalsa/eventsalsa/commit/a986bd5e911be9a15da78a081bd99b8e02bb630b)), refs [#250](https://github.com/eventsalsa/eventsalsa/issues/250)
+
 ## [0.0.17](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.16...choreo/v0.0.17) (2026-12-21)
 
 
