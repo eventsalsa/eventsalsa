@@ -213,8 +213,6 @@ func MergeFiles(rootDir string, files ...*File) *Workspace {
 		if f == nil {
 			continue
 		}
-		ws.Actors = append(ws.Actors, f.Actors...)
-		ws.Externals = append(ws.Externals, f.Externals...)
 		for _, ctx := range f.Contexts {
 			mc, exists := ws.Contexts[ctx.Name]
 			if !exists {
@@ -223,6 +221,8 @@ func MergeFiles(rootDir string, files ...*File) *Workspace {
 			}
 			mc.Spans = append(mc.Spans, ctx.Span)
 			mc.NameSpans = append(mc.NameSpans, ctx.NameSpan)
+			mc.Actors = append(mc.Actors, ctx.Actors...)
+			mc.Externals = append(mc.Externals, ctx.Externals...)
 			mc.Aggregates = append(mc.Aggregates, ctx.Aggregates...)
 			mc.Projections = append(mc.Projections, ctx.Projections...)
 			mc.Contracts = append(mc.Contracts, ctx.Contracts...)

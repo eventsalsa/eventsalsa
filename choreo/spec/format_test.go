@@ -211,9 +211,19 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 
 	t.Run("all_nested_blocks_with_reordered_statements_and_comments", func(t *testing.T) {
 		t.Parallel()
-		src := `actor Customer
+		src := `context ordering {
+  actor Customer {
+    // dispatches comment
+    dispatches PlaceOrder
+  }
 
-context ordering {
+  external Stripe {
+    // inbound acl comment
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+
+  external BankGateway
+
   aggregate Order {
     // partition second
     partition monthly
@@ -258,7 +268,7 @@ context ordering {
     // trailing inside event
   }
 
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     // emits comment
     emits OrderPlaced
     // rejects comment
@@ -352,8 +362,7 @@ context blocks_with_comments {
     frozen
   }
   command Cmd {
-    // comment before hoisted public
-    public
+    // comment inside command
   }
 }
 `
@@ -364,7 +373,7 @@ context blocks_with_comments {
 			"  aggregate A {\n    // comment in aggregate\n  }",
 			"  contract compact.v1 {\n    fields {\n      // todo fields\n    }\n  }",
 			"  event Ev v1 frozen {\n    // comment before hoisted modifier\n  }",
-			"  command Cmd public {\n    // comment before hoisted public\n  }",
+			"  command Cmd {\n    // comment inside command\n  }",
 		} {
 			if !strings.Contains(got, wantSub) {
 				t.Fatalf("missing expected block %q in:\n%s", wantSub, got)
@@ -444,6 +453,67 @@ context blocks_with_comments {
 `
 		if got != want {
 			t.Fatalf("formatted encrypt fields mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("actor_external_and_dual_commands_round_trip", func(t *testing.T) {
+		t.Parallel()
+		src := `context ordering {
+  command PlaceOrder {
+    aggregate Order
+    emits OrderPlaced
+  }
+
+  command CancelOrder {
+    aggregate Order
+    rejects "already shipped"
+    emits OrderCanceled
+  }
+
+  command HandleStripeWebhook {
+    emits OrderPlaced
+  }
+
+  command HandleAltWebhook {
+    emits OrderPlaced
+  }
+
+  actor Customer {
+    dispatches PlaceOrder, CancelOrder
+  }
+
+  actor SupportAgent {
+    dispatches CancelOrder
+  }
+
+  external Stripe {
+    dispatches HandleStripeWebhook via "Stripe Webhook ACL"
+    dispatches HandleAltWebhook
+  }
+
+  external BatchWebhook {
+    dispatches HandleStripeWebhook, HandleAltWebhook via "Shared ACL"
+  }
+
+  external BankGateway
+
+  policy TimeoutPolicy {
+    on OrderTimedOut {
+      dispatches CancelOrder
+    }
+  }
+}
+`
+		got := assertFormatIdempotent(t, "triggers.choreo", src)
+		for _, wantSub := range []string{
+			"  actor Customer {\n    dispatches PlaceOrder, CancelOrder\n  }",
+			"  external Stripe {\n    dispatches HandleStripeWebhook via \"Stripe Webhook ACL\"\n    dispatches HandleAltWebhook\n  }",
+			"  external BatchWebhook {\n    dispatches HandleStripeWebhook via \"Shared ACL\"\n    dispatches HandleAltWebhook via \"Shared ACL\"\n  }",
+			"\n  external BankGateway\n",
+		} {
+			if !strings.Contains(got, wantSub) {
+				t.Fatalf("missing expected formatted block %q in:\n%s", wantSub, got)
+			}
 		}
 	})
 }

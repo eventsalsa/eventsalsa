@@ -78,7 +78,7 @@ func verifyLiveNodes(
 	var mismatches []Mismatch
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
-		key, ok := model.matchLiveNode(n, hasIncoming)
+		key, ok := model.matchLiveNode(n, liveByID, hasIncoming)
 		if !ok {
 			mismatches = append(mismatches, Mismatch{
 				Kind:    "undeclared-node",
@@ -89,8 +89,8 @@ func verifyLiveNodes(
 			continue
 		}
 		seenNodes[key] = true
-		if n.Kind == choreo.KindCommand && n.PublicCommand {
-			if mm := checkCommandInitiators(model.cmds[key], n, liveByID); mm != nil {
+		if n.Kind == choreo.KindCommand && isEntryCommand(n, liveByID) {
+			if mm := checkCommandInitiators(model.cmdActors[key], model.cmdExternals[key], n, liveByID); mm != nil {
 				mismatches = append(mismatches, *mm)
 			}
 		}
@@ -125,8 +125,8 @@ func verifyLiveEdges(
 		if !uOK || !vOK {
 			continue
 		}
-		uKey, uKnown := model.matchLiveNode(u, hasIncoming)
-		vKey, vKnown := model.matchLiveNode(v, hasIncoming)
+		uKey, uKnown := model.matchLiveNode(u, liveByID, hasIncoming)
+		vKey, vKnown := model.matchLiveNode(v, liveByID, hasIncoming)
 		if !uKnown || !vKnown {
 			continue
 		}
@@ -147,6 +147,8 @@ func verifyLiveEdges(
 
 type verifyModel struct {
 	cmds           map[string]*CommandDecl
+	cmdActors      map[string][]string
+	cmdExternals   map[string][]string
 	dispatchedCmds map[string]bool
 	activeEvents   map[string]bool
 	externals      map[string]bool
@@ -178,9 +180,11 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 	idx := buildIndex(ws)
 	m := &verifyModel{
 		cmds:           make(map[string]*CommandDecl),
+		cmdActors:      make(map[string][]string),
+		cmdExternals:   make(map[string][]string),
 		dispatchedCmds: make(map[string]bool),
 		activeEvents:   make(map[string]bool),
-		externals:      make(map[string]bool, len(ws.Externals)),
+		externals:      make(map[string]bool),
 		seenExpExt:     make(map[string]bool),
 		projs:          make(map[string]*ProjectionDecl),
 		policies:       make(map[string]*PolicyDecl),
@@ -189,11 +193,11 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		inboundACLs:    make(map[string]bool),
 		allowedEdges:   make(map[string]bool),
 	}
-	for _, ext := range ws.Externals {
-		m.externals[ext.Name] = true
-	}
 
 	for bc, mc := range ws.Contexts {
+		for _, ext := range mc.Externals {
+			m.externals[ext.Name] = true
+		}
 		addContextExpectations(m, idx, bc, mc)
 	}
 	return m
@@ -208,20 +212,29 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 			ek := m.ensureActiveEvent(bc, evRef.Name)
 			m.addEdge(k, ek)
 		}
-		for i := range cmd.ExternalSources {
-			extName := cmd.ExternalSources[i].External.Name
-			ek := m.ensureExpectedExternal(extName)
-			inK := boundaryKey(bc, choreo.BoundaryInboundACL, "", extName)
-			if !m.inboundACLs[inK] {
-				m.inboundACLs[inK] = true
-				m.expectedCons = append(m.expectedCons, expectedContract{
-					key:     inK,
-					bc:      bc,
-					element: "inbound-external-acl " + extName,
-				})
+		idxKey := bc + "." + cmd.Name
+		if actors := idx.cmdActors[idxKey]; len(actors) > 0 {
+			m.cmdActors[k] = actors
+		}
+		if exts := idx.cmdExternals[idxKey]; len(exts) > 0 {
+			names := make([]string, len(exts))
+			for i := range exts {
+				extName := exts[i].name
+				names[i] = extName
+				ek := m.ensureExpectedExternal(extName)
+				inK := boundaryKey(bc, choreo.BoundaryInboundACL, "", extName)
+				if !m.inboundACLs[inK] {
+					m.inboundACLs[inK] = true
+					m.expectedCons = append(m.expectedCons, expectedContract{
+						key:     inK,
+						bc:      bc,
+						element: "inbound-external-acl " + extName,
+					})
+				}
+				m.addEdge(ek, inK)
+				m.addEdge(inK, k)
 			}
-			m.addEdge(ek, inK)
-			m.addEdge(inK, k)
+			m.cmdExternals[k] = names
 		}
 	}
 
@@ -355,10 +368,14 @@ func (m *verifyModel) addEdge(fromKey, toKey string) {
 	}
 }
 
-func (m *verifyModel) matchLiveNode(n *choreo.Node, hasIncoming map[string]bool) (string, bool) {
+func (m *verifyModel) matchLiveNode(
+	n *choreo.Node,
+	liveByID map[string]*choreo.Node,
+	hasIncoming map[string]bool,
+) (string, bool) {
 	switch n.Kind {
 	case choreo.KindCommand:
-		return m.matchCommandNode(n, hasIncoming)
+		return m.matchCommandNode(n, liveByID, hasIncoming)
 	case choreo.KindEvent:
 		k := eventKey(n.BC, n.Name)
 		return k, m.activeEvents[k]
@@ -380,20 +397,43 @@ func (m *verifyModel) matchLiveNode(n *choreo.Node, hasIncoming map[string]bool)
 	}
 }
 
-func (m *verifyModel) matchCommandNode(n *choreo.Node, hasIncoming map[string]bool) (string, bool) {
+func isEntryCommand(n *choreo.Node, liveByID map[string]*choreo.Node) bool {
+	if n == nil || n.Kind != choreo.KindCommand {
+		return false
+	}
+	seen := map[string]bool{n.ID: true}
+	currID := n.ParentID
+	for currID != "" {
+		if seen[currID] {
+			return false
+		}
+		seen[currID] = true
+		parent, ok := liveByID[currID]
+		if !ok {
+			return false
+		}
+		if parent.Kind != choreo.KindExternal &&
+			(parent.Kind != choreo.KindBoundary || parent.BoundaryRole != choreo.BoundaryInboundACL) {
+			return false
+		}
+		currID = parent.ParentID
+	}
+	return true
+}
+
+func (m *verifyModel) matchCommandNode(
+	n *choreo.Node,
+	liveByID map[string]*choreo.Node,
+	hasIncoming map[string]bool,
+) (string, bool) {
 	k := cmdKey(n.BC, n.Name)
-	cmd, ok := m.cmds[k]
-	if !ok {
+	if _, ok := m.cmds[k]; !ok {
 		return "", false
 	}
-	if n.PublicCommand {
-		return k, cmd.Public
+	if isEntryCommand(n, liveByID) {
+		return k, len(m.cmdActors[k]) > 0 || len(m.cmdExternals[k]) > 0
 	}
-	if !cmd.Public {
-		return k, true
-	}
-	// A public command may only execute internally (PublicCommand=false) when
-	// a declared policy dispatches it downstream of a causal parent.
+	// A downstream command is valid only when a declared policy dispatches it under a causal parent.
 	hasParent := n.ParentID != "" || hasIncoming[n.ID]
 	return k, m.dispatchedCmds[k] && hasParent
 }
@@ -531,14 +571,16 @@ func checkMissingDeclared(
 func checkScenarios(ws *Workspace, live *choreo.Snapshot, _ *verifyModel) []Mismatch {
 	var out []Mismatch
 	nodesByTrace := make(map[string][]*choreo.Node)
+	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
+		liveByID[n.ID] = n
 		nodesByTrace[n.TraceID] = append(nodesByTrace[n.TraceID], n)
 	}
 
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
-			out = append(out, checkScenarioFlow(sc, fl, live, nodesByTrace)...)
+			out = append(out, checkScenarioFlow(sc, fl, live, liveByID, nodesByTrace)...)
 		}
 	}
 	return out
@@ -548,6 +590,7 @@ func checkScenarioFlow(
 	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	live *choreo.Snapshot,
+	liveByID map[string]*choreo.Node,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
 	flowKey := sc.FlowKey
@@ -582,11 +625,11 @@ func checkScenarioFlow(
 		}}
 	}
 
-	matchingTraces, actorMM := filterScenarioActorTraces(flowKey, fl, matchingTraces, nodesByTrace)
+	matchingTraces, actorMM := filterScenarioActorTraces(flowKey, fl, matchingTraces, liveByID, nodesByTrace)
 	if actorMM != nil {
 		return []Mismatch{*actorMM}
 	}
-	matchingTraces, extMM := filterScenarioExternalTraces(flowKey, fl, matchingTraces, nodesByTrace)
+	matchingTraces, extMM := filterScenarioExternalTraces(flowKey, fl, matchingTraces, liveByID, nodesByTrace)
 	if extMM != nil {
 		return []Mismatch{*extMM}
 	}
@@ -801,37 +844,48 @@ func traceGroupHasContract(
 	return false
 }
 
-func checkCommandInitiators(cmd *CommandDecl, n *choreo.Node, liveByID map[string]*choreo.Node) *Mismatch {
-	if cmd == nil || (len(cmd.Actors) == 0 && len(cmd.ExternalSources) == 0) {
+func checkCommandInitiators(
+	cmdActors, cmdExternals []string,
+	n *choreo.Node,
+	liveByID map[string]*choreo.Node,
+) *Mismatch {
+	if len(cmdActors) == 0 && len(cmdExternals) == 0 {
 		return nil
 	}
 	liveActors := n.EffectiveActors()
 	liveExternals := effectiveCommandExternals(n, liveByID)
 
-	if len(cmd.Actors) > 0 && (len(liveActors) > 0 || len(cmd.ExternalSources) == 0) {
-		allowed := make(map[string]bool, len(cmd.Actors))
-		allowedNames := make([]string, 0, len(cmd.Actors))
-		for _, a := range cmd.Actors {
-			allowed[a.Name] = true
-			allowedNames = append(allowedNames, a.Name)
-		}
-		if mm := validateInitiatorList("actor-mismatch", "initiating actor", n, liveActors, allowed, allowedNames); mm != nil {
-			return mm
-		}
-	}
-	if len(cmd.ExternalSources) > 0 && (len(liveExternals) > 0 || len(cmd.Actors) == 0) {
-		allowed := make(map[string]bool, len(cmd.ExternalSources))
-		allowedNames := make([]string, 0, len(cmd.ExternalSources))
-		for i := range cmd.ExternalSources {
-			name := cmd.ExternalSources[i].External.Name
-			allowed[name] = true
-			allowedNames = append(allowedNames, name)
-		}
-		if mm := validateInitiatorList("external-mismatch", "initiating external system", n, liveExternals, allowed, allowedNames); mm != nil {
-			return mm
+	if len(cmdActors) > 0 && len(cmdExternals) > 0 && len(liveActors) == 0 && len(liveExternals) == 0 {
+		return &Mismatch{
+			Kind:    "actor-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail: fmt.Sprintf(
+				"entry command %s.%s requires an initiating actor (%s) or external system (%s), but live trace recorded none",
+				n.BC, n.Name, strings.Join(cmdActors, ", "), strings.Join(cmdExternals, ", "),
+			),
 		}
 	}
-	return nil
+	if mm := checkInitiatorGroup("actor-mismatch", "initiating actor", n, cmdActors, liveActors, len(cmdExternals) == 0); mm != nil {
+		return mm
+	}
+	return checkInitiatorGroup("external-mismatch", "initiating external system", n, cmdExternals, liveExternals, len(cmdActors) == 0)
+}
+
+func checkInitiatorGroup(
+	mismatchKind, roleLabel string,
+	n *choreo.Node,
+	declared, live []string,
+	required bool,
+) *Mismatch {
+	if len(declared) == 0 || (len(live) == 0 && !required) {
+		return nil
+	}
+	allowed := make(map[string]bool, len(declared))
+	for _, item := range declared {
+		allowed[item] = true
+	}
+	return validateInitiatorList(mismatchKind, roleLabel, n, live, allowed, declared)
 }
 
 func effectiveCommandExternals(n *choreo.Node, liveByID map[string]*choreo.Node) []string {
@@ -863,7 +917,7 @@ func validateInitiatorList(
 			BC:      n.BC,
 			Element: formatNodeElement(n),
 			Detail: fmt.Sprintf(
-				"public command %s.%s requires an %s (declared: %s), but live trace recorded none",
+				"entry command %s.%s requires an %s (declared: %s), but live trace recorded none",
 				n.BC, n.Name, roleLabel, strings.Join(allowedNames, ", "),
 			),
 		}
@@ -875,7 +929,7 @@ func validateInitiatorList(
 				BC:      n.BC,
 				Element: formatNodeElement(n),
 				Detail: fmt.Sprintf(
-					"public command %s.%s executed under undeclared %s %q (declared: %s)",
+					"entry command %s.%s executed under undeclared %s %q (declared: %s)",
 					n.BC, n.Name, roleLabel, item, strings.Join(allowedNames, ", "),
 				),
 			}
@@ -888,6 +942,7 @@ func filterScenarioActorTraces(
 	flowKey string,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
+	liveByID map[string]*choreo.Node,
 	nodesByTrace map[string][]*choreo.Node,
 ) ([]choreo.Flow, *Mismatch) {
 	if fl.Actor.Name == "" {
@@ -895,7 +950,7 @@ func filterScenarioActorTraces(
 	}
 	var actorTraces []choreo.Flow
 	for i := range matchingTraces {
-		if traceFlowHasActor(&matchingTraces[i], nodesByTrace, fl.Actor.Name) {
+		if traceFlowHasActor(&matchingTraces[i], liveByID, nodesByTrace, fl.Actor.Name) {
 			actorTraces = append(actorTraces, matchingTraces[i])
 		}
 	}
@@ -910,12 +965,17 @@ func filterScenarioActorTraces(
 	return actorTraces, nil
 }
 
-func traceFlowHasActor(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, actor string) bool {
+func traceFlowHasActor(
+	fl *choreo.Flow,
+	liveByID map[string]*choreo.Node,
+	nodesByTrace map[string][]*choreo.Node,
+	actor string,
+) bool {
 	if fl.Actor == actor {
 		return true
 	}
 	for _, n := range nodesByTrace[fl.TraceID] {
-		if n.ID == fl.AnchorNodeID || (n.Kind == choreo.KindCommand && n.PublicCommand) {
+		if n.ID == fl.AnchorNodeID || isEntryCommand(n, liveByID) {
 			for _, a := range n.EffectiveActors() {
 				if a == actor {
 					return true
@@ -930,6 +990,7 @@ func filterScenarioExternalTraces(
 	flowKey string,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
+	liveByID map[string]*choreo.Node,
 	nodesByTrace map[string][]*choreo.Node,
 ) ([]choreo.Flow, *Mismatch) {
 	if fl.External.Name == "" {
@@ -937,7 +998,7 @@ func filterScenarioExternalTraces(
 	}
 	var matched []choreo.Flow
 	for i := range matchingTraces {
-		if traceFlowHasExternal(&matchingTraces[i], nodesByTrace, fl.External.Name) {
+		if traceFlowHasExternal(&matchingTraces[i], liveByID, nodesByTrace, fl.External.Name) {
 			matched = append(matched, matchingTraces[i])
 		}
 	}
@@ -952,12 +1013,17 @@ func filterScenarioExternalTraces(
 	return matched, nil
 }
 
-func traceFlowHasExternal(fl *choreo.Flow, nodesByTrace map[string][]*choreo.Node, extName string) bool {
+func traceFlowHasExternal(
+	fl *choreo.Flow,
+	liveByID map[string]*choreo.Node,
+	nodesByTrace map[string][]*choreo.Node,
+	extName string,
+) bool {
 	if fl.External == extName {
 		return true
 	}
 	for _, n := range nodesByTrace[fl.TraceID] {
-		if n.ID == fl.AnchorNodeID || (n.Kind == choreo.KindCommand && n.PublicCommand) {
+		if n.ID == fl.AnchorNodeID || isEntryCommand(n, liveByID) {
 			for _, ext := range n.EffectiveExternals() {
 				if ext == extName {
 					return true

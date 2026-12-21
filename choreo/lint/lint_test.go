@@ -53,10 +53,13 @@ context ordering {
   event OrderPlaced v2 upcasts v1 {
     aggregate Order
   }
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order"
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1
@@ -195,20 +198,33 @@ context ordering {
 		}
 	})
 
-	t.Run("actor_declarations_references_and_conditional_warning", func(t *testing.T) {
+	t.Run("actor_declarations_merging_scoping_and_hygiene", func(t *testing.T) {
 		t.Parallel()
-		// Clean multi-file workspace with actors across files and valid multi-actor command.
+		// Clean multi-file workspace: repeated actor Customer merged across 2 files in ordering,
+		// plus same actor Customer declared independently in payments with zero collision.
 		clean := parseWorkspace(t, map[string]string{
-			"actors.choreo": "actor Customer\nactor SupportAgent\n",
-			"ordering.choreo": `
+			"ordering_place.choreo": `
 context ordering {
   event OrderPlaced v1
-  event OrderCanceled v1
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     emits OrderPlaced
   }
-  command CancelOrder public by Customer, SupportAgent {
+  actor Customer {
+    dispatches PlaceOrder
+  }
+}
+`,
+			"ordering_cancel.choreo": `
+context ordering {
+  event OrderCanceled v1
+  command CancelOrder {
     emits OrderCanceled
+  }
+  actor Customer {
+    dispatches CancelOrder
+  }
+  actor SupportAgent {
+    dispatches CancelOrder
   }
 }
 scenario "s1" {
@@ -217,53 +233,111 @@ scenario "s1" {
   }
 }
 `,
-		})
-		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
-			t.Fatalf("expected clean actor workspace, got %+v", diags)
-		}
-
-		// Conditional warning only fires once at least one actor exists in workspace.
-		partial := parseWorkspace(t, map[string]string{
-			"partial.choreo": `
-actor Customer
-context ordering {
-  event OrderPlaced v1
-  command PlaceOrder public {
-    emits OrderPlaced
+			"payments.choreo": `
+context payments {
+  event PaymentAuthorized v1
+  command AuthorizePayment {
+    emits PaymentAuthorized
+  }
+  actor Customer {
+    dispatches AuthorizePayment
   }
 }
 `,
 		})
-		if diags := lint.Analyze(partial, lint.Config{}); !hasCode(diags, "CHOREO102") {
-			t.Fatalf("expected CHOREO102 warning on public command without 'by' when actors exist, got %+v", diags)
+		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected clean merged/scoped actor workspace, got %+v", diags)
 		}
 
-		// Unknown actor, duplicate actor, internal command with 'by', and scenario mismatch.
+		// Hygiene: unreachable command, empty actor, unused external -> CHOREO102.
+		hygiene := parseWorkspace(t, map[string]string{
+			"hygiene.choreo": `
+context ordering {
+  event OrderPlaced v1
+  command OrphanCmd {
+    emits OrderPlaced
+  }
+  actor EmptyActor
+  external UnusedExt
+}
+`,
+		})
+		hDiags := lint.Analyze(hygiene, lint.Config{})
+		for _, want := range []string{"unreachable", "dispatches no commands", "never used"} {
+			var found bool
+			for _, d := range hDiags {
+				if d.Code == "CHOREO102" && strings.Contains(d.Message, want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected CHOREO102 containing %q, got %+v", want, hDiags)
+			}
+		}
+
+		// Duplicate dispatch under same (bc, actor) across files -> CHOREO002,
+		// duplicate dispatch under same (bc, external) -> CHOREO002,
+		// missing dispatched command -> CHOREO003,
+		// scenario unknown actor -> CHOREO003,
+		// scenario wrong actor -> CHOREO004.
 		bad := parseWorkspace(t, map[string]string{
-			"bad.choreo": `
-actor Customer
-actor Customer
+			"a.choreo": `
 context ordering {
   event E v1
-  command Pub public by Ghost, Customer, Customer {
+  command Pub {
     emits E
   }
-  command Internal by Customer {
+  command Other {
     emits E
+  }
+  actor Customer {
+    dispatches Pub, MissingCmd
+  }
+  actor OtherActor {
+    dispatches Other
+  }
+  external Hook {
+    dispatches Pub, Pub
   }
 }
-scenario "s" {
-  flow ordering.Pub by MissingActor -> succeeded {
+`,
+			"b.choreo": `
+context ordering {
+  actor Customer {
+    dispatches Pub
+  }
+}
+scenario "unknown-actor" {
+  flow ordering.Pub by Ghost -> succeeded {
+    reaches ordering.E
+  }
+}
+scenario "wrong-actor" {
+  flow ordering.Pub by OtherActor -> succeeded {
     reaches ordering.E
   }
 }
 `,
 		})
 		diags := lint.Analyze(bad, lint.Config{})
-		for _, code := range []string{"CHOREO002", "CHOREO003", "CHOREO004"} {
-			if !hasCode(diags, code) {
-				t.Fatalf("expected %s in actor lint diagnostics, got %+v", code, diags)
+		var dupActor, dupExt, missingCmd, unknownActor, wrongActor bool
+		for _, d := range diags {
+			switch {
+			case d.Code == "CHOREO002" && strings.Contains(d.Message, "for actor \"Customer\""):
+				dupActor = true
+			case d.Code == "CHOREO002" && strings.Contains(d.Message, "for external system \"Hook\""):
+				dupExt = true
+			case d.Code == "CHOREO003" && strings.Contains(d.Message, "MissingCmd"):
+				missingCmd = true
+			case d.Code == "CHOREO003" && strings.Contains(d.Message, "unknown actor \"Ghost\""):
+				unknownActor = true
+			case d.Code == "CHOREO004" && strings.Contains(d.Message, "does not dispatch \"Pub\""):
+				wrongActor = true
 			}
+		}
+		if !dupActor || !dupExt || !missingCmd || !unknownActor || !wrongActor {
+			t.Fatalf("missing expected diags (dupActor=%t dupExt=%t missingCmd=%t unknownActor=%t wrongActor=%t): %+v",
+				dupActor, dupExt, missingCmd, unknownActor, wrongActor, diags)
 		}
 	})
 
@@ -274,8 +348,11 @@ context ordering {
   projection order_summaries
   contract ordering.integration.order_placed.v1
   event OrderPlaced v1
-  command PlaceOrder public {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     projects order_summaries
@@ -299,8 +376,11 @@ context payments {
 			"ordering.choreo": `
 context ordering {
   event OrderPlaced v1
-  command PlaceOrder public {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   projection LeakyProj {
     on OrderPlaced {
@@ -335,8 +415,11 @@ context ordering {
 			"cycle.choreo": `
 context ordering {
   event E1 v1
-  command C1 public {
+  command C1 {
     emits E1
+  }
+  actor Customer {
+    dispatches C1
   }
   policy LoopPolicy {
     on E1 {
@@ -358,8 +441,11 @@ context ordering {
   event E1 v1
   event E2 v1
   event E3 v1
-  command StartCmd public {
+  command StartCmd {
     emits E1
+  }
+  actor Customer {
+    dispatches StartCmd
   }
   command MidCmd {
     emits E2
@@ -403,9 +489,12 @@ context ordering {
       deleted_at: timestamp @nullable
     }
   }
-  command PlaceOrder public {
+  command PlaceOrder {
     aggregate Order
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `,
@@ -444,8 +533,11 @@ context ordering {
 context expenses {
   contract expenses.integration.expense_approved.v1
   event ExpenseApproved v1 frozen
-  command ApproveExpense public {
+  command ApproveExpense {
     emits ExpenseApproved
+  }
+  actor Employee {
+    dispatches ApproveExpense
   }
   on ExpenseApproved {
     publishes expenses.integration.expense_approved.v1
@@ -471,8 +563,11 @@ context expenses {
   contract expenses.integration.expense_approved.v1 deprecated
   contract expenses.integration.expense_approved.v2
   event ExpenseApproved v1 frozen
-  command ApproveExpense public {
+  command ApproveExpense {
     emits ExpenseApproved
+  }
+  actor Employee {
+    dispatches ApproveExpense
   }
   on ExpenseApproved {
     publishes expenses.integration.expense_approved.v2
@@ -500,8 +595,11 @@ context reimbursement {
 context expenses {
   contract expenses.integration.expense_approved.v2
   event ExpenseApproved v1 frozen
-  command ApproveExpense public {
+  command ApproveExpense {
     emits ExpenseApproved
+  }
+  actor Employee {
+    dispatches ApproveExpense
   }
   on ExpenseApproved {
     publishes expenses.integration.expense_approved.v2
@@ -531,27 +629,32 @@ context reimbursement {
 	t.Run("external_systems_rules_hygiene_and_shared_cycle_safety", func(t *testing.T) {
 		t.Parallel()
 
-		// Clean external system usage across outbound call + inbound webhook (shared Stripe across flows stays cycle-free).
+		// Clean external system usage across outbound call + inbound webhook + outbound-only bare external.
 		clean := parseWorkspace(t, map[string]string{
 			"specs.choreo": `
-actor Customer
-external Stripe
-
 context payments {
   aggregate Payment
   event ChargeRequested v1
   event PaymentCaptured v1
-  command RequestCharge public by Customer {
+  command RequestCharge {
     aggregate Payment
     emits ChargeRequested
   }
-  command HandleStripeWebhook public from Stripe via "Stripe Webhook ACL" {
+  command HandleStripeWebhook {
     aggregate Payment
     emits PaymentCaptured
   }
+  actor Customer {
+    dispatches RequestCharge
+  }
+  external Stripe {
+    dispatches HandleStripeWebhook via "Stripe Webhook ACL"
+  }
+  external BankGateway
   policy ChargePolicy {
     on ChargeRequested {
       calls Stripe via "Stripe Charge ACL"
+      calls BankGateway
     }
   }
 }
@@ -560,6 +663,7 @@ scenario "card-flow" {
   flow payments.RequestCharge by Customer -> succeeded {
     reaches payments.ChargeRequested
     calls Stripe
+    calls BankGateway
   }
   flow payments.HandleStripeWebhook from Stripe -> succeeded {
     reaches payments.PaymentCaptured
@@ -571,29 +675,28 @@ scenario "card-flow" {
 			t.Fatalf("expected 0 diagnostics for clean external system flows, got %+v", diags)
 		}
 
-		// Violations: duplicate external, unknown external, direct command -> external, internal command 'from', unused external.
+		// Violations: duplicate dispatch, unknown external in policy calls & scenario from, direct command -> external, unused external.
 		bad := parseWorkspace(t, map[string]string{
 			"bad.choreo": `
-external Stripe
-external Stripe
-external UnusedGateway
-
 context payments {
   aggregate Payment
   event ChargeRequested v1
-  command RequestCharge public {
+  command RequestCharge {
     aggregate Payment
     calls Stripe
     emits ChargeRequested
   }
-  command InternalHook from UnknownGateway {
+  command Hook {
     aggregate Payment
     emits ChargeRequested
   }
+  external Stripe {
+    dispatches Hook, Hook
+  }
+  external UnusedGateway
   policy ChargePolicy {
     on ChargeRequested {
       calls MissingExt
-      dispatches InternalHook
     }
   }
 }
@@ -611,14 +714,18 @@ scenario "bad-sc" {
 				t.Fatalf("expected diagnostic code %s for invalid external usages, got %+v", want, diags)
 			}
 		}
-		var sawDirectCmdCall bool
+		var sawDirectCmdCall, sawWrongPolicyExt bool
 		for i := range diags {
 			if diags[i].Code == "CHOREO004" && strings.Contains(diags[i].Message, "cannot call external system") {
 				sawDirectCmdCall = true
 			}
+			if diags[i].Code == "CHOREO003" && strings.Contains(diags[i].Message, "MissingExt") {
+				sawWrongPolicyExt = true
+			}
 		}
-		if !sawDirectCmdCall {
-			t.Fatalf("expected CHOREO004 disallowing direct command->external calls, got %+v", diags)
+		if !sawDirectCmdCall || !sawWrongPolicyExt {
+			t.Fatalf("expected CHOREO004 direct call (%t) and CHOREO003 policy external (%t), got %+v",
+				sawDirectCmdCall, sawWrongPolicyExt, diags)
 		}
 	})
 
@@ -642,8 +749,11 @@ context accounts {
       api_token: string @encrypt(rotatable)
     }
   }
-  command CreateAccount public {
+  command CreateAccount {
     emits AccountCreated
+  }
+  actor Admin {
+    dispatches CreateAccount
   }
   on AccountCreated {
     publishes accounts.integration.secret_rotated.v1
@@ -679,7 +789,7 @@ context accounts {
       enc_target: string @encrypt(erasable, by: enc_key)
     }
   }
-  command CreateAccount public {
+  command CreateAccount {
     emits AccountCreated, OtherEv
   }
   on AccountCreated {
@@ -719,7 +829,7 @@ context accounts {
       email: string @encrypt(erasable)
     }
   }
-  command CreateAccount public {
+  command CreateAccount {
     emits AccountCreated
   }
   on AccountCreated {
@@ -868,19 +978,19 @@ func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
 			name:     "internal command succeeded errors",
 			flowLine: `flow loans.CloseLoan -> succeeded { reaches loans.LoanClosed }`,
 			wantCode: "CHOREO004",
-			wantSub:  "public command",
+			wantSub:  "policy-only",
 		},
 		{
 			name:     "internal command rejected errors",
 			flowLine: `flow loans.CloseLoan -> rejected`,
 			wantCode: "CHOREO004",
-			wantSub:  "public command",
+			wantSub:  "policy-only",
 		},
 		{
 			name:     "internal command with actor still errors",
 			flowLine: `flow loans.CloseLoan by Clerk -> succeeded { reaches loans.LoanClosed }`,
 			wantCode: "CHOREO004",
-			wantSub:  "public command",
+			wantSub:  "does not dispatch",
 		},
 		{
 			name:     "unknown command in valid context reports CHOREO003",
@@ -904,20 +1014,29 @@ func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
 
 			ws := parseWorkspace(t, map[string]string{
 				"internal_flow.choreo": `
-actor Clerk
-external Webhook
 context loans {
   contract loans.integration.opened.v1
   event LoanCreated v1
   event LoanClosed v1
-  command OpenLoan public by Clerk {
+  command OpenLoan {
     emits LoanCreated
   }
-  command HandleWebhook public from Webhook {
+  command HandleWebhook {
     emits LoanCreated
   }
   command CloseLoan {
     emits LoanClosed
+  }
+  actor Clerk {
+    dispatches OpenLoan
+  }
+  external Webhook {
+    dispatches HandleWebhook
+  }
+  policy ClosePolicy {
+    on LoanCreated {
+      dispatches CloseLoan
+    }
   }
 }
 scenario "root-check" {
@@ -954,7 +1073,7 @@ context treasury {
     on ExpenseSubmitted
   }
   event ExpenseSubmitted v1
-  command SubmitExpense public {
+  command SubmitExpense {
     emits ExpenseSubmitted
   }
   on ExpenseSubmitted {
@@ -988,7 +1107,7 @@ context treasury {
     on ExpenseSubmitted
   }
   event ExpenseSubmitted v1
-  command SubmitExpense public {
+  command SubmitExpense {
     emits ExpenseSubmitted
   }
   on ExpenseSubmitted {
@@ -1025,8 +1144,11 @@ context treasury {
   }
   event ExpenseSubmitted v1
   event ExpenseApproved v1
-  command SubmitExpense public {
+  command SubmitExpense {
     emits ExpenseSubmitted, ExpenseApproved
+  }
+  actor Employee {
+    dispatches SubmitExpense
   }
   on ExpenseSubmitted {
     projects ExpenseBoard
@@ -1052,7 +1174,7 @@ context treasury {
 `,
 			"rx.choreo": `
 context treasury {
-  command SubmitExpense public {
+  command SubmitExpense {
     emits ExpenseSubmitted
   }
   on ExpenseSubmitted {

@@ -908,7 +908,7 @@
           </div>
         </div>
         <p id="flow-subtitle" class="flow-subtitle">
-          Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.
+          Collapsed by unique <strong>entry command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.
         </p>
       </div>
       <div id="flowList" class="flow-list"></div>
@@ -924,7 +924,7 @@
       <div class="card">
         <h2 id="inspector-title">Inspector</h2>
         <p class="empty-hint">
-          Select a public intention flow on the left, or click any sticky note, actor, ACL, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
+          Select an entry intention flow on the left, or click any sticky note, actor, ACL, or integration envelope to inspect metadata, contract mappings, and causal neighbors.
         </p>
       </div>
     </aside>
@@ -1157,7 +1157,7 @@
     flowModeBtn.style.display = "";
     touchedBtn.style.display = "none";
     flowSubtitle.innerHTML = flowGrouping === "unique"
-      ? 'Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
+      ? 'Collapsed by unique <strong>entry command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
       : 'Showing each individual test trace separately across scenario runs.';
     inspectorTitle.textContent = "Inspector";
   }
@@ -3558,7 +3558,7 @@
     e.currentTarget.classList.toggle("is-active", flowGrouping === "unique");
     e.currentTarget.textContent = "Flows: " + (flowGrouping === "unique" ? "Unique" : "Per Test");
     document.getElementById("flow-subtitle").innerHTML = flowGrouping === "unique"
-      ? 'Collapsed by unique <strong>public command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
+      ? 'Collapsed by unique <strong>entry command</strong> root. Switch to <em>Per Test</em> to inspect individual scenario runs.'
       : 'Showing each individual test trace separately across scenario runs.';
     selectedFlowTraceId = "ALL";
     renderFlowBrowser();
@@ -3636,7 +3636,7 @@
       rawNodes.forEach((n) => {
         if (n && typeof n.bc === "string" && n.bc.trim() !== "") bcs.add(n.bc.trim());
       });
-      const subText = rawFlows.length + " public intention flows \u00b7 " + bcs.size + " bounded contexts";
+      const subText = rawFlows.length + " entry intention flows \u00b7 " + bcs.size + " bounded contexts";
       subEl.textContent = subText;
       if (titleEl) titleEl.setAttribute("title", subText);
     }

@@ -468,17 +468,17 @@ func walkForestNode(
 	cfg *compileConfig,
 ) walkedNode {
 	raw := fn.raw
-	isPublic := raw.PublicCommand || (!hasDomainAncestor && raw.Kind == KindCommand)
+	isEntryCmd := !hasDomainAncestor && raw.Kind == KindCommand
 
-	// Ingress Boundary Invariance: public commands anchored directly or via an inbound
+	// Ingress Boundary Invariance: entry commands anchored directly or via an inbound
 	// boundary keep canonical IDs rooted cleanly while retaining visual parentId links.
 	effectiveBase := keyBaseParent
-	if !hasDomainAncestor && raw.Kind == KindCommand && isPublic {
+	if isEntryCmd {
 		effectiveBase = ""
 	}
 
 	finalID := allocateCanonicalID(raw, effectiveBase, usedIDs)
-	node := materializeNode(raw, finalID, actualParentID, traceAlias, isPublic, cfg)
+	node := materializeNode(raw, finalID, actualParentID, traceAlias, cfg)
 
 	nextHasDomain := hasDomainAncestor || isDomainStepKind(raw.Kind)
 
@@ -516,32 +516,30 @@ func materializeNode(
 	id string,
 	parentID string,
 	traceAlias string,
-	isPublic bool,
 	cfg *compileConfig,
 ) Node {
 	return Node{
-		Metadata:      scrubMetadata(raw.Metadata, cfg.scrubKeys),
-		ID:            id,
-		ParentID:      parentID,
-		TraceID:       traceAlias,
-		FlowKey:       raw.FlowKey,
-		Actor:         strings.TrimSpace(raw.Actor),
-		External:      strings.TrimSpace(raw.External),
-		BC:            raw.BC,
-		Kind:          raw.Kind,
-		Name:          raw.Name,
-		Timestamp:     resolveCanonicalTimestamp(raw.Timestamp, cfg),
-		Contract:      raw.Contract,
-		Mapping:       raw.Mapping,
-		BoundaryRole:  raw.BoundaryRole,
-		ReadModel:     raw.ReadModel,
-		Operation:     raw.Operation,
-		Delivery:      raw.Delivery,
-		Outcome:       resolveNodeOutcome(raw),
-		Error:         raw.Error,
-		Actors:        NormalizeActors(raw.Actors...),
-		Externals:     NormalizeExternals(raw.Externals...),
-		PublicCommand: isPublic,
+		Metadata:     scrubMetadata(raw.Metadata, cfg.scrubKeys),
+		ID:           id,
+		ParentID:     parentID,
+		TraceID:      traceAlias,
+		FlowKey:      raw.FlowKey,
+		Actor:        strings.TrimSpace(raw.Actor),
+		External:     strings.TrimSpace(raw.External),
+		BC:           raw.BC,
+		Kind:         raw.Kind,
+		Name:         raw.Name,
+		Timestamp:    resolveCanonicalTimestamp(raw.Timestamp, cfg),
+		Contract:     raw.Contract,
+		Mapping:      raw.Mapping,
+		BoundaryRole: raw.BoundaryRole,
+		ReadModel:    raw.ReadModel,
+		Operation:    raw.Operation,
+		Delivery:     raw.Delivery,
+		Outcome:      resolveNodeOutcome(raw),
+		Error:        raw.Error,
+		Actors:       NormalizeActors(raw.Actors...),
+		Externals:    NormalizeExternals(raw.Externals...),
 	}
 }
 
@@ -623,7 +621,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 
 	queue := make([]*walkedNode, 0, len(roots))
 	for i := range roots {
-		if roots[i].node.Kind == KindCommand && roots[i].node.PublicCommand {
+		if roots[i].node.Kind == KindCommand {
 			return &roots[i].node
 		}
 		if roots[i].node.Kind == KindBoundary || roots[i].node.Kind == KindExternal {
@@ -636,7 +634,7 @@ func chooseFlowAnchor(roots []walkedNode) *Node {
 		queue = queue[1:]
 		for i := range curr.children {
 			child := &curr.children[i]
-			if child.node.Kind == KindCommand && child.node.PublicCommand {
+			if child.node.Kind == KindCommand {
 				return &child.node
 			}
 			if child.node.Kind == KindBoundary || child.node.Kind == KindExternal {
@@ -657,7 +655,7 @@ func findPreDomainRejection(roots []walkedNode) *Node {
 		curr := queue[0]
 		queue = queue[1:]
 		if curr.node.Outcome == OutcomeRejected &&
-			(curr.node.Kind == KindBoundary || curr.node.Kind == KindExternal || curr.node.PublicCommand) {
+			(curr.node.Kind == KindBoundary || curr.node.Kind == KindExternal || curr.node.Kind == KindCommand) {
 			return &curr.node
 		}
 		if curr.node.Kind == KindBoundary || curr.node.Kind == KindExternal {

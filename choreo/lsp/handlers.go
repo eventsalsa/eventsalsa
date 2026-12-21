@@ -383,9 +383,9 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 	case hasLineKeyword(prefix, "aggregate"):
 		return completeAggregates(ws, curCtx)
 	case hasLineKeyword(prefix, "by"):
-		return completeActors(ws)
+		return completeActors(ws, completionContext(prefix, curCtx))
 	case hasLineKeyword(prefix, "from"), hasLineKeyword(prefix, "calls"):
-		return completeExternals(ws)
+		return completeExternals(ws, completionContext(prefix, curCtx))
 	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "), hasLineKeyword(prefix, "reaches"):
 		return completeEvents(ws, curCtx, inScenario || hasLineKeyword(prefix, "reaches"))
 	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "flow "):
@@ -646,24 +646,53 @@ func completePolicies(ws *spec.Workspace, curCtx string) []CompletionItem {
 	return items
 }
 
-func completeActors(ws *spec.Workspace) []CompletionItem {
+func completionContext(prefix, curCtx string) string {
+	if curCtx != "" {
+		return curCtx
+	}
+	if idx := strings.Index(prefix, "flow "); idx >= 0 {
+		rest := strings.TrimSpace(prefix[idx+len("flow "):])
+		if dot := strings.IndexByte(rest, '.'); dot > 0 {
+			return rest[:dot]
+		}
+	}
+	return ""
+}
+
+func completeActors(ws *spec.Workspace, curCtx string) []CompletionItem {
 	if ws == nil {
 		return nil
 	}
-	names := make([]string, len(ws.Actors))
-	for i, act := range ws.Actors {
-		names[i] = act.Name
+	var names []string
+	if curCtx != "" && ws.Contexts[curCtx] != nil {
+		for _, act := range ws.Contexts[curCtx].Actors {
+			names = append(names, act.Name)
+		}
+		return completeUniqueNamed(names, "actor ("+curCtx+")", compKindClass)
+	}
+	for _, bc := range sortedContextKeys(ws) {
+		for _, act := range ws.Contexts[bc].Actors {
+			names = append(names, act.Name)
+		}
 	}
 	return completeUniqueNamed(names, "actor", compKindClass)
 }
 
-func completeExternals(ws *spec.Workspace) []CompletionItem {
+func completeExternals(ws *spec.Workspace, curCtx string) []CompletionItem {
 	if ws == nil {
 		return nil
 	}
-	names := make([]string, len(ws.Externals))
-	for i, ext := range ws.Externals {
-		names[i] = ext.Name
+	var names []string
+	if curCtx != "" && ws.Contexts[curCtx] != nil {
+		for _, ext := range ws.Contexts[curCtx].Externals {
+			names = append(names, ext.Name)
+		}
+		return completeUniqueNamed(names, "external ("+curCtx+")", compKindInterface)
+	}
+	for _, bc := range sortedContextKeys(ws) {
+		for _, ext := range ws.Contexts[bc].Externals {
+			names = append(names, ext.Name)
+		}
 	}
 	return completeUniqueNamed(names, "external", compKindInterface)
 }
@@ -707,10 +736,10 @@ func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
 		"actor", "external", "context", "aggregate", "projection",
 		"contract", "event", "command", "on", "policy", "scenario", "flow",
-		"public", "by", "from", "calls", "frozen", "deprecated", "upcasts", "snapshot", "every",
+		"by", "from", "calls", "frozen", "deprecated", "upcasts", "snapshot", "every",
 		"partition", "table", "delivery", "inline", "async",
 		"operation", "name", "rejects", "emits", "projects", "publishes",
-		"triggers", "dispatches", "via", "reaches", "succeeded", "rejected", "fields",
+		"triggers", "dispatches", "via", "reaches", "succeeded", "noop", "rejected", "fields",
 	}
 	items := make([]CompletionItem, len(keywords))
 	for i, kw := range keywords {

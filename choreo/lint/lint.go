@@ -50,54 +50,58 @@ func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 }
 
 type wsIndex struct {
-	actors        map[string]*spec.ActorDecl
-	externals     map[string]*spec.ExternalDecl
-	usedExternals map[string]bool
-	aggs          map[string]map[string]*spec.AggregateDecl
-	projs         map[string]map[string]*spec.ProjectionDecl
-	cmds          map[string]map[string]*spec.CommandDecl
-	events        map[string]map[string][]*spec.EventDecl
-	eventVer      map[string]map[string]*spec.EventDecl
-	policies      map[string]map[string]*spec.PolicyDecl
-	contracts     map[string]*spec.ContractDecl
-	allEvents     map[string][]string
-	allCmds       map[string][]string
-	allProjs      map[string][]string
-	allPols       map[string][]string
-	published     map[string]bool
-	dispatched    map[string]bool
+	actors                map[string]map[string]*spec.ActorDecl
+	externals             map[string]map[string]*spec.ExternalDecl
+	actorDispatchesCmd    map[string]map[string]map[string]bool
+	externalDispatchesCmd map[string]map[string]map[string]bool
+	actorDispatched       map[string]bool
+	externalDispatched    map[string]bool
+	actorHasDispatches    map[string]bool
+	externalHasDispatches map[string]bool
+	usedExternals         map[string]bool
+	allExternals          map[string][]string
+	aggs                  map[string]map[string]*spec.AggregateDecl
+	projs                 map[string]map[string]*spec.ProjectionDecl
+	cmds                  map[string]map[string]*spec.CommandDecl
+	events                map[string]map[string][]*spec.EventDecl
+	eventVer              map[string]map[string]*spec.EventDecl
+	policies              map[string]map[string]*spec.PolicyDecl
+	contracts             map[string]*spec.ContractDecl
+	allEvents             map[string][]string
+	allCmds               map[string][]string
+	allProjs              map[string][]string
+	allPols               map[string][]string
+	published             map[string]bool
+	dispatched            map[string]bool
 }
 
 func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 	idx := &wsIndex{
-		actors:        make(map[string]*spec.ActorDecl, len(ws.Actors)),
-		externals:     make(map[string]*spec.ExternalDecl, len(ws.Externals)),
-		usedExternals: make(map[string]bool, len(ws.Externals)),
-		aggs:          make(map[string]map[string]*spec.AggregateDecl),
-		projs:         make(map[string]map[string]*spec.ProjectionDecl),
-		cmds:          make(map[string]map[string]*spec.CommandDecl),
-		events:        make(map[string]map[string][]*spec.EventDecl),
-		eventVer:      make(map[string]map[string]*spec.EventDecl),
-		policies:      make(map[string]map[string]*spec.PolicyDecl),
-		contracts:     make(map[string]*spec.ContractDecl),
-		allEvents:     make(map[string][]string),
-		allCmds:       make(map[string][]string),
-		allProjs:      make(map[string][]string),
-		allPols:       make(map[string][]string),
-		published:     make(map[string]bool),
-		dispatched:    make(map[string]bool),
+		actors:                make(map[string]map[string]*spec.ActorDecl),
+		externals:             make(map[string]map[string]*spec.ExternalDecl),
+		actorDispatchesCmd:    make(map[string]map[string]map[string]bool),
+		externalDispatchesCmd: make(map[string]map[string]map[string]bool),
+		actorDispatched:       make(map[string]bool),
+		externalDispatched:    make(map[string]bool),
+		actorHasDispatches:    make(map[string]bool),
+		externalHasDispatches: make(map[string]bool),
+		usedExternals:         make(map[string]bool),
+		allExternals:          make(map[string][]string),
+		aggs:                  make(map[string]map[string]*spec.AggregateDecl),
+		projs:                 make(map[string]map[string]*spec.ProjectionDecl),
+		cmds:                  make(map[string]map[string]*spec.CommandDecl),
+		events:                make(map[string]map[string][]*spec.EventDecl),
+		eventVer:              make(map[string]map[string]*spec.EventDecl),
+		policies:              make(map[string]map[string]*spec.PolicyDecl),
+		contracts:             make(map[string]*spec.ContractDecl),
+		allEvents:             make(map[string][]string),
+		allCmds:               make(map[string][]string),
+		allProjs:              make(map[string][]string),
+		allPols:               make(map[string][]string),
+		published:             make(map[string]bool),
+		dispatched:            make(map[string]bool),
 	}
 
-	for _, act := range ws.Actors {
-		if _, exists := idx.actors[act.Name]; !exists {
-			idx.actors[act.Name] = act
-		}
-	}
-	for _, ext := range ws.Externals {
-		if _, exists := idx.externals[ext.Name]; !exists {
-			idx.externals[ext.Name] = ext
-		}
-	}
 	for bc, mc := range ws.Contexts {
 		indexMergedContext(idx, bc, mc)
 	}
@@ -105,6 +109,10 @@ func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 }
 
 func indexMergedContext(idx *wsIndex, bc string, mc *spec.MergedContext) {
+	idx.actors[bc] = make(map[string]*spec.ActorDecl)
+	idx.externals[bc] = make(map[string]*spec.ExternalDecl)
+	idx.actorDispatchesCmd[bc] = make(map[string]map[string]bool)
+	idx.externalDispatchesCmd[bc] = make(map[string]map[string]bool)
 	idx.aggs[bc] = make(map[string]*spec.AggregateDecl)
 	idx.projs[bc] = make(map[string]*spec.ProjectionDecl)
 	idx.cmds[bc] = make(map[string]*spec.CommandDecl)
@@ -112,6 +120,7 @@ func indexMergedContext(idx *wsIndex, bc string, mc *spec.MergedContext) {
 	idx.eventVer[bc] = make(map[string]*spec.EventDecl)
 	idx.policies[bc] = make(map[string]*spec.PolicyDecl)
 
+	indexContextTriggers(idx, bc, mc)
 	for _, agg := range mc.Aggregates {
 		idx.aggs[bc][agg.Name] = agg
 	}
@@ -130,11 +139,43 @@ func indexMergedContext(idx *wsIndex, bc string, mc *spec.MergedContext) {
 	for _, cmd := range mc.Commands {
 		idx.cmds[bc][cmd.Name] = cmd
 		idx.allCmds[cmd.Name] = append(idx.allCmds[cmd.Name], bc)
-		for i := range cmd.ExternalSources {
-			idx.usedExternals[cmd.ExternalSources[i].External.Name] = true
-		}
 	}
 	indexPoliciesAndReactions(idx, bc, mc)
+}
+
+func indexContextTriggers(idx *wsIndex, bc string, mc *spec.MergedContext) {
+	for _, act := range mc.Actors {
+		if _, exists := idx.actors[bc][act.Name]; !exists {
+			idx.actors[bc][act.Name] = act
+		}
+		if idx.actorDispatchesCmd[bc][act.Name] == nil {
+			idx.actorDispatchesCmd[bc][act.Name] = make(map[string]bool)
+		}
+		if len(act.Dispatches) > 0 {
+			idx.actorHasDispatches[bc+"."+act.Name] = true
+		}
+		for _, d := range act.Dispatches {
+			idx.actorDispatchesCmd[bc][act.Name][d.Name] = true
+			idx.actorDispatched[bc+"."+d.Name] = true
+		}
+	}
+	for _, ext := range mc.Externals {
+		if _, exists := idx.externals[bc][ext.Name]; !exists {
+			idx.externals[bc][ext.Name] = ext
+			idx.allExternals[ext.Name] = append(idx.allExternals[ext.Name], bc)
+		}
+		if idx.externalDispatchesCmd[bc][ext.Name] == nil {
+			idx.externalDispatchesCmd[bc][ext.Name] = make(map[string]bool)
+		}
+		if len(ext.Dispatches) > 0 {
+			idx.externalHasDispatches[bc+"."+ext.Name] = true
+		}
+		for i := range ext.Dispatches {
+			cmdName := ext.Dispatches[i].Command.Name
+			idx.externalDispatchesCmd[bc][ext.Name][cmdName] = true
+			idx.externalDispatched[bc+"."+cmdName] = true
+		}
+	}
 }
 
 func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) {
@@ -142,14 +183,14 @@ func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) 
 		idx.policies[bc][pol.Name] = pol
 		idx.allPols[pol.Name] = append(idx.allPols[pol.Name], bc)
 		for i := range pol.Calls {
-			idx.usedExternals[pol.Calls[i].External.Name] = true
+			idx.usedExternals[bc+"."+pol.Calls[i].External.Name] = true
 		}
 		for _, d := range pol.Dispatches {
 			idx.dispatched[bc+"."+d.Name] = true
 		}
 		for i := range pol.EventRules {
 			for j := range pol.EventRules[i].Calls {
-				idx.usedExternals[pol.EventRules[i].Calls[j].External.Name] = true
+				idx.usedExternals[bc+"."+pol.EventRules[i].Calls[j].External.Name] = true
 			}
 			for _, d := range pol.EventRules[i].Dispatches {
 				idx.dispatched[bc+"."+d.Name] = true
@@ -157,7 +198,7 @@ func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) 
 		}
 		for i := range pol.ContractRules {
 			for j := range pol.ContractRules[i].Calls {
-				idx.usedExternals[pol.ContractRules[i].Calls[j].External.Name] = true
+				idx.usedExternals[bc+"."+pol.ContractRules[i].Calls[j].External.Name] = true
 			}
 			for _, d := range pol.ContractRules[i].Dispatches {
 				idx.dispatched[bc+"."+d.Name] = true
@@ -188,20 +229,6 @@ func (a *analyzer) addDiag(code string, sev spec.Severity, sp spec.Span, format 
 }
 
 func (a *analyzer) checkDuplicates() {
-	seenActors := make(map[string]bool, len(a.ws.Actors))
-	for _, act := range a.ws.Actors {
-		if seenActors[act.Name] {
-			a.addDiag("CHOREO002", spec.SeverityError, act.NameSpan, "duplicate actor %q", act.Name)
-		}
-		seenActors[act.Name] = true
-	}
-	seenExternals := make(map[string]bool, len(a.ws.Externals))
-	for _, ext := range a.ws.Externals {
-		if seenExternals[ext.Name] {
-			a.addDiag("CHOREO002", spec.SeverityError, ext.NameSpan, "duplicate external system %q", ext.Name)
-		}
-		seenExternals[ext.Name] = true
-	}
 	seenContracts := make(map[string]bool)
 	for _, mc := range a.ws.Contexts {
 		a.checkContextDuplicates(mc, seenContracts)
@@ -216,6 +243,7 @@ func (a *analyzer) checkDuplicates() {
 }
 
 func (a *analyzer) checkContextDuplicates(mc *spec.MergedContext, seenContracts map[string]bool) {
+	a.checkTriggerDispatchDuplicates(mc)
 	seenAgg := make(map[string]bool)
 	for _, agg := range mc.Aggregates {
 		if seenAgg[agg.Name] {
@@ -239,23 +267,6 @@ func (a *analyzer) checkContextDuplicates(mc *spec.MergedContext, seenContracts 
 				"duplicate command %q in context %q", cmd.Name, mc.Name)
 		}
 		seenCmd[cmd.Name] = true
-		seenCmdActors := make(map[string]bool, len(cmd.Actors))
-		for _, actRef := range cmd.Actors {
-			if seenCmdActors[actRef.Name] {
-				a.addDiag("CHOREO002", spec.SeverityError, actRef.Span,
-					"duplicate actor %q on command %q", actRef.Name, cmd.Name)
-			}
-			seenCmdActors[actRef.Name] = true
-		}
-		seenCmdExts := make(map[string]bool, len(cmd.ExternalSources))
-		for i := range cmd.ExternalSources {
-			extRef := &cmd.ExternalSources[i].External
-			if seenCmdExts[extRef.Name] {
-				a.addDiag("CHOREO002", spec.SeverityError, extRef.Span,
-					"duplicate external source %q on command %q", extRef.Name, cmd.Name)
-			}
-			seenCmdExts[extRef.Name] = true
-		}
 	}
 	seenEv := make(map[string]bool)
 	for _, ev := range mc.Events {
@@ -275,6 +286,40 @@ func (a *analyzer) checkContextDuplicates(mc *spec.MergedContext, seenContracts 
 		seenPol[pol.Name] = true
 	}
 	a.checkContractDuplicates(mc, seenContracts)
+}
+
+func (a *analyzer) checkTriggerDispatchDuplicates(mc *spec.MergedContext) {
+	seenActorDispatches := make(map[string]map[string]bool)
+	for _, act := range mc.Actors {
+		seen := seenActorDispatches[act.Name]
+		if seen == nil {
+			seen = make(map[string]bool)
+			seenActorDispatches[act.Name] = seen
+		}
+		for _, d := range act.Dispatches {
+			if seen[d.Name] {
+				a.addDiag("CHOREO002", spec.SeverityError, d.Span,
+					"duplicate dispatch %q for actor %q in context %q", d.Name, act.Name, mc.Name)
+			}
+			seen[d.Name] = true
+		}
+	}
+	seenExtDispatches := make(map[string]map[string]bool)
+	for _, ext := range mc.Externals {
+		seen := seenExtDispatches[ext.Name]
+		if seen == nil {
+			seen = make(map[string]bool)
+			seenExtDispatches[ext.Name] = seen
+		}
+		for i := range ext.Dispatches {
+			d := &ext.Dispatches[i].Command
+			if seen[d.Name] {
+				a.addDiag("CHOREO002", spec.SeverityError, d.Span,
+					"duplicate dispatch %q for external system %q in context %q", d.Name, ext.Name, mc.Name)
+			}
+			seen[d.Name] = true
+		}
+	}
 }
 
 func (a *analyzer) checkContractDuplicates(mc *spec.MergedContext, seenContracts map[string]bool) {
@@ -310,6 +355,22 @@ func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
 	}
 	for _, cmd := range mc.Commands {
 		a.checkCommandRefs(bc, cmd)
+	}
+	for _, act := range mc.Actors {
+		for i := range act.Dispatches {
+			d := &act.Dispatches[i]
+			if a.idx.cmds[bc][d.Name] == nil {
+				a.reportMissingOrCrossBC("command", bc, d, a.idx.allCmds[d.Name])
+			}
+		}
+	}
+	for _, ext := range mc.Externals {
+		for i := range ext.Dispatches {
+			d := &ext.Dispatches[i].Command
+			if a.idx.cmds[bc][d.Name] == nil {
+				a.reportMissingOrCrossBC("command", bc, d, a.idx.allCmds[d.Name])
+			}
+		}
 	}
 	for _, rx := range mc.Reactions {
 		a.checkReactionRefs(bc, rx)
@@ -380,27 +441,6 @@ func (a *analyzer) checkCommandRefs(bc string, cmd *spec.CommandDecl) {
 		a.addDiag("CHOREO003", spec.SeverityError, cmd.Aggregate.Span,
 			"unknown aggregate %q on command %q in context %q", cmd.Aggregate.Name, cmd.Name, bc)
 	}
-	if !cmd.Public && len(cmd.Actors) > 0 {
-		a.addDiag("CHOREO004", spec.SeverityError, cmd.Actors[0].Span,
-			"internal command %q in context %q cannot declare actors (only public commands accept 'by ...')", cmd.Name, bc)
-	}
-	if !cmd.Public && len(cmd.ExternalSources) > 0 {
-		a.addDiag("CHOREO004", spec.SeverityError, cmd.ExternalSources[0].Span,
-			"internal command %q in context %q cannot declare external sources (only public commands accept 'from ...')", cmd.Name, bc)
-	}
-	for _, actRef := range cmd.Actors {
-		if a.idx.actors[actRef.Name] == nil {
-			a.addDiag("CHOREO003", spec.SeverityError, actRef.Span,
-				"unknown actor %q on command %q (declare 'actor %s' at top level)", actRef.Name, cmd.Name, actRef.Name)
-		}
-	}
-	for i := range cmd.ExternalSources {
-		extRef := &cmd.ExternalSources[i].External
-		if a.idx.externals[extRef.Name] == nil {
-			a.addDiag("CHOREO003", spec.SeverityError, extRef.Span,
-				"unknown external system %q on command %q (declare 'external %s' at top level)", extRef.Name, cmd.Name, extRef.Name)
-		}
-	}
 	for i := range cmd.SideEffects {
 		se := &cmd.SideEffects[i]
 		a.addDiag("CHOREO004", spec.SeverityError, se.Span,
@@ -415,7 +455,7 @@ func (a *analyzer) checkCommandRefs(bc string, cmd *spec.CommandDecl) {
 }
 
 func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
-	a.checkExternalCalls(pol.Calls, fmt.Sprintf("policy %q", pol.Name))
+	a.checkExternalCalls(bc, pol.Calls, fmt.Sprintf("policy %q", pol.Name))
 	for _, d := range pol.Dispatches {
 		if a.idx.cmds[bc][d.Name] == nil {
 			a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
@@ -426,7 +466,7 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 		if len(a.idx.events[bc][er.Event.Name]) == 0 {
 			a.reportMissingOrCrossBC("event", bc, &er.Event, a.idx.allEvents[er.Event.Name])
 		}
-		a.checkExternalCalls(er.Calls, fmt.Sprintf("policy %q", pol.Name))
+		a.checkExternalCalls(bc, er.Calls, fmt.Sprintf("policy %q", pol.Name))
 		for _, d := range er.Dispatches {
 			if a.idx.cmds[bc][d.Name] == nil {
 				a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
@@ -439,7 +479,7 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 			a.addDiag("CHOREO003", spec.SeverityError, cr.Contract.Span,
 				"unknown contract %q in policy %q", cr.Contract.ID, pol.Name)
 		}
-		a.checkExternalCalls(cr.Calls, fmt.Sprintf("policy %q", pol.Name))
+		a.checkExternalCalls(bc, cr.Calls, fmt.Sprintf("policy %q", pol.Name))
 		for _, d := range cr.Dispatches {
 			if a.idx.cmds[bc][d.Name] == nil {
 				a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
@@ -448,13 +488,13 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 	}
 }
 
-func (a *analyzer) checkExternalCalls(calls []spec.CallRule, owner string) {
+func (a *analyzer) checkExternalCalls(bc string, calls []spec.CallRule, owner string) {
 	for i := range calls {
 		extRef := &calls[i].External
-		if a.idx.externals[extRef.Name] == nil {
+		if a.idx.externals[bc][extRef.Name] == nil {
 			a.addDiag("CHOREO003", spec.SeverityError, extRef.Span,
-				"unknown external system %q called by %s (declare 'external %s' at top level)",
-				extRef.Name, owner, extRef.Name)
+				"unknown external system %q called by %s in context %q (declare 'external %s' in context %q)",
+				extRef.Name, owner, bc, extRef.Name, bc)
 		}
 	}
 }
@@ -506,16 +546,7 @@ func (a *analyzer) reportMissingOrCrossBC(kind, bc string, ref *spec.IdentRef, o
 func (a *analyzer) checkScenarioRefs() {
 	for _, sc := range a.ws.Scenarios {
 		for _, fl := range sc.Flows {
-			if a.ws.Contexts[fl.Context] == nil {
-				a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
-					"unknown context %q in scenario %q", fl.Context, sc.FlowKey)
-			} else if cmd := a.idx.cmds[fl.Context][fl.Command.Name]; cmd == nil {
-				a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
-					"unknown command %q in context %q (scenario %q)", fl.Command.Name, fl.Context, sc.FlowKey)
-			} else if !cmd.Public {
-				a.addDiag("CHOREO004", spec.SeverityError, fl.Command.Span,
-					"scenario %q flow must anchor on a public command (%s.%s is internal)", sc.FlowKey, fl.Context, fl.Command.Name)
-			}
+			a.checkScenarioCommandRef(sc.FlowKey, fl)
 			a.checkScenarioActorRef(sc.FlowKey, fl)
 			a.checkScenarioExternalRef(sc.FlowKey, fl)
 			for i := range fl.Reaches {
@@ -532,14 +563,36 @@ func (a *analyzer) checkScenarioRefs() {
 				}
 			}
 			for _, reqExt := range fl.Calls {
-				if a.idx.externals[reqExt.Name] == nil {
+				if len(a.idx.allExternals[reqExt.Name]) == 0 {
 					a.addDiag("CHOREO003", spec.SeverityError, reqExt.Span,
-						"unknown external system %q in scenario %q (declare 'external %s' at top level)",
+						"unknown external system %q in scenario %q (declare 'external %s' inside a context block)",
 						reqExt.Name, sc.FlowKey, reqExt.Name)
 				}
 			}
 			a.checkScenarioFlowBody(sc.FlowKey, fl)
 		}
+	}
+}
+
+func (a *analyzer) checkScenarioCommandRef(flowKey string, fl *spec.ScenarioFlow) {
+	if a.ws.Contexts[fl.Context] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
+			"unknown context %q in scenario %q", fl.Context, flowKey)
+		return
+	}
+	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
+			"unknown command %q in context %q (scenario %q)", fl.Command.Name, fl.Context, flowKey)
+		return
+	}
+	if fl.Actor.Name != "" || fl.External.Name != "" {
+		return
+	}
+	key := fl.Context + "." + fl.Command.Name
+	if !a.idx.actorDispatched[key] && !a.idx.externalDispatched[key] {
+		a.addDiag("CHOREO004", spec.SeverityError, fl.Command.Span,
+			"scenario %q flow must anchor on a command dispatched by an actor or external system in context %q (%s.%s is policy-only or unreachable)",
+			flowKey, fl.Context, fl.Context, fl.Command.Name)
 	}
 }
 
@@ -569,56 +622,43 @@ func (a *analyzer) checkScenarioFlowBody(flowKey string, fl *spec.ScenarioFlow) 
 }
 
 func (a *analyzer) checkScenarioActorRef(flowKey string, fl *spec.ScenarioFlow) {
-	if fl.Actor.Name == "" {
+	if fl.Actor.Name == "" || a.ws.Contexts[fl.Context] == nil {
 		return
 	}
-	if a.idx.actors[fl.Actor.Name] == nil {
+	if a.idx.actors[fl.Context][fl.Actor.Name] == nil {
 		a.addDiag("CHOREO003", spec.SeverityError, fl.Actor.Span,
-			"unknown actor %q in scenario %q (declare 'actor %s' at top level)", fl.Actor.Name, flowKey, fl.Actor.Name)
+			"unknown actor %q in context %q (scenario %q)", fl.Actor.Name, fl.Context, flowKey)
 		return
 	}
-	if a.ws.Contexts[fl.Context] == nil {
+	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
 		return
 	}
-	cmd := a.idx.cmds[fl.Context][fl.Command.Name]
-	if cmd == nil || len(cmd.Actors) == 0 {
+	if a.idx.actorDispatchesCmd[fl.Context][fl.Actor.Name][fl.Command.Name] {
 		return
 	}
-	for _, declared := range cmd.Actors {
-		if declared.Name == fl.Actor.Name {
-			return
-		}
-	}
-	a.addDiag("CHOREO003", spec.SeverityError, fl.Actor.Span,
-		"scenario %q references actor %q which is not listed on command %s.%s",
-		flowKey, fl.Actor.Name, fl.Context, fl.Command.Name)
+	a.addDiag("CHOREO004", spec.SeverityError, fl.Actor.Span,
+		"scenario %q flow %s.%s by %s is not permitted: actor %q does not dispatch %q in context %q",
+		flowKey, fl.Context, fl.Command.Name, fl.Actor.Name, fl.Actor.Name, fl.Command.Name, fl.Context)
 }
 
 func (a *analyzer) checkScenarioExternalRef(flowKey string, fl *spec.ScenarioFlow) {
-	if fl.External.Name == "" {
+	if fl.External.Name == "" || a.ws.Contexts[fl.Context] == nil {
 		return
 	}
-	if a.idx.externals[fl.External.Name] == nil {
+	if a.idx.externals[fl.Context][fl.External.Name] == nil {
 		a.addDiag("CHOREO003", spec.SeverityError, fl.External.Span,
-			"unknown external system %q in scenario %q (declare 'external %s' at top level)",
-			fl.External.Name, flowKey, fl.External.Name)
+			"unknown external system %q in context %q (scenario %q)", fl.External.Name, fl.Context, flowKey)
 		return
 	}
-	if a.ws.Contexts[fl.Context] == nil {
+	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
 		return
 	}
-	cmd := a.idx.cmds[fl.Context][fl.Command.Name]
-	if cmd == nil || len(cmd.ExternalSources) == 0 {
+	if a.idx.externalDispatchesCmd[fl.Context][fl.External.Name][fl.Command.Name] {
 		return
 	}
-	for i := range cmd.ExternalSources {
-		if cmd.ExternalSources[i].External.Name == fl.External.Name {
-			return
-		}
-	}
-	a.addDiag("CHOREO003", spec.SeverityError, fl.External.Span,
-		"scenario %q references external system %q which is not listed on command %s.%s",
-		flowKey, fl.External.Name, fl.Context, fl.Command.Name)
+	a.addDiag("CHOREO004", spec.SeverityError, fl.External.Span,
+		"scenario %q flow %s.%s from %s is not permitted: external system %q does not dispatch %q in context %q",
+		flowKey, fl.Context, fl.Command.Name, fl.External.Name, fl.External.Name, fl.Command.Name, fl.Context)
 }
 
 func (a *analyzer) checkVersionChains() {
@@ -814,18 +854,13 @@ func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]stri
 }
 
 func (a *analyzer) checkHygiene() {
-	for _, ext := range a.ws.Externals {
-		if !a.idx.usedExternals[ext.Name] {
-			a.addDiag("CHOREO102", spec.SeverityWarning, ext.NameSpan,
-				"external system %q is declared but never referenced", ext.Name)
-		}
-	}
 	for bc, mc := range a.ws.Contexts {
 		a.checkContextHygiene(bc, mc)
 	}
 }
 
 func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
+	a.checkTriggerHygiene(bc, mc)
 	for _, cmd := range mc.Commands {
 		a.checkCommandHygiene(bc, cmd)
 	}
@@ -857,6 +892,32 @@ func (a *analyzer) checkContextHygiene(bc string, mc *spec.MergedContext) {
 		}
 	}
 	a.checkReactiveHygiene(bc, mc)
+}
+
+func (a *analyzer) checkTriggerHygiene(bc string, mc *spec.MergedContext) {
+	seenActors := make(map[string]bool)
+	for _, act := range mc.Actors {
+		if seenActors[act.Name] {
+			continue
+		}
+		seenActors[act.Name] = true
+		if !a.idx.actorHasDispatches[bc+"."+act.Name] {
+			a.addDiag("CHOREO102", spec.SeverityWarning, act.NameSpan,
+				"actor %q in context %q dispatches no commands", act.Name, bc)
+		}
+	}
+	seenExternals := make(map[string]bool)
+	for _, ext := range mc.Externals {
+		if seenExternals[ext.Name] {
+			continue
+		}
+		seenExternals[ext.Name] = true
+		key := bc + "." + ext.Name
+		if !a.idx.externalHasDispatches[key] && !a.idx.usedExternals[key] {
+			a.addDiag("CHOREO102", spec.SeverityWarning, ext.NameSpan,
+				"external system %q in context %q is declared but never used (no dispatches and no policy calls)", ext.Name, bc)
+		}
+	}
 }
 
 func (a *analyzer) checkReactiveHygiene(bc string, mc *spec.MergedContext) {
@@ -896,12 +957,9 @@ func (a *analyzer) checkCommandHygiene(bc string, cmd *spec.CommandDecl) {
 		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
 			"command %q in context %q declares neither emits nor rejects", cmd.Name, bc)
 	}
-	if !cmd.Public && !a.idx.dispatched[bc+"."+cmd.Name] {
+	key := bc + "." + cmd.Name
+	if !a.idx.actorDispatched[key] && !a.idx.externalDispatched[key] && !a.idx.dispatched[key] {
 		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
-			"internal command %q in context %q is never dispatched by any policy", cmd.Name, bc)
-	}
-	if len(a.ws.Actors) > 0 && cmd.Public && len(cmd.Actors) == 0 && len(cmd.ExternalSources) == 0 {
-		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
-			"public command %q in context %q omits 'by <Actor>' or 'from <External>'", cmd.Name, bc)
+			"command %q in context %q is unreachable (not dispatched by any actor, external system, or policy)", cmd.Name, bc)
 	}
 }

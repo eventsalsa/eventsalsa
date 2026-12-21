@@ -95,30 +95,43 @@ type ContractRef struct {
 // File holds the parsed AST of one .choreo source file.
 type File struct {
 	Path      string
-	Actors    []*ActorDecl
-	Externals []*ExternalDecl
 	Contexts  []*ContextDecl
 	Scenarios []*ScenarioDecl
 	Comments  []Comment
 }
 
-// ActorDecl models a top-level external human or partner role initiating public commands.
+// ActorDecl models an external human or partner role dispatching entry commands within a context.
 type ActorDecl struct {
-	Name     string
-	NameSpan Span
-	Span     Span
+	Dispatches     []IdentRef
+	Context        string
+	Name           string
+	NameSpan       Span
+	DispatchesSpan Span
+	Span           Span
 }
 
-// ExternalDecl declares a top-level external system (Event Storming pink sticky) called via async
-// outbound adapters or pushing inbound webhooks via ACL boundaries.
+// ExternalDispatchRule binds an external system to an inbound command and optional inbound ACL label.
+type ExternalDispatchRule struct {
+	Command IdentRef
+	ViaACL  string
+	Span    Span
+}
+
+// ExternalDecl declares a context-scoped external system (Event Storming pink sticky) called via async
+// outbound adapters or pushing inbound webhooks via optional ACL boundaries.
 type ExternalDecl struct {
-	Name     string
-	NameSpan Span
-	Span     Span
+	Dispatches     []ExternalDispatchRule
+	Context        string
+	Name           string
+	NameSpan       Span
+	DispatchesSpan Span
+	Span           Span
 }
 
 // ContextDecl declares or extends one bounded context.
 type ContextDecl struct {
+	Actors      []*ActorDecl
+	Externals   []*ExternalDecl
 	Aggregates  []*AggregateDecl
 	Projections []*ProjectionDecl
 	Contracts   []*ContractDecl
@@ -235,13 +248,6 @@ type EventDecl struct {
 	Frozen         bool
 }
 
-// ExternalSourceRule binds a public command to an external system and optional inbound ACL label.
-type ExternalSourceRule struct {
-	External IdentRef
-	ViaACL   string
-	Span     Span
-}
-
 // CallRule binds an automated policy rule to an outbound external system call via an optional ACL.
 type CallRule struct {
 	External IdentRef
@@ -249,22 +255,19 @@ type CallRule struct {
 	Span     Span
 }
 
-// CommandDecl declares a command intention, its entry scope, rejections, and emitted events.
+// CommandDecl declares a command intention, its aggregate, rejections, and emitted events.
 type CommandDecl struct {
-	Actors          []IdentRef
-	ExternalSources []ExternalSourceRule
-	SideEffects     []CallRule
-	Rejects         []string
-	Emits           []IdentRef
-	Context         string
-	Name            string
-	NameSpan        Span
-	Aggregate       IdentRef
-	AggregateSpan   Span
-	RejectsSpan     Span
-	EmitsSpan       Span
-	Span            Span
-	Public          bool
+	SideEffects   []CallRule
+	Rejects       []string
+	Emits         []IdentRef
+	Context       string
+	Name          string
+	NameSpan      Span
+	Aggregate     IdentRef
+	AggregateSpan Span
+	RejectsSpan   Span
+	EmitsSpan     Span
+	Span          Span
 }
 
 // PublishRule links a domain reaction to an integration contract via an outbound ACL name.
@@ -351,6 +354,8 @@ type ScenarioDecl struct {
 // MergedContext holds all merged declarations for one bounded context across workspace files.
 type MergedContext struct {
 	Name        string
+	Actors      []*ActorDecl
+	Externals   []*ExternalDecl
 	Aggregates  []*AggregateDecl
 	Projections []*ProjectionDecl
 	Contracts   []*ContractDecl
@@ -367,7 +372,5 @@ type Workspace struct {
 	Contexts  map[string]*MergedContext
 	RootDir   string
 	Files     []*File
-	Actors    []*ActorDecl
-	Externals []*ExternalDecl
 	Scenarios []*ScenarioDecl
 }

@@ -44,14 +44,8 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 		}
 		tok := p.peek()
 		switch {
-		case tok.kind == tokIdent && tok.lexeme == "actor":
-			if actDecl := p.parseActor(); actDecl != nil {
-				f.Actors = append(f.Actors, actDecl)
-			}
-		case tok.kind == tokIdent && tok.lexeme == "external":
-			if extDecl := p.parseExternal(); extDecl != nil {
-				f.Externals = append(f.Externals, extDecl)
-			}
+		case tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "external"):
+			p.rejectTopLevelTriggerDecl(&tok)
 		case tok.kind == tokIdent && tok.lexeme == "context":
 			if ctxDecl := p.parseContext(); ctxDecl != nil {
 				f.Contexts = append(f.Contexts, ctxDecl)
@@ -61,7 +55,7 @@ func ParseFile(path string, src []byte) (*File, []Diagnostic) {
 				f.Scenarios = append(f.Scenarios, scDecl)
 			}
 		default:
-			p.errorAt(tok.span, "unexpected top-level token %q (expected actor, external, context, or scenario)", tok.lexeme)
+			p.errorAt(tok.span, "unexpected top-level token %q (expected context or scenario)", tok.lexeme)
 			p.syncTopLevel()
 		}
 		p.ensureProgress(prev)
@@ -117,32 +111,181 @@ func (p *parser) syncTopLevel() {
 	}
 }
 
-func (p *parser) parseActor() *ActorDecl {
-	startTok := p.advance() // "actor"
-	nameTok, ok := p.expectIdent("actor name")
-	if !ok {
-		p.syncTopLevel()
-		return nil
+func (p *parser) rejectTopLevelTriggerDecl(kwTok *token) {
+	p.advance() // "actor" or "external"
+	name := "<Name>"
+	if p.peek().kind == tokIdent {
+		nameTok := p.advance()
+		name = nameTok.lexeme
 	}
-	return &ActorDecl{
-		Name:     nameTok.lexeme,
-		NameSpan: nameTok.span,
-		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	if kwTok.lexeme == "actor" {
+		p.errorAt(kwTok.span, "top-level actor declarations have been removed; declare 'actor %s { dispatches ... }' inside a context block", name)
+	} else {
+		p.errorAt(kwTok.span, "top-level external declarations have been removed; declare 'external %s' inside a context block", name)
+	}
+	if p.peek().kind == tokLBrace {
+		p.skipBalancedBraces()
 	}
 }
 
-func (p *parser) parseExternal() *ExternalDecl {
-	startTok := p.advance() // "external"
-	nameTok, ok := p.expectIdent("external system name")
+func (p *parser) skipBalancedBraces() {
+	if p.peek().kind != tokLBrace {
+		return
+	}
+	depth := 0
+	for !p.atEnd() {
+		tok := p.advance()
+		switch tok.kind {
+		case tokLBrace:
+			depth++
+		case tokRBrace:
+			depth--
+			if depth == 0 {
+				return
+			}
+		default:
+		}
+	}
+}
+
+func (p *parser) parseActor(ctxName string) *ActorDecl {
+	startTok := p.advance() // "actor"
+	nameTok, ok := p.expectIdent("actor name")
 	if !ok {
-		p.syncTopLevel()
+		p.syncInBlock()
 		return nil
 	}
-	return &ExternalDecl{
+	act := &ActorDecl{
+		Context:  ctxName,
 		Name:     nameTok.lexeme,
 		NameSpan: nameTok.span,
 		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
 	}
+	if p.peek().kind != tokLBrace {
+		return act
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			act.Span.End = endTok.span.End
+			return act
+		}
+		tok := p.peek()
+		if tok.kind == tokIdent && tok.lexeme == "dispatches" {
+			p.advance()
+			refs := p.parseIdentList()
+			act.Dispatches = append(act.Dispatches, refs...)
+			if act.DispatchesSpan.Start.Line == 0 {
+				act.DispatchesSpan = spanWithIdentList(p.file, tok.span, refs)
+			}
+			if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+				viaTok := p.advance()
+				p.errorAt(viaTok.span, "actor dispatches cannot declare 'via'; only external dispatches support inbound ACL labels")
+				if p.peek().kind == tokString {
+					p.advance()
+				}
+			}
+		} else {
+			p.errorAt(tok.span, "unexpected statement %q inside actor %q (expected dispatches)", tok.lexeme, act.Name)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated actor %q", act.Name)
+	act.Span.End = p.peek().span.End
+	return act
+}
+
+func (p *parser) parseExternal(ctxName string) *ExternalDecl {
+	startTok := p.advance() // "external"
+	nameTok, ok := p.expectIdent("external system name")
+	if !ok {
+		p.syncInBlock()
+		return nil
+	}
+	ext := &ExternalDecl{
+		Context:  ctxName,
+		Name:     nameTok.lexeme,
+		NameSpan: nameTok.span,
+		Span:     Span{File: p.file, Start: startTok.span.Start, End: nameTok.span.End},
+	}
+	if p.peek().kind != tokLBrace {
+		return ext
+	}
+	p.advance() // "{"
+	for !p.atEnd() {
+		prev := p.pos
+		p.skipSemi()
+		if p.peek().kind == tokRBrace {
+			endTok := p.advance()
+			ext.Span.End = endTok.span.End
+			return ext
+		}
+		tok := p.peek()
+		if tok.kind == tokIdent && tok.lexeme == "dispatches" {
+			p.advance()
+			rules := p.parseExternalDispatchRules(&tok)
+			ext.Dispatches = append(ext.Dispatches, rules...)
+			if ext.DispatchesSpan.Start.Line == 0 && len(rules) > 0 {
+				ext.DispatchesSpan = Span{
+					File:  p.file,
+					Start: tok.span.Start,
+					End:   rules[len(rules)-1].Span.End,
+				}
+			}
+		} else {
+			p.errorAt(tok.span, "unexpected statement %q inside external %q (expected dispatches)", tok.lexeme, ext.Name)
+			p.advance()
+		}
+		p.ensureProgress(prev)
+	}
+	p.errorAt(p.peek().span, "unterminated external %q", ext.Name)
+	ext.Span.End = p.peek().span.End
+	return ext
+}
+
+func (p *parser) parseExternalDispatchRules(dispTok *token) []ExternalDispatchRule {
+	var batch []ExternalDispatchRule
+	anyVia := false
+	for {
+		cmdTok, ok := p.expectIdent("command name")
+		if !ok {
+			break
+		}
+		rule := ExternalDispatchRule{
+			Command: IdentRef{Name: cmdTok.lexeme, Span: cmdTok.span},
+			Span:    cmdTok.span,
+		}
+		if len(batch) == 0 {
+			rule.Span.Start = dispTok.span.Start
+		}
+		hasVia := false
+		if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+			hasVia = true
+			p.advance()
+			if aclTok, aclOK := p.expectString("inbound ACL name"); aclOK {
+				rule.ViaACL = aclTok.literal
+				rule.Span.End = aclTok.span.End
+			}
+		}
+		if hasVia && !anyVia && len(batch) > 0 {
+			for i := range batch {
+				batch[i].ViaACL = rule.ViaACL
+			}
+		}
+		if hasVia {
+			anyVia = true
+		}
+		batch = append(batch, rule)
+		if p.peek().kind != tokComma {
+			break
+		}
+		p.advance()
+	}
+	return batch
 }
 
 func (p *parser) syncInBlock() {
@@ -178,7 +321,7 @@ func (p *parser) syncInBlock() {
 
 func isContextStmtKeyword(kw string) bool {
 	switch kw {
-	case "aggregate", "projection", "contract", "event", "command", "on", "policy", "actor", "context", "scenario":
+	case "aggregate", "projection", "contract", "event", "command", "on", "policy", "actor", "external", "context", "scenario":
 		return true
 	default:
 		return false
@@ -248,7 +391,7 @@ func (p *parser) parseContext() *ContextDecl {
 			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
 			return ctx
 		}
-		if tok.kind == tokIdent && (tok.lexeme == "actor" || tok.lexeme == "context" || tok.lexeme == "scenario") {
+		if tok.kind == tokIdent && (tok.lexeme == "context" || tok.lexeme == "scenario") {
 			p.errorAt(tok.span, "unterminated context %q (missing '}')", ctx.Name)
 			ctx.Span = Span{File: p.file, Start: startTok.span.Start, End: tok.span.Start}
 			return ctx
@@ -296,6 +439,14 @@ func (p *parser) parseContextMember(ctx *ContextDecl) {
 
 func (p *parser) parseContextBehavioralMember(ctx *ContextDecl) {
 	switch p.peek().lexeme {
+	case "actor":
+		if act := p.parseActor(ctx.Name); act != nil {
+			ctx.Actors = append(ctx.Actors, act)
+		}
+	case "external":
+		if ext := p.parseExternal(ctx.Name); ext != nil {
+			ctx.Externals = append(ctx.Externals, ext)
+		}
 	case "on":
 		if rx := p.parseReaction(ctx.Name); rx != nil {
 			ctx.Reactions = append(ctx.Reactions, rx)
@@ -732,26 +883,9 @@ func (p *parser) parseCommand(ctxName string) *CommandDecl {
 	}
 	for p.peek().kind == tokIdent {
 		switch p.peek().lexeme {
-		case "public":
-			tok := p.advance()
-			cmd.Public = true
-			cmd.Span.End = tok.span.End
-			continue
-		case "by":
-			p.advance()
-			refs := p.parseIdentList()
-			cmd.Actors = append(cmd.Actors, refs...)
-			if len(refs) > 0 {
-				cmd.Span.End = refs[len(refs)-1].Span.End
-			}
-			continue
-		case "from":
-			p.advance()
-			srcs := p.parseExternalSourceList()
-			cmd.ExternalSources = append(cmd.ExternalSources, srcs...)
-			if len(srcs) > 0 {
-				cmd.Span.End = srcs[len(srcs)-1].Span.End
-			}
+		case "public", "by", "from":
+			modTok := p.peek()
+			p.rejectRemovedCommandModifier(&modTok)
 			continue
 		}
 		break
@@ -783,9 +917,8 @@ func (p *parser) parseCommandProperty(cmd *CommandDecl) {
 		return
 	}
 	switch tok.lexeme {
-	case "public":
-		p.advance()
-		cmd.Public = true
+	case "public", "by", "from":
+		p.rejectRemovedCommandModifier(&tok)
 	case "aggregate":
 		p.advance()
 		if aggTok, ok := p.expectIdent("aggregate name"); ok {
@@ -821,20 +954,38 @@ func (p *parser) parseCommandProperty(cmd *CommandDecl) {
 	}
 }
 
-func (p *parser) parseExternalSourceList() []ExternalSourceRule {
-	var out []ExternalSourceRule
-	for {
-		if rule, ok := p.parseCallRule("inbound ACL name"); ok {
-			out = append(out, ExternalSourceRule(rule))
-		} else {
+func (p *parser) rejectRemovedCommandModifier(tok *token) {
+	p.advance()
+	switch tok.lexeme {
+	case "public":
+		p.errorAt(tok.span, "command modifier 'public' has been removed; declare 'actor' or 'external' with 'dispatches' inside the context block instead")
+	case "by":
+		p.errorAt(tok.span, "command modifier 'by' has been removed; declare 'actor <Name> { dispatches <Cmd> }' inside the context block instead")
+		p.skipLegacyTargetList(false)
+	case "from":
+		p.errorAt(tok.span, "command modifier 'from' has been removed; declare 'external <Name> { dispatches <Cmd> [via \"<ACL>\"] }' inside the context block instead")
+		p.skipLegacyTargetList(true)
+	}
+}
+
+func (p *parser) skipLegacyTargetList(allowVia bool) {
+	for p.peek().kind == tokIdent {
+		lex := p.peek().lexeme
+		if lex == "public" || lex == "by" || lex == "from" {
 			break
+		}
+		p.advance()
+		if allowVia && p.peek().kind == tokIdent && p.peek().lexeme == "via" {
+			p.advance()
+			if p.peek().kind == tokString {
+				p.advance()
+			}
 		}
 		if p.peek().kind != tokComma {
 			break
 		}
 		p.advance()
 	}
-	return out
 }
 
 func (p *parser) parseCallRule(aclPrompt string) (CallRule, bool) {

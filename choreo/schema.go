@@ -82,7 +82,6 @@ type Step struct {
 	Delivery         string
 	Outcome          Outcome
 	Error            string
-	PublicCommand    bool
 }
 
 // RawNode stores an uncanonicalized execution span emitted at test runtime or loaded from JSONL.
@@ -109,33 +108,31 @@ type RawNode struct {
 	Error            string         `json:"error,omitempty"`
 	Actors           []string       `json:"actors,omitempty"`
 	Externals        []string       `json:"externals,omitempty"`
-	PublicCommand    bool           `json:"publicCommand,omitempty"`
 }
 
 // Node represents a canonicalized Event Storming node inside a Snapshot.
 type Node struct {
-	Metadata      map[string]any `json:"metadata,omitempty"`
-	ID            string         `json:"id"`
-	ParentID      string         `json:"parentId,omitempty"`
-	TraceID       string         `json:"traceId"`
-	FlowKey       string         `json:"flowKey,omitempty"`
-	Actor         string         `json:"actor,omitempty"`
-	External      string         `json:"external,omitempty"`
-	BC            string         `json:"bc"`
-	Kind          NodeKind       `json:"kind"`
-	Name          string         `json:"name"`
-	Timestamp     string         `json:"timestamp"`
-	Contract      string         `json:"contract,omitempty"`
-	Mapping       string         `json:"mapping,omitempty"`
-	BoundaryRole  BoundaryRole   `json:"boundaryRole,omitempty"`
-	ReadModel     string         `json:"readModel,omitempty"`
-	Operation     string         `json:"operation,omitempty"`
-	Delivery      string         `json:"delivery,omitempty"`
-	Outcome       Outcome        `json:"outcome,omitempty"`
-	Error         string         `json:"error,omitempty"`
-	Actors        []string       `json:"actors,omitempty"`
-	Externals     []string       `json:"externals,omitempty"`
-	PublicCommand bool           `json:"publicCommand,omitempty"`
+	Metadata     map[string]any `json:"metadata,omitempty"`
+	ID           string         `json:"id"`
+	ParentID     string         `json:"parentId,omitempty"`
+	TraceID      string         `json:"traceId"`
+	FlowKey      string         `json:"flowKey,omitempty"`
+	Actor        string         `json:"actor,omitempty"`
+	External     string         `json:"external,omitempty"`
+	BC           string         `json:"bc"`
+	Kind         NodeKind       `json:"kind"`
+	Name         string         `json:"name"`
+	Timestamp    string         `json:"timestamp"`
+	Contract     string         `json:"contract,omitempty"`
+	Mapping      string         `json:"mapping,omitempty"`
+	BoundaryRole BoundaryRole   `json:"boundaryRole,omitempty"`
+	ReadModel    string         `json:"readModel,omitempty"`
+	Operation    string         `json:"operation,omitempty"`
+	Delivery     string         `json:"delivery,omitempty"`
+	Outcome      Outcome        `json:"outcome,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Actors       []string       `json:"actors,omitempty"`
+	Externals    []string       `json:"externals,omitempty"`
 }
 
 // Edge represents a directed causal transition from ParentID (From) to Node.ID (To).
@@ -145,7 +142,7 @@ type Edge struct {
 	TraceID string `json:"traceId"`
 }
 
-// Flow summarizes an end-to-end choreography trace anchored at a public root command.
+// Flow summarizes an end-to-end choreography trace anchored at an entry command.
 type Flow struct {
 	TraceID      string   `json:"traceId"`
 	AnchorNodeID string   `json:"anchorNodeId"`

@@ -13,19 +13,24 @@ import (
 func TestNoop_ParseFormatCompileAndVerify(t *testing.T) {
 	t.Parallel()
 
-	src := `actor Clerk
-external Webhook
-
-context loans {
+	src := `context loans {
   event LoanCanceled v1
 
-  command CancelLoan public by Clerk {
+  command CancelLoan {
     rejects "not found", "already closed"
     emits LoanCanceled
   }
 
-  command HandleWebhook public from Webhook via "Webhook Inbound ACL" {
+  command HandleWebhook {
     emits LoanCanceled
+  }
+
+  actor Clerk {
+    dispatches CancelLoan
+  }
+
+  external Webhook {
+    dispatches HandleWebhook via "Webhook Inbound ACL"
   }
 }
 
@@ -111,12 +116,12 @@ scenario "cancel-rejected" {
 
 	// Verify fails if a noop live trace emits a domain event.
 	violated, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
 		{ID: "ext", TraceID: "t2", FlowKey: "webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in", ParentID: "ext", TraceID: "t2", FlowKey: "webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", ParentID: "in", TraceID: "t2", FlowKey: "webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
-		{ID: "c3", TraceID: "t3", FlowKey: "cancel-rejected", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+		{ID: "c2", ParentID: "in", TraceID: "t2", FlowKey: "webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c3", TraceID: "t3", FlowKey: "cancel-rejected", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeRejected},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize violated: %v", err)
@@ -153,7 +158,7 @@ scenario "cancel-rejected" {
 		{name: "emits child command", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindCommand, Name: "Inner", Outcome: choreo.OutcomeSucceeded}}},
 		{name: "direct outbound external call", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{{ID: "x", ParentID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded}}},
 		{name: "second trace under same flowKey violates", cancel: choreo.OutcomeSucceeded, extra: []choreo.RawNode{
-			{ID: "c1b", TraceID: "t1b", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+			{ID: "c1b", TraceID: "t1b", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
 			{ID: "e1b", ParentID: "c1b", TraceID: "t1b", FlowKey: "cancel-noop", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
 		}},
 	}
@@ -161,11 +166,11 @@ scenario "cancel-rejected" {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			nodes := []choreo.RawNode{
-				{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: tc.cancel},
+				{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: tc.cancel},
 				{ID: "ext", TraceID: "t2", FlowKey: "webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 				{ID: "in", ParentID: "ext", TraceID: "t2", FlowKey: "webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
-				{ID: "c2", ParentID: "in", TraceID: "t2", FlowKey: "webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
-				{ID: "c3", TraceID: "t3", FlowKey: "cancel-rejected", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", PublicCommand: true, Outcome: choreo.OutcomeRejected},
+				{ID: "c2", ParentID: "in", TraceID: "t2", FlowKey: "webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c3", TraceID: "t3", FlowKey: "cancel-rejected", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeRejected},
 			}
 			nodes = append(nodes, tc.extra...)
 			snap, cErr := choreo.Canonicalize(nodes)
@@ -188,8 +193,10 @@ func TestNoop_InvalidOutcomeContextOnlyAndEmptyFlowKey(t *testing.T) {
 
 	// Invalid outcome reports expected diagnostic wording.
 	_, diags := spec.ParseFile("bad_outcome.choreo", []byte(`
-actor Clerk
-context loans { command Cancel public by Clerk {} }
+context loans {
+  command Cancel {}
+  actor Clerk { dispatches Cancel }
+}
 scenario "bad" { flow loans.Cancel by Clerk -> bogus }
 `))
 	var sawMsg bool
@@ -205,10 +212,10 @@ scenario "bad" { flow loans.Cancel by Clerk -> bogus }
 	// Context-only spec (zero scenarios) still synthesizes full topology.
 	dirOnly := t.TempDir()
 	if wErr := os.WriteFile(filepath.Join(dirOnly, "ctx.choreo"), []byte(`
-actor Clerk
 context loans {
   event LoanCanceled v1
-  command CancelLoan public by Clerk { emits LoanCanceled }
+  command CancelLoan { emits LoanCanceled }
+  actor Clerk { dispatches CancelLoan }
 }
 `), 0o600); wErr != nil {
 		t.Fatalf("write ctx spec: %v", wErr)
@@ -228,10 +235,10 @@ context loans {
 	// Declared scenario "" with bare succeeded does not collide with synthesized flows.
 	dirEmptyKey := t.TempDir()
 	if wErr := os.WriteFile(filepath.Join(dirEmptyKey, "empty_key.choreo"), []byte(`
-actor Clerk
 context loans {
   event LoanCanceled v1
-  command CancelLoan public by Clerk { emits LoanCanceled }
+  command CancelLoan { emits LoanCanceled }
+  actor Clerk { dispatches CancelLoan }
 }
 scenario "" {
   flow loans.CancelLoan by Clerk -> succeeded
@@ -255,18 +262,23 @@ scenario "" {
 func TestNoop_SiblingSucceededAndNoopInSameScenario(t *testing.T) {
 	t.Parallel()
 
-	src := `actor Clerk
-external Webhook
-
-context loans {
+	src := `context loans {
   event CopyReturned v1
 
-  command ReturnCopy public by Clerk {
+  command ReturnCopy {
     emits CopyReturned
   }
 
-  command HandleWebhook public from Webhook via "Webhook Inbound ACL" {
+  command HandleWebhook {
     emits CopyReturned
+  }
+
+  actor Clerk {
+    dispatches ReturnCopy
+  }
+
+  external Webhook {
+    dispatches HandleWebhook via "Webhook Inbound ACL"
   }
 }
 
@@ -308,16 +320,16 @@ scenario "duplicate-webhook-noop" {
 
 	// Live snapshot with 1 succeeded + 1 noop for both actor command and external webhook passes.
 	livePass := []choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
-		{ID: "c2", TraceID: "t2", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in1", ParentID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
-		{ID: "w1", ParentID: "in1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "w1", ParentID: "in1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "we1", ParentID: "w1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
 		{ID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in2", ParentID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
-		{ID: "w2", ParentID: "in2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "w2", ParentID: "in2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
 	}
 	passSnap, err := choreo.Canonicalize(livePass)
 	if err != nil {
@@ -345,10 +357,10 @@ scenario "duplicate-webhook-noop" {
 	}
 
 	// 2 noop declared + only 1 clean noop + 1 violating fails.
-	twoNoopSrc := `actor Clerk
-context loans {
+	twoNoopSrc := `context loans {
   event CopyReturned v1
-  command ReturnCopy public by Clerk { emits CopyReturned }
+  command ReturnCopy { emits CopyReturned }
+  actor Clerk { dispatches ReturnCopy }
 }
 scenario "two-noop" {
   flow loans.ReturnCopy by Clerk -> noop
@@ -364,8 +376,8 @@ scenario "two-noop" {
 		t.Fatalf("LoadPath two_noop: err=%v diags=%+v", err, twoNoopDiags)
 	}
 	twoNoopSnap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "n1", TraceID: "t1", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
-		{ID: "n2", TraceID: "t2", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "n1", TraceID: "t1", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "n2", TraceID: "t2", FlowKey: "two-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e2", ParentID: "n2", TraceID: "t2", FlowKey: "two-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
@@ -380,10 +392,10 @@ scenario "two-noop" {
 	}
 
 	// 1 noop alone with event fails.
-	oneNoopSrc := `actor Clerk
-context loans {
+	oneNoopSrc := `context loans {
   event CopyReturned v1
-  command ReturnCopy public by Clerk { emits CopyReturned }
+  command ReturnCopy { emits CopyReturned }
+  actor Clerk { dispatches ReturnCopy }
 }
 scenario "one-noop" {
   flow loans.ReturnCopy by Clerk -> noop
@@ -398,7 +410,7 @@ scenario "one-noop" {
 		t.Fatalf("LoadPath one_noop: err=%v diags=%+v", err, oneNoopDiags)
 	}
 	oneNoopSnap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "n1", TraceID: "t1", FlowKey: "one-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "n1", TraceID: "t1", FlowKey: "one-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "n1", TraceID: "t1", FlowKey: "one-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
@@ -413,10 +425,10 @@ scenario "one-noop" {
 	}
 
 	// 1 succeeded + 2 noop declared with only 1 succeeded + 1 clean noop fails with count mismatch.
-	mixedShortSrc := `actor Clerk
-context loans {
+	mixedShortSrc := `context loans {
   event CopyReturned v1
-  command ReturnCopy public by Clerk { emits CopyReturned }
+  command ReturnCopy { emits CopyReturned }
+  actor Clerk { dispatches ReturnCopy }
 }
 scenario "mixed-short" {
   flow loans.ReturnCopy by Clerk -> succeeded { reaches loans.CopyReturned }
@@ -433,9 +445,9 @@ scenario "mixed-short" {
 		t.Fatalf("LoadPath mixed_short: err=%v diags=%+v", err, msDiags)
 	}
 	mixedShortSnap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "s1", TraceID: "t1", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "s1", TraceID: "t1", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed-short", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
-		{ID: "n1", TraceID: "t2", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", PublicCommand: true, Outcome: choreo.OutcomeSucceeded},
+		{ID: "n1", TraceID: "t2", FlowKey: "mixed-short", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize mixedShort: %v", err)

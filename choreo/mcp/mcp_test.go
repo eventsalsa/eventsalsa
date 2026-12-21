@@ -16,9 +16,7 @@ import (
 	"eventsalsa.dev/choreo/viewer"
 )
 
-const validSpecFile = `actor Customer
-
-context ordering {
+const validSpecFile = `context ordering {
   aggregate Order {
     snapshot every 3
   }
@@ -32,10 +30,13 @@ context ordering {
       order_id: string
     }
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     aggregate Order
     rejects "empty order"
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
@@ -201,42 +202,48 @@ func TestServer_LintFmtAndGrammar(t *testing.T) {
 
 	unformatted := `context ordering{contract ordering.integration.order_placed.v1
 event OrderPlaced v1
-command PlaceOrder public{rejects "empty";emits OrderPlaced}
+command PlaceOrder{rejects "empty";emits OrderPlaced}
 on OrderPlaced{publishes ordering.integration.order_placed.v1}
 }
 `
-	warningSpec := `actor Customer
-external UnusedExternal
-context ordering {
+	warningSpec := `context ordering {
   event OrderPlaced v1
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     rejects "empty"
     emits OrderPlaced
   }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+  external UnusedExternal
 }
 `
-	baseSpec := `actor Customer
-context ordering {
+	baseSpec := `context ordering {
   event OrderPlaced v1 frozen {
     fields {
       order_id: string
     }
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `
-	mutatedSpec := `actor Customer
-context ordering {
+	mutatedSpec := `context ordering {
   event OrderPlaced v1 frozen {
     fields {
       order_id: string
       total: int
     }
   }
-  command PlaceOrder public by Customer {
+  command PlaceOrder {
     emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
   }
 }
 `
