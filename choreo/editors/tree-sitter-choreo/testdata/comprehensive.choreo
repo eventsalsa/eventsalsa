@@ -121,4 +121,5 @@ scenario "comprehensive-happy-path" {
     reaches ordering.OrderPlaced
   }
   flow ordering.ConfirmOrder -> rejected
+  flow ordering.ConfirmOrder by Customer -> noop
 }

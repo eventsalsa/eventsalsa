@@ -279,7 +279,7 @@ module.exports = grammar({
       optional(seq('{', repeat($._flow_property), '}')),
     ),
 
-    outcome: _ => choice('succeeded', 'rejected'),
+    outcome: _ => choice('succeeded', 'rejected', 'noop'),
 
     _flow_property: $ => choice(
       seq('reaches', commaSep1($.qualified_identifier)),
