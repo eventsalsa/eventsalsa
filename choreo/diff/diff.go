@@ -134,8 +134,8 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 		}
 	}
 
-	diffNodes, summary := diffNodesMap(base.Nodes, head.Nodes, cfg.structural)
-	diffEdges, addedEdges, removedEdges := diffEdgesMap(base.Edges, head.Edges)
+	diffNodes, summary, baseToHeadID := diffNodesMap(base.Nodes, head.Nodes, cfg.structural)
+	diffEdges, addedEdges, removedEdges := diffEdgesMap(base.Edges, head.Edges, baseToHeadID)
 	summary.AddedEdges = addedEdges
 	summary.RemovedEdges = removedEdges
 
@@ -183,64 +183,215 @@ func collectSortedNodeIDs(baseNodes, headNodes []choreo.Node) []string {
 	return allIDs
 }
 
-func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNode, Summary) {
+type contractDiffTracker struct {
+	headContracts   map[string]bool
+	baseContractIDs map[string]bool
+	seenChanged     map[string]bool
+	seenRemoved     map[string]bool
+}
+
+func newContractDiffTracker(baseNodes, headNodes []choreo.Node) *contractDiffTracker {
+	return &contractDiffTracker{
+		headContracts:   activeContractSet(headNodes),
+		baseContractIDs: activeContractIDSet(baseNodes),
+		seenChanged:     make(map[string]bool),
+		seenRemoved:     make(map[string]bool),
+	}
+}
+
+func markOnce(seen map[string]bool, key string, count *int) {
+	if !seen[key] {
+		seen[key] = true
+		*count++
+	}
+}
+
+func (t *contractDiffTracker) recordAdded(hNode *choreo.Node, sum *Summary) DiffNode {
+	sum.AddedNodes++
+	if isContractNode(hNode) {
+		if cid := uniqueContractKey(hNode); !t.baseContractIDs[cid] {
+			markOnce(t.seenChanged, cid, &sum.ChangedContracts)
+		}
+	}
+	return DiffNode{Node: *hNode, Status: StatusAdded}
+}
+
+func (t *contractDiffTracker) recordRemoved(bNode *choreo.Node, sum *Summary) DiffNode {
+	sum.RemovedNodes++
+	if isContractNode(bNode) && !t.headContracts[contractIdentity(bNode)] {
+		cid := uniqueContractKey(bNode)
+		markOnce(t.seenRemoved, cid, &sum.RemovedContracts)
+		markOnce(t.seenChanged, cid, &sum.ChangedContracts)
+	}
+	return DiffNode{Node: *bNode, Status: StatusRemoved}
+}
+
+func (t *contractDiffTracker) recordMatched(bNode, hNode *choreo.Node, structural bool, sum *Summary) DiffNode {
+	changes := compareNodeFields(bNode, hNode, structural)
+	st := StatusUnchanged
+	if len(changes) > 0 {
+		st = StatusChanged
+		sum.ChangedNodes++
+		if hasContractFieldChange(changes) {
+			markOnce(t.seenChanged, uniqueContractKey(hNode), &sum.ChangedContracts)
+		}
+	} else {
+		sum.UnchangedNodes++
+	}
+	return DiffNode{
+		Node:          *hNode,
+		Status:        st,
+		ChangedFields: changes,
+	}
+}
+
+func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNode, Summary, map[string]string) {
 	baseByID := indexNodesByID(baseNodes)
 	headByID := indexNodesByID(headNodes)
 	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
 
+	unmatchedBase, unmatchedHead := collectUnmatchedNodeIDs(allIDs, baseByID, headByID)
+	baseToHead, headToBase := matchContractVersionLineage(unmatchedBase, unmatchedHead)
+
 	var sum Summary
-	headContracts := activeContractSet(headNodes)
-	baseContractIDs := activeContractIDSet(baseNodes)
-	seenChangedContracts := make(map[string]bool)
-	seenRemovedContracts := make(map[string]bool)
-	markOnce := func(seen map[string]bool, key string, count *int) {
-		if !seen[key] {
-			seen[key] = true
-			*count++
-		}
-	}
-	out := make([]DiffNode, 0, len(allIDs))
+	tracker := newContractDiffTracker(baseNodes, headNodes)
+	out := make([]DiffNode, 0, len(allIDs)-len(baseToHead))
 	for _, id := range allIDs {
+		if _, remapped := baseToHead[id]; remapped {
+			continue
+		}
 		bNode, inBase := baseByID[id]
 		hNode, inHead := headByID[id]
 
 		switch {
-		case !inBase && inHead:
-			sum.AddedNodes++
-			if isContractNode(&hNode) {
-				if cid := uniqueContractKey(&hNode); !baseContractIDs[cid] {
-					markOnce(seenChangedContracts, cid, &sum.ChangedContracts)
-				}
+		case inBase && inHead:
+			out = append(out, tracker.recordMatched(&bNode, &hNode, structural, &sum))
+		case inHead:
+			if bID, paired := headToBase[id]; paired {
+				matchedBase := baseByID[bID]
+				out = append(out, tracker.recordMatched(&matchedBase, &hNode, structural, &sum))
+				continue
 			}
-			out = append(out, DiffNode{Node: hNode, Status: StatusAdded})
-		case inBase && !inHead:
-			sum.RemovedNodes++
-			if isContractNode(&bNode) && !headContracts[contractIdentity(&bNode)] {
-				cid := uniqueContractKey(&bNode)
-				markOnce(seenRemovedContracts, cid, &sum.RemovedContracts)
-				markOnce(seenChangedContracts, cid, &sum.ChangedContracts)
-			}
-			out = append(out, DiffNode{Node: bNode, Status: StatusRemoved})
+			out = append(out, tracker.recordAdded(&hNode, &sum))
 		default:
-			changes := compareNodeFields(&bNode, &hNode, structural)
-			st := StatusUnchanged
-			if len(changes) > 0 {
-				st = StatusChanged
-				sum.ChangedNodes++
-				if hasContractFieldChange(changes) {
-					markOnce(seenChangedContracts, uniqueContractKey(&hNode), &sum.ChangedContracts)
-				}
-			} else {
-				sum.UnchangedNodes++
-			}
-			out = append(out, DiffNode{
-				Node:          hNode,
-				Status:        st,
-				ChangedFields: changes,
-			})
+			out = append(out, tracker.recordRemoved(&bNode, &sum))
 		}
 	}
-	return out, sum
+	return out, sum, baseToHead
+}
+
+func collectUnmatchedNodeIDs(
+	allIDs []string,
+	baseByID, headByID map[string]choreo.Node,
+) (unmatchedBase, unmatchedHead []string) {
+	for _, id := range allIDs {
+		_, inBase := baseByID[id]
+		_, inHead := headByID[id]
+		switch {
+		case inBase && !inHead:
+			unmatchedBase = append(unmatchedBase, id)
+		case !inBase && inHead:
+			unmatchedHead = append(unmatchedHead, id)
+		}
+	}
+	return unmatchedBase, unmatchedHead
+}
+
+// matchContractVersionLineage pairs remaining unmatched base and head node IDs whose ancestor
+// path differs solely by contract version suffixes (".v<digits>" -> ".v*"), refusing ambiguous
+// duplicates where a lineage key does not map 1:1.
+func matchContractVersionLineage(unmatchedBase, unmatchedHead []string) (baseToHead, headToBase map[string]string) {
+	baseByLineage := make(map[string][]string)
+	for _, id := range unmatchedBase {
+		if key, ok := contractVersionLineageKey(id); ok {
+			baseByLineage[key] = append(baseByLineage[key], id)
+		}
+	}
+	if len(baseByLineage) == 0 {
+		return nil, nil
+	}
+	headByLineage := make(map[string][]string)
+	for _, id := range unmatchedHead {
+		if key, ok := contractVersionLineageKey(id); ok {
+			headByLineage[key] = append(headByLineage[key], id)
+		}
+	}
+	for key, bIDs := range baseByLineage {
+		hIDs := headByLineage[key]
+		if len(bIDs) != 1 || len(hIDs) != 1 {
+			continue
+		}
+		if baseToHead == nil {
+			baseToHead = make(map[string]string)
+			headToBase = make(map[string]string)
+		}
+		baseToHead[bIDs[0]] = hIDs[0]
+		headToBase[hIDs[0]] = bIDs[0]
+	}
+	return baseToHead, headToBase
+}
+
+// contractVersionLineageKey normalizes contract version suffixes (".v<digits>" -> ".v*")
+// strictly inside ancestor segments of a canonical node ID. The trailing own segment is
+// never normalized so evolved contract boundary nodes remain removed/added.
+func contractVersionLineageKey(id string) (string, bool) {
+	slashIdx := strings.LastIndexByte(id, '/')
+	if slashIdx <= 0 {
+		return "", false
+	}
+	ancestors := strings.Split(id[:slashIdx], "/")
+	changed := false
+	for i, seg := range ancestors {
+		if norm, ok := normalizeAncestorContractSegment(seg); ok {
+			ancestors[i] = norm
+			changed = true
+		}
+	}
+	if !changed {
+		return "", false
+	}
+	return strings.Join(ancestors, "/") + id[slashIdx:], true
+}
+
+func normalizeAncestorContractSegment(seg string) (string, bool) {
+	body, suffix, hasSuffix := strings.Cut(seg, "#")
+	fields := strings.Split(body, ":")
+	if len(fields) != 5 {
+		return seg, false
+	}
+	normTarget, ok := normalizeContractVersion(fields[4])
+	if !ok {
+		return seg, false
+	}
+	fields[4] = normTarget
+	rebuilt := strings.Join(fields, ":")
+	if hasSuffix {
+		return rebuilt + "#" + suffix, true
+	}
+	return rebuilt, true
+}
+
+func normalizeContractVersion(target string) (string, bool) {
+	if target == "" || strings.HasPrefix(target, "ext%3A") || strings.HasPrefix(target, "ext:") {
+		return target, false
+	}
+	idx := strings.LastIndex(target, ".v")
+	if idx <= 0 || !isASCIIDigits(target[idx+2:]) {
+		return target, false
+	}
+	return target[:idx+2] + "*", true
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func compareNodeFields(b, h *choreo.Node, structural bool) []FieldChange {
@@ -382,10 +533,23 @@ type edgeKey struct {
 	to   string
 }
 
-func diffEdgesMap(baseEdges, headEdges []choreo.Edge) (edges []DiffEdge, added, removed int) {
+func remapNodeID(id string, baseToHeadID map[string]string) string {
+	if mapped, ok := baseToHeadID[id]; ok {
+		return mapped
+	}
+	return id
+}
+
+func diffEdgesMap(
+	baseEdges, headEdges []choreo.Edge,
+	baseToHeadID map[string]string,
+) (edges []DiffEdge, added, removed int) {
 	baseMap := make(map[edgeKey]choreo.Edge, len(baseEdges))
 	for i := range baseEdges {
-		baseMap[edgeKey{from: baseEdges[i].From, to: baseEdges[i].To}] = baseEdges[i]
+		e := baseEdges[i]
+		e.From = remapNodeID(e.From, baseToHeadID)
+		e.To = remapNodeID(e.To, baseToHeadID)
+		baseMap[edgeKey{from: e.From, to: e.To}] = e
 	}
 	headMap := make(map[edgeKey]choreo.Edge, len(headEdges))
 	for i := range headEdges {
