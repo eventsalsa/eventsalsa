@@ -353,44 +353,63 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Prompt & collaborate -->
-			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
+			<!-- Slide 10: Storming workshop conversation -->
+			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Run a storming session" hidden>
 				<div class="tour-heading">
-					<h2>Just describe the feature</h2>
-					<p>No DSL needed. Clarify the domain rules with your agent before writing any code.</p>
+					<h2>Start from your events</h2>
+					<p>Invoke the <code>eventsalsa-storming</code> skill with the events your team discovered&mdash;no DSL required.</p>
 				</div>
 
-				<div class="t-chat is-playing" id="t-chat" aria-label="Example architect and agent spec conversation">
-					<div class="t-msg t-msg--user" data-turn="1">
-						<span class="t-msg-who">You (architect)</span>
-						<div class="t-msg-bubble">
-							We need an ordering flow: place an order, handle payment, and update order summaries. Draft the spec first—no code yet.
+				<div class="t-chat-win is-playing" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
+					<div class="t-chat-track">
+						<div class="t-msg t-msg--user" data-turn="1">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering:
+								<div class="t-ev-chips" aria-label="Discovered events">
+									<span class="t-ev-chip">OrderPlaced</span>
+									<span class="t-ev-chip">PaymentCaptured</span>
+									<span class="t-ev-chip">PaymentDeclined</span>
+									<span class="t-ev-chip">OrderConfirmed</span>
+									<span class="t-ev-chip">OrderCanceled</span>
+								</div>
+							</div>
 						</div>
-					</div>
 
-					<div class="t-msg t-msg--agent" data-turn="2">
-						<span class="t-msg-who">Agent</span>
-						<div class="t-msg-bubble">
-							Before locking <code>ordering.choreo</code>, three quick questions:
-							<ul class="t-msg-list">
-								<li>Can support agents place orders too?</li>
-								<li>What happens if payment fails?</li>
-								<li>Which rejections belong on <code>PlaceOrder</code>?</li>
-							</ul>
+						<div class="t-msg t-msg--agent" data-turn="2">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Great start. Who can trigger <code>PlaceOrder</code>, and should declined payments cancel the order?
+							</div>
 						</div>
-					</div>
 
-					<div class="t-msg t-msg--user" data-turn="3">
-						<span class="t-msg-who">You (architect)</span>
-						<div class="t-msg-bubble">
-							Add <code>SupportAgent</code>. Failed payments cancel the order, and reject empty or already placed orders. Publish <code>order_confirmed.v1</code>.
+						<!-- Blurred middle exchanges convey iterative discovery without filler text -->
+						<div class="t-chat-blur" data-turn="3" aria-hidden="true">
+							<div class="t-msg t-msg--user t-msg--blur">
+								<div class="t-msg-bubble">Customer and SupportAgent. Empty orders get rejected before anything is emitted.</div>
+							</div>
+							<div class="t-msg t-msg--agent t-msg--blur">
+								<div class="t-msg-bubble">Noted. Should order summaries update inline, and does OrderConfirmed publish a contract?</div>
+							</div>
+							<div class="t-msg t-msg--user t-msg--blur">
+								<div class="t-msg-bubble">Yes, inline read model and publish ordering.integration.order_confirmed.v1 via an ACL.</div>
+							</div>
 						</div>
-					</div>
 
-					<div class="t-msg t-msg--agent" data-turn="4">
-						<span class="t-msg-who">Agent</span>
-						<div class="t-msg-bubble">
-							Done—<code>ordering.choreo</code> passed lint with zero errors. Next, let&rsquo;s review the rendered map.
+						<div class="t-chat-ellipsis" data-turn="3b">Refining actors, rules &amp; boundaries</div>
+
+						<div class="t-msg t-msg--user" data-turn="4">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								Looks right&mdash;create the spec and render the choreography.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent" data-turn="5">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Saved <code>ordering.choreo</code> and <code>domain.md</code> in <code>event_storming/</code>&mdash;lint passed with zero errors.
+							</div>
 						</div>
 					</div>
 				</div>
@@ -401,23 +420,73 @@ const stepNames = [
 				</button>
 			</section>
 
-			<!-- Slide 11: Visual map from choreo_render -->
-			<section class="tour-slide tour-slide--wide" data-slide="10" role="tabpanel" aria-label="Step 11: Visual map" hidden>
+			<!-- Slide 11: Generated spec & visual choreography -->
+			<section class="tour-slide tour-slide--wide" data-slide="10" role="tabpanel" aria-label="Step 11: Generated spec and choreography" hidden>
 				<div class="tour-heading">
-					<h2>Review the visual map</h2>
-					<p>Your agent renders the real Event Storming map via <code>choreo_render</code>—spot missing steps before writing Go code.</p>
+					<h2>Generated spec &amp; live map</h2>
+					<p>Your agent writes <code>ordering.choreo</code> and <code>domain.md</code>, then renders the Event Storming map via <code>choreo_render</code>.</p>
 				</div>
 
 				<div class="t-map-frame">
 					<div class="t-mcp-head">
-						<span class="t-mcp-file">ordering.choreo</span>
-						<span class="t-mcp-tool">choreo_render</span>
+						<span class="t-mcp-file">event_storming/2026-12-21-ordering/</span>
+						<div class="t-map-tabs" role="tablist" aria-label="Generated session outputs">
+							<button type="button" role="tab" data-mfile="map" aria-selected="true">Choreography</button>
+							<button type="button" role="tab" data-mfile="choreo" aria-selected="false">ordering.choreo</button>
+							<button type="button" role="tab" data-mfile="domain" aria-selected="false">domain.md</button>
+						</div>
 					</div>
-					<div class="diagram-dark">
-						<Image class="t-map-img" src={choreoSpecDark} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+
+					<div id="t-mfile-map">
+						<div class="diagram-dark">
+							<Image class="t-map-img" src={choreoSpecDark} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+						</div>
+						<div class="diagram-light">
+							<Image class="t-map-img" src={choreoSpecLight} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+						</div>
 					</div>
-					<div class="diagram-light">
-						<Image class="t-map-img" src={choreoSpecLight} alt="Rendered Event Storming map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+
+					<div class="t-code-lines t-map-code" id="t-mfile-choreo" hidden>
+						<div class="t-line"><span class="tok-kw">actor</span> <span class="tok-type">Customer</span></div>
+						<div class="t-line"><span class="tok-kw">actor</span> <span class="tok-type">SupportAgent</span></div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line"><span class="tok-kw">context</span> <span class="tok-type">ordering</span> {'{'}</div>
+						<div class="t-line">  <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span> {'{'} <span class="tok-kw">snapshot</span> <span class="tok-kw">every</span> <span class="tok-num">3</span> {'}'}</div>
+						<div class="t-line">  <span class="tok-kw">projection</span> <span class="tok-type">order_summaries</span> {'{'} <span class="tok-kw">on</span> <span class="tok-type">OrderPlaced</span>, <span class="tok-type">OrderConfirmed</span>, <span class="tok-type">OrderCanceled</span> {'}'}</div>
+						<div class="t-line">  <span class="tok-kw">contract</span> <span class="tok-type">ordering.integration.order_confirmed.v1</span></div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderPlaced</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span> {'{'} <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span> {'}'}</div>
+						<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderConfirmed</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span> {'{'} <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span> {'}'}</div>
+						<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderCanceled</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span> {'{'} <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span> {'}'}</div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span>, <span class="tok-type">SupportAgent</span> {'{'}</div>
+						<div class="t-line">    <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span></div>
+						<div class="t-line">    <span class="tok-kw">rejects</span> <span class="tok-str">"empty order"</span>, <span class="tok-str">"already placed"</span></div>
+						<div class="t-line">    <span class="tok-kw">emits</span> <span class="tok-type">OrderPlaced</span></div>
+						<div class="t-line">  {'}'}</div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">ConfirmOrder</span> {'{'} <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span>; <span class="tok-kw">emits</span> <span class="tok-type">OrderConfirmed</span> {'}'}</div>
+						<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">CancelOrder</span> {'{'} <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span>; <span class="tok-kw">emits</span> <span class="tok-type">OrderCanceled</span> {'}'}</div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">  <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'}</div>
+						<div class="t-line">    <span class="tok-kw">publishes</span> <span class="tok-type">ordering.integration.order_confirmed.v1</span></div>
+						<div class="t-line">      <span class="tok-kw">via</span> <span class="tok-str">"OrderConfirmed Outbound ACL"</span></div>
+						<div class="t-line">  {'}'}</div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">  <span class="tok-kw">policy</span> <span class="tok-type">PaymentPolicy</span> {'{'}</div>
+						<div class="t-line">    <span class="tok-kw">on</span> <span class="tok-type">OrderPlaced</span> {'{'} <span class="tok-kw">dispatches</span> <span class="tok-fn">ConfirmOrder</span>; <span class="tok-kw">dispatches</span> <span class="tok-fn">CancelOrder</span> {'}'}</div>
+						<div class="t-line">  {'}'}</div>
+						<div class="t-line">{'}'}</div>
+					</div>
+
+					<div class="t-code-lines t-map-code" id="t-mfile-domain" hidden>
+						<div class="t-line">## Ordering Rules</div>
+						<div class="t-line">&nbsp;</div>
+						<div class="t-line">1. Customer or SupportAgent may place an order.</div>
+						<div class="t-line">2. Empty or already placed orders are rejected.</div>
+						<div class="t-line">3. Captured payment confirms the order and publishes order_confirmed.v1.</div>
+						<div class="t-line">4. Declined payment cancels the order.</div>
+						<div class="t-line">5. Order summaries update from OrderPlaced, OrderConfirmed, and OrderCanceled.</div>
 					</div>
 				</div>
 			</section>
@@ -901,7 +970,7 @@ const stepNames = [
 			});
 		});
 
-		// Slide 2: Chat replay
+		// Slide 10: Chat replay
 		const chatEl = document.getElementById('t-chat');
 		function replayChat() {
 			if (!chatEl || reducedMotion.matches) return;
@@ -910,6 +979,23 @@ const stepNames = [
 			chatEl.classList.add('is-playing');
 		}
 		document.getElementById('t-chat-replay')?.addEventListener('click', replayChat);
+
+		// Slide 11: Generated session output tabs (Choreography / ordering.choreo / domain.md)
+		const mfileBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mfile]'));
+		const mfilePanels: Record<string, HTMLElement | null> = {
+			map: document.getElementById('t-mfile-map'),
+			choreo: document.getElementById('t-mfile-choreo'),
+			domain: document.getElementById('t-mfile-domain'),
+		};
+		mfileBtns.forEach((b) => {
+			b.addEventListener('click', () => {
+				const which = b.dataset.mfile || 'map';
+				mfileBtns.forEach((x) => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
+				Object.entries(mfilePanels).forEach(([k, el]) => {
+					if (el) el.hidden = k !== which;
+				});
+			});
+		});
 
 		// Slide 3: Sticky <-> spec highlight + file tabs
 		const stickyBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-hl]'));
