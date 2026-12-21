@@ -268,7 +268,8 @@ func (s *Store) RevokeKeys(ctx context.Context, conn pgxConn, scope, scopeID str
 // DestroyKeys records an erasure tombstone and permanently deletes all keys for
 // the given scope (GDPR crypto-shredding). Subsequent GetKey and GetActiveKey
 // calls return ErrKeyNotFound, while CreateKey and RotateKey return
-// ErrKeyDestroyed so wiped keys cannot be resurrected.
+// ErrKeyDestroyed so wiped keys cannot be resurrected. For reusable or
+// operational scopes that may be recreated later, use DeleteKeys instead.
 //
 // Calling DestroyKeys on a scope that has no keys yet still records a tombstone
 // to prevent delayed or out-of-order writes from creating keys after erasure.
@@ -299,6 +300,38 @@ func (s *Store) DestroyKeys(ctx context.Context, conn pgxConn, scope, scopeID st
 
 		if _, err := txConn.Exec(ctx, deleteQuery, scope, scopeID); err != nil {
 			return fmt.Errorf("postgres destroy keys: delete keys: %w", err)
+		}
+		return nil
+	})
+}
+
+// DeleteKeys permanently deletes all key rows for the given scope without
+// recording an erasure tombstone. Use DeleteKeys for reusable or operational
+// scopes (such as API tokens or ephemeral tenants) where CreateKey may be
+// called again later for the same (scope, scopeID); old ciphertexts encrypted
+// under deleted DEKs remain permanently unreadable.
+//
+// DeleteKeys never removes an existing tombstone created by DestroyKeys—once a
+// scope has been destroyed, subsequent CreateKey and RotateKey calls continue
+// returning ErrKeyDestroyed.
+//
+// If the application wraps its keyring in kek.CachingKeyring, call
+// cachedKeyring.Invalidate() after DeleteKeys returns (or after the caller's
+// pgx.Tx commits) to scrub any cached plaintext DEK immediately.
+func (s *Store) DeleteKeys(ctx context.Context, conn pgxConn, scope, scopeID string) error {
+	if scope == "" {
+		return fmt.Errorf("postgres delete keys: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return fmt.Errorf("postgres delete keys: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+
+	return s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
+		deleteQuery := fmt.Sprintf(`DELETE FROM %s
+			WHERE scope = $1 AND scope_id = $2`, s.fqtn()) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
+
+		if _, err := txConn.Exec(ctx, deleteQuery, scope, scopeID); err != nil {
+			return fmt.Errorf("postgres delete keys: %w", err)
 		}
 		return nil
 	})
