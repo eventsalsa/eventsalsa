@@ -2,7 +2,11 @@
 import { Image } from 'astro:assets';
 import choreoDiffDark from '../../assets/diagrams/choreo-diff-preview.png';
 import choreoDiffLight from '../../assets/diagrams/choreo-diff-preview-light.png';
+import dddAiDark from '../../assets/tour/ddd-ai-dark.png';
+import dddAiLight from '../../assets/tour/ddd-ai-light.png';
 import dddDark from '../../assets/tour/ddd-dark.png';
+import dddFrictionDark from '../../assets/tour/ddd-friction-dark.png';
+import dddFrictionLight from '../../assets/tour/ddd-friction-light.png';
 import dddLight from '../../assets/tour/ddd-light.png';
 import deterministicDark from '../../assets/tour/deterministic-dark.png';
 import deterministicLight from '../../assets/tour/deterministic-light.png';
@@ -24,6 +28,8 @@ const stepNames = [
 	'Problem',
 	'Complexity',
 	'DDD',
+	'DDD friction',
+	'DDD + AI',
 	'Event Storming',
 	'Visual spec',
 	'Deterministic',
@@ -156,11 +162,75 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 4: Event Storming -->
-			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Event Storming" hidden>
+			<!-- Slide 4: Why DDD never went mainstream -->
+			<section class="tour-slide" data-slide="3" role="tabpanel" aria-label="Step 4: Why DDD was hard to adopt" hidden>
+				<div class="tour-heading">
+					<h2>Why DDD never<br />went mainstream</h2>
+					<p>The ideas were proven&mdash;but putting them into practice demanded rare experience and heavy discipline.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddFrictionLight} alt="Illustration of tall ascending stair-step hurdles with an amber friction bar leading up to a small bounded zone" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddFrictionDark} alt="Illustration of tall ascending stair-step hurdles with an amber friction bar leading up to a small bounded zone" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Steep learning curve</strong>
+						<span>Takes years of practice to draw the right boundaries.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Slow to start</strong>
+						<span>Lots of modeling and boilerplate before the first feature ships.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Hard to maintain</strong>
+						<span>Tight deadlines push teams back into shortcuts.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 5: How AI makes DDD accessible -->
+			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: How AI makes DDD accessible" hidden>
+				<div class="tour-heading">
+					<h2>How AI makes DDD<br />accessible</h2>
+					<p>AI lowers the barrier&mdash;absorbing the heavy modeling, translation, and boilerplate so more teams can use it.</p>
+				</div>
+
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dddAiLight} alt="Illustration of a smooth arched cyan bridge connecting directly into two neat bounded zones" loading="eager" />
+					</div>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dddAiDark} alt="Illustration of a smooth arched cyan bridge connecting directly into two neat bounded zones" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Faster modeling</strong>
+						<span>Explore domains, edge cases, and trade-offs through conversation.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Less boilerplate</strong>
+						<span>Agents scaffold clean boundaries and repetitive wiring quickly.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Consistent discipline</strong>
+						<span>Written rules help keep every iteration aligned.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 6: Event Storming -->
+			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: Event Storming" hidden>
 				<div class="tour-heading">
 					<h2>Map the business<br />before writing code</h2>
-					<p>Event Storming is a simple workshop where you trace what happens in order using color-coded sticky notes.</p>
+					<p>Event Storming is a workshop where you trace what happens in order using color-coded sticky notes.</p>
 				</div>
 
 				<div class="t-illus-wrap">
@@ -181,8 +251,8 @@ const stepNames = [
 				</ul>
 			</section>
 
-			<!-- Slide 5: The Gist — visualizable Event Storming spec used twice -->
-			<section class="tour-slide" data-slide="4" role="tabpanel" aria-label="Step 5: One visual spec used twice" hidden>
+			<!-- Slide 7: The Gist — visualizable Event Storming spec used twice -->
+			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: One visual spec used twice" hidden>
 				<div class="tour-heading">
 					<h2>One visual spec.<br />Used twice.</h2>
 					<p>eventsalsa turns those sticky notes into a visualizable spec&mdash;guiding the build up front and checking real test runs afterward.</p>
@@ -209,8 +279,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 6: What deterministic means -->
-			<section class="tour-slide" data-slide="5" role="tabpanel" aria-label="Step 6: What deterministic means" hidden>
+			<!-- Slide 8: What deterministic means -->
+			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: What deterministic means" hidden>
 				<div class="tour-heading">
 					<h2>What deterministic<br />actually means</h2>
 					<p>Same input, same result&mdash;every single time. No AI decides whether a test passes or fails.</p>
@@ -237,8 +307,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 7: Install -->
-			<section class="tour-slide" data-slide="6" role="tabpanel" aria-label="Step 7: Install" hidden>
+			<!-- Slide 9: Install -->
+			<section class="tour-slide" data-slide="8" role="tabpanel" aria-label="Step 9: Install" hidden>
 				<div class="tour-heading">
 					<h2>Start in one command</h2>
 					<p>Install the architecture rules and skills your coding agent follows.</p>
@@ -280,8 +350,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 8: Prompt -->
-			<section class="tour-slide" data-slide="7" role="tabpanel" aria-label="Step 8: Ask your agent" hidden>
+			<!-- Slide 10: Prompt -->
+			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Ask your agent" hidden>
 				<div class="tour-heading">
 					<h2>Just describe the feature</h2>
 					<p>No DSL needed. Your agent plans the flow before writing code.</p>
@@ -318,8 +388,8 @@ const stepNames = [
 				</button>
 			</section>
 
-			<!-- Slide 9: Compose the spec -->
-			<section class="tour-slide" data-slide="8" role="tabpanel" aria-label="Step 9: Compose the spec" hidden>
+			<!-- Slide 11: Compose the spec -->
+			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: Compose the spec" hidden>
 				<div class="tour-heading">
 					<h2>Shape the spec together</h2>
 					<p>Click a sticky note to see the simple rule it maps to.</p>
@@ -366,8 +436,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Workflow -->
-			<section class="tour-slide" data-slide="9" role="tabpanel" aria-label="Step 10: Three-step workflow" hidden>
+			<!-- Slide 12: Workflow -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: Three-step workflow" hidden>
 				<div class="tour-heading">
 					<h2>Run the three-step workflow</h2>
 					<p>Every change moves through three calm, gated stages.</p>
@@ -446,8 +516,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 11: One spec, two jobs (centerpiece animated diagram) -->
-			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: One spec, two jobs" hidden>
+			<!-- Slide 13: One spec, two jobs (centerpiece animated diagram) -->
+			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
 					<p>It guides development—and checks your real integration test output.</p>
@@ -551,8 +621,8 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 12: PR Diff -->
-			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR Diff" hidden>
+			<!-- Slide 14: PR Diff -->
+			<section class="tour-slide" data-slide="13" role="tabpanel" aria-label="Step 14: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
 					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
@@ -604,7 +674,7 @@ const stepNames = [
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 12</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 14</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -630,6 +700,8 @@ const stepNames = [
 			'problem',
 			'complexity',
 			'ddd',
+			'ddd-friction',
+			'ddd-with-ai',
 			'event-storming',
 			'spec-twice',
 			'deterministic',
@@ -671,8 +743,8 @@ const stepNames = [
 			} catch {
 				// Ignore restricted history contexts.
 			}
-			if (clamped === 7) replayChat();
-			if (clamped === 9) runWorkflow('pass');
+			if (clamped === 9) replayChat();
+			if (clamped === 11) runWorkflow('pass');
 		};
 
 		// Restore hash
