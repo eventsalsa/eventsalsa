@@ -324,250 +324,95 @@
 	gap: 0.75rem;
 }
 
-/* ---------- Slides 1 & 2: Editorial artifact vignettes ---------- */
-.t-vignette {
-	position: relative;
+/* ---------- Slides 1 & 2: Editorial spot illustrations ---------- */
+.t-illus-wrap {
 	width: 100%;
-	max-width: 34rem;
-	min-width: 0;
+	max-width: 40rem;
 	display: flex;
-	flex-direction: column;
-	gap: 0;
-	text-align: left;
-	box-sizing: border-box;
+	justify-content: center;
 }
 
-/* Back sheet (spec.md / order.choreo) */
-.t-sheet {
-	box-sizing: border-box;
-	width: 82%;
-	padding: 1.05rem 1.2rem 1.55rem;
-	border-radius: 0.95rem;
-	background: var(--t-surface);
-	border: 1px solid var(--t-border-strong);
-	box-shadow: var(--t-shadow-sm);
+.t-illus {
+	display: block;
+	width: 100%;
+	max-width: 38rem;
+	height: auto;
+	-webkit-mask-image:
+		linear-gradient(to right, transparent 0%, #000 2%, #000 98%, transparent 100%),
+		linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+	-webkit-mask-composite: source-in;
+	mask-image:
+		linear-gradient(to right, transparent 0%, #000 2%, #000 98%, transparent 100%),
+		linear-gradient(to bottom, transparent 0%, #000 3%, #000 97%, transparent 100%);
+	mask-composite: intersect;
 }
 
-.t-sheet--choreo {
-	border-color: color-mix(in srgb, #e5c43a 55%, var(--t-border));
-	background: color-mix(in srgb, var(--s-actor) 16%, var(--t-surface));
-}
-
-:root:not([data-theme='light']) .t-sheet--choreo {
-	background: color-mix(in srgb, var(--s-actor) 9%, var(--t-surface));
-	border-color: color-mix(in srgb, var(--s-actor) 28%, transparent);
-}
-
-.t-sheet-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-	margin-bottom: 0.7rem;
-	font-family: var(--font-mono);
-	font-size: 0.74rem;
-	font-weight: 600;
-	color: var(--t-subtle);
-}
-
-.t-sheet-list {
+.t-questions {
 	list-style: none;
 	margin: 0;
 	padding: 0;
-	display: grid;
-	gap: 0.42rem;
-	font-size: 0.86rem;
-	color: var(--t-ink);
-}
-
-.t-sheet-list li {
-	display: flex;
-	align-items: center;
-	gap: 0.55rem;
-}
-
-.t-sheet-idx {
-	font-family: var(--font-mono);
-	font-size: 0.72rem;
-	color: var(--t-subtle);
-	min-width: 1rem;
-}
-
-.t-sheet-pills {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.42rem;
-}
-
-.t-sheet-pill {
-	padding: 0.34rem 0.62rem;
-	border-radius: 0.35rem;
-	font-family: var(--font-headline);
-	font-size: 0.74rem;
-	font-weight: 800;
-	color: var(--s-ink);
-}
-
-.t-sheet-arrow {
-	color: var(--t-subtle);
-	font-size: 0.78rem;
-}
-
-/* Front overlapping card (AI review bubble on Slide 1) */
-.t-overlap {
-	box-sizing: border-box;
-	align-self: flex-end;
-	width: 84%;
-	margin-top: -0.7rem;
-	position: relative;
-	z-index: 2;
-	padding: 1rem 1.2rem;
-	border-radius: 0.95rem;
-	background: var(--t-surface);
-	border: 1px solid var(--t-border-strong);
-	box-shadow: var(--t-shadow);
-}
-
-.t-review-top {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-	margin-bottom: 0.42rem;
-}
-
-.t-review-who {
-	font-size: 0.74rem;
-	font-weight: 600;
-	color: var(--t-subtle);
-}
-
-.t-review-quote {
-	margin: 0;
-	font-size: 0.93rem;
-	font-weight: 500;
-	line-height: 1.45;
-	color: var(--t-ink);
-}
-
-/* Subtle reality strip beneath Slide 1 card */
-.t-reality {
-	margin-top: 0.85rem;
-	padding: 0.62rem 0.9rem;
-	border-radius: 0.65rem;
-	border: 1px dashed var(--t-border-strong);
-	background: var(--t-surface-alt);
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.4rem 0.75rem;
-	font-family: var(--font-mono);
-	font-size: 0.73rem;
+	justify-content: center;
+	gap: 0.55rem 1.4rem;
+	font-size: 0.88rem;
 	color: var(--t-muted);
 }
 
-.t-reality-label {
-	font-weight: 600;
-	color: var(--t-subtle);
-}
-
-.t-reality-miss {
-	color: #b45309;
-	font-weight: 600;
-}
-
-:root:not([data-theme='light']) .t-reality-miss {
-	color: #fbbf24;
-}
-
-/* Front overlapping mini terminal (Slide 2) */
-.t-overlap-term {
-	box-sizing: border-box;
-	align-self: flex-end;
-	width: 88%;
-	margin-top: -0.7rem;
-	position: relative;
-	z-index: 2;
-	border-radius: 0.95rem;
-	background: var(--t-code-bg);
-	color: var(--t-code-ink);
-	border: 1px solid var(--t-border-strong);
-	box-shadow: var(--t-shadow);
-	overflow: hidden;
-}
-
-.t-vterm-head {
-	display: flex;
+.t-questions li {
+	display: inline-flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-	padding: 0.55rem 0.95rem;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-	font-family: var(--font-mono);
-	font-size: 0.72rem;
-	color: #94a3b8;
+	gap: 0.45rem;
 }
 
-.t-vterm-tag {
-	font-size: 0.68rem;
-	padding: 0.12rem 0.48rem;
+.t-questions li::before {
+	content: '';
+	width: 0.38rem;
+	height: 0.38rem;
 	border-radius: 999px;
-	background: rgba(255, 255, 255, 0.08);
-	color: #cbd5e1;
+	background: #d97706;
+	flex-shrink: 0;
 }
 
-.t-vterm-body {
-	padding: 0.85rem 1rem 0.95rem;
-	font-family: var(--font-mono);
-	font-size: 0.79rem;
-	line-height: 1.7;
+:root:not([data-theme='light']) .t-questions li::before {
+	background: #fbbf24;
 }
 
-.t-vterm-row {
+.t-pillars {
+	width: 100%;
+	max-width: 48rem;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.15rem;
+	text-align: center;
+}
+
+@media (min-width: 44rem) {
+	.t-pillars {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 2rem;
+	}
+}
+
+.t-pillar {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
+	flex-direction: column;
+	gap: 0.28rem;
 }
 
-.t-vterm-ok {
-	color: #34d399;
+.t-pillar strong {
+	font-family: var(--font-headline);
+	font-size: 0.94rem;
+	font-weight: 700;
+	color: var(--t-ink);
 }
 
-.t-vterm-err {
-	color: #f87171;
-}
-
-.t-vterm-muted {
-	color: #94a3b8;
-	font-size: 0.72rem;
-}
-
-.t-vterm-foot {
-	margin-top: 0.55rem;
-	padding-top: 0.5rem;
-	border-top: 1px solid rgba(255, 255, 255, 0.07);
-	font-size: 0.73rem;
-}
-
-@media (max-width: 34rem) {
-	.t-sheet,
-	.t-overlap,
-	.t-overlap-term {
-		width: 100%;
-	}
-	.t-overlap,
-	.t-overlap-term {
-		margin-top: 0.65rem;
-	}
-}
-
-.t-compare-note {
-	margin: 0;
+.t-pillar span {
 	font-size: 0.84rem;
-	color: var(--t-subtle);
+	line-height: 1.45;
+	color: var(--t-muted);
+	text-wrap: balance;
 }
 
 /* ---------- Slide 1: Terminal ---------- */
