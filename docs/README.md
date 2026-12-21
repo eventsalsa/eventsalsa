@@ -30,7 +30,7 @@ npm run dev
 npm run build
 npm run preview
 npm run hero:media    # Regenerate hero-workflow-*.{mp4,webm,webp} (requires python3 pycairo, ffmpeg, Comic Neue)
-npm run kit:diagram   # Regenerate kit-architecture{,-dark}.png and kit-zed-workspace.png (requires python3 pycairo)
+npm run kit:diagram   # Regenerate kit-architecture{,-dark}.png (requires python3 pycairo)
 ```
 
 ## Notes
