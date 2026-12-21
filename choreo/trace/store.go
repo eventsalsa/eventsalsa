@@ -5,6 +5,8 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"sync"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -200,6 +202,64 @@ func fillMissingCausalFields(events []store.Event, state choreo.TraceState, obs 
 	return events
 }
 
+type eventEmissionConfig struct {
+	stepID string
+}
+
+// EventEmissionOption configures RecordEventEmission and TxBuffer.RecordEventEmission.
+type EventEmissionOption func(*eventEmissionConfig)
+
+// WithEventStepID sets a caller-chosen step ID for an emitted domain event.
+// Surrounding whitespace is trimmed, and blank values are ignored so UUID fallback remains default.
+func WithEventStepID(stepID string) EventEmissionOption {
+	return func(cfg *eventEmissionConfig) {
+		if trimmed := strings.TrimSpace(stepID); trimmed != "" {
+			cfg.stepID = trimmed
+		}
+	}
+}
+
+func resolveEventEmissionMeta(
+	ctx context.Context,
+	eventName string,
+	metadata map[string]any,
+	opts ...EventEmissionOption,
+) (*choreo.Step, choreo.TraceState) {
+	var cfg eventEmissionConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	state, _ := choreo.TraceStateFromContext(ctx)
+	stepID := cfg.stepID
+	if stepID == "" {
+		stepID = uuid.New().String()
+	}
+	traceID := state.TraceID
+	if traceID == "" {
+		traceID = uuid.New().String()
+	}
+	var meta map[string]any
+	if len(metadata) > 0 {
+		meta = maps.Clone(metadata)
+	}
+	step := &choreo.Step{
+		StepID:   stepID,
+		ParentID: state.CurrentStepID,
+		FlowKey:  state.FlowKey,
+		Kind:     choreo.KindEvent,
+		Name:     eventName,
+		Metadata: meta,
+	}
+	childState := choreo.TraceState{
+		TraceID:       traceID,
+		CurrentStepID: stepID,
+		FlowKey:       state.FlowKey,
+	}
+	return step, childState
+}
+
 // RecordEventEmission records a domain event step explicitly (useful for state-based persistence
 // adapters that do not use store.EventStore) and returns the child context whose CurrentStepID
 // points to the emitted event.
@@ -209,25 +269,139 @@ func RecordEventEmission(
 	bc string,
 	eventName string,
 	metadata map[string]any,
+	opts ...EventEmissionOption,
 ) context.Context {
 	if rec == nil {
 		return ctx
 	}
-	var meta map[string]any
-	if len(metadata) > 0 {
-		meta = maps.Clone(metadata)
-	}
-	stepID := uuid.New().String()
-	childCtx, _ := rec.BoundedContext(bc).RecordStepCtx(ctx, &choreo.Step{
-		StepID:   stepID,
-		Kind:     choreo.KindEvent,
-		Name:     eventName,
-		Metadata: meta,
+	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
+		TraceID:       childState.TraceID,
+		CurrentStepID: step.ParentID,
+		FlowKey:       step.FlowKey,
 	})
+	childCtx, _ := rec.BoundedContext(bc).RecordStepCtx(evCtx, step)
 	if st, ok := choreo.TraceStateFromContext(childCtx); ok {
-		rec.BindTraceState(evtKey(stepID), st)
+		rec.BindTraceState(evtKey(step.StepID), st)
 	}
 	return childCtx
+}
+
+type bufferedStep struct {
+	step      *choreo.Step
+	traceID   string
+	bindEvent bool
+}
+
+// TxBuffer defers recording state-based event emission and projection update spans until a
+// surrounding database transaction commits, while still returning event TraceState immediately
+// so callers can embed it in outbox metadata or chain dependent projection updates.
+// TxBuffer is safe for concurrent use.
+type TxBuffer struct {
+	rec     *choreo.Recorder
+	bc      string
+	pending []bufferedStep
+	mu      sync.Mutex
+}
+
+// NewTxBuffer constructs a transaction-scoped trace buffer targeting rec and bounded context bc.
+// If rec is nil, all buffer methods are safe no-ops.
+func NewTxBuffer(rec *choreo.Recorder, bc string) *TxBuffer {
+	return &TxBuffer{
+		rec: rec,
+		bc:  bc,
+	}
+}
+
+// RecordEventEmission buffers a KindEvent step without writing to rec or binding trace state
+// until Commit is called, returning a child context carrying the event's TraceState.
+func (b *TxBuffer) RecordEventEmission(
+	ctx context.Context,
+	eventName string,
+	metadata map[string]any,
+	opts ...EventEmissionOption,
+) context.Context {
+	if b == nil || b.rec == nil {
+		return ctx
+	}
+	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	step.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+	b.mu.Lock()
+	b.pending = append(b.pending, bufferedStep{
+		traceID:   childState.TraceID,
+		step:      step,
+		bindEvent: true,
+	})
+	b.mu.Unlock()
+	return choreo.WithTraceState(ctx, childState)
+}
+
+// RecordProjectionUpdate buffers a KindProjection step beneath ctx's current causal step without
+// writing to rec until Commit is called.
+func (b *TxBuffer) RecordProjectionUpdate(ctx context.Context, step ProjectionStep) {
+	if b == nil || b.rec == nil {
+		return
+	}
+	state, _ := choreo.TraceStateFromContext(ctx)
+	built := buildProjectionStep(step)
+	built.ParentID = state.CurrentStepID
+	built.FlowKey = state.FlowKey
+	built.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+	b.mu.Lock()
+	b.pending = append(b.pending, bufferedStep{
+		traceID: state.TraceID,
+		step:    built,
+	})
+	b.mu.Unlock()
+}
+
+// Commit atomically drains all buffered steps and writes them to the underlying recorder in order,
+// binding event trace state for each emitted event step. Calling Commit on a nil buffer, a buffer
+// with a nil recorder, or an already-committed/empty buffer is a safe no-op.
+func (b *TxBuffer) Commit() {
+	if b == nil || b.rec == nil {
+		return
+	}
+	b.mu.Lock()
+	if len(b.pending) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	pending := b.pending
+	b.pending = nil
+	b.mu.Unlock()
+
+	bcHandle := b.rec.BoundedContext(b.bc)
+	for _, entry := range pending {
+		stepCopy := *entry.step
+		if len(entry.step.Metadata) > 0 {
+			stepCopy.Metadata = maps.Clone(entry.step.Metadata)
+		}
+		stepCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       entry.traceID,
+			CurrentStepID: stepCopy.ParentID,
+			FlowKey:       stepCopy.FlowKey,
+		})
+		bcHandle.RecordStep(stepCtx, &stepCopy)
+		if entry.bindEvent {
+			b.rec.BindTraceState(evtKey(stepCopy.StepID), choreo.TraceState{
+				TraceID:       entry.traceID,
+				CurrentStepID: stepCopy.StepID,
+				FlowKey:       stepCopy.FlowKey,
+			})
+		}
+	}
+}
+
+// Discard drops all buffered steps without writing to the underlying recorder.
+// Calling Discard on a nil buffer or repeatedly is a safe no-op.
+func (b *TxBuffer) Discard() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.pending = nil
+	b.mu.Unlock()
 }
 
 // RunEventEmission records an event emission step around fn and propagates the event TraceState.

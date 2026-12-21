@@ -22,6 +22,25 @@ type ProjectionStep struct {
 	Delivery  string
 }
 
+func buildProjectionStep(step ProjectionStep) *choreo.Step {
+	var meta map[string]any
+	if len(step.Metadata) > 0 {
+		meta = maps.Clone(step.Metadata)
+	}
+	op := strings.TrimSpace(step.Operation)
+	if op == "" {
+		op = "upsert"
+	}
+	return &choreo.Step{
+		Kind:      choreo.KindProjection,
+		Name:      step.Name,
+		ReadModel: step.ReadModel,
+		Operation: op,
+		Delivery:  strings.TrimSpace(step.Delivery),
+		Metadata:  meta,
+	}
+}
+
 // RecordProjectionUpdate records a KindProjection span beneath ctx's current causal step.
 // For parity with the spec compiler's default read-model identifier, pass ReadModel in
 // "<bc>.<projection_name>" format (or an explicit schema-qualified table name).
@@ -34,22 +53,7 @@ func RecordProjectionUpdate(
 	if rec == nil {
 		return ""
 	}
-	var meta map[string]any
-	if len(step.Metadata) > 0 {
-		meta = maps.Clone(step.Metadata)
-	}
-	op := strings.TrimSpace(step.Operation)
-	if op == "" {
-		op = "upsert"
-	}
-	return rec.BoundedContext(bc).RecordStep(ctx, &choreo.Step{
-		Kind:      choreo.KindProjection,
-		Name:      step.Name,
-		ReadModel: step.ReadModel,
-		Operation: op,
-		Delivery:  strings.TrimSpace(step.Delivery),
-		Metadata:  meta,
-	})
+	return rec.BoundedContext(bc).RecordStep(ctx, buildProjectionStep(step))
 }
 
 type inlineProjectionWrapper struct {
