@@ -47,69 +47,88 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 			<!-- Slide 1: The Problem -->
 			<section class="tour-slide" data-slide="0" role="tabpanel" aria-label="Step 1: The problem">
 				<div class="tour-heading">
-					<h1>You still have to trust the agent</h1>
-					<p>Most AI spec kits review Markdown with another AI pass—not what your app actually did.</p>
+					<h1>AI writes the code.<br />AI checks the code.</h1>
+					<p>Markdown specs tell an agent what to build, not whether it actually worked.</p>
 				</div>
 
-				<div class="t-compare" aria-label="Comparison showing AI reviewing a Markdown spec without checking the running app">
-					<div class="t-cnode">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">description</span>
-						<span class="t-cnode-title t-cnode-mono">spec.md</span>
-						<span class="t-cnode-sub">Plain English rules</span>
+				<div class="t-vignette" aria-label="Example showing spec.md listing three steps, the agent claiming all three look done, while the running app actually skipped confirmation">
+					<div class="t-sheet">
+						<div class="t-sheet-head">
+							<span>spec.md</span>
+							<span>Markdown</span>
+						</div>
+						<ul class="t-sheet-list">
+							<li><span class="t-sheet-idx">1.</span>Create order</li>
+							<li><span class="t-sheet-idx">2.</span>Charge payment</li>
+							<li><span class="t-sheet-idx">3.</span>Confirm order</li>
+						</ul>
 					</div>
 
-					<span class="t-carrow" aria-hidden="true">→</span>
-
-					<div class="t-cnode t-cnode--dashed">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">psychology</span>
-						<span class="t-cnode-title">AI check</span>
-						<span class="t-cnode-sub">&ldquo;Looks right to me&rdquo;</span>
-					</div>
-
-					<span class="t-carrow" aria-hidden="true">→</span>
-
-					<div class="t-cnode t-cnode--warn">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">help</span>
-						<span class="t-cnode-title">Real app</span>
-						<span class="t-cnode-sub">Did every step happen?</span>
+					<div class="t-overlap">
+						<div class="t-review-top">
+							<span class="t-review-who">Agent review</span>
+							<span class="t-vterm-tag" style="color: var(--t-muted); background: var(--t-surface-alt);">opinion</span>
+						</div>
+						<p class="t-review-quote">&ldquo;All 3 steps look implemented.&rdquo;</p>
+						<div class="t-reality">
+							<span class="t-reality-label">Actual app:</span>
+							<span>created → charged → <span class="t-reality-miss">confirm missing</span></span>
+						</div>
 					</div>
 				</div>
-
-				<p class="t-compare-note">Judgment can drift between runs. You want proof, not a confident summary.</p>
 			</section>
 
 			<!-- Slide 2: The Solution -->
 			<section class="tour-slide" data-slide="1" role="tabpanel" aria-label="Step 2: The solution" hidden>
 				<div class="tour-heading">
-					<h2>Verify behavior, don&rsquo;t guess it</h2>
-					<p>eventsalsa checks what your running app actually did against a structured flow spec.</p>
+					<h2>Spec the flow.<br />Prove it ran.</h2>
+					<p>eventsalsa checks your real app output against a structured spec—no AI in the loop.</p>
 				</div>
 
-				<div class="t-compare" aria-label="Diagram showing a structured .choreo spec deterministically verified against the real app trace with no AI involved">
-					<div class="t-cnode t-cnode--sticky">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">sticky_note_2</span>
-						<span class="t-cnode-title t-cnode-mono">order.choreo</span>
-						<span class="t-cnode-sub">Structured flow</span>
+				<div class="t-vignette" aria-label="Example showing order.choreo verified deterministically by choreo verify against the running app trace">
+					<div class="t-sheet t-sheet--choreo">
+						<div class="t-sheet-head">
+							<span>order.choreo</span>
+							<span>Structured flow</span>
+						</div>
+						<div class="t-sheet-pills">
+							<span class="t-sheet-pill" style="background: var(--s-cmd);">CreateOrder</span>
+							<span class="t-sheet-arrow" aria-hidden="true">→</span>
+							<span class="t-sheet-pill" style="background: var(--s-event);">PaymentCharged</span>
+							<span class="t-sheet-arrow" aria-hidden="true">→</span>
+							<span class="t-sheet-pill" style="background: var(--s-policy);">OrderConfirmed</span>
+						</div>
 					</div>
 
-					<span class="t-carrow" aria-hidden="true">→</span>
-
-					<div class="t-cnode">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">rule</span>
-						<span class="t-cnode-title t-cnode-mono">choreo verify</span>
-						<span class="t-cnode-sub">Deterministic · no AI</span>
-					</div>
-
-					<span class="t-carrow t-carrow--in" aria-hidden="true">←</span>
-
-					<div class="t-cnode t-cnode--ok">
-						<span class="material-symbols-outlined t-cnode-icon" aria-hidden="true">check_circle</span>
-						<span class="t-cnode-title">Real app trace</span>
-						<span class="t-cnode-sub">Same result every run</span>
+					<div class="t-overlap-term">
+						<div class="t-vterm-head">
+							<span>$ choreo verify</span>
+							<span class="t-vterm-tag">no AI · deterministic</span>
+						</div>
+						<div class="t-vterm-body">
+							<div class="t-vterm-row">
+								<span class="t-vterm-ok">✓ CreateOrder</span>
+								<span class="t-vterm-muted">seen in trace</span>
+							</div>
+							<div class="t-vterm-row">
+								<span class="t-vterm-ok">✓ PaymentCharged</span>
+								<span class="t-vterm-muted">seen in trace</span>
+							</div>
+							<div class="t-vterm-row" id="t-sol-row3">
+								<span class="t-vterm-err" id="t-sol-row3-txt">✗ OrderConfirmed</span>
+								<span class="t-vterm-muted" id="t-sol-row3-meta">missing in trace</span>
+							</div>
+							<div class="t-vterm-foot t-vterm-err" id="t-sol-foot">
+								failed: 1 structural mismatch
+							</div>
+						</div>
 					</div>
 				</div>
 
-				<p class="t-compare-note">If a step is skipped or out of order, verification fails immediately—no AI opinion needed.</p>
+				<div class="t-seg" role="group" aria-label="Verification result">
+					<button type="button" data-sol-mode="caught" aria-pressed="true">Catches the bug</button>
+					<button type="button" data-sol-mode="fixed" aria-pressed="false">After the fix</button>
+				</div>
 			</section>
 
 			<!-- Slide 3: Install -->
@@ -635,7 +654,28 @@ const stepNames = ['Problem', 'Solution', 'Install', 'Ask', 'Spec', 'Workflow', 
 			});
 		}
 
-		// Slide 1: Install preset toggle
+		// Slide 2: Solution toggle (caught vs fixed)
+		const solBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-sol-mode]'));
+		const solRow3Txt = document.getElementById('t-sol-row3-txt');
+		const solRow3Meta = document.getElementById('t-sol-row3-meta');
+		const solFoot = document.getElementById('t-sol-foot');
+		solBtns.forEach((b) => {
+			b.addEventListener('click', () => {
+				const fixed = b.dataset.solMode === 'fixed';
+				solBtns.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+				if (solRow3Txt) {
+					solRow3Txt.className = fixed ? 't-vterm-ok' : 't-vterm-err';
+					solRow3Txt.textContent = fixed ? '✓ OrderConfirmed' : '✗ OrderConfirmed';
+				}
+				if (solRow3Meta) solRow3Meta.textContent = fixed ? 'seen in trace' : 'missing in trace';
+				if (solFoot) {
+					solFoot.className = fixed ? 't-vterm-foot t-vterm-ok' : 't-vterm-foot t-vterm-err';
+					solFoot.textContent = fixed ? 'passed: 3 of 3 steps matched' : 'failed: 1 structural mismatch';
+				}
+			});
+		});
+
+		// Slide 3: Install preset toggle
 		const initCmd = document.getElementById('t-init-cmd');
 		const initSkills = document.getElementById('t-init-skills');
 		const initPresets = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-init-preset]'));

@@ -157,8 +157,10 @@
 
 /* ---------- Main full-screen stage ---------- */
 .tour-stage {
+	box-sizing: border-box;
 	flex: 1 1 auto;
 	min-height: 0;
+	width: 100%;
 	display: grid;
 	align-items: center;
 	justify-items: center;
@@ -322,130 +324,243 @@
 	gap: 0.75rem;
 }
 
-/* ---------- Slides 1 & 2: Problem / Solution mirror ---------- */
-.t-compare {
-	width: 100%;
-	max-width: 48rem;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 0.9rem;
-	align-items: center;
-}
-
-@media (min-width: 44rem) {
-	.t-compare {
-		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-		gap: 0.75rem;
-	}
-}
-
-.t-cnode {
+/* ---------- Slides 1 & 2: Editorial artifact vignettes ---------- */
+.t-vignette {
 	position: relative;
+	width: 100%;
+	max-width: 34rem;
+	min-width: 0;
 	display: flex;
 	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 0.35rem;
-	min-height: 7.75rem;
-	padding: 1.2rem 1rem;
-	border-radius: 1rem;
+	gap: 0;
+	text-align: left;
+	box-sizing: border-box;
+}
+
+/* Back sheet (spec.md / order.choreo) */
+.t-sheet {
+	box-sizing: border-box;
+	width: 82%;
+	padding: 1.05rem 1.2rem 1.55rem;
+	border-radius: 0.95rem;
 	background: var(--t-surface);
-	border: 1.5px solid var(--t-border-strong);
+	border: 1px solid var(--t-border-strong);
 	box-shadow: var(--t-shadow-sm);
 }
 
-.t-cnode--dashed {
-	border-style: dashed;
-	background: var(--t-surface-alt);
+.t-sheet--choreo {
+	border-color: color-mix(in srgb, #e5c43a 55%, var(--t-border));
+	background: color-mix(in srgb, var(--s-actor) 16%, var(--t-surface));
 }
 
-.t-cnode--sticky {
-	background: var(--s-actor);
-	border-color: transparent;
-	color: var(--s-ink);
+:root:not([data-theme='light']) .t-sheet--choreo {
+	background: color-mix(in srgb, var(--s-actor) 9%, var(--t-surface));
+	border-color: color-mix(in srgb, var(--s-actor) 28%, transparent);
 }
 
-.t-cnode--sticky .t-cnode-sub {
-	color: #423b16;
+.t-sheet-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-bottom: 0.7rem;
+	font-family: var(--font-mono);
+	font-size: 0.74rem;
+	font-weight: 600;
+	color: var(--t-subtle);
 }
 
-.t-cnode--warn {
-	border-color: color-mix(in srgb, #d97706 55%, transparent);
-	background: color-mix(in srgb, #f59e0b 8%, var(--t-surface));
-}
-
-:root:not([data-theme='light']) .t-cnode--warn {
-	border-color: color-mix(in srgb, #fbbf24 45%, transparent);
-	background: color-mix(in srgb, #fbbf24 8%, var(--t-surface));
-}
-
-.t-cnode--ok {
-	border-color: var(--t-ok);
-	background: var(--t-ok-soft);
-}
-
-.t-cnode-icon {
-	font-size: 1.45rem;
-	color: var(--t-muted);
-	margin-bottom: 0.1rem;
-}
-
-.t-cnode--sticky .t-cnode-icon {
-	color: #423b16;
-}
-
-.t-cnode--warn .t-cnode-icon {
-	color: #d97706;
-}
-
-:root:not([data-theme='light']) .t-cnode--warn .t-cnode-icon {
-	color: #fbbf24;
-}
-
-.t-cnode--ok .t-cnode-icon {
-	color: var(--t-ok);
-}
-
-.t-cnode-title {
-	font-family: var(--font-headline);
-	font-size: 0.98rem;
-	font-weight: 800;
-	letter-spacing: -0.02em;
+.t-sheet-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 0.42rem;
+	font-size: 0.86rem;
 	color: var(--t-ink);
 }
 
-.t-cnode--sticky .t-cnode-title {
+.t-sheet-list li {
+	display: flex;
+	align-items: center;
+	gap: 0.55rem;
+}
+
+.t-sheet-idx {
+	font-family: var(--font-mono);
+	font-size: 0.72rem;
+	color: var(--t-subtle);
+	min-width: 1rem;
+}
+
+.t-sheet-pills {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.42rem;
+}
+
+.t-sheet-pill {
+	padding: 0.34rem 0.62rem;
+	border-radius: 0.35rem;
+	font-family: var(--font-headline);
+	font-size: 0.74rem;
+	font-weight: 800;
 	color: var(--s-ink);
 }
 
-.t-cnode-sub {
-	font-size: 0.8rem;
-	line-height: 1.35;
+.t-sheet-arrow {
+	color: var(--t-subtle);
+	font-size: 0.78rem;
+}
+
+/* Front overlapping card (AI review bubble on Slide 1) */
+.t-overlap {
+	box-sizing: border-box;
+	align-self: flex-end;
+	width: 84%;
+	margin-top: -0.7rem;
+	position: relative;
+	z-index: 2;
+	padding: 1rem 1.2rem;
+	border-radius: 0.95rem;
+	background: var(--t-surface);
+	border: 1px solid var(--t-border-strong);
+	box-shadow: var(--t-shadow);
+}
+
+.t-review-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-bottom: 0.42rem;
+}
+
+.t-review-who {
+	font-size: 0.74rem;
+	font-weight: 600;
+	color: var(--t-subtle);
+}
+
+.t-review-quote {
+	margin: 0;
+	font-size: 0.93rem;
+	font-weight: 500;
+	line-height: 1.45;
+	color: var(--t-ink);
+}
+
+/* Subtle reality strip beneath Slide 1 card */
+.t-reality {
+	margin-top: 0.85rem;
+	padding: 0.62rem 0.9rem;
+	border-radius: 0.65rem;
+	border: 1px dashed var(--t-border-strong);
+	background: var(--t-surface-alt);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem 0.75rem;
+	font-family: var(--font-mono);
+	font-size: 0.73rem;
 	color: var(--t-muted);
 }
 
-.t-cnode-mono {
-	font-family: var(--font-mono);
-	font-size: 0.86rem;
+.t-reality-label {
+	font-weight: 600;
+	color: var(--t-subtle);
+}
+
+.t-reality-miss {
+	color: #b45309;
 	font-weight: 600;
 }
 
-.t-carrow {
-	color: var(--t-subtle);
-	font-size: 1.15rem;
-	user-select: none;
+:root:not([data-theme='light']) .t-reality-miss {
+	color: #fbbf24;
 }
 
-@media (max-width: 43.999rem) {
-	.t-carrow {
-		transform: rotate(90deg);
+/* Front overlapping mini terminal (Slide 2) */
+.t-overlap-term {
+	box-sizing: border-box;
+	align-self: flex-end;
+	width: 88%;
+	margin-top: -0.7rem;
+	position: relative;
+	z-index: 2;
+	border-radius: 0.95rem;
+	background: var(--t-code-bg);
+	color: var(--t-code-ink);
+	border: 1px solid var(--t-border-strong);
+	box-shadow: var(--t-shadow);
+	overflow: hidden;
+}
+
+.t-vterm-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding: 0.55rem 0.95rem;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	font-family: var(--font-mono);
+	font-size: 0.72rem;
+	color: #94a3b8;
+}
+
+.t-vterm-tag {
+	font-size: 0.68rem;
+	padding: 0.12rem 0.48rem;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.08);
+	color: #cbd5e1;
+}
+
+.t-vterm-body {
+	padding: 0.85rem 1rem 0.95rem;
+	font-family: var(--font-mono);
+	font-size: 0.79rem;
+	line-height: 1.7;
+}
+
+.t-vterm-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.t-vterm-ok {
+	color: #34d399;
+}
+
+.t-vterm-err {
+	color: #f87171;
+}
+
+.t-vterm-muted {
+	color: #94a3b8;
+	font-size: 0.72rem;
+}
+
+.t-vterm-foot {
+	margin-top: 0.55rem;
+	padding-top: 0.5rem;
+	border-top: 1px solid rgba(255, 255, 255, 0.07);
+	font-size: 0.73rem;
+}
+
+@media (max-width: 34rem) {
+	.t-sheet,
+	.t-overlap,
+	.t-overlap-term {
+		width: 100%;
 	}
-	.t-carrow--in {
-		transform: rotate(90deg);
-	}
-	.t-cnode {
-		min-height: 5.5rem;
-		padding: 0.95rem 1rem;
+	.t-overlap,
+	.t-overlap-term {
+		margin-top: 0.65rem;
 	}
 }
 
