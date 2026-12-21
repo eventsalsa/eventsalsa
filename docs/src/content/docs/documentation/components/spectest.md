@@ -187,6 +187,10 @@ placeHandler := persistence.MustNewCommandHandler(orders, idOf, domain.DecidePla
 
 Whether a service stores streams in [`eventsalsa.dev/store`](../store/) (with or without [`eventsalsa.dev/snapshot`](../snapshot/)) or updates relational tables via `StateRepository[S]`, all domain invariant tests stay pure Go unit tests running in microseconds. Keep PostgreSQL integration tests focused on persistence wiring: ACL translation, `eventmap-gen` codecs, optimistic concurrency retries, inline projections, and snapshots.
 
+:::tip[Complementary runtime trace verification]
+`spectest` proves pure domain rules in memory. For end-to-end integration tests, pair it with [`eventsalsa.dev/choreo`](../choreo/) (`choreo/trace` and `choreo verify`) to confirm live cross-context execution traces match your `.choreo` specification.
+:::
+
 ## Runnable examples
 
 Inspect full domain spec suites paired with `cqrs/persistence` in [`cqrs/examples`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples):

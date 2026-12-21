@@ -427,6 +427,18 @@ site-search.docs-search button[data-open-modal] svg {
 	color: var(--color-on-primary);
 }
 
+.docs-component-grid .docs-section-heading {
+	margin: 2.25rem 0 0.85rem;
+	font-size: 1.25rem;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: var(--sl-color-white);
+}
+
+.docs-component-grid .docs-section-heading:first-child {
+	margin-top: 0;
+}
+
 .docs-component-grid .card-grid {
 	grid-template-columns: 100%;
 }

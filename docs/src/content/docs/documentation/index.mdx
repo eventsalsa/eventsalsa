@@ -18,62 +18,86 @@ hero:
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
 <div class="docs-component-grid">
+	<h2 class="docs-section-heading">Spec-Driven Development</h2>
 	<CardGrid>
-		<Card title="eventsalsa.dev/kit">
+		<Card title="AI Kit">
 			<p>
-				Install official DDD architecture rules and workflow skills across coding agents and enforce
-				Clean Architecture boundaries automatically.
+				<code>eventsalsa.dev/kit</code> &mdash; Install DDD architecture rules, workflow skills,
+				and add-ons across coding agents, plus static spec and event schema gates.
 			</p>
 			<a class="card-read-more" href="./components/kit/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/choreo">
+		<Card title="Choreography">
 			<p>
-				Design flows in .choreo specs, visualize live event choreography across bounded
-				contexts, and verify structural conformance on every PR.
+				<code>eventsalsa.dev/choreo</code> &mdash; Design flows in <code>.choreo</code> specs,
+				visualize live event choreography, and verify structural conformance on every PR.
 			</p>
 			<a class="card-read-more" href="./components/choreo/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/cqrs">
+	</CardGrid>
+
+	<h2 class="docs-section-heading">CQRS</h2>
+	<CardGrid>
+		<Card title="Core">
 			<p>
-				Separate write commands from read queries with transport-free buses, middlewares, and
-				observability.
+				<code>eventsalsa.dev/cqrs</code> &mdash; Separate write commands from read queries with
+				transport-free buses, middlewares, and observability.
 			</p>
 			<a class="card-read-more" href="./components/cqrs/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/snapshot">
+		<Card title="Persistence">
 			<p>
-				Accelerate long stream loads with disposable PostgreSQL snapshots, policy triggers, schema
-				upcasters, and payload compression or encryption.
+				<code>eventsalsa.dev/cqrs/persistence</code> &mdash; Wire command handlers and optimistic
+				concurrency across Event-Sourced and State-Based PostgreSQL repositories.
 			</p>
-			<a class="card-read-more" href="./components/snapshot/">Read more →</a>
+			<a class="card-read-more" href="./components/cqrs/persistence/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/spectest">
+	</CardGrid>
+
+	<h2 class="docs-section-heading">Event Sourcing</h2>
+	<CardGrid>
+		<Card title="Store">
 			<p>
-				Test pure Go deciders and state-evolution rules in microseconds with a zero-dependency
-				Given / When / Then harness.
-			</p>
-			<a class="card-read-more" href="./components/spectest/">Read more →</a>
-		</Card>
-		<Card title="eventsalsa.dev/store">
-			<p>
-				Learn how to append and read events, use optimistic concurrency, work with event
-				versioning, and build read models and projections from the log.
+				<code>eventsalsa.dev/store</code> &mdash; Append and read events, enforce optimistic
+				concurrency, version schemas, and build projections from the log.
 			</p>
 			<a class="card-read-more" href="./components/store/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/consumer">
+		<Card title="Snapshot">
 			<p>
-				Learn how to run projections and event handlers asynchronously, scale them across
-				daemon instances, and keep checkpoints and assignments in PostgreSQL.
+				<code>eventsalsa.dev/snapshot</code> &mdash; Accelerate long stream loads with disposable
+				PostgreSQL snapshots, policy triggers, upcasters, compression, and encryption.
+			</p>
+			<a class="card-read-more" href="./components/snapshot/">Read more →</a>
+		</Card>
+		<Card title="Consumer">
+			<p>
+				<code>eventsalsa.dev/consumer</code> &mdash; Run projections and event handlers
+				asynchronously, scale across daemon instances, and manage checkpoints in PostgreSQL.
 			</p>
 			<a class="card-read-more" href="./components/consumer/">Read more →</a>
 		</Card>
-		<Card title="eventsalsa.dev/encryption">
+	</CardGrid>
+
+	<h2 class="docs-section-heading">Security</h2>
+	<CardGrid>
+		<Card title="Encryption">
 			<p>
-				Learn how to secure sensitive event data with envelope encryption, crypto-shredding for
-				PII, and HMAC hashing for sensitive lookups.
+				<code>eventsalsa.dev/encryption</code> &mdash; Protect sensitive event data with envelope
+				encryption, crypto-shredding for PII, key rotation, and HMAC blind indexing.
 			</p>
 			<a class="card-read-more" href="./components/encryption/">Read more →</a>
+		</Card>
+	</CardGrid>
+
+	<h2 class="docs-section-heading">Testing</h2>
+	<CardGrid>
+		<Card title="Spectest">
+			<p>
+				<code>eventsalsa.dev/spectest</code> &mdash; Test pure Go deciders and state-evolution
+				rules in microseconds with a zero-dependency Given / When / Then harness.
+			</p>
+			<a class="card-read-more" href="./components/spectest/">Read more →</a>
 		</Card>
 	</CardGrid>
 </div>
