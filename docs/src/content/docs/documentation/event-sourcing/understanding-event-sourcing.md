@@ -3,10 +3,6 @@ title: Understanding event sourcing
 description: Understand event sourcing and build a first flow with eventsalsa.dev/store.
 ---
 
-:::note[Looking for the full workflow?]
-To start a project using `eventsalsa` specs, AI Kit skills, and deterministic verification, start with [Getting started](../../getting-started/). This guide zooms into the Event Sourcing storage model itself.
-:::
-
 # Why event sourcing feels different
 
 If you come from a CRUD-first application, event sourcing can look upside down at first.
