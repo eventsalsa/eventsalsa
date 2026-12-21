@@ -5,7 +5,7 @@ description: State-Based PostgreSQL CQRS with persistence.StateRepository[S], pe
 
 # State-Based PostgreSQL CQRS (`eventsalsa-state-based`)
 
-Applies when persisting current aggregate state directly in relational PostgreSQL tables without an append-only event store (`eventsalsa.dev/cqrs/persistence` and `pgx/v5`). Follow `<ctx>/infra/` subpackage ownership in `eventsalsa-boundaries`: `persistence/` owns `StateRepository[S]`, `NewAdapter` transactions, and transactional outbox row inserts inside `pgx.Tx` (via an interface injected from `bootstrap`); forwarders and broker/schema adapters live in `messaging/` (when publishing integration contracts).
+Applies when persisting current aggregate state directly in relational PostgreSQL tables without an append-only event store (`eventsalsa.dev/cqrs/persistence` and `pgx/v5`). Note that `eventsalsa.dev/cqrs/persistence`, `eventsalsa.dev/cqrs/persistence/postgres`, and `eventsalsa.dev/choreo/trace` are standalone Go modules rather than packages inside `eventsalsa.dev/cqrs` or `eventsalsa.dev/choreo`—add them separately via `go get`. Follow `<ctx>/infra/` subpackage ownership in `eventsalsa-boundaries`: `persistence/` owns `StateRepository[S]`, `NewAdapter` transactions, and transactional outbox row inserts inside `pgx.Tx` (via an interface injected from `bootstrap`); forwarders and broker/schema adapters live in `messaging/` (when publishing integration contracts).
 
 ## 1. Repository & Explicit Transaction Ownership
 

@@ -5,7 +5,7 @@ description: Event-Sourced persistence with eventsalsa/store, migrate-gen, event
 
 # Event-Sourced Persistence, Consumers & Integration Suites (`eventsalsa-event-sourcing`)
 
-Applies when persisting bounded-context state as append-only event streams using `eventsalsa.dev/store`, `eventsalsa.dev/snapshot`, `eventsalsa.dev/cqrs/persistence/postgres` (`cqrspostgres`), and `eventsalsa.dev/consumer`. Follow `<ctx>/infra/` subpackage ownership in `eventsalsa-boundaries` (`persistence/` for store/snapshot/`eventmap-gen` codecs, `projections/` for inline and async read models, `reactors/` for `consumer.Reactor` policy drivers, relays, external callers, and stateless side-effect workers—encoding `domain/events` -> `*/public/events` inside `reactors/`, not `persistence/`).
+Applies when persisting bounded-context state as append-only event streams using `eventsalsa.dev/store`, `eventsalsa.dev/snapshot`, `eventsalsa.dev/cqrs/persistence/postgres` (`cqrspostgres`), and `eventsalsa.dev/consumer`. Note that `eventsalsa.dev/cqrs/persistence`, `eventsalsa.dev/cqrs/persistence/postgres`, and `eventsalsa.dev/choreo/trace` are standalone Go modules rather than packages inside `eventsalsa.dev/cqrs` or `eventsalsa.dev/choreo`—add them separately via `go get`. Follow `<ctx>/infra/` subpackage ownership in `eventsalsa-boundaries` (`persistence/` for store/snapshot/`eventmap-gen` codecs, `projections/` for inline and async read models, `reactors/` for `consumer.Reactor` policy drivers, relays, external callers, and stateless side-effect workers—encoding `domain/events` -> `*/public/events` inside `reactors/`, not `persistence/`).
 
 ## 1. Event Store, Partitioning & Migrations (`eventsalsa/store`)
 

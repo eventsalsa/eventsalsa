@@ -31,7 +31,6 @@ const (
 	CodeOpenDecisions   = "SPEC002"
 	CodeBrokenOrOrphan  = "SPEC003"
 	CodeContextMismatch = "SPEC004"
-	CodeInlineActor     = "SPEC005"
 )
 
 // Options configures specs/ structural and Markdown hygiene checks.

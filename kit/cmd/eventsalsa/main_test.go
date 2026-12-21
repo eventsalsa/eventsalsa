@@ -471,8 +471,7 @@ func TestCLI_CheckSpecs(t *testing.T) {
 	t.Parallel()
 
 	repo := t.TempDir()
-	writeCLIFile(t, repo, "specs/actors.choreo", "actor Customer\n")
-	writeCLIFile(t, repo, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeCLIFile(t, repo, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  command PlaceOrder {\n    aggregate Order\n  }\n  actor Customer { dispatches PlaceOrder }\n}\n")
 	writeCLIFile(t, repo, "specs/ordering/domain.md", "# Ordering\n1. Positive quantities.\n")
 	writeCLIFile(t, repo, "specs/ordering/scenarios/create.choreo", "scenario \"create\" {}\n")
 

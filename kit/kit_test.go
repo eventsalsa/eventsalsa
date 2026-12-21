@@ -915,4 +915,52 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["github-ci"], "--build-tags integration") || !strings.Contains(docs["github-ci"], "../../.git#") {
 		t.Error("github-ci should document --build-tags integration and relative ../../.git# buf breaking paths")
 	}
+
+	// #252: Zero stale actors.choreo, SPEC005, WithPublicCommands, PublicCommand, public by, or public from references.
+	for _, stale := range []string{
+		"actors.choreo",
+		"SPEC005",
+		"WithPublicCommands",
+		"PublicCommand",
+		"public by",
+		"public from",
+	} {
+		for docName, body := range docs {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s must not contain stale #252 reference %q", docName, stale)
+			}
+		}
+	}
+	for _, want := range []string{"dispatches", "CHOREO002", "CHOREO004", "CHOREO102", "SPEC001", "SPEC004", "infra.md"} {
+		if !strings.Contains(docs["eventsalsa-choreo"], want) {
+			t.Errorf("eventsalsa-choreo must document %q under context-scoped trigger syntax", want)
+		}
+	}
+
+	// #251: Iter 6 skill refinements across choreo-trace, standalone modules, watermill, and proto-buf.
+	if !strings.Contains(docs["eventsalsa-choreo-trace"], "<bc>.<projection_name>") ||
+		!strings.Contains(docs["eventsalsa-choreo-trace"], "~readModel") {
+		t.Error("eventsalsa-choreo-trace must require <bc>.<projection_name> readModel and warn about ~readModel diffs")
+	}
+	for _, name := range []string{"eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-cqrs"} {
+		for _, mod := range []string{"eventsalsa.dev/cqrs/persistence", "eventsalsa.dev/cqrs/persistence/postgres"} {
+			if !strings.Contains(docs[name], mod) || !strings.Contains(strings.ToLower(docs[name]), "standalone go module") {
+				t.Errorf("%s must note standalone Go module path %q", name, mod)
+			}
+		}
+	}
+	if !strings.Contains(docs["eventsalsa-choreo-trace"], "eventsalsa.dev/choreo/trace") ||
+		!strings.Contains(strings.ToLower(docs["eventsalsa-choreo-trace"]), "standalone go module") {
+		t.Error("eventsalsa-choreo-trace must note eventsalsa.dev/choreo/trace is a standalone Go module")
+	}
+	for _, want := range []string{"DefaultPostgreSQLSchema", "watermill_outbox", "GenerateMessagesTableName", "AddNoPublisherHandler", "func(*message.Message)"} {
+		if !strings.Contains(docs["watermill"], want) {
+			t.Errorf("watermill add-on must document %q", want)
+		}
+	}
+	for _, want := range []string{"contracts/protos", "protoregistry", "PACKAGE_SAME_GO_PACKAGE"} {
+		if !strings.Contains(docs["proto-buf"], want) {
+			t.Errorf("proto-buf add-on must document %q", want)
+		}
+	}
 }

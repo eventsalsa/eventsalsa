@@ -3,7 +3,7 @@ package speccheck
 import "strings"
 
 type topDecl struct {
-	kind string // "context", "actor", "external"
+	kind string // "context"
 	name string
 	line int
 }
@@ -41,12 +41,10 @@ func scanTopLevelDecls(src []byte) []topDecl {
 }
 
 func parseTopDeclAt(tokens []token, idx int) (topDecl, int, bool) {
-	kw := tokens[idx].lexeme
-	switch kw {
-	case "context", "actor", "external":
+	if tokens[idx].lexeme == "context" {
 		if idx+1 < len(tokens) && tokens[idx+1].isWord {
 			return topDecl{
-				kind: kw,
+				kind: "context",
 				name: tokens[idx+1].lexeme,
 				line: tokens[idx].line,
 			}, idx + 1, true

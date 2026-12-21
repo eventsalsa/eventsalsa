@@ -16,7 +16,7 @@ Name every workshop session folder using ISO-8601 date + lowercase kebab-case to
 - Example: `event_storming/2026-12-20-checkout-flow/`
 - When running another session on the same topic and date, append a numeric suffix: `event_storming/2026-12-20-checkout-flow-2/`, `-3`, etc.
 - Use lowercase ASCII letters, digits, and single hyphens for `<topic-slug>`.
-- Inside the session folder, organize files as `actors.choreo`, `<ctx>/<ctx>.choreo`, `<ctx>/scenarios/<flow>.choreo`, `journeys/<saga>.choreo`, and `<ctx>/domain.md` (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md`).
+- Inside the session folder, organize files as `<ctx>/<ctx>.choreo` (with context-scoped `actor` and `external` blocks inside `context { ... }`), `<ctx>/scenarios/<flow>.choreo`, `journeys/<saga>.choreo`, and `<ctx>/domain.md` (splitting large contexts by vertical capability `<ctx>/<capability>.md` linked from `<ctx>/domain.md`).
 - Scope all formatting, linting, and rendering checks to **one session directory** (`event_storming/<session>/`), never `event_storming/` as a whole, so separate sessions do not trigger duplicate-declaration (`CHOREO002`) collisions.
 
 ## Tooling (`eventsalsa-choreo` MCP & CLI Fallback)
@@ -39,21 +39,18 @@ During active discovery, keep validation non-blocking so unfinished declarations
    - `tutor`: Walk through Event Storming step by step in short jargon-free turns (**Events** -> **Actors & Commands** -> **Aggregates** -> **Policies**), optionally continuing later to Bounded Contexts, Contracts, ACLs, External Systems, and Read Models.
 
 ## Progressive Depth Levels (Default: Level 1)
-1. **Level 1 *(default)*:** `actor`, `context`, `command <Cmd> public by <Actor> { emits <Ev> }`, internal `command <Cmd> { emits <Ev> }`, `event <Ev> v1 { fields { ... } }` (flat types: `string`, `uuid`, `int64`, `float64`, `bool`, `timestamp`, `[]T`, `T?` / `optional<T>`), and direct `policy <Policy> { on <Ev> { dispatches <Cmd> } }`. Offer advancing when ready.
-2. **Level 2:** Split Bounded Contexts (`context <name>`), declare external systems (`external <Name>`), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), inbound webhooks (`command <Cmd> public from <External> via "<Inbound ACL>"`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded { reaches <ctx>.<Ev> } | noop | rejected }` (plus `publishes <contract>` and `calls <External>` on `succeeded`).
+1. **Level 1 *(default)*:** `context`, `command <Cmd> { emits <Ev> }`, `actor <Actor> { dispatches <Cmd> }` (inside `context { ... }`), `event <Ev> v1 { fields { ... } }` (flat types: `string`, `uuid`, `int64`, `float64`, `bool`, `timestamp`, `[]T`, `T?` / `optional<T>`), and direct `policy <Policy> { on <Ev> { dispatches <Cmd> } }`. Offer advancing when ready.
+2. **Level 2:** Split Bounded Contexts (`context <name>`), declare context-scoped external systems (`external <Name>` bare for outbound-only, or `external <Name> { dispatches <Cmd> via "<Inbound ACL>" }` for inbound webhooks), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded { reaches <ctx>.<Ev> } | noop | rejected }` (plus `publishes <contract>` and `calls <External>` on `succeeded`).
 3. **Level 3:** Mark stable events `frozen` (`v2 upcasts v1`), finalize `@encrypt(erasable|rotatable [, by: <field>])` field annotations (keeping blind indexes in `infra.md` rather than `.choreo`), split files cleanly within `event_storming/YYYY-MM-DD-<topic-slug>/`, and document sensitive-data or retention boundaries in `<ctx>/domain.md`.
 
 ## Hard Choreography Laws
 1. **One command -> at most one aggregate:** Challenge immediately if one action mutates two independent **aggregates**—split it into separate commands rather than bundling multiple aggregate changes into one synchronous request; coordinate follow-up changes asynchronously via Domain Events -> Policies -> independent Commands.
-2. **Commands never invoke commands:** Enforce `Actor -> public Command -> Event(s) -> Policy -> internal Command` (never `Command -> Command` or `Actor -> Event`). Model automated steps via `policy` (never `"System"`/`"TheSystem"` actors). Keep external calls strictly on `policy` (`Event -> Policy -> calls External`, never `Command -> calls External`), and model asynchronous inbound external callbacks as `command <Cmd> public from <External>` starting a separate `flow` in the scenario (while synchronous call/response inside one worker stays in the originating flow).
+2. **Commands never invoke commands:** Enforce `Actor -> Command -> Event(s) -> Policy -> Command` (never `Command -> Command` or `Actor -> Event`; a command may be dispatched by `actor`, `external`, and/or `policy`). Model automated steps via `policy` (never `"System"`/`"TheSystem"` actors). Keep external calls strictly on `policy` (`Event -> Policy -> calls External`, never `Command -> calls External`), and model asynchronous inbound external callbacks via `external <External> { dispatches <Cmd> via "<Inbound ACL>" }` starting a separate `flow` in the scenario (while synchronous call/response inside one worker stays in the originating flow).
 3. **Pure boundaries & explicit denials:** `projection` only observes local events (never triggers actions or crosses contexts); cross-context flows use published `contract`s + inbound `policy { on contract ... }`; external systems stay outside bounded contexts via explicit `via "..."` ACL boundaries. Model refusals via `rejects "..."` + `flow ... -> rejected` (omit `reaches`), idempotent zero-event acceptance via `flow ... -> noop` (omit `reaches`), and require `reaches`/`publishes`/`calls` on `-> succeeded`, keeping real domain failures as events (e.g. `PaymentDeclined`).
 4. **Direct policies, rules in `domain.md`:** Declare `policy <Name> { on <Ev> { dispatches <Cmd>; calls <External> via "..." } }` and `on <Ev> { publishes <Contract> via "..." }`; capture conditional thresholds, formulas, and branching predicates as plain Markdown numbered lists in `domain.md`.
 
 ## Canonical `.choreo` Reference
 ```text
-actor Guest
-external PaymentGateway
-
 context booking {
   aggregate Booking
 
@@ -83,13 +80,13 @@ context booking {
     aggregate Booking
   }
 
-  command RequestBooking public by Guest {
+  command RequestBooking {
     aggregate Booking
     rejects "invalid dates", "zero nights"
     emits BookingRequested
   }
 
-  command HandleGatewayWebhook public from PaymentGateway via "PaymentGateway Webhook ACL" {
+  command HandleGatewayWebhook {
     aggregate Booking
     emits BookingVerified
   }
@@ -97,6 +94,14 @@ context booking {
   command ConfirmBooking {
     aggregate Booking
     emits BookingConfirmed
+  }
+
+  actor Guest {
+    dispatches RequestBooking
+  }
+
+  external PaymentGateway {
+    dispatches HandleGatewayWebhook via "PaymentGateway Webhook ACL"
   }
 
   on BookingRequested {
