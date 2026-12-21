@@ -352,146 +352,76 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Storming workshop conversation + live vertical choreography -->
-			<section class="tour-slide tour-slide--wide" data-slide="9" role="tabpanel" aria-label="Step 10: Run a storming session" hidden>
+			<!-- Slide 10: Storming workshop conversation (agent responds with paperclips + vertical map) -->
+			<section class="tour-slide tour-slide--chat" data-slide="9" role="tabpanel" aria-label="Step 10: Run a storming session" hidden>
 				<div class="tour-heading">
 					<h2>Start from your events</h2>
-					<p>Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;your agent drafts the spec and renders the map.</p>
+					<p>Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;your agent runs the workshop and renders the map.</p>
 				</div>
 
-				<div class="t-storm-grid">
-					<div class="t-chat-win" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
-						<div class="t-chat-track" id="t-chat-track">
-							<div class="t-msg t-msg--user">
-								<span class="t-msg-who">You</span>
-								<div class="t-msg-bubble">
-									<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.
-								</div>
-							</div>
-
-							<div class="t-msg t-msg--agent">
-								<span class="t-msg-who">Agent</span>
-								<div class="t-msg-bubble">
-									Great start. Who can trigger <code>PlaceOrder</code>, and should declined payments cancel the order?
-								</div>
-							</div>
-
-							<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
-								<div class="t-msg-bubble">Customer and SupportAgent. Empty orders get rejected before anything is emitted.</div>
-							</div>
-							<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true">
-								<div class="t-msg-bubble">Got it. What should happen to the order summary read model when OrderPlaced fires?</div>
-							</div>
-							<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
-								<div class="t-msg-bubble">Update order_summaries inline across OrderPlaced, OrderConfirmed, and OrderCanceled.</div>
-							</div>
-							<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true">
-								<div class="t-msg-bubble">Should OrderConfirmed publish an integration contract outside ordering?</div>
-							</div>
-							<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true">
-								<div class="t-msg-bubble">Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.</div>
-							</div>
-
-							<div class="t-chat-ellipsis">Refining actors, rules &amp; boundaries</div>
-
-							<div class="t-msg t-msg--user">
-								<span class="t-msg-who">You</span>
-								<div class="t-msg-bubble">
-									Looks right&mdash;create the spec and render the choreography.
-								</div>
-							</div>
-
-							<div class="t-msg t-msg--agent">
-								<span class="t-msg-who">Agent</span>
-								<div class="t-msg-bubble">
-									Saved <code>ordering.choreo</code> and <code>domain.md</code> in <code>event_storming/</code>&mdash;lint passed with zero errors.
-								</div>
-							</div>
-						</div>
-					</div>
-
-					<div class="t-map-frame is-ready" id="t-map-card">
-						<div class="t-mcp-head">
-							<div class="t-map-tabs" role="tablist" aria-label="Generated session outputs">
-								<button type="button" role="tab" data-mfile="map" aria-selected="true">Choreography</button>
-								<button type="button" role="tab" data-mfile="choreo" aria-selected="false">ordering.choreo</button>
-								<button type="button" role="tab" data-mfile="domain" aria-selected="false">domain.md</button>
+				<div class="t-chat-win" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
+					<div class="t-chat-track" id="t-chat-track">
+						<div class="t-msg t-msg--user">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								<code>/eventsalsa-storming</code> &mdash; my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.
 							</div>
 						</div>
 
-						<div class="t-map-body">
-							<div class="t-map-wait" id="t-map-wait" aria-live="polite">
-								<span class="material-symbols-outlined" aria-hidden="true">account_tree</span>
-								<span>Drafting spec &amp; map&hellip;</span>
+						<div class="t-msg t-msg--agent">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								Great start. Who can trigger <code>PlaceOrder</code>, and should declined payments cancel the order?
 							</div>
+						</div>
 
-							<div class="t-map-content" id="t-map-content">
-								<div id="t-mfile-map">
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Customer and SupportAgent can place orders. Declined payments should cancel the order right away.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Got it. Can an empty order be placed, or should we reject that before emitting OrderPlaced?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Reject empty orders and already placed orders.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Are Customer and SupportAgent obeying the exact same invariants on PlaceOrder?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes, same rule—both just initiate the order placement intent.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">What should happen when PaymentCaptured arrives—new command or direct state change?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">PaymentPolicy should dispatch ConfirmOrder, which emits OrderConfirmed.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">And on PaymentDeclined, PaymentPolicy dispatches CancelOrder emitting OrderCanceled?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Exactly. Keep one aggregate per command and no command calling another command.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Should we define a read model for tracking order status across those events?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes—order_summaries updated from OrderPlaced, OrderConfirmed, and OrderCanceled.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Inline or async projection delivery for order_summaries?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Inline so reads stay immediately consistent after commands finish.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Does OrderConfirmed cross into another bounded context via an integration contract?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Should OrderConfirmed stay frozen at v1 for backward compatibility?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Freeze OrderPlaced, OrderConfirmed, and OrderCanceled at v1.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Any snapshot cadence on the Order aggregate?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Snapshot every 3 events to keep replays fast.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Checking domain rules for domain.md—any edge cases on duplicate cancellations?</div></div>
+						<div class="t-msg t-msg--user t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">Idempotent no-op if already canceled; reject if already confirmed.</div></div>
+						<div class="t-msg t-msg--agent t-msg--blur" aria-hidden="true"><div class="t-msg-bubble">All invariants line up cleanly across ordering. Ready whenever you are.</div></div>
+
+						<div class="t-msg t-msg--user">
+							<span class="t-msg-who">You</span>
+							<div class="t-msg-bubble">
+								Looks right&mdash;create the spec and render the choreography.
+							</div>
+						</div>
+
+						<div class="t-msg t-msg--agent t-msg--agent-map">
+							<span class="t-msg-who">Agent</span>
+							<div class="t-msg-bubble">
+								<p class="t-agent-lead">Done&mdash;saved in <code>event_storming/</code> and rendered the map:</p>
+								<div class="t-attach-row" aria-label="Attached specification files">
+									<span class="t-attach"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>ordering.choreo</span>
+									<span class="t-attach"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>domain.md</span>
+								</div>
+								<div class="t-chat-map-wrap">
 									<div class="diagram-dark">
-										<Image class="t-map-img" src={choreoSpecDark} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
+										<Image class="t-chat-map" src={choreoSpecDark} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in dark mode" loading="eager" />
 									</div>
 									<div class="diagram-light">
-										<Image class="t-map-img" src={choreoSpecLight} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
+										<Image class="t-chat-map" src={choreoSpecLight} alt="Vertical Event Storming choreography map for Ordering BC showing Customer and Support Agent placing orders, Payment Policy branching to Confirm Order or Cancel Order, Order Summaries read models, and outbound integration event envelope in light mode" loading="eager" />
 									</div>
 								</div>
-
-								<div class="t-code-lines t-map-code" id="t-mfile-choreo" hidden>
-									<div class="t-line"><span class="tok-kw">actor</span> <span class="tok-type">Customer</span></div>
-									<div class="t-line"><span class="tok-kw">actor</span> <span class="tok-type">SupportAgent</span></div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line"><span class="tok-kw">context</span> <span class="tok-type">ordering</span> {'{'}</div>
-									<div class="t-line">  <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span> {'{'} <span class="tok-kw">snapshot</span> <span class="tok-kw">every</span> <span class="tok-num">3</span> {'}'}</div>
-									<div class="t-line">  <span class="tok-kw">projection</span> <span class="tok-type">order_summaries</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">on</span> <span class="tok-type">OrderPlaced</span>, <span class="tok-type">OrderConfirmed</span>,</div>
-									<div class="t-line">       <span class="tok-type">OrderCanceled</span></div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">  <span class="tok-kw">contract</span></div>
-									<div class="t-line">    <span class="tok-type">ordering.integration.order_confirmed.v1</span></div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderPlaced</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
-									<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderConfirmed</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
-									<div class="t-line">  <span class="tok-kw">event</span> <span class="tok-type">OrderCanceled</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span></div>
-									<div class="t-line">    <span class="tok-kw">by</span> <span class="tok-type">Customer</span>, <span class="tok-type">SupportAgent</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">aggregate</span> <span class="tok-type">Order</span></div>
-									<div class="t-line">    <span class="tok-kw">rejects</span> <span class="tok-str">"empty order"</span>, <span class="tok-str">"already placed"</span></div>
-									<div class="t-line">    <span class="tok-kw">emits</span> <span class="tok-type">OrderPlaced</span></div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">ConfirmOrder</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">emits</span> <span class="tok-type">OrderConfirmed</span></div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">  <span class="tok-kw">command</span> <span class="tok-fn">CancelOrder</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">emits</span> <span class="tok-type">OrderCanceled</span></div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">  <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">publishes</span></div>
-									<div class="t-line">      <span class="tok-type">ordering.integration.order_confirmed.v1</span></div>
-									<div class="t-line">      <span class="tok-kw">via</span> <span class="tok-str">"OrderConfirmed Outbound ACL"</span></div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">  <span class="tok-kw">policy</span> <span class="tok-type">PaymentPolicy</span> {'{'}</div>
-									<div class="t-line">    <span class="tok-kw">on</span> <span class="tok-type">OrderPlaced</span> {'{'}</div>
-									<div class="t-line">      <span class="tok-kw">dispatches</span> <span class="tok-fn">ConfirmOrder</span></div>
-									<div class="t-line">      <span class="tok-kw">dispatches</span> <span class="tok-fn">CancelOrder</span></div>
-									<div class="t-line">    {'}'}</div>
-									<div class="t-line">  {'}'}</div>
-									<div class="t-line">{'}'}</div>
-								</div>
-
-								<div class="t-code-lines t-map-code" id="t-mfile-domain" hidden>
-									<div class="t-line">## Ordering Rules</div>
-									<div class="t-line">&nbsp;</div>
-									<div class="t-line">1. Customer or SupportAgent may place an order.</div>
-									<div class="t-line">2. Empty or already placed orders are rejected.</div>
-									<div class="t-line">3. Captured payment confirms the order and</div>
-									<div class="t-line">   publishes order_confirmed.v1.</div>
-									<div class="t-line">4. Declined payment cancels the order.</div>
-									<div class="t-line">5. Order summaries update from OrderPlaced,</div>
-									<div class="t-line">   OrderConfirmed, and OrderCanceled.</div>
-								</div>
+								<p class="t-agent-outro">Take a look&mdash;let me know if anything looks off before we start building.</p>
 							</div>
 						</div>
 					</div>
@@ -980,11 +910,11 @@ const stepNames = [
 			});
 		});
 
-		// Slide 10: Typing + Thinking + accelerating blurred scroll workshop
+		// Slide 10: Slower typing + Thinking + user 3-dots -> blurring -> 10x accelerating scroll -> paperclips + inline vertical map
 		const chatWin = document.getElementById('t-chat');
 		const chatTrack = document.getElementById('t-chat-track');
-		const mapCard = document.getElementById('t-map-card');
-		const settledChatHTML = chatTrack?.innerHTML ?? '';
+		const settledNodes = chatTrack ? Array.from(chatTrack.children).map((el) => el.cloneNode(true)) : [];
+		const mapTplNode = chatTrack?.querySelector('.t-chat-map-wrap')?.cloneNode(true) ?? null;
 		let chatRunId = 0;
 
 		const chatSleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
@@ -1025,6 +955,7 @@ const stepNames = [
 			wrap.append(bubble);
 			return { wrap, bubble };
 		};
+		const makeDots = () => '<span class="t-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
 		const typeParts = async (
 			bubble: HTMLElement,
 			parts: Array<{ text: string; code?: boolean }>,
@@ -1043,7 +974,7 @@ const stepNames = [
 					if (part.code) (node as HTMLElement).textContent += ch;
 					else node.textContent += ch;
 					if (chatWin) chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
-					const pause = ch === ',' || ch === '.' || ch === '?' || ch === '—' ? msPerChar * 3.2 : msPerChar;
+					const pause = ch === ',' || ch === '.' || ch === '?' || ch === '—' ? msPerChar * 3.4 : msPerChar;
 					await chatSleep(pause);
 				}
 			}
@@ -1056,28 +987,31 @@ const stepNames = [
 			thinkMs: number,
 			msPerWord: number,
 			runId: number,
+			targetEl?: HTMLElement,
 		) => {
-			bubble.innerHTML = '<span class="t-thinking">Thinking<span class="t-thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span></span>';
-			glideScrollBottom(240, runId);
-			await chatSleep(thinkMs);
-			if (runId !== chatRunId) return false;
-			bubble.textContent = '';
+			if (thinkMs > 0) {
+				bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+				glideScrollBottom(260, runId);
+				await chatSleep(thinkMs);
+				if (runId !== chatRunId) return false;
+				if (!targetEl) bubble.textContent = '';
+			}
+			const out = targetEl ?? bubble;
 			for (const part of parts) {
 				if (part.code) {
 					const el = document.createElement('code');
 					el.textContent = part.text;
-					bubble.append(el);
-					glideScrollBottom(120, runId);
-					await chatSleep(msPerWord * 1.3);
+					out.append(el);
+					glideScrollBottom(140, runId);
+					await chatSleep(msPerWord * 1.4);
 				} else {
 					const node = document.createTextNode('');
-					bubble.append(node);
-					const tokens = part.text.split(/(\s+)/);
-					for (const tok of tokens) {
+					out.append(node);
+					for (const tok of part.text.split(/(\s+)/)) {
 						if (runId !== chatRunId) return false;
 						node.textContent += tok;
 						if (tok.trim()) {
-							glideScrollBottom(120, runId);
+							glideScrollBottom(140, runId);
 							await chatSleep(msPerWord);
 						}
 					}
@@ -1086,19 +1020,44 @@ const stepNames = [
 			return runId === chatRunId;
 		};
 
+		const blurredWorkshop: Array<{ who: 'user' | 'agent'; text: string; delay: number }> = [
+			{ who: 'agent', text: 'Got it. Can an empty order be placed, or should we reject that before emitting OrderPlaced?', delay: 780 },
+			{ who: 'user', text: 'Reject empty orders and already placed orders.', delay: 620 },
+			{ who: 'agent', text: 'Are Customer and SupportAgent obeying the exact same invariants on PlaceOrder?', delay: 500 },
+			{ who: 'user', text: 'Yes, same rule—both just initiate the order placement intent.', delay: 410 },
+			{ who: 'agent', text: 'What should happen when PaymentCaptured arrives—new command or direct state change?', delay: 335 },
+			{ who: 'user', text: 'PaymentPolicy should dispatch ConfirmOrder, which emits OrderConfirmed.', delay: 275 },
+			{ who: 'agent', text: 'And on PaymentDeclined, PaymentPolicy dispatches CancelOrder emitting OrderCanceled?', delay: 225 },
+			{ who: 'user', text: 'Exactly. Keep one aggregate per command and no command calling another command.', delay: 185 },
+			{ who: 'agent', text: 'Should we define a read model for tracking order status across those events?', delay: 155 },
+			{ who: 'user', text: 'Yes—order_summaries updated from OrderPlaced, OrderConfirmed, and OrderCanceled.', delay: 130 },
+			{ who: 'agent', text: 'Inline or async projection delivery for order_summaries?', delay: 112 },
+			{ who: 'user', text: 'Inline so reads stay immediately consistent after commands finish.', delay: 96 },
+			{ who: 'agent', text: 'Does OrderConfirmed cross into another bounded context via an integration contract?', delay: 84 },
+			{ who: 'user', text: 'Yes, publish ordering.integration.order_confirmed.v1 through an outbound ACL.', delay: 74 },
+			{ who: 'agent', text: 'Should OrderConfirmed stay frozen at v1 for backward compatibility?', delay: 66 },
+			{ who: 'user', text: 'Freeze OrderPlaced, OrderConfirmed, and OrderCanceled at v1.', delay: 60 },
+			{ who: 'agent', text: 'Any snapshot cadence on the Order aggregate?', delay: 56 },
+			{ who: 'user', text: 'Snapshot every 3 events to keep replays fast.', delay: 52 },
+			{ who: 'agent', text: 'Checking domain rules for domain.md—any edge cases on duplicate cancellations?', delay: 48 },
+			{ who: 'user', text: 'Idempotent no-op if already canceled; reject if already confirmed.', delay: 46 },
+			{ who: 'agent', text: 'Checking naming alignment between events, commands, and ordering context.', delay: 44 },
+			{ who: 'user', text: 'Looks completely aligned—no lingering open questions.', delay: 42 },
+		];
+
 		async function replayChat() {
 			if (!chatWin || !chatTrack) return;
 			stopChat();
 			const runId = chatRunId;
 			if (reducedMotion.matches) {
-				chatTrack.innerHTML = settledChatHTML;
-				chatWin.scrollTop = Math.max(0, chatWin.scrollHeight - chatWin.clientHeight);
-				mapCard?.classList.add('is-ready');
+				chatTrack.replaceChildren(...settledNodes.map((n) => n.cloneNode(true)));
+				requestAnimationFrame(() => {
+					chatWin.scrollTop = chatWin.scrollHeight;
+				});
 				return;
 			}
-			chatTrack.innerHTML = '';
+			chatTrack.replaceChildren();
 			chatWin.scrollTop = 0;
-			mapCard?.classList.remove('is-ready');
 
 			// 1. User slowly types initial storming prompt
 			const u1 = makeChatMsg('user', 'You');
@@ -1106,92 +1065,105 @@ const stepNames = [
 			if (!(await typeParts(u1.bubble, [
 				{ text: '/eventsalsa-storming', code: true },
 				{ text: ' — my team mapped these events for ordering: OrderPlaced, PaymentCaptured, PaymentDeclined, OrderConfirmed, OrderCanceled.' },
-			], 28, runId))) return;
-			await chatSleep(650);
+			], 44, runId))) return;
+			await chatSleep(800);
 			if (runId !== chatRunId) return;
 
-			// 2. Agent thinks, then responds
+			// 2. Agent thinks, then slowly streams reply
 			const a1 = makeChatMsg('agent', 'Agent');
 			chatTrack.append(a1.wrap);
 			if (!(await streamAgent(a1.bubble, [
 				{ text: 'Great start. Who can trigger ' },
 				{ text: 'PlaceOrder', code: true },
 				{ text: ', and should declined payments cancel the order?' },
-			], 1500, 92, runId))) return;
+			], 1900, 130, runId))) return;
 			await chatSleep(950);
 			if (runId !== chatRunId) return;
 
-			// 3. Workshop accelerates through blurred discovery turns, scrolling faster and faster
-			const blurredTurns: Array<{ who: 'user' | 'agent'; text: string; delay: number }> = [
-				{ who: 'user', text: 'Customer and SupportAgent. Empty orders get rejected before anything is emitted.', delay: 540 },
-				{ who: 'agent', text: 'Got it. Should order summaries update inline when OrderPlaced fires?', delay: 420 },
-				{ who: 'user', text: 'Yes, inline read model across OrderPlaced, OrderConfirmed, and OrderCanceled.', delay: 320 },
-				{ who: 'agent', text: 'What happens after PaymentCaptured—confirm inside ordering or emit a contract?', delay: 235 },
-				{ who: 'user', text: 'Dispatch ConfirmOrder, then publish ordering.integration.order_confirmed.v1 via an ACL.', delay: 170 },
-				{ who: 'agent', text: 'Checking invariants: one aggregate per command, no direct command-to-command calls.', delay: 125 },
-				{ who: 'user', text: 'Also keep snapshot every 3 on Order and mark events frozen at v1.', delay: 95 },
-			];
-			for (const turn of blurredTurns) {
+			// 3. User's NEXT prompt shows 3-dot typing indicator, then softens into blur as workshop scrolls slowly -> faster & faster
+			const u2 = makeChatMsg('user', 'You');
+			u2.bubble.innerHTML = `<span class="t-user-dots">${makeDots()}</span>`;
+			chatTrack.append(u2.wrap);
+			glideScrollBottom(260, runId);
+			await chatSleep(1250);
+			if (runId !== chatRunId) return;
+			u2.bubble.textContent = 'Customer and SupportAgent can place orders. Declined payments should cancel the order right away.';
+			u2.wrap.classList.add('t-blur-in');
+			await chatSleep(880);
+			if (runId !== chatRunId) return;
+
+			for (const turn of blurredWorkshop) {
 				if (runId !== chatRunId) return;
 				const m = makeChatMsg(turn.who, '', true);
 				m.bubble.textContent = turn.text;
 				chatTrack.append(m.wrap);
-				glideScrollBottom(Math.max(70, turn.delay * 0.85), runId);
+				glideScrollBottom(Math.max(40, turn.delay * 0.9), runId);
 				await chatSleep(turn.delay);
 			}
+			await chatSleep(620);
 			if (runId !== chatRunId) return;
 
-			const divider = document.createElement('div');
-			divider.className = 't-chat-ellipsis t-msg--enter';
-			divider.textContent = 'Refining actors, rules & boundaries';
-			chatTrack.append(divider);
-			glideScrollBottom(260, runId);
-			await chatSleep(520);
-			if (runId !== chatRunId) return;
-
-			// 4. Slow down cleanly for the user's final ask
+			// 4. Slow back down cleanly for the user's final ask
 			const uEnd = makeChatMsg('user', 'You');
 			chatTrack.append(uEnd.wrap);
-			glideScrollBottom(220, runId);
+			glideScrollBottom(300, runId);
 			if (!(await typeParts(uEnd.bubble, [
 				{ text: 'Looks right—create the spec and render the choreography.' },
-			], 38, runId))) return;
-			await chatSleep(580);
+			], 48, runId))) return;
+			await chatSleep(720);
 			if (runId !== chatRunId) return;
 
-			// 5. Agent thinks briefly, then confirms spec generation and reveals the live map
+			// 5. Agent thinks, streams reply, and attaches unclickable paperclips + vertical map inside its bubble
 			const aEnd = makeChatMsg('agent', 'Agent');
+			aEnd.wrap.classList.add('t-msg--agent-map');
 			chatTrack.append(aEnd.wrap);
+			aEnd.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+			glideScrollBottom(260, runId);
+			await chatSleep(1750);
+			if (runId !== chatRunId) return;
+
+			aEnd.bubble.textContent = '';
+			const lead = document.createElement('p');
+			lead.className = 't-agent-lead';
+			aEnd.bubble.append(lead);
 			if (!(await streamAgent(aEnd.bubble, [
-				{ text: 'Saved ' },
-				{ text: 'ordering.choreo', code: true },
-				{ text: ' and ' },
-				{ text: 'domain.md', code: true },
-				{ text: ' in ' },
+				{ text: 'Done—saved in ' },
 				{ text: 'event_storming/', code: true },
-				{ text: '—lint passed with zero errors.' },
-			], 1300, 88, runId))) return;
-			mapCard?.classList.add('is-ready');
+				{ text: ' and rendered the map:' },
+			], 0, 120, runId, lead))) return;
+
+			const attachRow = document.createElement('div');
+			attachRow.className = 't-attach-row t-msg--enter';
+			attachRow.setAttribute('aria-label', 'Attached specification files');
+			for (const fname of ['ordering.choreo', 'domain.md']) {
+				const chip = document.createElement('span');
+				chip.className = 't-attach';
+				chip.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">attach_file</span>${fname}`;
+				attachRow.append(chip);
+			}
+			aEnd.bubble.append(attachRow);
+			glideScrollBottom(240, runId);
+			await chatSleep(320);
+			if (runId !== chatRunId) return;
+
+			if (mapTplNode) {
+				const mapEl = mapTplNode.cloneNode(true) as HTMLElement;
+				mapEl.classList.add('t-msg--enter');
+				aEnd.bubble.append(mapEl);
+				glideScrollBottom(520, runId);
+				await chatSleep(650);
+				if (runId !== chatRunId) return;
+			}
+
+			const outro = document.createElement('p');
+			outro.className = 't-agent-outro';
+			aEnd.bubble.append(outro);
+			await streamAgent(aEnd.bubble, [
+				{ text: 'Take a look—let me know if anything looks off before we start building.' },
+			], 0, 115, runId, outro);
 		}
 		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
 			void replayChat();
-		});
-
-		// Slide 11: Generated session output tabs (Choreography / ordering.choreo / domain.md)
-		const mfileBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mfile]'));
-		const mfilePanels: Record<string, HTMLElement | null> = {
-			map: document.getElementById('t-mfile-map'),
-			choreo: document.getElementById('t-mfile-choreo'),
-			domain: document.getElementById('t-mfile-domain'),
-		};
-		mfileBtns.forEach((b) => {
-			b.addEventListener('click', () => {
-				const which = b.dataset.mfile || 'map';
-				mfileBtns.forEach((x) => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
-				Object.entries(mfilePanels).forEach(([k, el]) => {
-					if (el) el.hidden = k !== which;
-				});
-			});
 		});
 
 		// Slide 3: Sticky <-> spec highlight + file tabs

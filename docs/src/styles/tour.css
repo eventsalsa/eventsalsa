@@ -188,6 +188,10 @@
 	gap: 1.5rem;
 }
 
+.tour-slide--chat {
+	gap: 1.15rem;
+}
+
 .tour-slide[hidden] {
 	display: none;
 }
@@ -594,33 +598,19 @@
 	margin-right: 0.45rem;
 }
 
-/* ---------- Slide 10: Storming session chat + vertical choreo_render map ---------- */
-.t-storm-grid {
-	width: 100%;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 1.4rem;
-	align-items: center;
-}
-
-@media (min-width: 56rem) {
-	.t-storm-grid {
-		grid-template-columns: minmax(0, 1fr) 24.5rem;
-		gap: 2.25rem;
-	}
-}
-
+/* ---------- Slide 10: Single-column storming chat with inline paperclips & vertical map ---------- */
 .t-chat-win {
 	position: relative;
 	width: 100%;
-	height: 29.5rem;
+	max-width: 44rem;
+	height: 35rem;
 	overflow-y: auto;
 	scrollbar-width: none;
-	padding-block: 1.5rem 1.25rem;
+	padding-block: 1.25rem 0.5rem;
 	padding-inline: 0.25rem;
 	box-sizing: border-box;
-	-webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 94%, transparent 100%);
-	mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 94%, transparent 100%);
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 7%, #000 98%, transparent 100%);
+	mask-image: linear-gradient(to bottom, transparent 0%, #000 7%, #000 98%, transparent 100%);
 }
 
 .t-chat-win::-webkit-scrollbar {
@@ -783,140 +773,89 @@
 	40% { opacity: 1; transform: translateY(-2px); }
 }
 
-/* Right panel: generated spec & vertical TB choreography map */
-.t-map-frame {
-	width: 100%;
-	border-radius: 1rem;
-	background: var(--t-surface);
-	border: 1px solid var(--t-border);
-	box-shadow: var(--t-shadow);
-	overflow: hidden;
-	text-align: left;
-	display: flex;
-	flex-direction: column;
+.t-blur-in {
+	max-width: 78%;
+	transition: filter 0.75s ease, opacity 0.75s ease;
+	filter: blur(4px);
+	opacity: 0.4;
 }
 
-.t-mcp-head {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	padding: 0.52rem 0.75rem;
-	border-bottom: 1px solid var(--t-border);
-}
-
-.t-map-tabs {
+.t-user-dots {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.16rem;
-	padding: 0.16rem;
-	border-radius: 999px;
-	background: var(--t-surface-alt);
-	border: 1px solid var(--t-border);
+	padding-block: 0.2rem;
 }
 
-.t-map-tabs button {
-	padding: 0.22rem 0.62rem;
-	border: 0;
-	border-radius: 999px;
-	background: transparent;
+.t-msg--agent-map {
+	max-width: min(94%, 27rem);
+}
+
+.t-msg--agent-map .t-msg-bubble {
+	padding: 0.7rem 0.85rem;
+}
+
+.t-agent-lead {
+	margin: 0;
+	font-size: 0.84rem;
+}
+
+.t-agent-outro {
+	margin: 0.56rem 0 0;
+	font-size: 0.82rem;
+	line-height: 1.45;
+	color: var(--t-muted);
+}
+
+.t-attach-row {
+	margin-top: 0.48rem;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.36rem;
+}
+
+.t-attach {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.26rem;
+	padding: 0.2rem 0.54rem;
+	border-radius: 0.45rem;
+	background: var(--t-surface-alt);
+	border: 1px solid var(--t-border-strong);
 	color: var(--t-muted);
 	font-family: var(--font-mono);
 	font-size: 0.7rem;
-	font-weight: 600;
-	cursor: pointer;
-	transition: background-color 0.16s ease, color 0.16s ease;
+	user-select: none;
+	pointer-events: none;
 }
 
-.t-map-tabs button:hover {
-	color: var(--t-ink);
-}
-
-.t-map-tabs button[aria-selected='true'] {
-	background: var(--t-surface);
-	color: var(--t-ink);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-}
-
-.t-map-body {
-	position: relative;
-	height: 30.5rem;
-	background: #0e1417;
-}
-
-:root[data-theme='light'] .t-map-body {
-	background: #eef6fc;
-}
-
-.t-map-wait {
-	position: absolute;
-	inset: 0;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 0.55rem;
+.t-attach .material-symbols-outlined {
+	font-size: 0.88rem;
 	color: var(--t-subtle);
-	font-size: 0.84rem;
-	transition: opacity 0.35s ease;
+	transform: rotate(35deg);
 }
 
-.t-map-wait .material-symbols-outlined {
-	font-size: 1.8rem;
-	opacity: 0.55;
-}
-
-.t-map-content {
-	position: absolute;
-	inset: 0;
-	opacity: 0;
-	transform: translateY(6px);
-	pointer-events: none;
-	transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.t-map-frame.is-ready .t-map-wait {
-	opacity: 0;
-	pointer-events: none;
-}
-
-.t-map-frame.is-ready .t-map-content {
-	opacity: 1;
-	transform: translateY(0);
-	pointer-events: auto;
-}
-
-#t-mfile-map,
-#t-mfile-map .diagram-dark,
-#t-mfile-map .diagram-light {
-	height: 100%;
-}
-
-.t-map-img {
-	display: block;
-	width: 100%;
-	height: 100%;
-	object-fit: contain;
+.t-chat-map-wrap {
+	margin-top: 0.58rem;
+	margin-inline: auto;
+	width: fit-content;
+	max-width: 100%;
+	border-radius: 0.65rem;
+	overflow: hidden;
+	border: 1px solid var(--t-border);
 	background: #0e1417;
 }
 
-:root[data-theme='light'] .t-map-img {
+:root[data-theme='light'] .t-chat-map-wrap {
 	background: #eef6fc;
 }
 
-.t-code-lines.t-map-code {
-	color-scheme: dark;
-	background: var(--t-code-bg);
-	height: 100%;
-	box-sizing: border-box;
-	overflow-y: auto;
-	overflow-x: auto;
-	font-size: 0.67rem;
-	line-height: 1.56;
-	scrollbar-width: thin;
-}
-
-.t-code-lines.t-map-code .t-line {
-	padding-inline: 0.85rem;
+.t-chat-map {
+	display: block;
+	width: auto;
+	height: auto;
+	max-width: 100%;
+	max-height: 24.8rem;
+	aspect-ratio: 840 / 1296;
 }
 
 @keyframes t-pop-up {
