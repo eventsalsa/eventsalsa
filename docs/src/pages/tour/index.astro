@@ -38,6 +38,7 @@ const stepNames = [
 	'Install',
 	'Ask',
 	'Dual loop',
+	'PR problem',
 	'PR diff',
 ];
 ---
@@ -508,11 +509,60 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 12: PR Diff (visual diff only, zero toggle buttons) -->
-			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR Diff" hidden>
+			<!-- Slide 12: PR review bottleneck -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR review bottleneck" hidden>
+				<div class="tour-heading">
+					<h2>PRs stack up faster than you can review</h2>
+					<p>AI ships hundreds of lines per change. Spotting what actually shifted in domain behavior gets buried fast.</p>
+				</div>
+
+				<div class="t-pr-stack" aria-label="Illustration of stacked pull request diffs filled with files and code lines">
+					<div class="t-pr-ghost t-pr-ghost--2" aria-hidden="true"></div>
+					<div class="t-pr-ghost t-pr-ghost--1" aria-hidden="true"></div>
+					<div class="t-pr-wall">
+						<div class="t-pr-wall-head">
+							<span class="t-pr-wall-title">#148 &middot; Add fulfillment &amp; SupportAgent</span>
+							<span class="t-pr-wall-stat">
+								<span class="is-files">38 files</span>
+								<span class="is-add">+842</span>
+								<span class="is-del">&minus;319</span>
+							</span>
+						</div>
+						<ul class="t-pr-files" aria-hidden="true">
+							<li><span class="t-pr-fname">ordering/domain/order.go</span><span class="t-pr-bars"><i class="is-a" style="width:2.6rem"></i><i class="is-d" style="width:0.9rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/domain/order_test.go</span><span class="t-pr-bars"><i class="is-a" style="width:3.4rem"></i><i class="is-d" style="width:0.4rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/consumers/payment.go</span><span class="t-pr-bars"><i class="is-a" style="width:2.2rem"></i><i class="is-d" style="width:1.4rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/subscribers/fulfillment.go</span><span class="t-pr-bars"><i class="is-a" style="width:3.8rem"></i></span></li>
+							<li><span class="t-pr-fname">ordering/infra/projections/orders.go</span><span class="t-pr-bars"><i class="is-a" style="width:1.8rem"></i><i class="is-d" style="width:1.1rem"></i></span></li>
+							<li><span class="t-pr-fname">api/openapi/ordering.yaml</span><span class="t-pr-bars"><i class="is-a" style="width:2.9rem"></i><i class="is-d" style="width:0.6rem"></i></span></li>
+							<li><span class="t-pr-fname">migrations/004_fulfillment.sql</span><span class="t-pr-bars"><i class="is-a" style="width:2.1rem"></i></span></li>
+							<li><span class="t-pr-fname">bootstrap/wire.go</span><span class="t-pr-bars"><i class="is-a" style="width:1.5rem"></i><i class="is-d" style="width:0.8rem"></i></span></li>
+						</ul>
+						<div class="t-pr-fade" aria-hidden="true"><span>+30 more files&hellip;</span></div>
+					</div>
+				</div>
+
+				<div class="t-pillars">
+					<div class="t-pillar">
+						<strong>Walls of lines</strong>
+						<span>Generated wiring, tests, and migrations drown out the real rule change.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Hidden flow shifts</strong>
+						<span>A subtle change to a policy or event sequence is hard to catch line by line.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Rubber-stamp fatigue</strong>
+						<span>As PRs pile up, reviewers skim past diffs and hope CI caught it.</span>
+					</div>
+				</div>
+			</section>
+
+			<!-- Slide 13: PR Diff (visual diff only, zero toggle buttons) -->
+			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
-					<p>The <code>pr-workflows</code> add-on shows what changed in behavior&mdash;not just lines.</p>
+					<p>eventsalsa diffs your choreography&mdash;so flow changes stand out the second you open a PR.</p>
 				</div>
 
 				<div class="t-pr-frame">
@@ -533,7 +583,7 @@ const stepNames = [
 					</div>
 				</div>
 
-				<p class="t-pr-note">Generated in CI as untracked artifacts&mdash;your Git history stays clean.</p>
+				<p class="t-pr-note">Generated in CI via the <code>pr-workflows</code> add-on&mdash;your Git history stays clean.</p>
 			</section>
 		</main>
 
@@ -545,7 +595,7 @@ const stepNames = [
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 12</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 13</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -579,6 +629,7 @@ const stepNames = [
 			'install',
 			'ask',
 			'dual-loop',
+			'pr-problem',
 			'pr-diff',
 		];
 		let current = 0;
