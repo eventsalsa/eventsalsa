@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.0.13](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.12...kit/v0.0.13) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **kit,docs:** kit/speccheck removes CodeInlineActor (SPEC005) and removes actors.choreo from the strict specs/ allowlist (SPEC001). Declare actor and external triggers inside context blocks under specs/<ctx>/*.choreo instead.
+
+### Features
+
+* **kit,docs:** drop actors.choreo/SPEC005 and fold Iter 6 skill refinements ([#254](https://github.com/eventsalsa/eventsalsa/issues/254)) ([5c8ae24](https://github.com/eventsalsa/eventsalsa/commit/5c8ae240ff6264678db3022d0e9c102d118f2950)), refs [#252](https://github.com/eventsalsa/eventsalsa/issues/252) [#251](https://github.com/eventsalsa/eventsalsa/issues/251)
+
 ## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.11...kit/v0.0.12) (2026-12-21)
 
 
