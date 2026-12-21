@@ -647,6 +647,9 @@
 	.t-thinking-dots span {
 		animation: t-dot-pulse 1.1s ease-in-out infinite;
 	}
+	.t-subagent:not(.is-done) .t-sub-dot {
+		animation: t-dot-pulse 1.15s ease-in-out infinite;
+	}
 }
 
 .t-chat-ellipsis {
@@ -806,6 +809,127 @@
 	color: var(--t-muted);
 }
 
+/* Phase 2: spec-workflow gate cards, subagent rows, and blurred build lines */
+.t-msg--agent-wide {
+	max-width: min(94%, 34rem);
+}
+
+.t-msg--agent-wide .t-msg-bubble {
+	width: 100%;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 0.52rem;
+}
+
+.t-subagent {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.42rem;
+	padding: 0.38rem 0.68rem;
+	border-radius: 0.55rem;
+	background: var(--t-surface-alt);
+	border: 1px solid var(--t-border);
+	font-size: 0.76rem;
+	color: var(--t-ink);
+}
+
+.t-sub-dot {
+	width: 0.42rem;
+	height: 0.42rem;
+	border-radius: 999px;
+	background: var(--t-accent);
+	flex-shrink: 0;
+}
+
+.t-subagent.is-done .t-sub-dot {
+	background: var(--t-ok);
+}
+
+.t-sub-detail {
+	color: var(--t-subtle);
+	font-family: var(--font-mono);
+	font-size: 0.7rem;
+}
+
+.t-build-blur {
+	display: flex;
+	flex-direction: column;
+	gap: 0.16rem;
+	padding: 0.35rem 0.6rem;
+	filter: blur(2.6px);
+	opacity: 0.46;
+	font-family: var(--font-mono);
+	font-size: 0.7rem;
+	color: var(--t-muted);
+	user-select: none;
+	pointer-events: none;
+}
+
+.t-gate-card {
+	padding: 0.62rem 0.82rem;
+	border-radius: 0.68rem;
+	background: var(--t-bg);
+	border: 1px solid var(--t-border-strong);
+	display: flex;
+	flex-direction: column;
+	gap: 0.18rem;
+}
+
+.t-gate-card.is-highlight {
+	border-color: var(--t-accent);
+	background: var(--t-accent-soft);
+}
+
+.t-gate-card.is-verdict {
+	border-color: var(--t-ok);
+	background: var(--t-ok-soft);
+}
+
+.t-gate-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+
+.t-gate-eyebrow {
+	font-family: var(--font-mono);
+	font-size: 0.66rem;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	color: var(--t-subtle);
+}
+
+.t-gate-card.is-highlight .t-gate-eyebrow { color: var(--t-accent); }
+.t-gate-card.is-verdict .t-gate-eyebrow { color: var(--t-ok); }
+
+.t-gate-badge {
+	padding: 0.08rem 0.42rem;
+	border-radius: 999px;
+	background: var(--t-ok-soft);
+	color: var(--t-ok);
+	font-family: var(--font-mono);
+	font-size: 0.62rem;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+}
+
+.t-gate-title {
+	font-family: var(--font-headline);
+	font-size: 0.84rem;
+	font-weight: 700;
+	color: var(--t-ink);
+}
+
+.t-gate-detail {
+	font-family: var(--font-mono);
+	font-size: 0.7rem;
+	color: var(--t-muted);
+}
+
 .t-attach-row {
 	margin-top: 0.48rem;
 	display: flex;
@@ -869,205 +993,7 @@
 	}
 }
 
-/* ---------- Slide 3: Sticky <-> Spec ---------- */
-.t-spec-pair {
-	width: 100%;
-	max-width: 55rem;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 1.75rem;
-	align-items: center;
-}
-
-@media (min-width: 48rem) {
-	.t-spec-pair {
-		grid-template-columns: minmax(0, 0.34fr) minmax(0, 0.66fr);
-		gap: 2.25rem;
-	}
-}
-
-.t-sticky-col {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 0.25rem;
-}
-
-.t-sticky-btn {
-	width: 11.5rem;
-	padding: 0.65rem 0.95rem;
-	border: 2px solid transparent;
-	border-radius: 0.4rem;
-	font-family: var(--font-headline);
-	font-size: 0.85rem;
-	font-weight: 800;
-	color: var(--s-ink);
-	cursor: pointer;
-	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
-	transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
-}
-
-.t-sticky-btn:hover {
-	transform: translateY(-2px);
-}
-
-.t-sticky-btn.is-active {
-	border-color: var(--t-accent);
-	box-shadow: 0 0 0 3px var(--t-accent-soft), 0 8px 18px rgba(0, 0, 0, 0.18);
-}
-
-.t-sticky-connector {
-	color: var(--t-subtle);
-	font-size: 0.95rem;
-	line-height: 1;
-	user-select: none;
-}
-
-.t-code-card {
-	width: 100%;
-	border-radius: 1rem;
-	background: var(--t-code-bg);
-	border: 1px solid var(--t-border);
-	box-shadow: var(--t-shadow);
-	text-align: left;
-	overflow: hidden;
-}
-
-.t-code-tabs {
-	display: flex;
-	gap: 0.25rem;
-	padding: 0.55rem 0.75rem;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.t-code-tabs button {
-	padding: 0.28rem 0.7rem;
-	border: 0;
-	border-radius: 0.45rem;
-	background: transparent;
-	color: #8896a4;
-	font-family: var(--font-mono);
-	font-size: 0.76rem;
-	cursor: pointer;
-	transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.t-code-tabs button[aria-selected='true'] {
-	background: rgba(255, 255, 255, 0.1);
-	color: #f8fafc;
-}
-
-.t-code-lines {
-	padding: 1rem 0;
-	font-family: var(--font-mono);
-	font-size: clamp(0.76rem, 1.15vw, 0.84rem);
-	line-height: 1.7;
-	color: #cbd5e1;
-	overflow-x: auto;
-}
-
-.t-line {
-	padding: 0.04rem 1.25rem;
-	white-space: pre;
-	border-left: 2px solid transparent;
-	transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-}
-
-.t-line.is-lit {
-	background: rgba(93, 212, 255, 0.14);
-	border-left-color: #5dd4ff;
-	color: #ffffff;
-}
-
-.t-line--add {
-	background: rgba(52, 211, 153, 0.13);
-	color: #86efac;
-}
-
-.t-line--del {
-	background: rgba(248, 113, 113, 0.13);
-	color: #fca5a5;
-}
-
-/* .choreo syntax tokens (matching Starlight/GitHub Dark palette) */
-.tok-kw { color: #ff7b72; }
-.tok-type { color: #ffa657; }
-.tok-fn { color: #d2a8ff; }
-.tok-num { color: #79c0ff; }
-.tok-str { color: #a5d6ff; }
-.t-line--add .tok-kw,
-.t-line--del .tok-kw { color: #ff9492; }
-.t-line--add .tok-type,
-.t-line--del .tok-type { color: #ffc680; }
-.t-line--add .tok-fn,
-.t-line--del .tok-fn { color: #e2c5ff; }
-.t-line--add .tok-num,
-.t-line--del .tok-num { color: #9ad1ff; }
-
-/* ---------- Slide 4: 3-step workflow ---------- */
-.t-flow3 {
-	width: 100%;
-	max-width: 48rem;
-}
-
-.t-flow3-svg {
-	width: 100%;
-	height: auto;
-	display: block;
-}
-
-.t-flow3-caption {
-	min-height: 1.6rem;
-	margin: 0.65rem 0 0;
-	font-size: 0.92rem;
-	color: var(--t-muted);
-}
-
-.t-wf-node rect {
-	fill: var(--t-surface);
-	stroke: var(--t-border-strong);
-	stroke-width: 1.5;
-	transition: stroke 0.25s ease, fill 0.25s ease;
-}
-
-.t-wf-node.is-active rect {
-	stroke: var(--t-accent);
-	fill: var(--t-accent-soft);
-}
-
-.t-wf-node.is-done rect {
-	stroke: var(--t-ok);
-	fill: var(--t-ok-soft);
-}
-
-.t-wf-node.is-fail rect {
-	stroke: var(--t-err);
-	fill: var(--t-err-soft);
-}
-
-/* ---------- Slide 5: Dual Loop ---------- */
-.t-dual-wrap {
-	width: 100%;
-	max-width: 54rem;
-}
-
-.t-dual-svg {
-	width: 100%;
-	height: auto;
-	display: block;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-	.t-dual-dot {
-		transition: opacity 0.2s ease;
-	}
-}
-
-.t-dual-svg.is-paused animateMotion {
-	display: none;
-}
-
-/* ---------- Slide 6: PR Showcase ---------- */
+/* ---------- Slide 12: PR Showcase ---------- */
 .t-pr-frame {
 	width: 100%;
 	max-width: 56rem;

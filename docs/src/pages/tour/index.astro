@@ -12,6 +12,8 @@ import dddFrictionLight from '../../assets/tour/ddd-friction-light.png';
 import dddLight from '../../assets/tour/ddd-light.png';
 import deterministicDark from '../../assets/tour/deterministic-dark.png';
 import deterministicLight from '../../assets/tour/deterministic-light.png';
+import dualLoopDark from '../../assets/tour/dual-loop-dark.png';
+import dualLoopLight from '../../assets/tour/dual-loop-light.png';
 import problemDark from '../../assets/tour/problem-dark.png';
 import problemLight from '../../assets/tour/problem-light.png';
 import solutionDark from '../../assets/tour/solution-dark.png';
@@ -37,8 +39,6 @@ const stepNames = [
 	'Deterministic',
 	'Install',
 	'Ask',
-	'Spec',
-	'Workflow',
 	'Dual loop',
 	'PR diff',
 ];
@@ -352,11 +352,11 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Storming workshop conversation (agent responds with paperclips + vertical map) -->
-			<section class="tour-slide tour-slide--chat" data-slide="9" role="tabpanel" aria-label="Step 10: Run a storming session" hidden>
+			<!-- Slide 10: Storming workshop -> clicking Next runs /eventsalsa-spec-workflow in the same chat -->
+			<section class="tour-slide tour-slide--chat" data-slide="9" role="tabpanel" aria-label="Step 10: Storming and spec workflow" hidden>
 				<div class="tour-heading">
-					<h2>Start from your events</h2>
-					<p>Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;your agent runs the workshop and renders the map.</p>
+					<h2 id="t-ask-title">Start from your events</h2>
+					<p id="t-ask-sub">Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;then run the spec workflow to build and verify.</p>
 				</div>
 
 				<div class="t-chat-win" id="t-chat" aria-label="Example Event Storming workshop conversation with the agent">
@@ -433,244 +433,39 @@ const stepNames = [
 				</button>
 			</section>
 
-			<!-- Slide 11: Compose the spec -->
-			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: Compose the spec" hidden>
-				<div class="tour-heading">
-					<h2>Shape the spec together</h2>
-					<p>Click a sticky note to see the simple rule it maps to.</p>
-				</div>
-
-				<div class="t-spec-pair">
-					<div class="t-sticky-col" role="group" aria-label="Order flow sticky notes">
-						<button type="button" class="t-sticky-btn is-active" style="background: var(--s-actor);" data-hl="actor">Customer</button>
-						<span class="t-sticky-connector" aria-hidden="true">↓</span>
-						<button type="button" class="t-sticky-btn" style="background: var(--s-cmd);" data-hl="cmd">Place Order</button>
-						<span class="t-sticky-connector" aria-hidden="true">↓</span>
-						<button type="button" class="t-sticky-btn" style="background: var(--s-event);" data-hl="event">Order Placed</button>
-						<span class="t-sticky-connector" aria-hidden="true">↓</span>
-						<button type="button" class="t-sticky-btn" style="background: var(--s-policy);" data-hl="policy">Fulfillment Policy</button>
-					</div>
-
-					<div class="t-code-card">
-						<div class="t-code-tabs" role="tablist" aria-label="Spec files">
-							<button type="button" role="tab" data-sfile="choreo" aria-selected="true">ordering.choreo</button>
-							<button type="button" role="tab" data-sfile="domain" aria-selected="false">domain.md</button>
-						</div>
-
-						<div class="t-code-lines" id="t-sfile-choreo">
-							<div class="t-line is-lit" data-line="actor"><span class="tok-kw">actor</span> <span class="tok-type">Customer</span></div>
-							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="cmd"><span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span> {'{'}</div>
-							<div class="t-line" data-line="cmd">  <span class="tok-kw">emits</span> <span class="tok-type">OrderPlaced</span></div>
-							<div class="t-line" data-line="cmd">{'}'}</div>
-							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="event"><span class="tok-kw">event</span> <span class="tok-type">OrderPlaced</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
-							<div class="t-line">&nbsp;</div>
-							<div class="t-line" data-line="policy"><span class="tok-kw">policy</span> <span class="tok-type">FulfillmentPolicy</span> {'{'}</div>
-							<div class="t-line" data-line="policy">  <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'} <span class="tok-kw">dispatches</span> <span class="tok-fn">RequestFulfillment</span> {'}'}</div>
-							<div class="t-line" data-line="policy">{'}'}</div>
-						</div>
-
-						<div class="t-code-lines" id="t-sfile-domain" hidden>
-							<div class="t-line">1. Empty orders are rejected.</div>
-							<div class="t-line">2. Customer or SupportAgent may place an order.</div>
-							<div class="t-line">3. Payment must succeed before confirmation.</div>
-							<div class="t-line">4. Confirmed orders trigger fulfillment.</div>
-						</div>
-					</div>
-				</div>
-			</section>
-
-			<!-- Slide 12: Workflow -->
-			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: Three-step workflow" hidden>
-				<div class="tour-heading">
-					<h2>Run the three-step workflow</h2>
-					<p>Every change moves through three calm, gated stages.</p>
-				</div>
-
-				<div class="t-flow3">
-					<svg
-						viewBox="0 0 760 190"
-						class="t-flow3-svg"
-						role="img"
-						aria-label="Three-step workflow: Spec, Build, and Verify, with failure looping back to Build"
-					>
-						<title>Spec, Build, Verify workflow</title>
-						<defs>
-							<marker id="f3-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-subtle)" />
-							</marker>
-							<marker id="f3-arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-err)" />
-							</marker>
-						</defs>
-
-						<line x1="226" y1="68" x2="278" y2="68" stroke="var(--t-subtle)" stroke-width="1.8" marker-end="url(#f3-arr)" />
-						<line x1="482" y1="68" x2="534" y2="68" stroke="var(--t-subtle)" stroke-width="1.8" marker-end="url(#f3-arr)" />
-
-						<path
-							id="t-wf-loop"
-							d="M 634 114 L 634 156 L 380 156 L 380 116"
-							fill="none"
-							stroke="var(--t-err)"
-							stroke-width="1.8"
-							stroke-dasharray="5 5"
-							opacity="0"
-							marker-end="url(#f3-arr-err)"
-						/>
-						<text
-							id="t-wf-loop-txt"
-							x="507"
-							y="147"
-							text-anchor="middle"
-							font-family="Inter, sans-serif"
-							font-size="12"
-							font-weight="600"
-							fill="var(--t-err)"
-							opacity="0"
-						>
-							Fix &amp; re-verify
-						</text>
-
-						<g class="t-wf-node is-done" data-wf="1">
-							<rect x="26" y="24" width="200" height="88" rx="16" />
-							<text x="126" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">1. Spec</text>
-							<text x="126" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Freeze flow &amp; rules</text>
-						</g>
-
-						<g class="t-wf-node is-active" data-wf="2">
-							<rect x="280" y="24" width="200" height="88" rx="16" />
-							<text x="380" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">2. Build</text>
-							<text x="380" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Go code &amp; tests</text>
-						</g>
-
-						<g class="t-wf-node" data-wf="3">
-							<rect x="534" y="24" width="200" height="88" rx="16" />
-							<text x="634" y="61" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="18" fill="var(--t-ink)">3. Verify</text>
-							<text x="634" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="var(--t-muted)">Independent oracle</text>
-						</g>
-					</svg>
-					<p class="t-flow3-caption" id="t-wf-caption">Spec locked — Builder implements code and tests.</p>
-				</div>
-
-				<div class="t-controls">
-					<div class="t-seg" role="group" aria-label="Workflow outcome">
-						<button type="button" data-wf-mode="pass" aria-pressed="true">Play happy path</button>
-						<button type="button" data-wf-mode="fail" aria-pressed="false">Show failure loop</button>
-					</div>
-				</div>
-			</section>
-
-			<!-- Slide 13: One spec, two jobs (centerpiece animated diagram) -->
-			<section class="tour-slide" data-slide="12" role="tabpanel" aria-label="Step 13: One spec, two jobs" hidden>
+			<!-- Slide 11: One spec, two jobs (Nano Banana editorial illustration) -->
+			<section class="tour-slide" data-slide="10" role="tabpanel" aria-label="Step 11: One spec, two jobs" hidden>
 				<div class="tour-heading">
 					<h2>One spec, two jobs</h2>
-					<p>It guides development—and checks your real integration test output.</p>
+					<p>It guides the build&mdash;and deterministically checks what your integration tests actually ran.</p>
 				</div>
 
-				<div class="t-dual-wrap">
-					<svg
-						viewBox="0 0 860 300"
-						class="t-dual-svg"
-						id="t-dual-svg"
-						role="img"
-						aria-label="Diagram showing order.choreo feeding both development (Go code and running app) and verification against integration test trace output, meeting at choreo verify"
-					>
-						<title>One spec drives development and integration test verification</title>
-						<defs>
-							<marker id="dl-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-subtle)" />
-							</marker>
-							<marker id="dl-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-ok)" />
-							</marker>
-							<marker id="dl-arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-								<path d="M 1 1 L 8.5 5 L 1 9 z" fill="var(--t-err)" />
-							</marker>
-						</defs>
-
-						<!-- Subtle lane labels -->
-						<text x="430" y="28" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="var(--t-muted)">Builds the app</text>
-						<text x="430" y="284" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="var(--t-muted)">Checks integration tests</text>
-
-						<!-- Static clean paths -->
-						<path id="dl-path-dev" d="M 164 134 C 210 134, 210 74, 260 74 L 450 74" fill="none" stroke="var(--t-border-strong)" stroke-width="2" />
-						<path id="dl-path-expect" d="M 164 150 L 672 150" fill="none" stroke="var(--t-ok)" stroke-width="2" marker-end="url(#dl-arr-ok)" />
-						<path id="dl-path-run" d="M 524 102 C 524 188, 339 164, 339 196" fill="none" stroke="var(--t-border-strong)" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#dl-arr)" />
-						<path id="dl-path-trace" d="M 416 226 L 598 226 C 640 226, 636 168, 672 168" fill="none" stroke="var(--t-border-strong)" stroke-width="2" marker-end="url(#dl-arr)" />
-
-						<!-- Calm traveling beads (no laser dashes!) -->
-						<circle r="5" fill="var(--t-accent)" class="t-dual-dot">
-							<animateMotion dur="3.4s" repeatCount="indefinite" path="M 164 134 C 210 134, 210 74, 260 74 L 450 74" />
-						</circle>
-						<circle r="5" fill="var(--t-ok)" id="dl-bead-expect" class="t-dual-dot">
-							<animateMotion dur="3.4s" repeatCount="indefinite" path="M 164 150 L 672 150" />
-						</circle>
-						<circle r="5" fill="var(--t-accent)" class="t-dual-dot">
-							<animateMotion dur="3.4s" begin="1.1s" repeatCount="indefinite" path="M 416 226 L 598 226 C 640 226, 636 168, 672 168" />
-						</circle>
-
-						<!-- Left: Spec sticky -->
-						<g transform="translate(24, 108)">
-							<rect width="140" height="84" rx="10" fill="var(--s-actor)" />
-							<text x="70" y="38" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="14.5" fill="var(--s-ink)">order.choreo</text>
-							<text x="70" y="59" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="#423b16">Locked spec</text>
-						</g>
-
-						<!-- Top: Dev nodes -->
-						<g transform="translate(262, 46)">
-							<rect width="154" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
-							<text x="77" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Go code &amp; tests</text>
-						</g>
-
-						<g transform="translate(450, 46)">
-							<rect width="148" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
-							<text x="74" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Running app</text>
-						</g>
-
-						<!-- Middle label pill -->
-						<g transform="translate(362, 136)">
-							<rect width="138" height="28" rx="14" fill="var(--t-bg)" stroke="var(--t-border)" />
-							<text x="69" y="18" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="var(--t-muted)">expected flow</text>
-						</g>
-
-						<!-- Bottom: Integration test trace -->
-						<g transform="translate(262, 198)">
-							<rect width="154" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
-							<text x="77" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Integration tests</text>
-						</g>
-
-						<g transform="translate(450, 198)">
-							<rect width="148" height="56" rx="12" fill="var(--t-surface)" stroke="var(--t-border-strong)" stroke-width="1.5" />
-							<text x="74" y="33" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="700" font-size="13.5" fill="var(--t-ink)">Real flow trace</text>
-						</g>
-
-						<!-- Right: Match / Verify -->
-						<g transform="translate(674, 108)">
-							<rect id="dl-verdict-box" width="162" height="84" rx="16" fill="var(--t-ok-soft)" stroke="var(--t-ok)" stroke-width="2" />
-							<text id="dl-verdict-title" x="81" y="39" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="800" font-size="17" fill="var(--t-ok)">Matches ✓</text>
-							<text id="dl-verdict-sub" x="81" y="61" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="var(--t-muted)">Spec = actual trace</text>
-						</g>
-					</svg>
-				</div>
-
-				<div class="t-controls">
-					<div class="t-seg" role="group" aria-label="Compare outcome">
-						<button type="button" data-dl-mode="ok" aria-pressed="true">Matches</button>
-						<button type="button" data-dl-mode="drift" aria-pressed="false">Drift caught</button>
+				<div class="t-illus-wrap">
+					<div class="diagram-light">
+						<Image class="t-illus" src={dualLoopLight} alt="Illustration of one yellow spec card branching into an upper build and running app path and a straight emerald verification line meeting integration test trace cards at a checkmark badge" loading="eager" />
 					</div>
-					<button type="button" class="t-link-btn" id="t-dl-pause" aria-label="Pause diagram animation">
-						<span class="material-symbols-outlined" id="t-dl-pause-ic" aria-hidden="true">pause</span>
-						<span id="t-dl-pause-lbl">Pause</span>
-					</button>
+					<div class="diagram-dark">
+						<Image class="t-illus" src={dualLoopDark} alt="Illustration of one yellow spec card branching into an upper build and running app path and a straight emerald verification line meeting integration test trace cards at a checkmark badge" loading="eager" />
+					</div>
+				</div>
+
+				<div class="t-pillars t-pillars--2">
+					<div class="t-pillar">
+						<strong>Guides the build</strong>
+						<span>Drives Go code, contracts, and tests from one source of truth.</span>
+					</div>
+					<div class="t-pillar">
+						<strong>Verifies the trace</strong>
+						<span>Compares real integration test output directly against the same spec.</span>
+					</div>
 				</div>
 			</section>
 
-			<!-- Slide 14: PR Diff -->
-			<section class="tour-slide" data-slide="13" role="tabpanel" aria-label="Step 14: PR Diff" hidden>
+			<!-- Slide 12: PR Diff (visual diff only, zero toggle buttons) -->
+			<section class="tour-slide" data-slide="11" role="tabpanel" aria-label="Step 12: PR Diff" hidden>
 				<div class="tour-heading">
 					<h2>Review PRs at a glance</h2>
-					<p>The <code>pr-workflows</code> add-on shows what changed in behavior—not just lines.</p>
+					<p>The <code>pr-workflows</code> add-on shows what changed in behavior&mdash;not just lines.</p>
 				</div>
 
 				<div class="t-pr-frame">
@@ -683,31 +478,15 @@ const stepNames = [
 						</div>
 					</div>
 
-					<div id="t-pr-graph">
-						<div class="diagram-dark">
-							<Image class="t-pr-img" src={choreoDiffDark} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in dark mode" />
-						</div>
-						<div class="diagram-light">
-							<Image class="t-pr-img" src={choreoDiffLight} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in light mode" />
-						</div>
+					<div class="diagram-dark">
+						<Image class="t-pr-img" src={choreoDiffDark} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in dark mode" />
 					</div>
-
-					<div class="t-code-lines" id="t-pr-spec" hidden>
-						<div class="t-line t-line--add">+ <span class="tok-kw">actor</span> <span class="tok-type">SupportAgent</span></div>
-						<div class="t-line t-line--del">- <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span> {'{'}</div>
-						<div class="t-line t-line--add">+ <span class="tok-kw">command</span> <span class="tok-fn">PlaceOrder</span> <span class="tok-kw">public</span> <span class="tok-kw">by</span> <span class="tok-type">Customer</span>, <span class="tok-type">SupportAgent</span> {'{'}</div>
-						<div class="t-line t-line--add">+ <span class="tok-kw">event</span> <span class="tok-type">FulfillmentRequested</span> <span class="tok-num">v1</span> <span class="tok-kw">frozen</span></div>
-						<div class="t-line t-line--add">+ <span class="tok-kw">policy</span> <span class="tok-type">FulfillmentPolicy</span> {'{'} <span class="tok-kw">on</span> <span class="tok-type">OrderConfirmed</span> {'{'} <span class="tok-kw">dispatches</span> <span class="tok-fn">RequestFulfillment</span> {'}'} {'}'}</div>
+					<div class="diagram-light">
+						<Image class="t-pr-img" src={choreoDiffLight} alt="Visual choreography PR diff showing added Fulfillment flow and changed PlaceOrder actors in light mode" />
 					</div>
 				</div>
 
-				<div class="t-controls">
-					<div class="t-seg" role="group" aria-label="PR diff view">
-						<button type="button" data-pr-mode="graph" aria-pressed="true">Graph diff</button>
-						<button type="button" data-pr-mode="spec" aria-pressed="false">Spec diff</button>
-					</div>
-				</div>
-				<p class="t-pr-note">Generated in CI as untracked artifacts—your Git history stays clean.</p>
+				<p class="t-pr-note">Generated in CI as untracked artifacts&mdash;your Git history stays clean.</p>
 			</section>
 		</main>
 
@@ -719,7 +498,7 @@ const stepNames = [
 				</button>
 			</div>
 
-			<span class="tour-bottom-center" id="t-counter">1 of 14</span>
+			<span class="tour-bottom-center" id="t-counter">1 of 12</span>
 
 			<div class="tour-bottom-right">
 				<button type="button" class="t-nav-btn t-nav-btn--primary" id="t-next" data-docs-href={docsHref}>
@@ -752,12 +531,18 @@ const stepNames = [
 			'deterministic',
 			'install',
 			'ask',
-			'spec',
-			'workflow',
 			'dual-loop',
 			'pr-diff',
 		];
 		let current = 0;
+		let askPhase: 'storm' | 'build' = 'storm';
+
+		const syncAskNext = () => {
+			if (!nextLbl) return;
+			if (current === slides.length - 1) nextLbl.textContent = 'Open docs';
+			else if (current === 9 && askPhase === 'storm') nextLbl.textContent = 'Run workflow';
+			else nextLbl.textContent = 'Next';
+		};
 
 		const go = (next: number, opts: { instant?: boolean; focusDot?: boolean } = {}) => {
 			const clamped = Math.max(0, Math.min(slides.length - 1, next));
@@ -781,16 +566,31 @@ const stepNames = [
 				if (i === clamped && opts.focusDot) d.focus();
 			});
 			if (prevBtn) prevBtn.setAttribute('aria-hidden', clamped === 0 ? 'true' : 'false');
-			if (nextLbl) nextLbl.textContent = clamped === slides.length - 1 ? 'Open docs' : 'Next';
 			if (counter) counter.textContent = `${clamped + 1} of ${slides.length}`;
 			try {
 				history.replaceState(null, '', `#${hashes[clamped]}`);
 			} catch {
 				// Ignore restricted history contexts.
 			}
-			if (clamped === 9) replayChat();
-			else stopChat();
-			if (clamped === 11) runWorkflow('pass');
+			if (clamped === 9) {
+				askPhase = 'storm';
+				void replayChat();
+			} else {
+				stopChat();
+			}
+			syncAskNext();
+		};
+
+		const advance = () => {
+			if (current === 9 && askPhase === 'storm') {
+				void runSpecWorkflowInChat();
+				return;
+			}
+			if (current === slides.length - 1) {
+				window.location.href = nextBtn?.dataset.docsHref || '/documentation/';
+				return;
+			}
+			go(current + 1);
 		};
 
 		// Restore hash (invoked after all slide controllers are initialized)
@@ -801,19 +601,13 @@ const stepNames = [
 
 		dots.forEach((d, i) => d.addEventListener('click', () => go(i)));
 		prevBtn?.addEventListener('click', () => go(current - 1));
-		nextBtn?.addEventListener('click', () => {
-			if (current === slides.length - 1) {
-				window.location.href = nextBtn.dataset.docsHref || '/documentation/';
-				return;
-			}
-			go(current + 1);
-		});
+		nextBtn?.addEventListener('click', advance);
 
 		document.addEventListener('keydown', (e) => {
 			if (e.altKey || e.ctrlKey || e.metaKey) return;
 			const t = e.target as HTMLElement | null;
 			if (t?.closest('input, textarea, select')) return;
-			if (e.key === 'ArrowRight' && current < slides.length - 1) go(current + 1);
+			if (e.key === 'ArrowRight' && (current < slides.length - 1 || (current === 9 && askPhase === 'storm'))) advance();
 			else if (e.key === 'ArrowLeft' && current > 0) go(current - 1);
 			else if (e.key === 'Escape') window.location.href = import.meta.env.BASE_URL;
 		});
@@ -827,7 +621,7 @@ const stepNames = [
 		stage?.addEventListener('touchend', (e) => {
 			const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX;
 			if (Math.abs(dx) < 55) return;
-			if (dx < 0 && current < slides.length - 1) go(current + 1);
+			if (dx < 0 && current < slides.length - 1) advance();
 			else if (dx > 0 && current > 0) go(current - 1);
 		}, { passive: true });
 
@@ -1162,135 +956,175 @@ const stepNames = [
 				{ text: 'Take a look—let me know if anything looks off before we start building.' },
 			], 0, 115, runId, outro);
 		}
-		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
-			void replayChat();
-		});
 
-		// Slide 3: Sticky <-> spec highlight + file tabs
-		const stickyBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-hl]'));
-		const specLines = Array.from(root.querySelectorAll<HTMLElement>('#t-sfile-choreo .t-line'));
-		const sfileBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-sfile]'));
-		const sfileChoreo = document.getElementById('t-sfile-choreo');
-		const sfileDomain = document.getElementById('t-sfile-domain');
-
-		const setSpecTab = (which: 'choreo' | 'domain') => {
-			sfileBtns.forEach((b) => b.setAttribute('aria-selected', b.dataset.sfile === which ? 'true' : 'false'));
-			if (sfileChoreo) sfileChoreo.hidden = which !== 'choreo';
-			if (sfileDomain) sfileDomain.hidden = which !== 'domain';
+		// Phase 2 on Slide 10 (triggered by clicking Next / "Run workflow" instead of leaving the slide)
+		const askTitle = document.getElementById('t-ask-title');
+		const askSub = document.getElementById('t-ask-sub');
+		const makeSubagentRow = (name: string, detail: string) => {
+			const row = document.createElement('div');
+			row.className = 't-subagent t-msg--enter';
+			row.innerHTML = `<span class="t-sub-dot" aria-hidden="true"></span><strong>${name}</strong><span class="t-sub-detail">${detail}</span>`;
+			return row;
 		};
-		sfileBtns.forEach((b) => b.addEventListener('click', () => setSpecTab(b.dataset.sfile as 'choreo' | 'domain')));
+		const markSubagentDone = (row: HTMLElement, text?: string) => {
+			row.classList.add('is-done');
+			if (text) {
+				const d = row.querySelector('.t-sub-detail');
+				if (d) d.textContent = text;
+			}
+		};
+		const makeGateCard = (eyebrow: string, title: string, detail: string, variant: '' | 'highlight' | 'verdict' = '') => {
+			const card = document.createElement('div');
+			card.className = `t-gate-card t-msg--enter${variant ? ` is-${variant}` : ''}`;
+			card.innerHTML = `<div class="t-gate-head"><span class="t-gate-eyebrow">${eyebrow}</span><span class="t-gate-badge">PASS</span></div><div class="t-gate-title">${title}</div><div class="t-gate-detail">${detail}</div>`;
+			return card;
+		};
 
-		stickyBtns.forEach((btn) => {
-			const key = btn.dataset.hl;
-			const activate = () => {
-				setSpecTab('choreo');
-				stickyBtns.forEach((x) => x.classList.toggle('is-active', x === btn));
-				specLines.forEach((l) => l.classList.toggle('is-lit', l.dataset.line === key));
-			};
-			btn.addEventListener('click', activate);
-			btn.addEventListener('mouseenter', activate);
-		});
+		async function runSpecWorkflowInChat() {
+			if (!chatWin || !chatTrack) return;
+			stopChat();
+			const runId = chatRunId;
+			askPhase = 'build';
+			syncAskNext();
+			if (askTitle) askTitle.textContent = 'Build & verify from the spec';
+			if (askSub) askSub.innerHTML = 'Clicking Next invokes <code>eventsalsa-spec-workflow</code>: isolated Builder, deterministic trace check, and clean-room Oracle.';
 
-		// Slide 4: 3-step workflow playback
-		const wfBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-wf-mode]'));
-		const wfNodes = Array.from(root.querySelectorAll<SVGGElement>('[data-wf]'));
-		const wfCap = document.getElementById('t-wf-caption');
-		const wfLoop = document.getElementById('t-wf-loop');
-		const wfLoopTxt = document.getElementById('t-wf-loop-txt');
-		let wfTimers: number[] = [];
-
-		function setWf(n: number, cls: 'idle' | 'active' | 'done' | 'fail') {
-			const el = wfNodes.find((x) => Number(x.dataset.wf) === n);
-			if (!el) return;
-			el.classList.remove('is-active', 'is-done', 'is-fail');
-			if (cls !== 'idle') el.classList.add(`is-${cls}`);
-		}
-
-		function runWorkflow(mode: 'pass' | 'fail') {
-			wfTimers.forEach((t) => clearTimeout(t));
-			wfTimers = [];
-			wfBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.wfMode === mode ? 'true' : 'false'));
-			wfLoop?.setAttribute('opacity', '0');
-			wfLoopTxt?.setAttribute('opacity', '0');
-			[1, 2, 3].forEach((n) => setWf(n, 'idle'));
-
-			const steps: Array<[number, () => void]> = mode === 'fail'
-				? [
-						[0, () => { setWf(1, 'done'); setWf(2, 'done'); setWf(3, 'fail'); wfLoop?.setAttribute('opacity', '1'); wfLoopTxt?.setAttribute('opacity', '1'); if (wfCap) wfCap.textContent = 'Missing step caught — loops back to Build.'; }],
-						[1300, () => { setWf(3, 'idle'); setWf(2, 'active'); if (wfCap) wfCap.textContent = 'Agent fixes the gap and re-runs tests.'; }],
-						[2400, () => { setWf(2, 'done'); setWf(3, 'done'); wfLoop?.setAttribute('opacity', '0'); wfLoopTxt?.setAttribute('opacity', '0'); if (wfCap) wfCap.textContent = 'Verified — ready to open a PR.'; }],
-					]
-				: [
-						[0, () => { setWf(1, 'active'); if (wfCap) wfCap.textContent = 'Flow and rules locked before writing code.'; }],
-						[700, () => { setWf(1, 'done'); setWf(2, 'active'); if (wfCap) wfCap.textContent = 'Agent builds Go code, contracts, and tests.'; }],
-						[1500, () => { setWf(2, 'done'); setWf(3, 'done'); if (wfCap) wfCap.textContent = 'Verified independently against the spec.'; }],
-					];
+			// Ensure Phase 1 settled content is visible above so it feels like the exact same chat thread
+			if (chatTrack.children.length < 3 || reducedMotion.matches) {
+				chatTrack.replaceChildren(...settledNodes.map((n) => n.cloneNode(true)));
+			}
 
 			if (reducedMotion.matches) {
-				steps[steps.length - 1][1]();
+				const u = makeChatMsg('user', 'You');
+				u.bubble.innerHTML = '<code>/eventsalsa-spec-workflow</code> — looks great. Build ordering from <code>event_storming/2026-12-21-ordering/</code>.';
+				const a = makeChatMsg('agent', 'Agent');
+				a.wrap.classList.add('t-msg--agent-wide');
+				a.bubble.append(
+					makeGateCard('Gate 1 · Spec Architect', 'Spec locked in specs/ordering/', 'choreo lint -strict · eventsalsa check-specs'),
+					(() => { const r = makeSubagentRow('Subagent · Builder', 'ordering context'); markSubagentDone(r); return r; })(),
+					makeGateCard('Gate 2 · Build & static checks', 'Domain, contracts, migrations & tests ready', 'go test -race · check-events · go-arch-lint'),
+					makeGateCard('Deterministic check', 'Integration tests → CHOREO_TRACE_OUT', 'choreo verify matched 4/4 scenarios — no AI involved', 'highlight'),
+					(() => { const r = makeSubagentRow('Subagent · eventsalsa-oracle', 'clean-room · isolated from Builder'); markSubagentDone(r); return r; })(),
+					makeGateCard('Clean-room verdict', 'Oracle passed all checks', 'Traceability (domain.md ↔ spectest) · blind probes · semantic fidelity', 'verdict'),
+				);
+				const done = document.createElement('p');
+				done.className = 't-agent-outro';
+				done.textContent = 'All gates passed—ready to open a PR.';
+				a.bubble.append(done);
+				chatTrack.append(u.wrap, a.wrap);
+				requestAnimationFrame(() => { chatWin.scrollTop = chatWin.scrollHeight; });
 				return;
 			}
-			steps.forEach(([ms, fn]) => wfTimers.push(window.setTimeout(fn, ms)));
+
+			// 1. User types the spec workflow prompt inside the same conversation
+			const uWf = makeChatMsg('user', 'You');
+			chatTrack.append(uWf.wrap);
+			glideScrollBottom(260, runId);
+			if (!(await typeParts(uWf.bubble, [
+				{ text: '/eventsalsa-spec-workflow', code: true },
+				{ text: ' — looks great. Build ordering from ' },
+				{ text: 'event_storming/2026-12-21-ordering/', code: true },
+				{ text: '.' },
+			], 36, runId))) return;
+			await chatSleep(650);
+			if (runId !== chatRunId) return;
+
+			// 2. Agent Thinking -> Gate 1 (Spec Architect freezes specs/)
+			const aWf = makeChatMsg('agent', 'Agent');
+			aWf.wrap.classList.add('t-msg--agent-wide');
+			chatTrack.append(aWf.wrap);
+			aWf.bubble.innerHTML = `<span class="t-thinking">Thinking${makeDots()}</span>`;
+			glideScrollBottom(240, runId);
+			await chatSleep(1450);
+			if (runId !== chatRunId) return;
+
+			aWf.bubble.textContent = '';
+			const intro = document.createElement('p');
+			intro.className = 't-agent-lead';
+			aWf.bubble.append(intro);
+			if (!(await streamAgent(aWf.bubble, [
+				{ text: 'Running the gated workflow—freezing ' },
+				{ text: 'specs/ordering/', code: true },
+				{ text: ' first:' },
+			], 0, 105, runId, intro))) return;
+			await chatSleep(350);
+			if (runId !== chatRunId) return;
+
+			aWf.bubble.append(makeGateCard('Gate 1 · Spec Architect', 'Spec locked in specs/ordering/', 'choreo lint -strict · eventsalsa check-specs'));
+			glideScrollBottom(280, runId);
+			await chatSleep(1050);
+			if (runId !== chatRunId) return;
+
+			// 3. Spawn isolated Builder subagent + blurred accelerating build log -> Gate 2
+			const builderRow = makeSubagentRow('Subagent · Builder', 'implementing ordering…');
+			aWf.bubble.append(builderRow);
+			glideScrollBottom(220, runId);
+			await chatSleep(680);
+			if (runId !== chatRunId) return;
+
+			const buildSteps = [
+				{ text: 'domain/order.go — pure Decider & exported sentinels', delay: 420 },
+				{ text: 'domain/order_test.go — 1:1 spectest rule coverage', delay: 320 },
+				{ text: 'public/ — immutable contract & event types', delay: 245 },
+				{ text: 'infra/persistence/ — migrations & eventmap-gen', delay: 190 },
+				{ text: 'infra/projections/ — inline order_summaries', delay: 150 },
+				{ text: 'infra/http/ — delivery adapter & wiring', delay: 120 },
+				{ text: 'integration_test/ — WithFlowKey scenarios', delay: 95 },
+				{ text: 'go test -race · check-events · go-arch-lint', delay: 80 },
+			];
+			const buildLog = document.createElement('div');
+			buildLog.className = 't-build-blur';
+			buildLog.setAttribute('aria-hidden', 'true');
+			aWf.bubble.append(buildLog);
+			for (const step of buildSteps) {
+				if (runId !== chatRunId) return;
+				const line = document.createElement('div');
+				line.className = 't-build-line';
+				line.textContent = step.text;
+				buildLog.append(line);
+				glideScrollBottom(Math.max(45, step.delay * 0.85), runId);
+				await chatSleep(step.delay);
+			}
+			markSubagentDone(builderRow, 'ordering built');
+			aWf.bubble.append(makeGateCard('Gate 2 · Build & static checks', 'Domain, contracts, migrations & tests ready', 'go test -race · check-events · go-arch-lint'));
+			glideScrollBottom(280, runId);
+			await chatSleep(1150);
+			if (runId !== chatRunId) return;
+
+			// 4. Pause & highlight: Integration tests produce live trace -> deterministic choreo verify
+			const traceCard = makeGateCard('Deterministic check', 'Integration tests → CHOREO_TRACE_OUT', 'choreo verify matched 4/4 scenarios — no AI involved', 'highlight');
+			aWf.bubble.append(traceCard);
+			glideScrollBottom(340, runId);
+			await chatSleep(1900);
+			if (runId !== chatRunId) return;
+
+			// 5. Pause & highlight: Isolated clean-room eventsalsa-oracle subagent
+			const oracleRow = makeSubagentRow('Subagent · eventsalsa-oracle', 'clean-room · isolated from Builder');
+			aWf.bubble.append(oracleRow);
+			glideScrollBottom(260, runId);
+			await chatSleep(1450);
+			if (runId !== chatRunId) return;
+
+			markSubagentDone(oracleRow, 'clean-room audit complete');
+			aWf.bubble.append(makeGateCard('Clean-room verdict', 'Oracle passed all checks', 'Traceability (domain.md ↔ spectest) · blind probes · semantic fidelity', 'verdict'));
+			glideScrollBottom(340, runId);
+			await chatSleep(1100);
+			if (runId !== chatRunId) return;
+
+			const wfOutro = document.createElement('p');
+			wfOutro.className = 't-agent-outro';
+			aWf.bubble.append(wfOutro);
+			await streamAgent(aWf.bubble, [
+				{ text: 'All gates passed—ready to open a PR.' },
+			], 0, 105, runId, wfOutro);
 		}
 
-		wfBtns.forEach((b) => b.addEventListener('click', () => runWorkflow(b.dataset.wfMode as 'pass' | 'fail')));
-
-		// Slide 5: Dual Loop toggle + pause
-		const dlSvg = document.getElementById('t-dual-svg');
-		const dlPauseBtn = document.getElementById('t-dl-pause');
-		const dlPauseIc = document.getElementById('t-dl-pause-ic');
-		const dlPauseLbl = document.getElementById('t-dl-pause-lbl');
-		let dlPaused = reducedMotion.matches;
-
-		const syncDlPause = () => {
-			dlSvg?.classList.toggle('is-paused', dlPaused);
-			if (dlPauseBtn) dlPauseBtn.setAttribute('aria-label', dlPaused ? 'Play diagram animation' : 'Pause diagram animation');
-			if (dlPauseIc) dlPauseIc.textContent = dlPaused ? 'play_arrow' : 'pause';
-			if (dlPauseLbl) dlPauseLbl.textContent = dlPaused ? 'Play' : 'Pause';
-		};
-		dlPauseBtn?.addEventListener('click', () => {
-			dlPaused = !dlPaused;
-			syncDlPause();
-		});
-		syncDlPause();
-
-		const dlBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-dl-mode]'));
-		const dlBox = document.getElementById('dl-verdict-box');
-		const dlTitle = document.getElementById('dl-verdict-title');
-		const dlSub = document.getElementById('dl-verdict-sub');
-		const dlPath = document.getElementById('dl-path-expect');
-		const dlBead = document.getElementById('dl-bead-expect');
-
-		dlBtns.forEach((b) => {
-			b.addEventListener('click', () => {
-				const ok = b.dataset.dlMode === 'ok';
-				dlBtns.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
-				const stroke = ok ? 'var(--t-ok)' : 'var(--t-err)';
-				const fill = ok ? 'var(--t-ok-soft)' : 'var(--t-err-soft)';
-				dlBox?.setAttribute('stroke', stroke);
-				dlBox?.setAttribute('fill', fill);
-				dlPath?.setAttribute('stroke', stroke);
-				dlPath?.setAttribute('marker-end', ok ? 'url(#dl-arr-ok)' : 'url(#dl-arr-err)');
-				dlBead?.setAttribute('fill', stroke);
-				if (dlTitle) {
-					dlTitle.setAttribute('fill', stroke);
-					dlTitle.textContent = ok ? 'Matches ✓' : 'Drift caught';
-				}
-				if (dlSub) dlSub.textContent = ok ? 'Spec = actual trace' : 'Missing fulfillment step';
-			});
-		});
-
-		// Slide 6: PR Graph / Spec diff switch
-		const prBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-pr-mode]'));
-		const prGraph = document.getElementById('t-pr-graph');
-		const prSpec = document.getElementById('t-pr-spec');
-		prBtns.forEach((b) => {
-			b.addEventListener('click', () => {
-				const isGraph = b.dataset.prMode === 'graph';
-				prBtns.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
-				if (prGraph) prGraph.hidden = !isGraph;
-				if (prSpec) prSpec.hidden = isGraph;
-			});
+		document.getElementById('t-chat-replay')?.addEventListener('click', () => {
+			askPhase = 'storm';
+			if (askTitle) askTitle.textContent = 'Start from your events';
+			if (askSub) askSub.innerHTML = 'Invoke <code>eventsalsa-storming</code> with the events your team discovered&mdash;then run the spec workflow to build and verify.';
+			syncAskNext();
+			void replayChat();
 		});
 
 		syncHash();
