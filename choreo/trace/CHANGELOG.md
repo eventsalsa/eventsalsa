@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.7...choreo/trace/v0.0.8) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **choreo,choreo/trace,choreo/editors:** Removes Step.PublicCommand, RawNode.PublicCommand, Node.PublicCommand (publicCommand JSON field), top-level actor/external declarations, command public/by/from modifiers, via on actor dispatches, and trace.WithPublicCommands(). Moves actor and external declarations inside context { ... } with dispatches.
+
+### Features
+
+* **choreo,choreo/trace,choreo/editors:** move actor/external dispatches into context, drop public/PublicCommand/WithPublicCommands ([#255](https://github.com/eventsalsa/eventsalsa/issues/255)) ([2af7886](https://github.com/eventsalsa/eventsalsa/commit/2af788607001a7dd3ec8db75a29543a0edb6666b))
+
 ## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.6...choreo/trace/v0.0.7) (2026-12-20)
 
 
