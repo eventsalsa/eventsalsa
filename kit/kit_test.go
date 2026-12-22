@@ -1112,4 +1112,33 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(wm, "SealedPayload") || !strings.Contains(wm, "MetaEncryption: none") || !strings.Contains(wm, "envelope.Seal") {
 		t.Error("eventsalsa-watermill must distinguish whole-payload MetaEncryption: transit from Proto SealedPayload (MetaEncryption: none) for #206")
 	}
+
+	// Iteration 8 skill polish (architectural phrasing + context lifetime note).
+	if !strings.Contains(enc, "Fail-closed receiver verification") || !strings.Contains(enc, "transient KMS") {
+		t.Error("eventsalsa-encryption must document fail-closed receiver verification and transient vs permanent retry classification")
+	}
+	if !strings.Contains(wm, "context.WithoutCancel") {
+		t.Error("eventsalsa-watermill must document detaching short-lived Reactor/watermill-sql contexts with context.WithoutCancel")
+	}
+	if !strings.Contains(docs["eventsalsa-choreo-trace"], "trace-only dummy projections") {
+		t.Error("eventsalsa-choreo-trace must instruct wiring trace adapters strictly around real production handlers and projections")
+	}
+	if !strings.Contains(docs["eventsalsa-choreo"], "projection's `on` clause") {
+		t.Error("eventsalsa-choreo must note that projection on clauses have no if condition")
+	}
+	addonPacks, addonErr := kit.Addons()
+	if addonErr != nil {
+		t.Fatalf("Addons: %v", addonErr)
+	}
+	var ogenDoc string
+	for _, a := range addonPacks {
+		if a.ID == kit.AddonOpenAPIOgen {
+			ogenDoc = a.Content
+		}
+	}
+	for _, want := range []string{"organize handlers by resource", "fail-closed", "SecurityError", "`default` error response"} {
+		if !strings.Contains(ogenDoc, want) {
+			t.Errorf("openapi-ogen add-on must document %q", want)
+		}
+	}
 }
