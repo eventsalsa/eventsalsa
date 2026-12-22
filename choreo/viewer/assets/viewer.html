@@ -1421,7 +1421,7 @@
   function stickyDimensions(visualKind) {
     switch (visualKind) {
       case "actor": return { w: 116, h: 112, pad: 14, isTiny: false };
-      case "aggregate": return { w: 112, h: 72, pad: 12, isTiny: false };
+      case "aggregate": return { w: 118, h: 58, pad: 10, isTiny: false };
       case "projection": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "external": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "outbound-acl":
@@ -1515,10 +1515,10 @@
       }
       inner += stickFigureSvgElements(0, h * 0.14, theme.ink, 1.0);
     } else if (vk === "aggregate") {
-      inner += '<text x="0" y="' + (y + 15.5).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="8.8" font-weight="700" fill="' + theme.ink + '" fill-opacity="0.62" letter-spacing="0.4">Aggregate</text>';
-      const layout = layoutStickyText(text, w - 16, h - 24, 13.0);
+      inner += '<text x="0" y="' + (y + 13.5).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="8.4" font-weight="700" fill="' + theme.ink + '" fill-opacity="0.60" letter-spacing="0.4">Aggregate</text>';
+      const layout = layoutStickyText(text, w - 16, h - 22, 12.6);
       const totalH = layout.lines.length * layout.lineH;
-      const startY = y + 20 + (h - 26 - totalH) * 0.5 + layout.lineH * 0.74;
+      const startY = y + 17 + (h - 22 - totalH) * 0.5 + layout.lineH * 0.76;
       for (let i = 0; i < layout.lines.length; i++) {
         inner += '<text x="0" y="' + (startY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
       }
@@ -2142,7 +2142,11 @@
     const f = ds.flows.find((item) => item.traceId === selectedFlowTraceId);
     if (!f) return;
     const matched = cy.nodes().filter((n) => n.data("traceId") === selectedFlowTraceId);
-    const linkedAggs = matched.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes();
+    const matchedIds = new Set(matched.map((n) => n.id()));
+    const linkedAggs = cy.nodes('[visualKind = "aggregate"]').filter((agg) => {
+      const memberIds = agg.data("memberIds") || [];
+      return memberIds.some((id) => matchedIds.has(id));
+    });
     const allMatched = matched.union(linkedAggs);
     const parents = allMatched.parents();
     cy.elements().not(allMatched.union(parents).union(allMatched.connectedEdges())).addClass("dimmed");
@@ -2437,6 +2441,7 @@
           humanizeStickyTitle(grp.name).toLowerCase().includes(searchLower) ||
           grp.bc.toLowerCase().includes(searchLower);
         const aggSticky = buildStickyPayloadForNode(aggRaw, "aggregate", grp.id, "");
+        const memberIds = grp.members.map((m) => m.id);
         elements.push({
           group: "nodes",
           classes: !aggMatches ? "search-dim" : "",
@@ -2450,6 +2455,7 @@
             aggregate: grp.name,
             anchorId: grp.anchorId,
             eventIds: grp.eventIds,
+            memberIds: memberIds,
             bc: grp.bc,
             stickyIcon: aggSticky.stickyIcon,
             stickyAngle: aggSticky.stickyAngle,
@@ -2459,19 +2465,6 @@
             raw: aggRaw
           }
         });
-        for (const m of grp.members) {
-          elements.push({
-            group: "edges",
-            data: {
-              id: "edge:" + grp.id + ":" + m.id,
-              source: grp.id,
-              target: m.id,
-              edgeKind: "aggregate-ownership",
-              diffStatus: "unchanged",
-              label: ""
-            }
-          });
-        }
       }
     }
 
@@ -2571,11 +2564,11 @@
           "background-fit": "none",
           "background-clip": "none",
           "background-image-containment": "over",
-          "background-width": "136px",
-          "background-height": "96px",
-          "bounds-expansion": "14px",
-          "width": "112px",
-          "height": "72px",
+          "background-width": "138px",
+          "background-height": "78px",
+          "bounds-expansion": "12px",
+          "width": "118px",
+          "height": "58px",
           "label": "",
           "z-index": 12
         }
@@ -2726,19 +2719,6 @@
           "text-background-color": theme.edgeLabelBg,
           "text-background-opacity": 0.85,
           "text-background-padding": "2px"
-        }
-      },
-      {
-        selector: 'edge[edgeKind = "aggregate-ownership"]',
-        style: {
-          "curve-style": "bezier",
-          "target-arrow-shape": "none",
-          "line-style": "dashed",
-          "line-dash-pattern": [5, 5],
-          "line-color": theme.roles.aggregate.edge,
-          "width": 1.4,
-          "opacity": 0.55,
-          "label": ""
         }
       },
       {
@@ -3442,28 +3422,8 @@
     const aggNodes = cy.nodes('[visualKind = "aggregate"]').toArray();
     if (aggNodes.length === 0) return;
 
-    const dims = stickyDimensions("aggregate");
-    const hw = dims.w * 0.5;
-    const hh = dims.h * 0.5;
-    const margin = 8;
-
-    const occupied = [];
-    cy.nodes('[visualKind != "bc-group"][visualKind != "aggregate"]').forEach((n) => {
-      const b = n.boundingBox({ includeLabels: false, includeOverlays: false });
-      occupied.push({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
-    });
-
-    const overlapsAny = (cx, cyPos) => {
-      const x1 = cx - hw - margin;
-      const y1 = cyPos - hh - margin;
-      const x2 = cx + hw + margin;
-      const y2 = cyPos + hh + margin;
-      for (const b of occupied) {
-        if (x1 < b.x2 && x2 > b.x1 && y1 < b.y2 && y2 > b.y1) return true;
-      }
-      return false;
-    };
-
+    // Canonical Event Storming placement: sandwich the Aggregate sticky directly
+    // between its Command and emitted Event(s) — zero dashed marquee lines.
     aggNodes.sort((a, b) => a.id().localeCompare(b.id()));
     syncingBoundaries = true;
     try {
@@ -3490,48 +3450,16 @@
         if (evCount > 0) {
           const ex = evSumX / evCount;
           const ey = evSumY / evCount;
-          if (rankDir === "LR") {
-            tx = (ap.x + ex) * 0.5;
-            ty = (ap.y + ey) * 0.5 - 62;
-          } else {
-            tx = (ap.x + ex) * 0.5 + 72;
-            ty = (ap.y + ey) * 0.5;
-          }
+          tx = (ap.x + ex) * 0.5;
+          ty = (ap.y + ey) * 0.5;
+        } else if (rankDir === "LR") {
+          tx = ap.x + 18;
+          ty = ap.y - 68;
         } else {
-          if (rankDir === "LR") {
-            tx = ap.x;
-            ty = ap.y - 98;
-          } else {
-            tx = ap.x + 124;
-            ty = ap.y;
-          }
+          tx = ap.x + 18;
+          ty = ap.y - 66;
         }
-
-        if (overlapsAny(tx, ty)) {
-          const stepX = rankDir === "LR" ? 0 : 124;
-          const stepY = rankDir === "LR" ? -84 : 0;
-          const altStep = rankDir === "LR" ? [
-            [0, -84], [0, 84], [0, -168], [0, 168], [124, -84], [-124, -84]
-          ] : [
-            [124, 0], [-124, 0], [0, -104], [0, 104], [248, 0], [-248, 0]
-          ];
-          let placed = false;
-          for (const [dx, dy] of altStep) {
-            if (!overlapsAny(tx + dx, ty + dy)) {
-              tx += dx;
-              ty += dy;
-              placed = true;
-              break;
-            }
-          }
-          if (!placed) {
-            tx += stepX;
-            ty += stepY;
-          }
-        }
-
         aggNode.position({ x: tx, y: ty });
-        occupied.push({ x1: tx - hw, y1: ty - hh, x2: tx + hw, y2: ty + hh });
       }
     } finally {
       syncingBoundaries = false;
@@ -3543,7 +3471,7 @@
     const pad = isCompactApp() ? 20 : 36;
     // Keep duplicated aggregate stickies out of Dagre so toggling Aggregate
     // on/off never scrambles or jumps the causal graph layout.
-    const layoutEls = cy.elements('node[visualKind != "aggregate"], edge[edgeKind != "aggregate-ownership"]');
+    const layoutEls = cy.elements('node[visualKind != "aggregate"], edge');
     const layout = layoutEls.layout({
       name: "dagre",
       rankDir: rankDir,
@@ -3695,12 +3623,20 @@
     cy.elements().removeClass("highlighted dimmed");
     let lineage;
     if (cyNode.data("visualKind") === "aggregate") {
-      lineage = cyNode.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes().union(cyNode);
+      const memberIds = cyNode.data("memberIds") || [];
+      let members = cy.collection();
+      memberIds.forEach((id) => {
+        const m = cy.getElementById(id);
+        if (m && m.length > 0) members = members.union(m);
+      });
+      lineage = members.union(cyNode);
     } else {
-      const causal = cy.elements('node, edge[edgeKind != "aggregate-ownership"]');
-      const n = causal.getElementById(cyNode.id());
-      const core = n.predecessors().union(n.successors()).union(n);
-      const attachedAggs = core.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes();
+      const core = cyNode.predecessors().union(cyNode.successors()).union(cyNode);
+      const coreIds = new Set(core.nodes().map((n) => n.id()));
+      const attachedAggs = cy.nodes('[visualKind = "aggregate"]').filter((agg) => {
+        const memberIds = agg.data("memberIds") || [];
+        return memberIds.some((id) => coreIds.has(id));
+      });
       lineage = core.union(attachedAggs);
     }
     const parents = lineage.parents();
