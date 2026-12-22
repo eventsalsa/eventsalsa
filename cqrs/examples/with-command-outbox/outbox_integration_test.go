@@ -930,7 +930,26 @@ func TestCase30_MultiReplicaForwarder(t *testing.T) {
 
 	const destTopic = "orders.multi_replica"
 	var mu sync.Mutex
+	var published []string
 	var received []string
+
+	// Record Publish calls synchronously at the forwarder boundary: gochannel
+	// delivers via a fresh goroutine per Publish when
+	// BlockPublishUntilSubscriberAck is false, which can reorder delivery
+	// even though FOR UPDATE serializes forwarder publishes strictly in order.
+	recPub := &recordingPublisher{
+		inner: broker,
+		onPublish: func(topic string, msgs ...*message.Message) {
+			if topic != destTopic {
+				return
+			}
+			mu.Lock()
+			for _, m := range msgs {
+				published = append(published, m.UUID)
+			}
+			mu.Unlock()
+		},
+	}
 
 	subRouter := newRouter(t, broker, 1)
 	subRouter.AddConsumerHandler("sub_30", destTopic, broker, func(msg *message.Message) error {
@@ -949,7 +968,7 @@ func TestCase30_MultiReplicaForwarder(t *testing.T) {
 		}
 		if _, err = forwarder.NewForwarder(
 			sub,
-			broker,
+			recPub,
 			testLogger,
 			forwarder.Config{
 				ForwarderTopic: commandoutbox.OutboxTopic,
@@ -997,14 +1016,31 @@ func TestCase30_MultiReplicaForwarder(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
+	if len(published) != total {
+		t.Fatalf("published %d messages, want exactly %d (duplicates detected: %v)", len(published), total, published)
+	}
+	for i := range total {
+		if published[i] != want[i] {
+			t.Fatalf("forwarder publish order mismatch at index %d: got %q, want %q", i, published[i], want[i])
+		}
+	}
 	if len(received) != total {
 		t.Fatalf("received %d messages, want exactly %d (duplicates detected: %v)", len(received), total, received)
 	}
-	for i := range total {
-		if received[i] != want[i] {
-			t.Fatalf("order mismatch at index %d: got %q, want %q", i, received[i], want[i])
-		}
-	}
+}
+
+type recordingPublisher struct {
+	inner     message.Publisher
+	onPublish func(topic string, msgs ...*message.Message)
+}
+
+func (p *recordingPublisher) Publish(topic string, msgs ...*message.Message) error {
+	p.onPublish(topic, msgs...)
+	return p.inner.Publish(topic, msgs...)
+}
+
+func (p *recordingPublisher) Close() error {
+	return nil
 }
 
 func dropPartitionedTables(t *testing.T) {
