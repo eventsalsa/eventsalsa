@@ -75,6 +75,7 @@ Calling read queries from write flows re-couples UI presentation assumptions (fo
 | `eventsalsa.dev/cqrs` | Shared types, context helpers, and common sentinel errors |
 | `eventsalsa.dev/cqrs/command` | Write-side command handling, routing, middlewares, and failure policies |
 | `eventsalsa.dev/cqrs/query` | Read-side query handling, typed execution, routing, and middlewares |
+| `eventsalsa.dev/cqrs/messaging` | Canonical transport metadata typology, `Envelope` mapping/validation, and topic-independent `BuildAAD` |
 
 ## Installation
 
@@ -314,6 +315,46 @@ router.AddMiddleware(poisonMW, retryMW.Middleware, middleware.Recoverer)
 Transient infrastructure faults retry up to `MaxRetries` before entering `PoisonQueue`, while permanent decode errors (`messaging.Permanent(...)`) and deterministic business rejections (`ErrAlreadyCanceled`) skip retries and enter `"eventsalsa.poison"` on attempt 1 with `middleware.ReasonForPoisonedKey` attached.
 
 See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4) for a two-module (`Ordering` + `Payments`) PostgreSQL example using schema-isolated `watermill-sql/v4` outboxes, and [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) for schema-isolated event logs, compacted snapshots, outbox-free `consumer.Reactor` relays, and shared-Router choreography.
+
+### Canonical transport metadata (`eventsalsa.dev/cqrs/messaging`)
+
+For messages crossing Watermill routers or transactional outboxes, `eventsalsa.dev/cqrs/messaging` provides a pure-stdlib `Envelope` typology (`ApplyToMap`, `ParseFromMap`, `Validate`) and canonical AAD builder (`BuildAAD`):
+
+| Metadata key | Allowed values / format | Notes |
+| --- | --- | --- |
+| `eventsalsa_kind` | `command`, `event` | Required message kind |
+| `eventsalsa_scope` | `internal`, `contract` | Required visibility scope |
+| `eventsalsa_type` | non-empty string | Logical message type |
+| `eventsalsa_bc` | non-empty string | Owning bounded context |
+| `eventsalsa_content_type` | `application/json`, `application/protobuf` | Payload encoding |
+| `eventsalsa_trace_id`, `eventsalsa_causation_id`, `eventsalsa_event_id` | optional non-blank string | Omitted/deleted when empty |
+| `eventsalsa_encryption` | `none`, `entity`, `bucket`, `transit` | Defaults to `none` when absent in `ParseFromMap` |
+| `eventsalsa_enc_v` | optional non-blank string | Encryption header version |
+| `eventsalsa_enc_scope`, `eventsalsa_enc_scope_id`, `eventsalsa_enc_kv` | non-blank strings; positive integer `kv` without leading zeros | Required for `entity` and `bucket`; rejected for `none` and `transit` |
+| `eventsalsa_enc_kek_id`, `eventsalsa_enc_wrapped_dek` | non-blank strings | Required for `transit`; rejected for `none`, `entity`, and `bucket` |
+
+`ApplyToMap` validates before mutating `dst`, preserves unrelated keys, and deletes stale `eventsalsa_enc_*` keys when switching modes (including clearing all of them for `none`). `BuildAAD(msgUUID, msgType, bc)` encodes `es1:<len>:<uuid>:<len>:<type>:<len>:<bc>` so delimiters inside values never collide and excludes physical transport topic names so `forwarder` re-publishes preserve AAD.
+
+```go
+env := messaging.Envelope{
+	Kind:        messaging.KindCommand,
+	Scope:       messaging.ScopeInternal,
+	Type:        "ordering.place_order",
+	BC:          "ordering",
+	ContentType: messaging.ContentTypeProtobuf,
+	TraceID:     cqrs.TraceIDFromContext(ctx),
+	Encryption:  messaging.EncryptionEntity,
+	Enc: messaging.EncryptionHeader{
+		Scope:      "order",
+		ScopeID:    orderID,
+		KeyVersion: 1,
+	},
+}
+if err := env.ApplyToMap(msg.Metadata); err != nil {
+	return err
+}
+aad, err := messaging.BuildAAD(msg.UUID, env.Type, env.BC)
+```
 
 ### Registration rules
 

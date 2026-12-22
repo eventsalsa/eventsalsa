@@ -24,6 +24,7 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 | `eventsalsa.dev/cqrs` | Shared types, context helpers, and common sentinel errors |
 | `eventsalsa.dev/cqrs/command` | Write-side command handling, routing, middlewares, and failure boundary policies |
 | `eventsalsa.dev/cqrs/query` | Read-side query handling, typed execution, routing, and middlewares |
+| `eventsalsa.dev/cqrs/messaging` | Canonical transport metadata typology, `Envelope` validation/mapping, and topic-independent `BuildAAD` |
 
 ## Quick Start
 
@@ -143,7 +144,40 @@ func runQueries(ctx context.Context, viewRepo OrderViewReader) (OrderView, error
 }
 ```
 
-### 4. Domain Testing (`eventsalsa/spectest`)
+### 4. Transport Metadata (`eventsalsa.dev/cqrs/messaging`)
+
+When commands or events cross async transports (such as Watermill or transactional outboxes), stamp canonical `eventsalsa_*` headers with `messaging.Envelope` and derive topic-independent AAD with `messaging.BuildAAD` so `forwarder` re-publishes preserve authentication:
+
+| Header | Enum / Format | Purpose |
+| :--- | :--- | :--- |
+| `eventsalsa_kind` | `command` \| `event` | Message role |
+| `eventsalsa_scope` | `internal` \| `contract` | Bounded-context internal vs. public contract |
+| `eventsalsa_type` | non-empty string | Logical message type |
+| `eventsalsa_bc` | non-empty string | Owning bounded context |
+| `eventsalsa_content_type` | `application/json` \| `application/protobuf` | Payload encoding |
+| `eventsalsa_trace_id`, `eventsalsa_causation_id`, `eventsalsa_event_id` | optional non-blank string | Distributed trace & causal linkage |
+| `eventsalsa_encryption` | `none` \| `entity` \| `bucket` \| `transit` | Payload encryption mode (defaults to `none` when absent on parse) |
+| `eventsalsa_enc_v`, `eventsalsa_enc_scope`, `eventsalsa_enc_scope_id`, `eventsalsa_enc_kv`, `eventsalsa_enc_kek_id`, `eventsalsa_enc_wrapped_dek` | mode-specific | Encryption parameters (`entity`/`bucket` require scope, scope ID, and positive `kv` with no leading zeros; `transit` requires KEK ID and wrapped DEK) |
+
+```go
+env := messaging.Envelope{
+	Kind:        messaging.KindCommand,
+	Scope:       messaging.ScopeInternal,
+	Type:        "ordering.place_order",
+	BC:          "ordering",
+	ContentType: messaging.ContentTypeJSON,
+	Encryption:  messaging.EncryptionNone,
+}
+if err := env.ApplyToMap(msg.Metadata); err != nil {
+	return err
+}
+
+aad, err := messaging.BuildAAD(msg.UUID, env.Type, env.BC)
+```
+
+`BuildAAD` uses length-prefixed framing (`es1:<len>:<uuid>:<len>:<type>:<len>:<bc>`) to prevent delimiter collisions and intentionally omits physical transport topic names.
+
+### 5. Domain Testing (`eventsalsa/spectest`)
 
 Validate pure state evolution and command decision functions in memory using the standalone [`eventsalsa.dev/spectest`](../spectest/) module before wiring persistence:
 
@@ -176,6 +210,7 @@ cqrs/
 ├── observability.go        # Shared Observability context (TraceID, CommandID, CausationID)
 ├── command/                # Write-side handlers, bus, middlewares, rejection boundaries
 ├── query/                  # Read-side handlers, bus, typed Execute, middlewares
+├── messaging/              # Canonical transport metadata Envelope, enums, and BuildAAD
 ├── persistence/            # Submodule: eventsalsa.dev/cqrs/persistence (Decider, Repositories, Adapter, NewCommandHandler)
 │   └── postgres/           # Submodule: eventsalsa.dev/cqrs/persistence/postgres (pgx tx scoping, EventRepository over store)
 ├── internal/cqrsutil/      # Shared reflection guards, middleware chaining, ID helper
