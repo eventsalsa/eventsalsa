@@ -1340,3 +1340,371 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		}
 	})
 }
+
+func treasuryBoundaryRawNodes(traceID, flowKey, ieName, contract string) []choreo.RawNode {
+	prefix := flowKey + "-"
+	return []choreo.RawNode{
+		{ID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindCommand, Name: "ApproveExpense"},
+		{ID: prefix + "e1", ParentID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindEvent, Name: "ExpenseApproved"},
+		{ID: prefix + "o1", ParentID: prefix + "e1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "ExpenseApproved Outbound ACL", Contract: contract},
+		{ID: prefix + "i1", ParentID: prefix + "o1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: ieName, Contract: contract},
+		{ID: prefix + "a1", ParentID: prefix + "i1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Expense Approved Inbound ACL", Contract: contract},
+		{ID: prefix + "pol1", ParentID: prefix + "a1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "ExpenseApprovedPolicy"},
+		{ID: prefix + "c2", ParentID: prefix + "pol1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindCommand, Name: "QueuePayout"},
+		{ID: prefix + "e2", ParentID: prefix + "c2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindEvent, Name: "PayoutQueued"},
+		{ID: prefix + "pol2", ParentID: prefix + "e2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "BankPayoutPolicy"},
+		{ID: prefix + "acl2", ParentID: prefix + "pol2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Bank Payout ACL", External: "BankAPI"},
+		{ID: prefix + "gw1", ParentID: prefix + "acl2", TraceID: traceID, FlowKey: flowKey, BC: "", Kind: choreo.KindExternal, Name: "BankPayoutGateway", External: "BankAPI"},
+		{ID: prefix + "proj1", ParentID: prefix + "gw1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindProjection, Name: "payout_ledger", ReadModel: "treasury.payout_ledger", Operation: "insert"},
+	}
+}
+
+func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
+	t.Parallel()
+
+	mustCanon := func(t *testing.T, raw []choreo.RawNode) *choreo.Snapshot {
+		t.Helper()
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		return snap
+	}
+
+	const (
+		v1 = "expense.approved.v1"
+		v2 = "expense.approved.v2"
+	)
+
+	t.Run("treasury-ledger v1 to v2 matches unchanged downstream nodes across versioned Name", func(t *testing.T) {
+		t.Parallel()
+		base := mustCanon(t, treasuryBoundaryRawNodes("t1", "approve", "Expense Approved v1", v1))
+		head := mustCanon(t, treasuryBoundaryRawNodes("t1", "approve", "Expense Approved v2", v2))
+
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.AddedNodes != 3 || d.Summary.RemovedNodes != 3 || d.Summary.ChangedNodes != 0 || d.Summary.UnchangedNodes != 9 {
+			t.Fatalf("unexpected summary: %+v, want +3/-3/~0/9 unchanged", d.Summary)
+		}
+		if d.Summary.AddedEdges != 4 || d.Summary.RemovedEdges != 4 {
+			t.Fatalf("unexpected edge summary: %+v, want +4/-4", d.Summary)
+		}
+		if d.Summary.ChangedContracts != 2 || d.Summary.RemovedContracts != 1 {
+			t.Fatalf("unexpected contract summary: %+v, want 2 changed / 1 removed", d.Summary)
+		}
+		for i := range d.Nodes {
+			n := d.Nodes[i]
+			switch n.Contract {
+			case v1:
+				if n.Status != diff.StatusRemoved {
+					t.Fatalf("expected v1 boundary %q removed, got %s", n.ID, n.Status)
+				}
+			case v2:
+				if n.Status != diff.StatusAdded {
+					t.Fatalf("expected v2 boundary %q added, got %s", n.ID, n.Status)
+				}
+			default:
+				if n.Status != diff.StatusUnchanged {
+					t.Fatalf("expected unchanged downstream/upstream node %q, got %s", n.ID, n.Status)
+				}
+			}
+		}
+		if err := diff.Check(d, diff.CheckConfig{FailOnRemovedContracts: true}); err == nil {
+			t.Fatal("expected FailOnRemovedContracts to still catch removed v1 contract")
+		}
+		assertEdgesAndMermaidValid(t, d)
+	})
+
+	t.Run("supported trailing version token forms match", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name     string
+			baseName string
+			headName string
+		}{
+			{name: "bare v1 to v2", baseName: "v1", headName: "v2"},
+			{name: "Verify v1 to v2", baseName: "Verify v1", headName: "Verify v2"},
+			{name: "Drive v9 to v10", baseName: "Drive v9", headName: "Drive v10"},
+			{name: "dot-separated v1 to v2", baseName: "ExpenseApproved.v1", headName: "ExpenseApproved.v2"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				base := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", tc.baseName, v1))
+				head := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", tc.headName, v2))
+				d, err := diff.Compare(base, head)
+				if err != nil {
+					t.Fatalf("Compare(%s): %v", tc.name, err)
+				}
+				if d.Summary.AddedNodes != 3 || d.Summary.RemovedNodes != 3 || d.Summary.UnchangedNodes != 9 {
+					t.Fatalf("%s: got %+v, want +3/-3/9 unchanged", tc.name, d.Summary)
+				}
+			})
+		}
+	})
+
+	t.Run("synthetic unescaped space version token matches", func(t *testing.T) {
+		t.Parallel()
+		synthBase := &choreo.Snapshot{
+			Nodes: []choreo.Node{
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+		}
+		synthHead := &choreo.Snapshot{
+			Nodes: []choreo.Node{
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+		}
+		d, err := diff.Compare(synthBase, synthHead)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.UnchangedNodes != 1 || d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 {
+			t.Fatalf("expected unescaped space version name to match, got %+v", d.Summary)
+		}
+	})
+
+	t.Run("genuine renames and non-version tokens stay distinct", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name     string
+			baseName string
+			headName string
+		}{
+			{name: "Expense to Payment rename", baseName: "Expense Approved v1", headName: "Payment Approved v2"},
+			{name: "Expense to Invoice rename", baseName: "Expense Approved v1", headName: "Invoice Approved v2"},
+			{name: "versioned to unversioned", baseName: "Expense Approved v1", headName: "Expense Approved"},
+			{name: "word ending with v before digits (rev1 vs rev2)", baseName: "Order rev1", headName: "Order rev2"},
+			{name: "word containing v (Reviewed vs Archive)", baseName: "Order Reviewed", headName: "Order Archive"},
+			{name: "word containing v (Service vs vortex)", baseName: "Service", headName: "vortex"},
+			{name: "trailing non-digit suffix (v1 beta vs v2 beta)", baseName: "Expense Approved v1 beta", headName: "Expense Approved v2 beta"},
+			{name: "bare v vs v2", baseName: "Expense Approved v", headName: "Expense Approved v2"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				base := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", tc.baseName, v1))
+				head := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", tc.headName, v2))
+				d, err := diff.Compare(base, head)
+				if err != nil {
+					t.Fatalf("Compare(%s): %v", tc.name, err)
+				}
+				// Upstream 2 nodes (cmd + evt) remain unchanged; boundary + all 7 downstream churn.
+				if d.Summary.AddedNodes != 10 || d.Summary.RemovedNodes != 10 || d.Summary.UnchangedNodes != 2 {
+					t.Fatalf("%s: expected +10/-10/2 unchanged (no collapse), got %+v", tc.name, d.Summary)
+				}
+			})
+		}
+	})
+
+	t.Run("non-versioned names containing v match cleanly without mangling", func(t *testing.T) {
+		t.Parallel()
+		for _, stableName := range []string{"Order Reviewed", "Archive", "Service", "vortex"} {
+			t.Run(stableName, func(t *testing.T) {
+				t.Parallel()
+				base := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", stableName, v1))
+				head := mustCanon(t, treasuryBoundaryRawNodes("t1", "f1", stableName, v2))
+				d, err := diff.Compare(base, head)
+				if err != nil {
+					t.Fatalf("Compare(%s): %v", stableName, err)
+				}
+				if d.Summary.AddedNodes != 3 || d.Summary.RemovedNodes != 3 || d.Summary.UnchangedNodes != 9 {
+					t.Fatalf("%s: expected +3/-3/9 unchanged, got %+v", stableName, d.Summary)
+				}
+			})
+		}
+	})
+
+	t.Run("non-contract and non-IntegrationEvent segments are not collapsed", func(t *testing.T) {
+		t.Parallel()
+		// Non-boundary (command) ancestor with versioned contract and versioned name.
+		cmdBase := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v1", Contract: v1},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved"},
+		})
+		cmdHead := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v2", Contract: v2},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved"},
+		})
+		cmdDiff, err := diff.Compare(cmdBase, cmdHead)
+		if err != nil {
+			t.Fatalf("Compare command: %v", err)
+		}
+		if cmdDiff.Summary.AddedNodes != 2 || cmdDiff.Summary.RemovedNodes != 2 || cmdDiff.Summary.UnchangedNodes != 0 {
+			t.Fatalf("command segment must not normalize fields[2], got %+v", cmdDiff.Summary)
+		}
+
+		// BoundaryOutboundACL (not BoundaryIntegrationEvent) with versioned name.
+		aclBase := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v1", Contract: v1},
+			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+		})
+		aclHead := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v2", Contract: v2},
+			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+		})
+		aclDiff, err := diff.Compare(aclBase, aclHead)
+		if err != nil {
+			t.Fatalf("Compare outbound ACL: %v", err)
+		}
+		if aclDiff.Summary.AddedNodes != 2 || aclDiff.Summary.RemovedNodes != 2 || aclDiff.Summary.UnchangedNodes != 1 {
+			t.Fatalf("non-IntegrationEvent boundary must not normalize fields[2], got %+v", aclDiff.Summary)
+		}
+
+		// External target (no contract) ending in .v1 with versioned name.
+		extBase := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge"},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v1", External: "api.v1"},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called"},
+		})
+		extHead := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge"},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v2", External: "api.v2"},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called"},
+		})
+		extDiff, err := diff.Compare(extBase, extHead)
+		if err != nil {
+			t.Fatalf("Compare external: %v", err)
+		}
+		if extDiff.Summary.AddedNodes != 2 || extDiff.Summary.RemovedNodes != 2 || extDiff.Summary.UnchangedNodes != 1 {
+			t.Fatalf("external target segment must not normalize fields[2], got %+v", extDiff.Summary)
+		}
+
+		// Non-versioned contract with versioned IntegrationEvent name.
+		nvBase := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: "expense.approved"},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+		})
+		nvHead := mustCanon(t, []choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: "expense.approved"},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+		})
+		nvDiff, err := diff.Compare(nvBase, nvHead)
+		if err != nil {
+			t.Fatalf("Compare non-versioned contract: %v", err)
+		}
+		if nvDiff.Summary.AddedNodes != 2 || nvDiff.Summary.RemovedNodes != 2 || nvDiff.Summary.UnchangedNodes != 1 {
+			t.Fatalf("non-versioned contract segment must not normalize fields[2], got %+v", nvDiff.Summary)
+		}
+	})
+}
+
+func TestRenderMarkdown_DeduplicatesContractChangeBullets(t *testing.T) {
+	t.Parallel()
+
+	extractBullets := func(t *testing.T, md string) []string {
+		t.Helper()
+		const header = "### Contract & Node Changes\n\n"
+		idx := strings.Index(md, header)
+		if idx < 0 {
+			t.Fatalf("missing Contract & Node Changes section in:\n%s", md)
+		}
+		rest := md[idx+len(header):]
+		end := strings.Index(rest, "\n\n")
+		if end >= 0 {
+			rest = rest[:end]
+		}
+		return strings.Split(strings.TrimSpace(rest), "\n")
+	}
+
+	t.Run("4 flows evolving same boundary collapse to 6 deduplicated bullets with flow count", func(t *testing.T) {
+		t.Parallel()
+		flows := []string{"flow-a", "flow-b", "flow-c", "flow-d"}
+		baseRaw := make([]choreo.RawNode, 0, len(flows)*12)
+		headRaw := make([]choreo.RawNode, 0, len(flows)*12)
+		for i, fk := range flows {
+			tid := "t" + string(rune('1'+i))
+			baseRaw = append(baseRaw, treasuryBoundaryRawNodes(tid, fk, "Expense Approved v1", "expense.approved.v1")...)
+			headRaw = append(headRaw, treasuryBoundaryRawNodes(tid, fk, "Expense Approved v2", "expense.approved.v2")...)
+		}
+		base, err := choreo.Canonicalize(baseRaw)
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		head, err := choreo.Canonicalize(headRaw)
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.AddedNodes != 12 || d.Summary.RemovedNodes != 12 || d.Summary.UnchangedNodes != 36 {
+			t.Fatalf("unexpected 4-flow summary: %+v, want +12/-12/36 unchanged", d.Summary)
+		}
+		bullets := extractBullets(t, diff.RenderMarkdown(d))
+		if len(bullets) != 6 {
+			t.Fatalf("got %d bullets, want 6 deduplicated:\n%s", len(bullets), strings.Join(bullets, "\n"))
+		}
+		for _, b := range bullets {
+			if !strings.HasSuffix(b, " (4 flows)") {
+				t.Fatalf("expected bullet to end with ' (4 flows)': %q", b)
+			}
+		}
+	})
+
+	t.Run("distinct status, bc, target, and fieldDiffs are not deduplicated", func(t *testing.T) {
+		t.Parallel()
+		d := &diff.ChoreographyDiff{
+			Nodes: []diff.DiffNode{
+				{
+					Node:   choreo.Node{ID: "1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v1"},
+					Status: diff.StatusRemoved,
+				},
+				{
+					Node:   choreo.Node{ID: "2", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v1"},
+					Status: diff.StatusAdded,
+				},
+				{
+					Node:   choreo.Node{ID: "3", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v1"},
+					Status: diff.StatusAdded,
+				},
+				{
+					Node:   choreo.Node{ID: "4", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v2"},
+					Status: diff.StatusAdded,
+				},
+				{
+					Node:          choreo.Node{ID: "5", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v2"},
+					Status:        diff.StatusChanged,
+					ChangedFields: []diff.FieldChange{{Field: "mapping", Before: "a", After: "b"}},
+				},
+				{
+					Node:          choreo.Node{ID: "6", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v2"},
+					Status:        diff.StatusChanged,
+					ChangedFields: []diff.FieldChange{{Field: "mapping", Before: "a", After: "c"}},
+				},
+				{
+					Node:   choreo.Node{ID: "7", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Approved", Contract: "expense.approved.v1"},
+					Status: diff.StatusRemoved,
+				},
+			},
+		}
+		bullets := extractBullets(t, diff.RenderMarkdown(d))
+		if len(bullets) != 6 {
+			t.Fatalf("got %d bullets, want 6:\n%s", len(bullets), strings.Join(bullets, "\n"))
+		}
+		if !strings.HasSuffix(bullets[0], " (2 occurrences)") {
+			t.Fatalf("expected same-flow duplicate to annotate '(2 occurrences)', got %q", bullets[0])
+		}
+		for i := 1; i < len(bullets); i++ {
+			if strings.Contains(bullets[i], "flows)") || strings.Contains(bullets[i], "occurrences)") {
+				t.Fatalf("expected unique bullet %d without count suffix, got %q", i, bullets[i])
+			}
+		}
+		// Verify deterministic first-seen ordering is preserved.
+		if !strings.HasPrefix(bullets[0], "- **Removed** `expenses`") ||
+			!strings.HasPrefix(bullets[1], "- **Added** `expenses`") ||
+			!strings.HasPrefix(bullets[2], "- **Added** `billing`") ||
+			!strings.HasPrefix(bullets[3], "- **Added** `expenses`") ||
+			!strings.Contains(bullets[4], "`b`") ||
+			!strings.Contains(bullets[5], "`c`") {
+			t.Fatalf("unexpected bullet order:\n%s", strings.Join(bullets, "\n"))
+		}
+	})
+}

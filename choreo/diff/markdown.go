@@ -75,39 +75,78 @@ func writeTouchedFlowsSection(sb *strings.Builder, d *ChoreographyDiff) {
 	sb.WriteByte('\n')
 }
 
+type contractBulletEntry struct {
+	flows map[string]struct{}
+	line  string
+	count int
+}
+
 func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) {
-	var lines []string
+	var entries []*contractBulletEntry
+	byKey := make(map[string]*contractBulletEntry)
+
 	for i := range d.Nodes {
 		n := &d.Nodes[i]
-		if n.Status == StatusUnchanged {
+		line, ok := formatContractChangeBullet(n)
+		if !ok {
 			continue
 		}
-		if !isContractNode(&n.Node) && n.Status != StatusChanged {
-			continue
+		entry, exists := byKey[line]
+		if !exists {
+			entry = &contractBulletEntry{line: line}
+			byKey[line] = entry
+			entries = append(entries, entry)
 		}
-		switch n.Status {
-		case StatusAdded:
-			lines = append(lines, fmt.Sprintf("- **Added** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))))
-		case StatusRemoved:
-			lines = append(lines, fmt.Sprintf("- **Removed** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))))
-		case StatusChanged:
-			fieldDiffs := make([]string, 0, len(n.ChangedFields))
-			for _, c := range n.ChangedFields {
-				fieldDiffs = append(fieldDiffs, fmt.Sprintf("%#q: %#q -> %#q", c.Field, c.Before, c.After))
+		entry.count++
+		if flowID := emptyFallback(n.FlowKey, n.TraceID); flowID != "" {
+			if entry.flows == nil {
+				entry.flows = make(map[string]struct{})
 			}
-			lines = append(lines, fmt.Sprintf("- **Changed** %#q %s %#q: %s", n.BC, n.Kind, n.Name, strings.Join(fieldDiffs, ", ")))
-		case StatusUnchanged:
+			entry.flows[flowID] = struct{}{}
 		}
 	}
-	if len(lines) == 0 {
+	if len(entries) == 0 {
 		return
 	}
 	sb.WriteString("### Contract & Node Changes\n\n")
-	for _, l := range lines {
-		sb.WriteString(l)
+	for _, e := range entries {
+		sb.WriteString(e.line)
+		switch {
+		case len(e.flows) > 1:
+			fmt.Fprintf(sb, " (%d flows)", len(e.flows))
+		case e.count > 1:
+			fmt.Fprintf(sb, " (%d occurrences)", e.count)
+		}
 		sb.WriteByte('\n')
 	}
 	sb.WriteByte('\n')
+}
+
+func formatContractChangeBullet(n *DiffNode) (string, bool) {
+	if n.Status == StatusUnchanged {
+		return "", false
+	}
+	if !isContractNode(&n.Node) && n.Status != StatusChanged {
+		return "", false
+	}
+	switch n.Status {
+	case StatusAdded:
+		target := emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))
+		return fmt.Sprintf("- **Added** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, target), true
+	case StatusRemoved:
+		target := emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))
+		return fmt.Sprintf("- **Removed** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, target), true
+	case StatusChanged:
+		fieldDiffs := make([]string, 0, len(n.ChangedFields))
+		for _, c := range n.ChangedFields {
+			fieldDiffs = append(fieldDiffs, fmt.Sprintf("%#q: %#q -> %#q", c.Field, c.Before, c.After))
+		}
+		return fmt.Sprintf("- **Changed** %#q %s %#q: %s", n.BC, n.Kind, n.Name, strings.Join(fieldDiffs, ", ")), true
+	case StatusUnchanged:
+		return "", false
+	default:
+		return "", false
+	}
 }
 
 func writeMermaidPreview(sb *strings.Builder, d *ChoreographyDiff) {
