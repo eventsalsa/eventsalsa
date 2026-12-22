@@ -23,7 +23,7 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 
 ## 3. Causation Propagation
 
-- Forward `event_id` and `trace_id` on outbound message metadata (or event metadata for direct reactors).
+- Forward canonical message metadata (`eventsalsa.dev/cqrs/messaging`: `MetaKind`, `MetaScope`, `MetaType`, `MetaBC`, `MetaContentType`, `MetaTraceID`, `MetaCausationID`, `MetaEventID`, and `MetaEncryption`/`MetaEnc*` — see `eventsalsa-watermill`) on outbound broker messages (or event metadata for direct reactors).
 - In inbound ACL subscribers and policy drivers, restore `TraceID` and `CausationID = event_id` with an empty `CommandID` via `cqrs.WithObservability` before calling `command.Bus.Dispatch` so `command.ObservabilityMiddleware` generates a fresh `CommandID` while keeping causal lineage intact.
 
 ## 4. Immutable Versioned Contracts & ACLs
