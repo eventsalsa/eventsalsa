@@ -2029,6 +2029,186 @@ func TestDaemonObserver_BatchProcessed_PartialCommitAndReactor(t *testing.T) {
 	}
 }
 
+func TestDaemonObserver_TxReactorStats(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	observer := &recordingObserver{}
+	failErr := errors.New("tx reactor boom")
+
+	txReactor := &stubTxReactor{
+		name:    "tx-reactor-obs",
+		errByID: map[int64]error{2: failErr},
+	}
+
+	storeStub := &stubConsumerStore{
+		events: []store.PersistedEvent{
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 2, StreamType: "Order"},
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 3, StreamType: "Order"},
+		},
+		head: store.Cursor{TransactionID: 10, GlobalPosition: 5},
+	}
+
+	d := &Daemon{
+		id:             instanceID,
+		db:             openStubDB(t, state),
+		store:          storeStub,
+		dispatcher:     &testDispatcher{},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		config: Config{
+			BatchSize:       10,
+			PollInterval:    2 * time.Millisecond,
+			MaxPollInterval: 5 * time.Millisecond,
+			BatchPause:      time.Millisecond,
+			Logger:          store.NoOpLogger{},
+			Observer:        observer,
+		},
+	}
+
+	entry := registrationForTest(t, txReactor)
+	if _, err := d.processBatch(context.Background(), entry); !errors.Is(err, failErr) {
+		t.Fatalf("processBatch() error = %v, want %v", err, failErr)
+	}
+
+	batches := observer.Batches()
+	if len(batches) != 1 {
+		t.Fatalf("observed batches = %d, want 1", len(batches))
+	}
+	b := batches[0]
+	if b.Detached || !b.IsReactor {
+		t.Fatalf("Detached=%v IsReactor=%v, want false/true", b.Detached, b.IsReactor)
+	}
+	if !errors.Is(b.Error, failErr) {
+		t.Fatalf("stats.Error = %v, want %v", b.Error, failErr)
+	}
+
+	// Clean success pass emits Detached: false, IsReactor: true.
+	delete(txReactor.errByID, 2)
+	if _, err := d.processBatch(context.Background(), entry); err != nil {
+		t.Fatalf("clean processBatch() error = %v", err)
+	}
+	batches = observer.Batches()
+	if len(batches) != 2 || batches[1].Detached || !batches[1].IsReactor || batches[1].Error != nil {
+		t.Fatalf("second batch stats = %+v, want clean Detached=false IsReactor=true", batches[1])
+	}
+
+	// DegradedStats and PoisonBatchStats also report IsReactor: true on TxReactor.
+	poisonState := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	poisonPool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: poisonState}}
+	poisonObs := &recordingObserver{}
+	poisonReactor := &stubTxReactor{
+		name:    "tx-reactor-poison-obs",
+		errByID: map[int64]error{2: failErr},
+	}
+
+	reg := NewRegistry()
+	if err := reg.AddTxReactor(
+		poisonReactor,
+		WithMaxRetries(1),
+		WithPoisonHandler(func(context.Context, string, []store.PersistedEvent, error) error { return nil }),
+	); err != nil {
+		t.Fatalf("AddTxReactor() error = %v", err)
+	}
+
+	d2 := &Daemon{
+		id:             instanceID,
+		db:             poisonPool,
+		store:          &cursorFilteredStore{events: storeStub.events},
+		dispatcher:     &testDispatcher{},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		config: Config{
+			BatchSize:       10,
+			PollInterval:    2 * time.Millisecond,
+			MaxPollInterval: 5 * time.Millisecond,
+			BatchPause:      time.Millisecond,
+			Logger:          store.NoOpLogger{},
+			Observer:        poisonObs,
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d2.runHandler(ctx, context.Background(), context.Background(), reg.registrations[0])
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		poisonState.mu.Lock()
+		cp := poisonState.checkpoint
+		poisonState.mu.Unlock()
+		if cp.GlobalPosition == 3 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	degraded := poisonObs.Degraded()
+	if len(degraded) == 0 || !degraded[0].IsReactor {
+		t.Fatalf("degraded = %+v, want at least one entry with IsReactor=true", degraded)
+	}
+	poisoned := poisonObs.PoisonSkipped()
+	if len(poisoned) != 1 || !poisoned[0].IsReactor || poisoned[0].EventCount != 3 || poisoned[0].TargetPosition != 3 {
+		t.Fatalf("poisoned = %+v, want 1 whole-batch entry with IsReactor=true EventCount=3 TargetPosition=3", poisoned)
+	}
+}
+
+func TestDaemonTxReactor_CheckpointMovedAbortsCleanly(t *testing.T) {
+	instanceID := uuid.New()
+	moved := store.Cursor{TransactionID: 10, GlobalPosition: 5}
+	state := &stubDBState{
+		queryValues: []any{
+			instanceID.String(),
+			moved,
+		},
+	}
+	reactor := &stubTxReactor{name: "tx-reactor-moved"}
+	daemon := &Daemon{
+		id: instanceID,
+		db: openStubDB(t, state),
+		store: &stubConsumerStore{events: []store.PersistedEvent{
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 4, StreamType: "order"},
+			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 5, StreamType: "order"},
+		}},
+		config: Config{
+			BatchSize: 2,
+			Logger:    store.NoOpLogger{},
+		},
+	}
+
+	result, err := daemon.processBatch(context.Background(), registrationForTest(t, reactor), store.Cursor{TransactionID: 10, GlobalPosition: 3})
+	if err != nil {
+		t.Fatalf("processBatch() error = %v", err)
+	}
+	if result.progressed {
+		t.Fatal("processBatch() progressed = true, want false")
+	}
+	if !result.checkpointMoved {
+		t.Fatal("processBatch() checkpointMoved = false, want true")
+	}
+	if result.checkpoint != moved {
+		t.Fatalf("processBatch() checkpoint = %+v, want %+v", result.checkpoint, moved)
+	}
+	if len(reactor.handled) != 0 {
+		t.Fatalf("handled events = %d, want 0", len(reactor.handled))
+	}
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.execCalls != 0 {
+		t.Fatalf("execCalls = %d, want 0", state.execCalls)
+	}
+	if state.commitCalls != 0 {
+		t.Fatalf("commitCalls = %d, want 0", state.commitCalls)
+	}
+}
+
 type recordingInitLogger struct {
 	mu       sync.Mutex
 	messages []string

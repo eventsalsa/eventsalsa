@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/store"
 )
 
@@ -96,6 +97,31 @@ func (r *stubReactor) React(ctx context.Context, event store.PersistedEvent) err
 	return nil
 }
 
+type stubTxReactor struct {
+	name    string
+	handled []store.PersistedEvent
+	txs     []pgx.Tx
+	err     error
+	errByID map[int64]error
+	ctxErr  error
+}
+
+func (r *stubTxReactor) Name() string { return r.name }
+
+//nolint:gocritic // hugeParam: implements the TxReactor contract
+func (r *stubTxReactor) React(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
+	r.ctxErr = ctx.Err()
+	r.txs = append(r.txs, tx)
+	if err, ok := r.errByID[event.GlobalPosition]; ok {
+		return err
+	}
+	if r.err != nil {
+		return r.err
+	}
+	r.handled = append(r.handled, event)
+	return nil
+}
+
 func unitTestEvent(position int64, streamType string) store.PersistedEvent {
 	return store.PersistedEvent{
 		GlobalPosition: position,
@@ -116,6 +142,7 @@ func TestRegistryAddInfersHandlerShape(t *testing.T) {
 		{"transactional batch", &stubBatchProjection{name: "c"}, true},
 		{"detached batch", &stubDetachedBatchProjection{name: "d"}, false},
 		{"reactor", &stubReactor{name: "e"}, false},
+		{"tx reactor", &stubTxReactor{name: "f"}, true},
 	}
 
 	for _, tc := range tests {
@@ -220,6 +247,7 @@ func TestRegistryAddReactorAndBoundedRetryOptions(t *testing.T) {
 			"tx-event":       &stubTxProjection{name: "tx-e"},
 			"tx-batch":       &stubBatchProjection{name: "tx-b"},
 			"detached-batch": &stubDetachedBatchProjection{name: "det-b"},
+			"tx-reactor":     &stubTxReactor{name: "tx-r"},
 		} {
 			if err := NewRegistry().Add(h, WithPartialBatchCommit()); !errors.Is(err, ErrUnsupportedPartialCommit) {
 				t.Fatalf("%s Add(WithPartialBatchCommit) error = %v, want %v", name, err, ErrUnsupportedPartialCommit)
@@ -323,6 +351,7 @@ func TestFromHandlersInfersEveryHandlerShape(t *testing.T) {
 		{"tx-batch", &stubBatchProjection{name: "tx-batch"}, true, FailurePolicyFailFast, startFromBeginning},
 		{"detached-batch", &stubDetachedBatchProjection{name: "detached-batch"}, false, FailurePolicyRetry, startFromBeginning},
 		{"reactor", &stubReactor{name: "reactor"}, false, FailurePolicyRetry, startFromHead},
+		{"tx-reactor", &stubTxReactor{name: "tx-reactor"}, true, FailurePolicyFailFast, startFromHead},
 	}
 
 	projections := make([]any, 0, len(tests))
@@ -391,6 +420,7 @@ func allHandlerShapeFactories() []struct {
 		{"tx-batch", func(name string) any { return &stubBatchProjection{name: name} }},
 		{"detached-batch", func(name string) any { return &stubDetachedBatchProjection{name: name} }},
 		{"reactor", func(name string) any { return &stubReactor{name: name} }},
+		{"tx-reactor", func(name string) any { return &stubTxReactor{name: name} }},
 	}
 }
 
@@ -402,6 +432,7 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 			"tx-batch":       startFromBeginning,
 			"detached-batch": startFromBeginning,
 			"reactor":        startFromHead,
+			"tx-reactor":     startFromHead,
 		}
 		for _, factory := range allHandlerShapeFactories() {
 			registry := NewRegistry()
@@ -430,6 +461,9 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 		if err := typedReg.AddReactor(&stubReactor{name: "react"}); err != nil {
 			t.Fatalf("AddReactor() error = %v", err)
 		}
+		if err := typedReg.AddTxReactor(&stubTxReactor{name: "tx-react"}); err != nil {
+			t.Fatalf("AddTxReactor() error = %v", err)
+		}
 		for _, reg := range typedReg.registrations {
 			want := startFromBeginning
 			if reg.isReactor {
@@ -446,6 +480,7 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 			&stubBatchProjection{name: "txb"},
 			&stubDetachedBatchProjection{name: "detb"},
 			&stubReactor{name: "react"},
+			&stubTxReactor{name: "tx-react"},
 		)
 		for _, reg := range fromAll.registrations {
 			want := startFromBeginning
@@ -664,6 +699,230 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg)
 		if err := d.Start(context.Background()); !errors.Is(err, ErrInvalidStartCursor) {
 			t.Fatalf("Daemon.Start() = %v, want ErrInvalidStartCursor", err)
+		}
+	})
+}
+
+func TestRegistryAddTxReactorAndApplier(t *testing.T) {
+	t.Run("Add and FromHandlers infer TxReactor defaults", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			reg  *Registry
+		}{
+			{
+				name: "Registry.Add",
+				reg: func() *Registry {
+					r := NewRegistry()
+					if err := r.Add(&stubTxReactor{name: "orders-tx-reactor"}); err != nil {
+						t.Fatalf("Add() error = %v", err)
+					}
+					return r
+				}(),
+			},
+			{
+				name: "FromHandlers",
+				reg:  FromHandlers(&stubTxReactor{name: "orders-tx-reactor"}),
+			},
+			{
+				name: "AddTxReactor",
+				reg: func() *Registry {
+					r := NewRegistry()
+					if err := r.AddTxReactor(&stubTxReactor{name: "orders-tx-reactor"}); err != nil {
+						t.Fatalf("AddTxReactor() error = %v", err)
+					}
+					return r
+				}(),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if err := tc.reg.validate(); err != nil {
+					t.Fatalf("validate() error = %v", err)
+				}
+				got := tc.reg.registrations[0]
+				if !got.isReactor {
+					t.Fatal("isReactor = false, want true")
+				}
+				if !got.applier.transactional() {
+					t.Fatal("applier.transactional() = false, want true")
+				}
+				if got.applier.supportsPartialCommit() {
+					t.Fatal("applier.supportsPartialCommit() = true, want false")
+				}
+				if got.partialCommit {
+					t.Fatal("partialCommit = true, want false")
+				}
+				if got.policy != FailurePolicyFailFast {
+					t.Fatalf("policy = %v, want FailurePolicyFailFast", got.policy)
+				}
+				if got.startPosition != startFromHead || got.startCursor != nil {
+					t.Fatalf("start = (%v, %v), want (startFromHead, nil)", got.startPosition, got.startCursor)
+				}
+			})
+		}
+	})
+
+	t.Run("nil untyped and typed rejected and recorded", func(t *testing.T) {
+		r1 := NewRegistry()
+		if err := r1.AddTxReactor(nil); !errors.Is(err, ErrNilHandler) {
+			t.Fatalf("AddTxReactor(nil) error = %v, want ErrNilHandler", err)
+		}
+		if !errors.Is(r1.validate(), ErrNilHandler) {
+			t.Fatalf("validate() error = %v, want ErrNilHandler", r1.validate())
+		}
+
+		var typedNil *stubTxReactor
+		r2 := NewRegistry()
+		if err := r2.AddTxReactor(typedNil); !errors.Is(err, ErrNilHandler) {
+			t.Fatalf("AddTxReactor(typedNil) error = %v, want ErrNilHandler", err)
+		}
+		if !errors.Is(r2.validate(), ErrNilHandler) {
+			t.Fatalf("validate() error = %v, want ErrNilHandler", r2.validate())
+		}
+	})
+
+	t.Run("empty and whitespace names rejected", func(t *testing.T) {
+		for _, badName := range []string{"", "   \t\n"} {
+			r := NewRegistry()
+			if err := r.AddTxReactor(&stubTxReactor{name: badName}); !errors.Is(err, ErrEmptyHandlerName) {
+				t.Fatalf("AddTxReactor(%q) error = %v, want ErrEmptyHandlerName", badName, err)
+			}
+		}
+	})
+
+	t.Run("duplicate name across shapes rejected", func(t *testing.T) {
+		r1 := NewRegistry()
+		if err := r1.AddTxReactor(&stubTxReactor{name: "shared"}); err != nil {
+			t.Fatalf("first AddTxReactor() error = %v", err)
+		}
+		if err := r1.AddReactor(&stubReactor{name: "shared"}); !errors.Is(err, ErrDuplicateHandlerName) {
+			t.Fatalf("duplicate Reactor error = %v, want ErrDuplicateHandlerName", err)
+		}
+
+		r2 := NewRegistry()
+		if err := r2.AddTxProjection(&stubTxProjection{name: "shared"}); err != nil {
+			t.Fatalf("first AddTxProjection() error = %v", err)
+		}
+		if err := r2.AddTxReactor(&stubTxReactor{name: "shared"}); !errors.Is(err, ErrDuplicateHandlerName) {
+			t.Fatalf("duplicate TxReactor error = %v, want ErrDuplicateHandlerName", err)
+		}
+	})
+
+	t.Run("start position overrides and validation", func(t *testing.T) {
+		rBegin := NewRegistry()
+		if err := rBegin.AddTxReactor(&stubTxReactor{name: "begin"}, WithStartFromBeginning()); err != nil {
+			t.Fatalf("WithStartFromBeginning() error = %v", err)
+		}
+		if got := rBegin.registrations[0]; got.startPosition != startFromBeginning || got.startCursor != nil {
+			t.Fatalf("start = (%v, %v), want (startFromBeginning, nil)", got.startPosition, got.startCursor)
+		}
+
+		cur := store.Cursor{TransactionID: 7, GlobalPosition: 42}
+		rCur := NewRegistry()
+		if err := rCur.AddTxReactor(&stubTxReactor{name: "cursor"}, WithStartFromCursor(cur)); err != nil {
+			t.Fatalf("WithStartFromCursor() error = %v", err)
+		}
+		if got := rCur.registrations[0]; got.startPosition != startFromCursor || got.startCursor == nil || *got.startCursor != cur {
+			t.Fatalf("start = (%v, %v), want (startFromCursor, %+v)", got.startPosition, got.startCursor, cur)
+		}
+
+		if err := NewRegistry().AddTxReactor(&stubTxReactor{name: "bad-cur"}, WithStartFromCursor(store.Cursor{TransactionID: 0, GlobalPosition: 1})); !errors.Is(err, ErrInvalidStartCursor) {
+			t.Fatalf("invalid cursor error = %v, want ErrInvalidStartCursor", err)
+		}
+		if err := NewRegistry().AddTxReactor(&stubTxReactor{name: "conflict"}, WithStartFromHead(), WithStartFromBeginning()); !errors.Is(err, ErrConflictingStartPosition) {
+			t.Fatalf("conflicting start error = %v, want ErrConflictingStartPosition", err)
+		}
+	})
+
+	t.Run("WithPartialBatchCommit rejected", func(t *testing.T) {
+		if err := NewRegistry().AddTxReactor(&stubTxReactor{name: "no-partial"}, WithPartialBatchCommit()); !errors.Is(err, ErrUnsupportedPartialCommit) {
+			t.Fatalf("WithPartialBatchCommit() error = %v, want ErrUnsupportedPartialCommit", err)
+		}
+	})
+
+	t.Run("applier delivers batch in order with same non-nil tx", func(t *testing.T) {
+		tx := &stubPgxTx{state: &stubDBState{}}
+		handler := &stubTxReactor{name: "ordered"}
+		events := []store.PersistedEvent{
+			unitTestEvent(1, "Order"),
+			unitTestEvent(2, "Order"),
+			unitTestEvent(3, "Order"),
+		}
+
+		handled, err := newTxReactorApplier(handler).apply(context.Background(), tx, events)
+		if err != nil {
+			t.Fatalf("apply() error = %v", err)
+		}
+		if handled != len(events) {
+			t.Fatalf("handled = %d, want %d", handled, len(events))
+		}
+		if len(handler.handled) != len(events) {
+			t.Fatalf("len(handled) = %d, want %d", len(handler.handled), len(events))
+		}
+		for i, gotTx := range handler.txs {
+			if gotTx == nil || gotTx != tx {
+				t.Fatalf("txs[%d] = %v, want non-nil daemon tx", i, gotTx)
+			}
+			if handler.handled[i].GlobalPosition != events[i].GlobalPosition {
+				t.Fatalf("handled[%d].GlobalPosition = %d, want %d", i, handler.handled[i].GlobalPosition, events[i].GlobalPosition)
+			}
+		}
+	})
+
+	t.Run("applier fails mid-batch without partialApplyFailure and preserves errors.Is and Permanent", func(t *testing.T) {
+		sentinel := errors.New("bad row")
+		permErr := failure.Permanent(sentinel)
+		handler := &stubTxReactor{
+			name:    "mid-fail",
+			errByID: map[int64]error{2: permErr},
+		}
+		events := []store.PersistedEvent{
+			unitTestEvent(1, "Order"),
+			unitTestEvent(2, "Order"),
+			unitTestEvent(3, "Order"),
+		}
+
+		handled, err := newTxReactorApplier(handler).apply(context.Background(), &stubPgxTx{state: &stubDBState{}}, events)
+		if handled != 1 {
+			t.Fatalf("handled = %d, want 1", handled)
+		}
+		if err == nil {
+			t.Fatal("apply() error = nil, want non-nil")
+		}
+		var pf *partialApplyFailure
+		if errors.As(err, &pf) {
+			t.Fatalf("apply() returned *partialApplyFailure (%v), want plain wrapped error", pf)
+		}
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("errors.Is(err, sentinel) = false for %v", err)
+		}
+		if !failure.IsPermanent(err) {
+			t.Fatalf("failure.IsPermanent(err) = false for %v", err)
+		}
+	})
+
+	t.Run("filters skip non-matching events for TxReactor", func(t *testing.T) {
+		handler := &stubTxReactor{name: "filtered-tx-reactor"}
+		reg := NewRegistry()
+		if err := reg.AddTxReactor(handler, OnStreamTypes("Order"), OnEventTypes("OrderPlaced")); err != nil {
+			t.Fatalf("AddTxReactor() error = %v", err)
+		}
+		events := []store.PersistedEvent{
+			{GlobalPosition: 1, StreamType: "Order", EventType: "OrderPlaced"},
+			{GlobalPosition: 2, StreamType: "Order", EventType: "OrderCancelled"},
+			{GlobalPosition: 3, StreamType: "User", EventType: "OrderPlaced"},
+		}
+		handled, err := reg.registrations[0].applier.apply(context.Background(), &stubPgxTx{state: &stubDBState{}}, events)
+		if err != nil {
+			t.Fatalf("apply() error = %v", err)
+		}
+		if handled != 1 {
+			t.Fatalf("handled = %d, want 1", handled)
+		}
+		if len(handler.handled) != 1 || handler.handled[0].GlobalPosition != 1 {
+			t.Fatalf("handled = %+v, want only pos 1", handler.handled)
+		}
+		if !reg.registrations[0].applier.transactional() || reg.registrations[0].applier.supportsPartialCommit() {
+			t.Fatal("filtered TxReactor applier lost transactional/non-partial properties")
 		}
 	})
 }
