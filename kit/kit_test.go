@@ -1085,4 +1085,11 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(wm, "msg.Copy()") || !strings.Contains(wm, "handler.AddMiddleware") {
 		t.Error("eventsalsa-watermill must document msg.Copy() before decrypt mutation and per-handler middleware alongside forwarder")
 	}
+
+	// #281: Document direct single InTx/LoadTx/AppendTx for lifecycle handlers over generic hook wrappers.
+	for _, name := range []string{"eventsalsa-encryption", "eventsalsa-event-sourcing"} {
+		if !strings.Contains(docs[name], "InTx") || !strings.Contains(docs[name], "LoadTx") || !strings.Contains(docs[name], "AppendTx") || strings.Contains(docs[name], "ShouldSave") {
+			t.Errorf("%s must document direct InTx/LoadTx/AppendTx guidance (without ShouldSave) for #281", name)
+		}
+	}
 }
