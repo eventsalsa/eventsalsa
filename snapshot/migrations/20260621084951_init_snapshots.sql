@@ -2,7 +2,7 @@
 -- Generated: 2026-06-21T08:49:51+02:00
 --
 -- Note: Snapshots contain derived, disposable cache data. This table can be
--- safely truncated or dropped at any time without data loss; missing snapshots
+-- safely truncated or dropped at any time without data loss. Missing snapshots
 -- will be transparently rehydrated on demand by replaying the event store log.
 
 CREATE TABLE IF NOT EXISTS snapshots (
