@@ -1075,10 +1075,10 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Error("eventsalsa-event-sourcing must explain why two consumer daemons with different handler registries should not share <bc>.consumer_* tables")
 	}
 
-	// #275 item 6: Plain-English contract policy behavior in eventsalsa-choreo.
-	if !strings.Contains(docs["eventsalsa-choreo"], "running on every scenario that publishes the contract") ||
-		!strings.Contains(docs["eventsalsa-choreo"], "emit a distinct event for each outcome") {
-		t.Error("eventsalsa-choreo must explain in plain language that contract-subscribed policies run on every scenario publishing the contract")
+	// #275 item 6: Simple explanation of why conditional policy reactions need separate events in .choreo.
+	if !strings.Contains(docs["eventsalsa-choreo"], "has no `if` condition") ||
+		!strings.Contains(docs["eventsalsa-choreo"], "emit a separate event for that case") {
+		t.Error("eventsalsa-choreo must explain that policies have no if condition and conditional reactions need separate events")
 	}
 
 	// #291 live-PG findings folded into eventsalsa-watermill.
