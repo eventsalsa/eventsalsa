@@ -151,7 +151,7 @@ jobs:
             {"key":"cqrs","dir":"cqrs","integration":true,"published":true,"gosec_name":"cqrs","gosec_args":"-exclude-dir=examples -exclude-dir=persistence"},
             {"key":"cqrs_persistence","dir":"cqrs/persistence","integration":false,"published":true,"gosec_name":"cqrs-persistence","gosec_args":"-exclude-dir=postgres"},
             {"key":"cqrs_persistence_postgres","dir":"cqrs/persistence/postgres","integration":true,"published":true,"gosec_name":"cqrs-persistence-postgres","gosec_args":""},
-            {"key":"cqrs_examples","dir":"cqrs/examples","integration":false,"published":false,"gosec_name":"cqrs-examples","gosec_args":""},
+            {"key":"cqrs_examples","dir":"cqrs/examples","integration":true,"published":false,"gosec_name":"cqrs-examples","gosec_args":""},
             {"key":"spectest","dir":"spectest","integration":false,"published":true,"gosec_name":"spectest","gosec_args":""},
             {"key":"choreo","dir":"choreo","integration":false,"published":true,"gosec_name":"choreo","gosec_args":"-exclude-dir=trace -exclude-dir=examples"},
             {"key":"choreo_trace","dir":"choreo/trace","integration":true,"published":true,"gosec_name":"choreo-trace","gosec_args":""},
