@@ -118,7 +118,7 @@ Skills (11):
   - eventsalsa-spec-workflow Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
   - eventsalsa-state-based   State-Based PostgreSQL CQRS with persistence.StateRepository[S], persistence.NewAdapter + pgx.BeginFunc, WHERE version = $N OCC, explicit read-only tx, PgBouncer/pool sizing, and testcontainers-go.
   - eventsalsa-tactical      Tactical DDD concepts (Bounded Context, Aggregate, Command, Event, Policy, Read Model, Contract, ACL, External), functional Decider[S, E], exported sentinels, spectest, and Event-Sourced vs. State-Based selection.
-  - eventsalsa-watermill     Implement cross-context contracts, daily-partitioned BYTEA SQL outboxes, TxReactor command outboxes, envelope-encrypted queued messages, router/DLQ middleware ordering, causation propagation, and runnable cmd/ worker entrypoints with Watermill.
+  - eventsalsa-watermill     Implement cross-context contracts, BYTEA SQL outboxes (outbox_messages / outbox_offsets), TxReactor command outboxes, envelope-encrypted queued messages, router/DLQ middleware ordering, causation propagation, and runnable cmd/ worker entrypoints with Watermill.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated CI and Protobuf contracts add-ons [github-ci, proto-buf]
 Add-ons (7, opt-in via -addons):

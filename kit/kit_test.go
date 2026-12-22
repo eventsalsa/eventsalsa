@@ -840,8 +840,8 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(wm, "QueryExecModeExec") {
 		t.Error("eventsalsa-watermill must preserve pgx.QueryExecModeExec JSON adaptation note")
 	}
-	if !strings.Contains(wm, "watermill_offsets_*") || !strings.Contains(wm, "resetDB") {
-		t.Error("eventsalsa-watermill must document resetDB truncate lock order for watermill_offsets_*")
+	if !strings.Contains(wm, "outbox_offsets") || !strings.Contains(wm, "resetDB") {
+		t.Error("eventsalsa-watermill must document resetDB truncate lock order for outbox_offsets")
 	}
 	for _, stale := range []string{
 		"#149",
@@ -976,11 +976,16 @@ func TestSpecsBundleConventions(t *testing.T) {
 	for _, want := range []string{
 		"DefaultPostgreSQLSchema",
 		"PostgreSQLQueueSchema",
-		"watermill_outbox",
+		"outbox_messages",
+		"outbox_offsets",
 		"GenerateMessagesTableName",
+		"GenerateMessagesOffsetsTableName",
 		"GeneratePayloadType",
 		"BYTEA",
+		`PRIMARY KEY ("transaction_id", "offset")`,
 		`PRIMARY KEY ("transaction_id", "offset", "created_at")`,
+		"BeforeSubscribingQueries",
+		"pg_partman",
 		"BuildAAD",
 		"ErrKeyDestroyed",
 		"components/forwarder",
@@ -1005,9 +1010,11 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Error("eventsalsa-boundaries must document cmd/worker entrypoint requirement")
 	}
 	if !strings.Contains(docs["eventsalsa-oracle"], "PoisonQueueWithFilter") ||
+		!strings.Contains(docs["eventsalsa-oracle"], "outbox_messages") ||
+		!strings.Contains(docs["eventsalsa-oracle"], "outbox_offsets") ||
 		!strings.Contains(docs["eventsalsa-oracle"], `PRIMARY KEY ("transaction_id", "offset", "created_at")`) ||
 		!strings.Contains(docs["eventsalsa-oracle"], "cmd/worker") {
-		t.Error("eventsalsa-oracle must enforce blocking worker cmd/, DLQ encryption order, and partitioned outbox PK checks")
+		t.Error("eventsalsa-oracle must enforce blocking worker cmd/, DLQ encryption order, and outbox schema/optional partitioning checks")
 	}
 	for _, want := range []string{"contracts/protos", "protoregistry", "PACKAGE_SAME_GO_PACKAGE"} {
 		if !strings.Contains(docs["proto-buf"], want) {
