@@ -364,4 +364,111 @@ func TestForMessageMetadata(t *testing.T) {
 			t.Fatalf("unexpected raw header state: ok=%v state=%+v", rawOK, rawSt)
 		}
 	})
+
+	t.Run("WithPolicy rehydrates distinct policy steps without colliding on shared event", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New()
+		traceID := uuid.New().String()
+
+		flowCtx := choreo.WithFlowKey(context.Background(), "policy-outbox-flow")
+		rec.BoundedContext("payouts").RecordStep(flowCtx, &choreo.Step{
+			StepID:  eventID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "PayoutQueued",
+			FlowKey: "policy-outbox-flow",
+		})
+		rec.BindTraceState("evt:"+eventID.String(), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: eventID.String(),
+			FlowKey:       "policy-outbox-flow",
+		})
+
+		pe := store.PersistedEvent{
+			StreamType: "Payout",
+			StreamID:   "pay-1",
+			EventID:    eventID,
+			EventType:  "PayoutQueued",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		var policyAStep, policyBStep string
+		wA := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				policyAStep = st.CurrentStepID
+				return nil
+			},
+		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+		wB := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				policyBStep = st.CurrentStepID
+				return nil
+			},
+		}, trace.WithPolicyName("PayoutAuditPolicy"))
+
+		if err := wA.React(context.Background(), nil, pe); err != nil {
+			t.Fatalf("wA.React: %v", err)
+		}
+		if err := wB.React(context.Background(), nil, pe); err != nil {
+			t.Fatalf("wB.React: %v", err)
+		}
+		if policyAStep == "" || policyBStep == "" || policyAStep == policyBStep || policyAStep == eventID.String() {
+			t.Fatalf("expected distinct policy step IDs (a=%q b=%q event=%q)", policyAStep, policyBStep, eventID.String())
+		}
+
+		meta := map[string]string{
+			messaging.MetaEventID:     eventID.String(),
+			messaging.MetaCausationID: eventID.String(),
+			messaging.MetaTraceID:     traceID,
+		}
+
+		stA, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta, trace.WithPolicy("payouts", "PayoutDispatchPolicy")))
+		if !ok || stA.CurrentStepID != policyAStep || stA.FlowKey != "policy-outbox-flow" || stA.TraceID != traceID {
+			t.Fatalf("WithPolicy A mismatch: ok=%v state=%+v wantStep=%q", ok, stA, policyAStep)
+		}
+		stB, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta, trace.WithPolicy("payouts", "PayoutAuditPolicy")))
+		if !ok || stB.CurrentStepID != policyBStep {
+			t.Fatalf("WithPolicy B mismatch: ok=%v state=%+v wantStep=%q", ok, stB, policyBStep)
+		}
+
+		// Causation-only lookup with WithPolicy also resolves the policy step.
+		metaCauseOnly := map[string]string{messaging.MetaCausationID: eventID.String()}
+		stCause, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, metaCauseOnly, trace.WithPolicy("payouts", "PayoutDispatchPolicy")))
+		if !ok || stCause.CurrentStepID != policyAStep {
+			t.Fatalf("WithPolicy causation-only mismatch: ok=%v state=%+v wantStep=%q", ok, stCause, policyAStep)
+		}
+
+		// Without WithPolicy, unknown policy, or blank option args -> falls back cleanly to event step.
+		for _, tc := range []struct {
+			name string
+			opts []trace.MessageMetadataOption
+		}{
+			{name: "no option", opts: nil},
+			{name: "nil option", opts: []trace.MessageMetadataOption{nil}},
+			{name: "unknown policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "OtherPolicy")}},
+			{name: "blank bc", opts: []trace.MessageMetadataOption{trace.WithPolicy("", "PayoutDispatchPolicy")}},
+			{name: "blank policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "")}},
+		} {
+			st, fallbackOK := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta, tc.opts...))
+			if !fallbackOK || st.CurrentStepID != eventID.String() {
+				t.Fatalf("%s: expected fallback to event step %q, got ok=%v state=%+v", tc.name, eventID.String(), fallbackOK, st)
+			}
+		}
+
+		// Relay reactor does not bind a policy step.
+		relayEvID := uuid.New()
+		relayPE := store.PersistedEvent{StreamType: "Payout", StreamID: "pay-2", EventID: relayEvID, EventType: "PayoutQueued", TraceID: store.NullString{String: traceID, Valid: true}}
+		rec.BindTraceState("evt:"+relayEvID.String(), choreo.TraceState{TraceID: traceID, CurrentStepID: relayEvID.String(), FlowKey: "relay-flow"})
+		relay := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{fn: func(context.Context, pgx.Tx, store.PersistedEvent) error { return nil }}, trace.WithPolicyName("RelayPolicy"), trace.WithReactorAsRelay())
+		if err := relay.React(context.Background(), nil, relayPE); err != nil {
+			t.Fatalf("relay.React: %v", err)
+		}
+		stRelay, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{messaging.MetaEventID: relayEvID.String()}, trace.WithPolicy("payouts", "RelayPolicy")))
+		if !ok || stRelay.CurrentStepID != relayEvID.String() {
+			t.Fatalf("relay should not bind policy key: got ok=%v state=%+v want=%q", ok, stRelay, relayEvID.String())
+		}
+	})
 }

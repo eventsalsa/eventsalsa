@@ -323,7 +323,12 @@ func runReactorEvent(
 			"streamID":   event.StreamID,
 			"eventType":  event.EventType,
 		},
-	}, fn)
+	}, func(stepCtx context.Context) error {
+		if state, ok := choreo.TraceStateFromContext(stepCtx); ok && state.CurrentStepID != "" {
+			rec.BindTraceState(policyKey(bc, name, event.EventID.String()), state)
+		}
+		return fn(stepCtx)
+	})
 }
 
 //nolint:gocritic // hugeParam: internal helper taking event value
