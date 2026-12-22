@@ -1,6 +1,6 @@
 ---
 name: eventsalsa-encryption
-description: Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
+description: Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, stateless encryption in transit (SealedPayload, envelope.Seal/Open), eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
 ---
 
 # Envelope Encryption, Crypto-Shredding & Blind Indexes (`eventsalsa/encryption`)
