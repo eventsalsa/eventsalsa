@@ -1421,7 +1421,7 @@
   function stickyDimensions(visualKind) {
     switch (visualKind) {
       case "actor": return { w: 116, h: 112, pad: 14, isTiny: false };
-      case "aggregate": return { w: 122, h: 94, pad: 14, isTiny: false };
+      case "aggregate": return { w: 112, h: 72, pad: 12, isTiny: false };
       case "projection": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "external": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "outbound-acl":
@@ -1515,10 +1515,10 @@
       }
       inner += stickFigureSvgElements(0, h * 0.14, theme.ink, 1.0);
     } else if (vk === "aggregate") {
-      inner += '<text x="0" y="' + (y + 18).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="9.5" font-weight="700" fill="' + theme.ink + '" fill-opacity="0.62" letter-spacing="0.4">Aggregate</text>';
-      const layout = layoutStickyText(text, w - 18, h - 32, 14.0);
+      inner += '<text x="0" y="' + (y + 15.5).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="8.8" font-weight="700" fill="' + theme.ink + '" fill-opacity="0.62" letter-spacing="0.4">Aggregate</text>';
+      const layout = layoutStickyText(text, w - 16, h - 24, 13.0);
       const totalH = layout.lines.length * layout.lineH;
-      const startY = y + 26 + (h - 34 - totalH) * 0.5 + layout.lineH * 0.74;
+      const startY = y + 20 + (h - 26 - totalH) * 0.5 + layout.lineH * 0.74;
       for (let i = 0; i < layout.lines.length; i++) {
         inner += '<text x="0" y="' + (startY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
       }
@@ -2308,16 +2308,13 @@
       });
 
       if (visibleKinds.aggregate && aggName) {
-        const aggKey = (n.bc || "") + "|" + aggName;
-        if (!aggGroups.has(aggKey)) {
-          aggGroups.set(aggKey, {
-            id: "agg:" + (n.bc || "") + ":" + aggName,
-            bc: n.bc || "",
-            name: aggName,
-            members: []
-          });
-        }
-        aggGroups.get(aggKey).members.push({ id: n.id, kind: n.kind, name: n.name });
+        aggGroups.set(n.id, {
+          id: n.id,
+          bc: n.bc || "",
+          kind: n.kind,
+          name: n.name,
+          aggName: aggName
+        });
       }
 
       if (n.kind === "command" && visibleKinds.actor) {
@@ -2379,12 +2376,58 @@
     }
 
     if (visibleKinds.aggregate) {
-      for (const grp of Array.from(aggGroups.values()).sort((a, b) => a.id.localeCompare(b.id))) {
+      // Duplicate Event Storming aggregate stickies per command (+ emitted events)
+      // so flows stay local without creating a monolithic BC-wide hub.
+      const outEventsByCmd = new Map();
+      for (const e of contractedEdges) {
+        const src = aggGroups.get(e.from);
+        const dst = aggGroups.get(e.to);
+        if (!src || !dst || src.kind !== "command" || dst.kind !== "event") continue;
+        if (src.bc !== dst.bc || src.aggName !== dst.aggName) continue;
+        if (!outEventsByCmd.has(src.id)) outEventsByCmd.set(src.id, []);
+        outEventsByCmd.get(src.id).push(dst);
+      }
+
+      const coveredEventIds = new Set();
+      const clusters = [];
+      const ordered = Array.from(aggGroups.values()).sort((a, b) => a.id.localeCompare(b.id));
+      for (const item of ordered) {
+        if (item.kind !== "command") continue;
+        const childEvts = (outEventsByCmd.get(item.id) || []).slice().sort((a, b) => a.id.localeCompare(b.id));
+        const members = [{ id: item.id, kind: "command", name: item.name }];
+        for (const ev of childEvts) {
+          coveredEventIds.add(ev.id);
+          members.push({ id: ev.id, kind: "event", name: ev.name });
+        }
+        clusters.push({
+          id: "agg:" + item.id,
+          anchorId: item.id,
+          eventIds: childEvts.map((ev) => ev.id),
+          bc: item.bc,
+          name: item.aggName,
+          members: members
+        });
+      }
+      for (const item of ordered) {
+        if (item.kind !== "event" || coveredEventIds.has(item.id)) continue;
+        clusters.push({
+          id: "agg:" + item.id,
+          anchorId: item.id,
+          eventIds: [],
+          bc: item.bc,
+          name: item.aggName,
+          members: [{ id: item.id, kind: "event", name: item.name }]
+        });
+      }
+
+      for (const grp of clusters) {
         const aggRaw = {
           id: grp.id,
           kind: "aggregate",
           name: grp.name,
           bc: grp.bc,
+          anchorId: grp.anchorId,
+          eventIds: grp.eventIds,
           members: grp.members,
           outcome: "succeeded",
           status: "unchanged"
@@ -2405,6 +2448,8 @@
             rawKind: "aggregate",
             delivery: "",
             aggregate: grp.name,
+            anchorId: grp.anchorId,
+            eventIds: grp.eventIds,
             bc: grp.bc,
             stickyIcon: aggSticky.stickyIcon,
             stickyAngle: aggSticky.stickyAngle,
@@ -2526,13 +2571,13 @@
           "background-fit": "none",
           "background-clip": "none",
           "background-image-containment": "over",
-          "background-width": "150px",
-          "background-height": "122px",
-          "bounds-expansion": "16px",
-          "width": "122px",
-          "height": "94px",
+          "background-width": "136px",
+          "background-height": "96px",
+          "bounds-expansion": "14px",
+          "width": "112px",
+          "height": "72px",
           "label": "",
-          "z-index": 9
+          "z-index": 12
         }
       },
       {
@@ -2691,8 +2736,8 @@
           "line-style": "dashed",
           "line-dash-pattern": [5, 5],
           "line-color": theme.roles.aggregate.edge,
-          "width": 1.6,
-          "opacity": 0.72,
+          "width": 1.4,
+          "opacity": 0.55,
           "label": ""
         }
       },
@@ -3392,10 +3437,114 @@
     }
   }
 
+  function positionAggregateStickies() {
+    if (!cy) return;
+    const aggNodes = cy.nodes('[visualKind = "aggregate"]').toArray();
+    if (aggNodes.length === 0) return;
+
+    const dims = stickyDimensions("aggregate");
+    const hw = dims.w * 0.5;
+    const hh = dims.h * 0.5;
+    const margin = 8;
+
+    const occupied = [];
+    cy.nodes('[visualKind != "bc-group"][visualKind != "aggregate"]').forEach((n) => {
+      const b = n.boundingBox({ includeLabels: false, includeOverlays: false });
+      occupied.push({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+    });
+
+    const overlapsAny = (cx, cyPos) => {
+      const x1 = cx - hw - margin;
+      const y1 = cyPos - hh - margin;
+      const x2 = cx + hw + margin;
+      const y2 = cyPos + hh + margin;
+      for (const b of occupied) {
+        if (x1 < b.x2 && x2 > b.x1 && y1 < b.y2 && y2 > b.y1) return true;
+      }
+      return false;
+    };
+
+    aggNodes.sort((a, b) => a.id().localeCompare(b.id()));
+    syncingBoundaries = true;
+    try {
+      for (const aggNode of aggNodes) {
+        const anchor = cy.getElementById(aggNode.data("anchorId"));
+        if (!anchor || anchor.length === 0) continue;
+        const ap = anchor.position();
+        const evIds = aggNode.data("eventIds") || [];
+        let evSumX = 0;
+        let evSumY = 0;
+        let evCount = 0;
+        for (const evId of evIds) {
+          const evNode = cy.getElementById(evId);
+          if (evNode && evNode.length > 0) {
+            const ep = evNode.position();
+            evSumX += ep.x;
+            evSumY += ep.y;
+            evCount++;
+          }
+        }
+
+        let tx;
+        let ty;
+        if (evCount > 0) {
+          const ex = evSumX / evCount;
+          const ey = evSumY / evCount;
+          if (rankDir === "LR") {
+            tx = (ap.x + ex) * 0.5;
+            ty = (ap.y + ey) * 0.5 - 62;
+          } else {
+            tx = (ap.x + ex) * 0.5 + 72;
+            ty = (ap.y + ey) * 0.5;
+          }
+        } else {
+          if (rankDir === "LR") {
+            tx = ap.x;
+            ty = ap.y - 98;
+          } else {
+            tx = ap.x + 124;
+            ty = ap.y;
+          }
+        }
+
+        if (overlapsAny(tx, ty)) {
+          const stepX = rankDir === "LR" ? 0 : 124;
+          const stepY = rankDir === "LR" ? -84 : 0;
+          const altStep = rankDir === "LR" ? [
+            [0, -84], [0, 84], [0, -168], [0, 168], [124, -84], [-124, -84]
+          ] : [
+            [124, 0], [-124, 0], [0, -104], [0, 104], [248, 0], [-248, 0]
+          ];
+          let placed = false;
+          for (const [dx, dy] of altStep) {
+            if (!overlapsAny(tx + dx, ty + dy)) {
+              tx += dx;
+              ty += dy;
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) {
+            tx += stepX;
+            ty += stepY;
+          }
+        }
+
+        aggNode.position({ x: tx, y: ty });
+        occupied.push({ x1: tx - hw, y1: ty - hh, x2: tx + hw, y2: ty + hh });
+      }
+    } finally {
+      syncingBoundaries = false;
+    }
+  }
+
   function runLayout() {
     if (!cy) return;
     const pad = isCompactApp() ? 20 : 36;
-    const layout = cy.layout({
+    // Keep duplicated aggregate stickies out of Dagre so toggling Aggregate
+    // on/off never scrambles or jumps the causal graph layout.
+    const layoutEls = cy.elements('node[visualKind != "aggregate"], edge[edgeKind != "aggregate-ownership"]');
+    const layout = layoutEls.layout({
       name: "dagre",
       rankDir: rankDir,
       nodeSep: isCompactApp() ? 40 : 56,
@@ -3407,6 +3556,7 @@
     layout.on("layoutstop", () => {
       separateOverlappingBcBoxes();
       snapFreeNodesToGrid();
+      positionAggregateStickies();
       snapActorsOutsideBcBoundaries();
       snapAclsToBoundaries();
       cy.resize();

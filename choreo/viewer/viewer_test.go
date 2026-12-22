@@ -614,6 +614,7 @@ func TestRenderAggregates_BadgesAndStickies(t *testing.T) {
 		`aggregate: false`,
 		`aggregateBadgeSvg`,
 		`resolveNodeAggregates`,
+		`positionAggregateStickies`,
 		`edgeKind: "aggregate-ownership"`,
 		`data-legend-glyph="aggregate"`,
 	} {
