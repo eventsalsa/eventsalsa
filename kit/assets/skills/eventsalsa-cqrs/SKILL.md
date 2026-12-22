@@ -13,6 +13,7 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 - **Queries read (`query.Bus` -> `query.Execute[R]`):** Serve presentation, API, and reporting reads solely via `query.Bus`. Never invoke `query.Execute` or rely on async/presentation read models for write invariants; enforce genuine set-based or cross-aggregate constraints inside the write transaction via DB constraints, reservation tables, or same-transaction inline lookup tables.
 - **Exact type matching:** Register and dispatch matching concrete Go types (`T` vs. `*T`) across both buses—never mix value registration with pointer dispatch or vice versa.
 - **Explicit read transactions:** Open read transactions explicitly inside query handlers; never store transactions in `context.Context`.
+- **Typed projection decoding:** When `eventmap-gen` is configured, prefer decoding persisted events in projections through the generated `event_mapping.gen.go` / codec and switching on concrete Go types (`switch ev := decoded.(type)`) rather than raw `event.EventType` switches or ad-hoc `json.Unmarshal(event.Payload, ...)` wire structs, which drift on schema evolution and bypass field-level encryption codecs.
 
 ## 2. Middleware Pipelines, Rejections & Edge Auth
 

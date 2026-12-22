@@ -79,7 +79,7 @@ When queued commands or events carry sensitive data, never write plaintext paylo
   1. `middleware.PoisonQueueWithFilter` (routes exhausted/permanent failures to `eventsalsa.poison` **before** decryption — guaranteeing the DLQ holds **ciphertext**, never plaintext)
   2. Bounded `middleware.Retry` (`ShouldRetry` skipping `command.IsRejected(err)` and permanent decode/contract/AAD-mismatch errors)
   3. `middleware.Recoverer`
-  4. `SkipDestroyed` / `Decrypt` middleware (passes `EncryptionNone` through untouched, acks & skips `ErrKeyDestroyed`, decrypts `entity`/`bucket` using `BuildAAD(msg.UUID, msgType, bc)`)
+  4. `SkipDestroyed` / `Decrypt` middleware (passes `EncryptionNone` through untouched, acks & skips `ErrKeyDestroyed`, decrypts `entity`/`bucket` using `BuildAAD(msg.UUID, msgType, bc)`). Clone the message (`msg.Copy()`) before replacing `Payload` with decrypted bytes so outer `PoisonQueueWithFilter` retains the original encrypted payload on downstream failures. When sharing a `Router` with `forwarder.NewForwarder`, attach decrypt/envelope middleware **per consumer handler** (`handler.AddMiddleware(...)`) rather than globally via `router.AddMiddleware(...)`, because the forwarder's internal handler processes outer envelopes that lack application metadata headers.
   5. `Handler` (Note: `watermill v1.5.3` `AddNoPublisherHandler` expects `func(*message.Message) error` / `NoPublishHandlerFunc`)
 
 ## 4. Runnable Worker `cmd/` Entrypoints

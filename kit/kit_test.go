@@ -957,10 +957,18 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	// #251: Iter 6 skill refinements across choreo-trace, standalone modules, watermill, and proto-buf.
-	if !strings.Contains(docs["eventsalsa-choreo-trace"], "<bc>.<projection_name>") ||
-		!strings.Contains(docs["eventsalsa-choreo-trace"], "~readModel") {
-		t.Error("eventsalsa-choreo-trace must require <bc>.<projection_name> readModel and warn about ~readModel diffs")
+	// #251/#275: Iter 6 & 7 skill refinements across choreo-trace, standalone modules, watermill, proto-buf, event-sourcing, cqrs, boundaries, choreo, and oracle.
+	choreoTrace := docs["eventsalsa-choreo-trace"]
+	if !strings.Contains(choreoTrace, "<bc>.<projection_name>") ||
+		!strings.Contains(choreoTrace, "v0.0.9") ||
+		!strings.Contains(choreoTrace, "automatically prefixed with `<bc>.`") ||
+		strings.Contains(choreoTrace, "~readModel") {
+		t.Error("eventsalsa-choreo-trace must document choreo/trace v0.0.9 auto-prefixing bare readModel to <bc>.<projection_name> and drop the stale ~readModel diff warning")
+	}
+	if !strings.Contains(choreoTrace, "OutboxWriter") ||
+		!strings.Contains(choreoTrace, "TxBuffer") ||
+		!strings.Contains(choreoTrace, "default: return nil") {
+		t.Error("eventsalsa-choreo-trace must warn State-Based OutboxWriter + TxBuffer wrappers to handle non-outbox internal events explicitly instead of silent default: return nil drops")
 	}
 	for _, name := range []string{"eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-cqrs"} {
 		for _, mod := range []string{"eventsalsa.dev/cqrs/persistence", "eventsalsa.dev/cqrs/persistence/postgres"} {
@@ -1016,9 +1024,65 @@ func TestSpecsBundleConventions(t *testing.T) {
 		!strings.Contains(docs["eventsalsa-oracle"], "cmd/worker") {
 		t.Error("eventsalsa-oracle must enforce blocking worker cmd/, DLQ encryption order, and outbox schema/optional partitioning checks")
 	}
-	for _, want := range []string{"contracts/protos", "protoregistry", "PACKAGE_SAME_GO_PACKAGE"} {
+	for _, want := range []string{
+		"contracts/protos",
+		"protoregistry",
+		"PACKAGE_SAME_GO_PACKAGE",
+		`local: ["go", "-C", "<module-dir>", "tool", "protoc-gen-go"]`,
+		"-I /usr/include",
+	} {
 		if !strings.Contains(docs["proto-buf"], want) {
 			t.Errorf("proto-buf add-on must document %q", want)
 		}
+	}
+
+	// #279: Generated event decoding in projections (avoid silent drift and encryption bypass).
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-event-sourcing", "eventsalsa-cqrs"} {
+		body := docs[name]
+		for _, want := range []string{"eventmap-gen", "switch ev := decoded.(type)", "event.EventType", "json.Unmarshal(event.Payload"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document generated projection decoding guidance %q", name, want)
+			}
+		}
+	}
+
+	// #280: General CQRS boundary rule for driving adapters and public/ contracts.
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
+		body := docs[name]
+		for _, want := range []string{"command.Bus", "query.Bus", "public/", "choreography tracing"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document #280 CQRS boundary principle %q", name, want)
+			}
+		}
+		if strings.Contains(strings.ToLower(body), "kiosk") {
+			t.Errorf("%s must not embed benchmark-specific kiosk examples", name)
+		}
+	}
+
+	// #282: General one cohesive concept per file rule regardless of line count.
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
+		body := docs[name]
+		for _, want := range []string{"one cohesive concept per file", "regardless of line count"} {
+			if !strings.Contains(strings.ToLower(body), want) {
+				t.Errorf("%s must document #282 anti-stacking principle %q", name, want)
+			}
+		}
+	}
+
+	// #275 item 5: Avoid sharing <bc>.consumer_* tables across different handler registries.
+	if !strings.Contains(docs["eventsalsa-event-sourcing"], "different handler registries") ||
+		!strings.Contains(docs["eventsalsa-event-sourcing"], "same registry") {
+		t.Error("eventsalsa-event-sourcing must explain why two consumer daemons with different handler registries should not share <bc>.consumer_* tables")
+	}
+
+	// #275 item 6: Simple explanation of why conditional policy reactions need separate events in .choreo.
+	if !strings.Contains(docs["eventsalsa-choreo"], "has no `if` condition") ||
+		!strings.Contains(docs["eventsalsa-choreo"], "emit a separate event for that case") {
+		t.Error("eventsalsa-choreo must explain that policies have no if condition and conditional reactions need separate events")
+	}
+
+	// #291 live-PG findings folded into eventsalsa-watermill.
+	if !strings.Contains(wm, "msg.Copy()") || !strings.Contains(wm, "handler.AddMiddleware") {
+		t.Error("eventsalsa-watermill must document msg.Copy() before decrypt mutation and per-handler middleware alongside forwarder")
 	}
 }
