@@ -2,6 +2,13 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.9.1](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.0...consumer/v0.9.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **kit:** add Iter 7 projection, CQRS bypass, file stacking, and skill refinements ([#289](https://github.com/eventsalsa/eventsalsa/issues/289)) ([5abd951](https://github.com/eventsalsa/eventsalsa/commit/5abd951be4636c58e8c131d08b4bf8220ed7bfe2))
+
 ## [0.9.0](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.2...consumer/v0.9.0) (2026-12-22)
 
 

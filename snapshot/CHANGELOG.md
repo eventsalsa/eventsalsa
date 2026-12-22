@@ -2,6 +2,13 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.4...snapshot/v0.0.5) (2026-12-22)
+
+
+### Bug Fixes
+
+* **snapshot:** cap gzip decompression size to guard against G110 bombs ([#292](https://github.com/eventsalsa/eventsalsa/issues/292)) ([7fa5393](https://github.com/eventsalsa/eventsalsa/commit/7fa539330c54d55c4f11e978c4b92292bef1b385))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.3...snapshot/v0.0.4) (2026-12-18)
 
 

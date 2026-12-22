@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.9...choreo/trace/v0.0.10) (2026-12-22)
+
+
+### Features
+
+* **choreo/trace,cqrs/examples:** add WrapTxReactor and live outbox/encryption integration matrix ([#291](https://github.com/eventsalsa/eventsalsa/issues/291)) ([068d1c6](https://github.com/eventsalsa/eventsalsa/commit/068d1c61dbccfad997754d54131612a6d4e0b3c1))
+
 ## [0.0.9](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.8...choreo/trace/v0.0.9) (2026-12-21)
 
 
