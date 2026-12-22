@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.17](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.16...kit/v0.0.17) (2026-12-22)
+
+
+### Bug Fixes
+
+* **kit:** include encryption-in-transit scope in eventsalsa-encryption description ([#299](https://github.com/eventsalsa/eventsalsa/issues/299)) ([20e56dd](https://github.com/eventsalsa/eventsalsa/commit/20e56ddd19b825126e2c645245476b27f776401d)), refs [#206](https://github.com/eventsalsa/eventsalsa/issues/206)
+
 ## [0.0.16](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.15...kit/v0.0.16) (2026-12-22)
 
 
