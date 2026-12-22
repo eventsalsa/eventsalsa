@@ -2,6 +2,13 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.5...snapshot/v0.0.6) (2026-12-22)
+
+
+### Bug Fixes
+
+* **snapshot:** remove semicolon from generated SQL migration comment ([#306](https://github.com/eventsalsa/eventsalsa/issues/306)) ([67c84ac](https://github.com/eventsalsa/eventsalsa/commit/67c84aca122670521da192855bf25eb9f54d616e))
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.4...snapshot/v0.0.5) (2026-12-22)
 
 
