@@ -957,10 +957,18 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	// #251: Iter 6 skill refinements across choreo-trace, standalone modules, watermill, and proto-buf.
-	if !strings.Contains(docs["eventsalsa-choreo-trace"], "<bc>.<projection_name>") ||
-		!strings.Contains(docs["eventsalsa-choreo-trace"], "~readModel") {
-		t.Error("eventsalsa-choreo-trace must require <bc>.<projection_name> readModel and warn about ~readModel diffs")
+	// #251/#275: Iter 6 & 7 skill refinements across choreo-trace, standalone modules, watermill, proto-buf, event-sourcing, cqrs, boundaries, choreo, and oracle.
+	choreoTrace := docs["eventsalsa-choreo-trace"]
+	if !strings.Contains(choreoTrace, "<bc>.<projection_name>") ||
+		!strings.Contains(choreoTrace, "v0.0.9") ||
+		!strings.Contains(choreoTrace, "automatically prefixed with `<bc>.`") ||
+		strings.Contains(choreoTrace, "~readModel") {
+		t.Error("eventsalsa-choreo-trace must document choreo/trace v0.0.9 auto-prefixing bare readModel to <bc>.<projection_name> and drop the stale ~readModel diff warning")
+	}
+	if !strings.Contains(choreoTrace, "OutboxWriter") ||
+		!strings.Contains(choreoTrace, "TxBuffer") ||
+		!strings.Contains(choreoTrace, "default: return nil") {
+		t.Error("eventsalsa-choreo-trace must warn State-Based OutboxWriter + TxBuffer wrappers to handle non-outbox internal events explicitly instead of silent default: return nil drops")
 	}
 	for _, name := range []string{"eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-cqrs"} {
 		for _, mod := range []string{"eventsalsa.dev/cqrs/persistence", "eventsalsa.dev/cqrs/persistence/postgres"} {
@@ -1016,9 +1024,57 @@ func TestSpecsBundleConventions(t *testing.T) {
 		!strings.Contains(docs["eventsalsa-oracle"], "cmd/worker") {
 		t.Error("eventsalsa-oracle must enforce blocking worker cmd/, DLQ encryption order, and outbox schema/optional partitioning checks")
 	}
-	for _, want := range []string{"contracts/protos", "protoregistry", "PACKAGE_SAME_GO_PACKAGE"} {
+	for _, want := range []string{
+		"contracts/protos",
+		"protoregistry",
+		"PACKAGE_SAME_GO_PACKAGE",
+		`local: ["go", "-C", "<module-dir>", "tool", "protoc-gen-go"]`,
+		"-I /usr/include",
+	} {
 		if !strings.Contains(docs["proto-buf"], want) {
 			t.Errorf("proto-buf add-on must document %q", want)
 		}
+	}
+
+	// #279: Ban raw switch event.EventType and manual json.Unmarshal/*Wire decoders in projections.
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-event-sourcing", "eventsalsa-cqrs"} {
+		body := docs[name]
+		for _, want := range []string{"event_mapping.gen.go", "switch ev := decoded.(type)", "event.EventType", "json.Unmarshal(event.Payload", "*Wire"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must enforce generated projection decoding invariant %q", name, want)
+			}
+		}
+	}
+
+	// #280: Prevent delivery -> infra CQRS bypasses and CRUD public.*Service ports.
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
+		body := docs[name]
+		for _, want := range []string{"public.*Service", "command.Bus", "query.Bus", "infra-only edge concern"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document #280 CQRS bypass guardrail %q", name, want)
+			}
+		}
+	}
+
+	// #282: Enforce one concept per file regardless of line count (ban adapters.go / commands.go stacking).
+	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
+		body := docs[name]
+		for _, want := range []string{"regardless of line count", "adapters.go", "commands.go", "register.go"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document #282 anti-stacking rule %q", name, want)
+			}
+		}
+	}
+
+	// #275 item 5: Warn against sharing <bc>.consumer_* tables across different handler registries.
+	if !strings.Contains(docs["eventsalsa-event-sourcing"], "different handler registries") ||
+		!strings.Contains(docs["eventsalsa-event-sourcing"], "leader lease and assignment conflicts") {
+		t.Error("eventsalsa-event-sourcing must warn against two consumer daemons with different handler registries sharing <bc>.consumer_* tables")
+	}
+
+	// #275 item 6: Unconditional contract policy expansion guidance in eventsalsa-choreo.
+	if !strings.Contains(docs["eventsalsa-choreo"], "expands its downstream chain unconditionally") ||
+		!strings.Contains(docs["eventsalsa-choreo"], "LateReturnRecorded") {
+		t.Error("eventsalsa-choreo must note unconditional expansion of contract-subscribed policies and recommend distinct domain events")
 	}
 }

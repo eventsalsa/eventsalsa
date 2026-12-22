@@ -26,6 +26,7 @@ Place `.go-arch-lint.yml` alongside each `go.mod` root (using `--project-path <d
 - **Subpackages & zero-dep kernels:** Declare self-dependencies in `deps:` when packages import their own subpackages—both `<ctx>/domain: { mayDependOn: [<ctx>/domain] }` (for versioned `<ctx>/domain/events/v1`) and `<ctx>/infra: { mayDependOn: [<ctx>/infra, ...] }` (so sibling subpackages `cqrs`, `projections`, `reactors`, `subscribers`, `messaging`, and `gateways` can import `<ctx>/infra/persistence` or shared infra helpers). Omit zero-dependency stdlib components (such as a minimal `shared` kernel) from `deps:` under `allow.depOnAnyVendor: false` rather than declaring an empty `mayDependOn: []` entry, which `go-arch-lint` v3 rejects. Keep `*/public` in `deps:` whenever generated `*.pb.go` contracts import `google.golang.org/protobuf`.
 - **Embedded migrations & `//go:generate` anchors:** Declare an explicit component entry in `.go-arch-lint.yml` for embedded `migrations/` packages. Avoid unattached module-root `gen.go` files (rejected by `go-arch-lint`); place `//go:generate` directives inside owning packages (for example `public/events/` or `infra/persistence/`).
 - **Delivery error mapping:** Map stdlib-only `<ctx>/public/errors.go` sentinels in `delivery/` rather than importing `<ctx>/domain` or `cqrs/persistence`.
+- **Non-aggregate operational state & secrets:** Never expose CRUD `public.*Service` interfaces backed by raw SQL or let `delivery/` call `infra/` services directly (bypassing `command.Bus` / `query.Bus`). For non-aggregate operational state or secrets (e.g., rotatable API or kiosk tokens), either model them as an aggregate/flow routed through `command.Bus` / `query.Bus`, or keep them as an explicit infra-only edge concern inside `delivery/` / `bootstrap/` without exposing CRUD `public.*Service` ports that bypass CQRS.
 - **Layout-neutral delivery path:** Point `delivery` at whichever package path holds transport adapters (for example `internal/delivery/**`, avoiding exporting a module-root `http/` package that shadows `net/http` conceptually).
 
 ```yaml
@@ -61,6 +62,8 @@ Run `go-arch-lint check` locally and in CI.
 ## 2. File Cohesion & Anti-Stacking Rule (`Package != Single File`)
 
 A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy** and **group by behavioral unit or capability** instead—keeping shared package foundations thin and splitting independent units into cohesive single-purpose files:
+
+- **One concept per file (regardless of line count):** Put one aggregate adapter per file under `<ctx>/infra/cqrs/`, one command handler per file, and one projection or reactor per file. Keep `register.go` strictly to wiring—never stack multiple adapters, handlers, or inline closures in catch-all `adapters.go` or `commands.go` files even when the file is short.
 
 - **`<ctx>/domain/` & `events/vN/`:** Keep aggregate state/evolution, exported sentinels, individual command decision flows, individual domain policies, and individual versioned event structs under `events/vN/` in separate focused files.
 - **`<ctx>/public/`:** Separate independent public command, query, and integration contract definitions and versioned topic constants into focused files.
