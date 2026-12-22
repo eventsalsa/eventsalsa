@@ -22,18 +22,38 @@ type PayloadTransformer interface {
 	Restore(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte) ([]byte, error)
 }
 
+const defaultMaxGzipDecompressedBytes = 64 << 20 // 64 MiB safety cap against decompression bombs (G110).
+
 type gzipTransformer struct {
-	level int
+	level         int
+	maxDecompress int64
 }
 
 // Gzip returns a PayloadTransformer that compresses payloads using gzip.
 // An optional compression level can be provided (defaulting to gzip.DefaultCompression).
+// Decompression is capped at 64 MiB by default to guard against decompression bombs;
+// use GzipWithMaxBytes to customize the limit.
 func Gzip(level ...int) PayloadTransformer {
 	lvl := gzip.DefaultCompression
 	if len(level) > 0 {
 		lvl = level[0]
 	}
-	return &gzipTransformer{level: lvl}
+	return &gzipTransformer{
+		level:         lvl,
+		maxDecompress: defaultMaxGzipDecompressedBytes,
+	}
+}
+
+// GzipWithMaxBytes returns a gzip PayloadTransformer with an explicit cap on
+// decompressed payload size (non-positive values fall back to the 64 MiB default).
+func GzipWithMaxBytes(level int, maxBytes int64) PayloadTransformer {
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxGzipDecompressedBytes
+	}
+	return &gzipTransformer{
+		level:         level,
+		maxDecompress: maxBytes,
+	}
 }
 
 func (g *gzipTransformer) Transform(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
@@ -58,13 +78,20 @@ func (g *gzipTransformer) Restore(_ context.Context, _ pgx.Tx, _ PayloadMeta, pa
 		return nil, fmt.Errorf("gzip new reader failed: %w", err)
 	}
 
-	decompressed, readErr := io.ReadAll(r)
+	limit := g.maxDecompress
+	if limit <= 0 {
+		limit = defaultMaxGzipDecompressedBytes
+	}
+	decompressed, readErr := io.ReadAll(io.LimitReader(r, limit+1))
 	closeErr := r.Close()
 	if readErr != nil {
 		return nil, fmt.Errorf("gzip read failed: %w", readErr)
 	}
 	if closeErr != nil {
 		return nil, fmt.Errorf("gzip close failed: %w", closeErr)
+	}
+	if int64(len(decompressed)) > limit {
+		return nil, fmt.Errorf("gzip decompressed payload exceeds limit of %d bytes", limit)
 	}
 	return decompressed, nil
 }
