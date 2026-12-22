@@ -579,3 +579,127 @@ assert.deepStrictEqual(h.plain(h.sent[4]), { jsonrpc: "2.0", id: 100, result: {}
 		t.Fatalf("node bridge runtime test failed: %v\n%s", err, out)
 	}
 }
+
+func TestRenderAggregates_BadgesAndStickies(t *testing.T) {
+	t.Parallel()
+
+	snap := buildTestSnapshot(t)
+
+	// Without Options.Aggregates, payload omits "aggregates".
+	plainHTML, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot plain: %v", err)
+	}
+	if strings.Contains(string(plainHTML), `"aggregates":`) {
+		t.Fatal("expected payload to omit aggregates when Options.Aggregates is nil")
+	}
+
+	// With Options.Aggregates, payload embeds lookup and UI defaults toggle OFF.
+	aggHTML, err := viewer.RenderSnapshot(snap, viewer.Options{
+		BundleAssets: true,
+		Aggregates: &viewer.AggregateLookup{
+			Commands: map[string]string{viewer.AggregateKey("ordering", "PlaceOrder"): "Order"},
+			Events:   map[string]string{viewer.AggregateKey("ordering", "OrderPlaced"): "Order"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RenderSnapshot with aggregates: %v", err)
+	}
+	html := string(aggHTML)
+	for _, want := range []string{
+		`"aggregates":{"commands":{"ordering|PlaceOrder":"Order"},"events":{"ordering|OrderPlaced":"Order"}}`,
+		`id="toggleAggregates"`,
+		`data-legend-kind="aggregate"`,
+		`aria-pressed="false"`,
+		`aggregate: false`,
+		`aggregateBadgeSvg`,
+		`resolveNodeAggregates`,
+		`splitEdgeKeys`,
+		`data-legend-glyph="aggregate"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("rendered HTML missing %q", want)
+		}
+	}
+
+	nodeBin, lookErr := exec.LookPath("node")
+	if lookErr != nil {
+		t.Skip("node not installed; skipping viewer JS syntax and aggregate resolver runtime check")
+	}
+
+	const scriptStartMarker = "<script>\n(function () {\n  let payload ="
+	scriptStart := strings.Index(html, scriptStartMarker)
+	if scriptStart < 0 {
+		t.Fatal("could not locate inline viewer script block")
+	}
+	jsBody := html[scriptStart+len("<script>\n"):]
+	scriptEnd := strings.Index(jsBody, "</script>")
+	if scriptEnd < 0 {
+		t.Fatal("could not locate closing </script> tag")
+	}
+	jsBody = jsBody[:scriptEnd]
+
+	// Syntax check full inline viewer script.
+	syntaxPath := filepath.Join(t.TempDir(), "viewer_check.js")
+	if wErr := os.WriteFile(syntaxPath, []byte(jsBody), 0o600); wErr != nil {
+		t.Fatalf("write syntax check file: %v", wErr)
+	}
+	if out, cErr := exec.CommandContext(t.Context(), nodeBin, "--check", syntaxPath).CombinedOutput(); cErr != nil {
+		t.Fatalf("viewer.html inline JS syntax error: %v\n%s", cErr, out)
+	}
+
+	// Unit-test resolveNodeAggregates directly against spec, streamType, aggregate metadata, and ambiguity.
+	fnStart := strings.Index(jsBody, "function resolveNodeAggregates(")
+	fnEnd := strings.Index(jsBody, "function diffPrefix(")
+	if fnStart < 0 || fnEnd <= fnStart {
+		t.Fatal("could not extract resolveNodeAggregates from viewer.html")
+	}
+	resolverSrc := jsBody[fnStart:fnEnd]
+	harness := `
+const assert = require("assert");
+let payload = {
+  aggregates: {
+    commands: { "ordering|PlaceOrder": "Order" },
+    events: { "ordering|OrderPlaced": "Order" }
+  }
+};
+` + resolverSrc + `
+// 1. Spec lookup.
+let map = resolveNodeAggregates([
+  { id: "c1", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "e1", bc: "ordering", kind: "event", name: "OrderPlaced" }
+], [{ from: "c1", to: "e1" }]);
+assert.strictEqual(map.get("c1"), "Order");
+assert.strictEqual(map.get("e1"), "Order");
+
+// 2. Trace-only fallback via streamType and metadata.aggregate + command inheritance.
+payload = {};
+map = resolveNodeAggregates([
+  { id: "c1", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "e1", bc: "ordering", kind: "event", name: "OrderPlaced", metadata: { streamType: "OrderStream" } },
+  { id: "c2", bc: "billing", kind: "command", name: "Charge" },
+  { id: "e2", bc: "billing", kind: "event", name: "Charged", metadata: { aggregate: "Invoice" } },
+  // Ambiguous command emitting events for two distinct aggregates must not guess.
+  { id: "c3", bc: "mixed", kind: "command", name: "DoBoth" },
+  { id: "e3a", bc: "mixed", kind: "event", name: "EA", metadata: { streamType: "AggA" } },
+  { id: "e3b", bc: "mixed", kind: "event", name: "EB", metadata: { streamType: "AggB" } }
+], [
+  { from: "c1", to: "e1" },
+  { from: "c2", to: "e2" },
+  { from: "c3", to: "e3a" },
+  { from: "c3", to: "e3b" }
+]);
+assert.strictEqual(map.get("e1"), "OrderStream");
+assert.strictEqual(map.get("c1"), "OrderStream");
+assert.strictEqual(map.get("e2"), "Invoice");
+assert.strictEqual(map.get("c2"), "Invoice");
+assert.strictEqual(map.get("c3"), undefined);
+`
+	tmpHarness := filepath.Join(t.TempDir(), "test_agg.js")
+	if wErr := os.WriteFile(tmpHarness, []byte(harness), 0o600); wErr != nil {
+		t.Fatalf("write resolver harness: %v", wErr)
+	}
+	if out, rErr := exec.CommandContext(t.Context(), nodeBin, tmpHarness).CombinedOutput(); rErr != nil {
+		t.Fatalf("resolveNodeAggregates JS test failed: %v\n%s", rErr, out)
+	}
+}

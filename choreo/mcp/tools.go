@@ -371,10 +371,19 @@ func (s *Server) handleRender(rawArgs json.RawMessage) (ToolCallResult, *Respons
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("compile snapshot: %v", err)), nil
 	}
+	cmds, evts := spec.AggregateOwnership(ws)
+	var agg *viewer.AggregateLookup
+	if len(cmds) > 0 || len(evts) > 0 {
+		agg = &viewer.AggregateLookup{
+			Commands: cmds,
+			Events:   evts,
+		}
+	}
 	htmlBytes, err := viewer.RenderSnapshot(snap, viewer.Options{
 		Title:        args.Title,
 		Theme:        theme,
 		BundleAssets: bundle,
+		Aggregates:   agg,
 	})
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("render html: %v", err)), nil
