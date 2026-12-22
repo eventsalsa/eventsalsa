@@ -29,6 +29,8 @@ func TestRegistryResolvesFailurePolicyByShape(t *testing.T) {
 		{"detached per-event", &stubDetachedProjection{name: "b"}, FailurePolicyRetry},
 		{"transactional batch", &stubBatchProjection{name: "c"}, FailurePolicyFailFast},
 		{"detached batch", &stubDetachedBatchProjection{name: "d"}, FailurePolicyRetry},
+		{"reactor", &stubReactor{name: "e"}, FailurePolicyRetry},
+		{"tx reactor", &stubTxReactor{name: "f"}, FailurePolicyFailFast},
 	}
 
 	for _, tc := range tests {
@@ -54,6 +56,68 @@ func TestRegistryFailurePolicyOverride(t *testing.T) {
 	if got := registry.registrations[0].policy; got != FailurePolicyRetry {
 		t.Fatalf("policy = %v, want the explicit FailurePolicyRetry", got)
 	}
+}
+
+func TestRegistryTxReactorFailurePolicyAndMaxRetries(t *testing.T) {
+	t.Run("default FailurePolicyFailFast", func(t *testing.T) {
+		r := NewRegistry()
+		if err := r.AddTxReactor(&stubTxReactor{name: "txr-default"}); err != nil {
+			t.Fatalf("AddTxReactor() error = %v", err)
+		}
+		got := r.registrations[0]
+		if got.policy != FailurePolicyFailFast {
+			t.Fatalf("policy = %v, want FailurePolicyFailFast", got.policy)
+		}
+		if got.partialCommit {
+			t.Fatal("partialCommit = true, want false")
+		}
+	})
+
+	t.Run("explicit FailurePolicyRetry override", func(t *testing.T) {
+		r := NewRegistry()
+		if err := r.AddTxReactor(&stubTxReactor{name: "txr-retry"}, WithFailurePolicy(FailurePolicyRetry)); err != nil {
+			t.Fatalf("AddTxReactor() error = %v", err)
+		}
+		if got := r.registrations[0].policy; got != FailurePolicyRetry {
+			t.Fatalf("policy = %v, want FailurePolicyRetry", got)
+		}
+	})
+
+	t.Run("WithMaxRetries defaults to FailurePolicyRetry and keeps partialCommit false", func(t *testing.T) {
+		r := NewRegistry()
+		if err := r.AddTxReactor(&stubTxReactor{name: "txr-bounded"}, WithMaxRetries(3)); err != nil {
+			t.Fatalf("AddTxReactor() error = %v", err)
+		}
+		got := r.registrations[0]
+		if got.policy != FailurePolicyRetry {
+			t.Fatalf("policy = %v, want FailurePolicyRetry", got.policy)
+		}
+		if got.maxRetries != 3 {
+			t.Fatalf("maxRetries = %d, want 3", got.maxRetries)
+		}
+		if got.partialCommit {
+			t.Fatal("partialCommit = true, want false")
+		}
+	})
+
+	t.Run("WithMaxRetries conflicts with explicit FailurePolicyFailFast", func(t *testing.T) {
+		if err := NewRegistry().AddTxReactor(
+			&stubTxReactor{name: "txr-conflict"},
+			WithMaxRetries(3),
+			WithFailurePolicy(FailurePolicyFailFast),
+		); !errors.Is(err, ErrConflictingFailurePolicy) {
+			t.Fatalf("error = %v, want ErrConflictingFailurePolicy", err)
+		}
+	})
+
+	t.Run("negative WithMaxRetries rejected", func(t *testing.T) {
+		if err := NewRegistry().AddTxReactor(
+			&stubTxReactor{name: "txr-neg"},
+			WithMaxRetries(-1),
+		); !errors.Is(err, ErrInvalidMaxRetries) {
+			t.Fatalf("error = %v, want ErrInvalidMaxRetries", err)
+		}
+	})
 }
 
 func TestRegistryStoresPoisonHandler(t *testing.T) {

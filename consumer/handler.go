@@ -136,3 +136,26 @@ type Reactor interface {
 	//nolint:gocritic // hugeParam: intentionally pass by value to enforce immutability
 	React(ctx context.Context, event store.PersistedEvent) error
 }
+
+// TxReactor is a transactional reactive handler whose local PostgreSQL writes
+// (such as command outbox rows or policy state) commit atomically with the
+// daemon's checkpoint update.
+//
+// Like Reactor, TxReactor defaults to WithStartFromHead when no checkpoint row
+// exists yet so deploying a new policy against an existing database skips prior
+// settled history (empty stores still seed (0, 0)). Pass WithStartFromBeginning
+// or WithStartFromCursor explicitly when historical replay is desired.
+//
+// Unlike Reactor, React runs inside the daemon's transaction: implementations
+// MUST NEVER call Commit/Rollback on tx, perform network/HTTP I/O, or dispatch
+// directly to a command bus inside React. Returning an error rolls back the
+// entire batch and leaves the checkpoint unchanged.
+type TxReactor interface {
+	// Name returns the unique name of this reactor for checkpointing and assignment.
+	Name() string
+
+	// React processes a single settled event inside the daemon's checkpoint transaction.
+	//
+	//nolint:gocritic // hugeParam: intentionally pass by value to enforce immutability
+	React(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error
+}

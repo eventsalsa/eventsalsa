@@ -10,7 +10,7 @@ import (
 	"eventsalsa.dev/store"
 )
 
-// applier is the daemon's normalized view of a consumer handler. The five
+// applier is the daemon's normalized view of a consumer handler. The six
 // public handler shapes are adapted to this single interface so the batch
 // loop, the executors, and concern decorators never branch on the handler shape.
 type applier interface {
@@ -60,6 +60,22 @@ func applyDetachedPerEvent(
 	return len(events), nil
 }
 
+func applyTxPerEvent(
+	ctx context.Context,
+	tx pgx.Tx,
+	events []store.PersistedEvent,
+	handlerName string,
+	invoke func(context.Context, pgx.Tx, store.PersistedEvent) error,
+) (int, error) {
+	for i := range events {
+		if err := invoke(ctx, tx, events[i]); err != nil {
+			return i, fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, handlerName, err)
+		}
+	}
+
+	return len(events), nil
+}
+
 type txEventApplier struct {
 	handler TxProjection
 }
@@ -69,18 +85,28 @@ func newTxEventApplier(p TxProjection) applier {
 }
 
 func (a txEventApplier) apply(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) (int, error) {
-	for i := range events {
-		if err := a.handler.Handle(ctx, tx, events[i]); err != nil {
-			return i, fmt.Errorf("handle event %s for handler %s: %w", events[i].EventID, a.handler.Name(), err)
-		}
-	}
-
-	return len(events), nil
+	return applyTxPerEvent(ctx, tx, events, a.handler.Name(), a.handler.Handle)
 }
 
 func (txEventApplier) transactional() bool { return true }
 
 func (txEventApplier) supportsPartialCommit() bool { return false }
+
+type txReactorApplier struct {
+	handler TxReactor
+}
+
+func newTxReactorApplier(r TxReactor) applier {
+	return txReactorApplier{handler: r}
+}
+
+func (a txReactorApplier) apply(ctx context.Context, tx pgx.Tx, events []store.PersistedEvent) (int, error) {
+	return applyTxPerEvent(ctx, tx, events, a.handler.Name(), a.handler.React)
+}
+
+func (txReactorApplier) transactional() bool { return true }
+
+func (txReactorApplier) supportsPartialCommit() bool { return false }
 
 type detachedEventApplier struct {
 	handler DetachedProjection

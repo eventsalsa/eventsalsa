@@ -10,9 +10,9 @@ It builds on [`eventsalsa.dev/store`](https://github.com/eventsalsa/eventsalsa/t
 ## Features
 
 - **Daemon orchestrator** for starting, coordinating, and stopping assigned handler goroutines
-- **Five handler shapes**: transactional or detached read-model projections (per-event or batch), plus transaction-free reactive handlers (`Reactor`), selected by a registry builder
+- **Six handler shapes**: transactional or detached read-model projections (per-event or batch), transaction-free reactive handlers (`Reactor`), and transactional reactive handlers (`TxReactor`), selected by a registry builder
 - **Detached handlers and reactors** for external destinations or internal command dispatch, so network I/O and separate transactions never hold a pooled connection or the assignment and checkpoint row locks
-- **Partial-batch commit & bounded retries**: `Reactor` (and opt-in `DetachedProjection` via `WithPartialBatchCommit`) commits succeeded batch prefixes before failing events and isolates single failing events with `WithMaxRetries(n)`
+- **Partial-batch commit & bounded retries**: `Reactor` (and opt-in `DetachedProjection` via `WithPartialBatchCommit`) commits succeeded batch prefixes before failing events and isolates single failing events with `WithMaxRetries(n)`. `TxReactor` commits local PostgreSQL writes atomically inside the daemon transaction and rolls back the whole batch on error
 - **Batch handlers** for destinations with bulk APIs (multi-row upserts, search-engine bulk import)
 - **Pluggable leader election**: choose between PostgreSQL session-level advisory locks (`pg_try_advisory_lock`) or a PgBouncer-safe table lease heartbeat strategy
 - **Horizontal scaling** through round-robin handler assignment across active consumer instances
@@ -22,7 +22,7 @@ It builds on [`eventsalsa.dev/store`](https://github.com/eventsalsa/eventsalsa/t
   - polling via periodic committed-head checks (`store.HeadReader`)
   - PostgreSQL `LISTEN`/`NOTIFY` with reconciliation polling fallback
 - **Stream and event filtering** through registration options (`OnStreamTypes`, `OnEventTypes`)
-- **Role-aware initial start positions** (`WithStartFromBeginning` default for projections, `WithStartFromHead` default for `Reactor`s, and `WithStartFromCursor`) when seeding missing checkpoints on first startup
+- **Role-aware initial start positions** (`WithStartFromBeginning` default for projections, `WithStartFromHead` default for `Reactor`s and `TxReactor`s, and `WithStartFromCursor`) when seeding missing checkpoints on first startup
 - **Pluggable telemetry and metrics observer** for monitoring handler lag, batch duration, throughput, degraded retries, poison skips, and rebalances with zero extra database queries
 - **Migration generation** for consumer infrastructure tables
 - **Customizable configuration** via the functional options pattern
@@ -270,7 +270,7 @@ daemon := consumer.New(
 
 ## Handler contracts
 
-A handler may implement one of five shapes: four projection interfaces (`Handle`) and one reactive interface (`React`). Because a type does not overload `Handle` signatures, the registry selects its processing path automatically.
+A handler may implement one of six shapes: four projection interfaces (`Handle`) and two reactive interfaces (`React`). Because a type does not overload `Handle` signatures, the registry selects its processing path automatically.
 
 ```go
 // Transactional per-event: state lives in the daemon's PostgreSQL database, so
@@ -307,9 +307,19 @@ type Reactor interface {
     Name() string
     React(ctx context.Context, event store.PersistedEvent) error
 }
+
+// TxReactor: transactional reactive handler whose local PostgreSQL writes
+// (such as command outbox rows or policy state) commit atomically with the
+// checkpoint update. Defaults to WithStartFromHead and FailurePolicyFailFast;
+// rolls back the whole batch on error (never perform HTTP or command.Bus calls
+// inside React).
+type TxReactor interface {
+    Name() string
+    React(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error
+}
 ```
 
-Register handlers with a `Registry`. `Add` infers the shape; the typed `AddTxProjection`, `AddDetachedProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, and `AddReactor` methods are explicit alternatives.
+Register handlers with a `Registry`. `Add` infers the shape; the typed `AddTxProjection`, `AddDetachedProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddReactor`, and `AddTxReactor` methods are explicit alternatives.
 
 ```go
 registry := consumer.NewRegistry()
@@ -329,22 +339,31 @@ _ = registry.AddReactor(
     consumer.WithPoisonHandler(dlq.Record),
 )
 
+// Transactional reactor writing pure local SQL/outbox rows atomically with the
+// checkpoint (head-start default, whole-batch rollback, fast SQL only).
+_ = registry.AddTxReactor(
+    &OrderOutboxReactor{},
+    consumer.OnEventTypes("OrderPlaced"),
+    consumer.WithMaxRetries(3),
+    consumer.WithPoisonHandler(dlq.RecordBatch),
+)
+
 daemon := consumer.New(db, eventStore, registry)
 ```
 
 > [!WARNING]
-> **Projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s default to `WithStartFromHead()` when no checkpoint row exists yet.**
+> **Projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s and `TxReactor`s default to `WithStartFromHead()` when no checkpoint row exists yet.**
 >
-> This ensures deploying a new side-effecting `Reactor` (emails, webhooks, billing requests) to an existing database never accidentally replays historical events. However, if historical replay *is* intended (for example, idempotent workflow catch-up or rolling rollouts where producers may emit events before new worker pods finish `WaitReady`), pass `consumer.WithStartFromBeginning()` or `consumer.WithStartFromCursor(...)` explicitly. In tests and greenfield startups, always await `daemon.WaitReady(ctx)` before seeding live traffic (empty stores still initialize at `(0, 0)`).
+> This ensures deploying a new side-effecting `Reactor` or `TxReactor` (emails, webhooks, billing requests, command outbox policies) to an existing database never accidentally replays historical events. However, if historical replay *is* intended (for example, idempotent workflow catch-up or rolling rollouts where producers may emit events before new worker pods finish `WaitReady`), pass `consumer.WithStartFromBeginning()` or `consumer.WithStartFromCursor(...)` explicitly. In tests and greenfield startups, always await `daemon.WaitReady(ctx)` before seeding live traffic (empty stores still initialize at `(0, 0)`).
 
-`consumer.FromHandlers(h1, h2)` builds a registry in one call for handlers that need no options. It infers each shape (and its default start position: `(0, 0)` for projections, settled head for `Reactor`s) like `Add`, so any of the five shapes can be passed. It takes `...any`, so a typed slice such as `[]TxProjection` must be converted to `[]any` before it can be spread into the call.
+`consumer.FromHandlers(h1, h2)` builds a registry in one call for handlers that need no options. It infers each shape (and its default start position: `(0, 0)` for projections, settled head for `Reactor`s and `TxReactor`s) like `Add`, so any of the six shapes can be passed. It takes `...any`, so a typed slice such as `[]TxProjection` must be converted to `[]any` before it can be spread into the call.
 
 ### Start position options
 
 When `Daemon.Start` initializes handlers, it ensures each registered handler has a row in `consumer_checkpoints` using `INSERT ... ON CONFLICT (handler_name) DO NOTHING`:
 
-- **`WithStartFromBeginning()`** *(Default for projections: `TxProjection`, `DetachedProjection`, `TxBatchProjection`, `DetachedBatchProjection`)*: Initializes a missing checkpoint at `(0, 0)`. Pass explicitly to a `Reactor` when historical replay from event `0` is intentionally desired.
-- **`WithStartFromHead()`** *(Default for `Reactor`)*: Queries `HeadReader.GetHead` once in a read-only transaction behind PostgreSQL's active visibility horizon (`pg_snapshot_xmin`) and seeds missing checkpoints at that settled cursor. Prior settled events are skipped, while concurrent open transactions still waiting behind `xmin` are delivered cleanly once they commit. On an empty store (`GetHead` returning `(0, 0)`), it seeds `(0, 0)`.
+- **`WithStartFromBeginning()`** *(Default for projections: `TxProjection`, `DetachedProjection`, `TxBatchProjection`, `DetachedBatchProjection`)*: Initializes a missing checkpoint at `(0, 0)`. Pass explicitly to a `Reactor` or `TxReactor` when historical replay from event `0` is intentionally desired.
+- **`WithStartFromHead()`** *(Default for `Reactor` and `TxReactor`)*: Queries `HeadReader.GetHead` once in a read-only transaction behind PostgreSQL's active visibility horizon (`pg_snapshot_xmin`) and seeds missing checkpoints at that settled cursor. Prior settled events are skipped, while concurrent open transactions still waiting behind `xmin` are delivered cleanly once they commit. On an empty store (`GetHead` returning `(0, 0)`), it seeds `(0, 0)`.
 - **`WithStartFromCursor(cursor store.Cursor)`**: Seeds a missing checkpoint at an explicit cursor (for example, cutting over after an offline historical backfill or pinning a new `Reactor` to a known deploy cursor). Requires a positive `TransactionID` and non-negative `GlobalPosition`.
 
 Because initialization uses `ON CONFLICT (handler_name) DO NOTHING`:
@@ -378,7 +397,8 @@ _ = registry.AddTxProjection(myProjection, consumer.OnEventTypes("AccountCreated
 - A handler with an empty name is invalid; registration fails.
 - Transactional handlers receive a transaction that also owns checkpoint persistence and must **not** call `Commit` or `Rollback` on it.
 - Non-SQL destinations or handlers opening their own transactions (such as `cqrs/command` buses) should implement `DetachedProjection`, `DetachedBatchProjection`, or `Reactor` rather than ignoring `tx`.
-- For transactional and whole-batch detached projections, if any event returns an error, the batch fails and the checkpoint is not advanced.
+- Use `TxReactor` only for fast local PostgreSQL writes (such as command outbox rows or policy state) that must commit atomically with the checkpoint; never perform HTTP/network I/O or dispatch directly to a `command.Bus` inside `TxReactor.React`.
+- For transactional handlers (including `TxReactor`) and whole-batch detached projections, if any event returns an error, the batch fails (rolling back the transaction) and the checkpoint is not advanced.
 - For `Reactor` (and opt-in `DetachedProjection` via `WithPartialBatchCommit()` or `WithMaxRetries(n)`), if event `k` fails mid-batch after earlier matching events succeeded, the checkpoint commits through `rows[origIdx-1]` first and only `[rows[origIdx]]` is retried or passed to `PoisonHandler`.
 - Filtered events are safely skipped and checkpoints advance normally.
 - `TxBatchProjection` and `DetachedBatchProjection` receive all visible committed events in the batch window ordered by `(transaction_id, global_position)`.
@@ -427,8 +447,8 @@ func (p *ProductProjection) Handle(ctx context.Context, event store.PersistedEve
 
 Unclassified errors follow the handler's `FailurePolicy`, which defaults by shape:
 
-- transactional projections without `WithMaxRetries`: `FailurePolicyFailFast`, the historical behavior
-- detached handlers, reactors, and handlers configured with `WithMaxRetries(n)`: `FailurePolicyRetry`
+- transactional handlers (including `TxReactor`) without `WithMaxRetries`: `FailurePolicyFailFast`, the historical behavior
+- detached handlers, detached reactors, and handlers configured with `WithMaxRetries(n)`: `FailurePolicyRetry`
 
 Override it or cap per-event/batch retries at registration:
 
@@ -462,7 +482,7 @@ _ = registry.AddDetachedProjection(projection, consumer.WithPoisonHandler(
 ))
 ```
 
-For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `DetachedBatchProjection`, and default `DetachedProjection`), the contract is whole-batch: `PoisonHandler` receives every event in the failing batch and the checkpoint skips the whole batch. For `Reactor` (and `DetachedProjection` with `WithPartialBatchCommit()` or `WithMaxRetries(n)`), succeeded prefix events commit first and `PoisonHandler` receives only `[failedEvent]`, advancing past that single event cleanly before trailing events resume. There is no audit table: the handler is the durable record, alongside the `OnPoisonBatchSkipped` signal and a log line.
+For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `TxReactor`, `DetachedBatchProjection`, and default `DetachedProjection`), the contract is whole-batch: `PoisonHandler` receives every event in the failing batch and the checkpoint skips the whole batch. For `Reactor` (and `DetachedProjection` with `WithPartialBatchCommit()` or `WithMaxRetries(n)`), succeeded prefix events commit first and `PoisonHandler` receives only `[failedEvent]`, advancing past that single event cleanly before trailing events resume. There is no audit table: the handler is the durable record, alongside the `OnPoisonBatchSkipped` signal and a log line.
 
 #### Degradation signals
 

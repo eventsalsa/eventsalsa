@@ -92,12 +92,12 @@ func NewRegistry() *Registry {
 // shapes can be passed.
 //
 // Projection shapes default to starting from cursor (0, 0)
-// (WithStartFromBeginning), whereas Reactors default to starting from the
-// event store's settled head (WithStartFromHead) when no checkpoint row exists
-// yet. If a Reactor needs historical replay (or must catch events written before
-// new worker pods finish WaitReady during a rolling rollout), register it with
-// NewRegistry and AddReactor(..., WithStartFromBeginning()) or
-// WithStartFromCursor(...).
+// (WithStartFromBeginning), whereas Reactors and TxReactors default to starting
+// from the event store's settled head (WithStartFromHead) when no checkpoint row
+// exists yet. If a Reactor or TxReactor needs historical replay (or must catch
+// events written before new worker pods finish WaitReady during a rolling
+// rollout), register it with NewRegistry and AddReactor/AddTxReactor(...,
+// WithStartFromBeginning()) or WithStartFromCursor(...).
 //
 // The parameter is variadic any, so a typed handler slice cannot be spread into
 // it. Callers that hold such a slice convert it to []any first.
@@ -118,10 +118,10 @@ func FromHandlers(handlers ...any) *Registry {
 }
 
 // Add registers a handler and infers its shape. Projections default to starting
-// from cursor (0, 0) (WithStartFromBeginning), whereas Reactors default to
-// starting from the event store's settled head (WithStartFromHead). It returns
-// an error for nil values, empty or duplicate names, conflicting options, and
-// values that implement none of the consumer handler interfaces.
+// from cursor (0, 0) (WithStartFromBeginning), whereas Reactors and TxReactors
+// default to starting from the event store's settled head (WithStartFromHead).
+// It returns an error for nil values, empty or duplicate names, conflicting
+// options, and values that implement none of the consumer handler interfaces.
 func (r *Registry) Add(handler any, opts ...RegistrationOption) error {
 	if isNilValue(handler) {
 		return r.record(ErrNilHandler)
@@ -138,6 +138,8 @@ func (r *Registry) Add(handler any, opts ...RegistrationOption) error {
 		return r.AddDetachedBatchProjection(typed, opts...)
 	case Reactor:
 		return r.AddReactor(typed, opts...)
+	case TxReactor:
+		return r.AddTxReactor(typed, opts...)
 	default:
 		return r.record(fmt.Errorf("%w: %T", ErrUnknownHandlerShape, handler))
 	}
@@ -201,6 +203,19 @@ func (r *Registry) AddReactor(reactor Reactor, opts ...RegistrationOption) error
 	return r.add(reactor.Name(), newReactorApplier(reactor), true, opts...)
 }
 
+// AddTxReactor registers a transactional reactive handler that executes inside
+// the daemon's checkpoint transaction. Like Reactor, TxReactor defaults to
+// WithStartFromHead; unlike Reactor, it rolls back the entire batch on error
+// (partial-batch commit is disabled) and defaults to FailurePolicyFailFast
+// unless WithFailurePolicy or WithMaxRetries(n) is supplied.
+func (r *Registry) AddTxReactor(reactor TxReactor, opts ...RegistrationOption) error {
+	if isNilValue(reactor) {
+		return r.record(ErrNilHandler)
+	}
+
+	return r.add(reactor.Name(), newTxReactorApplier(reactor), true, opts...)
+}
+
 func (r *Registry) add(name string, a applier, isReactor bool, opts ...RegistrationOption) error {
 	if strings.TrimSpace(name) == "" {
 		return r.record(ErrEmptyHandlerName)
@@ -221,7 +236,7 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 		return r.record(err)
 	}
 
-	partialCommit := isReactor ||
+	partialCommit := (isReactor && a.supportsPartialCommit()) ||
 		(cfg.partialCommitSet && cfg.partialCommit) ||
 		(cfg.maxRetries > 0 && a.supportsPartialCommit())
 
@@ -369,12 +384,12 @@ const (
 // PoisonHandler is called when a handler returns a Permanent error or exhausts
 // WithMaxRetries and a poison handler is registered for it.
 //
-// For whole-batch handlers it receives the whole failing batch; for handlers
-// with partial-batch commit enabled (including all Reactors), it receives only
-// the isolated single failing event so succeeded prefix events do not replay
-// and trailing events resume cleanly. Returning nil tells the daemon the
-// record succeeded and the checkpoint may advance; returning an error stops the
-// handler.
+// For whole-batch handlers (including TxReactor) it receives the whole failing
+// batch; for handlers with partial-batch commit enabled (including detached
+// Reactors), it receives only the isolated single failing event so succeeded
+// prefix events do not replay and trailing events resume cleanly. Returning nil
+// tells the daemon the record succeeded and the checkpoint may advance;
+// returning an error stops the handler.
 //
 // See the package documentation for the durability and idempotency caveats.
 type PoisonHandler func(ctx context.Context, handlerName string, events []store.PersistedEvent, cause error) error
@@ -407,7 +422,8 @@ func WithMaxRetries(n int) RegistrationOption {
 
 // WithPartialBatchCommit enables prefix checkpointing and single-event failure
 // isolation for per-event detached handlers (such as DetachedProjection).
-// Reactors have this behavior enabled by default.
+// Detached Reactors have this behavior enabled by default; transactional
+// handlers (including TxReactor) do not support partial-batch commit.
 func WithPartialBatchCommit() RegistrationOption {
 	return func(cfg *registrationConfig) {
 		cfg.partialCommit = true
@@ -444,10 +460,10 @@ func OnEventTypes(eventTypes ...string) RegistrationOption {
 // checkpoint at the zero cursor (0, 0) when no checkpoint row exists yet,
 // consuming the full event log from the start. This is the default for all
 // projection shapes (TxProjection, DetachedProjection, TxBatchProjection, and
-// DetachedBatchProjection), whereas Reactors default to WithStartFromHead.
-// Pass this option to a Reactor when historical replay from position 0 is
-// intentionally desired. Once a checkpoint row exists, subsequent restarts
-// always resume from that saved checkpoint.
+// DetachedBatchProjection), whereas Reactors and TxReactors default to
+// WithStartFromHead. Pass this option to a Reactor or TxReactor when historical
+// replay from position 0 is intentionally desired. Once a checkpoint row exists,
+// subsequent restarts always resume from that saved checkpoint.
 func WithStartFromBeginning() RegistrationOption {
 	return func(cfg *registrationConfig) {
 		cfg.setStartPosition(startFromBeginning, store.Cursor{})
@@ -457,7 +473,7 @@ func WithStartFromBeginning() RegistrationOption {
 // WithStartFromHead configures a handler to initialize its checkpoint at the
 // event store's settled head behind PostgreSQL's MVCC visibility horizon
 // (HeadQuerier.GetHead) at daemon startup when no checkpoint row exists yet.
-// This is the default for Reactors.
+// This is the default for Reactors and TxReactors.
 //
 // Prior settled events are skipped, while in-flight transactions committed
 // concurrently behind or after the snapshot are still delivered. Once a
