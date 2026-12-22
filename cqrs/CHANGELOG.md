@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.4...cqrs/v0.0.5) (2026-12-22)
+
+
+### Features
+
+* **cqrs/messaging:** add metadata envelope typology and canonical BuildAAD ([#286](https://github.com/eventsalsa/eventsalsa/issues/286)) ([a6002f9](https://github.com/eventsalsa/eventsalsa/commit/a6002f9f63c3f9cf848f33575966baf1265fcd6d))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.3...cqrs/v0.0.4) (2026-12-17)
 
 

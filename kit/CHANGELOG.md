@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.15](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.14...kit/v0.0.15) (2026-12-22)
+
+
+### Features
+
+* **consumer,docs,kit:** add transactional TxReactor handler shape ([#284](https://github.com/eventsalsa/eventsalsa/issues/284)) ([d70f737](https://github.com/eventsalsa/eventsalsa/commit/d70f73769f61a2a4aa121b549804377c9ce2d7cc)), refs [#278](https://github.com/eventsalsa/eventsalsa/issues/278)
+* **kit,docs:** promote watermill to baseline with BYTEA outbox, encryption, and worker cmd rules ([#287](https://github.com/eventsalsa/eventsalsa/issues/287)) ([7c9077f](https://github.com/eventsalsa/eventsalsa/commit/7c9077f0e60ea37cfcb4772788a425ecf65e2e45))
+
 ## [0.0.14](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.13...kit/v0.0.14) (2026-12-21)
 
 

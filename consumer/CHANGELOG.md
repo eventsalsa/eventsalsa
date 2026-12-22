@@ -2,6 +2,13 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.9.0](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.2...consumer/v0.9.0) (2026-12-22)
+
+
+### Features
+
+* **consumer,docs,kit:** add transactional TxReactor handler shape ([#284](https://github.com/eventsalsa/eventsalsa/issues/284)) ([d70f737](https://github.com/eventsalsa/eventsalsa/commit/d70f73769f61a2a4aa121b549804377c9ce2d7cc)), refs [#278](https://github.com/eventsalsa/eventsalsa/issues/278)
+
 ## [0.8.2](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.8.1...consumer/v0.8.2) (2026-12-14)
 
 
