@@ -163,6 +163,27 @@ func WrapReactor(
 	}
 }
 
+// WrapTxReactor wraps r preserving the consumer.TxReactor handler shape and atomic
+// checkpoint-transaction contract. Non-relay reactors record choreo.KindPolicy steps
+// (named via WithPolicyName or r.Name()); pass WithReactorAsRelay() when r acts solely
+// as a transparent bridge.
+func WrapTxReactor(
+	rec *choreo.Recorder,
+	bc string,
+	r consumer.TxReactor,
+	opts ...ConsumerOption,
+) consumer.TxReactor {
+	if rec == nil || r == nil {
+		return r
+	}
+	return &txReactorWrapper{
+		rec:   rec,
+		bc:    bc,
+		cfg:   buildConsumerConfig(opts),
+		inner: r,
+	}
+}
+
 type txProjectionWrapper struct {
 	rec   *choreo.Recorder
 	inner consumer.TxProjection
@@ -251,27 +272,58 @@ func (w *reactorWrapper) React(ctx context.Context, event store.PersistedEvent) 
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped Reactor cannot be nil")
 	}
-	evCtx := ForEvent(ctx, w.rec, event)
-	if w.cfg.relayReactor {
-		return w.inner.React(evCtx, event)
+	return runReactorEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+		return w.inner.React(stepCtx, event)
+	})
+}
+
+type txReactorWrapper struct {
+	rec   *choreo.Recorder
+	inner consumer.TxReactor
+	bc    string
+	cfg   consumerConfig
+}
+
+func (w *txReactorWrapper) Name() string { return w.inner.Name() }
+
+//nolint:gocritic // hugeParam: matches consumer.TxReactor contract
+func (w *txReactorWrapper) React(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
+	if w.inner == nil {
+		return errors.New("choreo/trace: wrapped TxReactor cannot be nil")
 	}
-	policyName := w.inner.Name()
-	if w.cfg.policyName != "" {
-		policyName = w.cfg.policyName
+	return runReactorEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+		return w.inner.React(stepCtx, tx, event)
+	})
+}
+
+//nolint:gocritic // hugeParam: internal helper taking event value
+func runReactorEvent(
+	ctx context.Context,
+	rec *choreo.Recorder,
+	bc string,
+	name string,
+	cfg *consumerConfig,
+	event store.PersistedEvent,
+	fn func(context.Context) error,
+) error {
+	evCtx := ForEvent(ctx, rec, event)
+	if cfg.relayReactor {
+		return fn(evCtx)
 	}
-	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
+	if cfg.policyName != "" {
+		name = cfg.policyName
+	}
+	return rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
 		ParentID:         event.EventID.String(),
 		FallbackParentID: nullStringVal(event.CausationID),
 		Kind:             choreo.KindPolicy,
-		Name:             policyName,
+		Name:             name,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
 			"eventType":  event.EventType,
 		},
-	}, func(stepCtx context.Context) error {
-		return w.inner.React(stepCtx, event)
-	})
+	}, fn)
 }
 
 //nolint:gocritic // hugeParam: internal helper taking event value

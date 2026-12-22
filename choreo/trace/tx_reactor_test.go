@@ -1,0 +1,367 @@
+package trace_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+
+	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/trace"
+	"eventsalsa.dev/consumer"
+	"eventsalsa.dev/cqrs/messaging"
+	"eventsalsa.dev/store"
+)
+
+type stubTxReactor struct {
+	fn   func(context.Context, pgx.Tx, store.PersistedEvent) error
+	name string
+}
+
+func (s *stubTxReactor) Name() string {
+	if s.name != "" {
+		return s.name
+	}
+	return "order_cmd_outbox_policy"
+}
+
+//nolint:gocritic // interface method signature requires value store.PersistedEvent
+func (s *stubTxReactor) React(ctx context.Context, tx pgx.Tx, ev store.PersistedEvent) error {
+	return s.fn(ctx, tx, ev)
+}
+
+func TestWrapTxReactor_HappyPathAndPolicyName(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	eventID := uuid.New()
+	traceID := uuid.New().String()
+
+	flowCtx := choreo.WithFlowKey(context.Background(), "tx-reactor-happy")
+	rec.BoundedContext("ordering").RecordStep(flowCtx, &choreo.Step{
+		StepID:  eventID.String(),
+		Kind:    choreo.KindEvent,
+		Name:    "OrderPlaced",
+		FlowKey: "tx-reactor-happy",
+	})
+	rec.BindTraceState("evt:"+eventID.String(), choreo.TraceState{
+		TraceID:       traceID,
+		CurrentStepID: eventID.String(),
+		FlowKey:       "tx-reactor-happy",
+	})
+
+	pe := store.PersistedEvent{
+		StreamType:   "Order",
+		StreamID:     "ord-101",
+		EventID:      eventID,
+		EventType:    "OrderPlaced",
+		EventVersion: 1,
+		TraceID:      store.NullString{String: traceID, Valid: true},
+	}
+
+	var gotState choreo.TraceState
+	var gotOK bool
+	wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+		fn: func(ctx context.Context, _ pgx.Tx, ev store.PersistedEvent) error {
+			gotState, gotOK = choreo.TraceStateFromContext(ctx)
+			if ev.StreamID != "ord-101" {
+				return errors.New("unexpected stream id")
+			}
+			return nil
+		},
+	}, trace.WithPolicyName("DispatchOrderFollowUps"))
+
+	reg := consumer.NewRegistry()
+	if err := reg.Add(wrapped); err != nil {
+		t.Fatalf("Registry.Add(wrapped TxReactor) failed: %v", err)
+	}
+	if err := wrapped.React(context.Background(), nil, pe); err != nil {
+		t.Fatalf("wrapped.React failed: %v", err)
+	}
+	if !gotOK || gotState.TraceID != traceID || gotState.FlowKey != "tx-reactor-happy" {
+		t.Fatalf("unexpected trace state inside TxReactor: ok=%v state=%+v", gotOK, gotState)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	var eventNodeID string
+	var foundPolicy bool
+	for i := range snap.Nodes {
+		n := snap.Nodes[i]
+		if n.Kind == choreo.KindEvent && n.Name == "OrderPlaced" {
+			eventNodeID = n.ID
+		}
+	}
+	for i := range snap.Nodes {
+		n := snap.Nodes[i]
+		if n.Kind == choreo.KindPolicy && n.Name == "DispatchOrderFollowUps" {
+			foundPolicy = true
+			if n.ParentID != eventNodeID {
+				t.Fatalf("policy ParentID = %q, want %q", n.ParentID, eventNodeID)
+			}
+			if n.Outcome != choreo.OutcomeSucceeded {
+				t.Fatalf("policy Outcome = %q, want %q", n.Outcome, choreo.OutcomeSucceeded)
+			}
+		}
+	}
+	if !foundPolicy {
+		t.Fatalf("expected KindPolicy node DispatchOrderFollowUps, got %+v", snap.Nodes)
+	}
+}
+
+func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error propagates without losing policy trace", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New()
+		traceID := uuid.New().String()
+		boom := errors.New("outbox insert failed")
+
+		rec.BoundedContext("ordering").RecordStep(choreo.WithFlowKey(context.Background(), "tx-reactor-err"), &choreo.Step{
+			StepID:  eventID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "OrderPlaced",
+			FlowKey: "tx-reactor-err",
+		})
+
+		pe := store.PersistedEvent{
+			StreamType: "Order",
+			StreamID:   "ord-err",
+			EventID:    eventID,
+			EventType:  "OrderPlaced",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				buf := trace.NewTxBuffer(rec, "ordering")
+				buf.RecordEventEmission(ctx, "CmdQueued", nil, trace.WithEventStepID("evt-discarded"))
+				buf.Discard()
+				return boom
+			},
+		})
+
+		err := wrapped.React(context.Background(), nil, pe)
+		if !errors.Is(err, boom) {
+			t.Fatalf("got err %v, want %v", err, boom)
+		}
+
+		snap, compileErr := rec.Compile()
+		if compileErr != nil {
+			t.Fatalf("Compile: %v", compileErr)
+		}
+		var eventNodeID string
+		var foundPolicy bool
+		for i := range snap.Nodes {
+			if snap.Nodes[i].Kind == choreo.KindEvent && snap.Nodes[i].Name == "OrderPlaced" {
+				eventNodeID = snap.Nodes[i].ID
+			}
+		}
+		for i := range snap.Nodes {
+			n := snap.Nodes[i]
+			if n.Name == "CmdQueued" {
+				t.Fatalf("discarded TxBuffer span leaked into trace: %+v", n)
+			}
+			if n.Kind == choreo.KindPolicy && n.Name == "order_cmd_outbox_policy" {
+				foundPolicy = true
+				if n.ParentID != eventNodeID {
+					t.Fatalf("policy ParentID = %q, want %q", n.ParentID, eventNodeID)
+				}
+				if n.Outcome != choreo.OutcomeRejected {
+					t.Fatalf("policy Outcome = %q, want %q", n.Outcome, choreo.OutcomeRejected)
+				}
+				if n.Error != boom.Error() {
+					t.Fatalf("policy Error = %q, want %q", n.Error, boom.Error())
+				}
+			}
+		}
+		if !foundPolicy {
+			t.Fatalf("expected recorded policy error node, got %+v", snap.Nodes)
+		}
+	})
+
+	t.Run("TxBuffer commit records deferred event under policy step", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New()
+		rec.BoundedContext("ordering").RecordStep(choreo.WithFlowKey(context.Background(), "tx-buffer-ok"), &choreo.Step{
+			StepID:  eventID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "OrderPlaced",
+			FlowKey: "tx-buffer-ok",
+		})
+		pe := store.PersistedEvent{
+			StreamType: "Order",
+			StreamID:   "ord-buf-ok",
+			EventID:    eventID,
+			EventType:  "OrderPlaced",
+		}
+
+		wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				buf := trace.NewTxBuffer(rec, "ordering")
+				buf.RecordEventEmission(ctx, "OutboxCommandQueued", nil, trace.WithEventStepID("evt-committed-1"))
+				buf.Commit()
+				return nil
+			},
+		})
+
+		if err := wrapped.React(context.Background(), nil, pe); err != nil {
+			t.Fatalf("wrapped.React failed: %v", err)
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		var foundPolicyID string
+		var foundEmitted bool
+		for i := range snap.Nodes {
+			if snap.Nodes[i].Kind == choreo.KindPolicy {
+				foundPolicyID = snap.Nodes[i].ID
+			}
+		}
+		for i := range snap.Nodes {
+			if snap.Nodes[i].Kind == choreo.KindEvent && snap.Nodes[i].Name == "OutboxCommandQueued" {
+				foundEmitted = true
+				if snap.Nodes[i].ParentID != foundPolicyID {
+					t.Fatalf("emitted ParentID = %q, want policy step %q", snap.Nodes[i].ParentID, foundPolicyID)
+				}
+			}
+		}
+		if !foundEmitted {
+			t.Fatalf("expected committed TxBuffer event node, got %+v", snap.Nodes)
+		}
+	})
+}
+
+func TestWrapTxReactor_RelayAndNilSafety(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	inner := &stubTxReactor{
+		fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+			if _, ok := choreo.TraceStateFromContext(ctx); !ok {
+				return errors.New("expected trace state forwarded in relay mode")
+			}
+			return nil
+		},
+	}
+
+	if got := trace.WrapTxReactor(nil, "ordering", inner); got != inner {
+		t.Fatalf("expected inner returned unchanged when rec is nil")
+	}
+	if got := trace.WrapTxReactor(rec, "ordering", nil); got != nil {
+		t.Fatalf("expected nil returned when inner is nil")
+	}
+
+	eventID := uuid.New()
+	traceID := uuid.New().String()
+	relay := trace.WrapTxReactor(rec, "ordering", inner, trace.WithReactorAsRelay())
+	pe := store.PersistedEvent{
+		StreamType: "Order",
+		StreamID:   "ord-relay",
+		EventID:    eventID,
+		EventType:  "OrderPlaced",
+		TraceID:    store.NullString{String: traceID, Valid: true},
+	}
+	if err := relay.React(context.Background(), nil, pe); err != nil {
+		t.Fatalf("relay.React failed: %v", err)
+	}
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(snap.Nodes) != 0 {
+		t.Fatalf("expected zero KindPolicy nodes in relay mode, got %+v", snap.Nodes)
+	}
+}
+
+func TestForMessageMetadata(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil and empty metadata preserve context", func(t *testing.T) {
+		t.Parallel()
+
+		base := choreo.WithFlowKey(context.Background(), "base-flow")
+		if got := trace.ForMessageMetadata(base, nil, nil); got != base {
+			t.Fatalf("expected unchanged ctx for nil metadata")
+		}
+		if got := trace.ForMessageMetadata(base, nil, map[string]string{}); got != base {
+			t.Fatalf("expected unchanged ctx for empty metadata")
+		}
+	})
+
+	t.Run("rehydrates saved event trace state from messaging headers", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New().String()
+		traceID := uuid.New().String()
+		rec.BindTraceState("evt:"+eventID, choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: eventID,
+			FlowKey:       "contract-flow",
+		})
+
+		meta := map[string]string{
+			messaging.MetaKind:        string(messaging.KindEvent),
+			messaging.MetaScope:       string(messaging.ScopeContract),
+			messaging.MetaType:        "OrderPlaced",
+			messaging.MetaBC:          "ordering",
+			messaging.MetaContentType: string(messaging.ContentTypeJSON),
+			messaging.MetaEventID:     eventID,
+			messaging.MetaTraceID:     traceID,
+			messaging.MetaEncryption:  string(messaging.EncryptionNone),
+		}
+		if _, err := messaging.ParseFromMap(meta); err != nil {
+			t.Fatalf("ParseFromMap: %v", err)
+		}
+
+		st, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta))
+		if !ok {
+			t.Fatal("expected trace state on ctx")
+		}
+		if st.TraceID != traceID || st.CurrentStepID != eventID || st.FlowKey != "contract-flow" {
+			t.Fatalf("unexpected trace state: %+v", st)
+		}
+	})
+
+	t.Run("falls back to causation id and raw headers when recorder has no entry", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		cmdID := uuid.New().String()
+		rec.BindTraceState("cmd:"+cmdID, choreo.TraceState{
+			TraceID:       "trace-from-cmd",
+			CurrentStepID: "step-cmd-1",
+			FlowKey:       "cmd-flow",
+		})
+
+		st, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaCausationID: cmdID,
+		}))
+		if !ok {
+			t.Fatal("expected trace state from cmd causation lookup")
+		}
+		if st.TraceID != "trace-from-cmd" || st.CurrentStepID != "step-cmd-1" || st.FlowKey != "cmd-flow" {
+			t.Fatalf("unexpected cmd-linked state: %+v", st)
+		}
+
+		rawSt, rawOK := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), nil, map[string]string{
+			messaging.MetaTraceID:     "raw-trace",
+			messaging.MetaCausationID: "raw-cause",
+		}))
+		if !rawOK || rawSt.TraceID != "raw-trace" || rawSt.CurrentStepID != "raw-cause" {
+			t.Fatalf("unexpected raw header state: ok=%v state=%+v", rawOK, rawSt)
+		}
+	})
+}
