@@ -1036,45 +1036,53 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	// #279: Ban raw switch event.EventType and manual json.Unmarshal/*Wire decoders in projections.
+	// #279: Generated event decoding in projections (avoid silent drift and encryption bypass).
 	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-event-sourcing", "eventsalsa-cqrs"} {
 		body := docs[name]
-		for _, want := range []string{"event_mapping.gen.go", "switch ev := decoded.(type)", "event.EventType", "json.Unmarshal(event.Payload", "*Wire"} {
+		for _, want := range []string{"eventmap-gen", "switch ev := decoded.(type)", "event.EventType", "json.Unmarshal(event.Payload"} {
 			if !strings.Contains(body, want) {
-				t.Errorf("%s must enforce generated projection decoding invariant %q", name, want)
+				t.Errorf("%s must document generated projection decoding guidance %q", name, want)
 			}
 		}
 	}
 
-	// #280: Prevent delivery -> infra CQRS bypasses and CRUD public.*Service ports.
+	// #280: General CQRS boundary rule for driving adapters and public/ contracts.
 	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
 		body := docs[name]
-		for _, want := range []string{"public.*Service", "command.Bus", "query.Bus", "infra-only edge concern"} {
+		for _, want := range []string{"command.Bus", "query.Bus", "public/", "choreography tracing"} {
 			if !strings.Contains(body, want) {
-				t.Errorf("%s must document #280 CQRS bypass guardrail %q", name, want)
+				t.Errorf("%s must document #280 CQRS boundary principle %q", name, want)
 			}
+		}
+		if strings.Contains(strings.ToLower(body), "kiosk") {
+			t.Errorf("%s must not embed benchmark-specific kiosk examples", name)
 		}
 	}
 
-	// #282: Enforce one concept per file regardless of line count (ban adapters.go / commands.go stacking).
+	// #282: General one cohesive concept per file rule regardless of line count.
 	for _, name := range []string{"eventsalsa-oracle", "eventsalsa-boundaries"} {
 		body := docs[name]
-		for _, want := range []string{"regardless of line count", "adapters.go", "commands.go", "register.go"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s must document #282 anti-stacking rule %q", name, want)
+		for _, want := range []string{"one cohesive concept per file", "regardless of line count"} {
+			if !strings.Contains(strings.ToLower(body), want) {
+				t.Errorf("%s must document #282 anti-stacking principle %q", name, want)
 			}
 		}
 	}
 
-	// #275 item 5: Warn against sharing <bc>.consumer_* tables across different handler registries.
+	// #275 item 5: Avoid sharing <bc>.consumer_* tables across different handler registries.
 	if !strings.Contains(docs["eventsalsa-event-sourcing"], "different handler registries") ||
-		!strings.Contains(docs["eventsalsa-event-sourcing"], "leader lease and assignment conflicts") {
-		t.Error("eventsalsa-event-sourcing must warn against two consumer daemons with different handler registries sharing <bc>.consumer_* tables")
+		!strings.Contains(docs["eventsalsa-event-sourcing"], "same registry") {
+		t.Error("eventsalsa-event-sourcing must explain why two consumer daemons with different handler registries should not share <bc>.consumer_* tables")
 	}
 
-	// #275 item 6: Unconditional contract policy expansion guidance in eventsalsa-choreo.
-	if !strings.Contains(docs["eventsalsa-choreo"], "expands its downstream chain unconditionally") ||
-		!strings.Contains(docs["eventsalsa-choreo"], "LateReturnRecorded") {
-		t.Error("eventsalsa-choreo must note unconditional expansion of contract-subscribed policies and recommend distinct domain events")
+	// #275 item 6: Plain-English contract policy behavior in eventsalsa-choreo.
+	if !strings.Contains(docs["eventsalsa-choreo"], "running on every scenario that publishes the contract") ||
+		!strings.Contains(docs["eventsalsa-choreo"], "emit a distinct event for each outcome") {
+		t.Error("eventsalsa-choreo must explain in plain language that contract-subscribed policies run on every scenario publishing the contract")
+	}
+
+	// #291 live-PG findings folded into eventsalsa-watermill.
+	if !strings.Contains(wm, "msg.Copy()") || !strings.Contains(wm, "handler.AddMiddleware") {
+		t.Error("eventsalsa-watermill must document msg.Copy() before decrypt mutation and per-handler middleware alongside forwarder")
 	}
 }
