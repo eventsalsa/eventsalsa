@@ -614,8 +614,7 @@ func TestRenderAggregates_BadgesAndStickies(t *testing.T) {
 		`aggregate: false`,
 		`aggregateBadgeSvg`,
 		`resolveNodeAggregates`,
-		`positionAggregateStickies`,
-		`memberIds`,
+		`splitEdgeKeys`,
 		`data-legend-glyph="aggregate"`,
 	} {
 		if !strings.Contains(html, want) {
