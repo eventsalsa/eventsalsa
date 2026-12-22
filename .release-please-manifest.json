@@ -1,6 +1,6 @@
 {
   "store": "0.7.0",
-  "snapshot": "0.0.5",
+  "snapshot": "0.0.6",
   "encryption": "0.5.0",
   "encryption/kek/awskms": "0.0.1",
   "encryption/kek/gcpkms": "0.0.1",
@@ -10,6 +10,6 @@
   "cqrs/persistence/postgres": "0.0.3",
   "consumer": "0.9.1",
   "choreo": "0.0.19",
-  "kit": "0.0.17",
-  "choreo/trace": "0.0.10"
+  "kit": "0.0.18",
+  "choreo/trace": "0.0.11"
 }

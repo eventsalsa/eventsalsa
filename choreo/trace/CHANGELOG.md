@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.11](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.10...choreo/trace/v0.0.11) (2026-12-22)
+
+
+### Features
+
+* **choreo/trace:** bind policy step for WithPolicy metadata lookup ([#307](https://github.com/eventsalsa/eventsalsa/issues/307)) ([e0c01f9](https://github.com/eventsalsa/eventsalsa/commit/e0c01f9e361f9990e643f03328cb72bfc15bd19a)), refs [#302](https://github.com/eventsalsa/eventsalsa/issues/302)
+
 ## [0.0.10](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.9...choreo/trace/v0.0.10) (2026-12-22)
 
 

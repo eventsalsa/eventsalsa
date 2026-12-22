@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.18](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.17...kit/v0.0.18) (2026-12-22)
+
+
+### Bug Fixes
+
+* **kit:** fold Iteration 8 architectural skill polish ([#304](https://github.com/eventsalsa/eventsalsa/issues/304)) ([782ad51](https://github.com/eventsalsa/eventsalsa/commit/782ad512031c7ef7b808e583988b77d939f66d39)), refs [#156](https://github.com/eventsalsa/eventsalsa/issues/156)
+
 ## [0.0.17](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.16...kit/v0.0.17) (2026-12-22)
 
 
