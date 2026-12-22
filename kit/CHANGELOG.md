@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.16](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.15...kit/v0.0.16) (2026-12-22)
+
+
+### Bug Fixes
+
+* **kit:** add Iter 7 projection, CQRS bypass, file stacking, and skill refinements ([#289](https://github.com/eventsalsa/eventsalsa/issues/289)) ([5abd951](https://github.com/eventsalsa/eventsalsa/commit/5abd951be4636c58e8c131d08b4bf8220ed7bfe2))
+
 ## [0.0.15](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.14...kit/v0.0.15) (2026-12-22)
 
 

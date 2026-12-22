@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.19](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.18...choreo/v0.0.19) (2026-12-22)
+
+
+### Features
+
+* **choreo,choreo/viewer:** render aggregate sticky badges and toggleable stickies ([#294](https://github.com/eventsalsa/eventsalsa/issues/294)) ([3d5bbe8](https://github.com/eventsalsa/eventsalsa/commit/3d5bbe89af7a012839b80bbbfdea6673d93ba896))
+
+
+### Bug Fixes
+
+* **choreo/diff:** normalize versioned boundary names and dedupe markdown bullets ([#290](https://github.com/eventsalsa/eventsalsa/issues/290)) ([997eee2](https://github.com/eventsalsa/eventsalsa/commit/997eee2b9de376f9432f3bc95ee6be8533ea4c61)), refs [#274](https://github.com/eventsalsa/eventsalsa/issues/274)
+
 ## [0.0.18](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.17...choreo/v0.0.18) (2026-12-21)
 
 
