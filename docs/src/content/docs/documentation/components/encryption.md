@@ -1305,6 +1305,86 @@ Use deterministic blind indexes for:
 Keep the HMAC secret key separate from KEKs. The HMAC key must remain stable for queries to resolve accurately across restarts.
 :::
 
+## Encryption in transit (cross-BC contracts and relays)
+
+Application-layer envelope encryption protects sensitive payloads while they sit in message brokers, durable SQL outboxes, and dead-letter queues. It complements (and does not replace) transport-layer security such as TLS/mTLS and PostgreSQL `sslmode`.
+
+### Choosing a KEK strategy
+
+| Strategy | Blast radius & least privilege | 1:N event pub/sub | Operational complexity | When to use |
+| :--- | :--- | :--- | :--- | :--- |
+| **Single shared system KEK** | Wide (every BC can unwrap every contract) | Simple | Lowest | Prototypes or single-trust-boundary apps only |
+| **Scoped rotatable KEK pool** (default) | Narrow (KMS IAM grants producers `Wrap`, authorized consumers `Unwrap`) | Clean (one wrapped DEK; publishers stay decoupled from subscribers) | Moderate (rotate via `kek.Keyring`) | Default for cross-BC contracts and relays |
+| **Per-BC asymmetric keypairs** | Strongest for 1:1 | Awkward (publisher must wrap the DEK once per subscriber BC) | Highest (key distribution & rotation across services) | Cross-org or zero-trust boundaries without a shared KMS |
+
+Note that asymmetric public-key encryption alone does not authenticate who sent a message; sender authenticity still requires broker/mTLS ACLs or a separate signature.
+
+### Two wire patterns
+
+- **Intra-BC queued messages (`outbox_messages`, internal topics):** Use whole-payload stateful encryption (`entity` or `bucket` scope) with `eventsalsa.dev/cqrs/messaging` headers and `messaging.BuildAAD`. Internal messages are often JSON or Go structs inside one trust boundary.
+- **Cross-BC Proto integration contracts:** Embed a stateless `SealedPayload` sub-message inside the Proto contract (terminated at Producer and Inbound ACLs) so routing IDs, event IDs, and non-PII fields remain readable without calling KMS. Grouping sensitive fields into one `SealedPayload` pays a single KMS wrap/unwrap per message instead of one per field. Keep the outer Watermill message at `MetaEncryption: none`; reserve `MetaEncryption: transit` for whole-payload stateless relays.
+
+```protobuf
+message SealedPayload {
+  string algorithm = 1;  // e.g. "aes-256-gcm"; validated against receiver allowlist
+  string kek_id = 2;     // KEK identifier used to wrap wrapped_dek
+  bytes wrapped_dek = 3; // stateless DEK wrapped by kek_id (bound to recomputed AAD)
+  bytes ciphertext = 4;  // AEAD output: [nonce][ciphertext][tag]
+}
+```
+
+- **`nonce` is omitted** because `cipher.Cipher` (such as `cipher/aesgcm`) already packs `[nonce][ciphertext][tag]` inside `ciphertext`.
+- **`aad` is omitted** because the receiver must independently recompute expected AAD from stable outer contract metadata (for example, `messaging.BuildAAD(eventID, contractType, producerBC)` — never the physical transport topic name). Reading `aad` from inside the sealed message would allow a transplanted blob to pass verification.
+
+### Stateless `envelope.Seal` and `envelope.Open`
+
+Use `envelope.Seal` and `envelope.Open` when no `KeyScope` or PostgreSQL `encryption_keys` row is needed. Both methods bind `aad` to the KEK wrap/unwrap and the payload AEAD, validate non-empty blob fields before calling KMS, and scrub the ephemeral plaintext DEK before returning:
+
+```go
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"eventsalsa.dev/cqrs/messaging"
+	"eventsalsa.dev/encryption/envelope"
+)
+
+const sealedAlgorithmAESGCM = "aes-256-gcm"
+
+func SealContractPayload(ctx context.Context, env *envelope.Envelope, eventID, contractType, producerBC string, plaintext []byte) (string, envelope.SealedBlob, error) {
+	aad, err := messaging.BuildAAD(eventID, contractType, producerBC)
+	if err != nil {
+		return "", envelope.SealedBlob{}, err
+	}
+	blob, err := env.Seal(ctx, plaintext, aad)
+	if err != nil {
+		return "", envelope.SealedBlob{}, err
+	}
+	return sealedAlgorithmAESGCM, blob, nil
+}
+
+func OpenContractPayload(ctx context.Context, env *envelope.Envelope, algorithm string, blob envelope.SealedBlob, eventID, contractType, producerBC string) ([]byte, error) {
+	if algorithm != sealedAlgorithmAESGCM {
+		return nil, fmt.Errorf("unsupported sealed payload algorithm: %q", algorithm)
+	}
+	aad, err := messaging.BuildAAD(eventID, contractType, producerBC)
+	if err != nil {
+		return nil, err
+	}
+	return env.Open(ctx, blob, aad)
+}
+```
+
+### Remediating `CHOREO105` on `@encrypt(erasable)` contracts
+
+Stateless transit DEKs cannot be crypto-shredded once a message leaves the producer. When `choreo lint` emits `CHOREO105` on a contract field marked `@encrypt(erasable)`, pick one of:
+
+1. **Minimize:** Omit the sensitive field from the integration contract altogether.
+2. **Claim-check:** Publish only an opaque reference ID and let authorized consumers fetch current state via API/query.
+3. **Cross-BC erasure fan-out:** Keep the contract field only when downstream contexts genuinely need it, and propagate erasure events so each downstream context destroys its own at-rest subject key.
+
 ## Pluggable ciphers, AAD binding, and memory hygiene
 
 ### Pluggable symmetric AEAD cipher

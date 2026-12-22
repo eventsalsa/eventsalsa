@@ -1092,4 +1092,24 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("%s must document direct InTx/LoadTx/AppendTx guidance (without ShouldSave) for #281", name)
 		}
 	}
+
+	// #206: Encryption-in-transit guidance across eventsalsa-encryption and eventsalsa-watermill.
+	enc := docs["eventsalsa-encryption"]
+	for _, want := range []string{
+		"SealedPayload",
+		"envelope.Seal",
+		"envelope.Open",
+		"CHOREO105",
+		"Omit `nonce`",
+		"Omit `aad`",
+		"MetaEncryption: none",
+		"Scoped rotatable KEK pool",
+	} {
+		if !strings.Contains(enc, want) {
+			t.Errorf("eventsalsa-encryption must document %q for #206", want)
+		}
+	}
+	if !strings.Contains(wm, "SealedPayload") || !strings.Contains(wm, "MetaEncryption: none") || !strings.Contains(wm, "envelope.Seal") {
+		t.Error("eventsalsa-watermill must distinguish whole-payload MetaEncryption: transit from Proto SealedPayload (MetaEncryption: none) for #206")
+	}
 }

@@ -74,7 +74,7 @@ When queued commands or events carry sensitive data, never write plaintext paylo
 
 - **`entity` stateful DEK:** Encrypt the entire payload under the subject's stateful DEK (`eventsalsa.dev/encryption/postgres`) using `messaging.BuildAAD(msg.UUID, msgType, bc)`. If decryption returns **`encryption.ErrKeyDestroyed`** (or missing destroyed subject key after erasure), **ack and skip cleanly** — never trigger retry exhaustion or a DLQ storm.
 - **`bucket` stateful outbox DEK:** For sensitive messages without a single erasable entity subject, encrypt under a daily bucket scope (e.g., `outbox_day` / `YYYY-MM-DD`) and shred expired bucket keys when that day's retention window expires (or its partition is dropped, if partitioned).
-- **`transit` stateless wrapped DEK:** Per-message wrapped DEKs (`MetaEncKEKID`, `MetaEncWrappedDEK`) are reserved for future cross-boundary stateless transport (tracked in `#206`).
+- **`transit` stateless wrapped DEK:** `MetaEncryption: transit` (`MetaEncKEKID`, `MetaEncWrappedDEK`) is reserved for **whole-payload** stateless transit messages (using `envelope.Seal` / `envelope.Open` with `messaging.BuildAAD`). Cross-BC Proto contracts that embed a field-level `SealedPayload` sub-message keep the outer Watermill message at `MetaEncryption: none` so keys are not duplicated across headers and payload; see `eventsalsa-encryption` §7.
 - **Router middleware order (outermost-first):**
   1. `middleware.PoisonQueueWithFilter` (routes exhausted/permanent failures to `eventsalsa.poison` **before** decryption — guaranteeing the DLQ holds **ciphertext**, never plaintext)
   2. Bounded `middleware.Retry` (`ShouldRetry` skipping `command.IsRejected(err)` and permanent decode/contract/AAD-mismatch errors)
