@@ -15,7 +15,46 @@ import (
 	"eventsalsa.dev/choreo/diff"
 	"eventsalsa.dev/choreo/lint"
 	"eventsalsa.dev/choreo/spec"
+	"eventsalsa.dev/choreo/viewer"
 )
+
+func aggregateLookupFromWorkspace(ws *spec.Workspace) *viewer.AggregateLookup {
+	cmds, evts := spec.AggregateOwnership(ws)
+	if len(cmds) == 0 && len(evts) == 0 {
+		return nil
+	}
+	return &viewer.AggregateLookup{
+		Commands: cmds,
+		Events:   evts,
+	}
+}
+
+func loadSnapshotAndAggregates(path, specPath string) (*choreo.Snapshot, *viewer.AggregateLookup, error) {
+	if spec.IsSpecPath(path) {
+		ws, err := loadAndValidateSpec(path, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			return nil, nil, err
+		}
+		return snap, aggregateLookupFromWorkspace(ws), nil
+	}
+	snap, err := choreo.ReadSnapshotFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var agg *viewer.AggregateLookup
+	if strings.TrimSpace(specPath) != "" {
+		ws, specErr := loadAndValidateSpec(specPath, nil)
+		if specErr != nil {
+			return nil, nil, specErr
+		}
+		agg = aggregateLookupFromWorkspace(ws)
+	}
+	return snap, agg, nil
+}
 
 func loadSnapshotOrSpec(path string) (*choreo.Snapshot, error) {
 	if spec.IsSpecPath(path) {

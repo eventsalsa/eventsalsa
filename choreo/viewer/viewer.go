@@ -48,6 +48,7 @@ var pageTmpl = template.Must(template.New("choreo-viewer").Parse(viewerHTML))
 
 // Options controls standalone HTML rendering behavior.
 type Options struct {
+	Aggregates   *AggregateLookup
 	Title        string
 	Theme        string
 	BundleAssets bool
@@ -83,10 +84,11 @@ type viewData struct {
 }
 
 type jsonPayload struct {
-	Snapshot *choreo.Snapshot       `json:"snapshot,omitempty"`
-	Diff     *diff.ChoreographyDiff `json:"diff,omitempty"`
-	Mode     string                 `json:"mode"`
-	Theme    string                 `json:"theme,omitempty"`
+	Snapshot   *choreo.Snapshot       `json:"snapshot,omitempty"`
+	Diff       *diff.ChoreographyDiff `json:"diff,omitempty"`
+	Aggregates *AggregateLookup       `json:"aggregates,omitempty"`
+	Mode       string                 `json:"mode"`
+	Theme      string                 `json:"theme,omitempty"`
 }
 
 // RenderSnapshot renders snap into an interactive single-file Event Storming HTML document.
@@ -108,11 +110,16 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 			bcs[bc] = struct{}{}
 		}
 	}
+	var agg *AggregateLookup
+	if !opts.Aggregates.isEmpty() {
+		agg = opts.Aggregates
+	}
 	sub := fmt.Sprintf("%d entry intention flows · %d bounded contexts", len(snap.Flows), len(bcs))
 	return executeTemplate(title, "", sub, jsonPayload{
-		Mode:     "map",
-		Theme:    theme,
-		Snapshot: snap,
+		Mode:       "map",
+		Theme:      theme,
+		Snapshot:   snap,
+		Aggregates: agg,
 	}, opts.BundleAssets)
 }
 

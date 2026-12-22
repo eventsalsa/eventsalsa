@@ -881,6 +881,7 @@
 
   <div id="legend-bar" class="legend">
     <button type="button" class="legend-item" data-legend-kind="command" aria-pressed="true" title="Toggle Commands"><span class="legend-glyph" data-legend-glyph="command"></span>Intent / Command</button>
+    <button id="toggleAggregates" type="button" class="legend-item" data-legend-kind="aggregate" aria-pressed="false" title="Toggle Aggregate Stickies (hides inline badges on commands/events)"><span class="legend-glyph" data-legend-glyph="aggregate"></span>Aggregate</button>
     <button id="toggleActors" type="button" class="legend-item" data-legend-kind="actor" aria-pressed="true" title="Toggle Initiating Actors"><span class="legend-glyph" data-legend-glyph="actor"></span>Actor</button>
     <button type="button" class="legend-item" data-legend-kind="event" aria-pressed="true" title="Toggle Domain Events"><span class="legend-glyph" data-legend-glyph="event"></span>Domain Event / Fact</button>
     <button type="button" class="legend-item" data-legend-kind="policy" aria-pressed="true" title="Toggle Domain Policies"><span class="legend-glyph" data-legend-glyph="policy"></span>Policy</button>
@@ -983,6 +984,7 @@
       paperEdge: "rgba(255,255,255,0.16)",
       roles: {
         actor: { top: "#ffe86b", mid: "#fff08a", bot: "#ffe359", edge: "#d4b52a" },
+        aggregate: { top: "#fff5b8", mid: "#ffef96", bot: "#f7de68", edge: "#b89c24" },
         command: { top: "#93d3ff", mid: "#a8ddff", bot: "#82caff", edge: "#4ea5e0" },
         event: { top: "#ffac4d", mid: "#ffb969", bot: "#ffa036", edge: "#d97a16" },
         policy: { top: "#cf8fff", mid: "#daa6ff", bot: "#c47dff", edge: "#974fd9" },
@@ -994,6 +996,7 @@
       },
       badges: {
         actor: "background:#ffe86b;color:#151a1d",
+        aggregate: "background:#ffef96;color:#151a1d",
         command: "background:#93d3ff;color:#151a1d",
         event: "background:#ffac4d;color:#151a1d",
         policy: "background:#cf8fff;color:#151a1d",
@@ -1032,6 +1035,7 @@
       paperEdge: "rgba(0,0,0,0.08)",
       roles: {
         actor: { top: "#ffe761", mid: "#fff088", bot: "#ffe14d", edge: "#d9b823" },
+        aggregate: { top: "#fff4b0", mid: "#ffec85", bot: "#f2d654", edge: "#b3971b" },
         command: { top: "#8cd0ff", mid: "#a3dbff", bot: "#7cc6fc", edge: "#4aa0db" },
         event: { top: "#ffa745", mid: "#ffb663", bot: "#fa982e", edge: "#d47613" },
         policy: { top: "#cc8aff", mid: "#d9a3ff", bot: "#bf75fc", edge: "#9347d6" },
@@ -1043,6 +1047,7 @@
       },
       badges: {
         actor: "background:#ffe761;color:#161b1f",
+        aggregate: "background:#ffec85;color:#161b1f",
         command: "background:#8cd0ff;color:#161b1f",
         event: "background:#ffa745;color:#161b1f",
         policy: "background:#cc8aff;color:#161b1f",
@@ -1120,6 +1125,7 @@
 
   const visibleKinds = {
     command: true,
+    aggregate: false,
     actor: true,
     event: true,
     policy: true,
@@ -1415,6 +1421,7 @@
   function stickyDimensions(visualKind) {
     switch (visualKind) {
       case "actor": return { w: 116, h: 112, pad: 14, isTiny: false };
+      case "aggregate": return { w: 122, h: 94, pad: 14, isTiny: false };
       case "projection": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "external": return { w: 142, h: 116, pad: 14, isTiny: false };
       case "outbound-acl":
@@ -1424,9 +1431,35 @@
     }
   }
 
+  function truncateBadgeText(text, maxChars) {
+    const s = String(text || "").trim();
+    if (s.length <= maxChars) return s;
+    return s.slice(0, Math.max(1, maxChars - 1)).trimEnd() + "\u2026";
+  }
+
+  function aggregateBadgeSvg(aggName, theme, w, y, h) {
+    const colors = (theme.roles && theme.roles.aggregate) || { top: "#fff5b8", mid: "#ffef96", bot: "#f7de68", edge: "#b89c24" };
+    const label = truncateBadgeText(humanizeStickyTitle(aggName), 16);
+    const estW = Math.min(w - 14, Math.max(46, label.length * 5.7 + 16));
+    const bh = 18.5;
+    const bx = -estW * 0.5;
+    const by = y + h - bh - 7.5;
+    const d = paperRectPathD(bx, by, estW, bh);
+    return (
+      '<g transform="rotate(-1.2 0 ' + (by + bh * 0.5).toFixed(1) + ')">' +
+      '<path d="' + d + '" transform="translate(1.2 1.4)" fill="' + colors.edge + '" fill-opacity="0.72"/>' +
+      '<path d="' + d + '" fill="' + colors.mid + '" stroke="' + colors.edge + '" stroke-width="0.95"/>' +
+      '<text x="0" y="' + (by + bh * 0.68).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="9.3" font-weight="700" fill="' + theme.ink + '">' + escapeXml(label) + '</text>' +
+      '</g>'
+    );
+  }
+
   function formatStickyPaperText(n, visualKind) {
     const p = isDiff ? diffPrefix(n.status) : "";
     if (visualKind === "actor") {
+      return p + humanizeStickyTitle(n.name);
+    }
+    if (visualKind === "aggregate") {
       return p + humanizeStickyTitle(n.name);
     }
     if (visualKind === "projection") {
@@ -1458,8 +1491,9 @@
     const outcome = opts.outcome || "succeeded";
     const delivery = opts.delivery || "";
     const text = opts.paperText || "";
+    const aggregateBadge = opts.aggregateBadge || "";
 
-    const cacheKey = [theme.id, vk, text, delivery, outcome, diffStatus, angle].join("\u0000");
+    const cacheKey = [theme.id, vk, text, delivery, outcome, diffStatus, angle, aggregateBadge].join("\u0000");
     if (stickySvgCache.has(cacheKey)) {
       return stickySvgCache.get(cacheKey);
     }
@@ -1480,16 +1514,32 @@
         inner += '<text x="0" y="' + (lineBaseY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
       }
       inner += stickFigureSvgElements(0, h * 0.14, theme.ink, 1.0);
+    } else if (vk === "aggregate") {
+      inner += '<text x="0" y="' + (y + 18).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="9.5" font-weight="700" fill="' + theme.ink + '" fill-opacity="0.62" letter-spacing="0.4">Aggregate</text>';
+      const layout = layoutStickyText(text, w - 18, h - 32, 14.0);
+      const totalH = layout.lines.length * layout.lineH;
+      const startY = y + 26 + (h - 34 - totalH) * 0.5 + layout.lineH * 0.74;
+      for (let i = 0; i < layout.lines.length; i++) {
+        inner += '<text x="0" y="' + (startY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
+      }
     } else {
       if (vk === "projection" && delivery === "async") {
         const insetD = paperRectPathD(x + 3.5, y + 3.5, w - 7, h - 7);
         inner += '<path d="' + insetD + '" fill="none" stroke="' + theme.ink + '" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="5 3.5"/>';
       }
-      const layout = layoutStickyText(text, w - 20, h - 22, 14.5);
+      const hasBadge = !!aggregateBadge && (vk === "command" || vk === "event");
+      const textMaxH = hasBadge ? (h - 46) : (h - 22);
+      const layout = layoutStickyText(text, w - 20, textMaxH, hasBadge ? 13.6 : 14.5);
       const totalH = layout.lines.length * layout.lineH;
-      const startY = -totalH * 0.5 + layout.lineH * 0.76;
+      const areaTop = hasBadge ? (y + 10) : (-totalH * 0.5);
+      const startY = hasBadge
+        ? (areaTop + Math.max(0, (textMaxH - totalH) * 0.5) + layout.lineH * 0.76)
+        : (-totalH * 0.5 + layout.lineH * 0.76);
       for (let i = 0; i < layout.lines.length; i++) {
         inner += '<text x="0" y="' + (startY + i * layout.lineH).toFixed(1) + '" text-anchor="middle" font-family="' + escapeXml(STICKY_FONT) + '" font-size="' + layout.fontSize + '" font-weight="700" fill="' + theme.ink + '">' + escapeXml(layout.lines[i]) + '</text>';
+      }
+      if (hasBadge) {
+        inner += aggregateBadgeSvg(aggregateBadge, theme, w, y, h);
       }
     }
 
@@ -1561,6 +1611,7 @@
 
     const swatches = {
       command: '<span class="swatch" style="background:' + theme.roles.command.mid + ';border-color:' + theme.roles.command.edge + ';border-radius:2px"></span>',
+      aggregate: '<span class="swatch" style="background:' + theme.roles.aggregate.mid + ';border-color:' + theme.roles.aggregate.edge + ';border-radius:2px"></span>',
       event: '<span class="swatch" style="background:' + theme.roles.event.mid + ';border-color:' + theme.roles.event.edge + ';border-radius:2px"></span>',
       policy: '<span class="swatch" style="background:' + theme.roles.policy.mid + ';border-color:' + theme.roles.policy.edge + ';border-radius:2px"></span>',
       projection: '<span class="swatch" style="background:' + theme.roles.projection.mid + ';border-color:' + theme.roles.projection.edge + ';border-radius:2px"></span>',
@@ -1571,6 +1622,7 @@
 
     const map = {
       command: swatches.command,
+      aggregate: swatches.aggregate,
       actor: actorGlyph,
       event: swatches.event,
       policy: swatches.policy,
@@ -1614,6 +1666,53 @@
       return "contract-boundary";
     }
     return n.kind;
+  }
+
+  function resolveNodeAggregates(nodes, edges) {
+    const out = new Map();
+    const specAgg = (payload && payload.aggregates) || null;
+    const specCmds = (specAgg && specAgg.commands) || {};
+    const specEvts = (specAgg && specAgg.events) || {};
+    const nodeById = new Map();
+    for (const n of nodes || []) {
+      nodeById.set(n.id, n);
+      const key = (n.bc || "") + "|" + (n.name || "");
+      let agg = "";
+      if (n.kind === "command" && typeof specCmds[key] === "string") {
+        agg = specCmds[key].trim();
+      } else if (n.kind === "event") {
+        if (typeof specEvts[key] === "string" && specEvts[key].trim()) {
+          agg = specEvts[key].trim();
+        } else if (n.metadata) {
+          const metaAgg = n.metadata.aggregate || n.metadata.streamType;
+          if (typeof metaAgg === "string" && metaAgg.trim()) {
+            agg = metaAgg.trim();
+          }
+        }
+      }
+      if (agg) out.set(n.id, agg);
+    }
+
+    // Fallback for trace-only commands: if all outgoing same-BC events share one aggregate, inherit it.
+    const childrenByFrom = new Map();
+    for (const e of edges || []) {
+      if (!childrenByFrom.has(e.from)) childrenByFrom.set(e.from, []);
+      childrenByFrom.get(e.from).push(e.to);
+    }
+    for (const n of nodes || []) {
+      if (n.kind !== "command" || out.has(n.id)) continue;
+      const found = new Set();
+      for (const targetId of childrenByFrom.get(n.id) || []) {
+        const child = nodeById.get(targetId);
+        if (!child || child.kind !== "event" || child.bc !== n.bc) continue;
+        const childAgg = out.get(child.id);
+        if (childAgg) found.add(childAgg);
+      }
+      if (found.size === 1) {
+        out.set(n.id, Array.from(found)[0]);
+      }
+    }
+    return out;
   }
 
   function diffPrefix(status) {
@@ -2043,14 +2142,16 @@
     const f = ds.flows.find((item) => item.traceId === selectedFlowTraceId);
     if (!f) return;
     const matched = cy.nodes().filter((n) => n.data("traceId") === selectedFlowTraceId);
-    const parents = matched.parents();
-    cy.elements().not(matched.union(parents).union(matched.connectedEdges())).addClass("dimmed");
-    matched.addClass("highlighted");
+    const linkedAggs = matched.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes();
+    const allMatched = matched.union(linkedAggs);
+    const parents = allMatched.parents();
+    cy.elements().not(allMatched.union(parents).union(allMatched.connectedEdges())).addClass("dimmed");
+    allMatched.addClass("highlighted");
     const rootNode = cy.getElementById(f.anchorNodeId);
     if (rootNode && rootNode.length > 0) renderInspector(rootNode);
   }
 
-  function buildStickyPayloadForNode(nodeObj, visualKind, angleSeed) {
+  function buildStickyPayloadForNode(nodeObj, visualKind, angleSeed, aggregateBadge) {
     const theme = getActiveTheme();
     const angle = stickyTiltAngle(angleSeed || nodeObj.id, stickyDimensions(visualKind).isTiny);
     return {
@@ -2062,7 +2163,8 @@
         delivery: getProjectionDelivery(nodeObj),
         outcome: nodeObj.outcome || "succeeded",
         diffStatus: nodeObj.status || "unchanged",
-        angleDeg: angle
+        angleDeg: angle,
+        aggregateBadge: aggregateBadge || ""
       }),
       stickyAngle: angle
     };
@@ -2148,6 +2250,8 @@
     const elements = [];
     const activeBcs = new Set();
     const searchLower = searchQuery.trim().toLowerCase();
+    const aggByNodeId = resolveNodeAggregates(ds.nodes, ds.edges);
+    const aggGroups = new Map();
 
     for (const n of flowNodes) {
       let visualKind = n.kind;
@@ -2165,18 +2269,21 @@
         }
       }
       if (n.kind !== "external" && n.bc) activeBcs.add(n.bc);
+      const aggName = (n.kind === "command" || n.kind === "event") ? (aggByNodeId.get(n.id) || "") : "";
+      const inlineAggBadge = (!visibleKinds.aggregate && aggName) ? aggName : "";
       const nodeActors = getActors(n);
       const nodeExternals = getExternals(n);
       const matches = !searchLower ||
         (n.name || "").toLowerCase().includes(searchLower) ||
         humanizeStickyTitle(n.name).toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
+        aggName.toLowerCase().includes(searchLower) ||
         getContract(n).toLowerCase().includes(searchLower) ||
         getExternalTarget(n).toLowerCase().includes(searchLower) ||
         nodeActors.some((a) => a.toLowerCase().includes(searchLower)) ||
         nodeExternals.some((ext) => ext.toLowerCase().includes(searchLower));
 
-      const stickyData = buildStickyPayloadForNode(n, visualKind, visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id);
+      const stickyData = buildStickyPayloadForNode(n, visualKind, visualKind + ":" + (n.bc || "") + ":" + (n.name || n.id) + ":" + n.id, inlineAggBadge);
 
       elements.push({
         group: "nodes",
@@ -2188,6 +2295,7 @@
           visualKind: visualKind,
           rawKind: n.kind,
           delivery: getProjectionDelivery(n),
+          aggregate: aggName,
           bc: n.bc,
           traceId: n.traceId,
           stickyIcon: stickyData.stickyIcon,
@@ -2198,6 +2306,19 @@
           raw: n
         }
       });
+
+      if (visibleKinds.aggregate && aggName) {
+        const aggKey = (n.bc || "") + "|" + aggName;
+        if (!aggGroups.has(aggKey)) {
+          aggGroups.set(aggKey, {
+            id: "agg:" + (n.bc || "") + ":" + aggName,
+            bc: n.bc || "",
+            name: aggName,
+            members: []
+          });
+        }
+        aggGroups.get(aggKey).members.push({ id: n.id, kind: n.kind, name: n.name });
+      }
 
       if (n.kind === "command" && visibleKinds.actor) {
         const actorEntries = deriveCommandActorsForRender(n);
@@ -2251,6 +2372,58 @@
               edgeKind: "intent",
               diffStatus: entry.status,
               label: getEdgeLabel(actorRaw, n)
+            }
+          });
+        }
+      }
+    }
+
+    if (visibleKinds.aggregate) {
+      for (const grp of Array.from(aggGroups.values()).sort((a, b) => a.id.localeCompare(b.id))) {
+        const aggRaw = {
+          id: grp.id,
+          kind: "aggregate",
+          name: grp.name,
+          bc: grp.bc,
+          members: grp.members,
+          outcome: "succeeded",
+          status: "unchanged"
+        };
+        const aggMatches = !searchLower ||
+          grp.name.toLowerCase().includes(searchLower) ||
+          humanizeStickyTitle(grp.name).toLowerCase().includes(searchLower) ||
+          grp.bc.toLowerCase().includes(searchLower);
+        const aggSticky = buildStickyPayloadForNode(aggRaw, "aggregate", grp.id, "");
+        elements.push({
+          group: "nodes",
+          classes: !aggMatches ? "search-dim" : "",
+          data: {
+            id: grp.id,
+            parent: (visibleKinds["bc-group"] && grp.bc) ? "bc:" + grp.bc : undefined,
+            label: "Aggregate\n" + grp.name,
+            visualKind: "aggregate",
+            rawKind: "aggregate",
+            delivery: "",
+            aggregate: grp.name,
+            bc: grp.bc,
+            stickyIcon: aggSticky.stickyIcon,
+            stickyAngle: aggSticky.stickyAngle,
+            angleSeed: grp.id,
+            outcome: "succeeded",
+            diffStatus: "unchanged",
+            raw: aggRaw
+          }
+        });
+        for (const m of grp.members) {
+          elements.push({
+            group: "edges",
+            data: {
+              id: "edge:" + grp.id + ":" + m.id,
+              source: grp.id,
+              target: m.id,
+              edgeKind: "aggregate-ownership",
+              diffStatus: "unchanged",
+              label: ""
             }
           });
         }
@@ -2341,6 +2514,25 @@
           "height": "112px",
           "label": "",
           "z-index": 11
+        }
+      },
+      {
+        selector: 'node[visualKind = "aggregate"]',
+        style: {
+          "shape": "rectangle",
+          "background-opacity": 0,
+          "border-width": 0,
+          "background-image": "data(stickyIcon)",
+          "background-fit": "none",
+          "background-clip": "none",
+          "background-image-containment": "over",
+          "background-width": "150px",
+          "background-height": "122px",
+          "bounds-expansion": "16px",
+          "width": "122px",
+          "height": "94px",
+          "label": "",
+          "z-index": 9
         }
       },
       {
@@ -2489,6 +2681,19 @@
           "text-background-color": theme.edgeLabelBg,
           "text-background-opacity": 0.85,
           "text-background-padding": "2px"
+        }
+      },
+      {
+        selector: 'edge[edgeKind = "aggregate-ownership"]',
+        style: {
+          "curve-style": "bezier",
+          "target-arrow-shape": "none",
+          "line-style": "dashed",
+          "line-dash-pattern": [5, 5],
+          "line-color": theme.roles.aggregate.edge,
+          "width": 1.6,
+          "opacity": 0.72,
+          "label": ""
         }
       },
       {
@@ -3227,6 +3432,31 @@
       return;
     }
 
+    if (d.visualKind === "aggregate") {
+      const members = Array.isArray(raw.members) ? raw.members : [];
+      const cmds = Array.from(new Set(members.filter((m) => m.kind === "command").map((m) => m.name))).sort();
+      const evts = Array.from(new Set(members.filter((m) => m.kind === "event").map((m) => m.name))).sort();
+      let html = '<div class="card"><h2>Aggregate Sticky</h2>';
+      html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">';
+      html += '<span class="badge" style="' + badgeStyle("aggregate") + '">aggregate</span>';
+      html += '</div><div class="kv">';
+      html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.aggregate || "-") + '</div>';
+      html += '<div class="k">BC</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+      html += '</div></div>';
+      if (cmds.length > 0) {
+        html += '<div class="card"><h2>Commands (' + cmds.length + ')</h2><ul class="rel-list">';
+        cmds.forEach((c) => { html += '<li>' + escapeHtml(c) + '</li>'; });
+        html += '</ul></div>';
+      }
+      if (evts.length > 0) {
+        html += '<div class="card"><h2>Events (' + evts.length + ')</h2><ul class="rel-list">';
+        evts.forEach((ev) => { html += '<li>' + escapeHtml(ev) + '</li>'; });
+        html += '</ul></div>';
+      }
+      el.innerHTML = html;
+      return;
+    }
+
     const incomers = cyNode.incomers('node[visualKind != "bc-group"]');
     const outgoers = cyNode.outgoers('node[visualKind != "bc-group"]');
 
@@ -3246,6 +3476,9 @@
     html += '</div><div class="kv">';
     html += '<div class="k">Name</div><div class="v">' + escapeHtml(raw.name || d.label.replace(/\n/g, " — ")) + '</div>';
     html += '<div class="k">' + (d.visualKind === "actor" ? "Target BC" : "BC") + '</div><div class="v">' + escapeHtml(d.bc || "-") + '</div>';
+    if (d.aggregate && (d.rawKind === "command" || d.rawKind === "event")) {
+      html += '<div class="k">Aggregate</div><div class="v"><span class="badge" style="' + badgeStyle("aggregate") + '">' + escapeHtml(d.aggregate) + '</span></div>';
+    }
     if (d.visualKind === "actor" && raw.targetCommand) {
       html += '<div class="k">Initiates</div><div class="v">' + escapeHtml(raw.targetCommand) + '</div>';
     }
@@ -3310,7 +3543,16 @@
   function focusNode(cyNode) {
     if (!cy) return;
     cy.elements().removeClass("highlighted dimmed");
-    const lineage = cyNode.predecessors().union(cyNode.successors()).union(cyNode);
+    let lineage;
+    if (cyNode.data("visualKind") === "aggregate") {
+      lineage = cyNode.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes().union(cyNode);
+    } else {
+      const causal = cy.elements('node, edge[edgeKind != "aggregate-ownership"]');
+      const n = causal.getElementById(cyNode.id());
+      const core = n.predecessors().union(n.successors()).union(n);
+      const attachedAggs = core.connectedEdges('edge[edgeKind = "aggregate-ownership"]').connectedNodes();
+      lineage = core.union(attachedAggs);
+    }
     const parents = lineage.parents();
     cy.elements().not(lineage.union(parents)).addClass("dimmed");
     lineage.addClass("highlighted");
@@ -3367,7 +3609,8 @@
       const vk = n.data("visualKind");
       if (!vk || vk === "bc-group") return;
       const raw = n.data("raw") || { id: n.id(), name: n.data("label") };
-      const stickyData = buildStickyPayloadForNode(raw, vk, n.data("angleSeed") || n.id());
+      const aggBadge = (!visibleKinds.aggregate && (raw.kind === "command" || raw.kind === "event")) ? (n.data("aggregate") || "") : "";
+      const stickyData = buildStickyPayloadForNode(raw, vk, n.data("angleSeed") || n.id(), aggBadge);
       n.data("stickyIcon", stickyData.stickyIcon);
     });
     cy.style(getStyle());

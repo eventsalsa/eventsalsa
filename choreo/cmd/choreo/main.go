@@ -202,6 +202,7 @@ func runCompile(args []string, stdout io.Writer) error {
 func runRender(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
 	input := fs.String("input", "choreography-trace.json", "Canonical snapshot JSON or .choreo spec path")
+	specPath := fs.String("spec", "", "Optional .choreo spec path to enrich rendered traces with aggregate ownership")
 	output := fs.String("output", "choreography-map.html", "Output HTML viewer path")
 	title := fs.String("title", "", "Custom HTML page title")
 	theme := fs.String("theme", "", "Initial viewer theme (system, stickies-dark, stickies-light)")
@@ -212,7 +213,7 @@ func runRender(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	snap, err := loadSnapshotOrSpec(*input)
+	snap, agg, err := loadSnapshotAndAggregates(*input, *specPath)
 	if err != nil {
 		return err
 	}
@@ -220,6 +221,7 @@ func runRender(args []string, stdout io.Writer) error {
 		Title:        *title,
 		Theme:        *theme,
 		BundleAssets: *bundle,
+		Aggregates:   agg,
 	}); renderErr != nil {
 		return renderErr
 	}

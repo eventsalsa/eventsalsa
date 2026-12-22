@@ -1000,3 +1000,68 @@ scenario "n" {
 		t.Fatalf("expected choreo verify to report noop violation, err=%v out=%q", err, out.String())
 	}
 }
+
+func TestCLI_RenderAggregateEnrichment(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	specSrc := `context ordering {
+  aggregate Order
+  event OrderPlaced v1 { aggregate Order }
+  command PlaceOrder {
+    aggregate Order
+    emits OrderPlaced
+  }
+  actor Customer { dispatches PlaceOrder }
+}
+scenario "place" {
+  flow ordering.PlaceOrder by Customer -> succeeded { reaches ordering.OrderPlaced }
+}
+`
+	if err := os.WriteFile(specPath, []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	var out bytes.Buffer
+	specHTML := filepath.Join(tmp, "from-spec.html")
+	if err := run([]string{"render", "-input", specPath, "-output", specHTML}, &out); err != nil {
+		t.Fatalf("render from spec: %v", err)
+	}
+	rawSpecHTML, err := os.ReadFile(specHTML)
+	if err != nil || !strings.Contains(string(rawSpecHTML), `"ordering|PlaceOrder":"Order"`) || !strings.Contains(string(rawSpecHTML), `"ordering|OrderPlaced":"Order"`) {
+		t.Fatalf("expected spec render to embed aggregate lookup, err=%v", err)
+	}
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	tracePath := filepath.Join(tmp, "trace.json")
+	if wErr := choreo.WriteSnapshotFile(tracePath, snap); wErr != nil {
+		t.Fatalf("WriteSnapshotFile: %v", wErr)
+	}
+
+	// Trace rendered without -spec omits aggregates payload.
+	plainTraceHTML := filepath.Join(tmp, "trace-plain.html")
+	if rErr := run([]string{"render", "-input", tracePath, "-output", plainTraceHTML}, &out); rErr != nil {
+		t.Fatalf("render plain trace: %v", rErr)
+	}
+	rawPlain, rErr := os.ReadFile(plainTraceHTML)
+	if rErr != nil || strings.Contains(string(rawPlain), `"aggregates":`) {
+		t.Fatalf("expected plain trace render to omit aggregates lookup, err=%v", rErr)
+	}
+
+	// Trace rendered with -spec embeds aggregates lookup.
+	enrichedHTML := filepath.Join(tmp, "trace-enriched.html")
+	if rErr := run([]string{"render", "-input", tracePath, "-spec", specPath, "-output", enrichedHTML}, &out); rErr != nil {
+		t.Fatalf("render enriched trace: %v", rErr)
+	}
+	rawEnriched, rErr := os.ReadFile(enrichedHTML)
+	if rErr != nil || !strings.Contains(string(rawEnriched), `"ordering|PlaceOrder":"Order"`) {
+		t.Fatalf("expected enriched trace render to embed aggregates lookup, err=%v", rErr)
+	}
+}
