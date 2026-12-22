@@ -113,6 +113,11 @@ defer session.Close() // Scrubs plaintext DEK from RAM
 
 emailCT, err := session.Encrypt([]byte("alice@example.com"), []byte("field:email"))
 phoneCT, err := session.Encrypt([]byte("+15550100"), []byte("field:phone"))
+
+// 4. Stateless in-transit envelope (no KeyScope or PostgreSQL row required)
+// Always recompute aad independently on Open rather than trusting aad inside a message.
+blob, err := env.Seal(ctx, []byte("secret-payload"), aad)
+pt, err := env.Open(ctx, blob, aad)
 ```
 
 ---
