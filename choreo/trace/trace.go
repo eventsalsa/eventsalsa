@@ -5,6 +5,7 @@ package trace
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -19,6 +20,25 @@ func cmdKey(commandID string) string {
 
 func evtKey(eventID string) string {
 	return "evt:" + strings.TrimSpace(eventID)
+}
+
+func policyKey(bc, policyName, eventID string) string {
+	bc = strings.TrimSpace(bc)
+	policyName = strings.TrimSpace(policyName)
+	eventID = strings.TrimSpace(eventID)
+	var b strings.Builder
+	b.Grow(len(bc) + len(policyName) + len(eventID) + 24)
+	b.WriteString("policy:")
+	b.WriteString(strconv.Itoa(len(bc)))
+	b.WriteByte(':')
+	b.WriteString(bc)
+	b.WriteByte(':')
+	b.WriteString(strconv.Itoa(len(policyName)))
+	b.WriteByte(':')
+	b.WriteString(policyName)
+	b.WriteByte(':')
+	b.WriteString(eventID)
+	return b.String()
 }
 
 // ForEvent rehydrates choreo.TraceState onto ctx from a settled store.PersistedEvent and any
