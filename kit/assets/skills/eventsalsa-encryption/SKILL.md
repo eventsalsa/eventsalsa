@@ -43,7 +43,7 @@ Applies when domain events, aggregate state, snapshots, outbox payloads, or read
 - **Single-subject `PayloadTransformer` vs. mixed/cross-subject `Codec[T]` wire DTOs:**
   - Use `[snapshot.Gzip(), <encryptTransformer>]` when an entire aggregate snapshot belongs to one encryption subject (`meta.StreamID`).
   - When an aggregate snapshot holds mixed non-PII and encrypted state—or spans multiple subjects (`by: <field>`) or both `erasable` and `rotatable` keys—keep `Transformers` free of a single subject DEK and implement a `snapshot.Codec[T]` using wire DTOs with per-field ciphertext and key scope/version metadata so each field decrypts or zero-redacts independently.
-- **Erasure cleanup:** Purge snapshots alongside `keyStore.DestroyKeys` in the erasure inline projection as required in §2 so cached snapshots never retain pre-erasure state.
+- **Erasure cleanup & avoiding generic hook wrappers:** Keep `cqrspostgres.NewSnapshotAdapter` for normal commands, and use a single explicit `cqrspostgres.InTx` with `LoadTx` / `AppendTx` for the few lifecycle handlers that need extra in-tx SQL (`keyStore.CreateKey` on creation, `keyStore.IsDestroyed` before deciding, or `keyStore.DestroyKeys` + `snapshotStore.Delete` on erasure) — calling `cachingKeyring.Invalidate()` right after `InTx` returns `nil`. Because erasure handlers do not go through `NewSnapshotAdapter`, they commit atomically in one transaction without re-writing a snapshot immediately after deleting it, and avoid generic per-context hook wrappers around `EventRepository` and `snapshot.Repository`.
 
 ## 5. State-Based Repositories (`persistence.NewAdapter` + `pgx.BeginFunc`)
 
