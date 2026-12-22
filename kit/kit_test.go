@@ -72,6 +72,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		"eventsalsa-spec-workflow",
 		"eventsalsa-state-based",
 		"eventsalsa-tactical",
+		"eventsalsa-watermill",
 	}
 	if len(skills) != len(wantSkills) {
 		t.Fatalf("expected %d baseline skills, got %d (%+v)", len(wantSkills), len(skills), skills)
@@ -113,6 +114,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-encryption", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-spec-workflow", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-oracle", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-watermill", "SKILL.md"),
 	} {
 		if _, statErr := os.Stat(filepath.Join(baseDir, rel)); statErr != nil {
 			t.Errorf("expected baseline file %s: %v", rel, statErr)
@@ -160,6 +162,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 
 	assertSymlinkTarget(t, filepath.Join(dir, "CLAUDE.md"), "AGENTS.md")
 	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-tactical"), "../../.agents/skills/eventsalsa-tactical")
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-watermill"), "../../.agents/skills/eventsalsa-watermill")
 	if _, rErr := os.ReadFile(filepath.Join(dir, ".claude", "skills", "eventsalsa-tactical", "SKILL.md")); rErr != nil {
 		t.Fatalf("read skill through symlink: %v", rErr)
 	}
@@ -301,7 +304,6 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		kit.AddonPRWorkflows,
 		kit.AddonProtoBuf,
 		kit.AddonStorming,
-		kit.AddonWatermill,
 	}
 	if len(packs) != len(wantAddons) {
 		t.Fatalf("expected %d add-on packs, got %d", len(wantAddons), len(packs))
@@ -328,14 +330,20 @@ func TestAddonsAndParseAddons(t *testing.T) {
 			t.Fatalf("ParseAddons(%s) = (%v, %v), want [%s]", single, got, err, single)
 		}
 	}
-	parsed, err := kit.ParseAddons("watermill, proto-buf, watermill")
-	if err != nil || len(parsed) != 2 || parsed[0] != kit.AddonProtoBuf || parsed[1] != kit.AddonWatermill {
+	parsed, err := kit.ParseAddons("fx, proto-buf, fx")
+	if err != nil || len(parsed) != 2 || parsed[0] != kit.AddonFx || parsed[1] != kit.AddonProtoBuf {
 		t.Fatalf("ParseAddons dedup/sort = (%v, %v)", parsed, err)
 	}
-	for _, bad := range []string{"consumer", "encryption", "event-sourcing", "factory", "go-arch-lint", "oracle", "package-layout", "postgres", "spec-workflow", "testcontainers", "unknown-pack"} {
+	for _, bad := range []string{"consumer", "encryption", "event-sourcing", "factory", "go-arch-lint", "oracle", "package-layout", "postgres", "spec-workflow", "testcontainers", "watermill", "unknown-pack"} {
 		if _, err := kit.ParseAddons(bad); err == nil {
 			t.Fatalf("expected error for unknown/promoted add-on %q", bad)
 		}
+	}
+	if _, err := kit.Install(kit.InstallOptions{
+		ProjectDir: t.TempDir(),
+		Addons:     []kit.Addon{kit.Addon("watermill")},
+	}); err == nil || err.Error() != `kit: unsupported add-on "watermill"` {
+		t.Fatalf("Install with promoted watermill addon = %v, want exact default unsupported add-on error", err)
 	}
 	if _, err := kit.ParseAddons("none,proto-buf"); err == nil {
 		t.Fatal("expected error combining none with other add-ons")
@@ -349,7 +357,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	_, err := kit.Install(kit.InstallOptions{
 		ProjectDir: dir,
 		Targets:    kit.AllTargets(),
-		Addons:     []kit.Addon{kit.AddonProtoBuf, kit.AddonWatermill},
+		Addons:     []kit.Addon{kit.AddonGitHubCI, kit.AddonProtoBuf},
 	})
 	if err != nil {
 		t.Fatalf("Install with addons: %v", err)
@@ -360,25 +368,27 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		t.Fatalf("read AGENTS.md: %v", rErr)
 	}
 	text := string(rawAgents)
-	if !strings.Contains(text, "<!-- eventsalsa-kit-addons: proto-buf,watermill -->") ||
+	if !strings.Contains(text, "<!-- eventsalsa-kit-addons: github-ci,proto-buf -->") ||
 		!strings.Contains(text, "## Active Eventsalsa Skills") ||
 		strings.Contains(text, "Optional Eventsalsa Add-On Contexts") ||
 		strings.Contains(text, "eventsalsa init") ||
 		strings.Contains(text, "workflow guides below") {
 		t.Errorf("AGENTS.md unexpected add-on rendering:\n%s", text)
 	}
-	if strings.Count(text, "eventsalsa-proto-buf") != 1 || strings.Count(text, "eventsalsa-watermill") != 1 {
-		t.Errorf("AGENTS.md should list each active add-on skill exactly once:\n%s", text)
+	if strings.Count(text, "eventsalsa-github-ci") != 1 || strings.Count(text, "eventsalsa-proto-buf") != 1 || strings.Count(text, "eventsalsa-watermill") != 1 {
+		t.Errorf("AGENTS.md should list each active add-on and baseline watermill skill exactly once:\n%s", text)
 	}
 
 	for _, rel := range []string{
+		filepath.Join(".agents", "skills", "eventsalsa-github-ci", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-proto-buf", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-watermill", "SKILL.md"),
 	} {
 		if _, sErr := os.Stat(filepath.Join(dir, rel)); sErr != nil {
-			t.Errorf("expected add-on skill %s: %v", rel, sErr)
+			t.Errorf("expected skill %s: %v", rel, sErr)
 		}
 	}
+	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-github-ci"), "../../.agents/skills/eventsalsa-github-ci")
 	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-proto-buf"), "../../.agents/skills/eventsalsa-proto-buf")
 	assertSymlinkTarget(t, filepath.Join(dir, ".claude", "skills", "eventsalsa-watermill"), "../../.agents/skills/eventsalsa-watermill")
 
@@ -395,8 +405,8 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	}
 
 	detected := kit.DetectInstalledAddons(dir)
-	if len(detected) != 2 || detected[0] != kit.AddonProtoBuf || detected[1] != kit.AddonWatermill {
-		t.Fatalf("DetectInstalledAddons = %v, want [proto-buf watermill]", detected)
+	if len(detected) != 2 || detected[0] != kit.AddonGitHubCI || detected[1] != kit.AddonProtoBuf {
+		t.Fatalf("DetectInstalledAddons = %v, want [github-ci proto-buf]", detected)
 	}
 
 	// Clear add-ons: managed add-on skills and symlinks must be removed while custom skills survive.
@@ -458,7 +468,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	if _, err := kit.Install(kit.InstallOptions{
 		ProjectDir: retiredDir,
 		Targets:    []kit.Target{kit.TargetClaude},
-		Addons:     []kit.Addon{kit.AddonWatermill},
+		Addons:     []kit.Addon{kit.AddonProtoBuf},
 	}); err != nil {
 		t.Fatalf("seed retiredDir: %v", err)
 	}
@@ -468,8 +478,8 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	}
 	withRetiredMarker := strings.Replace(
 		string(rawRetiredAgents),
-		"<!-- eventsalsa-kit-addons: watermill -->",
-		"<!-- eventsalsa-kit-addons: consumer,encryption,event-sourcing,factory,go-arch-lint,oracle,package-layout,postgres,spec-workflow,testcontainers,watermill -->",
+		"<!-- eventsalsa-kit-addons: proto-buf -->",
+		"<!-- eventsalsa-kit-addons: consumer,encryption,event-sourcing,factory,go-arch-lint,oracle,package-layout,postgres,proto-buf,spec-workflow,testcontainers,watermill -->",
 		1,
 	)
 	if wErr := os.WriteFile(filepath.Join(retiredDir, "AGENTS.md"), []byte(withRetiredMarker), 0o600); wErr != nil {
@@ -500,8 +510,8 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		retiredArtifacts = append(retiredArtifacts, retiredSkill, retiredLink)
 	}
 	survived := kit.DetectInstalledAddons(retiredDir)
-	if len(survived) != 1 || survived[0] != kit.AddonWatermill {
-		t.Fatalf("DetectInstalledAddons with legacy + watermill marker = %v, want [watermill]", survived)
+	if len(survived) != 1 || survived[0] != kit.AddonProtoBuf {
+		t.Fatalf("DetectInstalledAddons with legacy + proto-buf + watermill marker = %v, want [proto-buf]", survived)
 	}
 	if _, err := kit.Install(kit.InstallOptions{
 		ProjectDir: retiredDir,
@@ -522,6 +532,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		"eventsalsa-event-sourcing",
 		"eventsalsa-oracle",
 		"eventsalsa-spec-workflow",
+		"eventsalsa-watermill",
 	} {
 		skillFile := filepath.Join(retiredDir, ".agents", "skills", kept, "SKILL.md")
 		data, rErr := os.ReadFile(skillFile)
@@ -529,6 +540,13 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 			t.Fatalf("expected active baseline skill %s preserved and updated, err=%v", kept, rErr)
 		}
 		assertSymlinkTarget(t, filepath.Join(retiredDir, ".claude", "skills", kept), "../../.agents/skills/"+kept)
+	}
+	syncedRetiredAgents, err := os.ReadFile(filepath.Join(retiredDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read synced retiredDir AGENTS.md: %v", err)
+	}
+	if !strings.Contains(string(syncedRetiredAgents), "<!-- eventsalsa-kit-addons: proto-buf -->") {
+		t.Fatalf("expected legacy marker rewritten to proto-buf only:\n%s", string(syncedRetiredAgents))
 	}
 	updatedEnc, encErr := os.ReadFile(filepath.Join(retiredDir, ".agents", "skills", "eventsalsa-encryption", "SKILL.md"))
 	if encErr != nil || !strings.Contains(string(updatedEnc), "@encrypt(erasable") {
@@ -596,15 +614,15 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ExpandPacks() = (%v, %v), want nil", emptyExp, err)
 	}
 	aiExp, err := kit.ExpandPacks(kit.PackRecommended)
-	if err != nil || len(aiExp) != 3 ||
-		aiExp[0] != kit.AddonGitHubCI || aiExp[1] != kit.AddonProtoBuf || aiExp[2] != kit.AddonWatermill {
-		t.Fatalf("ExpandPacks(recommended) = (%v, %v), want [github-ci proto-buf watermill]", aiExp, err)
+	if err != nil || len(aiExp) != 2 ||
+		aiExp[0] != kit.AddonGitHubCI || aiExp[1] != kit.AddonProtoBuf {
+		t.Fatalf("ExpandPacks(recommended) = (%v, %v), want [github-ci proto-buf]", aiExp, err)
 	}
 	if mergedNil := kit.MergeAddons(nil, nil); mergedNil != nil {
 		t.Fatalf("MergeAddons(nil, nil) = %v, want nil", mergedNil)
 	}
-	merged := kit.MergeAddons([]kit.Addon{kit.AddonWatermill}, []kit.Addon{kit.AddonFx, kit.AddonWatermill})
-	if len(merged) != 2 || merged[0] != kit.AddonFx || merged[1] != kit.AddonWatermill {
+	merged := kit.MergeAddons([]kit.Addon{kit.AddonProtoBuf}, []kit.Addon{kit.AddonFx, kit.AddonProtoBuf})
+	if len(merged) != 2 || merged[0] != kit.AddonFx || merged[1] != kit.AddonProtoBuf {
 		t.Fatalf("MergeAddons = %v", merged)
 	}
 
@@ -785,7 +803,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"eventsalsa-choreo", "eventsalsa-spec-workflow", "eventsalsa-oracle", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "watermill"} {
+	for _, name := range []string{"eventsalsa-choreo", "eventsalsa-spec-workflow", "eventsalsa-oracle", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-watermill"} {
 		if !strings.Contains(docs[name], "infra.md") {
 			t.Errorf("%s should reference optional infra.md overrides", name)
 		}
@@ -813,15 +831,17 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["eventsalsa-encryption"], "FieldCodec.Encode") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "ErrKeyExists") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "ErrKeyDestroyed") ||
+		!strings.Contains(docs["eventsalsa-encryption"], "IsDestroyed") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "_tombstones") ||
 		!strings.Contains(docs["eventsalsa-encryption"], "tombstone") {
-		t.Error("eventsalsa-encryption must forbid CreateKey/ErrKeyExists fallback in FieldCodec.Encode and document native erasure tombstones and ErrKeyDestroyed")
+		t.Error("eventsalsa-encryption must forbid CreateKey/ErrKeyExists fallback in FieldCodec.Encode and document native erasure tombstones, IsDestroyed, and ErrKeyDestroyed")
 	}
-	if !strings.Contains(docs["watermill"], "QueryExecModeExec") {
-		t.Error("watermill add-on must preserve pgx.QueryExecModeExec JSON adaptation note")
+	wm := docs["eventsalsa-watermill"]
+	if !strings.Contains(wm, "QueryExecModeExec") {
+		t.Error("eventsalsa-watermill must preserve pgx.QueryExecModeExec JSON adaptation note")
 	}
-	if !strings.Contains(docs["watermill"], "watermill_offsets_*") || !strings.Contains(docs["watermill"], "resetDB") {
-		t.Error("watermill add-on must document resetDB truncate lock order for watermill_offsets_*")
+	if !strings.Contains(wm, "outbox_offsets") || !strings.Contains(wm, "resetDB") {
+		t.Error("eventsalsa-watermill must document resetDB truncate lock order for outbox_offsets")
 	}
 	for _, stale := range []string{
 		"#149",
@@ -953,10 +973,48 @@ func TestSpecsBundleConventions(t *testing.T) {
 		!strings.Contains(strings.ToLower(docs["eventsalsa-choreo-trace"]), "standalone go module") {
 		t.Error("eventsalsa-choreo-trace must note eventsalsa.dev/choreo/trace is a standalone Go module")
 	}
-	for _, want := range []string{"DefaultPostgreSQLSchema", "watermill_outbox", "GenerateMessagesTableName", "AddNoPublisherHandler", "func(*message.Message)"} {
-		if !strings.Contains(docs["watermill"], want) {
-			t.Errorf("watermill add-on must document %q", want)
+	for _, want := range []string{
+		"DefaultPostgreSQLSchema",
+		"PostgreSQLQueueSchema",
+		"outbox_messages",
+		"outbox_offsets",
+		"GenerateMessagesTableName",
+		"GenerateMessagesOffsetsTableName",
+		"GeneratePayloadType",
+		"BYTEA",
+		`PRIMARY KEY ("transaction_id", "offset")`,
+		`PRIMARY KEY ("transaction_id", "offset", "created_at")`,
+		"BeforeSubscribingQueries",
+		"pg_partman",
+		"BuildAAD",
+		"ErrKeyDestroyed",
+		"components/forwarder",
+		"BlockPublishUntilSubscriberAck",
+		"AddNoPublisherHandler",
+		"func(*message.Message)",
+		"cmd/worker",
+	} {
+		if !strings.Contains(wm, want) {
+			t.Errorf("eventsalsa-watermill must document %q", want)
 		}
+	}
+	// Verify router middleware order: PoisonQueueWithFilter -> Retry -> Recoverer -> Decrypt.
+	poisonIdx := strings.Index(wm, "PoisonQueueWithFilter")
+	retryIdx := strings.Index(wm, "middleware.Retry")
+	recoverIdx := strings.Index(wm, "middleware.Recoverer")
+	decryptIdx := strings.Index(wm, "`SkipDestroyed` / `Decrypt`")
+	if poisonIdx < 0 || retryIdx <= poisonIdx || recoverIdx <= retryIdx || decryptIdx <= recoverIdx {
+		t.Errorf("eventsalsa-watermill must order router middlewares PoisonQueueWithFilter -> Retry -> Recoverer -> Decrypt (got %d, %d, %d, %d)", poisonIdx, retryIdx, recoverIdx, decryptIdx)
+	}
+	if !strings.Contains(docs["eventsalsa-boundaries"], "cmd/worker") {
+		t.Error("eventsalsa-boundaries must document cmd/worker entrypoint requirement")
+	}
+	if !strings.Contains(docs["eventsalsa-oracle"], "PoisonQueueWithFilter") ||
+		!strings.Contains(docs["eventsalsa-oracle"], "outbox_messages") ||
+		!strings.Contains(docs["eventsalsa-oracle"], "outbox_offsets") ||
+		!strings.Contains(docs["eventsalsa-oracle"], `PRIMARY KEY ("transaction_id", "offset", "created_at")`) ||
+		!strings.Contains(docs["eventsalsa-oracle"], "cmd/worker") {
+		t.Error("eventsalsa-oracle must enforce blocking worker cmd/, DLQ encryption order, and outbox schema/optional partitioning checks")
 	}
 	for _, want := range []string{"contracts/protos", "protoregistry", "PACKAGE_SAME_GO_PACKAGE"} {
 		if !strings.Contains(docs["proto-buf"], want) {

@@ -40,8 +40,6 @@ const (
 	AddonProtoBuf Addon = "proto-buf"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
-	// AddonWatermill adds outbox-free Reactor relays, SQL outboxes, shared Router, and causation rules.
-	AddonWatermill Addon = "watermill"
 )
 
 const (
@@ -72,7 +70,7 @@ type AddonPack struct {
 type Pack string
 
 const (
-	// PackRecommended enables the opinionated CI, Protobuf contracts, and Watermill messaging add-on bundle.
+	// PackRecommended enables the opinionated CI and Protobuf contracts add-on bundle.
 	PackRecommended Pack = "recommended"
 )
 
@@ -115,7 +113,6 @@ func AllAddons() []Addon {
 		AddonPRWorkflows,
 		AddonProtoBuf,
 		AddonStorming,
-		AddonWatermill,
 	}
 }
 
@@ -124,11 +121,10 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackRecommended,
-			Description: "Opinionated CI, Protobuf contracts, and Watermill messaging add-ons",
+			Description: "Opinionated CI and Protobuf contracts add-ons",
 			Addons: []Addon{
 				AddonGitHubCI,
 				AddonProtoBuf,
-				AddonWatermill,
 			},
 		},
 	}

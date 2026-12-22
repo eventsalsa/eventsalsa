@@ -18,8 +18,8 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 Running `eventsalsa init` adds a small, version-controlled baseline alongside three pure-Go checks:
 
 - **Shared rules (`AGENTS.md`):** Layout-neutral Clean Architecture, bounded-context isolation, and CQRS invariants fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
-- **10 core skills (`.agents/skills/`):** Focused guidance your coding agent loads on demand for tactical DDD, CQRS, package boundaries, Event-Sourced and State-Based persistence, `.choreo` specs, test tracing, encryption, multi-stage workflows, and independent verification.
-- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `pr-workflows`, `github-ci`, `proto-buf`, `watermill`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
+- **11 core skills (`.agents/skills/`):** Focused guidance your coding agent loads on demand for tactical DDD, CQRS, package boundaries, Event-Sourced and State-Based persistence, Watermill relays/outboxes/workers, `.choreo` specs, test tracing, encryption, multi-stage workflows, and independent verification.
+- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
 All modern tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.) pick up the baseline automatically. Pass `-targets claude` when you also want Claude Code compatibility symlinks (`CLAUDE.md` and `.claude/skills/`).
@@ -35,13 +35,13 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 Then initialize your repository:
 
 ```bash
-# 1. Universal baseline: AGENTS.md + 10 core skills in .agents/skills/
+# 1. Universal baseline: AGENTS.md + 11 core skills in .agents/skills/
 eventsalsa init
 
 # 2. Also add Claude Code symlinks (CLAUDE.md and .claude/skills/)
 eventsalsa init -targets claude
 
-# 3. Add the recommended bundle (github-ci, proto-buf, watermill)
+# 3. Add the recommended bundle (github-ci, proto-buf)
 eventsalsa init -packs recommended
 
 # 4. Layer individual add-ons (for example Event Storming + PR choreography diffs)
@@ -69,6 +69,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .agents/skills/eventsalsa-spec-workflow/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-state-based/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-tactical/SKILL.md
+[dry-run] created   .agents/skills/eventsalsa-watermill/SKILL.md
 [dry-run] created   AGENTS.md
 [dry-run] created   .claude/skills/eventsalsa-boundaries
 [dry-run] created   .claude/skills/eventsalsa-choreo
@@ -80,6 +81,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .claude/skills/eventsalsa-spec-workflow
 [dry-run] created   .claude/skills/eventsalsa-state-based
 [dry-run] created   .claude/skills/eventsalsa-tactical
+[dry-run] created   .claude/skills/eventsalsa-watermill
 [dry-run] created   CLAUDE.md
 ```
 
@@ -117,27 +119,28 @@ When you pair AI Kit with [Choreography](../choreo/), humans and coding agents w
 
 Every table below matches `eventsalsa list` and the files embedded in `kit/assets/`.
 
-### Baseline rule and 10 core skills (always installed)
+### Baseline rule and 11 core skills (always installed)
 
 | Artifact | Focus |
 | :--- | :--- |
 | `rules/eventsalsa.md` (`AGENTS.md`) | Layout-neutral invariants: Dependency Rule (pure `<ctx>/domain` + tiny optional Shared Kernel, adapters inward, cross-context contracts via ACLs), Composition Root (`bootstrap`), test-only `choreo`, CQRS write/read split, single-command/single-aggregate atomicity, middleware order, explicit transactions, deterministic `//go:generate` (manual one-off SQL migrations), and baseline gates |
 | `eventsalsa-tactical` | Tactical DDD building blocks, functional `Decider[S, E]`, exported domain sentinels, pure policies, `spectest` 1:1 traceability to `domain.md`, and Event-Sourced vs. State-Based selection |
 | `eventsalsa-cqrs` | `command.Bus` vs. `query.Bus`, concrete type matching, middleware ordering, `command.Reject`/`IsRejected`, `cqrs.WithObservability` causation restoration, versioned `*/public` contracts, and Outbound/Inbound ACLs |
-| `eventsalsa-boundaries` | Layout-neutral `.go-arch-lint.yml` (`version: 3`), canonical `<ctx>/infra/` subpackages (`persistence/`, `cqrs/`, `projections/`, `reactors/`, `subscribers/`, `messaging/`, `gateways/`, optional shared `crypto/`), and anti-stacking cohesion (`Package != Single File`) |
-| `eventsalsa-event-sourcing` | [Store](../store/), [Snapshot](../snapshot/), [CQRS Persistence](../cqrs/persistence/), [Consumer](../consumer/), and `testcontainers-go`: `global_position` partitioning, manual `migrate-gen`, `eventmap-gen`, `ApplyBatch`, explicit `InTx`/`InReadTx`/`DBTX`, inline and async projections, `Reactor`/`TxReactor`, DLQs, PgBouncer/pools, and flat `integration_test/` suites |
-| `eventsalsa-state-based` | Pure State-Based PostgreSQL CQRS: `persistence.StateRepository[S]`, `persistence.FromStateRepository`, `persistence.NewAdapter` + `pgx.BeginFunc`, `WHERE version = $N` OCC, explicit read-only tx, PgBouncer/pool sizing, and `testcontainers-go` |
+| `eventsalsa-boundaries` | Layout-neutral `.go-arch-lint.yml` (`version: 3`), canonical `<ctx>/infra/` subpackages (`persistence/`, `cqrs/`, `projections/`, `reactors/`, `subscribers/`, `messaging/`, `gateways/`, optional shared `crypto/`), `cmd/worker` / unified `cmd/server` entrypoints, and anti-stacking cohesion (`Package != Single File`) |
+| `eventsalsa-event-sourcing` | [Store](../store/), [Snapshot](../snapshot/), [CQRS Persistence](../cqrs/persistence/), [Consumer](../consumer/), and `testcontainers-go`: `global_position` partitioning, manual `migrate-gen`, `eventmap-gen`, `ApplyBatch`, explicit `InTx`/`InReadTx`/`DBTX`, inline and async projections, `Reactor`/`TxReactor` command outboxing, `cmd/` daemon entrypoints, DLQs, PgBouncer/pools, and flat `integration_test/` suites |
+| `eventsalsa-state-based` | Pure State-Based PostgreSQL CQRS: `persistence.StateRepository[S]`, `persistence.FromStateRepository`, `persistence.NewAdapter` + `pgx.BeginFunc`, `WHERE version = $N` OCC, `BYTEA` `outbox_messages` / `outbox_offsets`, `cmd/` worker entrypoints, explicit read-only tx, PgBouncer/pool sizing, and `testcontainers-go` |
+| `eventsalsa-watermill` | Cross-context contracts, unified `eventsalsa.dev/cqrs/messaging` metadata + `BuildAAD`, unpartitioned `BYTEA` `outbox_messages` / `outbox_offsets` default (`FOR UPDATE` replica safety, opt-in partitioning reminder), `TxReactor` command outboxes, `entity`/`bucket` envelope encryption + DLQ middleware order, causation propagation, and runnable `cmd/` worker entrypoints |
 | `eventsalsa-choreo` | `.choreo` grammar (context-scoped `actor`/`external` with forward `dispatches`), `specs/` bundle layout (`<ctx>/<ctx>.choreo`, `domain.md`, optional `infra.md`, `scenarios/`, `journeys/`), `choreo` CLI (`fmt`/`lint`/`verify`/`diff`/`check`), and `eventsalsa check-specs`/`check-events` |
 | `eventsalsa-choreo-trace` | Test-only standalone `eventsalsa.dev/choreo/trace` instrumentation for Event-Sourced and State-Based flows, projections (`WrapInlineProjection`, `RecordProjectionUpdate`), reactors, relays, ACLs, external calls, and `CHOREO_TRACE_OUT` export |
-| `eventsalsa-encryption` | [Encryption](../encryption/): `@encrypt(erasable\|rotatable [, by: <field>])`, `eventmap-gen -custom` (`FieldCodec`, `SessionCache`), encrypted snapshots, crypto-shredding (`DestroyKeys` vs. `DeleteKeys`), State-Based sealing, and HMAC blind indexes |
+| `eventsalsa-encryption` | [Encryption](../encryption/): `@encrypt(erasable\|rotatable [, by: <field>])`, `eventmap-gen -custom` (`FieldCodec`, `SessionCache`), encrypted snapshots, crypto-shredding (`DestroyKeys`, `IsDestroyed` vs. `DeleteKeys`), outbox/State-Based sealing, and HMAC blind indexes |
 | `eventsalsa-spec-workflow` | Architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations: Gate-1 spec freeze (zero open decisions), cohesive Builder stage, and isolated clean-room Oracle verification |
-| `eventsalsa-oracle` | Independent verification: symbolic gates, Spec Closure → `spectest` traceability, blind acceptance probes, semantic fidelity & cohesion audits, and whole-system `infra.md` drift audits |
+| `eventsalsa-oracle` | Independent verification: symbolic gates, Spec Closure → `spectest` traceability, blind acceptance probes, semantic fidelity & cohesion audits, blocking worker/outbox-encryption/partitioning checks, and whole-system `infra.md` drift audits |
 
 ### Curated pack (`-packs`)
 
 | Pack ID | Included Add-Ons | Purpose |
 | :--- | :--- | :--- |
-| `recommended` | `github-ci`, `proto-buf`, `watermill` | Opinionated CI, Protobuf contracts, and Watermill messaging bundle layered on top of the baseline |
+| `recommended` | `github-ci`, `proto-buf` | Opinionated CI and Protobuf contracts bundle layered on top of the baseline |
 
 ### Opt-in add-ons (`-addons`)
 
@@ -150,7 +153,6 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `pr-workflows` | `eventsalsa-pr-workflows` | Fit `choreo diff`, `choreo check`, and visual choreography previews into standard pull request descriptions without tracking generated artifacts |
 | `proto-buf` | `eventsalsa-proto-buf` | Protobuf public contracts with `*pb.Msg` pointer discipline (`copylocks`), `timestamppb` guards, `protojson`, `buf lint`/`breaking`, and `gosec -exclude-generated` |
 | `storming` | `eventsalsa-storming` | Interactive Event Storming workshops writing session-scoped `.choreo` specs and `domain.md` files under `event_storming/YYYY-MM-DD-<topic-slug>/` (also fetchable raw at `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`) |
-| `watermill` | `eventsalsa-watermill` | Cross-context contracts, Event-Sourced `consumer.Reactor` relays vs. State-Based SQL outboxes, broker-routed intra-context policies, DLQs, and causation propagation |
 
 ---
 
@@ -236,7 +238,7 @@ eventsalsa sync
 eventsalsa sync -packs recommended
 
 # Switch from a pack to explicit add-ons
-eventsalsa sync -packs none -addons proto-buf,watermill
+eventsalsa sync -packs none -addons proto-buf,github-ci
 
 # Remove all optional add-ons cleanly
 eventsalsa sync -addons none
