@@ -251,7 +251,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNo
 	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
 
 	unmatchedBase, unmatchedHead := collectUnmatchedNodeIDs(allIDs, baseByID, headByID)
-	baseToHead, headToBase := matchContractVersionLineage(unmatchedBase, unmatchedHead)
+	baseToHead, headToBase := matchContractVersionLineage(unmatchedBase, unmatchedHead, baseByID, headByID)
 
 	var sum Summary
 	tracker := newContractDiffTracker(baseNodes, headNodes)
@@ -298,12 +298,16 @@ func collectUnmatchedNodeIDs(
 }
 
 // matchContractVersionLineage pairs remaining unmatched base and head node IDs whose ancestor
-// path differs solely by contract version suffixes (".v<digits>" -> ".v*"), refusing ambiguous
-// duplicates where a lineage key does not map 1:1.
-func matchContractVersionLineage(unmatchedBase, unmatchedHead []string) (baseToHead, headToBase map[string]string) {
+// path differs solely by contract version suffixes (".v<digits>" -> ".v*"), and optionally
+// trailing version labels ("v<digits>" -> "v*") in IntegrationEvent boundary Names, refusing
+// ambiguous duplicates where a lineage key does not map 1:1.
+func matchContractVersionLineage(
+	unmatchedBase, unmatchedHead []string,
+	baseByID, headByID map[string]choreo.Node,
+) (baseToHead, headToBase map[string]string) {
 	baseByLineage := make(map[string][]string)
 	for _, id := range unmatchedBase {
-		if key, ok := contractVersionLineageKey(id); ok {
+		if key, ok := contractVersionLineageKey(id, baseByID); ok {
 			baseByLineage[key] = append(baseByLineage[key], id)
 		}
 	}
@@ -312,7 +316,7 @@ func matchContractVersionLineage(unmatchedBase, unmatchedHead []string) (baseToH
 	}
 	headByLineage := make(map[string][]string)
 	for _, id := range unmatchedHead {
-		if key, ok := contractVersionLineageKey(id); ok {
+		if key, ok := contractVersionLineageKey(id, headByID); ok {
 			headByLineage[key] = append(headByLineage[key], id)
 		}
 	}
@@ -332,9 +336,10 @@ func matchContractVersionLineage(unmatchedBase, unmatchedHead []string) (baseToH
 }
 
 // contractVersionLineageKey normalizes contract version suffixes (".v<digits>" -> ".v*")
-// strictly inside ancestor segments of a canonical node ID. The trailing own segment is
+// strictly inside ancestor segments of a canonical node ID, and trailing version labels
+// ("v<digits>" -> "v*") on IntegrationEvent boundary names. The trailing own segment is
 // never normalized so evolved contract boundary nodes remain removed/added.
-func contractVersionLineageKey(id string) (string, bool) {
+func contractVersionLineageKey(id string, nodes map[string]choreo.Node) (string, bool) {
 	slashIdx := strings.LastIndexByte(id, '/')
 	if slashIdx <= 0 {
 		return "", false
@@ -342,7 +347,8 @@ func contractVersionLineageKey(id string) (string, bool) {
 	ancestors := strings.Split(id[:slashIdx], "/")
 	changed := false
 	for i, seg := range ancestors {
-		if norm, ok := normalizeAncestorContractSegment(seg); ok {
+		ancPath := strings.Join(ancestors[:i+1], "/")
+		if norm, ok := normalizeAncestorContractSegment(seg, ancPath, nodes); ok {
 			ancestors[i] = norm
 			changed = true
 		}
@@ -353,7 +359,7 @@ func contractVersionLineageKey(id string) (string, bool) {
 	return strings.Join(ancestors, "/") + id[slashIdx:], true
 }
 
-func normalizeAncestorContractSegment(seg string) (string, bool) {
+func normalizeAncestorContractSegment(seg, ancPath string, nodes map[string]choreo.Node) (string, bool) {
 	body, suffix, hasSuffix := strings.Cut(seg, "#")
 	fields := strings.Split(body, ":")
 	if len(fields) != 5 {
@@ -364,11 +370,47 @@ func normalizeAncestorContractSegment(seg string) (string, bool) {
 		return seg, false
 	}
 	fields[4] = normTarget
+	if allowNameVersionNorm(fields, ancPath, nodes) {
+		if normName, nameOK := normalizeContractNameVersion(fields[2]); nameOK {
+			fields[2] = normName
+		}
+	}
 	rebuilt := strings.Join(fields, ":")
 	if hasSuffix {
 		return rebuilt + "#" + suffix, true
 	}
 	return rebuilt, true
+}
+
+func allowNameVersionNorm(fields []string, ancPath string, nodes map[string]choreo.Node) bool {
+	if fields[1] != string(choreo.KindBoundary) {
+		return false
+	}
+	if ancNode, ok := nodes[ancPath]; ok {
+		return ancNode.Kind == choreo.KindBoundary && ancNode.BoundaryRole == choreo.BoundaryIntegrationEvent
+	}
+	return true
+}
+
+// normalizeContractNameVersion normalizes a trailing version token ("v<digits>") in an
+// escaped boundary name field when it stands alone or immediately follows "%20", " ", or ".".
+func normalizeContractNameVersion(name string) (string, bool) {
+	if name == "" {
+		return name, false
+	}
+	idx := strings.LastIndexByte(name, 'v')
+	if idx < 0 || !isASCIIDigits(name[idx+1:]) {
+		return name, false
+	}
+	if idx > 0 {
+		prefix := name[:idx]
+		if !strings.HasSuffix(prefix, "%20") &&
+			!strings.HasSuffix(prefix, " ") &&
+			!strings.HasSuffix(prefix, ".") {
+			return name, false
+		}
+	}
+	return name[:idx+1] + "*", true
 }
 
 func normalizeContractVersion(target string) (string, bool) {
