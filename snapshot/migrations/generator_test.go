@@ -61,6 +61,17 @@ func TestGeneratePostgres_Default(t *testing.T) {
 	if strings.Contains(sql, "CREATE INDEX") {
 		t.Errorf("expected no secondary index in generated DDL, got:\n%s", sql)
 	}
+	assertNoSemicolonInSQLComments(t, sql)
+}
+
+func assertNoSemicolonInSQLComments(t *testing.T, sql string) {
+	t.Helper()
+	for i, line := range strings.Split(sql, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "--") && strings.Contains(trimmed, ";") {
+			t.Errorf("SQL comment line %d must not contain semicolon: %q", i+1, line)
+		}
+	}
 }
 
 func TestGeneratePostgres_CustomTable(t *testing.T) {
@@ -117,4 +128,5 @@ func TestEmbeddedFS(t *testing.T) {
 	if strings.Contains(sql, "CREATE INDEX") {
 		t.Errorf("embedded migration should not contain 'CREATE INDEX', got:\n%s", sql)
 	}
+	assertNoSemicolonInSQLComments(t, sql)
 }
