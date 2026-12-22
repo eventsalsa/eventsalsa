@@ -2,6 +2,13 @@
 
 > **Monorepo Cutover (`v0.1.0`+):** After `v0.0.6`, `encryption` moved from `github.com/eventsalsa/encryption` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/encryption` (with `kek/awskms` and `kek/gcpkms` tagged starting at `v0.0.1`). Historical entries below are preserved from the original repository.
 
+## [0.5.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.4.0...encryption/v0.5.0) (2026-12-22)
+
+
+### Features
+
+* **encryption:** add stateless Seal and Open envelope helpers ([#296](https://github.com/eventsalsa/eventsalsa/issues/296)) ([f5d5122](https://github.com/eventsalsa/eventsalsa/commit/f5d512232b06ff7e60e36dacd295954ecf834670)), refs [#206](https://github.com/eventsalsa/eventsalsa/issues/206)
+
 ## [0.4.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.3.0...encryption/v0.4.0) (2026-12-21)
 
 
