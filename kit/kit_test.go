@@ -1269,4 +1269,27 @@ func TestSpecsBundleConventions(t *testing.T) {
 		!strings.Contains(wm, "unrecoverable `encryption.ErrKeyNotFound`") {
 		t.Error("eventsalsa-watermill must document durable poison sink with replay capability and unrecoverable ErrKeyNotFound retry classification for #331")
 	}
+
+	// #334: Incremental Phase B builder checkpoints in eventsalsa-spec-workflow.
+	specWorkflow := docs["eventsalsa-spec-workflow"]
+	for _, want := range []string{
+		"Incremental Checkpoints",
+		"Contracts + Domain + `spectest`",
+		"Persistence + Migrations + Codegen",
+		"CQRS + Messaging + Delivery + `bootstrap` + Integration Tests + `choreo verify/diff`",
+		"while context is fresh",
+		"accumulating errors",
+		"eventsalsa check-events",
+		"choreo verify",
+		"Gate 2",
+	} {
+		if !strings.Contains(specWorkflow, want) {
+			t.Errorf("eventsalsa-spec-workflow must document %q for #334", want)
+		}
+	}
+	for _, anecdote := range []string{"clinic-queue", "library-loans", "treasury-ledger", "Iteration 9", "Wave 1", "Wave 2", "190", "233"} {
+		if strings.Contains(specWorkflow, anecdote) {
+			t.Errorf("eventsalsa-spec-workflow must not include benchmark anecdote or turn count %q", anecdote)
+		}
+	}
 }
