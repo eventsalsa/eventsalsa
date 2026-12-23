@@ -9,7 +9,7 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 
 ## 1. Write/Read Separation & Concrete Type Matching
 
-- **Commands mutate (`command.Bus` -> `error`):** Execute at most one command intent per delivery or inbound ACL request, committing at most one aggregate mutation per transaction.
+- **Commands mutate (`command.Bus` -> `error`):** Execute at most one command intent per delivery or inbound ACL request, committing at most one aggregate mutation per transaction. Mutating a second aggregate's own table or stream directly via SQL, sibling repository helpers, or transaction hooks/callbacks (`AfterSave`, etc.) bypasses that aggregate's `Decider`, OCC, and choreography tracing—distinguish this from DB uniqueness/reservation tables and same-transaction inline read models.
 - **Queries read (`query.Bus` -> `query.Execute[R]`):** Serve presentation, API, and reporting reads solely via `query.Bus`. Never invoke `query.Execute` or rely on async/presentation read models for write invariants; enforce genuine set-based or cross-aggregate constraints inside the write transaction via DB constraints, reservation tables, or same-transaction inline lookup tables.
 - **Exact type matching:** Register and dispatch matching concrete Go types (`T` vs. `*T`) across both buses—never mix value registration with pointer dispatch or vice versa.
 - **Explicit read transactions:** Open read transactions explicitly inside query handlers; never store transactions in `context.Context`.
