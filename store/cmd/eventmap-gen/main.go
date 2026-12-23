@@ -70,6 +70,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		packageName  = fs.String("package", "generated", "Package name for generated code")
 		modulePath   = fs.String("module", "", "Go module path for import generation (auto-detected if empty)")
 		customFields = fs.String("custom", "", "Comma-separated custom-encoded fields (Event.Field or Event.vN.Field)")
+		upcasts      = fs.String("upcast", "", "Comma-separated upcast declarations (Event or Event.vM->vN)")
 	)
 
 	if err := fs.Parse(args); err != nil {
@@ -88,6 +89,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	customSpecs, err := eventmap.ParseCustomFieldSpecs(*customFields)
+	if err != nil {
+		return err
+	}
+
+	upcastSpecs, err := eventmap.ParseUpcastSpecs(*upcasts)
 	if err != nil {
 		return err
 	}
@@ -121,6 +127,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		PackageName:  *packageName,
 		ModulePath:   detectedModulePath,
 		CustomFields: customSpecs,
+		Upcasts:      upcastSpecs,
 	}
 
 	// Create generator
