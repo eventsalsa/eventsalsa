@@ -173,6 +173,24 @@ func (s *Server) toolDefinitions() []Tool {
 			ResourceURI: s.viewerResourceURI(),
 		},
 	}
+	if s.supportsAntigravityUI() {
+		entrypoints := make([]map[string]string, 0, 2)
+		if s.antigravityAuxPane {
+			entrypoints = append(entrypoints, map[string]string{
+				"type":  antigravityEntryAuxPane,
+				"title": antigravityViewerTabTitle,
+			})
+		}
+		if s.antigravityGlobal {
+			entrypoints = append(entrypoints, map[string]string{
+				"type":  antigravityEntryGlobal,
+				"title": antigravityViewerTabTitle,
+			})
+		}
+		renderUI[antigravityUIExtensionID] = map[string]any{
+			"entrypoints": entrypoints,
+		}
+	}
 
 	return []Tool{
 		{
@@ -346,6 +364,9 @@ func (s *Server) handleRender(rawArgs json.RawMessage) (ToolCallResult, *Respons
 	if err != nil {
 		return ToolCallResult{}, &ResponseError{Code: errInvalidParams, Message: fmt.Sprintf("invalid choreo_render arguments: %v", err)}
 	}
+	if s.isEmptyAntigravityLaunch(&args) {
+		return s.handleLatestRender(), nil
+	}
 	files, err := s.resolveInputFiles(args.Files, args.Path)
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
@@ -425,7 +446,7 @@ func (s *Server) buildRenderResponse(
 		return ToolCallResult{Content: content, StructuredContent: res}, nil
 	}
 
-	uri, name, stored := s.renders.Put(htmlBytes, res.Title)
+	uri, name, stored := s.renders.putWithResult(htmlBytes, res.Title, &res)
 	if stored {
 		sz := int64(len(htmlBytes))
 		content = append(content, ContentItem{
@@ -450,6 +471,47 @@ func (s *Server) buildRenderResponse(
 		Content:           content,
 		StructuredContent: res,
 	}, nil
+}
+
+func (s *Server) isEmptyAntigravityLaunch(args *renderArgs) bool {
+	if !s.supportsAntigravityUI() {
+		return false
+	}
+	return len(args.Files) == 0 &&
+		strings.TrimSpace(args.Path) == "" &&
+		strings.TrimSpace(args.OutputPath) == "" &&
+		!args.InlineHTML
+}
+
+func (s *Server) handleLatestRender() ToolCallResult {
+	res, uri, name, ok := s.renders.latest()
+	if !ok {
+		return ToolCallResult{
+			Content: []ContentItem{{
+				Type: "text",
+				Text: "No choreography map has been rendered yet. Ask the agent to call choreo_render with a .choreo spec path or inline files.",
+			}},
+		}
+	}
+	text := fmt.Sprintf(
+		"Showing latest rendered choreography map (%d context(s), %d flow(s), %d node(s), %d edge(s), %d contract(s), %d bytes HTML).",
+		res.Summary.Contexts, res.Summary.Flows, res.Summary.Nodes, res.Summary.Edges, res.Summary.Contracts, res.Bytes,
+	)
+	content := []ContentItem{{Type: "text", Text: text}}
+	if uri != "" && name != "" {
+		sz := int64(res.Bytes)
+		content = append(content, ContentItem{
+			Type:     "resource_link",
+			URI:      uri,
+			Name:     name,
+			MIMEType: "text/html",
+			Size:     &sz,
+		})
+	}
+	return ToolCallResult{
+		Content:           content,
+		StructuredContent: res,
+	}
 }
 
 func (s *Server) resolveInputFiles(inline []InlineFile, rawPath string) ([]InlineFile, error) {

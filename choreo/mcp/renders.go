@@ -22,6 +22,8 @@ type storedRender struct {
 // RenderStore retains a bounded set of recently rendered HTML artifacts for resources/read.
 type RenderStore struct {
 	byURI      map[string]*storedRender
+	latestURI  string
+	latestRes  *renderResult
 	order      []string
 	totalBytes int
 	mu         sync.Mutex
@@ -37,6 +39,10 @@ func NewRenderStore() *RenderStore {
 // Put stores html under a deterministic URI derived from its content and title, returning (uri, name, stored).
 // Artifacts exceeding maxStoredRenderBytes are skipped rather than evicting all smaller renders.
 func (s *RenderStore) Put(html []byte, title string) (uri, name string, stored bool) {
+	return s.putWithResult(html, title, nil)
+}
+
+func (s *RenderStore) putWithResult(html []byte, title string, res *renderResult) (uri, name string, stored bool) {
 	h := sha256.New()
 	_, _ = h.Write(html)
 	_, _ = h.Write([]byte{0})
@@ -50,6 +56,12 @@ func (s *RenderStore) Put(html []byte, title string) (uri, name string, stored b
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if res != nil {
+		copiedRes := *res
+		s.latestRes = &copiedRes
+		s.latestURI = uri
+	}
 
 	if _, exists := s.byURI[uri]; exists {
 		return uri, name, true
@@ -75,6 +87,22 @@ func (s *RenderStore) Put(html []byte, title string) (uri, name string, stored b
 	s.order = append(s.order, uri)
 	s.totalBytes += len(copied)
 	return uri, name, true
+}
+
+func (s *RenderStore) latest() (res renderResult, uri, name string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.latestRes == nil {
+		return renderResult{}, "", "", false
+	}
+	entryName := ""
+	if s.latestURI != "" {
+		if entry, exists := s.byURI[s.latestURI]; exists {
+			entryName = entry.name
+		}
+	}
+	return *s.latestRes, s.latestURI, entryName, true
 }
 
 // Get returns a copy of the stored HTML artifact for uri, if still retained.
