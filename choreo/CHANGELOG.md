@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.22](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.21...choreo/v0.0.22) (2026-12-23)
+
+
+### Bug Fixes
+
+* **choreo/viewer:** show policy when guard on hover and inspector panel ([#322](https://github.com/eventsalsa/eventsalsa/issues/322)) ([dd0f28c](https://github.com/eventsalsa/eventsalsa/commit/dd0f28cc921cf15b5995eca09ae3fc21cc221acf))
+
 ## [0.0.21](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.20...choreo/v0.0.21) (2026-12-23)
 
 
