@@ -461,8 +461,24 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 			a.reportMissingOrCrossBC("command", bc, &d, a.idx.allCmds[d.Name])
 		}
 	}
+	type policyRuleKey struct {
+		target string
+		when   string
+	}
+	seenEvents := make(map[policyRuleKey]bool, len(pol.EventRules))
 	for i := range pol.EventRules {
 		er := &pol.EventRules[i]
+		rk := policyRuleKey{target: er.Event.Name, when: er.When}
+		if seenEvents[rk] {
+			if er.When == "" {
+				a.addDiag("CHOREO002", spec.SeverityError, er.Event.Span,
+					"duplicate unguarded 'on %s' rule in policy %q", er.Event.Name, pol.Name)
+			} else {
+				a.addDiag("CHOREO002", spec.SeverityError, er.WhenSpan,
+					"duplicate 'on %s when %q' rule in policy %q", er.Event.Name, er.When, pol.Name)
+			}
+		}
+		seenEvents[rk] = true
 		if len(a.idx.events[bc][er.Event.Name]) == 0 {
 			a.reportMissingOrCrossBC("event", bc, &er.Event, a.idx.allEvents[er.Event.Name])
 		}
@@ -473,8 +489,20 @@ func (a *analyzer) checkPolicyRefs(bc string, pol *spec.PolicyDecl) {
 			}
 		}
 	}
+	seenContracts := make(map[policyRuleKey]bool, len(pol.ContractRules))
 	for i := range pol.ContractRules {
 		cr := &pol.ContractRules[i]
+		rk := policyRuleKey{target: cr.Contract.ID, when: cr.When}
+		if seenContracts[rk] {
+			if cr.When == "" {
+				a.addDiag("CHOREO002", spec.SeverityError, cr.Contract.Span,
+					"duplicate unguarded 'on contract %s' rule in policy %q", cr.Contract.ID, pol.Name)
+			} else {
+				a.addDiag("CHOREO002", spec.SeverityError, cr.WhenSpan,
+					"duplicate 'on contract %s when %q' rule in policy %q", cr.Contract.ID, cr.When, pol.Name)
+			}
+		}
+		seenContracts[rk] = true
 		if a.idx.contracts[cr.Contract.ID] == nil {
 			a.addDiag("CHOREO003", spec.SeverityError, cr.Contract.Span,
 				"unknown contract %q in policy %q", cr.Contract.ID, pol.Name)
@@ -826,11 +854,12 @@ func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]stri
 	for _, d := range pol.Dispatches {
 		adj[pk] = append(adj[pk], "cmd:"+bc+"."+d.Name)
 	}
-	// Key causal edges per (policy, event/contract) rule so independent subscriptions
-	// handled by the same policy do not introduce false cycles across unrelated flows.
+	// Key causal edges per (policy, event/contract, rule index) so independent
+	// subscriptions (including multiple 'on ... when' rules) handled by the same
+	// policy do not introduce false cycles across unrelated flows.
 	for i := range pol.EventRules {
 		er := &pol.EventRules[i]
-		rk := fmt.Sprintf("pol:%s.%s#ev:%s", bc, pol.Name, er.Event.Name)
+		rk := fmt.Sprintf("pol:%s.%s#ev:%s#%d", bc, pol.Name, er.Event.Name, i)
 		spanOf[rk] = pol.NameSpan
 		ek := "ev:" + bc + "." + er.Event.Name
 		if _, exists := spanOf[ek]; !exists {
@@ -843,7 +872,7 @@ func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]stri
 	}
 	for i := range pol.ContractRules {
 		cr := &pol.ContractRules[i]
-		rk := fmt.Sprintf("pol:%s.%s#ct:%s", bc, pol.Name, cr.Contract.ID)
+		rk := fmt.Sprintf("pol:%s.%s#ct:%s#%d", bc, pol.Name, cr.Contract.ID, i)
 		spanOf[rk] = pol.NameSpan
 		ck := "ct:" + cr.Contract.ID
 		adj[ck] = append(adj[ck], rk)

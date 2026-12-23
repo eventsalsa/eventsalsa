@@ -1148,6 +1148,23 @@ func (p *parser) parsePolicyStatement(pol *PolicyDecl) {
 	}
 }
 
+func (p *parser) parsePolicyWhenClause() (string, Span, bool) {
+	if p.peek().kind != tokIdent || p.peek().lexeme != "when" {
+		return "", Span{}, true
+	}
+	whenTok := p.advance()
+	strTok, ok := p.expectString("policy guard condition")
+	if !ok {
+		return "", Span{}, false
+	}
+	guard := strings.TrimSpace(strTok.literal)
+	if guard == "" {
+		p.errorAt(strTok.span, "policy 'when' condition must not be empty")
+		return "", Span{}, false
+	}
+	return guard, Span{File: p.file, Start: whenTok.span.Start, End: strTok.span.End}, true
+}
+
 func (p *parser) parsePolicyEventRule(startPos Position) (PolicyEventRule, bool) {
 	evTok, ok := p.expectIdent("event name")
 	if !ok {
@@ -1157,6 +1174,13 @@ func (p *parser) parsePolicyEventRule(startPos Position) (PolicyEventRule, bool)
 	rule := PolicyEventRule{
 		Event: IdentRef{Name: evTok.lexeme, Span: evTok.span},
 	}
+	when, whenSpan, ok := p.parsePolicyWhenClause()
+	if !ok {
+		p.syncInBlock()
+		return PolicyEventRule{}, false
+	}
+	rule.When = when
+	rule.WhenSpan = whenSpan
 	span, ok := p.parsePolicyRuleStatements(
 		"event subscription rule",
 		&rule.Dispatches,
@@ -1191,6 +1215,13 @@ func (p *parser) parsePolicyContractRule(startPos Position) (PolicyContractRule,
 			rule.ViaACL = aclTok.literal
 		}
 	}
+	when, whenSpan, ok := p.parsePolicyWhenClause()
+	if !ok {
+		p.syncInBlock()
+		return PolicyContractRule{}, false
+	}
+	rule.When = when
+	rule.WhenSpan = whenSpan
 	span, ok := p.parsePolicyRuleStatements(
 		"contract subscription rule",
 		&rule.Dispatches,

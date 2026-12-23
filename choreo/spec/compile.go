@@ -578,7 +578,7 @@ func (c *compiler) expandEvent(
 	policyEvents := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
 	for i := range policyEvents {
 		pr := &policyEvents[i]
-		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.Dispatches, pr.rule.Calls, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.When, pr.rule.Dispatches, pr.rule.Calls, targets, depth)
 	}
 }
 
@@ -645,18 +645,23 @@ func (c *compiler) expandTriggers(
 		if !ok {
 			continue
 		}
-		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, pol.Dispatches, pol.Calls, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, "", pol.Dispatches, pol.Calls, targets, depth)
 	}
 }
 
 func (c *compiler) expandPolicyNode(
 	traceID, flowKey, parentID, bc string,
 	pol *PolicyDecl,
+	when string,
 	dispatches []IdentRef,
 	calls []CallRule,
 	targets map[string]bool,
 	depth int,
 ) {
+	var metadata map[string]any
+	if when != "" {
+		metadata = map[string]any{"when": when}
+	}
 	polID := c.nextStepID()
 	c.raw = append(c.raw, choreo.RawNode{
 		ID:       polID,
@@ -667,8 +672,8 @@ func (c *compiler) expandPolicyNode(
 		Kind:     choreo.KindPolicy,
 		Name:     pol.Name,
 		Outcome:  choreo.OutcomeSucceeded,
+		Metadata: metadata,
 	})
-	calls, dispatches = c.selectPolicyActions(bc, calls, dispatches, targets)
 	for i := range calls {
 		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
 	}
@@ -693,22 +698,42 @@ func (c *compiler) selectReactions(bc string, rxs []*ReactionDecl, targets map[s
 	return rxs
 }
 
+func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(*T) bool) []T {
+	hasGuarded := false
+	matched := make([]bool, len(rules))
+	matchCount := 0
+	for i := range rules {
+		if guardOf(&rules[i]) == "" {
+			continue
+		}
+		hasGuarded = true
+		if matches(&rules[i]) {
+			matched[i] = true
+			matchCount++
+		}
+	}
+	if !hasGuarded || matchCount == 0 {
+		return rules
+	}
+	out := make([]T, 0, len(rules)-1)
+	for i := range rules {
+		if guardOf(&rules[i]) == "" || matched[i] {
+			out = append(out, rules[i])
+		}
+	}
+	return out
+}
+
 func (c *compiler) selectPolicyEvents(bc string, prs []policyEventRuleRef, targets map[string]bool) []policyEventRuleRef {
 	if len(prs) <= 1 || len(targets) == 0 {
 		return prs
 	}
-	var matched []policyEventRuleRef
-	for i := range prs {
-		pr := &prs[i]
-		if c.callsReachTarget(pr.rule.Calls, targets) ||
-			c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), 0) {
-			matched = append(matched, *pr)
-		}
-	}
-	if len(matched) > 0 {
-		return matched
-	}
-	return prs
+	return filterGuardedRules(prs, func(pr *policyEventRuleRef) string {
+		return pr.rule.When
+	}, func(pr *policyEventRuleRef) bool {
+		return c.callsReachTarget(pr.rule.Calls, targets) ||
+			c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), 0)
+	})
 }
 
 func (c *compiler) selectPublishes(pubs []PublishRule, targets map[string]bool) []PublishRule {
@@ -747,45 +772,12 @@ func (c *compiler) selectSubscribers(subs []subscriberRef, targets map[string]bo
 	if len(subs) <= 1 || len(targets) == 0 {
 		return subs
 	}
-	var matched []subscriberRef
-	for i := range subs {
-		sub := &subs[i]
-		if c.callsReachTarget(sub.rule.Calls, targets) ||
-			c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), 0) {
-			matched = append(matched, *sub)
-		}
-	}
-	if len(matched) > 0 {
-		return matched
-	}
-	return subs
-}
-
-func (c *compiler) selectPolicyActions(
-	bc string,
-	calls []CallRule,
-	dispatches []IdentRef,
-	targets map[string]bool,
-) ([]CallRule, []IdentRef) {
-	if len(targets) == 0 || (len(calls)+len(dispatches)) <= 1 {
-		return calls, dispatches
-	}
-	var mCalls []CallRule
-	for i := range calls {
-		if targets["external:"+calls[i].External.Name] {
-			mCalls = append(mCalls, calls[i])
-		}
-	}
-	var mDispatches []IdentRef
-	for _, disp := range dispatches {
-		if c.dispatchesReachTarget(bc, []IdentRef{disp}, targets, make(map[string]bool), 0) {
-			mDispatches = append(mDispatches, disp)
-		}
-	}
-	if len(mCalls) > 0 || len(mDispatches) > 0 {
-		return mCalls, mDispatches
-	}
-	return calls, dispatches
+	return filterGuardedRules(subs, func(sub *subscriberRef) string {
+		return sub.rule.When
+	}, func(sub *subscriberRef) bool {
+		return c.callsReachTarget(sub.rule.Calls, targets) ||
+			c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), 0)
+	})
 }
 
 func (c *compiler) expandPublish(
@@ -855,7 +847,7 @@ func (c *compiler) expandPublish(
 			Outcome:      choreo.OutcomeSucceeded,
 		})
 
-		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.Dispatches, sub.rule.Calls, targets, depth)
+		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls, targets, depth)
 	}
 }
 

@@ -615,7 +615,11 @@ func (w *formatter) formatPolicy(pol *PolicyDecl) {
 }
 
 func (w *formatter) formatPolicyEventRule(rule *PolicyEventRule) {
-	w.line("    on " + rule.Event.Name + " {")
+	header := "    on " + rule.Event.Name
+	if rule.When != "" {
+		header += " when " + strconv.Quote(rule.When)
+	}
+	w.line(header + " {")
 	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Calls, rule.Span.End)
 }
 
@@ -623,6 +627,9 @@ func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
 	header := "    on contract " + rule.Contract.ID
 	if rule.ViaACL != "" {
 		header += " via " + strconv.Quote(rule.ViaACL)
+	}
+	if rule.When != "" {
+		header += " when " + strconv.Quote(rule.When)
 	}
 	w.line(header + " {")
 	w.formatPolicyRuleBody(rule.Dispatches, rule.DispatchesSpan, rule.Calls, rule.Span.End)

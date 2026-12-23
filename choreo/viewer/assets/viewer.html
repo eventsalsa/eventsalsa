@@ -1723,6 +1723,10 @@
     return "";
   }
 
+  function getWhenGuard(n) {
+    return n && n.metadata && typeof n.metadata.when === "string" ? n.metadata.when : "";
+  }
+
   function getEdgeLabel(fromNode, toNode) {
     if (!fromNode || !toNode) return "";
     const fromRole = getBoundaryRole(fromNode);
@@ -1732,7 +1736,10 @@
     if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
     if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
     if (fromNode.kind === "policy" && toNode.kind === "projection") return "updates";
-    if (fromNode.kind === "event" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "event" && toNode.kind === "policy") {
+      const guard = getWhenGuard(toNode);
+      return guard ? "triggers\n[" + guard + "]" : "triggers";
+    }
     if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
     if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
       return toRole === "outbound-acl" ? "translates" : "publishes";
@@ -1745,7 +1752,10 @@
     if (fromNode.kind === "policy" && toNode.kind === "external") return "calls";
     if (fromNode.kind === "external" && toNode.kind === "boundary") return "delivers";
     if (fromNode.kind === "external" && toNode.kind === "command") return "dispatches";
-    if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
+    if (fromNode.kind === "boundary" && toNode.kind === "policy") {
+      const guard = getWhenGuard(toNode);
+      return guard ? "triggers\n[" + guard + "]" : "triggers";
+    }
     if (fromNode.kind === "boundary" && toNode.kind === "command") {
       return fromRole === "inbound-acl" ? "dispatches" : "invokes";
     }
@@ -2737,6 +2747,7 @@
           "line-color": theme.edgeColor,
           "width": 2.1,
           "label": "data(label)",
+          "text-wrap": "wrap",
           "font-family": STICKY_FONT,
           "font-size": "12px",
           "font-weight": "bold",

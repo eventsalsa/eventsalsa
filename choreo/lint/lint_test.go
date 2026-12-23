@@ -1195,3 +1195,146 @@ context treasury {
 		}
 	})
 }
+
+func TestAnalyze_PolicyWhenGuards(t *testing.T) {
+	t.Parallel()
+
+	t.Run("distinct_when_guards_allowed_and_no_false_cycle", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"loans.choreo": `
+context loans {
+  actor Clerk
+  event LoanReturned v1
+  event CopyRestocked v1
+  event CopyQuarantined v1
+  contract loans.integration.loan_returned.v1
+
+  command ReturnLoan { emits LoanReturned }
+  actor Clerk { dispatches ReturnLoan }
+  command RestockCopy { emits CopyRestocked }
+  command QuarantineCopy { emits CopyQuarantined }
+
+  on LoanReturned {
+    publishes loans.integration.loan_returned.v1
+  }
+
+  policy ReturnPolicy {
+    on LoanReturned when "intact" {
+      dispatches RestockCopy
+    }
+    on LoanReturned when "damaged" {
+      dispatches QuarantineCopy
+    }
+    on contract loans.integration.loan_returned.v1 when "intact" {
+      dispatches RestockCopy
+    }
+    on contract loans.integration.loan_returned.v1 when "damaged" {
+      dispatches QuarantineCopy
+    }
+  }
+}
+`,
+		})
+		if diags := lint.Analyze(ws, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected clean lint for distinct when guards, got %+v", diags)
+		}
+	})
+
+	t.Run("duplicate_event_when_reports_CHOREO002", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"dup.choreo": `
+context loans {
+  actor Clerk
+  event LoanReturned v1
+  event CopyRestocked v1
+  command ReturnLoan { emits LoanReturned }
+  actor Clerk { dispatches ReturnLoan }
+  command RestockCopy { emits CopyRestocked }
+
+  policy ReturnPolicy {
+    on LoanReturned when "damaged" {
+      dispatches RestockCopy
+    }
+    on LoanReturned when "damaged" {
+      dispatches RestockCopy
+    }
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		if !hasCode(diags, "CHOREO002") {
+			t.Fatalf("expected CHOREO002 for duplicate (event, when), got %+v", diags)
+		}
+	})
+
+	t.Run("duplicate_unguarded_event_and_contract_rules_report_CHOREO002", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"dup.choreo": `
+context loans {
+  actor Clerk
+  event LoanReturned v1
+  event CopyRestocked v1
+  contract loans.integration.loan_returned.v1
+  command ReturnLoan { emits LoanReturned }
+  actor Clerk { dispatches ReturnLoan }
+  command RestockCopy { emits CopyRestocked }
+
+  on LoanReturned {
+    publishes loans.integration.loan_returned.v1
+  }
+
+  policy ReturnPolicy {
+    on LoanReturned { dispatches RestockCopy }
+    on LoanReturned { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 { dispatches RestockCopy }
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		count := 0
+		for _, d := range diags {
+			if d.Code == "CHOREO002" {
+				count++
+			}
+		}
+		if count != 2 {
+			t.Fatalf("expected 2 CHOREO002 diagnostics (event + contract), got %d: %+v", count, diags)
+		}
+	})
+
+	t.Run("duplicate_contract_when_reports_CHOREO002", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"dup.choreo": `
+context loans {
+  actor Clerk
+  event LoanReturned v1
+  event CopyRestocked v1
+  contract loans.integration.loan_returned.v1
+  command ReturnLoan { emits LoanReturned }
+  actor Clerk { dispatches ReturnLoan }
+  command RestockCopy { emits CopyRestocked }
+
+  on LoanReturned {
+    publishes loans.integration.loan_returned.v1
+  }
+
+  policy ReturnPolicy {
+    on contract loans.integration.loan_returned.v1 when "overdue" { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 when "overdue" { dispatches RestockCopy }
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		if !hasCode(diags, "CHOREO002") {
+			t.Fatalf("expected CHOREO002 for duplicate (contract, when), got %+v", diags)
+		}
+	})
+}

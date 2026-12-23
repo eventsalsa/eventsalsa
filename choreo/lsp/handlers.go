@@ -739,7 +739,7 @@ func defaultKeywordCompletions() []CompletionItem {
 		"by", "from", "calls", "frozen", "deprecated", "upcasts", "snapshot", "every",
 		"partition", "table", "delivery", "inline", "async",
 		"operation", "name", "rejects", "emits", "projects", "publishes",
-		"triggers", "dispatches", "via", "reaches", "succeeded", "noop", "rejected", "fields",
+		"triggers", "dispatches", "via", "when", "reaches", "succeeded", "noop", "rejected", "fields",
 	}
 	items := make([]CompletionItem, len(keywords))
 	for i, kw := range keywords {

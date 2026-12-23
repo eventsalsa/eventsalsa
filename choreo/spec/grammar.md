@@ -146,15 +146,24 @@ policy TimeoutPolicy {
 }
 
 policy PaymentPolicy {
-  on contract payments.integration.payment_captured.v1 via "PaymentCaptured Inbound ACL" {
+  on contract payments.integration.payment_captured.v1 via "PaymentCaptured Inbound ACL" when "amount matches invoice" {
     dispatches ConfirmOrder
   }
-  on OrderPlaced {
+  on OrderPlaced when "requires capture" {
     calls Stripe via "Stripe Charge ACL"
     dispatches ConfirmOrder
   }
+  on OrderPlaced when "vip review" {
+    calls FraudAPI via "Fraud Check ACL"
+  }
 }
 ```
+- **Unguarded rules (`on <Event>` / `on contract <ID> [via "<ACL>"]`)** represent unconditional fan-out and are always included in compiled scenario snapshots.
+- **Guarded rules (`on <Event> [when "<condition>"]` / `on contract <ID> [via "<ACL>"] [when "<condition>"]`)** declare a non-empty declarative guard label (not an executable expression; whitespace is trimmed and empty/missing strings fail with `CHOREO001`). `when` is a contextual keyword only in policy rule headers.
+- Guards are **independent and may overlap**: if multiple guarded rules match a scenario's downstream targets, all matching guarded rules expand alongside all unguarded rules. If zero guarded rules match any target, all guarded and unguarded rules are retained as fallback.
+- **Atomic rule actions:** every `calls` and `dispatches` statement inside a single `on` rule runs together under that rule's guard. To model conditional branches within one policy, declare separate `on <Event> when "..."` or `on contract <ID> [via "..."] when "..."` blocks.
+- **Duplicate rule keys (`CHOREO002`):** a single policy may not declare two event rules with the same `(eventName, when)` or two contract rules with the same `(contractID, when)` (including duplicate unguarded rules where `when` is empty). Distinct `when` guards for the same event or contract are valid.
+- Compiled policy nodes attach `metadata["when"] = "<condition>"` when guarded (omitted when unguarded). Structural spec-vs-trace diffs ignore `metadata`; non-structural spec-vs-spec diffs report guard additions, edits, and removals.
 
 ## Scenarios
 
@@ -184,7 +193,7 @@ Outcomes:
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
 | `CHOREO001` | error | Lexer or parser syntax error (including removed top-level `actor`/`external` and command `public`/`by`/`from`) |
-| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target within the same `(context, actor)` or `(context, external)`, scenario, aggregate, projection, command, event, policy, or contract) |
+| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target within the same `(context, actor)` or `(context, external)`, duplicate policy rule key `(event/contract, when)`, scenario, aggregate, projection, command, event, policy, or contract) |
 | `CHOREO003` | error | Unresolved reference (aggregate, event, command, contract, actor, external) |
 | `CHOREO004` | error | Boundary/coupling violation (e.g., scenario `by`/`from` mismatch or policy-only scenario root, direct `command { calls }`, or cross-context coupling) |
 | `CHOREO005` | error | Invalid event version or missing/invalid `upcasts` chain |
