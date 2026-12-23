@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.20](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.19...kit/v0.0.20) (2026-12-23)
+
+
+### Features
+
+* **kit:** document policy when guards in eventsalsa-choreo skill ([#316](https://github.com/eventsalsa/eventsalsa/issues/316)) ([a692615](https://github.com/eventsalsa/eventsalsa/commit/a6926155253a8ebc8930479d4fea633301b91364))
+
 ## [0.0.19](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.18...kit/v0.0.19) (2026-12-23)
 
 
