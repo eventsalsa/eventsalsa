@@ -1292,4 +1292,38 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("eventsalsa-spec-workflow must not include benchmark anecdote or turn count %q", anecdote)
 		}
 	}
+
+	// #332: State-based @encrypt skips eventmap-gen / EVENT006, and eventmap-gen targets Go 1.27 stdlib "uuid" (uuid.Nil()).
+	stateBased := docs["eventsalsa-state-based"]
+	for _, want := range []string{
+		"EVENT006",
+		"repository field layer",
+		"event_mapping.gen.go",
+		"eventsalsa.dev/store",
+	} {
+		if !strings.Contains(stateBased, want) {
+			t.Errorf("eventsalsa-state-based must document %q for #332", want)
+		}
+	}
+	for _, want := range []string{
+		"EVENT006",
+		"repository field layer",
+		"event_mapping.gen.go",
+		"Go 1.27 stdlib `\"uuid\"`",
+		"`uuid.Nil()`",
+		"`github.com/google/uuid`",
+		"post-processors",
+	} {
+		if !strings.Contains(enc, want) {
+			t.Errorf("eventsalsa-encryption must document %q for #332", want)
+		}
+	}
+	if !strings.Contains(choreoSkill, "skips pure state-based contexts without `eventmap-gen`") {
+		t.Error("eventsalsa-choreo must note that EVENT006 skips pure state-based contexts without eventmap-gen for #332")
+	}
+	for _, anecdote := range []string{"library-loans", "eventmapgenfix", "Iteration 9"} {
+		if strings.Contains(stateBased, anecdote) || strings.Contains(enc, anecdote) || strings.Contains(choreoSkill, anecdote) {
+			t.Errorf("skills must not include benchmark anecdote %q", anecdote)
+		}
+	}
 }
