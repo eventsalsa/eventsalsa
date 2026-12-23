@@ -1075,10 +1075,22 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Error("eventsalsa-event-sourcing must explain why two consumer daemons with different handler registries should not share <bc>.consumer_* tables")
 	}
 
-	// #275 item 6: Simple explanation of why conditional policy reactions need separate events in .choreo.
-	if !strings.Contains(docs["eventsalsa-choreo"], "has no `if` condition") ||
-		!strings.Contains(docs["eventsalsa-choreo"], "emit a separate event for that case") {
-		t.Error("eventsalsa-choreo must explain that policies have no if condition and conditional reactions need separate events")
+	// Declarative policy when guards vs. unconditional fan-out and distinct domain events.
+	choreoSkill := docs["eventsalsa-choreo"]
+	for _, want := range []string{
+		`on <Event> when "<condition>"`,
+		`on contract <ID> [via "<ACL>"] when "<condition>"`,
+		"declarative, human-readable guard labels",
+		"unconditional fan-out",
+		"atomic under that rule's guard",
+		"distinct domain events",
+	} {
+		if !strings.Contains(choreoSkill, want) {
+			t.Errorf("eventsalsa-choreo must document policy when guard guidance %q", want)
+		}
+	}
+	if strings.Contains(choreoSkill, "has no `if` condition") {
+		t.Error("eventsalsa-choreo must not claim policies lack conditional guards")
 	}
 
 	// #291 live-PG findings folded into eventsalsa-watermill.
