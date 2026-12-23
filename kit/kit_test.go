@@ -1351,4 +1351,47 @@ func TestSpecsBundleConventions(t *testing.T) {
 			}
 		}
 	}
+
+	// #336: go.mod tool pinning examples for buf/protoc-gen-go/eventmap-gen/migrate-gen and gosec G304/G306 note.
+	protoDoc := docs["proto-buf"]
+	for _, want := range []string{
+		"tool (",
+		"github.com/bufbuild/buf/cmd/buf",
+		"google.golang.org/protobuf/cmd/protoc-gen-go",
+		"//go:generate go tool buf generate",
+		"eventsalsa init",
+	} {
+		if !strings.Contains(protoDoc, want) {
+			t.Errorf("proto-buf add-on must document %q for #336", want)
+		}
+	}
+	esDoc := docs["eventsalsa-event-sourcing"]
+	for _, want := range []string{
+		"tool (",
+		"eventsalsa.dev/store/cmd/eventmap-gen",
+		"eventsalsa.dev/store/cmd/migrate-gen",
+		"go tool eventsalsa.dev/store/cmd/migrate-gen",
+		"//go:generate go tool eventmap-gen",
+	} {
+		if !strings.Contains(esDoc, want) {
+			t.Errorf("eventsalsa-event-sourcing must document %q for #336", want)
+		}
+	}
+	ciDoc := docs["github-ci"]
+	for _, want := range []string{
+		"// #nosec G304 --",
+		"// #nosec G306 --",
+		"eventsalsa init",
+		".github/workflows/ci.yml",
+		"buf",
+	} {
+		if !strings.Contains(ciDoc, want) {
+			t.Errorf("github-ci add-on must document %q for #336", want)
+		}
+	}
+	for _, anecdote := range []string{"treasury-ledger", "library-loans", "Iteration 9"} {
+		if strings.Contains(protoDoc, anecdote) || strings.Contains(esDoc, anecdote) || strings.Contains(ciDoc, anecdote) {
+			t.Errorf("skills must not include benchmark anecdote %q", anecdote)
+		}
+	}
 }
