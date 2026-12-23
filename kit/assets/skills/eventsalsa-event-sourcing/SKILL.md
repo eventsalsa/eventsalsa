@@ -17,6 +17,17 @@ Applies when persisting bounded-context state as append-only event streams using
 - **Directory-versioned events:** Place domain events under `events/v1`, `events/v2`, ... reusing canonical struct names. Keep committed `vN` structs immutable and introduce `v(N+1)` side-by-side.
 - **Self-contained domain events:** Include all module-owned attributes needed by projections and outbound contracts directly on domain events rather than patching missing fields from read models during publishing.
 - **Codegen anchor:** Commit `//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input <rel-path-to-domain-events> -output . -package <pkg>` in the persistence package (omit `-module` so `eventmap-gen` derives the import path from `go.mod`; pass one comma-separated `-custom Event.Field,Event.vN.Field` flag for custom/encrypted fields — see `eventsalsa-encryption` — and one comma-separated `-upcast Event,OtherEvent.v1->v2` flag to generate native compile-time-typed `Upcasters` chains), and regenerate via `go generate ./...`.
+- **Pinning codegen tools (`go.mod`):** For reproducible, offline-safe `go generate ./...` runs, pin `eventmap-gen` via Go 1.27 `tool` directives in `go.mod` and invoke it with `//go:generate go tool eventmap-gen -input <rel-path-to-domain-events> -output . -package <pkg>`:
+
+  ```go
+  tool (
+  	eventsalsa.dev/store/cmd/eventmap-gen
+  	// Optional: pin migrate-gen for offline manual scaffolding
+  	eventsalsa.dev/store/cmd/migrate-gen
+  )
+  ```
+
+  When `migrate-gen` is pinned, invoke it with its module-qualified path (`go tool eventsalsa.dev/store/cmd/migrate-gen`) so it cannot collide with other `eventsalsa.dev` modules exposing `cmd/migrate-gen`.
 - **Decoding & upcasting:** Pass `-upcast` whenever an event evolves across versions so `eventmap-gen` emits `Upcasters` + `Decoder` (`NewDecoder`, `Decode`, `DecodeWith`, `DecodeEventsWith`) for standard events—or `NewCodec[D](custom, upcasters)` when combined with `-custom`, automatically running custom field decryption before `v1 -> vN` upcasting. Decode historical versions via `Decoder` / `Codec[D]` (legacy `FromESEvent`/`FromESEvents`/`FromESEventAs` fail closed on customized or upcasted versions, and `ToESEvents` fails closed on customized events). Prefer decoding persisted events in projections through the generated `event_mapping.gen.go` / decoder / codec and switching on concrete Go types (`switch ev := decoded.(type)`) rather than raw `event.EventType` switches or ad-hoc `json.Unmarshal(event.Payload, ...)` wire structs, which drift on schema evolution and bypass field-level encryption codecs. Verify with `eventsalsa check-events -dir . -against main` (`-discovery eventmap-gen` for strict discovery, enforcing `EVENT001`–`EVENT006`).
 
 ## 3. Snapshots (`eventsalsa/snapshot`)
