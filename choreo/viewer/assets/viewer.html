@@ -918,7 +918,7 @@
 
     <div class="canvas-wrap">
       <div id="cy"></div>
-      <div class="hint">Scroll to zoom · Hover ACLs/contracts or click nodes to reveal captions · Drag BCs or ACLs along walls</div>
+      <div class="hint">Scroll to zoom · Hover ACLs/contracts/guarded policies or click nodes to reveal captions · Drag BCs or ACLs along walls</div>
     </div>
 
     <aside id="inspector" class="inspector">
@@ -1736,10 +1736,7 @@
     if (fromNode.kind === "command" && toNode.kind === "projection") return "persists";
     if (fromNode.kind === "event" && toNode.kind === "projection") return "projects";
     if (fromNode.kind === "policy" && toNode.kind === "projection") return "updates";
-    if (fromNode.kind === "event" && toNode.kind === "policy") {
-      const guard = getWhenGuard(toNode);
-      return guard ? "triggers\n[" + guard + "]" : "triggers";
-    }
+    if (fromNode.kind === "event" && toNode.kind === "policy") return "triggers";
     if (fromNode.kind === "policy" && toNode.kind === "command") return "dispatches";
     if ((fromNode.kind === "event" || fromNode.kind === "policy") && toNode.kind === "boundary") {
       return toRole === "outbound-acl" ? "translates" : "publishes";
@@ -1752,10 +1749,7 @@
     if (fromNode.kind === "policy" && toNode.kind === "external") return "calls";
     if (fromNode.kind === "external" && toNode.kind === "boundary") return "delivers";
     if (fromNode.kind === "external" && toNode.kind === "command") return "dispatches";
-    if (fromNode.kind === "boundary" && toNode.kind === "policy") {
-      const guard = getWhenGuard(toNode);
-      return guard ? "triggers\n[" + guard + "]" : "triggers";
-    }
+    if (fromNode.kind === "boundary" && toNode.kind === "policy") return "triggers";
     if (fromNode.kind === "boundary" && toNode.kind === "command") {
       return fromRole === "inbound-acl" ? "dispatches" : "invokes";
     }
@@ -2279,6 +2273,7 @@
       if (n.kind !== "external" && n.bc) activeBcs.add(n.bc);
       const aggName = (n.kind === "command" || n.kind === "event") ? (aggByNodeId.get(n.id) || "") : "";
       const inlineAggBadge = (!visibleKinds.aggregate && aggName) ? aggName : "";
+      const nodeWhen = n.kind === "policy" ? getWhenGuard(n) : "";
       const nodeActors = getActors(n);
       const nodeExternals = getExternals(n);
       const matches = !searchLower ||
@@ -2286,6 +2281,7 @@
         humanizeStickyTitle(n.name).toLowerCase().includes(searchLower) ||
         (n.bc || "").toLowerCase().includes(searchLower) ||
         aggName.toLowerCase().includes(searchLower) ||
+        nodeWhen.toLowerCase().includes(searchLower) ||
         getContract(n).toLowerCase().includes(searchLower) ||
         getExternalTarget(n).toLowerCase().includes(searchLower) ||
         nodeActors.some((a) => a.toLowerCase().includes(searchLower)) ||
@@ -2304,6 +2300,8 @@
           rawKind: n.kind,
           delivery: getProjectionDelivery(n),
           aggregate: aggName,
+          whenGuard: nodeWhen,
+          whenLabel: nodeWhen ? "when: " + nodeWhen : "",
           bc: n.bc,
           traceId: n.traceId,
           stickyIcon: stickyData.stickyIcon,
@@ -2738,6 +2736,27 @@
         }
       },
       {
+        selector: 'node[rawKind = "policy"][whenGuard != ""].hovered, node[rawKind = "policy"][whenGuard != ""].highlighted',
+        style: {
+          "label": "data(whenLabel)",
+          "text-wrap": "wrap",
+          "text-max-width": "220px",
+          "text-valign": "bottom",
+          "text-halign": "center",
+          "text-margin-x": 0,
+          "text-margin-y": 8,
+          "font-family": STICKY_FONT,
+          "font-size": "11px",
+          "font-weight": "bold",
+          "color": theme.edgeLabelColor,
+          "text-background-color": theme.edgeLabelBg,
+          "text-background-opacity": 0.94,
+          "text-background-padding": "4px",
+          "text-background-shape": "roundrectangle",
+          "z-index": 35
+        }
+      },
+      {
         selector: "edge",
         style: {
           "curve-style": "bezier",
@@ -2747,7 +2766,6 @@
           "line-color": theme.edgeColor,
           "width": 2.1,
           "label": "data(label)",
-          "text-wrap": "wrap",
           "font-family": STICKY_FONT,
           "font-size": "12px",
           "font-weight": "bold",
@@ -3540,6 +3558,10 @@
     if (d.aggregate && (d.rawKind === "command" || d.rawKind === "event")) {
       html += '<div class="k">Aggregate</div><div class="v"><span class="badge" style="' + badgeStyle("aggregate") + '">' + escapeHtml(d.aggregate) + '</span></div>';
     }
+    const nodeWhen = d.rawKind === "policy" ? getWhenGuard(raw) : "";
+    if (nodeWhen) {
+      html += '<div class="k">When</div><div class="v">' + escapeHtml(nodeWhen) + '</div>';
+    }
     if (d.visualKind === "actor" && raw.targetCommand) {
       html += '<div class="k">Initiates</div><div class="v">' + escapeHtml(raw.targetCommand) + '</div>';
     }
@@ -3562,6 +3584,7 @@
       html += '<div class="k">Rejections</div><div class="v is-error">' + escapeHtml(raw.rejectionErrors.join("; ")) + '</div>';
     }
     for (const [k, v] of Object.entries(raw.metadata || {})) {
+      if (k === "when" && nodeWhen) continue;
       html += '<div class="k">' + escapeHtml(k) + '</div><div class="v">' + escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v)) + '</div>';
     }
     html += '</div>';
