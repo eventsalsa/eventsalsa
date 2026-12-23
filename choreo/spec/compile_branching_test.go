@@ -41,17 +41,17 @@ context loans {
   }
 
   policy RestockPolicy {
-    on LoanReturned {
+    on LoanReturned when "copy is intact" {
       dispatches RestockCopy
     }
   }
   policy DamagePolicy {
-    on LoanReturned {
+    on LoanReturned when "copy is damaged" {
       dispatches QuarantineCopy
     }
   }
   policy NotifyPolicy {
-    on LoanReturned {
+    on LoanReturned when "notification requested" {
       calls AuditAPI via "Audit ACL"
       calls EmailAPI via "Email ACL"
     }
@@ -62,7 +62,7 @@ context archive {
   event ReturnArchived v1
   command ArchiveReturn { emits ReturnArchived }
   policy ArchivePolicy {
-    on contract loans.integration.loan_returned.v1 via "Archive Inbound ACL" {
+    on contract loans.integration.loan_returned.v1 via "Archive Inbound ACL" when "archiving enabled" {
       dispatches ArchiveReturn
     }
   }
@@ -72,7 +72,7 @@ context billing {
   event FeeAssessed v1
   command AssessFee { emits FeeAssessed }
   policy BillingPolicy {
-    on contract loans.integration.loan_returned.v1 via "Billing Inbound ACL" {
+    on contract loans.integration.loan_returned.v1 via "Billing Inbound ACL" when "fee applicable" {
       dispatches AssessFee
     }
   }
@@ -152,8 +152,8 @@ scenario "return-fallback" {
 	}
 
 	audit := flowNodes("return-audit-only")
-	if !audit["AuditAPI"] || audit["EmailAPI"] || audit["DamagePolicy"] {
-		t.Fatalf("return-audit-only failed to narrow policy calls: %+v", audit)
+	if !audit["AuditAPI"] || !audit["EmailAPI"] || audit["DamagePolicy"] || audit["RestockPolicy"] {
+		t.Fatalf("return-audit-only should keep matched guarded rule atomically and prune sibling guards: %+v", audit)
 	}
 
 	fallback := flowNodes("return-fallback")
@@ -285,16 +285,16 @@ context loans {
   policy TrigB { dispatches QuarantineCopy }
 
   policy MultiPolicyA {
-    on LoanReturned { dispatches RestockCopy }
+    on LoanReturned when "restock condition" { dispatches RestockCopy }
   }
   policy MultiPolicyB {
-    on LoanReturned { dispatches QuarantineCopy }
+    on LoanReturned when "damage condition" { dispatches QuarantineCopy }
   }
   policy MultiPolicyC {
-    on LoanReturned { dispatches LogNotice }
+    on LoanReturned when "notice condition" { dispatches LogNotice }
   }
   policy MixedActionPolicy {
-    on LoanReturned {
+    on LoanReturned when "audit requested" {
       calls AuditAPI via "Audit ACL"
       calls EmailAPI via "Email ACL"
       dispatches LogNotice
@@ -307,12 +307,12 @@ context archive {
   event ArchiveDone v1
   command DoArchive { emits ArchiveDone }
   policy SubA {
-    on contract loans.integration.a.v1 via "Sub A ACL" {
+    on contract loans.integration.a.v1 via "Sub A ACL" when "archive condition" {
       dispatches DoArchive
     }
   }
   policy SubB {
-    on contract loans.integration.a.v1 via "Sub B ACL" {
+    on contract loans.integration.a.v1 via "Sub B ACL" when "billing condition" {
       calls BillingAPI via "Billing Sub ACL"
     }
   }
@@ -412,13 +412,19 @@ scenario "unmatched-fallback-keeps-siblings" {
 	}
 
 	dispatchOnly := flowNodes("mixed-policy-dispatch-only")
-	if !dispatchOnly["NoticeLogged"] || dispatchOnly["AuditAPI"] || dispatchOnly["EmailAPI"] {
-		t.Fatalf("expected mixed policy to keep only matching dispatch, got: %+v", dispatchOnly)
+	if !dispatchOnly["MultiPolicyC"] || !dispatchOnly["MixedActionPolicy"] || !dispatchOnly["NoticeLogged"] || !dispatchOnly["AuditAPI"] || !dispatchOnly["EmailAPI"] {
+		t.Fatalf("expected matching guarded rules to expand atomically (all actions kept): %+v", dispatchOnly)
+	}
+	if dispatchOnly["MultiPolicyA"] || dispatchOnly["MultiPolicyB"] {
+		t.Fatalf("expected unmatched guarded siblings to be pruned: %+v", dispatchOnly)
 	}
 
 	callOnly := flowNodes("mixed-policy-call-only")
-	if !callOnly["AuditAPI"] || callOnly["EmailAPI"] || callOnly["NoticeLogged"] {
-		t.Fatalf("expected mixed policy to keep only matching call, got: %+v", callOnly)
+	if !callOnly["MixedActionPolicy"] || !callOnly["AuditAPI"] || !callOnly["EmailAPI"] || !callOnly["NoticeLogged"] {
+		t.Fatalf("expected matching guarded rule to expand atomically (all actions kept): %+v", callOnly)
+	}
+	if callOnly["MultiPolicyA"] || callOnly["MultiPolicyB"] || callOnly["MultiPolicyC"] {
+		t.Fatalf("expected unmatched guarded siblings to be pruned: %+v", callOnly)
 	}
 
 	fallback := flowNodes("unmatched-fallback-keeps-siblings")

@@ -294,6 +294,8 @@ type PolicyEventRule struct {
 	Dispatches     []IdentRef
 	Calls          []CallRule
 	Event          IdentRef
+	When           string
+	WhenSpan       Span
 	DispatchesSpan Span
 	CallsSpan      Span
 	Span           Span
@@ -304,7 +306,9 @@ type PolicyContractRule struct {
 	Dispatches     []IdentRef
 	Calls          []CallRule
 	ViaACL         string
+	When           string
 	Contract       ContractRef
+	WhenSpan       Span
 	DispatchesSpan Span
 	CallsSpan      Span
 	Span           Span
