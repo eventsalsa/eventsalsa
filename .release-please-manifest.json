@@ -1,5 +1,5 @@
 {
-  "store": "0.7.0",
+  "store": "0.8.0",
   "snapshot": "0.0.6",
   "encryption": "0.5.0",
   "encryption/kek/awskms": "0.0.1",
