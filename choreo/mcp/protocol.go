@@ -79,6 +79,7 @@ type InitializeResult struct {
 	ServerInfo      ServerInfo         `json:"serverInfo"`
 	Capabilities    ServerCapabilities `json:"capabilities"`
 	ProtocolVersion string             `json:"protocolVersion"`
+	Instructions    string             `json:"instructions,omitempty"`
 }
 
 // ToolAnnotations provides safety hints for MCP tools.

@@ -16,6 +16,7 @@ const (
 	serverName            = "eventsalsa-choreo"
 	latestProtocolVersion = "2025-11-25"
 	uiExtensionID         = "io.modelcontextprotocol/ui"
+	serverInstructions    = "Use choreo_render for in-host choreography visualization: it renders the interactive ui://choreo/viewer MCP App (distinct from standalone CLI browser HTML). Even when running choreo fmt/lint or eventsalsa check-specs in shell, prefer MCP choreo_render over CLI 'choreo render -output'. Pass 'path' when this server was started with -root <dir>; otherwise pass inline 'files: [{path, content}]'. Start the server with -root <workspace> to avoid pasting large .choreo files into tool arguments."
 )
 
 var supportedProtocolVersions = []string{
@@ -160,6 +161,7 @@ func (s *Server) handleInitialize(rawParams json.RawMessage) (InitializeResult, 
 	}
 	return InitializeResult{
 		ProtocolVersion: proto,
+		Instructions:    serverInstructions,
 		ServerInfo: ServerInfo{
 			Name:    serverName,
 			Version: ver,

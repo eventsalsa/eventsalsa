@@ -210,7 +210,7 @@ func (s *Server) toolDefinitions() []Tool {
 		{
 			Name:        "choreo_render",
 			Title:       "Render Choreography Map",
-			Description: "Validate and compile .choreo specifications into a choreography snapshot and interactive HTML Event Storming map.",
+			Description: "Validate and compile .choreo specifications into a choreography snapshot and interactive MCP App viewer (ui://choreo/viewer, distinct from standalone CLI browser HTML). Use this instead of CLI 'choreo render -output' for in-chat/in-host visualization, passing 'path' when -root is configured or inline 'files' when -root is unset.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"properties":           renderProps,

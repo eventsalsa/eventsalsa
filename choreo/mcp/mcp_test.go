@@ -180,6 +180,9 @@ func TestServer_LifecycleAndErrors(t *testing.T) {
 	if _, ok := initRes.Capabilities.Extensions[uiExtensionID]; !ok {
 		t.Fatalf("expected %s extension in capabilities: %+v", uiExtensionID, initRes.Capabilities.Extensions)
 	}
+	if !strings.Contains(initRes.Instructions, "choreo_render") || !strings.Contains(initRes.Instructions, "ui://choreo/viewer") || !strings.Contains(initRes.Instructions, "-root") {
+		t.Fatalf("expected MCP instructions mentioning choreo_render, ui://choreo/viewer, and -root, got %q", initRes.Instructions)
+	}
 
 	rawTools := mustMarshalJSON(t, resps[2].Result)
 	var listRes ListToolsResult
@@ -188,6 +191,13 @@ func TestServer_LifecycleAndErrors(t *testing.T) {
 	}
 	if len(listRes.Tools) != 4 {
 		t.Fatalf("got %d tools, want 4", len(listRes.Tools))
+	}
+	for _, tool := range listRes.Tools {
+		if tool.Name == "choreo_render" {
+			if !strings.Contains(tool.Description, "ui://choreo/viewer") || !strings.Contains(tool.Description, "choreo render -output") {
+				t.Fatalf("choreo_render description missing MCP App / CLI guidance: %q", tool.Description)
+			}
+		}
 	}
 	if resps[3].Error == nil || resps[3].Error.Code != errMethodNotFound {
 		t.Fatalf("expected method not found, got %+v", resps[3].Error)

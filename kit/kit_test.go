@@ -1152,4 +1152,20 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["eventsalsa-choreo-trace"], "trace.WithPolicy") || !strings.Contains(docs["eventsalsa-choreo-trace"], "trace.WrapTxReactor") {
 		t.Error("eventsalsa-choreo-trace must document WrapTxReactor and trace.WithPolicy on ForMessageMetadata")
 	}
+
+	// #311 PR 1: Enforce MCP choreo_render over CLI fallback in storming and choreo skills.
+	var stormingDoc string
+	for _, a := range addonPacks {
+		if a.ID == kit.AddonStorming {
+			stormingDoc = a.Content
+		}
+	}
+	for _, want := range []string{"ui://choreo/viewer", "always call MCP `choreo_render`", "inline `files: [{path, content}]`", "offline file export"} {
+		if !strings.Contains(stormingDoc, want) {
+			t.Errorf("storming add-on must document %q for #311", want)
+		}
+	}
+	if !strings.Contains(docs["eventsalsa-choreo"], "ui://choreo/viewer") || !strings.Contains(docs["eventsalsa-choreo"], "prefer MCP `choreo_render`") {
+		t.Error("eventsalsa-choreo must note preferring MCP choreo_render (ui://choreo/viewer) over CLI choreo render")
+	}
 }
