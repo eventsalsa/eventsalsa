@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.19](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.18...kit/v0.0.19) (2026-12-23)
+
+
+### Bug Fixes
+
+* **choreo,kit:** prefer MCP choreo_render over CLI and publish server instructions ([#313](https://github.com/eventsalsa/eventsalsa/issues/313)) ([63ba8b1](https://github.com/eventsalsa/eventsalsa/commit/63ba8b1e3c1f9c774daa1a7bb676c7543a74d454)), refs [#311](https://github.com/eventsalsa/eventsalsa/issues/311)
+* **kit:** document eventmap-gen -upcast and trace.WithPolicy ([#310](https://github.com/eventsalsa/eventsalsa/issues/310)) ([87922f2](https://github.com/eventsalsa/eventsalsa/commit/87922f20361ff8c4aaa94c482c7faa777f74fa39))
+
 ## [0.0.18](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.17...kit/v0.0.18) (2026-12-22)
 
 

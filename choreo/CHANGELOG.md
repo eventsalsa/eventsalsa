@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.20](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.19...choreo/v0.0.20) (2026-12-23)
+
+
+### Features
+
+* **choreo/mcp:** negotiate Antigravity aux_pane and global MCP App entrypoints ([#314](https://github.com/eventsalsa/eventsalsa/issues/314)) ([49f1044](https://github.com/eventsalsa/eventsalsa/commit/49f1044eb888d1fec525c0439141152f4442a312)), refs [#311](https://github.com/eventsalsa/eventsalsa/issues/311)
+
+
+### Bug Fixes
+
+* **choreo,kit:** prefer MCP choreo_render over CLI and publish server instructions ([#313](https://github.com/eventsalsa/eventsalsa/issues/313)) ([63ba8b1](https://github.com/eventsalsa/eventsalsa/commit/63ba8b1e3c1f9c774daa1a7bb676c7543a74d454)), refs [#311](https://github.com/eventsalsa/eventsalsa/issues/311)
+
 ## [0.0.19](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.18...choreo/v0.0.19) (2026-12-22)
 
 
