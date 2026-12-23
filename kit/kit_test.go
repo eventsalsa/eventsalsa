@@ -1228,4 +1228,28 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["eventsalsa-oracle"], "touched files in the diff") {
 		t.Error("eventsalsa-oracle must instruct auditing touched files in the diff against eventsalsa-refactoring")
 	}
+
+	// #331: Redacted/PII-free projection codecs, write-vs-erasure serialization, and durable poison for ErrKeyNotFound.
+	for _, want := range []string{
+		"redacted/PII-free codec",
+		"unrelated read-model rebuilds",
+		"SELECT ... FOR UPDATE",
+		"concurrent writes and follow-ups",
+		"unrecoverable key misses",
+		"durable storage with replay capability",
+		"in-memory channels",
+	} {
+		if !strings.Contains(enc, want) {
+			t.Errorf("eventsalsa-encryption must document %q for #331", want)
+		}
+	}
+	for _, anecdote := range []string{"clinic-queue", "RecordConsultation", "EraseConsultationPatient", "Iteration 9"} {
+		if strings.Contains(enc, anecdote) || strings.Contains(wm, anecdote) {
+			t.Errorf("encryption/watermill skills must not include benchmark anecdote %q", anecdote)
+		}
+	}
+	if !strings.Contains(wm, "durable `eventsalsa.poison` sink with replay capability") ||
+		!strings.Contains(wm, "unrecoverable `encryption.ErrKeyNotFound`") {
+		t.Error("eventsalsa-watermill must document durable poison sink with replay capability and unrecoverable ErrKeyNotFound retry classification for #331")
+	}
 }
