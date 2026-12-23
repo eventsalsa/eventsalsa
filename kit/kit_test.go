@@ -1101,6 +1101,23 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Error("eventsalsa-watermill must document msg.Copy() before decrypt mutation and per-handler middleware alongside forwarder")
 	}
 
+	// #328: Forwarder scoping for global router middleware, context cancellation retry exemption, and metadata-only DLQ payloads.
+	for _, want := range []string{
+		"router.AddMiddleware",
+		"forwarder.Forwarder",
+		"silently dropping",
+		"own `Router`",
+		"context.Canceled",
+		"context.DeadlineExceeded",
+		"failure.IsPermanent",
+		"command.IsRejected",
+		"metadata-only",
+	} {
+		if !strings.Contains(wm, want) {
+			t.Errorf("eventsalsa-watermill must document %q for #328", want)
+		}
+	}
+
 	// #281: Document direct single InTx/LoadTx/AppendTx for lifecycle handlers over generic hook wrappers.
 	for _, name := range []string{"eventsalsa-encryption", "eventsalsa-event-sourcing"} {
 		if !strings.Contains(docs[name], "InTx") || !strings.Contains(docs[name], "LoadTx") || !strings.Contains(docs[name], "AppendTx") || strings.Contains(docs[name], "ShouldSave") {
