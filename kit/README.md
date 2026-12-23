@@ -65,7 +65,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 ## Quick Start
 
 ```bash
-# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 11 baseline skills)
+# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 12 baseline skills)
 eventsalsa init
 
 # Optionally add Claude Code compatibility symlinks (CLAUDE.md -> AGENTS.md, .claude/skills/* -> ../../.agents/skills/*)
@@ -95,7 +95,7 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Baseline & Recommended Pack (`-packs` / `-addons`)
 
-Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. Always installed alongside `AGENTS.md`, **11 focused baseline skills** under `.agents/skills/` cover tactical DDD (`eventsalsa-tactical`), CQRS pipelines (`eventsalsa-cqrs`), `.go-arch-lint.yml` + anti-stacking file cohesion (`eventsalsa-boundaries`), Event-Sourced persistence/consumers/`testcontainers-go` (`eventsalsa-event-sourcing`), State-Based PostgreSQL CQRS/`testcontainers-go` (`eventsalsa-state-based`), Watermill relays/outboxes/encryption/workers (`eventsalsa-watermill`), `.choreo` specs & `specs/` hygiene (`eventsalsa-choreo`), test-only `choreo/trace` wiring (`eventsalsa-choreo-trace`), envelope encryption (`eventsalsa-encryption`), Gate-1 spec workflow (`eventsalsa-spec-workflow`), and clean-room Oracle verification (`eventsalsa-oracle`). Optional ecosystem integrations live in **7 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
+Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. Always installed alongside `AGENTS.md`, **12 focused baseline skills** under `.agents/skills/` cover tactical DDD (`eventsalsa-tactical`), CQRS pipelines (`eventsalsa-cqrs`), `.go-arch-lint.yml` + anti-stacking file cohesion (`eventsalsa-boundaries`), cohesive refactoring & subpackage placement (`eventsalsa-refactoring`), Event-Sourced persistence/consumers/`testcontainers-go` (`eventsalsa-event-sourcing`), State-Based PostgreSQL CQRS/`testcontainers-go` (`eventsalsa-state-based`), Watermill relays/outboxes/encryption/workers (`eventsalsa-watermill`), `.choreo` specs & `specs/` hygiene (`eventsalsa-choreo`), test-only `choreo/trace` wiring (`eventsalsa-choreo-trace`), envelope encryption (`eventsalsa-encryption`), Gate-1 spec workflow (`eventsalsa-spec-workflow`), and clean-room Oracle verification (`eventsalsa-oracle`). Optional ecosystem integrations live in **7 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
 
 - **Curated Pack (`-packs recommended`, 2):** `github-ci`, `proto-buf`
 - **Individual Add-Ons (`-addons`, 7):**
@@ -107,7 +107,7 @@ $ eventsalsa list
 Baseline: AGENTS.md, .agents/skills/ (always installed)
 Targets:  claude (optional compatibility symlinks)
 Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
-Skills (11):
+Skills (12):
   - eventsalsa-boundaries    .go-arch-lint.yml (v3) dependency boundaries across any layout and generic file cohesion rules preventing taxonomy-based stacking inside Go packages.
   - eventsalsa-choreo        .choreo specification grammar, context-scoped specs/ bundle layout (<ctx>/<ctx>.choreo, domain.md, optional infra.md, scenarios, journeys), choreo CLI (fmt/lint/verify/diff/check), and eventsalsa check-specs/check-events gates.
   - eventsalsa-choreo-trace  Test-only eventsalsa.dev/choreo/trace instrumentation for Event-Sourced and State-Based flows, projections (WrapInlineProjection and RecordProjectionUpdate), reactors, relays, ACLs, external calls, and CHOREO_TRACE_OUT export.
@@ -115,6 +115,7 @@ Skills (11):
   - eventsalsa-encryption    Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, stateless encryption in transit (SealedPayload, envelope.Seal/Open), eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
   - eventsalsa-event-sourcing Event-Sourced persistence with eventsalsa/store, migrate-gen, eventmap-gen, snapshot, cqrspostgres (InTx/InReadTx, inline projections, batch EventCodec), async consumer (Projector/Reactor, DLQs), PgBouncer/pools, and testcontainers-go.
   - eventsalsa-oracle        Run independent verification passes (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, clean-room semantic fidelity, and whole-system infra.md drift audits) isolated from implementation builders.
+  - eventsalsa-refactoring   Refactor stacked or bloated Go files and misplaced <ctx>/infra/ subpackages into cohesive single-concept files and canonical subpackages on touched code.
   - eventsalsa-spec-workflow Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
   - eventsalsa-state-based   State-Based PostgreSQL CQRS with persistence.StateRepository[S], persistence.NewAdapter + pgx.BeginFunc, WHERE version = $N OCC, explicit read-only tx, PgBouncer/pool sizing, and testcontainers-go.
   - eventsalsa-tactical      Tactical DDD concepts (Bounded Context, Aggregate, Command, Event, Policy, Read Model, Contract, ACL, External), functional Decider[S, E], exported sentinels, spectest, and Event-Sourced vs. State-Based selection.

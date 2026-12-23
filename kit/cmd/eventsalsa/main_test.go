@@ -25,7 +25,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}
 	if !strings.Contains(listOut.String(), "claude") ||
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
-		!strings.Contains(listOut.String(), "Skills (11):") ||
+		!strings.Contains(listOut.String(), "Skills (12):") ||
 		!strings.Contains(listOut.String(), "eventsalsa-tactical") ||
 		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
 		!strings.Contains(listOut.String(), "eventsalsa-boundaries") ||
@@ -37,6 +37,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "eventsalsa-encryption") ||
 		!strings.Contains(listOut.String(), "eventsalsa-spec-workflow") ||
 		!strings.Contains(listOut.String(), "eventsalsa-oracle") ||
+		!strings.Contains(listOut.String(), "eventsalsa-refactoring") ||
 		!strings.Contains(listOut.String(), "recommended") ||
 		!strings.Contains(listOut.String(), "Add-ons (7, opt-in via -addons):") ||
 		!strings.Contains(listOut.String(), "github-ci") ||
@@ -173,7 +174,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}, &packInitOut); err != nil {
 		t.Fatalf("eventsalsa init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-github-ci", "eventsalsa-proto-buf", "eventsalsa-watermill", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-refactoring", "eventsalsa-github-ci", "eventsalsa-proto-buf", "eventsalsa-watermill", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from baseline + -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}
