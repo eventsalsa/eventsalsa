@@ -436,6 +436,50 @@ context billing {
 	}
 }
 
+func TestCLI_CheckHelpAndDiffFlagHints(t *testing.T) {
+	t.Parallel()
+
+	var helpOut bytes.Buffer
+	if err := run([]string{"check", "-h"}, &helpOut); err != nil {
+		t.Fatalf("check -h: %v", err)
+	}
+	gotHelp := helpOut.String()
+	for _, want := range []string{
+		"Usage: choreo check -diff <diff.json> [-spec <path>] [flags]",
+		"choreo diff -base <base> -head <head> -json-out diff.json",
+		"choreo check -diff diff.json",
+	} {
+		if !strings.Contains(gotHelp, want) {
+			t.Fatalf("check -h missing %q in:\n%s", want, gotHelp)
+		}
+	}
+
+	for _, args := range [][]string{
+		{"check", "-base", "base.json"},
+		{"check", "--base=base.json"},
+		{"check", "-head", "head.json"},
+	} {
+		var out bytes.Buffer
+		err := run(args, &out)
+		if err == nil {
+			t.Fatalf("expected error for %v", args)
+		}
+		if !strings.Contains(err.Error(), "choreo diff -base <base> -head <head> -json-out diff.json") ||
+			!strings.Contains(err.Error(), "choreo check -diff diff.json") {
+			t.Fatalf("run(%v) error missing two-step hint: %v", args, err)
+		}
+	}
+
+	var otherOut bytes.Buffer
+	otherErr := run([]string{"check", "-baseline", "base.json"}, &otherOut)
+	if otherErr == nil {
+		t.Fatal("expected error for unknown -baseline flag")
+	}
+	if strings.Contains(otherErr.Error(), "hint:") {
+		t.Fatalf("unexpected diff hint for unrelated flag -baseline: %v", otherErr)
+	}
+}
+
 func TestCLI_LSPInitializeShutdownExit(t *testing.T) {
 	t.Parallel()
 

@@ -1321,6 +1321,10 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(choreoSkill, "skips pure state-based contexts without `eventmap-gen`") {
 		t.Error("eventsalsa-choreo must note that EVENT006 skips pure state-based contexts without eventmap-gen for #332")
 	}
+	if !strings.Contains(choreoSkill, "two-step diff gate `choreo diff -base <base> -head <head> -json-out <diff.json>`") ||
+		!strings.Contains(choreoSkill, "does **not** accept `-base` or `-head`") {
+		t.Error("eventsalsa-choreo must clarify two-step choreo diff -> choreo check -diff usage (#335)")
+	}
 	for _, anecdote := range []string{"library-loans", "eventmapgenfix", "Iteration 9"} {
 		if strings.Contains(stateBased, anecdote) || strings.Contains(enc, anecdote) || strings.Contains(choreoSkill, anecdote) {
 			t.Errorf("skills must not include benchmark anecdote %q", anecdote)

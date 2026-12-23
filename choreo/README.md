@@ -124,6 +124,8 @@ choreo diff -base base.json -head head.json -base-ref main -head-ref "$GITHUB_HE
 choreo check -diff diff.json -fail-on-removed-contracts
 ```
 
+> **Two-step diff gate (`choreo diff` → `choreo check`):** `choreo check` accepts `-diff <diff.json>`, optional `-spec <path>`, `-fail-on-removed-contracts`, and `-fail-on-removed-nodes` — it does **not** accept `-base` or `-head`. Run `choreo diff -base <base> -head <head> -json-out diff.json` first, then validate the generated file with `choreo check -diff diff.json`.
+
 ### Field Encryption Attributes (`.choreo`)
 
 Event and contract `fields {}` declarations support `@encrypt(erasable)` (GDPR crypto-shredding via `DestroyKeys`) and `@encrypt(rotatable)` (operational secret rotation via `RotateKey`/`RewrapKeys`), with an optional explicit DEK scope key field in the same `fields {}` block (`@encrypt(erasable, by: customer_id)`). `choreo lint` enforces valid non-encrypted `by:` target fields (`CHOREO003`), `frozen` event encryption immutability (`CHOREO006`), and warns when integration contracts declare `@encrypt(erasable)` across bounded contexts (`CHOREO105`).
