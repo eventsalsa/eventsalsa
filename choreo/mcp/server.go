@@ -13,10 +13,14 @@ import (
 )
 
 const (
-	serverName            = "eventsalsa-choreo"
-	latestProtocolVersion = "2025-11-25"
-	uiExtensionID         = "io.modelcontextprotocol/ui"
-	serverInstructions    = "Use choreo_render for in-host choreography visualization: it renders the interactive ui://choreo/viewer MCP App (distinct from standalone CLI browser HTML). Even when running choreo fmt/lint or eventsalsa check-specs in shell, prefer MCP choreo_render over CLI 'choreo render -output'. Pass 'path' when this server was started with -root <dir>; otherwise pass inline 'files: [{path, content}]'. Start the server with -root <workspace> to avoid pasting large .choreo files into tool arguments."
+	serverName                = "eventsalsa-choreo"
+	latestProtocolVersion     = "2025-11-25"
+	uiExtensionID             = "io.modelcontextprotocol/ui"
+	serverInstructions        = "Use choreo_render for in-host choreography visualization: it renders the interactive ui://choreo/viewer MCP App (distinct from standalone CLI browser HTML). Even when running choreo fmt/lint or eventsalsa check-specs in shell, prefer MCP choreo_render over CLI 'choreo render -output'. Pass 'path' when this server was started with -root <dir>; otherwise pass inline 'files: [{path, content}]'. Start the server with -root <workspace> to avoid pasting large .choreo files into tool arguments."
+	antigravityUIExtensionID  = "com.google.antigravity/ui"
+	antigravityEntryAuxPane   = "aux_pane"
+	antigravityEntryGlobal    = "global"
+	antigravityViewerTabTitle = "Choreography Map"
 )
 
 var supportedProtocolVersions = []string{
@@ -35,12 +39,14 @@ type Config struct {
 
 // Server serves choreo MCP tools and resources over newline-delimited JSON-RPC 2.0 streams.
 type Server struct {
-	in      *bufio.Reader
-	out     io.Writer
-	roots   *RootSet
-	renders *RenderStore
-	cfg     Config
-	writeMu sync.Mutex
+	in                 *bufio.Reader
+	out                io.Writer
+	roots              *RootSet
+	renders            *RenderStore
+	cfg                Config
+	writeMu            sync.Mutex
+	antigravityAuxPane bool
+	antigravityGlobal  bool
 }
 
 // NewServer constructs a Server reading from in and writing to out.
@@ -155,6 +161,7 @@ func (s *Server) handleInitialize(rawParams json.RawMessage) (InitializeResult, 
 	if slices.Contains(supportedProtocolVersions, params.ProtocolVersion) {
 		proto = params.ProtocolVersion
 	}
+	s.antigravityAuxPane, s.antigravityGlobal = detectAntigravityUIEntrypoints(params.Capabilities)
 	ver := strings.TrimSpace(s.cfg.Version)
 	if ver == "" {
 		ver = "dev"
@@ -205,6 +212,44 @@ func (s *Server) sendError(id json.RawMessage, code int, msg string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return WriteMessage(s.out, payload)
+}
+
+func (s *Server) supportsAntigravityUI() bool {
+	return s.antigravityAuxPane || s.antigravityGlobal
+}
+
+// detectAntigravityUIEntrypoints inspects client initialize capabilities for
+// com.google.antigravity/ui entrypoints (aux_pane, global). Malformed or
+// unrecognized payloads safely fall back to pure SEP-1865 without failing initialize.
+func detectAntigravityUIEntrypoints(capabilities map[string]any) (auxPane, global bool) {
+	if len(capabilities) == 0 {
+		return false, false
+	}
+	exts, ok := capabilities["extensions"].(map[string]any)
+	if !ok {
+		return false, false
+	}
+	rawAGY, ok := exts[antigravityUIExtensionID].(map[string]any)
+	if !ok {
+		return false, false
+	}
+	rawEntries, ok := rawAGY["entrypoints"].([]any)
+	if !ok {
+		return false, false
+	}
+	for _, item := range rawEntries {
+		name, ok := item.(string)
+		if !ok {
+			continue
+		}
+		switch name {
+		case antigravityEntryAuxPane:
+			auxPane = true
+		case antigravityEntryGlobal:
+			global = true
+		}
+	}
+	return auxPane, global
 }
 
 func isRequestID(raw json.RawMessage) bool {
