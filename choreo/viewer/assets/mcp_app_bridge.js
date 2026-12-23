@@ -90,12 +90,16 @@
       themePinned = true;
     }
     if (typeof window.__choreoViewerMount === "function") {
-      window.__choreoViewerMount({
+      var payload = {
         mode: sc.mode || "map",
         theme: sc.theme || "",
         title: sc.title || "",
         snapshot: sc.snapshot
-      });
+      };
+      if (sc.aggregates && typeof sc.aggregates === "object" && !Array.isArray(sc.aggregates)) {
+        payload.aggregates = sc.aggregates;
+      }
+      window.__choreoViewerMount(payload);
     }
     reportSize(defaultHeight);
   }

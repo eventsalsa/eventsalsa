@@ -190,4 +190,9 @@ func TestAntigravityUI_EmptyArgsLaunch(t *testing.T) {
 	if !sc.OK || sc.Title != "First Map" || sc.Snapshot == nil {
 		t.Fatalf("unexpected cached latest renderResult: %+v", sc)
 	}
+	if sc.Aggregates == nil ||
+		sc.Aggregates.Commands["ordering|PlaceOrder"] != "Order" ||
+		sc.Aggregates.Events["ordering|OrderPlaced"] != "Order" {
+		t.Fatalf("expected cached latest renderResult to preserve aggregates, got: %+v", sc.Aggregates)
+	}
 }
