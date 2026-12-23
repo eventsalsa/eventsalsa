@@ -238,17 +238,13 @@
   }
   body.is-mcp-app .layout {
     position: relative;
-    grid-template-rows: auto 1fr;
     height: max(100vh, 640px);
     min-height: 640px;
   }
   .compact-drawer-toggles {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: 4px;
-  }
-  body.is-mcp-app .compact-drawer-toggles {
-    display: inline-flex;
   }
   body.is-mcp-app header {
     padding: 6px 10px;
@@ -266,7 +262,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  body.is-mcp-app .title-group p,
   body.is-mcp-app #search-box,
   body.is-mcp-app #toggleSnapGrid,
   body.is-mcp-app #resetBtn,
@@ -293,62 +288,8 @@
     padding: 0;
   }
   body.is-mcp-app #legend-bar {
-    display: none;
-    position: absolute;
-    top: 46px;
-    left: 8px;
-    right: 8px;
-    z-index: 25;
-    border: 1px solid var(--panel-border);
-    border-radius: 8px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-    padding: 8px 10px;
-    gap: 8px 12px;
-  }
-  body.is-mcp-app.show-legend #legend-bar {
-    display: flex;
-  }
-  body.is-mcp-app .main {
-    display: block;
-    position: relative;
-    height: 100%;
-    min-height: 0;
-  }
-  body.is-mcp-app .canvas-wrap {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-  }
-  body.is-mcp-app aside.flow-browser {
-    display: none;
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    bottom: 8px;
-    width: min(290px, calc(100% - 16px));
-    z-index: 20;
-    border: 1px solid var(--panel-border);
-    border-radius: 8px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-  }
-  body.is-mcp-app.show-flows aside.flow-browser {
-    display: flex;
-  }
-  body.is-mcp-app aside.inspector {
-    display: none;
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    bottom: 8px;
-    width: min(300px, calc(100% - 16px));
-    z-index: 20;
-    grid-column: auto;
-    border: 1px solid var(--panel-border);
-    border-radius: 8px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-  }
-  body.is-mcp-app.show-inspector aside.inspector {
-    display: block;
+    padding: 6px 10px;
+    gap: 6px 10px;
   }
   header {
     display: flex;
@@ -468,7 +409,7 @@
     border-color: var(--accent-border);
   }
   .legend {
-    display: flex;
+    display: none;
     align-items: center;
     gap: 8px;
     padding: 8px 18px;
@@ -477,6 +418,9 @@
     font-size: 12px;
     color: var(--muted);
     flex-wrap: wrap;
+  }
+  body.show-legend #legend-bar {
+    display: flex;
   }
   .legend-item {
     display: inline-flex;
@@ -530,24 +474,35 @@
     border-left: 1px solid var(--panel-border);
   }
   .main {
-    display: grid;
-    grid-template-columns: 300px 1fr 330px;
+    display: block;
+    position: relative;
+    height: 100%;
     min-height: 0;
   }
-  .main.no-inspector {
-    grid-template-columns: 300px 1fr;
-  }
-  .main.no-inspector aside.inspector {
-    display: none;
+  .canvas-wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
   }
   aside.flow-browser {
     background: var(--panel);
-    border-right: 1px solid var(--panel-border);
     padding: 0;
     overflow: hidden;
-    display: flex;
+    display: none;
     flex-direction: column;
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    bottom: 8px;
+    width: min(300px, calc(100% - 16px));
+    z-index: 20;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
     min-height: 0;
+  }
+  body.show-flows aside.flow-browser {
+    display: flex;
   }
   .flow-top {
     padding: 14px 14px 10px;
@@ -737,12 +692,23 @@
   }
   aside.inspector {
     background: var(--panel);
-    border-left: 1px solid var(--panel-border);
     padding: 16px;
     overflow-y: auto;
-    display: flex;
+    display: none;
     flex-direction: column;
     gap: 14px;
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: min(320px, calc(100% - 16px));
+    z-index: 20;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  }
+  body.show-inspector aside.inspector {
+    display: flex;
   }
   .card {
     background: var(--panel-elevated);
@@ -829,13 +795,9 @@
     line-height: 1.55;
     margin: 0;
   }
-  @media (max-width: 1100px) {
-    .main { grid-template-columns: 260px 1fr; grid-template-rows: 1fr 240px; }
-    aside.inspector { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--panel-border); }
-  }
 </style>
 </head>
-<body>
+<body class="show-legend">
 <div class="layout">
   <header>
     <div class="title-group">
@@ -868,7 +830,7 @@
       </div>
       <div class="compact-drawer-toggles" role="group" aria-label="View panels">
         <button id="compactFlowsBtn" type="button" aria-pressed="false" title="Toggle flows panel">Flows</button>
-        <button id="compactLegendBtn" type="button" aria-pressed="false" title="Toggle legend">Legend</button>
+        <button id="compactLegendBtn" type="button" class="is-active" aria-pressed="true" title="Toggle legend">Legend</button>
         <button id="compactInspectorBtn" type="button" aria-pressed="false" title="Toggle inspector">Info</button>
       </div>
       <button id="toggleDir" type="button">Direction: TB</button>
@@ -1138,12 +1100,14 @@
 
   function syncModeUI() {
     const modeBadge = document.getElementById("mode-badge");
+    const subEl = document.getElementById("subtitle");
     const diffChips = document.getElementById("diff-legend-chips");
     const flowHeading = document.getElementById("flow-heading");
     const flowModeBtn = document.getElementById("toggleFlowMode");
     const touchedBtn = document.getElementById("toggleTouchedOnly");
     const flowSubtitle = document.getElementById("flow-subtitle");
     const inspectorTitle = document.getElementById("inspector-title");
+    if (subEl) subEl.style.display = isDiff ? "" : "none";
     if (isDiff) {
       if (modeBadge) modeBadge.classList.add("is-diff");
       diffChips.style.display = "inline-flex";
@@ -3632,11 +3596,8 @@
     cy.elements().not(lineage.union(parents)).addClass("dimmed");
     lineage.addClass("highlighted");
     renderInspector(cyNode);
-    if (isCompactApp()) {
-      document.body.classList.add("show-inspector");
-      document.body.classList.remove("show-legend");
-      syncCompactButtons();
-    }
+    document.body.classList.add("show-inspector");
+    syncCompactButtons();
   }
 
   function renderGraph() {
@@ -3666,10 +3627,8 @@
     cy.on("tap", (evt) => {
       if (evt.target === cy) {
         cy.elements().removeClass("highlighted dimmed");
-        if (isCompactApp()) {
-          document.body.classList.remove("show-inspector", "show-flows", "show-legend");
-          syncCompactButtons();
-        }
+        document.body.classList.remove("show-inspector", "show-flows");
+        syncCompactButtons();
       }
     });
     runLayout();
@@ -3834,19 +3793,19 @@
   });
 
   [
-    ["compactFlowsBtn", "show-flows", ["show-legend"]],
-    ["compactLegendBtn", "show-legend", ["show-flows", "show-inspector"]],
-    ["compactInspectorBtn", "show-inspector", ["show-legend"]]
-  ].forEach(([id, cls, others]) => {
+    ["compactFlowsBtn", "show-flows"],
+    ["compactLegendBtn", "show-legend"],
+    ["compactInspectorBtn", "show-inspector"]
+  ].forEach(([id, cls]) => {
     const btn = document.getElementById(id);
     if (!btn) return;
     btn.addEventListener("click", () => {
       const opening = !document.body.classList.contains(cls);
       document.body.classList.toggle(cls, opening);
-      if (opening) {
-        others.forEach((o) => document.body.classList.remove(o));
-      }
       syncCompactButtons();
+      if (cls === "show-legend" && cy) {
+        cy.resize();
+      }
     });
   });
 
