@@ -86,15 +86,13 @@ type renderSummary struct {
 }
 
 type renderResult struct {
-	Snapshot     *choreo.Snapshot `json:"snapshot,omitempty"`
-	OutputPath   string           `json:"output_path,omitempty"`
-	Mode         string           `json:"mode"`
-	Theme        string           `json:"theme,omitempty"`
-	Title        string           `json:"title,omitempty"`
-	Summary      renderSummary    `json:"summary"`
-	Bytes        int              `json:"bytes"`
-	BundleAssets bool             `json:"bundle_assets"`
-	OK           bool             `json:"ok"`
+	viewer.Payload
+	OutputPath   string        `json:"output_path,omitempty"`
+	Title        string        `json:"title,omitempty"`
+	Summary      renderSummary `json:"summary"`
+	Bytes        int           `json:"bytes"`
+	BundleAssets bool          `json:"bundle_assets"`
+	OK           bool          `json:"ok"`
 }
 
 func boolPtr(v bool) *bool {
@@ -392,43 +390,37 @@ func (s *Server) handleRender(rawArgs json.RawMessage) (ToolCallResult, *Respons
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("compile snapshot: %v", err)), nil
 	}
-	cmds, evts := spec.AggregateOwnership(ws)
-	var agg *viewer.AggregateLookup
-	if len(cmds) > 0 || len(evts) > 0 {
-		agg = &viewer.AggregateLookup{
-			Commands: cmds,
-			Events:   evts,
-		}
-	}
-	htmlBytes, err := viewer.RenderSnapshot(snap, viewer.Options{
+	opts := viewer.Options{
 		Title:        args.Title,
 		Theme:        theme,
 		BundleAssets: bundle,
-		Aggregates:   agg,
-	})
+		Aggregates:   viewer.NewAggregateLookup(spec.AggregateOwnership(ws)),
+	}
+	payload, err := viewer.BuildSnapshotPayload(snap, opts)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("build viewer payload: %v", err)), nil
+	}
+	htmlBytes, err := viewer.RenderSnapshot(snap, opts)
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("render html: %v", err)), nil
 	}
-	return s.buildRenderResponse(&args, theme, bundle, snap, htmlBytes)
+	return s.buildRenderResponse(&args, bundle, payload, htmlBytes)
 }
 
 func (s *Server) buildRenderResponse(
 	args *renderArgs,
-	theme string,
 	bundle bool,
-	snap *choreo.Snapshot,
+	payload viewer.Payload,
 	htmlBytes []byte,
 ) (ToolCallResult, *ResponseError) {
-	summary := summarizeSnapshot(snap)
+	summary := summarizeSnapshot(payload.Snapshot)
 	res := renderResult{
+		Payload:      payload,
 		OK:           true,
-		Mode:         "map",
-		Theme:        theme,
 		Title:        strings.TrimSpace(args.Title),
 		BundleAssets: bundle,
 		Bytes:        len(htmlBytes),
 		Summary:      summary,
-		Snapshot:     snap,
 	}
 	text := fmt.Sprintf(
 		"Rendered choreography map (%d context(s), %d flow(s), %d node(s), %d edge(s), %d contract(s), %d bytes HTML).",

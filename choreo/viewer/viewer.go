@@ -83,7 +83,9 @@ type viewData struct {
 	AppBridgeJS   template.HTML
 }
 
-type jsonPayload struct {
+// Payload is the canonical viewer payload shared by standalone HTML rendering
+// and MCP Apps structuredContent hydration.
+type Payload struct {
 	Snapshot   *choreo.Snapshot       `json:"snapshot,omitempty"`
 	Diff       *diff.ChoreographyDiff `json:"diff,omitempty"`
 	Aggregates *AggregateLookup       `json:"aggregates,omitempty"`
@@ -91,12 +93,32 @@ type jsonPayload struct {
 	Theme      string                 `json:"theme,omitempty"`
 }
 
-// RenderSnapshot renders snap into an interactive single-file Event Storming HTML document.
-func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
+// BuildSnapshotPayload constructs the canonical map-mode Payload for snap and opts.
+// Standalone HTML rendering and MCP choreo_render share this builder so metadata
+// (including aggregate ownership) cannot drift between CLI and MCP.
+func BuildSnapshotPayload(snap *choreo.Snapshot, opts Options) (Payload, error) {
 	if snap == nil {
-		return nil, errors.New("choreo/viewer: snapshot cannot be nil")
+		return Payload{}, errors.New("choreo/viewer: snapshot cannot be nil")
 	}
 	theme, err := NormalizeTheme(opts.Theme)
+	if err != nil {
+		return Payload{}, err
+	}
+	var agg *AggregateLookup
+	if !opts.Aggregates.isEmpty() {
+		agg = opts.Aggregates
+	}
+	return Payload{
+		Mode:       "map",
+		Theme:      theme,
+		Snapshot:   snap,
+		Aggregates: agg,
+	}, nil
+}
+
+// RenderSnapshot renders snap into an interactive single-file Event Storming HTML document.
+func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
+	payload, err := BuildSnapshotPayload(snap, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -110,17 +132,8 @@ func RenderSnapshot(snap *choreo.Snapshot, opts Options) ([]byte, error) {
 			bcs[bc] = struct{}{}
 		}
 	}
-	var agg *AggregateLookup
-	if !opts.Aggregates.isEmpty() {
-		agg = opts.Aggregates
-	}
 	sub := fmt.Sprintf("%d entry intention flows · %d bounded contexts", len(snap.Flows), len(bcs))
-	return executeTemplate(title, "", sub, jsonPayload{
-		Mode:       "map",
-		Theme:      theme,
-		Snapshot:   snap,
-		Aggregates: agg,
-	}, opts.BundleAssets)
+	return executeTemplate(title, "", sub, payload, opts.BundleAssets)
 }
 
 // RenderDiff renders d into an interactive single-file PR diff Event Storming HTML document.
@@ -140,7 +153,7 @@ func RenderDiff(d *diff.ChoreographyDiff, opts Options) ([]byte, error) {
 	if d.BaseRef != "" || d.HeadRef != "" {
 		sub = fmt.Sprintf("%s -> %s · %s", fallback(d.BaseRef, "base"), fallback(d.HeadRef, "head"), sub)
 	}
-	return executeTemplate(title, "Diff", sub, jsonPayload{
+	return executeTemplate(title, "Diff", sub, Payload{
 		Mode:  "diff",
 		Theme: theme,
 		Diff:  d,
@@ -201,7 +214,7 @@ func resolveThemeAttrs(theme string) (themeMode, initialTheme, colorScheme strin
 	return themeMode, initialTheme, colorScheme
 }
 
-func executeTemplate(title, modeLabel, subtitle string, payload jsonPayload, bundle bool) ([]byte, error) {
+func executeTemplate(title, modeLabel, subtitle string, payload Payload, bundle bool) ([]byte, error) {
 	rawJSON, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal viewer payload: %w", err)

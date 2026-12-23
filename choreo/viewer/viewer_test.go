@@ -1,6 +1,7 @@
 package viewer_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -531,14 +532,29 @@ assert.deepStrictEqual(h.plain(h.sent[3]), { jsonrpc: "2.0", id: 99, result: {} 
 h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
 assert.deepStrictEqual(h.plain(h.calls.themes), ["stickies-light", "stickies-dark"]);
 
-// tool-result with direct structuredContent mounts snapshot and pins explicit theme.
+// tool-result with direct structuredContent mounts snapshot, forwards aggregates, and pins explicit theme.
 h.dispatch({
   jsonrpc: "2.0",
   method: "ui/notifications/tool-result",
-  params: { structuredContent: { mode: "map", theme: "stickies-light", title: "Map 1", snapshot: { nodes: [1] } } }
+  params: {
+    structuredContent: {
+      mode: "map",
+      theme: "stickies-light",
+      title: "Map 1",
+      snapshot: { nodes: [1] },
+      aggregates: {
+        commands: { "ordering|PlaceOrder": "Order" },
+        events: { "ordering|OrderPlaced": "Order" }
+      }
+    }
+  }
 });
 assert.strictEqual(h.calls.mounts.length, 1);
 assert.strictEqual(h.calls.mounts[0].title, "Map 1");
+assert.deepStrictEqual(h.plain(h.calls.mounts[0].aggregates), {
+  commands: { "ordering|PlaceOrder": "Order" },
+  events: { "ordering|OrderPlaced": "Order" }
+});
 // Identical size should not spam duplicate size-changed notifications.
 assert.strictEqual(h.sent.length, 4);
 
@@ -546,7 +562,7 @@ assert.strictEqual(h.sent.length, 4);
 h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
 assert.strictEqual(h.calls.themes.length, 2);
 
-// Nested params.result.structuredContent mounts a second snapshot cleanly.
+// Nested params.result.structuredContent mounts a second snapshot cleanly and omits absent aggregates.
 h.dispatch({
   jsonrpc: "2.0",
   method: "ui/notifications/tool-result",
@@ -554,6 +570,39 @@ h.dispatch({
 });
 assert.strictEqual(h.calls.mounts.length, 2);
 assert.deepStrictEqual(h.plain(h.calls.mounts[1].snapshot), { nodes: [2] });
+assert.strictEqual("aggregates" in h.calls.mounts[1], false);
+
+// Nested params.result.structuredContent forwards aggregates and ignores non-object values.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: {
+    result: {
+      structuredContent: {
+        snapshot: { nodes: [3] },
+        aggregates: { events: { "billing|Charged": "Invoice" } }
+      }
+    }
+  }
+});
+assert.strictEqual(h.calls.mounts.length, 3);
+assert.deepStrictEqual(h.plain(h.calls.mounts[2].aggregates), {
+  events: { "billing|Charged": "Invoice" }
+});
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { snapshot: { nodes: [4] }, aggregates: ["invalid"] } }
+});
+assert.strictEqual(h.calls.mounts.length, 4);
+assert.strictEqual("aggregates" in h.calls.mounts[3], false);
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { snapshot: { nodes: [5] }, aggregates: null } }
+});
+assert.strictEqual(h.calls.mounts.length, 5);
+assert.strictEqual("aggregates" in h.calls.mounts[4], false);
 
 // isError extracts text content and falls back when content is empty.
 h.dispatch({
@@ -704,5 +753,58 @@ assert.strictEqual(map.get("c3"), undefined);
 	}
 	if out, rErr := exec.CommandContext(t.Context(), nodeBin, tmpHarness).CombinedOutput(); rErr != nil {
 		t.Fatalf("resolveNodeAggregates JS test failed: %v\n%s", rErr, out)
+	}
+}
+
+func TestBuildSnapshotPayload_AndNewAggregateLookup(t *testing.T) {
+	t.Parallel()
+
+	if agg := viewer.NewAggregateLookup(nil, nil); agg != nil {
+		t.Fatalf("expected nil lookup for nil maps, got %+v", agg)
+	}
+	if agg := viewer.NewAggregateLookup(map[string]string{}, map[string]string{}); agg != nil {
+		t.Fatalf("expected nil lookup for empty maps, got %+v", agg)
+	}
+
+	snap := buildTestSnapshot(t)
+	if _, err := viewer.BuildSnapshotPayload(nil, viewer.Options{}); err == nil {
+		t.Fatal("expected error for nil snapshot")
+	}
+	if _, err := viewer.BuildSnapshotPayload(snap, viewer.Options{Theme: "invalid"}); err == nil {
+		t.Fatal("expected error for invalid theme")
+	}
+
+	agg := viewer.NewAggregateLookup(
+		map[string]string{viewer.AggregateKey("ordering", "PlaceOrder"): "Order"},
+		map[string]string{viewer.AggregateKey("ordering", "OrderPlaced"): "Order"},
+	)
+	opts := viewer.Options{Theme: "dark", Aggregates: agg}
+	payload, err := viewer.BuildSnapshotPayload(snap, opts)
+	if err != nil {
+		t.Fatalf("BuildSnapshotPayload: %v", err)
+	}
+	if payload.Mode != "map" || payload.Theme != viewer.ThemeStickiesDark || payload.Aggregates != agg {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	rendered, err := viewer.RenderSnapshot(snap, opts)
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	if !strings.Contains(string(rendered), string(rawPayload)) {
+		t.Fatalf("RenderSnapshot HTML does not embed exact BuildSnapshotPayload JSON")
+	}
+
+	emptyPayload, err := viewer.BuildSnapshotPayload(snap, viewer.Options{
+		Aggregates: &viewer.AggregateLookup{},
+	})
+	if err != nil {
+		t.Fatalf("BuildSnapshotPayload empty agg: %v", err)
+	}
+	if emptyPayload.Aggregates != nil {
+		t.Fatalf("expected empty AggregateLookup to be normalized to nil, got %+v", emptyPayload.Aggregates)
 	}
 }

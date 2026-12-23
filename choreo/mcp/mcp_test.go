@@ -394,6 +394,115 @@ func TestServer_RenderAndViewerShell(t *testing.T) {
 	}
 }
 
+func TestServer_RenderAggregatesParityWithCLI(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specDir := filepath.Join(tmp, "specs")
+	if err := os.MkdirAll(specDir, 0o750); err != nil {
+		t.Fatalf("mkdir specs: %v", err)
+	}
+	specPath := filepath.Join(specDir, "ordering.choreo")
+	if err := os.WriteFile(specPath, []byte(validSpecFile), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	// Build expected CLI payload using the exact same spec + viewer helpers.
+	ws, diags, err := spec.LoadPath(specPath)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("LoadPath: err=%v diags=%v", err, diags)
+	}
+	cliSnap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+	cliOpts := viewer.Options{
+		Theme:      viewer.ThemeStickiesDark,
+		Aggregates: viewer.NewAggregateLookup(spec.AggregateOwnership(ws)),
+	}
+	cliPayload, err := viewer.BuildSnapshotPayload(cliSnap, cliOpts)
+	if err != nil {
+		t.Fatalf("BuildSnapshotPayload: %v", err)
+	}
+	wantPayloadJSON := mustMarshalJSON(t, cliPayload)
+
+	var in, out bytes.Buffer
+	srv, err := NewServer(&in, &out, Config{Roots: []string{tmp}})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	// 1. Inline files mode delivers full viewer.Payload (including aggregates) in structuredContent
+	//    and embeds the identical payload in the stored HTML resource.
+	inlineRes, rpcErr := srv.handleRender(json.RawMessage(mustMarshalJSON(t, map[string]any{
+		"files": []InlineFile{{Path: "specs/ordering.choreo", Content: validSpecFile}},
+		"theme": viewer.ThemeStickiesDark,
+	})))
+	if rpcErr != nil || inlineRes.IsError {
+		t.Fatalf("inline handleRender failed: res=%+v err=%+v", inlineRes, rpcErr)
+	}
+	var inlineSC renderResult
+	if uErr := json.Unmarshal([]byte(mustMarshalJSON(t, inlineRes.StructuredContent)), &inlineSC); uErr != nil {
+		t.Fatalf("unmarshal inline structuredContent: %v", uErr)
+	}
+	if got := mustMarshalJSON(t, inlineSC.Payload); got != wantPayloadJSON {
+		t.Fatalf("inline MCP payload drifted from CLI payload:\ngot:  %s\nwant: %s", got, wantPayloadJSON)
+	}
+	if inlineSC.Aggregates == nil ||
+		inlineSC.Aggregates.Commands[viewer.AggregateKey("ordering", "PlaceOrder")] != "Order" ||
+		inlineSC.Aggregates.Events[viewer.AggregateKey("ordering", "OrderPlaced")] != "Order" {
+		t.Fatalf("missing expected aggregate mappings in inline structuredContent: %+v", inlineSC.Aggregates)
+	}
+	stored, readErr := srv.readResource(inlineRes.Content[1].URI)
+	if readErr != nil || len(stored.Contents) != 1 || !strings.Contains(stored.Contents[0].Text, wantPayloadJSON) {
+		t.Fatalf("stored HTML resource missing exact CLI payload, err=%v", readErr)
+	}
+
+	// 2. -root path mode produces the exact same structuredContent payload and HTML output_path.
+	pathRes, rpcErr := srv.handleRender(json.RawMessage(mustMarshalJSON(t, map[string]any{
+		"path":        "specs",
+		"theme":       viewer.ThemeStickiesDark,
+		"output_path": "out/map.html",
+	})))
+	if rpcErr != nil || pathRes.IsError {
+		t.Fatalf("path handleRender failed: res=%+v err=%+v", pathRes, rpcErr)
+	}
+	var pathSC renderResult
+	if uErr := json.Unmarshal([]byte(mustMarshalJSON(t, pathRes.StructuredContent)), &pathSC); uErr != nil {
+		t.Fatalf("unmarshal path structuredContent: %v", uErr)
+	}
+	if got := mustMarshalJSON(t, pathSC.Payload); got != wantPayloadJSON {
+		t.Fatalf("path MCP payload drifted from CLI payload:\ngot:  %s\nwant: %s", got, wantPayloadJSON)
+	}
+	diskHTML, rErr := os.ReadFile(filepath.Join(tmp, "out", "map.html"))
+	if rErr != nil || !strings.Contains(string(diskHTML), wantPayloadJSON) {
+		t.Fatalf("output_path HTML missing exact CLI payload, err=%v", rErr)
+	}
+
+	// 3. Spec without declared aggregates omits "aggregates" from structuredContent JSON, matching CLI.
+	noAggSpec := `context billing {
+  event Charged v1
+  command Charge {
+    emits Charged
+  }
+  actor System {
+    dispatches Charge
+  }
+}
+`
+	noAggRes, rpcErr := srv.handleRender(json.RawMessage(mustMarshalJSON(t, map[string]any{
+		"files": []InlineFile{{Path: "specs/billing.choreo", Content: noAggSpec}},
+	})))
+	if rpcErr != nil || noAggRes.IsError {
+		t.Fatalf("no-agg handleRender failed: res=%+v err=%+v", noAggRes, rpcErr)
+	}
+	noAggJSON := mustMarshalJSON(t, noAggRes.StructuredContent)
+	if strings.Contains(noAggJSON, `"aggregates"`) {
+		t.Fatalf("expected structuredContent without aggregates to omit key, got: %s", noAggJSON)
+	}
+}
+
 func TestServer_RootConfinementAndViewerResources(t *testing.T) {
 	t.Parallel()
 
