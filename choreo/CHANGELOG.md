@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.23](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.22...choreo/v0.0.23) (2026-12-23)
+
+
+### Features
+
+* **choreo/viewer:** unify standalone and MCP viewer on floating-drawer layout ([#324](https://github.com/eventsalsa/eventsalsa/issues/324)) ([2fda2ae](https://github.com/eventsalsa/eventsalsa/commit/2fda2ae51c202b7dade47934ff3f3cfa06f74e0a))
+
 ## [0.0.22](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.21...choreo/v0.0.22) (2026-12-23)
 
 
