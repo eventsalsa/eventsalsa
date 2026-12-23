@@ -1326,4 +1326,25 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("skills must not include benchmark anecdote %q", anecdote)
 		}
 	}
+
+	// Single-aggregate write boundary across tactical DDD, CQRS, and Oracle skills.
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"eventsalsa-tactical", "second aggregate's table/stream"},
+		{"eventsalsa-cqrs", "bypasses that aggregate's `Decider`, OCC, and choreography tracing"},
+		{"eventsalsa-oracle", "Single-aggregate write boundary (blocking):"},
+	} {
+		if !strings.Contains(docs[tc.name], tc.want) {
+			t.Errorf("%s must document single-aggregate write boundary (%q)", tc.name, tc.want)
+		}
+	}
+	for _, anecdote := range []string{"EnsureCopyOnLoan", "library-loans", "ReturnLoan"} {
+		for _, name := range []string{"eventsalsa-tactical", "eventsalsa-cqrs", "eventsalsa-oracle"} {
+			if strings.Contains(docs[name], anecdote) {
+				t.Errorf("%s must not contain benchmark anecdote %q", name, anecdote)
+			}
+		}
+	}
 }
