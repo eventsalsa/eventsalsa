@@ -1141,4 +1141,15 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("openapi-ogen add-on must document %q", want)
 		}
 	}
+
+	// #237 & #302: Document native eventmap-gen -upcast and trace.WithPolicy.
+	if !strings.Contains(docs["eventsalsa-event-sourcing"], "-upcast") || !strings.Contains(docs["eventsalsa-event-sourcing"], "NewDecoder") || !strings.Contains(docs["eventsalsa-event-sourcing"], "NewCodec[D](custom, upcasters)") {
+		t.Error("eventsalsa-event-sourcing must document eventmap-gen -upcast, NewDecoder, and NewCodec[D](custom, upcasters)")
+	}
+	if !strings.Contains(enc, "-upcast") || !strings.Contains(enc, "NewCodec[D](custom, upcasters)") {
+		t.Error("eventsalsa-encryption must document decrypt-before-upcast with -upcast and NewCodec[D](custom, upcasters)")
+	}
+	if !strings.Contains(docs["eventsalsa-choreo-trace"], "trace.WithPolicy") || !strings.Contains(docs["eventsalsa-choreo-trace"], "trace.WrapTxReactor") {
+		t.Error("eventsalsa-choreo-trace must document WrapTxReactor and trace.WithPolicy on ForMessageMetadata")
+	}
 }
