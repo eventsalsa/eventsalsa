@@ -135,7 +135,7 @@ Event and contract `fields {}` declarations support `@encrypt(erasable)` (GDPR c
 - **Tools:** `choreo_lint` (multi-file inline or `-root`-scoped, optional baseline and `strict`), `choreo_fmt` (read-only in-memory formatting), `choreo_render` (validates, compiles, and renders a choreography map via `ui://choreo/viewer`, bounded `choreo://renders/<id>.html` `resource_link`, optional `output_path` inside `-root`, or opt-in `inline_html`), and `choreo_grammar`.
 - **Resources:** `choreo://grammar` (`text/markdown`), `ui://choreo/viewer` (`text/html;profile=mcp-app`, bundled offline by default or `ui://choreo/viewer?cdn=1` with `-cdn-assets`), and retained `choreo://renders/<id>.html` artifacts (`text/html`).
 - **Flags:**
-  - `-root <dir>` *(repeatable)*: optional workspace root confined via `os.Root` for `path`, `base_path`, and `output_path`. Omit for inline-only mode.
+  - `-root <dir>` *(repeatable)*: workspace root confined via `os.Root` for `path`, `base_path`, and `output_path`. **Recommended** for local stdio setups so agents can pass workspace paths directly instead of copying large `.choreo` files into inline `files` arguments. Omit for inline-only mode.
   - `-cdn-assets`: load Cytoscape and Dagre from pinned jsDelivr URLs in `ui://choreo/viewer` (declared via `_meta.ui.csp.resourceDomains`) instead of bundling inline.
 
 Example stdio MCP client configuration:
@@ -145,7 +145,7 @@ Example stdio MCP client configuration:
   "mcpServers": {
     "eventsalsa-choreo": {
       "command": "choreo",
-      "args": ["mcp"]
+      "args": ["mcp", "-root", "/path/to/workspace"]
     }
   }
 }
