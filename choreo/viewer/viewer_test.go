@@ -408,7 +408,10 @@ func TestRenderAppShell_BundledAndCDN(t *testing.T) {
 		t.Fatal("bundled shell must not reference external CDN origin")
 	}
 	for _, marker := range []string{
-		"body.is-mcp-app .main",
+		`<body class="show-legend">`,
+		"body.show-legend #legend-bar",
+		"body.show-flows aside.flow-browser",
+		"body.show-inspector aside.inspector",
 		"body.is-mcp-app #legend-bar",
 		"compactFlowsBtn",
 		"compactLegendBtn",
