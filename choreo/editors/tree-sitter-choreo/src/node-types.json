@@ -612,7 +612,18 @@
   {
     "type": "policy_contract_rule",
     "named": true,
-    "fields": {},
+    "fields": {
+      "when": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": true,
@@ -684,6 +695,16 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "when": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -1164,6 +1185,10 @@
   },
   {
     "type": "via",
+    "named": false
+  },
+  {
+    "type": "when",
     "named": false
   },
   {

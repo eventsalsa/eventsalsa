@@ -187,6 +187,7 @@ module.exports = grammar({
     policy_event_rule: $ => seq(
       'on',
       field('event', $.identifier),
+      optional(seq('when', field('when', $.string))),
       '{',
       repeat(choice(
         seq('dispatches', commaSep1($.identifier)),
@@ -200,6 +201,7 @@ module.exports = grammar({
       'contract',
       $.contract_ref,
       optional(seq('via', $.string)),
+      optional(seq('when', field('when', $.string))),
       '{',
       repeat(choice(
         seq('dispatches', commaSep1($.identifier)),

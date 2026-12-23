@@ -531,3 +531,47 @@ context accounts {
           name: (identifier)
           type: (identifier)
           (attribute))))))
+
+================================================================================
+Policy when guards
+================================================================================
+
+context library {
+  policy ReturnPolicy {
+    on LoanReturned when "copy is damaged" {
+      dispatches QuarantineCopy
+    }
+    on LoanReturned when "returned after due date" {
+      dispatches AssessLateFee
+    }
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" when "total > 0" {
+      dispatches CollectPayment
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context_declaration
+    name: (identifier)
+    (policy_declaration
+      name: (identifier)
+      (policy_event_rule
+        event: (identifier)
+        when: (string)
+        (identifier))
+      (policy_event_rule
+        event: (identifier)
+        when: (string)
+        (identifier))
+      (policy_contract_rule
+        (contract_ref
+          (dotted_identifier
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)))
+        (string)
+        when: (string)
+        (identifier)))))
