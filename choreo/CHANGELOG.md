@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.24](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.23...choreo/v0.0.24) (2026-12-23)
+
+
+### Bug Fixes
+
+* **choreo,kit:** clarify choreo check -diff usage vs choreo diff -base ([#344](https://github.com/eventsalsa/eventsalsa/issues/344)) ([b49a30f](https://github.com/eventsalsa/eventsalsa/commit/b49a30f967dd2fba4ef70a4dd53ea424b801b8fd)), refs [#335](https://github.com/eventsalsa/eventsalsa/issues/335)
+
 ## [0.0.23](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.22...choreo/v0.0.23) (2026-12-23)
 
 

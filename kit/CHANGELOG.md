@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.0.21](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.20...kit/v0.0.21) (2026-12-23)
+
+
+### Features
+
+* **kit:** add eventsalsa-refactoring skill for anti-stacking and package placement ([#326](https://github.com/eventsalsa/eventsalsa/issues/326)) ([938222c](https://github.com/eventsalsa/eventsalsa/commit/938222c77c275e7ef010d8f00644d6df712f2c01))
+
+
+### Bug Fixes
+
+* **choreo,kit:** clarify choreo check -diff usage vs choreo diff -base ([#344](https://github.com/eventsalsa/eventsalsa/issues/344)) ([b49a30f](https://github.com/eventsalsa/eventsalsa/commit/b49a30f967dd2fba4ef70a4dd53ea424b801b8fd)), refs [#335](https://github.com/eventsalsa/eventsalsa/issues/335)
+* **kit/eventcheck:** normalize versioned eventmap-gen -input roots for EVENT006 ([#339](https://github.com/eventsalsa/eventsalsa/issues/339)) ([7d6d029](https://github.com/eventsalsa/eventsalsa/commit/7d6d02957d139173d04e910a257c3315213f2e6e)), refs [#329](https://github.com/eventsalsa/eventsalsa/issues/329)
+* **kit:** add go.mod tool pinning examples and gosec generator note ([#345](https://github.com/eventsalsa/eventsalsa/issues/345)) ([3cb0d99](https://github.com/eventsalsa/eventsalsa/commit/3cb0d991f959a3ff19f8f7ac1c933cae6209c761)), refs [#336](https://github.com/eventsalsa/eventsalsa/issues/336)
+* **kit:** clarify state-based [@encrypt](https://github.com/encrypt) eventmap-gen usage and Go 1.27 uuid.Nil() ([#342](https://github.com/eventsalsa/eventsalsa/issues/342)) ([4c2d632](https://github.com/eventsalsa/eventsalsa/commit/4c2d6324ecdb861512e658cc746873f938784128)), refs [#332](https://github.com/eventsalsa/eventsalsa/issues/332)
+* **kit:** document redacted projection codecs, erasure locking, and durable poison for ErrKeyNotFound ([#337](https://github.com/eventsalsa/eventsalsa/issues/337)) ([bb8229c](https://github.com/eventsalsa/eventsalsa/commit/bb8229c70dbdf64fb77c33b72fc7957d702621d8))
+* **kit:** enforce single-aggregate write boundary across tactical, CQRS, and Oracle skills ([#343](https://github.com/eventsalsa/eventsalsa/issues/343)) ([460cc82](https://github.com/eventsalsa/eventsalsa/commit/460cc82fccbd6af936f1e8a26fed7917562b2c34))
+* **kit:** split Phase B builder work into incremental checkpoints ([#341](https://github.com/eventsalsa/eventsalsa/issues/341)) ([972ccda](https://github.com/eventsalsa/eventsalsa/commit/972ccda6f25b907c382c6bf97ee157d9abf97619))
+* **kit:** warn that global Watermill router middleware wraps outbox forwarder ([#338](https://github.com/eventsalsa/eventsalsa/issues/338)) ([140c1a3](https://github.com/eventsalsa/eventsalsa/commit/140c1a3e7c0cf62249ef32a54177a8090db42092)), refs [#328](https://github.com/eventsalsa/eventsalsa/issues/328)
+
 ## [0.0.20](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.19...kit/v0.0.20) (2026-12-23)
 
 
