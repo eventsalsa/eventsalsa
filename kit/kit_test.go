@@ -1252,4 +1252,35 @@ func TestSpecsBundleConventions(t *testing.T) {
 		!strings.Contains(wm, "unrecoverable `encryption.ErrKeyNotFound`") {
 		t.Error("eventsalsa-watermill must document durable poison sink with replay capability and unrecoverable ErrKeyNotFound retry classification for #331")
 	}
+
+	// #333: Async policy vs. immediate follow-up command ordering race.
+	cqrsDoc := docs["eventsalsa-cqrs"]
+	for _, want := range []string{
+		"Async Policy Ordering",
+		"immediate follow-up Command B",
+		"stale state",
+		"Idempotent, state-guarded transitions",
+		"SELECT ... FOR UPDATE",
+		"WHERE source_version < $N",
+		"Superseding pending transitions",
+	} {
+		if !strings.Contains(cqrsDoc, want) {
+			t.Errorf("eventsalsa-cqrs must document %q for #333", want)
+		}
+	}
+	stateBasedDoc := docs["eventsalsa-state-based"]
+	for _, want := range []string{
+		"Async policy ordering",
+		"SELECT ... FOR UPDATE",
+		"eventsalsa-cqrs",
+	} {
+		if !strings.Contains(stateBasedDoc, want) {
+			t.Errorf("eventsalsa-state-based must cross-reference %q for #333", want)
+		}
+	}
+	for _, anecdote := range []string{"library-loans", "MarkCopyOnLoan", "Iteration 9"} {
+		if strings.Contains(cqrsDoc, anecdote) || strings.Contains(stateBasedDoc, anecdote) {
+			t.Errorf("cqrs/state-based skills must not include benchmark anecdote %q", anecdote)
+		}
+	}
 }

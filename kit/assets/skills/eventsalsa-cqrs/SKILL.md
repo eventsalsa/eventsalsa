@@ -32,3 +32,11 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 - **Public surface (`<ctx>/public/{commands,queries,events}`):** Version command/query contracts, integration event payloads, and topic constants (`<ctx>.integration.<event>.v1`, `v2`, ...) side-by-side without mutating released schemas.
 - **ACLs & duplicate safety:** Translate settled module events into `*/public/events` or third-party requests via Outbound ACLs, and translate external contracts or verified webhooks into local domain notices or one `*/public/commands` struct via Inbound ACLs (relying on aggregate/command idempotency for duplicate deliveries).
 - **Package placement (`eventsalsa-boundaries`):** Place `command.Handler`/`query.Handler` wiring, error classification, and thin `*/public/{commands,queries}` -> `domain` contract adapters inside `<ctx>/infra/cqrs/`. Intra-BC policies dispatch `domain` commands directly onto `command.Bus` without contract translation or ACL wrappers.
+
+## 5. Async Policy Ordering
+
+- **Ordering race:** When Command A mutates Aggregate 1 and emits an event triggering an async policy to mutate Aggregate 2, an immediate follow-up Command B on Aggregate 1 can execute before the async policy finishes. Applying the delayed transition from A after B leaves Aggregate 2 stuck in a stale state.
+- **Standard mitigations:** Design cross-aggregate workflows to tolerate out-of-order and delayed delivery via one or more of:
+  - **Idempotent, state-guarded transitions:** Guard Aggregate 2 transitions on current state or eligibility so stale or replayed events become safe no-ops rather than overwriting newer state.
+  - **Ordering/version checks with DB locking:** Propagate the source aggregate version or sequence number on the emitted event and serialize competing updates with database locking (e.g., `SELECT ... FOR UPDATE`) or conditional writes (`WHERE source_version < $N`) so older transitions cannot regress newer state.
+  - **Superseding pending transitions in the follow-up workflow:** Complete, cancel, or supersede pending transitions cleanly inside the follow-up command workflow (or its resulting policy) so Aggregate 2 converges to the terminal state regardless of delivery order.
