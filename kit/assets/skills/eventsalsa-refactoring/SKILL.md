@@ -24,7 +24,7 @@ Apply this playbook whenever modifying existing code:
 
 The examples below illustrate common patterns (e.g., not an exhaustive ban list):
 
-- **Catch-all handler/adapter files:** Mixing multiple commands, queries, projections, or adapters in one file (e.g., `commands.go`, `queries.go`, `handlers.go`, `projections.go`, `adapters.go`, or multi-handler entity groupings like `patron_handlers.go` / `loan_queries.go`).
+- **Catch-all handler/adapter files:** Mixing multiple commands, queries, projections, or adapters in one file (e.g., `commands.go`, `queries.go`, `handlers.go`, `projections.go`, `adapters.go`, or multi-handler entity groupings like `order_handlers.go` / `invoice_queries.go`).
 - **Bloated `bootstrap/` wiring files:** Combining database pools, buses, routers, consumers, and context modules in one file instead of splitting each concern.
 - **Omnibus `integration_test/` suites:** Combining unrelated endpoint groups or capabilities in one test file rather than keeping a thin shared `TestMain`/fixture file alongside focused capability or resource suite files.
 
@@ -35,6 +35,7 @@ The examples below illustrate common patterns (e.g., not an exhaustive ban list)
 Check whether touched code lives in its canonical layer and `<ctx>/infra/` subpackage (see `eventsalsa-boundaries`):
 
 - **Logic inside `infra/persistence/`:** Placing projections, reactors, subscribers, or command/query handlers inside `infra/persistence/` (e.g., `infra/persistence/projections.go` or `infra/persistence/queries.go`) instead of their canonical sibling subpackages (`infra/projections/`, `infra/reactors/`, `infra/subscribers/`, `infra/cqrs/`).
+- **Broker handlers or outbox encoders inside `infra/reactors/`:** `infra/reactors/` is strictly for `eventsalsa/consumer` `Reactor`/`TxReactor` implementations (used in event-sourced services). Broker/Watermill `*message.Message` inbound handlers—both cross-BC Inbound ACLs and intra-BC policy handlers—belong in `infra/subscribers/` (one handler per file), and Watermill outbox encoders/publishers belong in `infra/messaging/`. Pure state-based services without `eventsalsa/consumer` omit `infra/reactors/` entirely.
 - **Misplaced outbound clients:** Placing outbound third-party HTTP, gRPC, or SDK clients outside `infra/gateways/`.
 - **Misplaced inbound webhooks:** Placing inbound external webhooks inside `<ctx>/infra/` instead of driving `delivery/` adapters (where signature verification, auth, and `*/public` error mapping live).
 

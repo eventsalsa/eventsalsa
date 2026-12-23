@@ -74,9 +74,9 @@ A Go package groups related boundaries; it does **not** mean stacking every item
 ├── persistence/    # store/snapshot adapters, eventmap-gen, StateRepository, schema, DB codecs (+ encryption helpers; crypto/ only if shared)
 ├── cqrs/           # handlers, error classifier, */public -> domain adapters (not acl/ or inbound/; intra-BC policies dispatch domain commands directly)
 ├── projections/    # inline cqrspostgres.Projection + async Tx/DetachedProjection (WithStartFromBeginning); SQL queries if SQL-heavy
-├── reactors/       # consumer.Reactor (policy drivers, relays + PoisonHandler encoding domain/events -> */public/events, external callers; WithStartFromHead)
-├── subscribers/    # broker/Watermill inbound handlers (cross-BC Inbound ACLs + intra-BC routed events)
-├── messaging/      # broker/Watermill Router, retry/poison middleware, SQL outbox forwarder & schema adapter (injected via bootstrap)
+├── reactors/       # eventsalsa/consumer Reactor/TxReactor only (event-sourced policy drivers, relays, external callers; WithStartFromHead)
+├── subscribers/    # broker/Watermill *message.Message inbound handlers (cross-BC Inbound ACLs + intra-BC policy handlers)
+├── messaging/      # broker/Watermill Router, outbox encoders, retry/poison middleware, SQL outbox forwarder & schema adapter (injected via bootstrap)
 └── gateways/       # Outbound ACL clients for third-party HTTP/gRPC/SDKs (transports injected via bootstrap)
 ```
 
