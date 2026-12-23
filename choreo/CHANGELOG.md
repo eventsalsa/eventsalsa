@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.21](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.20...choreo/v0.0.21) (2026-12-23)
+
+
+### Features
+
+* **choreo/editors:** bump Zed grammar rev and highlight policy when keyword ([#321](https://github.com/eventsalsa/eventsalsa/issues/321)) ([c2da428](https://github.com/eventsalsa/eventsalsa/commit/c2da428f0e44f22c7ca1eea66499c0eba4e2ea1c))
+* **choreo/editors:** parse policy when guards in tree-sitter-choreo ([#317](https://github.com/eventsalsa/eventsalsa/issues/317)) ([323edce](https://github.com/eventsalsa/eventsalsa/commit/323edce9218bcb2b2d3c85d560a443728b05cea7))
+* **choreo:** add declarative when guards on policy rules ([#318](https://github.com/eventsalsa/eventsalsa/issues/318)) ([e652869](https://github.com/eventsalsa/eventsalsa/commit/e652869052f8f1e67ee1b9ef74f5d602e6df3042))
+
+
+### Bug Fixes
+
+* **choreo/mcp:** preserve aggregate metadata in MCP App viewer payload ([#319](https://github.com/eventsalsa/eventsalsa/issues/319)) ([7d024b2](https://github.com/eventsalsa/eventsalsa/commit/7d024b2dce227a489fd730ec1f016a25a7936ae0))
+* promote viewer.Payload with shared BuildSnapshotPayload() and NewAggregateLookup() helpers so CLI render and MCP choreo_render share the single canonical payload definition. Embed viewer.Payload inside mcp.renderResult, reuse viewer.NewAggregateLookup(spec.AggregateOwnership(ws)) in both CLI and MCP, and forward object-valued sc.aggregates through mcp_app_bridge.js. viewer.html is untouched. ([7d024b2](https://github.com/eventsalsa/eventsalsa/commit/7d024b2dce227a489fd730ec1f016a25a7936ae0))
+
 ## [0.0.20](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.19...choreo/v0.0.20) (2026-12-23)
 
 
