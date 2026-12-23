@@ -61,7 +61,7 @@ Run `go-arch-lint check` locally and in CI.
 
 ## 2. File Cohesion & Anti-Stacking Rule (`Package != Single File`)
 
-A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy** and **group by behavioral unit or capability** instead—keeping shared package foundations thin and splitting independent units into cohesive single-purpose files:
+A Go package groups related boundaries; it does **not** mean stacking every item of the same technical kind into one catch-all file. **Avoid grouping by technical taxonomy**—keep shared package foundations thin and split independent units into cohesive single-purpose files. When modifying existing stacked files or misplaced subpackages (e.g., projections or handlers sitting inside `persistence/`), follow `eventsalsa-refactoring` to decompose and relocate them safely:
 
 - **One cohesive concept per file:** Regardless of line count, give each distinct behavioral unit (handler, adapter, projection, reactor, policy, domain type, or contract) its own focused file, keeping composition/registration files limited to wiring references together. Stacking unrelated units into catch-all files obscures boundaries, causes avoidable merge conflicts, and gradually turns small files into monoliths.
 

@@ -69,6 +69,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		"eventsalsa-encryption",
 		"eventsalsa-event-sourcing",
 		"eventsalsa-oracle",
+		"eventsalsa-refactoring",
 		"eventsalsa-spec-workflow",
 		"eventsalsa-state-based",
 		"eventsalsa-tactical",
@@ -114,6 +115,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-encryption", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-spec-workflow", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-oracle", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-refactoring", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-watermill", "SKILL.md"),
 	} {
 		if _, statErr := os.Stat(filepath.Join(baseDir, rel)); statErr != nil {
@@ -531,6 +533,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		"eventsalsa-encryption",
 		"eventsalsa-event-sourcing",
 		"eventsalsa-oracle",
+		"eventsalsa-refactoring",
 		"eventsalsa-spec-workflow",
 		"eventsalsa-watermill",
 	} {
@@ -1179,5 +1182,47 @@ func TestSpecsBundleConventions(t *testing.T) {
 	}
 	if !strings.Contains(docs["eventsalsa-choreo"], "ui://choreo/viewer") || !strings.Contains(docs["eventsalsa-choreo"], "prefer MCP `choreo_render`") {
 		t.Error("eventsalsa-choreo must note preferring MCP choreo_render (ui://choreo/viewer) over CLI choreo render")
+	}
+
+	// Refactoring skill: boy-scout + bloat triggers, stacking smells, subpackage placement, and cross-references.
+	refDoc := docs["eventsalsa-refactoring"]
+	for _, want := range []string{
+		"Boy-scout rule on touched files",
+		"Bloat / cohesion backstop",
+		"What to Leave Alone",
+		"errors.go",
+		"register.go",
+		"patron_handlers.go",
+		"loan_queries.go",
+		"infra/persistence/",
+		"infra/projections/",
+		"infra/reactors/",
+		"infra/subscribers/",
+		"infra/cqrs/",
+		"infra/gateways/",
+		"delivery/",
+		"one-way foundation",
+		"go test -race -count=1 ./...",
+		"go-arch-lint check",
+	} {
+		if !strings.Contains(refDoc, want) {
+			t.Errorf("eventsalsa-refactoring must document %q", want)
+		}
+	}
+	for _, anecdote := range []string{"clinic-queue", "library-loans", "Iteration 9"} {
+		if strings.Contains(refDoc, anecdote) {
+			t.Errorf("eventsalsa-refactoring must not include benchmark anecdote %q", anecdote)
+		}
+	}
+	if strings.Contains(docs["eventsalsa-boundaries"], "group by behavioral unit or capability instead") {
+		t.Error("eventsalsa-boundaries must not contain contradicting 'group by behavioral unit or capability instead' wording")
+	}
+	for _, name := range []string{"eventsalsa-boundaries", "eventsalsa-oracle"} {
+		if !strings.Contains(docs[name], "eventsalsa-refactoring") {
+			t.Errorf("%s must cross-reference eventsalsa-refactoring", name)
+		}
+	}
+	if !strings.Contains(docs["eventsalsa-oracle"], "touched files in the diff") {
+		t.Error("eventsalsa-oracle must instruct auditing touched files in the diff against eventsalsa-refactoring")
 	}
 }
