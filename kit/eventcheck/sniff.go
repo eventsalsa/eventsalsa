@@ -32,11 +32,12 @@ type customFieldSpec struct {
 }
 
 type eventmapDirectiveCandidate struct {
-	relGoFile   string
-	eventDir    string
-	customSpecs []customFieldSpec
-	line        int
-	hasCustom   bool
+	relGoFile    string
+	eventDir     string
+	customSpecs  []customFieldSpec
+	line         int
+	inputVersion int
+	hasCustom    bool
 }
 
 type customCodecFieldSig struct {
@@ -59,10 +60,11 @@ type eventmapGeneratedCandidate struct {
 }
 
 type eventmapDirective struct {
-	file        string
-	customSpecs []customFieldSpec
-	line        int
-	hasCustom   bool
+	file         string
+	customSpecs  []customFieldSpec
+	line         int
+	inputVersion int
+	hasCustom    bool
 }
 
 type customCodecField struct {
@@ -128,16 +130,26 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) {
 	if dirs, ok := parseGoGenerateEventmapDirectives(raw); ok {
 		for i := range dirs {
 			d := &dirs[i]
-			if resolved, valid := resolveRelInputDir(goDir, d.inputDir); valid && !hasIgnoredRelDir(resolved) {
-				c.rawGenDirs = append(c.rawGenDirs, resolved)
-				c.directives = append(c.directives, eventmapDirectiveCandidate{
-					relGoFile:   slashedFile,
-					eventDir:    resolved,
-					customSpecs: d.customSpecs,
-					line:        d.line,
-					hasCustom:   d.hasCustom,
-				})
+			resolved, valid := resolveRelInputDir(goDir, d.inputDir)
+			if !valid || hasIgnoredRelDir(resolved) {
+				continue
 			}
+			// Normalize .../vN directive inputs to their parent event root so directives
+			// and generated codec imports share the same eventmapConfigs key while keeping
+			// version scoping via inputVersion.
+			rootDir, inputVer, _ := splitEventDirAndVersion(resolved)
+			if hasIgnoredRelDir(rootDir) {
+				continue
+			}
+			c.rawGenDirs = append(c.rawGenDirs, rootDir)
+			c.directives = append(c.directives, eventmapDirectiveCandidate{
+				relGoFile:    slashedFile,
+				eventDir:     rootDir,
+				customSpecs:  d.customSpecs,
+				line:         d.line,
+				inputVersion: inputVer,
+				hasCustom:    d.hasCustom,
+			})
 		}
 	}
 
@@ -204,10 +216,11 @@ func (c *sniffCollector) buildEventmapConfigs(sortedMods []goModEntry) map[strin
 		d := &c.directives[i]
 		cfg := ensureCfg(d.eventDir)
 		cfg.directives = append(cfg.directives, eventmapDirective{
-			file:        d.relGoFile,
-			customSpecs: d.customSpecs,
-			line:        d.line,
-			hasCustom:   d.hasCustom,
+			file:         d.relGoFile,
+			customSpecs:  d.customSpecs,
+			line:         d.line,
+			inputVersion: d.inputVersion,
+			hasCustom:    d.hasCustom,
 		})
 	}
 
@@ -308,12 +321,11 @@ func resolveGeneratedImportDirAndVersion(cand generatedImportCandidate, sortedMo
 			pkgDir = m.targetBase + "/" + sub
 		}
 		pkgDir = path.Clean(pkgDir)
+		rootDir, parsedVer, hasVer := splitEventDirAndVersion(pkgDir)
 		ver := defaultEventVer
-		if majorVerPathRegexp.MatchString(path.Base(pkgDir)) {
-			if parsedVer, convErr := strconv.Atoi(strings.TrimPrefix(path.Base(pkgDir), "v")); convErr == nil && parsedVer >= defaultEventVer {
-				ver = parsedVer
-			}
-			pkgDir = path.Dir(pkgDir)
+		if hasVer {
+			ver = parsedVer
+			pkgDir = rootDir
 		}
 		relSelf := cand.relGoDir
 		if relSelf == "" {
@@ -325,6 +337,17 @@ func resolveGeneratedImportDirAndVersion(cand generatedImportCandidate, sortedMo
 		return pkgDir, ver, true
 	}
 	return "", 0, false
+}
+
+func splitEventDirAndVersion(dir string) (rootDir string, version int, hasVersion bool) {
+	cleaned := path.Clean(filepath.ToSlash(dir))
+	base := path.Base(cleaned)
+	if majorVerPathRegexp.MatchString(base) {
+		if parsedVer, err := strconv.Atoi(strings.TrimPrefix(base, "v")); err == nil && parsedVer >= defaultEventVer {
+			return path.Dir(cleaned), parsedVer, true
+		}
+	}
+	return cleaned, 0, false
 }
 
 func parseGoModModulePath(raw []byte) string {

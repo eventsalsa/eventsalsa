@@ -453,13 +453,14 @@ func checkEncryptionFieldParity(
 	gf *FieldInfo,
 	emCfg *eventmapRootConfig,
 ) (Violation, bool) {
-	hasDirectives := len(emCfg.directives) > 0
+	applicableDirectives := filterDirectivesForVersion(emCfg.directives, ge.Version)
+	hasDirectives := len(applicableDirectives) > 0
 	hasGenerated := len(emCfg.generatedFiles) > 0
 	if !hasDirectives && !hasGenerated {
 		return Violation{}, false
 	}
 
-	directiveOK := !hasDirectives || anyDirectiveCoversField(emCfg.directives, ge, gf)
+	directiveOK := !hasDirectives || anyDirectiveCoversField(applicableDirectives, ge, gf)
 	generatedOK := !hasGenerated || anyGeneratedCoversField(emCfg.generatedFiles, targetLoc, ge, gf)
 	if directiveOK && generatedOK {
 		return Violation{}, false
@@ -471,15 +472,15 @@ func checkEncryptionFieldParity(
 
 	switch {
 	case !directiveOK && hasGenerated && !generatedOK:
-		file = emCfg.directives[0].file
-		line = emCfg.directives[0].line
+		file = applicableDirectives[0].file
+		line = applicableDirectives[0].line
 		msg = fmt.Sprintf(
 			"encrypted field %q on %s (@encrypt(%s), %s:%d) is missing -custom in eventmap-gen directive and CustomCodecs field in %s",
 			sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, emCfg.generatedFiles[0].file,
 		)
 	case !directiveOK:
-		file = emCfg.directives[0].file
-		line = emCfg.directives[0].line
+		file = applicableDirectives[0].file
+		line = applicableDirectives[0].line
 		if generatedOK {
 			msg = fmt.Sprintf(
 				"encrypted field %q on %s (@encrypt(%s), %s:%d) is covered in CustomCodecs but missing from eventmap-gen -custom directive",
@@ -515,6 +516,19 @@ func checkEncryptionFieldParity(
 		Field:   sf.name,
 		Message: msg,
 	}, true
+}
+
+func filterDirectivesForVersion(directives []eventmapDirective, version int) []eventmapDirective {
+	if len(directives) == 0 {
+		return nil
+	}
+	var out []eventmapDirective
+	for i := range directives {
+		if directives[i].inputVersion == 0 || directives[i].inputVersion == version {
+			out = append(out, directives[i])
+		}
+	}
+	return out
 }
 
 func anyDirectiveCoversField(directives []eventmapDirective, ge *EventInfo, gf *FieldInfo) bool {
