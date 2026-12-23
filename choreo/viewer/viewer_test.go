@@ -331,8 +331,9 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 		`Read Model · Inline`,
 		`Read Model · Async`,
 		`getWhenGuard`,
-		`return guard ? "triggers\n[" + guard + "]" : "triggers"`,
-		`"text-wrap": "wrap"`,
+		`node[rawKind = "policy"][whenGuard != ""].hovered`,
+		`whenLabel: nodeWhen ? "when: " + nodeWhen : ""`,
+		`'<div class="k">When</div><div class="v">' + escapeHtml(nodeWhen) + '</div>'`,
 		`"kind":"policy"`,
 		`"delivery":"inline"`,
 		`"delivery":"async"`,
@@ -340,6 +341,9 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("viewer HTML missing %q", want)
 		}
+	}
+	if strings.Contains(html, `return guard ? "triggers\n[" + guard + "]" : "triggers"`) {
+		t.Fatalf("viewer HTML must not render when guard inline on edge label")
 	}
 	if strings.Contains(html, `data-legend-kind="reactor"`) || strings.Contains(html, `node[visualKind = "reactor"]`) {
 		t.Fatal("viewer HTML must not render legacy reactor legend or node styles")
