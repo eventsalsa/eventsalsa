@@ -43,6 +43,7 @@
   "triggers"
   "dispatches"
   "via"
+  "when"
   "reaches"
 ] @keyword
 
