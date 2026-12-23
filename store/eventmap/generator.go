@@ -51,6 +51,7 @@ type Config struct {
 	PackageName  string            // Package name for generated code
 	ModulePath   string            // Go module path for generating import paths
 	CustomFields []CustomFieldSpec // Optional fields encoded/decoded via FieldCodec
+	Upcasts      []UpcastSpec      // Optional declarative vM -> vN upcast hooks
 }
 
 // DefaultConfig returns default configuration.
@@ -315,6 +316,11 @@ func (g *Generator) Generate() error {
 		return err
 	}
 
+	upPlan, err := g.resolveUpcasts()
+	if err != nil {
+		return err
+	}
+
 	// Ensure output directory exists
 	if err = os.MkdirAll(g.config.OutputDir, 0o750); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
@@ -322,12 +328,16 @@ func (g *Generator) Generate() error {
 
 	// Generate code
 	var code, testCode string
-	if plan == nil {
+	switch {
+	case plan == nil && upPlan == nil:
 		code = g.generateCode()
 		testCode = g.generateTestCode()
-	} else {
-		code = g.generateCodeWithCustom(plan)
-		testCode = g.generateCustomTestCode(plan)
+	case plan == nil:
+		code = g.generateCodeWithUpcasts(upPlan)
+		testCode = g.generateTestCodeWithUpcasts(upPlan)
+	default:
+		code = g.generateCodeWithCustom(plan, upPlan)
+		testCode = g.generateCustomTestCode(plan, upPlan)
 	}
 
 	// Format generated code using go/format
@@ -394,7 +404,7 @@ func (g *Generator) generateCode() string {
 	return sb.String()
 }
 
-func (g *Generator) generateCodeWithCustom(plan *customPlan) string {
+func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) string {
 	var sb strings.Builder
 
 	// File header
@@ -410,7 +420,7 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan) string {
 	sb.WriteString("\n\n")
 
 	// Custom codec types, wire structs, Codec methods, and hasCustomFields
-	sb.WriteString(g.generateCustomCode(plan))
+	sb.WriteString(g.generateCustomCode(plan, up))
 	sb.WriteString("\n\n")
 
 	// EventTypeOf function
@@ -425,8 +435,8 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan) string {
 	sb.WriteString(g.generateToESEventsWithCustom())
 	sb.WriteString("\n\n")
 
-	// FromESEvents function (fail closed on custom events)
-	sb.WriteString(g.generateFromESEventsWithCustom(plan))
+	// FromESEvents function (fail closed on custom/upcasted events)
+	sb.WriteString(g.generateFromESEventsWithPlans(plan, up))
 	sb.WriteString("\n\n")
 
 	// Type-safe helpers (fail closed on custom events)
@@ -744,10 +754,10 @@ func getEventVersion(e any) int {
 
 // generateFromESEvents generates the FromESEvents function with generics.
 func (g *Generator) generateFromESEvents() string {
-	return g.generateFromESEventsWithCustom(nil)
+	return g.generateFromESEventsWithPlans(nil, nil)
 }
 
-func (g *Generator) generateFromESEventsWithCustom(plan *customPlan) string {
+func (g *Generator) generateFromESEventsWithPlans(plan *customPlan, up *upcastPlan) string {
 	var sb strings.Builder
 
 	sb.WriteString(`// FromESEvents converts persisted events back to domain events.
@@ -812,6 +822,11 @@ func FromESEvent(pe store.PersistedEvent) (any, error) {
 			fmt.Fprintf(&sb, "\t\tcase %d:\n", event.Version)
 			if isCustomizedEvent(plan, event.Name, event.Version) {
 				fmt.Fprintf(&sb, "\t\t\treturn nil, fmt.Errorf(\"event %s v%d has custom-encoded fields; use Codec.Decode instead of FromESEvent\")\n",
+					event.Name, event.Version)
+				continue
+			}
+			if isUpcastSource(up, event.Name, event.Version) {
+				fmt.Fprintf(&sb, "\t\t\treturn nil, fmt.Errorf(\"event %s v%d requires upcasting; use Decoder.Decode or Codec.Decode instead of FromESEvent\")\n",
 					event.Name, event.Version)
 				continue
 			}
