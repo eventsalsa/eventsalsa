@@ -869,3 +869,109 @@ func TestRunHandlerBoundedRetries_NonBatchErrorsDoNotExhaustBudget(t *testing.T)
 		}
 	})
 }
+
+func TestRunHandlerBoundedRetries_PreservesBackoffAcrossWakeups(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+	events := []store.PersistedEvent{
+		{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+	}
+	eventStore := &cursorFilteredStore{events: events}
+
+	var mu sync.Mutex
+	var attemptTimes []time.Time
+	reactor := &scriptedUnitReactor{
+		name: "reactor-backoff-wakeup",
+		fn: func(store.PersistedEvent, int) error {
+			mu.Lock()
+			attemptTimes = append(attemptTimes, time.Now())
+			mu.Unlock()
+			return errors.New("still failing")
+		},
+	}
+
+	registry := NewRegistry()
+	if err := registry.AddReactor(reactor, WithMaxRetries(3)); err != nil {
+		t.Fatalf("AddReactor() error = %v", err)
+	}
+
+	wakeupCh := make(chan struct{}, 1)
+	stopWakeups := make(chan struct{})
+	wakeupsDone := make(chan struct{})
+	go func() {
+		defer close(wakeupsDone)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWakeups:
+				return
+			case <-ticker.C:
+				select {
+				case wakeupCh <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(stopWakeups)
+		<-wakeupsDone
+	}()
+
+	d := &Daemon{
+		id:             instanceID,
+		db:             pool,
+		store:          eventStore,
+		dispatcher:     &testDispatcher{ch: wakeupCh},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		config: Config{
+			BatchSize:       10,
+			PollInterval:    40 * time.Millisecond,
+			MaxPollInterval: time.Second,
+			BatchPause:      time.Millisecond,
+			Logger:          store.NoOpLogger{},
+		},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.runHandler(context.Background(), context.Background(), context.Background(), registry.registrations[0])
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("runHandler did not stop after exhausting max retries")
+	}
+
+	if !d.handlerFailed(reactor.Name()) {
+		t.Fatal("handlerFailed = false, want true after exhausting retries")
+	}
+
+	mu.Lock()
+	times := append([]time.Time(nil), attemptTimes...)
+	mu.Unlock()
+
+	if len(times) != 4 {
+		t.Fatalf("attempts = %d, want 4 (1 initial + 3 retries)", len(times))
+	}
+
+	minGaps := []time.Duration{
+		60 * time.Millisecond,  // expected 80ms
+		120 * time.Millisecond, // expected 160ms
+		240 * time.Millisecond, // expected 320ms
+	}
+	for i, minGap := range minGaps {
+		if gap := times[i+1].Sub(times[i]); gap < minGap {
+			t.Fatalf("gap between attempt %d and %d = %v, want >= %v", i+1, i+2, gap, minGap)
+		}
+	}
+	if total := times[3].Sub(times[0]); total < 450*time.Millisecond {
+		t.Fatalf("total elapsed = %v, want >= 450ms across exponential backoff", total)
+	}
+}
