@@ -943,6 +943,7 @@ func (d *Daemon) runHandler(
 	currentPollInterval := basePollInterval
 	delay := time.Duration(0)
 	consecutiveFailures := 0
+	batchFailures := 0
 	var firstFailureAt time.Time
 
 	logger.Info(controlCtx, "handler loop started", "instance_id", d.id, "handler", handlerName)
@@ -991,6 +992,7 @@ func (d *Daemon) runHandler(
 			if failedBatch != nil && failedBatch.hasCommitted {
 				// Partial prefix checkpoint moved onto a new failing event; start a fresh retry budget.
 				consecutiveFailures = 0
+				batchFailures = 0
 				firstFailureAt = time.Time{}
 			}
 
@@ -998,14 +1000,18 @@ func (d *Daemon) runHandler(
 				firstFailureAt = timeNow()
 			}
 			consecutiveFailures++
+			if failedBatch != nil {
+				batchFailures++
+			}
 
 			retryable := failure.IsRetryable(err) ||
 				errors.Is(err, context.DeadlineExceeded) ||
 				errors.Is(err, context.Canceled)
 			permanent := failure.IsPermanent(err)
-			retriesExhausted := (retryable || entry.policy == FailurePolicyRetry) &&
+			retriesExhausted := failedBatch != nil &&
+				(retryable || entry.policy == FailurePolicyRetry) &&
 				entry.maxRetries > 0 &&
-				consecutiveFailures > entry.maxRetries
+				batchFailures > entry.maxRetries
 
 			switch {
 			case permanent || retriesExhausted:
@@ -1014,6 +1020,7 @@ func (d *Daemon) runHandler(
 				}
 
 				consecutiveFailures = 0
+				batchFailures = 0
 				firstFailureAt = time.Time{}
 				delay = 0
 
@@ -1043,6 +1050,7 @@ func (d *Daemon) runHandler(
 		}
 
 		consecutiveFailures = 0
+		batchFailures = 0
 		firstFailureAt = time.Time{}
 
 		if !result.progressed {
