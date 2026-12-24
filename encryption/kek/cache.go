@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"eventsalsa.dev/encryption"
+	"eventsalsa.dev/encryption/internal/cachectl"
 )
 
 // CacheConfig configures a CachingKeyring.
@@ -43,6 +44,7 @@ type CachingKeyring struct {
 	mu         sync.Mutex
 	ttl        time.Duration
 	maxEntries int
+	epoch      uint64
 	closed     bool
 }
 
@@ -74,13 +76,16 @@ func (c *CachingKeyring) ActiveKeyID() string {
 }
 
 // Wrap delegates DEK wrapping to the underlying keyring and populates the cache
-// with a defensive copy of the plaintext DEK.
+// with a defensive copy of the plaintext DEK unless ctx requests deferred
+// caching via internal/cachectl. If Invalidate or Close runs while the
+// underlying Wrap is in flight, the cache write is skipped.
 func (c *CachingKeyring) Wrap(ctx context.Context, dek, aad []byte) (kekID string, encryptedDEK []byte, err error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return "", nil, encryption.ErrSessionClosed
 	}
+	epoch := c.epoch
 	c.mu.Unlock()
 
 	kekID, encryptedDEK, err = c.inner.Wrap(ctx, dek, aad)
@@ -89,25 +94,34 @@ func (c *CachingKeyring) Wrap(ctx context.Context, dek, aad []byte) (kekID strin
 	}
 
 	cacheKey := computeCacheKey(kekID, encryptedDEK, aad)
-	c.put(cacheKey, dek)
+	if pending, ok := cachectl.DeferredPutFromContext(ctx); ok {
+		pending.Add(func(d []byte) {
+			c.put(cacheKey, d, epoch)
+		})
+		return kekID, encryptedDEK, nil
+	}
+	c.put(cacheKey, dek, epoch)
 
 	return kekID, encryptedDEK, nil
 }
 
 // Unwrap returns a defensive copy of the plaintext DEK from the cache on a hit,
-// or delegates to the underlying keyring and caches the result on a miss.
+// or delegates to the underlying keyring and caches the result on a miss. If
+// Invalidate or Close runs while the underlying Unwrap is in flight, the
+// returned DEK is not inserted into the cache.
 func (c *CachingKeyring) Unwrap(ctx context.Context, kekID string, encryptedDEK, aad []byte) ([]byte, error) {
 	cacheKey := computeCacheKey(kekID, encryptedDEK, aad)
-
-	if dek, ok := c.get(cacheKey); ok {
-		return dek, nil
-	}
 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return nil, encryption.ErrSessionClosed
 	}
+	if dek, ok := c.getLocked(cacheKey); ok {
+		c.mu.Unlock()
+		return dek, nil
+	}
+	epoch := c.epoch
 	c.mu.Unlock()
 
 	dek, err := c.inner.Unwrap(ctx, kekID, encryptedDEK, aad)
@@ -115,7 +129,7 @@ func (c *CachingKeyring) Unwrap(ctx context.Context, kekID string, encryptedDEK,
 		return nil, err
 	}
 
-	c.put(cacheKey, dek)
+	c.put(cacheKey, dek, epoch)
 	return dek, nil
 }
 
@@ -131,31 +145,29 @@ func (c *CachingKeyring) Rewrap(ctx context.Context, fromKEKID, toKEKID string, 
 	return c.inner.Rewrap(ctx, fromKEKID, toKEKID, encryptedDEK, sourceAAD, targetAAD)
 }
 
-// Invalidate scrubs and removes all currently cached DEKs from memory.
+// Invalidate scrubs and removes all currently cached DEKs from memory and
+// advances the invalidation epoch so in-flight operations started earlier
+// cannot repopulate the cache.
 func (c *CachingKeyring) Invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.epoch++
 	c.clearLocked()
 }
 
-// Close scrubs all cached DEKs from memory and marks the CachingKeyring as closed.
+// Close scrubs all cached DEKs from memory, advances the invalidation epoch,
+// and marks the CachingKeyring as closed.
 func (c *CachingKeyring) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.epoch++
 	c.clearLocked()
 	c.closed = true
 }
 
-func (c *CachingKeyring) get(key [32]byte) ([]byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.closed {
-		return nil, false
-	}
-
+func (c *CachingKeyring) getLocked(key [32]byte) ([]byte, bool) {
 	elem, ok := c.items[key]
 	if !ok {
 		return nil, false
@@ -176,11 +188,11 @@ func (c *CachingKeyring) get(key [32]byte) ([]byte, bool) {
 	return out, true
 }
 
-func (c *CachingKeyring) put(key [32]byte, dek []byte) {
+func (c *CachingKeyring) put(key [32]byte, dek []byte, epoch uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.closed {
+	if c.closed || c.epoch != epoch {
 		return
 	}
 
