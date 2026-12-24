@@ -361,6 +361,8 @@ func generatePartmanPartitionedSQL(config *Config) string {
 		parentTable = "public." + parentTable
 	}
 
+	parentTableLiteral := escapeSQLLiteral(parentTable)
+
 	eventsIdx := indexNameComponent(config.EventsTable)
 	streamHeadsIdx := indexNameComponent(config.StreamHeadsTable)
 
@@ -434,13 +436,23 @@ CREATE INDEX IF NOT EXISTS idx_%s_updated
     ON %s (updated_at);
 
 -- Register partitioned table with pg_partman
-SELECT %s.create_parent(
-    p_parent_table => '%s',
-    p_control => 'global_position',
-    p_type => 'native',
-    p_interval => '%d',
-    p_premake => %d
-);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM %s.part_config
+        WHERE parent_table = '%s'
+    ) THEN
+        PERFORM %s.create_parent(
+            p_parent_table => '%s',
+            p_control => 'global_position',
+            p_type => 'range',
+            p_interval => '%d',
+            p_premake => %d
+        );
+    END IF;
+END
+$$;
 `,
 		eventsIdx, config.EventsTable,
 		eventsIdx, config.EventsTable,
@@ -450,18 +462,21 @@ SELECT %s.create_parent(
 		config.StreamHeadsTable,
 		streamHeadsIdx, config.StreamHeadsTable,
 		partmanSchema,
-		parentTable,
+		parentTableLiteral,
+		partmanSchema,
+		parentTableLiteral,
 		partitionSize,
 		premake,
 	)
 
 	switch config.Partitioning.PartmanMaintenance {
 	case PartmanMaintenancePgCron:
+		cronJobNameLiteral := escapeSQLLiteral("partman-maintenance-" + config.EventsTable)
 		fmt.Fprintf(&sb, `
 -- Automated maintenance with pg_cron
 CREATE EXTENSION IF NOT EXISTS pg_cron;
-SELECT cron.schedule('partman-maintenance-%s', '0 * * * *', $$CALL %s.run_maintenance_proc()$$);
-`, config.EventsTable, partmanSchema)
+SELECT cron.schedule('%s', '0 * * * *', $$CALL %s.run_maintenance_proc()$$);
+`, cronJobNameLiteral, partmanSchema)
 
 	case PartmanMaintenanceBGW:
 		sb.WriteString(`
@@ -514,6 +529,10 @@ func schemaName(tableName string) string {
 	}
 
 	return ""
+}
+
+func escapeSQLLiteral(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
 }
 
 func indexNameComponent(tableName string) string {
