@@ -233,15 +233,23 @@ func TestGeneratePostgres_Partman_PgCron(t *testing.T) {
 		t.Error("Missing pg_partman extension creation")
 	}
 
-	// Verify partman create_parent call
-	if !strings.Contains(sql, "SELECT partman.create_parent(") {
-		t.Error("Missing partman.create_parent call")
+	// Verify idempotent partman create_parent call
+	for _, want := range []string{
+		"DO $$",
+		"FROM partman.part_config",
+		"WHERE parent_table = 'public.events'",
+		"PERFORM partman.create_parent(",
+		"p_parent_table => 'public.events',",
+		"p_type => 'range',",
+		"p_interval => '5000000'",
+		"p_premake => 6",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("Missing %q in partman SQL:\n%s", want, sql)
+		}
 	}
-	if !strings.Contains(sql, "p_interval => '5000000'") {
-		t.Error("Missing p_interval parameter in partman.create_parent")
-	}
-	if !strings.Contains(sql, "p_premake => 6") {
-		t.Error("Missing p_premake parameter in partman.create_parent")
+	if strings.Contains(sql, "p_type => 'native'") {
+		t.Errorf("Partman SQL must not emit p_type => 'native':\n%s", sql)
 	}
 
 	// Verify pg_cron configuration
@@ -422,4 +430,110 @@ func TestSQL_TransactionIDAndSchemaPrefix(t *testing.T) {
 			t.Errorf("partman SQL must not contain schema-prefixed index name:\n%s", sql)
 		}
 	})
+}
+
+func TestSQL_PartmanIdempotentGuardCustomSchema(t *testing.T) {
+	sql, err := SQL(&Config{
+		EventsTable:      "ordering.events",
+		StreamHeadsTable: "ordering.stream_heads",
+		Partitioning: PartitionConfig{
+			Strategy:           PartitionStrategyPartman,
+			PartmanSchema:      "custom_partman",
+			PartitionSize:      2500,
+			InitialPartitions:  3,
+			PartmanMaintenance: PartmanMaintenanceNone,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SQL failed: %v", err)
+	}
+
+	for _, want := range []string{
+		"DO $$",
+		"FROM custom_partman.part_config",
+		"WHERE parent_table = 'ordering.events'",
+		"PERFORM custom_partman.create_parent(",
+		"p_parent_table => 'ordering.events',",
+		"p_type => 'range',",
+		"p_interval => '2500',",
+		"p_premake => 3",
+		"END\n$$;",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("missing %q in partman SQL:\n%s", want, sql)
+		}
+	}
+
+	if strings.Contains(sql, "SELECT custom_partman.create_parent(") {
+		t.Errorf("partman SQL must guard create_parent in DO block:\n%s", sql)
+	}
+	if strings.Contains(sql, "p_type => 'native'") {
+		t.Errorf("partman SQL must use p_type => 'range':\n%s", sql)
+	}
+}
+
+func TestSQL_PartmanEscapesSingleQuotesInLiterals(t *testing.T) {
+	tests := []struct {
+		name         string
+		eventsTable  string
+		wantParent   string
+		wantCronName string
+		rawParent    string
+		rawCronName  string
+	}{
+		{
+			name:         "single quote in quoted table name",
+			eventsTable:  `public."ev'ents"`,
+			wantParent:   `public."ev''ents"`,
+			wantCronName: `partman-maintenance-public."ev''ents"`,
+			rawParent:    `public."ev'ents"`,
+			rawCronName:  `partman-maintenance-public."ev'ents"`,
+		},
+		{
+			name:         "multiple quotes in quoted table name",
+			eventsTable:  `public."a'b'c"`,
+			wantParent:   `public."a''b''c"`,
+			wantCronName: `partman-maintenance-public."a''b''c"`,
+			rawParent:    `public."a'b'c"`,
+			rawCronName:  `partman-maintenance-public."a'b'c"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sql, err := SQL(&Config{
+				EventsTable:      tc.eventsTable,
+				StreamHeadsTable: "stream_heads",
+				Partitioning: PartitionConfig{
+					Strategy:           PartitionStrategyPartman,
+					PartmanSchema:      "partman",
+					PartmanMaintenance: PartmanMaintenancePgCron,
+				},
+			})
+			if err != nil {
+				t.Fatalf("SQL failed: %v", err)
+			}
+
+			for _, want := range []string{
+				"WHERE parent_table = '" + tc.wantParent + "'",
+				"p_parent_table => '" + tc.wantParent + "',",
+				"p_type => 'range',",
+				"SELECT cron.schedule('" + tc.wantCronName + "', '0 * * * *', $$CALL partman.run_maintenance_proc()$$);",
+			} {
+				if !strings.Contains(sql, want) {
+					t.Errorf("missing %q in partman SQL:\n%s", want, sql)
+				}
+			}
+
+			for _, unwanted := range []string{
+				"WHERE parent_table = '" + tc.rawParent + "'",
+				"p_parent_table => '" + tc.rawParent + "',",
+				"SELECT cron.schedule('" + tc.rawCronName + "',",
+			} {
+				if strings.Contains(sql, unwanted) {
+					t.Errorf("found unescaped SQL literal %q in partman SQL:\n%s", unwanted, sql)
+				}
+			}
+		})
+	}
 }
