@@ -1460,3 +1460,160 @@ func TestSpecsBundleConventions(t *testing.T) {
 		t.Error("eventsalsa-choreo must stay unrelated to DESIGN.md / specs/_ux/")
 	}
 }
+
+func TestInstall_RejectsSymlinkEscapes(t *testing.T) {
+	t.Parallel()
+
+	const sentinel = "outside-victim-sentinel\n"
+
+	t.Run("symlinked AGENTS.md file", func(t *testing.T) {
+		t.Parallel()
+		outside := t.TempDir()
+		victim := filepath.Join(outside, "victim.md")
+		if err := os.WriteFile(victim, []byte(sentinel), 0o600); err != nil {
+			t.Fatalf("seed victim: %v", err)
+		}
+		proj := t.TempDir()
+		if err := os.Symlink(victim, filepath.Join(proj, "AGENTS.md")); err != nil {
+			t.Fatalf("symlink AGENTS.md: %v", err)
+		}
+		if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj, DryRun: true}); err == nil {
+			t.Fatal("expected dry-run Install to reject symlinked AGENTS.md")
+		}
+		if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj}); err == nil {
+			t.Fatal("expected Install to reject symlinked AGENTS.md")
+		}
+		assertFileContent(t, victim, sentinel)
+		if _, err := os.Lstat(filepath.Join(proj, ".agents")); !os.IsNotExist(err) {
+			t.Fatalf("expected .agents untouched when AGENTS.md is symlinked, err=%v", err)
+		}
+	})
+
+	t.Run("dangling symlinked AGENTS.md file", func(t *testing.T) {
+		t.Parallel()
+		outside := t.TempDir()
+		victim := filepath.Join(outside, "created-outside.md")
+		proj := t.TempDir()
+		if err := os.Symlink(victim, filepath.Join(proj, "AGENTS.md")); err != nil {
+			t.Fatalf("symlink dangling AGENTS.md: %v", err)
+		}
+		if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj}); err == nil {
+			t.Fatal("expected Install to reject dangling symlinked AGENTS.md")
+		}
+		if _, err := os.Lstat(victim); !os.IsNotExist(err) {
+			t.Fatalf("expected outside target not created, err=%v", err)
+		}
+	})
+
+	t.Run("symlinked skill SKILL.md file", func(t *testing.T) {
+		t.Parallel()
+		outside := t.TempDir()
+		victim := filepath.Join(outside, "victim-skill.md")
+		if err := os.WriteFile(victim, []byte(sentinel), 0o600); err != nil {
+			t.Fatalf("seed victim skill: %v", err)
+		}
+		proj := t.TempDir()
+		skillDir := filepath.Join(proj, ".agents", "skills", "eventsalsa-tactical")
+		if err := os.MkdirAll(skillDir, 0o750); err != nil {
+			t.Fatalf("mkdir skill dir: %v", err)
+		}
+		if err := os.Symlink(victim, filepath.Join(skillDir, "SKILL.md")); err != nil {
+			t.Fatalf("symlink SKILL.md: %v", err)
+		}
+		if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj, DryRun: true}); err == nil {
+			t.Fatal("expected dry-run Install to reject symlinked SKILL.md")
+		}
+		if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj}); err == nil {
+			t.Fatal("expected Install to reject symlinked SKILL.md")
+		}
+		assertFileContent(t, victim, sentinel)
+		if _, err := os.Lstat(filepath.Join(proj, "AGENTS.md")); !os.IsNotExist(err) {
+			t.Fatalf("expected AGENTS.md untouched when SKILL.md is symlinked, err=%v", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		relDir  string
+		targets []kit.Target
+	}{
+		{name: "symlinked .agents dir", relDir: ".agents"},
+		{name: "symlinked .agents/skills dir", relDir: filepath.Join(".agents", "skills")},
+		{name: "symlinked .agents/skills/eventsalsa-tactical dir", relDir: filepath.Join(".agents", "skills", "eventsalsa-tactical")},
+		{name: "symlinked .agents/rules dir", relDir: filepath.Join(".agents", "rules")},
+		{name: "symlinked .claude dir", relDir: ".claude", targets: []kit.Target{kit.TargetClaude}},
+		{name: "symlinked .claude/skills dir on enable", relDir: filepath.Join(".claude", "skills"), targets: []kit.Target{kit.TargetClaude}},
+		{name: "symlinked .claude/skills dir on disable", relDir: filepath.Join(".claude", "skills"), targets: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			outside := t.TempDir()
+			outsideSkill := filepath.Join(outside, "eventsalsa-tactical")
+			if err := os.MkdirAll(outsideSkill, 0o750); err != nil {
+				t.Fatalf("mkdir outside skill: %v", err)
+			}
+			outsideVictim := filepath.Join(outsideSkill, "SKILL.md")
+			if err := os.WriteFile(outsideVictim, []byte("<!-- managed-by: eventsalsa.dev/kit -->\n"+sentinel), 0o600); err != nil {
+				t.Fatalf("seed outside file: %v", err)
+			}
+
+			proj := t.TempDir()
+			linkPath := filepath.Join(proj, tc.relDir)
+			if err := os.MkdirAll(filepath.Dir(linkPath), 0o750); err != nil {
+				t.Fatalf("mkdir link parent: %v", err)
+			}
+			if err := os.Symlink(outside, linkPath); err != nil {
+				t.Fatalf("symlink %s: %v", tc.relDir, err)
+			}
+			if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj, Targets: tc.targets, DryRun: true}); err == nil {
+				t.Fatalf("expected dry-run Install to reject %s", tc.name)
+			}
+			if _, err := kit.Install(kit.InstallOptions{ProjectDir: proj, Targets: tc.targets}); err == nil {
+				t.Fatalf("expected Install to reject %s", tc.name)
+			}
+			assertFileContent(t, outsideVictim, "<!-- managed-by: eventsalsa.dev/kit -->\n"+sentinel)
+			if _, err := os.Lstat(filepath.Join(proj, "AGENTS.md")); !os.IsNotExist(err) {
+				t.Fatalf("expected AGENTS.md untouched on %s, err=%v", tc.name, err)
+			}
+			if _, err := os.Lstat(filepath.Join(proj, "CLAUDE.md")); !os.IsNotExist(err) {
+				t.Fatalf("expected CLAUDE.md untouched on %s, err=%v", tc.name, err)
+			}
+		})
+	}
+
+	t.Run("normal TargetClaude symlinks continue to work", func(t *testing.T) {
+		t.Parallel()
+		proj := t.TempDir()
+		if _, err := kit.Install(kit.InstallOptions{
+			ProjectDir: proj,
+			Targets:    []kit.Target{kit.TargetClaude},
+		}); err != nil {
+			t.Fatalf("Install TargetClaude: %v", err)
+		}
+		assertSymlinkTarget(t, filepath.Join(proj, "CLAUDE.md"), "AGENTS.md")
+		assertSymlinkTarget(t, filepath.Join(proj, ".claude", "skills", "eventsalsa-tactical"), "../../.agents/skills/eventsalsa-tactical")
+		second, err := kit.Install(kit.InstallOptions{
+			ProjectDir: proj,
+			Targets:    []kit.Target{kit.TargetClaude},
+		})
+		if err != nil {
+			t.Fatalf("re-Install TargetClaude: %v", err)
+		}
+		for _, act := range second {
+			if act.Status != "unchanged" {
+				t.Errorf("expected unchanged for %s, got %s", act.Path, act.Status)
+			}
+		}
+	})
+}
+
+func assertFileContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if string(got) != want {
+		t.Fatalf("%s content = %q, want %q", path, string(got), want)
+	}
+}
