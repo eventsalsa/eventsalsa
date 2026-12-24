@@ -262,6 +262,95 @@ func TestGracefulShutdownDrainsInFlightBatch(t *testing.T) {
 	}
 }
 
+func TestGracefulShutdownDrainsInFlightDetachedHandler(t *testing.T) {
+	strategies := []struct {
+		name     string
+		strategy consumerpkg.LeaderStrategy
+	}{
+		{name: "advisory", strategy: consumerpkg.LeaderStrategyAdvisory},
+		{name: "lease", strategy: consumerpkg.LeaderStrategyLease},
+	}
+
+	for _, tc := range strategies {
+		t.Run(tc.name, func(t *testing.T) {
+			controlDB := openTestDB(t)
+			defer controlDB.Close()
+			setupSchema(t, controlDB)
+			defer cleanupTables(t, controlDB)
+
+			eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+			projection := &gatedDetachedProjection{
+				name:    "slow-detached-drain-" + tc.name,
+				entered: make(chan struct{}, 1),
+				gate:    make(chan struct{}),
+			}
+
+			registry := consumerpkg.NewRegistry()
+			if err := registry.AddDetachedProjection(projection); err != nil {
+				t.Fatalf("register detached projection: %v", err)
+			}
+
+			options := append(defaultConsumerOptions(),
+				consumerpkg.WithLeaderStrategy(tc.strategy),
+				consumerpkg.WithShutdownTimeout(5*time.Second),
+			)
+			harness := startTestConsumerFromRegistry(t, "consumer-1", registry, 8, options...)
+
+			waitForErr(t, defaultWaitTimeout, func() error {
+				assignments := getAssignments(t, controlDB)
+				if len(assignments) != 1 || !assignments[0].Assigned {
+					return errors.New("projection not assigned yet")
+				}
+				return nil
+			})
+
+			appended := appendTestEvents(t, controlDB, eventStore, 1, "Order")
+			latest := cursorOf(appended)
+
+			waitForErr(t, defaultWaitTimeout, func() error {
+				select {
+				case <-projection.entered:
+					return nil
+				default:
+					return errors.New("detached handler was not entered yet")
+				}
+			})
+
+			harness.cancel()
+			time.Sleep(150 * time.Millisecond)
+
+			// Verify the instance row remains present while the detached handler is still draining.
+			var countWhileDraining int
+			if err := controlDB.QueryRow(context.Background(),
+				`SELECT COUNT(*) FROM consumer_instances WHERE instance_id = $1`, pgUUID(harness.daemon.ID())).Scan(&countWhileDraining); err != nil {
+				t.Fatalf("query consumer_instances while draining: %v", err)
+			}
+			if countWhileDraining != 1 {
+				t.Fatalf("consumer_instances count while draining = %d, want 1", countWhileDraining)
+			}
+
+			close(projection.gate)
+			harness.stop(t)
+
+			if got := projection.AppliedCount(); got != 1 {
+				t.Fatalf("appliedCount=%d, want 1 after graceful shutdown", got)
+			}
+			if checkpoint := getCheckpoint(t, controlDB, projection.Name()); checkpoint != latest {
+				t.Fatalf("checkpoint=%+v, want %+v after graceful shutdown", checkpoint, latest)
+			}
+
+			var countAfterShutdown int
+			if err := controlDB.QueryRow(context.Background(),
+				`SELECT COUNT(*) FROM consumer_instances WHERE instance_id = $1`, pgUUID(harness.daemon.ID())).Scan(&countAfterShutdown); err != nil {
+				t.Fatalf("query consumer_instances after shutdown: %v", err)
+			}
+			if countAfterShutdown != 0 {
+				t.Fatalf("consumer_instances count after shutdown = %d, want 0", countAfterShutdown)
+			}
+		})
+	}
+}
+
 func TestShutdownTimeout_ForceCancelsHandlerThatIgnoresContext(t *testing.T) {
 	controlDB := openTestDB(t)
 	defer controlDB.Close()

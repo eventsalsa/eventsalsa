@@ -376,14 +376,6 @@ func (d *Daemon) shutdown(registered *bool) {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
 	defer shutdownCancel()
 
-	if *registered {
-		if removeErr := postgres.RemoveInstance(shutdownCtx, d.db, d.instancesTable(), d.id); removeErr != nil {
-			logger.Error(shutdownCtx, "failed to remove instance registration", "instance_id", d.id, "error", removeErr)
-		} else {
-			logger.Info(shutdownCtx, "instance removed", "instance_id", d.id)
-		}
-	}
-
 	done := make(chan struct{})
 	go func() {
 		d.wg.Wait()
@@ -418,12 +410,24 @@ func (d *Daemon) shutdown(registered *bool) {
 	}
 
 	// Waiting for in-flight batches can exhaust shutdownCtx, so give leader
-	// release its own bounded context instead of leaving an advisory lock or lease held.
+	// release and instance removal their own bounded context instead of leaving
+	// an advisory lock, lease, or instance registration held.
 	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), timeout)
 	defer releaseCancel()
 
 	if releaseErr := d.releaseLeaderConnection(releaseCtx); releaseErr != nil {
 		logger.Error(releaseCtx, "failed to release leader connection", "instance_id", d.id, "error", releaseErr)
+	}
+
+	// Remove the instance registration only after handlers and the leader loop
+	// have stopped so FK cascades (ON DELETE SET NULL / ON DELETE CASCADE) do
+	// not strip ownership or leadership leases while work is still draining.
+	if *registered {
+		if removeErr := postgres.RemoveInstance(releaseCtx, d.db, d.instancesTable(), d.id); removeErr != nil {
+			logger.Error(releaseCtx, "failed to remove instance registration", "instance_id", d.id, "error", removeErr)
+		} else {
+			logger.Info(releaseCtx, "instance removed", "instance_id", d.id)
+		}
 	}
 }
 
