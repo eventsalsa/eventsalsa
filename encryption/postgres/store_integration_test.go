@@ -2336,3 +2336,103 @@ func TestConcurrentRotateSameScope_SingleActiveInvariant(t *testing.T) {
 		t.Fatalf("activeCount = %d, want 1", activeCount)
 	}
 }
+
+func TestRevokedAt_OlderCallerTxSatisfiesCheckConstraint(t *testing.T) {
+	db := setupPostgres(t)
+	store, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	t.Run("rotate_key", func(t *testing.T) {
+		txA, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txA.Rollback(ctx) //nolint:errcheck // Best-effort cleanup on test failure.
+
+		var txNow time.Time
+		if err := txA.QueryRow(ctx, "SELECT NOW()").Scan(&txNow); err != nil {
+			t.Fatalf("select txA NOW(): %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		v1, err := store.CreateKey(ctx, db, "rotate-clock", "s-1")
+		if err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		if !txNow.Before(v1.CreatedAt) {
+			t.Fatalf("expected txNow (%v) < v1.CreatedAt (%v)", txNow, v1.CreatedAt)
+		}
+
+		v2, err := store.RotateKey(ctx, txA, "rotate-clock", "s-1")
+		if err != nil {
+			t.Fatalf("RotateKey in older txA: %v", err)
+		}
+		if v2.KeyVersion != 2 {
+			t.Fatalf("v2.KeyVersion = %d, want 2", v2.KeyVersion)
+		}
+
+		// Verify txA remains usable and v1 satisfies revoked_at >= created_at.
+		k1InTx, err := store.GetKey(ctx, txA, "rotate-clock", "s-1", 1)
+		if err != nil {
+			t.Fatalf("GetKey v1 inside txA: %v", err)
+		}
+		if k1InTx.RevokedAt == nil || k1InTx.RevokedAt.Before(k1InTx.CreatedAt) {
+			t.Fatalf("v1 revoked_at (%v) must be non-nil and >= created_at (%v)", k1InTx.RevokedAt, k1InTx.CreatedAt)
+		}
+
+		if err := txA.Commit(ctx); err != nil {
+			t.Fatalf("txA Commit: %v", err)
+		}
+
+		active, err := store.GetActiveKey(ctx, db, "rotate-clock", "s-1")
+		if err != nil {
+			t.Fatalf("GetActiveKey post-commit: %v", err)
+		}
+		if active.KeyVersion != 2 {
+			t.Fatalf("active.KeyVersion = %d, want 2", active.KeyVersion)
+		}
+	})
+
+	t.Run("revoke_keys", func(t *testing.T) {
+		txA, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txA.Rollback(ctx) //nolint:errcheck // Best-effort cleanup on test failure.
+
+		var txNow time.Time
+		if err := txA.QueryRow(ctx, "SELECT NOW()").Scan(&txNow); err != nil {
+			t.Fatalf("select txA NOW(): %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		v1, err := store.CreateKey(ctx, db, "revoke-clock", "s-1")
+		if err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		if !txNow.Before(v1.CreatedAt) {
+			t.Fatalf("expected txNow (%v) < v1.CreatedAt (%v)", txNow, v1.CreatedAt)
+		}
+		// Insert a higher active version while marking v1 revoked in an older tx via RevokeKeys.
+		if _, err := db.Exec(ctx,
+			"INSERT INTO infrastructure.encryption_keys (scope, scope_id, key_version, encrypted_dek, kek_id, revoked_at) VALUES ($1, $2, 2, $3, $4, NOW())",
+			v1.Scope, v1.ScopeID, v1.EncryptedDEK, v1.KEKID,
+		); err != nil {
+			t.Fatalf("insert v2 fixture: %v", err)
+		}
+
+		if err := store.RevokeKeys(ctx, txA, "revoke-clock", "s-1"); err != nil {
+			t.Fatalf("RevokeKeys in older txA: %v", err)
+		}
+		k1InTx, err := store.GetKey(ctx, txA, "revoke-clock", "s-1", 1)
+		if err != nil {
+			t.Fatalf("GetKey v1 inside txA: %v", err)
+		}
+		if k1InTx.RevokedAt == nil || k1InTx.RevokedAt.Before(k1InTx.CreatedAt) {
+			t.Fatalf("v1 revoked_at (%v) must be non-nil and >= created_at (%v)", k1InTx.RevokedAt, k1InTx.CreatedAt)
+		}
+		if err := txA.Commit(ctx); err != nil {
+			t.Fatalf("txA Commit: %v", err)
+		}
+	})
+}

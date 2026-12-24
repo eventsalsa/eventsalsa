@@ -215,7 +215,7 @@ func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 		fqtn := s.fqtn()
 		query := fmt.Sprintf(`WITH revoked AS (
 		UPDATE %s
-		SET revoked_at = NOW()
+		SET revoked_at = GREATEST(clock_timestamp(), created_at)
 		WHERE scope = $1 AND scope_id = $2 AND key_version = $3 AND revoked_at IS NULL
 		RETURNING key_version
 	)
@@ -261,7 +261,7 @@ func (s *Store) GetKey(ctx context.Context, conn pgxConn, scope, scopeID string,
 // except the highest version (the current active key).
 func (s *Store) RevokeKeys(ctx context.Context, conn pgxConn, scope, scopeID string) error {
 	fqtn := s.fqtn()
-	query := fmt.Sprintf(`UPDATE %s SET revoked_at = NOW()
+	query := fmt.Sprintf(`UPDATE %s SET revoked_at = GREATEST(clock_timestamp(), created_at)
 		WHERE scope = $1 AND scope_id = $2 AND revoked_at IS NULL
 		AND key_version < (
 			SELECT MAX(key_version) FROM %s
