@@ -35,9 +35,11 @@ Classify the run as either:
 Do not guess missing environment decisions or overwrite existing team choices. Ask the user **only** for unresolved items relevant to the current Day-0 or Day-2 delta, such as:
 
 - **Repository layout:** Single-service vs. monorepo (`eventsalsa-monorepo`), root `go.mod` vs. service-scoped module directory.
-- **Entrypoints & delivery:** Initial `cmd/` target(s) (e.g., server, worker, or unified binary) and transport/DI add-ons in use.
+- **Migrations & schema isolation:** Global `migrations/` vs. per-BC migrations, migration runner (e.g., `goose`, `golang-migrate`), defaulting to **distinct PostgreSQL schemas per bounded context (recommended)**.
+- **Local dev environment:** Whether to scaffold a local development setup with Docker Compose (PostgreSQL and any selected broker/dependency).
+- **Edge, transport, observability & MCP:** HTTP/gRPC stack (if known), structured logging (`slog` vs. wrapper), OpenTelemetry opt-in, and whether to expose an MCP server surface.
 - **Codegen & tool pins:** Which generators to pin via `go.mod` `tool` directives for the active add-ons and persistence style.
-- **Automation & CI:** Whether to scaffold a `Makefile` and/or `.github/workflows/ci.yml` (when `github-ci` is enabled), plus migration runner/directory conventions.
+- **Automation & CI:** Whether to scaffold a `Makefile` and/or `.github/workflows/ci.yml` (when `github-ci` is enabled).
 - **Existing overrides:** On Day-2 runs, confirm only the new add-on's configuration gaps—leave already-configured components untouched.
 
 When running interactively and a required decision is missing, pause and ask before scaffolding.
@@ -48,10 +50,10 @@ Apply only the minimal files needed to satisfy the confirmed choices and active 
 
 ### Day-0 Greenfield Skeleton
 
-- **Canonical directories:** Create minimal empty package structure matching the chosen layout (`internal/<ctx>/{domain,public,infra}/` or the `monorepo` layout), `migrations/`, and minimal runnable `cmd/` stub(s) (plus `specs/` root when ready). Defer business logic, domain events, and concrete SQL migrations to `eventsalsa-spec-workflow`.
+- **Canonical directories:** Create minimal empty package structure matching the chosen layout (`internal/<ctx>/{domain,public,infra}/` or the `monorepo` layout), `contracts/` by default for cross-surface schemas (`.proto`, OpenAPI) when contract add-ons are active, migrations directory matching the chosen global or per-BC layout, and minimal runnable `cmd/` stub(s) (plus `specs/` root when ready). Defer business logic, domain events, and concrete SQL migrations to `eventsalsa-spec-workflow`.
 - **Architecture boundaries:** Create `.go-arch-lint.yml` (`version: 3`) reflecting the chosen folder layout and test exclusions (`_test\.go$`) per `eventsalsa-boundaries`.
 - **Module tool pins:** Pin selected codegen/migration CLIs via Go `tool` directives in `go.mod` (see `eventsalsa-event-sourcing`, `eventsalsa-proto-buf`, and `eventsalsa-openapi-ogen` for module paths).
-- **Optional task runner & CI:** Create a minimal `Makefile` and/or `.github/workflows/ci.yml` when requested (following `eventsalsa-github-ci` when active).
+- **Optional local dev, task runner & CI:** Create a minimal Docker Compose file for local development, `Makefile`, and/or `.github/workflows/ci.yml` when requested (following `eventsalsa-github-ci` when active).
 
 ### Day-2 Add-On Delta Checklist
 
@@ -59,8 +61,8 @@ Re-run this skill after `eventsalsa init -addons <new>` (or `-packs recommended`
 
 | Add-on | Minimal Configuration Delta |
 | :--- | :--- |
-| `proto-buf` | Buf config / Buf generator config, contract directory layout, `go.mod` `tool` pins for `buf` and `protoc-gen-go`, `gosec -exclude-generated` note |
-| `openapi-ogen` | OpenAPI contract directory, `go.mod` `tool` pin for `ogen`, `//go:generate` target package |
+| `proto-buf` | Buf config / Buf generator config under `contracts/` (default), `go.mod` `tool` pins for `buf` and `protoc-gen-go`, `gosec -exclude-generated` note |
+| `openapi-ogen` | OpenAPI contracts under `contracts/` (default), `go.mod` `tool` pin for `ogen`, `//go:generate` target package |
 | `github-ci` | `.github/workflows/ci.yml` (SHA-pinned actions, least privilege, lint/test/arch/spec/event/security gates) |
 | `fx` | Composition-root module package location and test override convention |
 | `monorepo` | Top-level directory tree (`specs/`, `services/backend/`, `contracts/`, etc.) and `--project-path` / `working-directory` conventions |
@@ -73,9 +75,9 @@ Preserve all existing configuration outside the newly added delta.
 
 Maintain a concise **Project Profile** section **outside** the managed `<!-- eventsalsa-kit:begin -->` / `<!-- eventsalsa-kit:end -->` block in `AGENTS.md` so `eventsalsa sync` preserves it safely:
 
-- Repository layout & module path(s)
-- Active command shortcuts (`Makefile` targets, `go generate`, migration runner, test tags, `go-arch-lint` invocation)
-- Active add-on wiring paths (contract directories, CI workflow path, Buf config path)
+- Repository layout, module path(s), and migrations/schema convention (global vs. per-BC, distinct schemas per BC)
+- Active command shortcuts (`Makefile` targets, `go generate`, migration runner, Docker Compose local dev, `go-arch-lint` invocation)
+- Active add-on wiring paths (`contracts/`, CI workflow path, Buf config path) and chosen edge/observability/MCP basics
 - Link to `specs/infra.md` (and any `specs/<ctx>/infra.md`) as the single source of truth for runtime and architecture choices
 
 Keep this profile short (repository and tooling mechanics only). **Spawn a project-local skill sparingly**—only when the project genuinely has a recurring custom workflow that cannot fit cleanly in a few lines of `AGENTS.md`.

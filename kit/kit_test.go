@@ -1416,6 +1416,11 @@ func TestSpecsBundleConventions(t *testing.T) {
 		"eventsalsa-spec-workflow",
 		"eventsalsa init -addons <new>",
 		"Spawn a project-local skill sparingly",
+		"distinct PostgreSQL schemas per bounded context (recommended)",
+		"Docker Compose",
+		"`contracts/`",
+		"OpenTelemetry",
+		"MCP",
 	} {
 		if !strings.Contains(configureDoc, want) {
 			t.Errorf("eventsalsa-configure must document %q for #346", want)
