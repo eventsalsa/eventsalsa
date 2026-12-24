@@ -12,6 +12,9 @@ var (
 	ErrOptimisticConcurrency = errors.New("optimistic concurrency conflict")
 
 	// ErrDuplicateEventID indicates an append attempted to reuse an existing event_id.
+	// Enforced on unpartitioned events tables (migrations.PartitionStrategyNone, the default).
+	// Tables partitioned by RANGE (global_position) omit a global UNIQUE (event_id) constraint
+	// and rely on stream_heads optimistic concurrency plus caller or idempotency-key deduplication.
 	ErrDuplicateEventID = errors.New("duplicate event id")
 
 	// ErrNoEvents indicates an attempt to append zero events.
@@ -44,7 +47,11 @@ type EventStore interface {
 	// Returns ErrOptimisticConcurrency if expectedVersion validation fails or if
 	// another transaction commits conflicting events between the version check and insert
 	// (detected via unique constraint violation).
-	// Returns ErrDuplicateEventID if an append attempts to reuse an existing event_id.
+	// Returns ErrDuplicateEventID if an append attempts to reuse an existing event_id
+	// on an unpartitioned events table (migrations.PartitionStrategyNone, the default).
+	// Tables partitioned by RANGE (global_position) omit a global UNIQUE (event_id)
+	// constraint and rely on stream_heads optimistic concurrency plus caller or
+	// idempotency-key deduplication.
 	// Returns ErrNoEvents if events slice is empty.
 	//
 	// After a successful append:

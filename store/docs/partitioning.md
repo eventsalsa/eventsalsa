@@ -13,6 +13,10 @@
 2. **Sequential Consumer Pagination**: Consumers reading `ReadEvents(ctx, tx, lastCursor, limit)` advance monotonically in `(transaction_id, global_position)` order across partitions behind PostgreSQL's active visibility horizon (`pg_snapshot_xmin`).
 3. **Optimistic Concurrency Control**: In PostgreSQL, parent tables partitioned by `RANGE (global_position)` cannot enforce cross-partition `UNIQUE (stream_type, stream_id, stream_version)` because the partition key is not part of the unique tuple. To guarantee optimistic concurrency across partitions, `eventsalsa/store` uses the `stream_heads` table to atomically reserve stream version ranges before writing to `events`.
 
+### Event ID Uniqueness
+
+`store.ErrDuplicateEventID` is enforced by the `UNIQUE (event_id)` constraint on unpartitioned `events` tables (`migrations.PartitionStrategyNone`, the default). Tables partitioned by `RANGE (global_position)` omit a global `UNIQUE (event_id)` constraint because PostgreSQL requires the partition key in every unique constraint on a partitioned table. Partitioned deployments rely on `stream_heads` optimistic concurrency control plus caller or idempotency-key deduplication.
+
 ---
 
 ## Migration Generation Modes
