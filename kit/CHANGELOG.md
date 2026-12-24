@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.22](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.21...kit/v0.0.22) (2026-12-24)
+
+
+### Features
+
+* **kit:** add eventsalsa-configure skill for Day-0 setup and add-on bootstrapping ([#349](https://github.com/eventsalsa/eventsalsa/issues/349)) ([fd313cf](https://github.com/eventsalsa/eventsalsa/commit/fd313cf82e5174ff4eba545c47993521781131c0))
+* **kit:** add opt-in ux add-on and specs/_ux/ pass-through in check-specs ([#353](https://github.com/eventsalsa/eventsalsa/issues/353)) ([28e8b35](https://github.com/eventsalsa/eventsalsa/commit/28e8b3550e39e37ef9dd65c75aa60a113501dc48)), refs [#352](https://github.com/eventsalsa/eventsalsa/issues/352)
+
 ## [0.0.21](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.20...kit/v0.0.21) (2026-12-23)
 
 
