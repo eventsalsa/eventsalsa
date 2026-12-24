@@ -647,3 +647,225 @@ func TestRunHandlerBoundedRetries_BudgetResetsAfterRecovery(t *testing.T) {
 		t.Fatalf("pos 2 attempts = %d, want 2", got)
 	}
 }
+
+type scriptedReadStore struct {
+	mu      sync.Mutex
+	events  []store.PersistedEvent
+	readFn  func(call int) error
+	reads   int
+	reached chan struct{}
+	target  int
+}
+
+func (s *scriptedReadStore) ReadEvents(_ context.Context, _ pgx.Tx, after store.Cursor, limit int) ([]store.PersistedEvent, error) {
+	s.mu.Lock()
+	s.reads++
+	call := s.reads
+	fn := s.readFn
+	events := s.events
+	target := s.target
+	reached := s.reached
+	s.mu.Unlock()
+
+	if target > 0 && call == target && reached != nil {
+		close(reached)
+	}
+	if fn != nil {
+		if err := fn(call); err != nil {
+			return nil, err
+		}
+	}
+
+	var out []store.PersistedEvent
+	for i := range events {
+		ev := events[i]
+		cur := store.Cursor{TransactionID: ev.TransactionID, GlobalPosition: ev.GlobalPosition}
+		if after.Before(cur) {
+			out = append(out, ev)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *scriptedReadStore) GetHead(_ context.Context, _ pgx.Tx) (store.Cursor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.events) == 0 {
+		return store.Cursor{}, nil
+	}
+	last := s.events[len(s.events)-1]
+	return store.Cursor{TransactionID: last.TransactionID, GlobalPosition: last.GlobalPosition}, nil
+}
+
+func (s *scriptedReadStore) ReadCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
+}
+
+func TestRunHandlerBoundedRetries_NonBatchErrorsDoNotExhaustBudget(t *testing.T) {
+	t.Run("transient ReadEvents errors do not stop handler or invoke poison", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+		eventStore := &scriptedReadStore{
+			target:  5,
+			reached: make(chan struct{}),
+			readFn: func(int) error {
+				return errors.New("transient read error")
+			},
+		}
+
+		var poisonCalls int
+		var poisonMu sync.Mutex
+		reactor := &scriptedUnitReactor{
+			name: "reactor-read-err",
+			fn:   func(store.PersistedEvent, int) error { return nil },
+		}
+
+		registry := NewRegistry()
+		if err := registry.AddReactor(
+			reactor,
+			WithMaxRetries(2),
+			WithPoisonHandler(func(context.Context, string, []store.PersistedEvent, error) error {
+				poisonMu.Lock()
+				poisonCalls++
+				poisonMu.Unlock()
+				return nil
+			}),
+		); err != nil {
+			t.Fatalf("AddReactor() error = %v", err)
+		}
+
+		d := &Daemon{
+			id:             instanceID,
+			db:             pool,
+			store:          eventStore,
+			dispatcher:     &testDispatcher{},
+			fatalErrCh:     make(chan error, 1),
+			failedHandlers: make(map[string]error),
+			config: Config{
+				BatchSize:       10,
+				PollInterval:    2 * time.Millisecond,
+				MaxPollInterval: 5 * time.Millisecond,
+				BatchPause:      time.Millisecond,
+				Logger:          store.NoOpLogger{},
+			},
+		}
+
+		controlCtx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.runHandler(controlCtx, context.Background(), context.Background(), registry.registrations[0])
+		}()
+
+		select {
+		case <-eventStore.reached:
+		case <-done:
+			t.Fatalf("runHandler stopped prematurely after %d reads", eventStore.ReadCount())
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("timed out waiting for transient read retries")
+		}
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("runHandler did not stop after cancellation")
+		}
+
+		if d.handlerFailed(reactor.Name()) {
+			t.Fatal("handlerFailed = true, want false for non-batch ReadEvents errors")
+		}
+		poisonMu.Lock()
+		gotPoison := poisonCalls
+		poisonMu.Unlock()
+		if gotPoison != 0 {
+			t.Fatalf("poisonCalls = %d, want 0", gotPoison)
+		}
+		if got := eventStore.ReadCount(); got < 5 {
+			t.Fatalf("readCalls = %d, want >= 5", got)
+		}
+		select {
+		case fatalErr := <-d.fatalErrCh:
+			t.Fatalf("unexpected fatal daemon error: %v", fatalErr)
+		default:
+		}
+	})
+
+	t.Run("interleaved ReadEvents error preserves full batch retry budget", func(t *testing.T) {
+		instanceID := uuid.New()
+		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+		pool := &trackingCheckpointPool{stubPgxPool: &stubPgxPool{state: state}}
+
+		eventStore := &scriptedReadStore{
+			events: []store.PersistedEvent{
+				{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 1, StreamType: "Order"},
+			},
+			readFn: func(call int) error {
+				// Inject a transient read error between the first and second batch attempts.
+				if call == 2 {
+					return errors.New("transient read blip")
+				}
+				return nil
+			},
+		}
+
+		reactor := &scriptedUnitReactor{
+			name: "reactor-interleaved",
+			fn: func(store.PersistedEvent, int) error {
+				return errors.New("handler boom")
+			},
+		}
+
+		registry := NewRegistry()
+		if err := registry.AddReactor(reactor, WithMaxRetries(2)); err != nil {
+			t.Fatalf("AddReactor() error = %v", err)
+		}
+
+		d := &Daemon{
+			id:             instanceID,
+			db:             pool,
+			store:          eventStore,
+			dispatcher:     &testDispatcher{},
+			fatalErrCh:     make(chan error, 1),
+			failedHandlers: make(map[string]error),
+			config: Config{
+				BatchSize:       10,
+				PollInterval:    2 * time.Millisecond,
+				MaxPollInterval: 5 * time.Millisecond,
+				BatchPause:      time.Millisecond,
+				Logger:          store.NoOpLogger{},
+			},
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.runHandler(context.Background(), context.Background(), context.Background(), registry.registrations[0])
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("runHandler did not stop after exhausting batch retries")
+		}
+
+		if !d.handlerFailed(reactor.Name()) {
+			t.Fatal("handlerFailed = false, want true after exhausting batch retries")
+		}
+		if got := reactor.AttemptCount(1); got != 3 {
+			t.Fatalf("pos 1 attempts = %d, want 3 (1 initial + 2 retries)", got)
+		}
+		if got := eventStore.ReadCount(); got != 4 {
+			t.Fatalf("readCalls = %d, want 4 (3 batch attempts + 1 transient read error)", got)
+		}
+	})
+}
