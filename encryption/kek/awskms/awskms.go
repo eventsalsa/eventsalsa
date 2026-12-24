@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 
@@ -135,7 +136,7 @@ func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte,
 // returns errors.ErrUnsupported so kek.Keyring falls back to Unwrap + Wrap.
 func (w *Wrapper) Rewrap(ctx context.Context, target kek.Wrapper, encryptedDEK, sourceAAD, targetAAD []byte) ([]byte, error) {
 	targetAWS, ok := target.(*Wrapper)
-	if !ok || targetAWS.client != w.client {
+	if !ok || !sameClient(w.client, targetAWS.client) {
 		return nil, errors.ErrUnsupported
 	}
 	if len(encryptedDEK) == 0 {
@@ -150,13 +151,28 @@ func (w *Wrapper) Rewrap(ctx context.Context, target kek.Wrapper, encryptedDEK, 
 		DestinationEncryptionContext: buildEncryptionContext(targetAWS.contextKey, targetAAD),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("awskms rewrap from %q to %q: %w: %w", w.keyID, targetAWS.keyID, err, encryption.ErrEncryption)
+		return nil, fmt.Errorf("awskms rewrap from %q to %q: %w: %w", w.keyID, targetAWS.keyID, err, encryption.ErrDecryption)
 	}
 	if out == nil || len(out.CiphertextBlob) == 0 {
 		return nil, fmt.Errorf("awskms rewrap from %q to %q: empty ciphertext response: %w", w.keyID, targetAWS.keyID, encryption.ErrEncryption)
 	}
 
 	return out.CiphertextBlob, nil
+}
+
+// sameClient reports whether two wrappers share the same KMS client without
+// panicking when the Client implementation is a non-comparable type (for
+// example, a struct value holding a slice, map or func). Non-comparable
+// clients cannot be compared by identity, so they fall back to Unwrap + Wrap.
+func sameClient(a, b Client) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Comparable() {
+		return false
+	}
+	return va.Interface() == vb.Interface()
 }
 
 func buildEncryptionContext(contextKey string, aad []byte) map[string]string {

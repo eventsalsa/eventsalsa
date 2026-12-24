@@ -212,6 +212,79 @@ func TestWrapUnwrapAndEncryptionContextAAD(t *testing.T) {
 	}
 }
 
+// nonComparableClient is a Client implemented by a non-pointer struct holding
+// a slice, so comparing two interface values of this type panics.
+type nonComparableClient struct {
+	inner *mockKMSClient
+	tags  []string
+}
+
+func (c nonComparableClient) Encrypt(ctx context.Context, params *kms.EncryptInput, optFns ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	return c.inner.Encrypt(ctx, params, optFns...)
+}
+
+func (c nonComparableClient) Decrypt(ctx context.Context, params *kms.DecryptInput, optFns ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	return c.inner.Decrypt(ctx, params, optFns...)
+}
+
+func (c nonComparableClient) ReEncrypt(ctx context.Context, params *kms.ReEncryptInput, optFns ...func(*kms.Options)) (*kms.ReEncryptOutput, error) {
+	return c.inner.ReEncrypt(ctx, params, optFns...)
+}
+
+func TestRewrapReEncryptFailureIsDecryptionError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	keyARN1 := "arn:aws:kms:us-east-1:111122223333:key/k1"
+	keyARN2 := "arn:aws:kms:us-east-1:111122223333:key/k2"
+	client := newMockKMSClient(t, keyARN1, keyARN2)
+	w1, err := awskms.NewWrapper(client, keyARN1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := awskms.NewWrapper(client, keyARN2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dek := []byte("0123456789abcdef0123456789abcdef")
+	encDEK, err := w1.Wrap(ctx, dek, []byte("source-aad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrong source AAD makes the mock ReEncrypt fail like InvalidCiphertextException.
+	_, err = w1.Rewrap(ctx, w2, encDEK, []byte("wrong-aad"), []byte("target-aad"))
+	if !errors.Is(err, encryption.ErrDecryption) {
+		t.Fatalf("Rewrap error = %v, want ErrDecryption", err)
+	}
+	if errors.Is(err, encryption.ErrEncryption) {
+		t.Fatalf("Rewrap error = %v, must not match ErrEncryption", err)
+	}
+}
+
+func TestRewrapNonComparableClientFallsBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	keyARN1 := "arn:aws:kms:us-east-1:111122223333:key/k1"
+	keyARN2 := "arn:aws:kms:us-east-1:111122223333:key/k2"
+	client := nonComparableClient{inner: newMockKMSClient(t, keyARN1, keyARN2), tags: []string{"shared"}}
+	w1, err := awskms.NewWrapper(client, keyARN1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := awskms.NewWrapper(client, keyARN2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = w1.Rewrap(ctx, w2, []byte("ciphertext"), []byte("source-aad"), []byte("target-aad"))
+	if !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("Rewrap error = %v, want ErrUnsupported fallback", err)
+	}
+}
+
 func TestNativeReEncryptAndCrossProviderFallback(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
