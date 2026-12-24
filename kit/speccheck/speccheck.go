@@ -180,7 +180,7 @@ func collectSpecFiles(baseDir, specsRoot string) ([]specFile, error) {
 			return wErr
 		}
 		name := d.Name()
-		if p != specsRoot && strings.HasPrefix(name, ".") {
+		if p != specsRoot && (strings.HasPrefix(name, ".") || (d.IsDir() && p == filepath.Join(specsRoot, "_ux"))) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

@@ -40,6 +40,8 @@ const (
 	AddonProtoBuf Addon = "proto-buf"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
+	// AddonUX adds optional client UI/UX spec separation guidance (DESIGN.md + ux.md under specs/_ux/).
+	AddonUX Addon = "ux"
 )
 
 const (
@@ -113,6 +115,7 @@ func AllAddons() []Addon {
 		AddonPRWorkflows,
 		AddonProtoBuf,
 		AddonStorming,
+		AddonUX,
 	}
 }
 

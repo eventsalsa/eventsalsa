@@ -95,12 +95,12 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Baseline & Recommended Pack (`-packs` / `-addons`)
 
-Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. Always installed alongside `AGENTS.md`, **13 focused baseline skills** under `.agents/skills/` cover Day-0/Day-2 repo & add-on configuration (`eventsalsa-configure`), tactical DDD (`eventsalsa-tactical`), CQRS pipelines (`eventsalsa-cqrs`), `.go-arch-lint.yml` + anti-stacking file cohesion (`eventsalsa-boundaries`), cohesive refactoring & subpackage placement (`eventsalsa-refactoring`), Event-Sourced persistence/consumers/`testcontainers-go` (`eventsalsa-event-sourcing`), State-Based PostgreSQL CQRS/`testcontainers-go` (`eventsalsa-state-based`), Watermill relays/outboxes/encryption/workers (`eventsalsa-watermill`), `.choreo` specs & `specs/` hygiene (`eventsalsa-choreo`), test-only `choreo/trace` wiring (`eventsalsa-choreo-trace`), envelope encryption (`eventsalsa-encryption`), Gate-1 spec workflow (`eventsalsa-spec-workflow`), and clean-room Oracle verification (`eventsalsa-oracle`). Optional ecosystem integrations live in **7 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
+Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. Always installed alongside `AGENTS.md`, **13 focused baseline skills** under `.agents/skills/` cover Day-0/Day-2 repo & add-on configuration (`eventsalsa-configure`), tactical DDD (`eventsalsa-tactical`), CQRS pipelines (`eventsalsa-cqrs`), `.go-arch-lint.yml` + anti-stacking file cohesion (`eventsalsa-boundaries`), cohesive refactoring & subpackage placement (`eventsalsa-refactoring`), Event-Sourced persistence/consumers/`testcontainers-go` (`eventsalsa-event-sourcing`), State-Based PostgreSQL CQRS/`testcontainers-go` (`eventsalsa-state-based`), Watermill relays/outboxes/encryption/workers (`eventsalsa-watermill`), `.choreo` specs & `specs/` hygiene (`eventsalsa-choreo`), test-only `choreo/trace` wiring (`eventsalsa-choreo-trace`), envelope encryption (`eventsalsa-encryption`), Gate-1 spec workflow (`eventsalsa-spec-workflow`), and clean-room Oracle verification (`eventsalsa-oracle`). Optional ecosystem integrations live in **8 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
 
 - **Curated Pack (`-packs recommended`, 2):** `github-ci`, `proto-buf`
 - **Individual Add-Ons (`-addons`, 7):**
   - **Recommended (`recommended`, 2):** `github-ci`, `proto-buf`
-  - **Standalone (outside `recommended`, 5):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`
+  - **Standalone (outside `recommended`, 6):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`
 
 ```text
 $ eventsalsa list
@@ -123,7 +123,7 @@ Skills (13):
   - eventsalsa-watermill     Implement cross-context contracts, BYTEA SQL outboxes (outbox_messages / outbox_offsets), TxReactor command outboxes, envelope-encrypted queued messages, router/DLQ middleware ordering, causation propagation, and runnable cmd/ worker entrypoints with Watermill.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated CI and Protobuf contracts add-ons [github-ci, proto-buf]
-Add-ons (7, opt-in via -addons):
+Add-ons (8, opt-in via -addons):
   - fx                       Compose Eventsalsa composition root modules with Uber fx while keeping delivery endpoints separate and runtime bindings overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
   - monorepo                 Structure monolith-first monorepos (specs/, services/backend/, contracts/, clients/, infra/, testing/) with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
@@ -131,6 +131,7 @@ Add-ons (7, opt-in via -addons):
   - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows.
   - proto-buf                Wire Protobuf public contracts safely across commands, queries, HTTP/protojson, and Watermill integration events.
   - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications.
+  - ux                       Organize optional client visual design systems (DESIGN.md) and behavioral UX specs (ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
 ```
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)
