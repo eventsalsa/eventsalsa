@@ -955,7 +955,7 @@ func (d *Daemon) runHandler(
 
 	for {
 		if delay > 0 {
-			woken, ok := d.waitForHandlerDelay(controlCtx, assignmentCtx, delay)
+			woken, ok := d.waitForDelay(controlCtx, assignmentCtx, delay, consecutiveFailures == 0)
 			if !ok {
 				return
 			}
@@ -1727,6 +1727,10 @@ func isSerializationFailure(err error) bool {
 }
 
 func (d *Daemon) waitForHandlerDelay(controlCtx, assignmentCtx context.Context, delay time.Duration) (woken, ok bool) {
+	return d.waitForDelay(controlCtx, assignmentCtx, delay, true)
+}
+
+func (d *Daemon) waitForDelay(controlCtx, assignmentCtx context.Context, delay time.Duration, allowWakeup bool) (woken, ok bool) {
 	if delay <= 0 {
 		return false, true
 	}
@@ -1741,12 +1745,17 @@ func (d *Daemon) waitForHandlerDelay(controlCtx, assignmentCtx context.Context, 
 		}
 	}()
 
+	var wakeupCh <-chan struct{}
+	if allowWakeup {
+		wakeupCh = d.dispatcher.WakeupChan()
+	}
+
 	select {
 	case <-controlCtx.Done():
 		return false, false
 	case <-assignmentCtx.Done():
 		return false, false
-	case <-d.dispatcher.WakeupChan():
+	case <-wakeupCh:
 		return true, true
 	case <-timer.C:
 		return false, true
