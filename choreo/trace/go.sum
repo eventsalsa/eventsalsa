@@ -1,7 +1,7 @@
 dario.cat/mergo v1.0.2 h1:85+piFYR1tMbRrLcDwR18y4UKJ3aH1Tbzi24VRW1TK8=
 dario.cat/mergo v1.0.2/go.mod h1:E/hbnu0NxMFBjpMIE34DRGLWqDy0g5FuKDhCb31ngxA=
-eventsalsa.dev/choreo v0.0.17 h1:zbPurSt0gRl5Nyukfn/hht3sVZnLdF8AdT6/myc7yvA=
-eventsalsa.dev/choreo v0.0.17/go.mod h1:mBOhj+u269uxM3pmXGbkzxnVdTYTBgCj1CsKjz8IWiI=
+eventsalsa.dev/choreo v0.0.18 h1:VELZKvnzwJrtE2ik80wrZR8cMvXWxAsfMnAfT1kRb+c=
+eventsalsa.dev/choreo v0.0.18/go.mod h1:mBOhj+u269uxM3pmXGbkzxnVdTYTBgCj1CsKjz8IWiI=
 eventsalsa.dev/consumer v0.9.0 h1:cgoMhNzv4zsG2OQGituvpZALzyDRxCcuCRv3xkaafcY=
 eventsalsa.dev/consumer v0.9.0/go.mod h1:M4uaz5khVls+lqv+jigIJafq6SsNwhetto79MrHgx+4=
 eventsalsa.dev/cqrs v0.0.5 h1:hPXV/ofzV7BHnCKX3qBQHFwz2KtosCRsq008hcCsuwk=

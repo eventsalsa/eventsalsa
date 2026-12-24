@@ -3,7 +3,7 @@ module eventsalsa.dev/choreo/trace
 go 1.27.4
 
 require (
-	eventsalsa.dev/choreo v0.0.17
+	eventsalsa.dev/choreo v0.0.18
 	eventsalsa.dev/consumer v0.9.0
 	eventsalsa.dev/cqrs v0.0.5
 	eventsalsa.dev/cqrs/persistence v0.0.3
