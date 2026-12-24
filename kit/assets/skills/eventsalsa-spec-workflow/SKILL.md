@@ -5,7 +5,7 @@ description: Run an architect-led multi-stage workflow for greenfield builds, sp
 
 # Architect-Led DDD Workflow (`eventsalsa-spec-workflow`)
 
-Operational workflow for developing `eventsalsa` projects as a disciplined, spec-first pipeline rather than ad-hoc single-pass coding. Invoke this workflow explicitly when initiating a service or bounded context, modifying requirements or schemas, or retiring capabilities; routine maintenance and localized bugfixes follow `AGENTS.md` directly without multi-stage ceremony.
+Operational workflow for developing `eventsalsa` projects as a disciplined, spec-first pipeline rather than ad-hoc single-pass coding. Invoke this workflow explicitly when initiating a service or bounded context, modifying requirements or schemas, or retiring capabilities; routine maintenance and localized bugfixes follow `AGENTS.md` directly without multi-stage ceremony. For Day-0 repository/tooling setup and Day-2 add-on bootstrapping, run `eventsalsa-configure` first so specs and implementation build on a verified skeleton.
 
 ## Lifecycle Scope
 

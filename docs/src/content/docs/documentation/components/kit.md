@@ -18,7 +18,7 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 Running `eventsalsa init` adds a small, version-controlled baseline alongside three pure-Go checks:
 
 - **Shared rules (`AGENTS.md`):** Layout-neutral Clean Architecture, bounded-context isolation, and CQRS invariants fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
-- **12 core skills (`.agents/skills/`):** Focused guidance your coding agent loads on demand for tactical DDD, CQRS, package boundaries, cohesive refactoring, Event-Sourced and State-Based persistence, Watermill relays/outboxes/workers, `.choreo` specs, test tracing, encryption, multi-stage workflows, and independent verification.
+- **13 core skills (`.agents/skills/`):** Focused guidance your coding agent loads on demand for Day-0/Day-2 configuration, tactical DDD, CQRS, package boundaries, cohesive refactoring, Event-Sourced and State-Based persistence, Watermill relays/outboxes/workers, `.choreo` specs, test tracing, encryption, multi-stage workflows, and independent verification.
 - **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
@@ -35,7 +35,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 Then initialize your repository:
 
 ```bash
-# 1. Universal baseline: AGENTS.md + 12 core skills in .agents/skills/
+# 1. Universal baseline: AGENTS.md + 13 core skills in .agents/skills/
 eventsalsa init
 
 # 2. Also add Claude Code symlinks (CLAUDE.md and .claude/skills/)
@@ -62,6 +62,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .agents/skills/eventsalsa-boundaries/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-choreo-trace/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-choreo/SKILL.md
+[dry-run] created   .agents/skills/eventsalsa-configure/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-cqrs/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-encryption/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-event-sourcing/SKILL.md
@@ -75,6 +76,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .claude/skills/eventsalsa-boundaries
 [dry-run] created   .claude/skills/eventsalsa-choreo
 [dry-run] created   .claude/skills/eventsalsa-choreo-trace
+[dry-run] created   .claude/skills/eventsalsa-configure
 [dry-run] created   .claude/skills/eventsalsa-cqrs
 [dry-run] created   .claude/skills/eventsalsa-encryption
 [dry-run] created   .claude/skills/eventsalsa-event-sourcing
@@ -121,7 +123,7 @@ When you pair AI Kit with [Choreography](../choreo/), humans and coding agents w
 
 Every table below matches `eventsalsa list` and the files embedded in `kit/assets/`.
 
-### Baseline rule and 12 core skills (always installed)
+### Baseline rule and 13 core skills (always installed)
 
 | Artifact | Focus |
 | :--- | :--- |
@@ -138,6 +140,7 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `eventsalsa-spec-workflow` | Architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations: Gate-1 spec freeze (zero open decisions), cohesive Builder stage, and isolated clean-room Oracle verification |
 | `eventsalsa-oracle` | Independent verification: symbolic gates, Spec Closure → `spectest` traceability, blind acceptance probes, semantic fidelity & cohesion audits, blocking worker/outbox-encryption/partitioning checks, and whole-system `infra.md` drift audits |
 | `eventsalsa-refactoring` | Refactor stacked or bloated Go files and misplaced `<ctx>/infra/` subpackages into cohesive single-concept files and canonical subpackages on touched code |
+| `eventsalsa-configure` | Re-entrant, idempotent Day-0 greenfield skeleton and Day-2 add-on bootstrapping: inspect state, ask only missing choices, scaffold tooling/pins/dirs, update the unmanaged `AGENTS.md` Project Profile (linking to `specs/infra.md`), and run mini-Oracle skeleton checks |
 
 ### Curated pack (`-packs`)
 

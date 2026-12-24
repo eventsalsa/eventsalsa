@@ -65,6 +65,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		"eventsalsa-boundaries",
 		"eventsalsa-choreo",
 		"eventsalsa-choreo-trace",
+		"eventsalsa-configure",
 		"eventsalsa-cqrs",
 		"eventsalsa-encryption",
 		"eventsalsa-event-sourcing",
@@ -112,6 +113,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-state-based", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-choreo", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-choreo-trace", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-configure", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-encryption", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-spec-workflow", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-oracle", "SKILL.md"),
@@ -529,6 +531,7 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	}
 	for _, kept := range []string{
 		"eventsalsa-choreo",
+		"eventsalsa-configure",
 		"eventsalsa-cqrs",
 		"eventsalsa-encryption",
 		"eventsalsa-event-sourcing",
@@ -1393,5 +1396,42 @@ func TestSpecsBundleConventions(t *testing.T) {
 		if strings.Contains(protoDoc, anecdote) || strings.Contains(esDoc, anecdote) || strings.Contains(ciDoc, anecdote) {
 			t.Errorf("skills must not include benchmark anecdote %q", anecdote)
 		}
+	}
+
+	// #346: Re-entrant eventsalsa-configure skill for Day-0 setup, Day-2 add-on bootstrapping, and mini-Oracle skeleton gate.
+	configureDoc := docs["eventsalsa-configure"]
+	for _, want := range []string{
+		"Re-entrant, idempotent",
+		"Re-invoke it",
+		"Day-0 (greenfield)",
+		"Day-2 (delta / add-on bootstrap)",
+		"<!-- eventsalsa-kit-addons: ... -->",
+		"Project Profile",
+		"specs/infra.md",
+		"single source of truth",
+		"mini-Oracle",
+		"go-arch-lint check",
+		"buf lint",
+		"eventsalsa check-specs",
+		"eventsalsa-spec-workflow",
+		"eventsalsa init -addons <new>",
+		"Spawn a project-local skill sparingly",
+		"distinct PostgreSQL schemas per bounded context (recommended)",
+		"Docker Compose",
+		"`contracts/`",
+		"OpenTelemetry",
+		"MCP",
+	} {
+		if !strings.Contains(configureDoc, want) {
+			t.Errorf("eventsalsa-configure must document %q for #346", want)
+		}
+	}
+	for _, addon := range []string{"proto-buf", "openapi-ogen", "github-ci", "fx", "monorepo", "pr-workflows", "storming"} {
+		if !strings.Contains(configureDoc, "`"+addon+"`") {
+			t.Errorf("eventsalsa-configure add-on delta checklist must cover %q", addon)
+		}
+	}
+	if !strings.Contains(specWorkflow, "eventsalsa-configure") {
+		t.Error("eventsalsa-spec-workflow must reference eventsalsa-configure for Day-0/Day-2 setup")
 	}
 }
