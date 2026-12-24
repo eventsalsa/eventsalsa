@@ -70,3 +70,9 @@ make check-kit
 ```
 
 Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` in `spectest/` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).
+
+---
+
+## 5. Writing & Authoring Conventions
+
+- **Describe final state only**: In code, comments, docs, skills, specs, and tests, describe only what the system *is* and *does* now. Never mention rejected ideas, brainstormed alternatives, "no longer X", "does not do Y (from earlier discussion)", or historical migration chatter unless it is an active runtime invariant a reader could actually violate.
