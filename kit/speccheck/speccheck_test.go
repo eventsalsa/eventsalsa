@@ -318,3 +318,35 @@ func TestCheck_RelativeSpecsPrefersDirOverCWD(t *testing.T) {
 		t.Fatalf("expected svc/specs to win over CWD specs and pass, got: %v", vs)
 	}
 }
+
+func TestCheck_UnderscoreUXDirectoryIsPassThrough(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ui/ui.choreo", "context ui {\n  aggregate Preference\n  actor User { dispatches UpdatePreference }\n}\n")
+	writeSpecFile(t, dir, "specs/ui/domain.md", "# UI Context\n1. Users control theme preferences.\n\nSee [Client UX](../_ux/ux.md).\n")
+	writeSpecFile(t, dir, "specs/_ux/DESIGN.md", "# Design System\n## Open Decisions\n- Accent shade TBD\n")
+	writeSpecFile(t, dir, "specs/_ux/ux.md", "# UX\nScreens and flows.\n")
+	writeSpecFile(t, dir, "specs/_ux/web/DESIGN.md", "# Web Design Overrides\n")
+	writeSpecFile(t, dir, "specs/_ux/web/ux.md", "# Web UX\nSee [Missing](does-not-exist.md).\n")
+
+	for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+		if err != nil {
+			t.Fatalf("Check %s: %v", level, err)
+		}
+		if len(vs) != 0 {
+			t.Fatalf("expected 0 violations with specs/_ux/ pass-through (%s), got: %v", level, vs)
+		}
+	}
+
+	// Non-_ux unknown directories remain checked in strict mode.
+	writeSpecFile(t, dir, "specs/random/notes.md", "# Stray\n")
+	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict with stray dir: %v", err)
+	}
+	if !hasCode(vs, speccheck.CodeContextMismatch) {
+		t.Fatalf("expected SPEC004 for specs/random/, got: %v", vs)
+	}
+}

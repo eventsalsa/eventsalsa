@@ -68,6 +68,7 @@ Re-run this skill after `eventsalsa init -addons <new>` (or `-packs recommended`
 | `monorepo` | Top-level directory tree (`specs/`, `services/backend/`, `contracts/`, etc.) and `--project-path` / `working-directory` conventions |
 | `pr-workflows` | PR template/checklist reference for `choreo diff` and `choreo check -diff` |
 | `storming` | Discovery workspace convention (`event_storming/`) separate from locked `specs/` |
+| `ux` | Optional `specs/_ux/` (or `clients/<client>/`) directory convention for `DESIGN.md` and `ux.md` |
 
 Preserve all existing configuration outside the newly added delta.
 

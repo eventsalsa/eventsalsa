@@ -308,6 +308,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		kit.AddonPRWorkflows,
 		kit.AddonProtoBuf,
 		kit.AddonStorming,
+		kit.AddonUX,
 	}
 	if len(packs) != len(wantAddons) {
 		t.Fatalf("expected %d add-on packs, got %d", len(wantAddons), len(packs))
@@ -1426,12 +1427,36 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("eventsalsa-configure must document %q for #346", want)
 		}
 	}
-	for _, addon := range []string{"proto-buf", "openapi-ogen", "github-ci", "fx", "monorepo", "pr-workflows", "storming"} {
+	for _, addon := range []string{"proto-buf", "openapi-ogen", "github-ci", "fx", "monorepo", "pr-workflows", "storming", "ux"} {
 		if !strings.Contains(configureDoc, "`"+addon+"`") {
 			t.Errorf("eventsalsa-configure add-on delta checklist must cover %q", addon)
 		}
 	}
 	if !strings.Contains(specWorkflow, "eventsalsa-configure") {
 		t.Error("eventsalsa-spec-workflow must reference eventsalsa-configure for Day-0/Day-2 setup")
+	}
+
+	// #352: Standalone ux add-on documenting optional DESIGN.md + ux.md under specs/_ux/ without touching eventsalsa-choreo.
+	var uxDoc string
+	for _, a := range addonPacks {
+		if a.ID == kit.AddonUX {
+			uxDoc = a.Content
+		}
+	}
+	for _, want := range []string{
+		"DESIGN.md",
+		"ux.md",
+		"specs/_ux/",
+		"clients/<client>/",
+		"Google Stitch",
+		"eventual-consistency",
+		"reserved pass-through",
+	} {
+		if !strings.Contains(uxDoc, want) {
+			t.Errorf("ux add-on must document %q for #352", want)
+		}
+	}
+	if strings.Contains(choreoSkill, "DESIGN.md") || strings.Contains(choreoSkill, "_ux") {
+		t.Error("eventsalsa-choreo must stay unrelated to DESIGN.md / specs/_ux/")
 	}
 }

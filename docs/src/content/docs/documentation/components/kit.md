@@ -19,7 +19,7 @@ Running `eventsalsa init` adds a small, version-controlled baseline alongside th
 
 - **Shared rules (`AGENTS.md`):** Layout-neutral Clean Architecture, bounded-context isolation, and CQRS invariants fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
 - **13 core skills (`.agents/skills/`):** Focused guidance your coding agent loads on demand for Day-0/Day-2 configuration, tactical DDD, CQRS, package boundaries, cohesive refactoring, Event-Sourced and State-Based persistence, Watermill relays/outboxes/workers, `.choreo` specs, test tracing, encryption, multi-stage workflows, and independent verification.
-- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
+- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
 All modern tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.) pick up the baseline automatically. Pass `-targets claude` when you also want Claude Code compatibility symlinks (`CLAUDE.md` and `.claude/skills/`).
@@ -159,6 +159,7 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `pr-workflows` | `eventsalsa-pr-workflows` | Fit `choreo diff`, `choreo check`, and visual choreography previews into standard pull request descriptions without tracking generated artifacts |
 | `proto-buf` | `eventsalsa-proto-buf` | Protobuf public contracts with `*pb.Msg` pointer discipline (`copylocks`), `timestamppb` guards, `protojson`, `buf lint`/`breaking`, and `gosec -exclude-generated` |
 | `storming` | `eventsalsa-storming` | Interactive Event Storming workshops writing session-scoped `.choreo` specs and `domain.md` files under `event_storming/YYYY-MM-DD-<topic-slug>/` (also fetchable raw at `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`) |
+| `ux` | `eventsalsa-ux` | Optional client UI/UX spec separation (`DESIGN.md` visual system + `ux.md` behavioral flows) under `specs/_ux/` (reserved pass-through in `eventsalsa check-specs`) or `clients/<client>/` |
 
 ---
 
