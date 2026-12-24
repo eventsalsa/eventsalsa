@@ -1842,6 +1842,9 @@ func (d *Daemon) dropLeaderConnection(ctx context.Context) {
 	}
 
 	if conn != nil {
+		// Close the physical session before returning the wrapper so the pool
+		// never hands out a connection that may still hold the advisory lock.
+		_ = conn.Conn().Close(context.Background())
 		conn.Release()
 	}
 }
