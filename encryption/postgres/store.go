@@ -11,6 +11,7 @@ import (
 
 	"eventsalsa.dev/encryption"
 	"eventsalsa.dev/encryption/envelope"
+	"eventsalsa.dev/encryption/internal/cachectl"
 )
 
 // pgxConn represents any pgx database executor (*pgxpool.Pool, pgx.Tx, *pgx.Conn).
@@ -122,13 +123,14 @@ func (s *Store) CreateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 	}
 	defer encryption.ZeroBytes(dek)
 
-	kekID, encDEK, err := s.env.WrapDEK(ctx, keyScope, dek)
+	var pending cachectl.PendingPut
+	kekID, encDEK, err := s.env.WrapDEK(cachectl.WithDeferredPut(ctx, &pending), keyScope, dek)
 	if err != nil {
 		return nil, fmt.Errorf("postgres create key: %w", err)
 	}
 
 	var key *encryption.EncryptedKey
-	err = s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
+	committed, err := s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
 		destroyed, checkErr := s.isDestroyed(ctx, txConn, scope, scopeID)
 		if checkErr != nil {
 			return fmt.Errorf("postgres create key: check tombstone: %w", checkErr)
@@ -154,6 +156,9 @@ func (s *Store) CreateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 	})
 	if err != nil {
 		return nil, err
+	}
+	if committed {
+		pending.Commit(dek)
 	}
 	return key, nil
 }
@@ -197,13 +202,14 @@ func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 	}
 	defer encryption.ZeroBytes(dek)
 
-	kekID, encDEK, err := s.env.WrapDEK(ctx, nextScope, dek)
+	var pending cachectl.PendingPut
+	kekID, encDEK, err := s.env.WrapDEK(cachectl.WithDeferredPut(ctx, &pending), nextScope, dek)
 	if err != nil {
 		return nil, fmt.Errorf("postgres rotate key: %w", err)
 	}
 
 	var key *encryption.EncryptedKey
-	err = s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
+	committed, err := s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
 		destroyed, checkErr := s.isDestroyed(ctx, txConn, scope, scopeID)
 		if checkErr != nil {
 			return fmt.Errorf("postgres rotate key: check tombstone: %w", checkErr)
@@ -233,6 +239,9 @@ func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 	})
 	if err != nil {
 		return nil, err
+	}
+	if committed {
+		pending.Commit(dek)
 	}
 	return key, nil
 }
@@ -293,7 +302,7 @@ func (s *Store) DestroyKeys(ctx context.Context, conn pgxConn, scope, scopeID st
 		return fmt.Errorf("postgres destroy keys: scope ID is required: %w", encryption.ErrInvalidConfig)
 	}
 
-	return s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
+	_, err := s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
 		tombstoneQuery := fmt.Sprintf(`INSERT INTO %s (scope, scope_id)
 			VALUES ($1, $2)
 			ON CONFLICT (scope, scope_id) DO NOTHING`, s.tombstonesFQTN()) //#nosec G201 -- tombstonesFQTN is derived from trusted postgres.Config schema/table settings, not user input.
@@ -310,6 +319,7 @@ func (s *Store) DestroyKeys(ctx context.Context, conn pgxConn, scope, scopeID st
 		}
 		return nil
 	})
+	return err
 }
 
 // DeleteKeys permanently deletes all key rows for the given scope without
@@ -333,7 +343,7 @@ func (s *Store) DeleteKeys(ctx context.Context, conn pgxConn, scope, scopeID str
 		return fmt.Errorf("postgres delete keys: scope ID is required: %w", encryption.ErrInvalidConfig)
 	}
 
-	return s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
+	_, err := s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
 		deleteQuery := fmt.Sprintf(`DELETE FROM %s
 			WHERE scope = $1 AND scope_id = $2`, s.fqtn()) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
 
@@ -342,6 +352,7 @@ func (s *Store) DeleteKeys(ctx context.Context, conn pgxConn, scope, scopeID str
 		}
 		return nil
 	})
+	return err
 }
 
 // IsDestroyed reports whether an erasure tombstone exists for the given
@@ -366,29 +377,32 @@ func (s *Store) IsDestroyed(ctx context.Context, conn pgxConn, scope, scopeID st
 	return s.isDestroyed(ctx, conn, scope, scopeID)
 }
 
-func (s *Store) withScopeTx(ctx context.Context, conn pgxConn, scope, scopeID string, fn func(pgxConn) error) error {
+func (s *Store) withScopeTx(ctx context.Context, conn pgxConn, scope, scopeID string, fn func(pgxConn) error) (committed bool, err error) {
 	if _, isTx := conn.(pgx.Tx); !isTx {
 		if beginner, ok := conn.(txBeginner); ok {
 			tx, err := beginner.Begin(ctx)
 			if err != nil {
-				return err
+				return false, err
 			}
 			defer tx.Rollback(ctx) //nolint:errcheck // Best-effort cleanup; commit path handles the success case explicitly.
 
 			if err := s.lockScope(ctx, tx, scope, scopeID); err != nil {
-				return err
+				return false, err
 			}
 			if err := fn(tx); err != nil {
-				return err
+				return false, err
 			}
-			return tx.Commit(ctx)
+			if err := tx.Commit(ctx); err != nil {
+				return false, err
+			}
+			return true, nil
 		}
 	}
 
 	if err := s.lockScope(ctx, conn, scope, scopeID); err != nil {
-		return err
+		return false, err
 	}
-	return fn(conn)
+	return false, fn(conn)
 }
 
 func (s *Store) lockScope(ctx context.Context, conn pgxConn, scope, scopeID string) error {

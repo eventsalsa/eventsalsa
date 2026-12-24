@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"eventsalsa.dev/encryption"
+	"eventsalsa.dev/encryption/internal/cachectl"
 )
 
 type countingKeyring struct {
@@ -190,5 +192,195 @@ func TestCachingKeyringLRUEvictionAndClose(t *testing.T) {
 	}
 	if _, _, err := cache.Wrap(ctx, dek1, aad); !errors.Is(err, encryption.ErrSessionClosed) {
 		t.Fatalf("Wrap after Close: err = %v, want ErrSessionClosed", err)
+	}
+}
+
+type gatingKeyring struct {
+	countingKeyring
+	gateWrap   atomic.Bool
+	gateUnwrap atomic.Bool
+	once       sync.Once
+	entered    chan struct{}
+	release    chan struct{}
+}
+
+func newGatingKeyring(activeID string) *gatingKeyring {
+	return &gatingKeyring{
+		countingKeyring: countingKeyring{activeID: activeID},
+		entered:         make(chan struct{}),
+		release:         make(chan struct{}),
+	}
+}
+
+func (k *gatingKeyring) Wrap(ctx context.Context, dek, aad []byte) (kekID string, encryptedDEK []byte, err error) {
+	if k.gateWrap.Load() {
+		k.once.Do(func() { close(k.entered) })
+		<-k.release
+	}
+	return k.countingKeyring.Wrap(ctx, dek, aad)
+}
+
+func (k *gatingKeyring) Unwrap(ctx context.Context, kekID string, encryptedDEK, aad []byte) ([]byte, error) {
+	if k.gateUnwrap.Load() {
+		k.once.Do(func() { close(k.entered) })
+		<-k.release
+	}
+	return k.countingKeyring.Unwrap(ctx, kekID, encryptedDEK, aad)
+}
+
+func TestCachingKeyringInvalidateDuringInflightUnwrap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	inner := newGatingKeyring("k1")
+	cache, err := NewCachingKeyring(inner, CacheConfig{TTL: time.Hour, MaxEntries: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	dek := []byte("0123456789abcdef0123456789abcdef")
+	aad := []byte("user:u-1:1")
+	_, encDEK, err := inner.countingKeyring.Wrap(ctx, dek, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inner.gateUnwrap.Store(true)
+	type unwrapResult struct {
+		dek []byte
+		err error
+	}
+	done := make(chan unwrapResult, 1)
+	go func() {
+		got, unwrapErr := cache.Unwrap(ctx, "k1", encDEK, aad)
+		done <- unwrapResult{dek: got, err: unwrapErr}
+	}()
+
+	<-inner.entered
+	cache.Invalidate()
+	inner.gateUnwrap.Store(false)
+	close(inner.release)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("in-flight Unwrap: %v", res.err)
+	}
+	if !bytes.Equal(res.dek, dek) {
+		t.Fatalf("in-flight Unwrap DEK = %x, want %x", res.dek, dek)
+	}
+
+	// Because Invalidate ran while the first Unwrap was in flight, the cache
+	// remains empty and the next Unwrap must hit inner.Unwrap again.
+	got, err := cache.Unwrap(ctx, "k1", encDEK, aad)
+	if err != nil {
+		t.Fatalf("post-invalidate Unwrap: %v", err)
+	}
+	if !bytes.Equal(got, dek) {
+		t.Fatalf("post-invalidate Unwrap DEK = %x, want %x", got, dek)
+	}
+	if inner.unwrapCalls.Load() != 2 {
+		t.Fatalf("unwrapCalls = %d, want 2 (stale in-flight result skipped)", inner.unwrapCalls.Load())
+	}
+}
+
+func TestCachingKeyringInvalidateDuringInflightWrap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	inner := newGatingKeyring("k1")
+	cache, err := NewCachingKeyring(inner, CacheConfig{TTL: time.Hour, MaxEntries: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	dek := []byte("abcdef0123456789abcdef0123456789")
+	aad := []byte("user:u-2:1")
+
+	inner.gateWrap.Store(true)
+	type wrapResult struct {
+		kekID  string
+		encDEK []byte
+		err    error
+	}
+	done := make(chan wrapResult, 1)
+	go func() {
+		kekID, encDEK, wrapErr := cache.Wrap(ctx, dek, aad)
+		done <- wrapResult{kekID: kekID, encDEK: encDEK, err: wrapErr}
+	}()
+
+	<-inner.entered
+	cache.Invalidate()
+	inner.gateWrap.Store(false)
+	close(inner.release)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("in-flight Wrap: %v", res.err)
+	}
+
+	// Because Invalidate ran while Wrap was in flight, the cache remains empty.
+	got, err := cache.Unwrap(ctx, res.kekID, res.encDEK, aad)
+	if err != nil {
+		t.Fatalf("post-invalidate Unwrap: %v", err)
+	}
+	if !bytes.Equal(got, dek) {
+		t.Fatalf("post-invalidate Unwrap DEK = %x, want %x", got, dek)
+	}
+	if inner.unwrapCalls.Load() != 1 {
+		t.Fatalf("unwrapCalls = %d, want 1 (stale in-flight wrap skipped)", inner.unwrapCalls.Load())
+	}
+}
+
+func TestCachingKeyringDeferredPut(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	inner := &countingKeyring{activeID: "k1"}
+	cache, err := NewCachingKeyring(inner, CacheConfig{TTL: time.Hour, MaxEntries: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	dek := []byte("fedcba9876543210fedcba9876543210")
+	aad1 := []byte("user:deferred:1")
+
+	var pending1 cachectl.PendingPut
+	kekID1, enc1, err := cache.Wrap(cachectl.WithDeferredPut(ctx, &pending1), dek, aad1)
+	if err != nil {
+		t.Fatalf("deferred Wrap 1: %v", err)
+	}
+	if _, err := cache.Unwrap(ctx, kekID1, enc1, aad1); err != nil {
+		t.Fatalf("Unwrap before Commit: %v", err)
+	}
+	if inner.unwrapCalls.Load() != 1 {
+		t.Fatalf("unwrapCalls before Commit = %d, want 1", inner.unwrapCalls.Load())
+	}
+
+	// Commit populates the cache when no Invalidate ran since Wrap.
+	pending1.Commit(dek)
+	if _, err := cache.Unwrap(ctx, kekID1, enc1, aad1); err != nil {
+		t.Fatalf("Unwrap after Commit: %v", err)
+	}
+	if inner.unwrapCalls.Load() != 1 {
+		t.Fatalf("unwrapCalls after Commit = %d, want 1 (cache hit)", inner.unwrapCalls.Load())
+	}
+
+	// Invalidate between deferred Wrap and Commit causes Commit to skip insertion.
+	aad2 := []byte("user:deferred:2")
+	var pending2 cachectl.PendingPut
+	kekID2, enc2, err := cache.Wrap(cachectl.WithDeferredPut(ctx, &pending2), dek, aad2)
+	if err != nil {
+		t.Fatalf("deferred Wrap 2: %v", err)
+	}
+	cache.Invalidate()
+	pending2.Commit(dek)
+	if _, err := cache.Unwrap(ctx, kekID2, enc2, aad2); err != nil {
+		t.Fatalf("Unwrap after invalidated Commit: %v", err)
+	}
+	if inner.unwrapCalls.Load() != 2 {
+		t.Fatalf("unwrapCalls after invalidated Commit = %d, want 2 (cache miss)", inner.unwrapCalls.Load())
 	}
 }

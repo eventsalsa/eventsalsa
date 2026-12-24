@@ -2105,6 +2105,242 @@ func TestFullStack_SessionAndCachingKeyringWithRewrap(t *testing.T) {
 	}
 }
 
+type recordingGatingWrapper struct {
+	kek.Wrapper
+	mu          sync.Mutex
+	armed       atomic.Bool
+	once        sync.Once
+	entered     chan struct{}
+	release     chan struct{}
+	unwrapCalls atomic.Int32
+	lastEncDEK  []byte
+	lastAAD     []byte
+}
+
+func newRecordingGatingWrapper(base kek.Wrapper) *recordingGatingWrapper {
+	return &recordingGatingWrapper{
+		Wrapper: base,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *recordingGatingWrapper) resetGate() {
+	w.mu.Lock()
+	w.once = sync.Once{}
+	w.entered = make(chan struct{})
+	w.release = make(chan struct{})
+	w.armed.Store(true)
+	w.mu.Unlock()
+}
+
+func (w *recordingGatingWrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
+	w.mu.Lock()
+	armed := w.armed.Load()
+	entered := w.entered
+	release := w.release
+	once := &w.once
+	w.mu.Unlock()
+
+	if armed {
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	encDEK, err := w.Wrapper.Wrap(ctx, dek, aad)
+	if err == nil {
+		w.mu.Lock()
+		w.lastEncDEK = append([]byte(nil), encDEK...)
+		w.lastAAD = append([]byte(nil), aad...)
+		w.mu.Unlock()
+	}
+	return encDEK, err
+}
+
+func (w *recordingGatingWrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte, error) {
+	w.unwrapCalls.Add(1)
+	return w.Wrapper.Unwrap(ctx, encryptedDEK, aad)
+}
+
+func (w *recordingGatingWrapper) lastWrap() (encDEK, aad []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.lastEncDEK...), append([]byte(nil), w.lastAAD...)
+}
+
+func assertCacheMiss(t *testing.T, ctx context.Context, cachedKR *kek.CachingKeyring, w *recordingGatingWrapper, encDEK, aad []byte) {
+	t.Helper()
+	before := w.unwrapCalls.Load()
+	dek, err := cachedKR.Unwrap(ctx, w.ID(), encDEK, aad)
+	if err != nil {
+		t.Fatalf("cachedKR.Unwrap: %v", err)
+	}
+	encryption.ZeroBytes(dek)
+	if got := w.unwrapCalls.Load(); got != before+1 {
+		t.Fatalf("unwrapCalls = %d, want %d (expected cache miss)", got, before+1)
+	}
+}
+
+func TestCachingKeyring_NoCacheBeforeCommitOrOnFailure(t *testing.T) {
+	db := setupPostgres(t)
+	ctx := context.Background()
+
+	base, err := local.NewWrapper("kek-1", makeSystemKey(63))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spy := newRecordingGatingWrapper(base)
+	baseKR, err := kek.NewKeyring("kek-1", spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedKR, err := kek.NewCachingKeyring(baseKR, kek.CacheConfig{TTL: time.Minute, MaxEntries: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cachedKR.Close()
+
+	env := envelope.New(cachedKR, aesgcm.New())
+	store := postgres.NewStore(env, postgres.Config{})
+
+	t.Run("create_key_err_key_exists_on_conflict", func(t *testing.T) {
+		spy.resetGate()
+		done := make(chan error, 1)
+		go func() {
+			_, createErr := store.CreateKey(ctx, db, "cache-neg", "exists")
+			done <- createErr
+		}()
+
+		<-spy.entered
+		rejectedEncDEK, rejectedAAD := func() ([]byte, []byte) {
+			spy.armed.Store(false)
+			// Create the row first using a separate keyring so spy.lastWrap stays on the conflicting attempt.
+			plainKR, plainErr := kek.NewKeyring("kek-1", base)
+			if plainErr != nil {
+				close(spy.release)
+				t.Fatalf("NewKeyring plain: %v", plainErr)
+			}
+			plainEnv := envelope.New(plainKR, aesgcm.New())
+			plainStore := postgres.NewStore(plainEnv, postgres.Config{})
+			if _, createErr := plainStore.CreateKey(ctx, db, "cache-neg", "exists"); createErr != nil {
+				close(spy.release)
+				t.Fatalf("winning CreateKey: %v", createErr)
+			}
+			close(spy.release)
+			if createErr := <-done; !errors.Is(createErr, encryption.ErrKeyExists) {
+				t.Fatalf("conflicting CreateKey err = %v, want ErrKeyExists", createErr)
+			}
+			return spy.lastWrap()
+		}()
+		assertCacheMiss(t, ctx, cachedKR, spy, rejectedEncDEK, rejectedAAD)
+	})
+
+	t.Run("create_key_err_key_destroyed", func(t *testing.T) {
+		spy.resetGate()
+		done := make(chan error, 1)
+		go func() {
+			_, createErr := store.CreateKey(ctx, db, "cache-neg", "create-destroyed")
+			done <- createErr
+		}()
+
+		<-spy.entered
+		if destroyErr := store.DestroyKeys(ctx, db, "cache-neg", "create-destroyed"); destroyErr != nil {
+			close(spy.release)
+			t.Fatalf("DestroyKeys: %v", destroyErr)
+		}
+		spy.armed.Store(false)
+		close(spy.release)
+
+		if createErr := <-done; !errors.Is(createErr, encryption.ErrKeyDestroyed) {
+			t.Fatalf("CreateKey err = %v, want ErrKeyDestroyed", createErr)
+		}
+		encDEK, aad := spy.lastWrap()
+		assertCacheMiss(t, ctx, cachedKR, spy, encDEK, aad)
+	})
+
+	t.Run("rotate_key_err_key_destroyed", func(t *testing.T) {
+		if _, createErr := store.CreateKey(ctx, db, "cache-neg", "rotate-destroyed"); createErr != nil {
+			t.Fatalf("CreateKey: %v", createErr)
+		}
+		spy.resetGate()
+		done := make(chan error, 1)
+		go func() {
+			_, rotateErr := store.RotateKey(ctx, db, "cache-neg", "rotate-destroyed")
+			done <- rotateErr
+		}()
+
+		<-spy.entered
+		if destroyErr := store.DestroyKeys(ctx, db, "cache-neg", "rotate-destroyed"); destroyErr != nil {
+			close(spy.release)
+			t.Fatalf("DestroyKeys: %v", destroyErr)
+		}
+		spy.armed.Store(false)
+		close(spy.release)
+
+		if rotateErr := <-done; !errors.Is(rotateErr, encryption.ErrKeyDestroyed) {
+			t.Fatalf("RotateKey err = %v, want ErrKeyDestroyed", rotateErr)
+		}
+		encDEK, aad := spy.lastWrap()
+		assertCacheMiss(t, ctx, cachedKR, spy, encDEK, aad)
+	})
+
+	t.Run("tx_rollback_does_not_cache_create_or_rotate", func(t *testing.T) {
+		tx1, beginErr := db.Begin(ctx)
+		if beginErr != nil {
+			t.Fatal(beginErr)
+		}
+		if _, createErr := store.CreateKey(ctx, tx1, "cache-neg", "tx-create"); createErr != nil {
+			_ = tx1.Rollback(ctx)
+			t.Fatalf("CreateKey in tx: %v", createErr)
+		}
+		if rollbackErr := tx1.Rollback(ctx); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		encDEK, aad := spy.lastWrap()
+		assertCacheMiss(t, ctx, cachedKR, spy, encDEK, aad)
+
+		if _, createErr := store.CreateKey(ctx, db, "cache-neg", "tx-rotate"); createErr != nil {
+			t.Fatalf("CreateKey: %v", createErr)
+		}
+		tx2, beginErr := db.Begin(ctx)
+		if beginErr != nil {
+			t.Fatal(beginErr)
+		}
+		if _, rotateErr := store.RotateKey(ctx, tx2, "cache-neg", "tx-rotate"); rotateErr != nil {
+			_ = tx2.Rollback(ctx)
+			t.Fatalf("RotateKey in tx: %v", rotateErr)
+		}
+		if rollbackErr := tx2.Rollback(ctx); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		encDEK, aad = spy.lastWrap()
+		assertCacheMiss(t, ctx, cachedKR, spy, encDEK, aad)
+	})
+
+	t.Run("committed_rotate_warms_cache", func(t *testing.T) {
+		if _, createErr := store.CreateKey(ctx, db, "cache-neg", "rotate-ok"); createErr != nil {
+			t.Fatalf("CreateKey: %v", createErr)
+		}
+		rotated, rotateErr := store.RotateKey(ctx, db, "cache-neg", "rotate-ok")
+		if rotateErr != nil {
+			t.Fatalf("RotateKey: %v", rotateErr)
+		}
+		before := spy.unwrapCalls.Load()
+		sess, openErr := env.OpenSession(ctx, rotated)
+		if openErr != nil {
+			t.Fatalf("OpenSession: %v", openErr)
+		}
+		sess.Close()
+		if got := spy.unwrapCalls.Load(); got != before {
+			t.Fatalf("unwrapCalls after committed RotateKey = %d, want %d (cache hit)", got, before)
+		}
+	})
+}
+
 func TestConfusedDeputy_CiphertextTransplantRejected(t *testing.T) {
 	db := setupPostgres(t)
 	store, env := setupTestStore(t)
