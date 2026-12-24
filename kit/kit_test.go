@@ -1402,7 +1402,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 	configureDoc := docs["eventsalsa-configure"]
 	for _, want := range []string{
 		"Re-entrant, idempotent",
-		"does not self-destruct",
+		"Re-invoke it",
 		"Day-0 (greenfield)",
 		"Day-2 (delta / add-on bootstrap)",
 		"<!-- eventsalsa-kit-addons: ... -->",

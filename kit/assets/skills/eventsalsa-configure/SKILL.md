@@ -5,7 +5,7 @@ description: Configure and bootstrap repository structure, tooling, .go-arch-lin
 
 # Repository Configuration & Add-On Bootstrapping (`eventsalsa-configure`)
 
-Re-entrant, idempotent workflow for setting up repository structure, tooling, and add-on configuration before domain specification and feature implementation begin. Keep this skill installed permanently—it uses no completion markers, does not self-destruct, and can be re-invoked whenever the repository adopts a new add-on or changes environment tooling.
+Re-entrant, idempotent workflow for setting up repository structure, tooling, and add-on configuration before domain specification and feature implementation begin. Re-invoke it whenever the repository adopts a new add-on or changes environment tooling.
 
 ## Scope & Boundaries
 
