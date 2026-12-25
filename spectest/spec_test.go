@@ -167,6 +167,30 @@ func TestSpec_GivenWhenThen(t *testing.T) {
 		})
 }
 
+func TestSpec_GivenClonesEventSlice(t *testing.T) {
+	t.Parallel()
+
+	fixedNow := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	spec := spectest.For(t, initialOrder, evolveOrder)
+
+	hist := []any{
+		orderPlaced{CustomerID: "cust-1", Currency: "EUR"},
+		orderLineAdded{SKU: "grinder", Quantity: 2, UnitPriceCents: 12900},
+	}
+	gs := spec.Given(hist...)
+
+	hist[0] = orderPlaced{CustomerID: "mutated", Currency: "USD"}
+	hist[1] = orderLineAdded{SKU: "other", Quantity: 1, UnitPriceCents: 100}
+
+	gs.When("ord-1", confirmOrder{ConfirmedAt: fixedNow}, decideConfirmOrder).
+		Then(orderConfirmed{ConfirmedAt: fixedNow}).
+		ThenState(func(s orderState) {
+			if s.CustomerID != "cust-1" || s.Currency != "EUR" || s.TotalCents != 25800 || !s.Confirmed {
+				t.Fatalf("expected Given events to remain isolated from caller slice mutation, got state: %+v", s)
+			}
+		})
+}
+
 type recordingTB struct {
 	testing.TB
 	mu     sync.Mutex
