@@ -2006,6 +2006,530 @@ type OrderSubmitted struct {
 	})
 }
 
+func TestCheck_EmbeddedStructsAndPromotionSemantics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("removing_or_mutating_embedded_structs_reports_violations", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		head := t.TempDir()
+
+		writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+		writeTestFile(t, base, "internal/ordering/domain/events/v1/meta.go", `package v1
+import tm "time"
+type Meta struct {
+	EventID    string  `+"`json:\"event_id\"`"+`
+	OccurredAt tm.Time `+"`json:\"occurred_at\"`"+`
+	internal   string
+}
+type Audit struct {
+	Actor string `+"`json:\"actor\"`"+`
+}
+type unexpMeta struct {
+	TraceID string `+"`json:\"trace_id\"`"+`
+}
+type taggedMeta struct {
+	SpanID string `+"`json:\"span_id\"`"+`
+}
+type Envelope[T any] struct {
+	Payload T `+"`json:\"payload\"`"+`
+}
+type MetaAlias = Meta
+type Tag string
+type unexpStr string
+`)
+		writeTestFile(t, base, "internal/ordering/domain/events/v1/events.go", `package v1
+import "example.com/common/v1"
+type OrderCreated struct {
+	Meta
+	*Audit
+	unexpMeta
+	taggedMeta `+"`json:\"tagged\"`"+`
+	common.Header
+	Tag
+	unexpStr
+	Envelope[string]
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+type OrderShadowed struct {
+	MetaAlias
+	EventID string `+"`json:\"-\"`"+`
+	OmitRef int64  `+"`json:\"omit_ref\"`"+`
+}
+`)
+
+		writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+		writeTestFile(t, head, "internal/ordering/domain/events/v1/meta.go", `package v1
+import "time"
+type Meta struct {
+	EventID    string    `+"`json:\"event_id\"`"+`
+	OccurredAt time.Time `+"`json:\"occurred_at\"`"+`
+	internal   string
+}
+type Audit struct {
+	Actor string `+"`json:\"actor\"`"+`
+}
+type unexpMeta struct {
+	TraceID string `+"`json:\"trace_id\"`"+`
+}
+type taggedMeta struct {
+	SpanID string `+"`json:\"span_id\"`"+`
+}
+type Envelope[T any] struct {
+	Payload T `+"`json:\"payload\"`"+`
+}
+type MetaAlias = Meta
+type Tag string
+type unexpStr string
+`)
+		// Drop Meta, *Audit, unexpMeta, taggedMeta, common.Header, Tag, unexpStr; change Envelope[string] -> Envelope[int64].
+		// OrderShadowed keeps MetaAlias (with json:",omitempty", which encoding/json ignores for anonymous structs)
+		// and EventID json:"-" (which does not shadow MetaAlias.EventID).
+		writeTestFile(t, head, "internal/ordering/domain/events/v1/events.go", `package v1
+type OrderCreated struct {
+	Envelope[int64]
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+type OrderShadowed struct {
+	MetaAlias `+"`json:\",omitempty\"`"+`
+	EventID   string `+"`json:\"-\"`"+`
+	OmitRef   int64  `+"`json:\"omit_ref\"`"+`
+}
+`)
+
+		violations, err := eventcheck.Check(eventcheck.Options{Dir: head, Against: base})
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+
+		got := make(map[string]string)
+		for i := range violations {
+			v := violations[i]
+			if v.Event == "OrderShadowed" {
+				t.Errorf("unexpected violation on OrderShadowed: %+v", v)
+			}
+			got[v.Event+":"+v.Field] = v.Code
+		}
+		want := map[string]string{
+			"OrderCreated:event_id":    eventcheck.CodeFieldRemoved,
+			"OrderCreated:occurred_at": eventcheck.CodeFieldRemoved,
+			"OrderCreated:actor":       eventcheck.CodeFieldRemoved,
+			"OrderCreated:trace_id":    eventcheck.CodeFieldRemoved,
+			"OrderCreated:tagged":      eventcheck.CodeFieldRemoved,
+			"OrderCreated:Header":      eventcheck.CodeFieldRemoved,
+			"OrderCreated:Tag":         eventcheck.CodeFieldRemoved,
+			"OrderCreated:payload":     eventcheck.CodeTypeChange,
+		}
+		if len(got) != len(want) {
+			t.Fatalf("unexpected violation set: got=%v want=%v (all=%+v)", got, want, violations)
+		}
+		for k, wantCode := range want {
+			if got[k] != wantCode {
+				t.Errorf("violation %s: got code %q, want %q", k, got[k], wantCode)
+			}
+		}
+	})
+
+	t.Run("shadowing_ambiguity_diamond_and_cycles_match_encoding_json", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		head := t.TempDir()
+
+		writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+		writeTestFile(t, base, "internal/ordering/domain/events/v1/events.go", `package v1
+type Base struct {
+	ID string `+"`json:\"id\"`"+`
+}
+type Left struct {
+	Base
+}
+type Right struct {
+	Base
+}
+type Diamond struct {
+	Left
+	Right
+}
+type untaggedX struct {
+	X int64
+}
+type taggedX struct {
+	X string `+"`json:\"X\"`"+`
+}
+type TaggedWins struct {
+	untaggedX
+	taggedX
+}
+type DirectWins struct {
+	Base
+	ID string `+"`json:\"id\"`"+`
+}
+type SkippedEmbed struct {
+	Base `+"`json:\"-\"`"+`
+	Keep string `+"`json:\"keep\"`"+`
+}
+type SelfNode struct {
+	*SelfNode
+	Value string `+"`json:\"value\"`"+`
+}
+type CycleA struct {
+	*CycleB
+	A string `+"`json:\"a\"`"+`
+}
+type CycleB struct {
+	*CycleA
+	B string `+"`json:\"b\"`"+`
+}
+type DeepShadow struct {
+	Left
+	Base
+}
+`)
+
+		writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+		// Diamond has zero serialized fields (Left.Base.ID and Right.Base.ID cancel out),
+		// so replacing its body with an empty struct matches on the wire.
+		// TaggedWins keeps only taggedX.X (string), so matching X string json:"X" directly produces 0 violations.
+		// DirectWins keeps depth-0 ID (matching Base.ID directly gives 0 violations).
+		// SkippedEmbed ignores Base (so removing Base yields 0 violations).
+		// SelfNode, CycleA, CycleB terminate cleanly; dropping SelfNode.Value triggers EVENT002.
+		// DeepShadow promotes Base.ID at depth 1 over Left.Base.ID at depth 2.
+		writeTestFile(t, head, "internal/ordering/domain/events/v1/events.go", `package v1
+type Base struct {
+	ID string `+"`json:\"id\"`"+`
+}
+type Left struct {
+	Base
+}
+type Right struct {
+	Base
+}
+type Diamond struct{}
+type TaggedWins struct {
+	X string `+"`json:\"X\"`"+`
+}
+type DirectWins struct {
+	ID string `+"`json:\"id\"`"+`
+}
+type SkippedEmbed struct {
+	Keep string `+"`json:\"keep\"`"+`
+}
+type SelfNode struct {
+	*SelfNode
+}
+type CycleA struct {
+	*CycleB
+	A string `+"`json:\"a\"`"+`
+}
+type CycleB struct {
+	*CycleA
+	B string `+"`json:\"b\"`"+`
+}
+type DeepShadow struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+
+		violations, err := eventcheck.Check(eventcheck.Options{Dir: head, Against: base})
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+		if len(violations) != 1 ||
+			violations[0].Code != eventcheck.CodeFieldRemoved ||
+			violations[0].Event != "SelfNode" ||
+			violations[0].Field != "value" {
+			t.Fatalf("expected only SelfNode.value EVENT002, got %+v", violations)
+		}
+	})
+}
+
+func TestCheck_GenericLocalTypeDefs(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	head := t.TempDir()
+
+	writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, base, "internal/catalog/domain/events/v1/defs.go", `package v1
+import (
+	tm "time"
+	"example.com/types/v1"
+)
+type T int
+type List[T any] []T
+type Opt[T any] *T
+type Dict[K comparable, V any] map[K]V
+type PairMap[K, V any] map[K]V
+type Swapped[A, B any] Dict[B, A]
+type StrList = List[string]
+type Loop[T any] []Loop[T]
+type ItemUpdated struct {
+	Tags     List[string]          `+"`json:\"tags\"`"+`
+	Counts   List[int32]           `+"`json:\"counts\"`"+`
+	Labels   List[string]          `+"`json:\"labels\"`"+`
+	Scores   Dict[string, int32]   `+"`json:\"scores\"`"+`
+	Pairs    PairMap[string, int64]`+"`json:\"pairs\"`"+`
+	Flipped  Swapped[int64, string]`+"`json:\"flipped\"`"+`
+	Nested   Opt[List[string]]     `+"`json:\"nested\"`"+`
+	Alias    StrList               `+"`json:\"alias\"`"+`
+	Prices   List[v1.Money]        `+"`json:\"prices\"`"+`
+	Updated  Opt[tm.Time]          `+"`json:\"updated\"`"+`
+	Recursive Loop[string]         `+"`json:\"recursive\"`"+`
+}
+`)
+
+	writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, head, "internal/catalog/domain/events/v1/defs.go", `package v1
+import (
+	"time"
+	v1 "example.com/types/v1"
+)
+type T int
+type List[T any] []T
+type Opt[T any] *T
+type Dict[K comparable, V any] map[K]V
+type PairMap[K, V any] map[K]V
+type Swapped[A, B any] Dict[B, A]
+type StrList = List[string]
+type Loop[T any] []Loop[T]
+type ItemUpdated struct {
+	Tags      []string            `+"`json:\"tags\"`"+`
+	Counts    List[int64]         `+"`json:\"counts\"`"+`
+	Labels    List[int64]         `+"`json:\"labels\"`"+`
+	Scores    map[string]int64    `+"`json:\"scores\"`"+`
+	Pairs     map[string]int64    `+"`json:\"pairs\"`"+`
+	Flipped   map[string]int64    `+"`json:\"flipped\"`"+`
+	Nested    *[]string           `+"`json:\"nested\"`"+`
+	Alias     []string            `+"`json:\"alias\"`"+`
+	Prices    []v1.Money          `+"`json:\"prices\"`"+`
+	Updated   *time.Time          `+"`json:\"updated\"`"+`
+	Recursive Loop[string]        `+"`json:\"recursive\"`"+`
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: head, Against: base})
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+
+	got := make(map[string]string, len(violations))
+	for i := range violations {
+		got[violations[i].Field] = violations[i].Code
+	}
+	want := map[string]string{
+		"counts": eventcheck.CodeVersionMutated,
+		"labels": eventcheck.CodeTypeChange,
+		"scores": eventcheck.CodeVersionMutated,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected violations: got=%v want=%v (all=%+v)", got, want, violations)
+	}
+	for field, wantCode := range want {
+		if got[field] != wantCode {
+			t.Errorf("field %q: got %q, want %q", field, got[field], wantCode)
+		}
+	}
+}
+
+func TestCheck_WireKeySwapAndAddition(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	head := t.TempDir()
+
+	writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, base, "internal/ordering/domain/events/v1/events.go", `package v1
+type SwapAndAdd struct {
+	Foo string `+"`json:\"foo\"`"+`
+}
+type PureSwap struct {
+	Foo string `+"`json:\"foo\"`"+`
+	Bar string `+"`json:\"bar\"`"+`
+}
+type SingleRename struct {
+	Foo string `+"`json:\"foo\"`"+`
+}
+type ThreeWayShift struct {
+	A string `+"`json:\"a\"`"+`
+	B string `+"`json:\"b\"`"+`
+}
+type EmbA struct {
+	ID string `+"`json:\"a_id\"`"+`
+}
+type EmbB struct {
+	ID string `+"`json:\"b_id\"`"+`
+}
+type AmbiguousGoName struct {
+	EmbA
+	EmbB
+}
+`)
+
+	writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, head, "internal/ordering/domain/events/v1/events.go", `package v1
+type SwapAndAdd struct {
+	Foo string `+"`json:\"bar\"`"+`
+	Bar string `+"`json:\"foo\"`"+`
+}
+type PureSwap struct {
+	Foo string `+"`json:\"bar\"`"+`
+	Bar string `+"`json:\"foo\"`"+`
+}
+type SingleRename struct {
+	Foo string `+"`json:\"bar\"`"+`
+}
+type ThreeWayShift struct {
+	A string `+"`json:\"b\"`"+`
+	B string `+"`json:\"c\"`"+`
+	C string `+"`json:\"a\"`"+`
+}
+type EmbA struct {
+	ID string `+"`json:\"a_id\"`"+`
+}
+type EmbB struct {
+	ID string `+"`json:\"b_id\"`"+`
+}
+type AmbiguousGoName struct {
+	EmbB
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: head, Against: base})
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+
+	got := make(map[string]string, len(violations))
+	for i := range violations {
+		v := violations[i]
+		got[v.Event+":"+v.Field] = v.Code
+		if v.Event == "AmbiguousGoName" && v.Field == "a_id" && !strings.Contains(v.Message, "was removed from") {
+			t.Errorf("expected removal message for ambiguous embedded Go name, got %q", v.Message)
+		}
+	}
+	want := map[string]string{
+		"SwapAndAdd:foo":       eventcheck.CodeVersionMutated,
+		"SwapAndAdd:bar":       eventcheck.CodeVersionMutated,
+		"PureSwap:foo":         eventcheck.CodeVersionMutated,
+		"PureSwap:bar":         eventcheck.CodeVersionMutated,
+		"SingleRename:foo":     eventcheck.CodeFieldRemoved,
+		"ThreeWayShift:a":      eventcheck.CodeVersionMutated,
+		"ThreeWayShift:b":      eventcheck.CodeVersionMutated,
+		"ThreeWayShift:c":      eventcheck.CodeVersionMutated,
+		"AmbiguousGoName:a_id": eventcheck.CodeFieldRemoved,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected violations: got=%v want=%v (all=%+v)", got, want, violations)
+	}
+	for k, wantCode := range want {
+		if got[k] != wantCode {
+			t.Errorf("violation %s: got %q, want %q", k, got[k], wantCode)
+		}
+	}
+}
+
+func TestCheck_UnaliasedVersionedImports(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	head := t.TempDir()
+
+	writeTestFile(t, base, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, base, "internal/billing/domain/events/v1/invoice.go", `package v1
+import (
+	"example.com/types"
+	"example.com/types/v1"
+	"example.com/money/v2"
+	"example.com/a/v3"
+	"example.com/b/v3"
+)
+type InvoiceIssued struct {
+	Amount  v1.Money    `+"`json:\"amount\"`"+`
+	Changed v1.Money    `+"`json:\"changed\"`"+`
+	Price   money.Price `+"`json:\"price\"`"+`
+	Code    types.Code  `+"`json:\"code\"`"+`
+	Ambig   v3.Val      `+"`json:\"ambig\"`"+`
+	RootA   a.Item      `+"`json:\"root_a\"`"+`
+	RootB   b.Item      `+"`json:\"root_b\"`"+`
+}
+`)
+	writeTestFile(t, base, "internal/billing/domain/events/v1/direct.go", `package v1
+import "example.com/v1"
+type DirectToken struct {
+	Token v1.Token `+"`json:\"token\"`"+`
+}
+`)
+
+	writeTestFile(t, head, "go.mod", "module example.com/app\n\ngo 1.27.4\n")
+	writeTestFile(t, head, "internal/billing/domain/events/v1/invoice.go", `package v1
+import (
+	types "example.com/types"
+	v1 "example.com/types/v1"
+	other "example.com/types/v2"
+	money "example.com/money/v2"
+	a "example.com/a/v3"
+	b "example.com/b/v3"
+	v3ambig "example.com/a/v3"
+)
+type InvoiceIssued struct {
+	Amount  v1.Money    `+"`json:\"amount\"`"+`
+	Changed other.Money `+"`json:\"changed\"`"+`
+	Price   money.Price `+"`json:\"price\"`"+`
+	Code    types.Code  `+"`json:\"code\"`"+`
+	Ambig   v3ambig.Val `+"`json:\"ambig\"`"+`
+	RootA   a.Item      `+"`json:\"root_a\"`"+`
+	RootB   b.Item      `+"`json:\"root_b\"`"+`
+}
+`)
+	writeTestFile(t, head, "internal/billing/domain/events/v1/direct.go", `package v1
+import v1 "example.com/v1"
+type DirectToken struct {
+	Token v1.Token `+"`json:\"token\"`"+`
+}
+`)
+
+	// Also verify explicit alias takes precedence over an unaliased .../vN import in the same file.
+	writeTestFile(t, base, "internal/billing/domain/events/v1/precedence.go", `package v1
+import (
+	"example.com/types/v1"
+	v1 "example.com/other/v1"
+)
+type AliasPrecedence struct {
+	Val v1.Item `+"`json:\"val\"`"+`
+}
+`)
+	writeTestFile(t, head, "internal/billing/domain/events/v1/precedence.go", `package v1
+import o "example.com/other/v1"
+type AliasPrecedence struct {
+	Val o.Item `+"`json:\"val\"`"+`
+}
+`)
+
+	violations, err := eventcheck.Check(eventcheck.Options{Dir: head, Against: base})
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+
+	got := make(map[string]string, len(violations))
+	for i := range violations {
+		got[violations[i].Event+":"+violations[i].Field] = violations[i].Code
+	}
+	want := map[string]string{
+		"InvoiceIssued:changed": eventcheck.CodeTypeChange,
+		"InvoiceIssued:ambig":   eventcheck.CodeTypeChange,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unexpected violations: got=%v want=%v (all=%+v)", got, want, violations)
+	}
+	for k, wantCode := range want {
+		if got[k] != wantCode {
+			t.Errorf("violation %s: got %q, want %q", k, got[k], wantCode)
+		}
+	}
+}
+
 func writeTestFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, rel)

@@ -49,8 +49,33 @@ type virtualFile struct {
 }
 
 type localTypeDef struct {
-	expr    ast.Expr
-	imports map[string]string
+	expr       ast.Expr
+	imports    map[string]string
+	typeParams []string
+}
+
+type localStructDef struct {
+	st         *ast.StructType
+	imports    map[string]string
+	name       string
+	relFile    string
+	typeParams []string
+}
+
+type parsedJSONTag struct {
+	wireKey         string
+	omitEmpty       bool
+	omitZero        bool
+	jsonString      bool
+	hasExplicitName bool
+	skip            bool
+}
+
+type fieldCandidate struct {
+	info   FieldInfo
+	depth  int
+	tagged bool
+	order  int
 }
 
 type parsedGoFile struct {
@@ -480,9 +505,9 @@ func analyzeEventFiles(vfiles []virtualFile) ([]EventInfo, error) {
 	var events []EventInfo
 	for _, gk := range groupOrder {
 		parsedFiles := groups[gk]
-		pkgTypes := collectPkgTypes(parsedFiles)
+		pkgTypes, pkgStructs := collectPkgDefs(parsedFiles)
 		for i := range parsedFiles {
-			fileEvents := extractEventsFromFile(fset, &parsedFiles[i], pkgTypes)
+			fileEvents := extractEventsFromFile(fset, &parsedFiles[i], pkgTypes, pkgStructs)
 			events = append(events, fileEvents...)
 		}
 	}
@@ -505,6 +530,7 @@ func analyzeEventFiles(vfiles []virtualFile) ([]EventInfo, error) {
 
 func collectFileImports(af *ast.File) map[string]string {
 	out := make(map[string]string, len(af.Imports))
+	var verImports []string
 	for _, imp := range af.Imports {
 		impPath := strings.Trim(imp.Path.Value, `"`)
 		if impPath == "" {
@@ -517,9 +543,48 @@ func collectFileImports(af *ast.File) map[string]string {
 			out[imp.Name.Name] = impPath
 			continue
 		}
-		out[defaultPkgName(impPath)] = impPath
+		last := path.Base(impPath)
+		if majorVerPathRegexp.MatchString(last) {
+			verImports = append(verImports, impPath)
+			continue
+		}
+		out[last] = impPath
 	}
+
+	registerVersionImportFallbacks(out, verImports)
 	return out
+}
+
+func registerVersionImportFallbacks(out map[string]string, verImports []string) {
+	// Register fallback names for unaliased .../vN imports (both vN and the
+	// preceding segment) without overriding explicit aliases, direct package
+	// names, or colliding fallbacks.
+	ambiguous := make(map[string]bool)
+	verFallbacks := make(map[string]string)
+	addFallback := func(name, impPath string) {
+		if name == "" || ambiguous[name] {
+			return
+		}
+		if _, exists := out[name]; exists {
+			return
+		}
+		if prev, exists := verFallbacks[name]; exists && prev != impPath {
+			delete(verFallbacks, name)
+			ambiguous[name] = true
+			return
+		}
+		verFallbacks[name] = impPath
+	}
+	for _, impPath := range verImports {
+		last := path.Base(impPath)
+		addFallback(last, impPath)
+		if parent := defaultPkgName(impPath); parent != last && !strings.Contains(parent, ".") {
+			addFallback(parent, impPath)
+		}
+	}
+	for name, impPath := range verFallbacks {
+		out[name] = impPath
+	}
 }
 
 func defaultPkgName(impPath string) string {
@@ -531,8 +596,22 @@ func defaultPkgName(impPath string) string {
 	return last
 }
 
-func collectPkgTypes(files []parsedGoFile) map[string]localTypeDef {
-	out := make(map[string]localTypeDef)
+func extractTypeParams(fl *ast.FieldList) []string {
+	if fl == nil {
+		return nil
+	}
+	var params []string
+	for _, field := range fl.List {
+		for _, name := range field.Names {
+			params = append(params, name.Name)
+		}
+	}
+	return params
+}
+
+func collectPkgDefs(files []parsedGoFile) (typesOut map[string]localTypeDef, structsOut map[string]localStructDef) {
+	typesOut = make(map[string]localTypeDef)
+	structsOut = make(map[string]localStructDef)
 	for i := range files {
 		pf := &files[i]
 		for _, decl := range pf.astFile.Decls {
@@ -545,20 +624,34 @@ func collectPkgTypes(files []parsedGoFile) map[string]localTypeDef {
 				if !ok {
 					continue
 				}
-				if _, isStruct := ts.Type.(*ast.StructType); isStruct {
+				params := extractTypeParams(ts.TypeParams)
+				if st, isStruct := ts.Type.(*ast.StructType); isStruct {
+					structsOut[ts.Name.Name] = localStructDef{
+						name:       ts.Name.Name,
+						st:         st,
+						typeParams: params,
+						imports:    pf.imports,
+						relFile:    pf.vf.RelToRoot,
+					}
 					continue
 				}
-				out[ts.Name.Name] = localTypeDef{
-					expr:    ts.Type,
-					imports: pf.imports,
+				typesOut[ts.Name.Name] = localTypeDef{
+					expr:       ts.Type,
+					typeParams: params,
+					imports:    pf.imports,
 				}
 			}
 		}
 	}
-	return out
+	return typesOut, structsOut
 }
 
-func extractEventsFromFile(fset *token.FileSet, pf *parsedGoFile, pkgTypes map[string]localTypeDef) []EventInfo {
+func extractEventsFromFile(
+	fset *token.FileSet,
+	pf *parsedGoFile,
+	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
+) []EventInfo {
 	ver := extractVersion(pf.vf.RelToEvents)
 	pkgName := ""
 	if pf.astFile.Name != nil {
@@ -580,7 +673,10 @@ func extractEventsFromFile(fset *token.FileSet, pf *parsedGoFile, pkgTypes map[s
 			if !ok {
 				continue
 			}
-			fields := extractStructFields(fset, pf.vf.RelToRoot, st, pf.imports, pkgTypes)
+			fields := extractStructFields(
+				fset, pf.vf.RelToRoot, ts.Name.Name, extractTypeParams(ts.TypeParams),
+				st, pf.imports, pkgTypes, pkgStructs,
+			)
 			out = append(out, EventInfo{
 				Module:      pf.vf.Module,
 				Name:        ts.Name.Name,
@@ -610,48 +706,310 @@ func extractVersion(relToEvents string) int {
 func extractStructFields(
 	fset *token.FileSet,
 	relFile string,
+	rootName string,
+	rootTypeParams []string,
 	st *ast.StructType,
 	imports map[string]string,
 	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
 ) []FieldInfo {
-	if st.Fields == nil {
+	if st == nil || st.Fields == nil {
 		return nil
 	}
-	fields := make([]FieldInfo, 0, len(st.Fields.List))
+	onPath := make(map[string]bool)
+	if rootName != "" {
+		onPath[structInstanceKey(rootName, rootTypeParams, nil)] = true
+	}
+	candidates := make([]fieldCandidate, 0, len(st.Fields.List))
+	nextOrder := 0
+	collectStructCandidates(
+		fset, relFile, st, imports, pkgTypes, pkgStructs,
+		nil, nil, 0, onPath, &nextOrder, &candidates,
+	)
+	return selectDominantFields(candidates)
+}
+
+func collectStructCandidates(
+	fset *token.FileSet,
+	relFile string,
+	st *ast.StructType,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
+	displayEnv map[string]string,
+	underlyingEnv map[string]string,
+	depth int,
+	onPath map[string]bool,
+	nextOrder *int,
+	out *[]fieldCandidate,
+) {
+	if st == nil || st.Fields == nil || depth > maxTypeDepth {
+		return
+	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 {
+			collectEmbeddedFieldCandidate(
+				fset, relFile, field, imports, pkgTypes, pkgStructs,
+				displayEnv, underlyingEnv, depth, onPath, nextOrder, out,
+			)
 			continue
 		}
 		for _, name := range field.Names {
 			if !name.IsExported() {
 				continue
 			}
-			wireKey, omitEmpty, omitZero, jsonStr, skip := parseJSONTag(field.Tag, name.Name)
-			if skip {
+			tag := parseJSONTagDetailed(field.Tag, name.Name)
+			if tag.skip {
 				continue
 			}
-			displayType := renderASTType(field.Type, imports, nil, false, 0)
-			underlying := renderASTType(field.Type, imports, pkgTypes, true, 0)
-			fields = append(fields, FieldInfo{
-				Name:           name.Name,
-				WireKey:        wireKey,
-				Type:           displayType,
-				UnderlyingType: underlying,
-				File:           relFile,
-				Line:           fset.Position(name.Pos()).Line,
-				OmitEmpty:      omitEmpty,
-				OmitZero:       omitZero,
-				JSONString:     jsonStr,
-				IsPointer:      strings.HasPrefix(underlying, "*"),
+			displayType := renderASTTypeWithEnv(field.Type, imports, nil, displayEnv, false, 0)
+			underlying := renderASTTypeWithEnv(field.Type, imports, pkgTypes, underlyingEnv, true, 0)
+			*out = append(*out, fieldCandidate{
+				info: FieldInfo{
+					Name:           name.Name,
+					WireKey:        tag.wireKey,
+					Type:           displayType,
+					UnderlyingType: underlying,
+					File:           relFile,
+					Line:           fset.Position(name.Pos()).Line,
+					OmitEmpty:      tag.omitEmpty,
+					OmitZero:       tag.omitZero,
+					JSONString:     tag.jsonString,
+					IsPointer:      strings.HasPrefix(underlying, "*"),
+				},
+				depth:  depth,
+				tagged: tag.hasExplicitName,
+				order:  *nextOrder,
 			})
+			*nextOrder++
 		}
 	}
-	return fields
+}
+
+func collectEmbeddedFieldCandidate(
+	fset *token.FileSet,
+	relFile string,
+	field *ast.Field,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
+	displayEnv map[string]string,
+	underlyingEnv map[string]string,
+	depth int,
+	onPath map[string]bool,
+	nextOrder *int,
+	out *[]fieldCandidate,
+) {
+	tag := parseJSONTagDetailed(field.Tag, "")
+	if tag.skip {
+		return
+	}
+	def, childDisplayEnv, childUnderlyingEnv, instKey, isLocalStruct := resolveLocalStruct(
+		field.Type, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth,
+	)
+	if !tag.hasExplicitName && isLocalStruct {
+		if onPath[instKey] {
+			return
+		}
+		onPath[instKey] = true
+		collectStructCandidates(
+			fset, def.relFile, def.st, def.imports, pkgTypes, pkgStructs,
+			childDisplayEnv, childUnderlyingEnv, depth+1, onPath, nextOrder, out,
+		)
+		delete(onPath, instKey)
+		return
+	}
+	typeName := embeddedTypeName(field.Type)
+	if typeName == "" {
+		return
+	}
+	if !ast.IsExported(typeName) && !isLocalStruct {
+		return
+	}
+	wireKey := tag.wireKey
+	if !tag.hasExplicitName {
+		wireKey = typeName
+	}
+	displayType := renderASTTypeWithEnv(field.Type, imports, nil, displayEnv, false, 0)
+	underlying := renderASTTypeWithEnv(field.Type, imports, pkgTypes, underlyingEnv, true, 0)
+	*out = append(*out, fieldCandidate{
+		info: FieldInfo{
+			Name:           typeName,
+			WireKey:        wireKey,
+			Type:           displayType,
+			UnderlyingType: underlying,
+			File:           relFile,
+			Line:           fset.Position(field.Type.Pos()).Line,
+			OmitEmpty:      tag.omitEmpty,
+			OmitZero:       tag.omitZero,
+			JSONString:     tag.jsonString,
+			IsPointer:      strings.HasPrefix(underlying, "*"),
+		},
+		depth:  depth,
+		tagged: tag.hasExplicitName,
+		order:  *nextOrder,
+	})
+	*nextOrder++
+}
+
+func selectDominantFields(candidates []fieldCandidate) []FieldInfo {
+	groups := make(map[string][]fieldCandidate, len(candidates))
+	for _, c := range candidates {
+		groups[c.info.WireKey] = append(groups[c.info.WireKey], c)
+	}
+	var winners []fieldCandidate
+	for _, group := range groups {
+		minDepth := group[0].depth
+		for i := 1; i < len(group); i++ {
+			if group[i].depth < minDepth {
+				minDepth = group[i].depth
+			}
+		}
+		var shallow []fieldCandidate
+		hasTagged := false
+		for _, c := range group {
+			if c.depth != minDepth {
+				continue
+			}
+			if c.tagged {
+				hasTagged = true
+			}
+			shallow = append(shallow, c)
+		}
+		if hasTagged {
+			var taggedOnly []fieldCandidate
+			for _, c := range shallow {
+				if c.tagged {
+					taggedOnly = append(taggedOnly, c)
+				}
+			}
+			shallow = taggedOnly
+		}
+		if len(shallow) == 1 {
+			winners = append(winners, shallow[0])
+		}
+	}
+	sort.Slice(winners, func(i, j int) bool {
+		return winners[i].order < winners[j].order
+	})
+	out := make([]FieldInfo, len(winners))
+	for i := range winners {
+		out[i] = winners[i].info
+	}
+	return out
+}
+
+func unwrapStructExpr(expr ast.Expr) ast.Expr {
+	for {
+		if p, isParen := expr.(*ast.ParenExpr); isParen {
+			expr = p.X
+			continue
+		}
+		if s, isStar := expr.(*ast.StarExpr); isStar {
+			expr = s.X
+			continue
+		}
+		return expr
+	}
+}
+
+func resolveLocalStruct(
+	expr ast.Expr,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
+	displayEnv map[string]string,
+	underlyingEnv map[string]string,
+	depth int,
+) (def localStructDef, childDisplayEnv, childUnderlyingEnv map[string]string, instKey string, ok bool) {
+	if depth > maxTypeDepth {
+		return localStructDef{}, nil, nil, "", false
+	}
+	switch t := unwrapStructExpr(expr).(type) {
+	case *ast.Ident:
+		if sd, found := pkgStructs[t.Name]; found && len(sd.typeParams) == 0 {
+			return sd, nil, nil, structInstanceKey(sd.name, nil, nil), true
+		}
+		if td, found := pkgTypes[t.Name]; found && len(td.typeParams) == 0 {
+			return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, nil, nil, depth+1)
+		}
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		return resolveIndexedLocalStruct(t, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth)
+	}
+	return localStructDef{}, nil, nil, "", false
+}
+
+func resolveIndexedLocalStruct(
+	expr ast.Expr,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	pkgStructs map[string]localStructDef,
+	displayEnv map[string]string,
+	underlyingEnv map[string]string,
+	depth int,
+) (def localStructDef, childDisplayEnv, childUnderlyingEnv map[string]string, instKey string, ok bool) {
+	base, argExprs := splitIndexedExpr(expr)
+	id, isID := base.(*ast.Ident)
+	if !isID {
+		return localStructDef{}, nil, nil, "", false
+	}
+	if sd, found := pkgStructs[id.Name]; found && len(sd.typeParams) > 0 && len(sd.typeParams) == len(argExprs) {
+		dEnv := bindTypeArgs(sd.typeParams, argExprs, imports, nil, displayEnv, false, depth)
+		uEnv := bindTypeArgs(sd.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
+		return sd, dEnv, uEnv, structInstanceKey(sd.name, sd.typeParams, uEnv), true
+	}
+	if td, found := pkgTypes[id.Name]; found && len(td.typeParams) > 0 && len(td.typeParams) == len(argExprs) {
+		dEnv := bindTypeArgs(td.typeParams, argExprs, imports, nil, displayEnv, false, depth)
+		uEnv := bindTypeArgs(td.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
+		return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, dEnv, uEnv, depth+1)
+	}
+	return localStructDef{}, nil, nil, "", false
+}
+
+func structInstanceKey(name string, typeParams []string, env map[string]string) string {
+	if len(typeParams) == 0 {
+		return name
+	}
+	args := make([]string, len(typeParams))
+	for i, p := range typeParams {
+		if sub, ok := env[p]; ok {
+			args[i] = sub
+		} else {
+			args[i] = p
+		}
+	}
+	return name + "[" + strings.Join(args, ", ") + "]"
+}
+
+func embeddedTypeName(expr ast.Expr) string {
+	for {
+		switch t := expr.(type) {
+		case *ast.ParenExpr:
+			expr = t.X
+		case *ast.StarExpr:
+			expr = t.X
+		case *ast.IndexExpr:
+			expr = t.X
+		case *ast.IndexListExpr:
+			expr = t.X
+		case *ast.Ident:
+			return t.Name
+		case *ast.SelectorExpr:
+			return t.Sel.Name
+		default:
+			return ""
+		}
+	}
 }
 
 func parseJSONTag(tagLit *ast.BasicLit, goFieldName string) (wireKey string, omitEmpty, omitZero, jsonString, skip bool) {
+	tag := parseJSONTagDetailed(tagLit, goFieldName)
+	return tag.wireKey, tag.omitEmpty, tag.omitZero, tag.jsonString, tag.skip
+}
+
+func parseJSONTagDetailed(tagLit *ast.BasicLit, goFieldName string) parsedJSONTag {
 	if tagLit == nil {
-		return goFieldName, false, false, false, false
+		return parsedJSONTag{wireKey: goFieldName}
 	}
 	unquoted, err := strconv.Unquote(tagLit.Value)
 	if err != nil {
@@ -659,27 +1017,30 @@ func parseJSONTag(tagLit *ast.BasicLit, goFieldName string) (wireKey string, omi
 	}
 	rawJSON, ok := reflect.StructTag(unquoted).Lookup("json")
 	if !ok {
-		return goFieldName, false, false, false, false
+		return parsedJSONTag{wireKey: goFieldName}
 	}
 	if rawJSON == "-" {
-		return "", false, false, false, true
+		return parsedJSONTag{skip: true}
 	}
 	parts := strings.Split(rawJSON, ",")
-	wireKey = parts[0]
-	if wireKey == "" {
-		wireKey = goFieldName
+	tag := parsedJSONTag{
+		wireKey:         parts[0],
+		hasExplicitName: parts[0] != "",
+	}
+	if tag.wireKey == "" {
+		tag.wireKey = goFieldName
 	}
 	for _, opt := range parts[1:] {
 		switch opt {
 		case tagOptionOmit:
-			omitEmpty = true
+			tag.omitEmpty = true
 		case tagOptionZero:
-			omitZero = true
+			tag.omitZero = true
 		case tagOptionString:
-			jsonString = true
+			tag.jsonString = true
 		}
 	}
-	return wireKey, omitEmpty, omitZero, jsonString, false
+	return tag
 }
 
 func renderASTType(
@@ -689,30 +1050,41 @@ func renderASTType(
 	resolveAliases bool,
 	depth int,
 ) string {
+	return renderASTTypeWithEnv(expr, imports, pkgTypes, nil, resolveAliases, depth)
+}
+
+func renderASTTypeWithEnv(
+	expr ast.Expr,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	typeEnv map[string]string,
+	resolveAliases bool,
+	depth int,
+) string {
 	switch t := expr.(type) {
 	case *ast.Ident:
-		return renderIdentType(t.Name, pkgTypes, resolveAliases, depth)
+		return renderIdentType(t.Name, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.ParenExpr:
-		return renderASTType(t.X, imports, pkgTypes, resolveAliases, depth)
+		return renderASTTypeWithEnv(t.X, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.StarExpr:
-		return "*" + renderASTType(t.X, imports, pkgTypes, resolveAliases, depth)
+		return "*" + renderASTTypeWithEnv(t.X, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.ArrayType:
 		if t.Len == nil {
-			return "[]" + renderASTType(t.Elt, imports, pkgTypes, resolveAliases, depth)
+			return "[]" + renderASTTypeWithEnv(t.Elt, imports, pkgTypes, typeEnv, resolveAliases, depth)
 		}
-		return "[" + types.ExprString(t.Len) + "]" + renderASTType(t.Elt, imports, pkgTypes, resolveAliases, depth)
+		return "[" + types.ExprString(t.Len) + "]" + renderASTTypeWithEnv(t.Elt, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.MapType:
-		return "map[" + renderASTType(t.Key, imports, pkgTypes, resolveAliases, depth) + "]" +
-			renderASTType(t.Value, imports, pkgTypes, resolveAliases, depth)
+		return "map[" + renderASTTypeWithEnv(t.Key, imports, pkgTypes, typeEnv, resolveAliases, depth) + "]" +
+			renderASTTypeWithEnv(t.Value, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.SelectorExpr:
-		return renderSelectorType(t, imports, pkgTypes, resolveAliases, depth)
+		return renderSelectorType(t, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	case *ast.InterfaceType:
 		if t.Methods == nil || len(t.Methods.List) == 0 {
 			return "any"
 		}
 		return types.ExprString(t)
 	case *ast.IndexExpr, *ast.IndexListExpr:
-		return renderIndexedType(t, imports, pkgTypes, resolveAliases, depth)
+		return renderIndexedType(t, imports, pkgTypes, typeEnv, resolveAliases, depth)
 	default:
 		s := types.ExprString(expr)
 		if s == emptyInterfaceGo {
@@ -722,10 +1094,24 @@ func renderASTType(
 	}
 }
 
-func renderIdentType(name string, pkgTypes map[string]localTypeDef, resolveAliases bool, depth int) string {
+func renderIdentType(
+	name string,
+	pkgTypes map[string]localTypeDef,
+	typeEnv map[string]string,
+	resolveAliases bool,
+	depth int,
+) string {
+	if typeEnv != nil {
+		if sub, ok := typeEnv[name]; ok {
+			return sub
+		}
+	}
 	if resolveAliases && depth <= maxTypeDepth {
 		if def, ok := pkgTypes[name]; ok {
-			return renderASTType(def.expr, def.imports, pkgTypes, true, depth+1)
+			if len(def.typeParams) > 0 {
+				return name
+			}
+			return renderASTTypeWithEnv(def.expr, def.imports, pkgTypes, nil, true, depth+1)
 		}
 		switch name {
 		case "byte":
@@ -741,6 +1127,7 @@ func renderSelectorType(
 	t *ast.SelectorExpr,
 	imports map[string]string,
 	pkgTypes map[string]localTypeDef,
+	typeEnv map[string]string,
 	resolveAliases bool,
 	depth int,
 ) string {
@@ -750,29 +1137,61 @@ func renderSelectorType(
 		}
 		return id.Name + "." + t.Sel.Name
 	}
-	return renderASTType(t.X, imports, pkgTypes, resolveAliases, depth) + "." + t.Sel.Name
+	return renderASTTypeWithEnv(t.X, imports, pkgTypes, typeEnv, resolveAliases, depth) + "." + t.Sel.Name
+}
+
+func splitIndexedExpr(expr ast.Expr) (base ast.Expr, args []ast.Expr) {
+	switch t := expr.(type) {
+	case *ast.IndexExpr:
+		return t.X, []ast.Expr{t.Index}
+	case *ast.IndexListExpr:
+		return t.X, t.Indices
+	default:
+		return expr, nil
+	}
+}
+
+func bindTypeArgs(
+	params []string,
+	argExprs []ast.Expr,
+	imports map[string]string,
+	pkgTypes map[string]localTypeDef,
+	typeEnv map[string]string,
+	resolveAliases bool,
+	depth int,
+) map[string]string {
+	env := make(map[string]string, len(params))
+	for i, param := range params {
+		env[param] = renderASTTypeWithEnv(argExprs[i], imports, pkgTypes, typeEnv, resolveAliases, depth)
+	}
+	return env
 }
 
 func renderIndexedType(
 	expr ast.Expr,
 	imports map[string]string,
 	pkgTypes map[string]localTypeDef,
+	typeEnv map[string]string,
 	resolveAliases bool,
 	depth int,
 ) string {
-	switch t := expr.(type) {
-	case *ast.IndexExpr:
-		return renderASTType(t.X, imports, pkgTypes, resolveAliases, depth) + "[" +
-			renderASTType(t.Index, imports, pkgTypes, resolveAliases, depth) + "]"
-	case *ast.IndexListExpr:
-		args := make([]string, len(t.Indices))
-		for i, idx := range t.Indices {
-			args[i] = renderASTType(idx, imports, pkgTypes, resolveAliases, depth)
-		}
-		return renderASTType(t.X, imports, pkgTypes, resolveAliases, depth) + "[" + strings.Join(args, ", ") + "]"
-	default:
+	base, argExprs := splitIndexedExpr(expr)
+	if argExprs == nil {
 		return types.ExprString(expr)
 	}
+	if resolveAliases && depth <= maxTypeDepth {
+		if id, ok := base.(*ast.Ident); ok {
+			if def, found := pkgTypes[id.Name]; found && len(def.typeParams) > 0 && len(def.typeParams) == len(argExprs) {
+				childEnv := bindTypeArgs(def.typeParams, argExprs, imports, pkgTypes, typeEnv, true, depth)
+				return renderASTTypeWithEnv(def.expr, def.imports, pkgTypes, childEnv, true, depth+1)
+			}
+		}
+	}
+	args := make([]string, len(argExprs))
+	for i, idx := range argExprs {
+		args[i] = renderASTTypeWithEnv(idx, imports, pkgTypes, typeEnv, resolveAliases, depth)
+	}
+	return renderASTTypeWithEnv(base, imports, pkgTypes, typeEnv, resolveAliases, depth) + "[" + strings.Join(args, ", ") + "]"
 }
 
 func isDirPath(p string) bool {

@@ -39,21 +39,29 @@ func compareSnapshots(baseSnap, headSnap *snapshot) []Violation {
 
 func compareEventPair(baseEv, headEv *EventInfo) []Violation {
 	headByWire := make(map[string]FieldInfo, len(headEv.Fields))
-	headByName := make(map[string]FieldInfo, len(headEv.Fields))
+	headNameCount := make(map[string]int, len(headEv.Fields))
 	for _, hf := range headEv.Fields {
 		headByWire[hf.WireKey] = hf
-		headByName[hf.Name] = hf
+		headNameCount[hf.Name]++
 	}
 
 	baseByWire := make(map[string]FieldInfo, len(baseEv.Fields))
-	baseByName := make(map[string]FieldInfo, len(baseEv.Fields))
+	baseNameCount := make(map[string]int, len(baseEv.Fields))
 	for _, bf := range baseEv.Fields {
 		baseByWire[bf.WireKey] = bf
-		baseByName[bf.Name] = bf
+		baseNameCount[bf.Name]++
+	}
+
+	headByUniqueName := make(map[string]FieldInfo, len(headEv.Fields))
+	for _, hf := range headEv.Fields {
+		if headNameCount[hf.Name] == 1 && baseNameCount[hf.Name] == 1 {
+			headByUniqueName[hf.Name] = hf
+		}
 	}
 
 	evLabel := formatEventName(headEv.Module, headEv.Name, headEv.Version)
 	var violations []Violation
+	reportedRenameTargets := make(map[string]bool)
 
 	for i := range baseEv.Fields {
 		bf := &baseEv.Fields[i]
@@ -70,9 +78,10 @@ func compareEventPair(baseEv, headEv *EventInfo) []Violation {
 				Field:   bf.WireKey,
 				Message: fmt.Sprintf("persisted JSON wire key %q was removed from %s", bf.WireKey, evLabel),
 			}
-			if renamed, hasGoName := headByName[bf.Name]; hasGoName {
+			if renamed, hasGoName := headByUniqueName[bf.Name]; hasGoName {
 				v.Line = renamed.Line
 				v.Message = fmt.Sprintf("persisted JSON wire key %q on %s was renamed to %q", bf.WireKey, evLabel, renamed.WireKey)
+				reportedRenameTargets[renamed.WireKey] = true
 			}
 			violations = append(violations, v)
 			continue
@@ -85,8 +94,7 @@ func compareEventPair(baseEv, headEv *EventInfo) []Violation {
 		if _, exists := baseByWire[hf.WireKey]; exists {
 			continue
 		}
-		if bf, renamedTag := baseByName[hf.Name]; renamedTag && bf.WireKey != hf.WireKey {
-			// Already reported as a wire-key rename under EVENT002.
+		if reportedRenameTargets[hf.WireKey] {
 			continue
 		}
 		violations = append(violations, Violation{
