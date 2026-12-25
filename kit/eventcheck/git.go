@@ -23,12 +23,13 @@ const (
 )
 
 type baselineTarget struct {
-	dir     string
-	gitWork string
-	ref     string
-	tag     string
-	subdir  string
-	kind    baselineKind
+	dir       string
+	gitWork   string
+	ref       string
+	tag       string
+	subdir    string
+	hasSubdir bool
+	kind      baselineKind
 }
 
 type gitBlobEntry struct {
@@ -126,6 +127,7 @@ func applyGitFragParam(target *baselineTarget, key, val, spec string) error {
 			return fmt.Errorf("kit/eventcheck: invalid git subdir %q", val)
 		}
 		target.subdir = cleanedSub
+		target.hasSubdir = true
 	default:
 		return fmt.Errorf("kit/eventcheck: unsupported git baseline parameter %q in %q", key, spec)
 	}
@@ -181,8 +183,11 @@ func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot,
 	}
 
 	prefix := target.subdir
-	if prefix == "" && topLevel != "" {
-		prefix = computeRepoRelPrefix(topLevel, headDir)
+	if !target.hasSubdir && topLevel != "" {
+		prefix, err = computeRepoRelPrefix(topLevel, headDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	blobs, err := listGitEventBlobs(ctx, workDir, treeOID, prefix, headSnap, mode)
@@ -261,21 +266,21 @@ func resolveGitTreeOID(ctx context.Context, workDir string, target *baselineTarg
 	return "", fmt.Errorf("kit/eventcheck: resolve git baseline %q: %w", name, lastErr)
 }
 
-func computeRepoRelPrefix(topLevel, headDir string) string {
+func computeRepoRelPrefix(topLevel, headDir string) (string, error) {
 	topReal := evalSymlinksOrAbs(topLevel)
 	headReal := evalSymlinksOrAbs(headDir)
 	rel, err := filepath.Rel(topReal, headReal)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("kit/eventcheck: compute relative path from %s to %s: %w", topLevel, headDir, err)
 	}
 	if rel == "." {
-		return ""
+		return "", nil
 	}
 	slashed := filepath.ToSlash(rel)
 	if slashed == ".." || strings.HasPrefix(slashed, "../") {
-		return ""
+		return "", fmt.Errorf("kit/eventcheck: target directory %s is outside git repository %s (specify subdir=... to select a baseline path)", headDir, topLevel)
 	}
-	return strings.Trim(slashed, "/")
+	return strings.Trim(slashed, "/"), nil
 }
 
 func evalSymlinksOrAbs(p string) string {
@@ -340,11 +345,14 @@ func listGitEventBlobs(
 	}
 
 	var collector sniffCollector
-	if err := sniffGitBlobs(ctx, workDir, inspectTargets, &collector); err != nil {
-		return nil, err
+	if sErr := sniffGitBlobs(ctx, workDir, inspectTargets, &collector); sErr != nil {
+		return nil, sErr
 	}
 
-	sniffedDirs := collector.resolve()
+	sniffedDirs, err := collector.resolve()
+	if err != nil {
+		return nil, err
+	}
 	if mode == DiscoveryEventmapGen {
 		return selectBlobsInEventDirs(allBlobs, sniffedDirs)
 	}
@@ -443,7 +451,10 @@ func collectGitInspectTargets(
 	var targets []gitInspectTarget
 	for _, b := range allBlobs {
 		base := path.Base(b.relToRoot)
-		if base == "go.mod" && b.size <= maxGoModBytes {
+		if base == "go.mod" {
+			if b.size > maxGoModBytes {
+				return nil, fmt.Errorf("kit/eventcheck: %s exceeds maximum file size (%d bytes)", b.relToRoot, maxGoModBytes)
+			}
 			modDir := path.Dir(b.relToRoot)
 			if modDir == "." {
 				modDir = ""
@@ -457,7 +468,10 @@ func collectGitInspectTargets(
 			})
 			continue
 		}
-		if isEventGoFileName(base) && b.size <= maxGoFileBytes {
+		if isEventGoFileName(base) {
+			if b.size > maxGoFileBytes {
+				return nil, fmt.Errorf("kit/eventcheck: %s exceeds maximum file size (%d bytes)", b.relToRoot, maxGoFileBytes)
+			}
 			targets = append(targets, gitInspectTarget{
 				sha:     b.sha,
 				relPath: b.relToRoot,
@@ -488,7 +502,7 @@ func listAncestorGitGoMods(ctx context.Context, workDir, treeOID, prefix string)
 	args := append([]string{"ls-tree", "-l", "-z", treeOID, "--"}, ancestorPaths...)
 	out, err := runGit(ctx, workDir, nil, args...)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("kit/eventcheck: ls-tree ancestor go.mod files in %s: %w", treeOID, err)
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -497,8 +511,11 @@ func listAncestorGitGoMods(ctx context.Context, workDir, treeOID, prefix string)
 	var targets []gitInspectTarget
 	for _, rec := range bytes.Split(out, []byte{0}) {
 		b, ok := parseSingleTreeRecord(rec, "", nil)
-		if !ok || b.size < 0 || b.size > maxGoModBytes {
+		if !ok || b.size < 0 {
 			continue
+		}
+		if b.size > maxGoModBytes {
+			return nil, fmt.Errorf("kit/eventcheck: %s exceeds maximum file size (%d bytes)", b.relToRoot, maxGoModBytes)
 		}
 		modToScan := trimmedPrefix
 		if dir := path.Dir(b.relToRoot); dir != "." {
@@ -616,7 +633,9 @@ func readSniffedBatchStream(r io.Reader, targets []gitInspectTarget, collector *
 			collector.addGoMod(t.modDir, t.modToScanRel, parseGoModModulePath(content))
 			continue
 		}
-		collector.inspectGoFile(t.relPath, content)
+		if err := collector.inspectGoFile(t.relPath, content); err != nil {
+			return err
+		}
 	}
 	return nil
 }

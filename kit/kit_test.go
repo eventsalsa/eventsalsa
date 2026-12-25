@@ -409,7 +409,10 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		}
 	}
 
-	detected := kit.DetectInstalledAddons(dir)
+	detected, err := kit.DetectInstalledAddons(dir)
+	if err != nil {
+		t.Fatalf("DetectInstalledAddons: %v", err)
+	}
 	if len(detected) != 2 || detected[0] != kit.AddonGitHubCI || detected[1] != kit.AddonProtoBuf {
 		t.Fatalf("DetectInstalledAddons = %v, want [github-ci proto-buf]", detected)
 	}
@@ -437,8 +440,12 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 			t.Fatalf("custom user skill %s should remain untouched: %v", customPath, sErr)
 		}
 	}
-	if len(kit.DetectInstalledAddons(dir)) != 0 {
-		t.Fatalf("expected zero detected addons after clear, got %v", kit.DetectInstalledAddons(dir))
+	afterClear, err := kit.DetectInstalledAddons(dir)
+	if err != nil {
+		t.Fatalf("DetectInstalledAddons after clear: %v", err)
+	}
+	if len(afterClear) != 0 {
+		t.Fatalf("expected zero detected addons after clear, got %v", afterClear)
 	}
 
 	// Disabling claude target cleans kit symlinks while preserving custom .claude/skills/ and AGENTS.md.
@@ -463,7 +470,10 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Install baseline with github-ci: %v", err)
 	}
-	baseAddons := kit.DetectInstalledAddons(baseDir)
+	baseAddons, err := kit.DetectInstalledAddons(baseDir)
+	if err != nil {
+		t.Fatalf("baseline DetectInstalledAddons: %v", err)
+	}
 	if len(baseAddons) != 1 || baseAddons[0] != kit.AddonGitHubCI {
 		t.Fatalf("baseline DetectInstalledAddons = %v, want [github-ci]", baseAddons)
 	}
@@ -514,9 +524,18 @@ func TestInstall_AddonsDetectSyncAndSafeRemoval(t *testing.T) {
 		}
 		retiredArtifacts = append(retiredArtifacts, retiredSkill, retiredLink)
 	}
-	survived := kit.DetectInstalledAddons(retiredDir)
+	if _, err := kit.DetectInstalledAddons(retiredDir); err == nil || !strings.Contains(err.Error(), "unknown add-on") {
+		t.Fatalf("DetectInstalledAddons with legacy + proto-buf + watermill marker err = %v, want unknown add-on error", err)
+	}
+	if wErr := os.WriteFile(filepath.Join(retiredDir, "AGENTS.md"), rawRetiredAgents, 0o600); wErr != nil {
+		t.Fatalf("restore valid retiredDir marker: %v", wErr)
+	}
+	survived, err := kit.DetectInstalledAddons(retiredDir)
+	if err != nil {
+		t.Fatalf("DetectInstalledAddons with valid proto-buf marker: %v", err)
+	}
 	if len(survived) != 1 || survived[0] != kit.AddonProtoBuf {
-		t.Fatalf("DetectInstalledAddons with legacy + proto-buf + watermill marker = %v, want [proto-buf]", survived)
+		t.Fatalf("DetectInstalledAddons with valid proto-buf marker = %v, want [proto-buf]", survived)
 	}
 	if _, err := kit.Install(kit.InstallOptions{
 		ProjectDir: retiredDir,
@@ -642,7 +661,10 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("Install with Packs + Addons: %v", err)
 	}
 
-	detected := kit.DetectInstalledAddons(dir)
+	detected, err := kit.DetectInstalledAddons(dir)
+	if err != nil {
+		t.Fatalf("DetectInstalledAddons: %v", err)
+	}
 	want := kit.MergeAddons(aiExp, []kit.Addon{kit.AddonFx})
 	if len(detected) != len(want) {
 		t.Fatalf("DetectInstalledAddons = %v, want %v", detected, want)

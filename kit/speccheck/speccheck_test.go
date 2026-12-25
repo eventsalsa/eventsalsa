@@ -431,6 +431,7 @@ func TestCheck_PercentEncodedAndProtocolRelativeLinks(t *testing.T) {
 		"- [Fee Rules Angle](<fee%20rules.md> \"Fee Rules\")",
 		"- [Ext](//example.com/x)",
 		"- [Ext Angle](<//example.com/y> \"External\")",
+		"- [Literal Encoded](literal%25ZZ.md)",
 		"- [Literal](literal%ZZ.md)",
 		"- [Bad Escape](bad%ZZ.md)",
 	}, "\n")+"\n")
@@ -439,8 +440,14 @@ func TestCheck_PercentEncodedAndProtocolRelativeLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check strict: %v", err)
 	}
-	if len(vs) != 1 || vs[0].Code != speccheck.CodeBrokenOrOrphan || vs[0].Line != 7 || !strings.Contains(vs[0].Message, "bad%ZZ.md") {
-		t.Fatalf("expected only broken link violation for bad%%ZZ.md on line 7, got: %v", vs)
+	if len(vs) != 2 {
+		t.Fatalf("expected 2 SPEC003 invalid percent-encoding violations, got: %v", vs)
+	}
+	if vs[0].Code != speccheck.CodeBrokenOrOrphan || vs[0].Line != 7 || !strings.Contains(vs[0].Message, "invalid percent-encoding") || !strings.Contains(vs[0].Message, "literal%ZZ.md") {
+		t.Fatalf("unexpected first violation: %+v", vs[0])
+	}
+	if vs[1].Code != speccheck.CodeBrokenOrOrphan || vs[1].Line != 8 || !strings.Contains(vs[1].Message, "invalid percent-encoding") || !strings.Contains(vs[1].Message, "bad%ZZ.md") {
+		t.Fatalf("unexpected second violation: %+v", vs[1])
 	}
 }
 

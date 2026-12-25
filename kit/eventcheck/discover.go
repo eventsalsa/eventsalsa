@@ -1,6 +1,7 @@
 package eventcheck
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -155,11 +156,14 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (
 		return false, nil, "", nil, err
 	}
 
-	if err := collectParentGoMods(root, &scan.collector); err != nil {
-		return false, nil, "", nil, err
+	if pErr := collectParentGoMods(root, &scan.collector); pErr != nil {
+		return false, nil, "", nil, pErr
 	}
 
-	sniffedDirs, eventmapConfigs := scan.collector.resolveDetailed()
+	sniffedDirs, eventmapConfigs, err := scan.collector.resolveDetailed()
+	if err != nil {
+		return false, nil, "", nil, err
+	}
 	if mode == DiscoveryEventmapGen {
 		return true, sniffedDirs, "", eventmapConfigs, nil
 	}
@@ -263,7 +267,9 @@ func visitScanFile(p, name, root string, rootFS *os.Root, res *dirScanResult) er
 			return err
 		}
 		if ok {
-			res.collector.inspectGoFile(slashed, raw)
+			if err := res.collector.inspectGoFile(slashed, raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -272,13 +278,13 @@ func visitScanFile(p, name, root string, rootFS *os.Root, res *dirScanResult) er
 func readRootFileCapped(rootFS *os.Root, relSlash string, maxBytes int64) (raw []byte, withinCap bool, err error) {
 	info, statErr := rootFS.Stat(relSlash)
 	if statErr != nil {
-		if os.IsNotExist(statErr) {
+		if errors.Is(statErr, os.ErrNotExist) {
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("kit/eventcheck: stat %s: %w", relSlash, statErr)
 	}
 	if info.Size() > maxBytes {
-		return nil, false, nil
+		return nil, false, fmt.Errorf("kit/eventcheck: %s exceeds maximum file size (%d bytes)", relSlash, maxBytes)
 	}
 	content, readErr := rootFS.ReadFile(relSlash)
 	if readErr != nil {
@@ -299,20 +305,34 @@ func collectParentGoMods(root string, collector *sniffCollector) error {
 			break
 		}
 		goModPath := filepath.Join(parent, "go.mod")
-		if isFilePath(goModPath) {
-			parentFS, openErr := os.OpenRoot(parent)
-			if openErr == nil {
-				raw, ok, readErr := readRootFileCapped(parentFS, "go.mod", maxGoModBytes)
-				_ = parentFS.Close()
-				if readErr != nil {
-					return readErr
-				}
-				if ok {
-					relSub, relErr := filepath.Rel(parent, absRoot)
-					if relErr == nil && relSub != "." && !strings.HasPrefix(relSub, "..") {
-						collector.addGoMod("", filepath.ToSlash(relSub), parseGoModModulePath(raw))
-					}
-				}
+		info, statErr := os.Stat(goModPath)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				cur = parent
+				continue
+			}
+			return fmt.Errorf("kit/eventcheck: stat %s: %w", goModPath, statErr)
+		}
+		if info.IsDir() {
+			cur = parent
+			continue
+		}
+		parentFS, openErr := os.OpenRoot(parent)
+		if openErr != nil {
+			return fmt.Errorf("kit/eventcheck: open parent root %s: %w", parent, openErr)
+		}
+		raw, ok, readErr := readRootFileCapped(parentFS, "go.mod", maxGoModBytes)
+		closeErr := parentFS.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return fmt.Errorf("kit/eventcheck: close parent root %s: %w", parent, closeErr)
+		}
+		if ok {
+			relSub, relErr := filepath.Rel(parent, absRoot)
+			if relErr == nil && relSub != "." && !strings.HasPrefix(relSub, "..") {
+				collector.addGoMod("", filepath.ToSlash(relSub), parseGoModModulePath(raw))
 			}
 		}
 		cur = parent
@@ -506,7 +526,10 @@ func analyzeEventFiles(vfiles []virtualFile) ([]EventInfo, error) {
 		parsedFiles := groups[gk]
 		pkgTypes, pkgStructs := collectPkgDefs(parsedFiles)
 		for i := range parsedFiles {
-			fileEvents := extractEventsFromFile(fset, &parsedFiles[i], pkgTypes, pkgStructs)
+			fileEvents, extractErr := extractEventsFromFile(fset, &parsedFiles[i], pkgTypes, pkgStructs)
+			if extractErr != nil {
+				return nil, extractErr
+			}
 			events = append(events, fileEvents...)
 		}
 	}
@@ -650,7 +673,7 @@ func extractEventsFromFile(
 	pf *parsedGoFile,
 	pkgTypes map[string]localTypeDef,
 	pkgStructs map[string]localStructDef,
-) []EventInfo {
+) ([]EventInfo, error) {
 	ver := extractVersion(pf.vf.RelToEvents)
 	pkgName := ""
 	if pf.astFile.Name != nil {
@@ -672,10 +695,13 @@ func extractEventsFromFile(
 			if !ok {
 				continue
 			}
-			fields := extractStructFields(
+			fields, err := extractStructFields(
 				fset, pf.vf.RelToRoot, ts.Name.Name, extractTypeParams(ts.TypeParams),
 				st, pf.imports, pkgTypes, pkgStructs,
 			)
+			if err != nil {
+				return nil, err
+			}
 			out = append(out, EventInfo{
 				Module:      pf.vf.Module,
 				Name:        ts.Name.Name,
@@ -687,7 +713,7 @@ func extractEventsFromFile(
 			})
 		}
 	}
-	return out
+	return out, nil
 }
 
 func extractVersion(relToEvents string) int {
@@ -711,9 +737,9 @@ func extractStructFields(
 	imports map[string]string,
 	pkgTypes map[string]localTypeDef,
 	pkgStructs map[string]localStructDef,
-) []FieldInfo {
+) ([]FieldInfo, error) {
 	if st == nil || st.Fields == nil {
-		return nil
+		return nil, nil
 	}
 	onPath := make(map[string]bool)
 	if rootName != "" {
@@ -721,11 +747,13 @@ func extractStructFields(
 	}
 	candidates := make([]fieldCandidate, 0, len(st.Fields.List))
 	nextOrder := 0
-	collectStructCandidates(
+	if err := collectStructCandidates(
 		fset, relFile, st, imports, pkgTypes, pkgStructs,
 		nil, nil, 0, onPath, &nextOrder, &candidates,
-	)
-	return selectDominantFields(candidates)
+	); err != nil {
+		return nil, err
+	}
+	return selectDominantFields(candidates), nil
 }
 
 func collectStructCandidates(
@@ -741,16 +769,21 @@ func collectStructCandidates(
 	onPath map[string]bool,
 	nextOrder *int,
 	out *[]fieldCandidate,
-) {
-	if st == nil || st.Fields == nil || depth > maxTypeDepth {
-		return
+) error {
+	if st == nil || st.Fields == nil {
+		return nil
+	}
+	if depth > maxTypeDepth {
+		return fmt.Errorf("kit/eventcheck: %s: embedded struct nesting exceeds maximum depth (%d)", relFile, maxTypeDepth)
 	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 {
-			collectEmbeddedFieldCandidate(
+			if err := collectEmbeddedFieldCandidate(
 				fset, relFile, field, imports, pkgTypes, pkgStructs,
 				displayEnv, underlyingEnv, depth, onPath, nextOrder, out,
-			)
+			); err != nil {
+				return err
+			}
 			continue
 		}
 		for _, name := range field.Names {
@@ -783,6 +816,7 @@ func collectStructCandidates(
 			*nextOrder++
 		}
 	}
+	return nil
 }
 
 func collectEmbeddedFieldCandidate(
@@ -798,32 +832,35 @@ func collectEmbeddedFieldCandidate(
 	onPath map[string]bool,
 	nextOrder *int,
 	out *[]fieldCandidate,
-) {
+) error {
 	tag := parseJSONTagDetailed(field.Tag, "")
 	if tag.skip {
-		return
+		return nil
 	}
-	def, childDisplayEnv, childUnderlyingEnv, instKey, isLocalStruct := resolveLocalStruct(
+	resolved, isLocalStruct, err := resolveLocalStruct(
 		field.Type, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth,
 	)
+	if err != nil {
+		return fmt.Errorf("kit/eventcheck: %s:%d: %w", relFile, fset.Position(field.Type.Pos()).Line, err)
+	}
 	if !tag.hasExplicitName && isLocalStruct {
-		if onPath[instKey] {
-			return
+		if onPath[resolved.instKey] {
+			return nil
 		}
-		onPath[instKey] = true
-		collectStructCandidates(
-			fset, def.relFile, def.st, def.imports, pkgTypes, pkgStructs,
-			childDisplayEnv, childUnderlyingEnv, depth+1, onPath, nextOrder, out,
+		onPath[resolved.instKey] = true
+		recErr := collectStructCandidates(
+			fset, resolved.def.relFile, resolved.def.st, resolved.def.imports, pkgTypes, pkgStructs,
+			resolved.displayEnv, resolved.underlyingEnv, depth+1, onPath, nextOrder, out,
 		)
-		delete(onPath, instKey)
-		return
+		delete(onPath, resolved.instKey)
+		return recErr
 	}
 	typeName := embeddedTypeName(field.Type)
 	if typeName == "" {
-		return
+		return nil
 	}
 	if !ast.IsExported(typeName) && !isLocalStruct {
-		return
+		return nil
 	}
 	wireKey := tag.wireKey
 	if !tag.hasExplicitName {
@@ -849,6 +886,7 @@ func collectEmbeddedFieldCandidate(
 		order:  *nextOrder,
 	})
 	*nextOrder++
+	return nil
 }
 
 func selectDominantFields(candidates []fieldCandidate) []FieldInfo {
@@ -912,6 +950,13 @@ func unwrapStructExpr(expr ast.Expr) ast.Expr {
 	}
 }
 
+type resolvedLocalStruct struct {
+	displayEnv    map[string]string
+	underlyingEnv map[string]string
+	instKey       string
+	def           localStructDef
+}
+
 func resolveLocalStruct(
 	expr ast.Expr,
 	imports map[string]string,
@@ -920,14 +965,17 @@ func resolveLocalStruct(
 	displayEnv map[string]string,
 	underlyingEnv map[string]string,
 	depth int,
-) (def localStructDef, childDisplayEnv, childUnderlyingEnv map[string]string, instKey string, ok bool) {
+) (resolvedLocalStruct, bool, error) {
 	if depth > maxTypeDepth {
-		return localStructDef{}, nil, nil, "", false
+		return resolvedLocalStruct{}, false, fmt.Errorf("embedded struct type resolution exceeds maximum depth (%d)", maxTypeDepth)
 	}
 	switch t := unwrapStructExpr(expr).(type) {
 	case *ast.Ident:
 		if sd, found := pkgStructs[t.Name]; found && len(sd.typeParams) == 0 {
-			return sd, nil, nil, structInstanceKey(sd.name, nil, nil), true
+			return resolvedLocalStruct{
+				def:     sd,
+				instKey: structInstanceKey(sd.name, nil, nil),
+			}, true, nil
 		}
 		if td, found := pkgTypes[t.Name]; found && len(td.typeParams) == 0 {
 			return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, nil, nil, depth+1)
@@ -935,7 +983,7 @@ func resolveLocalStruct(
 	case *ast.IndexExpr, *ast.IndexListExpr:
 		return resolveIndexedLocalStruct(t, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth)
 	}
-	return localStructDef{}, nil, nil, "", false
+	return resolvedLocalStruct{}, false, nil
 }
 
 func resolveIndexedLocalStruct(
@@ -946,23 +994,28 @@ func resolveIndexedLocalStruct(
 	displayEnv map[string]string,
 	underlyingEnv map[string]string,
 	depth int,
-) (def localStructDef, childDisplayEnv, childUnderlyingEnv map[string]string, instKey string, ok bool) {
+) (resolvedLocalStruct, bool, error) {
 	base, argExprs := splitIndexedExpr(expr)
 	id, isID := base.(*ast.Ident)
 	if !isID {
-		return localStructDef{}, nil, nil, "", false
+		return resolvedLocalStruct{}, false, nil
 	}
 	if sd, found := pkgStructs[id.Name]; found && len(sd.typeParams) > 0 && len(sd.typeParams) == len(argExprs) {
 		dEnv := bindTypeArgs(sd.typeParams, argExprs, imports, nil, displayEnv, false, depth)
 		uEnv := bindTypeArgs(sd.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
-		return sd, dEnv, uEnv, structInstanceKey(sd.name, sd.typeParams, uEnv), true
+		return resolvedLocalStruct{
+			def:           sd,
+			displayEnv:    dEnv,
+			underlyingEnv: uEnv,
+			instKey:       structInstanceKey(sd.name, sd.typeParams, uEnv),
+		}, true, nil
 	}
 	if td, found := pkgTypes[id.Name]; found && len(td.typeParams) > 0 && len(td.typeParams) == len(argExprs) {
 		dEnv := bindTypeArgs(td.typeParams, argExprs, imports, nil, displayEnv, false, depth)
 		uEnv := bindTypeArgs(td.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
 		return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, dEnv, uEnv, depth+1)
 	}
-	return localStructDef{}, nil, nil, "", false
+	return resolvedLocalStruct{}, false, nil
 }
 
 func structInstanceKey(name string, typeParams []string, env map[string]string) string {

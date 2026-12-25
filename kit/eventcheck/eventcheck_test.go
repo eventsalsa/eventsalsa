@@ -2951,7 +2951,7 @@ type IgnoredEvent struct {
 
 		violations, err := eventcheck.Check(eventcheck.Options{
 			Dir:     headDir,
-			Against: filepath.Join(repo, ".git") + "#branch=main",
+			Against: filepath.Join(repo, ".git") + "#branch=main,subdir=.",
 		})
 		if err != nil {
 			t.Fatalf("Check standalone dir against git baseline failed: %v", err)
@@ -3001,17 +3001,17 @@ type OrderCreated struct {
 
 		_, gitErr := eventcheck.Check(eventcheck.Options{
 			Dir:     cleanHead,
-			Against: filepath.Join(repo, ".git") + "#branch=main",
+			Against: filepath.Join(repo, ".git") + "#branch=main,subdir=.",
 		})
 		if gitErr == nil || !strings.Contains(gitErr.Error(), "exceeds maximum file size") {
 			t.Fatalf("expected git oversized file error, got %v", gitErr)
 		}
 	})
 
-	t.Run("service_root_errors_on_oversized_event_file_and_skips_non_event_file", func(t *testing.T) {
+	t.Run("service_root_errors_on_oversized_go_files_during_sniffing", func(t *testing.T) {
 		t.Parallel()
 
-		// Oversized Go file outside event directories is skipped on both disk and Git.
+		// Oversized Go file outside event directories fails loudly during sniffing on both disk and Git.
 		skipRepo := t.TempDir()
 		initGitRepo(t, skipRepo)
 		writeTestFile(t, skipRepo, "go.mod", "module example.com/svc\n\ngo 1.27.5\n")
@@ -3023,8 +3023,11 @@ type OrderCreated struct {
 		writeTestFile(t, skipRepo, "tools/huge_generated.go", oversizedGo)
 		gitCommit(t, skipRepo, "feat: oversized non-event file")
 
-		if got, err := eventcheck.Check(eventcheck.Options{Dir: skipRepo, Against: "main"}); err != nil || len(got) != 0 {
-			t.Fatalf("expected 0 violations with oversized non-event file, got err=%v violations=%+v", err, got)
+		if _, err := eventcheck.CheckDir(skipRepo); err == nil || !strings.Contains(err.Error(), "exceeds maximum file size") {
+			t.Fatalf("expected disk oversized sniff error, got %v", err)
+		}
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: skipRepo, Against: "main"}); err == nil || !strings.Contains(err.Error(), "exceeds maximum file size") {
+			t.Fatalf("expected git oversized sniff error, got %v", err)
 		}
 
 		// Oversized Go file inside domain/events errors on both disk and Git.
@@ -3049,7 +3052,7 @@ type OrderCreated struct {
 
 		_, gitErr := eventcheck.Check(eventcheck.Options{
 			Dir:     cleanSvc,
-			Against: filepath.Join(errRepo, ".git") + "#branch=main",
+			Against: filepath.Join(errRepo, ".git") + "#branch=main,subdir=.",
 		})
 		if gitErr == nil || !strings.Contains(gitErr.Error(), "exceeds maximum file size") {
 			t.Fatalf("expected service-root git oversized event error, got %v", gitErr)
