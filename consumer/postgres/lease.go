@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ErrLeaseNotHeld indicates that an instance no longer holds an active leader lease.
+var ErrLeaseNotHeld = errors.New("leader lease not held")
+
+// AssertLeaseHeld verifies inside tx that instanceID currently holds an unexpired
+// leadership lease and locks the lease row for the remainder of the transaction so
+// another instance cannot take over until tx finishes.
+func AssertLeaseHeld(ctx context.Context, tx pgx.Tx, table string, instanceID uuid.UUID) error {
+	table = resolveTableName(table, DefaultLeaderLeasesTable)
+
+	// clock_timestamp() observes elapsed wall-clock time even if tx began before expiry.
+	//nolint:gosec // G201: table name comes from trusted configuration.
+	query := fmt.Sprintf(`
+		SELECT 1
+		FROM %s
+		WHERE lease_key = 'leader'
+		  AND leader_id = $1
+		  AND expires_at >= clock_timestamp()
+		FOR UPDATE
+	`, table)
+
+	var held int
+	if err := tx.QueryRow(ctx, query, pgUUID(instanceID)).Scan(&held); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("verify leader lease for %s: %w", instanceID, ErrLeaseNotHeld)
+		}
+		return fmt.Errorf("verify leader lease for %s: %w", instanceID, err)
+	}
+
+	return nil
+}
+
 // TryAcquireLease attempts to acquire or renew the leadership lease for the instance.
 // It returns true if the lease was successfully acquired or renewed.
 func TryAcquireLease(ctx context.Context, db DB, table string, instanceID uuid.UUID, leaseDuration time.Duration) (bool, error) {
