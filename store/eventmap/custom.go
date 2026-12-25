@@ -338,13 +338,6 @@ func (g *Generator) tryMatchEventField(
 	fieldName string,
 	matchedByKey map[typeRenderKey]matchedCustomField,
 ) (bool, error) {
-	if embOwner, inEmbedded := g.findEmbeddedFieldOwner(ev, fieldName); inEmbedded {
-		return false, fmt.Errorf(
-			"cannot customize field %q on event %s v%d: customized fields in embedded struct %q are not supported",
-			fieldName, ev.Name, ev.Version, embOwner,
-		)
-	}
-
 	for i := range ev.Fields {
 		f := ev.Fields[i]
 		if f.Name != fieldName {
@@ -366,6 +359,13 @@ func (g *Generator) tryMatchEventField(
 			codecName: fmt.Sprintf("%sV%d%s", ev.Name, ev.Version, f.Name),
 		}
 		return true, nil
+	}
+
+	if embOwner, inEmbedded := g.findEmbeddedFieldOwner(ev, fieldName); inEmbedded {
+		return false, fmt.Errorf(
+			"cannot customize field %q on event %s v%d: customized fields in embedded struct %q are not supported",
+			fieldName, ev.Name, ev.Version, embOwner,
+		)
 	}
 
 	return false, nil
@@ -681,7 +681,7 @@ func extractFileImports(file *ast.File) []fileImportInfo {
 		if imp.Name != nil {
 			alias = imp.Name.Name
 		}
-		if alias == "_" || alias == "." {
+		if alias == "_" {
 			continue
 		}
 		imports = append(imports, fileImportInfo{alias: alias, path: impPath})
@@ -689,10 +689,19 @@ func extractFileImports(file *ast.File) []fileImportInfo {
 	return imports
 }
 
+func firstDotImportPath(imports []fileImportInfo) string {
+	for _, imp := range imports {
+		if imp.alias == "." {
+			return imp.path
+		}
+	}
+	return ""
+}
+
 func matchImportSpec(selName string, imports []fileImportInfo) (string, bool) {
 	// Pass 1: explicit alias
 	for _, imp := range imports {
-		if imp.alias != "" && imp.alias == selName {
+		if imp.alias != "" && imp.alias != "." && imp.alias == selName {
 			return imp.path, true
 		}
 	}
@@ -802,7 +811,7 @@ func renderASTExpr(
 	}
 	switch t := expr.(type) {
 	case *ast.Ident:
-		return renderIdentExpr(t, eventPkgAlias)
+		return renderIdentExpr(t, eventPkgAlias, fileImports)
 	case *ast.SelectorExpr:
 		return renderSelectorExpr(t, fileImports, allAliases)
 	case *ast.StarExpr:
@@ -817,23 +826,28 @@ func renderASTExpr(
 		return renderIndexExpr(t.X, []ast.Expr{t.Index}, eventPkgAlias, fileImports, allAliases)
 	case *ast.IndexListExpr:
 		return renderIndexExpr(t.X, t.Indices, eventPkgAlias, fileImports, allAliases)
+	case *ast.FuncType:
+		return renderFuncType(t, eventPkgAlias, fileImports, allAliases)
 	case *ast.InterfaceType:
-		return renderInterfaceExpr(t)
+		return renderInterfaceExpr(t, eventPkgAlias, fileImports, allAliases)
 	case *ast.StructType:
 		return renderInlineStruct(t, eventPkgAlias, fileImports, allAliases)
 	case *ast.ChanType:
 		return renderChanExpr(t, eventPkgAlias, fileImports, allAliases)
 	default:
-		return formatASTFallback(t), nil
+		return "", fmt.Errorf("unsupported type expression %s", formatASTFallback(t))
 	}
 }
 
-func renderIdentExpr(t *ast.Ident, eventPkgAlias string) (string, error) {
+func renderIdentExpr(t *ast.Ident, eventPkgAlias string, fileImports []fileImportInfo) (string, error) {
 	if _, isBuiltin := builtinTypeNames[t.Name]; isBuiltin {
 		return t.Name, nil
 	}
 	if !ast.IsExported(t.Name) {
 		return "", fmt.Errorf("cannot reference unexported type %q from generated code", t.Name)
+	}
+	if dotPath := firstDotImportPath(fileImports); dotPath != "" {
+		return "", fmt.Errorf("cannot safely qualify type %q in file with dot-import %q", t.Name, dotPath)
 	}
 	if eventPkgAlias == "" {
 		return t.Name, nil
@@ -877,11 +891,144 @@ func renderParenExpr(
 	return "(" + inner + ")", nil
 }
 
-func renderInterfaceExpr(t *ast.InterfaceType) (string, error) {
+func renderFuncType(
+	t *ast.FuncType,
+	eventPkgAlias string,
+	fileImports []fileImportInfo,
+	allAliases map[string]string,
+) (string, error) {
+	sig, err := renderFuncSignature(t, eventPkgAlias, fileImports, allAliases)
+	if err != nil {
+		return "", err
+	}
+	return "func" + sig, nil
+}
+
+func renderFuncSignature(
+	t *ast.FuncType,
+	eventPkgAlias string,
+	fileImports []fileImportInfo,
+	allAliases map[string]string,
+) (string, error) {
+	if t.TypeParams != nil && len(t.TypeParams.List) > 0 {
+		return "", fmt.Errorf("unsupported generic function signature %s", formatASTFallback(t))
+	}
+	params, err := renderFieldList(t.Params, eventPkgAlias, fileImports, allAliases)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteByte('(')
+	sb.WriteString(params)
+	sb.WriteByte(')')
+
+	if t.Results != nil && len(t.Results.List) > 0 {
+		sb.WriteByte(' ')
+		if len(t.Results.List) == 1 && len(t.Results.List[0].Names) == 0 {
+			res, resErr := renderFieldType(t.Results.List[0].Type, eventPkgAlias, fileImports, allAliases)
+			if resErr != nil {
+				return "", resErr
+			}
+			sb.WriteString(res)
+		} else {
+			results, resErr := renderFieldList(t.Results, eventPkgAlias, fileImports, allAliases)
+			if resErr != nil {
+				return "", resErr
+			}
+			sb.WriteByte('(')
+			sb.WriteString(results)
+			sb.WriteByte(')')
+		}
+	}
+	return sb.String(), nil
+}
+
+func renderFieldList(
+	fl *ast.FieldList,
+	eventPkgAlias string,
+	fileImports []fileImportInfo,
+	allAliases map[string]string,
+) (string, error) {
+	if fl == nil || len(fl.List) == 0 {
+		return "", nil
+	}
+	parts := make([]string, 0, len(fl.List))
+	for _, field := range fl.List {
+		fieldType, err := renderFieldType(field.Type, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		if len(field.Names) == 0 {
+			parts = append(parts, fieldType)
+			continue
+		}
+		names := make([]string, len(field.Names))
+		for i, n := range field.Names {
+			names[i] = n.Name
+		}
+		parts = append(parts, strings.Join(names, ", ")+" "+fieldType)
+	}
+	return strings.Join(parts, ", "), nil
+}
+
+func renderFieldType(
+	expr ast.Expr,
+	eventPkgAlias string,
+	fileImports []fileImportInfo,
+	allAliases map[string]string,
+) (string, error) {
+	if ell, ok := expr.(*ast.Ellipsis); ok {
+		elt, err := renderASTExpr(ell.Elt, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		return "..." + elt, nil
+	}
+	return renderASTExpr(expr, eventPkgAlias, fileImports, allAliases)
+}
+
+func renderInterfaceExpr(
+	t *ast.InterfaceType,
+	eventPkgAlias string,
+	fileImports []fileImportInfo,
+	allAliases map[string]string,
+) (string, error) {
 	if t.Methods == nil || len(t.Methods.List) == 0 {
 		return "any", nil
 	}
-	return formatASTFallback(t), nil
+	var sb strings.Builder
+	sb.WriteString("interface {\n")
+	for _, field := range t.Methods.List {
+		if len(field.Names) == 0 {
+			emb, err := renderASTExpr(field.Type, eventPkgAlias, fileImports, allAliases)
+			if err != nil {
+				return "", err
+			}
+			sb.WriteByte('\t')
+			sb.WriteString(emb)
+			sb.WriteByte('\n')
+			continue
+		}
+		ft, ok := field.Type.(*ast.FuncType)
+		if !ok {
+			return "", fmt.Errorf("unsupported interface member %s", formatASTFallback(field.Type))
+		}
+		sig, err := renderFuncSignature(ft, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		for _, n := range field.Names {
+			if !n.IsExported() {
+				return "", fmt.Errorf("cannot reference interface with unexported method %q from generated code", n.Name)
+			}
+			sb.WriteByte('\t')
+			sb.WriteString(n.Name)
+			sb.WriteString(sig)
+			sb.WriteByte('\n')
+		}
+	}
+	sb.WriteByte('}')
+	return sb.String(), nil
 }
 
 func renderWrappedExpr(
@@ -988,8 +1135,30 @@ func renderArrayLenExpr(
 		return t.Value, nil
 	case *ast.Ident, *ast.SelectorExpr:
 		return renderASTExpr(t, eventPkgAlias, fileImports, allAliases)
+	case *ast.ParenExpr:
+		inner, err := renderArrayLenExpr(t.X, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		return "(" + inner + ")", nil
+	case *ast.UnaryExpr:
+		operand, err := renderArrayLenExpr(t.X, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		return t.Op.String() + operand, nil
+	case *ast.BinaryExpr:
+		left, err := renderArrayLenExpr(t.X, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		right, err := renderArrayLenExpr(t.Y, eventPkgAlias, fileImports, allAliases)
+		if err != nil {
+			return "", err
+		}
+		return left + " " + t.Op.String() + " " + right, nil
 	default:
-		return formatASTFallback(expr), nil
+		return "", fmt.Errorf("unsupported array length expression %s", formatASTFallback(expr))
 	}
 }
 
@@ -1625,7 +1794,7 @@ package %s
 	}
 
 	// EventTypeOf always works for all events
-	sb.WriteString(g.generateTestEventTypeOf())
+	sb.WriteString(g.generateTestEventTypeOfWithAliases(plan.eventAliases))
 	sb.WriteString("\n\n")
 
 	if len(uncustomized) > 0 {

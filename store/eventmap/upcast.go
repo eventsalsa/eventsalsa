@@ -426,15 +426,15 @@ func (g *Generator) generateCodeWithUpcasts(up *upcastPlan) string {
 	sb.WriteString("\n\n")
 	sb.WriteString(g.generateDecoderCode(up, aliases))
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateEventTypeOf())
+	sb.WriteString(g.generateEventTypeOfWithAliases(aliases))
 	sb.WriteString("\n\n")
 	sb.WriteString(g.generateMarshalEvent())
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateToESEvents())
+	sb.WriteString(g.generateToESEventsWithPlan(false, aliases))
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateFromESEventsWithPlans(nil, up))
+	sb.WriteString(g.generateFromESEventsWithPlans(nil, up, aliases))
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateTypeHelpers())
+	sb.WriteString(g.generateTypeHelpersWithCustom(nil, aliases))
 
 	return sb.String()
 }
@@ -463,7 +463,7 @@ import (
 	}
 
 	sb.WriteString(")\n\n")
-	sb.WriteString(g.generateTestEventTypeOf())
+	sb.WriteString(g.generateTestEventTypeOfWithAliases(aliases))
 	sb.WriteString("\n\n")
 	sb.WriteString(g.generateTestMarshalEvent())
 	sb.WriteString("\n\n")
