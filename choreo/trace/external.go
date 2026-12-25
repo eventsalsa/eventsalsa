@@ -51,8 +51,8 @@ func WithExternalMapping(mapping string) ExternalOption {
 }
 
 // WithHTTPOutcomeClassifier customizes how HTTP responses or transport errors from WrapHTTPTransport
-// are recorded onto KindExternal and BoundaryOutboundACL without altering the returned HTTP response
-// or error observed by the application.
+// and ExternalWebhookMiddleware are recorded onto external and ACL boundary steps without altering
+// the HTTP response or error observed by the application.
 func WithHTTPOutcomeClassifier(fn func(*http.Response, error) error) ExternalOption {
 	return func(cfg *externalConfig) {
 		if fn != nil {
@@ -105,6 +105,42 @@ type classifiedCallError struct {
 
 func (e *classifiedCallError) Error() string {
 	return e.telemetryErr.Error()
+}
+
+func classifyHTTPOutcome(classifier func(*http.Response, error) error, resp *http.Response, err error) error {
+	if classifier == nil {
+		return err
+	}
+	if clsErr := classifier(resp, err); clsErr != nil {
+		return &classifiedCallError{telemetryErr: clsErr}
+	}
+	return nil
+}
+
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *statusResponseWriter) WriteHeader(code int) {
+	if !w.wroteHeader && (code < 100 || code >= 200 || code == http.StatusSwitchingProtocols) {
+		w.status = code
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func hasActiveTrace(ctx context.Context) bool {
@@ -235,15 +271,7 @@ func (t *externalTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if callErr := execExternalCall(req.Context(), t.rec, t.bc, t.external, t.cfg, func(extCtx context.Context) error {
 		cloned := req.Clone(extCtx)
 		resp, rtErr = t.next.RoundTrip(cloned)
-		if t.cfg.httpClassifier != nil {
-			if clsErr := t.cfg.httpClassifier(resp, rtErr); clsErr != nil {
-				if rtErr != nil {
-					return rtErr
-				}
-				return &classifiedCallError{telemetryErr: clsErr}
-			}
-		}
-		return rtErr
+		return classifyHTTPOutcome(t.cfg.httpClassifier, resp, rtErr)
 	}); callErr != nil && rtErr == nil {
 		rtErr = callErr
 	}
@@ -341,11 +369,17 @@ func ExternalWebhookMiddleware(
 			if cfg.mapping != "" {
 				callOpts = append(callOpts, WithExternalMapping(cfg.mapping))
 			}
+			sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
 			if callErr := RunExternalWebhook(r.Context(), rec, bc, extName, func(aclCtx context.Context) error {
-				next.ServeHTTP(w, r.WithContext(aclCtx))
-				return nil
+				next.ServeHTTP(sw, r.WithContext(aclCtx))
+				resp := &http.Response{StatusCode: sw.status, Header: w.Header(), Request: r}
+				return classifyHTTPOutcome(cfg.httpClassifier, resp, nil)
 			}, callOpts...); callErr != nil {
-				http.Error(w, callErr.Error(), http.StatusInternalServerError)
+				var classified *classifiedCallError
+				if !errors.As(callErr, &classified) {
+					http.Error(w, callErr.Error(), http.StatusInternalServerError)
+					return
+				}
 			}
 		})
 	}
