@@ -31,7 +31,9 @@ func WithStreamReader(reader store.StreamReader) EventStoreOption {
 }
 
 // EventStoreWrapper decorates store.EventStore (and delegates store.StreamReader) to record
-// persisted domain events onto a choreo.Recorder after Append commits cleanly.
+// persisted domain events onto a choreo.Recorder. When tx is obtained via WrapTxBeginner or
+// WrapPgxPool, recorded steps and TraceState bindings are buffered until tx.Commit returns nil;
+// when tx is unwrapped or nil, they are recorded directly after inner.Append returns nil.
 type EventStoreWrapper struct {
 	rec    *choreo.Recorder
 	inner  store.EventStore
@@ -87,6 +89,7 @@ func (w *EventStoreWrapper) Append(
 	state, _ := choreo.TraceStateFromContext(ctx)
 	obs, _ := cqrs.ObservabilityFromContext(ctx)
 
+	buf := traceBufferFromTx(tx)
 	bcHandle := w.rec.BoundedContext(w.bc)
 	for i := range res.Events {
 		pe := &res.Events[i]
@@ -94,12 +97,12 @@ func (w *EventStoreWrapper) Append(
 		parentID := w.resolveEventParent(state, obs, pe)
 		traceID := resolveEventTraceID(state, obs, pe)
 
-		evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
+		evState := choreo.TraceState{
 			TraceID:       traceID,
 			CurrentStepID: parentID,
 			FlowKey:       state.FlowKey,
-		})
-		bcHandle.RecordStep(evCtx, &choreo.Step{
+		}
+		step := &choreo.Step{
 			StepID:   evID,
 			ParentID: parentID,
 			FlowKey:  state.FlowKey,
@@ -111,12 +114,20 @@ func (w *EventStoreWrapper) Append(
 				"streamVersion": pe.StreamVersion,
 				"eventVersion":  pe.EventVersion,
 			},
-		})
-		w.rec.BindTraceState(evtKey(evID), choreo.TraceState{
+		}
+		boundState := choreo.TraceState{
 			TraceID:       traceID,
 			CurrentStepID: evID,
 			FlowKey:       state.FlowKey,
-		})
+		}
+		if buf != nil {
+			buf.recordStep(w.bc, evState, step)
+			buf.bindTraceState(evtKey(evID), boundState)
+			continue
+		}
+		evCtx := choreo.WithTraceState(ctx, evState)
+		bcHandle.RecordStep(evCtx, step)
+		w.rec.BindTraceState(evtKey(evID), boundState)
 	}
 	return res, nil
 }

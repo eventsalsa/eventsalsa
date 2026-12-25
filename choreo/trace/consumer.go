@@ -198,7 +198,7 @@ func (w *txProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event store
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxProjection cannot be nil")
 	}
-	return runProjectionEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runProjectionEvent(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.Handle(stepCtx, tx, event)
 	})
 }
@@ -217,7 +217,7 @@ func (w *detachedProjectionWrapper) Handle(ctx context.Context, event store.Pers
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped DetachedProjection cannot be nil")
 	}
-	return runProjectionEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runProjectionEvent(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.Handle(stepCtx, event)
 	})
 }
@@ -235,7 +235,7 @@ func (w *txBatchProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, events
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
+	return runProjectionBatch(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
 		return w.inner.Handle(ctx, tx, events)
 	})
 }
@@ -253,7 +253,7 @@ func (w *detachedBatchProjectionWrapper) Handle(ctx context.Context, events []st
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped DetachedBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
+	return runProjectionBatch(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
 		return w.inner.Handle(ctx, events)
 	})
 }
@@ -272,7 +272,7 @@ func (w *reactorWrapper) React(ctx context.Context, event store.PersistedEvent) 
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped Reactor cannot be nil")
 	}
-	return runReactorEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runReactorEvent(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.React(stepCtx, event)
 	})
 }
@@ -291,7 +291,7 @@ func (w *txReactorWrapper) React(ctx context.Context, tx pgx.Tx, event store.Per
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxReactor cannot be nil")
 	}
-	return runReactorEvent(ctx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runReactorEvent(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.React(stepCtx, tx, event)
 	})
 }
@@ -299,6 +299,7 @@ func (w *txReactorWrapper) React(ctx context.Context, tx pgx.Tx, event store.Per
 //nolint:gocritic // hugeParam: internal helper taking event value
 func runReactorEvent(
 	ctx context.Context,
+	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
 	name string,
@@ -306,16 +307,14 @@ func runReactorEvent(
 	event store.PersistedEvent,
 	fn func(context.Context) error,
 ) error {
-	evCtx := ForEvent(ctx, rec, event)
+	evCtx := forEventWithTx(ctx, tx, rec, event)
 	if cfg.relayReactor {
 		return fn(evCtx)
 	}
 	if cfg.policyName != "" {
 		name = cfg.policyName
 	}
-	var stepState choreo.TraceState
-	var hasStepState bool
-	err := rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
+	step := &choreo.Step{
 		ParentID: event.EventID.String(),
 		Kind:     choreo.KindPolicy,
 		Name:     name,
@@ -324,14 +323,21 @@ func runReactorEvent(
 			"streamID":   event.StreamID,
 			"eventType":  event.EventType,
 		},
-	}, func(stepCtx context.Context) error {
+	}
+	key := policyKey(bc, name, event.EventID.String())
+	if buf := traceBufferFromTx(tx); buf != nil {
+		return runBufferedStep(evCtx, buf, bc, step, key, fn)
+	}
+	var stepState choreo.TraceState
+	var hasStepState bool
+	err := rec.BoundedContext(bc).RunInStep(evCtx, step, func(stepCtx context.Context) error {
 		stepState, hasStepState = choreo.TraceStateFromContext(stepCtx)
 		return fn(stepCtx)
 	})
 	// Bind policyKey only after RunInStep succeeds so failed attempts cannot overwrite a
 	// succeeded binding or expose a rejected step ID to downstream metadata lookups.
 	if err == nil && hasStepState && stepState.CurrentStepID != "" {
-		rec.BindTraceState(policyKey(bc, name, event.EventID.String()), stepState)
+		rec.BindTraceState(key, stepState)
 	}
 	return err
 }
@@ -339,6 +345,7 @@ func runReactorEvent(
 //nolint:gocritic // hugeParam: internal helper taking event value
 func runProjectionEvent(
 	ctx context.Context,
+	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
 	name string,
@@ -346,7 +353,7 @@ func runProjectionEvent(
 	event store.PersistedEvent,
 	fn func(context.Context) error,
 ) error {
-	evCtx := ForEvent(ctx, rec, event)
+	evCtx := forEventWithTx(ctx, tx, rec, event)
 	if cfg.projName != "" {
 		name = cfg.projName
 	}
@@ -354,7 +361,7 @@ func runProjectionEvent(
 	if rm == "" {
 		rm = name
 	}
-	return rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
+	step := &choreo.Step{
 		ParentID:  event.EventID.String(),
 		Kind:      choreo.KindProjection,
 		Name:      name,
@@ -366,11 +373,16 @@ func runProjectionEvent(
 			"streamID":   event.StreamID,
 			"eventType":  event.EventType,
 		},
-	}, fn)
+	}
+	if buf := traceBufferFromTx(tx); buf != nil {
+		return runBufferedStep(evCtx, buf, bc, step, "", fn)
+	}
+	return rec.BoundedContext(bc).RunInStep(evCtx, step, fn)
 }
 
 func runProjectionBatch(
 	ctx context.Context,
+	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
 	name string,
@@ -386,9 +398,10 @@ func runProjectionBatch(
 	if rm == "" {
 		rm = name
 	}
+	buf := traceBufferFromTx(tx)
 	for i := range events {
 		ev := events[i]
-		evCtx := ForEvent(ctx, rec, ev)
+		evCtx := forEventWithTx(ctx, tx, rec, ev)
 		step := &choreo.Step{
 			ParentID:  ev.EventID.String(),
 			Kind:      choreo.KindProjection,
@@ -400,6 +413,11 @@ func runProjectionBatch(
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected
 			step.Error = err.Error()
+		}
+		if buf != nil {
+			st, _ := choreo.TraceStateFromContext(evCtx)
+			buf.recordStep(bc, st, step)
+			continue
 		}
 		rec.BoundedContext(bc).RecordStep(evCtx, step)
 	}
