@@ -829,9 +829,6 @@ func TestSpecsBundleConventions(t *testing.T) {
 	if !strings.Contains(docs["eventsalsa-event-sourcing"], "<bc>.consumer_*") {
 		t.Error("eventsalsa-event-sourcing must document per-BC schema-qualified consumer tables")
 	}
-	if !strings.Contains(docs["eventsalsa-choreo"], "only domain events") {
-		t.Error("eventsalsa-choreo must clarify that reaches accepts only domain events")
-	}
 	if !strings.Contains(docs["eventsalsa-state-based"], "FromStateRepository") {
 		t.Error("eventsalsa-state-based must document persistence.FromStateRepository alongside NewAdapter")
 	}
@@ -1459,6 +1456,99 @@ func TestSpecsBundleConventions(t *testing.T) {
 	}
 	if strings.Contains(choreoSkill, "DESIGN.md") || strings.Contains(choreoSkill, "_ux") {
 		t.Error("eventsalsa-choreo must stay unrelated to DESIGN.md / specs/_ux/")
+	}
+}
+
+func TestChoreoScenarioSyntaxGuardrails(t *testing.T) {
+	t.Parallel()
+
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	addons, err := kit.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+
+	docs := make(map[string]string, len(skills)+len(addons))
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+	for _, a := range addons {
+		docs[string(a.ID)] = a.Content
+	}
+
+	for _, name := range []string{"eventsalsa-choreo", "storming"} {
+		body, ok := docs[name]
+		if !ok {
+			t.Fatalf("missing embedded doc %q", name)
+		}
+		for _, want := range []string{
+			"step <ctx>.<Cmd>",
+			"by <Actor>",
+			"from <External>",
+			"multi-emit",
+			"-> Ev1[, Ev2]",
+			`when "<label>"`,
+			"unguarded rules always run",
+			"-> rejected",
+			"-> noop",
+			"<ctx>.<External> -> rejected",
+			"<ctx>.<Policy> -> rejected",
+			"OutcomeRejected",
+			"compensating siblings",
+			"Empty bodies, duplicate rules, unused rules, and unrequested branches fail loudly",
+			"distinct dashed path per uncovered declared actor and per uncovered declared external system",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document minimal step scenario rule %q", name, want)
+			}
+		}
+	}
+
+	// Ensure no stale scenario directives or historical phrasing appear in choreo-related skills.
+	checkedDocs := []string{
+		"eventsalsa-choreo",
+		"storming",
+		"eventsalsa-choreo-trace",
+		"eventsalsa-oracle",
+		"eventsalsa-spec-workflow",
+		"eventsalsa-tactical",
+	}
+	staleDirectives := []string{
+		"reaches",
+		"-> succeeded",
+		"flow <ctx>.",
+		"flow booking.",
+		"flow ordering.",
+		"flow payments.",
+	}
+	bannedHistory := []string{
+		"no longer",
+		"previously",
+		"removed reaches",
+		"deprecated reaches",
+		"used to",
+		"formerly",
+		"legacy flow",
+	}
+	for _, name := range checkedDocs {
+		body, ok := docs[name]
+		if !ok {
+			t.Fatalf("missing embedded doc %q", name)
+		}
+		for _, stale := range staleDirectives {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s must not contain stale scenario directive %q", name, stale)
+			}
+		}
+		lower := strings.ToLower(body)
+		for _, phrase := range bannedHistory {
+			if strings.Contains(lower, phrase) {
+				t.Errorf("%s must describe final state only without historical phrase %q", name, phrase)
+			}
+		}
 	}
 }
 

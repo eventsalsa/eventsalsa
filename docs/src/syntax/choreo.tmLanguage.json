@@ -7,7 +7,7 @@
 		{ "include": "#strings" },
 		{ "include": "#attributes" },
 		{ "include": "#scenario-decl" },
-		{ "include": "#flow-decl" },
+		{ "include": "#step-decl" },
 		{ "include": "#context-decl" },
 		{ "include": "#command-decl" },
 		{ "include": "#contract-decl" },
@@ -80,8 +80,8 @@
 				"2": { "name": "entity.name.section.choreo" }
 			}
 		},
-		"flow-decl": {
-			"match": "\\b(flow)\\s+([A-Za-z_][A-Za-z0-9_-]*)(\\.)([A-Za-z_][A-Za-z0-9_-]*)",
+		"step-decl": {
+			"match": "\\b(step)\\s+([A-Za-z_][A-Za-z0-9_-]*)(\\.)([A-Za-z_][A-Za-z0-9_-]*)",
 			"captures": {
 				"1": { "name": "keyword.control.choreo" },
 				"2": { "name": "entity.name.namespace.choreo" },
@@ -133,11 +133,11 @@
 		},
 		"outcomes": {
 			"name": "constant.language.choreo",
-			"match": "\\b(succeeded|rejected|noop|inline|async|erasable|rotatable)\\b"
+			"match": "\\b(rejected|noop|inline|async|erasable|rotatable)\\b"
 		},
 		"keywords": {
 			"name": "keyword.control.choreo",
-			"match": "\\b(actor|external|context|aggregate|projection|contract|event|command|on|policy|scenario|flow|fields|public|by|from|frozen|deprecated|upcasts|snapshot|every|partition|table|delivery|operation|name|rejects|emits|projects|publishes|calls|triggers|dispatches|via|reaches)\\b"
+			"match": "\\b(actor|external|context|aggregate|projection|contract|event|command|on|policy|scenario|step|when|fields|by|from|frozen|deprecated|upcasts|snapshot|every|partition|table|delivery|operation|name|rejects|emits|projects|publishes|calls|triggers|dispatches|via)\\b"
 		},
 		"builtin-types": {
 			"patterns": [
