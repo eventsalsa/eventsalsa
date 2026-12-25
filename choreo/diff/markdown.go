@@ -14,7 +14,12 @@ func RenderMarkdown(d *ChoreographyDiff) string {
 	var sb strings.Builder
 	sb.WriteString("## Choreography Diff Summary\n\n")
 	if d.BaseRef != "" || d.HeadRef != "" {
-		fmt.Fprintf(&sb, "**Comparison:** `%s` -> `%s`\n\n", emptyFallback(d.BaseRef, "base"), emptyFallback(d.HeadRef, "head"))
+		fmt.Fprintf(
+			&sb,
+			"**Comparison:** `%s` -> `%s`\n\n",
+			escapeMarkdownInline(emptyFallback(d.BaseRef, "base")),
+			escapeMarkdownInline(emptyFallback(d.HeadRef, "head")),
+		)
 	}
 
 	fmt.Fprintf(
@@ -62,8 +67,8 @@ func writeTouchedFlowsSection(sb *strings.Builder, d *ChoreographyDiff) {
 			"| `%s` | `%s` | **%s** | `%s` | +%d / -%d / ~%d |\n",
 			escapeMarkdownCell(label),
 			escapeMarkdownCell(f.BC),
-			f.Status,
-			f.Outcome,
+			escapeMarkdownCell(string(f.Status)),
+			escapeMarkdownCell(string(f.Outcome)),
 			f.Added,
 			f.Removed,
 			f.Changed,
@@ -129,19 +134,43 @@ func formatContractChangeBullet(n *DiffNode) (string, bool) {
 	if !isContractNode(&n.Node) && n.Status != StatusChanged {
 		return "", false
 	}
+	kind := escapeMarkdownInline(string(n.Kind))
 	switch n.Status {
 	case StatusAdded:
 		target := emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))
-		return fmt.Sprintf("- **Added** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, target), true
+		return fmt.Sprintf(
+			"- **Added** %s %s %s (%s)",
+			formatContractCode(n.BC),
+			kind,
+			formatContractCode(n.Name),
+			formatContractCode(target),
+		), true
 	case StatusRemoved:
 		target := emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))
-		return fmt.Sprintf("- **Removed** %#q %s %#q (%#q)", n.BC, n.Kind, n.Name, target), true
+		return fmt.Sprintf(
+			"- **Removed** %s %s %s (%s)",
+			formatContractCode(n.BC),
+			kind,
+			formatContractCode(n.Name),
+			formatContractCode(target),
+		), true
 	case StatusChanged:
 		fieldDiffs := make([]string, 0, len(n.ChangedFields))
 		for _, c := range n.ChangedFields {
-			fieldDiffs = append(fieldDiffs, fmt.Sprintf("%#q: %#q -> %#q", c.Field, c.Before, c.After))
+			fieldDiffs = append(fieldDiffs, fmt.Sprintf(
+				"%s: %s -> %s",
+				formatContractCode(c.Field),
+				formatContractCode(c.Before),
+				formatContractCode(c.After),
+			))
 		}
-		return fmt.Sprintf("- **Changed** %#q %s %#q: %s", n.BC, n.Kind, n.Name, strings.Join(fieldDiffs, ", ")), true
+		return fmt.Sprintf(
+			"- **Changed** %s %s %s: %s",
+			formatContractCode(n.BC),
+			kind,
+			formatContractCode(n.Name),
+			strings.Join(fieldDiffs, ", "),
+		), true
 	case StatusUnchanged:
 		return "", false
 	default:
@@ -233,12 +262,38 @@ func mermaidArrow(st Status) string {
 }
 
 func sanitizeMermaid(s string) string {
-	r := strings.NewReplacer(`"`, "'", `<`, "&lt;", `>`, "&gt;", "\n", " ", "\r", " ")
+	r := strings.NewReplacer(
+		`"`, "'",
+		"`", "'",
+		`<`, "&lt;",
+		`>`, "&gt;",
+		"\r\n", " ",
+		"\n", " ",
+		"\r", " ",
+	)
+	return r.Replace(s)
+}
+
+func escapeMarkdownInline(s string) string {
+	r := strings.NewReplacer(
+		"\r\n", " ",
+		"\n", " ",
+		"\r", " ",
+		"`", "'",
+	)
 	return r.Replace(s)
 }
 
 func escapeMarkdownCell(s string) string {
-	return strings.ReplaceAll(s, "|", "\\|")
+	return strings.ReplaceAll(escapeMarkdownInline(s), "|", `\|`)
+}
+
+func formatContractCode(s string) string {
+	q := fmt.Sprintf("%#q", s)
+	if strings.HasPrefix(q, `"`) {
+		return strings.ReplaceAll(q, "`", "&#96;")
+	}
+	return q
 }
 
 func emptyFallback(val, fallback string) string {

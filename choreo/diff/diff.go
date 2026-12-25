@@ -171,12 +171,17 @@ func collectSortedNodeIDs(baseNodes, headNodes []choreo.Node) []string {
 	seen := make(map[string]struct{}, len(baseNodes)+len(headNodes))
 	allIDs := make([]string, 0, len(baseNodes)+len(headNodes))
 	for i := range headNodes {
-		seen[headNodes[i].ID] = struct{}{}
-		allIDs = append(allIDs, headNodes[i].ID)
+		id := headNodes[i].ID
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			allIDs = append(allIDs, id)
+		}
 	}
 	for i := range baseNodes {
-		if _, ok := seen[baseNodes[i].ID]; !ok {
-			allIDs = append(allIDs, baseNodes[i].ID)
+		id := baseNodes[i].ID
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			allIDs = append(allIDs, id)
 		}
 	}
 	sort.Strings(allIDs)
@@ -184,18 +189,18 @@ func collectSortedNodeIDs(baseNodes, headNodes []choreo.Node) []string {
 }
 
 type contractDiffTracker struct {
-	headContracts   map[string]bool
-	baseContractIDs map[string]bool
-	seenChanged     map[string]bool
-	seenRemoved     map[string]bool
+	headContracts map[string]bool
+	baseContracts map[string]bool
+	seenChanged   map[string]bool
+	seenRemoved   map[string]bool
 }
 
 func newContractDiffTracker(baseNodes, headNodes []choreo.Node) *contractDiffTracker {
 	return &contractDiffTracker{
-		headContracts:   activeContractSet(headNodes),
-		baseContractIDs: activeContractIDSet(baseNodes),
-		seenChanged:     make(map[string]bool),
-		seenRemoved:     make(map[string]bool),
+		headContracts: activeContractSet(headNodes),
+		baseContracts: activeContractSet(baseNodes),
+		seenChanged:   make(map[string]bool),
+		seenRemoved:   make(map[string]bool),
 	}
 }
 
@@ -208,10 +213,8 @@ func markOnce(seen map[string]bool, key string, count *int) {
 
 func (t *contractDiffTracker) recordAdded(hNode *choreo.Node, sum *Summary) DiffNode {
 	sum.AddedNodes++
-	if isContractNode(hNode) {
-		if cid := uniqueContractKey(hNode); !t.baseContractIDs[cid] {
-			markOnce(t.seenChanged, cid, &sum.ChangedContracts)
-		}
+	if isContractNode(hNode) && !t.baseContracts[contractIdentity(hNode)] {
+		markOnce(t.seenChanged, uniqueContractKey(hNode), &sum.ChangedContracts)
 	}
 	return DiffNode{Node: *hNode, Status: StatusAdded}
 }
@@ -517,16 +520,6 @@ func activeContractSet(nodes []choreo.Node) map[string]bool {
 	for i := range nodes {
 		if isContractNode(&nodes[i]) {
 			out[contractIdentity(&nodes[i])] = true
-		}
-	}
-	return out
-}
-
-func activeContractIDSet(nodes []choreo.Node) map[string]bool {
-	out := make(map[string]bool)
-	for i := range nodes {
-		if isContractNode(&nodes[i]) {
-			out[uniqueContractKey(&nodes[i])] = true
 		}
 	}
 	return out
