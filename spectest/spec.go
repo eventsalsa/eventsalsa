@@ -5,6 +5,7 @@ package spectest
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -55,10 +56,11 @@ func For[S any, E any](
 }
 
 // Given prepares historical events that are folded before running When.
+// The input slice is cloned so later mutations by the caller do not affect subsequent When calls.
 func (s *Spec[S, E]) Given(events ...E) *GivenSpec[S, E] {
 	return &GivenSpec[S, E]{
 		spec:   s,
-		events: events,
+		events: slices.Clone(events),
 	}
 }
 
