@@ -25,15 +25,25 @@ func NewCommandBus(
 	orders persistence.Adapter[domain.Order, any],
 	extraOpts ...command.BusOption,
 ) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	middlewares := []command.Middleware{obsMW}
+	if retryCfg.MaxAttempts > 1 {
+		retryMW, rErr := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: retryCfg.MaxAttempts,
+			RetryIf:     postgres.IsConcurrencyConflict,
+		})
+		if rErr != nil {
+			return nil, rErr
+		}
+		middlewares = append(middlewares, retryMW)
+	}
+
 	opts := make([]command.BusOption, 0, 2+len(extraOpts))
 	opts = append(opts,
-		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: retryCfg.MaxAttempts,
-				RetryIf:     postgres.IsConcurrencyConflict,
-			}),
-		),
+		command.WithMiddleware(middlewares...),
 		command.WithErrorClassifier(classifyCommandError),
 	)
 	opts = append(opts, extraOpts...)

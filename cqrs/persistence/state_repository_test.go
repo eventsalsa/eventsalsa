@@ -231,15 +231,23 @@ func TestFromStateRepository_CompetingWriterReloadsAndExhaustsRetries(t *testing
 		},
 	)
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 2,
+		RetryIf: func(err error) bool {
+			return errors.Is(err, persistence.ErrConcurrencyConflict)
+		},
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 2,
-				RetryIf: func(err error) bool {
-					return errors.Is(err, persistence.ErrConcurrencyConflict)
-				},
-			}),
+			obsMW,
+			retryMW,
 		),
 	)
 	if err != nil {

@@ -162,9 +162,13 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 		},
 	})
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.CommandMiddleware(rec, "ordering"),
 		),
 	)
@@ -294,7 +298,10 @@ func (*confirmOnPlacedReactor) Name() string { return "AutoConfirmReactor" }
 
 //nolint:gocritic // interface method signature requires value store.PersistedEvent
 func (r *confirmOnPlacedReactor) React(ctx context.Context, pe store.PersistedEvent) error {
-	execCtx := cqrspostgres.ContextWithEventCausation(ctx, pe)
+	execCtx, err := cqrspostgres.ContextWithEventCausation(ctx, pe)
+	if err != nil {
+		return err
+	}
 	if err := r.dispatch(execCtx, confirmCmd{OrderID: pe.StreamID}); err != nil {
 		return err
 	}

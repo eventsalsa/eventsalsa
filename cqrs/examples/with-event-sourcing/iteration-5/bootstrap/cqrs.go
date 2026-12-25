@@ -17,15 +17,23 @@ import (
 )
 
 func newCommandBus(classify func(error) error) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: 5 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf:     cqrspostgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: 5 * time.Millisecond,
-				MaxBackoff:  25 * time.Millisecond,
-				RetryIf:     cqrspostgres.IsConcurrencyConflict,
-			}),
+			obsMW,
+			retryMW,
 		),
 		command.WithErrorClassifier(classify),
 	)
@@ -138,7 +146,11 @@ func registerOrderingHandlers(bus *command.Bus, orders persistence.Adapter[order
 }
 
 func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
-	bus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	bus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

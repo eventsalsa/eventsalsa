@@ -184,23 +184,31 @@ func withTransaction(db *sql.DB) command.Middleware {
 
 Three write middlewares are included in `cqrs/command`:
 
-- **`command.ObservabilityMiddleware(opts...)`**: Generates a `CommandID` per dispatch and propagates `TraceID` and `CausationID` on `ctx` (see [Observability](#observability)).
+- **`command.ObservabilityMiddleware(opts...)`**: Returns `(command.Middleware, error)`, rejecting `nil` options (`cqrs.ErrNilOption`) and `nil` ID generators (`cqrs.ErrNilIDGenerator`). Generates a `CommandID` per dispatch and propagates `TraceID` and `CausationID` on `ctx`, returning `cqrs.ErrEmptyID` if the generator yields an empty or whitespace-only ID (see [Observability](#observability)).
 - **`command.DisallowNestedCommandMiddleware()`**: Optional guard enforcing single-command write boundaries at runtime—if a command handler dispatches another command onto a guarded bus or wrapped handler using its `ctx`, execution fails fast with `command.ErrNestedCommand`.
-- **`command.RetryMiddleware(cfg)`**: Retries transient errors matching `RetryConfig.RetryIf` using full-jitter exponential backoff up to `MaxAttempts`. Sleep delays are sampled uniformly from `[0, min(BaseBackoff * 2^(attempt-1), MaxBackoff)]`, defaulting `MaxBackoff` to `250ms` and `BaseBackoff` to `min(10ms, MaxBackoff)`. When `RetryIf` is `nil` or `MaxAttempts <= 1`, handlers execute once without retrying. Context cancellation aborts before each attempt and during backoff sleeps.
+- **`command.RetryMiddleware(cfg)`**: Validates `cfg` (via `cfg.Validate()`) and returns `(command.Middleware, error)`, rejecting invalid configs with `command.ErrInvalidRetryConfig` (`RetryIf == nil`, `MaxAttempts <= 1`, negative backoff bounds, or effective `BaseBackoff > MaxBackoff` after defaults). Retries transient errors matching `RetryConfig.RetryIf` using full-jitter exponential backoff up to `MaxAttempts`. Sleep delays are sampled uniformly from `[0, min(BaseBackoff * 2^(attempt-1), MaxBackoff)]`, defaulting `MaxBackoff` to `250ms` and `BaseBackoff` to `min(10ms, MaxBackoff)` when zero. Context cancellation aborts before each attempt and during backoff sleeps.
 
 ```go
+obsMW, err := command.ObservabilityMiddleware()
+if err != nil {
+	return err
+}
+retryMW, err := command.RetryMiddleware(command.RetryConfig{
+	MaxAttempts: 3,
+	BaseBackoff: 10 * time.Millisecond,
+	MaxBackoff:  250 * time.Millisecond,
+	RetryIf: func(err error) bool {
+		return errors.Is(err, errOptimisticConcurrency)
+	},
+})
+if err != nil {
+	return err
+}
 bus, err := command.NewBus(
 	command.WithMiddleware(
-		command.ObservabilityMiddleware(),
+		obsMW,
 		command.DisallowNestedCommandMiddleware(),
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			BaseBackoff: 10 * time.Millisecond,
-			MaxBackoff:  250 * time.Millisecond,
-			RetryIf: func(err error) bool {
-				return errors.Is(err, errOptimisticConcurrency)
-			},
-		}),
+		retryMW,
 		withTransaction(db),
 	),
 )
@@ -217,8 +225,12 @@ Mount `ObservabilityMiddleware` **outside** `DisallowNestedCommandMiddleware` an
 - **Infrastructure faults** (database outages, timeouts, network errors) remain unmarked so retries, alerts, and HTTP `500` handling trigger as expected.
 
 ```go
+obsMW, err := command.ObservabilityMiddleware()
+if err != nil {
+	return err
+}
 bus, err := command.NewBus(
-	command.WithMiddleware(command.ObservabilityMiddleware()),
+	command.WithMiddleware(obsMW),
 	command.WithErrorClassifier(func(err error) error {
 		if errors.Is(err, errInvalidTotal) {
 			return command.Reject(err)
@@ -327,7 +339,7 @@ For messages crossing Watermill routers or transactional outboxes, `eventsalsa.d
 | `eventsalsa_bc` | non-empty string | Owning bounded context |
 | `eventsalsa_content_type` | `application/json`, `application/protobuf` | Payload encoding |
 | `eventsalsa_trace_id`, `eventsalsa_causation_id`, `eventsalsa_event_id` | optional non-blank string | Omitted/deleted when empty |
-| `eventsalsa_encryption` | `none`, `entity`, `bucket`, `transit` | Defaults to `none` when absent in `ParseFromMap` |
+| `eventsalsa_encryption` | `none`, `entity`, `bucket`, `transit` | Required; `ParseFromMap` returns `ErrInvalidEncryption` when absent or invalid |
 | `eventsalsa_enc_v` | optional non-blank string | Encryption header version |
 | `eventsalsa_enc_scope`, `eventsalsa_enc_scope_id`, `eventsalsa_enc_kv` | non-blank strings; positive integer `kv` without leading zeros | Required for `entity` and `bucket`; rejected for `none` and `transit` |
 | `eventsalsa_enc_kek_id`, `eventsalsa_enc_wrapped_dek` | non-blank strings | Required for `transit`; rejected for `none`, `entity`, and `bucket` |
@@ -458,7 +470,7 @@ func withDefaultTimeout(d time.Duration) query.Middleware {
 
 Two read middlewares ship in `cqrs/query`:
 
-- **`query.ObservabilityMiddleware(opts...)`**: Ensures an active `TraceID` exists during query execution without allocating synthetic `CommandID` values or clearing existing causal context.
+- **`query.ObservabilityMiddleware(opts...)`**: Returns `(query.Middleware, error)`, rejecting `nil` options (`cqrs.ErrNilOption`) and `nil` ID generators (`cqrs.ErrNilIDGenerator`). Ensures an active `TraceID` exists during query execution without allocating synthetic `CommandID` values or clearing existing causal context, returning `cqrs.ErrEmptyID` if the generator yields an empty or whitespace-only ID.
 - **`query.DisallowInCommandMiddleware()`**: Optional guard rejecting queries executed inside an active command `ctx` with `query.ErrQueryInCommand`. Mount outside custom query middlewares (such as read timeouts or read-transaction wrappers) so misplaced reads inside commands or inline projections fail cleanly before opening transactions while keeping post-dispatch read-after-write queries unaffected.
 
 ### Execution rules

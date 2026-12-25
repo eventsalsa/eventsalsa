@@ -65,14 +65,22 @@ func TestIteration3ACLAndDeciderFlow(t *testing.T) {
 	repo := newStubEventRepository()
 	repo.failNextConflicts.Store(1)
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		RetryIf:     isRetryableError,
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	var rejected []error
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				RetryIf:     isRetryableError,
-			}),
+			obsMW,
+			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {

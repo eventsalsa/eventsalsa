@@ -76,13 +76,21 @@ func TestNarrowPipeline_CausalChainInlineProjectionsAndQueryReadOnly(t *testing.
 		},
 	)
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		RetryIf:     postgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				RetryIf:     postgres.IsConcurrencyConflict,
-			}),
+			obsMW,
+			retryMW,
 		),
 	)
 	if err != nil {
@@ -131,10 +139,13 @@ func TestNarrowPipeline_CausalChainInlineProjectionsAndQueryReadOnly(t *testing.
 		t.Fatalf("unexpected event 1 causality: id=%s trace=%q cause=%q (want cmd=%q) tx=%d", ev1ID, ev1Trace, ev1Cause, seenCommandIDs[0], ev1TxID)
 	}
 
-	hopCtx := postgres.ContextWithEventCausation(ctx, store.PersistedEvent{
+	hopCtx, err := postgres.ContextWithEventCausation(ctx, store.PersistedEvent{
 		EventID: ev1ID,
 		TraceID: store.NullString{String: ev1Trace, Valid: true},
 	})
+	if err != nil {
+		t.Fatalf("ContextWithEventCausation: %v", err)
+	}
 	if dispatchErr := bus.Dispatch(hopCtx, creditCmd{id: streamID, amount: 50}); dispatchErr != nil {
 		t.Fatalf("Dispatch #2: %v", dispatchErr)
 	}
@@ -330,14 +341,22 @@ func TestStateRepository_PostgresNarrowAndConcurrentOCC(t *testing.T) {
 	}
 
 	// Concurrent OCC contention storm across 5 goroutines on the SQL StateRepository.
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 20,
+		BaseBackoff: 2 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf:     postgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(command.WithMiddleware(
-		command.ObservabilityMiddleware(),
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 20,
-			BaseBackoff: 2 * time.Millisecond,
-			MaxBackoff:  25 * time.Millisecond,
-			RetryIf:     postgres.IsConcurrencyConflict,
-		}),
+		obsMW,
+		retryMW,
 	))
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)

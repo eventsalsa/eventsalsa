@@ -137,9 +137,13 @@ func TestIntegration_EndToEndWriteNestedPolicyAndQueryReadback(t *testing.T) {
 	var mu sync.Mutex
 	var obsLog []cqrs.Observability
 
+	cmdObsMW, err := command.ObservabilityMiddleware(command.WithIDGenerator(nextID))
+	if err != nil {
+		t.Fatalf("command.ObservabilityMiddleware: %v", err)
+	}
 	cmdBus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(command.WithIDGenerator(nextID)),
+			cmdObsMW,
 			store.txMiddleware(),
 		),
 	)
@@ -179,9 +183,13 @@ func TestIntegration_EndToEndWriteNestedPolicyAndQueryReadback(t *testing.T) {
 		})
 	}))
 
+	qObsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("query.ObservabilityMiddleware: %v", err)
+	}
 	queryBus, err := query.NewBus(
 		query.WithMiddleware(
-			query.ObservabilityMiddleware(),
+			qObsMW,
 			func(next query.UntypedFunc) query.UntypedFunc {
 				return func(ctx context.Context, q any) (any, error) {
 					readCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -232,6 +240,19 @@ func TestIntegration_ObservabilityRetryTxRollbackAndCommitComposition(t *testing
 	var attempt int
 	var seenCmdIDs []string
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("command.ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: time.Millisecond,
+		MaxBackoff:  3 * time.Millisecond,
+		RetryIf:     func(e error) bool { return errors.Is(e, errTransientConflict) },
+	})
+	if err != nil {
+		t.Fatalf("command.RetryMiddleware: %v", err)
+	}
 	// Correct composition order: Observability (once) -> Retry -> TxMiddleware -> Handler.
 	h, err := command.Wrap(
 		command.Func[retryOrderCmd](func(ctx context.Context, cmd retryOrderCmd) error {
@@ -249,13 +270,8 @@ func TestIntegration_ObservabilityRetryTxRollbackAndCommitComposition(t *testing
 			}
 			return nil
 		}),
-		command.ObservabilityMiddleware(),
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			BaseBackoff: time.Millisecond,
-			MaxBackoff:  3 * time.Millisecond,
-			RetryIf:     func(e error) bool { return errors.Is(e, errTransientConflict) },
-		}),
+		obsMW,
+		retryMW,
 		store.txMiddleware(),
 	)
 	if err != nil {
@@ -373,10 +389,14 @@ func TestIntegration_StrictOpaquePanicRecoveryAndConcurrentStress(t *testing.T) 
 		}
 	}
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("command.ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			recoverMW,
-			command.ObservabilityMiddleware(),
+			obsMW,
 		),
 		command.WithStrictOpaqueDispatch(func(_ context.Context, _ any, e error) {
 			mu.Lock()
@@ -460,9 +480,13 @@ func TestIntegration_OptionalGuardMiddlewares(t *testing.T) {
 		readTxOpens atomic.Int64
 	)
 
+	qObsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("query.ObservabilityMiddleware: %v", err)
+	}
 	qBus, err := query.NewBus(
 		query.WithMiddleware(
-			query.ObservabilityMiddleware(),
+			qObsMW,
 			query.DisallowInCommandMiddleware(),
 			func(next query.UntypedFunc) query.UntypedFunc {
 				return func(ctx context.Context, q any) (any, error) {
@@ -481,18 +505,26 @@ func TestIntegration_OptionalGuardMiddlewares(t *testing.T) {
 		},
 	))
 
+	cmdObsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("command.ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: time.Millisecond,
+		MaxBackoff:  5 * time.Millisecond,
+		RetryIf: func(e error) bool {
+			return errors.Is(e, errTransientConflict)
+		},
+	})
+	if err != nil {
+		t.Fatalf("command.RetryMiddleware: %v", err)
+	}
 	cmdBus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			cmdObsMW,
 			command.DisallowNestedCommandMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: time.Millisecond,
-				MaxBackoff:  5 * time.Millisecond,
-				RetryIf: func(e error) bool {
-					return errors.Is(e, errTransientConflict)
-				},
-			}),
+			retryMW,
 			store.txMiddleware(),
 		),
 	)

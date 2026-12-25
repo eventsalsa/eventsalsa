@@ -88,7 +88,10 @@ func (r *OrderRepo) Save(ctx context.Context, id string, expectedVersion int64, 
 
 ```go
 // When reacting to a persisted event from eventsalsa/consumer:
-dispatchCtx := postgres.ContextWithEventCausation(ctx, persistedEvent)
+dispatchCtx, err := postgres.ContextWithEventCausation(ctx, persistedEvent)
+if err != nil {
+	return err
+}
 ```
 
 ### Snapshotted Event Sourcing (`eventsalsa/snapshot`)

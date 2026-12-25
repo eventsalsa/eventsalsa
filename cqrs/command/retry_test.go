@@ -23,18 +23,22 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 		t.Parallel()
 
 		attempts := 0
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			BaseBackoff: time.Millisecond,
+			MaxBackoff:  5 * time.Millisecond,
+			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
 		h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
 			attempts++
 			if attempts < 3 {
 				return errTransient
 			}
 			return nil
-		}), command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			BaseBackoff: time.Millisecond,
-			MaxBackoff:  5 * time.Millisecond,
-			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-		}))
+		}), retryMW)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
 		}
@@ -51,14 +55,18 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 		t.Parallel()
 
 		attempts := 0
-		h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
-			attempts++
-			return errFatal
-		}), command.RetryMiddleware(command.RetryConfig{
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: 4,
 			BaseBackoff: time.Millisecond,
 			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-		}))
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
+		h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
+			attempts++
+			return errFatal
+		}), retryMW)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
 		}
@@ -76,15 +84,19 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 		t.Parallel()
 
 		attempts := 0
-		h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
-			attempts++
-			return errTransient
-		}), command.RetryMiddleware(command.RetryConfig{
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: 3,
 			BaseBackoff: time.Millisecond,
 			MaxBackoff:  2 * time.Millisecond,
 			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-		}))
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
+		h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
+			attempts++
+			return errTransient
+		}), retryMW)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
 		}
@@ -95,7 +107,7 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 		}
 	})
 
-	t.Run("nil RetryIf and <=1 MaxAttempts never retry", func(t *testing.T) {
+	t.Run("invalid retry config rejected loudly", func(t *testing.T) {
 		t.Parallel()
 
 		for _, tc := range []struct {
@@ -118,39 +130,62 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 				name: "MaxAttempts one with RetryIf",
 				cfg:  command.RetryConfig{MaxAttempts: 1, RetryIf: func(error) bool { return true }},
 			},
+			{
+				name: "negative BaseBackoff",
+				cfg:  command.RetryConfig{MaxAttempts: 2, BaseBackoff: -time.Millisecond, RetryIf: func(error) bool { return true }},
+			},
+			{
+				name: "negative MaxBackoff",
+				cfg:  command.RetryConfig{MaxAttempts: 2, MaxBackoff: -time.Millisecond, RetryIf: func(error) bool { return true }},
+			},
+			{
+				name: "explicit MaxBackoff less than BaseBackoff",
+				cfg: command.RetryConfig{
+					MaxAttempts: 2,
+					BaseBackoff: 2 * time.Microsecond,
+					MaxBackoff:  time.Nanosecond,
+					RetryIf:     func(error) bool { return true },
+				},
+			},
+			{
+				name: "BaseBackoff exceeds default MaxBackoff when omitted",
+				cfg: command.RetryConfig{
+					MaxAttempts: 2,
+					BaseBackoff: 500 * time.Millisecond,
+					RetryIf:     func(error) bool { return true },
+				},
+			},
 		} {
-			attempts := 0
-			h, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
-				attempts++
-				return errTransient
-			}), command.RetryMiddleware(tc.cfg))
-			if err != nil {
-				t.Fatalf("%s Wrap: %v", tc.name, err)
+			if err := tc.cfg.Validate(); !errors.Is(err, command.ErrInvalidRetryConfig) {
+				t.Fatalf("%s Validate() = %v, want %v", tc.name, err, command.ErrInvalidRetryConfig)
 			}
-
-			runErr := h.Handle(context.Background(), workCmd{})
-			if !errors.Is(runErr, errTransient) || attempts != 1 {
-				t.Fatalf("%s: got err=%v attempts=%d, want errTransient and 1 attempt", tc.name, runErr, attempts)
+			mw, err := command.RetryMiddleware(tc.cfg)
+			if mw != nil || !errors.Is(err, command.ErrInvalidRetryConfig) {
+				t.Fatalf("%s RetryMiddleware() = (%v, %v), want (nil, %v)", tc.name, mw, err, command.ErrInvalidRetryConfig)
 			}
 		}
 	})
 
-	t.Run("backoff defaults, MaxBackoff<BaseBackoff clamping, and high attempt shift", func(t *testing.T) {
+	t.Run("backoff defaults and high attempt shift", func(t *testing.T) {
 		t.Parallel()
 
 		attempts := 0
+		defaultMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 2,
+			BaseBackoff: 0,
+			MaxBackoff:  0,
+			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware default backoff: %v", err)
+		}
 		hDefault, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
 			attempts++
 			if attempts < 2 {
 				return errTransient
 			}
 			return nil
-		}), command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 2,
-			BaseBackoff: 0,
-			MaxBackoff:  0,
-			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-		}))
+		}), defaultMW)
 		if err != nil {
 			t.Fatalf("Wrap default backoff: %v", err)
 		}
@@ -158,22 +193,26 @@ func TestRetryMiddleware_SuccessAndRetries(t *testing.T) {
 			t.Fatalf("default backoff got err=%v attempts=%d", runErr, attempts)
 		}
 
-		// Negative/clamped bounds and >30 retries remain safe and bounded.
+		// Valid bounds and >30 retries remain safe and bounded.
 		highAttempts := 0
-		hClamped, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
+		highMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 33,
+			BaseBackoff: time.Nanosecond,
+			MaxBackoff:  2 * time.Microsecond,
+			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware high attempts: %v", err)
+		}
+		hHigh, err := command.Wrap(command.Func[workCmd](func(_ context.Context, _ workCmd) error {
 			highAttempts++
 			return errTransient
-		}), command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 33,
-			BaseBackoff: 2 * time.Microsecond,
-			MaxBackoff:  time.Nanosecond,
-			RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-		}))
+		}), highMW)
 		if err != nil {
 			t.Fatalf("Wrap high attempts: %v", err)
 		}
-		if runErr := hClamped.Handle(context.Background(), workCmd{}); !errors.Is(runErr, errTransient) || highAttempts != 33 {
-			t.Fatalf("clamped backoff got err=%v attempts=%d", runErr, highAttempts)
+		if runErr := hHigh.Handle(context.Background(), workCmd{}); !errors.Is(runErr, errTransient) || highAttempts != 33 {
+			t.Fatalf("high attempts backoff got err=%v attempts=%d", runErr, highAttempts)
 		}
 	})
 }
@@ -189,13 +228,17 @@ func TestRetryMiddleware_ContextCancellationAndObservabilityStability(t *testing
 		t.Parallel()
 
 		attempts := 0
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			RetryIf:     func(error) bool { return true },
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
 		h, err := command.Wrap(command.Func[retryCmd](func(_ context.Context, _ retryCmd) error {
 			attempts++
 			return nil
-		}), command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			RetryIf:     func(error) bool { return true },
-		}))
+		}), retryMW)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
 		}
@@ -218,16 +261,20 @@ func TestRetryMiddleware_ContextCancellationAndObservabilityStability(t *testing
 		defer cancel()
 
 		attempts := 0
-		h, err := command.Wrap(command.Func[retryCmd](func(_ context.Context, _ retryCmd) error {
-			attempts++
-			cancel()
-			return errRetry
-		}), command.RetryMiddleware(command.RetryConfig{
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: 4,
 			BaseBackoff: 500 * time.Millisecond,
 			MaxBackoff:  time.Second,
 			RetryIf:     func(error) bool { return true },
-		}))
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
+		h, err := command.Wrap(command.Func[retryCmd](func(_ context.Context, _ retryCmd) error {
+			attempts++
+			cancel()
+			return errRetry
+		}), retryMW)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
 		}
@@ -246,6 +293,19 @@ func TestRetryMiddleware_ContextCancellationAndObservabilityStability(t *testing
 	t.Run("ObservabilityMiddleware outside Retry preserves single CommandID", func(t *testing.T) {
 		t.Parallel()
 
+		obsMW, err := command.ObservabilityMiddleware()
+		if err != nil {
+			t.Fatalf("ObservabilityMiddleware: %v", err)
+		}
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			BaseBackoff: time.Millisecond,
+			MaxBackoff:  5 * time.Millisecond,
+			RetryIf:     func(e error) bool { return errors.Is(e, errRetry) },
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
 		var seenCommandIDs []string
 		h, err := command.Wrap(
 			command.Func[retryCmd](func(ctx context.Context, _ retryCmd) error {
@@ -255,13 +315,8 @@ func TestRetryMiddleware_ContextCancellationAndObservabilityStability(t *testing
 				}
 				return nil
 			}),
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: time.Millisecond,
-				MaxBackoff:  5 * time.Millisecond,
-				RetryIf:     func(e error) bool { return errors.Is(e, errRetry) },
-			}),
+			obsMW,
+			retryMW,
 		)
 		if err != nil {
 			t.Fatalf("Wrap: %v", err)
@@ -285,16 +340,21 @@ func TestRetryMiddleware_MaxInt64Backoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 2,
+		BaseBackoff: math.MaxInt64,
+		MaxBackoff:  math.MaxInt64,
+		RetryIf:     func(e error) bool { return errors.Is(e, errRetry) },
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	attempts := 0
 	h, err := command.Wrap(command.Func[retryCmd](func(_ context.Context, _ retryCmd) error {
 		attempts++
 		cancel()
 		return errRetry
-	}), command.RetryMiddleware(command.RetryConfig{
-		MaxAttempts: 2,
-		BaseBackoff: math.MaxInt64,
-		RetryIf:     func(e error) bool { return errors.Is(e, errRetry) },
-	}))
+	}), retryMW)
 	if err != nil {
 		t.Fatalf("Wrap: %v", err)
 	}

@@ -728,10 +728,14 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 	snapStore.putErr = nil
 	s.failOnceOCC = 1
 	beforePuts := snapStore.putCalls
-	bus, err := command.NewBus(command.WithMiddleware(command.RetryMiddleware(command.RetryConfig{
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 2,
 		RetryIf:     postgres.IsConcurrencyConflict,
-	})))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus, err := command.NewBus(command.WithMiddleware(retryMW))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,16 +55,24 @@ func classifyDomainError(err error) error {
 }
 
 func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: 5 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf:     isRetryableError,
+	})
+	if err != nil {
+		return nil, err
+	}
 	opts := make([]command.BusOption, 0, 3+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: 5 * time.Millisecond,
-				MaxBackoff:  25 * time.Millisecond,
-				RetryIf:     isRetryableError,
-			}),
+			obsMW,
+			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
@@ -112,7 +120,11 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 }
 
 func newQueryBus(db *infrapersistence.MemoryDB) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

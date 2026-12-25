@@ -3,7 +3,6 @@ package command_test
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 	"testing"
 
 	"eventsalsa.dev/cqrs"
@@ -16,8 +15,12 @@ func TestObservabilityMiddleware(t *testing.T) {
 	type parentCmd struct{}
 	type childCmd struct{}
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
-		command.WithMiddleware(command.ObservabilityMiddleware()),
+		command.WithMiddleware(obsMW),
 	)
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
@@ -73,51 +76,109 @@ func TestObservabilityMiddleware(t *testing.T) {
 	}
 }
 
-func TestObservabilityMiddleware_CustomGeneratorAndFallback(t *testing.T) {
+func TestObservabilityMiddleware_StrictOptionsAndIDGenerator(t *testing.T) {
 	t.Parallel()
 
 	type ping struct{}
 
-	var seq atomic.Int64
-	mw := command.ObservabilityMiddleware(
-		nil,
-		command.WithIDGenerator(nil),
-		command.WithIDGenerator(func() string {
-			n := seq.Add(1)
-			if n == 2 {
-				return "" // empty return triggers safe UUID v4 fallback
+	for _, tc := range []struct {
+		name    string
+		opts    []command.ObservabilityOption
+		wantErr error
+	}{
+		{
+			name:    "nil option",
+			opts:    []command.ObservabilityOption{nil},
+			wantErr: cqrs.ErrNilOption,
+		},
+		{
+			name:    "nil ID generator",
+			opts:    []command.ObservabilityOption{command.WithIDGenerator(nil)},
+			wantErr: cqrs.ErrNilIDGenerator,
+		},
+		{
+			name: "nil ID generator followed by valid option",
+			opts: []command.ObservabilityOption{
+				command.WithIDGenerator(nil),
+				command.WithIDGenerator(func() string { return "valid-id" }),
+			},
+			wantErr: cqrs.ErrNilIDGenerator,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mw, err := command.ObservabilityMiddleware(tc.opts...)
+			if mw != nil || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ObservabilityMiddleware = (%v, %v), want (nil, %v)", mw, err, tc.wantErr)
 			}
-			return "id-gen-trace"
-		}),
-	)
-
-	var got cqrs.Observability
-	h, err := command.Wrap(command.Func[ping](func(ctx context.Context, _ ping) error {
-		got, _ = cqrs.ObservabilityFromContext(ctx)
-		return nil
-	}), mw)
-	if err != nil {
-		t.Fatalf("Wrap: %v", err)
-	}
-	if handleErr := h.Handle(context.Background(), ping{}); handleErr != nil {
-		t.Fatalf("Handle: %v", handleErr)
+		})
 	}
 
-	if got.TraceID != "id-gen-trace" {
-		t.Fatalf("got TraceID %q, want id-gen-trace", got.TraceID)
-	}
-	if got.CommandID == "" {
-		t.Fatal("expected UUID fallback when custom generator returned empty string")
+	for _, badID := range []string{"", "   \t"} {
+		t.Run("rejects empty or whitespace ID "+badID, func(t *testing.T) {
+			t.Parallel()
+			mw, err := command.ObservabilityMiddleware(command.WithIDGenerator(func() string {
+				return badID
+			}))
+			if err != nil {
+				t.Fatalf("ObservabilityMiddleware: %v", err)
+			}
+			called := false
+			h, err := command.Wrap(command.Func[ping](func(context.Context, ping) error {
+				called = true
+				return nil
+			}), mw)
+			if err != nil {
+				t.Fatalf("Wrap: %v", err)
+			}
+			if handleErr := h.Handle(context.Background(), ping{}); !errors.Is(handleErr, cqrs.ErrEmptyID) {
+				t.Fatalf("Handle err = %v, want %v", handleErr, cqrs.ErrEmptyID)
+			}
+			if called {
+				t.Fatal("handler must not run when ID generator returns empty/whitespace ID")
+			}
+		})
 	}
 
-	// Pre-seeded CausationID is preserved when parent CommandID is absent.
-	seedCause := cqrs.WithObservability(context.Background(), cqrs.Observability{
-		CausationID: "external-cause-99",
+	t.Run("custom generator and seeded causation", func(t *testing.T) {
+		t.Parallel()
+		seq := 0
+		mw, err := command.ObservabilityMiddleware(command.WithIDGenerator(func() string {
+			seq++
+			if seq == 1 {
+				return "id-gen-trace"
+			}
+			return "id-gen-cmd"
+		}))
+		if err != nil {
+			t.Fatalf("ObservabilityMiddleware: %v", err)
+		}
+
+		var got cqrs.Observability
+		h, err := command.Wrap(command.Func[ping](func(ctx context.Context, _ ping) error {
+			got, _ = cqrs.ObservabilityFromContext(ctx)
+			return nil
+		}), mw)
+		if err != nil {
+			t.Fatalf("Wrap: %v", err)
+		}
+		if handleErr := h.Handle(context.Background(), ping{}); handleErr != nil {
+			t.Fatalf("Handle: %v", handleErr)
+		}
+		if got.TraceID != "id-gen-trace" || got.CommandID != "id-gen-cmd" {
+			t.Fatalf("unexpected observability: %+v", got)
+		}
+
+		// Pre-seeded CausationID and TraceID are preserved when parent CommandID is absent.
+		seedCause := cqrs.WithObservability(context.Background(), cqrs.Observability{
+			TraceID:     "seeded-trace",
+			CausationID: "external-cause-99",
+		})
+		if handleErr := h.Handle(seedCause, ping{}); handleErr != nil {
+			t.Fatalf("Handle with seeded causation: %v", handleErr)
+		}
+		if got.CausationID != "external-cause-99" || got.TraceID != "seeded-trace" || got.CommandID == "" {
+			t.Fatalf("unexpected seeded causation observability: %+v", got)
+		}
 	})
-	if handleErr := h.Handle(seedCause, ping{}); handleErr != nil {
-		t.Fatalf("Handle with seeded causation: %v", handleErr)
-	}
-	if got.CausationID != "external-cause-99" || got.TraceID == "" || got.CommandID == "" {
-		t.Fatalf("unexpected seeded causation observability: %+v", got)
-	}
 }

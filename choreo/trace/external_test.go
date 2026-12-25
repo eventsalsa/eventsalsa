@@ -541,7 +541,11 @@ func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) 
 	receiptReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "receipt_reactor",
 		fn: func(rCtx context.Context, ev store.PersistedEvent) error {
-			return bus.Dispatch(cqrspostgres.ContextWithEventCausation(rCtx, ev), issueReceiptCmd{PaymentID: ev.StreamID})
+			causeCtx, cErr := cqrspostgres.ContextWithEventCausation(rCtx, ev)
+			if cErr != nil {
+				return cErr
+			}
+			return bus.Dispatch(causeCtx, issueReceiptCmd{PaymentID: ev.StreamID})
 		},
 	}, trace.WithPolicyName("ReceiptPolicy"))
 	if rErr := receiptReactor.React(trace.ForEvent(context.Background(), rec, capturedPE), capturedPE); rErr != nil {
@@ -649,9 +653,13 @@ func newPaymentsCommandHarness(
 
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "payments", rawStore)
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.CommandMiddleware(rec, "payments",
 				trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
 			),

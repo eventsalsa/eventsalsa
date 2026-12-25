@@ -329,8 +329,8 @@ func setOrDelete(dst map[string]string, key, value string) {
 
 // ParseFromMap extracts and validates an Envelope from src.
 //
-// When MetaEncryption is absent, Encryption defaults to EncryptionNone. Any
-// unrelated keys present in src are ignored and left untouched.
+// MetaEncryption must be present in src; otherwise ErrInvalidEncryption is returned.
+// Any unrelated keys present in src are ignored and left untouched.
 func ParseFromMap(src map[string]string) (Envelope, error) {
 	if src == nil {
 		return Envelope{}, ErrNilMetadata
@@ -347,11 +347,11 @@ func ParseFromMap(src map[string]string) (Envelope, error) {
 		EventID:     src[MetaEventID],
 	}
 
-	if rawEnc, ok := src[MetaEncryption]; ok {
-		env.Encryption = EncryptionMode(rawEnc)
-	} else {
-		env.Encryption = EncryptionNone
+	rawEnc, ok := src[MetaEncryption]
+	if !ok {
+		return Envelope{}, fmt.Errorf("%w: missing %s", ErrInvalidEncryption, MetaEncryption)
 	}
+	env.Encryption = EncryptionMode(rawEnc)
 
 	header, err := parseEncryptionFromMap(src, env.Encryption)
 	if err != nil {

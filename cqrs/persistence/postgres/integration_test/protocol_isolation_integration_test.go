@@ -46,8 +46,12 @@ func TestSimpleProtocolMode_EndToEnd(t *testing.T) {
 		t.Fatalf("NewEventRepository: %v", err)
 	}
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
-		command.WithMiddleware(command.ObservabilityMiddleware()),
+		command.WithMiddleware(obsMW),
 	)
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)

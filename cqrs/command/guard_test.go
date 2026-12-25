@@ -24,16 +24,24 @@ func TestDisallowNestedCommandMiddleware_BusAndOrdering(t *testing.T) {
 	var innerRuns atomic.Int64
 	var onRejectedCalls atomic.Int64
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: time.Millisecond,
+		MaxBackoff:  5 * time.Millisecond,
+		RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			command.DisallowNestedCommandMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: time.Millisecond,
-				MaxBackoff:  5 * time.Millisecond,
-				RetryIf:     func(e error) bool { return errors.Is(e, errTransient) },
-			}),
+			retryMW,
 			func(next command.UntypedFunc) command.UntypedFunc {
 				return func(ctx context.Context, cmd any) error {
 					innerRuns.Add(1)
@@ -49,17 +57,21 @@ func TestDisallowNestedCommandMiddleware_BusAndOrdering(t *testing.T) {
 		t.Fatalf("NewBus: %v", err)
 	}
 
-	command.MustRegister(bus, command.Func[childCmd](func(context.Context, childCmd) error {
-		childHandlerRuns.Add(1)
-		return nil
-	}), command.RetryMiddleware(command.RetryConfig{
+	childRetryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: time.Millisecond,
 		RetryIf: func(e error) bool {
 			childRetries.Add(1)
 			return e != nil
 		},
-	}))
+	})
+	if err != nil {
+		t.Fatalf("child RetryMiddleware: %v", err)
+	}
+	command.MustRegister(bus, command.Func[childCmd](func(context.Context, childCmd) error {
+		childHandlerRuns.Add(1)
+		return nil
+	}), childRetryMW)
 	command.MustRegister(bus, command.Func[parentCmd](func(ctx context.Context, c parentCmd) error {
 		if !c.DispatchChild {
 			return nil
@@ -136,7 +148,11 @@ func TestDisallowNestedCommandMiddleware_CrossBusRouteAndWrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wrap: %v", err)
 	}
-	doubleWrapped, err := command.Wrap(wrappedDirect, command.ObservabilityMiddleware())
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	doubleWrapped, err := command.Wrap(wrappedDirect, obsMW)
 	if err != nil {
 		t.Fatalf("Wrap twice: %v", err)
 	}

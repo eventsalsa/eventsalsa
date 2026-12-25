@@ -35,6 +35,12 @@ var (
 	// ErrEmptyEventType indicates EventCodec.Encode returned a blank EventType.
 	ErrEmptyEventType = errors.New("postgres: encoded event type must not be blank")
 
+	// ErrInvalidEventVersion indicates EventCodec.Encode returned a non-positive EventVersion.
+	ErrInvalidEventVersion = errors.New("postgres: encoded event version must be positive")
+
+	// ErrNilEventID indicates a persisted event with a nil EventID was supplied to ContextWithEventCausation.
+	ErrNilEventID = errors.New("postgres: persisted event ID cannot be nil")
+
 	// ErrNilProjection indicates a nil or typed-nil inline projection was supplied.
 	ErrNilProjection = errors.New("postgres: inline projection cannot be nil")
 

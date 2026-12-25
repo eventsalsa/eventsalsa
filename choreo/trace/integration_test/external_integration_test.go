@@ -163,9 +163,13 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		},
 	})
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			command.DisallowNestedCommandMiddleware(),
 			trace.CommandMiddleware(rec, "payments",
 				trace.WithActorExtractor(func(context.Context) string { return "Customer" }),

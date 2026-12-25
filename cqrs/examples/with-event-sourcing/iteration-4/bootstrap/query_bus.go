@@ -9,7 +9,11 @@ import (
 
 // NewQueryBus builds the read-side query bus with observability middleware and registered handlers.
 func NewQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

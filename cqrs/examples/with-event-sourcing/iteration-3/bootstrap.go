@@ -107,13 +107,21 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 	// transaction before decide runs and writes inside a short tx bounded strictly to Append +
 	// inline projections. Open an explicit postgres.InTx and call LoadTx / AppendTx when
 	// combining event persistence with other SQL writes in one transaction.
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		RetryIf:     isRetryableError,
+	})
+	if err != nil {
+		return nil, err
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				RetryIf:     isRetryableError,
-			}),
+			obsMW,
+			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),
 	)
@@ -145,7 +153,11 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 }
 
 func newQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

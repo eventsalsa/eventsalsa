@@ -209,7 +209,11 @@ func TestParity_CommandMiddleware(t *testing.T) {
 
 		var mws []command.Middleware
 		if withObs {
-			mws = append(mws, command.ObservabilityMiddleware())
+			obsMW, err := command.ObservabilityMiddleware()
+			if err != nil {
+				t.Fatalf("ObservabilityMiddleware: %v", err)
+			}
+			mws = append(mws, obsMW)
 		}
 		if wrapped {
 			mws = append(mws, trace.CommandMiddleware(choreo.NewRecorder(), "ordering"))

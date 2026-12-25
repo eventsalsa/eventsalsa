@@ -475,14 +475,16 @@ func TestSnapshotAdapter_PostgresSingleTxModeAndConcurrentOCC(t *testing.T) {
 		},
 	)
 
-	bus, err := command.NewBus(command.WithMiddleware(
-		command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 16,
-			BaseBackoff: time.Millisecond,
-			MaxBackoff:  15 * time.Millisecond,
-			RetryIf:     postgres.IsConcurrencyConflict,
-		}),
-	))
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 16,
+		BaseBackoff: time.Millisecond,
+		MaxBackoff:  15 * time.Millisecond,
+		RetryIf:     postgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus, err := command.NewBus(command.WithMiddleware(retryMW))
 	if err != nil {
 		t.Fatal(err)
 	}
