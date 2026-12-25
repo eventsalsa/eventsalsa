@@ -24,6 +24,21 @@
 5. **Generated `getEventVersion` returns `(int, error)`:**
    - `eventmap-gen` generates `func getEventVersion(e any) (int, error)` returning `store.ErrUnknownEvent` for unknown event types, and propagates the error through `MarshalEvent` and `ToESEvents`.
    - Regenerate checked-in `event_mapping.gen.go` and `event_mapping.gen_test.go` files with the updated `eventmap-gen`.
+6. **Exact `EventsTable`-scoped `event_id` unique constraint classification (`#625`):**
+   - `postgres.Store.Append` classifies a PostgreSQL `23505` unique violation as `store.ErrDuplicateEventID` only when `ConstraintName` exactly matches PostgreSQL's default constraint name for the configured `EventsTable`: `truncateUTF8(unqualifiedTableName, 50) + "_event_id_key"` (quote-aware `[schema.]table` parsing, ASCII lowercasing for unquoted identifiers, unescaping for quoted identifiers).
+   - Bare `"event_id_key"` constraints, cross-table/other-column `*_event_id_key` suffixes, and empty or unparseable `EventsTable` configurations return `false` from `isEventIDUniqueViolation` (fail closed).
+   - If your table uses a non-default constraint name for `event_id`, recreate it with PostgreSQL's default `<table_name>_event_id_key` name.
+7. **Strict `store/migrations` and `migrate-gen` validation (`#626`, `#627`):**
+   - `migrations.SQL` / `migrations.GeneratePostgres` reject blank `OutputFolder`, blank/`.`/`..`/trailing-separator `OutputFilename`, and whitespace-only `PartmanSchema` (zero-value `Config{}` fields continue to select `DefaultConfig()` defaults).
+   - `generateNativePartitionedSQL` and `generatePartmanPartitionedSQL` return explicit errors on non-positive `PartitionSize`/`InitialPartitions` or blank `PartmanSchema`.
+   - `cmd/migrate-gen` rejects explicit blank `-output`, `-filename`, `-events-table`, `-stream-heads-table`, and `-partman-schema` flags before creating any output directory or file.
+8. **Strict `eventmap` codegen, AST rendering, version extraction, and JSON tag parsing (`#620`–`#624`, `#628`):**
+   - `renderASTExpr` returns an explicit error on `nil` expressions (directly or nested).
+   - `formatASTFallback` returns `"<nil>"` for `nil` expressions and `fmt.Sprintf("<%T>", expr)` if `printer.Fprint` fails.
+   - `resolveImportAliases` / `resolveImportAliasesWithReserved` validate non-empty `ImportPath`, valid `PackageName` (`token.IsIdentifier(base) && base != "_"`), and valid `ImportAlias`; `eventPkgAlias` returns an error on missing `ImportPath` or invalid `ImportAlias`; `sanitizePkgIdent` skips leading digits properly and returns an error when no valid Go identifier can be derived.
+   - `extractVersion` rejects empty or whitespace-only `InputDir`.
+   - Struct tag extraction parses `json` tags via a single `strconv.Unquote` + `reflect.StructTag.Lookup("json")` pass, setting `Optional` only for an exact comma-separated `"omitempty"` option token.
+   - `generateTestErrorCases` returns an error when zero events are discovered.
 
 ---
 

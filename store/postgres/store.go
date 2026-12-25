@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -226,7 +227,7 @@ func (s *Store) classifyInsertError(
 	idx int,
 	err error,
 ) error {
-	if isEventIDUniqueViolation(err) {
+	if s.isEventIDUniqueViolation(err) {
 		if s.config.Logger != nil {
 			s.config.Logger.Error(ctx, "duplicate event id conflict",
 				"stream_type", event.StreamType,
@@ -418,8 +419,8 @@ func (s *Store) sendNotification(ctx context.Context, tx pgx.Tx, lastPos int64) 
 
 const (
 	uniqueViolationSQLState = "23505"
-	eventIDConstraintName   = "event_id_key"
 	eventIDConstraintSuffix = "_event_id_key"
+	maxPGIdentifierBytes    = 63
 )
 
 // IsUniqueViolation checks if an error is a PostgreSQL unique constraint violation.
@@ -432,13 +433,145 @@ func IsUniqueViolation(err error) bool {
 	return false
 }
 
-func isEventIDUniqueViolation(err error) bool {
+func (s *Store) isEventIDUniqueViolation(err error) bool {
+	if s == nil {
+		return false
+	}
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != uniqueViolationSQLState {
 		return false
 	}
-	return pgErr.ConstraintName == eventIDConstraintName ||
-		strings.HasSuffix(pgErr.ConstraintName, eventIDConstraintSuffix)
+	constraintName, err := expectedEventIDConstraintName(s.config.EventsTable)
+	if err != nil {
+		return false
+	}
+	return pgErr.ConstraintName == constraintName
+}
+
+func expectedEventIDConstraintName(eventsTable string) (string, error) {
+	if strings.TrimSpace(eventsTable) == "" {
+		return "", fmt.Errorf("events table must not be empty")
+	}
+	parts, err := splitQualifiedTableIdent(eventsTable)
+	if err != nil {
+		return "", err
+	}
+	if len(parts) > 2 {
+		return "", fmt.Errorf("invalid table identifier %q: expected [schema.]table", eventsTable)
+	}
+	var tablePart string
+	if len(parts) == 1 {
+		tablePart = parts[0]
+	} else {
+		if _, sErr := unquotePGIdent(parts[0]); sErr != nil {
+			return "", fmt.Errorf("invalid schema identifier in %q: %w", eventsTable, sErr)
+		}
+		tablePart = parts[1]
+	}
+	tableName, err := unquotePGIdent(tablePart)
+	if err != nil {
+		return "", fmt.Errorf("invalid table identifier in %q: %w", eventsTable, err)
+	}
+	return truncateUTF8(tableName, maxPGIdentifierBytes-len(eventIDConstraintSuffix)) + eventIDConstraintSuffix, nil
+}
+
+func splitQualifiedTableIdent(raw string) ([]string, error) {
+	var parts []string
+	var cur strings.Builder
+	inQuotes := false
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuotes {
+			cur.WriteByte(ch)
+			if ch == '"' {
+				if i+1 < len(raw) && raw[i+1] == '"' {
+					cur.WriteByte(raw[i+1])
+					i++
+				} else {
+					inQuotes = false
+				}
+			}
+			continue
+		}
+
+		switch ch {
+		case '"':
+			inQuotes = true
+			cur.WriteByte(ch)
+		case '.':
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+
+	if inQuotes {
+		return nil, fmt.Errorf("invalid table identifier %q: unterminated double quote", raw)
+	}
+	parts = append(parts, strings.TrimSpace(cur.String()))
+	return parts, nil
+}
+
+func unquotePGIdent(ident string) (string, error) {
+	if ident == "" {
+		return "", fmt.Errorf("empty identifier")
+	}
+	if ident[0] != '"' {
+		if strings.ContainsRune(ident, '"') {
+			return "", fmt.Errorf("unexpected quote in unquoted identifier %q", ident)
+		}
+		return foldASCII(ident), nil
+	}
+	if len(ident) < 2 || ident[len(ident)-1] != '"' {
+		return "", fmt.Errorf("unterminated quoted identifier %q", ident)
+	}
+
+	var sb strings.Builder
+	for i := 1; i < len(ident)-1; i++ {
+		if ident[i] == '"' {
+			if i+1 >= len(ident)-1 || ident[i+1] != '"' {
+				return "", fmt.Errorf("unescaped quote in identifier %q", ident)
+			}
+			sb.WriteByte('"')
+			i++
+			continue
+		}
+		sb.WriteByte(ident[i])
+	}
+	if sb.Len() == 0 {
+		return "", fmt.Errorf("empty quoted identifier")
+	}
+	return sb.String(), nil
+}
+
+func foldASCII(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		sb.WriteByte(b)
+	}
+	return sb.String()
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for n < len(s) {
+		_, size := utf8.DecodeRuneInString(s[n:])
+		if n+size > maxBytes {
+			break
+		}
+		n += size
+	}
+	return s[:n]
 }
 
 // ReadEvents implements store.EventReader.

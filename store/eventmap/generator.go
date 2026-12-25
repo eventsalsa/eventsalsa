@@ -18,10 +18,7 @@ import (
 	"strings"
 )
 
-var (
-	versionDirRegexp = regexp.MustCompile(`^v(\d+)$`)
-	jsonTagRegexp    = regexp.MustCompile(`json:"([^"]+)"`)
-)
+var versionDirRegexp = regexp.MustCompile(`^v(\d+)$`)
 
 // EventInfo represents a discovered domain event struct.
 type EventInfo struct {
@@ -217,23 +214,24 @@ func (g *Generator) recordDiscoveredStruct(
 // to InputDir, scanning from the deepest directory outward. It returns 1 when
 // no version directory is present and rejects versions below 1.
 func (g *Generator) extractVersion(filePath string) (int, error) {
-	relPath := filePath
-	if g.config.InputDir != "" {
-		absInput, err := filepath.Abs(g.config.InputDir)
-		if err != nil {
-			return 0, fmt.Errorf("resolve input directory %q: %w", g.config.InputDir, err)
-		}
-		absPath, err := filepath.Abs(filePath)
-		if err != nil {
-			return 0, fmt.Errorf("resolve event path %q: %w", filePath, err)
-		}
-		relPath, err = filepath.Rel(absInput, absPath)
-		if err != nil {
-			return 0, fmt.Errorf("compute relative path for %q: %w", filePath, err)
-		}
-		if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
-			return 0, fmt.Errorf("event path %q is outside input directory %q", filePath, g.config.InputDir)
-		}
+	if strings.TrimSpace(g.config.InputDir) == "" {
+		return 0, fmt.Errorf("input directory must not be empty")
+	}
+
+	absInput, err := filepath.Abs(g.config.InputDir)
+	if err != nil {
+		return 0, fmt.Errorf("resolve input directory %q: %w", g.config.InputDir, err)
+	}
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		return 0, fmt.Errorf("resolve event path %q: %w", filePath, err)
+	}
+	relPath, err := filepath.Rel(absInput, absPath)
+	if err != nil {
+		return 0, fmt.Errorf("compute relative path for %q: %w", filePath, err)
+	}
+	if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return 0, fmt.Errorf("event path %q is outside input directory %q", filePath, g.config.InputDir)
 	}
 
 	dir := filepath.ToSlash(filepath.Dir(relPath))
@@ -343,23 +341,15 @@ func (g *Generator) extractFields(structType *ast.StructType) ([]FieldInfo, erro
 			// Extract JSON tag if present
 			if field.Tag != nil {
 				fieldInfo.rawTag = field.Tag.Value
-				wireKey, ignored, hasJSON, tagErr := parseFieldJSONTag(field.Tag.Value)
+				parsed, tagErr := parseFieldJSONTag(field.Tag.Value)
 				if tagErr != nil {
 					return nil, fmt.Errorf("field %s: %w", name.Name, tagErr)
 				}
-				if hasJSON {
-					fieldInfo.jsonWireKey = wireKey
-					fieldInfo.jsonIgnored = ignored
-				}
-
-				tag := field.Tag.Value
-				tag = strings.Trim(tag, "`")
-				if strings.Contains(tag, "json:") {
-					matches := jsonTagRegexp.FindStringSubmatch(tag)
-					if len(matches) > 1 {
-						fieldInfo.JSONTag = strings.Split(matches[1], ",")[0]
-						fieldInfo.Optional = strings.Contains(matches[1], "omitempty")
-					}
+				if parsed.hasJSON {
+					fieldInfo.JSONTag = parsed.name
+					fieldInfo.Optional = parsed.optional
+					fieldInfo.jsonWireKey = parsed.wireKey
+					fieldInfo.jsonIgnored = parsed.ignored
 				}
 			}
 
@@ -429,17 +419,9 @@ func (g *Generator) Generate() error {
 	}
 
 	// Generate code
-	var code, testCode string
-	switch {
-	case plan == nil && upPlan == nil:
-		code = g.generateCode()
-		testCode = g.generateTestCode()
-	case plan == nil:
-		code = g.generateCodeWithUpcasts(upPlan)
-		testCode = g.generateTestCodeWithUpcasts(upPlan)
-	default:
-		code = g.generateCodeWithCustom(plan, upPlan)
-		testCode = g.generateCustomTestCode(plan, upPlan)
+	code, testCode, err := g.renderPair(plan, upPlan)
+	if err != nil {
+		return err
 	}
 
 	// Format generated code using go/format
@@ -468,8 +450,53 @@ func (g *Generator) Generate() error {
 	return nil
 }
 
+func (g *Generator) renderPair(plan *customPlan, upPlan *upcastPlan) (code, testCode string, err error) {
+	switch {
+	case plan == nil && upPlan == nil:
+		code, err = g.generateCode()
+		if err != nil {
+			return "", "", err
+		}
+		testCode, err = g.generateTestCode()
+		return code, testCode, err
+	case plan == nil:
+		code, err = g.generateCodeWithUpcasts(upPlan)
+		if err != nil {
+			return "", "", err
+		}
+		testCode, err = g.generateTestCodeWithUpcasts(upPlan)
+		return code, testCode, err
+	default:
+		code, err = g.generateCodeWithCustom(plan, upPlan)
+		if err != nil {
+			return "", "", err
+		}
+		testCode, err = g.generateCustomTestCode(plan, upPlan)
+		return code, testCode, err
+	}
+}
+
+func writeSections(sb *strings.Builder, builders ...func() (string, error)) error {
+	for i, build := range builders {
+		if i > 0 {
+			sb.WriteString("\n\n")
+		}
+		section, err := build()
+		if err != nil {
+			return err
+		}
+		sb.WriteString(section)
+	}
+	return nil
+}
+
 // generateCode generates the complete mapping code.
-func (g *Generator) generateCode() string {
+func (g *Generator) generateCode() (string, error) {
+	aliases, paths, err := g.resolveImportAliases()
+	if err != nil {
+		return "", err
+	}
+
 	var sb strings.Builder
 
 	// File header
@@ -477,7 +504,7 @@ func (g *Generator) generateCode() string {
 	sb.WriteString("\n\n")
 
 	// Imports
-	sb.WriteString(g.generateImports())
+	sb.WriteString(g.generateImportsWithAliases(aliases, paths))
 	sb.WriteString("\n\n")
 
 	// Option type for metadata injection
@@ -485,7 +512,11 @@ func (g *Generator) generateCode() string {
 	sb.WriteString("\n\n")
 
 	// EventTypeOf function
-	sb.WriteString(g.generateEventTypeOf())
+	eventTypeOf, err := g.generateEventTypeOfWithAliases(aliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(eventTypeOf)
 	sb.WriteString("\n\n")
 
 	// MarshalEvent function
@@ -493,20 +524,32 @@ func (g *Generator) generateCode() string {
 	sb.WriteString("\n\n")
 
 	// ToESEvents function
-	sb.WriteString(g.generateToESEvents())
+	toESEvents, err := g.generateToESEventsWithPlan(false, aliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(toESEvents)
 	sb.WriteString("\n\n")
 
 	// FromESEvents function
-	sb.WriteString(g.generateFromESEvents())
+	fromESEvents, err := g.generateFromESEventsWithPlans(nil, nil, aliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(fromESEvents)
 	sb.WriteString("\n\n")
 
 	// Type-safe helpers
-	sb.WriteString(g.generateTypeHelpers())
+	helpers, err := g.generateTypeHelpersWithCustom(nil, nil, aliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(helpers)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) string {
+func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) (string, error) {
 	var sb strings.Builder
 
 	// File header
@@ -522,11 +565,19 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) str
 	sb.WriteString("\n\n")
 
 	// Custom codec types, wire structs, Codec methods, and hasCustomFields
-	sb.WriteString(g.generateCustomCode(plan, up))
+	customCode, err := g.generateCustomCode(plan, up)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(customCode)
 	sb.WriteString("\n\n")
 
 	// EventTypeOf function
-	sb.WriteString(g.generateEventTypeOfWithAliases(plan.eventAliases))
+	eventTypeOf, err := g.generateEventTypeOfWithAliases(plan.eventAliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(eventTypeOf)
 	sb.WriteString("\n\n")
 
 	// MarshalEvent function (fail closed on custom events)
@@ -534,17 +585,29 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) str
 	sb.WriteString("\n\n")
 
 	// ToESEvents function (fail closed on custom events)
-	sb.WriteString(g.generateToESEventsWithPlan(true, plan.eventAliases))
+	toESEvents, err := g.generateToESEventsWithPlan(true, plan.eventAliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(toESEvents)
 	sb.WriteString("\n\n")
 
 	// FromESEvents function (fail closed on custom/upcasted events)
-	sb.WriteString(g.generateFromESEventsWithPlans(plan, up, plan.eventAliases))
+	fromESEvents, err := g.generateFromESEventsWithPlans(plan, up, plan.eventAliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(fromESEvents)
 	sb.WriteString("\n\n")
 
 	// Type-safe helpers (fail closed on custom or upcasted events)
-	sb.WriteString(g.generateTypeHelpersWithCustom(plan, up, plan.eventAliases))
+	helpers, err := g.generateTypeHelpersWithCustom(plan, up, plan.eventAliases)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(helpers)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // generateHeader generates the file header.
@@ -555,24 +618,28 @@ package %s`, g.config.PackageName)
 }
 
 // resolveImportAliases returns deterministic unique import aliases per ImportPath and the sorted paths.
-func (g *Generator) resolveImportAliases() (aliases map[string]string, sortedPaths []string) {
+func (g *Generator) resolveImportAliases() (aliases map[string]string, sortedPaths []string, err error) {
 	return g.resolveImportAliasesWithReserved(false)
 }
 
-func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (aliases map[string]string, sortedPaths []string) {
+func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (aliases map[string]string, sortedPaths []string, err error) {
 	baseNames := make(map[string]string)
 	for i := range g.events {
 		event := &g.events[i]
-		if event.ImportPath != "" {
-			if _, exists := baseNames[event.ImportPath]; !exists {
-				baseNames[event.ImportPath] = event.PackageName
-			}
+		if strings.TrimSpace(event.ImportPath) == "" {
+			return nil, nil, fmt.Errorf("event %s v%d: import path must not be empty", event.Name, event.Version)
+		}
+		if event.ImportAlias != "" && (!token.IsIdentifier(event.ImportAlias) || event.ImportAlias == "_") {
+			return nil, nil, fmt.Errorf("event %s v%d: invalid import alias %q", event.Name, event.Version, event.ImportAlias)
+		}
+		if _, exists := baseNames[event.ImportPath]; !exists {
+			baseNames[event.ImportPath] = event.PackageName
 		}
 	}
 
 	sortedPaths = make([]string, 0, len(baseNames))
-	for path := range baseNames {
-		sortedPaths = append(sortedPaths, path)
+	for impPath := range baseNames {
+		sortedPaths = append(sortedPaths, impPath)
 	}
 	sort.Strings(sortedPaths)
 
@@ -591,10 +658,10 @@ func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (alias
 		used["context"] = struct{}{}
 	}
 	aliases = make(map[string]string, len(sortedPaths))
-	for _, path := range sortedPaths {
-		base := baseNames[path]
-		if base == "" {
-			base = "pkg"
+	for _, impPath := range sortedPaths {
+		base := baseNames[impPath]
+		if !token.IsIdentifier(base) || base == "_" {
+			return nil, nil, fmt.Errorf("package %q: invalid package name %q", impPath, base)
 		}
 		cand := base
 		for n := 2; ; n++ {
@@ -604,24 +671,28 @@ func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (alias
 			cand = fmt.Sprintf("%s%d", base, n)
 		}
 		used[cand] = struct{}{}
-		aliases[path] = cand
+		aliases[impPath] = cand
 	}
 
-	return aliases, sortedPaths
+	return aliases, sortedPaths, nil
 }
 
-func eventPkgAlias(e *EventInfo, aliases map[string]string) string {
+func eventPkgAlias(e *EventInfo, aliases map[string]string) (string, error) {
 	if e.ImportAlias != "" {
-		return e.ImportAlias
+		if !token.IsIdentifier(e.ImportAlias) || e.ImportAlias == "_" {
+			return "", fmt.Errorf("event %s v%d: invalid import alias %q", e.Name, e.Version, e.ImportAlias)
+		}
+		return e.ImportAlias, nil
 	}
-	if a, ok := aliases[e.ImportPath]; ok {
-		return a
+	a, ok := aliases[e.ImportPath]
+	if !ok {
+		return "", fmt.Errorf("event %s v%d: missing import alias for import path %q", e.Name, e.Version, e.ImportPath)
 	}
-	return e.PackageName
+	return a, nil
 }
 
-// generateImports generates the import statements.
-func (g *Generator) generateImports() string {
+// generateImportsWithAliases generates the import statements from pre-resolved aliases.
+func (g *Generator) generateImportsWithAliases(aliases map[string]string, paths []string) string {
 	var sb strings.Builder
 
 	sb.WriteString("import (\n")
@@ -635,11 +706,10 @@ func (g *Generator) generateImports() string {
 	sb.WriteString("\n")
 	sb.WriteString("\t\"eventsalsa.dev/store\"\n")
 
-	aliases, paths := g.resolveImportAliases()
 	if len(paths) > 0 {
 		sb.WriteString("\n")
-		for _, path := range paths {
-			fmt.Fprintf(&sb, "\t%s %q\n", aliases[path], path)
+		for _, impPath := range paths {
+			fmt.Fprintf(&sb, "\t%s %q\n", aliases[impPath], impPath)
 		}
 	}
 
@@ -695,13 +765,7 @@ func WithMetadata(metadata []byte) Option {
 }`
 }
 
-// generateEventTypeOf generates the EventTypeOf function.
-func (g *Generator) generateEventTypeOf() string {
-	aliases, _ := g.resolveImportAliases()
-	return g.generateEventTypeOfWithAliases(aliases)
-}
-
-func (g *Generator) generateEventTypeOfWithAliases(aliases map[string]string) string {
+func (g *Generator) generateEventTypeOfWithAliases(aliases map[string]string) (string, error) {
 	var sb strings.Builder
 
 	sb.WriteString(`// EventTypeOf returns the event type string for a given domain event.
@@ -713,7 +777,10 @@ func EventTypeOf(e any) (string, error) {
 	// Generate switch cases
 	for i := range g.events {
 		event := &g.events[i]
-		alias := eventPkgAlias(event, aliases)
+		alias, err := eventPkgAlias(event, aliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\tcase %s.%s, *%s.%s:\n",
 			alias, event.Name, alias, event.Name)
 		fmt.Fprintf(&sb, "\t\treturn %q, nil\n", event.Name)
@@ -724,7 +791,7 @@ func EventTypeOf(e any) (string, error) {
 	}
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // generateMarshalEvent generates the MarshalEvent function.
@@ -770,13 +837,7 @@ func MarshalEvent(e any) (eventType string, version int, payload []byte, err err
 }`, customCheck)
 }
 
-// generateToESEvents generates the ToESEvents function.
-func (g *Generator) generateToESEvents() string {
-	aliases, _ := g.resolveImportAliases()
-	return g.generateToESEventsWithPlan(false, aliases)
-}
-
-func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[string]string) string {
+func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[string]string) (string, error) {
 	var sb strings.Builder
 
 	var payloadAndVersionBlock string
@@ -868,7 +929,10 @@ func getEventVersion(e any) (int, error) {
 	// Generate version lookup cases
 	for i := range g.events {
 		event := &g.events[i]
-		alias := eventPkgAlias(event, aliases)
+		alias, err := eventPkgAlias(event, aliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\tcase %s.%s, *%s.%s:\n",
 			alias, event.Name, alias, event.Name)
 		fmt.Fprintf(&sb, "\t\treturn %d, nil\n", event.Version)
@@ -879,16 +943,10 @@ func getEventVersion(e any) (int, error) {
 	}
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateFromESEvents generates the FromESEvents function with generics.
-func (g *Generator) generateFromESEvents() string {
-	aliases, _ := g.resolveImportAliases()
-	return g.generateFromESEventsWithPlans(nil, nil, aliases)
-}
-
-func (g *Generator) generateFromESEventsWithPlans(plan *customPlan, up *upcastPlan, aliases map[string]string) string {
+func (g *Generator) generateFromESEventsWithPlans(plan *customPlan, up *upcastPlan, aliases map[string]string) (string, error) {
 	var sb strings.Builder
 
 	sb.WriteString(`// FromESEvents converts persisted events back to domain events.
@@ -947,7 +1005,10 @@ func FromESEvent(pe store.PersistedEvent) (any, error) {
 
 		for i := range versions {
 			event := &versions[i]
-			alias := eventPkgAlias(event, aliases)
+			alias, err := eventPkgAlias(event, aliases)
+			if err != nil {
+				return "", err
+			}
 			fmt.Fprintf(&sb, "\t\tcase %d:\n", event.Version)
 			if isCustomizedEvent(plan, event.Name, event.Version) {
 				fmt.Fprintf(&sb, "\t\t\treturn nil, fmt.Errorf(\"event %s v%d has custom-encoded fields; use Codec.Decode instead of FromESEvent\")\n",
@@ -1000,21 +1061,18 @@ func FromESEventAs[T any](pe store.PersistedEvent) (T, error) {
 	return typedEvent, nil
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTypeHelpers generates type-safe per-event helper functions.
-func (g *Generator) generateTypeHelpers() string {
-	aliases, _ := g.resolveImportAliases()
-	return g.generateTypeHelpersWithCustom(nil, nil, aliases)
-}
-
-func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan, up *upcastPlan, aliases map[string]string) string {
+func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan, up *upcastPlan, aliases map[string]string) (string, error) {
 	var sb strings.Builder
 
 	for i := range g.events {
 		event := &g.events[i]
-		alias := eventPkgAlias(event, aliases)
+		alias, err := eventPkgAlias(event, aliases)
+		if err != nil {
+			return "", err
+		}
 		if isCustomizedEvent(plan, event.Name, event.Version) {
 			fmt.Fprintf(&sb, `// To%sV%d returns an error because %s v%d contains custom-encoded fields.
 func To%sV%d(streamType string, streamID string, e %s.%s, opts ...Option) (store.Event, error) {
@@ -1123,7 +1181,7 @@ func From%sV%d(pe store.PersistedEvent) (%s.%s, error) {
 			alias, event.Name, event.Name, event.Version)
 	}
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // getTestFileName returns the test file name based on the output file name.
@@ -1139,7 +1197,12 @@ func (g *Generator) getTestFileName() string {
 }
 
 // generateTestCode generates comprehensive unit tests for the generated code.
-func (g *Generator) generateTestCode() string {
+func (g *Generator) generateTestCode() (string, error) {
+	aliases, paths, err := g.resolveImportAliases()
+	if err != nil {
+		return "", err
+	}
+
 	var sb strings.Builder
 
 	// File header
@@ -1155,57 +1218,39 @@ import (
 	"eventsalsa.dev/store"
 `, g.config.PackageName)
 
-	aliases, paths := g.resolveImportAliases()
 	if len(paths) > 0 {
 		sb.WriteString("\n")
-		for _, path := range paths {
-			fmt.Fprintf(&sb, "\t%s %q\n", aliases[path], path)
+		for _, impPath := range paths {
+			fmt.Fprintf(&sb, "\t%s %q\n", aliases[impPath], impPath)
 		}
 	}
 
 	sb.WriteString(")\n\n")
 
-	// Test EventTypeOf
-	sb.WriteString(g.generateTestEventTypeOf())
-	sb.WriteString("\n\n")
+	sections := []func() (string, error){
+		func() (string, error) { return g.generateTestEventTypeOfWithAliases(aliases) },
+	}
+	if len(g.events) > 0 {
+		first := &g.events[0]
+		sections = append(sections,
+			func() (string, error) { return generateTestMarshalEventFor(first, aliases) },
+			func() (string, error) { return generateTestToESEventsFor(first, aliases) },
+			func() (string, error) { return generateTestFromESEventsFor(first, aliases) },
+			func() (string, error) { return generateTestFromESEventAsFor(first, aliases) },
+			func() (string, error) { return generateTestOptionsFor(first, aliases) },
+			func() (string, error) { return generateTestTypeHelpersFor(first, aliases) },
+		)
+	}
+	sections = append(sections, g.generateTestErrorCases)
 
-	// Test MarshalEvent
-	sb.WriteString(g.generateTestMarshalEvent())
-	sb.WriteString("\n\n")
+	if err := writeSections(&sb, sections...); err != nil {
+		return "", err
+	}
 
-	// Test ToESEvents with generics
-	sb.WriteString(g.generateTestToESEvents())
-	sb.WriteString("\n\n")
-
-	// Test FromESEvents
-	sb.WriteString(g.generateTestFromESEvents())
-	sb.WriteString("\n\n")
-
-	// Test FromESEventAs
-	sb.WriteString(g.generateTestFromESEventAs())
-	sb.WriteString("\n\n")
-
-	// Test options
-	sb.WriteString(g.generateTestOptions())
-	sb.WriteString("\n\n")
-
-	// Test type-specific helpers
-	sb.WriteString(g.generateTestTypeHelpers())
-	sb.WriteString("\n\n")
-
-	// Test error cases
-	sb.WriteString(g.generateTestErrorCases())
-
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestEventTypeOf generates tests for EventTypeOf function.
-func (g *Generator) generateTestEventTypeOf() string {
-	aliases, _ := g.resolveImportAliases()
-	return g.generateTestEventTypeOfWithAliases(aliases)
-}
-
-func (g *Generator) generateTestEventTypeOfWithAliases(aliases map[string]string) string {
+func (g *Generator) generateTestEventTypeOfWithAliases(aliases map[string]string) (string, error) {
 	var sb strings.Builder
 
 	sb.WriteString(`// TestEventTypeOf tests the EventTypeOf function.
@@ -1221,7 +1266,10 @@ func TestEventTypeOf(t *testing.T) {
 	// Generate test cases for each event
 	for i := range g.events {
 		event := &g.events[i]
-		alias := eventPkgAlias(event, aliases)
+		alias, err := eventPkgAlias(event, aliases)
+		if err != nil {
+			return "", err
+		}
 		sb.WriteString("\t\t{\n")
 		fmt.Fprintf(&sb, "\t\t\tname:      %q,\n", event.Name+"V"+fmt.Sprint(event.Version))
 		fmt.Fprintf(&sb, "\t\t\tevent:     %s.%s{},\n", alias, event.Name)
@@ -1261,20 +1309,14 @@ func TestEventTypeOf(t *testing.T) {
 	}
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestMarshalEvent generates tests for MarshalEvent function.
-func (g *Generator) generateTestMarshalEvent() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestMarshalEventFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestMarshalEventFor(&g.events[0], aliases)
-}
-
-func generateTestMarshalEventFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1299,20 +1341,14 @@ func TestMarshalEvent(t *testing.T) {
 	}
 }`, alias, event.Name, event.Name, event.Name, event.Version, event.Version)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestFromESEventAs generates tests for FromESEventAs function.
-func (g *Generator) generateTestFromESEventAs() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestFromESEventAsFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestFromESEventAsFor(&g.events[0], aliases)
-}
-
-func generateTestFromESEventAsFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1351,20 +1387,14 @@ func TestFromESEventAs(t *testing.T) {
 	}
 }`, event.Name, event.Version, alias, event.Name, alias, event.Name, alias, event.Name)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestToESEvents generates tests for ToESEvents function.
-func (g *Generator) generateTestToESEvents() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestToESEventsFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestToESEventsFor(&g.events[0], aliases)
-}
-
-func generateTestToESEventsFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1412,20 +1442,14 @@ func TestToESEvents(t *testing.T) {
 }`, alias, event.Name, alias, event.Name,
 		event.Name, event.Name, event.Version, event.Version)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestFromESEvents generates tests for FromESEvents function.
-func (g *Generator) generateTestFromESEvents() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestFromESEventsFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestFromESEventsFor(&g.events[0], aliases)
-}
-
-func generateTestFromESEventsFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1462,20 +1486,14 @@ func TestFromESEvents(t *testing.T) {
 	}
 }`, event.Name, event.Version, alias, event.Name, alias, event.Name)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestOptions generates tests for the Options pattern.
-func (g *Generator) generateTestOptions() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestOptionsFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestOptionsFor(&g.events[0], aliases)
-}
-
-func generateTestOptionsFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1517,20 +1535,14 @@ func TestOptions(t *testing.T) {
 	}
 }`, alias, event.Name, alias, event.Name)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-// generateTestTypeHelpers generates tests for type-specific helper functions.
-func (g *Generator) generateTestTypeHelpers() string {
-	if len(g.events) == 0 {
-		return ""
+func generateTestTypeHelpersFor(event *EventInfo, aliases map[string]string) (string, error) {
+	alias, err := eventPkgAlias(event, aliases)
+	if err != nil {
+		return "", err
 	}
-	aliases, _ := g.resolveImportAliases()
-	return generateTestTypeHelpersFor(&g.events[0], aliases)
-}
-
-func generateTestTypeHelpersFor(event *EventInfo, aliases map[string]string) string {
-	alias := eventPkgAlias(event, aliases)
 
 	var sb strings.Builder
 
@@ -1584,11 +1596,16 @@ func TestTypeHelpers(t *testing.T) {
 		event.Version, event.Version,
 		event.Name, event.Version, event.Name, event.Version)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // generateTestErrorCases generates tests for error handling.
-func (g *Generator) generateTestErrorCases() string {
+func (g *Generator) generateTestErrorCases() (string, error) {
+	if len(g.events) == 0 {
+		return "", fmt.Errorf("cannot generate test error cases: no events discovered")
+	}
+
+	event := g.events[0]
 	var sb strings.Builder
 
 	sb.WriteString(`// TestErrorCases tests error handling.
@@ -1615,9 +1632,7 @@ func TestErrorCases(t *testing.T) {
 
 	t.Run("InvalidJSON", func(t *testing.T) {`)
 
-	if len(g.events) > 0 {
-		event := g.events[0]
-		fmt.Fprintf(&sb, `
+	fmt.Fprintf(&sb, `
 		persistedEvent := store.PersistedEvent{
 			CreatedAt:      time.Now(),
 			StreamType:     "TestStream",
@@ -1635,11 +1650,10 @@ func TestErrorCases(t *testing.T) {
 		if err == nil {
 			t.Error("Expected error for invalid JSON")
 		}`, event.Name, event.Version)
-	}
 
 	sb.WriteString(`
 	})
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }

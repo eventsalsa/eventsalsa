@@ -191,6 +191,16 @@ func normalizeConfig(config *Config) (Config, error) {
 		return Config{}, err
 	}
 
+	if strings.TrimSpace(normalized.OutputFolder) == "" {
+		return Config{}, fmt.Errorf("output folder cannot be empty")
+	}
+	if strings.TrimSpace(normalized.OutputFilename) == "" ||
+		normalized.OutputFilename == "." ||
+		normalized.OutputFilename == ".." ||
+		strings.HasSuffix(normalized.OutputFilename, string(os.PathSeparator)) {
+		return Config{}, fmt.Errorf("invalid output filename %q", normalized.OutputFilename)
+	}
+
 	return normalized, nil
 }
 
@@ -222,6 +232,9 @@ func normalizePartitionConfig(dst *PartitionConfig, src PartitionConfig) error {
 		dst.InitialPartitions = src.InitialPartitions
 	}
 	if src.PartmanSchema != "" {
+		if strings.TrimSpace(src.PartmanSchema) == "" {
+			return fmt.Errorf("invalid partman schema %q: must not be blank", src.PartmanSchema)
+		}
 		dst.PartmanSchema = src.PartmanSchema
 	}
 	if src.PartmanMaintenance != "" {
@@ -351,12 +364,12 @@ CREATE INDEX IF NOT EXISTS %s
 func generateNativePartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) (string, error) {
 	partitionSize := config.Partitioning.PartitionSize
 	if partitionSize <= 0 {
-		partitionSize = defaultPartitionSize
+		return "", fmt.Errorf("invalid partition size %d: must be greater than 0", partitionSize)
 	}
 
 	initialPartitions := config.Partitioning.InitialPartitions
 	if initialPartitions <= 0 {
-		initialPartitions = defaultInitialPartitions
+		return "", fmt.Errorf("invalid initial partitions %d: must be greater than 0", initialPartitions)
 	}
 
 	if err := validatePartitionRange(partitionSize, initialPartitions); err != nil {
@@ -455,17 +468,17 @@ CREATE INDEX IF NOT EXISTS %s
 func generatePartmanPartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) (string, error) {
 	partitionSize := config.Partitioning.PartitionSize
 	if partitionSize <= 0 {
-		partitionSize = defaultPartitionSize
+		return "", fmt.Errorf("invalid partition size %d: must be greater than 0", partitionSize)
 	}
 
 	premake := config.Partitioning.InitialPartitions
 	if premake <= 0 {
-		premake = defaultInitialPartitions
+		return "", fmt.Errorf("invalid initial partitions %d: must be greater than 0", premake)
 	}
 
 	partmanSchema := config.Partitioning.PartmanSchema
-	if partmanSchema == "" {
-		partmanSchema = "partman"
+	if strings.TrimSpace(partmanSchema) == "" {
+		return "", fmt.Errorf("invalid partman schema %q: must not be blank", partmanSchema)
 	}
 
 	eventsTable := eventsIdent.qualified()

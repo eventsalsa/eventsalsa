@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -446,7 +447,10 @@ func (g *Generator) embeddedStructHasField(
 }
 
 func (g *Generator) buildCustomPlan(matched []matchedCustomField) (*customPlan, error) {
-	eventAliases, eventPaths := g.resolveImportAliasesWithReserved(true)
+	eventAliases, eventPaths, err := g.resolveImportAliasesWithReserved(true)
+	if err != nil {
+		return nil, err
+	}
 	allAliases, used := initBaseAliases(eventAliases)
 	byEvent := groupMatchedByEvent(matched)
 
@@ -455,7 +459,10 @@ func (g *Generator) buildCustomPlan(matched []matchedCustomField) (*customPlan, 
 		return nil, err
 	}
 
-	extraPaths := assignExtraAliases(genHints, allAliases, used)
+	extraPaths, err := assignExtraAliases(genHints, allAliases, used)
+	if err != nil {
+		return nil, err
+	}
 	testExtraPaths := make([]string, 0, len(testNeeded))
 	for _, impPath := range extraPaths {
 		if _, ok := testNeeded[impPath]; ok {
@@ -570,7 +577,7 @@ func assignExtraAliases(
 	genHints map[string]string,
 	allAliases map[string]string,
 	used map[string]struct{},
-) []string {
+) ([]string, error) {
 	extraPaths := make([]string, 0, len(genHints))
 	for impPath := range genHints {
 		if _, already := allAliases[impPath]; already {
@@ -582,8 +589,12 @@ func assignExtraAliases(
 
 	for _, impPath := range extraPaths {
 		base := genHints[impPath]
-		if !token.IsIdentifier(base) {
-			base = sanitizePkgIdent(path.Base(impPath))
+		if !token.IsIdentifier(base) || base == "_" {
+			sanitized, err := sanitizePkgIdent(path.Base(impPath))
+			if err != nil {
+				return nil, fmt.Errorf("import %q: %w", impPath, err)
+			}
+			base = sanitized
 		}
 		cand := base
 		for n := 2; ; n++ {
@@ -595,7 +606,7 @@ func assignExtraAliases(
 		used[cand] = struct{}{}
 		allAliases[impPath] = cand
 	}
-	return extraPaths
+	return extraPaths, nil
 }
 
 func (g *Generator) renderPlanTypes(plan *customPlan) error {
@@ -605,7 +616,10 @@ func (g *Generator) renderPlanTypes(plan *customPlan) error {
 		if len(plan.byEvent[ek]) == 0 {
 			continue
 		}
-		evAlias := eventPkgAlias(ev, plan.eventAliases)
+		evAlias, err := eventPkgAlias(ev, plan.eventAliases)
+		if err != nil {
+			return err
+		}
 
 		for _, emb := range ev.embedded {
 			rendered, err := renderASTExpr(emb.astType, evAlias, ev.fileImports, plan.allAliases)
@@ -804,18 +818,19 @@ func isVersionSegment(seg string) bool {
 	return true
 }
 
-func sanitizePkgIdent(name string) string {
+func sanitizePkgIdent(name string) (string, error) {
 	var sb strings.Builder
 	for i := 0; i < len(name); i++ {
 		ch := name[i]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || (i > 0 && ch >= '0' && ch <= '9') {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || (sb.Len() > 0 && ch >= '0' && ch <= '9') {
 			sb.WriteByte(ch)
 		}
 	}
-	if sb.Len() == 0 || !token.IsIdentifier(sb.String()) {
-		return "pkg"
+	ident := sb.String()
+	if ident == "" || ident == "_" || !token.IsIdentifier(ident) {
+		return "", fmt.Errorf("cannot derive valid package identifier from %q", name)
 	}
-	return sb.String()
+	return ident, nil
 }
 
 func collectExprImports(
@@ -865,7 +880,7 @@ func renderASTExpr(
 	allAliases map[string]string,
 ) (string, error) {
 	if expr == nil {
-		return "any", nil
+		return "", fmt.Errorf("nil type expression")
 	}
 	switch t := expr.(type) {
 	case *ast.Ident:
@@ -1263,10 +1278,13 @@ func renderInlineStruct(
 }
 
 func formatASTFallback(expr ast.Expr) string {
+	if expr == nil {
+		return "<nil>"
+	}
 	var buf bytes.Buffer
 	fset := token.NewFileSet()
 	if err := printer.Fprint(&buf, fset, expr); err != nil {
-		return "any"
+		return fmt.Sprintf("<%T>", expr)
 	}
 	return buf.String()
 }
@@ -1321,20 +1339,38 @@ func extractEmbeddedField(field *ast.Field) (embeddedFieldInfo, bool) {
 	return embeddedFieldInfo{}, false
 }
 
-func parseFieldJSONTag(tagLiteral string) (wireKey string, ignored, ok bool, err error) {
+type parsedJSONTag struct {
+	name     string
+	wireKey  string
+	optional bool
+	ignored  bool
+	hasJSON  bool
+}
+
+func parseFieldJSONTag(tagLiteral string) (parsedJSONTag, error) {
 	unquoted, err := strconv.Unquote(tagLiteral)
 	if err != nil {
-		return "", false, false, fmt.Errorf("invalid struct tag literal %q: %w", tagLiteral, err)
+		return parsedJSONTag{}, fmt.Errorf("invalid struct tag literal %q: %w", tagLiteral, err)
 	}
 	jsonVal, hasJSON := reflect.StructTag(unquoted).Lookup("json")
 	if !hasJSON {
-		return "", false, false, nil
+		return parsedJSONTag{}, nil
 	}
 	if jsonVal == "-" {
-		return "", true, true, nil
+		return parsedJSONTag{
+			name:    "-",
+			ignored: true,
+			hasJSON: true,
+		}, nil
 	}
-	key, _, _ := strings.Cut(jsonVal, ",")
-	return key, false, true, nil
+	key, opts, hasOpts := strings.Cut(jsonVal, ",")
+	optional := hasOpts && slices.Contains(strings.Split(opts, ","), "omitempty")
+	return parsedJSONTag{
+		name:     key,
+		wireKey:  key,
+		optional: optional,
+		hasJSON:  true,
+	}, nil
 }
 
 func isCustomizedEvent(plan *customPlan, eventName string, version int) bool {
@@ -1416,7 +1452,7 @@ func (g *Generator) generateCustomImports(plan *customPlan) string {
 	return sb.String()
 }
 
-func (g *Generator) generateCustomCode(plan *customPlan, up *upcastPlan) string {
+func (g *Generator) generateCustomCode(plan *customPlan, up *upcastPlan) (string, error) {
 	var sb strings.Builder
 
 	sb.WriteString(`// FieldCodec encodes and decodes a single customized domain event field.
@@ -1431,7 +1467,10 @@ type CustomCodecs[D any] struct {
 
 	for i := range plan.matched {
 		m := plan.matched[i]
-		evAlias := eventPkgAlias(m.event, plan.eventAliases)
+		evAlias, err := eventPkgAlias(m.event, plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\t%s FieldCodec[D, %s.%s, %s]\n",
 			m.codecName, evAlias, m.event.Name, m.fieldType)
 	}
@@ -1456,7 +1495,11 @@ func (c CustomCodecs[D]) Validate() error {
 
 	// Codec and NewCodec
 	if up != nil {
-		sb.WriteString(up.generateUpcastersType(plan.eventAliases))
+		upcastersCode, err := up.generateUpcastersType(plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(upcastersCode)
 		sb.WriteString("\n\n")
 		sb.WriteString(`// Codec encodes and decodes domain events with configured custom field codecs and upcasters.
 type Codec[D any] struct {
@@ -1504,16 +1547,28 @@ func NewCodec[D any](custom CustomCodecs[D]) (*Codec[D], error) {
 		if len(plan.byEvent[ek]) == 0 {
 			continue
 		}
-		sb.WriteString(g.generateWireStructAndHelpers(ev, plan))
+		wireCode, err := g.generateWireStructAndHelpers(ev, plan)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(wireCode)
 		sb.WriteString("\n\n")
 	}
 
 	// (*Codec[D]).Encode
-	sb.WriteString(g.generateCodecEncode(plan))
+	encodeCode, err := g.generateCodecEncode(plan)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(encodeCode)
 	sb.WriteString("\n\n")
 
 	// (*Codec[D]).Decode
-	sb.WriteString(g.generateCodecDecode(plan, up))
+	decodeCode, err := g.generateCodecDecode(plan, up)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(decodeCode)
 	sb.WriteString("\n\n")
 
 	// DecodeAs
@@ -1547,14 +1602,17 @@ func DecodeAs[T any, D any](ctx context.Context, c *Codec[D], dep D, pe store.Pe
 	// hasCustomFields helper for fail-closed legacy functions
 	sb.WriteString(g.generateHasCustomFields(plan))
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func (g *Generator) generateWireStructAndHelpers(ev *EventInfo, plan *customPlan) string {
+func (g *Generator) generateWireStructAndHelpers(ev *EventInfo, plan *customPlan) (string, error) {
 	var sb strings.Builder
 	ek := eventKey{name: ev.Name, version: ev.Version}
 	customMap := plan.byEvent[ek]
-	evAlias := eventPkgAlias(ev, plan.eventAliases)
+	evAlias, err := eventPkgAlias(ev, plan.eventAliases)
+	if err != nil {
+		return "", err
+	}
 	wireName := fmt.Sprintf("wire%sV%d", ev.Name, ev.Version)
 
 	fmt.Fprintf(&sb, "type %s struct {\n", wireName)
@@ -1638,10 +1696,10 @@ func (g *Generator) generateWireStructAndHelpers(ev *EventInfo, plan *customPlan
 	}
 	sb.WriteString("\treturn ev, nil\n}")
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func (g *Generator) generateCodecEncode(plan *customPlan) string {
+func (g *Generator) generateCodecEncode(plan *customPlan) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(`// Encode converts a domain event into a store.Event using custom field codecs when configured.
 func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID string, event any, opts ...Option) (store.Event, error) {
@@ -1677,7 +1735,10 @@ func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID strin
 
 	for i := range g.events {
 		ev := &g.events[i]
-		alias := eventPkgAlias(ev, plan.eventAliases)
+		alias, err := eventPkgAlias(ev, plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
 		isCustom := isCustomizedEvent(plan, ev.Name, ev.Version)
 
 		fmt.Fprintf(&sb, "\tcase %s.%s:\n", alias, ev.Name)
@@ -1720,10 +1781,10 @@ func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID strin
 	}, nil
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func (g *Generator) generateCodecDecode(plan *customPlan, up *upcastPlan) string {
+func (g *Generator) generateCodecDecode(plan *customPlan, up *upcastPlan) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(`// Decode converts a persisted event back into a domain event using custom field codecs when configured.
 //
@@ -1746,7 +1807,10 @@ func (c *Codec[D]) Decode(ctx context.Context, dep D, pe store.PersistedEvent) (
 
 		for i := range versions {
 			ev := &versions[i]
-			alias := eventPkgAlias(ev, plan.eventAliases)
+			alias, err := eventPkgAlias(ev, plan.eventAliases)
+			if err != nil {
+				return "", err
+			}
 			fmt.Fprintf(&sb, "\t\tcase %d:\n", ev.Version)
 			if isCustomizedEvent(plan, ev.Name, ev.Version) {
 				fmt.Fprintf(&sb, "\t\t\te, err := c.decode%sV%d(ctx, dep, pe)\n", ev.Name, ev.Version)
@@ -1774,7 +1838,7 @@ func (c *Codec[D]) Decode(ctx context.Context, dep D, pe store.PersistedEvent) (
 	}
 }`)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 func (g *Generator) generateHasCustomFields(plan *customPlan) string {
@@ -1837,7 +1901,7 @@ func sortedEventTypeNames(eventsByType map[string][]EventInfo) []string {
 	return names
 }
 
-func (g *Generator) generateCustomTestCode(plan *customPlan, up *upcastPlan) string {
+func (g *Generator) generateCustomTestCode(plan *customPlan, up *upcastPlan) (string, error) {
 	var sb strings.Builder
 
 	fmt.Fprintf(&sb, `// Code generated by eventmap-gen. DO NOT EDIT.
@@ -1859,40 +1923,46 @@ package %s
 		}
 	}
 
-	// EventTypeOf always works for all events
-	sb.WriteString(g.generateTestEventTypeOfWithAliases(plan.eventAliases))
-	sb.WriteString("\n\n")
-
-	if len(uncustomized) > 0 {
-		sb.WriteString(generateTestMarshalEventFor(&uncustomized[0], plan.eventAliases))
-		sb.WriteString("\n\n")
-		sb.WriteString(generateTestToESEventsFor(&uncustomized[0], plan.eventAliases))
-		sb.WriteString("\n\n")
-	}
-	if len(legacyReadable) > 0 {
-		sb.WriteString(generateTestFromESEventsFor(&legacyReadable[0], plan.eventAliases))
-		sb.WriteString("\n\n")
-		sb.WriteString(generateTestFromESEventAsFor(&legacyReadable[0], plan.eventAliases))
-		sb.WriteString("\n\n")
+	sections := []func() (string, error){
+		func() (string, error) { return g.generateTestEventTypeOfWithAliases(plan.eventAliases) },
 	}
 	if len(uncustomized) > 0 {
-		sb.WriteString(generateTestOptionsFor(&uncustomized[0], plan.eventAliases))
-		sb.WriteString("\n\n")
+		first := &uncustomized[0]
+		sections = append(sections,
+			func() (string, error) { return generateTestMarshalEventFor(first, plan.eventAliases) },
+			func() (string, error) { return generateTestToESEventsFor(first, plan.eventAliases) },
+		)
 	}
 	if len(legacyReadable) > 0 {
-		sb.WriteString(generateTestTypeHelpersFor(&legacyReadable[0], plan.eventAliases))
-		sb.WriteString("\n\n")
+		first := &legacyReadable[0]
+		sections = append(sections,
+			func() (string, error) { return generateTestFromESEventsFor(first, plan.eventAliases) },
+			func() (string, error) { return generateTestFromESEventAsFor(first, plan.eventAliases) },
+		)
+	}
+	if len(uncustomized) > 0 {
+		first := &uncustomized[0]
+		sections = append(sections,
+			func() (string, error) { return generateTestOptionsFor(first, plan.eventAliases) },
+		)
+	}
+	if len(legacyReadable) > 0 {
+		first := &legacyReadable[0]
+		sections = append(sections,
+			func() (string, error) { return generateTestTypeHelpersFor(first, plan.eventAliases) },
+		)
+	}
+	sections = append(sections,
+		func() (string, error) { return g.generateTestLegacyFailClosed(customized, plan.eventAliases) },
+		func() (string, error) { return g.generateTestCodec(plan, up, uncustomized, customized) },
+		g.generateTestErrorCases,
+	)
+
+	if err := writeSections(&sb, sections...); err != nil {
+		return "", err
 	}
 
-	sb.WriteString(g.generateTestLegacyFailClosed(customized, plan.eventAliases))
-	sb.WriteString("\n\n")
-
-	sb.WriteString(g.generateTestCodec(plan, up, uncustomized, customized))
-	sb.WriteString("\n\n")
-
-	sb.WriteString(g.generateTestErrorCases())
-
-	return sb.String()
+	return sb.String(), nil
 }
 
 func (g *Generator) generateCustomTestImports(plan *customPlan) string {
@@ -1975,14 +2045,17 @@ func splitCustomEvents(events []EventInfo, plan *customPlan) (uncustomized, cust
 	return uncustomized, customized
 }
 
-func (g *Generator) generateTestLegacyFailClosed(customized []EventInfo, aliases map[string]string) string {
+func (g *Generator) generateTestLegacyFailClosed(customized []EventInfo, aliases map[string]string) (string, error) {
 	var sb strings.Builder
 	sb.WriteString(`// TestLegacyHelpersFailClosedOnCustomEvents verifies legacy helpers fail closed for customized events.
 func TestLegacyHelpersFailClosedOnCustomEvents(t *testing.T) {
 `)
 	for i := range customized {
 		ev := &customized[i]
-		alias := eventPkgAlias(ev, aliases)
+		alias, err := eventPkgAlias(ev, aliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\tt.Run(%q, func(t *testing.T) {\n", fmt.Sprintf("%sV%d", ev.Name, ev.Version))
 		fmt.Fprintf(&sb, "\t\tdEv := %s.%s{}\n", alias, ev.Name)
 		sb.WriteString("\t\tif _, _, _, err := MarshalEvent(dEv); err == nil {\n")
@@ -2021,10 +2094,10 @@ func TestLegacyHelpersFailClosedOnCustomEvents(t *testing.T) {
 		sb.WriteString("\t})\n")
 	}
 	sb.WriteString("}")
-	return sb.String()
+	return sb.String(), nil
 }
 
-func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustomized, customized []EventInfo) string {
+func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustomized, customized []EventInfo) (string, error) {
 	var sb strings.Builder
 	sb.WriteString("// TestCodec tests NewCodec validation and pass-through Encode/Decode/DecodeAs behavior.\n")
 	sb.WriteString("func TestCodec(t *testing.T) {\n")
@@ -2041,7 +2114,10 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 
 	for i := range plan.matched {
 		m := plan.matched[i]
-		evAlias := eventPkgAlias(m.event, plan.eventAliases)
+		evAlias, err := eventPkgAlias(m.event, plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\t\t%s: FieldCodec[struct{}, %s.%s, %s]{\n",
 			m.codecName, evAlias, m.event.Name, m.fieldType)
 		fmt.Fprintf(&sb, "\t\t\tEncode: func(_ context.Context, _ struct{}, _, _ string, _ %s.%s, val %s) (json.RawMessage, error) {\n",
@@ -2063,8 +2139,14 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 	if up != nil {
 		sb.WriteString("\tupcasters := Upcasters{\n")
 		for _, step := range up.steps {
-			fromAlias := eventPkgAlias(step.fromEvent, plan.eventAliases)
-			toAlias := eventPkgAlias(step.toEvent, plan.eventAliases)
+			fromAlias, err := eventPkgAlias(step.fromEvent, plan.eventAliases)
+			if err != nil {
+				return "", err
+			}
+			toAlias, err := eventPkgAlias(step.toEvent, plan.eventAliases)
+			if err != nil {
+				return "", err
+			}
 			fmt.Fprintf(&sb, "\t\t%s: func(_ %s.%s) (%s.%s, error) { return %s.%s{}, nil },\n",
 				step.fieldName, fromAlias, step.fromEvent.Name, toAlias, step.toEvent.Name, toAlias, step.toEvent.Name)
 		}
@@ -2087,12 +2169,18 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 
 	for i := range allTestEvents {
 		ev := &allTestEvents[i]
-		alias := eventPkgAlias(ev, plan.eventAliases)
+		alias, err := eventPkgAlias(ev, plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
 		term := ev
 		if up != nil {
 			term = up.terminalEvent(ev)
 		}
-		termAlias := eventPkgAlias(term, plan.eventAliases)
+		termAlias, err := eventPkgAlias(term, plan.eventAliases)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&sb, "\tt.Run(%q, func(t *testing.T) {\n", fmt.Sprintf("%sV%d", ev.Name, ev.Version))
 		fmt.Fprintf(&sb, "\t\tdEv := %s.%s{}\n", alias, ev.Name)
 		sb.WriteString("\t\tesEv, encErr := codec.Encode(ctx, struct{}{}, streamType, uuid.New().String(), dEv, WithCausationID(\"c-1\"), WithTraceID(\"t-1\"))\n")
@@ -2131,5 +2219,5 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 	}
 
 	sb.WriteString("}")
-	return sb.String()
+	return sb.String(), nil
 }
