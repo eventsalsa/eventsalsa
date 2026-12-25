@@ -11,6 +11,8 @@ import (
 
 	"cloud.google.com/go/kms/apiv1/kmspb"
 	"github.com/googleapis/gax-go/v2"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"eventsalsa.dev/encryption"
@@ -277,6 +279,120 @@ func TestWrapRejectsEmptyCiphertext(t *testing.T) {
 			if _, err := w.Wrap(ctx, dek, aad); !errors.Is(err, encryption.ErrEncryption) {
 				t.Fatalf("err = %v, want ErrEncryption", err)
 			}
+		})
+	}
+}
+
+type timeoutError struct {
+	msg string
+}
+
+func (e timeoutError) Error() string   { return e.msg }
+func (e timeoutError) Timeout() bool   { return true }
+func (e timeoutError) Temporary() bool { return true }
+
+type stubErrorClient struct {
+	err error
+}
+
+func (c stubErrorClient) Encrypt(context.Context, *kmspb.EncryptRequest, ...gax.CallOption) (*kmspb.EncryptResponse, error) {
+	return nil, c.err
+}
+
+func (c stubErrorClient) Decrypt(context.Context, *kmspb.DecryptRequest, ...gax.CallOption) (*kmspb.DecryptResponse, error) {
+	return nil, c.err
+}
+
+func TestErrorClassification(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	keyName := "projects/p/locations/l/keyRings/r/cryptoKeys/k1"
+	dek := []byte("0123456789abcdef0123456789abcdef")
+	aad := []byte("scope-aad")
+
+	assertError := func(t *testing.T, op string, got, source, wantSentinel error) {
+		t.Helper()
+		if got == nil {
+			t.Fatalf("%s: got nil error, want non-nil wrapping %v", op, source)
+		}
+		if !errors.Is(got, source) {
+			t.Fatalf("%s: err = %v, want wrapped source %v", op, got, source)
+		}
+		if errors.Is(got, encryption.ErrEncryption) != (wantSentinel == encryption.ErrEncryption) {
+			t.Fatalf("%s: errors.Is(ErrEncryption) = %v, want %v (err = %v)",
+				op, errors.Is(got, encryption.ErrEncryption), wantSentinel == encryption.ErrEncryption, got)
+		}
+		if errors.Is(got, encryption.ErrDecryption) != (wantSentinel == encryption.ErrDecryption) {
+			t.Fatalf("%s: errors.Is(ErrDecryption) = %v, want %v (err = %v)",
+				op, errors.Is(got, encryption.ErrDecryption), wantSentinel == encryption.ErrDecryption, got)
+		}
+	}
+
+	nonCipherErrors := []struct {
+		name string
+		err  error
+	}{
+		{name: "context canceled", err: context.Canceled},
+		{name: "wrapped context canceled", err: fmt.Errorf("transport: %w", context.Canceled)},
+		{name: "context deadline exceeded", err: context.DeadlineExceeded},
+		{name: "wrapped context deadline exceeded", err: fmt.Errorf("transport: %w", context.DeadlineExceeded)},
+		{
+			name: "context deadline exceeded shadows InvalidArgument",
+			err:  fmt.Errorf("%w: %w", context.DeadlineExceeded, status.Error(codes.InvalidArgument, "bad ciphertext")),
+		},
+		{name: "network timeout", err: timeoutError{msg: "i/o timeout"}},
+		{name: "gRPC Canceled", err: status.Error(codes.Canceled, "canceled")},
+		{name: "gRPC DeadlineExceeded", err: status.Error(codes.DeadlineExceeded, "deadline exceeded")},
+		{name: "gRPC Unavailable", err: status.Error(codes.Unavailable, "service unavailable")},
+		{name: "gRPC ResourceExhausted", err: status.Error(codes.ResourceExhausted, "quota exceeded")},
+		{name: "gRPC Internal", err: status.Error(codes.Internal, "internal error")},
+		{name: "gRPC Aborted", err: status.Error(codes.Aborted, "aborted")},
+		{name: "gRPC Unknown", err: status.Error(codes.Unknown, "unknown")},
+		{name: "gRPC NotFound", err: status.Error(codes.NotFound, "key not found")},
+		{name: "gRPC PermissionDenied", err: status.Error(codes.PermissionDenied, "permission denied")},
+		{name: "gRPC Unauthenticated", err: status.Error(codes.Unauthenticated, "unauthenticated")},
+		{name: "gRPC FailedPrecondition", err: status.Error(codes.FailedPrecondition, "key disabled")},
+		{name: "plain error", err: errors.New("unexpected transport error")},
+	}
+
+	for _, tc := range nonCipherErrors {
+		t.Run("preserve/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, err := gcpkms.NewWrapper(stubErrorClient{err: tc.err}, keyName)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, wrapErr := w.Wrap(ctx, dek, aad)
+			assertError(t, "Wrap", wrapErr, tc.err, nil)
+
+			_, unwrapErr := w.Unwrap(ctx, []byte("ct"), aad)
+			assertError(t, "Unwrap", unwrapErr, tc.err, nil)
+		})
+	}
+
+	invalidArgErrors := []struct {
+		name string
+		err  error
+	}{
+		{name: "direct InvalidArgument", err: status.Error(codes.InvalidArgument, "invalid payload")},
+		{name: "wrapped InvalidArgument", err: fmt.Errorf("rpc: %w", status.Error(codes.InvalidArgument, "bad AAD"))},
+	}
+
+	for _, tc := range invalidArgErrors {
+		t.Run("invalid-argument/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, err := gcpkms.NewWrapper(stubErrorClient{err: tc.err}, keyName)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, wrapErr := w.Wrap(ctx, dek, aad)
+			assertError(t, "Wrap", wrapErr, tc.err, encryption.ErrEncryption)
+
+			_, unwrapErr := w.Unwrap(ctx, []byte("ct"), aad)
+			assertError(t, "Unwrap", unwrapErr, tc.err, encryption.ErrDecryption)
 		})
 	}
 }

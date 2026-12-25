@@ -4,11 +4,13 @@ package gcpkms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 
 	"cloud.google.com/go/kms/apiv1/kmspb"
 	"github.com/googleapis/gax-go/v2"
+	"github.com/googleapis/gax-go/v2/apierror"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"eventsalsa.dev/encryption"
@@ -55,6 +57,10 @@ func (w *Wrapper) ID() string {
 
 // Wrap encrypts a plaintext DEK using Google Cloud KMS Encrypt, binding aad
 // and enforcing end-to-end CRC32C integrity verification on request and response.
+// InvalidArgument client errors (including equivalent HTTP 400 responses), empty
+// ciphertext responses, and CRC32C verification failures wrap encryption.ErrEncryption.
+// Context errors, transient/server errors, and other KMS status errors preserve the
+// underlying error without wrapping encryption.ErrEncryption.
 func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 	if len(dek) == 0 {
 		return nil, fmt.Errorf("gcpkms wrap: DEK must not be empty: %w", encryption.ErrInvalidKeySize)
@@ -72,7 +78,10 @@ func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 
 	resp, err := w.client.Encrypt(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("gcpkms wrap with %q: %w: %w", w.keyName, err, encryption.ErrEncryption)
+		if isInvalidArgumentError(err) {
+			return nil, fmt.Errorf("gcpkms wrap with %q: %w: %w", w.keyName, err, encryption.ErrEncryption)
+		}
+		return nil, fmt.Errorf("gcpkms wrap with %q: %w", w.keyName, err)
 	}
 	if resp == nil || len(resp.GetCiphertext()) == 0 {
 		return nil, fmt.Errorf("gcpkms wrap with %q: empty ciphertext response: %w", w.keyName, encryption.ErrEncryption)
@@ -92,6 +101,10 @@ func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 
 // Unwrap decrypts an encrypted DEK using Google Cloud KMS Decrypt, verifying
 // aad and enforcing end-to-end CRC32C integrity verification on request and response.
+// InvalidArgument client errors (including equivalent HTTP 400 responses), empty
+// ciphertext or plaintext responses, and CRC32C verification failures wrap
+// encryption.ErrDecryption. Context errors, transient/server errors, and other
+// KMS status errors preserve the underlying error without wrapping encryption.ErrDecryption.
 func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte, error) {
 	if len(encryptedDEK) == 0 {
 		return nil, fmt.Errorf("gcpkms unwrap: ciphertext is empty: %w", encryption.ErrDecryption)
@@ -109,7 +122,10 @@ func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte,
 
 	resp, err := w.client.Decrypt(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("gcpkms unwrap with %q: %w: %w", w.keyName, err, encryption.ErrDecryption)
+		if isInvalidArgumentError(err) {
+			return nil, fmt.Errorf("gcpkms unwrap with %q: %w: %w", w.keyName, err, encryption.ErrDecryption)
+		}
+		return nil, fmt.Errorf("gcpkms unwrap with %q: %w", w.keyName, err)
 	}
 	if resp == nil || len(resp.GetPlaintext()) == 0 {
 		return nil, fmt.Errorf("gcpkms unwrap with %q: empty plaintext response: %w", w.keyName, encryption.ErrDecryption)
@@ -123,6 +139,17 @@ func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte,
 	copy(dek, resp.GetPlaintext())
 	encryption.ZeroBytes(resp.GetPlaintext())
 	return dek, nil
+}
+
+func isInvalidArgumentError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	apiErr, ok := apierror.ParseError(err, false)
+	if !ok || apiErr.GRPCStatus() == nil {
+		return false
+	}
+	return apiErr.GRPCStatus().Code().String() == "InvalidArgument"
 }
 
 func crc32cSum(data []byte) int64 {
