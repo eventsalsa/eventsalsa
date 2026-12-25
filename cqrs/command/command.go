@@ -202,7 +202,36 @@ func NewBus(opts ...BusOption) (*Bus, error) {
 type classifyStateKey struct{}
 
 type classifyState struct {
-	ran bool
+	classified error
+}
+
+// sameError reports whether a and b represent the same error value without
+// panicking on uncomparable dynamic types (including structs whose interface
+// fields hold uncomparable values).
+func sameError(a, b error) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ta := reflect.TypeOf(a)
+	if ta != reflect.TypeOf(b) {
+		return false
+	}
+	if ta.Comparable() {
+		var same, panicked bool
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			same = a == b
+		}()
+		if !panicked {
+			return same
+		}
+	}
+	//nolint:govet // deepequalerrors: checking exact value equality, not errors.Is chain membership
+	return reflect.DeepEqual(a, b)
 }
 
 func classifyStateFromContext(ctx context.Context) (*classifyState, bool) {
@@ -237,16 +266,17 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 		}
 		st, hasState := classifyStateFromContext(ctx)
 		if hasState {
-			st.ran = false
+			st.classified = nil
 		}
 		handleErr := inner(ctx, cmd)
 		if handleErr == nil {
 			return nil
 		}
+		classified := bus.classifyError(handleErr)
 		if hasState {
-			st.ran = true
+			st.classified = classified
 		}
-		return bus.classifyError(handleErr)
+		return classified
 	}))
 
 	bus.mu.Lock()
@@ -298,7 +328,7 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 	}
 
 	classified := err
-	if !st.ran {
+	if !sameError(err, st.classified) {
 		classified = b.classifyError(err)
 	}
 	switch b.policy {
