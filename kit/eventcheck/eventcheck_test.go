@@ -307,6 +307,28 @@ type ShipmentCreated struct {
 	}
 }
 
+func TestCheck_GitBaselineRejectsNonGitDirDespiteCWDRepo(t *testing.T) {
+	cwdRepo := t.TempDir()
+	initGitRepo(t, cwdRepo)
+	writeTestFile(t, cwdRepo, "go.mod", "module example.com/cwd\n\ngo 1.27.4\n")
+	gitCommit(t, cwdRepo, "feat: cwd baseline")
+
+	nonGitDir := t.TempDir()
+	writeTestFile(t, nonGitDir, "go.mod", "module example.com/nongit\n\ngo 1.27.4\n")
+
+	t.Chdir(cwdRepo)
+	_, err := eventcheck.Check(eventcheck.Options{
+		Dir:     nonGitDir,
+		Against: "main",
+	})
+	if err == nil {
+		t.Fatal("expected error when Dir is not a git repo even though CWD is a git repo")
+	}
+	if !strings.Contains(err.Error(), nonGitDir) {
+		t.Fatalf("expected error to reference %q, got: %v", nonGitDir, err)
+	}
+}
+
 func TestCheck_RuleEVENT005_SpecParity(t *testing.T) {
 	t.Parallel()
 
@@ -993,7 +1015,7 @@ func TestCheck_EventmapGenDirectiveVariantsAndEdgeFailures(t *testing.T) {
 //go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input=../../ctx1/facts_a -output .
 //go:generate go tool eventmap-gen --input ../../ctx2/facts_b -package store
 //go:generate go run eventmap-gen --input="../../ctx3/event dir"
-//go:generate go -C ../alt run eventsalsa.dev/store/cmd/eventmap-gen -input ../ctx4/ledger
+//go:generate go -C ../alt run eventsalsa.dev/store/cmd/eventmap-gen -input ../../ctx4/ledger
 `)
 		writeTestFile(t, repo, "ctx1/facts_a/v1/a.go", `package v1
 type AlphaHappened struct {
@@ -1021,13 +1043,28 @@ type DeltaHappened struct {
 			t.Fatalf("expected clean baseline across flag variants, got err=%v violations=%+v", err, clean)
 		}
 
-		// Delete ctx2 directory on HEAD while leaving generate.go -> must report EVENT001 cleanly (no I/O error).
+		// Delete ctx2 directory while leaving its generate.go -input directive -> must return an explicit stat error.
 		if err := os.RemoveAll(filepath.Join(repo, "ctx2")); err != nil {
 			t.Fatalf("remove ctx2: %v", err)
 		}
+		if _, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"}); err == nil || !strings.Contains(err.Error(), filepath.Join("ctx2", "facts_b")) {
+			t.Fatalf("expected stat error for dangling ctx2/facts_b directive, got: %v", err)
+		}
+
+		// Removing the ctx2 directive alongside the directory cleanly reports EVENT001 for BetaHappened.
+		writeTestFile(t, repo, "tools/gen/generate.go", `package gen
+
+// Usage example (must be ignored):
+//	go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../nonexistent
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input $ENV_DIR
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../../../outside
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input=../../ctx1/facts_a -output .
+//go:generate go run eventmap-gen --input="../../ctx3/event dir"
+//go:generate go -C ../alt run eventsalsa.dev/store/cmd/eventmap-gen -input ../../ctx4/ledger
+`)
 		deletedViolations, err := eventcheck.Check(eventcheck.Options{Dir: repo, Against: "main"})
 		if err != nil {
-			t.Fatalf("Check with deleted sniffed dir failed: %v", err)
+			t.Fatalf("Check with deleted ctx2 and directive failed: %v", err)
 		}
 		if len(deletedViolations) != 1 || deletedViolations[0].Code != eventcheck.CodeEventDeleted || deletedViolations[0].Event != "BetaHappened" {
 			t.Fatalf("expected single EVENT001 for BetaHappened, got %+v", deletedViolations)
@@ -1621,8 +1658,25 @@ type OrderSubmitted struct {
 		if err != nil {
 			t.Fatalf("CheckDir failed: %v", err)
 		}
-		if len(violations) != 0 {
-			t.Fatalf("expected 0 violations for state-based context + covered eventmap-gen context, got %+v", violations)
+		if len(violations) != 1 ||
+			violations[0].Code != eventcheck.CodeEncryptionParity ||
+			violations[0].Module != "accounts" ||
+			violations[0].Event != "AccountOpened" ||
+			violations[0].Field != "owner_email" ||
+			violations[0].File != "specs/accounts.choreo" ||
+			!strings.Contains(violations[0].Message, "-skip-encryption-parity") {
+			t.Fatalf("expected single EVENT006 for accounts.AccountOpened.owner_email referencing -skip-encryption-parity, got %+v", violations)
+		}
+
+		skipped, err := eventcheck.Check(eventcheck.Options{
+			Dir:                  dir,
+			SkipEncryptionParity: true,
+		})
+		if err != nil {
+			t.Fatalf("Check with SkipEncryptionParity failed: %v", err)
+		}
+		if len(skipped) != 0 {
+			t.Fatalf("expected 0 violations with SkipEncryptionParity: true, got %+v", skipped)
 		}
 	})
 
@@ -1978,13 +2032,17 @@ type OrderSubmitted struct {
 
 //go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events/v1 -output . -package persistence -custom OrderSubmitted.Email
 `)
-		// Only v1 directive exists: v1 passes and v1's generate.go is NOT blamed for v2.
+		// Only v1 directive exists: v1 passes and v1's generate.go is NOT blamed; uncovered v2 emits EVENT006 pointing at specs/orders.choreo.
 		vOnlyV1, err := eventcheck.CheckDir(multiVerDir)
 		if err != nil {
 			t.Fatalf("CheckDir(multiVerDir v1 only) failed: %v", err)
 		}
-		if len(vOnlyV1) != 0 {
-			t.Fatalf("expected 0 violations when only v1 has a directive, got %+v", vOnlyV1)
+		if len(vOnlyV1) != 1 ||
+			vOnlyV1[0].Code != eventcheck.CodeEncryptionParity ||
+			vOnlyV1[0].Version != 2 ||
+			vOnlyV1[0].File != "specs/orders.choreo" ||
+			!strings.Contains(vOnlyV1[0].Message, "-skip-encryption-parity") {
+			t.Fatalf("expected single EVENT006 on uncovered v2 (specs/orders.choreo), got %+v", vOnlyV1)
 		}
 
 		// Adding a v2 directive without -custom flags v2 specifically at the v2 directive line (line 4).
@@ -2074,25 +2132,42 @@ var _ store.Event
 			return dir
 		}
 
-		// Only v1 generated file exists (covering v1): v2 is unaffected.
+		// Only v1 generated file exists (covering v1): uncovered v2 reports EVENT006.
 		onlyV1CoveredDir := setupOrders(t)
 		writeTestFile(t, onlyV1CoveredDir, "internal/orders/store/v1/event_mapping.gen.go", genV1Covered)
-		if got, err := eventcheck.CheckDir(onlyV1CoveredDir); err != nil || len(got) != 0 {
-			t.Fatalf("expected 0 violations with only covered v1 generated file, got err=%v violations=%+v", err, got)
+		gotOnlyV1Covered, err := eventcheck.CheckDir(onlyV1CoveredDir)
+		if err != nil {
+			t.Fatalf("CheckDir(onlyV1CoveredDir) failed: %v", err)
+		}
+		if len(gotOnlyV1Covered) != 1 ||
+			gotOnlyV1Covered[0].Code != eventcheck.CodeEncryptionParity ||
+			gotOnlyV1Covered[0].Version != 2 ||
+			gotOnlyV1Covered[0].File != "specs/orders.choreo" ||
+			!strings.Contains(gotOnlyV1Covered[0].Message, "-skip-encryption-parity") {
+			t.Fatalf("expected single EVENT006 on uncovered v2, got %+v", gotOnlyV1Covered)
 		}
 
-		// Only v1 generated file exists (missing CustomCodecs): reports only v1.
+		// Only v1 generated file exists (missing CustomCodecs): reports v1 blaming store/v1 and uncovered v2 blaming specs/orders.choreo.
 		onlyV1MissingDir := setupOrders(t)
 		writeTestFile(t, onlyV1MissingDir, "internal/orders/store/v1/event_mapping.gen.go", genV1Missing)
 		gotOnlyV1, err := eventcheck.CheckDir(onlyV1MissingDir)
 		if err != nil {
 			t.Fatalf("CheckDir(onlyV1MissingDir) failed: %v", err)
 		}
-		if len(gotOnlyV1) != 1 ||
-			gotOnlyV1[0].Code != eventcheck.CodeEncryptionParity ||
-			gotOnlyV1[0].Version != 1 ||
-			gotOnlyV1[0].File != "internal/orders/store/v1/event_mapping.gen.go" {
-			t.Fatalf("expected single EVENT006 on v1 blaming store/v1/event_mapping.gen.go, got %+v", gotOnlyV1)
+		if len(gotOnlyV1) != 2 {
+			t.Fatalf("expected 2 EVENT006 violations (v1 and uncovered v2), got %+v", gotOnlyV1)
+		}
+		var sawV1Missing, sawV2Uncovered bool
+		for _, v := range gotOnlyV1 {
+			switch v.Version {
+			case 1:
+				sawV1Missing = v.Code == eventcheck.CodeEncryptionParity && v.File == "internal/orders/store/v1/event_mapping.gen.go"
+			case 2:
+				sawV2Uncovered = v.Code == eventcheck.CodeEncryptionParity && v.File == "specs/orders.choreo" && strings.Contains(v.Message, "-skip-encryption-parity")
+			}
+		}
+		if !sawV1Missing || !sawV2Uncovered {
+			t.Fatalf("expected EVENT006 on v1 (store/v1/event_mapping.gen.go) and uncovered v2 (specs/orders.choreo), got %+v", gotOnlyV1)
 		}
 
 		// Separate v1 (covered) and v2 (missing) generated files: reports v2 blaming store/v2/event_mapping.gen.go.
@@ -2232,11 +2307,30 @@ var _ = ov1.OrderSubmitted{}
 var _ = bv2.InvoiceIssued{}
 var _ store.Event
 `)
-		if got, err := eventcheck.CheckDir(crossDir); err != nil || len(got) != 0 {
-			t.Fatalf("expected 0 violations for cross-context version-scoped file, got err=%v violations=%+v", err, got)
+		gotCross, err := eventcheck.CheckDir(crossDir)
+		if err != nil {
+			t.Fatalf("CheckDir(crossDir) failed: %v", err)
+		}
+		if len(gotCross) != 2 {
+			t.Fatalf("expected 2 EVENT006 violations (orders v2 and billing v1), got %+v", gotCross)
+		}
+		var sawOrdersV2, sawBillingV1 bool
+		for _, v := range gotCross {
+			if v.Code != eventcheck.CodeEncryptionParity || !strings.Contains(v.Message, "-skip-encryption-parity") {
+				t.Fatalf("unexpected violation in crossDir: %+v", v)
+			}
+			if v.Module == "orders" && v.Version == 2 && v.File == "specs/orders.choreo" {
+				sawOrdersV2 = true
+			}
+			if v.Module == "billing" && v.Version == 1 && v.File == "specs/billing.choreo" {
+				sawBillingV1 = true
+			}
+		}
+		if !sawOrdersV2 || !sawBillingV1 {
+			t.Fatalf("expected EVENT006 for orders v2 and billing v1, got %+v", gotCross)
 		}
 
-		// Flat unversioned v1 event package alongside v2 subdir scopes flat import to v1 only.
+		// Flat unversioned v1 event package alongside v2 subdir scopes flat import to v1 only and flags uncovered v2.
 		flatDir := t.TempDir()
 		writeTestFile(t, flatDir, "go.mod", "module example.com/scoped\n\ngo 1.27.5\n")
 		writeTestFile(t, flatDir, "specs/orders.choreo", multiVerSpec)
@@ -2260,8 +2354,16 @@ type CustomCodecs[D any] struct {
 var _ = ev.OrderSubmitted{}
 var _ store.Event
 `)
-		if got, err := eventcheck.CheckDir(flatDir); err != nil || len(got) != 0 {
-			t.Fatalf("expected 0 violations when flat v1 generated file covers v1 alongside v2, got err=%v violations=%+v", err, got)
+		gotFlat, err := eventcheck.CheckDir(flatDir)
+		if err != nil {
+			t.Fatalf("CheckDir(flatDir) failed: %v", err)
+		}
+		if len(gotFlat) != 1 ||
+			gotFlat[0].Code != eventcheck.CodeEncryptionParity ||
+			gotFlat[0].Version != 2 ||
+			gotFlat[0].File != "specs/orders.choreo" ||
+			!strings.Contains(gotFlat[0].Message, "-skip-encryption-parity") {
+			t.Fatalf("expected single EVENT006 on uncovered v2 in flatDir, got %+v", gotFlat)
 		}
 	})
 

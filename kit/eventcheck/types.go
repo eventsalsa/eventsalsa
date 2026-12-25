@@ -31,10 +31,11 @@ const (
 
 // Options configures domain event breaking-change and spec-parity verification.
 type Options struct {
-	Dir       string
-	Against   string
-	Specs     string
-	Discovery DiscoveryMode
+	Dir                  string
+	Against              string
+	Specs                string
+	Discovery            DiscoveryMode
+	SkipEncryptionParity bool
 }
 
 // Violation describes one breaking event-schema change or .choreo parity mismatch.
@@ -130,7 +131,7 @@ func Check(opts Options) ([]Violation, error) {
 		violations = append(violations, compareSnapshots(baseSnap, headSnap)...)
 	}
 
-	specViolations, specErr := checkSpecParity(root, opts.Specs, headSnap)
+	specViolations, specErr := checkSpecParity(root, opts.Specs, headSnap, opts.SkipEncryptionParity)
 	if specErr != nil {
 		return nil, specErr
 	}

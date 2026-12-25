@@ -72,12 +72,7 @@ func resolveSpecsRoots(baseDir, explicitSpecs string) (roots []string, explicit 
 	if explicitSpecs != "" {
 		target := explicitSpecs
 		if !filepath.IsAbs(target) {
-			candidate := filepath.Join(baseDir, explicitSpecs)
-			if _, statErr := os.Stat(candidate); statErr == nil {
-				target = candidate
-			} else if _, cwdErr := os.Stat(target); cwdErr != nil {
-				target = candidate
-			}
+			target = filepath.Join(baseDir, explicitSpecs)
 		}
 		clean := filepath.Clean(target)
 		info, statErr := os.Stat(clean)

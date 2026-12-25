@@ -23,13 +23,12 @@ const (
 )
 
 type baselineTarget struct {
-	dir          string
-	gitWork      string
-	ref          string
-	tag          string
-	subdir       string
-	kind         baselineKind
-	explicitRepo bool
+	dir     string
+	gitWork string
+	ref     string
+	tag     string
+	subdir  string
+	kind    baselineKind
 }
 
 type gitBlobEntry struct {
@@ -103,7 +102,6 @@ func parseGitFragmentTarget(headDir, spec string) (baselineTarget, error) {
 
 	repoClean := strings.TrimSpace(repoPart)
 	target.gitWork = pickGitWorkDir(headDir, repoClean)
-	target.explicitRepo = repoClean != "" && repoClean != ".git"
 	return target, nil
 }
 
@@ -172,7 +170,7 @@ func validateGitRef(ref string) error {
 func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot, mode DiscoveryMode) (*snapshot, error) {
 	ctx := context.Background()
 
-	workDir, topLevel, err := resolveGitTopLevel(ctx, target.gitWork, headDir, target.explicitRepo)
+	workDir, topLevel, err := resolveGitTopLevel(ctx, target.gitWork)
 	if err != nil {
 		return nil, err
 	}
@@ -220,38 +218,21 @@ func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot,
 	return snap, nil
 }
 
-func resolveGitTopLevel(ctx context.Context, gitWork, fallbackHead string, explicitRepo bool) (workDir, topLevel string, err error) {
-	candidates := []string{gitWork}
-	if !explicitRepo {
-		if gitWork != fallbackHead && fallbackHead != "" {
-			candidates = append(candidates, fallbackHead)
-		}
-		if gitWork != "." {
-			candidates = append(candidates, ".")
-		}
+func resolveGitTopLevel(ctx context.Context, gitWork string) (workDir, topLevel string, err error) {
+	if !isDirPath(gitWork) {
+		return "", "", fmt.Errorf("kit/eventcheck: %q is not inside a git repository", gitWork)
 	}
-
-	var lastErr error
-	for _, cand := range candidates {
-		if !isDirPath(cand) {
-			continue
-		}
-		out, runErr := runGit(ctx, cand, nil, "rev-parse", "--show-toplevel")
-		if runErr == nil {
-			top := strings.TrimSpace(string(out))
-			return top, top, nil
-		}
-		// Handle bare repositories where --show-toplevel is unsupported.
-		bareOut, bareErr := runGit(ctx, cand, nil, "rev-parse", "--is-bare-repository")
-		if bareErr == nil && strings.TrimSpace(string(bareOut)) == "true" {
-			return cand, "", nil
-		}
-		lastErr = runErr
+	out, runErr := runGit(ctx, gitWork, nil, "rev-parse", "--show-toplevel")
+	if runErr == nil {
+		top := strings.TrimSpace(string(out))
+		return top, top, nil
 	}
-	if lastErr != nil {
-		return "", "", fmt.Errorf("kit/eventcheck: locate git repository for %q: %w", gitWork, lastErr)
+	// Handle bare repositories where --show-toplevel is unsupported.
+	bareOut, bareErr := runGit(ctx, gitWork, nil, "rev-parse", "--is-bare-repository")
+	if bareErr == nil && strings.TrimSpace(string(bareOut)) == "true" {
+		return gitWork, "", nil
 	}
-	return "", "", fmt.Errorf("kit/eventcheck: %q is not inside a git repository", gitWork)
+	return "", "", fmt.Errorf("kit/eventcheck: locate git repository for %q: %w", gitWork, runErr)
 }
 
 func resolveGitTreeOID(ctx context.Context, workDir string, target *baselineTarget) (string, error) {

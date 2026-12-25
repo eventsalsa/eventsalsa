@@ -39,7 +39,7 @@ type specField struct {
 	encrypted        bool
 }
 
-func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation, error) {
+func checkSpecParity(headDir, specsFlag string, headSnap *snapshot, skipEncryptionParity bool) ([]Violation, error) {
 	specFiles, specRoot, err := discoverSpecFiles(headDir, specsFlag)
 	if err != nil {
 		return nil, err
@@ -56,7 +56,7 @@ func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation
 		return nil, nil
 	}
 
-	return compareSpecsToGo(contexts, headSnap)
+	return compareSpecsToGo(contexts, headSnap, skipEncryptionParity)
 }
 
 func discoverSpecFiles(headDir, specsFlag string) (files []string, baseRoot string, err error) {
@@ -168,7 +168,7 @@ func parseSpecFiles(specRoot string, paths []string) (map[string]*specContext, e
 	return contexts, nil
 }
 
-func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) ([]Violation, error) {
+func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot, skipEncryptionParity bool) ([]Violation, error) {
 	goByMod := make(map[string]map[eventKey]*EventInfo)
 	for i := range headSnap.events {
 		ev := &headSnap.events[i]
@@ -222,7 +222,7 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) ([]V
 		if headSnap != nil && headSnap.eventmapConfigs != nil {
 			emCfg = headSnap.eventmapConfigs[targetLoc]
 		}
-		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg)...)
+		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg, skipEncryptionParity)...)
 	}
 	return violations, nil
 }
@@ -355,7 +355,7 @@ func findSingleSpecContextWithEvents(contexts map[string]*specContext) string {
 	return matched
 }
 
-func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo, emCfg *eventmapRootConfig) []Violation {
+func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEvents map[eventKey]*EventInfo, emCfg *eventmapRootConfig, skipEncryptionParity bool) []Violation {
 	type evVerKey struct {
 		name    string
 		version int
@@ -388,7 +388,7 @@ func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEven
 			continue
 		}
 		if len(se.fields) > 0 {
-			violations = append(violations, compareSpecFieldsToGo(bc, targetLoc, se, ge, emCfg)...)
+			violations = append(violations, compareSpecFieldsToGo(bc, targetLoc, se, ge, emCfg, skipEncryptionParity)...)
 		}
 	}
 
@@ -412,7 +412,7 @@ func compareContextSpecToGo(bc, targetLoc string, specEvents []specEvent, goEven
 	return violations
 }
 
-func compareSpecFieldsToGo(bc, targetLoc string, se *specEvent, ge *EventInfo, emCfg *eventmapRootConfig) []Violation {
+func compareSpecFieldsToGo(bc, targetLoc string, se *specEvent, ge *EventInfo, emCfg *eventmapRootConfig, skipEncryptionParity bool) []Violation {
 	goByWire := make(map[string]FieldInfo, len(ge.Fields))
 	for _, gf := range ge.Fields {
 		goByWire[gf.WireKey] = gf
@@ -455,7 +455,7 @@ func compareSpecFieldsToGo(bc, targetLoc string, se *specEvent, ge *EventInfo, e
 				Message: fmt.Sprintf("field %q on %s mismatches .choreo spec (%s:%d): %s", sf.name, evLabel, sf.file, sf.line, reason),
 			})
 		}
-		if sf.encrypted && emCfg != nil {
+		if sf.encrypted && !skipEncryptionParity {
 			if v, missing := checkEncryptionFieldParity(bc, targetLoc, evLabel, sf, ge, &gf, emCfg); missing {
 				violations = append(violations, v)
 			}
@@ -490,12 +490,29 @@ func checkEncryptionFieldParity(
 	gf *FieldInfo,
 	emCfg *eventmapRootConfig,
 ) (Violation, bool) {
-	applicableDirectives := filterDirectivesForVersion(emCfg.directives, ge.Version)
-	applicableGenerated := filterGeneratedForVersion(emCfg.generatedFiles, ge.Version)
+	var applicableDirectives []eventmapDirective
+	var applicableGenerated []eventmapGeneratedFile
+	if emCfg != nil {
+		applicableDirectives = filterDirectivesForVersion(emCfg.directives, ge.Version)
+		applicableGenerated = filterGeneratedForVersion(emCfg.generatedFiles, ge.Version)
+	}
 	hasDirectives := len(applicableDirectives) > 0
 	hasGenerated := len(applicableGenerated) > 0
 	if !hasDirectives && !hasGenerated {
-		return Violation{}, false
+		return Violation{
+			Code:    CodeEncryptionParity,
+			Rule:    "encryption-codec-parity",
+			File:    sf.file,
+			Line:    sf.line,
+			Module:  bc,
+			Event:   ge.Name,
+			Version: ge.Version,
+			Field:   sf.name,
+			Message: fmt.Sprintf(
+				"encrypted field %q on %s (@encrypt(%s), %s:%d) has no matching eventmap-gen -custom directive or generated CustomCodecs for v%d; configure eventmap-gen -custom or pass -skip-encryption-parity for contexts not using eventmap-gen",
+				sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, ge.Version,
+			),
+		}, true
 	}
 
 	directiveOK := !hasDirectives || anyDirectiveCoversField(applicableDirectives, ge, gf)
