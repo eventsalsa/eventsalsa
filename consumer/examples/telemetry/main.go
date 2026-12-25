@@ -153,7 +153,11 @@ func run() int {
 	// Combine structured logging and metrics using MultiObserver
 	loggingObs := &LoggingObserver{logger: slog.Default()}
 	metricsObs := &MetricsObserver{}
-	compositeObserver := consumer.MultiObserver(loggingObs, metricsObs)
+	compositeObserver, err := consumer.MultiObserver(loggingObs, metricsObs)
+	if err != nil {
+		slog.Error("failed to compose observers", "error", err)
+		return 1
+	}
 
 	registry := consumer.NewRegistry()
 	if regErr := registry.Add(&ExampleProjection{}, consumer.OnStreamTypes("Order")); regErr != nil {

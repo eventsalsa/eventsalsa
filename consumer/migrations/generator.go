@@ -3,6 +3,7 @@ package migrations
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,21 +53,19 @@ func DefaultConfig() Config {
 }
 
 // GeneratePostgres generates a PostgreSQL migration file.
-// Invalid table identifiers return an error before any directory or file is
-// created.
+// Invalid config or table identifiers return an error before any directory or
+// file is created.
 func GeneratePostgres(config *Config) error {
-	normalized := normalizeConfig(config)
-
-	sql, err := generatePostgresSQL(&normalized)
+	sql, err := generatePostgresSQL(config)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(normalized.OutputFolder, 0o750); err != nil {
+	if err := os.MkdirAll(config.OutputFolder, 0o750); err != nil {
 		return fmt.Errorf("failed to create output folder: %w", err)
 	}
 
-	outputPath := filepath.Join(normalized.OutputFolder, normalized.OutputFilename)
+	outputPath := filepath.Join(config.OutputFolder, config.OutputFilename)
 	if err := os.WriteFile(outputPath, []byte(sql), 0o600); err != nil {
 		return fmt.Errorf("failed to write migration file: %w", err)
 	}
@@ -74,22 +73,75 @@ func GeneratePostgres(config *Config) error {
 	return nil
 }
 
-func generatePostgresSQL(config *Config) (string, error) {
-	normalized := normalizeConfig(config)
+func validateConfig(config *Config) error {
+	if config == nil {
+		return errors.New("migration config cannot be nil")
+	}
+	if strings.TrimSpace(config.OutputFolder) == "" {
+		return errors.New("output folder cannot be empty")
+	}
+	if err := validateOutputFilename(config.OutputFilename); err != nil {
+		return err
+	}
+	if strings.TrimSpace(config.InstancesTable) == "" {
+		return errors.New("instances table cannot be empty")
+	}
+	if strings.TrimSpace(config.AssignmentsTable) == "" {
+		return errors.New("assignments table cannot be empty")
+	}
+	if strings.TrimSpace(config.CheckpointsTable) == "" {
+		return errors.New("checkpoints table cannot be empty")
+	}
+	if strings.TrimSpace(config.LeaderLeasesTable) == "" {
+		return errors.New("leader leases table cannot be empty")
+	}
+	return nil
+}
 
-	instancesIdent, err := parseTableIdentifier(normalized.InstancesTable)
+func validateOutputFilename(filename string) error {
+	if strings.TrimSpace(filename) == "" {
+		return errors.New("output filename cannot be empty")
+	}
+	if filename == "." || filename == ".." ||
+		strings.HasSuffix(filename, "/") ||
+		strings.HasSuffix(filename, "\\") ||
+		strings.HasSuffix(filename, string(filepath.Separator)) {
+		return fmt.Errorf("invalid output filename %q: must be a file name", filename)
+	}
+	base := filepath.Base(filename)
+	if base == "." || base == ".." {
+		return fmt.Errorf("invalid output filename %q: must be a file name", filename)
+	}
+	return nil
+}
+
+func generatePostgresSQL(config *Config) (string, error) {
+	if err := validateConfig(config); err != nil {
+		return "", err
+	}
+
+	instancesIdent, err := parseTableIdentifier(config.InstancesTable)
 	if err != nil {
 		return "", err
 	}
-	assignmentsIdent, err := parseTableIdentifier(normalized.AssignmentsTable)
+	assignmentsIdent, err := parseTableIdentifier(config.AssignmentsTable)
 	if err != nil {
 		return "", err
 	}
-	checkpointsIdent, err := parseTableIdentifier(normalized.CheckpointsTable)
+	checkpointsIdent, err := parseTableIdentifier(config.CheckpointsTable)
 	if err != nil {
 		return "", err
 	}
-	leaderLeasesIdent, err := parseTableIdentifier(normalized.LeaderLeasesTable)
+	leaderLeasesIdent, err := parseTableIdentifier(config.LeaderLeasesTable)
+	if err != nil {
+		return "", err
+	}
+
+	instancesIdx, err := indexName(instancesIdent, "_heartbeat")
+	if err != nil {
+		return "", err
+	}
+	assignmentsIdx, err := indexName(assignmentsIdent, "_instance")
 	if err != nil {
 		return "", err
 	}
@@ -158,42 +210,14 @@ CREATE TABLE IF NOT EXISTS %s (
 		leaderLeasesTable,
 		schemaDDL,
 		instancesTable,
-		indexName(instancesIdent, "_heartbeat"), instancesTable,
+		instancesIdx, instancesTable,
 		assignmentsTable,
 		instancesTable,
-		indexName(assignmentsIdent, "_instance"), assignmentsTable,
+		assignmentsIdx, assignmentsTable,
 		checkpointsTable,
 		leaderLeasesTable,
 		instancesTable,
 	), nil
-}
-
-func normalizeConfig(config *Config) Config {
-	normalized := DefaultConfig()
-	if config == nil {
-		return normalized
-	}
-
-	if config.OutputFolder != "" {
-		normalized.OutputFolder = config.OutputFolder
-	}
-	if config.OutputFilename != "" {
-		normalized.OutputFilename = config.OutputFilename
-	}
-	if config.InstancesTable != "" {
-		normalized.InstancesTable = config.InstancesTable
-	}
-	if config.AssignmentsTable != "" {
-		normalized.AssignmentsTable = config.AssignmentsTable
-	}
-	if config.CheckpointsTable != "" {
-		normalized.CheckpointsTable = config.CheckpointsTable
-	}
-	if config.LeaderLeasesTable != "" {
-		normalized.LeaderLeasesTable = config.LeaderLeasesTable
-	}
-
-	return normalized
 }
 
 type tableIdentifier struct {
@@ -328,19 +352,19 @@ func foldASCII(s string) string {
 	return sb.String()
 }
 
-func fitPGIdentifier(prefix, base, suffix string) string {
+func fitPGIdentifier(prefix, base, suffix string) (string, error) {
 	full := prefix + base + suffix
 	if len(full) <= maxPGIdentifierBytes {
-		return full
+		return full, nil
 	}
 
 	sum := sha256.Sum256([]byte(full))
 	hash := hex.EncodeToString(sum[:identHashBytes])
 	maxBase := maxPGIdentifierBytes - len(prefix) - 1 - len(hash) - len(suffix)
 	if maxBase < 0 {
-		return truncateUTF8(hash, maxPGIdentifierBytes)
+		return "", fmt.Errorf("identifier prefix %q and suffix %q leave no room for hash within %d bytes", prefix, suffix, maxPGIdentifierBytes)
 	}
-	return prefix + truncateUTF8(base, maxBase) + "_" + hash + suffix
+	return prefix + truncateUTF8(base, maxBase) + "_" + hash + suffix, nil
 }
 
 func truncateUTF8(s string, maxBytes int) string {
@@ -381,7 +405,7 @@ func schemaStatements(tables ...tableIdentifier) string {
 	return strings.Join(statements, "")
 }
 
-func indexName(table tableIdentifier, suffix string) string {
+func indexName(table tableIdentifier, suffix string) (string, error) {
 	return fitPGIdentifier("idx_", sanitizeIndexBase(table.tableName), suffix)
 }
 

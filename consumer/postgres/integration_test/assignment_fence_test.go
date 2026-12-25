@@ -270,3 +270,64 @@ func TestAssertLeaseHeld_SerializesConcurrentTakeover(t *testing.T) {
 		}
 	}
 }
+
+func TestSetAssignments_MissingHandler_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := setupFenceTestDB(t)
+
+	instanceID := uuid.New()
+	if err := consumerpostgres.RegisterInstance(ctx, pool, consumerpostgres.DefaultInstancesTable, instanceID); err != nil {
+		t.Fatalf("register instance: %v", err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = consumerpostgres.SetAssignments(ctx, tx, consumerpostgres.DefaultAssignmentsTable, map[string]uuid.UUID{
+		"nonexistent_handler": instanceID,
+	})
+	if !errors.Is(err, consumerpostgres.ErrHandlerAssignmentNotFound) {
+		t.Fatalf("SetAssignments(missing) error = %v, want ErrHandlerAssignmentNotFound", err)
+	}
+}
+
+func TestReleaseLease_NotHeld_Integration(t *testing.T) {
+	ctx := context.Background()
+	pool := setupFenceTestDB(t)
+
+	holderID := uuid.New()
+	otherID := uuid.New()
+	for _, id := range []uuid.UUID{holderID, otherID} {
+		if err := consumerpostgres.RegisterInstance(ctx, pool, consumerpostgres.DefaultInstancesTable, id); err != nil {
+			t.Fatalf("register instance %s: %v", id, err)
+		}
+	}
+
+	// No lease row exists yet.
+	if err := consumerpostgres.ReleaseLease(ctx, pool, consumerpostgres.DefaultLeaderLeasesTable, otherID); !errors.Is(err, consumerpostgres.ErrLeaseNotHeld) {
+		t.Fatalf("ReleaseLease(no row) error = %v, want ErrLeaseNotHeld", err)
+	}
+
+	acquired, err := consumerpostgres.TryAcquireLease(ctx, pool, consumerpostgres.DefaultLeaderLeasesTable, holderID, time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("TryAcquireLease = (%v, %v), want (true, nil)", acquired, err)
+	}
+
+	// Held by a different instance.
+	if err := consumerpostgres.ReleaseLease(ctx, pool, consumerpostgres.DefaultLeaderLeasesTable, otherID); !errors.Is(err, consumerpostgres.ErrLeaseNotHeld) {
+		t.Fatalf("ReleaseLease(other instance) error = %v, want ErrLeaseNotHeld", err)
+	}
+
+	// Holder releases cleanly.
+	if err := consumerpostgres.ReleaseLease(ctx, pool, consumerpostgres.DefaultLeaderLeasesTable, holderID); err != nil {
+		t.Fatalf("ReleaseLease(holder) error = %v, want nil", err)
+	}
+
+	// Second release by the former holder returns ErrLeaseNotHeld.
+	if err := consumerpostgres.ReleaseLease(ctx, pool, consumerpostgres.DefaultLeaderLeasesTable, holderID); !errors.Is(err, consumerpostgres.ErrLeaseNotHeld) {
+		t.Fatalf("ReleaseLease(already released) error = %v, want ErrLeaseNotHeld", err)
+	}
+}

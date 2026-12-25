@@ -124,3 +124,56 @@ func TestRunReturnsParseError(t *testing.T) {
 		t.Fatalf("stderr = %q, want parse error", stderr.String())
 	}
 }
+
+func TestRunRejectsExplicitBlankFlags(t *testing.T) {
+	cases := []struct {
+		name string
+		flag string
+		val  string
+	}{
+		{name: "blank output", flag: "-output", val: ""},
+		{name: "whitespace output", flag: "-output", val: "   "},
+		{name: "blank filename", flag: "-filename", val: ""},
+		{name: "whitespace filename", flag: "-filename", val: "   "},
+		{name: "blank instances table", flag: "-instances-table", val: ""},
+		{name: "whitespace instances table", flag: "-instances-table", val: "  "},
+		{name: "blank assignments table", flag: "-assignments-table", val: ""},
+		{name: "whitespace assignments table", flag: "-assignments-table", val: "\t"},
+		{name: "blank checkpoints table", flag: "-checkpoints-table", val: ""},
+		{name: "whitespace checkpoints table", flag: "-checkpoints-table", val: " "},
+		{name: "blank leader leases table", flag: "-leader-leases-table", val: ""},
+		{name: "whitespace leader leases table", flag: "-leader-leases-table", val: "\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			args := []string{"-output", outputDir}
+			if tc.flag == "-output" {
+				args = []string{tc.flag, tc.val}
+			} else {
+				args = append(args, tc.flag, tc.val)
+			}
+
+			var stdout bytes.Buffer
+			var stderr bytes.Buffer
+			exitCode := run(args, &stdout, &stderr)
+			if exitCode != 1 {
+				t.Fatalf("run(%v) exit code = %d, want 1; stdout=%q stderr=%q", args, exitCode, stdout.String(), stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "Error generating migration:") {
+				t.Fatalf("stderr = %q, want generation error", stderr.String())
+			}
+			entries, err := os.ReadDir(outputDir)
+			if err != nil {
+				t.Fatalf("ReadDir failed: %v", err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("expected no files created, got %d", len(entries))
+			}
+		})
+	}
+}

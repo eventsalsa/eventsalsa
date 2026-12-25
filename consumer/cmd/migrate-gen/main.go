@@ -51,7 +51,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	config.CheckpointsTable = *checkpointsTable
 	config.LeaderLeasesTable = *leaderLeasesTable
 
-	if *outputFilename != "" {
+	filenameSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "filename" {
+			filenameSet = true
+		}
+	})
+	if filenameSet {
 		config.OutputFilename = *outputFilename
 	}
 

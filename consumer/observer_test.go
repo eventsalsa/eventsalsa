@@ -177,23 +177,53 @@ func TestEmbeddedNoopObserver(t *testing.T) {
 }
 
 func TestMultiObserver_Construction(t *testing.T) {
-	t.Run("empty returns NoopObserver", func(t *testing.T) {
-		mo := MultiObserver()
-		if _, ok := mo.(NoopObserver); !ok {
-			t.Fatalf("MultiObserver() = %T, want NoopObserver", mo)
+	t.Run("empty returns ErrEmptyObservers", func(t *testing.T) {
+		if _, err := MultiObserver(); !errors.Is(err, ErrEmptyObservers) {
+			t.Fatalf("MultiObserver() error = %v, want ErrEmptyObservers", err)
 		}
 	})
 
-	t.Run("all nils returns NoopObserver", func(t *testing.T) {
-		mo := MultiObserver(nil, nil, nil)
-		if _, ok := mo.(NoopObserver); !ok {
-			t.Fatalf("MultiObserver(nils) = %T, want NoopObserver", mo)
+	t.Run("untyped nil returns ErrNilObserver", func(t *testing.T) {
+		if _, err := MultiObserver(nil); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(nil) error = %v, want ErrNilObserver", err)
 		}
-	})
-
-	t.Run("single non-nil unwrapped", func(t *testing.T) {
 		rec := &recordingObserver{}
-		mo := MultiObserver(nil, rec, nil)
+		if _, err := MultiObserver(rec, nil); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(rec, nil) error = %v, want ErrNilObserver", err)
+		}
+	})
+
+	t.Run("typed nil returns ErrNilObserver", func(t *testing.T) {
+		var typedNil *recordingObserver
+		if _, err := MultiObserver(typedNil); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(typedNil) error = %v, want ErrNilObserver", err)
+		}
+	})
+
+	t.Run("empty or nil nested multiObserver rejected", func(t *testing.T) {
+		if _, err := MultiObserver(multiObserver{}); !errors.Is(err, ErrEmptyObservers) {
+			t.Fatalf("MultiObserver(empty multiObserver) error = %v, want ErrEmptyObservers", err)
+		}
+		var nilMulti multiObserver
+		if _, err := MultiObserver(nilMulti); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(nil multiObserver) error = %v, want ErrNilObserver", err)
+		}
+		rec := &recordingObserver{}
+		if _, err := MultiObserver(multiObserver{rec, nil}); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(multiObserver with nil) error = %v, want ErrNilObserver", err)
+		}
+		var typedNil *recordingObserver
+		if _, err := MultiObserver(multiObserver{rec, typedNil}); !errors.Is(err, ErrNilObserver) {
+			t.Fatalf("MultiObserver(multiObserver with typed nil) error = %v, want ErrNilObserver", err)
+		}
+	})
+
+	t.Run("single observer unwrapped", func(t *testing.T) {
+		rec := &recordingObserver{}
+		mo, err := MultiObserver(rec)
+		if err != nil {
+			t.Fatalf("MultiObserver(rec) error = %v, want nil", err)
+		}
 		if mo != rec {
 			t.Fatalf("MultiObserver(rec) = %v, want %v", mo, rec)
 		}
@@ -202,7 +232,10 @@ func TestMultiObserver_Construction(t *testing.T) {
 	t.Run("multiple observers preserved", func(t *testing.T) {
 		rec1 := &recordingObserver{}
 		rec2 := &recordingObserver{}
-		mo := MultiObserver(rec1, rec2)
+		mo, err := MultiObserver(rec1, rec2)
+		if err != nil {
+			t.Fatalf("MultiObserver(rec1, rec2) error = %v, want nil", err)
+		}
 
 		multi, ok := mo.(multiObserver)
 		if !ok {
@@ -222,9 +255,18 @@ func TestMultiObserver_Construction(t *testing.T) {
 		rec3 := &recordingObserver{}
 		rec4 := &recordingObserver{}
 
-		nested1 := MultiObserver(rec1, rec2)
-		nested2 := MultiObserver(rec3, rec4)
-		combined := MultiObserver(nil, nested1, nil, nested2, nil)
+		nested1, err := MultiObserver(rec1, rec2)
+		if err != nil {
+			t.Fatalf("MultiObserver(rec1, rec2) error = %v", err)
+		}
+		nested2, err := MultiObserver(rec3, rec4)
+		if err != nil {
+			t.Fatalf("MultiObserver(rec3, rec4) error = %v", err)
+		}
+		combined, err := MultiObserver(nested1, nested2)
+		if err != nil {
+			t.Fatalf("MultiObserver(nested1, nested2) error = %v", err)
+		}
 
 		multi, ok := combined.(multiObserver)
 		if !ok {
@@ -243,7 +285,10 @@ func TestMultiObserver_Fanout(t *testing.T) {
 	ctx := context.Background()
 	rec1 := &recordingObserver{}
 	rec2 := &recordingObserver{}
-	mo := MultiObserver(rec1, rec2)
+	mo, err := MultiObserver(rec1, rec2)
+	if err != nil {
+		t.Fatalf("MultiObserver(rec1, rec2) error = %v", err)
+	}
 
 	instanceID := uuid.New()
 

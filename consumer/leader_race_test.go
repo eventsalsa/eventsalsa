@@ -37,6 +37,7 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 			name: "lease strategy rejects rebalance equal to heartbeat timeout",
 			config: withConfig(func(c *Config) {
 				c.LeaderStrategy = LeaderStrategyLease
+				c.HeartbeatInterval = time.Second
 				c.RebalanceInterval = 5 * time.Second
 				c.HeartbeatTimeout = 5 * time.Second
 			}),
@@ -46,6 +47,7 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 			name: "lease strategy rejects rebalance greater than heartbeat timeout",
 			config: withConfig(func(c *Config) {
 				c.LeaderStrategy = LeaderStrategyLease
+				c.HeartbeatInterval = time.Second
 				c.RebalanceInterval = 10 * time.Second
 				c.HeartbeatTimeout = 5 * time.Second
 			}),
@@ -55,6 +57,7 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 			name: "lease strategy accepts rebalance strictly less than heartbeat timeout",
 			config: withConfig(func(c *Config) {
 				c.LeaderStrategy = LeaderStrategyLease
+				c.HeartbeatInterval = time.Second
 				c.RebalanceInterval = 4 * time.Second
 				c.HeartbeatTimeout = 5 * time.Second
 			}),
@@ -72,6 +75,7 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 			name: "advisory strategy allows rebalance greater than heartbeat timeout",
 			config: withConfig(func(c *Config) {
 				c.LeaderStrategy = LeaderStrategyAdvisory
+				c.HeartbeatInterval = 100 * time.Millisecond
 				c.RebalanceInterval = time.Hour
 				c.HeartbeatTimeout = 500 * time.Millisecond
 			}),

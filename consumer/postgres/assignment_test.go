@@ -16,6 +16,7 @@ import (
 type stubAssignmentTx struct {
 	pgx.Tx
 	execHandlers []string
+	execTag      pgconn.CommandTag
 	queryRowSQL  string
 	queryRowArgs []any
 	queryRowErr  error
@@ -28,7 +29,20 @@ func (t *stubAssignmentTx) Exec(_ context.Context, _ string, arguments ...any) (
 			t.execHandlers = append(t.execHandlers, handlerName)
 		}
 	}
+	if t.execTag.String() != "" {
+		return t.execTag, nil
+	}
 	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+type stubLeaseDB struct {
+	DB
+	tag pgconn.CommandTag
+	err error
+}
+
+func (d *stubLeaseDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	return d.tag, d.err
 }
 
 func (t *stubAssignmentTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
@@ -77,6 +91,34 @@ func TestSetAssignments_UpdatesInSortedHandlerOrder(t *testing.T) {
 			t.Fatalf("update order = %v, want %v", tx.execHandlers, want)
 		}
 	}
+}
+
+func TestSetAssignments_MissingHandlerReturnsNotFound(t *testing.T) {
+	tx := &stubAssignmentTx{execTag: pgconn.NewCommandTag("UPDATE 0")}
+	err := SetAssignments(context.Background(), tx, DefaultAssignmentsTable, map[string]uuid.UUID{
+		"missing": uuid.MustParse("00000000-0000-0000-0000-000000000001"),
+	})
+	if !errors.Is(err, ErrHandlerAssignmentNotFound) {
+		t.Fatalf("SetAssignments() error = %v, want ErrHandlerAssignmentNotFound", err)
+	}
+}
+
+func TestReleaseLease_ChecksRowsAffected(t *testing.T) {
+	id := uuid.MustParse("00000000-0000-0000-0000-00000000000a")
+
+	t.Run("returns ErrLeaseNotHeld when no row updated", func(t *testing.T) {
+		db := &stubLeaseDB{tag: pgconn.NewCommandTag("UPDATE 0")}
+		if err := ReleaseLease(context.Background(), db, DefaultLeaderLeasesTable, id); !errors.Is(err, ErrLeaseNotHeld) {
+			t.Fatalf("ReleaseLease() error = %v, want ErrLeaseNotHeld", err)
+		}
+	})
+
+	t.Run("succeeds when lease row updated", func(t *testing.T) {
+		db := &stubLeaseDB{tag: pgconn.NewCommandTag("UPDATE 1")}
+		if err := ReleaseLease(context.Background(), db, DefaultLeaderLeasesTable, id); err != nil {
+			t.Fatalf("ReleaseLease() error = %v, want nil", err)
+		}
+	})
 }
 
 func TestAssertLeaseHeld(t *testing.T) {

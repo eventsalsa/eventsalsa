@@ -680,7 +680,7 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 		}
 	})
 
-	t.Run("sticky first error preserved and surfaced on New", func(t *testing.T) {
+	t.Run("all registration errors accumulated and surfaced on New", func(t *testing.T) {
 		reg := NewRegistry()
 		if err := reg.Add(&stubReactor{name: "first-bad"}, WithStartFromCursor(store.Cursor{})); !errors.Is(err, ErrInvalidStartCursor) {
 			t.Fatalf("first Add() = %v, want ErrInvalidStartCursor", err)
@@ -692,12 +692,28 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 			t.Fatalf("third Add() = %v, want ErrConflictingStartPosition", err)
 		}
 
-		if !errors.Is(reg.validate(), ErrInvalidStartCursor) {
-			t.Fatalf("validate() = %v, want first ErrInvalidStartCursor", reg.validate())
+		valErr := reg.validate()
+		if !errors.Is(valErr, ErrInvalidStartCursor) || !errors.Is(valErr, ErrConflictingStartPosition) {
+			t.Fatalf("validate() = %v, want both ErrInvalidStartCursor and ErrConflictingStartPosition", valErr)
 		}
 
-		if _, err := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg); !errors.Is(err, ErrInvalidStartCursor) {
-			t.Fatalf("New() error = %v, want ErrInvalidStartCursor", err)
+		_, newErr := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg)
+		if !errors.Is(newErr, ErrInvalidStartCursor) || !errors.Is(newErr, ErrConflictingStartPosition) {
+			t.Fatalf("New() error = %v, want both ErrInvalidStartCursor and ErrConflictingStartPosition", newErr)
+		}
+
+		if err := reg.record(nil); err != nil {
+			t.Fatalf("record(nil) = %v, want nil", err)
+		}
+		var cfg registrationConfig
+		cfg.recordErr(nil)
+		if cfg.err != nil {
+			t.Fatalf("recordErr(nil) set err = %v, want nil", cfg.err)
+		}
+		cfg.recordErr(ErrInvalidFailurePolicy)
+		cfg.recordErr(ErrInvalidFilter)
+		if !errors.Is(cfg.err, ErrInvalidFailurePolicy) || !errors.Is(cfg.err, ErrInvalidFilter) {
+			t.Fatalf("cfg.err = %v, want both ErrInvalidFailurePolicy and ErrInvalidFilter", cfg.err)
 		}
 	})
 }

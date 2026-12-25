@@ -62,6 +62,32 @@ When `BeginTx` returns `context.Canceled` or `context.DeadlineExceeded` while th
 
 The `Observer` interface adds `OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats)` (implemented as a no-op on `NoopObserver`). Update custom `Observer` implementations that do not embed `NoopObserver`. When an assigned handler is absent from the local registry, the daemon continues skipping it, emits a structured warning log (`severity="warn"`), and invokes `OnUnregisteredHandlerAssigned`.
 
+### 11. Strict migration generator config and `cmd/migrate-gen` flags
+
+- `migrations.GeneratePostgres` now rejects a `nil` `*migrations.Config`, blank/whitespace `OutputFolder`, invalid `OutputFilename` (blank, `.`, `..`, or trailing path separator), and blank/whitespace table names before creating the output directory.
+- `cmd/migrate-gen` tracks whether `-filename` was explicitly passed and rejects explicit blank values for `-output`, `-filename`, `-instances-table`, `-assignments-table`, `-checkpoints-table`, and `-leader-leases-table` (omitting `-filename` keeps the timestamped default).
+
+### 12. Missing row errors in `consumer/postgres`
+
+- `postgres.SetAssignments` now checks `RowsAffected()` and returns an error wrapping `postgres.ErrHandlerAssignmentNotFound` when a handler row does not exist.
+- `postgres.ReleaseLease` now checks `RowsAffected()` and returns an error wrapping `postgres.ErrLeaseNotHeld` when the instance does not hold the leader lease.
+
+### 13. `MultiObserver` returns `(Observer, error)`
+
+`consumer.MultiObserver(observers ...Observer)` now returns `(Observer, error)` instead of silently skipping `nil` entries or synthesizing `NoopObserver`. It returns `consumer.ErrEmptyObservers` when called with no observers or given an empty nested `multiObserver`, and `consumer.ErrNilObserver` when given an untyped `nil`, typed-nil, or nested `nil` observer. Update all callers to handle the returned error.
+
+### 14. Unclamped head cursor on regression in `BatchStats`
+
+`BatchStats.HeadTransactionID` and `BatchStats.HeadPosition` now preserve the observed settled head cursor verbatim even when it falls behind the handler checkpoint (`Lag` remains `0`). The daemon logs an error anomaly whenever `headCursor.Before(lastCursor)` is observed in `processBatch`.
+
+### 15. `Registry` accumulates all registration errors
+
+`Registry` and registration option builders now accumulate every validation/registration error via `errors.Join` instead of retaining only the first error. Callers checking `errors.Is` on `New` errors continue to match individual sentinels and now observe all recorded failures.
+
+### 16. `HeartbeatInterval` must be strictly less than `HeartbeatTimeout`
+
+`consumer.New` and `Daemon.validate()` now return an error wrapping `consumer.ErrInvalidConfig` when `HeartbeatInterval >= HeartbeatTimeout` under all leader strategies. Update configurations (and test fixtures) to set `HeartbeatInterval < HeartbeatTimeout`.
+
 ---
 
 ## Upgrading to `v0.8.0` (from `eventsalsa.dev/projector` `v0.7.0` or `github.com/eventsalsa/projector`)

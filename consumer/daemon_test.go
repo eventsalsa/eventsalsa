@@ -3009,6 +3009,7 @@ func TestDaemon_WaitReady(t *testing.T) {
 			reg,
 			WithLogger(store.NoOpLogger{}),
 			WithHeartbeatInterval(time.Hour),
+			WithHeartbeatTimeout(2*time.Hour),
 			WithRebalanceInterval(time.Hour),
 			WithDispatcherInterval(time.Hour),
 		)
@@ -3420,4 +3421,78 @@ func TestInvalidPartialApplyStateFailsLoudly(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProcessBatch_HeadRegressionLogsErrorAndPreservesHead(t *testing.T) {
+	ev := store.PersistedEvent{
+		TransactionID:  10,
+		GlobalPosition: 7,
+		StreamType:     "order",
+		StreamID:       "order-1",
+		StreamVersion:  1,
+	}
+
+	t.Run("processBatch logs error and emits unclamped head when checkpoint advances past head", func(t *testing.T) {
+		instanceID := uuid.New()
+		logger := &recordingInitLogger{}
+		obs := &recordingObserver{}
+		movedCheckpoint := store.Cursor{TransactionID: 12, GlobalPosition: 20}
+		state := &stubDBState{
+			ownerID:    instanceID.String(),
+			ownerValid: true,
+			checkpoint: movedCheckpoint,
+		}
+		storeStub := &stubConsumerStore{
+			events: []store.PersistedEvent{ev},
+			head:   store.Cursor{TransactionID: 10, GlobalPosition: 7},
+		}
+		d := &Daemon{
+			id:     instanceID,
+			db:     openStubDB(t, state),
+			store:  storeStub,
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Logger = logger; c.Observer = obs }),
+		}
+
+		res, err := d.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "orders"}), store.Cursor{})
+		if err != nil {
+			t.Fatalf("processBatch() error = %v", err)
+		}
+		if res.checkpoint != movedCheckpoint {
+			t.Fatalf("result.checkpoint = %+v, want %+v", res.checkpoint, movedCheckpoint)
+		}
+
+		batches := obs.Batches()
+		if len(batches) != 1 {
+			t.Fatalf("observer batches = %d, want 1", len(batches))
+		}
+		if batches[0].HeadTransactionID != 10 || batches[0].HeadPosition != 7 {
+			t.Fatalf("Head = (%d, %d), want unclamped (10, 7)",
+				batches[0].HeadTransactionID, batches[0].HeadPosition)
+		}
+		if batches[0].LastTransactionID != movedCheckpoint.TransactionID || batches[0].LastPosition != movedCheckpoint.GlobalPosition {
+			t.Fatalf("Last = (%d, %d), want (%d, %d)",
+				batches[0].LastTransactionID, batches[0].LastPosition,
+				movedCheckpoint.TransactionID, movedCheckpoint.GlobalPosition)
+		}
+		if batches[0].Lag != 0 {
+			t.Fatalf("Lag = %d, want 0", batches[0].Lag)
+		}
+		if len(logger.messages) != 1 || !strings.Contains(logger.messages[0], "regressed") {
+			t.Fatalf("logger error messages = %v, want single head regression error", logger.messages)
+		}
+	})
+
+	t.Run("logHeadRegression skips equal or ahead head", func(t *testing.T) {
+		logger := &recordingInitLogger{}
+		d := &Daemon{
+			id:     uuid.New(),
+			config: testDaemonConfig(func(c *Config) { c.Logger = logger }),
+		}
+		cur := store.Cursor{TransactionID: 10, GlobalPosition: 7}
+		d.logHeadRegression(context.Background(), "orders", cur, cur)
+		d.logHeadRegression(context.Background(), "orders", cur, store.Cursor{TransactionID: 11, GlobalPosition: 1})
+		if len(logger.messages) != 0 {
+			t.Fatalf("logger error messages = %v, want empty", logger.messages)
+		}
+	})
 }

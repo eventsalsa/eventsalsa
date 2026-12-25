@@ -325,8 +325,10 @@ func TestApplyOptionsRejectsInvalidValues(t *testing.T) {
 		{name: "notify whitespace conn str", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("  "), WithNotifyChannel("ch")}, wantErr: ErrMissingNotifyConnectionString},
 		{name: "notify without channel", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("postgres://localhost/db")}, wantErr: ErrMissingNotifyChannel},
 		{name: "notify whitespace channel", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("postgres://localhost/db"), WithNotifyChannel("  ")}, wantErr: ErrMissingNotifyChannel},
-		{name: "lease rebalance equal heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithRebalanceInterval(5 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
-		{name: "lease rebalance greater than heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithRebalanceInterval(6 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
+		{name: "heartbeat interval equal heartbeat timeout", opts: []Option{WithHeartbeatInterval(5 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidConfig},
+		{name: "heartbeat interval greater than heartbeat timeout", opts: []Option{WithHeartbeatInterval(6 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidConfig},
+		{name: "lease rebalance equal heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithHeartbeatInterval(time.Second), WithRebalanceInterval(5 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
+		{name: "lease rebalance greater than heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithHeartbeatInterval(time.Second), WithRebalanceInterval(6 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
 	}
 
 	for _, tc := range tests {
