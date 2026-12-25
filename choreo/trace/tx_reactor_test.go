@@ -642,4 +642,103 @@ func TestForMessageMetadata(t *testing.T) {
 			t.Fatalf("after succeeded attempt 2, got ok=%v state=%+v, want %q", ok, stAfterOK, succeededStepID)
 		}
 	})
+
+	t.Run("fallback keeps incoming trace and step consistent without mixing existing context", func(t *testing.T) {
+		t.Parallel()
+
+		existingCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "tA",
+			CurrentStepID: "stepA",
+			FlowKey:       "flowA",
+		})
+		flowOnlyCtx := choreo.WithFlowKey(context.Background(), "flowA")
+		emptyRec := choreo.NewRecorder()
+
+		cases := []struct {
+			name string
+			ctx  context.Context
+			rec  *choreo.Recorder
+			meta map[string]string
+			want choreo.TraceState
+		}{
+			{
+				name: "nil recorder switches trace, step, and clears flowKey",
+				ctx:  existingCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaTraceID: "tB",
+					messaging.MetaEventID: "evB",
+				},
+				want: choreo.TraceState{TraceID: "tB", CurrentStepID: "evB"},
+			},
+			{
+				name: "cache miss switches trace, causation step, and clears flowKey",
+				ctx:  existingCtx,
+				rec:  emptyRec,
+				meta: map[string]string{
+					messaging.MetaTraceID:     "tB",
+					messaging.MetaCausationID: "cmdB",
+				},
+				want: choreo.TraceState{TraceID: "tB", CurrentStepID: "cmdB"},
+			},
+			{
+				name: "different trace without step headers clears existing step and flowKey",
+				ctx:  existingCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaTraceID: "tB",
+				},
+				want: choreo.TraceState{TraceID: "tB"},
+			},
+			{
+				name: "same trace prefers incoming event step and preserves flowKey",
+				ctx:  existingCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaTraceID: "tA",
+					messaging.MetaEventID: "evA2",
+				},
+				want: choreo.TraceState{TraceID: "tA", CurrentStepID: "evA2", FlowKey: "flowA"},
+			},
+			{
+				name: "same trace without step headers preserves existing step and flowKey",
+				ctx:  existingCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaTraceID: "tA",
+				},
+				want: choreo.TraceState{TraceID: "tA", CurrentStepID: "stepA", FlowKey: "flowA"},
+			},
+			{
+				name: "missing trace header prefers incoming step and keeps existing trace and flowKey",
+				ctx:  existingCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaEventID: "evA2",
+				},
+				want: choreo.TraceState{TraceID: "tA", CurrentStepID: "evA2", FlowKey: "flowA"},
+			},
+			{
+				name: "flow-only context preserves flowKey when adopting incoming trace and step",
+				ctx:  flowOnlyCtx,
+				rec:  nil,
+				meta: map[string]string{
+					messaging.MetaTraceID: "tB",
+					messaging.MetaEventID: "evB",
+				},
+				want: choreo.TraceState{TraceID: "tB", CurrentStepID: "evB", FlowKey: "flowA"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				got, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(tc.ctx, tc.rec, tc.meta))
+				if !ok || got != tc.want {
+					t.Fatalf("ForMessageMetadata = (%+v, %v), want (%+v, true)", got, ok, tc.want)
+				}
+			})
+		}
+	})
 }

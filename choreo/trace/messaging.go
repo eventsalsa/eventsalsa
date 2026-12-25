@@ -70,8 +70,14 @@ func ForMessageMetadata(ctx context.Context, rec *choreo.Recorder, meta map[stri
 	}
 
 	existing, hasExisting := choreo.TraceStateFromContext(ctx)
+	if traceID != "" && existing.TraceID != "" && traceID != existing.TraceID {
+		return choreo.WithTraceState(ctx, choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: parentID,
+		})
+	}
 	nextTraceID := firstNonEmpty(traceID, existing.TraceID)
-	nextStepID := firstNonEmpty(existing.CurrentStepID, parentID)
+	nextStepID := firstNonEmpty(parentID, existing.CurrentStepID)
 	if !hasExisting && nextTraceID == "" && nextStepID == "" {
 		return ctx
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -1308,4 +1309,159 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 			t.Fatalf("expected %d nodes after concurrent buffer and commit, got %d", writers*2, got)
 		}
 	})
+}
+
+func TestWrapInlineProjection_FallbackParentID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("attaches to CausationID when EventID is absent from recorder", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		cmdID := "cmd-parent-inline"
+		rec.BoundedContext("ordering").RecordStep(choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID: "tr-inline-fallback",
+			FlowKey: "inline-fallback",
+		}), &choreo.Step{
+			StepID: cmdID,
+			Kind:   choreo.KindCommand,
+			Name:   "PlaceOrder",
+		})
+
+		ev := store.PersistedEvent{
+			EventID:     uuid.New(),
+			StreamType:  "Order",
+			StreamID:    "ord-fb-1",
+			EventType:   "OrderPlaced",
+			TraceID:     store.NullString{String: "tr-inline-fallback", Valid: true},
+			CausationID: store.NullString{String: cmdID, Valid: true},
+		}
+
+		p := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		if err := p.Handle(context.Background(), nil, ev); err != nil {
+			t.Fatalf("WrapInlineProjection.Handle: %v", err)
+		}
+
+		bp := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		if err := bp.Handle(context.Background(), nil, []store.PersistedEvent{ev}); err != nil {
+			t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
+		}
+
+		rawByName := make(map[string]choreo.RawNode)
+		for _, n := range rec.RawNodes() {
+			rawByName[n.Name] = n
+		}
+		for _, name := range []string{"inline_single", "inline_batch"} {
+			raw := rawByName[name]
+			if raw.ParentID != ev.EventID.String() || raw.FallbackParentID != cmdID {
+				t.Fatalf("%s raw node ParentID=%q FallbackParentID=%q, want ParentID=%q FallbackParentID=%q",
+					name, raw.ParentID, raw.FallbackParentID, ev.EventID.String(), cmdID)
+			}
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		byName := make(map[string]choreo.Node, len(snap.Nodes))
+		for _, n := range snap.Nodes {
+			byName[n.Name] = n
+		}
+		cmdNode := byName["PlaceOrder"]
+		for _, name := range []string{"inline_single", "inline_batch"} {
+			got := byName[name]
+			if got.ParentID != cmdNode.ID {
+				t.Fatalf("%s compiled ParentID=%q, want command node %q", name, got.ParentID, cmdNode.ID)
+			}
+		}
+	})
+
+	t.Run("prefers EventID over CausationID when EventID is recorded", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		cmdID := "cmd-parent-present"
+		evID := uuid.New()
+		baseCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID: "tr-inline-present",
+			FlowKey: "inline-present",
+		})
+		cmdCtx, _ := rec.BoundedContext("ordering").RecordStepCtx(baseCtx, &choreo.Step{
+			StepID: cmdID,
+			Kind:   choreo.KindCommand,
+			Name:   "PlaceOrder",
+		})
+		rec.BoundedContext("ordering").RecordStep(cmdCtx, &choreo.Step{
+			StepID: evID.String(),
+			Kind:   choreo.KindEvent,
+			Name:   "OrderPlaced",
+		})
+
+		ev := store.PersistedEvent{
+			EventID:     evID,
+			StreamType:  "Order",
+			StreamID:    "ord-fb-2",
+			EventType:   "OrderPlaced",
+			TraceID:     store.NullString{String: "tr-inline-present", Valid: true},
+			CausationID: store.NullString{String: cmdID, Valid: true},
+		}
+
+		p := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		if err := p.Handle(context.Background(), nil, ev); err != nil {
+			t.Fatalf("WrapInlineProjection.Handle: %v", err)
+		}
+
+		bp := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		if err := bp.Handle(context.Background(), nil, []store.PersistedEvent{ev}); err != nil {
+			t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		byName := make(map[string]choreo.Node, len(snap.Nodes))
+		for _, n := range snap.Nodes {
+			byName[n.Name] = n
+		}
+		evNode := byName["OrderPlaced"]
+		for _, name := range []string{"inline_single", "inline_batch"} {
+			got := byName[name]
+			if got.ParentID != evNode.ID {
+				t.Fatalf("%s compiled ParentID=%q, want event node %q", name, got.ParentID, evNode.ID)
+			}
+		}
+	})
+}
+
+func TestTxBuffer_UsesRecorderClock(t *testing.T) {
+	t.Parallel()
+
+	base := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
+	var ticks int
+	rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time {
+		ticks++
+		return base.Add(time.Duration(ticks) * time.Second)
+	}))
+	buf := trace.NewTxBuffer(rec, "ordering")
+
+	evtCtx := buf.RecordEventEmission(context.Background(), "OrderPlaced", nil, trace.WithEventStepID("evt-clock-1"))
+	buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{
+		Name:      "orders_view",
+		ReadModel: "ordering.orders",
+	})
+	buf.Commit()
+
+	raw := rec.RawNodes()
+	if len(raw) != 2 {
+		t.Fatalf("got %d raw nodes, want 2: %+v", len(raw), raw)
+	}
+	wantEvtTS := base.Add(1 * time.Second).Format(time.RFC3339Nano)
+	wantProjTS := base.Add(2 * time.Second).Format(time.RFC3339Nano)
+	if raw[0].Timestamp != wantEvtTS {
+		t.Fatalf("event Timestamp = %q, want %q", raw[0].Timestamp, wantEvtTS)
+	}
+	if raw[1].Timestamp != wantProjTS {
+		t.Fatalf("projection Timestamp = %q, want %q", raw[1].Timestamp, wantProjTS)
+	}
 }
