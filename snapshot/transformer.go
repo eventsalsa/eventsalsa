@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -82,7 +83,11 @@ func (g *gzipTransformer) Restore(_ context.Context, _ pgx.Tx, _ PayloadMeta, pa
 	if limit <= 0 {
 		limit = defaultMaxGzipDecompressedBytes
 	}
-	decompressed, readErr := io.ReadAll(io.LimitReader(r, limit+1))
+	readLimit := limit
+	if limit < math.MaxInt64 {
+		readLimit = limit + 1
+	}
+	decompressed, readErr := io.ReadAll(io.LimitReader(r, readLimit))
 	closeErr := r.Close()
 	if readErr != nil {
 		return nil, fmt.Errorf("gzip read failed: %w", readErr)

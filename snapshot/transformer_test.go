@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -125,6 +126,35 @@ func TestGzipTransformer(t *testing.T) {
 	t.Run("restore accepts payload equal to configured max decompressed size", func(t *testing.T) {
 		gt := snapshot.GzipWithMaxBytes(gzip.DefaultCompression, 16)
 		original := []byte("0123456789abcdef")
+		compressed, err := gt.Transform(ctx, nil, meta, original)
+		if err != nil {
+			t.Fatalf("Transform failed: %v", err)
+		}
+		restored, err := gt.Restore(ctx, nil, meta, compressed)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		if !bytes.Equal(restored, original) {
+			t.Errorf("restored payload mismatch: got %q, want %q", restored, original)
+		}
+	})
+
+	t.Run("restore rejects payload one byte over configured max decompressed size", func(t *testing.T) {
+		gt := snapshot.GzipWithMaxBytes(gzip.DefaultCompression, 16)
+		original := []byte("0123456789abcdefg")
+		compressed, err := gt.Transform(ctx, nil, meta, original)
+		if err != nil {
+			t.Fatalf("Transform failed: %v", err)
+		}
+		_, err = gt.Restore(ctx, nil, meta, compressed)
+		if err == nil || !strings.Contains(err.Error(), "exceeds limit of 16 bytes") {
+			t.Errorf("expected max size limit error, got: %v", err)
+		}
+	})
+
+	t.Run("restore round-trips with MaxInt64 maxBytes", func(t *testing.T) {
+		gt := snapshot.GzipWithMaxBytes(gzip.DefaultCompression, math.MaxInt64)
+		original := []byte(strings.Repeat("payload data with MaxInt64 limit ", 10))
 		compressed, err := gt.Transform(ctx, nil, meta, original)
 		if err != nil {
 			t.Fatalf("Transform failed: %v", err)
