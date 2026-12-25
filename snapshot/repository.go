@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -105,6 +107,7 @@ func NewRepository[T any](
 	if config.SchemaVersion <= 0 {
 		return nil, fmt.Errorf("schema version must be >= 1 (got %d); version 0 is reserved for uninitialized configuration", config.SchemaVersion)
 	}
+	config.Upcasters = maps.Clone(config.Upcasters)
 	for v, u := range config.Upcasters {
 		if v <= 0 {
 			return nil, fmt.Errorf("upcaster source schema version must be >= 1 (got %d)", v)
@@ -116,6 +119,7 @@ func NewRepository[T any](
 			return nil, fmt.Errorf("nil upcaster configured for schema version %d", v)
 		}
 	}
+	config.Transformers = slices.Clone(config.Transformers)
 	for i, t := range config.Transformers {
 		if t == nil {
 			return nil, fmt.Errorf("nil transformer configured at index %d", i)
