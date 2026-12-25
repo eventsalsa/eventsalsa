@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -161,7 +162,7 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 	var initialized bool
 	var version int64
 
-	if snap.StreamVersion > 0 {
+	if snap.StreamVersion != 0 {
 		state, ok, upcasted, snapErr := r.resolveSnapshot(ctx, tx, id, &snap)
 		if snapErr != nil {
 			return res, snapErr
@@ -230,32 +231,30 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 func (r *Repository[T]) resolveSnapshot(ctx context.Context, tx pgx.Tx, id string, snap *Snapshot) (state T, ok, upcasted bool, err error) {
 	var zero T
 
-	// 1. Inbound transport: restore raw bytes in reverse order (N-1 .. 0) to obtain plaintext at snap.SchemaVersion.
+	// 1. Metadata and upcaster chain: validate versions and upcaster completeness before restoring payload bytes.
+	valid, err := r.validateSnapshotMetadata(ctx, id, snap)
+	if err != nil || !valid {
+		return zero, false, false, err
+	}
+
+	// 2. Inbound transport: restore raw bytes in reverse order (N-1 .. 0) to obtain plaintext at snap.SchemaVersion.
 	rawPayload, restored, err := r.restorePayload(ctx, tx, id, snap)
 	if err != nil || !restored {
 		return zero, false, false, err
 	}
 
-	// 2. Upcasters: sequentially transform plaintext bytes from snap.SchemaVersion to current SchemaVersion.
-	var payload []byte
-	switch {
-	case snap.SchemaVersion == r.config.SchemaVersion:
-		payload = rawPayload
-	case snap.SchemaVersion < r.config.SchemaVersion:
+	// 3. Upcasters: sequentially transform plaintext bytes from snap.SchemaVersion to current SchemaVersion.
+	payload := rawPayload
+	if snap.SchemaVersion < r.config.SchemaVersion {
 		var chainOK bool
 		payload, chainOK, err = r.upcastPayload(ctx, id, snap, rawPayload)
 		if err != nil || !chainOK {
 			return zero, false, false, err
 		}
 		upcasted = true
-	default:
-		if r.config.OnSnapshotRejected != nil {
-			r.config.OnSnapshotRejected(ctx, id, "snapshot schema version is newer than configured repository schema version", nil)
-		}
-		return zero, false, false, nil
 	}
 
-	// 3. Codec: decode plaintext bytes at current SchemaVersion into domain state.
+	// 4. Codec: decode plaintext bytes at current SchemaVersion into domain state.
 	decodeMeta := PayloadMeta{
 		StreamType:    r.config.StreamType,
 		StreamID:      id,
@@ -268,6 +267,78 @@ func (r *Repository[T]) resolveSnapshot(ctx context.Context, tx pgx.Tx, id strin
 	}
 
 	return state, true, upcasted, nil
+}
+
+// validateSnapshotMetadata checks snapshot stream/schema version bounds and upcaster chain
+// completeness before payload restoration runs. Returning (true, nil) guarantees
+// 1 <= snap.StreamVersion < math.MaxInt64 and 1 <= snap.SchemaVersion <= r.config.SchemaVersion.
+func (r *Repository[T]) validateSnapshotMetadata(ctx context.Context, id string, snap *Snapshot) (bool, error) {
+	if snap.StreamVersion <= 0 || snap.StreamVersion == math.MaxInt64 {
+		reason := fmt.Sprintf("invalid snapshot stream version %d", snap.StreamVersion)
+		if snap.StreamVersion == math.MaxInt64 {
+			reason = fmt.Sprintf("snapshot stream version %d exceeds maximum supported version", snap.StreamVersion)
+		}
+		r.logAndRejectSnapshot(ctx, id, snap, reason)
+		return false, nil
+	}
+
+	switch {
+	case snap.SchemaVersion <= 0:
+		r.logAndRejectSnapshot(ctx, id, snap, fmt.Sprintf("invalid snapshot schema version %d", snap.SchemaVersion))
+		return false, nil
+	case snap.SchemaVersion > r.config.SchemaVersion:
+		if r.config.OnSnapshotRejected != nil {
+			r.config.OnSnapshotRejected(ctx, id, "snapshot schema version is newer than configured repository schema version", nil)
+		}
+		return false, nil
+	default:
+		return r.validateUpcasterChain(ctx, id, snap)
+	}
+}
+
+func (r *Repository[T]) logAndRejectSnapshot(ctx context.Context, id string, snap *Snapshot, reason string) {
+	if r.config.Logger != nil {
+		r.config.Logger.Error(ctx, reason+"; falling back to full stream replay",
+			"stream_type", r.config.StreamType,
+			"stream_id", id,
+			"stream_version", snap.StreamVersion,
+			"schema_version", snap.SchemaVersion,
+		)
+	}
+	if r.config.OnSnapshotRejected != nil {
+		r.config.OnSnapshotRejected(ctx, id, reason, nil)
+	}
+}
+
+func (r *Repository[T]) validateUpcasterChain(ctx context.Context, id string, snap *Snapshot) (bool, error) {
+	for ver := snap.SchemaVersion; ver < r.config.SchemaVersion; ver++ {
+		if _, ok := r.config.Upcasters[ver]; ok {
+			continue
+		}
+		if err := r.handleMissingUpcaster(ctx, id, ver); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+func (r *Repository[T]) handleMissingUpcaster(ctx context.Context, id string, currentVer int) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if r.config.Logger != nil {
+		r.config.Logger.Debug(ctx, "no upcaster found in chain; falling back to full stream replay",
+			"stream_type", r.config.StreamType,
+			"stream_id", id,
+			"current_schema_version", currentVer,
+			"target_schema_version", r.config.SchemaVersion,
+		)
+	}
+	if r.config.OnSnapshotRejected != nil {
+		r.config.OnSnapshotRejected(ctx, id, fmt.Sprintf("no upcaster found for schema version %d in chain", currentVer), nil)
+	}
+	return nil
 }
 
 func (r *Repository[T]) restorePayload(ctx context.Context, tx pgx.Tx, id string, snap *Snapshot) (payload []byte, ok bool, err error) {
@@ -301,19 +372,8 @@ func (r *Repository[T]) upcastPayload(ctx context.Context, id string, snap *Snap
 	for currentVer < r.config.SchemaVersion {
 		upcaster, ok := r.config.Upcasters[currentVer]
 		if !ok {
-			if ctx != nil && ctx.Err() != nil {
-				return nil, false, ctx.Err()
-			}
-			if r.config.Logger != nil {
-				r.config.Logger.Debug(ctx, "no upcaster found in chain; falling back to full stream replay",
-					"stream_type", r.config.StreamType,
-					"stream_id", id,
-					"current_schema_version", currentVer,
-					"target_schema_version", r.config.SchemaVersion,
-				)
-			}
-			if r.config.OnSnapshotRejected != nil {
-				r.config.OnSnapshotRejected(ctx, id, fmt.Sprintf("no upcaster found for schema version %d in chain", currentVer), nil)
+			if err := r.handleMissingUpcaster(ctx, id, currentVer); err != nil {
+				return nil, false, err
 			}
 			return nil, false, nil
 		}
