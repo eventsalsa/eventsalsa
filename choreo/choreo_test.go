@@ -489,3 +489,109 @@ func TestCanonicalize_ExternalSystemsOutboundAndWebhookRoots(t *testing.T) {
 		t.Fatalf("EffectiveExternals() = %v, want [Adyen Stripe]", eff)
 	}
 }
+
+func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
+	t.Parallel()
+
+	t.Run("records rejected outcome and panic message before re-panicking", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("payments")
+		ctx := choreo.WithFlowKey(context.Background(), "charge-panic")
+
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			if err := bc.RunInStep(ctx, &choreo.Step{
+				StepID: "attempt-panic",
+				Kind:   choreo.KindCommand,
+				Name:   "ChargeCard",
+			}, func(_ context.Context) error {
+				panic("unexpected gateway panic")
+			}); err != nil {
+				t.Errorf("unexpected RunInStep error: %v", err)
+			}
+		}()
+
+		if recovered != "unexpected gateway panic" {
+			t.Fatalf("recovered = %v, want %q", recovered, "unexpected gateway panic")
+		}
+
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("raw nodes = %d, want 1", len(raw))
+		}
+		if raw[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("raw outcome = %q, want %q", raw[0].Outcome, choreo.OutcomeRejected)
+		}
+		if raw[0].Error != "unexpected gateway panic" {
+			t.Fatalf("raw error = %q, want %q", raw[0].Error, "unexpected gateway panic")
+		}
+
+		// Explicit rejected retry with the same retry key remains the surviving attempt.
+		rec.AppendRaw(choreo.RawNode{
+			ID:      "attempt-rejected",
+			TraceID: raw[0].TraceID,
+			FlowKey: raw[0].FlowKey,
+			BC:      raw[0].BC,
+			Kind:    raw[0].Kind,
+			Name:    raw[0].Name,
+			Outcome: choreo.OutcomeRejected,
+			Error:   "card declined",
+		})
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		if len(snap.Nodes) != 1 {
+			t.Fatalf("canonical nodes = %d, want 1: %+v", len(snap.Nodes), snap.Nodes)
+		}
+		if snap.Nodes[0].Outcome != choreo.OutcomeRejected || snap.Nodes[0].Error != "card declined" {
+			t.Fatalf("surviving node = %+v, want rejected with %q", snap.Nodes[0], "card declined")
+		}
+		if len(snap.Flows) != 1 || snap.Flows[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("flows = %+v, want single rejected flow", snap.Flows)
+		}
+	})
+
+	t.Run("records rejected outcome on panic(nil) before re-panicking", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("payments")
+
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			if err := bc.RunInStep(context.Background(), &choreo.Step{
+				StepID: "attempt-nil-panic",
+				Kind:   choreo.KindCommand,
+				Name:   "ChargeCard",
+			}, func(_ context.Context) error {
+				panic(nil)
+			}); err != nil {
+				t.Errorf("unexpected RunInStep error: %v", err)
+			}
+		}()
+
+		if recovered == nil {
+			t.Fatal("expected panic(nil) to be re-panicked")
+		}
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("raw nodes = %d, want 1", len(raw))
+		}
+		if raw[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("raw outcome = %q, want %q", raw[0].Outcome, choreo.OutcomeRejected)
+		}
+		if raw[0].Error == "" {
+			t.Fatal("expected non-empty error for panic(nil)")
+		}
+	})
+}

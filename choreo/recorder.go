@@ -334,10 +334,29 @@ func (b *BoundedContext) RunInStep(
 	childCtx := WithTraceState(ctx, nextState)
 
 	// Record initial node before invoking fn so ordering stays clear even before completion,
-	// then update settled outcome once fn finishes.
+	// then settle outcome on normal return or panic.
 	b.recorder.appendOrUpdate(&raw)
 
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		r := recover()
+		if raw.Outcome == "" {
+			raw.Outcome = OutcomeRejected
+		}
+		if raw.Error == "" {
+			raw.Error = fmt.Sprint(r)
+		}
+		b.recorder.appendOrUpdate(&raw)
+		if r != nil {
+			panic(r)
+		}
+	}()
+
 	err := fn(childCtx)
+	completed = true
 	if err != nil {
 		if raw.Outcome == "" {
 			raw.Outcome = OutcomeRejected
