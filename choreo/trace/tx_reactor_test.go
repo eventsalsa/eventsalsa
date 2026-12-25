@@ -896,6 +896,7 @@ func TestForEvent_StrictWireTraceID(t *testing.T) {
 			StreamID:     "ord-strict-tx",
 			EventType:    "OrderPlaced",
 			EventVersion: 1,
+			TraceID:      store.NullString{String: "buffered-trace", Valid: true},
 		}}); err != nil {
 			t.Fatalf("Append: %v", err)
 		}
