@@ -230,6 +230,7 @@ func TestWrapTxBeginner_CommitFlushesAllTransactionalWrappers(t *testing.T) {
 	}
 	polCtx := trace.ForMessageMetadata(context.Background(), rec, map[string]string{
 		messaging.MetaEventID: evID.String(),
+		messaging.MetaTraceID: traceID,
 	}, trace.WithPolicy("payments", "OrderPlacedPolicy"))
 	polSt, ok := choreo.TraceStateFromContext(polCtx)
 	if !ok || polSt.CurrentStepID != reactorSawTrace.CurrentStepID || polSt.TraceID != traceID {
@@ -366,8 +367,8 @@ func TestWrapTxBeginner_FailedCommitDiscardsPhantomStepsAndPolicyKey(t *testing.
 	polCtx := trace.ForMessageMetadata(context.Background(), rec, map[string]string{
 		messaging.MetaEventID: evID.String(),
 	}, trace.WithPolicy("payments", "OrderPlacedPolicy"))
-	if polSt, ok := choreo.TraceStateFromContext(polCtx); ok && polSt.CurrentStepID != evID.String() {
-		t.Fatalf("policyKey must not be bound after failed Commit, got state=%+v (want fallback to event %q)", polSt, evID.String())
+	if polSt, ok := choreo.TraceStateFromContext(polCtx); ok && polSt.CurrentStepID != "" {
+		t.Fatalf("policyKey must not be bound after failed Commit, got state=%+v", polSt)
 	}
 }
 

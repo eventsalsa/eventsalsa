@@ -1133,11 +1133,20 @@ func TestTxBuffer_HappyPath_DeferUntilCommit(t *testing.T) {
 
 	buf.Commit()
 
-	// After Commit: ForEvent must resolve the buffered event state using evt1UUID.
-	rehydrated := trace.ForEvent(context.Background(), rec, store.PersistedEvent{EventID: evt1UUID})
+	// After Commit: ForEvent must resolve the buffered event state using evt1UUID and wire TraceID.
+	rehydrated := trace.ForEvent(context.Background(), rec, store.PersistedEvent{
+		EventID: evt1UUID,
+		TraceID: store.NullString{String: "tr-tx-1", Valid: true},
+	})
 	rehydratedState, ok := choreo.TraceStateFromContext(rehydrated)
 	if !ok || rehydratedState != evt1State {
 		t.Fatalf("ForEvent after Commit = (%+v, %v), want (%+v, true)", rehydratedState, ok, evt1State)
+	}
+	// Missing wire TraceID must not be recovered from cached evtKey state.
+	rehydratedNoTrace := trace.ForEvent(context.Background(), rec, store.PersistedEvent{EventID: evt1UUID})
+	noTraceState, ok := choreo.TraceStateFromContext(rehydratedNoTrace)
+	if !ok || noTraceState.TraceID != "" || noTraceState.CurrentStepID != evt1State.CurrentStepID || noTraceState.FlowKey != evt1State.FlowKey {
+		t.Fatalf("ForEvent without wire TraceID = (%+v, %v), want empty TraceID with step=%q flow=%q", noTraceState, ok, evt1State.CurrentStepID, evt1State.FlowKey)
 	}
 	if bound2, found := rec.LookupTraceState("evt:evt-tx-custom"); !found || bound2 != evt2State {
 		t.Fatalf("evt2 LookupTraceState = (%+v, %v), want (%+v, true)", bound2, found, evt2State)

@@ -335,7 +335,7 @@ func TestForMessageMetadata(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to causation id and raw headers when recorder has no entry", func(t *testing.T) {
+	t.Run("resolves causation id without rescuing missing wire trace id", func(t *testing.T) {
 		t.Parallel()
 
 		rec := choreo.NewRecorder()
@@ -352,8 +352,16 @@ func TestForMessageMetadata(t *testing.T) {
 		if !ok {
 			t.Fatal("expected trace state from cmd causation lookup")
 		}
-		if st.TraceID != "trace-from-cmd" || st.CurrentStepID != "step-cmd-1" || st.FlowKey != "cmd-flow" {
+		if st.TraceID != "" || st.CurrentStepID != "step-cmd-1" || st.FlowKey != "cmd-flow" {
 			t.Fatalf("unexpected cmd-linked state: %+v", st)
+		}
+
+		stWithWire, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaTraceID:     "  wire-trace  ",
+			messaging.MetaCausationID: cmdID,
+		}))
+		if !ok || stWithWire.TraceID != "wire-trace" || stWithWire.CurrentStepID != "step-cmd-1" || stWithWire.FlowKey != "cmd-flow" {
+			t.Fatalf("unexpected wire-trace cmd-linked state: ok=%v state=%+v", ok, stWithWire)
 		}
 
 		rawSt, rawOK := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), nil, map[string]string{
@@ -434,31 +442,60 @@ func TestForMessageMetadata(t *testing.T) {
 			t.Fatalf("WithPolicy B mismatch: ok=%v state=%+v wantStep=%q", ok, stB, policyBStep)
 		}
 
-		// Causation-only lookup with WithPolicy also resolves the policy step.
+		// Causation-only lookup with WithPolicy resolves the policy step without rescuing TraceID.
 		metaCauseOnly := map[string]string{messaging.MetaCausationID: eventID.String()}
 		stCause, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, metaCauseOnly, trace.WithPolicy("payouts", "PayoutDispatchPolicy")))
-		if !ok || stCause.CurrentStepID != policyAStep {
+		if !ok || stCause.CurrentStepID != policyAStep || stCause.TraceID != "" {
 			t.Fatalf("WithPolicy causation-only mismatch: ok=%v state=%+v wantStep=%q", ok, stCause, policyAStep)
 		}
 
-		// Without WithPolicy, unknown policy, or blank option args -> falls back cleanly to event step.
+		// Without WithPolicy, fallback uses the event step.
 		for _, tc := range []struct {
 			name string
 			opts []trace.MessageMetadataOption
 		}{
 			{name: "no option", opts: nil},
 			{name: "nil option", opts: []trace.MessageMetadataOption{nil}},
-			{name: "unknown policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "OtherPolicy")}},
-			{name: "blank bc", opts: []trace.MessageMetadataOption{trace.WithPolicy("", "PayoutDispatchPolicy")}},
-			{name: "blank policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "")}},
 		} {
 			st, fallbackOK := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta, tc.opts...))
-			if !fallbackOK || st.CurrentStepID != eventID.String() {
+			if !fallbackOK || st.CurrentStepID != eventID.String() || st.TraceID != traceID {
 				t.Fatalf("%s: expected fallback to event step %q, got ok=%v state=%+v", tc.name, eventID.String(), fallbackOK, st)
 			}
 		}
 
-		// Relay reactor does not bind a policy step.
+		// WithPolicy with unknown policy or blank args leaves CurrentStepID empty and never falls back to evtKey/cmdKey.
+		for _, tc := range []struct {
+			name string
+			opts []trace.MessageMetadataOption
+		}{
+			{name: "unknown policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "OtherPolicy")}},
+			{name: "blank bc", opts: []trace.MessageMetadataOption{trace.WithPolicy("", "PayoutDispatchPolicy")}},
+			{name: "blank policy", opts: []trace.MessageMetadataOption{trace.WithPolicy("payouts", "")}},
+		} {
+			st, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, meta, tc.opts...))
+			if !ok || st.CurrentStepID != "" || st.TraceID != traceID || st.FlowKey != "" {
+				t.Fatalf("%s: expected empty step with wire trace %q, got ok=%v state=%+v", tc.name, traceID, ok, st)
+			}
+		}
+
+		// WithPolicy clears existing FlowKey when wire TraceID differs from existing TraceID.
+		diffCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "other-trace",
+			CurrentStepID: "other-step",
+			FlowKey:       "other-flow",
+		})
+		stDiff, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(diffCtx, rec, meta, trace.WithPolicy("payouts", "UnknownPolicy")))
+		if !ok || stDiff.TraceID != traceID || stDiff.CurrentStepID != "" || stDiff.FlowKey != "" {
+			t.Fatalf("WithPolicy mismatched trace = (%+v, %v), want TraceID=%q with empty step and flow", stDiff, ok, traceID)
+		}
+
+		// WithPolicy with nil recorder leaves CurrentStepID empty.
+		stNilRec, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), nil, meta, trace.WithPolicy("payouts", "PayoutDispatchPolicy")))
+		if !ok || stNilRec.TraceID != traceID || stNilRec.CurrentStepID != "" || stNilRec.FlowKey != "" {
+			t.Fatalf("WithPolicy nil recorder = (%+v, %v), want TraceID=%q with empty step", stNilRec, ok, traceID)
+		}
+
+		// Relay reactor does not bind a policy step; WithPolicy leaves CurrentStepID empty.
 		relayEvID := uuid.New()
 		relayPE := store.PersistedEvent{StreamType: "Payout", StreamID: "pay-2", EventID: relayEvID, EventType: "PayoutQueued", TraceID: store.NullString{String: traceID, Valid: true}}
 		rec.BindTraceState("evt:"+relayEvID.String(), choreo.TraceState{TraceID: traceID, CurrentStepID: relayEvID.String(), FlowKey: "relay-flow"})
@@ -466,9 +503,8 @@ func TestForMessageMetadata(t *testing.T) {
 		if err := relay.React(context.Background(), nil, relayPE); err != nil {
 			t.Fatalf("relay.React: %v", err)
 		}
-		stRelay, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{messaging.MetaEventID: relayEvID.String()}, trace.WithPolicy("payouts", "RelayPolicy")))
-		if !ok || stRelay.CurrentStepID != relayEvID.String() {
-			t.Fatalf("relay should not bind policy key: got ok=%v state=%+v want=%q", ok, stRelay, relayEvID.String())
+		if stRelay, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{messaging.MetaEventID: relayEvID.String()}, trace.WithPolicy("payouts", "RelayPolicy"))); ok && stRelay.CurrentStepID != "" {
+			t.Fatalf("relay must not bind policy key or fall back to event step: got ok=%v state=%+v", ok, stRelay)
 		}
 	})
 
@@ -634,8 +670,8 @@ func TestForMessageMetadata(t *testing.T) {
 		stAfterFail, ok := choreo.TraceStateFromContext(
 			trace.ForMessageMetadata(context.Background(), rec, meta, trace.WithPolicy("payouts", "PayoutDispatchPolicy")),
 		)
-		if !ok || stAfterFail.CurrentStepID != eventID.String() {
-			t.Fatalf("after failed attempt 1, expected fallback to event step %q, got ok=%v state=%+v", eventID.String(), ok, stAfterFail)
+		if !ok || stAfterFail.CurrentStepID != "" || stAfterFail.TraceID != traceID {
+			t.Fatalf("after failed attempt 1, expected empty step with wire trace %q, got ok=%v state=%+v", traceID, ok, stAfterFail)
 		}
 
 		if err := wrapped.React(context.Background(), pe); err != nil {
@@ -745,6 +781,153 @@ func TestForMessageMetadata(t *testing.T) {
 					t.Fatalf("ForMessageMetadata = (%+v, %v), want (%+v, true)", got, ok, tc.want)
 				}
 			})
+		}
+	})
+
+	t.Run("event cache hit never rescues missing wire trace id", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New().String()
+		rec.BindTraceState("evt:"+eventID, choreo.TraceState{
+			TraceID:       "cached-trace",
+			CurrentStepID: eventID,
+			FlowKey:       "cached-flow",
+		})
+
+		got, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaEventID: eventID,
+		}))
+		if !ok || got.TraceID != "" || got.CurrentStepID != eventID || got.FlowKey != "cached-flow" {
+			t.Fatalf("ForMessageMetadata evt hit without wire trace = (%+v, %v), want empty TraceID", got, ok)
+		}
+
+		gotTrim, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaEventID: eventID,
+			messaging.MetaTraceID: "  wire-trace  ",
+		}))
+		if !ok || gotTrim.TraceID != "wire-trace" || gotTrim.CurrentStepID != eventID || gotTrim.FlowKey != "cached-flow" {
+			t.Fatalf("ForMessageMetadata evt hit with padded wire trace = (%+v, %v)", gotTrim, ok)
+		}
+	})
+}
+
+func TestForEvent_StrictWireTraceID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("evtKey hit trims wire TraceID, prefers it over existing, and never rescues missing wire TraceID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		evID := uuid.New()
+		rec.BindTraceState("evt:"+evID.String(), choreo.TraceState{
+			TraceID:       "cached-evt-trace",
+			CurrentStepID: evID.String(),
+			FlowKey:       "evt-flow",
+		})
+
+		gotMissing, ok := choreo.TraceStateFromContext(trace.ForEvent(context.Background(), rec, store.PersistedEvent{
+			EventID: evID,
+		}))
+		if !ok || gotMissing.TraceID != "" || gotMissing.CurrentStepID != evID.String() || gotMissing.FlowKey != "evt-flow" {
+			t.Fatalf("ForEvent missing wire TraceID = (%+v, %v)", gotMissing, ok)
+		}
+
+		existingCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "existing-trace",
+			CurrentStepID: "existing-step",
+			FlowKey:       "existing-flow",
+		})
+		gotTrimmed, ok := choreo.TraceStateFromContext(trace.ForEvent(existingCtx, rec, store.PersistedEvent{
+			EventID: evID,
+			TraceID: store.NullString{String: "  wire-trace  ", Valid: true},
+		}))
+		if !ok || gotTrimmed.TraceID != "wire-trace" || gotTrimmed.CurrentStepID != evID.String() || gotTrimmed.FlowKey != "evt-flow" {
+			t.Fatalf("ForEvent trimmed wire TraceID = (%+v, %v)", gotTrimmed, ok)
+		}
+	})
+
+	t.Run("cmdKey lookup borrows only FlowKey and never rescues missing wire TraceID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		evID := uuid.New()
+		cmdID := uuid.New().String()
+		rec.BindTraceState("cmd:"+cmdID, choreo.TraceState{
+			TraceID:       "cached-cmd-trace",
+			CurrentStepID: "cmd-step",
+			FlowKey:       "cmd-flow",
+		})
+
+		got, ok := choreo.TraceStateFromContext(trace.ForEvent(context.Background(), rec, store.PersistedEvent{
+			EventID:     evID,
+			CausationID: store.NullString{String: cmdID, Valid: true},
+		}))
+		if !ok || got.TraceID != "" || got.CurrentStepID != evID.String() || got.FlowKey != "cmd-flow" {
+			t.Fatalf("ForEvent cmdKey fallback = (%+v, %v)", got, ok)
+		}
+	})
+
+	t.Run("forEventWithTx does not rescue missing wire TraceID from buffered tx state", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
+		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
+		tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx: %v", err)
+		}
+		defer func() {
+			if rbErr := tx.Rollback(context.Background()); rbErr != nil {
+				t.Errorf("Rollback: %v", rbErr)
+			}
+		}()
+
+		evID := uuid.New()
+		ctx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "buffered-trace",
+			CurrentStepID: "cmd-1",
+			FlowKey:       "tx-flow",
+		})
+		if _, err := wrappedStore.Append(ctx, tx, store.NoStream(), []store.Event{{
+			EventID:      evID,
+			StreamType:   "Order",
+			StreamID:     "ord-strict-tx",
+			EventType:    "OrderPlaced",
+			EventVersion: 1,
+		}}); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+
+		var gotState choreo.TraceState
+		reactor := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
+			fn: func(rCtx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				gotState, _ = choreo.TraceStateFromContext(rCtx)
+				return nil
+			},
+		}, trace.WithReactorAsRelay())
+
+		peMissing := store.PersistedEvent{
+			EventID:    evID,
+			StreamType: "Order",
+			StreamID:   "ord-strict-tx",
+			EventType:  "OrderPlaced",
+		}
+		if err := reactor.React(context.Background(), tx, peMissing); err != nil {
+			t.Fatalf("React missing trace: %v", err)
+		}
+		if gotState.TraceID != "" || gotState.CurrentStepID != evID.String() || gotState.FlowKey != "tx-flow" {
+			t.Fatalf("forEventWithTx missing wire TraceID = %+v, want empty TraceID with evID and tx-flow", gotState)
+		}
+
+		pePadded := peMissing
+		pePadded.TraceID = store.NullString{String: "  wire-tx-trace  ", Valid: true}
+		if err := reactor.React(context.Background(), tx, pePadded); err != nil {
+			t.Fatalf("React padded trace: %v", err)
+		}
+		if gotState.TraceID != "wire-tx-trace" || gotState.CurrentStepID != evID.String() || gotState.FlowKey != "tx-flow" {
+			t.Fatalf("forEventWithTx padded wire TraceID = %+v, want wire-tx-trace", gotState)
 		}
 	})
 }
