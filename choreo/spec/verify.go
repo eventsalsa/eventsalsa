@@ -48,11 +48,11 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 	seenContracts := make(map[string]bool)
 	mismatches := verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts)
 
-	seenEdges, edgeMismatches := verifyLiveEdges(live, model, liveByID, hasIncoming)
+	seenEdges, seenRuleEdges, edgeMismatches := verifyLiveEdges(live, model, liveByID, hasIncoming)
 	mismatches = append(mismatches, edgeMismatches...)
 
 	if !cfg.AllowUnexercised {
-		mismatches = append(mismatches, checkMissingDeclared(model, seenNodes, seenContracts, seenEdges)...)
+		mismatches = append(mismatches, checkMissingDeclared(model, seenNodes, seenContracts, seenEdges, seenRuleEdges)...)
 	}
 
 	mismatches = append(mismatches, checkScenarios(ws, live, model)...)
@@ -116,9 +116,10 @@ func verifyLiveEdges(
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
 	hasIncoming map[string]bool,
-) (map[string]bool, []Mismatch) {
-	seenEdges := make(map[string]bool)
-	var mismatches []Mismatch
+) (seenEdges map[string]bool, seenRuleEdges map[policyRuleEdge]bool, mismatches []Mismatch) {
+	policySources := collectPolicySources(live, model, liveByID, hasIncoming)
+	seenEdges = make(map[string]bool)
+	seenRuleEdges = make(map[policyRuleEdge]bool)
 	for _, e := range live.Edges {
 		u, uOK := liveByID[e.From]
 		v, vOK := liveByID[e.To]
@@ -140,29 +141,97 @@ func verifyLiveEdges(
 			})
 			continue
 		}
+		if u.Kind == choreo.KindPolicy {
+			sources := policySources[u.ID]
+			matched, ok := model.matchPolicyRuleEdges(sources, uKey, vKey)
+			if !ok {
+				mismatches = append(mismatches, Mismatch{
+					Kind:    "undeclared-edge",
+					BC:      u.BC,
+					Element: formatNodeElement(u) + " -> " + formatNodeElement(v),
+					Detail:  fmt.Sprintf("causal transition is not permitted by policy %q rule for %s", u.Name, strings.Join(sources, ", ")),
+				})
+				continue
+			}
+			for _, re := range matched {
+				seenRuleEdges[re] = true
+			}
+		}
 		seenEdges[edgeKey] = true
 	}
-	return seenEdges, mismatches
+	return seenEdges, seenRuleEdges, mismatches
+}
+
+func collectPolicySources(
+	live *choreo.Snapshot,
+	model *verifyModel,
+	liveByID map[string]*choreo.Node,
+	hasIncoming map[string]bool,
+) map[string][]string {
+	sources := make(map[string][]string)
+	seen := make(map[string]map[string]bool)
+	addSource := func(polNodeID, srcKey string) {
+		if seen[polNodeID] == nil {
+			seen[polNodeID] = make(map[string]bool)
+		}
+		if seen[polNodeID][srcKey] {
+			return
+		}
+		seen[polNodeID][srcKey] = true
+		sources[polNodeID] = append(sources[polNodeID], srcKey)
+	}
+	for i := range live.Nodes {
+		n := &live.Nodes[i]
+		if n.Kind != choreo.KindPolicy || n.ParentID == "" {
+			continue
+		}
+		parent, ok := liveByID[n.ParentID]
+		if !ok {
+			continue
+		}
+		if srcKey, srcOK := model.matchLiveNode(parent, liveByID, hasIncoming); srcOK {
+			addSource(n.ID, srcKey)
+		}
+	}
+	for _, e := range live.Edges {
+		u, uOK := liveByID[e.From]
+		v, vOK := liveByID[e.To]
+		if !uOK || !vOK || v.Kind != choreo.KindPolicy {
+			continue
+		}
+		if srcKey, srcOK := model.matchLiveNode(u, liveByID, hasIncoming); srcOK {
+			addSource(v.ID, srcKey)
+		}
+	}
+	return sources
+}
+
+type policyRuleEdge struct {
+	source string
+	policy string
+	target string
 }
 
 type verifyModel struct {
-	cmds           map[string]*CommandDecl
-	cmdActors      map[string][]string
-	cmdExternals   map[string][]string
-	dispatchedCmds map[string]bool
-	activeEvents   map[string]bool
-	externals      map[string]bool
-	seenExpExt     map[string]bool
-	projs          map[string]*ProjectionDecl
-	projKeys       []string
-	policies       map[string]*PolicyDecl
-	outboundACLs   map[string]bool
-	pubContracts   map[string]bool
-	inboundACLs    map[string]bool
-	allowedEdges   map[string]bool
-	expectedKeys   []expectedNode
-	expectedCons   []expectedContract
-	expectedEdge   []string
+	cmds              map[string]*CommandDecl
+	cmdActors         map[string][]string
+	cmdExternals      map[string][]string
+	dispatchedCmds    map[string]bool
+	activeEvents      map[string]bool
+	externals         map[string]bool
+	seenExpExt        map[string]bool
+	projs             map[string]*ProjectionDecl
+	projKeys          []string
+	policies          map[string]*PolicyDecl
+	outboundACLs      map[string]bool
+	pubContracts      map[string]bool
+	inboundACLs       map[string]bool
+	allowedEdges      map[string]bool
+	policyRuleEdges   map[policyRuleEdge]bool
+	expectedKeys      []expectedNode
+	expectedCons      []expectedContract
+	expectedEdge      []string
+	expectedRuleEdges []policyRuleEdge
 }
 
 type expectedNode struct {
@@ -180,22 +249,24 @@ type expectedContract struct {
 func buildVerifyModel(ws *Workspace) *verifyModel {
 	idx := buildIndex(ws)
 	m := &verifyModel{
-		cmds:           make(map[string]*CommandDecl),
-		cmdActors:      make(map[string][]string),
-		cmdExternals:   make(map[string][]string),
-		dispatchedCmds: make(map[string]bool),
-		activeEvents:   make(map[string]bool),
-		externals:      make(map[string]bool),
-		seenExpExt:     make(map[string]bool),
-		projs:          make(map[string]*ProjectionDecl),
-		policies:       make(map[string]*PolicyDecl),
-		outboundACLs:   make(map[string]bool),
-		pubContracts:   make(map[string]bool),
-		inboundACLs:    make(map[string]bool),
-		allowedEdges:   make(map[string]bool),
+		cmds:            make(map[string]*CommandDecl),
+		cmdActors:       make(map[string][]string),
+		cmdExternals:    make(map[string][]string),
+		dispatchedCmds:  make(map[string]bool),
+		activeEvents:    make(map[string]bool),
+		externals:       make(map[string]bool),
+		seenExpExt:      make(map[string]bool),
+		projs:           make(map[string]*ProjectionDecl),
+		policies:        make(map[string]*PolicyDecl),
+		outboundACLs:    make(map[string]bool),
+		pubContracts:    make(map[string]bool),
+		inboundACLs:     make(map[string]bool),
+		allowedEdges:    make(map[string]bool),
+		policyRuleEdges: make(map[policyRuleEdge]bool),
 	}
 
-	for bc, mc := range ws.Contexts {
+	for _, bc := range sortedContextNames(ws) {
+		mc := ws.Contexts[bc]
 		for _, ext := range mc.Externals {
 			m.externals[ext.Name] = true
 		}
@@ -229,14 +300,7 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 				names[i] = extName
 				ek := m.ensureExpectedExternal(extName)
 				inK := boundaryKey(bc, choreo.BoundaryInboundACL, "", extName)
-				if !m.inboundACLs[inK] {
-					m.inboundACLs[inK] = true
-					m.expectedCons = append(m.expectedCons, expectedContract{
-						key:     inK,
-						bc:      bc,
-						element: "inbound-external-acl " + extName,
-					})
-				}
+				m.addExpectedContract(m.inboundACLs, inK, bc, "inbound-external-acl "+extName)
 				m.addEdge(ek, inK)
 				m.addEdge(inK, k)
 			}
@@ -263,50 +327,41 @@ func (m *verifyModel) addPolicyExpectations(idx *specIndex, bc string, policies 
 		pk := policyKey(bc, pol.Name)
 		m.policies[pk] = pol
 		m.expectedKeys = append(m.expectedKeys, expectedNode{key: pk, bc: bc, element: "policy " + pol.Name})
-		m.addPolicyDispatches(bc, pk, pol.Dispatches)
-		m.addPolicyCalls(bc, pk, pol.Calls)
+		m.addPolicyDispatches(bc, "", pk, pol.Dispatches)
+		m.addPolicyCalls(bc, "", pk, pol.Calls)
 		for eri := range pol.EventRules {
 			er := &pol.EventRules[eri]
 			ek := m.ensureActiveEvent(bc, er.Event.Name)
 			m.addEdge(ek, pk)
-			m.addPolicyDispatches(bc, pk, er.Dispatches)
-			m.addPolicyCalls(bc, pk, er.Calls)
+			m.addPolicyDispatches(bc, ek, pk, er.Dispatches)
+			m.addPolicyCalls(bc, ek, pk, er.Calls)
 		}
 		for cri := range pol.ContractRules {
 			cr := &pol.ContractRules[cri]
 			inK := boundaryKey(bc, choreo.BoundaryInboundACL, cr.Contract.ID, "")
-			m.inboundACLs[inK] = true
-			m.expectedCons = append(m.expectedCons, expectedContract{
-				key:     inK,
-				bc:      bc,
-				element: "inbound-acl " + cr.Contract.ID,
-			})
+			m.addExpectedContract(m.inboundACLs, inK, bc, "inbound-acl "+cr.Contract.ID)
 			if ct, ok := idx.contracts[cr.Contract.ID]; ok {
 				ieK := boundaryKey(ct.Context, choreo.BoundaryIntegrationEvent, cr.Contract.ID, "")
 				m.addEdge(ieK, inK)
 			}
 			m.addEdge(inK, pk)
-			m.addPolicyDispatches(bc, pk, cr.Dispatches)
-			m.addPolicyCalls(bc, pk, cr.Calls)
+			m.addPolicyDispatches(bc, inK, pk, cr.Dispatches)
+			m.addPolicyCalls(bc, inK, pk, cr.Calls)
 		}
 	}
 }
 
-func (m *verifyModel) addPolicyCalls(bc, pk string, calls []CallRule) {
+func (m *verifyModel) addPolicyCalls(bc, sourceKey, pk string, calls []CallRule) {
 	for i := range calls {
 		extName := calls[i].External.Name
 		ek := m.ensureExpectedExternal(extName)
 		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, "", extName)
-		if !m.outboundACLs[outK] {
-			m.outboundACLs[outK] = true
-			m.expectedCons = append(m.expectedCons, expectedContract{
-				key:     outK,
-				bc:      bc,
-				element: "outbound-external-acl " + extName,
-			})
-		}
+		m.addExpectedContract(m.outboundACLs, outK, bc, "outbound-external-acl "+extName)
 		m.addEdge(pk, outK)
 		m.addEdge(outK, ek)
+		if sourceKey != "" {
+			m.addPolicyRuleEdge(sourceKey, pk, outK)
+		}
 	}
 }
 
@@ -320,12 +375,37 @@ func (m *verifyModel) ensureExpectedExternal(name string) string {
 	return ek
 }
 
-func (m *verifyModel) addPolicyDispatches(bc, pk string, dispatches []IdentRef) {
+func (m *verifyModel) addPolicyDispatches(bc, sourceKey, pk string, dispatches []IdentRef) {
 	for _, disp := range dispatches {
 		ck := cmdKey(bc, disp.Name)
 		m.dispatchedCmds[ck] = true
 		m.addEdge(pk, ck)
+		if sourceKey != "" {
+			m.addPolicyRuleEdge(sourceKey, pk, ck)
+		}
 	}
+}
+
+func (m *verifyModel) addPolicyRuleEdge(sourceKey, pk, targetKey string) {
+	re := policyRuleEdge{source: sourceKey, policy: pk, target: targetKey}
+	if !m.policyRuleEdges[re] {
+		m.policyRuleEdges[re] = true
+		m.expectedRuleEdges = append(m.expectedRuleEdges, re)
+	}
+}
+
+func (m *verifyModel) matchPolicyRuleEdges(sources []string, pk, targetKey string) ([]policyRuleEdge, bool) {
+	if len(sources) == 0 {
+		return nil, m.allowedEdges[pk+" -> "+targetKey]
+	}
+	var matched []policyRuleEdge
+	for _, srcKey := range sources {
+		re := policyRuleEdge{source: srcKey, policy: pk, target: targetKey}
+		if m.policyRuleEdges[re] {
+			matched = append(matched, re)
+		}
+	}
+	return matched, len(matched) > 0
 }
 
 func (m *verifyModel) addReactionExpectations(bc string, reactions []*ReactionDecl) {
@@ -336,7 +416,12 @@ func (m *verifyModel) addReactionExpectations(bc string, reactions []*ReactionDe
 		}
 		m.addPublishExpectations(bc, ek, rx.Publishes)
 		for _, trig := range rx.Triggers {
-			m.addEdge(ek, policyKey(bc, trig.Name))
+			pk := policyKey(bc, trig.Name)
+			m.addEdge(ek, pk)
+			if pol, ok := m.policies[pk]; ok {
+				m.addPolicyDispatches(bc, ek, pk, pol.Dispatches)
+				m.addPolicyCalls(bc, ek, pk, pol.Calls)
+			}
 		}
 	}
 }
@@ -350,17 +435,25 @@ func (m *verifyModel) ensureActiveEvent(bc, evName string) string {
 	return ek
 }
 
+func (m *verifyModel) addExpectedContract(seen map[string]bool, key, bc, element string) {
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	m.expectedCons = append(m.expectedCons, expectedContract{
+		key:     key,
+		bc:      bc,
+		element: element,
+	})
+}
+
 func (m *verifyModel) addPublishExpectations(bc, sourceKey string, publishes []PublishRule) {
 	for pi := range publishes {
 		pub := &publishes[pi]
 		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID, "")
 		ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID, "")
-		m.outboundACLs[outK] = true
-		m.pubContracts[ieK] = true
-		m.expectedCons = append(m.expectedCons,
-			expectedContract{key: outK, bc: bc, element: "outbound-acl " + pub.Contract.ID},
-			expectedContract{key: ieK, bc: bc, element: "integration-event " + pub.Contract.ID},
-		)
+		m.addExpectedContract(m.outboundACLs, outK, bc, "outbound-acl "+pub.Contract.ID)
+		m.addExpectedContract(m.pubContracts, ieK, bc, "integration-event "+pub.Contract.ID)
 		m.addEdge(sourceKey, outK)
 		m.addEdge(outK, ieK)
 	}
@@ -553,6 +646,7 @@ func toInt(v any) (int, bool) {
 func checkMissingDeclared(
 	model *verifyModel,
 	seenNodes, seenContracts, seenEdges map[string]bool,
+	seenRuleEdges map[policyRuleEdge]bool,
 ) []Mismatch {
 	var out []Mismatch
 	for _, item := range model.expectedKeys {
@@ -583,6 +677,16 @@ func checkMissingDeclared(
 				Detail:  "declared causal transition was not observed in live trace snapshot",
 			})
 		}
+	}
+	for _, re := range model.expectedRuleEdges {
+		if !seenEdges[re.policy+" -> "+re.target] || seenRuleEdges[re] {
+			continue
+		}
+		out = append(out, Mismatch{
+			Kind:    "missing-edge",
+			Element: fmt.Sprintf("%s (from %s) -> %s", re.policy, re.source, re.target),
+			Detail:  "declared policy rule transition was not observed in live trace snapshot",
+		})
 	}
 	return out
 }
