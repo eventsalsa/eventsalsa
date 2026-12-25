@@ -345,13 +345,8 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 }
 
 scenario "card-flow" {
-  flow payments.requestExtCharge by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-  }
-  flow payments.handleExtWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.requestExtCharge by Customer
+  step payments.handleExtWebhook from Stripe
 }
 `
 	f, diags := spec.ParseFile("payments.choreo", []byte(specSrc))

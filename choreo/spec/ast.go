@@ -329,27 +329,51 @@ type PolicyDecl struct {
 	Span           Span
 }
 
-// ScenarioFlow asserts an expected command-rooted trace and its reached outcomes.
-type ScenarioFlow struct {
-	Reaches       []QualifiedRef
-	Publishes     []ContractRef
-	Calls         []IdentRef
+// StepRuleKind classifies a downstream rule inside a scenario step block.
+type StepRuleKind uint8
+
+const (
+	// StepRuleEmits selects emitted domain event(s) for a downstream command.
+	StepRuleEmits StepRuleKind = iota
+	// StepRuleRejected marks a downstream command, policy, or external call as rejected.
+	StepRuleRejected
+	// StepRuleNoop marks a downstream command as succeeding with zero emitted events.
+	StepRuleNoop
+	// StepRuleWhen activates a guarded policy rule by its guard label.
+	StepRuleWhen
+)
+
+// StepRule configures a downstream command, policy, or external system inside a scenario step.
+type StepRule struct {
+	Emits      []IdentRef
+	When       string
+	Target     QualifiedRef
+	WhenSpan   Span
+	TargetSpan Span
+	Span       Span
+	Kind       StepRuleKind
+}
+
+// ScenarioStep declares one command-rooted trace expectation inside a scenario.
+type ScenarioStep struct {
 	Context       string
+	Rules         []StepRule
+	Emits         []IdentRef
 	Outcome       choreo.Outcome
 	Actor         IdentRef
 	External      IdentRef
 	Command       QualifiedRef
-	ReachesSpan   Span
-	PublishesSpan Span
-	CallsSpan     Span
+	InitiatorSpan Span
+	EmitsSpan     Span
 	Span          Span
 	Noop          bool
+	ExplicitEmits bool
 	HasBody       bool
 }
 
-// ScenarioDecl groups named choreography flows for visualization and conformance verification.
+// ScenarioDecl groups named choreography steps for visualization and conformance verification.
 type ScenarioDecl struct {
-	Flows    []*ScenarioFlow
+	Steps    []*ScenarioStep
 	FlowKey  string
 	NameSpan Span
 	Span     Span

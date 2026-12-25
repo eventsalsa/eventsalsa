@@ -47,9 +47,13 @@ const dualCommandSpec = `context orders {
     emits OrderCanceled
   }
 
+  event PureEntryCompleted v1 {
+    aggregate Order
+  }
+
   command PureEntryCommand {
     aggregate Order
-    emits OrderCreated
+    emits PureEntryCompleted
   }
 
   actor Operator {
@@ -77,28 +81,19 @@ const dualCommandSpec = `context orders {
 }
 
 scenario "auto-escalation" {
-  flow orders.CreateOrder by Operator -> succeeded {
-    reaches orders.OrderCreated, orders.OrderCanceled, orders.OrderReconciled
-    publishes orders.integration.cancel_requested.v1
-  }
+  step orders.CreateOrder by Operator
 }
 
 scenario "direct-cancel" {
-  flow orders.CancelOrder by Operator -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder by Operator
 }
 
 scenario "direct-reconcile" {
-  flow orders.ReconcileOrder by Operator -> succeeded {
-    reaches orders.OrderReconciled
-  }
+  step orders.ReconcileOrder by Operator
 }
 
 scenario "pure-entry" {
-  flow orders.PureEntryCommand by Operator -> succeeded {
-    reaches orders.OrderCreated
-  }
+  step orders.PureEntryCommand by Operator
 }
 `
 
@@ -176,7 +171,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	}{
 		{key: "direct-cancel", cmd: "CancelOrder", evt: "OrderCanceled"},
 		{key: "direct-reconcile", cmd: "ReconcileOrder", evt: "OrderReconciled"},
-		{key: "pure-entry", cmd: "PureEntryCommand", evt: "OrderCreated"},
+		{key: "pure-entry", cmd: "PureEntryCommand", evt: "PureEntryCompleted"},
 	} {
 		ctx := choreo.WithFlowKey(context.Background(), flow.key)
 		if err := bc.RunInStep(ctx, &choreo.Step{
@@ -258,13 +253,8 @@ context payments {
 }
 
 scenario "order-and-collect" {
-  flow ordering.PlaceOrder by Operator -> succeeded {
-    reaches ordering.OrderPlaced, payments.PaymentCaptured
-    publishes ordering.integration.order_placed.v1
-  }
-  flow payments.CollectPayment by Operator -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step ordering.PlaceOrder by Operator
+  step payments.CollectPayment by Operator
 }
 `
 	ws := parseDualCommandWorkspace(t, src)
@@ -451,19 +441,16 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
   }
 }
 scenario "by-customer" {
-  flow orders.CancelOrder by Customer -> succeeded { reaches orders.OrderCanceled }
+  step orders.CancelOrder by Customer
 }
 scenario "from-stripe" {
-  flow orders.CancelOrder from Stripe -> succeeded { reaches orders.OrderCanceled }
+  step orders.CancelOrder from Stripe
 }
 scenario "from-bare-webhook" {
-  flow orders.CancelOrder from BareWebhook -> succeeded { reaches orders.OrderCanceled }
+  step orders.CancelOrder from BareWebhook
 }
 scenario "from-policy" {
-  flow orders.ExpireOrder by Scheduler -> succeeded {
-    reaches orders.OrderExpired, orders.OrderCanceled
-    calls BankGateway
-  }
+  step orders.ExpireOrder by Scheduler
 }
 `
 		triWS := parseDualCommandWorkspace(t, src)
@@ -541,7 +528,7 @@ scenario "from-policy" {
 		}{
 			{key: "direct-cancel", cmd: "CancelOrder", evt: "OrderCanceled"},
 			{key: "direct-reconcile", cmd: "ReconcileOrder", evt: "OrderReconciled"},
-			{key: "pure-entry", cmd: "PureEntryCommand", evt: "OrderCreated"},
+			{key: "pure-entry", cmd: "PureEntryCommand", evt: "PureEntryCompleted"},
 		} {
 			ctx := choreo.WithFlowKey(context.Background(), flow.key)
 			if err := bc.RunInStep(ctx, &choreo.Step{

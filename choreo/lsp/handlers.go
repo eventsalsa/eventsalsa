@@ -392,10 +392,10 @@ func completeForPrefix(prefix string, ws *spec.Workspace, curCtx string, inScena
 		return completeActors(ws, completionContext(prefix, curCtx))
 	case hasLineKeyword(prefix, "from"), hasLineKeyword(prefix, "calls"):
 		return completeExternals(ws, completionContext(prefix, curCtx))
-	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "), hasLineKeyword(prefix, "reaches"):
-		return completeEvents(ws, curCtx, inScenario || hasLineKeyword(prefix, "reaches"))
-	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "flow "):
-		return completeCommands(ws, curCtx, inScenario || hasLineKeyword(prefix, "flow "))
+	case hasLineKeyword(prefix, "emits"), hasLineKeyword(prefix, "on "):
+		return completeEvents(ws, curCtx, inScenario)
+	case hasLineKeyword(prefix, "dispatches"), hasLineKeyword(prefix, "step "):
+		return completeCommands(ws, curCtx, inScenario || hasLineKeyword(prefix, "step "))
 	default:
 		return defaultKeywordCompletions()
 	}
@@ -656,8 +656,8 @@ func completionContext(prefix, curCtx string) string {
 	if curCtx != "" {
 		return curCtx
 	}
-	if idx := strings.Index(prefix, "flow "); idx >= 0 {
-		rest := strings.TrimSpace(prefix[idx+len("flow "):])
+	if idx := strings.Index(prefix, "step "); idx >= 0 {
+		rest := strings.TrimSpace(prefix[idx+len("step "):])
 		if dot := strings.IndexByte(rest, '.'); dot > 0 {
 			return rest[:dot]
 		}
@@ -741,11 +741,11 @@ func completeAggregates(ws *spec.Workspace, curCtx string) []CompletionItem {
 func defaultKeywordCompletions() []CompletionItem {
 	keywords := []string{
 		"actor", "external", "context", "aggregate", "projection",
-		"contract", "event", "command", "on", "policy", "scenario", "flow",
+		"contract", "event", "command", "on", "policy", "scenario", "step",
 		"by", "from", "calls", "frozen", "deprecated", "upcasts", "snapshot", "every",
 		"partition", "table", "delivery", "inline", "async",
 		"operation", "name", "rejects", "emits", "projects", "publishes",
-		"triggers", "dispatches", "via", "when", "reaches", "succeeded", "noop", "rejected", "fields",
+		"triggers", "dispatches", "via", "when", "noop", "rejected", "fields",
 	}
 	items := make([]CompletionItem, len(keywords))
 	for i, kw := range keywords {

@@ -46,7 +46,3 @@
 (scenario_declaration
   "scenario" @context
   name: (string) @name) @item
-
-(flow_declaration
-  "flow" @context
-  command: (qualified_identifier) @name) @item

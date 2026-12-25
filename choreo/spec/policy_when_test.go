@@ -252,27 +252,26 @@ context archive {
 }
 
 scenario "fanout-unguarded-preserved" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.AuditLogged
-  }
+  step loans.ReturnLoan by Clerk
 }
 
 scenario "single-guarded-plus-unguarded" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.CopyRestocked
+  step loans.ReturnLoan by Clerk {
+    loans.ReturnPolicy when "copy is intact"
   }
 }
 
 scenario "overlapping-guards-same-policy-multi" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.CopyRestocked, loans.CopyQuarantined, loans.LateFeeAssessed
+  step loans.ReturnLoan by Clerk {
+    loans.ReturnPolicy when "copy is intact"
+    loans.ReturnPolicy when "copy is damaged"
+    loans.LateFeePolicy when "returned after due date"
   }
 }
 
 scenario "contract-guarded-with-unguarded" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, archive.ConditionalArchived
-    publishes loans.integration.loan_returned.v1
+  step loans.ReturnLoan by Clerk {
+    archive.CondArchivePolicy when "flag A"
   }
 }
 `
@@ -403,13 +402,13 @@ context loans {
 }
 
 scenario "return-good" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.CopyRestocked
+  step loans.ReturnLoan by Clerk {
+    loans.RestockPolicy when "copy is intact"
   }
 }
 scenario "return-damaged" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.CopyQuarantined
+  step loans.ReturnLoan by Clerk {
+    loans.DamagePolicy when "copy is damaged"
   }
 }
 `
@@ -457,7 +456,7 @@ scenario "return-damaged" {
 	// Non-structural spec-vs-spec diffs must report ~1 when a guard is changed, removed, or added.
 	t.Run("changed guard", func(t *testing.T) {
 		t.Parallel()
-		wsHead := loadWorkspaceFromSource(t, "head.choreo", strings.Replace(baseSrc, `when "copy is intact"`, `when "copy is undamaged"`, 1))
+		wsHead := loadWorkspaceFromSource(t, "head.choreo", strings.ReplaceAll(baseSrc, `when "copy is intact"`, `when "copy is undamaged"`))
 		headSnap, cErr := spec.CompileSnapshot(wsHead)
 		if cErr != nil {
 			t.Fatalf("CompileSnapshot head: %v", cErr)
@@ -472,10 +471,12 @@ scenario "return-damaged" {
 	})
 
 	// Removing a guard on a multi-scenario spec turns the policy into unguarded fan-out
-	// (3 nodes added in return-damaged; unmatched guarded siblings are not added to return-good).
+	// (3 nodes added in return-damaged; unused 'when' rule in return-good is dropped).
 	t.Run("removed guard expands fanout in multi-scenario spec", func(t *testing.T) {
 		t.Parallel()
-		wsHead := loadWorkspaceFromSource(t, "head.choreo", strings.Replace(baseSrc, ` when "copy is intact"`, "", 1))
+		headSrc := strings.Replace(baseSrc, ` when "copy is intact"`, "", 1)
+		headSrc = strings.Replace(headSrc, " {\n    loans.RestockPolicy when \"copy is intact\"\n  }", "", 1)
+		wsHead := loadWorkspaceFromSource(t, "head.choreo", headSrc)
 		headSnap, cErr := spec.CompileSnapshot(wsHead)
 		if cErr != nil {
 			t.Fatalf("CompileSnapshot head: %v", cErr)
@@ -505,12 +506,13 @@ context loans {
   }
 }
 scenario "return-good" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.CopyRestocked
+  step loans.ReturnLoan by Clerk {
+    loans.RestockPolicy when "copy is intact"
   }
 }
 `
 	singlePolicyNoGuard := strings.Replace(singlePolicyWithGuard, ` when "copy is intact"`, "", 1)
+	singlePolicyNoGuard = strings.Replace(singlePolicyNoGuard, " {\n    loans.RestockPolicy when \"copy is intact\"\n  }", "", 1)
 	wsWithGuard := loadWorkspaceFromSource(t, "with_guard.choreo", singlePolicyWithGuard)
 	wsNoGuard := loadWorkspaceFromSource(t, "no_guard.choreo", singlePolicyNoGuard)
 	withGuardSnap, err := spec.CompileSnapshot(wsWithGuard)

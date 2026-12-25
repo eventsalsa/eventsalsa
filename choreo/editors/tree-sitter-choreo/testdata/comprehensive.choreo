@@ -143,17 +143,11 @@ context ordering {
 }
 
 scenario "comprehensive-happy-path" {
-  flow ordering.CreateOrder by Customer -> succeeded {
-    reaches ordering.OrderCreated
+  step ordering.CreateOrder by Customer
+  step ordering.PlaceOrder by SupportAgent -> OrderPlaced {
+    ordering.Stripe -> rejected
   }
-  flow ordering.PlaceOrder by SupportAgent -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-    calls Stripe
-  }
-  flow ordering.HandleStripeWebhook from Stripe -> succeeded {
-    reaches ordering.OrderPlaced
-  }
-  flow ordering.ConfirmOrder -> rejected
-  flow ordering.ConfirmOrder by Customer -> noop
+  step ordering.HandleStripeWebhook from Stripe
+  step ordering.ConfirmOrder by Customer -> rejected
+  step ordering.ConfirmOrder by Customer -> noop
 }

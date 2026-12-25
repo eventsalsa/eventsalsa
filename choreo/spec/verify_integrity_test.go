@@ -37,9 +37,7 @@ context orders {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "version.choreo", src)
@@ -84,9 +82,7 @@ context orders {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "node_ids.choreo", src)
@@ -160,9 +156,7 @@ context orders {
   }
 }
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.ReceiptSent
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "downstream_init.choreo", src)
@@ -249,9 +243,7 @@ context orders {
   external Stripe { dispatches CancelOrder via "Stripe ACL" }
 }
 scenario "stripe-cancel" {
-  flow orders.CancelOrder from Stripe -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder from Stripe
 }
 `
 	ws := loadWorkspaceFromSource(t, "missing_actors.choreo", src)
@@ -282,7 +274,7 @@ scenario "stripe-cancel" {
 		t.Fatalf("expected AllowUnexercised=true to pass, got %+v", relaxed.Mismatches)
 	}
 
-	// A multi-actor node satisfies every actor listed in EffectiveActors().
+	// A second actor with no covering scenario step is still required by Verify.
 	multiWS := loadWorkspaceFromSource(t, "multi_actor.choreo", `
 context orders {
   event OrderCanceled v1
@@ -291,9 +283,7 @@ context orders {
   actor SupportAgent { dispatches CancelOrder }
 }
 scenario "cancel" {
-  flow orders.CancelOrder -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder by Customer
 }
 `)
 	multiSnap, err := spec.CompileSnapshot(multiWS)
@@ -304,8 +294,11 @@ scenario "cancel" {
 	if err != nil {
 		t.Fatalf("Verify(multi): %v", err)
 	}
-	if !multiRep.OK {
-		t.Fatalf("expected multi-actor entry to satisfy all declared actors, got %+v", multiRep.Mismatches)
+	if multiRep.OK {
+		t.Fatalf("expected missing-actor mismatch for uncovered SupportAgent, got OK")
+	}
+	if _, ok := findMismatch(multiRep.Mismatches, "missing-actor", "actor SupportAgent -> CancelOrder"); !ok {
+		t.Fatalf("expected missing-actor SupportAgent, got %+v", multiRep.Mismatches)
 	}
 }
 
@@ -345,9 +338,7 @@ context orders {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "declared" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `)
 		base, err := spec.CompileSnapshot(ws)

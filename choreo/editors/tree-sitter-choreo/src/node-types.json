@@ -422,64 +422,6 @@
     }
   },
   {
-    "type": "flow_declaration",
-    "named": true,
-    "fields": {
-      "actor": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "command": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "qualified_identifier",
-            "named": true
-          }
-        ]
-      },
-      "external": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "contract_ref",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "outcome",
-          "named": true
-        },
-        {
-          "type": "qualified_identifier",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "generic_type",
     "named": true,
     "fields": {
@@ -562,11 +504,6 @@
         }
       ]
     }
-  },
-  {
-    "type": "outcome",
-    "named": true,
-    "fields": {}
   },
   {
     "type": "partition_rule",
@@ -851,7 +788,7 @@
       "required": false,
       "types": [
         {
-          "type": "flow_declaration",
+          "type": "step_declaration",
           "named": true
         }
       ]
@@ -913,6 +850,129 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "step_declaration",
+    "named": true,
+    "fields": {
+      "command": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
+      "initiator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "step_initiator",
+            "named": true
+          }
+        ]
+      },
+      "outcome": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "step_outcome",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "step_rule",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "step_initiator",
+    "named": true,
+    "fields": {
+      "actor": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "external": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "step_outcome",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "step_rule",
+    "named": true,
+    "fields": {
+      "outcome": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "step_outcome",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
+      "when": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -1064,10 +1124,6 @@
     "named": false
   },
   {
-    "type": "flow",
-    "named": false
-  },
-  {
     "type": "from",
     "named": false
   },
@@ -1136,10 +1192,6 @@
     "named": false
   },
   {
-    "type": "reaches",
-    "named": false
-  },
-  {
     "type": "rejected",
     "named": false
   },
@@ -1160,12 +1212,12 @@
     "named": false
   },
   {
-    "type": "string",
-    "named": true
+    "type": "step",
+    "named": false
   },
   {
-    "type": "succeeded",
-    "named": false
+    "type": "string",
+    "named": true
   },
   {
     "type": "table",

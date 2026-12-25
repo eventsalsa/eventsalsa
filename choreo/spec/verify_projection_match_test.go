@@ -38,9 +38,7 @@ func TestVerify_MatchProjectionNode_ExactAndUniqueFallback(t *testing.T) {
 }
 
 scenario "place-order" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	f, diags := spec.ParseFile("shared_proj.choreo", []byte(src))

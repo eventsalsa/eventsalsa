@@ -60,10 +60,7 @@ context billing {
 }
 
 scenario "s" {
-  flow ordering.PlaceOrder by Operator -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "dedup.choreo", src)
@@ -149,18 +146,11 @@ func TestVerify_PolicyRuleCausalEdges(t *testing.T) {
 }
 
 scenario "flow-a" {
-  flow ordering.StartA by Operator -> succeeded {
-    reaches ordering.EventA, ordering.DoneA, ordering.DoneC
-    publishes ordering.integration.order_placed.v1
-    calls ExtA
-  }
+  step ordering.StartA by Operator
 }
 
 scenario "flow-b" {
-  flow ordering.StartB by Operator -> succeeded {
-    reaches ordering.EventB, ordering.DoneB
-    calls ExtB
-  }
+  step ordering.StartB by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "policy_rules.choreo", src)
@@ -337,21 +327,18 @@ func TestVerify_PolicyRuleWhenGuardsAndTriggers(t *testing.T) {
 }
 
 scenario "top" {
-  flow orders.StartTop by Operator -> succeeded {
-    reaches orders.EventTop, orders.Done
-  }
+  step orders.StartTop by Operator
 }
 
 scenario "a" {
-  flow orders.StartA by Operator -> succeeded {
-    reaches orders.EventA, orders.Done
+  step orders.StartA by Operator {
+    orders.MixedPolicy when "path 1"
+    orders.MixedPolicy when "path 2"
   }
 }
 
 scenario "b" {
-  flow orders.StartB by Operator -> succeeded {
-    reaches orders.EventB, orders.Done
-  }
+  step orders.StartB by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "mixed_policy.choreo", src)
@@ -471,15 +458,11 @@ func TestVerify_PolicyRuleSharedTargetReportsUnexercisedRule(t *testing.T) {
 }
 
 scenario "a" {
-  flow orders.StartA by Operator -> succeeded {
-    reaches orders.EventA, orders.Done
-  }
+  step orders.StartA by Operator
 }
 
 scenario "b" {
-  flow orders.StartB by Operator -> succeeded {
-    reaches orders.EventB
-  }
+  step orders.StartB by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "shared_target.choreo", src)

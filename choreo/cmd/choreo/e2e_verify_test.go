@@ -67,9 +67,7 @@ func writeE2ESpecFixture(t *testing.T) (specDir, tracePath string) {
 }
 `
 	scenarioSrc := `scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, ordering.OrderCanceled
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 	if err := os.WriteFile(filepath.Join(orderingDir, "ordering.choreo"), []byte(orderingSrc), 0o600); err != nil {
@@ -344,5 +342,83 @@ func TestCLI_E2EVerifyDetectsSpecViolations(t *testing.T) {
 				t.Fatalf("expected mismatch kind %q for %s, got %+v", tc.wantKind, tc.name, rep)
 			}
 		})
+	}
+}
+
+func TestCLI_VerifyDownstreamRejectionAndWrongBranch(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "payments.choreo")
+	specSrc := `context payments {
+  event ChargeRequested v1
+  event PaymentCaptured v1
+  event PaymentDeclined v1
+  external Stripe
+  command RequestCharge { emits ChargeRequested }
+  command CollectPayment { emits PaymentCaptured, PaymentDeclined }
+  actor Cashier { dispatches RequestCharge, CollectPayment }
+  policy ChargePolicy {
+    on ChargeRequested {
+      calls Stripe via "Stripe Charge ACL"
+    }
+  }
+}
+
+scenario "stripe-declined" {
+  step payments.RequestCharge by Cashier {
+    payments.Stripe -> rejected
+  }
+}
+
+scenario "capture-only" {
+  step payments.CollectPayment by Cashier -> PaymentCaptured
+}
+`
+	if err := os.WriteFile(specPath, []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	v1 := map[string]any{"eventVersion": 1}
+	okSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "stripe-declined", Actor: "Cashier", BC: "payments", Kind: choreo.KindCommand, Name: "RequestCharge", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindEvent, Name: "ChargeRequested", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "oa1", ParentID: "p1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe", Outcome: choreo.OutcomeRejected, Error: "card declined"},
+		{ID: "ext1", ParentID: "oa1", TraceID: "t1", FlowKey: "stripe-declined", BC: "", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeRejected, Error: "card declined"},
+		{ID: "c2", TraceID: "t2", FlowKey: "capture-only", Actor: "Cashier", BC: "payments", Kind: choreo.KindCommand, Name: "CollectPayment", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "capture-only", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize okSnap: %v", err)
+	}
+	okPath := filepath.Join(tmp, "ok.json")
+	if wErr := choreo.WriteSnapshotFile(okPath, okSnap); wErr != nil {
+		t.Fatalf("WriteSnapshotFile ok: %v", wErr)
+	}
+	var out bytes.Buffer
+	if runErr := run([]string{"verify", "-spec", specPath, "-trace", okPath, "-allow-unexercised"}, &out); runErr != nil {
+		t.Fatalf("expected verify pass for declared downstream rejection (#531), got %v\n%s", runErr, out.String())
+	}
+
+	wrongBranchSnap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "stripe-declined", Actor: "Cashier", BC: "payments", Kind: choreo.KindCommand, Name: "RequestCharge", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindEvent, Name: "ChargeRequested", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "oa1", ParentID: "p1", TraceID: "t1", FlowKey: "stripe-declined", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe", Outcome: choreo.OutcomeRejected},
+		{ID: "ext1", ParentID: "oa1", TraceID: "t1", FlowKey: "stripe-declined", BC: "", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeRejected},
+		{ID: "c2", TraceID: "t2", FlowKey: "capture-only", Actor: "Cashier", BC: "payments", Kind: choreo.KindCommand, Name: "CollectPayment", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "capture-only", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentDeclined", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize wrongBranchSnap: %v", err)
+	}
+	wrongPath := filepath.Join(tmp, "wrong.json")
+	if wErr := choreo.WriteSnapshotFile(wrongPath, wrongBranchSnap); wErr != nil {
+		t.Fatalf("WriteSnapshotFile wrong: %v", wErr)
+	}
+	out.Reset()
+	if runErr := run([]string{"verify", "-json", "-spec", specPath, "-trace", wrongPath}, &out); runErr == nil || !strings.Contains(out.String(), "scenario-mismatch") || !strings.Contains(out.String(), "PaymentCaptured") {
+		t.Fatalf("expected verify failure for wrong multi-emit branch (#315), err=%v out=%s", runErr, out.String())
 	}
 }

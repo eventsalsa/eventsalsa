@@ -228,18 +228,10 @@ context ordering {
   }
 }
 scenario "s1" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
-  flow ordering.CancelOrder by Customer -> succeeded {
-    reaches ordering.OrderCanceled
-  }
-  flow ordering.CancelOrder by SupportAgent -> succeeded {
-    reaches ordering.OrderCanceled
-  }
-  flow payments.AuthorizePayment by Customer -> succeeded {
-    reaches payments.PaymentAuthorized
-  }
+  step ordering.PlaceOrder by Customer
+  step ordering.CancelOrder by Customer
+  step ordering.CancelOrder by SupportAgent
+  step payments.AuthorizePayment by Customer
 }
 `,
 			"payments.choreo": `
@@ -317,14 +309,10 @@ context ordering {
   }
 }
 scenario "unknown-actor" {
-  flow ordering.Pub by Ghost -> succeeded {
-    reaches ordering.E
-  }
+  step ordering.Pub by Ghost
 }
 scenario "wrong-actor" {
-  flow ordering.Pub by OtherActor -> succeeded {
-    reaches ordering.E
-  }
+  step ordering.Pub by OtherActor
 }
 `,
 		})
@@ -669,14 +657,8 @@ context payments {
 }
 
 scenario "card-flow" {
-  flow payments.RequestCharge by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-    calls BankGateway
-  }
-  flow payments.HandleStripeWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.RequestCharge by Customer
+  step payments.HandleStripeWebhook from Stripe
 }
 `,
 		})
@@ -711,9 +693,7 @@ context payments {
 }
 
 scenario "bad-sc" {
-  flow payments.RequestCharge from MissingExt -> succeeded {
-    calls GhostGateway
-  }
+  step payments.RequestCharge from MissingExt
 }
 `,
 		})
@@ -900,117 +880,76 @@ func TestAnalyze_InternalCommandScenarioFlowErrors(t *testing.T) {
 	}{
 		{
 			name:     "public actor command allowed",
-			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { reaches loans.LoanCreated }`,
+			flowLine: `step loans.OpenLoan by Clerk`,
 			forbid:   "CHOREO004",
 		},
 		{
 			name:     "public external command allowed",
-			flowLine: `flow loans.HandleWebhook from Webhook -> succeeded { reaches loans.LoanCreated }`,
+			flowLine: `step loans.HandleWebhook from Webhook`,
 			forbid:   "CHOREO004",
 		},
 		{
-			name:     "noop flow without body allowed",
-			flowLine: `flow loans.OpenLoan by Clerk -> noop`,
+			name:     "noop step without body allowed",
+			flowLine: `step loans.OpenLoan by Clerk -> noop`,
 			forbid:   "CHOREO004",
 		},
 		{
-			name:     "bare succeeded flow without body errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> succeeded`,
+			name:     "rejected step without body allowed",
+			flowLine: `step loans.OpenLoan by Clerk -> rejected`,
+			forbid:   "CHOREO004",
+		},
+		{
+			name:     "empty step body errors",
+			flowLine: `step loans.OpenLoan by Clerk {}`,
 			wantCode: "CHOREO004",
-			wantSub:  "use '-> noop'",
+			wantSub:  "empty body block",
 		},
 		{
-			name:     "succeeded flow with publishes only allowed",
-			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { publishes loans.integration.opened.v1 }`,
-			forbid:   "CHOREO004",
-		},
-		{
-			name:     "succeeded flow with calls only allowed",
-			flowLine: `flow loans.OpenLoan by Clerk -> succeeded { calls Webhook }`,
-			forbid:   "CHOREO004",
-		},
-		{
-			name:     "omitted arrow defaults to succeeded and errors without body",
-			flowLine: `flow loans.OpenLoan by Clerk`,
-			wantCode: "CHOREO004",
-			wantSub:  "use '-> noop'",
-		},
-		{
-			name:     "noop flow with empty braces errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> noop {}`,
+			name:     "noop step with empty braces errors",
+			flowLine: `step loans.OpenLoan by Clerk -> noop {}`,
 			wantCode: "CHOREO004",
 			wantSub:  "must not have a body block",
 		},
 		{
-			name:     "rejected flow with empty braces errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> rejected {}`,
+			name:     "rejected step with empty braces errors",
+			flowLine: `step loans.OpenLoan by Clerk -> rejected {}`,
 			wantCode: "CHOREO004",
 			wantSub:  "must not have a body block",
 		},
 		{
-			name:     "noop flow with publishes errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> noop { publishes loans.integration.opened.v1 }`,
+			name:     "noop step with rule errors",
+			flowLine: `step loans.OpenLoan by Clerk -> noop { loans.CloseLoan -> noop }`,
 			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
+			wantSub:  "must not declare emitted events or downstream rules",
 		},
 		{
-			name:     "noop flow with calls errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> noop { calls Webhook }`,
+			name:     "rejected step with rule errors",
+			flowLine: `step loans.OpenLoan by Clerk -> rejected { loans.CloseLoan -> rejected }`,
 			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
+			wantSub:  "must not declare emitted events or downstream rules",
 		},
 		{
-			name:     "rejected flow with publishes errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> rejected { publishes loans.integration.opened.v1 }`,
+			name:     "repeating entry command in rule block errors",
+			flowLine: `step loans.OpenLoan by Clerk { loans.OpenLoan -> LoanCreated }`,
 			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
+			wantSub:  "cannot repeat entry command",
 		},
 		{
-			name:     "rejected flow with calls errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> rejected { calls Webhook }`,
-			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
-		},
-		{
-			name:     "noop flow with reaches errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> noop { reaches loans.LoanCreated }`,
-			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
-		},
-		{
-			name:     "rejected flow with reaches errors",
-			flowLine: `flow loans.OpenLoan by Clerk -> rejected { reaches loans.LoanCreated }`,
-			wantCode: "CHOREO004",
-			wantSub:  "must not declare reaches",
-		},
-		{
-			name:     "internal command succeeded errors",
-			flowLine: `flow loans.CloseLoan -> succeeded { reaches loans.LoanClosed }`,
-			wantCode: "CHOREO004",
-			wantSub:  "policy-only",
-		},
-		{
-			name:     "internal command rejected errors",
-			flowLine: `flow loans.CloseLoan -> rejected`,
-			wantCode: "CHOREO004",
-			wantSub:  "policy-only",
-		},
-		{
-			name:     "internal command with actor still errors",
-			flowLine: `flow loans.CloseLoan by Clerk -> succeeded { reaches loans.LoanClosed }`,
+			name:     "internal command with actor errors",
+			flowLine: `step loans.CloseLoan by Clerk`,
 			wantCode: "CHOREO004",
 			wantSub:  "does not dispatch",
 		},
 		{
 			name:     "unknown command in valid context reports CHOREO003",
-			flowLine: `flow loans.MissingCmd -> succeeded { reaches loans.LoanCreated }`,
+			flowLine: `step loans.MissingCmd by Clerk`,
 			wantCode: "CHOREO003",
 			wantSub:  "unknown command",
 			forbid:   "CHOREO004",
 		},
 		{
 			name:     "unknown context reports CHOREO003",
-			flowLine: `flow missing.OpenLoan -> succeeded { reaches loans.LoanCreated }`,
+			flowLine: `step missing.OpenLoan by Clerk`,
 			wantCode: "CHOREO003",
 			wantSub:  "unknown context",
 			forbid:   "CHOREO004",
@@ -1558,9 +1497,7 @@ context orders {
   external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
 }
 scenario "partial" {
-  flow orders.CancelOrder by Customer -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder by Customer
 }
 `,
 		})
@@ -1594,9 +1531,7 @@ context orders {
   external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
 }
 scenario "actor-only" {
-  flow orders.CancelOrder by Stripe -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder by Stripe
 }
 `,
 		})
@@ -1612,7 +1547,7 @@ scenario "actor-only" {
 		}
 	})
 
-	t.Run("bare_initiator_and_explicit_coverage_silence_warning", func(t *testing.T) {
+	t.Run("explicit_coverage_silences_warning", func(t *testing.T) {
 		t.Parallel()
 		ws := parseWorkspace(t, map[string]string{
 			"ctx.choreo": `
@@ -1625,12 +1560,9 @@ context orders {
   external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
 }
 scenario "covered" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
-  flow orders.CancelOrder -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.PlaceOrder by Customer
+  step orders.CancelOrder by Customer
+  step orders.CancelOrder from Stripe
 }
 `,
 		})
@@ -1653,9 +1585,7 @@ context orders {
   actor SupportAgent { dispatches CancelOrder }
 }
 scenario "s1" {
-  flow orders.CancelOrder by SupportAgent -> succeeded {
-    reaches orders.OrderCanceled
-  }
+  step orders.CancelOrder by SupportAgent
 }
 `,
 			"b.choreo": `

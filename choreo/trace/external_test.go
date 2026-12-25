@@ -417,7 +417,7 @@ func TestRunInboundExternal_DomainCommandRejectionVerifiesSpec(t *testing.T) {
 }
 
 scenario "inbound-rejected-flow" {
-  flow payments.handleInboundCmd from Stripe -> rejected
+  step payments.handleInboundCmd from Stripe -> rejected
 }
 `
 	f, diags := spec.ParseFile("payments.choreo", []byte(specSrc))
@@ -622,14 +622,8 @@ func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) 
 }
 
 scenario "card-flow" {
-  flow payments.requestChargeCmd by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-  }
-  flow payments.handleInboundCmd from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-    reaches payments.ReceiptIssued
-  }
+  step payments.requestChargeCmd by Customer
+  step payments.handleInboundCmd from Stripe
 }
 `
 	f, diags := spec.ParseFile("payments.choreo", []byte(specSrc))

@@ -299,16 +299,16 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 }
 
 scenario "happy-order" {
-  // before first flow
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    // publishes first
-    publishes ordering.integration.order_placed.v1
-    // reaches second
-    reaches ordering.OrderPlaced
-    // trailing inside flow
+  // before first step
+  step ordering.PlaceOrder by Customer -> OrderPlaced {
+    // rule first
+    ordering.EscalatePolicy when "vip"
+    // rule second
+    ordering.CancelOrder -> rejected
+    // trailing inside step
   }
-  // before single-line flow
-  flow ordering.PlaceOrder by Customer -> rejected // single-line trailing
+  // before single-line step
+  step ordering.PlaceOrder by Customer -> rejected // single-line trailing
   // trailing inside scenario
 }
 `
@@ -330,9 +330,9 @@ scenario "happy-order" {
 			"    // trigger first\n    triggers EscalatePolicy",
 			"      // dispatch inside policy event rule\n      dispatches CancelOrder",
 			"      // trailing inside policy event rule\n    }",
-			"  // before first flow\n  flow ordering.PlaceOrder by Customer -> succeeded {",
-			"    // publishes first\n    publishes ordering.integration.order_placed.v1",
-			"    // reaches second\n    reaches ordering.OrderPlaced",
+			"  // before first step\n  step ordering.PlaceOrder by Customer -> OrderPlaced {",
+			"    // rule first\n    ordering.EscalatePolicy when \"vip\"",
+			"    // rule second\n    ordering.CancelOrder -> rejected",
 			"  // single-line trailing\n  // trailing inside scenario\n}",
 		} {
 			if !strings.Contains(got, wantLine) {
@@ -563,8 +563,8 @@ func TestFormatSource_QuotesNonIdentifierContractIDs(t *testing.T) {
 }
 
 scenario "quoted-contract" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    publishes "o.2026", "ordering.integration.order_placed.v1"
+  step ordering.PlaceOrder by Customer -> OrderPlaced {
+    ordering.OrderPolicy when "active"
   }
 }
 `
@@ -575,7 +575,8 @@ scenario "quoted-contract" {
 			`      publishes "o.2026" via "Order Projection ACL"`,
 			`    publishes "o.2026" via "Order Outbound ACL"`,
 			`    on contract "o.2026" via "Order Inbound ACL" when "active" {`,
-			`    publishes "o.2026", ordering.integration.order_placed.v1`,
+			`  step ordering.PlaceOrder by Customer -> OrderPlaced {`,
+			`    ordering.OrderPolicy when "active"`,
 		} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("formatted output missing %q:\n%s", want, got)
@@ -612,11 +613,12 @@ scenario "quoted-contract" {
 				src := "context c {\n" +
 					"  event E v1\n" +
 					"  command Cmd {\n    emits E\n  }\n" +
+					"  actor User { dispatches Cmd }\n" +
 					"  contract " + quoted + "\n" +
 					"  on E {\n    publishes " + quoted + " via \"Out ACL\"\n  }\n" +
 					"  policy P {\n    on contract " + quoted + " via \"In ACL\" {\n      dispatches Cmd\n    }\n  }\n" +
 					"}\n" +
-					"scenario \"s\" {\n  flow c.Cmd -> succeeded {\n    publishes " + quoted + "\n  }\n}\n"
+					"scenario \"s\" {\n  step c.Cmd by User\n}\n"
 				got := assertFormatIdempotent(t, tc.name+".choreo", src)
 				wantToken := tc.id
 				if tc.wantQuoted {
@@ -639,7 +641,7 @@ scenario "quoted-contract" {
 				if ctx.Contracts[0].ID != tc.id ||
 					ctx.Reactions[0].Publishes[0].Contract.ID != tc.id ||
 					ctx.Policies[0].ContractRules[0].Contract.ID != tc.id ||
-					f.Scenarios[0].Flows[0].Publishes[0].ID != tc.id {
+					f.Scenarios[0].Steps[0].Command.Name != "Cmd" {
 					t.Fatalf("round-tripped contract ID mismatch for %q", tc.id)
 				}
 			})

@@ -12,7 +12,7 @@ context ordering {
 }
 
 scenario "happy-order" {
-  // flow entries
+  // step entries
 }
 ```
 
@@ -159,44 +159,71 @@ policy PaymentPolicy {
 }
 ```
 - **Unguarded rules (`on <Event>` / `on contract <ID> via "<ACL>"`)** represent unconditional fan-out and are always included in compiled scenario snapshots.
-- **Guarded rules (`on <Event> [when "<condition>"]` / `on contract <ID> via "<ACL>" [when "<condition>"]`)** declare a non-empty declarative guard label (not an executable expression; whitespace is trimmed and empty/missing strings fail with `CHOREO001`). `when` is a contextual keyword only in policy rule headers.
+- **Guarded rules (`on <Event> [when "<condition>"]` / `on contract <ID> via "<ACL>" [when "<condition>"]`)** declare a non-empty declarative guard label (not an executable expression; whitespace is trimmed and empty/missing strings fail with `CHOREO001`). `when` is a contextual keyword in policy rule headers and scenario step rules.
 - Every `calls <External> via "<ACL>"` and `on contract <ID> via "<ACL>"` requires an explicit non-empty `via "<ACL Name>"` (omitted or blank strings fail with `CHOREO001`).
-- Guards are **independent and may overlap**: if multiple guarded rules match a scenario's downstream targets, all matching guarded rules expand alongside all unguarded rules. If zero guarded rules match any target, all guarded and unguarded rules are retained as fallback.
+- Guards are **explicit opt-in**: in strict scenario compilation (`CompileSnapshot` and `Verify`), a guarded policy rule fires only when a scenario step activates it via `<ctx>.<Policy> when "<condition>"`. In preview synthesis (`CompilePreviewSnapshot`), all guarded and unguarded rules expand so uncovered topology is visible.
 - **Atomic rule actions:** every `calls` and `dispatches` statement inside a single `on` rule runs together under that rule's guard. To model conditional branches within one policy, declare separate `on <Event> when "..."` or `on contract <ID> via "..." when "..."` blocks.
 - **Duplicate rule keys (`CHOREO002`):** a single policy may not declare two event rules with the same `(eventName, when)` or two contract rules with the same `(contractID, when)` (including duplicate unguarded rules where `when` is empty). Distinct `when` guards for the same event or contract are valid.
 - Compiled policy nodes attach `metadata["when"] = "<condition>"` when guarded (omitted when unguarded). Structural spec-vs-trace diffs ignore `metadata`; non-structural spec-vs-spec diffs report guard additions, edits, and removals.
 
 ## Scenarios
 
+```ebnf
+scenario_decl := "scenario" STRING "{" step_decl* "}"
+step_decl     := "step" QUALIFIED_IDENT initiator [ "->" step_outcome ] [ "{" step_rule* "}" ]
+initiator     := "by" IDENT | "from" IDENT
+step_outcome  := "rejected" | "noop" | ident_list
+ident_list    := IDENT ( "," IDENT )*
+step_rule     := QUALIFIED_IDENT ( "->" rule_outcome | "when" STRING )
+rule_outcome  := "rejected" | "noop" | ident_list
+```
+
 ```choreo
 scenario "happy-order" {
-  flow ordering.CreateOrder by Customer -> succeeded {
-    reaches ordering.OrderCreated
+  step ordering.CreateOrder by Customer
+  step ordering.PlaceOrder by Customer {
+    payments.CollectPayment -> PaymentCaptured
   }
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, ordering.OrderConfirmed
-    publishes ordering.integration.order_placed.v1
-    calls Stripe
+  step ordering.PlaceOrder by Customer -> rejected
+  step ordering.CancelOrder by Customer -> noop
+}
+
+scenario "vip-stripe-compensation" {
+  step ordering.PlaceOrder by Customer -> OrderPlaced {
+    payments.FraudPolicy when "vip review"
+    payments.Stripe -> rejected
   }
-  flow ordering.PlaceOrder by Customer -> rejected
-  flow ordering.CancelOrder by Customer -> noop
+}
+
+scenario "external-webhook" {
+  step payments.RecordPaymentNotification from Stripe
 }
 ```
-Outcomes:
-- `succeeded { ... }` (default if omitted): must declare at least one `reaches`, `publishes`, or `calls` checkpoint. `context` fills in the intermediate projections, policies, and outbound publishes automatically.
-- `noop`: command accepted idempotently with zero emitted events or downstream nodes (forbids `reaches`/`publishes`/`calls`; maps to live `outcome: "succeeded"`).
-- `rejected`: command refused with zero downstream nodes (forbids `reaches`/`publishes`/`calls`).
 
-`from <External>` may replace `by <Actor>` for external-triggered flows. Every scenario `by <Actor>` / `from <External>` must match a declared `dispatches` entry in that flow's bounded context; bare `flow ctx.Cmd` requires at least one `actor` or `external` dispatcher in `ctx` (policy-only commands cannot anchor scenarios).
+### Initiators & Entry Outcomes
+- Every `step` requires **exactly one** initiator: `by <Actor>` or `from <External>`. It must match a declared `dispatches` entry in the step command's bounded context.
+- Omitted `-> ...`: entry command succeeds. When the command emits zero or one event, compilation expands deterministically without annotation. When the command emits multiple events (`len(emits) > 1`), omitting `-> Ev1[, Ev2]` is an error (`CHOREO004` / compile error).
+- `-> Ev1[, Ev2]`: explicit emitted event selection for the entry command (each event must appear in the command's `emits` list with no duplicates). May be followed by `{ step_rule* }`.
+- `-> rejected`: command refused with zero emitted events or downstream nodes (forbids `{ ... }`).
+- `-> noop`: command accepted idempotently with zero emitted events or downstream nodes (forbids `{ ... }`; maps to live `outcome: "succeeded"`).
+
+### Downstream Step Rules
+Rules inside `{ ... }` configure downstream behavior for one step (empty `{}` fails `CHOREO004`; duplicate rules fail `CHOREO002`; repeating the entry command fails `CHOREO004`; every declared rule must be exercised during compilation):
+- `<ctx>.<Cmd> -> Ev1[, Ev2]`: selects emitted event(s) for a downstream command (mandatory when `len(cmd.emits) > 1`).
+- `<ctx>.<Cmd> -> rejected` / `-> noop`: downstream command rejects (`OutcomeRejected`, zero children) or no-ops (`OutcomeSucceeded`, zero children).
+- `<ctx>.<Policy> when "<label>"`: activates a guarded policy rule matching `<label>` (unknown labels fail `CHOREO003` / compile error; blank labels fail `CHOREO001`).
+- `<ctx>.<External> -> rejected`: outbound external call fails, recording `OutcomeRejected` on both the outbound ACL boundary and the external node. When the calling policy is not also marked `-> rejected`, the policy finishes `OutcomeSucceeded` and continues sibling `calls` and `dispatches` (compensating pattern).
+- `<ctx>.<Policy> -> rejected`: policy finishes `OutcomeRejected` and skips non-rejected sibling `calls` and `dispatches`. A specific `call` or `dispatch` on that policy also marked `-> rejected` is emitted as a rejected child.
+- Externals accept only `-> rejected`. Policies accept only `-> rejected` and `when "<label>"`.
 
 ## Diagnostic Codes
 
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
-| `CHOREO001` | error | Lexer or parser syntax error (including removed top-level `actor`/`external` and command `public`/`by`/`from`) |
-| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target within the same `(context, actor)` or `(context, external)`, duplicate policy rule key `(event/contract, when)`, scenario, aggregate, projection, command, event, policy, or contract) |
-| `CHOREO003` | error | Unresolved reference (aggregate, event, command, contract, actor, external) |
-| `CHOREO004` | error | Boundary/coupling violation (e.g., scenario `by`/`from` mismatch or policy-only scenario root, direct `command { calls }`, or cross-context coupling) |
+| `CHOREO001` | error | Lexer or parser syntax error (including missing/dual step initiator, blank `when` guard, and invalid keywords inside scenarios) |
+| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target, policy rule key `(event/contract, when)`, step rule, emitted event in outcome list, scenario, aggregate, projection, command, event, policy, or contract) |
+| `CHOREO003` | error | Unresolved reference (aggregate, event, command, contract, actor, external, policy, or policy `when` guard label) |
+| `CHOREO004` | error | Boundary/coupling violation (e.g., scenario initiator mismatch, unresolved multi-emit command, empty step body, body on `rejected`/`noop`, invalid step rule target kind, direct `command { calls }`, or cross-context coupling) |
 | `CHOREO005` | error | Invalid event version or missing/invalid `upcasts` chain |
 | `CHOREO006` | error | Baseline compatibility violation (removed/mutated frozen event or removed contract without deprecation) |
 | `CHOREO007` | error | Unbounded causal cycle across commands, events, policies, and contracts |
@@ -204,3 +231,4 @@ Outcomes:
 | `CHOREO103` | warning | Policy subscribes to a deprecated contract |
 | `CHOREO104` | warning | Reaction mixes `projects` with `publishes`/`triggers`, or redundantly projects a read model already subscribed via `projection ... { on <Event> }` |
 | `CHOREO105` | warning | Integration contract field uses `@encrypt(erasable)` (prefer data minimization or explicit erasure coordination) |
+| `CHOREO106` | warning | Declared actor or external command dispatch has no covering scenario step |

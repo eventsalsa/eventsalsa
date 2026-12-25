@@ -186,9 +186,7 @@ func TestServer_MultiFileInlineAndValidationErrors(t *testing.T) {
 	scenarioFile := InlineFile{
 		Path: "specs/ordering/scenarios/happy.choreo",
 		Content: `scenario "happy" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
+  step ordering.PlaceOrder by Customer
 }
 `,
 	}

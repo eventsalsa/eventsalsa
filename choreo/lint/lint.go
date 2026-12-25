@@ -574,120 +574,225 @@ func (a *analyzer) reportMissingOrCrossBC(kind, bc string, ref *spec.IdentRef, o
 
 func (a *analyzer) checkScenarioRefs() {
 	for _, sc := range a.ws.Scenarios {
-		for _, fl := range sc.Flows {
-			a.checkScenarioCommandRef(sc.FlowKey, fl)
-			a.checkScenarioActorRef(sc.FlowKey, fl)
-			a.checkScenarioExternalRef(sc.FlowKey, fl)
-			for i := range fl.Reaches {
-				reqEv := &fl.Reaches[i]
-				if a.ws.Contexts[reqEv.Context] == nil || len(a.idx.events[reqEv.Context][reqEv.Name]) == 0 {
-					a.addDiag("CHOREO003", spec.SeverityError, reqEv.Span,
-						"unknown reached event %s.%s in scenario %q", reqEv.Context, reqEv.Name, sc.FlowKey)
-				}
-			}
-			for _, reqPub := range fl.Publishes {
-				if a.idx.contracts[reqPub.ID] == nil {
-					a.addDiag("CHOREO003", spec.SeverityError, reqPub.Span,
-						"unknown published contract %q in scenario %q", reqPub.ID, sc.FlowKey)
-				}
-			}
-			for _, reqExt := range fl.Calls {
-				if len(a.idx.allExternals[reqExt.Name]) == 0 {
-					a.addDiag("CHOREO003", spec.SeverityError, reqExt.Span,
-						"unknown external system %q in scenario %q (declare 'external %s' inside a context block)",
-						reqExt.Name, sc.FlowKey, reqExt.Name)
-				}
-			}
-			a.checkScenarioFlowBody(sc.FlowKey, fl)
+		for _, st := range sc.Steps {
+			a.checkScenarioCommandRef(sc.FlowKey, st)
+			a.checkScenarioActorRef(sc.FlowKey, st)
+			a.checkScenarioExternalRef(sc.FlowKey, st)
+			a.checkScenarioStepOutcome(sc.FlowKey, st)
+			a.checkScenarioStepRules(sc.FlowKey, st)
 		}
 	}
 }
 
-func (a *analyzer) checkScenarioCommandRef(flowKey string, fl *spec.ScenarioFlow) {
-	if a.ws.Contexts[fl.Context] == nil {
-		a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
-			"unknown context %q in scenario %q", fl.Context, flowKey)
+func (a *analyzer) checkScenarioCommandRef(flowKey string, st *spec.ScenarioStep) {
+	if a.ws.Contexts[st.Context] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, st.Command.Span,
+			"unknown context %q in scenario %q", st.Context, flowKey)
 		return
 	}
-	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
-		a.addDiag("CHOREO003", spec.SeverityError, fl.Command.Span,
-			"unknown command %q in context %q (scenario %q)", fl.Command.Name, fl.Context, flowKey)
+	if a.idx.cmds[st.Context][st.Command.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, st.Command.Span,
+			"unknown command %q in context %q (scenario %q)", st.Command.Name, st.Context, flowKey)
 		return
 	}
-	if fl.Actor.Name != "" || fl.External.Name != "" {
-		return
-	}
-	key := fl.Context + "." + fl.Command.Name
-	if !a.idx.actorDispatched[key] && !a.idx.externalDispatched[key] {
-		a.addDiag("CHOREO004", spec.SeverityError, fl.Command.Span,
-			"scenario %q flow must anchor on a command dispatched by an actor or external system in context %q (%s.%s is policy-only or unreachable)",
-			flowKey, fl.Context, fl.Context, fl.Command.Name)
+	hasActor := st.Actor.Name != ""
+	hasExt := st.External.Name != ""
+	if hasActor == hasExt {
+		a.addDiag("CHOREO004", spec.SeverityError, st.Command.Span,
+			"scenario %q step %s.%s must declare exactly one initiator ('by <Actor>' or 'from <External>')",
+			flowKey, st.Context, st.Command.Name)
 	}
 }
 
-func (a *analyzer) checkScenarioFlowBody(flowKey string, fl *spec.ScenarioFlow) {
-	hasExpectations := len(fl.Reaches) > 0 || len(fl.Publishes) > 0 || len(fl.Calls) > 0
-	if fl.Noop || fl.Outcome == choreo.OutcomeRejected {
-		kind := string(fl.Outcome)
-		if fl.Noop {
+func (a *analyzer) checkScenarioStepOutcome(flowKey string, st *spec.ScenarioStep) {
+	if st.Noop || st.Outcome == choreo.OutcomeRejected {
+		kind := string(st.Outcome)
+		if st.Noop {
 			kind = "noop"
 		}
-		if hasExpectations {
-			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
-				"scenario %q %s flow %s.%s must not declare reaches, publishes, or calls",
-				flowKey, kind, fl.Context, fl.Command.Name)
-		} else if fl.HasBody {
-			a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
-				"scenario %q %s flow %s.%s must not have a body block",
-				flowKey, kind, fl.Context, fl.Command.Name)
+		if len(st.Emits) > 0 || len(st.Rules) > 0 {
+			a.addDiag("CHOREO004", spec.SeverityError, st.Span,
+				"scenario %q %s step %s.%s must not declare emitted events or downstream rules",
+				flowKey, kind, st.Context, st.Command.Name)
+		} else if st.HasBody {
+			a.addDiag("CHOREO004", spec.SeverityError, st.Span,
+				"scenario %q %s step %s.%s must not have a body block",
+				flowKey, kind, st.Context, st.Command.Name)
 		}
 		return
 	}
-	if fl.Outcome == choreo.OutcomeSucceeded && !hasExpectations {
-		a.addDiag("CHOREO004", spec.SeverityError, fl.Span,
-			"scenario %q succeeded flow %s.%s must declare reaches, publishes, or calls (use '-> noop' for zero-event acceptance)",
-			flowKey, fl.Context, fl.Command.Name)
+	if st.HasBody && len(st.Rules) == 0 {
+		a.addDiag("CHOREO004", spec.SeverityError, st.Span,
+			"scenario %q step %s.%s must not have an empty body block",
+			flowKey, st.Context, st.Command.Name)
+	}
+	cmd := a.idx.cmds[st.Context][st.Command.Name]
+	if cmd == nil {
+		return
+	}
+	if len(st.Emits) > 0 {
+		a.checkSelectedEmits(flowKey, st.Context, cmd, st.Emits)
+		return
+	}
+	if len(cmd.Emits) > 1 {
+		a.addDiag("CHOREO004", spec.SeverityError, st.Command.Span,
+			"scenario %q step %s.%s emits multiple events; specify '-> <Event>' explicitly",
+			flowKey, st.Context, st.Command.Name)
 	}
 }
 
-func (a *analyzer) checkScenarioActorRef(flowKey string, fl *spec.ScenarioFlow) {
-	if fl.Actor.Name == "" || a.ws.Contexts[fl.Context] == nil {
-		return
+func (a *analyzer) checkSelectedEmits(flowKey, bc string, cmd *spec.CommandDecl, selected []spec.IdentRef) {
+	allowed := make(map[string]bool, len(cmd.Emits))
+	for _, ev := range cmd.Emits {
+		allowed[ev.Name] = true
 	}
-	if a.idx.actors[fl.Context][fl.Actor.Name] == nil {
-		a.addDiag("CHOREO003", spec.SeverityError, fl.Actor.Span,
-			"unknown actor %q in context %q (scenario %q)", fl.Actor.Name, fl.Context, flowKey)
-		return
+	seen := make(map[string]bool, len(selected))
+	for _, ev := range selected {
+		if seen[ev.Name] {
+			a.addDiag("CHOREO002", spec.SeverityError, ev.Span,
+				"duplicate emitted event %q for %s.%s in scenario %q", ev.Name, bc, cmd.Name, flowKey)
+			continue
+		}
+		seen[ev.Name] = true
+		if len(a.idx.events[bc][ev.Name]) == 0 {
+			a.addDiag("CHOREO003", spec.SeverityError, ev.Span,
+				"unknown event %s.%s in scenario %q", bc, ev.Name, flowKey)
+		} else if !allowed[ev.Name] {
+			a.addDiag("CHOREO004", spec.SeverityError, ev.Span,
+				"command %s.%s does not emit event %q (scenario %q)", bc, cmd.Name, ev.Name, flowKey)
+		}
 	}
-	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
-		return
-	}
-	if a.idx.actorDispatchesCmd[fl.Context][fl.Actor.Name][fl.Command.Name] {
-		return
-	}
-	a.addDiag("CHOREO004", spec.SeverityError, fl.Actor.Span,
-		"scenario %q flow %s.%s by %s is not permitted: actor %q does not dispatch %q in context %q",
-		flowKey, fl.Context, fl.Command.Name, fl.Actor.Name, fl.Actor.Name, fl.Command.Name, fl.Context)
 }
 
-func (a *analyzer) checkScenarioExternalRef(flowKey string, fl *spec.ScenarioFlow) {
-	if fl.External.Name == "" || a.ws.Contexts[fl.Context] == nil {
+func (a *analyzer) checkScenarioStepRules(flowKey string, st *spec.ScenarioStep) {
+	entryKey := st.Context + "." + st.Command.Name
+	seenOutcome := make(map[string]bool)
+	seenWhen := make(map[string]bool)
+
+	for i := range st.Rules {
+		r := &st.Rules[i]
+		targetKey := r.Target.Context + "." + r.Target.Name
+		if targetKey == entryKey {
+			a.addDiag("CHOREO004", spec.SeverityError, r.TargetSpan,
+				"scenario %q step %s cannot repeat entry command inside its own rule block", flowKey, entryKey)
+			continue
+		}
+		if a.ws.Contexts[r.Target.Context] == nil {
+			a.addDiag("CHOREO003", spec.SeverityError, r.TargetSpan,
+				"unknown context %q in scenario %q", r.Target.Context, flowKey)
+			continue
+		}
+		a.checkOneStepRule(flowKey, targetKey, r, seenOutcome, seenWhen)
+	}
+}
+
+func (a *analyzer) checkOneStepRule(
+	flowKey, targetKey string,
+	r *spec.StepRule,
+	seenOutcome, seenWhen map[string]bool,
+) {
+	if r.Kind == spec.StepRuleWhen {
+		wk := targetKey + "#" + r.When
+		if seenWhen[wk] {
+			a.addDiag("CHOREO002", spec.SeverityError, r.WhenSpan,
+				"duplicate 'when %q' rule for %s in scenario %q", r.When, targetKey, flowKey)
+			return
+		}
+		seenWhen[wk] = true
+	} else {
+		if seenOutcome[targetKey] {
+			a.addDiag("CHOREO002", spec.SeverityError, r.TargetSpan,
+				"duplicate rule for %s in scenario %q", targetKey, flowKey)
+			return
+		}
+		seenOutcome[targetKey] = true
+	}
+
+	switch {
+	case a.idx.cmds[r.Target.Context][r.Target.Name] != nil:
+		cmd := a.idx.cmds[r.Target.Context][r.Target.Name]
+		switch r.Kind {
+		case spec.StepRuleWhen:
+			a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+				"command %s cannot use 'when' rule in scenario %q", targetKey, flowKey)
+		case spec.StepRuleEmits:
+			a.checkSelectedEmits(flowKey, r.Target.Context, cmd, r.Emits)
+		case spec.StepRuleRejected, spec.StepRuleNoop:
+		}
+	case a.idx.policies[r.Target.Context][r.Target.Name] != nil:
+		a.checkPolicyStepRule(flowKey, targetKey, a.idx.policies[r.Target.Context][r.Target.Name], r)
+	case a.idx.externals[r.Target.Context][r.Target.Name] != nil:
+		if r.Kind != spec.StepRuleRejected {
+			a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+				"external %s only supports '-> rejected' in scenario %q", targetKey, flowKey)
+		}
+	default:
+		a.addDiag("CHOREO003", spec.SeverityError, r.TargetSpan,
+			"unknown step rule target %s in scenario %q", targetKey, flowKey)
+	}
+}
+
+func (a *analyzer) checkPolicyStepRule(flowKey, targetKey string, pol *spec.PolicyDecl, r *spec.StepRule) {
+	switch r.Kind {
+	case spec.StepRuleWhen:
+		for i := range pol.EventRules {
+			if pol.EventRules[i].When == r.When {
+				return
+			}
+		}
+		for i := range pol.ContractRules {
+			if pol.ContractRules[i].When == r.When {
+				return
+			}
+		}
+		a.addDiag("CHOREO003", spec.SeverityError, r.WhenSpan,
+			"unknown guard %q on policy %s in scenario %q", r.When, targetKey, flowKey)
+	case spec.StepRuleRejected:
+		return
+	default:
+		a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+			"policy %s only supports '-> rejected' or 'when \"...\"' in scenario %q", targetKey, flowKey)
+	}
+}
+
+func (a *analyzer) checkScenarioActorRef(flowKey string, st *spec.ScenarioStep) {
+	if st.Actor.Name == "" || a.ws.Contexts[st.Context] == nil {
 		return
 	}
-	if a.idx.externals[fl.Context][fl.External.Name] == nil {
-		a.addDiag("CHOREO003", spec.SeverityError, fl.External.Span,
-			"unknown external system %q in context %q (scenario %q)", fl.External.Name, fl.Context, flowKey)
+	if a.idx.actors[st.Context][st.Actor.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, st.Actor.Span,
+			"unknown actor %q in context %q (scenario %q)", st.Actor.Name, st.Context, flowKey)
 		return
 	}
-	if a.idx.cmds[fl.Context][fl.Command.Name] == nil {
+	if a.idx.cmds[st.Context][st.Command.Name] == nil {
 		return
 	}
-	if a.idx.externalDispatchesCmd[fl.Context][fl.External.Name][fl.Command.Name] {
+	if a.idx.actorDispatchesCmd[st.Context][st.Actor.Name][st.Command.Name] {
 		return
 	}
-	a.addDiag("CHOREO004", spec.SeverityError, fl.External.Span,
-		"scenario %q flow %s.%s from %s is not permitted: external system %q does not dispatch %q in context %q",
-		flowKey, fl.Context, fl.Command.Name, fl.External.Name, fl.External.Name, fl.Command.Name, fl.Context)
+	a.addDiag("CHOREO004", spec.SeverityError, st.Actor.Span,
+		"scenario %q step %s.%s by %s is not permitted: actor %q does not dispatch %q in context %q",
+		flowKey, st.Context, st.Command.Name, st.Actor.Name, st.Actor.Name, st.Command.Name, st.Context)
+}
+
+func (a *analyzer) checkScenarioExternalRef(flowKey string, st *spec.ScenarioStep) {
+	if st.External.Name == "" || a.ws.Contexts[st.Context] == nil {
+		return
+	}
+	if a.idx.externals[st.Context][st.External.Name] == nil {
+		a.addDiag("CHOREO003", spec.SeverityError, st.External.Span,
+			"unknown external system %q in context %q (scenario %q)", st.External.Name, st.Context, flowKey)
+		return
+	}
+	if a.idx.cmds[st.Context][st.Command.Name] == nil {
+		return
+	}
+	if a.idx.externalDispatchesCmd[st.Context][st.External.Name][st.Command.Name] {
+		return
+	}
+	a.addDiag("CHOREO004", spec.SeverityError, st.External.Span,
+		"scenario %q step %s.%s from %s is not permitted: external system %q does not dispatch %q in context %q",
+		flowKey, st.Context, st.Command.Name, st.External.Name, st.External.Name, st.Command.Name, st.Context)
 }
 
 func (a *analyzer) checkVersionChains() {
@@ -1020,8 +1125,7 @@ func (a *analyzer) checkCommandHygiene(bc string, cmd *spec.CommandDecl) {
 type scenarioTriggerKind uint8
 
 const (
-	scenarioTriggerUnspecified scenarioTriggerKind = iota
-	scenarioTriggerActor
+	scenarioTriggerActor scenarioTriggerKind = iota + 1
 	scenarioTriggerExternal
 )
 
@@ -1053,15 +1157,12 @@ func (a *analyzer) checkScenarioCoverage() {
 func (a *analyzer) collectCoveredTriggers() map[scenarioTriggerKey]bool {
 	covered := make(map[scenarioTriggerKey]bool)
 	for _, sc := range a.ws.Scenarios {
-		for _, fl := range sc.Flows {
-			if fl.Actor.Name != "" {
-				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, name: fl.Actor.Name, kind: scenarioTriggerActor}] = true
+		for _, st := range sc.Steps {
+			if st.Actor.Name != "" {
+				covered[scenarioTriggerKey{bc: st.Context, cmd: st.Command.Name, name: st.Actor.Name, kind: scenarioTriggerActor}] = true
 			}
-			if fl.External.Name != "" {
-				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, name: fl.External.Name, kind: scenarioTriggerExternal}] = true
-			}
-			if fl.Actor.Name == "" && fl.External.Name == "" {
-				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, kind: scenarioTriggerUnspecified}] = true
+			if st.External.Name != "" {
+				covered[scenarioTriggerKey{bc: st.Context, cmd: st.Command.Name, name: st.External.Name, kind: scenarioTriggerExternal}] = true
 			}
 		}
 	}
@@ -1096,7 +1197,7 @@ func (a *analyzer) reportUncoveredTrigger(
 		return
 	}
 	tk := scenarioTriggerKey{bc: bc, cmd: cmdRef.Name, name: name, kind: kind}
-	if reported[tk] || covered[tk] || covered[scenarioTriggerKey{bc: bc, cmd: cmdRef.Name, kind: scenarioTriggerUnspecified}] {
+	if reported[tk] || covered[tk] {
 		return
 	}
 	reported[tk] = true
@@ -1105,5 +1206,5 @@ func (a *analyzer) reportUncoveredTrigger(
 		label = "external"
 	}
 	a.addDiag("CHOREO106", spec.SeverityWarning, cmdRef.Span,
-		"%s %q -> command %s.%s has no covering scenario flow", label, name, bc, cmdRef.Name)
+		"%s %q -> command %s.%s has no covering scenario step", label, name, bc, cmdRef.Name)
 }

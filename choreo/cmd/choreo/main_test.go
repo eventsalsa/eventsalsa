@@ -117,7 +117,7 @@ command PlaceOrder{rejects "empty order";emits OrderPlaced}
 actor Customer{dispatches PlaceOrder}
 on OrderPlaced{publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"}
 }
-scenario "happy-order"{flow ordering.PlaceOrder by Customer->succeeded{reaches ordering.OrderPlaced}}
+scenario "happy-order"{step ordering.PlaceOrder by Customer}
 `
 	if err := os.WriteFile(specFile, []byte(unformatted), 0o600); err != nil {
 		t.Fatalf("write spec: %v", err)
@@ -222,13 +222,8 @@ func TestCLI_ExternalSystemsCompileVerifyDiffRenderE2E(t *testing.T) {
 }
 
 scenario "card-flow" {
-  flow payments.RequestCharge by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-  }
-  flow payments.HandleStripeWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.RequestCharge by Customer
+  step payments.HandleStripeWebhook from Stripe
 }
 `
 	specPath := filepath.Join(specDir, "payments.choreo")
@@ -876,13 +871,11 @@ func TestCLI_DiffAutoStructuralAndVerifyParity(t *testing.T) {
 }
 
 scenario "happy" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
+  step ordering.PlaceOrder by Customer
 }
 
 scenario "rejected-empty" {
-  flow ordering.PlaceOrder by Customer -> rejected
+  step ordering.PlaceOrder by Customer -> rejected
 }
 `
 	if wErr := os.WriteFile(specPath, []byte(specSrc), 0o600); wErr != nil {
@@ -934,7 +927,7 @@ scenario "rejected-empty" {
   external Webhook { dispatches PlaceOrder via "In ACL" }
 }
 scenario "w" {
-  flow ordering.PlaceOrder from Webhook -> succeeded { reaches ordering.OrderPlaced }
+  step ordering.PlaceOrder from Webhook
 }
 `
 	if wErr := os.WriteFile(specMappedA, []byte(specTemplate), 0o600); wErr != nil {
@@ -1018,10 +1011,10 @@ scenario "w" {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "h" {
-  flow ordering.PlaceOrder by Customer -> succeeded { reaches ordering.OrderPlaced }
+  step ordering.PlaceOrder by Customer
 }
 scenario "n" {
-  flow ordering.PlaceOrder by Customer -> noop
+  step ordering.PlaceOrder by Customer -> noop
 }
 `), 0o600); wErr != nil {
 		t.Fatalf("write noop spec: %v", wErr)
@@ -1040,7 +1033,7 @@ scenario "n" {
 		t.Fatalf("WriteSnapshotFile noopBad: %v", wErr)
 	}
 	out.Reset()
-	if err := run([]string{"verify", "-spec", noopSpec, "-trace", noopBadPath}, &out); err == nil || !strings.Contains(out.String(), "noop flow emitted") {
+	if err := run([]string{"verify", "-spec", noopSpec, "-trace", noopBadPath}, &out); err == nil || !strings.Contains(out.String(), "unexpected extra child evt:ordering:OrderPlaced") {
 		t.Fatalf("expected choreo verify to report noop violation, err=%v out=%q", err, out.String())
 	}
 }
@@ -1060,7 +1053,7 @@ func TestCLI_RenderAggregateEnrichment(t *testing.T) {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "place" {
-  flow ordering.PlaceOrder by Customer -> succeeded { reaches ordering.OrderPlaced }
+  step ordering.PlaceOrder by Customer
 }
 `
 	if err := os.WriteFile(specPath, []byte(specSrc), 0o600); err != nil {

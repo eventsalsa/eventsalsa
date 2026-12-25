@@ -21,7 +21,7 @@ func buildDeepChainSpec(steps int) string {
 		fmt.Fprintf(&sb, "  policy P%d {\n    on E%d { dispatches C%d }\n  }\n", i, i, i+1)
 	}
 	sb.WriteString("}\n")
-	fmt.Fprintf(&sb, "scenario \"deep\" {\n  flow chain.C0 by Starter -> succeeded {\n    reaches chain.E%d\n  }\n}\n", steps-1)
+	sb.WriteString("scenario \"deep\" {\n  step chain.C0 by Starter\n}\n")
 	return sb.String()
 }
 
@@ -39,9 +39,7 @@ context loop {
   }
 }
 scenario "cycle" {
-  flow loop.StartCycle by Clerk -> succeeded {
-    reaches loop.CycleEvent
-  }
+  step loop.StartCycle by Clerk
 }
 `
 	ws := loadWorkspaceFromSource(t, "cycle_max_depth.choreo", src)
@@ -81,27 +79,29 @@ func TestCompileSnapshot_FailsOnMissingSymbols(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "undeclared context in scenario flow",
+			name: "undeclared context in scenario step",
 			src: `
 context orders {
   event OrderPlaced v1
   command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
 }
 scenario "bad-ctx" {
-  flow ghost.PlaceOrder -> succeeded
+  step ghost.PlaceOrder by Customer
 }
 `,
 			wantErr: "undeclared context \"ghost\"",
 		},
 		{
-			name: "undeclared command in scenario flow",
+			name: "undeclared command in scenario step",
 			src: `
 context orders {
   event OrderPlaced v1
   command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
 }
 scenario "bad-cmd" {
-  flow orders.MissingCmd -> succeeded
+  step orders.MissingCmd by Customer
 }
 `,
 			wantErr: "undeclared command orders.MissingCmd",
@@ -118,9 +118,7 @@ context orders {
   }
 }
 scenario "bad-policy-cmd" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `,
 			wantErr: "undeclared command orders.MissingCmd",
@@ -137,9 +135,7 @@ context orders {
   }
 }
 scenario "bad-trigger" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `,
 			wantErr: "undeclared policy orders.GhostPolicy",
@@ -152,12 +148,10 @@ context orders {
   command PlaceOrder { emits OrderPlaced }
 }
 scenario "bad-ext-empty" {
-  flow orders.PlaceOrder from GhostExt -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder from GhostExt
 }
 `,
-			wantErr: "undeclared external \"GhostExt\" for command orders.PlaceOrder",
+			wantErr: `external "GhostExt" does not dispatch orders.PlaceOrder`,
 		},
 		{
 			name: "undeclared external when command has other externals",
@@ -168,12 +162,10 @@ context orders {
   external Stripe { dispatches PlaceOrder via "Stripe ACL" }
 }
 scenario "bad-ext-mismatch" {
-  flow orders.PlaceOrder from Adyen -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder from Adyen
 }
 `,
-			wantErr: "undeclared external \"Adyen\" for command orders.PlaceOrder",
+			wantErr: `external "Adyen" does not dispatch orders.PlaceOrder`,
 		},
 		{
 			name: "undeclared projection in reaction",
@@ -187,9 +179,7 @@ context orders {
   }
 }
 scenario "bad-proj" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `,
 			wantErr: "undeclared projection orders.GhostView",
@@ -208,84 +198,7 @@ scenario "bad-proj" {
 	}
 }
 
-func TestCompileSnapshot_FailsOnUnreachableTargets(t *testing.T) {
-	t.Parallel()
-
-	base := `
-context payments {
-  external Stripe
-  event PaymentCaptured v1
-  event PaymentDeclined v1
-  event PaymentRefunded v1
-  contract payments.integration.captured.v1
-  contract payments.integration.refunded.v1
-
-  command PayOrder {
-    emits PaymentCaptured, PaymentDeclined
-  }
-  actor Buyer {
-    dispatches PayOrder
-  }
-  on PaymentCaptured {
-    publishes payments.integration.captured.v1 via "Captured ACL"
-  }
-}
-`
-	cases := []struct {
-		name    string
-		flow    string
-		wantErr string
-	}{
-		{
-			name: "unreachable reaches event",
-			flow: `
-scenario "bad-reaches" {
-  flow payments.PayOrder by Buyer -> succeeded {
-    reaches payments.PaymentRefunded
-  }
-}
-`,
-			wantErr: "unreachable target event:payments.PaymentRefunded from command payments.PayOrder",
-		},
-		{
-			name: "unreachable publishes contract",
-			flow: `
-scenario "bad-publishes" {
-  flow payments.PayOrder by Buyer -> succeeded {
-    reaches payments.PaymentCaptured
-    publishes payments.integration.refunded.v1
-  }
-}
-`,
-			wantErr: "unreachable target contract:payments.integration.refunded.v1 from command payments.PayOrder",
-		},
-		{
-			name: "unreachable calls external",
-			flow: `
-scenario "bad-calls" {
-  flow payments.PayOrder by Buyer -> succeeded {
-    reaches payments.PaymentCaptured
-    calls Stripe
-  }
-}
-`,
-			wantErr: "unreachable target external:Stripe from command payments.PayOrder",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ws := loadWorkspaceFromSource(t, "unreachable.choreo", base+tc.flow)
-			_, err := spec.CompileSnapshot(ws)
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("CompileSnapshot err = %v, want substring %q", err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestCompileSnapshot_ZeroMatchGuardsKeepOnlyUnguardedRules(t *testing.T) {
+func TestCompileSnapshot_GuardedRulesRequireExplicitWhenActivation(t *testing.T) {
 	t.Parallel()
 
 	src := `
@@ -335,9 +248,14 @@ context billing {
   }
 }
 
-scenario "stop-at-submitted" {
-  flow orders.SubmitOrder by Customer -> succeeded {
-    reaches orders.OrderSubmitted
+scenario "unguarded-only" {
+  step orders.SubmitOrder by Customer
+}
+
+scenario "with-guards" {
+  step orders.SubmitOrder by Customer {
+    orders.HighValuePolicy when "total > 1000"
+    billing.ConditionalReview when "manual review"
   }
 }
 `
@@ -347,25 +265,42 @@ scenario "stop-at-submitted" {
 		t.Fatalf("CompileSnapshot: %v", err)
 	}
 
-	nodes := make(map[string]bool)
-	for _, n := range snap.Nodes {
-		if n.FlowKey == "stop-at-submitted" {
-			nodes[n.Name] = true
+	nodesFor := func(fk string) map[string]bool {
+		out := make(map[string]bool)
+		for _, n := range snap.Nodes {
+			if n.FlowKey == fk {
+				out[n.Name] = true
+			}
 		}
+		return out
 	}
+
+	un := nodesFor("unguarded-only")
 	for _, want := range []string{"OrderSubmitted", "AuditPolicy", "AuditRecorded", "AlwaysBill", "InvoiceQueued"} {
-		if !nodes[want] {
-			t.Fatalf("expected unguarded node %q to be preserved, got %+v", want, nodes)
+		if !un[want] {
+			t.Fatalf("expected unguarded node %q, got %+v", want, un)
 		}
 	}
 	for _, drop := range []string{"HighValuePolicy", "HighValueFlagged", "FraudPolicy", "FraudFlagged", "ConditionalReview", "ReviewQueued", "ConditionalEscalation", "EscalationQueued"} {
-		if nodes[drop] {
-			t.Fatalf("expected unmatched guarded node %q to be omitted, got %+v", drop, nodes)
+		if un[drop] {
+			t.Fatalf("expected unrequested guarded node %q to be omitted, got %+v", drop, un)
+		}
+	}
+
+	wg := nodesFor("with-guards")
+	for _, want := range []string{"AuditPolicy", "AlwaysBill", "HighValuePolicy", "HighValueFlagged", "ConditionalReview", "ReviewQueued"} {
+		if !wg[want] {
+			t.Fatalf("expected activated guarded node %q, got %+v", want, wg)
+		}
+	}
+	for _, drop := range []string{"FraudPolicy", "FraudFlagged", "ConditionalEscalation", "EscalationQueued"} {
+		if wg[drop] {
+			t.Fatalf("expected unrequested guarded node %q to be omitted, got %+v", drop, wg)
 		}
 	}
 }
 
-func TestCompileSnapshot_MultiEventCommandValidVsUnreachableAndDownstreamZeroMatch(t *testing.T) {
+func TestCompileSnapshot_MultiEventCommandRequiresExplicitSelection(t *testing.T) {
 	t.Parallel()
 
 	src := `
@@ -391,9 +326,9 @@ context payments {
   }
 }
 
-scenario "captured-only" {
-  flow payments.PayOrder by Buyer -> succeeded {
-    reaches payments.PaymentCaptured
+scenario "captured-explicit" {
+  step payments.PayOrder by Buyer -> PaymentCaptured {
+    payments.Reconcile -> FollowUpSucceeded
   }
 }
 `
@@ -404,27 +339,42 @@ scenario "captured-only" {
 	}
 	nodes := make(map[string]bool)
 	for _, n := range snap.Nodes {
-		if n.FlowKey == "captured-only" {
+		if n.FlowKey == "captured-explicit" {
 			nodes[n.Name] = true
 		}
 	}
-	if !nodes["PaymentCaptured"] || nodes["PaymentDeclined"] {
-		t.Fatalf("expected only PaymentCaptured to be emitted, got %+v", nodes)
-	}
-	if nodes["FollowUpSucceeded"] || nodes["FollowUpFailed"] {
-		t.Fatalf("downstream multi-event command with zero matching targets must not emit contradictory siblings: %+v", nodes)
+	if !nodes["PaymentCaptured"] || nodes["PaymentDeclined"] || !nodes["FollowUpSucceeded"] || nodes["FollowUpFailed"] {
+		t.Fatalf("unexpected multi-event expansion: %+v", nodes)
 	}
 
-	unreachableSrc := src + `
-scenario "missing-event" {
-  flow payments.PayOrder by Buyer -> succeeded {
-    reaches payments.PaymentRefunded
-  }
-}
-`
-	unreachableWS := loadWorkspaceFromSource(t, "multi_event_bad.choreo", unreachableSrc)
-	_, err = spec.CompileSnapshot(unreachableWS)
-	if err == nil || !strings.Contains(err.Error(), "unreachable target event:payments.PaymentRefunded from command payments.PayOrder") {
-		t.Fatalf("expected unreachable target error for multi-event command, got %v", err)
-	}
+	t.Run("omitted entry multi-emit fails", func(t *testing.T) {
+		t.Parallel()
+		bad := strings.Replace(src, "step payments.PayOrder by Buyer -> PaymentCaptured {", "step payments.PayOrder by Buyer {", 1)
+		badWS := loadWorkspaceFromSource(t, "bad_entry_multi.choreo", bad)
+		_, err := spec.CompileSnapshot(badWS)
+		if err == nil || !strings.Contains(err.Error(), "emits 2 events") {
+			t.Fatalf("expected multi-emit error, got %v", err)
+		}
+	})
+
+	t.Run("omitted downstream multi-emit fails", func(t *testing.T) {
+		t.Parallel()
+		bad := strings.Replace(src, "payments.Reconcile -> FollowUpSucceeded", "", 1)
+		bad = strings.Replace(bad, "{\n    \n  }", "", 1)
+		badWS := loadWorkspaceFromSource(t, "bad_down_multi.choreo", bad)
+		_, err := spec.CompileSnapshot(badWS)
+		if err == nil || !strings.Contains(err.Error(), "downstream command payments.Reconcile emits 2 events") {
+			t.Fatalf("expected downstream multi-emit error, got %v", err)
+		}
+	})
+
+	t.Run("invalid event on multi-emit command fails", func(t *testing.T) {
+		t.Parallel()
+		bad := strings.Replace(src, "-> PaymentCaptured", "-> PaymentRefunded", 1)
+		badWS := loadWorkspaceFromSource(t, "bad_emit_event.choreo", bad)
+		_, err := spec.CompileSnapshot(badWS)
+		if err == nil || !strings.Contains(err.Error(), "does not emit \"PaymentRefunded\"") {
+			t.Fatalf("expected does-not-emit error, got %v", err)
+		}
+	})
 }

@@ -1335,13 +1335,17 @@ func (p *parser) parseScenario() *ScenarioDecl {
 			sc.Span = Span{File: p.file, Start: startTok.span.Start, End: endTok.span.End}
 			return sc
 		}
-		if p.peek().kind == tokIdent && p.peek().lexeme == "flow" {
-			if fl := p.parseScenarioFlow(); fl != nil {
-				sc.Flows = append(sc.Flows, fl)
+		tok := p.peek()
+		switch {
+		case tok.kind == tokIdent && tok.lexeme == "step":
+			if st := p.parseScenarioStep(); st != nil {
+				sc.Steps = append(sc.Steps, st)
 			}
-		} else {
-			tok := p.peek()
-			p.errorAt(tok.span, "unexpected token %q inside scenario %q (expected flow)", tok.lexeme, sc.FlowKey)
+		case tok.kind == tokIdent && tok.lexeme == "flow":
+			p.errorAt(tok.span, "scenario 'flow' syntax has been removed; use 'step <context>.<Command> by <Actor>|from <External>' instead")
+			p.skipRemovedFlowStmt(tok.span.Start.Line)
+		default:
+			p.errorAt(tok.span, "unexpected token %q inside scenario %q (expected step)", tok.lexeme, sc.FlowKey)
 			p.advance()
 		}
 		p.ensureProgress(prev)
@@ -1351,114 +1355,205 @@ func (p *parser) parseScenario() *ScenarioDecl {
 	return sc
 }
 
-func (p *parser) parseScenarioFlow() *ScenarioFlow {
-	startTok := p.advance() // "flow"
+func (p *parser) parseScenarioStep() *ScenarioStep {
+	startTok := p.advance() // "step"
 	cmdRef, ok := p.parseQualifiedRef("scenario root command (<context>.<Command>)")
 	if !ok {
 		p.syncInBlock()
 		return nil
 	}
-	fl := &ScenarioFlow{
+	st := &ScenarioStep{
 		Context: cmdRef.Context,
 		Command: cmdRef,
 		Outcome: choreo.OutcomeSucceeded,
 		Span:    Span{File: p.file, Start: startTok.span.Start, End: cmdRef.Span.End},
 	}
-	for p.peek().kind == tokIdent {
-		switch p.peek().lexeme {
-		case "by":
-			p.advance()
-			if actorTok, actorOK := p.expectIdent("actor name after 'by'"); actorOK {
-				fl.Actor = IdentRef{Name: actorTok.lexeme, Span: actorTok.span}
-				fl.Span.End = actorTok.span.End
-			}
-			continue
-		case "from":
-			p.advance()
-			if extTok, extOK := p.expectIdent("external system name after 'from'"); extOK {
-				fl.External = IdentRef{Name: extTok.lexeme, Span: extTok.span}
-				fl.Span.End = extTok.span.End
-			}
-			continue
-		}
-		break
-	}
+	p.parseStepInitiator(st)
 	if p.peek().kind == tokArrow {
-		p.advance()
-		outTok, ok := p.expectIdent("flow outcome (succeeded, noop, or rejected)")
-		if ok {
-			switch outTok.lexeme {
-			case string(choreo.OutcomeSucceeded):
-				fl.Outcome = choreo.OutcomeSucceeded
-				fl.Noop = false
-				fl.Span.End = outTok.span.End
-			case "noop":
-				fl.Outcome = choreo.OutcomeSucceeded
-				fl.Noop = true
-				fl.Span.End = outTok.span.End
-			case string(choreo.OutcomeRejected):
-				fl.Outcome = choreo.OutcomeRejected
-				fl.Noop = false
-				fl.Span.End = outTok.span.End
-			default:
-				p.errorAt(outTok.span, "flow outcome must be succeeded, noop, or rejected, got %q", outTok.lexeme)
-			}
-		}
+		p.parseStepOutcome(st)
 	}
 	if p.peek().kind != tokLBrace {
-		return fl
+		return st
 	}
-	fl.HasBody = true
+	st.HasBody = true
 	p.advance() // "{"
 	for !p.atEnd() {
 		prev := p.pos
 		p.skipSemi()
 		if p.peek().kind == tokRBrace {
 			endTok := p.advance()
-			fl.Span.End = endTok.span.End
-			return fl
+			st.Span.End = endTok.span.End
+			return st
 		}
-		p.parseScenarioFlowStmt(fl)
+		p.parseScenarioStepRule(st)
 		p.ensureProgress(prev)
 	}
-	p.errorAt(p.peek().span, "unterminated flow block in scenario")
-	return fl
+	p.errorAt(p.peek().span, "unterminated step block in scenario")
+	return st
 }
 
-func (p *parser) parseScenarioFlowStmt(fl *ScenarioFlow) {
+func (p *parser) parseStepInitiator(st *ScenarioStep) {
+	hasBy, hasFrom := false, false
+	for p.peek().kind == tokIdent && (p.peek().lexeme == "by" || p.peek().lexeme == "from") {
+		kw := p.advance()
+		if kw.lexeme == "by" {
+			actorTok, ok := p.expectIdent("actor name after 'by'")
+			if ok {
+				if hasBy || hasFrom {
+					p.errorAt(kw.span, "step %s.%s must declare exactly one initiator ('by <Actor>' or 'from <External>')", st.Context, st.Command.Name)
+				} else {
+					st.Actor = IdentRef{Name: actorTok.lexeme, Span: actorTok.span}
+					st.InitiatorSpan = Span{File: p.file, Start: kw.span.Start, End: actorTok.span.End}
+				}
+				st.Span.End = actorTok.span.End
+			}
+			hasBy = true
+			continue
+		}
+		extTok, ok := p.expectIdent("external system name after 'from'")
+		if ok {
+			if hasBy || hasFrom {
+				p.errorAt(kw.span, "step %s.%s must declare exactly one initiator ('by <Actor>' or 'from <External>')", st.Context, st.Command.Name)
+			} else {
+				st.External = IdentRef{Name: extTok.lexeme, Span: extTok.span}
+				st.InitiatorSpan = Span{File: p.file, Start: kw.span.Start, End: extTok.span.End}
+			}
+			st.Span.End = extTok.span.End
+		}
+		hasFrom = true
+	}
+	if !hasBy && !hasFrom {
+		p.errorAt(st.Command.Span, "step %s.%s requires an initiator ('by <Actor>' or 'from <External>')", st.Context, st.Command.Name)
+	}
+}
+
+func (p *parser) parseStepOutcome(st *ScenarioStep) {
+	arrowTok := p.advance() // "->"
+	kind, emits, endPos, ok := p.parseOutcomeExpr("step")
+	if !ok {
+		return
+	}
+	st.Span.End = endPos
+	switch kind {
+	case StepRuleRejected:
+		st.Outcome = choreo.OutcomeRejected
+		st.Noop = false
+	case StepRuleNoop:
+		st.Outcome = choreo.OutcomeSucceeded
+		st.Noop = true
+	case StepRuleEmits:
+		st.Outcome = choreo.OutcomeSucceeded
+		st.ExplicitEmits = true
+		st.Emits = emits
+		st.EmitsSpan = Span{File: p.file, Start: arrowTok.span.Start, End: endPos}
+	case StepRuleWhen:
+	}
+}
+
+func (p *parser) parseOutcomeExpr(ctxLabel string) (kind StepRuleKind, emits []IdentRef, endPos Position, ok bool) {
+	firstTok, tokOK := p.expectIdent(ctxLabel + " outcome (rejected, noop, or event name)")
+	if !tokOK {
+		return 0, nil, Position{}, false
+	}
+	switch firstTok.lexeme {
+	case string(choreo.OutcomeSucceeded):
+		p.errorAt(firstTok.span, "'-> succeeded' has been removed; omit '->' for default success or specify emitted event(s)")
+		return 0, nil, firstTok.span.End, false
+	case string(choreo.OutcomeRejected):
+		return StepRuleRejected, nil, firstTok.span.End, true
+	case "noop":
+		return StepRuleNoop, nil, firstTok.span.End, true
+	}
+	emits = append(emits, IdentRef{Name: firstTok.lexeme, Span: firstTok.span})
+	endPos = firstTok.span.End
+	for p.peek().kind == tokComma {
+		p.advance()
+		nextTok, nextOK := p.expectIdent("event name after ','")
+		if !nextOK {
+			break
+		}
+		if nextTok.lexeme == string(choreo.OutcomeRejected) || nextTok.lexeme == "noop" || nextTok.lexeme == string(choreo.OutcomeSucceeded) {
+			p.errorAt(nextTok.span, "cannot combine %q with emitted events in %s outcome", nextTok.lexeme, ctxLabel)
+			continue
+		}
+		emits = append(emits, IdentRef{Name: nextTok.lexeme, Span: nextTok.span})
+		endPos = nextTok.span.End
+	}
+	return StepRuleEmits, emits, endPos, true
+}
+
+func (p *parser) parseScenarioStepRule(st *ScenarioStep) {
 	tok := p.peek()
+	if tok.kind == tokIdent && (tok.lexeme == "reaches" || tok.lexeme == "publishes" || tok.lexeme == "calls") {
+		p.errorAt(tok.span, "scenario %q statement has been removed; use '<context>.<Target> -> ...' or '<context>.<Policy> when \"...\"'", tok.lexeme)
+		p.skipLine(tok.span.Start.Line)
+		return
+	}
+	target, ok := p.parseQualifiedRef("step rule target (<context>.<Symbol>)")
+	if !ok {
+		p.skipLine(tok.span.Start.Line)
+		return
+	}
+	rule := StepRule{
+		Target:     target,
+		TargetSpan: target.Span,
+		Span:       target.Span,
+	}
+	next := p.peek()
 	switch {
-	case tok.kind == tokIdent && tok.lexeme == "reaches":
+	case next.kind == tokArrow:
 		p.advance()
-		refs := p.parseQualifiedRefList()
-		fl.Reaches = append(fl.Reaches, refs...)
-		if fl.ReachesSpan.Start.Line == 0 {
-			end := tok.span.End
-			if len(refs) > 0 {
-				end = refs[len(refs)-1].Span.End
-			}
-			fl.ReachesSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		kind, emits, endPos, outOK := p.parseOutcomeExpr("step rule")
+		if !outOK {
+			p.skipLine(target.Span.Start.Line)
+			return
 		}
-	case tok.kind == tokIdent && tok.lexeme == "publishes":
-		p.advance()
-		refs := p.parseContractRefList()
-		fl.Publishes = append(fl.Publishes, refs...)
-		if fl.PublishesSpan.Start.Line == 0 {
-			end := tok.span.End
-			if len(refs) > 0 {
-				end = refs[len(refs)-1].Span.End
-			}
-			fl.PublishesSpan = Span{File: p.file, Start: tok.span.Start, End: end}
+		rule.Kind = kind
+		rule.Emits = emits
+		rule.Span.End = endPos
+		st.Rules = append(st.Rules, rule)
+	case next.kind == tokIdent && next.lexeme == "when":
+		whenTok := p.advance()
+		strTok, strOK := p.expectString("policy guard condition")
+		if !strOK {
+			return
 		}
-	case tok.kind == tokIdent && tok.lexeme == "calls":
-		p.advance()
-		refs := p.parseIdentList()
-		fl.Calls = append(fl.Calls, refs...)
-		if fl.CallsSpan.Start.Line == 0 {
-			fl.CallsSpan = spanWithIdentList(p.file, tok.span, refs)
+		guard := strings.TrimSpace(strTok.literal)
+		if guard == "" {
+			p.errorAt(strTok.span, "step rule 'when' condition must not be empty")
+			return
 		}
+		rule.Kind = StepRuleWhen
+		rule.When = guard
+		rule.WhenSpan = Span{File: p.file, Start: whenTok.span.Start, End: strTok.span.End}
+		rule.Span.End = strTok.span.End
+		st.Rules = append(st.Rules, rule)
 	default:
-		p.errorAt(tok.span, "unexpected token %q in scenario flow", tok.lexeme)
+		p.errorAt(next.span, "expected '->' or 'when' after %s.%s in step rule, got %q", target.Context, target.Name, next.lexeme)
+		p.skipLine(target.Span.Start.Line)
+	}
+}
+
+func (p *parser) skipLine(line int) {
+	for !p.atEnd() {
+		tok := p.peek()
+		if tok.kind == tokRBrace || tok.kind == tokSemi || tok.span.Start.Line > line {
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *parser) skipRemovedFlowStmt(line int) {
+	for !p.atEnd() {
+		tok := p.peek()
+		if tok.kind == tokLBrace && tok.span.Start.Line == line {
+			p.skipBalancedBraces()
+			return
+		}
+		if tok.kind == tokRBrace || tok.kind == tokSemi || tok.span.Start.Line > line {
+			return
+		}
 		p.advance()
 	}
 }
@@ -1916,42 +2011,6 @@ func (p *parser) parseStringList() []string {
 			break
 		}
 		out = append(out, next.literal)
-	}
-	return out
-}
-
-func (p *parser) parseQualifiedRefList() []QualifiedRef {
-	var out []QualifiedRef
-	first, ok := p.parseQualifiedRef("qualified reference (<context>.<Symbol>)")
-	if !ok {
-		return out
-	}
-	out = append(out, first)
-	for p.peek().kind == tokComma {
-		p.advance()
-		next, ok := p.parseQualifiedRef("qualified reference after ','")
-		if !ok {
-			break
-		}
-		out = append(out, next)
-	}
-	return out
-}
-
-func (p *parser) parseContractRefList() []ContractRef {
-	var out []ContractRef
-	first, ok := p.parseContractRef()
-	if !ok {
-		return out
-	}
-	out = append(out, first)
-	for p.peek().kind == tokComma {
-		p.advance()
-		next, ok := p.parseContractRef()
-		if !ok {
-			break
-		}
-		out = append(out, next)
 	}
 	return out
 }

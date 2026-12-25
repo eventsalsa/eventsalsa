@@ -492,10 +492,7 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndAttrs(t *testing.T) {
 }
 `
 	scenariosSrc := `scenario "happy" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Customer -> OrderPlaced
 }
 `
 	for p, s := range map[string]string{
@@ -593,7 +590,6 @@ func TestLSP_SemanticTokensFrozenDeprecatedAndAttrs(t *testing.T) {
 	scToks := decodeSemTokens(scenariosSrc, legend, scSem.Data)
 	assertHasToken(scToks, "Customer", "type", "")
 	assertHasToken(scToks, "OrderPlaced", "event", "readonly")
-	assertHasToken(scToks, "ordering.integration.order_placed.v1", "interface", "deprecated")
 
 	// Hover on actor Customer shows Dispatches list.
 	actorHoverResp := client.call(6, "textDocument/hover", lsp.TextDocumentPositionParams{
@@ -1099,9 +1095,8 @@ func TestLSP_ExternalSystemsNavigationHoverAndCompletions(t *testing.T) {
 }
 
 scenario "webhook" {
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-    calls Stripe
+  step payments.HandleWebhook from Stripe {
+    payments.Stripe -> rejected
   }
 }
 `
