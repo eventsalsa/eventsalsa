@@ -358,7 +358,11 @@ func PositionToSpec(src []byte, pos Position) (line, col, offset int) {
 		if r == '\n' {
 			break
 		}
-		units += max(utf16.RuneLen(r), 1)
+		rw := max(utf16.RuneLen(r), 1)
+		if units+rw > pos.Character {
+			break
+		}
+		units += rw
 		offset += w
 		col++
 	}

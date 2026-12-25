@@ -33,6 +33,7 @@ type Server struct {
 	activePath     string
 	writeMu        sync.Mutex
 	mu             sync.Mutex
+	autoPinnedRoot bool
 	shutdown       bool
 }
 
@@ -72,10 +73,8 @@ func (s *Server) Run(ctx context.Context) error {
 
 		var req RequestMessage
 		if uErr := json.Unmarshal(raw, &req); uErr != nil {
-			if isRequestID(req.ID) {
-				if sendErr := s.sendError(req.ID, -32700, fmt.Sprintf("parse error: %v", uErr)); sendErr != nil {
-					return sendErr
-				}
+			if sendErr := s.sendError(json.RawMessage("null"), -32700, fmt.Sprintf("parse error: %v", uErr)); sendErr != nil {
+				return sendErr
 			}
 			continue
 		}
@@ -161,7 +160,8 @@ type pubItem struct {
 func (s *Server) reloadAndPublish() error {
 	rootDir, overlays, passExplicit, active := s.snapshotLoadInputs()
 	if !active {
-		return nil
+		prevPublished := s.commitWorkspaceState(nil, make(map[string]*spec.File), nil, make(map[string][]byte), nil)
+		return s.publishDiagnostics(buildPublishList(nil, prevPublished))
 	}
 	ws, parseDiags, err := spec.LoadOverlay(rootDir, overlays, passExplicit...)
 	if err != nil || ws == nil {
@@ -176,7 +176,11 @@ func (s *Server) reloadAndPublish() error {
 	idx := buildSymbolIndex(ws)
 
 	prevPublished := s.commitWorkspaceState(ws, filesByPath, idx, docSrc, grouped)
-	for _, item := range buildPublishList(grouped, prevPublished) {
+	return s.publishDiagnostics(buildPublishList(grouped, prevPublished))
+}
+
+func (s *Server) publishDiagnostics(items []pubItem) error {
+	for _, item := range items {
 		if sendErr := s.sendNotification("textDocument/publishDiagnostics", PublishDiagnosticsParams{
 			URI:         item.uri,
 			Diagnostics: item.diags,
@@ -492,8 +496,4 @@ func firstFilePath(files map[string]*spec.File) string {
 	}
 	sort.Strings(keys)
 	return keys[0]
-}
-
-func isRequestID(raw json.RawMessage) bool {
-	return len(raw) > 0 && string(raw) != "null"
 }

@@ -81,6 +81,7 @@ func (s *Server) onDidOpen(params json.RawMessage) error {
 	s.activePath = norm
 	if s.rootDir == "" && spec.IsSpecPath(filepath.Dir(norm)) {
 		s.rootDir = resolveScopeRoot("", norm)
+		s.autoPinnedRoot = true
 	}
 	s.mu.Unlock()
 	return s.reloadAndPublish()
@@ -130,8 +131,12 @@ func (s *Server) onDidClose(params json.RawMessage) error {
 		norm := normalizeLSPPath(path)
 		s.mu.Lock()
 		delete(s.openDocs, norm)
-		if s.activePath == norm {
+		if s.activePath == norm || len(s.openDocs) == 0 {
 			s.activePath = nextOpenDocPath(s.openDocs)
+		}
+		if len(s.openDocs) == 0 && s.autoPinnedRoot {
+			s.rootDir = ""
+			s.autoPinnedRoot = false
 		}
 		s.mu.Unlock()
 	}
@@ -168,6 +173,7 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) 
 	}
 	s.mu.Lock()
 	s.rootDir = root
+	s.autoPinnedRoot = false
 	s.mu.Unlock()
 
 	return InitializeResult{
