@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.0.23](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.22...kit/v0.0.23) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** hash.NewHMACHasher now returns (*hash.HMACHasher, error) and returns an error wrapping encryption.ErrInvalidConfig when key is empty.
+
+### Bug Fixes
+
+* **encryption:** return error on empty key and copy key slice in hash.NewHMACHasher ([#438](https://github.com/eventsalsa/eventsalsa/issues/438)) ([aa671e2](https://github.com/eventsalsa/eventsalsa/commit/aa671e2de9a48a6353a927badc2223ed569ce0ee)), refs [#374](https://github.com/eventsalsa/eventsalsa/issues/374)
+* **kit:** align skill metadata keys, sentinels, defaults, and interfaces ([#489](https://github.com/eventsalsa/eventsalsa/issues/489)) ([7fc2d65](https://github.com/eventsalsa/eventsalsa/commit/7fc2d6592bbc09fb2917c07cc06a4ed2c5fa80bc))
+* **kit:** align storming and encryption skills with runtime behavior ([#451](https://github.com/eventsalsa/eventsalsa/issues/451)) ([bd4e3a9](https://github.com/eventsalsa/eventsalsa/commit/bd4e3a99450e0e26e3915069893453aadcd0568f))
+* **kit:** avoid sniffGitBlobs deadlock on early batch-stream read error ([#452](https://github.com/eventsalsa/eventsalsa/issues/452)) ([8018ae3](https://github.com/eventsalsa/eventsalsa/commit/8018ae3e3e6585346ed44c346efa6537fb988e8f))
+* **kit:** contain speccheck relative links and file reads within specsRoot ([#492](https://github.com/eventsalsa/eventsalsa/issues/492)) ([c6462dd](https://github.com/eventsalsa/eventsalsa/commit/c6462dd8a37df6bf1c44dc7056f0c095a716c6ac))
+* **kit:** fix speccheck extension casing, link unescaping, and Markdown patterns ([#490](https://github.com/eventsalsa/eventsalsa/issues/490)) ([adb90bd](https://github.com/eventsalsa/eventsalsa/commit/adb90bd6cb468009a04de9252e6a14ab00b3eb7a))
+* **kit:** handle embedded structs, generics, key swaps, and vN imports in eventcheck ([#491](https://github.com/eventsalsa/eventsalsa/issues/491)) ([c47db30](https://github.com/eventsalsa/eventsalsa/commit/c47db30c93848f5db1bff63aca14eef639dfcb1e))
+* **kit:** harden AGENTS.md marker pairing and scope readAddonsMarker ([#453](https://github.com/eventsalsa/eventsalsa/issues/453)) ([33523fc](https://github.com/eventsalsa/eventsalsa/commit/33523fc7be46040b952127b47c3904342d3ca83c))
+* **kit:** reject symlink escapes outside ProjectDir in Install and Sync ([#420](https://github.com/eventsalsa/eventsalsa/issues/420)) ([e16509c](https://github.com/eventsalsa/eventsalsa/commit/e16509caa157a7f6079f36f803ae23a51a69f93b)), refs [#407](https://github.com/eventsalsa/eventsalsa/issues/407)
+* **kit:** reject unexpected CLI args and validate symlinks before writes ([#488](https://github.com/eventsalsa/eventsalsa/issues/488)) ([ef5f19f](https://github.com/eventsalsa/eventsalsa/commit/ef5f19f0dfd321a1eee9590f96106a60796d4618)), refs [#414](https://github.com/eventsalsa/eventsalsa/issues/414)
+* **kit:** scope EVENT006 generatedFiles per version and align discovery parity ([#493](https://github.com/eventsalsa/eventsalsa/issues/493)) ([e4d0913](https://github.com/eventsalsa/eventsalsa/commit/e4d09135ba4fc1116e5b6676e4b83f911bd53a74))
+
 ## [0.0.22](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.21...kit/v0.0.22) (2026-12-24)
 
 

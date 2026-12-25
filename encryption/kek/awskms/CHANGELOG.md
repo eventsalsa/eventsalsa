@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/awskms/v0.0.1...encryption/kek/awskms/v0.0.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **encryption/kek/awskms:** wrap Rewrap failures as ErrDecryption and compare clients safely ([#464](https://github.com/eventsalsa/eventsalsa/issues/464)) ([1a4eae3](https://github.com/eventsalsa/eventsalsa/commit/1a4eae38fd2790ea14b264d377110acb3ca67cf4))
+* **encryption:** preserve transient and context KMS errors in awskms and gcpkms ([#469](https://github.com/eventsalsa/eventsalsa/issues/469)) ([2918241](https://github.com/eventsalsa/eventsalsa/commit/29182413c851b6aa766c42dd08083f059f4d82b5))
+
 ## 0.0.1 (2026-11-19)
 
 

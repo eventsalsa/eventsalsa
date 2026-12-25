@@ -2,6 +2,21 @@
 
 > **Monorepo Cutover (`v0.1.0`+):** After `v0.0.6`, `encryption` moved from `github.com/eventsalsa/encryption` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/encryption` (with `kek/awskms` and `kek/gcpkms` tagged starting at `v0.0.1`). Historical entries below are preserved from the original repository.
 
+## [0.6.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.5.0...encryption/v0.6.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** hash.NewHMACHasher now returns (*hash.HMACHasher, error) and returns an error wrapping encryption.ErrInvalidConfig when key is empty.
+
+### Bug Fixes
+
+* **encryption:** guard CachingKeyring with invalidation epoch and deferred commit writes ([#423](https://github.com/eventsalsa/eventsalsa/issues/423)) ([ca64baa](https://github.com/eventsalsa/eventsalsa/commit/ca64baa6b47b7dafe49cf40c06a833245077e156)), refs [#372](https://github.com/eventsalsa/eventsalsa/issues/372)
+* **encryption:** guard RotateKey across DeleteKeys+CreateKey and concurrent rotation ([#466](https://github.com/eventsalsa/eventsalsa/issues/466)) ([040f089](https://github.com/eventsalsa/eventsalsa/commit/040f089e475f37dae565ac7a189abb958bbbbbad)), refs [#375](https://github.com/eventsalsa/eventsalsa/issues/375)
+* **encryption:** quote SQL identifiers and check session closed before base64 decode ([#465](https://github.com/eventsalsa/eventsalsa/issues/465)) ([054abff](https://github.com/eventsalsa/eventsalsa/commit/054abffff9a0301e5775b0354eb42c58498b85a8)), refs [#379](https://github.com/eventsalsa/eventsalsa/issues/379)
+* **encryption:** return error on empty key and copy key slice in hash.NewHMACHasher ([#438](https://github.com/eventsalsa/eventsalsa/issues/438)) ([aa671e2](https://github.com/eventsalsa/eventsalsa/commit/aa671e2de9a48a6353a927badc2223ed569ce0ee)), refs [#374](https://github.com/eventsalsa/eventsalsa/issues/374)
+* **encryption:** use GREATEST(clock_timestamp(), created_at) for revoked_at in RotateKey and RevokeKeys ([#425](https://github.com/eventsalsa/eventsalsa/issues/425)) ([19fa5a6](https://github.com/eventsalsa/eventsalsa/commit/19fa5a6d4d4c9ab4541aecedbe3c6e24093407d2)), refs [#373](https://github.com/eventsalsa/eventsalsa/issues/373)
+
 ## [0.5.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.4.0...encryption/v0.5.0) (2026-12-22)
 
 

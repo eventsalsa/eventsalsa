@@ -2,6 +2,17 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.6...snapshot/v0.0.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* **snapshot:** avoid int64 overflow in GzipWithMaxBytes and EveryNEvents ([#468](https://github.com/eventsalsa/eventsalsa/issues/468)) ([72c966f](https://github.com/eventsalsa/eventsalsa/commit/72c966f9941026ec80475330c46b69add06cd2a6))
+* **snapshot:** classify closed-tx, connection, and custom fatal errors as fatal ([#473](https://github.com/eventsalsa/eventsalsa/issues/473)) ([b237306](https://github.com/eventsalsa/eventsalsa/commit/b237306a40b2137131311ec3535eb1a8cf6c0c20))
+* **snapshot:** clone Upcasters map and Transformers slice in NewRepository ([#437](https://github.com/eventsalsa/eventsalsa/issues/437)) ([d6ce286](https://github.com/eventsalsa/eventsalsa/commit/d6ce2868bbc63ca638145f1d667573fe5fff3181)), refs [#380](https://github.com/eventsalsa/eventsalsa/issues/380)
+* **snapshot:** validate Put inputs, guard nils, and quote/create schemas in migrations ([#470](https://github.com/eventsalsa/eventsalsa/issues/470)) ([25ab87d](https://github.com/eventsalsa/eventsalsa/commit/25ab87d066fb8f71418b6a8784e2923ab1128d98))
+* **snapshot:** validate schema/upcasters before restore and guard StreamVersion overflow ([#467](https://github.com/eventsalsa/eventsalsa/issues/467)) ([fc4e1ea](https://github.com/eventsalsa/eventsalsa/commit/fc4e1ea79674b20c79ca1e615ee301e3921218e7)), refs [#381](https://github.com/eventsalsa/eventsalsa/issues/381)
+
 ## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.5...snapshot/v0.0.6) (2026-12-22)
 
 

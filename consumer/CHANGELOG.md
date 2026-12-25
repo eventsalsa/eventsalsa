@@ -2,6 +2,21 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.9.2](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.1...consumer/v0.9.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **consumer:** allow WithMaxConsecutiveFailures(0) to disable fatal shutdown ([#458](https://github.com/eventsalsa/eventsalsa/issues/458)) ([2feeb70](https://github.com/eventsalsa/eventsalsa/commit/2feeb702af5468d6a708727ef90873905729f23c))
+* **consumer:** close leader connection in dropLeaderConnection ([#419](https://github.com/eventsalsa/eventsalsa/issues/419)) ([4f2a55c](https://github.com/eventsalsa/eventsalsa/commit/4f2a55c9229e5f0e8c45580835b355d4ba502630)), refs [#363](https://github.com/eventsalsa/eventsalsa/issues/363)
+* **consumer:** count only batch failures toward WithMaxRetries ([#422](https://github.com/eventsalsa/eventsalsa/issues/422)) ([089c62b](https://github.com/eventsalsa/eventsalsa/commit/089c62b705743b94ae9fd6bac0879947bff94d6e)), refs [#365](https://github.com/eventsalsa/eventsalsa/issues/365)
+* **consumer:** drain handlers and leader loop before RemoveInstance ([#421](https://github.com/eventsalsa/eventsalsa/issues/421)) ([039313b](https://github.com/eventsalsa/eventsalsa/commit/039313bb0c8702cc577e262604e462ca4f9150ee)), refs [#364](https://github.com/eventsalsa/eventsalsa/issues/364)
+* **consumer:** fence lease SetAssignments and fix ensureLeaderConn race/leak ([#461](https://github.com/eventsalsa/eventsalsa/issues/461)) ([f017ffc](https://github.com/eventsalsa/eventsalsa/commit/f017ffc7965bb3986fc069631376d55cc2cfda4b))
+* **consumer:** parse quoted table names in migrations and guard out-of-order lag ([#459](https://github.com/eventsalsa/eventsalsa/issues/459)) ([d03a9cb](https://github.com/eventsalsa/eventsalsa/commit/d03a9cbb2ab01254e0ac2e7e80e4bbaf55985803)), refs [#371](https://github.com/eventsalsa/eventsalsa/issues/371)
+* **consumer:** preserve retry backoff across dispatcher wakeups ([#424](https://github.com/eventsalsa/eventsalsa/issues/424)) ([66645b9](https://github.com/eventsalsa/eventsalsa/commit/66645b97b07470b62eea7a5688d0cc28a4991197)), refs [#366](https://github.com/eventsalsa/eventsalsa/issues/366)
+* **consumer:** quote LISTEN channel and back off on LISTEN failures ([#460](https://github.com/eventsalsa/eventsalsa/issues/460)) ([60fcfeb](https://github.com/eventsalsa/eventsalsa/commit/60fcfebe15f55ad5dee4d0ed3517b1f387ec1f47))
+* **consumer:** wait for listenNotify goroutine to exit in NotifyDispatcher.Start ([#462](https://github.com/eventsalsa/eventsalsa/issues/462)) ([492a9ba](https://github.com/eventsalsa/eventsalsa/commit/492a9ba77861ae324ed85728125faf709addf2ca))
+
 ## [0.9.1](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.0...consumer/v0.9.1) (2026-12-22)
 
 

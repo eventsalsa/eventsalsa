@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/spectest/v0.0.1...spectest/v0.0.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **spectest:** clone caller event slice in Spec.Given ([#471](https://github.com/eventsalsa/eventsalsa/issues/471)) ([72b5cb9](https://github.com/eventsalsa/eventsalsa/commit/72b5cb9ccb872d379dcfd8b1866a6a862e36c95b))
+
 ## 0.0.1 (2026-11-28)
 
 

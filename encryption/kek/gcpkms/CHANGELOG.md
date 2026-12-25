@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/gcpkms/v0.0.1...encryption/kek/gcpkms/v0.0.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **encryption/kek/gcpkms:** reject empty ciphertext returned by KMS Encrypt ([#463](https://github.com/eventsalsa/eventsalsa/issues/463)) ([a3605dd](https://github.com/eventsalsa/eventsalsa/commit/a3605ddfa415864958f689e3934b8461c53ef605)), refs [#378](https://github.com/eventsalsa/eventsalsa/issues/378)
+* **encryption:** preserve transient and context KMS errors in awskms and gcpkms ([#469](https://github.com/eventsalsa/eventsalsa/issues/469)) ([2918241](https://github.com/eventsalsa/eventsalsa/commit/29182413c851b6aa766c42dd08083f059f4d82b5))
+
 ## 0.0.1 (2026-11-19)
 
 
