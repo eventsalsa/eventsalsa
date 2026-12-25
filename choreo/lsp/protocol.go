@@ -69,6 +69,18 @@ type Diagnostic struct {
 	Severity int    `json:"severity"`
 }
 
+// LSP window/showMessage severity constants.
+const (
+	MessageTypeError   = 1
+	MessageTypeWarning = 2
+)
+
+// ShowMessageParams holds parameters for window/showMessage notifications.
+type ShowMessageParams struct {
+	Message string `json:"message"`
+	Type    int    `json:"type"`
+}
+
 // PublishDiagnosticsParams holds parameters for textDocument/publishDiagnostics.
 type PublishDiagnosticsParams struct {
 	URI         string       `json:"uri"`

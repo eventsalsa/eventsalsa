@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1430,11 +1431,14 @@ func checkCommandInitiators(
 	n *choreo.Node,
 	liveByID map[string]*choreo.Node,
 ) *Mismatch {
+	liveExternals := effectiveCommandExternals(n)
+	if mm := checkInboundACLExternalMatch(n, liveExternals, liveByID); mm != nil {
+		return mm
+	}
 	if len(cmdActors) == 0 && len(cmdExternals) == 0 {
 		return nil
 	}
 	liveActors := n.EffectiveActors()
-	liveExternals := effectiveCommandExternals(n, liveByID)
 
 	if len(cmdActors) > 0 && len(cmdExternals) > 0 && len(liveActors) == 0 && len(liveExternals) == 0 {
 		return &Mismatch{
@@ -1453,6 +1457,44 @@ func checkCommandInitiators(
 	return checkInitiatorGroup("external-mismatch", "initiating external system", n, cmdExternals, liveExternals, len(cmdActors) == 0)
 }
 
+func checkInboundACLExternalMatch(
+	n *choreo.Node,
+	liveExternals []string,
+	liveByID map[string]*choreo.Node,
+) *Mismatch {
+	if n == nil || n.ParentID == "" {
+		return nil
+	}
+	parent, ok := liveByID[n.ParentID]
+	if !ok || !isExternalInboundACL(parent) {
+		return nil
+	}
+	parentExternals := parent.EffectiveExternals()
+	if len(liveExternals) == 0 {
+		return &Mismatch{
+			Kind:    "external-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail: fmt.Sprintf(
+				"entry command %s.%s under inbound ACL %q requires initiating external system (%s), but live trace recorded none",
+				n.BC, n.Name, parent.Name, strings.Join(parentExternals, ", "),
+			),
+		}
+	}
+	if !slices.Equal(liveExternals, parentExternals) {
+		return &Mismatch{
+			Kind:    "external-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail: fmt.Sprintf(
+				"entry command %s.%s initiating external system (%s) does not match parent inbound ACL %q (%s)",
+				n.BC, n.Name, strings.Join(liveExternals, ", "), parent.Name, strings.Join(parentExternals, ", "),
+			),
+		}
+	}
+	return nil
+}
+
 func checkInitiatorGroup(
 	mismatchKind, roleLabel string,
 	n *choreo.Node,
@@ -1469,38 +1511,11 @@ func checkInitiatorGroup(
 	return validateInitiatorList(mismatchKind, roleLabel, n, live, allowed, declared)
 }
 
-func effectiveCommandExternals(n *choreo.Node, liveByID map[string]*choreo.Node) []string {
+func effectiveCommandExternals(n *choreo.Node) []string {
 	if n == nil {
 		return nil
 	}
-	out := n.EffectiveExternals()
-	if len(out) > 0 || n.ParentID == "" {
-		return out
-	}
-	seen := map[string]bool{n.ID: true}
-	currID := n.ParentID
-	for currID != "" {
-		if seen[currID] {
-			return nil
-		}
-		seen[currID] = true
-		parent, ok := liveByID[currID]
-		if !ok {
-			return nil
-		}
-		switch {
-		case isExternalInboundACL(parent):
-			if strings.TrimSpace(parent.External) != "" {
-				return choreo.NormalizeExternals(parent.External)
-			}
-			currID = parent.ParentID
-		case parent.Kind == choreo.KindExternal && strings.TrimSpace(parent.Name) != "":
-			return choreo.NormalizeExternals(parent.Name)
-		default:
-			return nil
-		}
-	}
-	return nil
+	return n.EffectiveExternals()
 }
 
 func validateInitiatorList(
@@ -1569,7 +1584,11 @@ func traceFlowHasExternal(
 	if fl.External != "" && fl.External != extName {
 		return false
 	}
-	for _, ext := range effectiveCommandExternals(anchor, liveByID) {
+	liveExternals := effectiveCommandExternals(anchor)
+	if checkInboundACLExternalMatch(anchor, liveExternals, liveByID) != nil {
+		return false
+	}
+	for _, ext := range liveExternals {
 		if ext == extName {
 			return true
 		}

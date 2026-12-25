@@ -214,7 +214,11 @@ func (s *Server) handleDefinition(params json.RawMessage) (any, *ResponseError) 
 	if ent == nil || len(ent.defs) == 0 {
 		return []Location{}, nil
 	}
-	return s.spansToLocations(ent.defs), nil
+	locs, err := s.spansToLocations(ent.defs)
+	if err != nil {
+		return nil, &ResponseError{Code: -32603, Message: err.Error()}
+	}
+	return locs, nil
 }
 
 func (s *Server) handleReferences(params json.RawMessage) (any, *ResponseError) {
@@ -239,7 +243,11 @@ func (s *Server) handleReferences(params json.RawMessage) (any, *ResponseError) 
 		spans = append(spans, ent.defs...)
 	}
 	spans = append(spans, ent.refs...)
-	return s.spansToLocations(spans), nil
+	locs, err := s.spansToLocations(spans)
+	if err != nil {
+		return nil, &ResponseError{Code: -32603, Message: err.Error()}
+	}
+	return locs, nil
 }
 
 func (s *Server) handleHover(params json.RawMessage) (any, *ResponseError) {
@@ -343,20 +351,23 @@ func (s *Server) handleCompletion(params json.RawMessage) (any, *ResponseError) 
 	}, nil
 }
 
-func (s *Server) spansToLocations(spans []spec.Span) []Location {
+func (s *Server) spansToLocations(spans []spec.Span) ([]Location, error) {
 	out := make([]Location, 0, len(spans))
 	for _, sp := range spans {
 		if sp.File == "" || !isValidSpan(sp) {
 			continue
 		}
 		norm := normalizeLSPPath(sp.File)
-		src := s.documentSource(norm)
+		src, err := s.documentSource(norm)
+		if err != nil {
+			return nil, fmt.Errorf("read document %s: %w", norm, err)
+		}
 		out = append(out, Location{
 			URI:   URIForPath(norm),
 			Range: SpanToRange(src, sp),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func activeScopeAtLine(f *spec.File, line1 int) (ctxName string, inScenario bool) {

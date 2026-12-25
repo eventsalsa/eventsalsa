@@ -1,6 +1,7 @@
 package diff_test
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1463,6 +1464,29 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 		t.Parallel()
 		synthBase := &choreo.Snapshot{
 			Nodes: []choreo.Node{
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: v1},
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+		}
+		synthHead := &choreo.Snapshot{
+			Nodes: []choreo.Node{
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: v2},
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+		}
+		d, err := diff.Compare(synthBase, synthHead)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.UnchangedNodes != 1 || d.Summary.AddedNodes != 1 || d.Summary.RemovedNodes != 1 {
+			t.Fatalf("expected unescaped space version name to match with ancestor boundary, got %+v", d.Summary)
+		}
+	})
+
+	t.Run("missing ancestor node does not normalize boundary name", func(t *testing.T) {
+		t.Parallel()
+		synthBase := &choreo.Snapshot{
+			Nodes: []choreo.Node{
 				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
 			},
 		}
@@ -1475,8 +1499,8 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Compare: %v", err)
 		}
-		if d.Summary.UnchangedNodes != 1 || d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 {
-			t.Fatalf("expected unescaped space version name to match, got %+v", d.Summary)
+		if d.Summary.UnchangedNodes != 0 || d.Summary.AddedNodes != 1 || d.Summary.RemovedNodes != 1 {
+			t.Fatalf("expected missing ancestor node to prevent name version normalization, got %+v", d.Summary)
 		}
 	})
 
@@ -2007,5 +2031,52 @@ func TestRenderMarkdown_EscapesRefsCellsBulletsAndMermaid(t *testing.T) {
 	}
 	if !strings.Contains(mBody[:mClose], `n1["ord'bc ''': Ev'Name ''' [+]"]`) {
 		t.Fatalf("unexpected sanitized mermaid label:\n%s", mBody[:mClose])
+	}
+}
+
+func TestCompare_UnmarshalableMetadata(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		val  any
+	}{
+		{name: "func", val: func() {}},
+		{name: "nan", val: math.NaN()},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := &choreo.Snapshot{
+				Nodes: []choreo.Node{{
+					ID:       "orders:command:PlaceOrder:f1:",
+					BC:       "orders",
+					Kind:     choreo.KindCommand,
+					Name:     "PlaceOrder",
+					Outcome:  choreo.OutcomeSucceeded,
+					Metadata: map[string]any{"bad": tc.val},
+				}},
+			}
+			head := &choreo.Snapshot{
+				Nodes: []choreo.Node{{
+					ID:       "orders:command:PlaceOrder:f1:",
+					BC:       "orders",
+					Kind:     choreo.KindCommand,
+					Name:     "PlaceOrder",
+					Outcome:  choreo.OutcomeSucceeded,
+					Metadata: map[string]any{"ok": "value"},
+				}},
+			}
+			if _, err := diff.Compare(base, head); err == nil {
+				t.Fatalf("expected Compare error for unmarshalable %s base metadata", tc.name)
+			}
+			if _, err := diff.Compare(head, base); err == nil {
+				t.Fatalf("expected Compare error for unmarshalable %s head metadata", tc.name)
+			}
+			if _, err := diff.Compare(base, head, diff.WithStructural()); err != nil {
+				t.Fatalf("expected WithStructural Compare to skip %s metadata, got %v", tc.name, err)
+			}
+		})
 	}
 }

@@ -157,6 +157,13 @@ type pubItem struct {
 	diags []Diagnostic
 }
 
+func (s *Server) showMessage(msgType int, message string) error {
+	return s.sendNotification("window/showMessage", ShowMessageParams{
+		Type:    msgType,
+		Message: message,
+	})
+}
+
 func (s *Server) reloadAndPublish() error {
 	rootDir, overlays, passExplicit, active := s.snapshotLoadInputs()
 	if !active {
@@ -165,18 +172,51 @@ func (s *Server) reloadAndPublish() error {
 	}
 	ws, parseDiags, err := spec.LoadOverlay(rootDir, overlays, passExplicit...)
 	if err != nil || ws == nil {
-		return nil
+		prevPublished := s.commitWorkspaceState(nil, make(map[string]*spec.File), nil, make(map[string][]byte), nil)
+		if pubErr := s.publishDiagnostics(buildPublishList(nil, prevPublished)); pubErr != nil {
+			return pubErr
+		}
+		msg := "choreo lsp: workspace load returned nil workspace"
+		if err != nil {
+			msg = fmt.Sprintf("choreo lsp: failed to load workspace: %v", err)
+		}
+		return s.showMessage(MessageTypeError, msg)
 	}
 
 	allDiags := make([]spec.Diagnostic, 0, len(parseDiags))
 	allDiags = append(allDiags, parseDiags...)
 	allDiags = append(allDiags, lint.Analyze(ws, lint.Config{})...)
 
-	filesByPath, docSrc, grouped := groupDiagnosticsByFile(ws, overlays, allDiags)
+	filesByPath, docSrc, grouped, fileless, readErrs := groupDiagnosticsByFile(ws, overlays, allDiags)
 	idx := buildSymbolIndex(ws)
 
 	prevPublished := s.commitWorkspaceState(ws, filesByPath, idx, docSrc, grouped)
-	return s.publishDiagnostics(buildPublishList(grouped, prevPublished))
+	if pubErr := s.publishDiagnostics(buildPublishList(grouped, prevPublished)); pubErr != nil {
+		return pubErr
+	}
+	for _, rErr := range readErrs {
+		if msgErr := s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: %v", rErr)); msgErr != nil {
+			return msgErr
+		}
+	}
+	for i := range fileless {
+		d := &fileless[i]
+		msgType := MessageTypeError
+		if d.Severity == spec.SeverityWarning {
+			msgType = MessageTypeWarning
+		}
+		if msgErr := s.showMessage(msgType, formatFilelessDiagnostic(d)); msgErr != nil {
+			return msgErr
+		}
+	}
+	return nil
+}
+
+func formatFilelessDiagnostic(d *spec.Diagnostic) string {
+	if d.Code != "" {
+		return fmt.Sprintf("choreo lsp: %s: %s", d.Code, d.Message)
+	}
+	return fmt.Sprintf("choreo lsp: %s", d.Message)
 }
 
 func (s *Server) publishDiagnostics(items []pubItem) error {
@@ -321,7 +361,13 @@ func groupDiagnosticsByFile(
 	ws *spec.Workspace,
 	overlays map[string][]byte,
 	allDiags []spec.Diagnostic,
-) (filesByPath map[string]*spec.File, docSrc map[string][]byte, grouped map[string][]Diagnostic) {
+) (
+	filesByPath map[string]*spec.File,
+	docSrc map[string][]byte,
+	grouped map[string][]Diagnostic,
+	fileless []spec.Diagnostic,
+	readErrs []error,
+) {
 	filesByPath = make(map[string]*spec.File, len(ws.Files))
 	docSrc = make(map[string][]byte, len(ws.Files))
 	grouped = make(map[string][]Diagnostic, len(ws.Files))
@@ -336,23 +382,24 @@ func groupDiagnosticsByFile(
 		if ov, exists := overlays[norm]; exists {
 			docSrc[norm] = ov
 		} else {
-			docSrc[norm] = readDocSafe(norm)
+			src, err := readDocSafe(norm)
+			if err != nil {
+				readErrs = append(readErrs, fmt.Errorf("read document %s: %w", norm, err))
+			}
+			docSrc[norm] = src
 		}
 	}
 
-	fallback := firstFilePath(filesByPath)
 	for i := range allDiags {
 		d := &allDiags[i]
 		norm := normalizeLSPPath(d.Span.File)
 		if norm == "" {
-			norm = fallback
-		}
-		if norm == "" {
+			fileless = append(fileless, *d)
 			continue
 		}
 		grouped[norm] = append(grouped[norm], toLSPDiagnostic(docSrc[norm], d))
 	}
-	return filesByPath, docSrc, grouped
+	return filesByPath, docSrc, grouped, fileless, readErrs
 }
 
 func (s *Server) commitWorkspaceState(
@@ -416,16 +463,18 @@ func toLSPDiagnostic(src []byte, d *spec.Diagnostic) Diagnostic {
 	}
 }
 
-func (s *Server) documentSource(path string) []byte {
+func (s *Server) documentSource(path string) ([]byte, error) {
 	norm := normalizeLSPPath(path)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if src, ok := s.openDocs[norm]; ok {
-		return src
+		s.mu.Unlock()
+		return src, nil
 	}
 	if src, ok := s.diskDocs[norm]; ok {
-		return src
+		s.mu.Unlock()
+		return src, nil
 	}
+	s.mu.Unlock()
 	return readDocSafe(norm)
 }
 
@@ -450,8 +499,12 @@ func (s *Server) currentIndexAndSrc(rawURI string) (docContext, error) {
 	}
 	s.mu.Unlock()
 
-	if !isOpen && len(dc.src) == 0 {
-		dc.src = readDocSafe(normPath)
+	if !isOpen && len(dc.src) == 0 && normPath != "" {
+		src, readErr := readOptionalDiskDoc(normPath)
+		if readErr != nil {
+			return docContext{}, readErr
+		}
+		dc.src = src
 	}
 	if (dc.ws == nil || (dc.fileAST == nil && len(dc.src) > 0)) && normPath != "" {
 		s.mu.Lock()
@@ -471,29 +524,34 @@ func (s *Server) currentIndexAndSrc(rawURI string) (docContext, error) {
 	return dc, nil
 }
 
-func readDocSafe(norm string) []byte {
+func readOptionalDiskDoc(normPath string) ([]byte, error) {
+	src, readErr := readDocSafe(normPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("read document %s: %w", normPath, readErr)
+	}
+	return src, nil
+}
+
+func readDocSafe(norm string) ([]byte, error) {
+	if norm == "" {
+		return nil, nil
+	}
 	clean := filepath.Clean(norm)
 	info, err := os.Stat(clean)
-	if err != nil || info.IsDir() || info.Size() > maxDiskDocBytes {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("stat %q: %w", clean, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("read %q: path is a directory", clean)
+	}
+	if info.Size() > maxDiskDocBytes {
+		return nil, fmt.Errorf("read %q: exceeds maximum allowed size (%d bytes)", clean, maxDiskDocBytes)
 	}
 	// #nosec G304 -- normalized document path from LSP workspace
 	//nolint:gosec // G304: normalized document path from LSP workspace
 	data, err := os.ReadFile(clean)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read %q: %w", clean, err)
 	}
-	return data
-}
-
-func firstFilePath(files map[string]*spec.File) string {
-	keys := make([]string, 0, len(files))
-	for k := range files {
-		keys = append(keys, k)
-	}
-	if len(keys) == 0 {
-		return ""
-	}
-	sort.Strings(keys)
-	return keys[0]
+	return data, nil
 }

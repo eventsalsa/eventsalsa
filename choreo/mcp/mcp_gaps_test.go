@@ -389,7 +389,7 @@ func TestRootSet_MultiRootSkipDirsAndSymlinkWrites(t *testing.T) {
 		t.Fatalf("symlink file: %v", err)
 	}
 
-	rs, err := OpenRootSet([]string{"", rootA, rootA, rootB})
+	rs, err := OpenRootSet([]string{rootA, rootA, rootB})
 	if err != nil {
 		t.Fatalf("OpenRootSet: %v", err)
 	}
@@ -695,5 +695,83 @@ func TestBuildRenderResponse_OversizedInlineHTMLOmitsDanglingURI(t *testing.T) {
 	noInline, rpcErr := srv.buildRenderResponse(&renderArgs{Title: "Huge"}, false, payload, oversized)
 	if rpcErr != nil || noInline.IsError || len(noInline.Content) != 1 || noInline.Content[0].Type != "text" {
 		t.Fatalf("unexpected oversized non-inline response: len=%d isError=%t err=%+v", len(noInline.Content), noInline.IsError, rpcErr)
+	}
+}
+
+func TestOpenRootSet_StrictValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, empty := range [][]string{nil, {}} {
+		rs, err := OpenRootSet(empty)
+		if err != nil {
+			t.Fatalf("OpenRootSet(%v): %v", empty, err)
+		}
+		if !rs.Empty() {
+			t.Fatalf("expected empty RootSet for %v", empty)
+		}
+		if err := rs.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+
+	rootA := t.TempDir()
+	for _, dirs := range [][]string{
+		{""},
+		{"   "},
+		{rootA, ""},
+		{rootA, " \t "},
+	} {
+		rs, err := OpenRootSet(dirs)
+		if err == nil || !strings.Contains(err.Error(), "cannot be empty") {
+			if rs != nil {
+				_ = rs.Close()
+			}
+			t.Fatalf("OpenRootSet(%q) = (%v, %v), want empty-entry error", dirs, rs, err)
+		}
+	}
+}
+
+func TestResolveReadTarget_StrictErrors(t *testing.T) {
+	t.Parallel()
+
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+
+	writeFile := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	// Regular file at rootA/notadir triggers ENOTDIR (non-ErrNotExist) while rootB has the file.
+	writeFile(filepath.Join(rootA, "notadir"), "file")
+	writeFile(filepath.Join(rootB, "notadir", "sub.choreo"), "context b {}\n")
+
+	// Ambiguous relative path exists in both roots.
+	writeFile(filepath.Join(rootA, "same.choreo"), "context a {}\n")
+	writeFile(filepath.Join(rootB, "same.choreo"), "context b {}\n")
+
+	rs, err := OpenRootSet([]string{rootA, rootB})
+	if err != nil {
+		t.Fatalf("OpenRootSet: %v", err)
+	}
+	defer func() { _ = rs.Close() }()
+
+	if _, err := rs.LoadSpecPath("notadir/sub.choreo"); err == nil || !strings.Contains(err.Error(), rootA) {
+		t.Fatalf("expected non-ErrNotExist stat error from %s to propagate immediately, got %v", rootA, err)
+	}
+
+	_, err = rs.LoadSpecPath("same.choreo")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), rootA) || !strings.Contains(err.Error(), rootB) {
+		t.Fatalf("expected ambiguity error listing both roots (%s, %s), got %v", rootA, rootB, err)
+	}
+
+	loaded, err := rs.LoadSpecPath(filepath.Join(rootB, "same.choreo"))
+	if err != nil || len(loaded) != 1 || loaded[0].Content != "context b {}\n" {
+		t.Fatalf("absolute disambiguated read failed: %+v err=%v", loaded, err)
 	}
 }

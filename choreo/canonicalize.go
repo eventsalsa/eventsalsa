@@ -493,7 +493,9 @@ func buildTraceForests(nodes []*RawNode, cfg *compileConfig) ([]traceGroup, erro
 	}
 
 	for _, r := range rootList {
-		sortForestSubtree(r, cfg)
+		if err := sortForestSubtree(r, cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(rootList) == 0 && len(nodes) > 0 {
@@ -548,9 +550,11 @@ func validateNoCycles(nodes []*RawNode, parentIDs map[string]string, maxDepth in
 	return nil
 }
 
-func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
+func sortForestSubtree(fn *forestNode, cfg *compileConfig) error {
 	for _, child := range fn.children {
-		sortForestSubtree(child, cfg)
+		if err := sortForestSubtree(child, cfg); err != nil {
+			return err
+		}
 	}
 	sort.Slice(fn.children, func(i, j int) bool {
 		return fn.children[i].sig < fn.children[j].sig
@@ -587,12 +591,15 @@ func sortForestSubtree(fn *forestNode, cfg *compileConfig) {
 		sb.WriteByte(')')
 	}
 	if meta := signatureMetadata(fn.raw.Metadata, cfg.scrubKeys); len(meta) > 0 {
-		if rawMeta, err := json.Marshal(meta); err == nil {
-			sb.WriteByte('|')
-			sb.Write(rawMeta)
+		rawMeta, err := json.Marshal(meta)
+		if err != nil {
+			return fmt.Errorf("choreo: marshal signature metadata for node %q: %w", fn.raw.ID, err)
 		}
+		sb.WriteByte('|')
+		sb.Write(rawMeta)
 	}
 	fn.sig = sb.String()
+	return nil
 }
 
 type walkedNode struct {

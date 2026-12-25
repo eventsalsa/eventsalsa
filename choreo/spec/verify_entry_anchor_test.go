@@ -241,8 +241,11 @@ scenario "stripe-webhook" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "stripe-webhook", "expected node ext:Stripe") {
-			t.Fatalf("expected strict step match to flag missing ext:Stripe root, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "external-mismatch", "HandleWebhook", "recorded none") {
+			t.Fatalf("expected external-mismatch for HandleWebhook missing External under inbound ACL, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "scenario-mismatch", "stripe-webhook", `expected initiating external system "Stripe"`) {
+			t.Fatalf("expected strict step match to flag missing initiating external system, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -269,12 +272,130 @@ scenario "stripe-webhook" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if hasVerifyMismatch(rep, "external-mismatch", "", "") ||
-			hasVerifyMismatch(rep, "undeclared-node", "HandleWebhook", "") {
-			t.Fatalf("expected HandleWebhook to resolve external Stripe via ancestor KindExternal, got %+v", rep.Mismatches)
+		if !hasVerifyMismatch(rep, "external-mismatch", "HandleWebhook", "recorded none") {
+			t.Fatalf("expected external-mismatch when HandleWebhook omits External under inbound ACL, got %+v", rep.Mismatches)
 		}
 		if !hasVerifyMismatch(rep, "undeclared-node", "Stripe Webhook ACL", "") {
 			t.Fatalf("expected undeclared-node for inbound ACL missing External field, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "scenario-mismatch", "stripe-webhook", `expected initiating external system "Stripe"`) {
+			t.Fatalf("expected scenario-mismatch for missing initiating external system, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("omitted_command_external_under_valid_acl_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in1", ParentID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "ext1", To: "in1", TraceID: "t1"},
+				{From: "in1", To: "c1", TraceID: "t1"},
+				{From: "c1", To: "e1", TraceID: "t1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded, NodeCount: 4},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "external-mismatch", "HandleWebhook", "recorded none") {
+			t.Fatalf("expected external-mismatch for omitted command External under valid ACL, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("disagreed_command_external_vs_parent_acl_fails", func(t *testing.T) {
+		t.Parallel()
+		dualExtSrc := `context payments {
+  event PaymentCaptured v1
+  command HandleWebhook { emits PaymentCaptured }
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+  external Adyen {
+    dispatches HandleWebhook via "Adyen Webhook ACL"
+  }
+}
+
+scenario "stripe-webhook" {
+  step payments.HandleWebhook from Stripe
+}
+`
+		dualWS := loadWorkspaceFromSource(t, "dual_ext_anchor.choreo", dualExtSrc)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in1", ParentID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "stripe-webhook", External: "Adyen", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "ext1", To: "in1", TraceID: "t1"},
+				{From: "in1", To: "c1", TraceID: "t1"},
+				{From: "c1", To: "e1", TraceID: "t1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "stripe-webhook", External: "Adyen", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded, NodeCount: 4},
+			},
+		}
+		rep, err := spec.Verify(dualWS, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "external-mismatch", "HandleWebhook", "does not match parent inbound ACL") {
+			t.Fatalf("expected external-mismatch when command External disagrees with parent ACL, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("dual_actor_external_command_actor_only_under_acl_fails", func(t *testing.T) {
+		t.Parallel()
+		dualInitSrc := `context payments {
+  event PaymentCaptured v1
+  command HandleWebhook { emits PaymentCaptured }
+  actor Operator {
+    dispatches HandleWebhook
+  }
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+}
+
+scenario "stripe-webhook" {
+  step payments.HandleWebhook from Stripe
+}
+`
+		dualWS := loadWorkspaceFromSource(t, "dual_init_anchor.choreo", dualInitSrc)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in1", ParentID: "ext1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "stripe-webhook", Actor: "Operator", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "ext1", To: "in1", TraceID: "t1"},
+				{From: "in1", To: "c1", TraceID: "t1"},
+				{From: "c1", To: "e1", TraceID: "t1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "stripe-webhook", Actor: "Operator", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded, NodeCount: 4},
+			},
+		}
+		rep, err := spec.Verify(dualWS, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "external-mismatch", "HandleWebhook", "recorded none") {
+			t.Fatalf("expected external-mismatch when dual actor+external command omits External under inbound ACL, got %+v", rep.Mismatches)
 		}
 	})
 
