@@ -353,6 +353,7 @@ func TestReportFatal_ConcurrentWithStartAndRestart(t *testing.T) {
 		WithShutdownTimeout(time.Second),
 	)
 
+	fatalErr := errors.New("concurrent fatal")
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for range 4 {
@@ -364,7 +365,7 @@ func TestReportFatal_ConcurrentWithStartAndRestart(t *testing.T) {
 				case <-stop:
 					return
 				default:
-					d.reportFatal(errors.New("concurrent fatal"))
+					d.reportFatal(fatalErr)
 				}
 			}
 		}()
@@ -378,7 +379,11 @@ func TestReportFatal_ConcurrentWithStartAndRestart(t *testing.T) {
 		}()
 
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, fatalErr) {
+				cancel()
+				t.Fatalf("Start error = %v, want nil or %v", err, fatalErr)
+			}
 		case <-time.After(2 * time.Second):
 			cancel()
 			t.Fatal("timeout waiting for Start exit under concurrent reportFatal")
