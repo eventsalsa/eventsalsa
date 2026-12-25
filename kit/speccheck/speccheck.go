@@ -145,7 +145,7 @@ func checkSpecsRoot(baseDir, specsRoot string, explicit bool, level Level) ([]Vi
 		fileSet     = make(map[string]bool, len(files))
 	)
 	for _, f := range files {
-		fileSet[f.rel] = true
+		fileSet[normalizeSpecExt(f.rel)] = true
 		switch f.ext {
 		case ".choreo":
 			choreoFiles = append(choreoFiles, f)
@@ -248,8 +248,13 @@ func validatePathAllowlists(choreoFiles, mdFiles []specFile, level Level) []Viol
 	return violations
 }
 
+func normalizeSpecExt(rel string) string {
+	ext := filepath.Ext(rel)
+	return rel[:len(rel)-len(ext)] + strings.ToLower(ext)
+}
+
 func isAllowedMarkdownRel(rel string) bool {
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(normalizeSpecExt(rel), "/")
 	switch len(parts) {
 	case 1:
 		return parts[0] == "infra.md"
@@ -261,7 +266,7 @@ func isAllowedMarkdownRel(rel string) bool {
 }
 
 func isAllowedChoreoRel(rel string) bool {
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(normalizeSpecExt(rel), "/")
 	switch len(parts) {
 	case 2:
 		return parts[0] != "scenarios" && strings.HasSuffix(parts[1], ".choreo")
@@ -434,7 +439,7 @@ func collectDomainMarkdownLinks(specsRoot string, mdDocs map[string]mdDoc) map[s
 	linkedFromDomain := make(map[string]map[string]bool)
 	for rel, doc := range mdDocs {
 		parts := strings.Split(rel, "/")
-		if len(parts) != 2 || parts[0] == "journeys" || parts[1] != "domain.md" {
+		if len(parts) != 2 || parts[0] == "journeys" || normalizeSpecExt(parts[1]) != "domain.md" {
 			continue
 		}
 		linked := make(map[string]bool)
@@ -461,7 +466,7 @@ func checkMarkdownOrphan(f specFile, fileSet map[string]bool, linkedFromDomain m
 		return Violation{}, false
 	}
 	if parts[0] == "journeys" {
-		choreoPair := "journeys/" + strings.TrimSuffix(parts[1], ".md") + ".choreo"
+		choreoPair := "journeys/" + strings.TrimSuffix(normalizeSpecExt(parts[1]), ".md") + ".choreo"
 		if !fileSet[choreoPair] {
 			return Violation{
 				Code:    CodeBrokenOrOrphan,
@@ -473,7 +478,8 @@ func checkMarkdownOrphan(f specFile, fileSet map[string]bool, linkedFromDomain m
 		return Violation{}, false
 	}
 	ctx, fileName := parts[0], parts[1]
-	if ctx == "scenarios" || fileName == "domain.md" || fileName == "infra.md" {
+	fileNameNorm := normalizeSpecExt(fileName)
+	if ctx == "scenarios" || fileNameNorm == "domain.md" || fileNameNorm == "infra.md" {
 		return Violation{}, false
 	}
 	domainRel := ctx + "/domain.md"
