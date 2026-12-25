@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -671,6 +672,79 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 		}
 		if raw[0].Error == "" {
 			t.Fatal("expected non-empty error for panic(nil)")
+		}
+	})
+
+	t.Run("records runtime.Goexit cleanly without panicking", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("payments")
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := bc.RunInStep(context.Background(), &choreo.Step{
+				StepID: "attempt-goexit",
+				Kind:   choreo.KindCommand,
+				Name:   "ChargeCard",
+			}, func(_ context.Context) error {
+				runtime.Goexit()
+				return nil
+			}); err != nil {
+				t.Errorf("unexpected RunInStep error: %v", err)
+			}
+		}()
+		<-done
+
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("raw nodes = %d, want 1", len(raw))
+		}
+		if raw[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("raw outcome = %q, want %q", raw[0].Outcome, choreo.OutcomeRejected)
+		}
+		if raw[0].Error != "runtime.Goexit" {
+			t.Fatalf("raw error = %q, want %q", raw[0].Error, "runtime.Goexit")
+		}
+	})
+
+	t.Run("propagates non-string panic value intact", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("payments")
+		sentinel := errors.New("boom sentinel")
+
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			if err := bc.RunInStep(context.Background(), &choreo.Step{
+				StepID: "attempt-sentinel-panic",
+				Kind:   choreo.KindCommand,
+				Name:   "ChargeCard",
+			}, func(_ context.Context) error {
+				panic(sentinel)
+			}); err != nil {
+				t.Errorf("unexpected RunInStep error: %v", err)
+			}
+		}()
+
+		errVal, ok := recovered.(error)
+		if !ok || !errors.Is(errVal, sentinel) {
+			t.Fatalf("recovered = %#v, want sentinel %v", recovered, sentinel)
+		}
+		raw := rec.RawNodes()
+		if len(raw) != 1 {
+			t.Fatalf("raw nodes = %d, want 1", len(raw))
+		}
+		if raw[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("raw outcome = %q, want %q", raw[0].Outcome, choreo.OutcomeRejected)
+		}
+		if raw[0].Error != sentinel.Error() {
+			t.Fatalf("raw error = %q, want %q", raw[0].Error, sentinel.Error())
 		}
 	})
 }

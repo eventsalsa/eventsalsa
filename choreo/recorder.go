@@ -324,7 +324,11 @@ func (b *BoundedContext) RunInStep(
 			raw.Outcome = OutcomeRejected
 		}
 		if raw.Error == "" {
-			raw.Error = fmt.Sprint(r)
+			if r == nil {
+				raw.Error = "runtime.Goexit"
+			} else {
+				raw.Error = fmt.Sprint(r)
+			}
 		}
 		b.recorder.appendOrUpdate(&raw)
 		if r != nil {
