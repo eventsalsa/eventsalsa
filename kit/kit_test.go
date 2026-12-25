@@ -1087,7 +1087,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 	choreoSkill := docs["eventsalsa-choreo"]
 	for _, want := range []string{
 		`on <Event> when "<condition>"`,
-		`on contract <ID> [via "<ACL>"] when "<condition>"`,
+		`on contract <ID> via "<ACL>" when "<condition>"`,
 		"declarative, human-readable guard labels",
 		"unconditional fan-out",
 		"atomic under that rule's guard",
