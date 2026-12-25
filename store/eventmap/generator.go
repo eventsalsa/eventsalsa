@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 var (
-	versionDirRegexp = regexp.MustCompile(`(?:^|/)v(\d+)(?:/|$)`)
+	versionDirRegexp = regexp.MustCompile(`^v(\d+)$`)
 	jsonTagRegexp    = regexp.MustCompile(`json:"([^"]+)"`)
 )
 
@@ -80,7 +81,7 @@ func NewGenerator(config *Config) *Generator {
 
 // Discover walks the input directory and discovers all domain event structs.
 func (g *Generator) Discover() error {
-	return filepath.WalkDir(g.config.InputDir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(g.config.InputDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -91,11 +92,18 @@ func (g *Generator) Discover() error {
 		}
 
 		return g.discoverFile(path)
-	})
+	}); err != nil {
+		return err
+	}
+
+	return g.validateUniqueEvents()
 }
 
 func (g *Generator) discoverFile(path string) error {
-	version := g.extractVersion(path)
+	version, err := g.extractVersion(path)
+	if err != nil {
+		return err
+	}
 
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
@@ -123,6 +131,10 @@ func (g *Generator) discoverFile(path string) error {
 		for _, spec := range genDecl.Specs {
 			typeSpec, ok := spec.(*ast.TypeSpec)
 			if !ok {
+				continue
+			}
+
+			if typeSpec.TypeParams != nil && len(typeSpec.TypeParams.List) > 0 {
 				continue
 			}
 
@@ -175,20 +187,68 @@ func (g *Generator) recordDiscoveredStruct(
 	})
 }
 
-// extractVersion extracts the version number from the directory path.
-// Returns 1 if no version directory is found or if parsing fails.
-func (g *Generator) extractVersion(path string) int {
-	normalized := filepath.ToSlash(path)
-	matches := versionDirRegexp.FindStringSubmatch(normalized)
-	if len(matches) > 1 {
-		var version int
-		_, err := fmt.Sscanf(matches[1], "%d", &version)
-		if err != nil || version < 1 {
-			return 1 // Default version on parse error
+// extractVersion extracts the version number from directory segments relative
+// to InputDir, scanning from the deepest directory outward. It returns 1 when
+// no version directory is present and rejects versions below 1.
+func (g *Generator) extractVersion(path string) (int, error) {
+	relPath := path
+	if g.config.InputDir != "" {
+		absInput, err := filepath.Abs(g.config.InputDir)
+		if err != nil {
+			return 0, fmt.Errorf("resolve input directory %q: %w", g.config.InputDir, err)
 		}
-		return version
+		absPath, err := filepath.Abs(path)
+		if err != nil {
+			return 0, fmt.Errorf("resolve event path %q: %w", path, err)
+		}
+		relPath, err = filepath.Rel(absInput, absPath)
+		if err != nil {
+			return 0, fmt.Errorf("compute relative path for %q: %w", path, err)
+		}
+		if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+			return 0, fmt.Errorf("event path %q is outside input directory %q", path, g.config.InputDir)
+		}
 	}
-	return 1 // Default version
+
+	dir := filepath.ToSlash(filepath.Dir(relPath))
+	if dir == "." || dir == "/" {
+		return 1, nil
+	}
+
+	parts := strings.Split(dir, "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		seg := parts[i]
+		matches := versionDirRegexp.FindStringSubmatch(seg)
+		if len(matches) != 2 {
+			continue
+		}
+		version, err := strconv.Atoi(matches[1])
+		if err != nil {
+			return 0, fmt.Errorf("invalid version directory %q in %s: %w", seg, relPath, err)
+		}
+		if version < 1 {
+			return 0, fmt.Errorf("invalid version directory %q in %s: version must be >= 1", seg, relPath)
+		}
+		return version, nil
+	}
+
+	return 1, nil
+}
+
+func (g *Generator) validateUniqueEvents() error {
+	seen := make(map[eventKey]EventInfo, len(g.events))
+	for i := range g.events {
+		ev := g.events[i]
+		key := eventKey{name: ev.Name, version: ev.Version}
+		if prev, exists := seen[key]; exists {
+			return fmt.Errorf(
+				"duplicate event %s v%d found in %s and %s",
+				ev.Name, ev.Version, prev.ImportPath, ev.ImportPath,
+			)
+		}
+		seen[key] = ev
+	}
+	return nil
 }
 
 // buildImportPath builds the import path for a given file path.
@@ -301,6 +361,9 @@ func (g *Generator) typeToString(expr ast.Expr) string {
 func (g *Generator) Generate() error {
 	if len(g.events) == 0 {
 		return fmt.Errorf("no events discovered in %s", g.config.InputDir)
+	}
+	if err := g.validateUniqueEvents(); err != nil {
+		return err
 	}
 
 	// Sort events by name and version for deterministic output
