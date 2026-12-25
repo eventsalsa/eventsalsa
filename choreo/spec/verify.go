@@ -666,6 +666,9 @@ func checkScenarioFlowExpectations(
 	if fl.Noop {
 		return checkNoopFlowTraces(sc, fl, matchingTraces, nodesByTrace)
 	}
+	if fl.Outcome == choreo.OutcomeRejected {
+		return checkRejectedFlowTraces(sc, fl, matchingTraces, nodesByTrace)
+	}
 	var out []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
@@ -704,19 +707,59 @@ func countScenarioSiblingFlows(sc *ScenarioDecl, fl *ScenarioFlow) (declaredNoop
 		return 1, false
 	}
 	for _, other := range sc.Flows {
-		if other.Context != fl.Context ||
-			other.Command.Name != fl.Command.Name ||
-			other.Actor.Name != fl.Actor.Name ||
-			other.External.Name != fl.External.Name {
+		if other.Context != fl.Context || other.Command.Name != fl.Command.Name {
 			continue
 		}
 		if other.Noop {
-			declaredNoop++
-		} else if other.Outcome == choreo.OutcomeSucceeded {
+			if other.Actor.Name == fl.Actor.Name && other.External.Name == fl.External.Name {
+				declaredNoop++
+			}
+		} else if other.Outcome == choreo.OutcomeSucceeded && scenarioInitiatorsMatch(fl, other) {
 			hasSucceeded = true
 		}
 	}
 	return declaredNoop, hasSucceeded
+}
+
+func scenarioInitiatorsMatch(a, b *ScenarioFlow) bool {
+	if (a.Actor.Name == "" && a.External.Name == "") ||
+		(b.Actor.Name == "" && b.External.Name == "") {
+		return true
+	}
+	return a.Actor.Name == b.Actor.Name && a.External.Name == b.External.Name
+}
+
+func findDownstreamViolation(trace *choreo.Flow, nodesByTrace map[string][]*choreo.Node) *choreo.Node {
+	nodes := nodesByTrace[trace.TraceID]
+	byID := make(map[string]*choreo.Node, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	for _, n := range nodes {
+		if isNoopViolatingNode(n, trace.AnchorNodeID, byID) {
+			return n
+		}
+	}
+	return nil
+}
+
+func checkRejectedFlowTraces(
+	sc *ScenarioDecl,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) []Mismatch {
+	for i := range matchingTraces {
+		if n := findDownstreamViolation(&matchingTraces[i], nodesByTrace); n != nil {
+			return []Mismatch{{
+				Kind:    "scenario-mismatch",
+				BC:      n.BC,
+				Element: fmt.Sprintf("scenario %q rejected %s.%s", sc.FlowKey, fl.Context, fl.Command.Name),
+				Detail:  fmt.Sprintf("rejected flow emitted %s %q", n.Kind, n.Name),
+			}}
+		}
+	}
+	return nil
 }
 
 func checkNoopFlowTraces(
@@ -730,30 +773,18 @@ func checkNoopFlowTraces(
 	cleanCount := 0
 	var firstViolation *Mismatch
 	for i := range matchingTraces {
-		anchor := matchingTraces[i].AnchorNodeID
-		nodes := nodesByTrace[matchingTraces[i].TraceID]
-		byID := make(map[string]*choreo.Node, len(nodes))
-		for _, n := range nodes {
-			byID[n.ID] = n
-		}
-		var violated bool
-		for _, n := range nodes {
-			if isNoopViolatingNode(n, anchor, byID) {
-				if firstViolation == nil {
-					firstViolation = &Mismatch{
-						Kind:    "scenario-mismatch",
-						BC:      n.BC,
-						Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
-						Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
-					}
+		if n := findDownstreamViolation(&matchingTraces[i], nodesByTrace); n != nil {
+			if firstViolation == nil {
+				firstViolation = &Mismatch{
+					Kind:    "scenario-mismatch",
+					BC:      n.BC,
+					Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+					Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
 				}
-				violated = true
-				break
 			}
+			continue
 		}
-		if !violated {
-			cleanCount++
-		}
+		cleanCount++
 	}
 	if hasSucceededSibling {
 		if cleanCount >= declaredNoop {
