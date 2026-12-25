@@ -1,6 +1,6 @@
 # Upgrading Guide
 
-## Upgrading to the next 0.x release
+## Upgrading from `v0.6.x` to `v0.7.0`
 
 ### `kek/local`: Fallible `Option` and Strict Validation (`#598`)
 
@@ -25,7 +25,7 @@ opt := func(w *local.Wrapper) error {
 
 ### `kek/awskms`: Reject `nil` Options (`#637`)
 
-`awskms.NewWrapper` rejects `nil` options with an error wrapping `encryption.ErrInvalidConfig`, matching `kek/local.NewWrapper`. Remove any `nil` placeholders passed in `opts`.
+`awskms.NewWrapper` rejects `nil` options with an error wrapping `encryption.ErrInvalidConfig`, matching `kek/local.NewWrapper`. Remove any `nil` placeholders passed in `opts`. `eventsalsa.dev/encryption/kek/awskms` ships as `v0.0.3` alongside `encryption` `v0.7.0`.
 
 ### `postgres/migrations` and `cmd/migrate-gen`: Explicit Config and Strict Validation (`#639`)
 
