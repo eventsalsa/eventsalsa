@@ -771,3 +771,221 @@ scenario "webhook" {
 		}
 	})
 }
+
+func TestVerify_ScenarioSingleTraceOppositeOutcomeAndNoopStrictness(t *testing.T) {
+	t.Parallel()
+
+	t.Run("partial_traces_cannot_union_expectations", func(t *testing.T) {
+		t.Parallel()
+		src := `context ordering {
+  contract ordering.integration.order_placed.v1 {
+    name "OrderPlaced v1"
+  }
+  event OrderPlaced v1
+  external Stripe
+
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+
+  policy NotifyPolicy {
+    on OrderPlaced {
+      calls Stripe via "Stripe ACL"
+    }
+  }
+}
+
+scenario "place" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+    publishes ordering.integration.order_placed.v1
+    calls Stripe
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "no_union.choreo", src)
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			// Trace 1 emits OrderPlaced and calls Stripe, but never publishes.
+			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindPolicy, Name: "NotifyPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "oa1", ParentID: "p1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			{ID: "ext1", ParentID: "oa1", TraceID: "t1", FlowKey: "place", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			// Trace 2 publishes the contract, but never calls Stripe.
+			{ID: "c2", TraceID: "t2", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "out2", ParentID: "e2", TraceID: "t2", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "ie2", ParentID: "out2", TraceID: "t2", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced v1", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", "no single scenario trace satisfied all") {
+			t.Fatalf("expected single-trace scenario-mismatch, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("undeclared_opposite_outcome_fails", func(t *testing.T) {
+		t.Parallel()
+		src := `context ordering {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+}
+
+scenario "place" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "opposite_outcome.choreo", src)
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", TraceID: "t2", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "denied"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", `outcome "rejected" not declared`) {
+			t.Fatalf("expected unexpected outcome scenario-mismatch, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("declared_opposite_outcome_sibling_passes", func(t *testing.T) {
+		t.Parallel()
+		src := `context ordering {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+}
+
+scenario "place" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+  flow ordering.PlaceOrder by Customer -> rejected
+}
+`
+		ws := loadWorkspaceFromSource(t, "declared_opposite_outcome.choreo", src)
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", TraceID: "t2", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "denied"},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !rep.OK {
+			t.Fatalf("expected declared opposite outcome sibling to pass, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("bare_noop_does_not_excuse_uncovered_initiator_violation", func(t *testing.T) {
+		t.Parallel()
+		src := `context loans {
+  event LoanCanceled v1
+  command CancelLoan { emits LoanCanceled }
+  actor Admin { dispatches CancelLoan }
+  actor Customer { dispatches CancelLoan }
+}
+
+scenario "mixed" {
+  flow loans.CancelLoan by Admin -> succeeded {
+    reaches loans.LoanCanceled
+  }
+  flow loans.CancelLoan -> noop
+}
+`
+		ws := loadWorkspaceFromSource(t, "bare_noop_mask.choreo", src)
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "s1", TraceID: "t1", FlowKey: "mixed", Actor: "Admin", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+			{ID: "n1", TraceID: "t2", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
+			{ID: "n2", TraceID: "t3", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e3", ParentID: "n2", TraceID: "t3", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "noop loans.CancelLoan", `noop flow emitted event "LoanCanceled"`) {
+			t.Fatalf("expected bare noop to reject uncovered Customer violation, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("noop_and_rejected_forbid_unrelated_external_root", func(t *testing.T) {
+		t.Parallel()
+		src := `context loans {
+  event LoanCanceled v1
+  command CancelLoan { emits LoanCanceled }
+  actor Customer { dispatches CancelLoan }
+  external Stripe
+}
+
+scenario "cancel-noop" {
+  flow loans.CancelLoan by Customer -> noop
+}
+
+scenario "cancel-rejected" {
+  flow loans.CancelLoan by Customer -> rejected
+}
+`
+		ws := loadWorkspaceFromSource(t, "external_in_noop_rejected.choreo", src)
+
+		noopSnap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", FlowKey: "cancel-noop", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
+				{ID: "ext", TraceID: "t1", FlowKey: "cancel-noop", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "cancel-noop", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		noopRep, err := spec.Verify(ws, noopSnap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify noop: %v", err)
+		}
+		if noopRep.OK || !hasVerifyMismatch(noopRep, "scenario-mismatch", "noop loans.CancelLoan", `noop flow emitted external "Stripe"`) {
+			t.Fatalf("expected noop flow to reject unrelated external root, got %+v", noopRep.Mismatches)
+		}
+
+		rejSnap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t2", FlowKey: "cancel-rejected", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeRejected},
+				{ID: "ext", TraceID: "t2", FlowKey: "cancel-rejected", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t2", AnchorNodeID: "c1", FlowKey: "cancel-rejected", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeRejected},
+			},
+		}
+		rejRep, err := spec.Verify(ws, rejSnap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify rejected: %v", err)
+		}
+		if rejRep.OK || !hasVerifyMismatch(rejRep, "scenario-mismatch", "rejected loans.CancelLoan", `rejected flow emitted external "Stripe"`) {
+			t.Fatalf("expected rejected flow to reject unrelated external root, got %+v", rejRep.Mismatches)
+		}
+	})
+}
