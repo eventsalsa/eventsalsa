@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 type compileConfig struct {
@@ -174,8 +175,23 @@ func resolveParentID(n *RawNode, byID map[string]*RawNode) string {
 	return ""
 }
 
+type traceKey struct {
+	traceID string
+	rootID  string
+}
+
+func resolveTraceKey(n *RawNode, parentID string) traceKey {
+	if tid := strings.TrimSpace(n.TraceID); tid != "" {
+		return traceKey{traceID: tid}
+	}
+	if parentID == "" {
+		return traceKey{rootID: n.ID}
+	}
+	return traceKey{}
+}
+
 type retryGroupKey struct {
-	traceID  string
+	traceKey traceKey
 	parentID string
 	bc       string
 	kind     NodeKind
@@ -202,9 +218,10 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 
 	grouped := make(map[retryGroupKey][]*RawNode)
 	for _, n := range nodes {
+		pid := parentOf[n.ID]
 		key := retryGroupKey{
-			traceID:  n.TraceID,
-			parentID: parentOf[n.ID],
+			traceKey: resolveTraceKey(n, pid),
+			parentID: pid,
 			bc:       n.BC,
 			kind:     n.Kind,
 			name:     n.Name,
@@ -267,8 +284,68 @@ func pickRetryWinner(group []*RawNode, childCount map[string]int) *RawNode {
 		}
 		return best
 	}
-	// If all retries rejected, collapse identical retries to the final rejected attempt.
-	return group[len(group)-1]
+	// If all retries rejected, select one attempt deterministically independent of input order.
+	best := group[0]
+	for _, n := range group[1:] {
+		if compareRejectedRetry(n, best, childCount) < 0 {
+			best = n
+		}
+	}
+	return best
+}
+
+func compareRejectedRetry(a, b *RawNode, childCount map[string]int) int {
+	if ca, cb := childCount[a.ID], childCount[b.ID]; ca != cb {
+		if ca > cb {
+			return -1
+		}
+		return 1
+	}
+	ea, eb := strings.TrimSpace(a.Error), strings.TrimSpace(b.Error)
+	if (ea != "") != (eb != "") {
+		if ea != "" {
+			return -1
+		}
+		return 1
+	}
+	if ea != eb {
+		return strings.Compare(ea, eb)
+	}
+	if cmp := compareRetryTimestampDesc(a.Timestamp, b.Timestamp); cmp != 0 {
+		return cmp
+	}
+	if a.Error != b.Error {
+		return strings.Compare(a.Error, b.Error)
+	}
+	return strings.Compare(a.ID, b.ID)
+}
+
+func compareRetryTimestampDesc(a, b string) int {
+	ta, okA := parseRetryTimestamp(a)
+	tb, okB := parseRetryTimestamp(b)
+	if okA != okB {
+		if okA {
+			return -1
+		}
+		return 1
+	}
+	if okA {
+		return tb.Compare(ta)
+	}
+	sa, sb := strings.TrimSpace(a), strings.TrimSpace(b)
+	return strings.Compare(sb, sa)
+}
+
+func parseRetryTimestamp(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
 }
 
 func hasSupersededAncestor(id string, parentOf map[string]string, superseded map[string]bool) bool {
@@ -335,22 +412,19 @@ func buildTraceForests(nodes []*RawNode, cfg *compileConfig) ([]traceGroup, erro
 		return nil, fmt.Errorf("choreo: cycle detected across %d raw spans", len(nodes))
 	}
 
-	grouped := make(map[string][]*forestNode)
-	var traceOrder []string
+	grouped := make(map[traceKey][]*forestNode)
+	var traceOrder []traceKey
 	for _, r := range rootList {
-		tid := strings.TrimSpace(r.raw.TraceID)
-		if tid == "" {
-			tid = r.raw.ID
+		tk := resolveTraceKey(r.raw, "")
+		if _, exists := grouped[tk]; !exists {
+			traceOrder = append(traceOrder, tk)
 		}
-		if _, exists := grouped[tid]; !exists {
-			traceOrder = append(traceOrder, tid)
-		}
-		grouped[tid] = append(grouped[tid], r)
+		grouped[tk] = append(grouped[tk], r)
 	}
 
 	groups := make([]traceGroup, 0, len(grouped))
-	for _, tid := range traceOrder {
-		roots := grouped[tid]
+	for _, tk := range traceOrder {
+		roots := grouped[tk]
 		sort.Slice(roots, func(i, j int) bool {
 			return roots[i].sig < roots[j].sig
 		})
