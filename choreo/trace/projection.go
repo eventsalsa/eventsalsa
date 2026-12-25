@@ -75,7 +75,6 @@ type inlineBatchProjectionWrapper struct {
 }
 
 func resolveInlineProjectionMeta(
-	bc string,
 	inner any,
 	readModel string,
 	fallbackName string,
@@ -93,10 +92,6 @@ func resolveInlineProjectionMeta(
 	if model == "" {
 		model = name
 	}
-	trimmedBC := strings.TrimSpace(bc)
-	if trimmedBC != "" && model != "" && !strings.Contains(model, ".") {
-		model = trimmedBC + "." + model
-	}
 	op = cfg.operation
 	if op == "" {
 		op = "upsert"
@@ -106,8 +101,9 @@ func resolveInlineProjectionMeta(
 
 // WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
 // processed inside the write transaction emit linked KindProjection nodes in rec.
-// When bc is non-empty and the resolved readModel contains no ".", it is prefixed with bc + "."
-// to match the spec compiler's default <bc>.<projection_name> format.
+// The resolved readModel (trimmed readModel, overridden by WithReadModel, or falling back to
+// the projection name when blank) is recorded verbatim; pass "<bc>.<projection_name>" to match
+// the spec compiler's default identifier format.
 // Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineProjection(
 	rec *choreo.Recorder,
@@ -119,7 +115,7 @@ func WrapInlineProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name, model, op := resolveInlineProjectionMeta(bc, inner, readModel, "InlineProjection", opts)
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineProjection", opts)
 	return &inlineProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
@@ -165,8 +161,9 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 
 // WrapInlineBatchProjection wraps a cqrs/persistence/postgres inline BatchProjection so persisted
 // events emit linked KindProjection spans in rec.
-// When bc is non-empty and the resolved readModel contains no ".", it is prefixed with bc + "."
-// to match the spec compiler's default <bc>.<projection_name> format.
+// The resolved readModel (trimmed readModel, overridden by WithReadModel, or falling back to
+// the projection name when blank) is recorded verbatim; pass "<bc>.<projection_name>" to match
+// the spec compiler's default identifier format.
 // For single-event batches, ctx is hydrated with event causation before calling inner.Handle;
 // empty and multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as
 // rejected KindProjection spans for every event in the batch (re-panicking panics intact). Each
@@ -183,7 +180,7 @@ func WrapInlineBatchProjection(
 	if rec == nil || inner == nil {
 		return inner
 	}
-	name, model, op := resolveInlineProjectionMeta(bc, inner, readModel, "InlineBatchProjection", opts)
+	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineBatchProjection", opts)
 	return &inlineBatchProjectionWrapper{
 		rec:       rec,
 		bc:        bc,

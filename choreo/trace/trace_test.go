@@ -966,10 +966,10 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	if got := byName[inner.Name()]; got.ReadModel != "expense.custom_model" || got.Operation != "upsert" {
 		t.Fatalf("pModelOnly node = %+v", got)
 	}
-	if got := byName["InlineProjection"]; got.ReadModel != "expense.InlineProjection" || got.Operation != "upsert" {
+	if got := byName["InlineProjection"]; got.ReadModel != "InlineProjection" || got.Operation != "upsert" {
 		t.Fatalf("pFallback node = %+v", got)
 	}
-	if got := byName["InlineBatchProjection"]; got.ReadModel != "expense.InlineBatchProjection" || got.Operation != "upsert" {
+	if got := byName["InlineBatchProjection"]; got.ReadModel != "InlineBatchProjection" || got.Operation != "upsert" {
 		t.Fatalf("bpFallback node = %+v", got)
 	}
 	if _, exists := byName["never_recorded"]; exists {
@@ -983,7 +983,7 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	}
 }
 
-func TestWrapInlineProjection_NormalizesReadModel(t *testing.T) {
+func TestWrapInlineProjection_PreservesReadModelVerbatim(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -996,63 +996,70 @@ func TestWrapInlineProjection_NormalizesReadModel(t *testing.T) {
 		wantReadModel string
 	}{
 		{
-			name:          "bare readModel prefixed with bc",
+			name:          "bare readModel preserved verbatim",
 			bc:            "ordering",
 			readModel:     "order_summaries",
 			wantNodeName:  "order_summary",
-			wantReadModel: "ordering.order_summaries",
+			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "already qualified with bc left unchanged",
+			name:          "trimmed bare readModel preserved verbatim",
+			bc:            "ordering",
+			readModel:     "  order_summaries  ",
+			wantNodeName:  "order_summary",
+			wantReadModel: "order_summaries",
+		},
+		{
+			name:          "qualified with bc preserved verbatim",
 			bc:            "ordering",
 			readModel:     "ordering.order_summaries",
 			wantNodeName:  "order_summary",
 			wantReadModel: "ordering.order_summaries",
 		},
 		{
-			name:          "already qualified with custom schema left unchanged",
+			name:          "qualified with custom schema preserved verbatim",
 			bc:            "ordering",
 			readModel:     "custom_schema.order_summaries",
 			wantNodeName:  "order_summary",
 			wantReadModel: "custom_schema.order_summaries",
 		},
 		{
-			name:          "WithReadModel bare override normalized",
+			name:          "WithReadModel bare override preserved verbatim",
 			bc:            "ordering",
 			readModel:     "ignored.table",
 			opts:          []trace.ConsumerOption{trace.WithReadModel("order_summaries")},
 			wantNodeName:  "order_summary",
-			wantReadModel: "ordering.order_summaries",
+			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "empty readModel with WithProjectionName normalized",
+			name:          "empty readModel falls back to WithProjectionName verbatim",
 			bc:            "ordering",
 			readModel:     "",
 			opts:          []trace.ConsumerOption{trace.WithProjectionName("order_summaries")},
 			wantNodeName:  "order_summaries",
-			wantReadModel: "ordering.order_summaries",
+			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "empty bc leaves bare readModel without leading dot",
+			name:          "empty bc leaves bare readModel verbatim",
 			bc:            "",
 			readModel:     "order_summaries",
 			wantNodeName:  "order_summary",
 			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "whitespace bc leaves bare readModel without leading dot",
+			name:          "whitespace bc leaves bare readModel verbatim",
 			bc:            "   ",
 			readModel:     "order_summaries",
 			wantNodeName:  "order_summary",
 			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "batch projection bare readModel normalized",
+			name:          "batch projection bare readModel preserved verbatim",
 			bc:            "ordering",
 			readModel:     "order_summaries_batch",
 			batch:         true,
 			wantNodeName:  "expense.expense_claims_batch.v1",
-			wantReadModel: "ordering.order_summaries_batch",
+			wantReadModel: "order_summaries_batch",
 		},
 	}
 

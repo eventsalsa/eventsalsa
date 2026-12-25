@@ -19,7 +19,7 @@ go get eventsalsa.dev/choreo/trace
 | :--- | :--- | :--- |
 | `trace.CommandMiddleware` / `RoutedCommandMiddleware` | `cqrs/command.Bus` middleware | Entry/policy-dispatched `command` spans (single-context or dynamically routed across BCs), optional root `actor` via `WithActorExtractor`, webhook `external` origin via `WithExternalExtractor`, and domain rejections (even under default masking) |
 | `trace.WrapEventStore` | `store.EventStore` (+ `store.StreamReader`) | Persisted domain `event` spans linked via `CommandID`/`CausationID`, without altering stored metadata |
-| `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit (normalizes bare `readModel` to `<bc>.<model>`; optional `WithProjectionName`, `WithReadModel`, `WithOperation`) |
+| `trace.WrapInlineProjection` / `WrapInlineBatchProjection` | `cqrspostgres.Projection` / `BatchProjection` | Synchronous read-model `projection` spans after commit (records `readModel` verbatim; pass `<bc>.<projection_name>` to match spec compiler defaults; optional `WithProjectionName`, `WithReadModel`, `WithOperation`) |
 | `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` (`delivery: "async"`) spans |
 | `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` (`delivery: "async"`) spans |
 | `trace.WrapReactor` | `consumer.Reactor` | Async domain `policy` (`KindPolicy`) spans (`WithPolicyName` override, or `WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
