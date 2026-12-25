@@ -319,6 +319,29 @@ func TestCheck_RelativeSpecsPrefersDirOverCWD(t *testing.T) {
 	}
 }
 
+func TestCheck_RelativeSpecsErrorsWhenMissingUnderDirDespiteCWD(t *testing.T) {
+	base := t.TempDir()
+	writeSpecFile(t, base, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
+	writeSpecFile(t, base, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+	svc := filepath.Join(base, "svc")
+	if err := os.MkdirAll(svc, 0o750); err != nil {
+		t.Fatalf("mkdir svc: %v", err)
+	}
+
+	t.Chdir(base)
+	_, err := speccheck.Check(speccheck.Options{
+		Dir:   svc,
+		Specs: "specs",
+	})
+	if err == nil {
+		t.Fatal("expected error when opts.Dir/specs is missing even if CWD has specs/")
+	}
+	wantPath := filepath.Join(svc, "specs")
+	if !strings.Contains(err.Error(), wantPath) {
+		t.Fatalf("expected error to reference %s, got: %v", wantPath, err)
+	}
+}
+
 func TestCheck_UnderscoreUXDirectoryIsPassThrough(t *testing.T) {
 	t.Parallel()
 

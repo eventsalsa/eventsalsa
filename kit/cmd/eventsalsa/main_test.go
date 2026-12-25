@@ -79,6 +79,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		{[]string{"list", "-h"}, "Usage: eventsalsa list"},
 		{[]string{"check-events", "-h"}, "-discovery"},
 		{[]string{"check-events", "-h"}, "-against"},
+		{[]string{"check-events", "-h"}, "-skip-encryption-parity"},
 		{[]string{"check-specs", "-h"}, "-level"},
 	} {
 		var helpOut bytes.Buffer
@@ -382,6 +383,40 @@ type UserRegistered struct {
 	var encPassJSON bytes.Buffer
 	if err := run([]string{"check-events", "-dir", encRepo, "-format", "json"}, &encPassJSON); err != nil {
 		t.Fatalf("expected check-events to pass with -custom UserRegistered.v1.Email, got %v\n%s", err, encPassJSON.String())
+	}
+
+	// Verify @encrypt context without eventmap-gen fails with EVENT006 by default and passes with -skip-encryption-parity.
+	stateEncRepo := t.TempDir()
+	writeCLIFile(t, stateEncRepo, "go.mod", "module example.com/stateenc\n\ngo 1.27.4\n")
+	writeCLIFile(t, stateEncRepo, "specs/accounts.choreo", `context accounts {
+  event AccountOpened v1 {
+    fields {
+      account_id: uuid
+      owner_email: string @encrypt(erasable)
+    }
+  }
+}
+`)
+	writeCLIFile(t, stateEncRepo, "internal/accounts/domain/events/v1/account_opened.go", `package v1
+type AccountOpened struct {
+	AccountID  string `+"`json:\"account_id\"`"+`
+	OwnerEmail string `+"`json:\"owner_email\"`"+`
+}
+`)
+	var stateEncFailJSON bytes.Buffer
+	if err := run([]string{"check-events", "-dir", stateEncRepo, "-format", "json"}, &stateEncFailJSON); err == nil {
+		t.Fatal("expected check-events to fail with EVENT006 when @encrypt has no eventmap-gen config")
+	}
+	var stateEncViolations []eventcheck.Violation
+	if err := json.Unmarshal(stateEncFailJSON.Bytes(), &stateEncViolations); err != nil {
+		t.Fatalf("unmarshal state EVENT006 JSON: %v\n%s", err, stateEncFailJSON.String())
+	}
+	if len(stateEncViolations) != 1 || stateEncViolations[0].Code != eventcheck.CodeEncryptionParity || !strings.Contains(stateEncViolations[0].Message, "-skip-encryption-parity") {
+		t.Fatalf("expected single EVENT006 violation referencing -skip-encryption-parity, got %+v", stateEncViolations)
+	}
+	var stateEncSkipOut bytes.Buffer
+	if err := run([]string{"check-events", "-dir", stateEncRepo, "-skip-encryption-parity", "-format", "json"}, &stateEncSkipOut); err != nil {
+		t.Fatalf("expected check-events -skip-encryption-parity to pass, got %v\n%s", err, stateEncSkipOut.String())
 	}
 }
 

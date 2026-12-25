@@ -369,8 +369,12 @@ func collectDiscoveredEventDirs(root string, eventRelDirs []string, snap *snapsh
 		mod := moduleKeyFromEventDir(relDir)
 		snap.modules[mod] = true
 		snap.moduleDirs[mod] = relDir
-		if !isDirPath(absDir) {
-			continue
+		info, statErr := os.Stat(absDir)
+		if statErr != nil {
+			return nil, fmt.Errorf("kit/eventcheck: stat event directory %s: %w", absDir, statErr)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("kit/eventcheck: event path %s is not a directory", absDir)
 		}
 		modFiles, walkErr := collectSingleEventsDirFiles(root, absDir, mod, relDir)
 		if walkErr != nil {
