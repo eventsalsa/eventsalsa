@@ -734,15 +734,154 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 }
 
 type errTransformer struct {
-	err error
+	transformErr error
+	err          error
 }
 
 func (t errTransformer) Transform(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, data []byte) ([]byte, error) {
+	if t.transformErr != nil {
+		return nil, t.transformErr
+	}
 	return data, nil
 }
 
 func (t errTransformer) Restore(_ context.Context, _ pgx.Tx, _ snapshot.PayloadMeta, _ []byte) ([]byte, error) {
 	return nil, t.err
+}
+
+func TestSnapshotAdapter_BestEffortPropagatesPlainStorePutError(t *testing.T) {
+	t.Parallel()
+
+	db := &spyDB{}
+	s := newSpyStore(db)
+	snapStore := newSpySnapshotStore(db)
+	plainStoreErr := errors.New("store failure")
+	snapStore.putErr = plainStoreErr
+	logger := &spyLogger{}
+	var saveErrCount int
+
+	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg.Snapshot.BestEffortSnapshotSave = true
+	cfg.Snapshot.Logger = logger
+	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, _ int64, _ error) {
+		saveErrCount++
+	}
+
+	adapter, err := postgres.NewSnapshotAdapter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotErr := persistence.MustNewCommandHandler(adapter, depositID, decideDeposit).
+		Handle(context.Background(), depositCmd{id: "acc-put-err", amount: 5})
+	if !errors.Is(gotErr, plainStoreErr) {
+		t.Fatalf("gotErr = %v, want errors.Is(%v)", gotErr, plainStoreErr)
+	}
+	if !strings.Contains(gotErr.Error(), "failed to put snapshot: store failure") {
+		t.Fatalf("gotErr = %q, want context %q", gotErr.Error(), "failed to put snapshot: store failure")
+	}
+	if saveErrCount != 0 || len(logger.errors) != 0 {
+		t.Fatalf("store.Put error must not invoke best-effort sink/logger: saveErr=%d logs=%d",
+			saveErrCount, len(logger.errors))
+	}
+	tx := db.txs[len(db.txs)-1]
+	if tx.committed || !tx.rolledBack || len(tx.subTxs) != 1 || !tx.subTxs[0].rolledBack {
+		t.Fatalf("expected outer tx and savepoint rolled back: committed=%v rolledBack=%v subTxs=%d",
+			tx.committed, tx.rolledBack, len(tx.subTxs))
+	}
+}
+
+func TestSnapshotAdapter_BestEffortIsolatesNonFatalTransformError(t *testing.T) {
+	t.Parallel()
+
+	db := &spyDB{}
+	s := newSpyStore(db)
+	snapStore := newSpySnapshotStore(db)
+	transformErr := errors.New("transform transient failure")
+	logger := &spyLogger{}
+	var (
+		saveErrCount int
+		saveErrVer   int64
+		capturedErr  error
+	)
+
+	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg.Snapshot.BestEffortSnapshotSave = true
+	cfg.Snapshot.Logger = logger
+	cfg.Snapshot.Transformers = []snapshot.PayloadTransformer{errTransformer{transformErr: transformErr}}
+	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, ver int64, err error) {
+		saveErrCount++
+		saveErrVer = ver
+		capturedErr = err
+	}
+
+	adapter, err := postgres.NewSnapshotAdapter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := persistence.MustNewCommandHandler(adapter, depositID, decideDeposit).
+		Handle(context.Background(), depositCmd{id: "acc-tr-err", amount: 10}); err != nil {
+		t.Fatalf("best-effort non-fatal transform error should commit events, got err=%v", err)
+	}
+	if saveErrCount != 1 || saveErrVer != 1 || !errors.Is(capturedErr, transformErr) || len(logger.errors) != 1 {
+		t.Fatalf("saveErrCount=%d ver=%d capturedErr=%v logs=%d, want 1/1/%v/1",
+			saveErrCount, saveErrVer, capturedErr, len(logger.errors), transformErr)
+	}
+	if got := len(s.streams[streamKey("Account", "acc-tr-err")]); got != 1 {
+		t.Fatalf("events persisted = %d, want 1", got)
+	}
+	tx := db.txs[len(db.txs)-1]
+	if !tx.committed || tx.rolledBack || len(tx.subTxs) != 1 || !tx.subTxs[0].rolledBack {
+		t.Fatalf("unexpected tx/subTx states: committed=%v rolledBack=%v subTxs=%d",
+			tx.committed, tx.rolledBack, len(tx.subTxs))
+	}
+}
+
+func TestSnapshotAdapter_FatalSaveErrorOmitsErrTxClosedRollback(t *testing.T) {
+	t.Parallel()
+
+	db := &spyDB{}
+	s := newSpyStore(db)
+	snapStore := newSpySnapshotStore(db)
+	customFatalErr := errors.New("fatal save failure")
+	snapStore.putErr = customFatalErr
+	db.nextSubRollbackEr = pgx.ErrTxClosed
+	logger := &spyLogger{}
+	var saveErrCount int
+
+	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg.Snapshot.BestEffortSnapshotSave = true
+	cfg.Snapshot.Logger = logger
+	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, _ int64, _ error) {
+		saveErrCount++
+	}
+	cfg.Snapshot.IsFatalError = func(err error) bool {
+		return errors.Is(err, customFatalErr)
+	}
+
+	adapter, err := postgres.NewSnapshotAdapter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotErr := persistence.MustNewCommandHandler(adapter, depositID, decideDeposit).
+		Handle(context.Background(), depositCmd{id: "acc-fatal-txclosed-rb", amount: 5})
+	if !errors.Is(gotErr, customFatalErr) {
+		t.Fatalf("gotErr = %v, want errors.Is(%v)", gotErr, customFatalErr)
+	}
+	if errors.Is(gotErr, pgx.ErrTxClosed) {
+		t.Fatalf("gotErr = %v, must not join pgx.ErrTxClosed", gotErr)
+	}
+	if saveErrCount != 0 || len(logger.errors) != 0 {
+		t.Fatalf("fatal error must not invoke best-effort sink/logger: saveErr=%d logs=%d",
+			saveErrCount, len(logger.errors))
+	}
+	tx := db.txs[len(db.txs)-1]
+	if tx.committed || !tx.rolledBack || len(tx.subTxs) != 1 || tx.subTxs[0].committed || !tx.subTxs[0].hasRollbackDeadline {
+		t.Fatalf("expected outer tx rolled back after savepoint rollback attempt: committed=%v rolledBack=%v subTxs=%d",
+			tx.committed, tx.rolledBack, len(tx.subTxs))
+	}
 }
 
 func TestSnapshotAdapter_SingleTxModeAndBatchDecode(t *testing.T) {

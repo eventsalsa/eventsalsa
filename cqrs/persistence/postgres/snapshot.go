@@ -68,10 +68,10 @@ type SnapshotConfig[S any] struct {
 	// OnSnapshotSaveError. Requires at least one of Logger or OnSnapshotSaveError; otherwise
 	// construction fails with ErrBestEffortSnapshotRequiresSink.
 	//
-	// Context errors, pgx/pgconn transaction and connection errors (pgx.ErrTxClosed,
-	// pgx.ErrTxCommitRollback, pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError),
-	// net.Error values, version mismatches, and errors matched by IsFatalError always propagate
-	// loudly regardless of this flag.
+	// Context errors, snapshot.Store.Put errors, pgx/pgconn transaction and connection errors
+	// (pgx.ErrTxClosed, pgx.ErrTxCommitRollback, pgconn.ErrConnClosed, *pgconn.PgError,
+	// *pgconn.ConnectError), net.Error values, version mismatches, and errors matched by
+	// IsFatalError always propagate loudly regardless of this flag.
 	BestEffortSnapshotSave bool
 }
 
@@ -183,7 +183,7 @@ func newSnapshotCore[S any, E any](
 		bestEffortSnapshotSave: snapCfg.BestEffortSnapshotSave,
 	}
 
-	repo, err := snapshot.NewRepository(core.reader, validatedSnap.store, snapshot.RepositoryConfig[S]{
+	repo, err := snapshot.NewRepository(core.reader, storePutErrorWrapper{store: validatedSnap.store}, snapshot.RepositoryConfig[S]{
 		StreamType:    core.streamType,
 		SchemaVersion: validatedSnap.schemaVersion,
 		Initializer:   decider.Initial,
@@ -380,5 +380,35 @@ func (s *snapshotCore[S, E]) isFatalSnapshotSaveError(ctx context.Context, err e
 	if errors.As(err, &netErr) {
 		return true
 	}
+	var storeErr snapshotStorePutError
+	if errors.As(err, &storeErr) {
+		return true
+	}
 	return s.snap.isFatalError != nil && s.snap.isFatalError(err)
+}
+
+type snapshotStorePutError struct {
+	err error
+}
+
+func (e snapshotStorePutError) Error() string { return e.err.Error() }
+func (e snapshotStorePutError) Unwrap() error { return e.err }
+
+type storePutErrorWrapper struct {
+	store snapshot.Store
+}
+
+func (w storePutErrorWrapper) Get(ctx context.Context, tx pgx.Tx, streamType, streamID string, maxSchemaVersion int) (snapshot.Snapshot, error) {
+	return w.store.Get(ctx, tx, streamType, streamID, maxSchemaVersion)
+}
+
+func (w storePutErrorWrapper) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error {
+	if err := w.store.Put(ctx, tx, snap); err != nil {
+		return snapshotStorePutError{err: err}
+	}
+	return nil
+}
+
+func (w storePutErrorWrapper) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
+	return w.store.Delete(ctx, tx, streamType, streamID)
 }
