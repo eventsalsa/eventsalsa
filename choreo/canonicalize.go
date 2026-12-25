@@ -9,10 +9,11 @@ import (
 )
 
 type compileConfig struct {
-	scrubKeys          map[string]bool
-	canonicalTimestamp string
-	maxCausalDepth     int
-	liveTimestamps     bool
+	scrubKeys              map[string]bool
+	canonicalTimestamp     string
+	maxCausalDepth         int
+	liveTimestamps         bool
+	pruneSupersededRetries bool
 }
 
 // CompileOption configures Canonicalize behavior.
@@ -55,6 +56,15 @@ func WithScrubKeys(keys ...string) CompileOption {
 	}
 }
 
+// WithPruneSupersededRetries collapses childless rejected retry attempts that are
+// superseded by a succeeded sibling or by another rejected sibling with the same
+// normalized error message. By default, Canonicalize preserves all recorded attempts.
+func WithPruneSupersededRetries() CompileOption {
+	return func(cfg *compileConfig) {
+		cfg.pruneSupersededRetries = true
+	}
+}
+
 func defaultCompileConfig(opts []CompileOption) compileConfig {
 	cfg := compileConfig{
 		scrubKeys: map[string]bool{
@@ -90,7 +100,10 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 		}, nil
 	}
 
-	filtered := pruneSupersededRetries(normalized)
+	filtered := normalized
+	if cfg.pruneSupersededRetries {
+		filtered = pruneSupersededRetries(normalized)
+	}
 	groups, err := buildTraceForests(filtered, &cfg)
 	if err != nil {
 		return nil, err
@@ -191,13 +204,19 @@ func resolveTraceKey(n *RawNode, parentID string) traceKey {
 }
 
 type retryGroupKey struct {
-	traceKey traceKey
-	parentID string
-	bc       string
-	kind     NodeKind
-	name     string
-	contract string
-	external string
+	traceKey     traceKey
+	parentID     string
+	flowKey      string
+	actor        string
+	bc           string
+	kind         NodeKind
+	name         string
+	contract     string
+	external     string
+	boundaryRole BoundaryRole
+	readModel    string
+	operation    string
+	delivery     string
 }
 
 func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
@@ -220,13 +239,19 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 	for _, n := range nodes {
 		pid := parentOf[n.ID]
 		key := retryGroupKey{
-			traceKey: resolveTraceKey(n, pid),
-			parentID: pid,
-			bc:       n.BC,
-			kind:     n.Kind,
-			name:     n.Name,
-			contract: n.Contract,
-			external: n.External,
+			traceKey:     resolveTraceKey(n, pid),
+			parentID:     pid,
+			flowKey:      n.FlowKey,
+			actor:        strings.TrimSpace(n.Actor),
+			bc:           n.BC,
+			kind:         n.Kind,
+			name:         n.Name,
+			contract:     n.Contract,
+			external:     strings.TrimSpace(n.External),
+			boundaryRole: n.BoundaryRole,
+			readModel:    n.ReadModel,
+			operation:    n.Operation,
+			delivery:     n.Delivery,
 		}
 		grouped[key] = append(grouped[key], n)
 	}
@@ -236,15 +261,7 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 		if len(group) < 2 {
 			continue
 		}
-		winner := pickRetryWinner(group, childCount)
-		if winner == nil {
-			continue
-		}
-		for _, candidate := range group {
-			if candidate.ID != winner.ID && candidate.Outcome == OutcomeRejected {
-				superseded[candidate.ID] = true
-			}
-		}
+		markSupersededInGroup(group, childCount, superseded)
 	}
 
 	if len(superseded) == 0 {
@@ -253,7 +270,7 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 
 	out := make([]*RawNode, 0, len(nodes))
 	for _, n := range nodes {
-		if hasSupersededAncestor(n.ID, parentOf, superseded) {
+		if superseded[n.ID] {
 			continue
 		}
 		out = append(out, n)
@@ -261,30 +278,53 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 	return out
 }
 
-func pickRetryWinner(group []*RawNode, childCount map[string]int) *RawNode {
-	var hasSucceeded bool
+func markSupersededInGroup(group []*RawNode, childCount map[string]int, superseded map[string]bool) {
+	if hasSucceededAttempt(group) {
+		for _, candidate := range group {
+			if resolveNodeOutcome(candidate) == OutcomeRejected && childCount[candidate.ID] == 0 {
+				superseded[candidate.ID] = true
+			}
+		}
+		return
+	}
+
+	// All attempts rejected: collapse duplicate normalized errors while keeping distinct errors
+	// and any failed attempt that already produced child steps.
+	byErr := make(map[string][]*RawNode, len(group))
 	for _, n := range group {
-		if n.Outcome != OutcomeRejected {
-			hasSucceeded = true
-			break
-		}
+		errKey := strings.TrimSpace(n.Error)
+		byErr[errKey] = append(byErr[errKey], n)
 	}
-	if hasSucceeded {
-		var best *RawNode
-		bestChildren := -1
-		for _, n := range group {
-			if n.Outcome == OutcomeRejected {
-				continue
-			}
-			cc := childCount[n.ID]
-			if best == nil || cc > bestChildren {
-				best = n
-				bestChildren = cc
+	for _, errGroup := range byErr {
+		if len(errGroup) < 2 {
+			continue
+		}
+		winner := pickRetryWinner(errGroup, childCount)
+		if winner == nil {
+			continue
+		}
+		for _, candidate := range errGroup {
+			if candidate.ID != winner.ID && childCount[candidate.ID] == 0 {
+				superseded[candidate.ID] = true
 			}
 		}
-		return best
 	}
-	// If all retries rejected, select one attempt deterministically independent of input order.
+}
+
+func hasSucceededAttempt(group []*RawNode) bool {
+	for _, n := range group {
+		if resolveNodeOutcome(n) != OutcomeRejected {
+			return true
+		}
+	}
+	return false
+}
+
+// pickRetryWinner selects one rejected attempt deterministically independent of input order.
+func pickRetryWinner(group []*RawNode, childCount map[string]int) *RawNode {
+	if len(group) == 0 {
+		return nil
+	}
 	best := group[0]
 	for _, n := range group[1:] {
 		if compareRejectedRetry(n, best, childCount) < 0 {
@@ -346,22 +386,6 @@ func parseRetryTimestamp(raw string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return t.UTC(), true
-}
-
-func hasSupersededAncestor(id string, parentOf map[string]string, superseded map[string]bool) bool {
-	seen := make(map[string]bool)
-	curr := id
-	for curr != "" {
-		if superseded[curr] {
-			return true
-		}
-		if seen[curr] {
-			return false
-		}
-		seen[curr] = true
-		curr = parentOf[curr]
-	}
-	return false
 }
 
 type forestNode struct {

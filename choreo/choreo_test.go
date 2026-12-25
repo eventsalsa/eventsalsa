@@ -242,28 +242,38 @@ func TestCanonicalize_RetryPruningVsValidMultiStepsAndCycles(t *testing.T) {
 	t.Parallel()
 
 	raw := []choreo.RawNode{
-		{ID: "r-fail", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
-		{ID: "r-fail-child", ParentID: "r-fail", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "Aborted"},
+		{ID: "r-fail-childless", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
+		{ID: "r-fail-with-child", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
+		{ID: "r-fail-child", ParentID: "r-fail-with-child", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "Aborted"},
 		{ID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeSucceeded},
 		{ID: "r-ok-child", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderConfirmed"},
 		{ID: "item-1", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "AddItem", Outcome: choreo.OutcomeSucceeded},
 		{ID: "item-2", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "AddItem", Outcome: choreo.OutcomeSucceeded},
 	}
 
-	snap, err := choreo.Canonicalize(raw)
+	snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
 	if err != nil {
 		t.Fatalf("Canonicalize failed: %v", err)
 	}
-	for _, n := range snap.Nodes {
-		if n.Name == "Aborted" {
-			t.Fatal("superseded failed retry child should be pruned")
-		}
-	}
+	confirmRejected := 0
+	foundAborted := false
 	addCount := 0
 	for _, n := range snap.Nodes {
+		if n.Name == "ConfirmOrder" && n.Outcome == choreo.OutcomeRejected {
+			confirmRejected++
+		}
+		if n.Name == "Aborted" {
+			foundAborted = true
+		}
 		if n.Name == "AddItem" {
 			addCount++
 		}
+	}
+	if confirmRejected != 1 {
+		t.Fatalf("rejected ConfirmOrder count = %d, want 1 (childless pruned, child-bearing preserved): %+v", confirmRejected, snap.Nodes)
+	}
+	if !foundAborted {
+		t.Fatal("failed attempt child Aborted must be preserved")
 	}
 	if addCount != 2 {
 		t.Fatalf("AddItem count = %d, want 2 (valid repeated calls must not collapse)", addCount)
@@ -531,7 +541,7 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 			t.Fatalf("raw error = %q, want %q", raw[0].Error, "unexpected gateway panic")
 		}
 
-		// Explicit rejected retry with the same retry key remains the surviving attempt.
+		// Distinct rejected error remains alongside the panic rejection under both default and opt-in pruning.
 		rec.AppendRaw(choreo.RawNode{
 			ID:      "attempt-rejected",
 			TraceID: raw[0].TraceID,
@@ -542,16 +552,38 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 			Outcome: choreo.OutcomeRejected,
 			Error:   "card declined",
 		})
+		// Duplicate rejection with the same normalized error collapses when retry pruning is enabled.
+		rec.AppendRaw(choreo.RawNode{
+			ID:      "attempt-panic-dup",
+			TraceID: raw[0].TraceID,
+			FlowKey: raw[0].FlowKey,
+			BC:      raw[0].BC,
+			Kind:    raw[0].Kind,
+			Name:    raw[0].Name,
+			Outcome: choreo.OutcomeRejected,
+			Error:   "  unexpected gateway panic  ",
+		})
 
-		snap, err := rec.Compile()
+		defaultSnap, err := rec.Compile()
 		if err != nil {
-			t.Fatalf("Compile: %v", err)
+			t.Fatalf("Compile default: %v", err)
 		}
-		if len(snap.Nodes) != 1 {
-			t.Fatalf("canonical nodes = %d, want 1: %+v", len(snap.Nodes), snap.Nodes)
+		if len(defaultSnap.Nodes) != 3 {
+			t.Fatalf("default canonical nodes = %d, want 3: %+v", len(defaultSnap.Nodes), defaultSnap.Nodes)
+		}
+
+		snap, err := rec.Compile(choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Compile with pruning: %v", err)
+		}
+		if len(snap.Nodes) != 2 {
+			t.Fatalf("pruned canonical nodes = %d, want 2: %+v", len(snap.Nodes), snap.Nodes)
 		}
 		if snap.Nodes[0].Outcome != choreo.OutcomeRejected || snap.Nodes[0].Error != "card declined" {
-			t.Fatalf("surviving node = %+v, want rejected with %q", snap.Nodes[0], "card declined")
+			t.Fatalf("first node = %+v, want rejected with %q", snap.Nodes[0], "card declined")
+		}
+		if snap.Nodes[1].Outcome != choreo.OutcomeRejected || strings.TrimSpace(snap.Nodes[1].Error) != "unexpected gateway panic" {
+			t.Fatalf("second node = %+v, want rejected with %q", snap.Nodes[1], "unexpected gateway panic")
 		}
 		if len(snap.Flows) != 1 || snap.Flows[0].Outcome != choreo.OutcomeRejected {
 			t.Fatalf("flows = %+v, want single rejected flow", snap.Flows)
