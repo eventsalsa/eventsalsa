@@ -277,3 +277,192 @@ func TestNativeReEncryptAndCrossProviderFallback(t *testing.T) {
 		t.Fatal("DEK mismatch after AWS->local fallback rewrap")
 	}
 }
+
+type failingReEncryptClient struct {
+	err error
+}
+
+func (c *failingReEncryptClient) Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	return nil, errors.New("unexpected Encrypt call")
+}
+
+func (c *failingReEncryptClient) Decrypt(context.Context, *kms.DecryptInput, ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	return nil, errors.New("unexpected Decrypt call")
+}
+
+func (c *failingReEncryptClient) ReEncrypt(context.Context, *kms.ReEncryptInput, ...func(*kms.Options)) (*kms.ReEncryptOutput, error) {
+	return nil, c.err
+}
+
+func TestRewrapErrorWrapsErrDecryption(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	sourceErr := errors.New("InvalidCiphertextException: bad ciphertext or encryption context")
+	client := &failingReEncryptClient{err: sourceErr}
+
+	keyARN1 := "arn:aws:kms:us-east-1:111122223333:key/k1"
+	keyARN2 := "arn:aws:kms:us-east-1:111122223333:key/k2"
+
+	w1, err := awskms.NewWrapper(client, keyARN1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := awskms.NewWrapper(client, keyARN2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := kek.NewKeyring(keyARN2, w1, w2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = w1.Rewrap(ctx, w2, []byte("ct"), []byte("src"), []byte("dst"))
+	if !errors.Is(err, encryption.ErrDecryption) {
+		t.Fatalf("direct Rewrap: err = %v, want ErrDecryption", err)
+	}
+	if errors.Is(err, encryption.ErrEncryption) {
+		t.Fatalf("direct Rewrap: err = %v, must not wrap ErrEncryption", err)
+	}
+	if !errors.Is(err, sourceErr) {
+		t.Fatalf("direct Rewrap: err = %v, want wrapped sourceErr", err)
+	}
+
+	_, err = kr.Rewrap(ctx, keyARN1, keyARN2, []byte("ct"), []byte("src"), []byte("dst"))
+	if !errors.Is(err, encryption.ErrDecryption) {
+		t.Fatalf("keyring Rewrap: err = %v, want ErrDecryption", err)
+	}
+	if errors.Is(err, encryption.ErrEncryption) {
+		t.Fatalf("keyring Rewrap: err = %v, must not wrap ErrEncryption", err)
+	}
+	if !errors.Is(err, sourceErr) {
+		t.Fatalf("keyring Rewrap: err = %v, want wrapped sourceErr", err)
+	}
+}
+
+type nonComparableClient struct {
+	inner *mockKMSClient
+	tags  []string
+}
+
+func (c nonComparableClient) Encrypt(ctx context.Context, params *kms.EncryptInput, optFns ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	return c.inner.Encrypt(ctx, params, optFns...)
+}
+
+func (c nonComparableClient) Decrypt(ctx context.Context, params *kms.DecryptInput, optFns ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	return c.inner.Decrypt(ctx, params, optFns...)
+}
+
+func (c nonComparableClient) ReEncrypt(ctx context.Context, params *kms.ReEncryptInput, optFns ...func(*kms.Options)) (*kms.ReEncryptOutput, error) {
+	return c.inner.ReEncrypt(ctx, params, optFns...)
+}
+
+type interfaceFieldClient struct {
+	inner *mockKMSClient
+	meta  any
+}
+
+func (c interfaceFieldClient) Encrypt(ctx context.Context, params *kms.EncryptInput, optFns ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	return c.inner.Encrypt(ctx, params, optFns...)
+}
+
+func (c interfaceFieldClient) Decrypt(ctx context.Context, params *kms.DecryptInput, optFns ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	return c.inner.Decrypt(ctx, params, optFns...)
+}
+
+func (c interfaceFieldClient) ReEncrypt(ctx context.Context, params *kms.ReEncryptInput, optFns ...func(*kms.Options)) (*kms.ReEncryptOutput, error) {
+	return c.inner.ReEncrypt(ctx, params, optFns...)
+}
+
+func TestRewrapNonComparableClientsFallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	keyARN1 := "arn:aws:kms:us-east-1:111122223333:key/k1"
+	keyARN2 := "arn:aws:kms:us-east-1:111122223333:key/k2"
+	dek := []byte("0123456789abcdef0123456789abcdef")
+	aad := []byte("scope-aad")
+
+	cases := []struct {
+		name  string
+		build func(t *testing.T) (*mockKMSClient, awskms.Client)
+	}{
+		{
+			name: "slice field struct value",
+			build: func(t *testing.T) (*mockKMSClient, awskms.Client) {
+				t.Helper()
+				inner := newMockKMSClient(t, keyARN1, keyARN2)
+				return inner, nonComparableClient{inner: inner, tags: []string{"prod"}}
+			},
+		},
+		{
+			name: "interface field holding slice",
+			build: func(t *testing.T) (*mockKMSClient, awskms.Client) {
+				t.Helper()
+				inner := newMockKMSClient(t, keyARN1, keyARN2)
+				return inner, interfaceFieldClient{inner: inner, meta: []string{"prod"}}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			inner, client := tc.build(t)
+
+			w1, err := awskms.NewWrapper(client, keyARN1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w2, err := awskms.NewWrapper(client, keyARN2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kr, err := kek.NewKeyring(keyARN2, w1, w2)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			encDEK, err := w1.Wrap(ctx, dek, aad)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := w1.Rewrap(ctx, w2, encDEK, aad, aad); !errors.Is(err, errors.ErrUnsupported) {
+				t.Fatalf("direct Rewrap: err = %v, want ErrUnsupported", err)
+			}
+
+			rewrapped, err := kr.Rewrap(ctx, keyARN1, keyARN2, encDEK, aad, aad)
+			if err != nil {
+				t.Fatalf("keyring Rewrap fallback: %v", err)
+			}
+			if inner.reEncryptCall != 0 {
+				t.Fatalf("reEncryptCall = %d, want 0", inner.reEncryptCall)
+			}
+
+			got, err := w2.Unwrap(ctx, rewrapped, aad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, dek) {
+				t.Fatalf("got %x, want %x", got, dek)
+			}
+		})
+	}
+}
+
+func TestRewrapTypedNilTarget(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	client := newMockKMSClient(t, "arn:aws:kms:us-east-1:111122223333:key/k1")
+	w1, err := awskms.NewWrapper(client, "arn:aws:kms:us-east-1:111122223333:key/k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var nilTarget *awskms.Wrapper
+	if _, err := w1.Rewrap(ctx, nilTarget, []byte("ct"), nil, nil); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("typed nil target Rewrap: err = %v, want ErrUnsupported", err)
+	}
+}
