@@ -130,6 +130,9 @@ func runInit(args []string, stdout io.Writer) error {
 	} else if helped {
 		return nil
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("eventsalsa init: unexpected positional arguments %v (use -dir)", fs.Args())
+	}
 	targets, err := kit.ParseTargets(*targetsFlag)
 	if err != nil {
 		return err
@@ -162,6 +165,9 @@ func runSync(args []string, stdout io.Writer) error {
 		return err
 	} else if helped {
 		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("eventsalsa sync: unexpected positional arguments %v (use -dir)", fs.Args())
 	}
 	var targets []kit.Target
 	if strings.TrimSpace(*targetsFlag) == "" {
@@ -267,6 +273,12 @@ func runCheckEvents(args []string, stdout io.Writer) error {
 		return err
 	} else if helped {
 		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf(
+			"eventsalsa check-events: unexpected positional arguments %v (use -dir, -against, or -specs)",
+			fs.Args(),
+		)
 	}
 	if *discovery != string(eventcheck.DiscoveryAuto) && *discovery != string(eventcheck.DiscoveryEventmapGen) {
 		return fmt.Errorf("eventsalsa check-events: unsupported -discovery %q (want auto or eventmap-gen)", *discovery)
