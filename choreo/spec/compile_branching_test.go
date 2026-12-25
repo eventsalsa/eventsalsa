@@ -669,12 +669,19 @@ scenario "customer-cancel" {
 				t.Fatalf("uncovered flow must be marked synthesized: %+v", f)
 			}
 		}
+		strictRep, err := spec.Verify(ws, strictSnap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify(strictSnap): %v", err)
+		}
+		if !strictRep.OK {
+			t.Fatalf("expected strict snapshot to verify cleanly with AllowUnexercised, got %+v", strictRep.Mismatches)
+		}
 		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
 		if err != nil {
-			t.Fatalf("Verify: %v", err)
+			t.Fatalf("Verify(previewSnap): %v", err)
 		}
-		if !rep.OK {
-			t.Fatalf("expected compiled snapshot to verify cleanly, got %+v", rep.Mismatches)
+		if rep.OK || len(rep.Mismatches) != 1 || rep.Mismatches[0].Kind != "undeclared-flow" {
+			t.Fatalf("expected preview snapshot with synthesized blank flowKey to report undeclared-flow, got %+v", rep.Mismatches)
 		}
 	})
 
