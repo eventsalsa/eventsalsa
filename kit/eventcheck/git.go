@@ -530,15 +530,19 @@ func sniffGitBlobs(
 	if len(targets) == 0 {
 		return nil
 	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	// #nosec G204 -- invokes fixed "git" binary with constant args and validated workDir
 	//nolint:gosec // G204: invokes fixed "git" binary with constant args and validated workDir
-	cmd := exec.CommandContext(ctx, "git", "-C", workDir, "cat-file", "--batch")
+	cmd := exec.CommandContext(runCtx, "git", "-C", workDir, "cat-file", "--batch")
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("kit/eventcheck: git cat-file stdin pipe: %w", err)
 	}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdinPipe.Close()
 		return fmt.Errorf("kit/eventcheck: git cat-file stdout pipe: %w", err)
 	}
 	var stderr bytes.Buffer
@@ -549,36 +553,57 @@ func sniffGitBlobs(
 
 	writeErrCh := make(chan error, 1)
 	go func() {
-		bw := bufio.NewWriter(stdinPipe)
-		for _, t := range targets {
-			if _, wErr := bw.WriteString(t.sha + "\n"); wErr != nil {
-				_ = stdinPipe.Close()
-				writeErrCh <- wErr
-				return
-			}
-		}
-		flushErr := bw.Flush()
-		closeErr := stdinPipe.Close()
-		if flushErr != nil {
-			writeErrCh <- flushErr
-			return
-		}
-		writeErrCh <- closeErr
+		writeErrCh <- writeGitBatchSHAs(stdinPipe, targets)
 	}()
 
 	readErr := readSniffedBatchStream(stdoutPipe, targets, collector)
+	if readErr != nil {
+		// Cancel git and close both pipes so neither the child nor the writer
+		// goroutine blocks on a full pipe buffer before cmd.Wait returns.
+		cancel()
+		_ = stdoutPipe.Close()
+		_ = stdinPipe.Close()
+	}
 	waitErr := cmd.Wait()
 	writeErr := <-writeErrCh
 
+	return formatSniffBatchError(ctx, readErr, writeErr, waitErr, stderr.String())
+}
+
+func writeGitBatchSHAs(stdin io.WriteCloser, targets []gitInspectTarget) error {
+	bw := bufio.NewWriter(stdin)
+	for _, t := range targets {
+		if _, err := bw.WriteString(t.sha + "\n"); err != nil {
+			_ = stdin.Close()
+			return err
+		}
+	}
+	flushErr := bw.Flush()
+	closeErr := stdin.Close()
+	if flushErr != nil {
+		return flushErr
+	}
+	return closeErr
+}
+
+func formatSniffBatchError(ctx context.Context, readErr, writeErr, waitErr error, stderrMsg string) error {
 	if readErr != nil {
+		if ctx.Err() != nil && (errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF)) {
+			return fmt.Errorf("kit/eventcheck: git cat-file --batch: %w", ctx.Err())
+		}
 		return readErr
 	}
 	if writeErr != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("kit/eventcheck: git cat-file --batch: %w", ctx.Err())
+		}
 		return fmt.Errorf("kit/eventcheck: write git cat-file batch input: %w", writeErr)
 	}
 	if waitErr != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
+		if ctx.Err() != nil {
+			return fmt.Errorf("kit/eventcheck: git cat-file --batch: %w", ctx.Err())
+		}
+		if msg := strings.TrimSpace(stderrMsg); msg != "" {
 			return fmt.Errorf("kit/eventcheck: git cat-file --batch: %w: %s", waitErr, msg)
 		}
 		return fmt.Errorf("kit/eventcheck: git cat-file --batch: %w", waitErr)
