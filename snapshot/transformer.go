@@ -45,16 +45,16 @@ func Gzip(level ...int) PayloadTransformer {
 	}
 }
 
-// GzipWithMaxBytes returns a gzip PayloadTransformer with an explicit cap on
-// decompressed payload size (non-positive values fall back to the 64 MiB default).
-func GzipWithMaxBytes(level int, maxBytes int64) PayloadTransformer {
+// GzipWithMaxBytes returns a gzip PayloadTransformer with an explicit positive cap
+// on decompressed payload size. It returns an error if maxBytes is <= 0.
+func GzipWithMaxBytes(level int, maxBytes int64) (PayloadTransformer, error) {
 	if maxBytes <= 0 {
-		maxBytes = defaultMaxGzipDecompressedBytes
+		return nil, fmt.Errorf("gzip max decompressed bytes must be > 0 (got %d)", maxBytes)
 	}
 	return &gzipTransformer{
 		level:         level,
 		maxDecompress: maxBytes,
-	}
+	}, nil
 }
 
 func (g *gzipTransformer) Transform(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
@@ -74,15 +74,15 @@ func (g *gzipTransformer) Transform(_ context.Context, _ pgx.Tx, _ PayloadMeta, 
 }
 
 func (g *gzipTransformer) Restore(_ context.Context, _ pgx.Tx, _ PayloadMeta, payload []byte) ([]byte, error) {
+	if g.maxDecompress <= 0 {
+		return nil, fmt.Errorf("gzip max decompressed bytes must be > 0 (got %d)", g.maxDecompress)
+	}
 	r, err := gzip.NewReader(bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("gzip new reader failed: %w", err)
 	}
 
 	limit := g.maxDecompress
-	if limit <= 0 {
-		limit = defaultMaxGzipDecompressedBytes
-	}
 	readLimit := limit
 	if limit < math.MaxInt64 {
 		readLimit = limit + 1

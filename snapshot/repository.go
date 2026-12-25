@@ -77,9 +77,9 @@ type RepositoryConfig[T any] struct {
 	// SchemaVersion is the current snapshot schema version (must be > 0).
 	SchemaVersion int
 
-	// FailOnCorruptSnapshot determines whether non-fatal snapshot restore/upcast/decode errors
-	// fail fast wrapped with ErrCorruptSnapshot (if true) or gracefully fall back to replaying
-	// all events from version 1 (if false, default).
+	// FailOnCorruptSnapshot determines whether non-fatal snapshot metadata, restore, upcast,
+	// or decode errors fail fast wrapped with ErrCorruptSnapshot (if true) or gracefully fall
+	// back to replaying all events from version 1 (if false, default).
 	//
 	// Context errors (ctx.Err(), context.Canceled, context.DeadlineExceeded), pgx/pgconn
 	// transaction and connection errors (pgx.ErrTxClosed, pgx.ErrTxCommitRollback,
@@ -161,14 +161,15 @@ func NewRepository[T any](
 // Otherwise, it initializes a new state and reads all events from the beginning.
 //
 // Fallback semantics:
-// When FailOnCorruptSnapshot is false, non-fatal snapshot corruption (restore errors,
-// upcast errors, missing upcasters, decode errors, wrong-stream payloads, or snapshots absent
-// from the event log) falls back to full stream replay. Store and stream read errors, context
-// errors, pgx/pgconn transaction and connection errors (pgx.ErrTxClosed, pgx.ErrTxCommitRollback,
-// pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError), net.Error values, and errors
-// matched by IsFatalError always propagate immediately without falling back.
-// When FailOnCorruptSnapshot is true, non-fatal restore, upcast, and decode errors fail fast
-// and wrap ErrCorruptSnapshot.
+// When FailOnCorruptSnapshot is false, non-fatal snapshot corruption (invalid metadata,
+// restore errors, upcast errors, missing upcasters, decode errors, wrong-stream payloads,
+// or snapshots absent from the event log) falls back to full stream replay. Store and stream
+// read errors, context errors, pgx/pgconn transaction and connection errors (pgx.ErrTxClosed,
+// pgx.ErrTxCommitRollback, pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError),
+// net.Error values, and errors matched by IsFatalError always propagate immediately without
+// falling back.
+// When FailOnCorruptSnapshot is true, non-fatal metadata, restore, upcast, and decode errors
+// fail fast and wrap ErrCorruptSnapshot.
 //
 // Empty stream semantics:
 // If the stream does not exist in the event store, or if the configured StreamType
@@ -185,7 +186,7 @@ func (r *Repository[T]) Load(ctx context.Context, tx pgx.Tx, id string) (res Res
 	var initialized bool
 	var version int64
 
-	if snap.StreamVersion != 0 {
+	if snap.StreamVersion != 0 || snap.SchemaVersion != 0 || len(snap.Payload) > 0 {
 		state, ok, upcasted, snapErr := r.resolveSnapshot(ctx, tx, id, &snap)
 		if snapErr != nil {
 			return res, snapErr
@@ -295,28 +296,43 @@ func (r *Repository[T]) resolveSnapshot(ctx context.Context, tx pgx.Tx, id strin
 // validateSnapshotMetadata checks snapshot stream/schema version bounds and upcaster chain
 // completeness before payload restoration runs. Returning (true, nil) guarantees
 // 1 <= snap.StreamVersion < math.MaxInt64 and 1 <= snap.SchemaVersion <= r.config.SchemaVersion.
+// When FailOnCorruptSnapshot is true, metadata violations return an ErrCorruptSnapshot-wrapped error.
 func (r *Repository[T]) validateSnapshotMetadata(ctx context.Context, id string, snap *Snapshot) (bool, error) {
 	if snap.StreamVersion <= 0 || snap.StreamVersion == math.MaxInt64 {
 		reason := fmt.Sprintf("invalid snapshot stream version %d", snap.StreamVersion)
 		if snap.StreamVersion == math.MaxInt64 {
 			reason = fmt.Sprintf("snapshot stream version %d exceeds maximum supported version", snap.StreamVersion)
 		}
-		r.logAndRejectSnapshot(ctx, id, snap, reason)
+		if err := r.rejectSnapshotMetadata(ctx, id, snap, reason); err != nil {
+			return false, err
+		}
 		return false, nil
 	}
 
 	switch {
 	case snap.SchemaVersion <= 0:
-		r.logAndRejectSnapshot(ctx, id, snap, fmt.Sprintf("invalid snapshot schema version %d", snap.SchemaVersion))
+		reason := fmt.Sprintf("invalid snapshot schema version %d", snap.SchemaVersion)
+		if err := r.rejectSnapshotMetadata(ctx, id, snap, reason); err != nil {
+			return false, err
+		}
 		return false, nil
 	case snap.SchemaVersion > r.config.SchemaVersion:
-		if r.config.OnSnapshotRejected != nil {
-			r.config.OnSnapshotRejected(ctx, id, "snapshot schema version is newer than configured repository schema version", nil)
+		reason := "snapshot schema version is newer than configured repository schema version"
+		if err := r.rejectSnapshotMetadata(ctx, id, snap, reason); err != nil {
+			return false, err
 		}
 		return false, nil
 	default:
 		return r.validateUpcasterChain(ctx, id, snap)
 	}
+}
+
+func (r *Repository[T]) rejectSnapshotMetadata(ctx context.Context, id string, snap *Snapshot, reason string) error {
+	if r.config.FailOnCorruptSnapshot {
+		return wrapCorruptSnapshot(reason, nil)
+	}
+	r.logAndRejectSnapshot(ctx, id, snap, reason)
+	return nil
 }
 
 func (r *Repository[T]) logAndRejectSnapshot(ctx context.Context, id string, snap *Snapshot, reason string) {
@@ -488,6 +504,9 @@ func (r *Repository[T]) isFatalSnapshotError(ctx context.Context, err error) boo
 }
 
 func wrapCorruptSnapshot(msg string, err error) error {
+	if err == nil {
+		return fmt.Errorf("%w: %s", ErrCorruptSnapshot, msg)
+	}
 	if errors.Is(err, ErrCorruptSnapshot) {
 		return fmt.Errorf("%s: %w", msg, err)
 	}
