@@ -30,9 +30,10 @@ func (p *PendingPut) Commit(dek []byte) {
 
 // WithDeferredPut returns a context that directs CachingKeyring.Wrap to record
 // cache insertions into p instead of populating the cache immediately.
+// It panics if p is nil.
 func WithDeferredPut(ctx context.Context, p *PendingPut) context.Context {
 	if p == nil {
-		return ctx
+		panic("cachectl: pending put cannot be nil")
 	}
 	return context.WithValue(ctx, deferredPutKey{}, p)
 }
