@@ -64,10 +64,14 @@ func NewOrderSnapshotAdapter(
 	snapStore snapshot.Store,
 	opts ...OrderSnapshotOption,
 ) (persistence.Adapter[domain.Order, any], error) {
+	defaultPolicy, err := snapshot.EveryNEvents(defaultSnapshotInterval)
+	if err != nil {
+		return persistence.Adapter[domain.Order, any]{}, err
+	}
 	cfg := orderSnapshotConfig{
 		streamType:    "Order",
 		schemaVersion: 1,
-		policy:        snapshot.EveryNEvents(defaultSnapshotInterval),
+		policy:        defaultPolicy,
 		compress:      true,
 	}
 	for _, opt := range opts {

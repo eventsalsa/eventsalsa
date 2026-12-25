@@ -20,7 +20,10 @@ import (
 func TestStorePutValidationAndNoShadowing(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -134,7 +137,6 @@ func TestMigrationsAndStore_SchemaAndQuotedIdentifiers(t *testing.T) {
 		table string
 	}{
 		{name: "schema-qualified", table: "app.snapshots"},
-		{name: "unquoted hyphenated", table: "my-snapshots"},
 		{name: "quoted hyphenated", table: `"quoted-snapshots"`},
 		{name: "quoted schema with dot and table with hyphen", table: `"my.schema"."snap-shot"`},
 	}
@@ -159,9 +161,12 @@ func TestMigrationsAndStore_SchemaAndQuotedIdentifiers(t *testing.T) {
 				t.Fatalf("execute migration DDL for %q failed: %v\nDDL:\n%s", tc.table, err, ddl)
 			}
 
-			ss := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+			ss, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 				snapshotpostgres.WithSnapshotsTable(tc.table),
 			))
+			if err != nil {
+				t.Fatalf("NewStore(%q): %v", tc.table, err)
+			}
 
 			tx, err := db.Begin(ctx)
 			if err != nil {

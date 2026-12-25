@@ -88,7 +88,10 @@ import (
 
 // 1. Create the stores (normally singletons in your application)
 eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-snapshotStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+snapshotStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+if err != nil {
+	return err
+}
 
 // 2. Define repository configuration
 config := snapshot.RepositoryConfig[*UserState]{
@@ -181,8 +184,15 @@ if err != nil {
 }
 
 // 3. Check snapshot policy and save updated state
-policy := snapshot.EveryNEvents(100)
-if res.ShouldSnapshot(policy, int64(len(events))) {
+policy, err := snapshot.EveryNEvents(100)
+if err != nil {
+	return err
+}
+shouldSnap, err := res.ShouldSnapshot(policy, int64(len(events)))
+if err != nil {
+	return err
+}
+if shouldSnap {
 	err = userRepo.Save(ctx, tx, userID, appendRes.ToVersion(), updatedUserState)
 	if err != nil {
 		return err

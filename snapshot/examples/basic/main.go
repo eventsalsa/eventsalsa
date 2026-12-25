@@ -65,7 +65,10 @@ func run(ctx context.Context) error {
 	}
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	snapshotStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	snapshotStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		return fmt.Errorf("create snapshot store: %w", err)
+	}
 
 	repoConfig := newUserRepoConfig(1)
 	repo, err := snapshot.NewRepository(eventStore, snapshotStore, repoConfig)

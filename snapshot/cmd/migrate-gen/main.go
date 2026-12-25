@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"eventsalsa.dev/snapshot/migrations"
 )
@@ -41,25 +42,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	if *outputFolder != "" {
-		config.OutputFolder = *outputFolder
+	filenameSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "filename" {
+			filenameSet = true
+		}
+	})
+
+	if strings.TrimSpace(*outputFolder) == "" {
+		return reportError(stderr, errors.New("output folder cannot be empty"))
 	}
-	if *snapshotsTable != "" {
-		config.SnapshotsTable = *snapshotsTable
+	if strings.TrimSpace(*snapshotsTable) == "" {
+		return reportError(stderr, errors.New("snapshots table cannot be empty"))
 	}
-	if *outputFilename != "" {
+	if filenameSet && strings.TrimSpace(*outputFilename) == "" {
+		return reportError(stderr, errors.New("output filename cannot be empty"))
+	}
+
+	config.OutputFolder = *outputFolder
+	config.SnapshotsTable = *snapshotsTable
+	if filenameSet {
 		config.OutputFilename = *outputFilename
 	}
 
 	if err := migrations.GeneratePostgres(&config); err != nil {
-		if _, writeErr := fmt.Fprintf(stderr, "Error generating migration: %v\n", err); writeErr != nil {
-			return 1
-		}
-		return 1
+		return reportError(stderr, err)
 	}
 
 	if _, err := fmt.Fprintf(stdout, "Generated PostgreSQL migration: %s\n", filepath.Join(config.OutputFolder, config.OutputFilename)); err != nil {
 		return 1
 	}
 	return 0
+}
+
+func reportError(stderr io.Writer, err error) int {
+	_, _ = fmt.Fprintf(stderr, "Error generating migration: %v\n", err)
+	return 1
 }

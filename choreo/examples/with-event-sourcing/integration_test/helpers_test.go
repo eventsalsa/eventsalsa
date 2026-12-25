@@ -70,9 +70,12 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 
 	orderingRawStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
 	orderingStore := wrapEventStore(rec, "ordering", orderingRawStore)
-	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+	orderingSnaps, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
 	))
+	if err != nil {
+		return nil, fmt.Errorf("new ordering snapshot store: %w", err)
+	}
 	orderAdapter, err := orderingpersistence.NewOrderAdapter(
 		pool,
 		orderingStore,

@@ -132,7 +132,10 @@ func appendTestEvent(t *testing.T, ctx context.Context, tx pgx.Tx, es store.Even
 func TestRawStoreGetPut(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
-	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	store, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -204,7 +207,10 @@ func TestRawStoreGetPut(t *testing.T) {
 func TestRawStoreMonotonicVersionGuard(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
-	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	store, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -283,7 +289,10 @@ func TestRawStoreMonotonicVersionGuard(t *testing.T) {
 func TestRawStoreMultiVersionCoexistence(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
-	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	store, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -399,7 +408,10 @@ func TestRepositoryRehydration(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	applyBatchCallCount := 0
 	eventsAppliedCount := 0
@@ -541,7 +553,10 @@ func TestRepositoryErrorBoundaries(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	config := snapshot.RepositoryConfig[*TestUser]{
 		StreamType:    "User",
@@ -749,7 +764,10 @@ func TestRepositoryMultiVersionRollingDeploymentAndUpcasting(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -951,7 +969,10 @@ func (c *countingStreamReader) ReadStream(ctx context.Context, tx pgx.Tx, stream
 func TestRawStoreDelete(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -1017,7 +1038,10 @@ func TestRepositoryApplyBatchAndSkipStreamVerification(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 	reader := &countingStreamReader{inner: es}
 
 	var batchCalls int
@@ -1122,7 +1146,10 @@ func TestRepositoryTransformerRestoreSchemaVersionAndTx(t *testing.T) {
 	}
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -1272,7 +1299,10 @@ func TestRepositoryFailFastOnPgErrorAndCanceledContext(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	ss := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ss, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
 
 	id := uuid.New().String()
 

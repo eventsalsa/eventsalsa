@@ -113,7 +113,10 @@ func (u *UserState) Apply(event any) error {
 
 func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	snapshotStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	snapshotStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		return nil, err
+	}
 
 	return snapshot.NewRepository(eventStore, snapshotStore, snapshot.RepositoryConfig[*UserState]{
 		StreamType:    "User",
@@ -156,12 +159,15 @@ Passing `(ctx, tx, state, events)` to `ApplyBatch` lets batch decoders (such as 
 If you customize the PostgreSQL table name or attach structured logging, configure `snapshotpostgres.NewStoreConfig(...)`:
 
 ```go
-snapshotStore := snapshotpostgres.NewStore(
+snapshotStore, err := snapshotpostgres.NewStore(
 	snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable("infra.snapshots"),
 		snapshotpostgres.WithLogger(logger),
 	),
 )
+if err != nil {
+	return err
+}
 ```
 
 Keep `migrations.Config.SnapshotsTable` and `WithSnapshotsTable(...)` aligned when overriding the default table name.
@@ -193,7 +199,15 @@ if err != nil {
 }
 
 // Re-save a snapshot once every 100 events since the last snapshot.
-if res.ShouldSnapshot(snapshot.EveryNEvents(100), int64(len(newEvents))) {
+policy, err := snapshot.EveryNEvents(100)
+if err != nil {
+	return err
+}
+shouldSnap, err := res.ShouldSnapshot(policy, int64(len(newEvents)))
+if err != nil {
+	return err
+}
+if shouldSnap {
 	if saveErr := userRepo.Save(ctx, tx, userID, appendRes.ToVersion(), updatedState); saveErr != nil {
 		return saveErr
 	}
@@ -230,7 +244,8 @@ A `snapshot.Policy` decides whether `Save` should run after appending events:
 type Policy func(streamVersionAtLoad, snapshotVersionAtLoad int64, appendedCount int64) bool
 ```
 
-- **`snapshot.EveryNEvents(n)`**: Triggers when `(streamVersionAtLoad - snapshotVersionAtLoad) + appendedCount >= n` (returns `false` when `n <= 0`).
+- **`snapshot.EveryNEvents(n)`**: Triggers when `(streamVersionAtLoad - snapshotVersionAtLoad) + appendedCount >= n`. Returns an error wrapping `snapshot.ErrInvalidSnapshotInterval` when `n <= 0`.
+- **`res.ShouldSnapshot(policy, appendedCount)`**: Evaluates `policy` against `res` and returns `snapshot.ErrNilPolicy` when `policy` is `nil`.
 - **`snapshot.Never()`**: Always returns `false`, useful for read-only consumers or temporary feature flags.
 
 ## Codecs and payload transformers

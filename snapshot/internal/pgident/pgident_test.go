@@ -31,17 +31,6 @@ func TestParseTable_Valid(t *testing.T) {
 			wantQual:   "app.snapshots",
 		},
 		{
-			raw:      "my-snapshots",
-			wantName: `"my-snapshots"`,
-			wantQual: `"my-snapshots"`,
-		},
-		{
-			raw:        "my-schema.my-snapshots",
-			wantSchema: `"my-schema"`,
-			wantName:   `"my-snapshots"`,
-			wantQual:   `"my-schema"."my-snapshots"`,
-		},
-		{
 			raw:      `"my-snapshots"`,
 			wantName: `"my-snapshots"`,
 			wantQual: `"my-snapshots"`,
@@ -57,16 +46,6 @@ func TestParseTable_Valid(t *testing.T) {
 			wantSchema: "app",
 			wantName:   `"my""table"`,
 			wantQual:   `app."my""table"`,
-		},
-		{
-			raw:      "a; DROP TABLE snapshots",
-			wantName: `"a; DROP TABLE snapshots"`,
-			wantQual: `"a; DROP TABLE snapshots"`,
-		},
-		{
-			raw:      "123_snapshots",
-			wantName: `"123_snapshots"`,
-			wantQual: `"123_snapshots"`,
 		},
 	}
 
@@ -104,6 +83,10 @@ func TestParseTable_Invalid(t *testing.T) {
 		`"a"x`,
 		"bad\x00name",
 		`"bad` + "\x00" + `name"`,
+		"my-snapshots",
+		"my-schema.my-snapshots",
+		"a; DROP TABLE snapshots",
+		"123_snapshots",
 	}
 
 	for _, raw := range badInputs {

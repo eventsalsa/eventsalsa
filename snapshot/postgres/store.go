@@ -61,7 +61,6 @@ func NewStoreConfig(opts ...StoreOption) *StoreConfig {
 
 // Store is a PostgreSQL-backed snapshot store implementation.
 type Store struct {
-	tableErr       error
 	config         StoreConfig
 	snapshotsTable string
 }
@@ -70,9 +69,8 @@ var _ snapshot.Store = (*Store)(nil)
 
 // NewStore creates a new PostgreSQL snapshot store with the given configuration.
 // If config is nil, DefaultStoreConfig is used. An empty SnapshotsTable defaults
-// to "snapshots"; invalid table identifiers are returned as errors by Get, Put,
-// and Delete.
-func NewStore(config *StoreConfig) *Store {
+// to "snapshots". Invalid table identifiers fail immediately with an error.
+func NewStore(config *StoreConfig) (*Store, error) {
 	var cfg StoreConfig
 	if config == nil {
 		cfg = *DefaultStoreConfig()
@@ -84,17 +82,16 @@ func NewStore(config *StoreConfig) *Store {
 	}
 
 	table, err := pgident.ParseTable(cfg.SnapshotsTable)
+	if err != nil {
+		return nil, err
+	}
 	return &Store{
 		config:         cfg,
 		snapshotsTable: table.Qualified(),
-		tableErr:       err,
-	}
+	}, nil
 }
 
 func (s *Store) resolveTable() (string, error) {
-	if s.tableErr != nil {
-		return "", s.tableErr
-	}
 	if s.snapshotsTable == "" {
 		return "", fmt.Errorf("snapshots table cannot be empty")
 	}

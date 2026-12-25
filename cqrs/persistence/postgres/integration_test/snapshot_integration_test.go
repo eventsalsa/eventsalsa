@@ -52,12 +52,24 @@ func versionedDecider() persistence.Decider[versionedAccount, any] {
 	}
 }
 
+func mustEveryNEvents(t *testing.T, n int64) snapshot.Policy {
+	t.Helper()
+	policy, err := snapshot.EveryNEvents(n)
+	if err != nil {
+		t.Fatalf("EveryNEvents(%d): %v", n, err)
+	}
+	return policy
+}
+
 func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T) {
 	pool := setupPool(t)
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	snapStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("snapshotpostgres.NewStore: %v", err)
+	}
 	codec, err := eventMapAccountCodec()
 	if err != nil {
 		t.Fatalf("codec: %v", err)
@@ -77,7 +89,7 @@ func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T
 			Store:         snapStore,
 			Codec:         snapshot.JSON[versionedAccount](),
 			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(3),
+			Policy:        mustEveryNEvents(t, 3),
 			Version:       func(st versionedAccount) int64 { return st.Version },
 			Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
 		},
@@ -171,7 +183,10 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	snapStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("snapshotpostgres.NewStore: %v", err)
+	}
 	codec, err := eventMapAccountCodec()
 	if err != nil {
 		t.Fatalf("codec: %v", err)
@@ -219,7 +234,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Store:         snapStore,
 			Codec:         snapshot.JSON[versionedAccount](),
 			SchemaVersion: 2,
-			Policy:        snapshot.EveryNEvents(1),
+			Policy:        mustEveryNEvents(t, 1),
 			Upcasters: map[int]snapshot.Upcaster{
 				1: func(_ int, raw []byte) ([]byte, error) {
 					return []byte(strings.ReplaceAll(string(raw), `"legacy_cents"`, `"balance"`)), nil
@@ -261,9 +276,12 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 	}
 
 	// 1. Default zero-value SnapshotConfig fails loudly and rolls back both event and projection.
-	brokenStore := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+	brokenStore, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable("nonexistent_snapshots_table"),
 	))
+	if err != nil {
+		t.Fatalf("brokenStore: %v", err)
+	}
 	hybridStore := splitSnapshotStore{
 		getStore: snapStore,
 		putStore: brokenStore,
@@ -282,7 +300,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Store:         hybridStore,
 			Codec:         snapshot.JSON[versionedAccount](),
 			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(1),
+			Policy:        mustEveryNEvents(t, 1),
 		},
 	})
 	if err != nil {
@@ -314,7 +332,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Store:                  snapStore,
 			Codec:                  snapshot.JSON[versionedAccount](),
 			SchemaVersion:          1,
-			Policy:                 snapshot.EveryNEvents(1),
+			Policy:                 mustEveryNEvents(t, 1),
 			BestEffortSnapshotSave: true,
 		},
 	}); !errors.Is(err, postgres.ErrBestEffortSnapshotRequiresSink) {
@@ -338,7 +356,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Store:                  snapStore,
 			Codec:                  encodeErrCodec{base: snapshot.JSON[versionedAccount](), err: codecErr},
 			SchemaVersion:          1,
-			Policy:                 snapshot.EveryNEvents(1),
+			Policy:                 mustEveryNEvents(t, 1),
 			BestEffortSnapshotSave: true,
 			OnSnapshotSaveError: func(_ context.Context, _ string, _ int64, _ error) {
 				saveErrHits.Add(1)
@@ -381,7 +399,7 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Store:                  hybridStore,
 			Codec:                  snapshot.JSON[versionedAccount](),
 			SchemaVersion:          1,
-			Policy:                 snapshot.EveryNEvents(1),
+			Policy:                 mustEveryNEvents(t, 1),
 			BestEffortSnapshotSave: true,
 			OnSnapshotSaveError: func(_ context.Context, _ string, _ int64, _ error) {
 				pgErrSinkHits.Add(1)
@@ -417,7 +435,10 @@ func TestSnapshotAdapter_PostgresSingleTxModeAndConcurrentOCC(t *testing.T) {
 	ctx := context.Background()
 
 	es := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
-	snapStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		t.Fatalf("snapshotpostgres.NewStore: %v", err)
+	}
 	codec, err := eventMapAccountCodec()
 	if err != nil {
 		t.Fatalf("codec: %v", err)
@@ -438,7 +459,7 @@ func TestSnapshotAdapter_PostgresSingleTxModeAndConcurrentOCC(t *testing.T) {
 			Store:         snapStore,
 			Codec:         snapshot.JSON[versionedAccount](),
 			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(2),
+			Policy:        mustEveryNEvents(t, 2),
 			Version:       func(st versionedAccount) int64 { return st.Version },
 		},
 	})

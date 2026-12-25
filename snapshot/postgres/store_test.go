@@ -49,6 +49,15 @@ func (mockNoRows) Scan(_ ...any) error {
 	return pgx.ErrNoRows
 }
 
+func mustNewStore(t *testing.T, cfg *snapshotpostgres.StoreConfig) *snapshotpostgres.Store {
+	t.Helper()
+	store, err := snapshotpostgres.NewStore(cfg)
+	if err != nil {
+		t.Fatalf("NewStore unexpected error: %v", err)
+	}
+	return store
+}
+
 func TestStoreConfig(t *testing.T) {
 	t.Run("default configuration", func(t *testing.T) {
 		cfg := snapshotpostgres.DefaultStoreConfig()
@@ -74,7 +83,7 @@ func TestStoreConfig(t *testing.T) {
 			t.Errorf("expected custom logger to be set")
 		}
 
-		store := snapshotpostgres.NewStore(cfg)
+		store := mustNewStore(t, cfg)
 		if store == nil {
 			t.Fatal("expected non-nil Store")
 		}
@@ -82,7 +91,7 @@ func TestStoreConfig(t *testing.T) {
 }
 
 func TestStore_Get_Validation(t *testing.T) {
-	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	store := mustNewStore(t, snapshotpostgres.DefaultStoreConfig())
 	ctx := context.Background()
 
 	t.Run("zero maxSchemaVersion returns error", func(t *testing.T) {
@@ -106,13 +115,30 @@ func TestStore_Get_Validation(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid table identifier returns error", func(t *testing.T) {
-		badStore := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
-			snapshotpostgres.WithSnapshotsTable("a.b.c"),
-		))
+	t.Run("invalid table identifier rejected by NewStore", func(t *testing.T) {
+		for _, raw := range []string{"a.b.c", "my-snapshots", "a; DROP TABLE snapshots"} {
+			badStore, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+				snapshotpostgres.WithSnapshotsTable(raw),
+			))
+			if badStore != nil || err == nil {
+				t.Fatalf("NewStore(%q) = (%v, %v), want (nil, err)", raw, badStore, err)
+			}
+		}
+	})
+
+	t.Run("zero-value Store returns empty table error", func(t *testing.T) {
+		var zeroStore snapshotpostgres.Store
 		tx := &mockExecTx{}
-		if _, err := badStore.Get(ctx, tx, "User", "u-1", 1); err == nil {
-			t.Fatal("expected error for invalid table identifier")
+		if _, err := zeroStore.Get(ctx, tx, "User", "u-1", 1); err == nil || err.Error() != "snapshots table cannot be empty" {
+			t.Fatalf("zero Store Get err = %v, want empty table error", err)
+		}
+		if err := zeroStore.Put(ctx, tx, &snapshot.Snapshot{
+			StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1,
+		}); err == nil || err.Error() != "snapshots table cannot be empty" {
+			t.Fatalf("zero Store Put err = %v, want empty table error", err)
+		}
+		if err := zeroStore.Delete(ctx, tx, "User", "u-1"); err == nil || err.Error() != "snapshots table cannot be empty" {
+			t.Fatalf("zero Store Delete err = %v, want empty table error", err)
 		}
 	})
 }
@@ -124,8 +150,8 @@ func TestNewStore_NilAndEmptyConfigDefaults(t *testing.T) {
 		name  string
 		store *snapshotpostgres.Store
 	}{
-		{name: "nil config", store: snapshotpostgres.NewStore(nil)},
-		{name: "empty SnapshotsTable", store: snapshotpostgres.NewStore(&snapshotpostgres.StoreConfig{})},
+		{name: "nil config", store: mustNewStore(t, nil)},
+		{name: "empty SnapshotsTable", store: mustNewStore(t, &snapshotpostgres.StoreConfig{})},
 	}
 
 	for _, tc := range cases {
@@ -155,7 +181,7 @@ func TestNewStore_NilAndEmptyConfigDefaults(t *testing.T) {
 }
 
 func TestStore_Put_ValidationAndPayloadNormalization(t *testing.T) {
-	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	store := mustNewStore(t, snapshotpostgres.DefaultStoreConfig())
 	ctx := context.Background()
 	tx := &mockExecTx{
 		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -247,13 +273,13 @@ func TestStore_QuotedTableIdentifiers(t *testing.T) {
 		wantSQLT string
 	}{
 		{raw: "app.snapshots", wantSQLT: "app.snapshots"},
-		{raw: "my-snapshots", wantSQLT: `"my-snapshots"`},
+		{raw: `"my-snapshots"`, wantSQLT: `"my-snapshots"`},
 		{raw: `"my.schema"."snap-shot"`, wantSQLT: `"my.schema"."snap-shot"`},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {
-			store := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+			store := mustNewStore(t, snapshotpostgres.NewStoreConfig(
 				snapshotpostgres.WithSnapshotsTable(tc.raw),
 			))
 			var getSQL, putSQL, delSQL string
@@ -311,7 +337,7 @@ func TestStore_Delete(t *testing.T) {
 
 	t.Run("deletes snapshots for stream across schema versions and logs", func(t *testing.T) {
 		logger := &testLogger{}
-		store := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+		store := mustNewStore(t, snapshotpostgres.NewStoreConfig(
 			snapshotpostgres.WithSnapshotsTable("custom_snapshots"),
 			snapshotpostgres.WithLogger(logger),
 		))
@@ -344,7 +370,7 @@ func TestStore_Delete(t *testing.T) {
 	})
 
 	t.Run("idempotent when zero rows affected", func(t *testing.T) {
-		store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+		store := mustNewStore(t, snapshotpostgres.DefaultStoreConfig())
 		tx := &mockExecTx{
 			execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 				return pgconn.NewCommandTag("DELETE 0"), nil
@@ -357,7 +383,7 @@ func TestStore_Delete(t *testing.T) {
 	})
 
 	t.Run("propagates exec errors", func(t *testing.T) {
-		store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+		store := mustNewStore(t, snapshotpostgres.DefaultStoreConfig())
 		pgErr := &pgconn.PgError{Code: "42P01", Message: "relation does not exist"}
 		tx := &mockExecTx{
 			execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
@@ -373,7 +399,7 @@ func TestStore_Delete(t *testing.T) {
 	})
 
 	t.Run("nil tx returns error", func(t *testing.T) {
-		store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+		store := mustNewStore(t, snapshotpostgres.DefaultStoreConfig())
 		err := store.Delete(ctx, nil, "User", "u-1")
 		if err == nil || err.Error() != "tx cannot be nil" {
 			t.Fatalf("expected nil tx error, got: %v", err)

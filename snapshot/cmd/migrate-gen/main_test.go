@@ -39,31 +39,83 @@ func TestRun_GeneratesSchemaAndQuotedTable(t *testing.T) {
 	}
 }
 
-func TestRun_EmptyFlagsFallBackToDefaults(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Chdir(tmpDir)
+func TestRun_RejectsExplicitEmptyAndBlankFlags(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(outDir string) []string
+		wantErr string
+	}{
+		{
+			name:    "empty output flag",
+			args:    func(_ string) []string { return []string{"-output", "", "-filename", "init.sql"} },
+			wantErr: "output folder cannot be empty",
+		},
+		{
+			name:    "blank output flag",
+			args:    func(_ string) []string { return []string{"-output", "   ", "-filename", "init.sql"} },
+			wantErr: "output folder cannot be empty",
+		},
+		{
+			name:    "empty snapshots-table flag",
+			args:    func(outDir string) []string { return []string{"-output", outDir, "-snapshots-table", ""} },
+			wantErr: "snapshots table cannot be empty",
+		},
+		{
+			name:    "blank snapshots-table flag",
+			args:    func(outDir string) []string { return []string{"-output", outDir, "-snapshots-table", "   "} },
+			wantErr: "snapshots table cannot be empty",
+		},
+		{
+			name:    "explicit empty filename flag",
+			args:    func(outDir string) []string { return []string{"-output", outDir, "-filename", ""} },
+			wantErr: "output filename cannot be empty",
+		},
+		{
+			name:    "explicit blank filename flag",
+			args:    func(outDir string) []string { return []string{"-output", outDir, "-filename", "   "} },
+			wantErr: "output filename cannot be empty",
+		},
+	}
 
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
+			outDir := filepath.Join(tmpDir, "should-not-exist")
+
+			var stdout, stderr bytes.Buffer
+			code := run(tc.args(outDir), &stdout, &stderr)
+			if code != 1 {
+				t.Fatalf("expected exit code 1, got %d (stderr: %s)", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantErr) {
+				t.Errorf("stderr %q missing %q", stderr.String(), tc.wantErr)
+			}
+			if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+				t.Fatalf("expected %q not to be created, stat err=%v", outDir, err)
+			}
+			if _, err := os.Stat(filepath.Join(tmpDir, "migrations")); !os.IsNotExist(err) {
+				t.Fatalf("expected default migrations dir not to be created, stat err=%v", err)
+			}
+		})
+	}
+}
+
+func TestRun_OmittedFilenameUsesTimestampDefault(t *testing.T) {
+	outDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{
-		"-output", "",
-		"-filename", "init.sql",
-		"-snapshots-table", "",
-	}, &stdout, &stderr)
+
+	code := run([]string{"-output", outDir}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("run returned %d, stderr: %s", code, stderr.String())
 	}
 
-	wantPath := filepath.Join("migrations", "init.sql")
-	if !strings.Contains(stdout.String(), wantPath) {
-		t.Errorf("stdout %q missing default path %q", stdout.String(), wantPath)
-	}
-
-	content, err := os.ReadFile(filepath.Join(tmpDir, wantPath))
+	entries, err := os.ReadDir(outDir)
 	if err != nil {
-		t.Fatalf("read generated file: %v", err)
+		t.Fatalf("read outDir: %v", err)
 	}
-	if !strings.Contains(string(content), "CREATE TABLE IF NOT EXISTS snapshots (") {
-		t.Errorf("expected default table in SQL:\n%s", content)
+	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "_init_snapshots.sql") {
+		t.Fatalf("unexpected generated files: %v", entries)
 	}
 }
 

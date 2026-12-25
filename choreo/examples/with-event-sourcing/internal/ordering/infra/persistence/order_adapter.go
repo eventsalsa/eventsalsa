@@ -24,6 +24,10 @@ func NewOrderAdapter(
 	if err != nil {
 		return persistence.Adapter[domain.Order, any]{}, err
 	}
+	policy, err := snapshot.EveryNEvents(defaultSnapshotInterval)
+	if err != nil {
+		return persistence.Adapter[domain.Order, any]{}, err
+	}
 
 	return postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
 		Decider: persistence.Decider[domain.Order, any]{
@@ -41,7 +45,7 @@ func NewOrderAdapter(
 			Store:         snapStore,
 			Codec:         snapshot.JSON[domain.Order](),
 			SchemaVersion: defaultSchemaVersion,
-			Policy:        snapshot.EveryNEvents(defaultSnapshotInterval),
+			Policy:        policy,
 			Version:       func(o domain.Order) int64 { return o.Version },
 			Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
 		},
