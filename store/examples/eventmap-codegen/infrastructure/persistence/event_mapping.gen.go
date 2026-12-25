@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 	"uuid"
 
@@ -20,6 +21,7 @@ import (
 type Option func(*eventOptions)
 
 type eventOptions struct {
+	err         error
 	causationID store.NullString
 	traceID     store.NullString
 	metadata    []byte
@@ -28,6 +30,12 @@ type eventOptions struct {
 // WithCausationID sets the causation ID for the event.
 func WithCausationID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyCausationID
+			}
+			return
+		}
 		o.causationID = store.NullString{String: id, Valid: true}
 	}
 }
@@ -35,6 +43,12 @@ func WithCausationID(id string) Option {
 // WithTraceID sets the trace ID for the event.
 func WithTraceID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyTraceID
+			}
+			return
+		}
 		o.traceID = store.NullString{String: id, Valid: true}
 	}
 }
@@ -75,12 +89,17 @@ func MarshalEvent(e any) (eventType string, version int, payload []byte, err err
 		return "", 0, nil, err
 	}
 
+	version, err = getEventVersion(e)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
 	payload, err = json.Marshal(e)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 	}
 
-	return eventType, getEventVersion(e), payload, nil
+	return eventType, version, payload, nil
 }
 
 // ToESEvents converts domain events to store.Event instances.
@@ -90,6 +109,9 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return nil, options.err
 	}
 
 	result := make([]store.Event, 0, len(events))
@@ -104,6 +126,11 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 			return nil, err
 		}
 
+		version, err := getEventVersion(e)
+		if err != nil {
+			return nil, err
+		}
+
 		payload, err := json.Marshal(e)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
@@ -113,8 +140,6 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 		if len(options.metadata) > 0 {
 			metadata = bytes.Clone(options.metadata)
 		}
-
-		version := getEventVersion(e)
 
 		event := store.Event{
 			StreamType:   streamType,
@@ -136,18 +161,18 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 }
 
 // getEventVersion returns the version for a given domain event.
-func getEventVersion(e any) int {
+func getEventVersion(e any) (int, error) {
 	switch e.(type) {
 	case v1.UserDeleted, *v1.UserDeleted:
-		return 1
+		return 1, nil
 	case v1.UserEmailChanged, *v1.UserEmailChanged:
-		return 1
+		return 1, nil
 	case v1.UserRegistered, *v1.UserRegistered:
-		return 1
+		return 1, nil
 	case v2.UserRegistered, *v2.UserRegistered:
-		return 2
+		return 2, nil
 	default:
-		return 1
+		return 0, fmt.Errorf("%w: unknown event type %T", store.ErrUnknownEvent, e)
 	}
 }
 
@@ -251,6 +276,9 @@ func ToUserDeletedV1(streamType string, streamID string, e v1.UserDeleted, opts 
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.err != nil {
+		return store.Event{}, options.err
+	}
 
 	payload, err := json.Marshal(e)
 	if err != nil {
@@ -299,6 +327,9 @@ func ToUserEmailChangedV1(streamType string, streamID string, e v1.UserEmailChan
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return store.Event{}, options.err
 	}
 
 	payload, err := json.Marshal(e)
@@ -349,6 +380,9 @@ func ToUserRegisteredV1(streamType string, streamID string, e v1.UserRegistered,
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.err != nil {
+		return store.Event{}, options.err
+	}
 
 	payload, err := json.Marshal(e)
 	if err != nil {
@@ -397,6 +431,9 @@ func ToUserRegisteredV2(streamType string, streamID string, e v2.UserRegistered,
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return store.Event{}, options.err
 	}
 
 	payload, err := json.Marshal(e)

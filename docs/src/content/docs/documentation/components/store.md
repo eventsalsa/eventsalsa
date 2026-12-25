@@ -39,8 +39,8 @@ Before persistence, you work with `store.Event`. After persistence, the store re
 | `EventVersion` | The schema version of the payload for that event type. |
 | `Payload` | The serialized event body. In the examples below it is JSON, but the field itself is just `[]byte`. |
 | `Metadata` | Cross-cutting metadata such as actor, tenant, request information, or audit context. With the default PostgreSQL schema, JSON bytes are the natural fit here. |
-| `TraceID` | Optional tracing identifier grouping all hops of an end-to-end execution flow (partially indexed via `idx_events_trace`). |
-| `CausationID` | Optional identifier for the direct cause of this event, often a command ID or upstream event ID. |
+| `TraceID` | Optional tracing identifier grouping all hops of an end-to-end execution flow (partially indexed via `idx_events_trace`). Leave `store.NullString` invalid when absent; `Valid: true` with an empty or whitespace-only value is rejected with `store.ErrEmptyTraceID`. |
+| `CausationID` | Optional identifier for the direct cause of this event, often a command ID or upstream event ID. Leave `store.NullString` invalid when absent; `Valid: true` with an empty or whitespace-only value is rejected with `store.ErrEmptyCausationID`. |
 | `EventID` | A unique identifier for the event itself. |
 | `CreatedAt` | The timestamp carried with the event. |
 
@@ -246,6 +246,8 @@ events, err := orderes.ToESEvents(
 	orderes.WithCausationID(commandID),
 )
 ```
+
+`WithTraceID` and `WithCausationID` require non-empty, non-whitespace strings and record `store.ErrEmptyTraceID` or `store.ErrEmptyCausationID` (preserving the first error) for `To<Event>V<N>`, `ToESEvents`, and `(*Codec[D]).Encode` to return; omit those options when the identifier is absent.
 
 And it gives you a type-safe read-side mapping:
 

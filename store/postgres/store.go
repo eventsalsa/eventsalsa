@@ -131,6 +131,10 @@ func (s *Store) Append(ctx context.Context, tx pgx.Tx, expectedVersion store.Exp
 		return store.AppendResult{}, err
 	}
 
+	if err := validateEventMetadata(events); err != nil {
+		return store.AppendResult{}, err
+	}
+
 	firstEvent := events[0]
 
 	// Reserve stream version range atomically on stream_heads table
@@ -244,7 +248,7 @@ func (s *Store) classifyInsertError(
 }
 
 func normalizeNullString(ns store.NullString) store.NullString {
-	if !ns.Valid || ns.String == "" {
+	if !ns.Valid {
 		return store.NullString{}
 	}
 	return ns
@@ -383,6 +387,19 @@ func validateHomogeneousStream(events []store.Event) error {
 		}
 		if e.StreamID != first.StreamID {
 			return fmt.Errorf("event %d: stream ID mismatch", i)
+		}
+	}
+	return nil
+}
+
+func validateEventMetadata(events []store.Event) error {
+	for i := range events {
+		e := &events[i]
+		if e.TraceID.Valid && strings.TrimSpace(e.TraceID.String) == "" {
+			return fmt.Errorf("event %d: %w", i, store.ErrEmptyTraceID)
+		}
+		if e.CausationID.Valid && strings.TrimSpace(e.CausationID.String) == "" {
+			return fmt.Errorf("event %d: %w", i, store.ErrEmptyCausationID)
 		}
 	}
 	return nil

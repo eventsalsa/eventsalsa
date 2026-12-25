@@ -1382,26 +1382,86 @@ func TestAppend_ResultNormalizesNullStringsAndEmptyMetadata(t *testing.T) {
 	ctx := context.Background()
 	es := postgres.NewStore(postgres.DefaultStoreConfig())
 
-	cases := []struct {
+	t.Run("invalid null strings with stale text normalize to NULL", func(t *testing.T) {
+		streamID := "norm-" + uuid.New().String()
+
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer func() {
+			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+				t.Errorf("rollback: %v", rbErr)
+			}
+		}()
+
+		ev := store.Event{
+			StreamType:   "TestOrder",
+			StreamID:     streamID,
+			EventID:      uuid.New(),
+			EventType:    "Normalized",
+			EventVersion: 1,
+			Payload:      []byte(`{"k":1}`),
+			Metadata:     []byte{},
+			TraceID:      store.NullString{String: "stale-unvalid", Valid: false},
+			CausationID:  store.NullString{String: "stale-cause", Valid: false},
+			CreatedAt:    time.Now().UTC(),
+		}
+		res, err := es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
+		if err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		readBack, err := es.ReadStream(ctx, tx, "TestOrder", streamID, nil, nil)
+		if err != nil {
+			t.Fatalf("ReadStream: %v", err)
+		}
+		if len(res.Events) != 1 || len(readBack.Events) != 1 {
+			t.Fatalf("unexpected event counts append=%d read=%d", len(res.Events), len(readBack.Events))
+		}
+
+		gotA, gotR := res.Events[0], readBack.Events[0]
+		if gotA.TraceID != gotR.TraceID || gotA.TraceID.String != "" || gotA.TraceID.Valid {
+			t.Fatalf("TraceID mismatch append=%+v read=%+v", gotA.TraceID, gotR.TraceID)
+		}
+		if gotA.CausationID != gotR.CausationID || gotA.CausationID.String != "" || gotA.CausationID.Valid {
+			t.Fatalf("CausationID mismatch append=%+v read=%+v", gotA.CausationID, gotR.CausationID)
+		}
+		if len(gotA.Metadata) != 0 || len(gotR.Metadata) != 0 {
+			t.Fatalf("Metadata mismatch append=%v read=%v", gotA.Metadata, gotR.Metadata)
+		}
+	})
+
+	rejectCases := []struct {
 		name      string
 		traceID   store.NullString
 		causation store.NullString
+		wantErr   error
 	}{
 		{
-			name:      "invalid null strings with stale text",
-			traceID:   store.NullString{String: "stale-unvalid", Valid: false},
-			causation: store.NullString{String: "stale-cause", Valid: false},
+			name:    "valid empty trace_id rejected before reserve",
+			traceID: store.NullString{String: "", Valid: true},
+			wantErr: store.ErrEmptyTraceID,
 		},
 		{
-			name:      "valid null strings with empty text",
-			traceID:   store.NullString{String: "", Valid: true},
+			name:    "valid whitespace trace_id rejected before reserve",
+			traceID: store.NullString{String: "   ", Valid: true},
+			wantErr: store.ErrEmptyTraceID,
+		},
+		{
+			name:      "valid empty causation_id rejected before reserve",
 			causation: store.NullString{String: "", Valid: true},
+			wantErr:   store.ErrEmptyCausationID,
+		},
+		{
+			name:      "valid whitespace causation_id rejected before reserve",
+			causation: store.NullString{String: "\t ", Valid: true},
+			wantErr:   store.ErrEmptyCausationID,
 		},
 	}
 
-	for _, tc := range cases {
+	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
-			streamID := "norm-" + uuid.New().String()
+			streamID := "norm-rej-" + uuid.New().String()
 
 			tx, err := db.BeginTx(ctx, nil)
 			if err != nil {
@@ -1425,27 +1485,17 @@ func TestAppend_ResultNormalizesNullStringsAndEmptyMetadata(t *testing.T) {
 				CausationID:  tc.causation,
 				CreatedAt:    time.Now().UTC(),
 			}
-			res, err := es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
-			if err != nil {
-				t.Fatalf("Append: %v", err)
-			}
-			readBack, err := es.ReadStream(ctx, tx, "TestOrder", streamID, nil, nil)
-			if err != nil {
-				t.Fatalf("ReadStream: %v", err)
-			}
-			if len(res.Events) != 1 || len(readBack.Events) != 1 {
-				t.Fatalf("unexpected event counts append=%d read=%d", len(res.Events), len(readBack.Events))
+			_, err = es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Append() error = %v, want %v", err, tc.wantErr)
 			}
 
-			gotA, gotR := res.Events[0], readBack.Events[0]
-			if gotA.TraceID != gotR.TraceID || gotA.TraceID.String != "" || gotA.TraceID.Valid {
-				t.Fatalf("TraceID mismatch append=%+v read=%+v", gotA.TraceID, gotR.TraceID)
+			var headCount int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM stream_heads WHERE stream_type = $1 AND stream_id = $2`, "TestOrder", streamID).Scan(&headCount); err != nil {
+				t.Fatalf("count stream_heads: %v", err)
 			}
-			if gotA.CausationID != gotR.CausationID || gotA.CausationID.String != "" || gotA.CausationID.Valid {
-				t.Fatalf("CausationID mismatch append=%+v read=%+v", gotA.CausationID, gotR.CausationID)
-			}
-			if len(gotA.Metadata) != 0 || len(gotR.Metadata) != 0 {
-				t.Fatalf("Metadata mismatch append=%v read=%v", gotA.Metadata, gotR.Metadata)
+			if headCount != 0 {
+				t.Fatalf("stream_heads rows = %d, want 0", headCount)
 			}
 		})
 	}

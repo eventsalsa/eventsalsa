@@ -137,11 +137,13 @@ event := store.Event{
     Payload:       payload,         // serialized domain data (JSON, proto, etc.)
     Metadata:      metadata,        // cross-cutting concerns (request ID, actor, etc.)
     CreatedAt:     time.Now(),
-    // optional tracing fields:
+    // optional tracing fields (leave unset/invalid when absent; Valid: true requires non-blank text):
     TraceID:       store.NullString{String: traceID, Valid: true},
     CausationID:   store.NullString{String: causID, Valid: true},
 }
 ```
+
+`store.NullString.Value()` preserves SQL empty-vs-`NULL` semantics: `Valid: false` encodes as SQL `NULL`, while `Valid: true` encodes the exact `String` value. `postgres.Store.Append` rejects events with `Valid: true` and an empty or whitespace-only `TraceID` or `CausationID` before reserving a stream version, returning `store.ErrEmptyTraceID` or `store.ErrEmptyCausationID`.
 
 `store.PersistedEvent` is what you read back. It adds `GlobalPosition`, `TransactionID` (`xid8` PostgreSQL transaction ID), and `StreamVersion`.
 

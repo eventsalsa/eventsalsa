@@ -236,12 +236,12 @@ func TestBuildPersistedEvent_NormalizesNullStringsAndMetadata(t *testing.T) {
 		wantMeta  []byte
 	}{
 		{
-			name:      "empty valid null strings normalize to invalid",
+			name:      "empty valid null strings are preserved",
 			traceID:   store.NullString{String: "", Valid: true},
 			causation: store.NullString{String: "", Valid: true},
 			metadata:  []byte{},
-			wantTrace: store.NullString{},
-			wantCaus:  store.NullString{},
+			wantTrace: store.NullString{String: "", Valid: true},
+			wantCaus:  store.NullString{String: "", Valid: true},
 			wantMeta:  nil,
 		},
 		{
@@ -301,6 +301,83 @@ func TestBuildPersistedEvent_NormalizesNullStringsAndMetadata(t *testing.T) {
 			}
 			if (got.Metadata == nil) != (tt.wantMeta == nil) || !bytes.Equal(got.Metadata, tt.wantMeta) {
 				t.Errorf("Metadata = %#v, want %#v", got.Metadata, tt.wantMeta)
+			}
+		})
+	}
+}
+
+type forbidDBTx struct {
+	pgx.Tx
+	called bool
+}
+
+func (t *forbidDBTx) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	t.called = true
+	return pgconn.CommandTag{}, errors.New("unexpected Exec call")
+}
+
+func (t *forbidDBTx) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	t.called = true
+	return nil
+}
+
+func TestAppend_RejectsEmptyValidTraceAndCausationID(t *testing.T) {
+	t.Parallel()
+
+	es := NewStore(DefaultStoreConfig())
+	ctx := context.Background()
+
+	tests := []struct {
+		name      string
+		traceID   store.NullString
+		causation store.NullString
+		wantErr   error
+	}{
+		{
+			name:    "empty valid trace_id",
+			traceID: store.NullString{String: "", Valid: true},
+			wantErr: store.ErrEmptyTraceID,
+		},
+		{
+			name:    "whitespace-only valid trace_id",
+			traceID: store.NullString{String: " \t\n ", Valid: true},
+			wantErr: store.ErrEmptyTraceID,
+		},
+		{
+			name:      "empty valid causation_id",
+			causation: store.NullString{String: "", Valid: true},
+			wantErr:   store.ErrEmptyCausationID,
+		},
+		{
+			name:      "whitespace-only valid causation_id",
+			causation: store.NullString{String: "  \t  ", Valid: true},
+			wantErr:   store.ErrEmptyCausationID,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tx := &forbidDBTx{}
+			ev := store.Event{
+				StreamType:   "Order",
+				StreamID:     "order-1",
+				EventID:      uuid.New(),
+				EventType:    "OrderCreated",
+				EventVersion: 1,
+				Payload:      []byte(`{}`),
+				TraceID:      tt.traceID,
+				CausationID:  tt.causation,
+				CreatedAt:    time.Now().UTC(),
+			}
+
+			_, err := es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Append() error = %v, want %v", err, tt.wantErr)
+			}
+			if tx.called {
+				t.Fatal("Append() touched database before rejecting invalid metadata")
 			}
 		})
 	}

@@ -15,6 +15,15 @@
 3. **`eventmap` rejects ambiguous import resolution:**
    - When resolving package selectors for custom-coded event types, `eventmap` collects all matching candidates in each resolution pass (explicit alias, exact base path, versioned parent path, dot-suffixed or hyphenated path) and returns an explicit ambiguity error listing all matching import paths when more than one matches.
    - Add an explicit import alias in the domain event file to disambiguate colliding imports.
+4. **Strict `NullString` empty-vs-NULL semantics and causal ID validation (`store.ErrEmptyTraceID`, `store.ErrEmptyCausationID`):**
+   - `store.NullString.Value()` preserves empty strings when `Valid` is `true` and returns SQL `NULL` (`nil`) only when `Valid` is `false`.
+   - `postgres.Store.Append` rejects events where `TraceID` or `CausationID` has `Valid: true` with an empty or whitespace-only `String` before reserving a stream version, returning `store.ErrEmptyTraceID` or `store.ErrEmptyCausationID`.
+   - `postgres` `normalizeNullString` clears stale `String` values only when `Valid` is `false`.
+   - Generated `eventmap-gen` options `WithTraceID` and `WithCausationID` record `store.ErrEmptyTraceID` or `store.ErrEmptyCausationID` (preserving the first error) when passed an empty or whitespace-only value; generated `To<Event>V<N>`, `ToESEvents`, and `(*Codec[D]).Encode` return that error.
+   - Omit `WithTraceID` / `WithCausationID` (or leave `NullString{}` invalid) when a causal identifier is absent.
+5. **Generated `getEventVersion` returns `(int, error)`:**
+   - `eventmap-gen` generates `func getEventVersion(e any) (int, error)` returning `store.ErrUnknownEvent` for unknown event types, and propagates the error through `MarshalEvent` and `ToESEvents`.
+   - Regenerate checked-in `event_mapping.gen.go` and `event_mapping.gen_test.go` files with the updated `eventmap-gen`.
 
 ---
 

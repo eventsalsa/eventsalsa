@@ -2,6 +2,9 @@ package eventmap
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1027,6 +1030,261 @@ type PaymentCaptured struct {
 	for _, unwanted := range []string{"example.com/normalonly", "net/netip", "example.com/unusedpkg"} {
 		if strings.Contains(testCode, unwanted) {
 			t.Errorf("generated test should not import %q", unwanted)
+		}
+	}
+}
+
+func TestBuildImportPath(t *testing.T) {
+	t.Run("joins ModulePath with slash relative path", func(t *testing.T) {
+		inputDir := t.TempDir()
+		gen := NewGenerator(&Config{
+			InputDir:   inputDir,
+			ModulePath: "example.com/app/events",
+		})
+
+		gotRoot, err := gen.buildImportPath(filepath.Join(inputDir, "created.go"))
+		if err != nil {
+			t.Fatalf("buildImportPath(root) error: %v", err)
+		}
+		if gotRoot != "example.com/app/events" {
+			t.Fatalf("got %q, want %q", gotRoot, "example.com/app/events")
+		}
+
+		gotSub, err := gen.buildImportPath(filepath.Join(inputDir, "v1", "nested", "created.go"))
+		if err != nil {
+			t.Fatalf("buildImportPath(subdir) error: %v", err)
+		}
+		if gotSub != "example.com/app/events/v1/nested" {
+			t.Fatalf("got %q, want %q", gotSub, "example.com/app/events/v1/nested")
+		}
+	})
+
+	t.Run("returns slash path relative to cwd when ModulePath is empty", func(t *testing.T) {
+		inputDir := t.TempDir()
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("os.Getwd: %v", err)
+		}
+		subDir := filepath.Join(inputDir, "v2")
+		gen := NewGenerator(&Config{
+			InputDir: inputDir,
+		})
+
+		got, err := gen.buildImportPath(filepath.Join(subDir, "created.go"))
+		if err != nil {
+			t.Fatalf("buildImportPath() error: %v", err)
+		}
+		wantRel, err := filepath.Rel(cwd, subDir)
+		if err != nil {
+			t.Fatalf("filepath.Rel: %v", err)
+		}
+		want := filepath.ToSlash(wantRel)
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("rejects empty InputDir", func(t *testing.T) {
+		gen := NewGenerator(&Config{ModulePath: "example.com/events"})
+		if _, err := gen.buildImportPath("/tmp/events/a.go"); err == nil || !strings.Contains(err.Error(), "input directory must not be empty") {
+			t.Fatalf("buildImportPath() err = %v, want empty input directory error", err)
+		}
+	})
+
+	t.Run("rejects file escaping InputDir", func(t *testing.T) {
+		inputDir := t.TempDir()
+		otherDir := t.TempDir()
+		gen := NewGenerator(&Config{
+			InputDir:   inputDir,
+			ModulePath: "example.com/events",
+		})
+		if _, err := gen.buildImportPath(filepath.Join(otherDir, "escape.go")); err == nil || !strings.Contains(err.Error(), "outside input directory") {
+			t.Fatalf("buildImportPath() err = %v, want outside input directory error", err)
+		}
+	})
+
+	t.Run("propagates error through discoverFile", func(t *testing.T) {
+		inputDir := t.TempDir()
+		otherDir := t.TempDir()
+		filePath := filepath.Join(otherDir, "escape.go")
+		writeTestFile(t, filePath, "package events\ntype Escaped struct{}\n")
+		gen := NewGenerator(&Config{
+			InputDir:   inputDir,
+			ModulePath: "example.com/events",
+		})
+		if err := gen.discoverFile(filePath); err == nil || !strings.Contains(err.Error(), "outside input directory") {
+			t.Fatalf("discoverFile() err = %v, want outside input directory error", err)
+		}
+	})
+}
+
+func TestTypeToString(t *testing.T) {
+	gen := NewGenerator(&Config{})
+
+	t.Run("rejects nil expression", func(t *testing.T) {
+		if _, err := gen.typeToString(nil); err == nil || !strings.Contains(err.Error(), "nil type expression") {
+			t.Fatalf("typeToString(nil) err = %v, want nil type expression", err)
+		}
+	})
+
+	t.Run("renders fixed arrays and complex AST types accurately", func(t *testing.T) {
+		cases := []struct {
+			expr string
+			want string
+		}{
+			{"[4]byte", "[4]byte"},
+			{"[N + 1]other.T", "[N + 1]other.T"},
+			{"func(a int, b ...string) (error)", "func(a int, b ...string) error"},
+			{"chan<- int", "chan<- int"},
+			{"struct{ X int }", "struct{ X int }"},
+			{"interface{ Run() error }", "interface{ Run() error }"},
+			{"Box[string, int]", "Box[string, int]"},
+		}
+		for _, tc := range cases {
+			expr, err := parser.ParseExpr(tc.expr)
+			if err != nil {
+				t.Fatalf("ParseExpr(%q): %v", tc.expr, err)
+			}
+			got, err := gen.typeToString(expr)
+			if err != nil {
+				t.Fatalf("typeToString(%q) unexpected error: %v", tc.expr, err)
+			}
+			if got != tc.want {
+				t.Errorf("typeToString(%q) = %q, want %q", tc.expr, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("propagates nil expression error through extractFields and recordDiscoveredStruct", func(t *testing.T) {
+		st := &ast.StructType{
+			Fields: &ast.FieldList{
+				List: []*ast.Field{
+					{
+						Names: []*ast.Ident{ast.NewIdent("Broken")},
+						Type:  nil,
+					},
+				},
+			},
+		}
+		if _, err := gen.extractFields(st); err == nil || !strings.Contains(err.Error(), "nil type expression") {
+			t.Fatalf("extractFields() err = %v, want nil type expression", err)
+		}
+		gen.structsByPkg["example.com/events"] = make(map[string]discoveredStruct)
+		spec := &ast.TypeSpec{Name: ast.NewIdent("Ev"), Type: st}
+		if err := gen.recordDiscoveredStruct(spec, st, "events", "example.com/events", 1, nil); err == nil || !strings.Contains(err.Error(), "nil type expression") {
+			t.Fatalf("recordDiscoveredStruct() err = %v, want nil type expression", err)
+		}
+	})
+}
+
+func TestRenderSelectorExpr_MissingAlias(t *testing.T) {
+	sel := &ast.SelectorExpr{
+		X:   ast.NewIdent("other"),
+		Sel: ast.NewIdent("Value"),
+	}
+	imports := []fileImportInfo{{path: "example.com/other"}}
+	if _, err := renderSelectorExpr(sel, imports, map[string]string{}); err == nil || !strings.Contains(err.Error(), "missing import alias") {
+		t.Fatalf("renderSelectorExpr() err = %v, want missing import alias", err)
+	}
+}
+
+func TestExtractFileImports_Errors(t *testing.T) {
+	cases := []struct {
+		name    string
+		imports []*ast.ImportSpec
+		wantErr string
+	}{
+		{
+			name:    "nil import spec",
+			imports: []*ast.ImportSpec{nil},
+			wantErr: "nil path",
+		},
+		{
+			name:    "nil import path",
+			imports: []*ast.ImportSpec{{Path: nil}},
+			wantErr: "nil path",
+		},
+		{
+			name:    "malformed quoted import path",
+			imports: []*ast.ImportSpec{{Path: &ast.BasicLit{Kind: token.STRING, Value: `"unterminated`}}},
+			wantErr: "invalid import path literal",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &ast.File{
+				Name:    ast.NewIdent("events"),
+				Imports: tc.imports,
+			}
+			if _, err := extractFileImports(f); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("extractFileImports() err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseFieldJSONTag_Errors(t *testing.T) {
+	if _, _, _, err := parseFieldJSONTag("`unterminated"); err == nil || !strings.Contains(err.Error(), "invalid struct tag literal") {
+		t.Fatalf("parseFieldJSONTag() err = %v, want invalid struct tag literal", err)
+	}
+
+	gen := NewGenerator(&Config{})
+	st := &ast.StructType{
+		Fields: &ast.FieldList{
+			List: []*ast.Field{
+				{
+					Names: []*ast.Ident{ast.NewIdent("BadTag")},
+					Type:  ast.NewIdent("string"),
+					Tag:   &ast.BasicLit{Kind: token.STRING, Value: "`unterminated"},
+				},
+			},
+		},
+	}
+	if _, err := gen.extractFields(st); err == nil || !strings.Contains(err.Error(), "invalid struct tag literal") {
+		t.Fatalf("extractFields() err = %v, want invalid struct tag literal", err)
+	}
+}
+
+func TestGenerator_EmptyEventsNoUnusedImportsTemplate(t *testing.T) {
+	gen := NewGenerator(&Config{
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+	})
+	code := gen.generateCode()
+	for _, want := range []string{
+		"func getEventVersion(e any) (int, error)",
+		"return 0, fmt.Errorf(\"%w: unknown event type %T\", store.ErrUnknownEvent, e)",
+		"\"strings\"",
+		"store.ErrEmptyCausationID",
+		"store.ErrEmptyTraceID",
+		"if options.err != nil",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated code missing %q:\n%s", want, code)
+		}
+	}
+	// Verify every imported package is referenced in the generated body (zero unused imports).
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "event_mapping.gen.go", code, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("ParseFile empty events generated code: %v", err)
+	}
+	bodyIdx := strings.Index(code, "// Option is a functional option")
+	if bodyIdx == -1 {
+		t.Fatal("missing body marker in generated code")
+	}
+	body := code[bodyIdx:]
+	for _, imp := range parsed.Imports {
+		pkgPath := strings.Trim(imp.Path.Value, `"`)
+		pkgName := filepath.Base(pkgPath)
+		if imp.Name != nil {
+			pkgName = imp.Name.Name
+		} else if pkgPath == "encoding/json" {
+			pkgName = "json"
+		}
+		if !strings.Contains(body, pkgName+".") {
+			t.Errorf("unused import %q (%s) in empty-events generated code", pkgPath, pkgName)
 		}
 	}
 }

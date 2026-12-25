@@ -43,10 +43,12 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -153,22 +155,35 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 // detectModulePath attempts to detect the Go module path from a go.mod file.
 func detectModulePath(startDir string) (string, error) {
-	dir := startDir
+	absStart, err := filepath.Abs(startDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve directory %q: %w", startDir, err)
+	}
+	dir := absStart
 	for {
-		content, err := readGoModInDir(dir)
-		if err == nil {
+		content, found, readErr := readGoModInDir(dir)
+		if readErr != nil {
+			return "", readErr
+		}
+		if found {
 			modulePath, parseErr := parseModulePath(content)
 			if parseErr != nil {
 				return "", parseErr
 			}
 
 			// Build import path relative to module root
-			relPath, relErr := filepath.Rel(dir, startDir)
-			if relErr != nil || relPath == "." {
+			relPath, relErr := filepath.Rel(dir, absStart)
+			if relErr != nil {
+				return "", fmt.Errorf("compute relative path from %q to %q: %w", dir, absStart, relErr)
+			}
+			if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+				return "", fmt.Errorf("directory %q escapes module root %q", absStart, dir)
+			}
+			if relPath == "." {
 				return modulePath, nil
 			}
 
-			return filepath.Join(modulePath, filepath.ToSlash(relPath)), nil
+			return path.Join(modulePath, filepath.ToSlash(relPath)), nil
 		}
 
 		// Move up one directory
@@ -285,15 +300,22 @@ func parseModulePathToken(raw string) (string, error) {
 	return modPath, nil
 }
 
-func readGoModInDir(dir string) ([]byte, error) {
+func readGoModInDir(dir string) (content []byte, found bool, err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, fmt.Errorf("open directory %q: %w", dir, err)
 	}
 	defer func() {
 		//nolint:errcheck // best-effort close on read-only directory root
 		_ = root.Close()
 	}()
 
-	return root.ReadFile("go.mod")
+	content, err = root.ReadFile("go.mod")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("read go.mod in %q: %w", dir, err)
+	}
+	return content, true, nil
 }

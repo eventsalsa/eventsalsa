@@ -22,6 +22,12 @@ var (
 
 	// ErrUnknownEvent indicates an unregistered or unsupported event type or schema version.
 	ErrUnknownEvent = errors.New("unknown event")
+
+	// ErrEmptyTraceID indicates a TraceID was marked Valid with an empty or whitespace-only value.
+	ErrEmptyTraceID = errors.New("trace id must not be empty when valid")
+
+	// ErrEmptyCausationID indicates a CausationID was marked Valid with an empty or whitespace-only value.
+	ErrEmptyCausationID = errors.New("causation id must not be empty when valid")
 )
 
 // EventStore defines the interface for appending events.
