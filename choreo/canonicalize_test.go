@@ -787,3 +787,134 @@ func TestCanonicalize_RetryPruningOptInAndGroupRules(t *testing.T) {
 		}
 	})
 }
+
+func TestCanonicalize_DuplicateAndAnonymousIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("allows unsettled span to settle when identity fields match", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "step-1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+			{ID: "step-1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		}
+
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeSucceeded {
+			t.Fatalf("got nodes %+v, want 1 settled succeeded node", snap.Nodes)
+		}
+	})
+
+	t.Run("allows unsettled span with whitespace-only error to settle", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "step-1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Error: "   "},
+			{ID: "step-1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "declined"},
+		}
+
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeRejected || snap.Nodes[0].Error != "declined" {
+			t.Fatalf("got nodes %+v, want 1 settled rejected node", snap.Nodes)
+		}
+	})
+
+	t.Run("rejects duplicate ID with differing identity fields", func(t *testing.T) {
+		t.Parallel()
+
+		base := choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"}
+		cases := []struct {
+			name   string
+			mutate func(*choreo.RawNode)
+		}{
+			{name: "BC", mutate: func(n *choreo.RawNode) { n.BC = "payments" }},
+			{name: "Kind", mutate: func(n *choreo.RawNode) { n.Kind = choreo.KindEvent }},
+			{name: "Name", mutate: func(n *choreo.RawNode) { n.Name = "CancelOrder" }},
+			{name: "TraceID", mutate: func(n *choreo.RawNode) { n.TraceID = "t2" }},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				other := base
+				other.Outcome = choreo.OutcomeSucceeded
+				tc.mutate(&other)
+
+				if _, err := choreo.Canonicalize([]choreo.RawNode{base, other}); err == nil {
+					t.Fatalf("expected error for duplicate ID with differing %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects overwriting settled node", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name  string
+			first choreo.RawNode
+			next  choreo.RawNode
+		}{
+			{
+				name:  "rejected overwritten with succeeded",
+				first: choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "declined"},
+				next:  choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			},
+			{
+				name:  "error-only rejected overwritten with succeeded",
+				first: choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Error: "boom"},
+				next:  choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			},
+			{
+				name:  "succeeded overwritten with succeeded",
+				first: choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+				next:  choreo.RawNode{ID: "dup", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				if _, err := choreo.Canonicalize([]choreo.RawNode{tc.first, tc.next}); err == nil {
+					t.Fatalf("expected error when overwriting settled node (%s)", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("skips literal anon-N IDs when synthesizing anonymous IDs", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "AnonFirst", Outcome: choreo.OutcomeSucceeded},
+			{ID: "anon-1", TraceID: "t2", BC: "ordering", Kind: choreo.KindCommand, Name: "LiteralOne", Outcome: choreo.OutcomeSucceeded},
+			{ID: "   ", TraceID: "t3", BC: "ordering", Kind: choreo.KindCommand, Name: "AnonSecond", Outcome: choreo.OutcomeSucceeded},
+			{ID: "anon-2", TraceID: "t4", BC: "ordering", Kind: choreo.KindCommand, Name: "LiteralTwo", Outcome: choreo.OutcomeSucceeded},
+		}
+
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 4 {
+			t.Fatalf("got %d nodes, want 4: %+v", len(snap.Nodes), snap.Nodes)
+		}
+		gotNames := make(map[string]bool, len(snap.Nodes))
+		for _, n := range snap.Nodes {
+			gotNames[n.Name] = true
+		}
+		for _, want := range []string{"AnonFirst", "LiteralOne", "AnonSecond", "LiteralTwo"} {
+			if !gotNames[want] {
+				t.Fatalf("missing node %q in snapshot %+v", want, snap.Nodes)
+			}
+		}
+	})
+}
