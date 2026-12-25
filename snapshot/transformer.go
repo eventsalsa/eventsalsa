@@ -30,24 +30,42 @@ type gzipTransformer struct {
 	maxDecompress int64
 }
 
+func validateGzipLevel(level int) error {
+	if level < gzip.HuffmanOnly || level > gzip.BestCompression {
+		return fmt.Errorf(
+			"gzip compression level must be between %d and %d (got %d)",
+			gzip.HuffmanOnly,
+			gzip.BestCompression,
+			level,
+		)
+	}
+	return nil
+}
+
 // Gzip returns a PayloadTransformer that compresses payloads using gzip.
-// An optional compression level can be provided (defaulting to gzip.DefaultCompression).
+// At most one compression level can be provided (defaulting to gzip.DefaultCompression).
+// It returns an error if more than one level is passed or if the level is outside
+// [gzip.HuffmanOnly, gzip.BestCompression].
 // Decompression is capped at 64 MiB by default to guard against decompression bombs;
 // use GzipWithMaxBytes to customize the limit.
-func Gzip(level ...int) PayloadTransformer {
+func Gzip(level ...int) (PayloadTransformer, error) {
+	if len(level) > 1 {
+		return nil, fmt.Errorf("gzip accepts at most 1 compression level (got %d)", len(level))
+	}
 	lvl := gzip.DefaultCompression
-	if len(level) > 0 {
+	if len(level) == 1 {
 		lvl = level[0]
 	}
-	return &gzipTransformer{
-		level:         lvl,
-		maxDecompress: defaultMaxGzipDecompressedBytes,
-	}
+	return GzipWithMaxBytes(lvl, defaultMaxGzipDecompressedBytes)
 }
 
 // GzipWithMaxBytes returns a gzip PayloadTransformer with an explicit positive cap
-// on decompressed payload size. It returns an error if maxBytes is <= 0.
+// on decompressed payload size. It returns an error if level is outside
+// [gzip.HuffmanOnly, gzip.BestCompression] or if maxBytes is <= 0.
 func GzipWithMaxBytes(level int, maxBytes int64) (PayloadTransformer, error) {
+	if err := validateGzipLevel(level); err != nil {
+		return nil, err
+	}
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("gzip max decompressed bytes must be > 0 (got %d)", maxBytes)
 	}

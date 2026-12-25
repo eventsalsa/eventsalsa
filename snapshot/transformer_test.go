@@ -23,7 +23,10 @@ func TestGzipTransformer(t *testing.T) {
 	meta := snapshot.PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1}
 
 	t.Run("default compression roundtrip", func(t *testing.T) {
-		gt := snapshot.Gzip()
+		gt, err := snapshot.Gzip()
+		if err != nil {
+			t.Fatalf("Gzip failed: %v", err)
+		}
 		original := []byte(strings.Repeat("payload data to be compressed with gzip ", 50))
 
 		compressed, err := gt.Transform(ctx, nil, meta, original)
@@ -50,8 +53,14 @@ func TestGzipTransformer(t *testing.T) {
 	})
 
 	t.Run("custom compression level", func(t *testing.T) {
-		gtBestSpeed := snapshot.Gzip(gzip.BestSpeed)
-		gtBestCompression := snapshot.Gzip(gzip.BestCompression)
+		gtBestSpeed, err := snapshot.Gzip(gzip.BestSpeed)
+		if err != nil {
+			t.Fatalf("Gzip(BestSpeed) failed: %v", err)
+		}
+		gtBestCompression, err := snapshot.Gzip(gzip.BestCompression)
+		if err != nil {
+			t.Fatalf("Gzip(BestCompression) failed: %v", err)
+		}
 		original := []byte(strings.Repeat("test repetitively compressible text data ", 100))
 
 		speedCompressed, err := gtBestSpeed.Transform(ctx, nil, meta, original)
@@ -81,24 +90,117 @@ func TestGzipTransformer(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid compression level returns error on transform", func(t *testing.T) {
-		gt := snapshot.Gzip(9999)
-		_, err := gt.Transform(ctx, nil, meta, []byte("data"))
-		if err == nil || !strings.Contains(err.Error(), "gzip new writer failed") {
-			t.Errorf("expected gzip new writer error, got: %v", err)
+	t.Run("valid compression levels", func(t *testing.T) {
+		original := []byte(strings.Repeat("valid gzip level roundtrip payload ", 20))
+		for _, tc := range []struct {
+			name  string
+			level int
+		}{
+			{name: "HuffmanOnly", level: gzip.HuffmanOnly},
+			{name: "NoCompression", level: gzip.NoCompression},
+			{name: "DefaultCompression", level: gzip.DefaultCompression},
+			{name: "BestSpeed", level: gzip.BestSpeed},
+			{name: "BestCompression", level: gzip.BestCompression},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gt, err := snapshot.Gzip(tc.level)
+				if err != nil {
+					t.Fatalf("Gzip(%d) failed: %v", tc.level, err)
+				}
+				compressed, err := gt.Transform(ctx, nil, meta, original)
+				if err != nil {
+					t.Fatalf("Transform failed: %v", err)
+				}
+				restored, err := gt.Restore(ctx, nil, meta, compressed)
+				if err != nil {
+					t.Fatalf("Restore failed: %v", err)
+				}
+				if !bytes.Equal(restored, original) {
+					t.Errorf("restored payload mismatch for level %s (%d)", tc.name, tc.level)
+				}
+			})
+		}
+	})
+
+	t.Run("multiple compression levels returns error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			levels []int
+			want   string
+		}{
+			{name: "two levels", levels: []int{gzip.BestSpeed, gzip.BestCompression}, want: "got 2"},
+			{name: "three levels", levels: []int{gzip.NoCompression, gzip.DefaultCompression, gzip.BestCompression}, want: "got 3"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gt, err := snapshot.Gzip(tc.levels...)
+				if err == nil || !strings.Contains(err.Error(), "at most 1 compression level") || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("expected error mentioning at most 1 compression level and %q, got: %v", tc.want, err)
+				}
+				if gt != nil {
+					t.Errorf("expected nil transformer on error, got: %#v", gt)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid compression level returns error upfront", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			level int
+		}{
+			{name: "below HuffmanOnly", level: gzip.HuffmanOnly - 1},
+			{name: "above BestCompression", level: gzip.BestCompression + 1},
+			{name: "far out of range", level: 9999},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gt, err := snapshot.Gzip(tc.level)
+				if err == nil || !strings.Contains(err.Error(), "gzip compression level must be between") {
+					t.Fatalf("expected invalid compression level error for %d, got: %v", tc.level, err)
+				}
+				if gt != nil {
+					t.Errorf("expected nil transformer on error, got: %#v", gt)
+				}
+			})
+		}
+	})
+
+	t.Run("GzipWithMaxBytes invalid compression level returns error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			level int
+		}{
+			{name: "below HuffmanOnly", level: gzip.HuffmanOnly - 1},
+			{name: "above BestCompression", level: gzip.BestCompression + 1},
+			{name: "far out of range", level: 9999},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gt, err := snapshot.GzipWithMaxBytes(tc.level, 1024)
+				if err == nil || !strings.Contains(err.Error(), "gzip compression level must be between") {
+					t.Fatalf("expected invalid compression level error for %d, got: %v", tc.level, err)
+				}
+				if gt != nil {
+					t.Errorf("expected nil transformer on error, got: %#v", gt)
+				}
+			})
 		}
 	})
 
 	t.Run("restore non-gzip payload returns error", func(t *testing.T) {
-		gt := snapshot.Gzip()
-		_, err := gt.Restore(ctx, nil, meta, []byte("this is not gzipped"))
+		gt, err := snapshot.Gzip()
+		if err != nil {
+			t.Fatalf("Gzip failed: %v", err)
+		}
+		_, err = gt.Restore(ctx, nil, meta, []byte("this is not gzipped"))
 		if err == nil || !strings.Contains(err.Error(), "gzip new reader failed") {
 			t.Errorf("expected gzip new reader error, got: %v", err)
 		}
 	})
 
 	t.Run("restore truncated gzip payload returns error", func(t *testing.T) {
-		gt := snapshot.Gzip()
+		gt, err := snapshot.Gzip()
+		if err != nil {
+			t.Fatalf("Gzip failed: %v", err)
+		}
 		compressed, err := gt.Transform(ctx, nil, meta, []byte(strings.Repeat("hello world", 20)))
 		if err != nil {
 			t.Fatalf("Transform failed: %v", err)
@@ -324,7 +426,7 @@ func TestRepository_Transformers_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	cfg := defaultTestConfig()
-	cfg.Transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+	cfg.Transformers = []snapshot.PayloadTransformer{mustGzip(t)}
 
 	var storedSnapshot snapshot.Snapshot
 	snapStore := &mockSnapshotStore{
@@ -469,7 +571,7 @@ func TestRepository_Transformers_Ordering(t *testing.T) {
 func TestRepository_Transformers_WithUpcasters(t *testing.T) {
 	ctx := context.Background()
 
-	gt := snapshot.Gzip()
+	gt := mustGzip(t)
 
 	s1Plaintext := []byte(`{"id":"u-upcast","name":"OldName"}`)
 	s1Compressed, err := gt.Transform(ctx, nil, snapshot.PayloadMeta{}, s1Plaintext)
@@ -505,7 +607,7 @@ func TestRepository_Transformers_WithUpcasters(t *testing.T) {
 	var upcasterReceivedPayload []byte
 	cfg := defaultTestConfig()
 	cfg.SchemaVersion = 2
-	cfg.Transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+	cfg.Transformers = []snapshot.PayloadTransformer{mustGzip(t)}
 	cfg.Upcasters = map[int]snapshot.Upcaster{
 		1: func(_ int, payload []byte) ([]byte, error) {
 			upcasterReceivedPayload = payload
@@ -798,7 +900,7 @@ func TestRepository_Transformers_ErrorHandling(t *testing.T) {
 		}
 
 		cfg := defaultTestConfig()
-		cfg.Transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+		cfg.Transformers = []snapshot.PayloadTransformer{mustGzip(t)}
 		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, err error) {
 			rejectedReason = reason
 			rejectedErr = err
@@ -843,7 +945,7 @@ func TestRepository_Transformers_ErrorHandling(t *testing.T) {
 		reader := &mockStreamReader{}
 		cfg := defaultTestConfig()
 		cfg.FailOnCorruptSnapshot = true
-		cfg.Transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+		cfg.Transformers = []snapshot.PayloadTransformer{mustGzip(t)}
 
 		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
 		if err != nil {

@@ -835,7 +835,7 @@ Wire that `EventCodec[any]` into `cqrspostgres.NewEventRepository` (or `cqrspost
 
 :::tip[Snapshots with encrypted aggregates]
 `eventsalsa.dev/snapshot` passes `(ctx, tx, meta)` to both `Codec[T]` and `PayloadTransformer`:
-- **Single-subject streams:** Chain `[snapshot.Gzip(), EnvelopeEncrypt]` via `snapshot.FuncTransformer` (always compress plaintext *before* encrypting, binding `PayloadMeta` as AAD).
+- **Single-subject streams:** Chain `[gzipTransformer, EnvelopeEncrypt]` (with `gzipTransformer, err := snapshot.Gzip()` and `snapshot.FuncTransformer`; always compress plaintext *before* encrypting, binding `PayloadMeta` as AAD).
 - **Mixed or multi-subject streams (`by: <field>` or both `erasable` and `rotatable` fields):** Leave `Transformers` unencrypted and serialize via a `snapshot.Codec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
 :::
 

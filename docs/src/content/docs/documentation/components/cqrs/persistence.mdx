@@ -309,6 +309,10 @@ policy, err := snapshot.EveryNEvents(50)
 if err != nil {
 	return err
 }
+gzipTransformer, err := snapshot.Gzip()
+if err != nil {
+	return err
+}
 orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
 	Decider: persistence.Decider[domain.Order, any]{
 		Initial: domain.InitialOrder,
@@ -327,7 +331,7 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 		SchemaVersion: 1,
 		Policy:        policy,
 		Version:       func(o domain.Order) int64 { return o.Version },
-		Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
+		Transformers:  []snapshot.PayloadTransformer{gzipTransformer},
 	},
 })
 ```

@@ -28,6 +28,10 @@ func NewOrderAdapter(
 	if err != nil {
 		return persistence.Adapter[domain.Order, any]{}, err
 	}
+	gzipTransformer, err := snapshot.Gzip()
+	if err != nil {
+		return persistence.Adapter[domain.Order, any]{}, err
+	}
 
 	return postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
 		Decider: persistence.Decider[domain.Order, any]{
@@ -47,7 +51,7 @@ func NewOrderAdapter(
 			SchemaVersion: defaultSchemaVersion,
 			Policy:        policy,
 			Version:       func(o domain.Order) int64 { return o.Version },
-			Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
+			Transformers:  []snapshot.PayloadTransformer{gzipTransformer},
 		},
 	})
 }

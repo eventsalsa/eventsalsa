@@ -195,7 +195,7 @@ func TestNewRepository_Validation(t *testing.T) {
 			reader: reader,
 			store:  snapStore,
 			cfgMod: func(c *snapshot.RepositoryConfig[*userState]) {
-				c.Transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+				c.Transformers = []snapshot.PayloadTransformer{mustGzip(t)}
 			},
 			wantErr: false,
 		},
@@ -1765,7 +1765,7 @@ func TestRepository_ResolveSnapshot_ErrorHardening(t *testing.T) {
 func TestNewRepository_ClonesUpcastersAndTransformers(t *testing.T) {
 	ctx := context.Background()
 	rawV1 := []byte(`{"id":"u-clone","name":"Alice"}`)
-	gz := snapshot.Gzip()
+	gz := mustGzip(t)
 	metaV1 := snapshot.PayloadMeta{
 		StreamType:    "User",
 		StreamID:      "u-clone",

@@ -290,15 +290,15 @@ type PayloadTransformer interface {
 
 Built-in and custom helpers include:
 
-- **`snapshot.Gzip(level...)`**: Compresses/decompresses snapshot bytes with `compress/gzip` (defaults to `gzip.DefaultCompression`), ignoring `(ctx, tx, meta)`.
+- **`snapshot.Gzip(level...)`**: Returns `(PayloadTransformer, error)` to compress/decompress snapshot bytes with `compress/gzip` (accepts at most one level, defaults to `gzip.DefaultCompression`, and validates levels within `[gzip.HuffmanOnly, gzip.BestCompression]` up front), ignoring `(ctx, tx, meta)`.
 - **`snapshot.FuncTransformer(transform, restore)`**: Full `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte)` adapter—ideal for wrapping [`eventsalsa.dev/encryption`](../encryption/) around serialized payloads on `tx` while binding `meta` (including `snap.SchemaVersion` on `Restore`) into AEAD AAD.
 - **`snapshot.PureTransformer(transform, restore)`**: Lightweight wrapper for pure `func(payload []byte) ([]byte, error)` wire transforms.
 
 :::tip
 **Protecting PII inside snapshots**
 
-- **Single-subject streams:** Chain `[snapshot.Gzip(), EnvelopeEncrypt]` (`snapshot.FuncTransformer`) so plaintext is compressed *before* encrypting and the transformer resolves the subject DEK on `tx` using `meta.StreamID`.
-- **Mixed, cross-subject (`by: <field>`), or erasable+rotatable streams:** Keep `Transformers` free of a single subject DEK (`snapshot.Gzip()` only) and implement a `snapshot.FuncCodec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
+- **Single-subject streams:** Chain `[gzipTransformer, EnvelopeEncrypt]` (with `gzipTransformer, err := snapshot.Gzip()` and `snapshot.FuncTransformer`) so plaintext is compressed *before* encrypting and the transformer resolves the subject DEK on `tx` using `meta.StreamID`.
+- **Mixed, cross-subject (`by: <field>`), or erasable+rotatable streams:** Keep `Transformers` free of a single subject DEK (for example, `gzipTransformer` from `snapshot.Gzip()` only) and implement a `snapshot.FuncCodec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
 :::
 
 ## Schema evolution and rolling deploys

@@ -6,7 +6,7 @@ Each layer has a clear owner:
 
 - [`config/`](./config/): Top-level runtime configuration (`Config`, `SnapshotConfig`, `RetryConfig`), environment loading (`LoadEnv` / `FromEnv`), and `Validate`.
 - [`bootstrap/`](./bootstrap/): Dedicated composition root (`Open`, `Close`, `NewCommandBus`, `RegisterOrderCommands`, `NewQueryBus`) wiring pools, stores, `postgres.IsConcurrencyConflict` retries, `domain.IsRejection` + `acl.ErrEmptyCommand` classification, and ACL command translators.
-- [`internal/infra/persistence/order_snapshot_adapter.go`](./internal/infra/persistence/order_snapshot_adapter.go): Functional-option builder (`NewOrderSnapshotAdapter`) pairing `OrderDecider`, `eventmap-gen` codecs, `OrderOverviewProjection`, and [`postgres.NewSnapshotAdapter`](../../../persistence/postgres/) (`snapshotpostgres.NewStore`, `snapshot.JSON[domain.Order]()`, `snapshot.EveryNEvents(3)`, `snapshot.Gzip()`, state-version parity verification).
+- [`internal/infra/persistence/order_snapshot_adapter.go`](./internal/infra/persistence/order_snapshot_adapter.go): Functional-option builder (`NewOrderSnapshotAdapter`) pairing `OrderDecider`, `eventmap-gen` codecs, `OrderOverviewProjection`, and [`postgres.NewSnapshotAdapter`](../../../persistence/postgres/) (`snapshotpostgres.NewStore`, `snapshot.JSON[domain.Order]()`, `snapshot.EveryNEvents(3)`, `snapshot.Gzip`, state-version parity verification).
 
 ## Package Layout
 

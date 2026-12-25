@@ -11,7 +11,11 @@ func TestGzipTransformer_RestoreRejectsNonPositiveCap(t *testing.T) {
 	ctx := context.Background()
 	meta := PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1}
 
-	validCompressed, err := Gzip().Transform(ctx, nil, meta, []byte("small payload"))
+	gtValid, err := Gzip()
+	if err != nil {
+		t.Fatalf("Gzip failed: %v", err)
+	}
+	validCompressed, err := gtValid.Transform(ctx, nil, meta, []byte("small payload"))
 	if err != nil {
 		t.Fatalf("Transform failed: %v", err)
 	}
@@ -35,5 +39,19 @@ func TestGzipTransformer_RestoreRejectsNonPositiveCap(t *testing.T) {
 				t.Fatalf("expected error containing 'must be > 0', got: %v", err)
 			}
 		})
+	}
+}
+
+func TestGzipTransformer_TransformRejectsInvalidLevel(t *testing.T) {
+	ctx := context.Background()
+	meta := PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 1, SchemaVersion: 1}
+
+	gt := &gzipTransformer{
+		level:         9999,
+		maxDecompress: defaultMaxGzipDecompressedBytes,
+	}
+	_, err := gt.Transform(ctx, nil, meta, []byte("data"))
+	if err == nil || !strings.Contains(err.Error(), "gzip new writer failed") {
+		t.Fatalf("expected gzip new writer error, got: %v", err)
 	}
 }
