@@ -842,7 +842,7 @@ func WriteDiffFile(path string, d *ChoreographyDiff) error {
 	return os.WriteFile(clean, raw, 0o600)
 }
 
-// ReadDiffFile loads a ChoreographyDiff JSON file from path.
+// ReadDiffFile decodes and validates a ChoreographyDiff JSON file from path.
 func ReadDiffFile(path string) (*ChoreographyDiff, error) {
 	// #nosec G304 -- caller-supplied diff artifact path
 	//nolint:gosec // G304: caller-supplied diff artifact path
@@ -853,6 +853,9 @@ func ReadDiffFile(path string) (*ChoreographyDiff, error) {
 	var d ChoreographyDiff
 	if unmErr := json.Unmarshal(raw, &d); unmErr != nil {
 		return nil, fmt.Errorf("decode diff %s: %w", path, unmErr)
+	}
+	if valErr := validateDiff(&d); valErr != nil {
+		return nil, fmt.Errorf("invalid diff %s: %w", path, valErr)
 	}
 	return &d, nil
 }
