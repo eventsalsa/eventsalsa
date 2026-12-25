@@ -30,9 +30,10 @@ type UntypedFunc func(ctx context.Context, cmd any) error
 // Middleware wraps command execution with cross-cutting concerns.
 type Middleware func(next UntypedFunc) UntypedFunc
 
-// Chain composes non-nil middlewares in outermost-first execution order.
-func Chain(mws ...Middleware) Middleware {
-	return cqrsutil.Chain(mws...)
+// Chain composes middlewares in outermost-first execution order, returning
+// cqrs.ErrNilMiddleware if any entry is nil.
+func Chain(mws ...Middleware) (Middleware, error) {
+	return cqrsutil.Chain(cqrs.ErrNilMiddleware, mws...)
 }
 
 type wrappedHandler[C any] interface {
@@ -65,7 +66,10 @@ func Wrap[C any](h Handler[C], mws ...Middleware) (Handler[C], error) {
 		return nil, cqrs.ErrNilHandler
 	}
 	inner := unwrapHandler(h)
-	chain := Chain(mws...)
+	chain, err := Chain(mws...)
+	if err != nil {
+		return nil, err
+	}
 	wrapped := chain(func(ctx context.Context, raw any) error {
 		cmd, ok := raw.(C)
 		if !ok {
@@ -80,83 +84,83 @@ func Wrap[C any](h Handler[C], mws ...Middleware) (Handler[C], error) {
 	}, nil
 }
 
-type dispatchPolicy uint8
-
-const (
-	policyPassthrough dispatchPolicy = iota
-	policyStrictOpaque
-)
-
 type busConfig struct {
-	classifier  func(error) error
-	onRejected  func(ctx context.Context, cmd any, err error)
-	onError     func(ctx context.Context, cmd any, err error)
-	middlewares []Middleware
-	policy      dispatchPolicy
-	strictInit  bool
+	classifier   func(error) error
+	onRejected   func(ctx context.Context, cmd any, err error)
+	onError      func(ctx context.Context, cmd any, err error)
+	middlewares  []Middleware
+	strictOpaque bool
 }
 
 // BusOption configures a Bus.
-type BusOption func(*busConfig)
+type BusOption func(*busConfig) error
 
 // WithMiddleware attaches middlewares applied to every command dispatched through the bus,
-// executing outermost-first around per-command middlewares.
+// executing outermost-first around per-command middlewares. Any nil entry returns
+// cqrs.ErrNilMiddleware.
 func WithMiddleware(mws ...Middleware) BusOption {
-	return func(c *busConfig) {
+	return func(c *busConfig) error {
+		for i, mw := range mws {
+			if mw == nil {
+				return fmt.Errorf("%w: index %d", cqrs.ErrNilMiddleware, i)
+			}
+		}
 		c.middlewares = append(c.middlewares, mws...)
+		return nil
 	}
 }
 
 // WithErrorClassifier maps non-nil errors returned by handlers and middlewares across all
 // dispatch policies (for example wrapping domain sentinels with Reject so IsRejected and
 // WithOnRejected recognize them consistently). Returning nil preserves the original error.
+// A nil callback returns ErrNilErrorClassifier.
 func WithErrorClassifier(fn func(error) error) BusOption {
-	return func(c *busConfig) {
+	return func(c *busConfig) error {
+		if fn == nil {
+			return ErrNilErrorClassifier
+		}
 		c.classifier = fn
+		return nil
 	}
 }
 
 // WithOnRejected registers an observer invoked whenever a command fails with a rejected
 // error (IsRejected returns true after optional WithErrorClassifier mapping) under the
-// default passthrough dispatch policy.
+// default passthrough dispatch policy. A nil callback returns ErrNilOnRejected.
 func WithOnRejected(fn func(ctx context.Context, cmd any, err error)) BusOption {
-	return func(c *busConfig) {
+	return func(c *busConfig) error {
+		if fn == nil {
+			return ErrNilOnRejected
+		}
 		c.onRejected = fn
+		return nil
 	}
 }
 
 // WithStrictOpaqueDispatch masks all post-lookup handler and middleware errors cleanly,
 // forwarding non-nil failures (after optional WithErrorClassifier mapping) to onError and
-// returning nil to Dispatch callers. NewBus rejects a nil onError callback with ErrNilErrorSink.
+// returning nil to Dispatch callers. A nil onError callback returns ErrNilErrorSink.
 func WithStrictOpaqueDispatch(onError func(ctx context.Context, cmd any, err error)) BusOption {
-	return func(c *busConfig) {
-		c.policy = policyStrictOpaque
+	return func(c *busConfig) error {
+		if onError == nil {
+			return ErrNilErrorSink
+		}
+		c.strictOpaque = true
 		c.onError = onError
-		c.strictInit = true
-	}
-}
-
-// WithPassthroughErrors configures Dispatch to return handler and middleware errors after
-// optional WithErrorClassifier mapping and WithOnRejected observation.
-//
-// Deprecated: Passthrough is now the default behavior of NewBus.
-func WithPassthroughErrors() BusOption {
-	return func(c *busConfig) {
-		c.policy = policyPassthrough
-		c.strictInit = false
+		return nil
 	}
 }
 
 // Bus dispatches concrete commands to typed handlers wrapped in shared middlewares
 // with deterministic boundary error semantics.
 type Bus struct {
-	handlers   map[reflect.Type]UntypedFunc
-	chain      Middleware
-	classifier func(error) error
-	onRejected func(ctx context.Context, cmd any, err error)
-	onError    func(ctx context.Context, cmd any, err error)
-	mu         sync.RWMutex
-	policy     dispatchPolicy
+	handlers     map[reflect.Type]UntypedFunc
+	chain        Middleware
+	classifier   func(error) error
+	onRejected   func(ctx context.Context, cmd any, err error)
+	onError      func(ctx context.Context, cmd any, err error)
+	mu           sync.RWMutex
+	strictOpaque bool
 }
 
 // NewBus constructs a Bus configured with opts.
@@ -166,25 +170,27 @@ type Bus struct {
 // observer, and the resulting error is returned to the caller. Use WithStrictOpaqueDispatch
 // to mask all post-lookup errors at the bus boundary.
 func NewBus(opts ...BusOption) (*Bus, error) {
-	cfg := busConfig{
-		policy: policyPassthrough,
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	var cfg busConfig
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("%w: index %d", cqrs.ErrNilOption, i)
+		}
+		if err := opt(&cfg); err != nil {
+			return nil, err
 		}
 	}
-	if cfg.policy == policyStrictOpaque && cfg.strictInit && cfg.onError == nil {
-		return nil, ErrNilErrorSink
+	chain, err := Chain(cfg.middlewares...)
+	if err != nil {
+		return nil, err
 	}
 
 	return &Bus{
-		handlers:   make(map[reflect.Type]UntypedFunc),
-		chain:      Chain(cfg.middlewares...),
-		classifier: cfg.classifier,
-		onRejected: cfg.onRejected,
-		onError:    cfg.onError,
-		policy:     cfg.policy,
+		handlers:     make(map[reflect.Type]UntypedFunc),
+		chain:        chain,
+		classifier:   cfg.classifier,
+		onRejected:   cfg.onRejected,
+		onError:      cfg.onError,
+		strictOpaque: cfg.strictOpaque,
 	}, nil
 }
 
@@ -247,7 +253,10 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 	}
 
 	inner := unwrapHandler(h)
-	routeChain := Chain(mws...)
+	routeChain, err := Chain(mws...)
+	if err != nil {
+		return err
+	}
 	entry := bus.chain(routeChain(func(ctx context.Context, raw any) error {
 		cmd, ok := raw.(C)
 		if !ok {
@@ -320,19 +329,14 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 	if !sameError(err, st.classified) {
 		classified = b.classifyError(err)
 	}
-	switch b.policy {
-	case policyPassthrough:
-		b.notifyRejected(ctx, cmd, classified)
-		return classified
-	case policyStrictOpaque:
+	if b.strictOpaque {
 		if b.onError != nil {
 			b.onError(ctx, cmd, classified)
 		}
 		return nil
-	default:
-		b.notifyRejected(ctx, cmd, classified)
-		return classified
 	}
+	b.notifyRejected(ctx, cmd, classified)
+	return classified
 }
 
 func (b *Bus) classifyError(err error) error {

@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,16 +33,14 @@ func TestInTxAndInReadTx_OptionsGuardsAndPanicRecovery(t *testing.T) {
 		t.Fatalf("InReadTx(typed-nil db) err = %v, want ErrNilDB", err)
 	}
 
-	// InReadTx forwards IsoLevel/DeferrableMode, forces pgx.ReadOnly even if ReadWrite was supplied,
-	// passes the opened pgx.Tx explicitly to the callback, and ignores nil TxOptions cleanly.
+	// InReadTx forwards IsoLevel/DeferrableMode, enforces pgx.ReadOnly, and passes the opened pgx.Tx explicitly.
 	err := postgres.InReadTx(context.Background(), db, func(_ context.Context, tx pgx.Tx) error {
 		if tx == nil {
 			t.Fatal("expected non-nil tx inside InReadTx callback")
 		}
 		return nil
-	}, nil, postgres.WithTxOptions(pgx.TxOptions{
+	}, postgres.WithTxOptions(pgx.TxOptions{
 		IsoLevel:       pgx.RepeatableRead,
-		AccessMode:     pgx.ReadWrite,
 		DeferrableMode: pgx.Deferrable,
 	}))
 	if err != nil {
@@ -53,6 +52,75 @@ func TestInTxAndInReadTx_OptionsGuardsAndPanicRecovery(t *testing.T) {
 		tx0.txOpts.DeferrableMode != pgx.Deferrable ||
 		!tx0.committed {
 		t.Fatalf("unexpected InReadTx opts/state: %+v", tx0)
+	}
+
+	// Explicit matching AccessMode values succeed.
+	if err := postgres.InReadTx(context.Background(), db, func(context.Context, pgx.Tx) error { return nil },
+		postgres.WithTxOptions(pgx.TxOptions{AccessMode: pgx.ReadOnly})); err != nil {
+		t.Fatalf("InReadTx(ReadOnly): %v", err)
+	}
+	if err := postgres.InTx(context.Background(), db, func(context.Context, pgx.Tx) error { return nil },
+		postgres.WithTxOptions(pgx.TxOptions{AccessMode: pgx.ReadWrite})); err != nil {
+		t.Fatalf("InTx(ReadWrite): %v", err)
+	}
+
+	// Strict option validation rejects nil options, non-positive timeouts, and conflicting AccessMode before BeginTx.
+	invalidDB := &spyDB{}
+	if err := postgres.InTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+		postgres.WithRollbackTimeout(time.Second), nil); !errors.Is(err, postgres.ErrNilTxOption) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("InTx(nil opt) err = %v, want ErrNilTxOption with index 1", err)
+	}
+	if err := postgres.InReadTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil }, nil); !errors.Is(err, postgres.ErrNilTxOption) || !strings.Contains(err.Error(), "index 0") {
+		t.Fatalf("InReadTx(nil opt) err = %v, want ErrNilTxOption with index 0", err)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{
+			name: "InReadTx rejects ReadWrite",
+			err: postgres.InReadTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithTxOptions(pgx.TxOptions{AccessMode: pgx.ReadWrite})),
+			want: postgres.ErrConflictingAccessMode,
+		},
+		{
+			name: "InReadTx rejects invalid AccessMode",
+			err: postgres.InReadTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithTxOptions(pgx.TxOptions{AccessMode: "invalid"})),
+			want: postgres.ErrConflictingAccessMode,
+		},
+		{
+			name: "InTx rejects ReadOnly",
+			err: postgres.InTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithTxOptions(pgx.TxOptions{AccessMode: pgx.ReadOnly})),
+			want: postgres.ErrConflictingAccessMode,
+		},
+		{
+			name: "InTx rejects invalid AccessMode",
+			err: postgres.InTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithTxOptions(pgx.TxOptions{AccessMode: "invalid"})),
+			want: postgres.ErrConflictingAccessMode,
+		},
+		{
+			name: "WithRollbackTimeout zero",
+			err: postgres.InTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithRollbackTimeout(0)),
+			want: postgres.ErrInvalidRollbackTimeout,
+		},
+		{
+			name: "WithRollbackTimeout negative",
+			err: postgres.InTx(context.Background(), invalidDB, func(context.Context, pgx.Tx) error { return nil },
+				postgres.WithRollbackTimeout(-time.Second)),
+			want: postgres.ErrInvalidRollbackTimeout,
+		},
+	} {
+		if !errors.Is(tc.err, tc.want) {
+			t.Fatalf("%s: err = %v, want %v", tc.name, tc.err, tc.want)
+		}
+	}
+	if invalidDB.txCount() != 0 {
+		t.Fatalf("expected BeginTx not to be called on invalid options, got %d txs", invalidDB.txCount())
 	}
 
 	// Panic recovery rolls back both InTx and InReadTx cleanly and re-panics original value.
@@ -79,38 +147,42 @@ func TestInTxAndInReadTx_OptionsGuardsAndPanicRecovery(t *testing.T) {
 func TestTxLifecycle_RollbackDeadlinesErrorsAndBeginGuards(t *testing.T) {
 	t.Parallel()
 
-	// Custom positive RollbackTimeout vs zero/negative falling back to 5s.
+	// Custom positive RollbackTimeout sets the detached rollback deadline.
 	db := &spyDB{}
-	for _, tc := range []struct {
-		name        string
-		timeout     time.Duration
-		wantMinWait time.Duration
-	}{
-		{name: "custom 2s", timeout: 2 * time.Second, wantMinWait: time.Second},
-		{name: "zero falls back to 5s", timeout: 0, wantMinWait: 3 * time.Second},
-		{name: "negative falls back to 5s", timeout: -time.Second, wantMinWait: 3 * time.Second},
-	} {
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
 
-		primaryErr := command.Reject(errors.New("domain rejection"))
-		start := time.Now()
-		err := postgres.InTx(canceledCtx, db, func(context.Context, pgx.Tx) error {
-			return primaryErr
-		}, postgres.WithRollbackTimeout(tc.timeout), postgres.WithTxOptions(pgx.TxOptions{IsoLevel: pgx.Serializable}))
-		if !errors.Is(err, primaryErr) || !command.IsRejected(err) {
-			t.Fatalf("%s: expected primary rejection error, got %v", tc.name, err)
-		}
-		lastTx := db.txs[db.txCount()-1]
-		if lastTx.txOpts.IsoLevel != pgx.Serializable {
-			t.Fatalf("%s: IsoLevel = %q, want serializable", tc.name, lastTx.txOpts.IsoLevel)
-		}
-		if lastTx.rollbackCtxErr != nil {
-			t.Fatalf("%s: rollback ctx unexpectedly canceled: %v", tc.name, lastTx.rollbackCtxErr)
-		}
-		if !lastTx.hasRollbackDeadline || lastTx.rollbackDeadline.Sub(start) < tc.wantMinWait {
-			t.Fatalf("%s: rollback deadline=%v has=%v start=%v, want >= %v", tc.name, lastTx.rollbackDeadline, lastTx.hasRollbackDeadline, start, tc.wantMinWait)
-		}
+	primaryErr := command.Reject(errors.New("domain rejection"))
+	start := time.Now()
+	err := postgres.InTx(canceledCtx, db, func(context.Context, pgx.Tx) error {
+		return primaryErr
+	}, postgres.WithRollbackTimeout(2*time.Second), postgres.WithTxOptions(pgx.TxOptions{IsoLevel: pgx.Serializable}))
+	if !errors.Is(err, primaryErr) || !command.IsRejected(err) {
+		t.Fatalf("custom 2s: expected primary rejection error, got %v", err)
+	}
+	lastTx := db.txs[db.txCount()-1]
+	if lastTx.txOpts.IsoLevel != pgx.Serializable {
+		t.Fatalf("custom 2s: IsoLevel = %q, want serializable", lastTx.txOpts.IsoLevel)
+	}
+	if lastTx.rollbackCtxErr != nil {
+		t.Fatalf("custom 2s: rollback ctx unexpectedly canceled: %v", lastTx.rollbackCtxErr)
+	}
+	if !lastTx.hasRollbackDeadline || lastTx.rollbackDeadline.Sub(start) < time.Second {
+		t.Fatalf("custom 2s: rollback deadline=%v has=%v start=%v, want >= 1s", lastTx.rollbackDeadline, lastTx.hasRollbackDeadline, start)
+	}
+
+	// Default RollbackTimeout uses 5s when WithRollbackTimeout is omitted.
+	defaultCtx, cancelDefault := context.WithCancel(context.Background())
+	cancelDefault()
+	startDefault := time.Now()
+	if err := postgres.InTx(defaultCtx, db, func(context.Context, pgx.Tx) error {
+		return primaryErr
+	}); !errors.Is(err, primaryErr) {
+		t.Fatalf("default timeout: expected primary error, got %v", err)
+	}
+	defaultTx := db.txs[db.txCount()-1]
+	if defaultTx.rollbackCtxErr != nil || !defaultTx.hasRollbackDeadline || defaultTx.rollbackDeadline.Sub(startDefault) < 3*time.Second {
+		t.Fatalf("default timeout: deadline=%v has=%v ctxErr=%v, want >= 3s", defaultTx.rollbackDeadline, defaultTx.hasRollbackDeadline, defaultTx.rollbackCtxErr)
 	}
 
 	// Commit failure rolls back tx; ErrTxClosed on rollback is suppressed; non-closed rollback err is joined.

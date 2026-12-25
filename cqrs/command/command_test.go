@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,6 @@ func TestWrapAndNilGuards(t *testing.T) {
 			return nil
 		}),
 		mw("outer"),
-		nil,
 		mw("inner"),
 	)
 	if err != nil {
@@ -73,6 +73,32 @@ func TestWrapAndNilGuards(t *testing.T) {
 	want := []string{"outer:before", "inner:before", "handler:c1", "inner:after", "outer:after"}
 	if !slices.Equal(order, want) {
 		t.Fatalf("got order %v, want %v", order, want)
+	}
+
+	// Nil middlewares rejected by Chain, Wrap, WithMiddleware, and Register.
+	if _, err := command.Chain(mw("outer"), nil); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("Chain(outer, nil) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	if _, err := command.Wrap(
+		command.Func[testCreateCmd](func(context.Context, testCreateCmd) error { return nil }),
+		mw("outer"),
+		nil,
+	); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("Wrap(nil middleware) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	if _, err := command.NewBus(command.WithMiddleware(mw("outer"), nil)); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("NewBus(WithMiddleware(nil)) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	strictBus, err := command.NewBus()
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	if err := command.Register(
+		strictBus,
+		command.Func[testCreateCmd](func(context.Context, testCreateCmd) error { return nil }),
+		nil,
+	); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 0") {
+		t.Fatalf("Register(nil middleware) got %v, want ErrNilMiddleware with index 0", err)
 	}
 
 	// Middleware altering cmd to an incompatible type fails type assertion cleanly.
@@ -105,7 +131,17 @@ func TestBus_RegistrationAndPreDispatchFailures(t *testing.T) {
 		t.Fatalf("nilBus.Dispatch got %v, want ErrNilBus", err)
 	}
 
-	bus, err := command.NewBus(nil)
+	if _, err := command.NewBus(nil); !errors.Is(err, cqrs.ErrNilOption) || !strings.Contains(err.Error(), "index 0") {
+		t.Fatalf("NewBus(nil) got %v, want ErrNilOption with index 0", err)
+	}
+	if _, err := command.NewBus(command.WithErrorClassifier(nil)); !errors.Is(err, command.ErrNilErrorClassifier) {
+		t.Fatalf("WithErrorClassifier(nil) got %v, want ErrNilErrorClassifier", err)
+	}
+	if _, err := command.NewBus(command.WithOnRejected(nil)); !errors.Is(err, command.ErrNilOnRejected) {
+		t.Fatalf("WithOnRejected(nil) got %v, want ErrNilOnRejected", err)
+	}
+
+	bus, err := command.NewBus()
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}
@@ -313,46 +349,6 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		}
 		if rejectedCalls != 0 {
 			t.Fatalf("strict opaque must not invoke onRejected hook, got %d calls", rejectedCalls)
-		}
-	})
-
-	t.Run("deprecated PassthroughErrors returns classified errors and invokes onRejected", func(t *testing.T) {
-		t.Parallel()
-
-		var rejectedSeen []error
-		bus, err := command.NewBus(
-			command.WithStrictOpaqueDispatch(nil),
-			//nolint:staticcheck // SA1019: verifying backward-compatible deprecated option
-			command.WithPassthroughErrors(),
-			command.WithErrorClassifier(func(e error) error {
-				if errors.Is(e, errDomain) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithOnRejected(func(_ context.Context, _ any, e error) {
-				rejectedSeen = append(rejectedSeen, e)
-			}),
-		)
-		if err != nil {
-			t.Fatalf("NewBus: %v", err)
-		}
-		command.MustRegister(bus, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
-			if c.Fail == "infra" {
-				return errInfra
-			}
-			return errDomain
-		}))
-
-		got := bus.Dispatch(context.Background(), domainCmd{Fail: "domain"})
-		if !errors.Is(got, errDomain) || !command.IsRejected(got) {
-			t.Fatalf("expected classified rejected errDomain, got %v", got)
-		}
-		if len(rejectedSeen) != 1 || !errors.Is(rejectedSeen[0], errDomain) {
-			t.Fatalf("expected 1 rejection in hook, got %v", rejectedSeen)
-		}
-		if infraGot := bus.Dispatch(context.Background(), domainCmd{Fail: "infra"}); !errors.Is(infraGot, errInfra) {
-			t.Fatalf("expected errInfra, got %v", infraGot)
 		}
 	})
 

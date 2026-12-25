@@ -9,6 +9,12 @@ var (
 	// ErrNilErrorSink indicates WithStrictOpaqueDispatch received a nil error callback.
 	ErrNilErrorSink = errors.New("command: strict opaque error sink cannot be nil")
 
+	// ErrNilErrorClassifier indicates WithErrorClassifier received a nil classifier callback.
+	ErrNilErrorClassifier = errors.New("command: error classifier cannot be nil")
+
+	// ErrNilOnRejected indicates WithOnRejected received a nil observer callback.
+	ErrNilOnRejected = errors.New("command: on-rejected observer cannot be nil")
+
 	// ErrNestedCommand indicates a command was dispatched inside an active command scope
 	// while DisallowNestedCommandMiddleware is enabled.
 	ErrNestedCommand = errors.New("command: nested command dispatch is disallowed")

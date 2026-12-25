@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"eventsalsa.dev/cqrs"
@@ -48,24 +49,25 @@ func TestWrapAndNilGuards(t *testing.T) {
 	}
 
 	var trace []string
+	mw1 := func(next query.UntypedFunc) query.UntypedFunc {
+		return func(ctx context.Context, q any) (any, error) {
+			trace = append(trace, "mw1")
+			return next(ctx, q)
+		}
+	}
+	mw2 := func(next query.UntypedFunc) query.UntypedFunc {
+		return func(ctx context.Context, q any) (any, error) {
+			trace = append(trace, "mw2")
+			return next(ctx, q)
+		}
+	}
 	wrapped, err := query.Wrap(
 		query.Func[testProfileQuery, testProfileResult](func(_ context.Context, q testProfileQuery) (testProfileResult, error) {
 			trace = append(trace, "handler")
 			return testProfileResult{Name: "Ada:" + q.ID}, nil
 		}),
-		func(next query.UntypedFunc) query.UntypedFunc {
-			return func(ctx context.Context, q any) (any, error) {
-				trace = append(trace, "mw1")
-				return next(ctx, q)
-			}
-		},
-		nil,
-		func(next query.UntypedFunc) query.UntypedFunc {
-			return func(ctx context.Context, q any) (any, error) {
-				trace = append(trace, "mw2")
-				return next(ctx, q)
-			}
-		},
+		mw1,
+		mw2,
 	)
 	if err != nil {
 		t.Fatalf("Wrap: %v", err)
@@ -77,6 +79,36 @@ func TestWrapAndNilGuards(t *testing.T) {
 	}
 	if res.Name != "Ada:42" || !slices.Equal(trace, []string{"mw1", "mw2", "handler"}) {
 		t.Fatalf("unexpected res=%+v trace=%v", res, trace)
+	}
+
+	// Nil middlewares rejected by Chain, Wrap, WithMiddleware, and Register.
+	if _, err := query.Chain(mw1, nil); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("Chain(mw1, nil) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	if _, err := query.Wrap(
+		query.Func[testProfileQuery, testProfileResult](func(context.Context, testProfileQuery) (testProfileResult, error) {
+			return testProfileResult{}, nil
+		}),
+		mw1,
+		nil,
+	); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("Wrap(nil middleware) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	if _, err := query.NewBus(query.WithMiddleware(mw1, nil)); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("NewBus(WithMiddleware(nil)) got %v, want ErrNilMiddleware with index 1", err)
+	}
+	strictBus, err := query.NewBus()
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	if err := query.Register(
+		strictBus,
+		query.Func[testProfileQuery, testProfileResult](func(context.Context, testProfileQuery) (testProfileResult, error) {
+			return testProfileResult{}, nil
+		}),
+		nil,
+	); !errors.Is(err, cqrs.ErrNilMiddleware) || !strings.Contains(err.Error(), "index 0") {
+		t.Fatalf("Register(nil middleware) got %v, want ErrNilMiddleware with index 0", err)
 	}
 
 	// Wrap propagates handler errors and rejects middleware-corrupted result types.
@@ -131,10 +163,13 @@ func TestBus_ExecuteHappyAndFailPaths(t *testing.T) {
 		t.Fatalf("nilBus Execute got %v, want ErrNilBus", err)
 	}
 
+	if _, err := query.NewBus(nil); !errors.Is(err, cqrs.ErrNilOption) || !strings.Contains(err.Error(), "index 0") {
+		t.Fatalf("NewBus(nil) got %v, want ErrNilOption with index 0", err)
+	}
+
 	errRead := errors.New("read replica down")
 	var mwOrder []string
 	bus, err := query.NewBus(
-		nil,
 		query.WithMiddleware(func(next query.UntypedFunc) query.UntypedFunc {
 			return func(ctx context.Context, q any) (any, error) {
 				mwOrder = append(mwOrder, "bus")

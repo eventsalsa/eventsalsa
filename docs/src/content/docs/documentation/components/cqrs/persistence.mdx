@@ -193,7 +193,7 @@ orders := persistence.NewAdapter(func(ctx context.Context, id string, decide fun
 
 For read queries and standalone `StateRepository[S]` adapters:
 
-- **`postgres.InReadTx` / `postgres.InTx`**: Wrap narrow SQL reads (`pgx.ReadOnly`) and writes inside standalone `StateRepository` adapters and `query.Handler`s (`WithTxOptions` and `WithRollbackTimeout` customize transaction options and detached-context rollback budgets, defaulting to `5s`).
+- **`postgres.InReadTx` / `postgres.InTx`**: Wrap narrow SQL reads (`pgx.ReadOnly`) and writes inside standalone `StateRepository` adapters and `query.Handler`s (`WithTxOptions` and `WithRollbackTimeout` customize transaction options and detached-context rollback budgets, defaulting to `5s`; `nil` options return `postgres.ErrNilTxOption`, non-positive rollback timeouts return `postgres.ErrInvalidRollbackTimeout`, and conflicting `AccessMode` values return `postgres.ErrConflictingAccessMode`).
 - **`LoadTx` / `AppendTx`**: Accept a caller-managed `pgx.Tx` directly inside explicit `InTx` or `pgx.BeginFunc` workflows without touching `context.Context`.
 
 ## Optimistic concurrency and retries
