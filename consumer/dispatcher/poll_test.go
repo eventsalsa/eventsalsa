@@ -325,6 +325,29 @@ func TestPollDispatcherStartReturnsInitialQueryError(t *testing.T) {
 	}
 }
 
+func TestPollDispatcherCurrentHeadPreservesBeginTxContextError(t *testing.T) {
+	for _, beginErr := range []error{context.DeadlineExceeded, context.Canceled} {
+		t.Run(beginErr.Error(), func(t *testing.T) {
+			d := NewPollDispatcher(&mockTxBeginner{beginTxErr: beginErr}, &mockHeadQuerier{heads: []store.Cursor{cur(10, 5)}}, time.Millisecond, store.NoOpLogger{})
+			_, err := d.currentHead(context.Background())
+			if !errors.Is(err, beginErr) {
+				t.Fatalf("currentHead() error = %v, want %v", err, beginErr)
+			}
+		})
+	}
+}
+
+func TestPollDispatcherCurrentHeadReturnsCallerContextErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	d := NewPollDispatcher(&mockTxBeginner{beginTxErr: context.Canceled}, &mockHeadQuerier{heads: []store.Cursor{cur(10, 5)}}, time.Millisecond, store.NoOpLogger{})
+	_, err := d.currentHead(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("currentHead() error = %v, want context.Canceled", err)
+	}
+}
+
 func waitForWakeup(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 

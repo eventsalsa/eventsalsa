@@ -52,7 +52,10 @@ func startMatrixDaemonWithPool(
 ) (*matrixDaemon, error) {
 	t.Helper()
 
-	daemon := consumerpkg.New(pool, eventStore, registry, opts...)
+	daemon, err := consumerpkg.New(pool, eventStore, registry, opts...)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 
@@ -72,7 +75,7 @@ func startMatrixDaemonWithPool(
 	readyCtx, readyCancel := context.WithTimeout(context.Background(), defaultWaitTimeout)
 	defer readyCancel()
 
-	err := daemon.WaitReady(readyCtx)
+	err = daemon.WaitReady(readyCtx)
 	return md, err
 }
 
@@ -311,7 +314,10 @@ func TestStartupReadiness_ConcurrentGoroutineScheduling_WaitReadyBeforeStart(t *
 
 	daemonDB := openTestDBWithMaxConns(t, 8)
 	defer daemonDB.Close()
-	daemon := consumerpkg.New(daemonDB, eventStore, reg, defaultConsumerOptions()...)
+	daemon, err := consumerpkg.New(daemonDB, eventStore, reg, defaultConsumerOptions()...)
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
 
 	const waiterCount = 3
 	waitErrs := make(chan error, waiterCount)
@@ -501,7 +507,10 @@ func TestStartupReadiness_DaemonRestartAfterCleanStop(t *testing.T) {
 
 	daemonDB := openTestDBWithMaxConns(t, 8)
 	defer daemonDB.Close()
-	daemon := consumerpkg.New(daemonDB, eventStore, reg, defaultConsumerOptions()...)
+	daemon, err := consumerpkg.New(daemonDB, eventStore, reg, defaultConsumerOptions()...)
+	if err != nil {
+		t.Fatalf("create daemon: %v", err)
+	}
 
 	// Run 1
 	ctx1, cancel1 := context.WithCancel(context.Background())
@@ -719,11 +728,11 @@ func TestStartupFailure_RealPostgresModes(t *testing.T) {
 		defer pool.Close()
 
 		md, waitErr := startMatrixDaemonWithPool(t, pool, eventStore, reg, false, opts...)
-		if !errors.Is(waitErr, consumerpkg.ErrInvalidStartCursor) {
-			t.Fatalf("WaitReady error = %v, want ErrInvalidStartCursor", waitErr)
+		if md != nil {
+			t.Fatalf("expected nil daemon when consumer.New fails, got %+v", md)
 		}
-		if startErr := md.awaitExit(t); !errors.Is(startErr, consumerpkg.ErrInvalidStartCursor) {
-			t.Fatalf("Start error = %v, want ErrInvalidStartCursor", startErr)
+		if !errors.Is(waitErr, consumerpkg.ErrInvalidStartCursor) {
+			t.Fatalf("New error = %v, want ErrInvalidStartCursor", waitErr)
 		}
 
 		var count int
@@ -767,7 +776,10 @@ func TestStartupFailure_RealPostgresModes(t *testing.T) {
 		daemonPool := openTestDBWithMaxConns(t, 4)
 		defer daemonPool.Close()
 
-		daemon := consumerpkg.New(daemonPool, eventStore, reg, opts...)
+		daemon, err := consumerpkg.New(daemonPool, eventStore, reg, opts...)
+		if err != nil {
+			t.Fatalf("create daemon: %v", err)
+		}
 		parentCtx, cancelParent := context.WithCancel(context.Background())
 		startDone := make(chan error, 1)
 		go func() {
@@ -844,7 +856,10 @@ func TestStartupFailure_RealPostgresModes(t *testing.T) {
 		daemonPool := openTestDBWithMaxConns(t, 6)
 		defer daemonPool.Close()
 
-		daemon := consumerpkg.New(daemonPool, eventStore, reg, opts...)
+		daemon, err := consumerpkg.New(daemonPool, eventStore, reg, opts...)
+		if err != nil {
+			t.Fatalf("create daemon: %v", err)
+		}
 		parentCtx, cancelParent := context.WithCancel(context.Background())
 		startDone := make(chan error, 1)
 		go func() {

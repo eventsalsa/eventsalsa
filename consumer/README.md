@@ -144,13 +144,16 @@ func main() {
         log.Fatal(err)
     }
 
-    daemon := consumer.New(
+    daemon, err := consumer.New(
         db,
         eventStore,
         registry,
         consumer.WithBatchSize(100),
         consumer.WithPollInterval(500*time.Millisecond),
     )
+    if err != nil {
+        log.Fatal(err)
+    }
 
     if err := daemon.Start(ctx); err != nil {
         log.Fatal(err)
@@ -166,7 +169,7 @@ func main() {
 Daemons are configured with functional options:
 
 ```go
-daemon := consumer.New(db, eventStore, registry,
+daemon, err := consumer.New(db, eventStore, registry,
     consumer.WithBatchSize(100),
     consumer.WithPollInterval(500*time.Millisecond),
     consumer.WithMaxPollInterval(5*time.Second),
@@ -181,6 +184,9 @@ daemon := consumer.New(db, eventStore, registry,
     consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
     consumer.WithLogger(myLogger),
 )
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
 ### Available options
@@ -258,7 +264,7 @@ storeConfig := storepostgres.NewStoreConfig(
 
 eventStore := storepostgres.NewStore(storeConfig)
 
-daemon := consumer.New(
+daemon, err := consumer.New(
     db,
     eventStore,
     registry,
@@ -266,6 +272,9 @@ daemon := consumer.New(
     consumer.WithNotifyConnectionString(connStr),
     consumer.WithNotifyChannel("consumer_events"),
 )
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
 ## Handler contracts
@@ -348,7 +357,10 @@ _ = registry.AddTxReactor(
     consumer.WithPoisonHandler(dlq.RecordBatch),
 )
 
-daemon := consumer.New(db, eventStore, registry)
+daemon, err := consumer.New(db, eventStore, registry)
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
 > [!WARNING]
@@ -629,7 +641,7 @@ func main() {
 
     // 1. Initialize domain daemons with lease leader election.
     // ledgerHandlers and billingHandlers are []any, so any handler shape can be registered.
-    ledgerDaemon := consumer.New(db, ledgerStore, consumer.FromHandlers(ledgerHandlers...),
+    ledgerDaemon, err := consumer.New(db, ledgerStore, consumer.FromHandlers(ledgerHandlers...),
         consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
         consumer.WithLeaderLeasesTable("ledger.consumer_leader_leases"),
         consumer.WithInstancesTable("ledger.consumer_instances"),
@@ -637,8 +649,11 @@ func main() {
         consumer.WithCheckpointsTable("ledger.consumer_checkpoints"),
         consumer.WithShutdownTimeout(15*time.Second),
     )
+    if err != nil {
+        log.Fatal(err)
+    }
 
-    billingDaemon := consumer.New(db, billingStore, consumer.FromHandlers(billingHandlers...),
+    billingDaemon, err := consumer.New(db, billingStore, consumer.FromHandlers(billingHandlers...),
         consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
         consumer.WithLeaderLeasesTable("billing.consumer_leader_leases"),
         consumer.WithInstancesTable("billing.consumer_instances"),
@@ -646,6 +661,9 @@ func main() {
         consumer.WithCheckpointsTable("billing.consumer_checkpoints"),
         consumer.WithShutdownTimeout(15*time.Second),
     )
+    if err != nil {
+        log.Fatal(err)
+    }
 
     daemons := []*consumer.Daemon{ledgerDaemon, billingDaemon}
 

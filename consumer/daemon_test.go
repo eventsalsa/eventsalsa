@@ -533,11 +533,14 @@ func openStubDB(t *testing.T, state *stubDBState) PgxPool {
 func TestNewUsesDefaultConfig(t *testing.T) {
 	storeStub := &stubConsumerStore{}
 
-	daemon := New(
+	daemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		storeStub,
 		FromHandlers(&recordingProjection{name: "alpha"}),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
 	defaults := DefaultConfig()
 	if daemon.store != storeStub {
@@ -561,13 +564,16 @@ func TestNewCopiesProjectionsAndUsesConfiguredOptions(t *testing.T) {
 		&recordingProjection{name: "beta"},
 	)
 
-	daemon := New(
+	daemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		storeStub,
 		registry,
 		WithBatchSize(7),
 		WithPollInterval(3*time.Second),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
 	if daemon.store != storeStub {
 		t.Fatal("daemon store was not set")
@@ -592,7 +598,7 @@ func TestNewCopiesProjectionsAndUsesConfiguredOptions(t *testing.T) {
 }
 
 func TestNewUsesNotifyDispatcherWhenConfigured(t *testing.T) {
-	daemon := New(
+	daemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "alpha"}),
@@ -600,6 +606,9 @@ func TestNewUsesNotifyDispatcherWhenConfigured(t *testing.T) {
 		WithNotifyConnectionString("postgres://consumer:test@localhost/db?sslmode=disable"),
 		WithNotifyChannel("custom_events"),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
 	notifyDispatcher, ok := daemon.dispatcher.(*dispatcher.NotifyDispatcher)
 	if !ok {
@@ -607,6 +616,135 @@ func TestNewUsesNotifyDispatcherWhenConfigured(t *testing.T) {
 	}
 	if notifyDispatcher == nil {
 		t.Fatal("notify dispatcher is nil")
+	}
+}
+
+func TestNewRejectsInvalidDependenciesAndStrategies(t *testing.T) {
+	validDB := openStubDB(t, &stubDBState{})
+	validStore := &stubConsumerStore{}
+	validRegistry := FromHandlers(&recordingProjection{name: "alpha"})
+
+	tests := []struct {
+		name     string
+		db       PgxPool
+		store    consumerStore
+		registry *Registry
+		opts     []Option
+		wantErr  error
+	}{
+		{name: "nil db", db: nil, store: validStore, registry: validRegistry, wantErr: ErrNilDB},
+		{name: "nil store", db: validDB, store: nil, registry: validRegistry, wantErr: ErrNilStore},
+		{name: "nil registry", db: validDB, store: validStore, registry: nil, wantErr: ErrNilRegistry},
+		{name: "nil option", db: validDB, store: validStore, registry: validRegistry, opts: []Option{nil}, wantErr: ErrNilOption},
+		{name: "unknown leader strategy", db: validDB, store: validStore, registry: validRegistry, opts: []Option{WithLeaderStrategy("leas")}, wantErr: ErrInvalidLeaderStrategy},
+		{name: "unknown dispatcher strategy", db: validDB, store: validStore, registry: validRegistry, opts: []Option{WithDispatcherStrategy("notif")}, wantErr: ErrInvalidDispatcherStrategy},
+		{name: "notify missing conn str", db: validDB, store: validStore, registry: validRegistry, opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyChannel("ch")}, wantErr: ErrMissingNotifyConnectionString},
+		{name: "notify missing channel", db: validDB, store: validStore, registry: validRegistry, opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("postgres://localhost/db")}, wantErr: ErrMissingNotifyChannel},
+		{name: "lease rebalance >= heartbeat timeout", db: validDB, store: validStore, registry: validRegistry, opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithRebalanceInterval(30 * time.Second), WithHeartbeatTimeout(30 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := New(tc.db, tc.store, tc.registry, tc.opts...); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("New() error = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestDaemonExhaustiveStrategySwitches(t *testing.T) {
+	ctx := context.Background()
+	cfg := DefaultConfig()
+	cfg.DispatcherStrategy = DispatcherStrategy("notif")
+	if _, err := newDispatcher(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, &cfg); !errors.Is(err, ErrInvalidDispatcherStrategy) {
+		t.Fatalf("newDispatcher(unknown) error = %v, want ErrInvalidDispatcherStrategy", err)
+	}
+
+	d := &Daemon{
+		id:     uuid.New(),
+		db:     openStubDB(t, &stubDBState{}),
+		store:  &stubConsumerStore{},
+		config: DefaultConfig(),
+	}
+	d.config.LeaderStrategy = LeaderStrategy("leas")
+
+	if err := d.leaderCycle(ctx); !errors.Is(err, ErrInvalidLeaderStrategy) {
+		t.Fatalf("leaderCycle(unknown) error = %v, want ErrInvalidLeaderStrategy", err)
+	}
+	if err := d.releaseLeaderConnection(ctx); !errors.Is(err, ErrInvalidLeaderStrategy) {
+		t.Fatalf("releaseLeaderConnection(unknown) error = %v, want ErrInvalidLeaderStrategy", err)
+	}
+	if err := d.rebalance(ctx, nil); !errors.Is(err, ErrInvalidLeaderStrategy) {
+		t.Fatalf("rebalance(unknown) error = %v, want ErrInvalidLeaderStrategy", err)
+	}
+}
+
+type missingCheckpointRow struct {
+	err error
+}
+
+func (r missingCheckpointRow) Scan(...any) error {
+	return r.err
+}
+
+type missingCheckpointTx struct {
+	stubPgxTx
+	ownerID uuid.UUID
+}
+
+func (tx *missingCheckpointTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	if strings.Contains(sql, "FROM consumer_checkpoints") {
+		return missingCheckpointRow{err: pgx.ErrNoRows}
+	}
+	return &stubPgxRow{value: tx.ownerID.String()}
+}
+
+type missingCheckpointPool struct {
+	stubPgxPool
+	ownerID uuid.UUID
+}
+
+//nolint:gocritic // hugeParam: implements PgxPool
+func (p *missingCheckpointPool) BeginTx(_ context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
+	return &missingCheckpointTx{stubPgxTx: stubPgxTx{state: &stubDBState{}}, ownerID: p.ownerID}, nil
+}
+
+func TestDaemonMissingCheckpointFailsLoudly(t *testing.T) {
+	instanceID := uuid.New()
+	proj := &recordingProjection{name: "orders"}
+	entry := registrationForTest(t, proj)
+	storeStub := &stubConsumerStore{
+		events: []store.PersistedEvent{{EventID: uuid.New(), TransactionID: 1, GlobalPosition: 1, StreamType: "Order"}},
+		head:   store.Cursor{TransactionID: 1, GlobalPosition: 1},
+	}
+	d := &Daemon{
+		id:     instanceID,
+		db:     &missingCheckpointPool{ownerID: instanceID},
+		store:  storeStub,
+		config: DefaultConfig(),
+	}
+
+	if _, err := d.probeBatch(context.Background(), entry.name); !errors.Is(err, consumerpostgres.ErrCheckpointNotFound) {
+		t.Fatalf("probeBatch(missing checkpoint) error = %v, want ErrCheckpointNotFound", err)
+	}
+	if storeStub.readCalls != 0 {
+		t.Fatalf("ReadEvents called %d times on missing checkpoint, want 0", storeStub.readCalls)
+	}
+
+	probe := &batchPlan{
+		rows:       storeStub.events,
+		checkpoint: store.Cursor{TransactionID: 1, GlobalPosition: 1},
+		target:     store.Cursor{TransactionID: 1, GlobalPosition: 1},
+	}
+	if _, err := d.processTxBatch(context.Background(), entry, probe); !errors.Is(err, consumerpostgres.ErrCheckpointNotFound) {
+		t.Fatalf("processTxBatch(missing checkpoint) error = %v, want ErrCheckpointNotFound", err)
+	}
+	if len(proj.handled) != 0 {
+		t.Fatalf("projection handled %d events on missing checkpoint, want 0", len(proj.handled))
+	}
+
+	if _, err := d.commitDetachedCheckpointAttempt(context.Background(), entry, probe); !errors.Is(err, consumerpostgres.ErrCheckpointNotFound) {
+		t.Fatalf("commitDetachedCheckpointAttempt(missing checkpoint) error = %v, want ErrCheckpointNotFound", err)
 	}
 }
 
@@ -632,6 +770,17 @@ func TestDaemonValidate(t *testing.T) {
 		t.Fatal("expected registering a duplicate name to fail")
 	}
 
+	validConfig := DefaultConfig()
+	notifyNoConnConfig := DefaultConfig()
+	notifyNoConnConfig.DispatcherStrategy = DispatcherStrategyNotify
+	notifyNoChannelConfig := DefaultConfig()
+	notifyNoChannelConfig.DispatcherStrategy = DispatcherStrategyNotify
+	notifyNoChannelConfig.NotifyConnectionString = "postgres://localhost/db"
+	unknownLeaderConfig := DefaultConfig()
+	unknownLeaderConfig.LeaderStrategy = LeaderStrategy("leas")
+	unknownDispatcherConfig := DefaultConfig()
+	unknownDispatcherConfig.DispatcherStrategy = DispatcherStrategy("notif")
+
 	tests := []struct {
 		name   string
 		daemon *Daemon
@@ -639,38 +788,60 @@ func TestDaemonValidate(t *testing.T) {
 	}{
 		{
 			name:   "nil db",
-			daemon: &Daemon{store: validStore, dispatcher: validDispatcher, registry: validRegistry},
+			daemon: &Daemon{store: validStore, dispatcher: validDispatcher, registry: validRegistry, config: validConfig},
 			errMsg: ErrNilDB.Error(),
 		},
 		{
 			name:   "nil store",
-			daemon: &Daemon{db: validDB, dispatcher: validDispatcher, registry: validRegistry},
+			daemon: &Daemon{db: validDB, dispatcher: validDispatcher, registry: validRegistry, config: validConfig},
 			errMsg: ErrNilStore.Error(),
 		},
 		{
 			name:   "nil dispatcher",
-			daemon: &Daemon{db: validDB, store: validStore, registry: validRegistry},
+			daemon: &Daemon{db: validDB, store: validStore, registry: validRegistry, config: validConfig},
 			errMsg: ErrNilDispatcher.Error(),
 		},
 		{
 			name:   "nil registry",
-			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher},
+			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, config: validConfig},
 			errMsg: ErrNilRegistry.Error(),
 		},
 		{
 			name:   "nil handler",
-			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: nilProjectionRegistry},
+			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: nilProjectionRegistry, config: validConfig},
 			errMsg: ErrNilHandler.Error(),
 		},
 		{
 			name:   "empty handler name",
-			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: emptyNameRegistry},
+			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: emptyNameRegistry, config: validConfig},
 			errMsg: ErrEmptyHandlerName.Error(),
 		},
 		{
 			name:   "duplicate handler name",
-			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: duplicateRegistry},
+			daemon: &Daemon{db: validDB, store: validStore, dispatcher: validDispatcher, registry: duplicateRegistry, config: validConfig},
 			errMsg: `duplicate handler name: "dup"`,
+		},
+		{
+			name: "unknown leader strategy",
+			daemon: &Daemon{
+				db:         validDB,
+				store:      validStore,
+				dispatcher: validDispatcher,
+				registry:   validRegistry,
+				config:     unknownLeaderConfig,
+			},
+			errMsg: `invalid leader strategy: "leas"`,
+		},
+		{
+			name: "unknown dispatcher strategy",
+			daemon: &Daemon{
+				db:         validDB,
+				store:      validStore,
+				dispatcher: validDispatcher,
+				registry:   validRegistry,
+				config:     unknownDispatcherConfig,
+			},
+			errMsg: `invalid dispatcher strategy: "notif"`,
 		},
 		{
 			name: "notify dispatcher requires connection string",
@@ -679,7 +850,7 @@ func TestDaemonValidate(t *testing.T) {
 				store:      validStore,
 				dispatcher: validDispatcher,
 				registry:   validRegistry,
-				config:     Config{DispatcherStrategy: DispatcherStrategyNotify},
+				config:     notifyNoConnConfig,
 			},
 			errMsg: ErrMissingNotifyConnectionString.Error(),
 		},
@@ -690,10 +861,7 @@ func TestDaemonValidate(t *testing.T) {
 				store:      validStore,
 				dispatcher: validDispatcher,
 				registry:   validRegistry,
-				config: Config{
-					DispatcherStrategy:     DispatcherStrategyNotify,
-					NotifyConnectionString: "postgres://localhost/db",
-				},
+				config:     notifyNoChannelConfig,
 			},
 			errMsg: ErrMissingNotifyChannel.Error(),
 		},
@@ -704,6 +872,7 @@ func TestDaemonValidate(t *testing.T) {
 				store:      validStore,
 				dispatcher: validDispatcher,
 				registry:   validRegistry,
+				config:     validConfig,
 			},
 		},
 	}
@@ -1958,14 +2127,17 @@ func TestDaemon_Start_CanceledContextReturnsNil(t *testing.T) {
 		execErr: context.Canceled,
 	}
 
-	d := New(
+	d, err := New(
 		openStubDB(t, state),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "orders"}),
 		WithLogger(store.NoOpLogger{}),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
-	err := d.Start(ctx)
+	err = d.Start(ctx)
 	if err != nil {
 		t.Fatalf("Start(canceledContext) returned non-nil error: %v, want nil", err)
 	}
@@ -2589,7 +2761,10 @@ func TestInitializeStartPositions(t *testing.T) {
 			t.Fatalf("add reactor: %v", err)
 		}
 
-		d := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+		d, err := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 		if err := d.Start(ctx); err != nil {
 			t.Fatalf("Start(canceled during GetHead) = %v, want nil", err)
 		}
@@ -2608,16 +2783,19 @@ func TestInitializeStartPositions(t *testing.T) {
 }
 
 func TestDaemon_LeaderLockKey(t *testing.T) {
-	defaultDaemon := New(
+	defaultDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "default"}),
 	)
+	if err != nil {
+		t.Fatalf("New(defaultDaemon) error = %v", err)
+	}
 	if got := defaultDaemon.leaderLockKey(); got != consumerpostgres.LeaderLockKey {
 		t.Fatalf("default daemon leaderLockKey = %d, want %d", got, consumerpostgres.LeaderLockKey)
 	}
 
-	orderingDaemon := New(
+	orderingDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "ordering"}),
@@ -2625,7 +2803,10 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 		WithAssignmentsTable("ordering.consumer_assignments"),
 		WithCheckpointsTable("ordering.consumer_checkpoints"),
 	)
-	orderingReplica := New(
+	if err != nil {
+		t.Fatalf("New(orderingDaemon) error = %v", err)
+	}
+	orderingReplica, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "ordering"}),
@@ -2633,7 +2814,10 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 		WithAssignmentsTable("ordering.consumer_assignments"),
 		WithCheckpointsTable("ordering.consumer_checkpoints"),
 	)
-	paymentsDaemon := New(
+	if err != nil {
+		t.Fatalf("New(orderingReplica) error = %v", err)
+	}
+	paymentsDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "payments"}),
@@ -2641,6 +2825,9 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 		WithAssignmentsTable("payments.consumer_assignments"),
 		WithCheckpointsTable("payments.consumer_checkpoints"),
 	)
+	if err != nil {
+		t.Fatalf("New(paymentsDaemon) error = %v", err)
+	}
 	if orderingDaemon.leaderLockKey() == consumerpostgres.LeaderLockKey {
 		t.Fatalf("ordering daemon reused default LeaderLockKey %d", consumerpostgres.LeaderLockKey)
 	}
@@ -2652,23 +2839,29 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	}
 
 	overrideKey := int64(9876543210987654)
-	overrideDaemon := New(
+	overrideDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "override"}),
 		WithInstancesTable("ordering.consumer_instances"),
 		WithLeaderLockKey(overrideKey),
 	)
+	if err != nil {
+		t.Fatalf("New(overrideDaemon) error = %v", err)
+	}
 	if got := overrideDaemon.leaderLockKey(); got != overrideKey {
 		t.Fatalf("override daemon leaderLockKey = %d, want %d", got, overrideKey)
 	}
 
-	zeroOverrideDaemon := New(
+	zeroOverrideDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
 		FromHandlers(&recordingProjection{name: "zero"}),
 		WithLeaderLockKey(0),
 	)
+	if err != nil {
+		t.Fatalf("New(zeroOverrideDaemon) error = %v", err)
+	}
 	if got := zeroOverrideDaemon.leaderLockKey(); got != 0 {
 		t.Fatalf("zero override daemon leaderLockKey = %d, want 0", got)
 	}
@@ -2676,7 +2869,10 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 
 func TestDaemon_WaitReady(t *testing.T) {
 	t.Run("rejects nil context", func(t *testing.T) {
-		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		d, err := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 		var nilCtx context.Context
 		if err := d.WaitReady(nilCtx); err == nil {
 			t.Fatal("WaitReady(nil) = nil, want error")
@@ -2684,7 +2880,10 @@ func TestDaemon_WaitReady(t *testing.T) {
 	})
 
 	t.Run("returns ErrAlreadyCanceled context error when wait context is canceled", func(t *testing.T) {
-		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		d, err := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if err := d.WaitReady(ctx); !errors.Is(err, context.Canceled) {
@@ -2693,7 +2892,12 @@ func TestDaemon_WaitReady(t *testing.T) {
 	})
 
 	t.Run("validation failure settles WaitReady with exact error without hanging", func(t *testing.T) {
-		d := New(nil, &stubConsumerStore{}, NewRegistry())
+		d := &Daemon{
+			store:      &stubConsumerStore{},
+			dispatcher: &testDispatcher{ch: make(chan struct{})},
+			registry:   NewRegistry(),
+			config:     DefaultConfig(),
+		}
 		startErrCh := make(chan error, 1)
 		go func() {
 			startErrCh <- d.Start(context.Background())
@@ -2720,7 +2924,10 @@ func TestDaemon_WaitReady(t *testing.T) {
 		if err := reg.AddReactor(&stubReactor{name: "init-fail"}); err != nil {
 			t.Fatalf("register reactor: %v", err)
 		}
-		d := New(openStubDB(t, state), &stubConsumerStore{}, reg, WithLogger(store.NoOpLogger{}))
+		d, err := New(openStubDB(t, state), &stubConsumerStore{}, reg, WithLogger(store.NoOpLogger{}))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 
 		startErrCh := make(chan error, 1)
 		go func() {
@@ -2757,7 +2964,10 @@ func TestDaemon_WaitReady(t *testing.T) {
 		if err := reg.AddReactor(&stubReactor{name: "cancel-during-init"}, WithStartFromHead()); err != nil {
 			t.Fatalf("register reactor: %v", err)
 		}
-		d := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+		d, err := New(openStubDB(t, state), storeStub, reg, WithLogger(store.NoOpLogger{}))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 
 		parentCtx, cancelParent := context.WithCancel(context.Background())
 		startErrCh := make(chan error, 1)
@@ -2805,7 +3015,7 @@ func TestDaemon_WaitReady(t *testing.T) {
 		if err := reg.AddReactor(&stubReactor{name: "head-wait"}, WithStartFromHead()); err != nil {
 			t.Fatalf("register reactor: %v", err)
 		}
-		d := New(
+		d, err := New(
 			openStubDB(t, state),
 			storeStub,
 			reg,
@@ -2814,6 +3024,9 @@ func TestDaemon_WaitReady(t *testing.T) {
 			WithRebalanceInterval(time.Hour),
 			WithDispatcherInterval(time.Hour),
 		)
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
 
 		preStartReady := make(chan error, 1)
 		go func() {
@@ -2861,7 +3074,10 @@ func TestDaemon_WaitReady(t *testing.T) {
 }
 
 func TestDaemon_RebalanceWakesAssignmentLoop(t *testing.T) {
-	d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+	d, err := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, NewRegistry())
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 	d.notifyAssignmentLoop()
 
 	select {

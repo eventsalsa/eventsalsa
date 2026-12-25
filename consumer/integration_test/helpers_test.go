@@ -610,7 +610,10 @@ func startTestConsumerWithPool(
 
 	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 
-	daemon := consumerpkg.New(pool, eventStore, registry, opts...)
+	daemon, err := consumerpkg.New(pool, eventStore, registry, opts...)
+	if err != nil {
+		t.Fatalf("create consumer %s: %v", label, err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	harness := &testConsumerHarness{
 		label:  label,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,15 +79,11 @@ func (d *NotifyDispatcher) Start(ctx context.Context) error {
 	notifyCh := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	if d.connStr != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d.listenNotify(ctx, notifyCh)
-		}()
-	} else {
-		d.logger.Info(ctx, "notify dispatcher falling back to reconciliation polling", "reason", "empty connection string")
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.listenNotify(ctx, notifyCh)
+	}()
 
 	reconcileTicker := time.NewTicker(defaultNotifyPollFallback)
 	defer reconcileTicker.Stop()
@@ -115,7 +112,10 @@ func (d *NotifyDispatcher) validate() error {
 	if d.querier == nil {
 		return ErrNilQuerier
 	}
-	if d.channel == "" {
+	if strings.TrimSpace(d.connStr) == "" {
+		return ErrEmptyConnectionString
+	}
+	if strings.TrimSpace(d.channel) == "" {
 		return ErrEmptyChannel
 	}
 	return nil

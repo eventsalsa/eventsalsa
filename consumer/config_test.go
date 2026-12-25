@@ -2,6 +2,7 @@ package consumer
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestDefaultConfig(t *testing.T) {
 func TestApplyOptionsComposesMultipleOptions(t *testing.T) {
 	logger := configTestLogger{}
 
-	config := applyOptions(
+	config, err := applyOptions(
 		WithBatchSize(17),
 		WithPollInterval(2*time.Second),
 		WithMaxPollInterval(9*time.Second),
@@ -102,6 +103,9 @@ func TestApplyOptionsComposesMultipleOptions(t *testing.T) {
 		WithLogger(logger),
 		WithObserver(&recordingObserver{}),
 	)
+	if err != nil {
+		t.Fatalf("applyOptions() error = %v", err)
+	}
 
 	if config.BatchSize != 17 {
 		t.Fatalf("BatchSize = %d, want 17", config.BatchSize)
@@ -246,103 +250,98 @@ func TestOptionFunctions(t *testing.T) {
 	}
 }
 
-func TestApplyOptionsSkipsNilOptions(t *testing.T) {
-	defaults := DefaultConfig()
+func TestApplyOptionsRejectsNilOption(t *testing.T) {
 	nilOption := Option(nil)
 
-	config := applyOptions(nilOption, WithBatchSize(23))
-
-	if config.BatchSize != 23 {
-		t.Fatalf("BatchSize = %d, want 23", config.BatchSize)
-	}
-	if config.PollInterval != defaults.PollInterval {
-		t.Fatalf("PollInterval = %v, want default %v", config.PollInterval, defaults.PollInterval)
+	if _, err := applyOptions(WithBatchSize(23), nilOption); !errors.Is(err, ErrNilOption) {
+		t.Fatalf("applyOptions(nil) error = %v, want ErrNilOption", err)
 	}
 }
 
-func TestApplyOptionsNormalizesInvalidValues(t *testing.T) {
-	defaults := DefaultConfig()
-	customLogger := &configTestLogger{}
-
-	config := applyOptions(
-		WithBatchSize(0),
-		WithPollInterval(5*time.Second),
-		WithMaxPollInterval(time.Second),
-		WithDispatcherInterval(0),
-		WithHeartbeatInterval(0),
-		WithHeartbeatTimeout(0),
-		WithRebalanceInterval(0),
-		WithBatchPause(-time.Second),
-		WithBatchTimeout(0),
-		WithDetachedApplyTimeout(0),
-		WithCheckpointTimeout(0),
-		WithShutdownTimeout(0),
-		WithInstancesTable(""),
-		WithAssignmentsTable(""),
-		WithCheckpointsTable(""),
-		WithLeaderLeasesTable(""),
-		WithLogger(nil),
+func TestApplyOptionsAllowsZeroBatchPauseAndDisabledMaxFailures(t *testing.T) {
+	cfg, err := applyOptions(
+		WithBatchPause(0),
+		WithMaxConsecutiveFailures(0),
 		WithObserver(nil),
-		nil,
 	)
-
-	if config.Observer != nil {
-		t.Fatalf("Observer = %v, want nil", config.Observer)
+	if err != nil {
+		t.Fatalf("applyOptions() error = %v", err)
+	}
+	if cfg.BatchPause != 0 {
+		t.Fatalf("BatchPause = %v, want 0", cfg.BatchPause)
+	}
+	if cfg.MaxConsecutiveFailures != 0 || !cfg.maxConsecutiveFailuresSet {
+		t.Fatalf("MaxConsecutiveFailures = %d (set=%v), want 0 (set=true)", cfg.MaxConsecutiveFailures, cfg.maxConsecutiveFailuresSet)
+	}
+	if cfg.Observer != nil {
+		t.Fatalf("Observer = %v, want nil", cfg.Observer)
 	}
 
-	if config.BatchSize != defaults.BatchSize {
-		t.Fatalf("BatchSize = %d, want default %d", config.BatchSize, defaults.BatchSize)
+	cfgNeg, err := applyOptions(WithMaxConsecutiveFailures(-1))
+	if err != nil {
+		t.Fatalf("applyOptions(negative max failures) error = %v", err)
 	}
-	if config.PollInterval != 5*time.Second {
-		t.Fatalf("PollInterval = %v, want %v", config.PollInterval, 5*time.Second)
+	if cfgNeg.MaxConsecutiveFailures != -1 || !cfgNeg.maxConsecutiveFailuresSet {
+		t.Fatalf("MaxConsecutiveFailures = %d (set=%v), want -1 (set=true)", cfgNeg.MaxConsecutiveFailures, cfgNeg.maxConsecutiveFailuresSet)
 	}
-	if config.MaxPollInterval != defaults.MaxPollInterval {
-		t.Fatalf("MaxPollInterval = %v, want default %v", config.MaxPollInterval, defaults.MaxPollInterval)
-	}
-	if config.DispatcherInterval != defaults.DispatcherInterval {
-		t.Fatalf("DispatcherInterval = %v, want default %v", config.DispatcherInterval, defaults.DispatcherInterval)
-	}
-	if config.HeartbeatInterval != defaults.HeartbeatInterval {
-		t.Fatalf("HeartbeatInterval = %v, want default %v", config.HeartbeatInterval, defaults.HeartbeatInterval)
-	}
-	if config.HeartbeatTimeout != defaults.HeartbeatTimeout {
-		t.Fatalf("HeartbeatTimeout = %v, want default %v", config.HeartbeatTimeout, defaults.HeartbeatTimeout)
-	}
-	if config.RebalanceInterval != defaults.RebalanceInterval {
-		t.Fatalf("RebalanceInterval = %v, want default %v", config.RebalanceInterval, defaults.RebalanceInterval)
-	}
-	if config.BatchPause != defaults.BatchPause {
-		t.Fatalf("BatchPause = %v, want default %v", config.BatchPause, defaults.BatchPause)
-	}
-	if config.BatchTimeout != defaults.BatchTimeout {
-		t.Fatalf("BatchTimeout = %v, want default %v", config.BatchTimeout, defaults.BatchTimeout)
-	}
-	if config.DetachedApplyTimeout != defaults.DetachedApplyTimeout {
-		t.Fatalf("DetachedApplyTimeout = %v, want default %v", config.DetachedApplyTimeout, defaults.DetachedApplyTimeout)
-	}
-	if config.CheckpointTimeout != defaults.CheckpointTimeout {
-		t.Fatalf("CheckpointTimeout = %v, want default %v", config.CheckpointTimeout, defaults.CheckpointTimeout)
-	}
-	if config.ShutdownTimeout != defaults.ShutdownTimeout {
-		t.Fatalf("ShutdownTimeout = %v, want default %v", config.ShutdownTimeout, defaults.ShutdownTimeout)
-	}
-	if config.InstancesTable != defaults.InstancesTable {
-		t.Fatalf("InstancesTable = %q, want default %q", config.InstancesTable, defaults.InstancesTable)
-	}
-	if config.AssignmentsTable != defaults.AssignmentsTable {
-		t.Fatalf("AssignmentsTable = %q, want default %q", config.AssignmentsTable, defaults.AssignmentsTable)
-	}
-	if config.CheckpointsTable != defaults.CheckpointsTable {
-		t.Fatalf("CheckpointsTable = %q, want default %q", config.CheckpointsTable, defaults.CheckpointsTable)
-	}
-	if config.LeaderLeasesTable != defaults.LeaderLeasesTable {
-		t.Fatalf("LeaderLeasesTable = %q, want default %q", config.LeaderLeasesTable, defaults.LeaderLeasesTable)
-	}
-	if _, ok := config.Logger.(store.NoOpLogger); !ok {
-		t.Fatalf("Logger = %T, want store.NoOpLogger", config.Logger)
+}
+
+func TestApplyOptionsRejectsInvalidValues(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    []Option
+		wantErr error
+	}{
+		{name: "batch size zero", opts: []Option{WithBatchSize(0)}, wantErr: ErrInvalidConfig},
+		{name: "batch size negative", opts: []Option{WithBatchSize(-5)}, wantErr: ErrInvalidConfig},
+		{name: "poll interval zero", opts: []Option{WithPollInterval(0)}, wantErr: ErrInvalidConfig},
+		{name: "poll interval negative", opts: []Option{WithPollInterval(-time.Second)}, wantErr: ErrInvalidConfig},
+		{name: "max poll interval below poll interval", opts: []Option{WithPollInterval(5 * time.Second), WithMaxPollInterval(time.Second)}, wantErr: ErrInvalidConfig},
+		{name: "dispatcher interval zero", opts: []Option{WithDispatcherInterval(0)}, wantErr: ErrInvalidConfig},
+		{name: "heartbeat interval zero", opts: []Option{WithHeartbeatInterval(0)}, wantErr: ErrInvalidConfig},
+		{name: "heartbeat timeout zero", opts: []Option{WithHeartbeatTimeout(0)}, wantErr: ErrInvalidConfig},
+		{name: "rebalance interval zero", opts: []Option{WithRebalanceInterval(0)}, wantErr: ErrInvalidConfig},
+		{name: "batch pause negative", opts: []Option{WithBatchPause(-time.Second)}, wantErr: ErrInvalidConfig},
+		{name: "batch timeout zero", opts: []Option{WithBatchTimeout(0)}, wantErr: ErrInvalidConfig},
+		{name: "detached apply timeout zero", opts: []Option{WithDetachedApplyTimeout(0)}, wantErr: ErrInvalidConfig},
+		{name: "checkpoint timeout zero", opts: []Option{WithCheckpointTimeout(0)}, wantErr: ErrInvalidConfig},
+		{name: "shutdown timeout zero", opts: []Option{WithShutdownTimeout(0)}, wantErr: ErrInvalidConfig},
+		{name: "nil logger", opts: []Option{WithLogger(nil)}, wantErr: ErrInvalidConfig},
+		{name: "empty instances table", opts: []Option{WithInstancesTable("")}, wantErr: ErrInvalidConfig},
+		{name: "whitespace instances table", opts: []Option{WithInstancesTable("   ")}, wantErr: ErrInvalidConfig},
+		{name: "empty assignments table", opts: []Option{WithAssignmentsTable("")}, wantErr: ErrInvalidConfig},
+		{name: "whitespace assignments table", opts: []Option{WithAssignmentsTable("\t")}, wantErr: ErrInvalidConfig},
+		{name: "empty checkpoints table", opts: []Option{WithCheckpointsTable("")}, wantErr: ErrInvalidConfig},
+		{name: "whitespace checkpoints table", opts: []Option{WithCheckpointsTable("  ")}, wantErr: ErrInvalidConfig},
+		{name: "empty leader leases table", opts: []Option{WithLeaderLeasesTable("")}, wantErr: ErrInvalidConfig},
+		{name: "whitespace leader leases table", opts: []Option{WithLeaderLeasesTable("\n")}, wantErr: ErrInvalidConfig},
+		{name: "empty leader strategy", opts: []Option{WithLeaderStrategy("")}, wantErr: ErrInvalidLeaderStrategy},
+		{name: "whitespace leader strategy", opts: []Option{WithLeaderStrategy("  ")}, wantErr: ErrInvalidLeaderStrategy},
+		{name: "unknown leader strategy", opts: []Option{WithLeaderStrategy("leas")}, wantErr: ErrInvalidLeaderStrategy},
+		{name: "empty dispatcher strategy", opts: []Option{WithDispatcherStrategy("")}, wantErr: ErrInvalidDispatcherStrategy},
+		{name: "whitespace dispatcher strategy", opts: []Option{WithDispatcherStrategy("  ")}, wantErr: ErrInvalidDispatcherStrategy},
+		{name: "unknown dispatcher strategy", opts: []Option{WithDispatcherStrategy("notif")}, wantErr: ErrInvalidDispatcherStrategy},
+		{name: "notify without conn str", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyChannel("ch")}, wantErr: ErrMissingNotifyConnectionString},
+		{name: "notify whitespace conn str", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("  "), WithNotifyChannel("ch")}, wantErr: ErrMissingNotifyConnectionString},
+		{name: "notify without channel", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("postgres://localhost/db")}, wantErr: ErrMissingNotifyChannel},
+		{name: "notify whitespace channel", opts: []Option{WithDispatcherStrategy(DispatcherStrategyNotify), WithNotifyConnectionString("postgres://localhost/db"), WithNotifyChannel("  ")}, wantErr: ErrMissingNotifyChannel},
+		{name: "lease rebalance equal heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithRebalanceInterval(5 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
+		{name: "lease rebalance greater than heartbeat timeout", opts: []Option{WithLeaderStrategy(LeaderStrategyLease), WithRebalanceInterval(6 * time.Second), WithHeartbeatTimeout(5 * time.Second)}, wantErr: ErrInvalidRebalanceInterval},
 	}
 
-	config = applyOptions(WithLogger(customLogger))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := applyOptions(tc.opts...); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("applyOptions() error = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+
+	customLogger := &configTestLogger{}
+	config, err := applyOptions(WithLogger(customLogger))
+	if err != nil {
+		t.Fatalf("applyOptions(customLogger) error = %v", err)
+	}
 	if config.Logger != customLogger {
 		t.Fatalf("Logger = %v, want %v", config.Logger, customLogger)
 	}
@@ -350,7 +349,10 @@ func TestApplyOptionsNormalizesInvalidValues(t *testing.T) {
 
 func TestApplyOptionsDetachedTimeoutsKeepIndependentDefaults(t *testing.T) {
 	defaults := DefaultConfig()
-	config := applyOptions(WithBatchTimeout(2 * time.Second))
+	config, err := applyOptions(WithBatchTimeout(2 * time.Second))
+	if err != nil {
+		t.Fatalf("applyOptions() error = %v", err)
+	}
 
 	if config.DetachedApplyTimeout != defaults.DetachedApplyTimeout {
 		t.Fatalf("DetachedApplyTimeout = %v, want default %v", config.DetachedApplyTimeout, defaults.DetachedApplyTimeout)
@@ -359,11 +361,14 @@ func TestApplyOptionsDetachedTimeoutsKeepIndependentDefaults(t *testing.T) {
 		t.Fatalf("CheckpointTimeout = %v, want default %v", config.CheckpointTimeout, defaults.CheckpointTimeout)
 	}
 
-	config = applyOptions(
+	config, err = applyOptions(
 		WithBatchTimeout(2*time.Second),
 		WithDetachedApplyTimeout(500*time.Millisecond),
 		WithCheckpointTimeout(750*time.Millisecond),
 	)
+	if err != nil {
+		t.Fatalf("applyOptions() error = %v", err)
+	}
 
 	if config.DetachedApplyTimeout != 500*time.Millisecond {
 		t.Fatalf("DetachedApplyTimeout = %v, want %v", config.DetachedApplyTimeout, 500*time.Millisecond)

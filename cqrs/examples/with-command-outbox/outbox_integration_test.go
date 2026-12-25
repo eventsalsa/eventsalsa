@@ -360,7 +360,7 @@ func newConsumerDaemon(t *testing.T, handlers ...any) *consumer.Daemon {
 			t.Fatalf("Registry.Add(%T): %v", h, err)
 		}
 	}
-	return consumer.New(
+	d, err := consumer.New(
 		testPool,
 		testStore,
 		reg,
@@ -373,6 +373,10 @@ func newConsumerDaemon(t *testing.T, handlers ...any) *consumer.Daemon {
 		consumer.WithAssignmentsTable("consumer_assignments"),
 		consumer.WithCheckpointsTable("consumer_checkpoints"),
 	)
+	if err != nil {
+		t.Fatalf("consumer.New: %v", err)
+	}
+	return d
 }
 
 func startDaemon(t *testing.T, d *consumer.Daemon) context.CancelFunc {
@@ -632,7 +636,7 @@ func TestCase26_TxReactorRollback(t *testing.T) {
 	if err := reg.Add(reactor, consumer.WithStartFromBeginning(), consumer.WithMaxRetries(1)); err != nil {
 		t.Fatalf("Registry.Add: %v", err)
 	}
-	d := consumer.New(
+	d, err := consumer.New(
 		testPool,
 		testStore,
 		reg,
@@ -644,6 +648,9 @@ func TestCase26_TxReactorRollback(t *testing.T) {
 		consumer.WithAssignmentsTable("consumer_assignments"),
 		consumer.WithCheckpointsTable("consumer_checkpoints"),
 	)
+	if err != nil {
+		t.Fatalf("consumer.New: %v", err)
+	}
 	cancelDaemon := startDaemon(t, d)
 
 	appendTestEvent(t, "ord-26", "OrderPlaced", []byte(`{}`))

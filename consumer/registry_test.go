@@ -680,7 +680,7 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 		}
 	})
 
-	t.Run("sticky first error preserved and surfaced on Daemon.Start", func(t *testing.T) {
+	t.Run("sticky first error preserved and surfaced on New", func(t *testing.T) {
 		reg := NewRegistry()
 		if err := reg.Add(&stubReactor{name: "first-bad"}, WithStartFromCursor(store.Cursor{})); !errors.Is(err, ErrInvalidStartCursor) {
 			t.Fatalf("first Add() = %v, want ErrInvalidStartCursor", err)
@@ -696,9 +696,8 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 			t.Fatalf("validate() = %v, want first ErrInvalidStartCursor", reg.validate())
 		}
 
-		d := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg)
-		if err := d.Start(context.Background()); !errors.Is(err, ErrInvalidStartCursor) {
-			t.Fatalf("Daemon.Start() = %v, want ErrInvalidStartCursor", err)
+		if _, err := New(openStubDB(t, &stubDBState{}), &stubConsumerStore{}, reg); !errors.Is(err, ErrInvalidStartCursor) {
+			t.Fatalf("New() error = %v, want ErrInvalidStartCursor", err)
 		}
 	})
 }

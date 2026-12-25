@@ -149,12 +149,12 @@ func run() int {
 	compositeObserver := consumer.MultiObserver(loggingObs, metricsObs)
 
 	registry := consumer.NewRegistry()
-	if err := registry.Add(&ExampleProjection{}, consumer.OnStreamTypes("Order")); err != nil {
-		slog.Error("failed to register handler", "error", err)
+	if regErr := registry.Add(&ExampleProjection{}, consumer.OnStreamTypes("Order")); regErr != nil {
+		slog.Error("failed to register handler", "error", regErr)
 		return 1
 	}
 
-	daemon := consumer.New(
+	daemon, err := consumer.New(
 		db,
 		eventStore,
 		registry,
@@ -162,6 +162,10 @@ func run() int {
 		consumer.WithPollInterval(500*time.Millisecond),
 		consumer.WithObserver(compositeObserver),
 	)
+	if err != nil {
+		slog.Error("failed to construct consumer daemon", "error", err)
+		return 1
+	}
 
 	slog.Info("starting consumer daemon with telemetry observer...")
 	if err := daemon.Start(ctx); err != nil {

@@ -13,11 +13,20 @@ import (
 	"eventsalsa.dev/store"
 )
 
+type stubCheckpointRow struct {
+	err error
+}
+
+func (r stubCheckpointRow) Scan(...any) error {
+	return r.err
+}
+
 type stubCheckpointDB struct {
 	execCalls   int
 	lastSQL     string
 	lastArgs    []any
 	execErr     error
+	queryRowErr error
 	lastCtxDone bool
 }
 
@@ -37,7 +46,38 @@ func (s *stubCheckpointDB) Query(context.Context, string, ...any) (pgx.Rows, err
 }
 
 func (s *stubCheckpointDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	return nil
+	return stubCheckpointRow{err: s.queryRowErr}
+}
+
+type stubCheckpointTx struct {
+	pgx.Tx
+	queryRowErr error
+}
+
+func (s *stubCheckpointTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	return stubCheckpointRow{err: s.queryRowErr}
+}
+
+func TestGetCheckpointReturnsErrCheckpointNotFound(t *testing.T) {
+	db := &stubCheckpointDB{queryRowErr: pgx.ErrNoRows}
+	_, err := GetCheckpoint(context.Background(), db, DefaultCheckpointsTable, "missing-handler")
+	if !errors.Is(err, ErrCheckpointNotFound) {
+		t.Fatalf("GetCheckpoint() error = %v, want ErrCheckpointNotFound", err)
+	}
+	if !strings.Contains(err.Error(), "missing-handler") {
+		t.Fatalf("GetCheckpoint() error = %q, want handler name", err.Error())
+	}
+}
+
+func TestGetCheckpointForUpdateReturnsErrCheckpointNotFound(t *testing.T) {
+	tx := &stubCheckpointTx{queryRowErr: pgx.ErrNoRows}
+	_, err := GetCheckpointForUpdate(context.Background(), tx, DefaultCheckpointsTable, "missing-handler")
+	if !errors.Is(err, ErrCheckpointNotFound) {
+		t.Fatalf("GetCheckpointForUpdate() error = %v, want ErrCheckpointNotFound", err)
+	}
+	if !strings.Contains(err.Error(), "missing-handler") {
+		t.Fatalf("GetCheckpointForUpdate() error = %q, want handler name", err.Error())
+	}
 }
 
 func TestEnsureCheckpointExists(t *testing.T) {

@@ -56,7 +56,7 @@ func newRelayConsumerDaemon(spec *relayDaemonSpec) (*consumer.Daemon, error) {
 		consumer.WithInstancesTable(spec.instancesTable),
 		consumer.WithAssignmentsTable(spec.assignmentsTable),
 		consumer.WithCheckpointsTable(spec.checkpointsTable),
-	), nil
+	)
 }
 
 func newOrderingConsumerDaemon(
