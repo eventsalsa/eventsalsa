@@ -130,6 +130,15 @@ func TestNewWrapperValidation(t *testing.T) {
 	if _, err := awskms.NewWrapper(client, "k1", awskms.WithContextKey("")); !errors.Is(err, encryption.ErrInvalidConfig) {
 		t.Fatalf("empty context key: err = %v, want ErrInvalidConfig", err)
 	}
+	if _, err := awskms.NewWrapper(client, "k1", nil); !errors.Is(err, encryption.ErrInvalidConfig) {
+		t.Fatalf("nil option: err = %v, want ErrInvalidConfig", err)
+	}
+	if _, err := awskms.NewWrapper(client, "k1", awskms.WithContextKey("acme:aad"), nil); !errors.Is(err, encryption.ErrInvalidConfig) {
+		t.Fatalf("valid then nil option: err = %v, want ErrInvalidConfig", err)
+	}
+	if _, err := awskms.NewWrapper(client, "k1", nil, awskms.WithContextKey("acme:aad")); !errors.Is(err, encryption.ErrInvalidConfig) {
+		t.Fatalf("nil then valid option: err = %v, want ErrInvalidConfig", err)
+	}
 }
 
 func TestWithContextKeyIsolation(t *testing.T) {

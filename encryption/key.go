@@ -57,9 +57,10 @@ type EncryptedKey struct {
 }
 
 // KeyScope returns the key's identifying scope tuple.
+// Panics if k is nil.
 func (k *EncryptedKey) KeyScope() KeyScope {
 	if k == nil {
-		return KeyScope{}
+		panic("encryption: EncryptedKey cannot be nil")
 	}
 	return KeyScope{
 		Scope:      k.Scope,

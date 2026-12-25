@@ -23,6 +23,20 @@ opt := func(w *local.Wrapper) error {
 
 `GetActiveKey`, `GetKey`, `RevokeKeys`, and `ActiveKeyVersion` validate `scope != ""` and `scopeID != ""` (and `version > 0` for `GetKey`), returning an error wrapping `encryption.ErrInvalidConfig` before touching `conn`.
 
+### `kek/awskms`: Reject `nil` Options (`#637`)
+
+`awskms.NewWrapper` rejects `nil` options with an error wrapping `encryption.ErrInvalidConfig`, matching `kek/local.NewWrapper`. Remove any `nil` placeholders passed in `opts`.
+
+### `postgres/migrations` and `cmd/migrate-gen`: Explicit Config and Strict Validation (`#639`)
+
+- `migrations.SQL` requires explicit valid `Schema` and `Table` identifiers; pass `postgres.DefaultConfig()` instead of `postgres.Config{}` when you want the defaults.
+- `migrations.GeneratePostgres` rejects `nil` config, blank `OutputFolder`, invalid `OutputFilename` (blank, `.`, `..`, or trailing path separator), and empty/blank `Schema`/`Table` before creating `OutputFolder`, and does not mutate the caller's `*migrations.Config`.
+- `cmd/migrate-gen` rejects explicit blank `-output`, `-filename`, `-schema`, and `-table` flags (including in `-stdout` mode). Omitting `-filename` keeps the timestamp-based default filename.
+
+### `EncryptedKey.KeyScope`: Panic on `nil` Receiver (`#641`)
+
+`(*encryption.EncryptedKey).KeyScope()` panics with `"encryption: EncryptedKey cannot be nil"` when called on a `nil` receiver. Guard against `nil` keys at call sites before calling `KeyScope()`.
+
 ---
 
 ## Upgrading from `v0.5.0` to `v0.6.0`

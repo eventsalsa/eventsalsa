@@ -68,7 +68,7 @@ func setupPostgres(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("create schema: %v", err)
 	}
 
-	migration, err := migrations.SQL(postgres.Config{})
+	migration, err := migrations.SQL(postgres.DefaultConfig())
 	if err != nil {
 		t.Fatalf("render migrations: %v", err)
 	}
@@ -620,7 +620,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	db := setupPostgres(t)
 	ctx := context.Background()
 
-	migration, err := migrations.SQL(postgres.Config{})
+	migration, err := migrations.SQL(postgres.DefaultConfig())
 	if err != nil {
 		t.Fatalf("render migrations: %v", err)
 	}

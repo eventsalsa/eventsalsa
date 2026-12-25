@@ -140,7 +140,7 @@ func connectPostgres(ctx context.Context) (*pgxpool.Pool, func(), error) {
 		return nil, nil, fmt.Errorf("open db pool: %w", err)
 	}
 
-	migrationSQL, err := migrations.SQL(postgres.Config{})
+	migrationSQL, err := migrations.SQL(postgres.DefaultConfig())
 	if err != nil {
 		pool.Close()
 		cleanup()

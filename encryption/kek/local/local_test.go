@@ -298,28 +298,25 @@ func TestNewKeyringFromMap_ClosesWrappersOnFailure(t *testing.T) {
 
 	t.Run("invalid key size closes prior wrapper", func(t *testing.T) {
 		t.Parallel()
-		for range 64 {
-			var created []*local.Wrapper
-			capture := func(w *local.Wrapper) error {
-				if w.ID() == "good" {
-					created = append(created, w)
-				}
-				return nil
+		var created []*local.Wrapper
+		capture := func(w *local.Wrapper) error {
+			if w.ID() == "a-good" {
+				created = append(created, w)
 			}
-
-			_, err := local.NewKeyringFromMap(map[string][]byte{
-				"good": make([]byte, 32),
-				"bad":  make([]byte, 16),
-			}, "good", capture)
-			if !errors.Is(err, encryption.ErrInvalidKeySize) {
-				t.Fatalf("error = %v, want ErrInvalidKeySize", err)
-			}
-			if len(created) > 0 {
-				assertClosed(t, created)
-				return
-			}
+			return nil
 		}
-		t.Fatal("failed to observe a valid wrapper created before the invalid key")
+
+		_, err := local.NewKeyringFromMap(map[string][]byte{
+			"a-good": make([]byte, 32),
+			"z-bad":  make([]byte, 16),
+		}, "a-good", capture)
+		if !errors.Is(err, encryption.ErrInvalidKeySize) {
+			t.Fatalf("error = %v, want ErrInvalidKeySize", err)
+		}
+		if len(created) != 1 {
+			t.Fatalf("captured %d wrappers, want 1", len(created))
+		}
+		assertClosed(t, created)
 	})
 
 	t.Run("keyring validation failure closes all wrappers", func(t *testing.T) {
@@ -381,4 +378,85 @@ func TestNewKeyringFromFiles_ForwardsOptions(t *testing.T) {
 	}, nil); !errors.Is(err, encryption.ErrInvalidConfig) {
 		t.Fatalf("nil option: err = %v, want ErrInvalidConfig", err)
 	}
+}
+
+func TestNewKeyringDeterministicErrorOrdering(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NewKeyringFromMap reports lowest key ID first", func(t *testing.T) {
+		t.Parallel()
+		_, err := local.NewKeyringFromMap(map[string][]byte{
+			"z-bad": make([]byte, 16),
+			"m-bad": make([]byte, 16),
+			"a-bad": make([]byte, 16),
+		}, "a-bad")
+		if !errors.Is(err, encryption.ErrInvalidKeySize) {
+			t.Fatalf("err = %v, want ErrInvalidKeySize", err)
+		}
+		if !strings.Contains(err.Error(), `"a-bad"`) {
+			t.Fatalf("err = %q, want key ID %q first", err.Error(), "a-bad")
+		}
+	})
+
+	t.Run("NewKeyringFromFiles reports lowest key ID first on read error", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		_, err := local.NewKeyringFromFiles(local.FileConfig{
+			KeyPaths: map[string]string{
+				"z-missing": filepath.Join(dir, "z.key"),
+				"m-missing": filepath.Join(dir, "m.key"),
+				"a-missing": filepath.Join(dir, "a.key"),
+			},
+			ActiveKeyID: "a-missing",
+		})
+		if err == nil {
+			t.Fatal("expected read error")
+		}
+		if !strings.Contains(err.Error(), `"a-missing"`) {
+			t.Fatalf("err = %q, want key ID %q first", err.Error(), "a-missing")
+		}
+	})
+
+	t.Run("NewKeyringFromFiles reports lowest key ID first on decode error", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		badZ := writeKeyFile(t, dir, "z.b64", []byte("!!!"))
+		badM := writeKeyFile(t, dir, "m.b64", []byte("!!!"))
+		badA := writeKeyFile(t, dir, "a.b64", []byte("!!!"))
+		_, err := local.NewKeyringFromFiles(local.FileConfig{
+			KeyPaths: map[string]string{
+				"z-bad": badZ,
+				"m-bad": badM,
+				"a-bad": badA,
+			},
+			ActiveKeyID: "a-bad",
+		})
+		if err == nil {
+			t.Fatal("expected decode error")
+		}
+		if !strings.Contains(err.Error(), `"a-bad"`) {
+			t.Fatalf("err = %q, want key ID %q first", err.Error(), "a-bad")
+		}
+	})
+
+	t.Run("NewKeyringFromFiles reports lowest key ID first on key size error", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		short := []byte(base64.StdEncoding.EncodeToString(make([]byte, 16)))
+		shortZ := writeKeyFile(t, dir, "z.b64", short)
+		shortA := writeKeyFile(t, dir, "a.b64", short)
+		_, err := local.NewKeyringFromFiles(local.FileConfig{
+			KeyPaths: map[string]string{
+				"z-short": shortZ,
+				"a-short": shortA,
+			},
+			ActiveKeyID: "a-short",
+		})
+		if !errors.Is(err, encryption.ErrInvalidKeySize) {
+			t.Fatalf("err = %v, want ErrInvalidKeySize", err)
+		}
+		if !strings.Contains(err.Error(), `"a-short"`) {
+			t.Fatalf("err = %q, want key ID %q first", err.Error(), "a-short")
+		}
+	})
 }

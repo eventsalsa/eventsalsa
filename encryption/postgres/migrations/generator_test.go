@@ -22,7 +22,7 @@ func TestSQLDefaultConfigMatchesEmbeddedMigrations(t *testing.T) {
 	}
 	want := strings.TrimSpace(string(part1)) + "\n\n" + strings.TrimSpace(string(part2)) + "\n"
 
-	got, err := SQL(postgres.Config{})
+	got, err := SQL(postgres.DefaultConfig())
 	if err != nil {
 		t.Fatalf("build migration SQL: %v", err)
 	}
@@ -132,12 +132,104 @@ func TestQuoteIdent(t *testing.T) {
 func TestSQLRejectsInvalidIdentifiers(t *testing.T) {
 	t.Parallel()
 
-	_, err := SQL(postgres.Config{
-		Schema: "custom-schema",
-		Table:  "custom_keys",
+	cases := []struct {
+		name string
+		cfg  postgres.Config
+	}{
+		{name: "empty config", cfg: postgres.Config{}},
+		{name: "empty schema", cfg: postgres.Config{Table: "custom_keys"}},
+		{name: "blank schema", cfg: postgres.Config{Schema: "   ", Table: "custom_keys"}},
+		{name: "empty table", cfg: postgres.Config{Schema: "custom_schema"}},
+		{name: "blank table", cfg: postgres.Config{Schema: "custom_schema", Table: "   "}},
+		{name: "invalid schema", cfg: postgres.Config{Schema: "custom-schema", Table: "custom_keys"}},
+		{name: "invalid table", cfg: postgres.Config{Schema: "custom_schema", Table: "custom-keys"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := SQL(tc.cfg); err == nil {
+				t.Fatalf("expected error for %+v", tc.cfg)
+			}
+		})
+	}
+}
+
+func TestGeneratePostgresRejectsInvalidConfigWithoutMutatingOrCreatingDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil config", func(t *testing.T) {
+		t.Parallel()
+		if err := GeneratePostgres(nil); err == nil {
+			t.Fatal("expected error for nil config")
+		}
 	})
-	if err == nil {
-		t.Fatalf("expected invalid identifier error")
+
+	outDir := filepath.Join(t.TempDir(), "should-not-exist")
+	cases := []struct {
+		name string
+		cfg  Config
+	}{
+		{
+			name: "empty output folder",
+			cfg:  Config{OutputFolder: "", OutputFilename: "m.sql", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "whitespace output folder",
+			cfg:  Config{OutputFolder: "   ", OutputFilename: "m.sql", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "empty output filename",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "whitespace output filename",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "   ", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "dot output filename",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: ".", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "dot-dot output filename",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "..", Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "trailing separator output filename",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "dir" + string(os.PathSeparator), Postgres: postgres.DefaultConfig()},
+		},
+		{
+			name: "empty schema",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "m.sql", Postgres: postgres.Config{Table: "keys"}},
+		},
+		{
+			name: "blank schema",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "m.sql", Postgres: postgres.Config{Schema: "  ", Table: "keys"}},
+		},
+		{
+			name: "empty table",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "m.sql", Postgres: postgres.Config{Schema: "s"}},
+		},
+		{
+			name: "blank table",
+			cfg:  Config{OutputFolder: outDir, OutputFilename: "m.sql", Postgres: postgres.Config{Schema: "s", Table: "  "}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			before := tc.cfg
+			if err := GeneratePostgres(&tc.cfg); err == nil {
+				t.Fatalf("expected error for %+v", tc.cfg)
+			}
+			if tc.cfg != before {
+				t.Fatalf("GeneratePostgres mutated caller config: got %+v, want %+v", tc.cfg, before)
+			}
+			if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+				t.Fatalf("output directory %q must not be created on error (stat err=%v)", outDir, err)
+			}
+		})
 	}
 }
 
