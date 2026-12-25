@@ -406,7 +406,7 @@ func (w *formatter) formatProjectionSideEffect(indent string, se *ProjectionSide
 }
 
 func (w *formatter) formatContract(ct *ContractDecl) {
-	header := "  contract " + ct.ID
+	header := "  contract " + formatContractID(ct.ID)
 	if ct.Deprecated {
 		header += " deprecated"
 	}
@@ -535,7 +535,7 @@ func (w *formatter) formatCallRule(indent string, cr *CallRule) {
 }
 
 func (w *formatter) formatPublishRule(indent string, pub *PublishRule) {
-	line := indent + "publishes " + pub.Contract.ID
+	line := indent + "publishes " + formatContractID(pub.Contract.ID)
 	if pub.ViaACL != "" {
 		line += " via " + strconv.Quote(pub.ViaACL)
 	}
@@ -624,7 +624,7 @@ func (w *formatter) formatPolicyEventRule(rule *PolicyEventRule) {
 }
 
 func (w *formatter) formatPolicyContractRule(rule *PolicyContractRule) {
-	header := "    on contract " + rule.Contract.ID
+	header := "    on contract " + formatContractID(rule.Contract.ID)
 	if rule.ViaACL != "" {
 		header += " via " + strconv.Quote(rule.ViaACL)
 	}
@@ -706,7 +706,7 @@ func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
 			fn: func() {
 				parts := make([]string, len(fl.Publishes))
 				for i, c := range fl.Publishes {
-					parts[i] = c.ID
+					parts[i] = formatContractID(c.ID)
 				}
 				w.line("    publishes " + strings.Join(parts, ", "))
 			},
@@ -762,4 +762,32 @@ func joinIdentRefs(refs []IdentRef) string {
 		parts[i] = r.Name
 	}
 	return strings.Join(parts, ", ")
+}
+
+func formatContractID(id string) string {
+	if isDottedIdent(id) {
+		return id
+	}
+	return strconv.Quote(id)
+}
+
+func isDottedIdent(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, seg := range strings.Split(id, ".") {
+		if seg == "" || strings.Contains(seg, "->") {
+			return false
+		}
+		for i, r := range seg {
+			if i == 0 {
+				if !isIdentStart(r) {
+					return false
+				}
+			} else if !isIdentContinue(r) {
+				return false
+			}
+		}
+	}
+	return true
 }

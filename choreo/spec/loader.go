@@ -11,8 +11,12 @@ import (
 
 // IsSpecPath reports whether target points to a .choreo file or a directory containing at least one .choreo file.
 func IsSpecPath(target string) bool {
-	clean := filepath.Clean(strings.TrimSpace(target))
-	if clean == "" || clean == "." && !hasSpecFiles(".") {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return false
+	}
+	clean := filepath.Clean(trimmed)
+	if clean == "." && !hasSpecFiles(".") {
 		return false
 	}
 	info, err := os.Stat(clean)
@@ -48,7 +52,11 @@ func hasSpecFiles(dir string) bool {
 
 // DiscoverFiles returns all .choreo file paths under target (single file or recursive directory).
 func DiscoverFiles(target string) (paths []string, rootDir string, err error) {
-	clean := filepath.Clean(strings.TrimSpace(target))
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return nil, "", fmt.Errorf("choreo spec: empty target path")
+	}
+	clean := filepath.Clean(trimmed)
 	info, err := os.Stat(clean)
 	if err != nil {
 		return nil, "", fmt.Errorf("choreo spec: stat %s: %w", clean, err)
