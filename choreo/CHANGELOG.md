@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.0.25](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.24...choreo/v0.0.25) (2026-12-25)
+
+
+### Bug Fixes
+
+* **choreo/lsp:** stop replacing emptied open buffers with stale on-disk contents ([#443](https://github.com/eventsalsa/eventsalsa/issues/443)) ([03bdafe](https://github.com/eventsalsa/eventsalsa/commit/03bdafea80ab9ec648a6442fb2fedf4848e10bb8)), refs [#396](https://github.com/eventsalsa/eventsalsa/issues/396)
+* **choreo/mcp:** reject non-regular files and cap reads in readRootFileBounded ([#445](https://github.com/eventsalsa/eventsalsa/issues/445)) ([7445354](https://github.com/eventsalsa/eventsalsa/commit/74453543fa513b31de27f44d9adc86b1fb527fe6)), refs [#397](https://github.com/eventsalsa/eventsalsa/issues/397)
+* **choreo/spec:** preserve projection-only reactions and uncovered dual-initiator entries ([#448](https://github.com/eventsalsa/eventsalsa/issues/448)) ([6759c82](https://github.com/eventsalsa/eventsalsa/commit/6759c82cde10217386b0439358264e5c5a64a55d)), refs [#389](https://github.com/eventsalsa/eventsalsa/issues/389)
+* **choreo:** canonicalize MCP inline paths, refresh render order, drop dangling URIs ([#483](https://github.com/eventsalsa/eventsalsa/issues/483)) ([4a0bb5f](https://github.com/eventsalsa/eventsalsa/commit/4a0bb5f9a7e48cd145442e4211b46eb619d01e29))
+* **choreo:** deduplicate diff nodes, align contract counters, and harden escaping ([#479](https://github.com/eventsalsa/eventsalsa/issues/479)) ([6bbd3a4](https://github.com/eventsalsa/eventsalsa/commit/6bbd3a4e95bc3e353cf6e371a3fb583031ad4e69))
+* **choreo:** deduplicate expected contracts and enforce per-rule policy edges ([#482](https://github.com/eventsalsa/eventsalsa/issues/482)) ([4311e6d](https://github.com/eventsalsa/eventsalsa/commit/4311e6d40863d592814a73528e2c5d4fe109095a)), refs [#393](https://github.com/eventsalsa/eventsalsa/issues/393)
+* **choreo:** emit LSP parse errors, clear diagnostics on close, and fix UTF-16 offsets ([#481](https://github.com/eventsalsa/eventsalsa/issues/481)) ([8d39bb8](https://github.com/eventsalsa/eventsalsa/commit/8d39bb8fba0f76fbecefa2a74d24f8ebf62799a5)), refs [#400](https://github.com/eventsalsa/eventsalsa/issues/400)
+* **choreo:** enforce rejected zero-emission and match bare noop siblings ([#449](https://github.com/eventsalsa/eventsalsa/issues/449)) ([b5040de](https://github.com/eventsalsa/eventsalsa/commit/b5040defe568d63501e8a5503f3f63b1ddf9bb00)), refs [#391](https://github.com/eventsalsa/eventsalsa/issues/391)
+* **choreo:** isolate blank-TraceID roots and make pickRetryWinner deterministic ([#485](https://github.com/eventsalsa/eventsalsa/issues/485)) ([8291dda](https://github.com/eventsalsa/eventsalsa/commit/8291dda1e6bf7144f525a2e204640bf4144a6833)), refs [#404](https://github.com/eventsalsa/eventsalsa/issues/404)
+* **choreo:** make projection matching deterministic in Verify ([#446](https://github.com/eventsalsa/eventsalsa/issues/446)) ([547919e](https://github.com/eventsalsa/eventsalsa/commit/547919ea19fd575bf1f98685b1245fd7899629c3)), refs [#390](https://github.com/eventsalsa/eventsalsa/issues/390)
+* **choreo:** preserve quoted contract IDs and reject empty loader paths ([#476](https://github.com/eventsalsa/eventsalsa/issues/476)) ([3e5a050](https://github.com/eventsalsa/eventsalsa/commit/3e5a050fe3fbc77daccebcaa9c946bc4d7427479))
+* **choreo:** preserve viewer when metadata, clear inspector, and fix MCP bridge ([#480](https://github.com/eventsalsa/eventsalsa/issues/480)) ([27f4302](https://github.com/eventsalsa/eventsalsa/commit/27f4302ffaab1f4adcb77f4b2c556e23c42fbcc9))
+* **choreo:** record panicking RunInStep callbacks as rejected ([#444](https://github.com/eventsalsa/eventsalsa/issues/444)) ([9ae70e5](https://github.com/eventsalsa/eventsalsa/commit/9ae70e560abb176564b8be34643ead2248e965d5)), refs [#403](https://github.com/eventsalsa/eventsalsa/issues/403)
+* **choreo:** reject unexpected positional CLI args and populate lint spans ([#477](https://github.com/eventsalsa/eventsalsa/issues/477)) ([7ddcfcc](https://github.com/eventsalsa/eventsalsa/commit/7ddcfcc475fa30c9b6e8fa90e685abceb1d2e990))
+* **choreo:** tighten isEntryCommand, external anchor checks, and toInt ([#487](https://github.com/eventsalsa/eventsalsa/issues/487)) ([d8dbead](https://github.com/eventsalsa/eventsalsa/commit/d8dbead3dcb28d48d2310cce0c9b3586dba1710a))
+
 ## [0.0.24](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.23...choreo/v0.0.24) (2026-12-23)
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.11...choreo/trace/v0.0.12) (2026-12-25)
+
+
+### Bug Fixes
+
+* **choreo/trace:** align ForMessageMetadata, inline FallbackParentID, and TxBuffer clock ([#484](https://github.com/eventsalsa/eventsalsa/issues/484)) ([ef12588](https://github.com/eventsalsa/eventsalsa/commit/ef125882957732969ca1ea596d1269b4bfcac5f0)), refs [#405](https://github.com/eventsalsa/eventsalsa/issues/405)
+* **choreo/trace:** honor outcome classifier on RoundTrip and webhook HTTP errors ([#486](https://github.com/eventsalsa/eventsalsa/issues/486)) ([89033e3](https://github.com/eventsalsa/eventsalsa/commit/89033e30ef71a0442298e0b23e2544ca9a7edcda)), refs [#406](https://github.com/eventsalsa/eventsalsa/issues/406)
+* **choreo/trace:** preserve succeeded policyKey binding on failed reactor redelivery ([#447](https://github.com/eventsalsa/eventsalsa/issues/447)) ([ba989e7](https://github.com/eventsalsa/eventsalsa/commit/ba989e7957cb6efb36edc8d0252e265ccb9382b8)), refs [#402](https://github.com/eventsalsa/eventsalsa/issues/402)
+
 ## [0.0.11](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.10...choreo/trace/v0.0.11) (2026-12-22)
 
 

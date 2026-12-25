@@ -2,6 +2,20 @@
 
 > **Monorepo Cutover (`v0.3.0`+):** After `v0.2.0`, `store` moved from `github.com/eventsalsa/store` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under the vanity import path `eventsalsa.dev/store`. Historical entries below are preserved from the original repository.
 
+## [0.8.1](https://github.com/eventsalsa/eventsalsa/compare/store/v0.8.0...store/v0.8.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **store:** fix pg_partman 5.0 p_type, SQL literal escaping, and create_parent idempotency ([#418](https://github.com/eventsalsa/eventsalsa/issues/418)) ([c2db5b1](https://github.com/eventsalsa/eventsalsa/commit/c2db5b1c796f45076528765949a112a57bab131a)), refs [#355](https://github.com/eventsalsa/eventsalsa/issues/355)
+* **store:** guard FromV upcast bypass and clone ToESEvents metadata ([#457](https://github.com/eventsalsa/eventsalsa/issues/457)) ([603d8e8](https://github.com/eventsalsa/eventsalsa/commit/603d8e84cc2a137d61046809306137d83addcaf5)), refs [#362](https://github.com/eventsalsa/eventsalsa/issues/362)
+* **store:** handle quoted/long EventsTable identifiers and partition bound overflow ([#441](https://github.com/eventsalsa/eventsalsa/issues/441)) ([bfab66d](https://github.com/eventsalsa/eventsalsa/commit/bfab66df1a3039723c8f4ed614dd34debbaf4970)), refs [#356](https://github.com/eventsalsa/eventsalsa/issues/356)
+* **store:** normalize empty NullString and tighten ErrDuplicateEventID matching ([#456](https://github.com/eventsalsa/eventsalsa/issues/456)) ([5628419](https://github.com/eventsalsa/eventsalsa/commit/5628419de66a347476236bb2a77cc2fe0eaf01cd))
+* **store:** parse valid go.mod module directives in eventmap-gen ([#455](https://github.com/eventsalsa/eventsalsa/issues/455)) ([b338294](https://github.com/eventsalsa/eventsalsa/commit/b338294c5de604e551e40441c801662e350b5c10))
+* **store:** reject invalid partitioning flags in migrate-gen ([#454](https://github.com/eventsalsa/eventsalsa/issues/454)) ([732dc17](https://github.com/eventsalsa/eventsalsa/commit/732dc1755cdddfd0422dd6a2f421135056ebcc4c))
+* **store:** scope eventmap version extraction, reject duplicates, skip generics ([#440](https://github.com/eventsalsa/eventsalsa/issues/440)) ([8704fd6](https://github.com/eventsalsa/eventsalsa/commit/8704fd6e39accd60e47bb77e50829dcbd1a8d798)), refs [#357](https://github.com/eventsalsa/eventsalsa/issues/357)
+* **store:** unify eventmap custom aliases, qualify AST types, prefer direct fields ([#442](https://github.com/eventsalsa/eventsalsa/issues/442)) ([751b4ff](https://github.com/eventsalsa/eventsalsa/commit/751b4ff96ee379db8987ac1a38255c254209b421)), refs [#358](https://github.com/eventsalsa/eventsalsa/issues/358)
+
 ## [0.8.0](https://github.com/eventsalsa/eventsalsa/compare/store/v0.7.0...store/v0.8.0) (2026-12-23)
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.5...cqrs/v0.0.6) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cqrs:** classify error when middleware replaces a failed handler error ([#474](https://github.com/eventsalsa/eventsalsa/issues/474)) ([cabc8d9](https://github.com/eventsalsa/eventsalsa/commit/cabc8d92653f34eb26ae99f854359f19ba00a43d))
+* **cqrs:** prevent signed int64 overflow panic in RetryMiddleware jitteredDelay ([#439](https://github.com/eventsalsa/eventsalsa/issues/439)) ([dfd6dd4](https://github.com/eventsalsa/eventsalsa/commit/dfd6dd4fd7b514071c0ca7fbe02a5cdc037d9e4f)), refs [#385](https://github.com/eventsalsa/eventsalsa/issues/385)
+* **cqrs:** reject untyped nil query results for non-nillable return types ([#472](https://github.com/eventsalsa/eventsalsa/issues/472)) ([eecbdea](https://github.com/eventsalsa/eventsalsa/commit/eecbdead8e4dfaf00e1dee9da9bb1834a35f625c)), refs [#387](https://github.com/eventsalsa/eventsalsa/issues/387)
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.4...cqrs/v0.0.5) (2026-12-22)
 
 
