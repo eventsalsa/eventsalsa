@@ -7,9 +7,21 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
 )
+
+const (
+	defaultNotifyInitialBackoff = 1 * time.Second
+	defaultNotifyMaxBackoff     = 30 * time.Second
+)
+
+type notifyListenerConn interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	WaitForNotification(ctx context.Context) (*pgconn.Notification, error)
+	Close(ctx context.Context) error
+}
 
 // NotifyDispatcher listens for PostgreSQL NOTIFY events and emits wakeup signals.
 // It also performs a slower reconciliation poll so that instances still wake up if
@@ -144,62 +156,99 @@ func (d *NotifyDispatcher) signalWakeup() {
 }
 
 func (d *NotifyDispatcher) listenNotify(ctx context.Context, notifyCh chan<- struct{}) {
-	backoff := 1 * time.Second
-	maxBackoff := 30 * time.Second
+	d.listenNotifyWith(
+		ctx,
+		notifyCh,
+		func(connectCtx context.Context, connStr string) (notifyListenerConn, error) {
+			return pgx.Connect(connectCtx, connStr)
+		},
+		defaultNotifyInitialBackoff,
+		defaultNotifyMaxBackoff,
+		sleepWithContext,
+	)
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (d *NotifyDispatcher) listenNotifyWith(
+	ctx context.Context,
+	notifyCh chan<- struct{},
+	connect func(ctx context.Context, connStr string) (notifyListenerConn, error),
+	initialBackoff, maxBackoff time.Duration,
+	sleep func(ctx context.Context, d time.Duration) bool,
+) {
+	backoff := initialBackoff
+	listenSQL := fmt.Sprintf("LISTEN %s", pgx.Identifier{d.channel}.Sanitize())
 
 	for {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		default:
 		}
 
-		conn, err := pgx.Connect(ctx, d.connStr)
+		conn, err := connect(ctx, d.connStr)
 		if err != nil {
 			d.logger.Error(ctx, "notify dispatcher listener connection failed", "error", err)
-			select {
-			case <-ctx.Done():
+			if !sleep(ctx, backoff) {
 				return
-			case <-time.After(backoff):
-				backoff = min(backoff*2, maxBackoff)
-				continue
 			}
+			backoff = min(backoff*2, maxBackoff)
+			continue
 		}
-		backoff = 1 * time.Second
 
-		// Run LISTEN command
-		_, err = conn.Exec(ctx, fmt.Sprintf("LISTEN %s", d.channel))
-		if err != nil {
+		if _, err = conn.Exec(ctx, listenSQL); err != nil {
 			d.logger.Error(ctx, "notify dispatcher listen failed", "channel", d.channel, "error", err)
 			_ = conn.Close(ctx)
-			select {
-			case <-ctx.Done():
+			if !sleep(ctx, backoff) {
 				return
-			case <-time.After(backoff):
-				continue
 			}
+			backoff = min(backoff*2, maxBackoff)
+			continue
 		}
 
+		backoff = initialBackoff
 		d.logger.Info(ctx, "notify dispatcher listening", "channel", d.channel)
 
-		for {
-			notification, err := conn.WaitForNotification(ctx)
-			if err != nil {
-				if ctx.Err() != nil {
-					_ = conn.Close(ctx)
-					return
-				}
-				d.logger.Error(ctx, "notify dispatcher connection lost", "error", err)
-				_ = conn.Close(ctx)
-				break // break inner loop to reconnect
-			}
+		if !d.waitForNotifications(ctx, conn, notifyCh) {
+			return
+		}
+	}
+}
 
-			if notification != nil && notification.Channel == d.channel {
-				select {
-				case notifyCh <- struct{}{}:
-				default:
-					// Already has a pending signal, skip to avoid blocking
-				}
+func (d *NotifyDispatcher) waitForNotifications(
+	ctx context.Context,
+	conn notifyListenerConn,
+	notifyCh chan<- struct{},
+) bool {
+	for {
+		notification, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			_ = conn.Close(ctx)
+			if ctx.Err() != nil {
+				return false
+			}
+			d.logger.Error(ctx, "notify dispatcher connection lost", "error", err)
+			return true
+		}
+
+		if notification != nil && notification.Channel == d.channel {
+			select {
+			case notifyCh <- struct{}{}:
+			default:
+				// Already has a pending signal, skip to avoid blocking.
 			}
 		}
 	}
