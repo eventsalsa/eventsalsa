@@ -94,6 +94,7 @@ type Recorder struct {
 	traceStates  map[string]TraceState
 	rawDir       string
 	nodes        []RawNode
+	recordErrs   []error
 	mu           sync.Mutex
 }
 
@@ -124,18 +125,39 @@ func (r *Recorder) BoundedContext(bc string) *BoundedContext {
 }
 
 // BindCorrelation stores an opaque causal lookup key mapping to stepID (for example a command ID
-// or persisted event ID) without mutating domain metadata.
+// or persisted event ID) without mutating domain metadata. Re-binding an existing key to the same
+// stepID is idempotent; binding it to a different stepID preserves the first binding and records an
+// error surfaced by Compile.
 func (r *Recorder) BindCorrelation(key, stepID string) {
-	if r == nil || key == "" || stepID == "" {
+	if r == nil {
 		return
 	}
+	key = strings.TrimSpace(key)
+	stepID = strings.TrimSpace(stepID)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if key == "" || stepID == "" {
+		r.recordErrs = append(r.recordErrs, fmt.Errorf(
+			"choreo: BindCorrelation requires non-empty key and stepID (got key=%q, stepID=%q)",
+			key, stepID,
+		))
+		return
+	}
+	if existing, ok := r.correlations[key]; ok {
+		if existing != stepID {
+			r.recordErrs = append(r.recordErrs, fmt.Errorf(
+				"choreo: conflicting correlation binding for key %q: existing %q != new %q",
+				key, existing, stepID,
+			))
+		}
+		return
+	}
 	r.correlations[key] = stepID
-	r.mu.Unlock()
 }
 
 // LookupCorrelation retrieves the stepID bound to key, if any.
 func (r *Recorder) LookupCorrelation(key string) (string, bool) {
+	key = strings.TrimSpace(key)
 	if r == nil || key == "" {
 		return "", false
 	}
@@ -147,17 +169,34 @@ func (r *Recorder) LookupCorrelation(key string) (string, bool) {
 
 // BindTraceState associates a lookup key (such as an event ID or command ID) with its TraceState
 // so background workers re-entering asynchronously preserve flowKey and parent step identity.
+// Re-binding an existing key to the same TraceState is idempotent; binding it to a different
+// TraceState preserves the first binding and records an error surfaced by Compile.
 func (r *Recorder) BindTraceState(key string, state TraceState) {
-	if r == nil || key == "" {
+	if r == nil {
 		return
 	}
+	key = strings.TrimSpace(key)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if key == "" {
+		r.recordErrs = append(r.recordErrs, errors.New("choreo: BindTraceState requires non-empty key"))
+		return
+	}
+	if existing, ok := r.traceStates[key]; ok {
+		if existing != state {
+			r.recordErrs = append(r.recordErrs, fmt.Errorf(
+				"choreo: conflicting trace state binding for key %q: existing %+v != new %+v",
+				key, existing, state,
+			))
+		}
+		return
+	}
 	r.traceStates[key] = state
-	r.mu.Unlock()
 }
 
 // LookupTraceState retrieves a previously stored TraceState for key.
 func (r *Recorder) LookupTraceState(key string) (TraceState, bool) {
+	key = strings.TrimSpace(key)
 	if r == nil || key == "" {
 		return TraceState{}, false
 	}
@@ -196,6 +235,12 @@ func (r *Recorder) RawNodes() []RawNode {
 func (r *Recorder) Compile(opts ...CompileOption) (*Snapshot, error) {
 	if r == nil {
 		return nil, errors.New("choreo: recorder cannot be nil")
+	}
+	r.mu.Lock()
+	errs := slices.Clone(r.recordErrs)
+	r.mu.Unlock()
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 	return Canonicalize(r.RawNodes(), opts...)
 }
@@ -271,16 +316,29 @@ func writeSecureFile(path string, data []byte) error {
 	return os.WriteFile(clean, data, 0o600)
 }
 
-func (r *Recorder) appendOrUpdate(node *RawNode) {
+func (r *Recorder) recordError(err error) {
+	if r == nil || err == nil {
+		return
+	}
+	r.mu.Lock()
+	r.recordErrs = append(r.recordErrs, err)
+	r.mu.Unlock()
+}
+
+func (r *Recorder) appendRawNode(node *RawNode) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for i := len(r.nodes) - 1; i >= 0; i-- {
-		if r.nodes[i].ID == node.ID {
-			r.nodes[i] = cloneRawNode(node)
-			return
-		}
-	}
+	idx := len(r.nodes)
 	r.nodes = append(r.nodes, cloneRawNode(node))
+	return idx
+}
+
+func (r *Recorder) updateRawNodeAt(idx int, node *RawNode) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if idx >= 0 && idx < len(r.nodes) {
+		r.nodes[idx] = cloneRawNode(node)
+	}
 }
 
 // BoundedContext scopes step recording to one domain module / bounded context.
@@ -290,7 +348,7 @@ type BoundedContext struct {
 }
 
 // RunInStep executes fn inside a traced causal span anchored on the active TraceState in ctx.
-// When r or BoundedContext is nil, fn still executes with ctx unchanged.
+// When b or its Recorder is nil, fn executes with ctx unchanged.
 func (b *BoundedContext) RunInStep(
 	ctx context.Context,
 	step *Step,
@@ -302,8 +360,11 @@ func (b *BoundedContext) RunInStep(
 	if fn == nil {
 		return errors.New("choreo: RunInStep callback cannot be nil")
 	}
-	if b == nil || b.recorder == nil || step == nil {
+	if b == nil || b.recorder == nil {
 		return fn(ctx)
+	}
+	if step == nil {
+		return errors.New("choreo: RunInStep step cannot be nil")
 	}
 
 	parent, hasParent := TraceStateFromContext(ctx)
@@ -311,8 +372,8 @@ func (b *BoundedContext) RunInStep(
 	childCtx := WithTraceState(ctx, nextState)
 
 	// Record initial node before invoking fn so ordering stays clear even before completion,
-	// then settle outcome on normal return or panic.
-	b.recorder.appendOrUpdate(&raw)
+	// then update this exact slot on normal return, panic, or runtime.Goexit.
+	idx := b.recorder.appendRawNode(&raw)
 
 	completed := false
 	defer func() {
@@ -320,9 +381,7 @@ func (b *BoundedContext) RunInStep(
 			return
 		}
 		r := recover()
-		if raw.Outcome == "" {
-			raw.Outcome = OutcomeRejected
-		}
+		raw.Outcome = OutcomeRejected
 		if raw.Error == "" {
 			if r == nil {
 				raw.Error = "runtime.Goexit"
@@ -330,7 +389,7 @@ func (b *BoundedContext) RunInStep(
 				raw.Error = fmt.Sprint(r)
 			}
 		}
-		b.recorder.appendOrUpdate(&raw)
+		b.recorder.updateRawNodeAt(idx, &raw)
 		if r != nil {
 			panic(r)
 		}
@@ -339,16 +398,14 @@ func (b *BoundedContext) RunInStep(
 	err := fn(childCtx)
 	completed = true
 	if err != nil {
-		if raw.Outcome == "" {
-			raw.Outcome = OutcomeRejected
-		}
+		raw.Outcome = OutcomeRejected
 		if raw.Error == "" {
 			raw.Error = err.Error()
 		}
 	} else if raw.Outcome == "" {
 		raw.Outcome = OutcomeSucceeded
 	}
-	b.recorder.appendOrUpdate(&raw)
+	b.recorder.updateRawNodeAt(idx, &raw)
 	return err
 }
 
@@ -358,7 +415,11 @@ func (b *BoundedContext) RecordStepCtx(ctx context.Context, step *Step) (childCt
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if b == nil || b.recorder == nil || step == nil {
+	if b == nil || b.recorder == nil {
+		return ctx, ""
+	}
+	if step == nil {
+		b.recorder.recordError(errors.New("choreo: RecordStep step cannot be nil"))
 		return ctx, ""
 	}
 	parent, hasParent := TraceStateFromContext(ctx)
@@ -366,7 +427,13 @@ func (b *BoundedContext) RecordStepCtx(ctx context.Context, step *Step) (childCt
 	if raw.Outcome == "" {
 		raw.Outcome = OutcomeSucceeded
 	}
-	b.recorder.appendOrUpdate(&raw)
+	if step.Outcome == OutcomeSucceeded && strings.TrimSpace(step.Error) != "" {
+		b.recorder.recordError(fmt.Errorf(
+			"choreo: step %q (%s/%s) cannot have OutcomeSucceeded with non-empty error %q",
+			raw.ID, b.bc, raw.Name, raw.Error,
+		))
+	}
+	b.recorder.appendRawNode(&raw)
 	return WithTraceState(ctx, nextState), raw.ID
 }
 
@@ -553,7 +620,7 @@ func WriteSnapshotFile(path string, snap *Snapshot) error {
 	return writeSecureFile(path, raw)
 }
 
-// ReadSnapshotFile decodes a serialized choreography-trace.json snapshot from path.
+// ReadSnapshotFile decodes and validates a serialized choreography-trace.json snapshot from path.
 func ReadSnapshotFile(path string) (*Snapshot, error) {
 	// #nosec G304 -- caller-supplied snapshot file path
 	//nolint:gosec // G304: caller-supplied snapshot file path
@@ -565,5 +632,97 @@ func ReadSnapshotFile(path string) (*Snapshot, error) {
 	if unmErr := json.Unmarshal(data, &snap); unmErr != nil {
 		return nil, fmt.Errorf("decode snapshot %s: %w", path, unmErr)
 	}
+	if valErr := validateSnapshot(&snap); valErr != nil {
+		return nil, fmt.Errorf("invalid snapshot %s: %w", path, valErr)
+	}
 	return &snap, nil
+}
+
+func validateSnapshot(snap *Snapshot) error {
+	if snap == nil {
+		return errors.New("snapshot cannot be nil")
+	}
+	if strings.TrimSpace(snap.Version) != SnapshotVersion {
+		return fmt.Errorf("unsupported version %q (want %q)", snap.Version, SnapshotVersion)
+	}
+	if err := validateSnapshotNodes(snap.Nodes); err != nil {
+		return err
+	}
+	if err := validateSnapshotEdges(snap.Edges); err != nil {
+		return err
+	}
+	return validateSnapshotFlows(snap.Flows)
+}
+
+func validateSnapshotNodes(nodes []Node) error {
+	seenIDs := make(map[string]struct{}, len(nodes))
+	for i := range nodes {
+		n := &nodes[i]
+		id := strings.TrimSpace(n.ID)
+		if id == "" {
+			return fmt.Errorf("nodes[%d]: id cannot be empty", i)
+		}
+		if _, dup := seenIDs[id]; dup {
+			return fmt.Errorf("nodes[%d]: duplicate id %q", i, id)
+		}
+		seenIDs[id] = struct{}{}
+		if strings.TrimSpace(n.TraceID) == "" {
+			return fmt.Errorf("nodes[%d] (%q): traceId cannot be empty", i, id)
+		}
+		if !validNodeKind(n.Kind) {
+			return fmt.Errorf("nodes[%d] (%q): invalid kind %q", i, id, n.Kind)
+		}
+	}
+	return nil
+}
+
+func validateSnapshotEdges(edges []Edge) error {
+	for i := range edges {
+		e := &edges[i]
+		if strings.TrimSpace(e.From) == "" {
+			return fmt.Errorf("edges[%d]: from cannot be empty", i)
+		}
+		if strings.TrimSpace(e.To) == "" {
+			return fmt.Errorf("edges[%d]: to cannot be empty", i)
+		}
+		if strings.TrimSpace(e.TraceID) == "" {
+			return fmt.Errorf("edges[%d]: traceId cannot be empty", i)
+		}
+	}
+	return nil
+}
+
+func validateSnapshotFlows(flows []Flow) error {
+	for i := range flows {
+		f := &flows[i]
+		if strings.TrimSpace(f.TraceID) == "" {
+			return fmt.Errorf("flows[%d]: traceId cannot be empty", i)
+		}
+		if strings.TrimSpace(f.AnchorNodeID) == "" {
+			return fmt.Errorf("flows[%d]: anchorNodeId cannot be empty", i)
+		}
+		if !validNodeKind(f.Kind) {
+			return fmt.Errorf("flows[%d]: invalid kind %q", i, f.Kind)
+		}
+		if strings.TrimSpace(f.Name) == "" {
+			return fmt.Errorf("flows[%d]: name cannot be empty", i)
+		}
+		if !validOutcome(f.Outcome) {
+			return fmt.Errorf("flows[%d]: invalid outcome %q", i, f.Outcome)
+		}
+	}
+	return nil
+}
+
+func validNodeKind(kind NodeKind) bool {
+	switch kind {
+	case KindCommand, KindEvent, KindPolicy, KindProjection, KindExternal, KindBoundary:
+		return true
+	default:
+		return false
+	}
+}
+
+func validOutcome(outcome Outcome) bool {
+	return outcome == OutcomeSucceeded || outcome == OutcomeRejected
 }

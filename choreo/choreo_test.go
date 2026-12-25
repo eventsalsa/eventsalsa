@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -747,4 +748,379 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 			t.Fatalf("raw error = %q, want %q", raw[0].Error, sentinel.Error())
 		}
 	})
+}
+
+func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil bounded context and nil recorder remain no-op", func(t *testing.T) {
+		t.Parallel()
+
+		var nilBC *choreo.BoundedContext
+		called := false
+		if err := nilBC.RunInStep(context.Background(), nil, func(_ context.Context) error {
+			called = true
+			return nil
+		}); err != nil {
+			t.Fatalf("nilBC.RunInStep: %v", err)
+		}
+		if !called {
+			t.Fatal("expected nilBC.RunInStep to invoke callback")
+		}
+		if _, id := nilBC.RecordStepCtx(context.Background(), nil); id != "" {
+			t.Fatalf("nilBC.RecordStepCtx id = %q, want empty", id)
+		}
+
+		zeroBC := &choreo.BoundedContext{}
+		called = false
+		if err := zeroBC.RunInStep(context.Background(), nil, func(_ context.Context) error {
+			called = true
+			return nil
+		}); err != nil {
+			t.Fatalf("zeroBC.RunInStep: %v", err)
+		}
+		if !called {
+			t.Fatal("expected zeroBC.RunInStep to invoke callback")
+		}
+		if _, id := zeroBC.RecordStepCtx(context.Background(), nil); id != "" {
+			t.Fatalf("zeroBC.RecordStepCtx id = %q, want empty", id)
+		}
+	})
+
+	t.Run("RunInStep rejects nil step without invoking callback", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("ordering")
+		called := false
+		err := bc.RunInStep(context.Background(), nil, func(_ context.Context) error {
+			called = true
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected error for nil step")
+		}
+		if called {
+			t.Fatal("callback must not run when step is nil")
+		}
+	})
+
+	t.Run("RecordStepCtx records error on nil step", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("ordering")
+		if id := bc.RecordStep(context.Background(), nil); id != "" {
+			t.Fatalf("RecordStep(nil) = %q, want empty", id)
+		}
+		if _, err := rec.Compile(); err == nil {
+			t.Fatal("expected Compile error after RecordStep(nil)")
+		}
+	})
+
+	t.Run("RecordStepCtx records error for OutcomeSucceeded with non-empty error", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bc := rec.BoundedContext("ordering")
+		bc.RecordStep(context.Background(), &choreo.Step{
+			StepID:  "bad-succeeded",
+			Kind:    choreo.KindCommand,
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
+			Error:   "boom",
+		})
+		if _, err := rec.Compile(); err == nil {
+			t.Fatal("expected Compile error for OutcomeSucceeded with error text")
+		}
+	})
+
+	t.Run("RunInStep forces OutcomeRejected on error, panic, and Goexit", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("callback error", func(t *testing.T) {
+			t.Parallel()
+			rec := choreo.NewRecorder()
+			bc := rec.BoundedContext("ordering")
+			wantErr := errors.New("rejected by domain")
+			err := bc.RunInStep(context.Background(), &choreo.Step{
+				StepID:  "err-step",
+				Kind:    choreo.KindCommand,
+				Name:    "PlaceOrder",
+				Outcome: choreo.OutcomeSucceeded,
+			}, func(_ context.Context) error {
+				return wantErr
+			})
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("err = %v, want %v", err, wantErr)
+			}
+			raw := rec.RawNodes()
+			if len(raw) != 1 || raw[0].Outcome != choreo.OutcomeRejected || raw[0].Error != wantErr.Error() {
+				t.Fatalf("raw = %+v, want rejected with %q", raw, wantErr.Error())
+			}
+		})
+
+		t.Run("panic", func(t *testing.T) {
+			t.Parallel()
+			rec := choreo.NewRecorder()
+			bc := rec.BoundedContext("ordering")
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				if err := bc.RunInStep(context.Background(), &choreo.Step{
+					StepID:  "panic-step",
+					Kind:    choreo.KindCommand,
+					Name:    "PlaceOrder",
+					Outcome: choreo.OutcomeSucceeded,
+				}, func(_ context.Context) error {
+					panic("crash")
+				}); err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+			}()
+			if recovered != "crash" {
+				t.Fatalf("recovered = %v, want %q", recovered, "crash")
+			}
+			raw := rec.RawNodes()
+			if len(raw) != 1 || raw[0].Outcome != choreo.OutcomeRejected || raw[0].Error != "crash" {
+				t.Fatalf("raw = %+v, want rejected with %q", raw, "crash")
+			}
+		})
+
+		t.Run("runtime.Goexit", func(t *testing.T) {
+			t.Parallel()
+			rec := choreo.NewRecorder()
+			bc := rec.BoundedContext("ordering")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if err := bc.RunInStep(context.Background(), &choreo.Step{
+					StepID:  "goexit-step",
+					Kind:    choreo.KindCommand,
+					Name:    "PlaceOrder",
+					Outcome: choreo.OutcomeSucceeded,
+				}, func(_ context.Context) error {
+					runtime.Goexit()
+					return nil
+				}); err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+			}()
+			<-done
+			raw := rec.RawNodes()
+			if len(raw) != 1 || raw[0].Outcome != choreo.OutcomeRejected || raw[0].Error != "runtime.Goexit" {
+				t.Fatalf("raw = %+v, want rejected with runtime.Goexit", raw)
+			}
+		})
+	})
+
+	t.Run("reused StepID never overwrites earlier span and fails Compile", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("nested RunInStep", func(t *testing.T) {
+			t.Parallel()
+			rec := choreo.NewRecorder()
+			bc := rec.BoundedContext("ordering")
+			err := bc.RunInStep(context.Background(), &choreo.Step{
+				StepID: "dup-id",
+				Kind:   choreo.KindCommand,
+				Name:   "Outer",
+			}, func(ctx context.Context) error {
+				return bc.RunInStep(ctx, &choreo.Step{
+					StepID: "dup-id",
+					Kind:   choreo.KindEvent,
+					Name:   "Inner",
+				}, func(_ context.Context) error {
+					return nil
+				})
+			})
+			if err != nil {
+				t.Fatalf("RunInStep: %v", err)
+			}
+			if raw := rec.RawNodes(); len(raw) != 2 {
+				t.Fatalf("raw len = %d, want 2: %+v", len(raw), raw)
+			}
+			if _, err := rec.Compile(); err == nil {
+				t.Fatal("expected Compile error for duplicate StepID in nested RunInStep")
+			}
+		})
+
+		t.Run("repeated RecordStep", func(t *testing.T) {
+			t.Parallel()
+			rec := choreo.NewRecorder()
+			bc := rec.BoundedContext("ordering")
+			bc.RecordStep(context.Background(), &choreo.Step{
+				StepID: "dup-leaf",
+				Kind:   choreo.KindEvent,
+				Name:   "First",
+			})
+			bc.RecordStep(context.Background(), &choreo.Step{
+				StepID: "dup-leaf",
+				Kind:   choreo.KindEvent,
+				Name:   "Second",
+			})
+			raw := rec.RawNodes()
+			if len(raw) != 2 || raw[0].Name != "First" || raw[1].Name != "Second" {
+				t.Fatalf("raw = %+v, want both First and Second preserved", raw)
+			}
+			if _, err := rec.Compile(); err == nil {
+				t.Fatal("expected Compile error for duplicate StepID in RecordStep")
+			}
+		})
+	})
+}
+
+func TestRecorder_BindingsStrictnessAndTrimming(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil recorder is safe no-op", func(t *testing.T) {
+		t.Parallel()
+		var nilRec *choreo.Recorder
+		nilRec.BindCorrelation("k", "s")
+		nilRec.BindTraceState("k", choreo.TraceState{TraceID: "t"})
+		if _, ok := nilRec.LookupCorrelation("k"); ok {
+			t.Fatal("expected false from nil LookupCorrelation")
+		}
+		if _, ok := nilRec.LookupTraceState("k"); ok {
+			t.Fatal("expected false from nil LookupTraceState")
+		}
+	})
+
+	t.Run("correlation trims keys, allows idempotent rebind, rejects conflict", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		rec.BindCorrelation("  cmd:1  ", "  step-1  ")
+		rec.BindCorrelation("cmd:1", "step-1")
+		got, ok := rec.LookupCorrelation(" cmd:1 ")
+		if !ok || got != "step-1" {
+			t.Fatalf("LookupCorrelation = (%q, %v), want (%q, true)", got, ok, "step-1")
+		}
+		if _, err := rec.Compile(); err != nil {
+			t.Fatalf("unexpected Compile error after idempotent rebind: %v", err)
+		}
+
+		rec.BindCorrelation("cmd:1", "step-2")
+		if got, ok := rec.LookupCorrelation("cmd:1"); !ok || got != "step-1" {
+			t.Fatalf("first binding must be preserved: got (%q, %v)", got, ok)
+		}
+		if _, err := rec.Compile(); err == nil {
+			t.Fatal("expected Compile error on conflicting correlation binding")
+		}
+	})
+
+	t.Run("trace state trims keys, allows idempotent rebind, rejects conflict", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		st1 := choreo.TraceState{TraceID: "t1", CurrentStepID: "s1", FlowKey: "f1"}
+		st2 := choreo.TraceState{TraceID: "t1", CurrentStepID: "s2", FlowKey: "f1"}
+		rec.BindTraceState("  evt:1  ", st1)
+		rec.BindTraceState("evt:1", st1)
+		got, ok := rec.LookupTraceState(" evt:1 ")
+		if !ok || got != st1 {
+			t.Fatalf("LookupTraceState = (%+v, %v), want (%+v, true)", got, ok, st1)
+		}
+		if _, err := rec.Compile(); err != nil {
+			t.Fatalf("unexpected Compile error after idempotent rebind: %v", err)
+		}
+
+		rec.BindTraceState("evt:1", st2)
+		if got, ok := rec.LookupTraceState("evt:1"); !ok || got != st1 {
+			t.Fatalf("first trace state binding must be preserved: got (%+v, %v)", got, ok)
+		}
+		if _, err := rec.Compile(); err == nil {
+			t.Fatal("expected Compile error on conflicting trace state binding")
+		}
+	})
+
+	t.Run("empty bindings record errors joined by Compile", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		rec.BindCorrelation("   ", "step-1")
+		rec.BindCorrelation("cmd:1", "   ")
+		rec.BindTraceState("   ", choreo.TraceState{TraceID: "t1"})
+		_, err := rec.Compile()
+		if err == nil {
+			t.Fatal("expected Compile error for empty bindings")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "BindCorrelation") || !strings.Contains(msg, "BindTraceState") {
+			t.Fatalf("expected joined binding errors, got: %s", msg)
+		}
+	})
+}
+
+func TestReadSnapshotFile_Validation(t *testing.T) {
+	t.Parallel()
+
+	baseSnapshot := func() choreo.Snapshot {
+		return choreo.Snapshot{
+			Version:     choreo.SnapshotVersion,
+			GeneratedAt: choreo.DefaultCanonicalTimestamp,
+			Nodes: []choreo.Node{
+				{ID: "n1", TraceID: "trace-1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Timestamp: choreo.DefaultCanonicalTimestamp},
+			},
+			Edges: []choreo.Edge{
+				{From: "n1", To: "n2", TraceID: "trace-1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "trace-1", AnchorNodeID: "n1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded, NodeCount: 1},
+			},
+		}
+	}
+
+	writeSnap := func(t *testing.T, snap choreo.Snapshot) string {
+		t.Helper()
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		path := filepath.Join(t.TempDir(), "snap.json")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		return path
+	}
+
+	t.Run("accepts valid snapshot", func(t *testing.T) {
+		t.Parallel()
+		path := writeSnap(t, baseSnapshot())
+		if _, err := choreo.ReadSnapshotFile(path); err != nil {
+			t.Fatalf("ReadSnapshotFile: %v", err)
+		}
+	})
+
+	cases := []struct {
+		name   string
+		mutate func(*choreo.Snapshot)
+	}{
+		{"wrong version", func(s *choreo.Snapshot) { s.Version = "2" }},
+		{"empty version", func(s *choreo.Snapshot) { s.Version = "  " }},
+		{"node empty id", func(s *choreo.Snapshot) { s.Nodes[0].ID = "  " }},
+		{"node duplicate id", func(s *choreo.Snapshot) { s.Nodes = append(s.Nodes, s.Nodes[0]) }},
+		{"node empty traceId", func(s *choreo.Snapshot) { s.Nodes[0].TraceID = "" }},
+		{"node invalid kind", func(s *choreo.Snapshot) { s.Nodes[0].Kind = "bogus" }},
+		{"edge empty from", func(s *choreo.Snapshot) { s.Edges[0].From = "" }},
+		{"edge empty to", func(s *choreo.Snapshot) { s.Edges[0].To = " " }},
+		{"edge empty traceId", func(s *choreo.Snapshot) { s.Edges[0].TraceID = "" }},
+		{"flow empty traceId", func(s *choreo.Snapshot) { s.Flows[0].TraceID = "" }},
+		{"flow empty anchorNodeId", func(s *choreo.Snapshot) { s.Flows[0].AnchorNodeID = " " }},
+		{"flow invalid kind", func(s *choreo.Snapshot) { s.Flows[0].Kind = "unknown" }},
+		{"flow empty name", func(s *choreo.Snapshot) { s.Flows[0].Name = "" }},
+		{"flow invalid outcome", func(s *choreo.Snapshot) { s.Flows[0].Outcome = "pending" }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			snap := baseSnapshot()
+			tc.mutate(&snap)
+			path := writeSnap(t, snap)
+			if _, err := choreo.ReadSnapshotFile(path); err == nil {
+				t.Fatalf("expected ReadSnapshotFile error for %s", tc.name)
+			}
+		})
+	}
 }
