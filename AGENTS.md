@@ -71,6 +71,8 @@ make check-kit
 
 Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` in `spectest/` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).
 
+**Comprehensive Test Matrix**: Every code, schema, skill, or specification change touching behavioral, parser, compiler, verifier, persistence, or guardrail logic must include a `## Test Matrix` table (`| Case | Type | Verification | Result |`) in its walkthrough and PR description. Cover happy paths, failure/rejection paths, edge/boundary cases, regression checks, and unwrapped-vs-wrapped parity or concurrency where applicable. Map each row to a concrete automated test (`<package>.<TestFunction>` or subtest) and its observed outcome rather than command summaries alone.
+
 ---
 
 ## 5. Writing & Authoring Conventions
@@ -86,3 +88,11 @@ Every module on a `0.x` or `0.0.x` release series welcomes clean, direct breakin
 - **No compatibility scaffolding**: Do not introduce or keep backwards-compatibility shims, deprecated aliases, thin legacy wrappers, legacy fallbacks, or defensive compatibility paths for pre-`1.0.0` APIs, schemas, CLI flags, or configuration formats.
 - **Direct updates**: When changing a contract, delete the superseded surface and update all callers, tests, examples, and documentation directly to the new contract in the same change (or follow the topological release order in §2 across published module boundaries).
 - **Upgrade notes (`UPGRADING.md`)**: For `0.x` components (`0.1+`, not `0.0.x`), document breaking changes and migration steps in `<component>/UPGRADING.md`. Components on `0.0.x` do not maintain `UPGRADING.md`.
+
+---
+
+## 7. Determinism & Strictness (No Deceptive Fallbacks)
+
+1. **Fail loudly on invariant violations**: Surface errors, `nil` or missing required inputs, ambiguous bindings, conflicting declarations, and contract mismatches immediately at the boundary where they occur instead of masking them.
+2. **No deceptive defensive fallbacks**: Do not introduce silent repair, implicit coercion, default synthesis, ambient-state rescue, last-write-wins overwrites, zero-match fallbacks, or silent no-ops on live misuse. Enforce invariants explicitly and fail when they are violated.
+3. **Strict test-wrapper parity**: Test decorators and tracing wrappers must observe and record production behavior without repairing missing production wiring, altering return values or errors, or synthesizing spans or outcomes that bypass real production adapters.
