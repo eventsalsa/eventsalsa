@@ -358,27 +358,28 @@ scenario "b" {
 
 	t.Run("same_event_when_guards_allowed_without_metadata", func(t *testing.T) {
 		t.Parallel()
+		v1 := map[string]any{"eventVersion": 1}
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
 			{ID: "t-c1", TraceID: "t1", FlowKey: "top", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartTop", Outcome: choreo.OutcomeSucceeded},
-			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 			{ID: "t-p1", ParentID: "t-e1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
 			{ID: "t-c2", ParentID: "t-p1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindCommand, Name: "CmdTop", Outcome: choreo.OutcomeSucceeded},
-			{ID: "t-e2", ParentID: "t-c2", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-e2", ParentID: "t-c2", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 
 			{ID: "a-c1", TraceID: "t2", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
-			{ID: "a-e1", ParentID: "a-c1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e1", ParentID: "a-c1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 			{ID: "a-p1", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
 			{ID: "a-c2", ParentID: "a-p1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA1", Outcome: choreo.OutcomeSucceeded},
-			{ID: "a-e2", ParentID: "a-c2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e2", ParentID: "a-c2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 			{ID: "a-p2", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
 			{ID: "a-c3", ParentID: "a-p2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA2", Outcome: choreo.OutcomeSucceeded},
-			{ID: "a-e3", ParentID: "a-c3", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e3", ParentID: "a-c3", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 
 			{ID: "b-c1", TraceID: "t3", FlowKey: "b", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartB", Outcome: choreo.OutcomeSucceeded},
-			{ID: "b-e1", ParentID: "b-c1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-e1", ParentID: "b-c1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 			{ID: "b-p1", ParentID: "b-e1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
 			{ID: "b-c2", ParentID: "b-p1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindCommand, Name: "CmdB", Outcome: choreo.OutcomeSucceeded},
-			{ID: "b-e2", ParentID: "b-c2", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-e2", ParentID: "b-c2", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)

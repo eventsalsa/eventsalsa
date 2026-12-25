@@ -321,12 +321,12 @@ scenario "duplicate-webhook-noop" {
 	// Live snapshot with 1 succeeded + 1 noop for both actor command and external webhook passes.
 	livePass := []choreo.RawNode{
 		{ID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "duplicate-return-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 		{ID: "c2", TraceID: "t2", FlowKey: "duplicate-return-noop", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnCopy", Outcome: choreo.OutcomeSucceeded},
 		{ID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in1", ParentID: "ext1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "w1", ParentID: "in1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
-		{ID: "we1", ParentID: "w1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "we1", ParentID: "w1", TraceID: "t3", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindEvent, Name: "CopyReturned", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 		{ID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in2", ParentID: "ext2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
 		{ID: "w2", ParentID: "in2", TraceID: "t4", FlowKey: "duplicate-webhook-noop", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},

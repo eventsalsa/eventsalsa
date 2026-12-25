@@ -257,7 +257,7 @@ scenario "card-flow" {
 		Name:  "RequestCharge",
 		Actor: "Customer",
 	}, func(ctx context.Context) error {
-		eCtx, _ := pay.RecordStepCtx(ctx, &choreo.Step{Kind: choreo.KindEvent, Name: "ChargeRequested"})
+		eCtx, _ := pay.RecordStepCtx(ctx, &choreo.Step{Kind: choreo.KindEvent, Name: "ChargeRequested", Metadata: map[string]any{"eventVersion": 1}})
 		pCtx, _ := pay.RecordStepCtx(eCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "ChargePolicy"})
 		aCtx, _ := pay.RecordStepCtx(pCtx, &choreo.Step{
 			Kind:         choreo.KindBoundary,
@@ -287,7 +287,7 @@ scenario "card-flow" {
 		Name:     "HandleStripeWebhook",
 		External: "Stripe",
 	})
-	_, _ = pay.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "PaymentCaptured"})
+	_, _ = pay.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "PaymentCaptured", Metadata: map[string]any{"eventVersion": 1}})
 
 	if flushErr := rec.FlushRaw(rawDir); flushErr != nil {
 		t.Fatalf("FlushRaw: %v", flushErr)
@@ -976,7 +976,7 @@ scenario "w" {
 	// Verify catches structural projection readModel drift via parity diff even if node names match.
 	traceDrift, err := choreo.Canonicalize([]choreo.RawNode{
 		{ID: "c1", TraceID: "t1", FlowKey: "happy", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "happy", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.wrong_table", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 		{ID: "c2", TraceID: "t2", FlowKey: "rejected-empty", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected},
 	})

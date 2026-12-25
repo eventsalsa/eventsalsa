@@ -133,7 +133,7 @@ scenario "mixed" {
 `,
 			rawNodes: []choreo.RawNode{
 				{ID: "s1", TraceID: "t1", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
-				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 				{ID: "n1", TraceID: "t2", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
 			},
 			wantOK: true,
@@ -152,7 +152,7 @@ scenario "mixed" {
 `,
 			rawNodes: []choreo.RawNode{
 				{ID: "s1", TraceID: "t1", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
-				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 				{ID: "n1", TraceID: "t2", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
 			},
 			wantOK: true,
@@ -173,7 +173,7 @@ scenario "mixed" {
 				{ID: "ext1", TraceID: "t1", FlowKey: "mixed", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 				{ID: "in1", ParentID: "ext1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
 				{ID: "s1", ParentID: "in1", TraceID: "t1", FlowKey: "mixed", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
-				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 				{ID: "ext2", TraceID: "t2", FlowKey: "mixed", Kind: choreo.KindExternal, Name: "Webhook", Outcome: choreo.OutcomeSucceeded},
 				{ID: "in2", ParentID: "ext2", TraceID: "t2", FlowKey: "mixed", BC: "loans", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Webhook Inbound ACL", External: "Webhook", Outcome: choreo.OutcomeSucceeded},
 				{ID: "n1", ParentID: "in2", TraceID: "t2", FlowKey: "mixed", External: "Webhook", BC: "loans", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},

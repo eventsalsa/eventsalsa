@@ -49,15 +49,16 @@ scenario "place" {
 	ws := loadWorkspaceFromSource(t, "downstream_rejections.choreo", src)
 
 	baseNodes := func() []choreo.RawNode {
+		v1 := map[string]any{"eventVersion": 1}
 		return []choreo.RawNode{
 			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
-			{ID: "pr1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindProjection, Name: "OrderView", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
+			{ID: "pr1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindProjection, Name: "OrderView", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 			{ID: "out1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
 			{ID: "ie1", ParentID: "out1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced v1", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
 			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindPolicy, Name: "OrderPolicy", Outcome: choreo.OutcomeSucceeded},
 			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindCommand, Name: "FollowUp", Outcome: choreo.OutcomeSucceeded},
-			{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "Followed", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "Followed", Outcome: choreo.OutcomeSucceeded, Metadata: v1},
 			{ID: "oext", ParentID: "p1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
 			{ID: "ext", ParentID: "oext", TraceID: "t1", FlowKey: "place", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
 		}
@@ -344,7 +345,7 @@ scenario "webhook-roundtrip" {
 		{ID: "ext-in", TraceID: "t1", FlowKey: "webhook-roundtrip", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
 		{ID: "in1", ParentID: "ext-in", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
 		{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 	}
 
 	t.Run("inbound_root_only_fails_calls_expectation", func(t *testing.T) {
@@ -882,7 +883,7 @@ scenario "place" {
 		ws := loadWorkspaceFromSource(t, "declared_opposite_outcome.choreo", src)
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
 			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 			{ID: "c2", TraceID: "t2", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeRejected, Error: "denied"},
 		})
 		if err != nil {
@@ -986,6 +987,128 @@ scenario "cancel-rejected" {
 		}
 		if rejRep.OK || !hasVerifyMismatch(rejRep, "scenario-mismatch", "rejected loans.CancelLoan", `rejected flow emitted external "Stripe"`) {
 			t.Fatalf("expected rejected flow to reject unrelated external root, got %+v", rejRep.Mismatches)
+		}
+	})
+}
+
+func TestVerify_StrictDeliveryEventVersionAndToInt(t *testing.T) {
+	t.Parallel()
+
+	src := `context orders {
+  event OrderPlaced v1
+  event OrderPlaced v2
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+  projection OrderView {
+    on OrderPlaced
+    delivery async
+  }
+}
+
+scenario "place" {
+  flow orders.PlaceOrder by Customer -> succeeded {
+    reaches orders.OrderPlaced
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "strict_meta.choreo", src)
+
+	t.Run("compiled_snapshot_stamps_latest_event_version", func(t *testing.T) {
+		t.Parallel()
+		compiled, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var sawEvent bool
+		for _, n := range compiled.Nodes {
+			if n.Kind == choreo.KindEvent && n.Name == "OrderPlaced" {
+				sawEvent = true
+				if n.Metadata == nil || n.Metadata["eventVersion"] != 2 {
+					t.Fatalf("expected compiled eventVersion=2, got %+v", n.Metadata)
+				}
+			}
+		}
+		if !sawEvent {
+			t.Fatal("expected compiled snapshot to include OrderPlaced event")
+		}
+		rep, err := spec.Verify(ws, compiled, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !rep.OK {
+			t.Fatalf("expected compiled snapshot to verify cleanly, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("omitted_event_version_and_delivery_fail", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindProjection, Name: "OrderView", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK {
+			t.Fatal("expected omitted eventVersion and delivery to fail")
+		}
+		if !hasVerifyMismatch(rep, "version-mismatch", "OrderPlaced", "omitted eventVersion") {
+			t.Fatalf("expected version-mismatch for omitted eventVersion, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "delivery-mismatch", "OrderView", "omitted delivery") {
+			t.Fatalf("expected delivery-mismatch for omitted delivery, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("toInt_handles_standard_go_integer_kinds", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name    string
+			version any
+			wantOK  bool
+		}{
+			{name: "int8_1", version: int8(1), wantOK: true},
+			{name: "int16_1", version: int16(1), wantOK: true},
+			{name: "int32_1", version: int32(1), wantOK: true},
+			{name: "uint_1", version: uint(1), wantOK: true},
+			{name: "uint8_1", version: uint8(1), wantOK: true},
+			{name: "uint16_1", version: uint16(1), wantOK: true},
+			{name: "uint32_1", version: uint32(1), wantOK: true},
+			{name: "uint64_1", version: uint64(1), wantOK: true},
+			{name: "uint64_overflow", version: ^uint64(0), wantOK: false},
+			{name: "uint_max_overflow", version: ^uint(0), wantOK: false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				snap := &choreo.Snapshot{
+					Version: choreo.SnapshotVersion,
+					Nodes: []choreo.Node{
+						{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+						{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": tc.version}},
+						{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindProjection, Name: "OrderView", Delivery: choreo.DeliveryAsync, Outcome: choreo.OutcomeSucceeded},
+					},
+					Edges: []choreo.Edge{
+						{From: "c1", To: "e1", TraceID: "t1"},
+						{From: "e1", To: "p1", TraceID: "t1"},
+					},
+					Flows: []choreo.Flow{
+						{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+					},
+				}
+				rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+				if err != nil {
+					t.Fatalf("Verify: %v", err)
+				}
+				if rep.OK != tc.wantOK {
+					t.Fatalf("version=%T(%v) OK=%t, want %t; mismatches=%+v", tc.version, tc.version, rep.OK, tc.wantOK, rep.Mismatches)
+				}
+			})
 		}
 	})
 }

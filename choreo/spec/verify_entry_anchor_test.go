@@ -234,7 +234,7 @@ scenario "stripe-webhook" {
 			Nodes: []choreo.Node{
 				{ID: "in1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
 				{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
-				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
 			},
 			Edges: []choreo.Edge{
 				{From: "in1", To: "c1", TraceID: "t1"},
