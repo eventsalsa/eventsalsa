@@ -20,7 +20,7 @@ context ordering {
   }
 
   external PayPal {
-    dispatches HandlePayPalWebhook
+    dispatches HandlePayPalWebhook via "PayPal Inbound ACL"
   }
 
   external BankGateway
@@ -135,7 +135,7 @@ context ordering {
   policy FulfillmentPolicy {
     on OrderPlaced {
       calls Stripe via "Stripe Charge ACL"
-      calls BankGateway
+      calls BankGateway via "BankGateway Outbound ACL"
       dispatches ConfirmOrder
     }
     dispatches ConfirmOrder

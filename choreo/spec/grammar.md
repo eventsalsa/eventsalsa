@@ -114,14 +114,14 @@ actor SupportAgent {
 }
 
 external Stripe {
-  dispatches HandleStripeWebhook via "Stripe Webhook ACL"
+  dispatches RecordPaymentNotification via "Stripe Inbound ACL"
 }
 
 external BankGateway // outbound-only (no body required)
 ```
 - `actor <Name> { dispatches CmdA, CmdB }` declares human or partner roles that initiate entry commands inside that bounded context.
 - `external <Name>` declares an external system (Event Storming pink sticky) scoped to that bounded context.
-  - Inbound webhooks declare `dispatches Cmd via "<ACL>"` (or comma-separated `dispatches CmdA, CmdB via "<Shared ACL>"`). Every dispatched command requires an explicit non-empty `via "<ACL Name>"`.
+  - Inbound deliveries declare `dispatches Cmd via "<ACL>"` (or comma-separated `dispatches CmdA, CmdB via "<Shared ACL>"`). Every dispatched command requires an explicit non-empty `via "<ACL Name>"`.
   - Outbound-only external systems require no body and are referenced by `policy { calls <External> via "<ACL>" }`.
 - A single command may be dispatched by an `actor`, an `external`, and/or a `policy` simultaneously (e.g., `CancelOrder` dispatched by both `Customer` and `TimeoutPolicy`). Entry vs. downstream execution is derived strictly from live causal topology.
 
