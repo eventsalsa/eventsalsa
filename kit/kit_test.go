@@ -967,10 +967,11 @@ func TestSpecsBundleConventions(t *testing.T) {
 	// #251/#275: Iter 6 & 7 skill refinements across choreo-trace, standalone modules, watermill, proto-buf, event-sourcing, cqrs, boundaries, choreo, and oracle.
 	choreoTrace := docs["eventsalsa-choreo-trace"]
 	if !strings.Contains(choreoTrace, "<bc>.<projection_name>") ||
-		!strings.Contains(choreoTrace, "v0.0.9") ||
-		!strings.Contains(choreoTrace, "automatically prefixed with `<bc>.`") ||
+		!strings.Contains(choreoTrace, "recorded verbatim") ||
+		strings.Contains(choreoTrace, "v0.0.9") ||
+		strings.Contains(choreoTrace, "automatically prefixed") ||
 		strings.Contains(choreoTrace, "~readModel") {
-		t.Error("eventsalsa-choreo-trace must document choreo/trace v0.0.9 auto-prefixing bare readModel to <bc>.<projection_name> and drop the stale ~readModel diff warning")
+		t.Error("eventsalsa-choreo-trace must document verbatim readModel recording and passing <bc>.<projection_name> explicitly")
 	}
 	if !strings.Contains(choreoTrace, "OutboxWriter") ||
 		!strings.Contains(choreoTrace, "TxBuffer") ||
