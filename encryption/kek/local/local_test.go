@@ -8,11 +8,46 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"eventsalsa.dev/encryption"
+	"eventsalsa.dev/encryption/cipher/aesgcm"
 	"eventsalsa.dev/encryption/kek/local"
 )
+
+type recordingCipher struct {
+	keySize     int
+	encryptHits int
+	decryptHits int
+}
+
+func (c *recordingCipher) Encrypt(key, plaintext, aad []byte) ([]byte, error) {
+	c.encryptHits++
+	out := make([]byte, len(plaintext), len(plaintext)+len(aad))
+	for i := range plaintext {
+		out[i] = plaintext[i] ^ 0x5a
+	}
+	out = append(out, aad...)
+	return out, nil
+}
+
+func (c *recordingCipher) Decrypt(key, ciphertext, aad []byte) ([]byte, error) {
+	c.decryptHits++
+	if !bytes.HasSuffix(ciphertext, aad) {
+		return nil, encryption.ErrDecryption
+	}
+	body := ciphertext[:len(ciphertext)-len(aad)]
+	out := make([]byte, len(body))
+	for i := range body {
+		out[i] = body[i] ^ 0x5a
+	}
+	return out, nil
+}
+
+func (c *recordingCipher) KeySize() int {
+	return c.keySize
+}
 
 func writeKeyFile(t *testing.T, dir, name string, content []byte) string {
 	t.Helper()
@@ -141,5 +176,209 @@ func TestNewKeyringFromFiles_Errors(t *testing.T) {
 		ActiveKeyID: "k1",
 	}); !errors.Is(err, encryption.ErrInvalidKeySize) {
 		t.Fatalf("wrong key size: err = %v, want ErrInvalidKeySize", err)
+	}
+}
+
+func TestNewWrapper_Options(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("custom cipher", func(t *testing.T) {
+		t.Parallel()
+		c := &recordingCipher{keySize: 16}
+		w, err := local.NewWrapper("custom", make([]byte, 16), local.WithCipher(c))
+		if err != nil {
+			t.Fatalf("NewWrapper: %v", err)
+		}
+		defer w.Close()
+
+		dek := []byte("secret-dek-bytes")
+		aad := []byte("scope:u:1")
+		ct, err := w.Wrap(ctx, dek, aad)
+		if err != nil {
+			t.Fatalf("Wrap: %v", err)
+		}
+		pt, err := w.Unwrap(ctx, ct, aad)
+		if err != nil {
+			t.Fatalf("Unwrap: %v", err)
+		}
+		if !bytes.Equal(pt, dek) {
+			t.Fatalf("Unwrap = %q, want %q", pt, dek)
+		}
+		if c.encryptHits != 1 || c.decryptHits != 1 {
+			t.Fatalf("cipher hits = (enc:%d, dec:%d), want (1, 1)", c.encryptHits, c.decryptHits)
+		}
+	})
+
+	t.Run("nil cipher", func(t *testing.T) {
+		t.Parallel()
+		_, err := local.NewWrapper("k1", make([]byte, 32), local.WithCipher(nil))
+		if !errors.Is(err, encryption.ErrInvalidConfig) {
+			t.Fatalf("error = %v, want ErrInvalidConfig", err)
+		}
+		if !strings.Contains(err.Error(), "cipher must not be nil") {
+			t.Fatalf("error = %q, want substring %q", err.Error(), "cipher must not be nil")
+		}
+	})
+
+	t.Run("typed-nil cipher", func(t *testing.T) {
+		t.Parallel()
+		var typedNil *aesgcm.Cipher
+		_, err := local.NewWrapper("k1", make([]byte, 32), local.WithCipher(typedNil))
+		if !errors.Is(err, encryption.ErrInvalidConfig) {
+			t.Fatalf("error = %v, want ErrInvalidConfig", err)
+		}
+		if !strings.Contains(err.Error(), "cipher must not be nil") {
+			t.Fatalf("error = %q, want substring %q", err.Error(), "cipher must not be nil")
+		}
+	})
+
+	t.Run("nil option", func(t *testing.T) {
+		t.Parallel()
+		_, err := local.NewWrapper("k1", make([]byte, 32), nil)
+		if !errors.Is(err, encryption.ErrInvalidConfig) {
+			t.Fatalf("error = %v, want ErrInvalidConfig", err)
+		}
+		if !strings.Contains(err.Error(), "option must not be nil") {
+			t.Fatalf("error = %q, want substring %q", err.Error(), "option must not be nil")
+		}
+	})
+
+	t.Run("option error propagated", func(t *testing.T) {
+		t.Parallel()
+		wantErr := errors.New("boom")
+		opt := func(*local.Wrapper) error { return wantErr }
+		_, err := local.NewWrapper("k1", make([]byte, 32), opt)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+	})
+}
+
+func TestNewKeyringFromMap_ClosesWrappersOnFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	assertClosed := func(t *testing.T, wrappers []*local.Wrapper) {
+		t.Helper()
+		for i, w := range wrappers {
+			if _, err := w.Wrap(ctx, []byte("dek"), []byte("aad")); !errors.Is(err, encryption.ErrSessionClosed) {
+				t.Fatalf("wrapper %d Wrap after failure: err = %v, want ErrSessionClosed", i, err)
+			}
+			if _, err := w.Unwrap(ctx, []byte("ct"), []byte("aad")); !errors.Is(err, encryption.ErrSessionClosed) {
+				t.Fatalf("wrapper %d Unwrap after failure: err = %v, want ErrSessionClosed", i, err)
+			}
+		}
+	}
+
+	t.Run("option failure on second wrapper", func(t *testing.T) {
+		t.Parallel()
+		wantErr := errors.New("second option failed")
+		var created []*local.Wrapper
+		captureAndFail := func(w *local.Wrapper) error {
+			if len(created) == 1 {
+				return wantErr
+			}
+			created = append(created, w)
+			return nil
+		}
+
+		_, err := local.NewKeyringFromMap(map[string][]byte{
+			"k1": make([]byte, 32),
+			"k2": make([]byte, 32),
+		}, "k1", captureAndFail)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+		if len(created) != 1 {
+			t.Fatalf("captured %d wrappers, want 1", len(created))
+		}
+		assertClosed(t, created)
+	})
+
+	t.Run("invalid key size closes prior wrapper", func(t *testing.T) {
+		t.Parallel()
+		for range 64 {
+			var created []*local.Wrapper
+			capture := func(w *local.Wrapper) error {
+				if w.ID() == "good" {
+					created = append(created, w)
+				}
+				return nil
+			}
+
+			_, err := local.NewKeyringFromMap(map[string][]byte{
+				"good": make([]byte, 32),
+				"bad":  make([]byte, 16),
+			}, "good", capture)
+			if !errors.Is(err, encryption.ErrInvalidKeySize) {
+				t.Fatalf("error = %v, want ErrInvalidKeySize", err)
+			}
+			if len(created) > 0 {
+				assertClosed(t, created)
+				return
+			}
+		}
+		t.Fatal("failed to observe a valid wrapper created before the invalid key")
+	})
+
+	t.Run("keyring validation failure closes all wrappers", func(t *testing.T) {
+		t.Parallel()
+		var created []*local.Wrapper
+		capture := func(w *local.Wrapper) error {
+			created = append(created, w)
+			return nil
+		}
+
+		_, err := local.NewKeyringFromMap(map[string][]byte{
+			"k1": make([]byte, 32),
+			"k2": make([]byte, 32),
+		}, "missing", capture)
+		if !errors.Is(err, encryption.ErrKeyNotFound) {
+			t.Fatalf("error = %v, want ErrKeyNotFound", err)
+		}
+		if len(created) != 2 {
+			t.Fatalf("captured %d wrappers, want 2", len(created))
+		}
+		assertClosed(t, created)
+	})
+}
+
+func TestNewKeyringFromFiles_ForwardsOptions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	rawKey := make([]byte, 16)
+	encoded := base64.StdEncoding.EncodeToString(rawKey)
+	keyPath := writeKeyFile(t, dir, "custom.b64", []byte(encoded))
+
+	c := &recordingCipher{keySize: 16}
+	kr, err := local.NewKeyringFromFiles(local.FileConfig{
+		KeyPaths:    map[string]string{"k1": keyPath},
+		ActiveKeyID: "k1",
+	}, local.WithCipher(c))
+	if err != nil {
+		t.Fatalf("NewKeyringFromFiles with custom cipher: %v", err)
+	}
+	if _, _, err := kr.Wrap(ctx, []byte("dek"), []byte("aad")); err != nil {
+		t.Fatalf("Wrap: %v", err)
+	}
+	if c.encryptHits != 1 {
+		t.Fatalf("encryptHits = %d, want 1", c.encryptHits)
+	}
+
+	if _, err := local.NewKeyringFromFiles(local.FileConfig{
+		KeyPaths:    map[string]string{"k1": keyPath},
+		ActiveKeyID: "k1",
+	}, local.WithCipher(nil)); !errors.Is(err, encryption.ErrInvalidConfig) {
+		t.Fatalf("WithCipher(nil): err = %v, want ErrInvalidConfig", err)
+	}
+
+	if _, err := local.NewKeyringFromFiles(local.FileConfig{
+		KeyPaths:    map[string]string{"k1": keyPath},
+		ActiveKeyID: "k1",
+	}, nil); !errors.Is(err, encryption.ErrInvalidConfig) {
+		t.Fatalf("nil option: err = %v, want ErrInvalidConfig", err)
 	}
 }

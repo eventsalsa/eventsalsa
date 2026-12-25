@@ -282,6 +282,13 @@ func (s *Store) resolveRotateMiss(ctx context.Context, conn pgxConn, scope, scop
 
 // GetActiveKey returns the active (non-revoked) key for the given scope.
 func (s *Store) GetActiveKey(ctx context.Context, conn pgxConn, scope, scopeID string) (*encryption.EncryptedKey, error) {
+	if scope == "" {
+		return nil, fmt.Errorf("postgres get active key: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return nil, fmt.Errorf("postgres get active key: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+
 	query := fmt.Sprintf(`SELECT scope, scope_id, key_version, encrypted_dek, kek_id, created_at, revoked_at
 		FROM %s
 		WHERE scope = $1 AND scope_id = $2 AND revoked_at IS NULL
@@ -293,6 +300,16 @@ func (s *Store) GetActiveKey(ctx context.Context, conn pgxConn, scope, scopeID s
 
 // GetKey returns a specific key version for the given scope.
 func (s *Store) GetKey(ctx context.Context, conn pgxConn, scope, scopeID string, version int) (*encryption.EncryptedKey, error) {
+	if scope == "" {
+		return nil, fmt.Errorf("postgres get key: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return nil, fmt.Errorf("postgres get key: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+	if version <= 0 {
+		return nil, fmt.Errorf("postgres get key: key version must be positive, got %d: %w", version, encryption.ErrInvalidConfig)
+	}
+
 	query := fmt.Sprintf(`SELECT scope, scope_id, key_version, encrypted_dek, kek_id, created_at, revoked_at
 		FROM %s
 		WHERE scope = $1 AND scope_id = $2 AND key_version = $3`, s.fqtn()) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
@@ -303,6 +320,13 @@ func (s *Store) GetKey(ctx context.Context, conn pgxConn, scope, scopeID string,
 // RevokeKeys marks all active keys for the given scope as revoked,
 // except the highest version (the current active key).
 func (s *Store) RevokeKeys(ctx context.Context, conn pgxConn, scope, scopeID string) error {
+	if scope == "" {
+		return fmt.Errorf("postgres revoke keys: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return fmt.Errorf("postgres revoke keys: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+
 	fqtn := s.fqtn()
 	query := fmt.Sprintf(`UPDATE %s SET revoked_at = GREATEST(clock_timestamp(), created_at)
 		WHERE scope = $1 AND scope_id = $2 AND revoked_at IS NULL
@@ -476,6 +500,13 @@ func scopeLockKey(fqtn, scope, scopeID string) string {
 
 // ActiveKeyVersion returns the version number of the active key for the given scope.
 func (s *Store) ActiveKeyVersion(ctx context.Context, conn pgxConn, scope, scopeID string) (int, error) {
+	if scope == "" {
+		return 0, fmt.Errorf("postgres active key version: scope is required: %w", encryption.ErrInvalidConfig)
+	}
+	if scopeID == "" {
+		return 0, fmt.Errorf("postgres active key version: scope ID is required: %w", encryption.ErrInvalidConfig)
+	}
+
 	k, err := s.GetActiveKey(ctx, conn, scope, scopeID)
 	if err != nil {
 		return 0, err

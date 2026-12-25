@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 
@@ -17,14 +18,30 @@ import (
 )
 
 // Option configures a local Wrapper.
-type Option func(*Wrapper)
+type Option func(*Wrapper) error
 
 // WithCipher overrides the default AES-256-GCM cipher used to wrap/unwrap DEKs.
+// A nil or typed-nil cipher returns an error wrapping encryption.ErrInvalidConfig.
 func WithCipher(c cipher.Cipher) Option {
-	return func(w *Wrapper) {
-		if c != nil {
-			w.cipher = c
+	return func(w *Wrapper) error {
+		if isNilCipher(c) {
+			return fmt.Errorf("local kek: cipher must not be nil: %w", encryption.ErrInvalidConfig)
 		}
+		w.cipher = c
+		return nil
+	}
+}
+
+func isNilCipher(c cipher.Cipher) bool {
+	if c == nil {
+		return true
+	}
+	v := reflect.ValueOf(c)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
 	}
 }
 
@@ -49,7 +66,12 @@ func NewWrapper(id string, rawKey []byte, opts ...Option) (*Wrapper, error) {
 		cipher: aesgcm.New(),
 	}
 	for _, opt := range opts {
-		opt(w)
+		if opt == nil {
+			return nil, fmt.Errorf("local kek: option must not be nil: %w", encryption.ErrInvalidConfig)
+		}
+		if err := opt(w); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(rawKey) != w.cipher.KeySize() {
@@ -109,15 +131,28 @@ func NewKeyringFromMap(keys map[string][]byte, activeKeyID string, opts ...Optio
 	}
 
 	wrappers := make([]kek.Wrapper, 0, len(keys))
+	created := make([]*Wrapper, 0, len(keys))
+	closeAll := func() {
+		for _, w := range created {
+			w.Close()
+		}
+	}
 	for id, rawKey := range keys {
 		w, err := NewWrapper(id, rawKey, opts...)
 		if err != nil {
+			closeAll()
 			return nil, err
 		}
+		created = append(created, w)
 		wrappers = append(wrappers, w)
 	}
 
-	return kek.NewKeyring(activeKeyID, wrappers...)
+	kr, err := kek.NewKeyring(activeKeyID, wrappers...)
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	return kr, nil
 }
 
 // FileConfig holds the configuration for loading local KEKs from files.

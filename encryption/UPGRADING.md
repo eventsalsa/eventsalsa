@@ -1,5 +1,30 @@
 # Upgrading Guide
 
+## Upgrading to the next 0.x release
+
+### `kek/local`: Fallible `Option` and Strict Validation (`#598`)
+
+`local.Option` now returns `error` (`type Option func(*Wrapper) error`), matching `awskms.Option`:
+
+- `local.WithCipher(c)` rejects `nil` and typed-nil `cipher.Cipher` values with an error wrapping `encryption.ErrInvalidConfig`.
+- `local.NewWrapper` rejects `nil` options with an error wrapping `encryption.ErrInvalidConfig` and returns the first error produced by an option.
+- `local.NewKeyringFromMap` (and therefore `local.NewKeyringFromFiles`) closes all wrappers created during initialization when a subsequent wrapper or `kek.NewKeyring` call fails.
+
+Update any custom `local.Option` functions to return `error`:
+
+```go
+opt := func(w *local.Wrapper) error {
+	// configure w
+	return nil
+}
+```
+
+### `postgres.Store`: Input Validation Before Querying PostgreSQL (`#600`)
+
+`GetActiveKey`, `GetKey`, `RevokeKeys`, and `ActiveKeyVersion` validate `scope != ""` and `scopeID != ""` (and `version > 0` for `GetKey`), returning an error wrapping `encryption.ErrInvalidConfig` before touching `conn`.
+
+---
+
 ## Upgrading from `v0.5.0` to `v0.6.0`
 
 `hash.NewHMACHasher` now returns `(*hash.HMACHasher, error)` instead of `*hash.HMACHasher`, rejects empty keys with an error wrapping `encryption.ErrInvalidConfig`, and clones the input `key` slice so subsequent caller mutation or `encryption.ZeroBytes(key)` does not alter computed digests.

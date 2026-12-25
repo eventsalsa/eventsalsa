@@ -201,3 +201,135 @@ func TestIsDestroyedValidatesScope(t *testing.T) {
 		})
 	}
 }
+
+func TestGetActiveKeyValidatesScope(t *testing.T) {
+	t.Parallel()
+
+	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
+	store := NewStore(env, Config{})
+
+	tests := []struct {
+		name    string
+		scope   string
+		scopeID string
+		wantErr string
+	}{
+		{name: "empty scope", scope: "", scopeID: "u-1", wantErr: "scope is required"},
+		{name: "empty scope ID", scope: "user", scopeID: "", wantErr: "scope ID is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			key, err := store.GetActiveKey(context.Background(), nil, tt.scope, tt.scopeID)
+			if key != nil {
+				t.Fatalf("key = %v, want nil on invalid config", key)
+			}
+			if !errors.Is(err, encryption.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestGetKeyValidatesScopeAndVersion(t *testing.T) {
+	t.Parallel()
+
+	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
+	store := NewStore(env, Config{})
+
+	tests := []struct {
+		name    string
+		scope   string
+		scopeID string
+		version int
+		wantErr string
+	}{
+		{name: "empty scope", scope: "", scopeID: "u-1", version: 1, wantErr: "scope is required"},
+		{name: "empty scope ID", scope: "user", scopeID: "", version: 1, wantErr: "scope ID is required"},
+		{name: "zero version", scope: "user", scopeID: "u-1", version: 0, wantErr: "key version must be positive"},
+		{name: "negative version", scope: "user", scopeID: "u-1", version: -3, wantErr: "key version must be positive"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			key, err := store.GetKey(context.Background(), nil, tt.scope, tt.scopeID, tt.version)
+			if key != nil {
+				t.Fatalf("key = %v, want nil on invalid config", key)
+			}
+			if !errors.Is(err, encryption.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRevokeKeysValidatesScope(t *testing.T) {
+	t.Parallel()
+
+	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
+	store := NewStore(env, Config{})
+
+	tests := []struct {
+		name    string
+		scope   string
+		scopeID string
+		wantErr string
+	}{
+		{name: "empty scope", scope: "", scopeID: "u-1", wantErr: "scope is required"},
+		{name: "empty scope ID", scope: "user", scopeID: "", wantErr: "scope ID is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := store.RevokeKeys(context.Background(), nil, tt.scope, tt.scopeID)
+			if !errors.Is(err, encryption.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestActiveKeyVersionValidatesScope(t *testing.T) {
+	t.Parallel()
+
+	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
+	store := NewStore(env, Config{})
+
+	tests := []struct {
+		name    string
+		scope   string
+		scopeID string
+		wantErr string
+	}{
+		{name: "empty scope", scope: "", scopeID: "u-1", wantErr: "scope is required"},
+		{name: "empty scope ID", scope: "user", scopeID: "", wantErr: "scope ID is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			version, err := store.ActiveKeyVersion(context.Background(), nil, tt.scope, tt.scopeID)
+			if version != 0 {
+				t.Fatalf("version = %d, want 0 on invalid config", version)
+			}
+			if !errors.Is(err, encryption.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
