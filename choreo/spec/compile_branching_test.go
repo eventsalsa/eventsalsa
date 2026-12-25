@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/spec"
 )
 
@@ -464,4 +465,353 @@ scenario "cycle" {
 	if err == nil || !strings.Contains(err.Error(), "causal depth exceeds") {
 		t.Fatalf("expected causal depth error on cyclic spec, got %v", err)
 	}
+}
+
+func TestCompileSnapshot_PreservesProjectionOnlyReactions(t *testing.T) {
+	t.Parallel()
+
+	src := `
+context ordering {
+  projection order_summaries
+  event OrderPlaced v1
+  event OrderRejected v1
+  contract ordering.integration.order_placed.v1
+  contract ordering.integration.other.v1
+
+  command PlaceOrder {
+    emits OrderPlaced, OrderRejected
+  }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+
+  on OrderPlaced {
+    projects order_summaries
+  }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+  on OrderPlaced {
+    publishes ordering.integration.other.v1 via "Other Outbound ACL"
+  }
+}
+
+scenario "place-publish" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+    publishes ordering.integration.order_placed.v1
+  }
+}
+
+scenario "place-event-only" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+}
+
+scenario "place-rejected-branch" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderRejected
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "proj_reaction.choreo", src)
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+
+	flowNodes := func(flowKey string) map[string]bool {
+		out := make(map[string]bool)
+		for _, n := range snap.Nodes {
+			if n.FlowKey == flowKey {
+				out[n.Name] = true
+			}
+		}
+		return out
+	}
+
+	pub := flowNodes("place-publish")
+	if !pub["order_summaries"] || !pub["OrderPlaced Outbound ACL"] {
+		t.Fatalf("place-publish must preserve projection-only reaction alongside matched publish: %+v", pub)
+	}
+	if pub["Other Outbound ACL"] {
+		t.Fatalf("place-publish should still prune unmatched sibling publish: %+v", pub)
+	}
+
+	evOnly := flowNodes("place-event-only")
+	if !evOnly["order_summaries"] || !evOnly["OrderPlaced Outbound ACL"] || !evOnly["Other Outbound ACL"] {
+		t.Fatalf("place-event-only must preserve projection and fall back to all sibling publishes: %+v", evOnly)
+	}
+
+	rej := flowNodes("place-rejected-branch")
+	if rej["OrderPlaced"] || rej["order_summaries"] {
+		t.Fatalf("projection-only reaction on OrderPlaced must not keep OrderPlaced when targeting OrderRejected: %+v", rej)
+	}
+}
+
+func TestCompileSnapshot_PreservesMixedReactionProjectionAndPrunesPublish(t *testing.T) {
+	t.Parallel()
+
+	src := `
+context shipping {
+  projection shipment_board
+  event ShipmentReady v1
+  contract shipping.integration.label.v1
+  contract shipping.integration.manifest.v1
+
+  command PrepareShipment { emits ShipmentReady }
+  actor Clerk { dispatches PrepareShipment }
+
+  on ShipmentReady {
+    projects shipment_board
+    publishes shipping.integration.manifest.v1 via "Manifest Outbound ACL"
+  }
+  on ShipmentReady {
+    publishes shipping.integration.label.v1 via "Label Outbound ACL"
+  }
+}
+
+scenario "label-only" {
+  flow shipping.PrepareShipment by Clerk -> succeeded {
+    reaches shipping.ShipmentReady
+    publishes shipping.integration.label.v1
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "mixed_proj_reaction.choreo", src)
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+
+	nodes := make(map[string]bool)
+	for _, n := range snap.Nodes {
+		if n.FlowKey == "label-only" {
+			nodes[n.Name] = true
+		}
+	}
+	if !nodes["shipment_board"] || !nodes["Label Outbound ACL"] {
+		t.Fatalf("expected projection and matched label publish, got: %+v", nodes)
+	}
+	if nodes["Manifest Outbound ACL"] {
+		t.Fatalf("expected unmatched manifest publish from mixed reaction to be pruned, got: %+v", nodes)
+	}
+}
+
+func TestCompileSnapshot_SynthesizesUncoveredInitiatorEntries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("actor covered synthesizes external", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "customer-cancel" {
+  flow orders.CancelOrder by Customer -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "dual_actor_covered.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var sawCustomerFlow, sawSynthStripe bool
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" {
+				if n.FlowKey == "customer-cancel" && n.Actor == "Customer" {
+					sawCustomerFlow = true
+				}
+				if n.FlowKey == "" && n.External == "Stripe" {
+					sawSynthStripe = true
+				}
+			}
+		}
+		if !sawCustomerFlow || !sawSynthStripe {
+			t.Fatalf("expected declared Customer flow and synthesized Stripe flow (customer=%t stripe=%t), nodes=%+v", sawCustomerFlow, sawSynthStripe, snap.Nodes)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !rep.OK {
+			t.Fatalf("expected compiled snapshot to verify cleanly, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("external covered synthesizes actor and second external", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+  external Adyen { dispatches CancelOrder via "Adyen Cancel ACL" }
+}
+scenario "stripe-cancel" {
+  flow orders.CancelOrder from Stripe -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "dual_ext_covered.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var sawStripeFlow, sawSynthCustomer, sawSynthAdyen bool
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" {
+				if n.FlowKey == "stripe-cancel" && n.External == "Stripe" {
+					sawStripeFlow = true
+				}
+				if n.FlowKey == "" && n.Actor == "Customer" {
+					sawSynthCustomer = true
+				}
+				if n.FlowKey == "" && n.External == "Adyen" {
+					sawSynthAdyen = true
+				}
+			}
+		}
+		if !sawStripeFlow || !sawSynthCustomer || !sawSynthAdyen {
+			t.Fatalf("expected declared Stripe flow + synthesized Customer and Adyen (stripe=%t customer=%t adyen=%t), nodes=%+v", sawStripeFlow, sawSynthCustomer, sawSynthAdyen, snap.Nodes)
+		}
+	})
+
+	t.Run("one actor covered synthesizes uncovered actor only", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  actor SupportAgent { dispatches CancelOrder }
+}
+scenario "agent-cancel" {
+  flow orders.CancelOrder by SupportAgent -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "dual_actors.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var synthActors []string
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+				synthActors = append(synthActors, n.Actor)
+			}
+		}
+		if len(synthActors) != 1 || synthActors[0] != "Customer" {
+			t.Fatalf("expected single synthesized Customer entry, got %v (nodes=%+v)", synthActors, snap.Nodes)
+		}
+	})
+
+	t.Run("same name actor and external remain distinct", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Stripe { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Webhook ACL" }
+}
+scenario "actor-stripe" {
+  flow orders.CancelOrder by Stripe -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "same_name.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var sawSynthExternal bool
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.External == "Stripe" {
+				sawSynthExternal = true
+			}
+		}
+		if !sawSynthExternal {
+			t.Fatalf("expected synthesized external Stripe entry distinct from actor Stripe, nodes=%+v", snap.Nodes)
+		}
+	})
+
+	t.Run("rejected actor scenario keeps actor covered and synthesizes external", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "customer-rejected" {
+  flow orders.CancelOrder by Customer -> rejected
+}
+`
+		ws := loadWorkspaceFromSource(t, "rejected_actor.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var synthActors, synthExts []string
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+				if n.Actor != "" {
+					synthActors = append(synthActors, n.Actor)
+				}
+				if n.External != "" {
+					synthExts = append(synthExts, n.External)
+				}
+			}
+		}
+		if len(synthActors) != 0 || len(synthExts) != 1 || synthExts[0] != "Stripe" {
+			t.Fatalf("expected no synthesized actor and synthesized Stripe only, got actors=%v exts=%v", synthActors, synthExts)
+		}
+	})
+
+	t.Run("unspecified initiator covers actor group and synthesizes external", func(t *testing.T) {
+		t.Parallel()
+		src := `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "unspecified-rejected" {
+  flow orders.CancelOrder -> rejected
+}
+`
+		ws := loadWorkspaceFromSource(t, "unspecified_rejected.choreo", src)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		var synthActors, synthExts []string
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+				if n.Actor != "" {
+					synthActors = append(synthActors, n.Actor)
+				}
+				if n.External != "" {
+					synthExts = append(synthExts, n.External)
+				}
+			}
+		}
+		if len(synthActors) != 0 || len(synthExts) != 1 || synthExts[0] != "Stripe" {
+			t.Fatalf("expected no synthesized actor and synthesized Stripe only, got actors=%v exts=%v", synthActors, synthExts)
+		}
+	})
 }
