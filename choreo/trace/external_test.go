@@ -2,6 +2,7 @@ package trace_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -392,5 +393,292 @@ scenario "card-flow" {
 	}
 	if !report.OK {
 		t.Fatalf("spec.Verify mismatches: %+v", report.Mismatches)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestWrapHTTPTransport_CustomClassifierOnRoundTripError(t *testing.T) {
+	t.Parallel()
+
+	rawErr := errors.New("dial tcp: connection reset by peer")
+	normErr := errors.New("gateway_connection_reset")
+
+	cases := []struct {
+		name        string
+		classifyErr error
+		wantOutcome choreo.Outcome
+		wantErrText string
+	}{
+		{
+			name:        "classifier returns nil suppresses telemetry rejection",
+			classifyErr: nil,
+			wantOutcome: choreo.OutcomeSucceeded,
+			wantErrText: "",
+		},
+		{
+			name:        "classifier returns normalized error",
+			classifyErr: normErr,
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: normErr.Error(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := choreo.NewRecorder()
+			var sawResp *http.Response
+			var sawErr error
+			transport := trace.WrapHTTPTransport(
+				rec,
+				"payments",
+				"Stripe",
+				roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return nil, rawErr
+				}),
+				trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
+					sawResp = resp
+					sawErr = err
+					return tc.classifyErr
+				}),
+			)
+
+			ctx := choreo.WithFlowKey(context.Background(), "rt-err-flow")
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
+			if err != nil {
+				t.Fatalf("NewRequestWithContext: %v", err)
+			}
+
+			resp, rtErr := transport.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+				t.Fatalf("resp = %+v, want nil", resp)
+			}
+			if !errors.Is(rtErr, rawErr) {
+				t.Fatalf("RoundTrip error = %v, want raw error %v", rtErr, rawErr)
+			}
+			if sawResp != nil || !errors.Is(sawErr, rawErr) {
+				t.Fatalf("classifier saw (resp=%v, err=%v), want (nil, %v)", sawResp, sawErr, rawErr)
+			}
+
+			snap, err := rec.Compile()
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryOutboundACL, tc.wantOutcome, tc.wantErrText)
+		})
+	}
+}
+
+func TestExternalWebhookMiddleware_HTTPStatusOutcomes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		handler     func(*testing.T, http.ResponseWriter, *http.Request)
+		classifier  func(*http.Response, error) error
+		wantStatus  int
+		wantBody    string
+		wantOutcome choreo.Outcome
+		wantErrText string
+		wantSawCode int
+		wantFlushed bool
+	}{
+		{
+			name: "HTTP 500 default classifier records rejection without overwriting response",
+			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				writeTestBody(t, w, "boom")
+			},
+			wantStatus:  http.StatusInternalServerError,
+			wantBody:    "boom",
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: "external HTTP status 500",
+		},
+		{
+			name: "HTTP 422 default classifier records success",
+			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeTestBody(t, w, "bad payload")
+			},
+			wantStatus:  http.StatusUnprocessableEntity,
+			wantBody:    "bad payload",
+			wantOutcome: choreo.OutcomeSucceeded,
+			wantErrText: "",
+		},
+		{
+			name: "HTTP 422 custom classifier rejects 4xx",
+			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Webhook-Reason", "invalid_signature")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeTestBody(t, w, "bad sig")
+			},
+			classifier: func(resp *http.Response, _ error) error {
+				if resp.StatusCode >= http.StatusBadRequest {
+					return errors.New(resp.Header.Get("X-Webhook-Reason"))
+				}
+				return nil
+			},
+			wantStatus:  http.StatusUnprocessableEntity,
+			wantBody:    "bad sig",
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: "invalid_signature",
+			wantSawCode: http.StatusUnprocessableEntity,
+		},
+		{
+			name: "HTTP 500 custom classifier suppresses rejection",
+			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				writeTestBody(t, w, "retryable")
+			},
+			classifier: func(*http.Response, error) error {
+				return nil
+			},
+			wantStatus:  http.StatusInternalServerError,
+			wantBody:    "retryable",
+			wantOutcome: choreo.OutcomeSucceeded,
+			wantErrText: "",
+			wantSawCode: http.StatusInternalServerError,
+		},
+		{
+			name: "explicit HTTP 200 records success",
+			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			},
+			wantStatus:  http.StatusOK,
+			wantOutcome: choreo.OutcomeSucceeded,
+		},
+		{
+			name: "implicit HTTP 200 via Write records success and preserves Flush via Unwrap",
+			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
+				writeTestBody(t, w, "ok")
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Errorf("ResponseController.Flush: %v", err)
+				}
+			},
+			wantStatus:  http.StatusOK,
+			wantBody:    "ok",
+			wantOutcome: choreo.OutcomeSucceeded,
+			wantFlushed: true,
+		},
+		{
+			name:        "implicit HTTP 200 without writes records success",
+			handler:     func(*testing.T, http.ResponseWriter, *http.Request) {},
+			wantStatus:  http.StatusOK,
+			wantOutcome: choreo.OutcomeSucceeded,
+		},
+		{
+			name: "informational 103 followed by 500 records final rejection status",
+			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusEarlyHints)
+				w.WriteHeader(http.StatusInternalServerError)
+			},
+			wantStatus:  http.StatusEarlyHints,
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: "external HTTP status 500",
+		},
+		{
+			name: "duplicate WriteHeader keeps first final status",
+			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				w.WriteHeader(http.StatusOK)
+			},
+			wantStatus:  http.StatusInternalServerError,
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: "external HTTP status 500",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := choreo.NewRecorder()
+			var sawResp *http.Response
+			var opts []trace.ExternalOption
+			if tc.classifier != nil {
+				opts = append(opts, trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
+					sawResp = resp
+					return tc.classifier(resp, err)
+				}))
+			}
+
+			mw := trace.ExternalWebhookMiddleware(rec, "payments", "Stripe", opts...)
+			req := httptest.NewRequestWithContext(
+				choreo.WithFlowKey(context.Background(), "webhook-status-flow"),
+				http.MethodPost,
+				"/webhooks/stripe",
+				http.NoBody,
+			)
+			rr := httptest.NewRecorder()
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tc.handler(t, w, r)
+			})
+			mw(next).ServeHTTP(rr, req)
+
+			if rr.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rr.Code, tc.wantStatus)
+			}
+			if rr.Body.String() != tc.wantBody {
+				t.Fatalf("body = %q, want %q", rr.Body.String(), tc.wantBody)
+			}
+			if tc.wantFlushed && !rr.Flushed {
+				t.Fatal("expected underlying ResponseRecorder.Flushed to be true")
+			}
+			if tc.wantSawCode != 0 {
+				if sawResp == nil || sawResp.StatusCode != tc.wantSawCode || sawResp.Request == nil {
+					t.Fatalf("classifier response = %+v, want status %d with non-nil Request", sawResp, tc.wantSawCode)
+				}
+			}
+
+			snap, err := rec.Compile()
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryInboundACL, tc.wantOutcome, tc.wantErrText)
+		})
+	}
+}
+
+func writeTestBody(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	if _, err := w.Write([]byte(body)); err != nil {
+		t.Errorf("w.Write(%q): %v", body, err)
+	}
+}
+
+func assertExternalAndACLOutcome(
+	t *testing.T,
+	nodes []choreo.Node,
+	aclRole choreo.BoundaryRole,
+	wantOutcome choreo.Outcome,
+	wantErrText string,
+) {
+	t.Helper()
+
+	var sawExternal, sawACL bool
+	for i := range nodes {
+		n := &nodes[i]
+		switch {
+		case n.Kind == choreo.KindExternal && n.Name == "Stripe":
+			sawExternal = true
+		case n.Kind == choreo.KindBoundary && n.BoundaryRole == aclRole:
+			sawACL = true
+		default:
+			continue
+		}
+		if n.Outcome != wantOutcome || n.Error != wantErrText {
+			t.Fatalf("node %s (%s) = (outcome=%q, err=%q), want (outcome=%q, err=%q)",
+				n.Kind, n.Name, n.Outcome, n.Error, wantOutcome, wantErrText)
+		}
+	}
+	if !sawExternal || !sawACL {
+		t.Fatalf("missing expected nodes (external=%v acl=%v): %+v", sawExternal, sawACL, nodes)
 	}
 }
