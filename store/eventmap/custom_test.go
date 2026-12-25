@@ -360,3 +360,193 @@ func TestShadowedDirectFieldRoundTrip(t *testing.T) {
 		t.Fatalf("Generate() for unshadowed embedded field err = %v, want embedded struct", err)
 	}
 }
+
+func TestGenerate_MetadataNormalizationAndCloning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("standard", func(t *testing.T) {
+		t.Parallel()
+
+		const modName = "example.com/stdmetadatatest"
+		modRoot, outDir := setupCustomTestModule(t, modName)
+		eventsDir := filepath.Join(modRoot, "events")
+		writeFile(t, filepath.Join(eventsDir, "v1", "events.go"), `package v1
+
+type ItemAdded struct {
+	ID string `+"`json:\"id\"`"+`
+}
+`)
+
+		gen := eventmap.NewGenerator(&eventmap.Config{
+			InputDir:    eventsDir,
+			OutputDir:   outDir,
+			OutputFile:  "event_mapping.gen.go",
+			PackageName: "generated",
+			ModulePath:  modName + "/events",
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		if err := gen.Generate(); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+
+		writeFile(t, filepath.Join(outDir, "metadata_test.go"), `package generated
+
+import (
+	"testing"
+
+	v1 "`+modName+`/events/v1"
+)
+
+func TestMetadataNormalizationAndCloning(t *testing.T) {
+	items := []v1.ItemAdded{{ID: "1"}, {ID: "2"}}
+
+	for _, tc := range []struct {
+		name string
+		opts []Option
+	}{
+		{name: "omitted", opts: nil},
+		{name: "nil", opts: []Option{WithMetadata(nil)}},
+		{name: "empty", opts: []Option{WithMetadata([]byte{})}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evs, err := ToESEvents("Cart", "c-1", items, tc.opts...)
+			if err != nil {
+				t.Fatalf("ToESEvents: %v", err)
+			}
+			for i, ev := range evs {
+				if string(ev.Metadata) != "{}" {
+					t.Fatalf("evs[%d].Metadata = %q, want %q", i, string(ev.Metadata), "{}")
+				}
+			}
+			evs[0].Metadata[0] = '['
+			if string(evs[1].Metadata) != "{}" {
+				t.Fatalf("mutating evs[0].Metadata changed evs[1].Metadata to %q", string(evs[1].Metadata))
+			}
+
+			single, err := ToItemAddedV1("Cart", "c-1", items[0], tc.opts...)
+			if err != nil {
+				t.Fatalf("ToItemAddedV1: %v", err)
+			}
+			if string(single.Metadata) != "{}" {
+				t.Fatalf("ToItemAddedV1 Metadata = %q, want %q", string(single.Metadata), "{}")
+			}
+		})
+	}
+
+	orig := []byte(`+"`{\"key\":\"value\"}`"+`)
+	opt := WithMetadata(orig)
+	orig[8] = 'Z'
+
+	evs, err := ToESEvents("Cart", "c-1", items, opt)
+	if err != nil {
+		t.Fatalf("ToESEvents with metadata: %v", err)
+	}
+	const want = `+"`{\"key\":\"value\"}`"+`
+	if string(evs[0].Metadata) != want || string(evs[1].Metadata) != want {
+		t.Fatalf("metadata mutated via orig: got %q and %q, want %q", evs[0].Metadata, evs[1].Metadata, want)
+	}
+
+	evs[0].Metadata[8] = 'X'
+	if string(evs[1].Metadata) != want {
+		t.Fatalf("mutating evs[0].Metadata affected evs[1].Metadata: got %q", evs[1].Metadata)
+	}
+	if string(orig) != `+"`{\"key\":\"Zalue\"}`"+` {
+		t.Fatalf("orig unexpectedly changed to %q", string(orig))
+	}
+
+	singleOrig := []byte(`+"`{\"key\":\"value\"}`"+`)
+	single, err := ToItemAddedV1("Cart", "c-1", items[0], WithMetadata(singleOrig))
+	if err != nil {
+		t.Fatalf("ToItemAddedV1 with metadata: %v", err)
+	}
+	single.Metadata[8] = 'Y'
+	if string(singleOrig) != want {
+		t.Fatalf("mutating ToItemAddedV1 metadata mutated orig: got %q", string(singleOrig))
+	}
+}
+`)
+		runGeneratedGoTest(t, modRoot)
+	})
+
+	t.Run("custom codec", func(t *testing.T) {
+		t.Parallel()
+
+		const modName = "example.com/custommetadatatest"
+		modRoot, outDir := setupCustomTestModule(t, modName)
+		eventsDir := filepath.Join(modRoot, "events")
+		writeFile(t, filepath.Join(eventsDir, "v1", "events.go"), `package v1
+
+type SecretNote struct {
+	Body string `+"`json:\"body\"`"+`
+}
+`)
+
+		gen := eventmap.NewGenerator(&eventmap.Config{
+			InputDir:     eventsDir,
+			OutputDir:    outDir,
+			OutputFile:   "event_mapping.gen.go",
+			PackageName:  "generated",
+			ModulePath:   modName + "/events",
+			CustomFields: []eventmap.CustomFieldSpec{{Event: "SecretNote", Field: "Body"}},
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		if err := gen.Generate(); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+
+		writeFile(t, filepath.Join(outDir, "codec_metadata_test.go"), `package generated
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"eventsalsa.dev/store"
+
+	v1 "`+modName+`/events/v1"
+)
+
+func TestCodecEncodeMetadataNormalizationAndCloning(t *testing.T) {
+	codec, err := NewCodec(CustomCodecs[struct{}]{
+		SecretNoteV1Body: FieldCodec[struct{}, v1.SecretNote, string]{
+			Encode: func(_ context.Context, _ struct{}, _, _ string, _ v1.SecretNote, val string) (json.RawMessage, error) {
+				return json.Marshal(val)
+			},
+			Decode: func(_ context.Context, _ struct{}, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+				var s string
+				err := json.Unmarshal(raw, &s)
+				return s, err
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewCodec: %v", err)
+	}
+
+	ctx := context.Background()
+	evEmpty, err := codec.Encode(ctx, struct{}{}, "Note", "n-1", v1.SecretNote{Body: "hi"}, WithMetadata([]byte{}))
+	if err != nil {
+		t.Fatalf("Encode empty metadata: %v", err)
+	}
+	if string(evEmpty.Metadata) != "{}" {
+		t.Fatalf("empty metadata = %q, want %q", string(evEmpty.Metadata), "{}")
+	}
+
+	orig := []byte(`+"`{\"key\":\"value\"}`"+`)
+	ev, err := codec.Encode(ctx, struct{}{}, "Note", "n-2", v1.SecretNote{Body: "hi"}, WithMetadata(orig))
+	if err != nil {
+		t.Fatalf("Encode metadata: %v", err)
+	}
+	ev.Metadata[8] = 'X'
+	if string(orig) != `+"`{\"key\":\"value\"}`"+` {
+		t.Fatalf("mutating encoded metadata affected orig: got %q", string(orig))
+	}
+}
+`)
+		runGeneratedGoTest(t, modRoot)
+	})
+}

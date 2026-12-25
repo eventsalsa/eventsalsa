@@ -260,6 +260,7 @@ func TestGenerate_UpcastMultiHopAndDeterminism(t *testing.T) {
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -314,6 +315,9 @@ func TestMultiHopUpcastBehavior(t *testing.T) {
 	if _, err := FromESEventAs[v1.OrderPlaced](peV1); err == nil {
 		t.Fatal("expected FromESEventAs to fail closed on v1")
 	}
+	if _, err := FromOrderPlacedV1(peV1); err == nil || !strings.Contains(err.Error(), "requires upcasting") {
+		t.Fatalf("expected FromOrderPlacedV1 to fail closed requiring upcasting, got %v", err)
+	}
 
 	var nilDec *Decoder
 	if _, err := nilDec.Decode(peV1); err == nil {
@@ -347,6 +351,10 @@ func TestMultiHopUpcastBehavior(t *testing.T) {
 	se, err := DecodeWith[v1.SingleEvent](dec, singlePE)
 	if err != nil || se.ID != "s-1" {
 		t.Fatalf("SingleEvent decode: got (%+v, %v)", se, err)
+	}
+	seFromV, err := FromSingleEventV1(singlePE)
+	if err != nil || seFromV.ID != "s-1" {
+		t.Fatalf("FromSingleEventV1: got (%+v, %v)", seFromV, err)
 	}
 }
 `)
@@ -482,6 +490,75 @@ func TestDecryptBeforeUpcast(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "decrypt-v1,upcast-v1-v2" {
 		t.Fatalf("unexpected execution order: %v", order)
+	}
+	if _, err := FromOrderPlacedV1(peV1); err == nil {
+		t.Fatal("expected FromOrderPlacedV1 to fail closed on customized upcasted event")
+	}
+}
+`)
+	runGeneratedGoTest(t, modRoot)
+}
+
+func TestGenerate_UpcastUncustomizedSourceWithCustomTarget(t *testing.T) {
+	t.Parallel()
+
+	modRoot, eventsDir, outDir := setupVersionedEventsFixture(t, true, false)
+	gen := eventmap.NewGenerator(&eventmap.Config{
+		InputDir:    eventsDir,
+		OutputDir:   outDir,
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+		ModulePath:  "example.com/upcasttest/events",
+		CustomFields: []eventmap.CustomFieldSpec{
+			{Event: "OrderPlaced", Version: 2, Field: "Email"},
+		},
+		Upcasts: []eventmap.UpcastSpec{
+			{Event: "OrderPlaced", FromVersion: 1, ToVersion: 2},
+		},
+	})
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	writeFile(t, filepath.Join(outDir, "uncustomized_upcast_source_test.go"), `package generated
+
+import (
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"eventsalsa.dev/store"
+
+	v1 "example.com/upcasttest/events/v1"
+)
+
+func TestUncustomizedUpcastSourceGuard(t *testing.T) {
+	evV1, err := ToOrderPlacedV1("Order", "ord-1", v1.OrderPlaced{OrderID: "ord-1", Email: "a@b.test"})
+	if err != nil {
+		t.Fatalf("ToOrderPlacedV1 failed: %v", err)
+	}
+	peV1 := store.PersistedEvent{
+		CreatedAt:    time.Now(),
+		StreamType:   evV1.StreamType,
+		StreamID:     evV1.StreamID,
+		EventID:      uuid.New(),
+		EventType:    evV1.EventType,
+		EventVersion: evV1.EventVersion,
+		Payload:      evV1.Payload,
+		Metadata:     evV1.Metadata,
+	}
+	if _, err := FromOrderPlacedV1(peV1); err == nil || !strings.Contains(err.Error(), "requires upcasting") {
+		t.Fatalf("FromOrderPlacedV1 err = %v, want substring %q", err, "requires upcasting")
+	}
+
+	peV2 := peV1
+	peV2.EventVersion = 2
+	if _, err := FromOrderPlacedV2(peV2); err == nil || !strings.Contains(err.Error(), "custom-encoded fields") {
+		t.Fatalf("FromOrderPlacedV2 err = %v, want substring %q", err, "custom-encoded fields")
 	}
 }
 `)

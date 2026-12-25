@@ -469,6 +469,7 @@ func (g *Generator) buildCustomPlan(matched []matchedCustomField) (*customPlan, 
 
 func initBaseAliases(eventAliases map[string]string) (allAliases map[string]string, used map[string]struct{}) {
 	used = map[string]struct{}{
+		"bytes":   {},
 		"context": {},
 		"json":    {},
 		"fmt":     {},
@@ -483,6 +484,7 @@ func initBaseAliases(eventAliases map[string]string) (allAliases map[string]stri
 	}
 
 	allAliases = map[string]string{
+		"bytes":                "bytes",
 		"context":              "context",
 		"encoding/json":        "json",
 		"fmt":                  "fmt",
@@ -1287,6 +1289,7 @@ func (g *Generator) generateCustomImports(plan *customPlan) string {
 	var sb strings.Builder
 
 	stdlibSet := map[string]string{
+		"bytes":         "",
 		"context":       "",
 		"encoding/json": "",
 		"fmt":           "",
@@ -1594,9 +1597,9 @@ func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID strin
 		opt(options)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	var (
@@ -1812,7 +1815,9 @@ package %s
 	if len(uncustomized) > 0 {
 		sb.WriteString(generateTestOptionsFor(&uncustomized[0], plan.eventAliases))
 		sb.WriteString("\n\n")
-		sb.WriteString(generateTestTypeHelpersFor(&uncustomized[0], plan.eventAliases))
+	}
+	if len(legacyReadable) > 0 {
+		sb.WriteString(generateTestTypeHelpersFor(&legacyReadable[0], plan.eventAliases))
 		sb.WriteString("\n\n")
 	}
 

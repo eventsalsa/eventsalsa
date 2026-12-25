@@ -434,7 +434,7 @@ func (g *Generator) generateCodeWithUpcasts(up *upcastPlan) string {
 	sb.WriteString("\n\n")
 	sb.WriteString(g.generateFromESEventsWithPlans(nil, up, aliases))
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateTypeHelpersWithCustom(nil, aliases))
+	sb.WriteString(g.generateTypeHelpersWithCustom(nil, up, aliases))
 
 	return sb.String()
 }
@@ -490,8 +490,10 @@ import (
 
 	sb.WriteString(g.generateTestOptions())
 	sb.WriteString("\n\n")
-	sb.WriteString(g.generateTestTypeHelpers())
-	sb.WriteString("\n\n")
+	if len(nonUpcasted) > 0 {
+		sb.WriteString(generateTestTypeHelpersFor(&nonUpcasted[0], aliases))
+		sb.WriteString("\n\n")
+	}
 	sb.WriteString(g.generateTestDecoderUpcasts(up, upcasted, aliases))
 	sb.WriteString("\n\n")
 	sb.WriteString(g.generateTestErrorCases())
@@ -542,6 +544,9 @@ func TestDecoderUpcasts(t *testing.T) {
 		sb.WriteString("\t\t}\n")
 		sb.WriteString("\t\tif _, err := FromESEvent(pe); err == nil {\n")
 		sb.WriteString("\t\t\tt.Error(\"FromESEvent expected fail-closed error for upcasted event\")\n")
+		sb.WriteString("\t\t}\n")
+		fmt.Fprintf(&sb, "\t\tif _, err := From%sV%d(pe); err == nil {\n", ev.Name, ev.Version)
+		fmt.Fprintf(&sb, "\t\t\tt.Error(\"From%sV%d expected fail-closed error for upcasted event\")\n", ev.Name, ev.Version)
 		sb.WriteString("\t\t}\n")
 		fmt.Fprintf(&sb, "\t\tif _, err := DecodeWith[%s.%s](dec, pe); err != nil {\n", termAlias, term.Name)
 		sb.WriteString("\t\t\tt.Fatalf(\"DecodeWith() failed: %v\", err)\n")

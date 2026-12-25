@@ -3,6 +3,7 @@
 package persistence
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -40,8 +41,9 @@ func WithTraceID(id string) Option {
 
 // WithMetadata sets custom metadata for the event.
 func WithMetadata(metadata []byte) Option {
+	cloned := bytes.Clone(metadata)
 	return func(o *eventOptions) {
-		o.metadata = metadata
+		o.metadata = cloned
 	}
 }
 
@@ -107,9 +109,9 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 		}
 
-		metadata := options.metadata
-		if metadata == nil {
-			metadata = []byte("{}")
+		metadata := []byte("{}")
+		if len(options.metadata) > 0 {
+			metadata = bytes.Clone(options.metadata)
 		}
 
 		version := getEventVersion(e)
@@ -255,9 +257,9 @@ func ToUserDeletedV1(streamType string, streamID string, e v1.UserDeleted, opts 
 		return store.Event{}, fmt.Errorf("failed to marshal UserDeleted: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
@@ -304,9 +306,9 @@ func ToUserEmailChangedV1(streamType string, streamID string, e v1.UserEmailChan
 		return store.Event{}, fmt.Errorf("failed to marshal UserEmailChanged: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
@@ -353,9 +355,9 @@ func ToUserRegisteredV1(streamType string, streamID string, e v1.UserRegistered,
 		return store.Event{}, fmt.Errorf("failed to marshal UserRegistered: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
@@ -402,9 +404,9 @@ func ToUserRegisteredV2(streamType string, streamID string, e v2.UserRegistered,
 		return store.Event{}, fmt.Errorf("failed to marshal UserRegistered: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
