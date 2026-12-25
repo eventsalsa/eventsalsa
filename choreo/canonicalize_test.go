@@ -363,7 +363,7 @@ func TestCanonicalize_IsolatesBlankTraceIDRoots(t *testing.T) {
 			},
 		}
 
-		snap, err := choreo.Canonicalize(raw)
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
 		}
@@ -405,7 +405,7 @@ func TestCanonicalize_IsolatesBlankTraceIDRoots(t *testing.T) {
 			},
 		}
 
-		snap, err := choreo.Canonicalize(raw)
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
 		}
@@ -423,7 +423,7 @@ func TestCanonicalize_IsolatesBlankTraceIDRoots(t *testing.T) {
 func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 	t.Parallel()
 
-	t.Run("distinct errors produce identical winner regardless of input order", func(t *testing.T) {
+	t.Run("preserves distinct errors deterministically regardless of input order", func(t *testing.T) {
 		t.Parallel()
 
 		rejA := choreo.RawNode{
@@ -447,26 +447,28 @@ func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 			Metadata: map[string]any{"attempt": "B"},
 		}
 
-		s1, err := choreo.Canonicalize([]choreo.RawNode{rejA, rejB})
+		s1, err := choreo.Canonicalize([]choreo.RawNode{rejA, rejB}, choreo.WithPruneSupersededRetries())
 		if err != nil {
 			t.Fatalf("Canonicalize s1: %v", err)
 		}
-		s2, err := choreo.Canonicalize([]choreo.RawNode{rejB, rejA})
+		s2, err := choreo.Canonicalize([]choreo.RawNode{rejB, rejA}, choreo.WithPruneSupersededRetries())
 		if err != nil {
 			t.Fatalf("Canonicalize s2: %v", err)
 		}
-		if len(s1.Nodes) != 1 || len(s2.Nodes) != 1 {
-			t.Fatalf("expected single surviving node, got %d / %d", len(s1.Nodes), len(s2.Nodes))
+		if len(s1.Nodes) != 2 || len(s2.Nodes) != 2 {
+			t.Fatalf("expected both distinct errors preserved, got %d / %d", len(s1.Nodes), len(s2.Nodes))
 		}
-		if s1.Nodes[0].Error != "err A" || s2.Nodes[0].Error != "err A" {
-			t.Fatalf("expected deterministic winner %q, got %q / %q", "err A", s1.Nodes[0].Error, s2.Nodes[0].Error)
+		for i := range s1.Nodes {
+			if s1.Nodes[i].Error != s2.Nodes[i].Error || s1.Nodes[i].Metadata["attempt"] != s2.Nodes[i].Metadata["attempt"] {
+				t.Fatalf("distinct error ordering diverged at %d: %+v vs %+v", i, s1.Nodes[i], s2.Nodes[i])
+			}
 		}
-		if s1.Nodes[0].Metadata["attempt"] != s2.Nodes[0].Metadata["attempt"] {
-			t.Fatalf("winner attempt diverged: %+v vs %+v", s1.Nodes[0], s2.Nodes[0])
+		if s1.Nodes[0].Error != "err A" || s1.Nodes[1].Error != "err B" {
+			t.Fatalf("expected [err A, err B], got [%q, %q]", s1.Nodes[0].Error, s1.Nodes[1].Error)
 		}
 	})
 
-	t.Run("non-empty error beats empty error regardless of input order", func(t *testing.T) {
+	t.Run("preserves blank and non-empty distinct errors separately", func(t *testing.T) {
 		t.Parallel()
 
 		emptyErr := choreo.RawNode{
@@ -489,17 +491,20 @@ func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 		}
 
 		for _, pair := range [][]choreo.RawNode{{emptyErr, withErr}, {withErr, emptyErr}} {
-			snap, err := choreo.Canonicalize(pair)
+			snap, err := choreo.Canonicalize(pair, choreo.WithPruneSupersededRetries())
 			if err != nil {
 				t.Fatalf("Canonicalize: %v", err)
 			}
-			if len(snap.Nodes) != 1 || snap.Nodes[0].Error != "card declined" {
-				t.Fatalf("got %+v, want single node with %q", snap.Nodes, "card declined")
+			if len(snap.Nodes) != 2 {
+				t.Fatalf("got %d nodes (%+v), want both blank and non-empty errors preserved", len(snap.Nodes), snap.Nodes)
+			}
+			if snap.Nodes[0].Error != "card declined" || snap.Nodes[1].Error != "   " {
+				t.Fatalf("unexpected order: %+v", snap.Nodes)
 			}
 		}
 	})
 
-	t.Run("higher child count wins regardless of error order", func(t *testing.T) {
+	t.Run("preserves child-bearing failed attempt even with duplicate error", func(t *testing.T) {
 		t.Parallel()
 
 		rejNoChild := choreo.RawNode{
@@ -518,7 +523,7 @@ func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 			Kind:    choreo.KindCommand,
 			Name:    "ChargeCard",
 			Outcome: choreo.OutcomeRejected,
-			Error:   "zeta",
+			Error:   "alpha",
 		}
 		child := choreo.RawNode{
 			ID:       "child-1",
@@ -534,12 +539,12 @@ func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 			{rejNoChild, rejWithChild, child},
 			{child, rejWithChild, rejNoChild},
 		} {
-			snap, err := choreo.Canonicalize(order)
+			snap, err := choreo.Canonicalize(order, choreo.WithPruneSupersededRetries())
 			if err != nil {
 				t.Fatalf("Canonicalize: %v", err)
 			}
-			if len(snap.Nodes) != 2 || snap.Nodes[0].Error != "zeta" {
-				t.Fatalf("got %+v, want rej-2 (zeta) and its child", snap.Nodes)
+			if len(snap.Nodes) != 2 || snap.Nodes[0].Error != "alpha" || snap.Nodes[1].Name != "ChargeFailed" {
+				t.Fatalf("got %+v, want rej-2 and its child ChargeFailed", snap.Nodes)
 			}
 		}
 	})
@@ -590,13 +595,195 @@ func TestCanonicalize_DeterministicAllRejectedRetryWinner(t *testing.T) {
 			{laterLowID, laterHighID, earlier},
 		}
 		for i, perm := range perms {
-			snap, err := choreo.Canonicalize(perm)
+			snap, err := choreo.Canonicalize(perm, choreo.WithPruneSupersededRetries())
 			if err != nil {
 				t.Fatalf("perm %d Canonicalize: %v", i, err)
 			}
 			if len(snap.Nodes) != 1 || snap.Nodes[0].Metadata["attempt"] != "later-b" {
 				t.Fatalf("perm %d got %+v, want later-b", i, snap.Nodes)
 			}
+		}
+	})
+}
+
+func TestCanonicalize_RetryPruningOptInAndGroupRules(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default preserves failed attempts alongside succeeded attempts", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "r-fail", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
+			{ID: "r-ok", TraceID: "t1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeSucceeded},
+		}
+
+		defaultSnap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize default: %v", err)
+		}
+		if len(defaultSnap.Nodes) != 2 {
+			t.Fatalf("default nodes = %d, want 2: %+v", len(defaultSnap.Nodes), defaultSnap.Nodes)
+		}
+
+		prunedSnap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize pruned: %v", err)
+		}
+		if len(prunedSnap.Nodes) != 1 || prunedSnap.Nodes[0].Outcome != choreo.OutcomeSucceeded {
+			t.Fatalf("pruned nodes = %+v, want single succeeded node", prunedSnap.Nodes)
+		}
+	})
+
+	t.Run("separates retry groups by FlowKey Actor BoundaryRole ReadModel Operation and Delivery", func(t *testing.T) {
+		t.Parallel()
+
+		base := choreo.RawNode{
+			ID:           "ok",
+			TraceID:      "t1",
+			FlowKey:      "flow-a",
+			Actor:        "Customer",
+			BC:           "payments",
+			Kind:         choreo.KindBoundary,
+			Name:         "Charge",
+			Contract:     "payments.charge.v1",
+			External:     "Stripe",
+			BoundaryRole: choreo.BoundaryOutboundACL,
+			ReadModel:    "payments.charges",
+			Operation:    "upsert",
+			Delivery:     choreo.DeliveryAsync,
+			Outcome:      choreo.OutcomeSucceeded,
+		}
+
+		cases := []struct {
+			name   string
+			mutate func(*choreo.RawNode)
+		}{
+			{name: "FlowKey", mutate: func(n *choreo.RawNode) { n.FlowKey = "flow-b" }},
+			{name: "Actor", mutate: func(n *choreo.RawNode) { n.Actor = "SupportAgent" }},
+			{name: "BoundaryRole", mutate: func(n *choreo.RawNode) { n.BoundaryRole = choreo.BoundaryInboundACL }},
+			{name: "ReadModel", mutate: func(n *choreo.RawNode) { n.ReadModel = "payments.ledger" }},
+			{name: "Operation", mutate: func(n *choreo.RawNode) { n.Operation = "delete" }},
+			{name: "Delivery", mutate: func(n *choreo.RawNode) { n.Delivery = choreo.DeliveryInline }},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				other := base
+				other.ID = "rej"
+				other.Outcome = choreo.OutcomeRejected
+				other.Error = "timeout"
+				tc.mutate(&other)
+
+				snap, err := choreo.Canonicalize([]choreo.RawNode{other, base}, choreo.WithPruneSupersededRetries())
+				if err != nil {
+					t.Fatalf("Canonicalize: %v", err)
+				}
+				if len(snap.Nodes) != 2 {
+					t.Fatalf("expected distinct %s values to stay separate, got %+v", tc.name, snap.Nodes)
+				}
+			})
+		}
+
+		// Trimmed Actor and External values still share the same retry group.
+		paddedRej := base
+		paddedRej.ID = "rej-padded"
+		paddedRej.Actor = "  Customer  "
+		paddedRej.External = "  Stripe  "
+		paddedRej.Outcome = choreo.OutcomeRejected
+		paddedRej.Error = "timeout"
+		snap, err := choreo.Canonicalize([]choreo.RawNode{paddedRej, base}, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize trimmed match: %v", err)
+		}
+		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeSucceeded {
+			t.Fatalf("expected trimmed Actor/External to match retry group, got %+v", snap.Nodes)
+		}
+	})
+
+	t.Run("treats empty outcome with non-empty error as rejected", func(t *testing.T) {
+		t.Parallel()
+
+		implicitRej := choreo.RawNode{
+			ID:      "rej-implicit",
+			TraceID: "t1",
+			FlowKey: "f",
+			BC:      "payments",
+			Kind:    choreo.KindCommand,
+			Name:    "ChargeCard",
+			Outcome: "",
+			Error:   "boom",
+		}
+		succeeded := choreo.RawNode{
+			ID:      "ok",
+			TraceID: "t1",
+			FlowKey: "f",
+			BC:      "payments",
+			Kind:    choreo.KindCommand,
+			Name:    "ChargeCard",
+			Outcome: choreo.OutcomeSucceeded,
+		}
+
+		snap, err := choreo.Canonicalize([]choreo.RawNode{implicitRej, succeeded}, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize vs succeeded: %v", err)
+		}
+		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeSucceeded {
+			t.Fatalf("expected implicit rejection to be pruned by succeeded sibling, got %+v", snap.Nodes)
+		}
+
+		explicitRej := implicitRej
+		explicitRej.ID = "rej-explicit"
+		explicitRej.Outcome = choreo.OutcomeRejected
+		explicitRej.Error = "  boom  "
+		snapAllRej, err := choreo.Canonicalize([]choreo.RawNode{implicitRej, explicitRej}, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize all rejected: %v", err)
+		}
+		if len(snapAllRej.Nodes) != 1 || snapAllRej.Nodes[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("expected implicit and explicit duplicate rejections to collapse to 1, got %+v", snapAllRej.Nodes)
+		}
+	})
+
+	t.Run("preserves both child-bearing failed attempts even with identical errors", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "rej-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ"},
+			{ID: "rej-1-child", ParentID: "rej-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptOneFailed"},
+			{ID: "rej-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ"},
+			{ID: "rej-2-child", ParentID: "rej-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptTwoFailed"},
+		}
+
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 4 {
+			t.Fatalf("got %d nodes, want all 4 (both child-bearing failed attempts and their children): %+v", len(snap.Nodes), snap.Nodes)
+		}
+	})
+
+	t.Run("collapses identical errors and preserves distinct errors in all-rejected group", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "occ-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ", Timestamp: "2026-12-25T10:00:01Z"},
+			{ID: "occ-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "  occ  ", Timestamp: "2026-12-25T10:00:02Z"},
+			{ID: "occ-3", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ", Timestamp: "2026-12-25T10:00:03Z"},
+			{ID: "declined", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "card declined", Timestamp: "2026-12-25T10:00:01Z"},
+		}
+
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 2 {
+			t.Fatalf("got %d nodes (%+v), want 2 (1 collapsed occ + card declined)", len(snap.Nodes), snap.Nodes)
+		}
+		if snap.Nodes[0].Error != "card declined" || snap.Nodes[1].Error != "occ" {
+			t.Fatalf("unexpected surviving errors: [%q, %q]", snap.Nodes[0].Error, snap.Nodes[1].Error)
 		}
 	})
 }
