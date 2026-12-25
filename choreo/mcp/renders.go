@@ -3,6 +3,7 @@ package mcp
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sync"
 )
 
@@ -64,6 +65,7 @@ func (s *RenderStore) putWithResult(html []byte, title string, res *renderResult
 	}
 
 	if _, exists := s.byURI[uri]; exists {
+		s.touchOrder(uri)
 		return uri, name, true
 	}
 
@@ -87,6 +89,15 @@ func (s *RenderStore) putWithResult(html []byte, title string, res *renderResult
 	s.order = append(s.order, uri)
 	s.totalBytes += len(copied)
 	return uri, name, true
+}
+
+func (s *RenderStore) touchOrder(uri string) {
+	idx := slices.Index(s.order, uri)
+	if idx < 0 || idx == len(s.order)-1 {
+		return
+	}
+	copy(s.order[idx:], s.order[idx+1:])
+	s.order[len(s.order)-1] = uri
 }
 
 func (s *RenderStore) latest() (res renderResult, uri, name string, ok bool) {
@@ -119,7 +130,7 @@ func (s *RenderStore) Get(uri string) ([]byte, bool) {
 	return out, true
 }
 
-// List returns Resource descriptors for currently retained HTML renders in insertion order.
+// List returns Resource descriptors for currently retained HTML renders from least to most recently used.
 func (s *RenderStore) List() []Resource {
 	s.mu.Lock()
 	defer s.mu.Unlock()

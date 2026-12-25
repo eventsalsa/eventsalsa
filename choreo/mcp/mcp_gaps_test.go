@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/viewer"
 )
 
@@ -522,4 +523,179 @@ func TestRenderStore_ByteCapSkipAndConcurrency(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestValidateInlineFiles_CanonicalizesAndRejectsInvalidPaths(t *testing.T) {
+	t.Parallel()
+
+	dupCases := []struct {
+		name  string
+		files []InlineFile
+		want  string
+	}{
+		{
+			name:  "dot-slash alias",
+			files: []InlineFile{{Path: "a.choreo"}, {Path: "./a.choreo"}},
+			want:  "a.choreo",
+		},
+		{
+			name:  "parent-segment alias",
+			files: []InlineFile{{Path: "a.choreo"}, {Path: "dir/../a.choreo"}},
+			want:  "a.choreo",
+		},
+		{
+			name:  "double-slash and dot-segment alias",
+			files: []InlineFile{{Path: "specs/./a.choreo"}, {Path: "specs//a.choreo"}},
+			want:  "specs/a.choreo",
+		},
+		{
+			name:  "absolute virtual path alias",
+			files: []InlineFile{{Path: "/ws/a.choreo"}, {Path: "/ws/dir/../a.choreo"}},
+			want:  "/ws/a.choreo",
+		},
+	}
+	for _, tc := range dupCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := validateInlineFiles(tc.files)
+			if err == nil || !strings.Contains(err.Error(), "duplicate") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validateInlineFiles(%+v) error = %v, want duplicate error mentioning %q", tc.files, err, tc.want)
+			}
+		})
+	}
+
+	for _, bad := range []string{".", "./", "dir/..", "..", "../a.choreo", "dir/../../a.choreo"} {
+		if _, err := validateInlineFiles([]InlineFile{{Path: bad}}); err == nil {
+			t.Fatalf("validateInlineFiles(%q) succeeded, want error", bad)
+		}
+	}
+
+	got, err := validateInlineFiles([]InlineFile{
+		{Path: " ./z.choreo ", Content: "z"},
+		{Path: "dir/../a.choreo", Content: "a"},
+		{Path: "/ws/sub/../b.choreo", Content: "b"},
+	})
+	if err != nil {
+		t.Fatalf("validateInlineFiles valid canonicalization failed: %v", err)
+	}
+	wantPaths := []string{"/ws/b.choreo", "a.choreo", "z.choreo"}
+	if len(got) != len(wantPaths) {
+		t.Fatalf("got %d files, want %d", len(got), len(wantPaths))
+	}
+	for i, want := range wantPaths {
+		if got[i].Path != want {
+			t.Fatalf("got[%d].Path = %q, want %q", i, got[i].Path, want)
+		}
+	}
+}
+
+func TestRenderStore_ReuseRefreshesEvictionOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("count cap preserves reused latest render", func(t *testing.T) {
+		t.Parallel()
+		store := NewRenderStore()
+		uris := make([]string, maxStoredRenders)
+		names := make([]string, maxStoredRenders)
+		for i := range maxStoredRenders {
+			uris[i], names[i], _ = store.Put([]byte(fmt.Sprintf("doc-%d", i)), "T")
+		}
+
+		// Reuse doc-0 with a renderResult so it becomes latest and moves to the tail.
+		reusedURI, reusedName, stored := store.putWithResult([]byte("doc-0"), "T", &renderResult{OK: true, Title: "doc-0"})
+		if !stored || reusedURI != uris[0] || reusedName != names[0] {
+			t.Fatalf("unexpected reuse result: uri=%q name=%q stored=%t", reusedURI, reusedName, stored)
+		}
+		listed := store.List()
+		if len(listed) != maxStoredRenders || listed[0].URI != uris[1] || listed[len(listed)-1].URI != uris[0] {
+			t.Fatalf("expected reused doc-0 at tail and doc-1 at head, got: %+v", listed)
+		}
+
+		// Adding one more render evicts doc-1 rather than doc-0.
+		store.Put([]byte("doc-new"), "T")
+		if _, exists := store.Get(uris[1]); exists {
+			t.Fatal("expected least-recently-used doc-1 to be evicted")
+		}
+		if _, exists := store.Get(uris[0]); !exists {
+			t.Fatal("expected reused doc-0 to remain retained")
+		}
+		_, latestURI, latestName, ok := store.latest()
+		if !ok || latestURI != uris[0] || latestName != names[0] {
+			t.Fatalf("latest() = (uri=%q, name=%q, ok=%t), want (%q, %q, true)", latestURI, latestName, ok, uris[0], names[0])
+		}
+	})
+
+	t.Run("byte cap preserves reused latest render", func(t *testing.T) {
+		t.Parallel()
+		store := NewRenderStore()
+		chunkA := make([]byte, 6<<20)
+		chunkB := make([]byte, 6<<20)
+		chunkC := make([]byte, 6<<20)
+		chunkA[0] = 'A'
+		chunkB[0] = 'B'
+		chunkC[0] = 'C'
+
+		uriA, nameA, okA := store.Put(chunkA, "A")
+		uriB, _, okB := store.Put(chunkB, "B")
+		if !okA || !okB {
+			t.Fatal("expected initial 6 MiB renders to be stored")
+		}
+		store.putWithResult(chunkA, "A", &renderResult{OK: true, Title: "A"})
+		store.Put(chunkC, "C")
+
+		if _, exists := store.Get(uriB); exists {
+			t.Fatal("expected least-recently-used 6 MiB render B to be evicted")
+		}
+		if _, exists := store.Get(uriA); !exists {
+			t.Fatal("expected reused 6 MiB render A to remain retained")
+		}
+		_, latestURI, latestName, ok := store.latest()
+		if !ok || latestURI != uriA || latestName != nameA {
+			t.Fatalf("latest() = (uri=%q, name=%q, ok=%t), want (%q, %q, true)", latestURI, latestName, ok, uriA, nameA)
+		}
+	})
+}
+
+func TestBuildRenderResponse_OversizedInlineHTMLOmitsDanglingURI(t *testing.T) {
+	t.Parallel()
+
+	srv, err := NewServer(strings.NewReader(""), &bytes.Buffer{}, Config{})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	oversized := bytes.Repeat([]byte("h"), maxStoredRenderBytes+1)
+	payload := viewer.Payload{Snapshot: &choreo.Snapshot{}}
+
+	res, rpcErr := srv.buildRenderResponse(&renderArgs{Title: "Huge", InlineHTML: true}, false, payload, oversized)
+	if rpcErr != nil || res.IsError {
+		t.Fatalf("buildRenderResponse(inline_html=true) failed: isError=%t err=%+v", res.IsError, rpcErr)
+	}
+	if len(res.Content) != 2 {
+		t.Fatalf("got %d content items, want 2", len(res.Content))
+	}
+	if res.Content[0].Type != "text" || !strings.Contains(res.Content[0].Text, "not stored") {
+		t.Fatalf("unexpected summary content item: %q", res.Content[0].Text)
+	}
+	if res.Content[1].Type != "text" || len(res.Content[1].Text) != len(oversized) || res.Content[1].Text != string(oversized) {
+		t.Fatalf("expected inline HTML as plain text content of length %d, got type=%q len=%d", len(oversized), res.Content[1].Type, len(res.Content[1].Text))
+	}
+	for i, item := range res.Content {
+		if item.Type == "resource_link" || item.Type == "resource" || item.Resource != nil || strings.HasPrefix(item.URI, renderURIPrefix) {
+			t.Fatalf("content[%d] must not reference an unstored resource URI: type=%q uri=%q hasResource=%t", i, item.Type, item.URI, item.Resource != nil)
+		}
+	}
+	if got := srv.renders.List(); len(got) != 0 {
+		t.Fatalf("expected empty RenderStore after oversized render, got %d item(s)", len(got))
+	}
+	if _, _, _, ok := srv.renders.latest(); ok {
+		t.Fatal("expected no latest render after oversized render")
+	}
+
+	// Without inline_html, only the summary item is returned.
+	noInline, rpcErr := srv.buildRenderResponse(&renderArgs{Title: "Huge"}, false, payload, oversized)
+	if rpcErr != nil || noInline.IsError || len(noInline.Content) != 1 || noInline.Content[0].Type != "text" {
+		t.Fatalf("unexpected oversized non-inline response: len=%d isError=%t err=%+v", len(noInline.Content), noInline.IsError, rpcErr)
+	}
 }

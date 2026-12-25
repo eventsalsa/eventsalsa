@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -448,16 +450,25 @@ func (s *Server) buildRenderResponse(
 			MIMEType: "text/html",
 			Size:     &sz,
 		})
+	} else {
+		content[0].Text += " Exceeds retention limit; not stored as a resource."
 	}
 	if args.InlineHTML {
-		content = append(content, ContentItem{
-			Type: "resource",
-			Resource: &ResourceContents{
-				URI:      uri,
-				MIMEType: "text/html",
-				Text:     string(htmlBytes),
-			},
-		})
+		if stored {
+			content = append(content, ContentItem{
+				Type: "resource",
+				Resource: &ResourceContents{
+					URI:      uri,
+					MIMEType: "text/html",
+					Text:     string(htmlBytes),
+				},
+			})
+		} else {
+			content = append(content, ContentItem{
+				Type: "text",
+				Text: string(htmlBytes),
+			})
+		}
 	}
 	return ToolCallResult{
 		Content:           content,
@@ -555,9 +566,13 @@ func validateInlineFiles(files []InlineFile) ([]InlineFile, error) {
 	out := make([]InlineFile, 0, len(files))
 	total := 0
 	for _, f := range files {
-		name := strings.TrimSpace(f.Path)
-		if name == "" {
+		trimmed := strings.TrimSpace(f.Path)
+		if trimmed == "" {
 			return nil, errors.New("inline file path cannot be empty")
+		}
+		name := path.Clean(filepath.ToSlash(trimmed))
+		if name == "." || name == ".." || strings.HasPrefix(name, "../") {
+			return nil, fmt.Errorf("invalid inline file path %q", trimmed)
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("duplicate inline file path %q", name)
