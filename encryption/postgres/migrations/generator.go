@@ -65,8 +65,17 @@ func SQL(cfg postgres.Config) (string, error) {
 
 	defaults := postgres.DefaultConfig()
 	sql := strings.Join(parts, "\n\n") + "\n"
-	sql = strings.ReplaceAll(sql, defaults.Schema+"."+defaults.Table, cfg.Schema+"."+cfg.Table)
-	sql = strings.ReplaceAll(sql, "idx_"+defaults.Table+"_", "idx_"+cfg.Table+"_")
+	replacer := strings.NewReplacer(
+		quoteIdent(defaults.Schema)+"."+quoteIdent(defaults.Table+"_tombstones"),
+		quoteIdent(cfg.Schema)+"."+quoteIdent(cfg.Table+"_tombstones"),
+		quoteIdent(defaults.Schema)+"."+quoteIdent(defaults.Table),
+		quoteIdent(cfg.Schema)+"."+quoteIdent(cfg.Table),
+		quoteIdent("idx_"+defaults.Table+"_active"),
+		quoteIdent("idx_"+cfg.Table+"_active"),
+		quoteIdent("idx_"+defaults.Table+"_kek_id"),
+		quoteIdent("idx_"+cfg.Table+"_kek_id"),
+	)
+	sql = replacer.Replace(sql)
 
 	return sql, nil
 }
@@ -113,4 +122,8 @@ func validateConfig(cfg postgres.Config) error {
 		return fmt.Errorf("invalid table %q: must be a PostgreSQL identifier", cfg.Table)
 	}
 	return nil
+}
+
+func quoteIdent(ident string) string {
+	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 }

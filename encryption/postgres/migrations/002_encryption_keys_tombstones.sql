@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS infrastructure.encryption_keys_tombstones (
+CREATE TABLE IF NOT EXISTS "infrastructure"."encryption_keys_tombstones" (
     scope TEXT NOT NULL,
     scope_id TEXT NOT NULL,
     destroyed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

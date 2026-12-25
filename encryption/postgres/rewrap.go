@@ -69,7 +69,7 @@ func RewrapKeys(ctx context.Context, pool *pgxpool.Pool, cfg Config, env *envelo
 		return RewrapKeysResult{}, fmt.Errorf("postgres rewrap: %w", err)
 	}
 
-	fqtn := fmt.Sprintf("%s.%s", cfg.Schema, cfg.Table)
+	fqtn := pgx.Identifier{cfg.Schema, cfg.Table}.Sanitize()
 
 	if opts.DryRun {
 		remaining, countErr := countRowsByKEK(ctx, pool, fqtn, opts.FromKEKID)

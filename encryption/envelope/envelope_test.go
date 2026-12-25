@@ -162,6 +162,10 @@ func TestEnvelopeSessionLifecycle(t *testing.T) {
 		t.Fatalf("got %q, want event-2", pt2)
 	}
 
+	if _, err := session.DecryptString("!!!not-base64!!!", []byte("seq:2")); !errors.Is(err, encryption.ErrDecryption) {
+		t.Fatalf("DecryptString invalid base64 while open: err = %v, want ErrDecryption", err)
+	}
+
 	// Close scrubs the DEK and rejects any further use.
 	session.Close()
 	session.Close() // Idempotent
@@ -171,6 +175,15 @@ func TestEnvelopeSessionLifecycle(t *testing.T) {
 	}
 	if _, err := session.Decrypt(ct1, []byte("seq:1")); !errors.Is(err, encryption.ErrSessionClosed) {
 		t.Fatalf("Decrypt after Close: err = %v, want ErrSessionClosed", err)
+	}
+	if _, err := session.EncryptString("x", nil); !errors.Is(err, encryption.ErrSessionClosed) {
+		t.Fatalf("EncryptString after Close: err = %v, want ErrSessionClosed", err)
+	}
+	if _, err := session.DecryptString(ct2, []byte("seq:2")); !errors.Is(err, encryption.ErrSessionClosed) {
+		t.Fatalf("DecryptString after Close: err = %v, want ErrSessionClosed", err)
+	}
+	if _, err := session.DecryptString("!!!not-base64!!!", []byte("seq:2")); !errors.Is(err, encryption.ErrSessionClosed) {
+		t.Fatalf("DecryptString invalid base64 after Close: err = %v, want ErrSessionClosed", err)
 	}
 }
 
