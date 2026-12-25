@@ -1813,7 +1813,7 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 		}
 	})
 
-	t.Run("inbound webhook without obs.TraceID keeps ACL root TraceID", func(t *testing.T) {
+	t.Run("inbound external without obs.TraceID keeps ACL root TraceID", func(t *testing.T) {
 		t.Parallel()
 
 		rec := choreo.NewRecorder()
@@ -1832,17 +1832,17 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 			return nil
 		}))
 
-		var webhookTraceID string
-		err = trace.RunExternalWebhook(context.Background(), rec, "payments", "Stripe", func(aclCtx context.Context) error {
+		var inboundTraceID string
+		err = trace.RunInboundExternal(context.Background(), rec, "payments", "Stripe", func(aclCtx context.Context) error {
 			aclState, _ := choreo.TraceStateFromContext(aclCtx)
-			webhookTraceID = aclState.TraceID
-			return bus.Dispatch(aclCtx, placeOrderCmd{OrderID: "ord-wh"})
+			inboundTraceID = aclState.TraceID
+			return bus.Dispatch(aclCtx, placeOrderCmd{OrderID: "ord-ext"})
 		})
 		if err != nil {
-			t.Fatalf("RunExternalWebhook: %v", err)
+			t.Fatalf("RunInboundExternal: %v", err)
 		}
-		if webhookTraceID == "" || gotState.TraceID != webhookTraceID {
-			t.Fatalf("inbound webhook command TraceID = %q, want ACL root TraceID %q", gotState.TraceID, webhookTraceID)
+		if inboundTraceID == "" || gotState.TraceID != inboundTraceID {
+			t.Fatalf("inbound external command TraceID = %q, want ACL root TraceID %q", gotState.TraceID, inboundTraceID)
 		}
 	})
 }

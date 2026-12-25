@@ -242,15 +242,18 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 	})
 
 	wrappedServerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fk := strings.TrimSpace(r.Header.Get("X-Flow")); fk != "" {
-			r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+		fk := strings.TrimSpace(r.Header.Get("X-Flow"))
+		if fk == "" {
+			mux.ServeHTTP(w, r)
+			return
 		}
-		trace.ExternalWebhookMiddleware(rec, "payments", "Stripe",
-			trace.WithInboundACL("Stripe Webhook ACL"),
-			trace.WithWebhookMatcher(func(req *http.Request) bool {
-				return strings.TrimSpace(req.Header.Get("X-Flow")) != ""
-			}),
-		)(mux).ServeHTTP(w, r)
+		r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+		if err := trace.RunInboundExternal(r.Context(), rec, "payments", "Stripe", func(aclCtx context.Context) error {
+			mux.ServeHTTP(w, r.WithContext(aclCtx))
+			return nil
+		}, trace.WithInboundACL("Stripe Webhook ACL")); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	})
 	webhookSrv := httptest.NewServer(wrappedServerHandler)
 	defer webhookSrv.Close()
