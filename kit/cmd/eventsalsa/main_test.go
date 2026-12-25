@@ -421,6 +421,52 @@ func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {
 	}
 }
 
+func TestCLI_UnexpectedPositionalArgs(t *testing.T) {
+	t.Parallel()
+
+	initDir := t.TempDir()
+	syncDir := t.TempDir()
+	checkDir := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+		dir  string
+	}{
+		{name: "init positional dir", args: []string{"init", "/nonexistent-dir"}},
+		{name: "init trailing arg leaves dir empty", args: []string{"init", "-dir", initDir, "extra"}, dir: initDir},
+		{name: "sync positional dir", args: []string{"sync", "/nonexistent-dir"}},
+		{name: "sync trailing arg leaves dir empty", args: []string{"sync", "-dir", syncDir, "extra"}, dir: syncDir},
+		{name: "check-events positional dir", args: []string{"check-events", "/nonexistent-dir"}},
+		{name: "check-events trailing arg", args: []string{"check-events", "-dir", checkDir, "extra"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := run(tc.args, &out)
+			if err == nil {
+				t.Fatalf("run(%v) succeeded with output %q, want unexpected positional arguments error", tc.args, out.String())
+			}
+			if !strings.Contains(err.Error(), "unexpected positional arguments") {
+				t.Fatalf("run(%v) error = %v, want unexpected positional arguments", tc.args, err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("run(%v) wrote unexpected stdout %q", tc.args, out.String())
+			}
+			if tc.dir != "" {
+				entries, rErr := os.ReadDir(tc.dir)
+				if rErr != nil {
+					t.Fatalf("ReadDir(%s): %v", tc.dir, rErr)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("run(%v) modified %s: %v", tc.args, tc.dir, entries)
+				}
+			}
+		})
+	}
+}
+
 func writeCLIFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, rel)

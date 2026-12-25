@@ -602,7 +602,7 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 	cleanupPaths := sortedBoolKeys(plan.fencedCleanups)
 
 	if err := validateInstallPlan(
-		projRoot, root, writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths,
+		projRoot, root, plan.symlinks, writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths,
 	); err != nil {
 		return nil, err
 	}
@@ -655,6 +655,7 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 func validateInstallPlan(
 	projRoot *os.Root,
 	root string,
+	symlinks map[string]symlinkSpec,
 	writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths []string,
 ) error {
 	for _, p := range writePaths {
@@ -662,7 +663,18 @@ func validateInstallPlan(
 			return err
 		}
 	}
-	for _, group := range [][]string{symlinkPaths, removePaths, removeLinkPaths, cleanupPaths} {
+	for _, p := range symlinkPaths {
+		rel, err := checkConfinedPath(projRoot, root, p)
+		if err != nil {
+			return err
+		}
+		if projRoot != nil {
+			if _, sErr := inspectExistingSymlinkTarget(projRoot, filepath.Clean(p), rel, symlinks[p]); sErr != nil {
+				return sErr
+			}
+		}
+	}
+	for _, group := range [][]string{removePaths, removeLinkPaths, cleanupPaths} {
 		for _, p := range group {
 			if _, err := checkConfinedPath(projRoot, root, p); err != nil {
 				return err

@@ -1607,6 +1607,192 @@ func TestInstall_RejectsSymlinkEscapes(t *testing.T) {
 	})
 }
 
+func TestInstall_ValidatesSymlinksBeforeWrites(t *testing.T) {
+	t.Parallel()
+
+	const (
+		customClaude = "# Custom Team Claude Guide\n"
+		customAgents = "# Existing Team Agents Notes\n"
+		sentinel     = "outside-target-sentinel\n"
+	)
+
+	cases := []struct {
+		name             string
+		seedExistingArgs bool
+		setup            func(t *testing.T, proj, outside string) (verify func(t *testing.T))
+	}{
+		{
+			name: "custom CLAUDE.md leaves AGENTS.md and .agents absent",
+			setup: func(t *testing.T, proj, _ string) func(t *testing.T) {
+				t.Helper()
+				claudePath := filepath.Join(proj, "CLAUDE.md")
+				if err := os.WriteFile(claudePath, []byte(customClaude), 0o600); err != nil {
+					t.Fatalf("seed CLAUDE.md: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, claudePath, customClaude)
+				}
+			},
+		},
+		{
+			name:             "custom CLAUDE.md leaves pre-existing AGENTS.md unmodified",
+			seedExistingArgs: true,
+			setup: func(t *testing.T, proj, _ string) func(t *testing.T) {
+				t.Helper()
+				claudePath := filepath.Join(proj, "CLAUDE.md")
+				if err := os.WriteFile(claudePath, []byte(customClaude), 0o600); err != nil {
+					t.Fatalf("seed CLAUDE.md: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, claudePath, customClaude)
+				}
+			},
+		},
+		{
+			name: "CLAUDE.md symlink to wrong target",
+			setup: func(t *testing.T, proj, _ string) func(t *testing.T) {
+				t.Helper()
+				claudePath := filepath.Join(proj, "CLAUDE.md")
+				if err := os.Symlink("OTHER.md", claudePath); err != nil {
+					t.Fatalf("symlink CLAUDE.md: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertSymlinkTarget(t, claudePath, "OTHER.md")
+				}
+			},
+		},
+		{
+			name: "CLAUDE.md symlink escaping project root",
+			setup: func(t *testing.T, proj, outside string) func(t *testing.T) {
+				t.Helper()
+				victim := filepath.Join(outside, "victim.md")
+				if err := os.WriteFile(victim, []byte(sentinel), 0o600); err != nil {
+					t.Fatalf("seed victim: %v", err)
+				}
+				claudePath := filepath.Join(proj, "CLAUDE.md")
+				if err := os.Symlink(victim, claudePath); err != nil {
+					t.Fatalf("symlink CLAUDE.md: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, victim, sentinel)
+					assertSymlinkTarget(t, claudePath, filepath.ToSlash(filepath.Clean(victim)))
+				}
+			},
+		},
+		{
+			name: "custom regular file at .claude/skills/eventsalsa-tactical",
+			setup: func(t *testing.T, proj, _ string) func(t *testing.T) {
+				t.Helper()
+				skillPath := filepath.Join(proj, ".claude", "skills", "eventsalsa-tactical")
+				if err := os.MkdirAll(filepath.Dir(skillPath), 0o750); err != nil {
+					t.Fatalf("mkdir .claude/skills: %v", err)
+				}
+				if err := os.WriteFile(skillPath, []byte(sentinel), 0o600); err != nil {
+					t.Fatalf("seed skill file: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, skillPath, sentinel)
+					if _, err := os.Lstat(filepath.Join(proj, "CLAUDE.md")); !os.IsNotExist(err) {
+						t.Fatalf("expected CLAUDE.md untouched, err=%v", err)
+					}
+				}
+			},
+		},
+		{
+			name: "non-kit directory at .claude/skills/eventsalsa-tactical",
+			setup: func(t *testing.T, proj, _ string) func(t *testing.T) {
+				t.Helper()
+				skillFile := filepath.Join(proj, ".claude", "skills", "eventsalsa-tactical", "SKILL.md")
+				if err := os.MkdirAll(filepath.Dir(skillFile), 0o750); err != nil {
+					t.Fatalf("mkdir skill dir: %v", err)
+				}
+				if err := os.WriteFile(skillFile, []byte("# Custom skill\n"), 0o600); err != nil {
+					t.Fatalf("seed custom SKILL.md: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, skillFile, "# Custom skill\n")
+					if _, err := os.Lstat(filepath.Join(proj, "CLAUDE.md")); !os.IsNotExist(err) {
+						t.Fatalf("expected CLAUDE.md untouched, err=%v", err)
+					}
+				}
+			},
+		},
+		{
+			name: "escaping symlink at .claude/skills/eventsalsa-tactical",
+			setup: func(t *testing.T, proj, outside string) func(t *testing.T) {
+				t.Helper()
+				outsideSkill := filepath.Join(outside, "skill")
+				if err := os.MkdirAll(outsideSkill, 0o750); err != nil {
+					t.Fatalf("mkdir outside skill: %v", err)
+				}
+				victim := filepath.Join(outsideSkill, "SKILL.md")
+				if err := os.WriteFile(victim, []byte(sentinel), 0o600); err != nil {
+					t.Fatalf("seed victim SKILL.md: %v", err)
+				}
+				skillLink := filepath.Join(proj, ".claude", "skills", "eventsalsa-tactical")
+				if err := os.MkdirAll(filepath.Dir(skillLink), 0o750); err != nil {
+					t.Fatalf("mkdir .claude/skills: %v", err)
+				}
+				if err := os.Symlink(outsideSkill, skillLink); err != nil {
+					t.Fatalf("symlink skill dir: %v", err)
+				}
+				return func(t *testing.T) {
+					t.Helper()
+					assertFileContent(t, victim, sentinel)
+					assertSymlinkTarget(t, skillLink, filepath.ToSlash(filepath.Clean(outsideSkill)))
+					if _, err := os.Lstat(filepath.Join(proj, "CLAUDE.md")); !os.IsNotExist(err) {
+						t.Fatalf("expected CLAUDE.md untouched, err=%v", err)
+					}
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proj := t.TempDir()
+			outside := t.TempDir()
+			agentsPath := filepath.Join(proj, "AGENTS.md")
+			if tc.seedExistingArgs {
+				if err := os.WriteFile(agentsPath, []byte(customAgents), 0o600); err != nil {
+					t.Fatalf("seed AGENTS.md: %v", err)
+				}
+			}
+			verify := tc.setup(t, proj, outside)
+
+			opts := kit.InstallOptions{
+				ProjectDir: proj,
+				Targets:    []kit.Target{kit.TargetClaude},
+			}
+			dryOpts := opts
+			dryOpts.DryRun = true
+			if _, err := kit.Install(dryOpts); err == nil {
+				t.Fatal("expected dry-run Install to fail on conflicting symlink target")
+			}
+			if _, err := kit.Install(opts); err == nil {
+				t.Fatal("expected Install to fail on conflicting symlink target")
+			}
+
+			verify(t)
+			if tc.seedExistingArgs {
+				assertFileContent(t, agentsPath, customAgents)
+			} else if _, err := os.Lstat(agentsPath); !os.IsNotExist(err) {
+				t.Fatalf("expected AGENTS.md absent after rejected Install, err=%v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(proj, ".agents")); !os.IsNotExist(err) {
+				t.Fatalf("expected .agents absent after rejected Install, err=%v", err)
+			}
+		})
+	}
+}
+
 func assertFileContent(t *testing.T, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)
