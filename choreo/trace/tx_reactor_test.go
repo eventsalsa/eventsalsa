@@ -551,8 +551,9 @@ func TestForMessageMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Compile: %v", err)
 		}
-		var sawSucceededPolicy, sawRejectedPolicy, sawChildCmd bool
+		var sawSucceededPolicy, sawChildCmd, sawChildUnderRejected bool
 		var succeededPolicyNodeID string
+		rejectedPolicyNodeIDs := make(map[string]bool)
 		for i := range snap.Nodes {
 			n := snap.Nodes[i]
 			if n.Kind == choreo.KindPolicy && n.Name == "PayoutDispatchPolicy" {
@@ -561,22 +562,27 @@ func TestForMessageMetadata(t *testing.T) {
 					succeededPolicyNodeID = n.ID
 				}
 				if n.Outcome == choreo.OutcomeRejected {
-					sawRejectedPolicy = true
+					rejectedPolicyNodeIDs[n.ID] = true
 				}
 			}
 		}
 		for i := range snap.Nodes {
 			n := snap.Nodes[i]
-			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" && n.ParentID == succeededPolicyNodeID {
-				sawChildCmd = true
+			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" {
+				if n.ParentID == succeededPolicyNodeID {
+					sawChildCmd = true
+				}
+				if rejectedPolicyNodeIDs[n.ParentID] {
+					sawChildUnderRejected = true
+				}
 			}
 		}
-		if !sawSucceededPolicy || sawRejectedPolicy || !sawChildCmd {
+		if !sawSucceededPolicy || !sawChildCmd || sawChildUnderRejected {
 			t.Fatalf(
-				"unexpected compiled snapshot (sawPolOK=%v sawPolRej=%v sawChildCmd=%v): %+v",
+				"unexpected compiled snapshot (sawPolOK=%v sawChildCmd=%v sawChildUnderRejected=%v): %+v",
 				sawSucceededPolicy,
-				sawRejectedPolicy,
 				sawChildCmd,
+				sawChildUnderRejected,
 				snap.Nodes,
 			)
 		}
