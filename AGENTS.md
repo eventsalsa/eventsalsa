@@ -76,3 +76,13 @@ Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimpo
 ## 5. Writing & Authoring Conventions
 
 - **Describe final state only**: In code, comments, docs, skills, specs, and tests, describe only what the system *is* and *does* now. Never mention rejected ideas, brainstormed alternatives, "no longer X", "does not do Y (from earlier discussion)", or historical migration chatter unless it is an active runtime invariant a reader could actually violate.
+
+---
+
+## 6. Pre-1.0.0 Breaking-Change Policy
+
+Every module on a `0.x` or `0.0.x` release series welcomes clean, direct breaking changes until it reaches `1.0.0`:
+
+- **No compatibility scaffolding**: Do not introduce or keep backwards-compatibility shims, deprecated aliases, thin legacy wrappers, legacy fallbacks, or defensive compatibility paths for pre-`1.0.0` APIs, schemas, CLI flags, or configuration formats.
+- **Direct updates**: When changing a contract, delete the superseded surface and update all callers, tests, examples, and documentation directly to the new contract in the same change (or follow the topological release order in §2 across published module boundaries).
+- **Upgrade notes (`UPGRADING.md`)**: For `0.x` components (`0.1+`, not `0.0.x`), document breaking changes and migration steps in `<component>/UPGRADING.md`. Components on `0.0.x` do not maintain `UPGRADING.md`.

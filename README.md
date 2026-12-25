@@ -2,6 +2,9 @@
 
 A component-based, PostgreSQL-native stack for event sourcing in Go — hosted at [`eventsalsa.dev`](https://eventsalsa.dev).
 
+> [!WARNING]
+> **Pre-`1.0.0` Software — Breaking Changes Expected:** All `eventsalsa` components are currently on pre-`1.0.0` (`0.x` / `0.0.x`) release series. Public APIs, schemas, CLI flags, configuration formats, and runtime behavior may introduce breaking changes with **no backwards-compatibility guarantees** until each component reaches `1.0.0`. Components on `0.x` (`0.1+`, such as `store`, `consumer`, and `encryption`) maintain a per-component `UPGRADING.md` guide; `0.0.x` components do not. Pin exact module and tool versions and review release notes (and `UPGRADING.md` where applicable) before upgrading.
+
 ## Components
 
 | Component | Import Path | Description |
