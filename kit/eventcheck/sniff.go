@@ -80,6 +80,7 @@ type customCodecField struct {
 }
 
 type eventmapGeneratedFile struct {
+	versions         map[int]bool
 	file             string
 	customFields     []customCodecField
 	customCodecsLine int
@@ -226,20 +227,25 @@ func (c *sniffCollector) buildEventmapConfigs(sortedMods []goModEntry) map[strin
 
 	for i := range c.generatedFiles {
 		gf := &c.generatedFiles[i]
-		targetDirs := resolveGeneratedTargetDirs(gf, sortedMods)
-		if len(targetDirs) == 0 {
+		targets := resolveGeneratedTargets(gf, sortedMods)
+		if len(targets) == 0 {
 			continue
 		}
-		resolvedFields := resolveGeneratedCustomFields(gf, sortedMods)
-		genEntry := eventmapGeneratedFile{
-			file:             gf.relGoFile,
-			customFields:     resolvedFields,
-			customCodecsLine: gf.customCodecsLine,
-			hasCustomCodecs:  gf.hasCustomCodecs,
+		dirs := make([]string, 0, len(targets))
+		for dir := range targets {
+			dirs = append(dirs, dir)
 		}
-		for _, dir := range targetDirs {
+		sort.Strings(dirs)
+		resolvedFields := resolveGeneratedCustomFields(gf, sortedMods)
+		for _, dir := range dirs {
 			cfg := ensureCfg(dir)
-			cfg.generatedFiles = append(cfg.generatedFiles, genEntry)
+			cfg.generatedFiles = append(cfg.generatedFiles, eventmapGeneratedFile{
+				versions:         targets[dir],
+				file:             gf.relGoFile,
+				customFields:     resolvedFields,
+				customCodecsLine: gf.customCodecsLine,
+				hasCustomCodecs:  gf.hasCustomCodecs,
+			})
 		}
 	}
 
@@ -249,20 +255,27 @@ func (c *sniffCollector) buildEventmapConfigs(sortedMods []goModEntry) map[strin
 	return configs
 }
 
-func resolveGeneratedTargetDirs(gf *eventmapGeneratedCandidate, sortedMods []goModEntry) []string {
-	seen := make(map[string]bool)
-	var dirs []string
+func resolveGeneratedTargets(gf *eventmapGeneratedCandidate, sortedMods []goModEntry) map[string]map[int]bool {
+	var targets map[string]map[int]bool
 	for _, impPath := range gf.imports {
-		if resolved, ok := resolveGeneratedImportDir(generatedImportCandidate{
+		dir, ver, ok := resolveGeneratedImportDirAndVersion(generatedImportCandidate{
 			relGoDir:   gf.relGoDir,
 			importPath: impPath,
-		}, sortedMods); ok && !seen[resolved] {
-			seen[resolved] = true
-			dirs = append(dirs, resolved)
+		}, sortedMods)
+		if !ok {
+			continue
 		}
+		if targets == nil {
+			targets = make(map[string]map[int]bool)
+		}
+		vers, exists := targets[dir]
+		if !exists {
+			vers = make(map[int]bool)
+			targets[dir] = vers
+		}
+		vers[ver] = true
 	}
-	sort.Strings(dirs)
-	return dirs
+	return targets
 }
 
 func resolveGeneratedCustomFields(gf *eventmapGeneratedCandidate, sortedMods []goModEntry) []customCodecField {

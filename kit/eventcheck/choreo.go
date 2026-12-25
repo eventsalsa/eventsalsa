@@ -454,14 +454,15 @@ func checkEncryptionFieldParity(
 	emCfg *eventmapRootConfig,
 ) (Violation, bool) {
 	applicableDirectives := filterDirectivesForVersion(emCfg.directives, ge.Version)
+	applicableGenerated := filterGeneratedForVersion(emCfg.generatedFiles, ge.Version)
 	hasDirectives := len(applicableDirectives) > 0
-	hasGenerated := len(emCfg.generatedFiles) > 0
+	hasGenerated := len(applicableGenerated) > 0
 	if !hasDirectives && !hasGenerated {
 		return Violation{}, false
 	}
 
 	directiveOK := !hasDirectives || anyDirectiveCoversField(applicableDirectives, ge, gf)
-	generatedOK := !hasGenerated || anyGeneratedCoversField(emCfg.generatedFiles, targetLoc, ge, gf)
+	generatedOK := !hasGenerated || anyGeneratedCoversField(applicableGenerated, targetLoc, ge, gf)
 	if directiveOK && generatedOK {
 		return Violation{}, false
 	}
@@ -476,12 +477,12 @@ func checkEncryptionFieldParity(
 		line = applicableDirectives[0].line
 		msg = fmt.Sprintf(
 			"encrypted field %q on %s (@encrypt(%s), %s:%d) is missing -custom in eventmap-gen directive and CustomCodecs field in %s",
-			sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, emCfg.generatedFiles[0].file,
+			sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line, applicableGenerated[0].file,
 		)
 	case !directiveOK:
 		file = applicableDirectives[0].file
 		line = applicableDirectives[0].line
-		if generatedOK {
+		if hasGenerated && generatedOK {
 			msg = fmt.Sprintf(
 				"encrypted field %q on %s (@encrypt(%s), %s:%d) is covered in CustomCodecs but missing from eventmap-gen -custom directive",
 				sf.name, evLabel, sf.encryptLifecycle, sf.file, sf.line,
@@ -493,7 +494,7 @@ func checkEncryptionFieldParity(
 			)
 		}
 	default:
-		gen := emCfg.generatedFiles[0]
+		gen := applicableGenerated[0]
 		file = gen.file
 		line = gen.customCodecsLine
 		if line == 0 {
@@ -526,6 +527,19 @@ func filterDirectivesForVersion(directives []eventmapDirective, version int) []e
 	for i := range directives {
 		if directives[i].inputVersion == 0 || directives[i].inputVersion == version {
 			out = append(out, directives[i])
+		}
+	}
+	return out
+}
+
+func filterGeneratedForVersion(genFiles []eventmapGeneratedFile, version int) []eventmapGeneratedFile {
+	if len(genFiles) == 0 {
+		return nil
+	}
+	var out []eventmapGeneratedFile
+	for i := range genFiles {
+		if genFiles[i].versions[version] {
+			out = append(out, genFiles[i])
 		}
 	}
 	return out

@@ -345,7 +345,7 @@ func listGitEventBlobs(
 	extDirs := collectExtensionTomlDirs(records, prefix)
 
 	if mode != DiscoveryEventmapGen && headSnap.singleEvents {
-		return selectSingleDirGitBlobs(records, prefix, extDirs, headSnap), nil
+		return selectSingleDirGitBlobs(records, prefix, extDirs, headSnap)
 	}
 
 	allBlobs := parseGitTreeBlobs(records, prefix, extDirs)
@@ -365,14 +365,14 @@ func listGitEventBlobs(
 
 	sniffedDirs := collector.resolve()
 	if mode == DiscoveryEventmapGen {
-		return selectBlobsInEventDirs(allBlobs, sniffedDirs), nil
+		return selectBlobsInEventDirs(allBlobs, sniffedDirs)
 	}
 
 	domainEventDirs, fallbackDirs := classifyGitEventDirs(allBlobs)
 	if primaryDirs := mergeEventRootDirs(sniffedDirs, domainEventDirs); len(primaryDirs) > 0 {
-		return selectBlobsInEventDirs(allBlobs, primaryDirs), nil
+		return selectBlobsInEventDirs(allBlobs, primaryDirs)
 	}
-	return selectBlobsInEventDirs(allBlobs, normalizeEventRootDirs(fallbackDirs)), nil
+	return selectBlobsInEventDirs(allBlobs, normalizeEventRootDirs(fallbackDirs))
 }
 
 func selectSingleDirGitBlobs(
@@ -380,12 +380,15 @@ func selectSingleDirGitBlobs(
 	prefix string,
 	extDirs map[string]bool,
 	headSnap *snapshot,
-) []gitBlobEntry {
+) ([]gitBlobEntry, error) {
 	var entries []gitBlobEntry
 	for _, rec := range records {
 		b, ok := parseSingleTreeRecord(rec, prefix, extDirs)
 		if !ok || !isValidEventSubpath(b.relToRoot) {
 			continue
+		}
+		if err := validateGitEventBlobSize(b.relToRoot, b.size); err != nil {
+			return nil, err
 		}
 		entries = append(entries, gitBlobEntry{
 			sha:         b.sha,
@@ -395,14 +398,24 @@ func selectSingleDirGitBlobs(
 			relToEvents: b.relToRoot,
 		})
 	}
-	return entries
+	return entries, nil
+}
+
+func validateGitEventBlobSize(relPath string, size int64) error {
+	if size < 0 {
+		return fmt.Errorf("kit/eventcheck: invalid blob size %d for %s", size, relPath)
+	}
+	if size > maxGoFileBytes {
+		return fmt.Errorf("kit/eventcheck: %s exceeds maximum file size (%d bytes)", relPath, maxGoFileBytes)
+	}
+	return nil
 }
 
 func parseGitTreeBlobs(records [][]byte, prefix string, extDirs map[string]bool) []parsedTreeBlob {
 	blobs := make([]parsedTreeBlob, 0, len(records))
 	for _, rec := range records {
 		b, ok := parseSingleTreeRecord(rec, prefix, extDirs)
-		if !ok || b.size < 0 || b.size > maxGoFileBytes {
+		if !ok || b.size < 0 {
 			continue
 		}
 		dir := path.Dir(b.relToRoot)
@@ -463,7 +476,7 @@ func collectGitInspectTargets(
 			})
 			continue
 		}
-		if isEventGoFileName(base) {
+		if isEventGoFileName(base) && b.size <= maxGoFileBytes {
 			targets = append(targets, gitInspectTarget{
 				sha:     b.sha,
 				relPath: b.relToRoot,
@@ -650,7 +663,7 @@ func readNextBatchBlob(br *bufio.Reader, relPath string, expectedSize int64) ([]
 	return content, nil
 }
 
-func selectBlobsInEventDirs(allBlobs []parsedTreeBlob, eventDirs []string) []gitBlobEntry {
+func selectBlobsInEventDirs(allBlobs []parsedTreeBlob, eventDirs []string) ([]gitBlobEntry, error) {
 	var entries []gitBlobEntry
 	for _, d := range eventDirs {
 		mod := moduleKeyFromEventDir(d)
@@ -658,6 +671,9 @@ func selectBlobsInEventDirs(allBlobs []parsedTreeBlob, eventDirs []string) []git
 			relToEvents, ok := matchRelUnderEventDir(b.relToRoot, d)
 			if !ok || !isValidEventSubpath(relToEvents) {
 				continue
+			}
+			if err := validateGitEventBlobSize(b.relToRoot, b.size); err != nil {
+				return nil, err
 			}
 			entries = append(entries, gitBlobEntry{
 				sha:         b.sha,
@@ -668,7 +684,7 @@ func selectBlobsInEventDirs(allBlobs []parsedTreeBlob, eventDirs []string) []git
 			})
 		}
 	}
-	return entries
+	return entries, nil
 }
 
 func matchRelUnderEventDir(relToRoot, eventsDir string) (string, bool) {
@@ -766,7 +782,7 @@ func isValidEventSubpath(relToEvents string) bool {
 		return false
 	}
 	for i := 0; i < len(parts)-1; i++ {
-		if strings.HasPrefix(parts[i], ".") || parts[i] == "testdata" {
+		if isIgnoredGitTreeSegment(parts[i]) {
 			return false
 		}
 	}
