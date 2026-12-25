@@ -180,6 +180,97 @@ func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) {
 	}
 }
 
+type initiatorKind uint8
+
+const (
+	initiatorUnspecified initiatorKind = iota
+	initiatorActor
+	initiatorExternal
+)
+
+type entryKey struct {
+	bc   string
+	cmd  string
+	name string
+	kind initiatorKind
+}
+
+func markCoveredEntry(covered map[entryKey]bool, fl *ScenarioFlow) {
+	if fl.Actor.Name != "" {
+		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorActor, name: fl.Actor.Name}] = true
+	}
+	if fl.External.Name != "" {
+		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorExternal, name: fl.External.Name}] = true
+	}
+	if fl.Actor.Name == "" && fl.External.Name == "" {
+		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorUnspecified}] = true
+	}
+}
+
+func (c *compiler) synthesizeUncoveredEntries(
+	bc, cmdName string,
+	actors []string,
+	exts []cmdExternalSource,
+	covered map[entryKey]bool,
+) {
+	if len(actors) == 0 && len(exts) == 0 {
+		return
+	}
+	unspecifiedCovered := covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorUnspecified}]
+	if len(actors) > 0 && !unspecifiedCovered {
+		c.synthesizeUncoveredActors(bc, cmdName, actors, covered)
+	}
+	if len(actors) == 0 && unspecifiedCovered {
+		return
+	}
+	for i := range exts {
+		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorExternal, name: exts[i].name}] {
+			continue
+		}
+		fl := &ScenarioFlow{
+			Context:  bc,
+			Command:  QualifiedRef{Context: bc, Name: cmdName},
+			External: IdentRef{Name: exts[i].name},
+			Outcome:  choreo.OutcomeSucceeded,
+		}
+		c.emitScenarioFlow("", fl, true)
+	}
+}
+
+func (c *compiler) synthesizeUncoveredActors(
+	bc, cmdName string,
+	actors []string,
+	covered map[entryKey]bool,
+) {
+	anyCovered := false
+	var uncovered []string
+	for _, actor := range actors {
+		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorActor, name: actor}] {
+			anyCovered = true
+		} else {
+			uncovered = append(uncovered, actor)
+		}
+	}
+	if !anyCovered {
+		fl := &ScenarioFlow{
+			Context: bc,
+			Command: QualifiedRef{Context: bc, Name: cmdName},
+			Outcome: choreo.OutcomeSucceeded,
+		}
+		c.emitScenarioFlow("", fl, true)
+		return
+	}
+	for _, actor := range uncovered {
+		fl := &ScenarioFlow{
+			Context: bc,
+			Command: QualifiedRef{Context: bc, Name: cmdName},
+			Actor:   IdentRef{Name: actor},
+			Outcome: choreo.OutcomeSucceeded,
+		}
+		c.emitScenarioFlow("", fl, true)
+	}
+}
+
 // CompileSnapshot compiles a parsed Workspace into a canonical deterministic choreo.Snapshot.
 func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
 	if ws == nil {
@@ -191,11 +282,10 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		idx: idx,
 	}
 
-	coveredEntry := make(map[string]bool)
+	coveredEntry := make(map[entryKey]bool)
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
-			key := fl.Context + "." + fl.Command.Name
-			coveredEntry[key] = true
+			markCoveredEntry(coveredEntry, fl)
 			c.emitScenarioFlow(sc.FlowKey, fl, false)
 		}
 	}
@@ -207,40 +297,7 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 		for _, cmd := range cmds {
 			key := bc + "." + cmd.Name
-			actors := idx.cmdActors[key]
-			exts := idx.cmdExternals[key]
-			if len(actors) == 0 && len(exts) == 0 {
-				continue
-			}
-			if len(ws.Scenarios) > 0 && coveredEntry[key] {
-				continue
-			}
-			if len(exts) > 0 {
-				if len(actors) > 0 {
-					fl := &ScenarioFlow{
-						Context: bc,
-						Command: QualifiedRef{Context: bc, Name: cmd.Name},
-						Outcome: choreo.OutcomeSucceeded,
-					}
-					c.emitScenarioFlow("", fl, true)
-				}
-				for i := range exts {
-					fl := &ScenarioFlow{
-						Context:  bc,
-						Command:  QualifiedRef{Context: bc, Name: cmd.Name},
-						External: IdentRef{Name: exts[i].name},
-						Outcome:  choreo.OutcomeSucceeded,
-					}
-					c.emitScenarioFlow("", fl, true)
-				}
-				continue
-			}
-			fl := &ScenarioFlow{
-				Context: bc,
-				Command: QualifiedRef{Context: bc, Name: cmd.Name},
-				Outcome: choreo.OutcomeSucceeded,
-			}
-			c.emitScenarioFlow("", fl, true)
+			c.synthesizeUncoveredEntries(bc, cmd.Name, idx.cmdActors[key], idx.cmdExternals[key], coveredEntry)
 		}
 	}
 
@@ -572,8 +629,11 @@ func (c *compiler) expandEvent(
 		emittedProjs[proj.Name] = true
 		c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj)
 	}
+	for _, rx := range c.idx.reactions[bc][evName] {
+		c.emitReactionProjections(traceID, flowKey, evID, bc, rx, emittedProjs)
+	}
 	for _, rx := range c.selectReactions(bc, c.idx.reactions[bc][evName], targets) {
-		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, emittedProjs, targets, depth)
+		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets, depth)
 	}
 	policyEvents := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
 	for i := range policyEvents {
@@ -611,12 +671,12 @@ func (c *compiler) emitProjectionNode(
 	})
 }
 
-func (c *compiler) expandReaction(
-	traceID, flowKey, evID, bc, evName string,
+// emitReactionProjections emits reaction-declared projections unconditionally, matching
+// projection { on Event } subscriptions regardless of scenario branch selection.
+func (c *compiler) emitReactionProjections(
+	traceID, flowKey, evID, bc string,
 	rx *ReactionDecl,
 	emittedProjs map[string]bool,
-	targets map[string]bool,
-	depth int,
 ) {
 	for _, projRef := range rx.Projects {
 		if emittedProjs[projRef.Name] {
@@ -625,7 +685,14 @@ func (c *compiler) expandReaction(
 		emittedProjs[projRef.Name] = true
 		c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name])
 	}
+}
 
+func (c *compiler) expandReaction(
+	traceID, flowKey, evID, bc, evName string,
+	rx *ReactionDecl,
+	targets map[string]bool,
+	depth int,
+) {
 	pubs := c.selectPublishes(rx.Publishes, targets)
 	for i := range pubs {
 		c.expandPublish(traceID, flowKey, evID, bc, evName, &pubs[i], targets, depth)
