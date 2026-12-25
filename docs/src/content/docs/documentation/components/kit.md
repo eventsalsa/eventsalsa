@@ -328,16 +328,9 @@ Scenarios in [`specs/ordering/scenarios/fulfillment.choreo`](https://github.com/
 
 ```choreo
 scenario "happy-order" {
-  flow ordering.CreateOrder by Customer -> succeeded {
-    reaches ordering.OrderCreated
-  }
-  flow ordering.AddOrderItem by Customer -> succeeded {
-    reaches ordering.OrderItemAdded
-  }
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, payments.PaymentCaptured, ordering.OrderConfirmed, ordering.FulfillmentRequested
-    publishes ordering.integration.fulfillment_requested.v1
-  }
+  step ordering.CreateOrder by Customer
+  step ordering.AddOrderItem by Customer
+  step ordering.PlaceOrder by Customer
 }
 ```
 

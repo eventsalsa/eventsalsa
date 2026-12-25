@@ -41,13 +41,13 @@ During active discovery, keep warning-level validation non-blocking so unfinishe
 
 ## Progressive Depth Levels (Default: Level 1)
 1. **Level 1 *(default)*:** `context`, `command <Cmd> { emits <Ev> }`, `actor <Actor> { dispatches <Cmd> }` (inside `context { ... }`), `event <Ev> v1 { fields { ... } }` (flat types: `string`, `uuid`, `int64`, `float64`, `bool`, `timestamp`, `[]T`, `T?` / `optional<T>`), and direct `policy <Policy> { on <Ev> { dispatches <Cmd> } }`. Offer advancing when ready.
-2. **Level 2:** Split Bounded Contexts (`context <name>`), declare context-scoped external systems (`external <Name>` bare for outbound-only, or `external <Name> { dispatches <Cmd> via "<Inbound ACL>" }` for inbound signals), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded { reaches <ctx>.<Ev> } | noop | rejected }` (plus `publishes <contract>` and `calls <External>` on `succeeded`).
+2. **Level 2:** Split Bounded Contexts (`context <name>`), declare context-scoped external systems (`external <Name>` bare for outbound-only, or `external <Name> { dispatches <Cmd> via "<Inbound ACL>" }` for inbound signals), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), and `scenario "<slug>" { step <ctx>.<Cmd> by <Actor>|from <External> [-> rejected|noop|Ev1[, Ev2]] [{ <step_rule>* }] }`.
 3. **Level 3:** Mark stable events `frozen` (`v2 upcasts v1`), finalize `@encrypt(erasable|rotatable [, by: <field>])` field annotations (keeping blind indexes in `infra.md` rather than `.choreo`), split files cleanly within `event_storming/YYYY-MM-DD-<topic-slug>/`, and document sensitive-data or retention boundaries in `<ctx>/domain.md`.
 
 ## Hard Choreography Laws
 1. **One command -> at most one aggregate:** Challenge immediately if one action mutates two independent **aggregates**—split it into separate commands rather than bundling multiple aggregate changes into one synchronous request; coordinate follow-up changes asynchronously via Domain Events -> Policies -> independent Commands.
-2. **Commands never invoke commands:** Enforce `Actor -> Command -> Event(s) -> Policy -> Command` (never `Command -> Command` or `Actor -> Event`; a command may be dispatched by `actor`, `external`, and/or `policy`). Model automated steps via `policy` (never `"System"`/`"TheSystem"` actors). Keep external calls strictly on `policy` (`Event -> Policy -> calls External`, never `Command -> calls External`), and model asynchronous inbound external callbacks via `external <External> { dispatches <Cmd> via "<Inbound ACL>" }` starting a separate `flow` in the scenario (while synchronous call/response inside one worker stays in the originating flow).
-3. **Pure boundaries & explicit denials:** `projection` only observes local events (never triggers actions or crosses contexts); cross-context flows use published `contract`s + inbound `policy { on contract ... }`; external systems stay outside bounded contexts via explicit `via "..."` ACL boundaries. Model refusals via `rejects "..."` + `flow ... -> rejected` (omit `reaches`), idempotent zero-event acceptance via `flow ... -> noop` (omit `reaches`), and require `reaches`/`publishes`/`calls` on `-> succeeded`, keeping real domain failures as events (e.g. `PaymentDeclined`).
+2. **Commands never invoke commands:** Enforce `Actor -> Command -> Event(s) -> Policy -> Command` (never `Command -> Command` or `Actor -> Event`; a command may be dispatched by `actor`, `external`, and/or `policy`). Model automated steps via `policy` (never `"System"`/`"TheSystem"` actors). Keep external calls strictly on `policy` (`Event -> Policy -> calls External`, never `Command -> calls External`), and model asynchronous inbound external callbacks via `external <External> { dispatches <Cmd> via "<Inbound ACL>" }` starting a separate `step` in the scenario (while synchronous call/response inside one worker stays in the originating step).
+3. **Pure boundaries & explicit denials:** `projection` only observes local events (never triggers actions or crosses contexts); cross-context flows use published `contract`s + inbound `policy { on contract ... }`; external systems stay outside bounded contexts via explicit `via "..."` ACL boundaries. Every scenario `step` names exactly one explicit initiator (`by <Actor>` or `from <External>`) matching a declared `dispatches` entry. Omit `-> ...` for deterministic single-event or zero-event success, select events explicitly (`-> Ev1[, Ev2]`) for multi-emit commands, and model refusals via `rejects "..."` + `step ... -> rejected` (no `{ ... }` body) and idempotent zero-event acceptance via `step ... -> noop` (no `{ ... }` body), keeping real domain failures as events (e.g. `PaymentDeclined`). Inside `{ ... }`, downstream rules use `<ctx>.<Cmd> -> Ev1[, Ev2]`, `<ctx>.<Cmd> -> rejected|noop`, `<ctx>.<Policy> when "<label>"` (opt-in activation of guarded policy rules; unguarded rules always run), `<ctx>.<External> -> rejected` (both ACL and external record `OutcomeRejected`, and the policy continues compensating siblings unless also marked `-> rejected`), and `<ctx>.<Policy> -> rejected`. Empty bodies, duplicate rules, unused rules, and unrequested branches fail loudly, and uncovered preview maps synthesize one distinct dashed path per uncovered declared actor and per uncovered declared external system.
 4. **Direct policies, rules in `domain.md`:** Declare `policy <Name> { on <Ev> { dispatches <Cmd>; calls <External> via "..." } }` and `on <Ev> { publishes <Contract> via "..." }`; capture conditional thresholds, formulas, and branching predicates as plain Markdown numbered lists in `domain.md`.
 
 ## Canonical `.choreo` Reference
@@ -123,18 +123,12 @@ context booking {
 }
 
 scenario "happy-booking" {
-  flow booking.RequestBooking by Guest -> succeeded {
-    reaches booking.BookingRequested
-    publishes booking.integration.booking_requested.v1
-    calls PaymentGateway
-  }
-  flow booking.RecordPaymentNotification from PaymentGateway -> succeeded {
-    reaches booking.BookingVerified, booking.BookingConfirmed
-  }
+  step booking.RequestBooking by Guest
+  step booking.RecordPaymentNotification from PaymentGateway
 }
 
 scenario "invalid-dates-rejected" {
-  flow booking.RequestBooking by Guest -> rejected
+  step booking.RequestBooking by Guest -> rejected
 }
 ```
 

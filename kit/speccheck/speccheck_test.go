@@ -40,8 +40,8 @@ func TestCheck_ValidStrictBundlePasses(t *testing.T) {
 	writeSpecFile(t, dir, "specs/ordering/adjustments.md", "# Adjustments\n## Rules\n1. Positive adjustments require manager approval.\n")
 	writeSpecFile(t, dir, "specs/ordering/refunds.choreo", "context ordering {\n  command RefundOrder {\n    aggregate Order\n  }\n  actor Customer {\n    dispatches RefundOrder\n  }\n  external RefundWebhook {\n    dispatches RefundOrder via \"Refund Webhook ACL\"\n  }\n}\n")
 	writeSpecFile(t, dir, "specs/ordering/infra.md", "# Ordering Infra\n- State-based persistence.\n")
-	writeSpecFile(t, dir, "specs/ordering/scenarios/place_order.choreo", "scenario \"place\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
-	writeSpecFile(t, dir, "specs/journeys/checkout.choreo", "scenario \"checkout\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/scenarios/place_order.choreo", "scenario \"place\" {\n  step ordering.PlaceOrder by Customer\n}\n")
+	writeSpecFile(t, dir, "specs/journeys/checkout.choreo", "scenario \"checkout\" {\n  step ordering.PlaceOrder by Customer\n}\n")
 	writeSpecFile(t, dir, "specs/journeys/checkout.md", "# Checkout SLA\nEnd-to-end payment settles within 30s.\n")
 
 	vs, err := speccheck.Check(speccheck.Options{Dir: dir})
@@ -360,9 +360,9 @@ func TestCheck_CaseInsensitiveExtensions(t *testing.T) {
 	writeSpecFile(t, dir, "specs/ordering/domain.MD", "# Ordering\nSee [Refunds](Refunds.MD).\n")
 	writeSpecFile(t, dir, "specs/ordering/Refunds.MD", "# Refunds\n")
 	writeSpecFile(t, dir, "specs/ordering/infra.MD", "# Ordering Infra\n")
-	writeSpecFile(t, dir, "specs/ordering/scenarios/place.CHOREO", "scenario \"place\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/scenarios/place.CHOREO", "scenario \"place\" {\n  step ordering.PlaceOrder by Customer\n}\n")
 	writeSpecFile(t, dir, "specs/journeys/Checkout.MD", "# Checkout\n")
-	writeSpecFile(t, dir, "specs/journeys/Checkout.CHOREO", "scenario \"checkout\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/journeys/Checkout.CHOREO", "scenario \"checkout\" {\n  step ordering.PlaceOrder by Customer\n}\n")
 
 	for _, lvl := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
 		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: lvl})

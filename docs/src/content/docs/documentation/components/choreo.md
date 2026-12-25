@@ -332,9 +332,9 @@ choreo check -diff diff.json -fail-on-removed-contracts
 Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
 
 > [!NOTE]
-> **Specification & conformance oracle—never codegen:** Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits runtime boolean guards/payload predicates (`when ...`), nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+> **Specification & conformance oracle—never codegen:** Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits executable runtime boolean expressions, nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events, declarative policy `when "<label>"` guard labels, and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
 
-Declare human roles or partner system actors **inside** the bounded context with forward `dispatches`, symmetric with `policy` (`actor Customer { dispatches PlaceOrder }`, `actor SupportAgent { dispatches PlaceOrder }`). A `command` declaration specifies only `aggregate`, `rejects`, and `emits`—never `public`, `by`, or `from`. Repeated `actor <Name>` / `external <Name>` blocks merge across capability slices in the same context (`CHOREO002` fires only on duplicate `dispatches <Cmd>` inside the same `(bc, actor)` or `(bc, external)`). The same command may be triggered by any combination of `actor`, `external`, and `policy`, while transport/edge exposure (HTTP/CLI/gRPC routes and auth termination) lives in `infra.md` and delivery adapters. Only allow multiple actors to dispatch a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) on each `scenario` `flow` (`CHOREO004` verifies it matches a declared `dispatches` in that context, protecting policy-only commands from accidental edge exposure).
+Declare human roles or partner system actors **inside** the bounded context with forward `dispatches`, symmetric with `policy` (`actor Customer { dispatches PlaceOrder }`, `actor SupportAgent { dispatches PlaceOrder }`). A `command` declaration specifies only `aggregate`, `rejects`, and `emits`—never `public`, `by`, or `from`. Repeated `actor <Name>` / `external <Name>` blocks merge across capability slices in the same context (`CHOREO002` fires only on duplicate `dispatches <Cmd>` inside the same `(bc, actor)` or `(bc, external)`). The same command may be triggered by any combination of `actor`, `external`, and `policy`, while transport/edge exposure (HTTP/CLI/gRPC routes and auth termination) lives in `infra.md` and delivery adapters. Only allow multiple actors to dispatch a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) or external system (`from Stripe`) on each `scenario` `step` (`CHOREO004` verifies it matches a declared `dispatches` in that context, protecting policy-only commands from accidental edge exposure).
 
 Declare third-party systems outside our ownership and control **inside** each bounded context that interacts with them using `external <Name>` (rendered as pink External System stickies in `choreo/viewer`). Every boundary crossing declares an explicit `via "<ACL Name>"`: use bare `external <Name>` for outbound-only integrations and `external <Name> { dispatches <Cmd>, ... via "<Inbound ACL>" }` for inbound signals translated into commands (or rejected or dropped before any command executes). Model outbound external calls exclusively on policies via `calls <External> via "<Outbound ACL>"` (`CHOREO004` forbids direct `command` -> `external` calls so side-effect integration stays out of aggregate command handlers). External boundaries set `External` without a `Contract`, so replacing an external provider does not fail `choreo check -fail-on-removed-contracts`.
 
@@ -393,34 +393,81 @@ context payments {
     aggregate Payment
   }
 
+  event PaymentDeclined v1 {
+    aggregate Payment
+  }
+
   command RecordPaymentNotification {
     aggregate Payment
-    emits PaymentCaptured
+    emits PaymentCaptured, PaymentDeclined
   }
 
   external Stripe {
     dispatches RecordPaymentNotification via "Stripe Inbound ACL"
   }
 
+  external FraudCheck
+
   policy ChargePolicy {
     on ChargeRequested {
       calls Stripe via "Stripe Outbound ACL"
+    }
+    on ChargeRequested when "high value order" {
+      calls FraudCheck via "FraudCheck Outbound ACL"
     }
   }
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, payments.ChargeRequested
-    publishes ordering.integration.order_placed.v1
-    calls Stripe
-  }
+  step ordering.PlaceOrder by Customer
+  step payments.RecordPaymentNotification from Stripe -> PaymentCaptured
+}
 
-  flow payments.RecordPaymentNotification from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
+scenario "payment-declined" {
+  step payments.RecordPaymentNotification from Stripe -> PaymentDeclined
+}
+
+scenario "high-value-order-review" {
+  step ordering.PlaceOrder by Customer {
+    payments.ChargePolicy when "high value order"
   }
 }
+
+scenario "stripe-charge-failure" {
+  step ordering.PlaceOrder by Customer {
+    payments.Stripe -> rejected
+  }
+}
+
+scenario "empty-order-rejected" {
+  step ordering.PlaceOrder by Customer -> rejected
+}
 ```
+
+Scenarios follow a minimal `step` grammar:
+
+```text
+scenario_decl := "scenario" STRING "{" step_decl* "}"
+step_decl     := "step" QUALIFIED_IDENT initiator [ "->" step_outcome ] [ "{" step_rule* "}" ]
+initiator     := "by" IDENT | "from" IDENT
+step_outcome  := "rejected" | "noop" | ident_list
+ident_list    := IDENT ( "," IDENT )*
+step_rule     := QUALIFIED_IDENT ( "->" rule_outcome | "when" STRING )
+rule_outcome  := "rejected" | "noop" | ident_list
+```
+
+- **Explicit initiator:** Every `step` requires exactly one `by <Actor>` or `from <External>` matching a declared `dispatches` entry in that bounded context.
+- **Minimal success paths:** Omitting `-> ...` means the entry command succeeds; deterministic single-event or zero-event commands require no outcome or `{ ... }` body.
+- **Multi-emit event selection:** Commands declaring multiple `emits` require explicit event selection (`-> Ev1[, Ev2]`) both on entry steps and downstream command rules.
+- **Entry refusals and no-ops:** Entry `-> rejected` and `-> noop` carry no `{ ... }` body.
+- **Downstream rules inside `{ ... }`:**
+  - `<ctx>.<Cmd> -> Ev1[, Ev2]` selects emitted events for a multi-emit downstream command.
+  - `<ctx>.<Cmd> -> rejected|noop` marks a downstream command as rejected or an idempotent no-op.
+  - `<ctx>.<Policy> when "<label>"` opts into a guarded policy rule (unguarded rules always run).
+  - `<ctx>.<External> -> rejected` models a failing outbound external call: both the ACL and external system record `OutcomeRejected`, and the policy continues compensating siblings unless also marked `-> rejected`.
+  - `<ctx>.<Policy> -> rejected` marks the policy itself as rejected.
+- **Strict validation:** Empty bodies, duplicate rules, unused rules, and unrequested branches fail loudly.
+- **Uncovered preview maps:** When previewing specs whose scenarios leave declared actors or external systems uncovered, `choreo render` synthesizes one distinct dashed path per uncovered declared actor and per uncovered declared external system.
 
 Use the CLI to keep designs consistent and prove that your running application matches the spec:
 
