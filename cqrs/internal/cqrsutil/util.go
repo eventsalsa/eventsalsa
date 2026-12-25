@@ -35,18 +35,22 @@ func ConcreteMessageType[T any](invalidErr error) (reflect.Type, error) {
 	return rt, nil
 }
 
+func isNillableKind(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsNilValue reports whether v is nil or a typed-nil value of a nillable kind.
 func IsNilValue(v any) bool {
 	if v == nil {
 		return true
 	}
 	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
+	return isNillableKind(rv.Kind()) && rv.IsNil()
 }
 
 // IsNilMessage reports whether v is nil or a typed-nil interface/pointer value.
@@ -76,10 +80,11 @@ func NewIDGenerator(fn func() string) func() string {
 	}
 }
 
-// ConvertResult casts raw middleware/handler output into R or wraps mismatchErr.
+// ConvertResult converts raw middleware/handler output into R, accepting untyped nil
+// only for nillable result types R, and otherwise wraps mismatchErr.
 func ConvertResult[R any](raw any, mismatchErr error) (R, error) {
 	var zero R
-	if raw == nil {
+	if raw == nil && isNillableKind(reflect.TypeFor[R]().Kind()) {
 		return zero, nil
 	}
 	typed, ok := raw.(R)
