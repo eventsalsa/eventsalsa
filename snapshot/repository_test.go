@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -1752,6 +1753,137 @@ func TestRepository_ResolveSnapshot_ErrorHardening(t *testing.T) {
 		}
 		if strings.Count(err.Error(), snapshot.ErrCorruptSnapshot.Error()) != 1 {
 			t.Errorf("expected single ErrCorruptSnapshot message in error string, got %q", err.Error())
+		}
+	})
+}
+
+func TestNewRepository_ClonesUpcastersAndTransformers(t *testing.T) {
+	ctx := context.Background()
+	rawV1 := []byte(`{"id":"u-clone","name":"Alice"}`)
+	gz := snapshot.Gzip()
+	metaV1 := snapshot.PayloadMeta{
+		StreamType:    "User",
+		StreamID:      "u-clone",
+		StreamVersion: 1,
+		SchemaVersion: 1,
+	}
+	compressedV1, err := gz.Transform(ctx, nil, metaV1, rawV1)
+	if err != nil {
+		t.Fatalf("Gzip.Transform: %v", err)
+	}
+
+	newFixture := func() (*snapshot.Repository[*userState], snapshot.RepositoryConfig[*userState]) {
+		t.Helper()
+		reader := &mockStreamReader{
+			readStreamFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, fromVersion, toVersion *int64) (store.Stream, error) {
+				if fromVersion != nil && toVersion != nil && *fromVersion == 1 && *toVersion == 1 {
+					return store.Stream{
+						StreamType: streamType,
+						StreamID:   streamID,
+						Events:     []store.PersistedEvent{{StreamVersion: 1}},
+					}, nil
+				}
+				return store.Stream{StreamType: streamType, StreamID: streamID}, nil
+			},
+		}
+		snapStore := &mockSnapshotStore{
+			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
+				return snapshot.Snapshot{
+					StreamType:    streamType,
+					StreamID:      streamID,
+					StreamVersion: 1,
+					SchemaVersion: 1,
+					Payload:       compressedV1,
+				}, nil
+			},
+		}
+
+		cfg := defaultTestConfig()
+		cfg.SchemaVersion = 2
+		cfg.FailOnCorruptSnapshot = true
+		cfg.SkipStreamVerification = true
+		cfg.Upcasters = map[int]snapshot.Upcaster{
+			1: func(_ int, payload []byte) ([]byte, error) {
+				var m map[string]any
+				if err := json.Unmarshal(payload, &m); err != nil {
+					return nil, err
+				}
+				m["email"] = "alice@example.com"
+				return json.Marshal(m)
+			},
+		}
+		cfg.Transformers = []snapshot.PayloadTransformer{gz}
+
+		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+		if err != nil {
+			t.Fatalf("NewRepository: %v", err)
+		}
+		return repo, cfg
+	}
+
+	t.Run("post-construction mutation does not affect Load or Save", func(t *testing.T) {
+		repo, cfg := newFixture()
+		cfg.Upcasters[1] = nil
+		cfg.Transformers[0] = nil
+
+		res, err := repo.Load(ctx, nil, "u-clone")
+		if err != nil {
+			t.Fatalf("Load after config mutation: %v", err)
+		}
+		if !res.SnapshotHit || !res.Upcasted {
+			t.Fatalf("expected SnapshotHit and Upcasted true, got %+v", res)
+		}
+		if res.State.Name != "Alice" || res.State.Email != "alice@example.com" {
+			t.Fatalf("unexpected state after Load: %+v", res.State)
+		}
+
+		if err := repo.Save(ctx, nil, "u-clone", 1, res.State); err != nil {
+			t.Fatalf("Save after config mutation: %v", err)
+		}
+	})
+
+	t.Run("concurrent mutation during Load is race-free", func(t *testing.T) {
+		repo, cfg := newFixture()
+
+		const iterations = 64
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := range iterations {
+				cfg.Upcasters[1] = nil
+				cfg.Upcasters[i+2] = nil
+				delete(cfg.Upcasters, i+2)
+				cfg.Transformers[0] = nil
+			}
+		}()
+
+		errCh := make(chan error, 1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range iterations {
+				res, loadErr := repo.Load(ctx, nil, "u-clone")
+				if loadErr != nil {
+					errCh <- loadErr
+					return
+				}
+				if !res.SnapshotHit || !res.Upcasted || res.State.Email != "alice@example.com" {
+					errCh <- errors.New("unexpected snapshot load result during concurrent config mutation")
+					return
+				}
+			}
+		}()
+
+		close(start)
+		wg.Wait()
+		close(errCh)
+
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent Load failed: %v", err)
 		}
 	})
 }
