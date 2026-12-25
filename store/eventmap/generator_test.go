@@ -67,38 +67,57 @@ func TestGenerator_ExtractVersion(t *testing.T) {
 	}{
 		{
 			name:     "version 1 directory",
+			inputDir: "/some/path",
 			path:     "/some/path/v1/event.go",
 			expected: 1,
 		},
 		{
 			name:     "version 2 directory",
+			inputDir: "/some/path",
 			path:     "/some/path/v2/event.go",
 			expected: 2,
 		},
 		{
 			name:     "version 10 directory",
+			inputDir: "/some/path",
 			path:     "/some/path/v10/event.go",
 			expected: 10,
 		},
 		{
 			name:     "no version directory",
+			inputDir: "/some/path",
 			path:     "/some/path/event.go",
 			expected: 1,
 		},
 		{
 			name:     "nested version directory",
+			inputDir: "/some/path",
 			path:     "/some/path/domain/v3/events/event.go",
 			expected: 3,
 		},
 		{
 			name:     "relative top-level version directory",
+			inputDir: ".",
 			path:     "v2/event.go",
 			expected: 2,
 		},
 		{
 			name:     "filename containing v2 substring without version dir",
+			inputDir: ".",
 			path:     "events/v2_extra/event.go",
 			expected: 1,
+		},
+		{
+			name:      "rejects empty InputDir",
+			inputDir:  "",
+			path:      "/some/path/v1/event.go",
+			wantError: "input directory must not be empty",
+		},
+		{
+			name:      "rejects whitespace-only InputDir",
+			inputDir:  "   \t  ",
+			path:      "/some/path/v1/event.go",
+			wantError: "input directory must not be empty",
 		},
 		{
 			name:     "ignores version dir above InputDir",
@@ -458,21 +477,24 @@ func TestGenerator_DeterministicOutput(t *testing.T) {
 
 	gen := NewGenerator(&config)
 	gen.events = []EventInfo{
-		{Name: "UserRegistered", PackageName: "v2", Version: 2},
-		{Name: "OrderCreated", PackageName: "v1", Version: 1},
-		{Name: "UserRegistered", PackageName: "v1", Version: 1},
-		{Name: "AccountSuspended", PackageName: "v1", Version: 1},
-		{Name: "OrderCancelled", PackageName: "v1", Version: 1},
-		{Name: "PaymentReceived", PackageName: "v1", Version: 1},
-		{Name: "AccountSuspended", PackageName: "v2", Version: 2},
-		{Name: "CustomerOnboarded", PackageName: "v1", Version: 1},
+		{Name: "UserRegistered", PackageName: "v2", ImportPath: "example.com/events/user/v2", Version: 2},
+		{Name: "OrderCreated", PackageName: "v1", ImportPath: "example.com/events/order/v1", Version: 1},
+		{Name: "UserRegistered", PackageName: "v1", ImportPath: "example.com/events/user/v1", Version: 1},
+		{Name: "AccountSuspended", PackageName: "v1", ImportPath: "example.com/events/account/v1", Version: 1},
+		{Name: "OrderCancelled", PackageName: "v1", ImportPath: "example.com/events/order/v1", Version: 1},
+		{Name: "PaymentReceived", PackageName: "v1", ImportPath: "example.com/events/payment/v1", Version: 1},
+		{Name: "AccountSuspended", PackageName: "v2", ImportPath: "example.com/events/account/v2", Version: 2},
+		{Name: "CustomerOnboarded", PackageName: "v1", ImportPath: "example.com/events/customer/v1", Version: 1},
 	}
 
 	// Sort events as Discover/Generate does
 	sortEvents(gen.events)
 
 	// Baseline generation
-	baseline := gen.generateCode()
+	baseline, err := gen.generateCode()
+	if err != nil {
+		t.Fatalf("generateCode() failed: %v", err)
+	}
 
 	// Verify switch case order in FromESEvent is strictly sorted alphabetically
 	expectedOrder := []string{
@@ -504,7 +526,10 @@ func TestGenerator_DeterministicOutput(t *testing.T) {
 
 	// Run repeatedly to verify deterministic output across runs
 	for i := 0; i < 50; i++ {
-		code := gen.generateCode()
+		code, err := gen.generateCode()
+		if err != nil {
+			t.Fatalf("run %d generateCode() failed: %v", i, err)
+		}
 		if code != baseline {
 			t.Fatalf("run %d produced non-deterministic code output", i)
 		}
@@ -531,7 +556,10 @@ func TestGenerator_DuplicatePackageAliasesAndUnknownErrorWrapping(t *testing.T) 
 		{Name: "Beta", PackageName: "events", ImportPath: "example.com/domain/b/events", Version: 1},
 	}
 
-	code := gen.generateCode()
+	code, err := gen.generateCode()
+	if err != nil {
+		t.Fatalf("generateCode() failed: %v", err)
+	}
 	for _, want := range []string{
 		`events "example.com/domain/a/events"`,
 		`events2 "example.com/domain/b/events"`,
@@ -1225,7 +1253,7 @@ func TestExtractFileImports_Errors(t *testing.T) {
 }
 
 func TestParseFieldJSONTag_Errors(t *testing.T) {
-	if _, _, _, err := parseFieldJSONTag("`unterminated"); err == nil || !strings.Contains(err.Error(), "invalid struct tag literal") {
+	if _, err := parseFieldJSONTag("`unterminated"); err == nil || !strings.Contains(err.Error(), "invalid struct tag literal") {
 		t.Fatalf("parseFieldJSONTag() err = %v, want invalid struct tag literal", err)
 	}
 
@@ -1246,12 +1274,255 @@ func TestParseFieldJSONTag_Errors(t *testing.T) {
 	}
 }
 
+func TestExtractFields_UnifiedJSONTagParsing(t *testing.T) {
+	const src = `package events
+type Sample struct {
+	Normal        string ` + "`json:\"normal\"`" + `
+	WithOmit      string ` + "`json:\"with_omit,omitempty\"`" + `
+	OmitMultiOpt  string ` + "`json:\"multi,string,omitempty\"`" + `
+	OmitSubstring string ` + "`json:\"my_omitempty\"`" + `
+	OmitAsKey     string ` + "`json:\"omitempty\"`" + `
+	OmitOptPrefix string ` + "`json:\"foo,omitemptyx\"`" + `
+	DashIgnored   string ` + "`json:\"-\"`" + `
+	DashKey       string ` + "`json:\"-,\"`" + `
+	OmitDefault   string ` + "`json:\",omitempty\"`" + `
+	EmptyJSON     string ` + "`json:\"\"`" + `
+	OtherTagOnly  string ` + "`db:\"json:\\\"fake\\\"\"`" + `
+	NoTag         string
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sample.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	genDecl, ok := file.Decls[0].(*ast.GenDecl)
+	if !ok {
+		t.Fatalf("expected *ast.GenDecl, got %T", file.Decls[0])
+	}
+	typeSpec, ok := genDecl.Specs[0].(*ast.TypeSpec)
+	if !ok {
+		t.Fatalf("expected *ast.TypeSpec, got %T", genDecl.Specs[0])
+	}
+	structType, ok := typeSpec.Type.(*ast.StructType)
+	if !ok {
+		t.Fatalf("expected *ast.StructType, got %T", typeSpec.Type)
+	}
+
+	gen := NewGenerator(&Config{})
+	fields, err := gen.extractFields(structType)
+	if err != nil {
+		t.Fatalf("extractFields: %v", err)
+	}
+
+	byName := make(map[string]FieldInfo, len(fields))
+	for _, f := range fields {
+		byName[f.Name] = f
+	}
+
+	cases := []struct {
+		name     string
+		jsonTag  string
+		wireKey  string
+		optional bool
+		ignored  bool
+	}{
+		{name: "Normal", jsonTag: "normal", wireKey: "normal"},
+		{name: "WithOmit", jsonTag: "with_omit", wireKey: "with_omit", optional: true},
+		{name: "OmitMultiOpt", jsonTag: "multi", wireKey: "multi", optional: true},
+		{name: "OmitSubstring", jsonTag: "my_omitempty", wireKey: "my_omitempty", optional: false},
+		{name: "OmitAsKey", jsonTag: "omitempty", wireKey: "omitempty", optional: false},
+		{name: "OmitOptPrefix", jsonTag: "foo", wireKey: "foo", optional: false},
+		{name: "DashIgnored", jsonTag: "-", wireKey: "", optional: false, ignored: true},
+		{name: "DashKey", jsonTag: "-", wireKey: "-", optional: false, ignored: false},
+		{name: "OmitDefault", jsonTag: "", wireKey: "", optional: true, ignored: false},
+		{name: "EmptyJSON", jsonTag: "", wireKey: "", optional: false, ignored: false},
+		{name: "OtherTagOnly", jsonTag: "", wireKey: "", optional: false, ignored: false},
+		{name: "NoTag", jsonTag: "", wireKey: "", optional: false, ignored: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, exists := byName[tc.name]
+			if !exists {
+				t.Fatalf("missing field %s", tc.name)
+			}
+			if f.JSONTag != tc.jsonTag {
+				t.Errorf("JSONTag = %q, want %q", f.JSONTag, tc.jsonTag)
+			}
+			if f.jsonWireKey != tc.wireKey {
+				t.Errorf("jsonWireKey = %q, want %q", f.jsonWireKey, tc.wireKey)
+			}
+			if f.Optional != tc.optional {
+				t.Errorf("Optional = %v, want %v", f.Optional, tc.optional)
+			}
+			if f.jsonIgnored != tc.ignored {
+				t.Errorf("jsonIgnored = %v, want %v", f.jsonIgnored, tc.ignored)
+			}
+		})
+	}
+}
+
+func TestRenderASTExpr_NilExpressions(t *testing.T) {
+	cases := []struct {
+		name string
+		expr ast.Expr
+	}{
+		{name: "direct nil", expr: nil},
+		{name: "nested star nil", expr: &ast.StarExpr{X: nil}},
+		{name: "nested array elt nil", expr: &ast.ArrayType{Elt: nil}},
+		{name: "nested map value nil", expr: &ast.MapType{Key: ast.NewIdent("string"), Value: nil}},
+		{name: "nested paren nil", expr: &ast.ParenExpr{X: nil}},
+		{name: "nested chan nil", expr: &ast.ChanType{Dir: ast.SEND, Value: nil}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := renderASTExpr(tc.expr, "events", nil, nil); err == nil || !strings.Contains(err.Error(), "nil type expression") {
+				t.Fatalf("renderASTExpr(%s) err = %v, want nil type expression", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestFormatASTFallback(t *testing.T) {
+	if got := formatASTFallback(nil); got != "<nil>" {
+		t.Fatalf("formatASTFallback(nil) = %q, want %q", got, "<nil>")
+	}
+	if got := formatASTFallback(ast.NewIdent("MyType")); got != "MyType" {
+		t.Fatalf("formatASTFallback(MyType) = %q, want %q", got, "MyType")
+	}
+	if got := formatASTFallback(&ast.StarExpr{X: ast.NewIdent("Foo")}); got != "*Foo" {
+		t.Fatalf("formatASTFallback(*Foo) = %q, want %q", got, "*Foo")
+	}
+}
+
+func TestImportAliasAndSanitizationValidation(t *testing.T) {
+	t.Run("resolveImportAliases rejects invalid events", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			events  []EventInfo
+			wantErr string
+		}{
+			{
+				name:    "empty import path",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "events", ImportPath: ""}},
+				wantErr: "import path must not be empty",
+			},
+			{
+				name:    "whitespace import path",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "events", ImportPath: "   "}},
+				wantErr: "import path must not be empty",
+			},
+			{
+				name:    "empty package name",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "", ImportPath: "example.com/a"}},
+				wantErr: "invalid package name",
+			},
+			{
+				name:    "blank identifier package name",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "_", ImportPath: "example.com/a"}},
+				wantErr: "invalid package name",
+			},
+			{
+				name:    "keyword package name",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "type", ImportPath: "example.com/a"}},
+				wantErr: "invalid package name",
+			},
+			{
+				name:    "invalid import alias",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "events", ImportPath: "example.com/a", ImportAlias: "1bad"}},
+				wantErr: "invalid import alias",
+			},
+			{
+				name:    "blank import alias",
+				events:  []EventInfo{{Name: "E", Version: 1, PackageName: "events", ImportPath: "example.com/a", ImportAlias: "_"}},
+				wantErr: "invalid import alias",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				gen := NewGenerator(&Config{PackageName: "generated"})
+				gen.events = tc.events
+				if _, _, err := gen.resolveImportAliasesWithReserved(false); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("resolveImportAliasesWithReserved() err = %v, want substring %q", err, tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("eventPkgAlias fails on missing path or invalid alias", func(t *testing.T) {
+		evMissing := &EventInfo{Name: "E", Version: 1, PackageName: "fallback", ImportPath: "example.com/missing"}
+		if _, err := eventPkgAlias(evMissing, map[string]string{}); err == nil || !strings.Contains(err.Error(), "missing import alias") {
+			t.Fatalf("eventPkgAlias(missing) err = %v, want missing import alias", err)
+		}
+		evBadAlias := &EventInfo{Name: "E", Version: 1, PackageName: "pkg", ImportPath: "example.com/a", ImportAlias: "_"}
+		if _, err := eventPkgAlias(evBadAlias, map[string]string{"example.com/a": "pkg"}); err == nil || !strings.Contains(err.Error(), "invalid import alias") {
+			t.Fatalf("eventPkgAlias(bad alias) err = %v, want invalid import alias", err)
+		}
+		evGoodAlias := &EventInfo{Name: "E", Version: 1, PackageName: "pkg", ImportPath: "example.com/a", ImportAlias: "custom"}
+		got, err := eventPkgAlias(evGoodAlias, map[string]string{"example.com/a": "pkg"})
+		if err != nil || got != "custom" {
+			t.Fatalf("eventPkgAlias(good alias) = (%q, %v), want (\"custom\", nil)", got, err)
+		}
+	})
+
+	t.Run("sanitizePkgIdent", func(t *testing.T) {
+		valid := []struct {
+			in   string
+			want string
+		}{
+			{"v1", "v1"},
+			{"123foo", "foo"},
+			{"2024_pkg", "_pkg"},
+			{"go-money", "gomoney"},
+			{"12_3", "_3"},
+		}
+		for _, tc := range valid {
+			got, err := sanitizePkgIdent(tc.in)
+			if err != nil {
+				t.Fatalf("sanitizePkgIdent(%q) unexpected error: %v", tc.in, err)
+			}
+			if got != tc.want {
+				t.Errorf("sanitizePkgIdent(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		}
+
+		for _, bad := range []string{"", "123", "---", "_", "type"} {
+			if _, err := sanitizePkgIdent(bad); err == nil {
+				t.Errorf("sanitizePkgIdent(%q) expected error, got nil", bad)
+			}
+		}
+	})
+
+	t.Run("assignExtraAliases propagates sanitize error", func(t *testing.T) {
+		_, err := assignExtraAliases(
+			map[string]string{"example.com/123": "_"},
+			map[string]string{},
+			map[string]struct{}{},
+		)
+		if err == nil || !strings.Contains(err.Error(), "cannot derive valid package identifier") {
+			t.Fatalf("assignExtraAliases() err = %v, want sanitize error", err)
+		}
+	})
+}
+
+func TestGenerateTestErrorCases_EmptyEventsReturnsError(t *testing.T) {
+	gen := NewGenerator(&Config{PackageName: "generated"})
+	if _, err := gen.generateTestErrorCases(); err == nil || !strings.Contains(err.Error(), "no events discovered") {
+		t.Fatalf("generateTestErrorCases() err = %v, want no events discovered", err)
+	}
+}
+
 func TestGenerator_EmptyEventsNoUnusedImportsTemplate(t *testing.T) {
 	gen := NewGenerator(&Config{
 		OutputFile:  "event_mapping.gen.go",
 		PackageName: "generated",
 	})
-	code := gen.generateCode()
+	code, err := gen.generateCode()
+	if err != nil {
+		t.Fatalf("generateCode() failed: %v", err)
+	}
 	for _, want := range []string{
 		"func getEventVersion(e any) (int, error)",
 		"return 0, fmt.Errorf(\"%w: unknown event type %T\", store.ErrUnknownEvent, e)",

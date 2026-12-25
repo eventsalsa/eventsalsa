@@ -387,62 +387,153 @@ func TestIsEventIDUniqueViolation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		err  error
-		want bool
+		name        string
+		eventsTable string
+		nilStore    bool
+		err         error
+		want        bool
 	}{
 		{
-			name: "nil error",
-			err:  nil,
-			want: false,
+			name:     "nil store fails closed",
+			nilStore: true,
+			err:      &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:     false,
 		},
 		{
-			name: "non-pg error",
-			err:  errors.New("boom"),
-			want: false,
+			name:        "nil error",
+			eventsTable: "events",
+			err:         nil,
+			want:        false,
 		},
 		{
-			name: "non-unique sqlstate with event_id constraint",
-			err:  &pgconn.PgError{Code: "23503", ConstraintName: "events_event_id_key"},
-			want: false,
+			name:        "non-pg error",
+			eventsTable: "events",
+			err:         errors.New("boom"),
+			want:        false,
 		},
 		{
-			name: "default events table constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
-			want: true,
+			name:        "non-unique sqlstate with event_id constraint",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: "23503", ConstraintName: "events_event_id_key"},
+			want:        false,
 		},
 		{
-			name: "custom event_id_log table event_id constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_event_id_key"},
-			want: true,
+			name:        "default events table constraint",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "quoted hyphenated table constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events-v1_event_id_key"},
-			want: true,
+			name:        "schema-qualified events table constraint",
+			eventsTable: "ordering.events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "quoted dotted table constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "my.events_event_id_key"},
-			want: true,
+			name:        "uppercase unquoted events table folds to lowercase",
+			eventsTable: "PUBLIC.EVENTS",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "postgres-truncated long table constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: strings.Repeat("a", 50) + "_event_id_key"},
-			want: true,
+			name:        "custom event_id_log table event_id constraint",
+			eventsTable: "event_id_log",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "exact event_id_key constraint",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_key"},
-			want: true,
+			name:        "quoted hyphenated table constraint",
+			eventsTable: `"events-v1"`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events-v1_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "wrapped pg error",
-			err:  fmt.Errorf("insert: %w", &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"}),
-			want: true,
+			name:        "quoted dotted table constraint",
+			eventsTable: `"my.events"`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "my.events_event_id_key"},
+			want:        true,
 		},
 		{
-			name: "event_id_log occ constraint does not match",
+			name:        "quoted escaped double quote table constraint",
+			eventsTable: `public."ev""ents"`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: `ev"ents_event_id_key`},
+			want:        true,
+		},
+		{
+			name:        "quoted mixed case table matches exact case",
+			eventsTable: `"MyEvents"`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "MyEvents_event_id_key"},
+			want:        true,
+		},
+		{
+			name:        "quoted mixed case table rejects lowercased constraint",
+			eventsTable: `"MyEvents"`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "myevents_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "postgres-truncated long table constraint",
+			eventsTable: strings.Repeat("a", 60),
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: strings.Repeat("a", 50) + "_event_id_key"},
+			want:        true,
+		},
+		{
+			name:        "postgres-truncated multibyte utf8 table constraint",
+			eventsTable: strings.Repeat("a", 49) + "é",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: strings.Repeat("a", 49) + "_event_id_key"},
+			want:        true,
+		},
+		{
+			name:        "wrapped pg error",
+			eventsTable: "events",
+			err:         fmt.Errorf("insert: %w", &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"}),
+			want:        true,
+		},
+		{
+			name:        "bare event_id_key constraint does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "cross-table suffix match does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "other_events_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "different table event_id constraint does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "orders_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "other column suffix match does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_other_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "empty EventsTable fails closed",
+			eventsTable: "",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "unparseable EventsTable fails closed",
+			eventsTable: `public."events`,
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "too many segments EventsTable fails closed",
+			eventsTable: "a.b.c",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "c_event_id_key"},
+			want:        false,
+		},
+		{
+			name:        "event_id_log occ constraint does not match",
+			eventsTable: "event_id_log",
 			err: &pgconn.PgError{
 				Code:           uniqueViolationSQLState,
 				ConstraintName: "event_id_log_stream_type_stream_id_stream_version_key",
@@ -450,7 +541,8 @@ func TestIsEventIDUniqueViolation(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "default occ constraint does not match",
+			name:        "default occ constraint does not match",
+			eventsTable: "events",
 			err: &pgconn.PgError{
 				Code:           uniqueViolationSQLState,
 				ConstraintName: "events_stream_type_stream_id_stream_version_key",
@@ -458,19 +550,22 @@ func TestIsEventIDUniqueViolation(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "event_id_log primary key constraint does not match",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_pkey"},
-			want: false,
+			name:        "event_id_log primary key constraint does not match",
+			eventsTable: "event_id_log",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_pkey"},
+			want:        false,
 		},
 		{
-			name: "constraint with suffix after event_id_key does not match",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key_extra"},
-			want: false,
+			name:        "constraint with suffix after event_id_key does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key_extra"},
+			want:        false,
 		},
 		{
-			name: "unrelated event_id constraint name does not match",
-			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_other_key"},
-			want: false,
+			name:        "unrelated event_id constraint name does not match",
+			eventsTable: "events",
+			err:         &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_other_key"},
+			want:        false,
 		},
 	}
 
@@ -478,8 +573,12 @@ func TestIsEventIDUniqueViolation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := isEventIDUniqueViolation(tt.err); got != tt.want {
-				t.Errorf("isEventIDUniqueViolation(%v) = %v, want %v", tt.err, got, tt.want)
+			var s *Store
+			if !tt.nilStore {
+				s = NewStore(&StoreConfig{EventsTable: tt.eventsTable})
+			}
+			if got := s.isEventIDUniqueViolation(tt.err); got != tt.want {
+				t.Errorf("isEventIDUniqueViolation(%q, %v) = %v, want %v", tt.eventsTable, tt.err, got, tt.want)
 			}
 		})
 	}

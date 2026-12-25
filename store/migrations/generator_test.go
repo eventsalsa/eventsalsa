@@ -961,6 +961,11 @@ func TestSQLAndGeneratePostgres_RejectInvalidPartitionConfig(t *testing.T) {
 			config:  PartitionConfig{Strategy: PartitionStrategyPartman, InitialPartitions: -2},
 			wantErr: "invalid initial partitions -2",
 		},
+		{
+			name:    "whitespace-only partman schema",
+			config:  PartitionConfig{Strategy: PartitionStrategyPartman, PartmanSchema: "   "},
+			wantErr: "invalid partman schema",
+		},
 	}
 
 	for _, tc := range tests {
@@ -988,6 +993,85 @@ func TestSQLAndGeneratePostgres_RejectInvalidPartitionConfig(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("GeneratePostgres error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+				t.Fatalf("expected output dir %q not to be created, statErr=%v", outDir, statErr)
+			}
+		})
+	}
+}
+
+func TestGeneratePartitionedSQL_RejectsNonPositiveAndBlankValues(t *testing.T) {
+	eventsIdent := tableIdentifier{table: "events", tableName: "events"}
+	headsIdent := tableIdentifier{table: "stream_heads", tableName: "stream_heads"}
+
+	t.Run("native rejects zero or negative partition size", func(t *testing.T) {
+		for _, size := range []int64{0, -10} {
+			cfg := Config{Partitioning: PartitionConfig{PartitionSize: size, InitialPartitions: 2}}
+			if _, err := generateNativePartitionedSQL(&cfg, eventsIdent, headsIdent); err == nil || !strings.Contains(err.Error(), "invalid partition size") {
+				t.Fatalf("generateNativePartitionedSQL(size=%d) err = %v, want invalid partition size", size, err)
+			}
+		}
+	})
+
+	t.Run("native rejects zero or negative initial partitions", func(t *testing.T) {
+		for _, count := range []int{0, -2} {
+			cfg := Config{Partitioning: PartitionConfig{PartitionSize: 100, InitialPartitions: count}}
+			if _, err := generateNativePartitionedSQL(&cfg, eventsIdent, headsIdent); err == nil || !strings.Contains(err.Error(), "invalid initial partitions") {
+				t.Fatalf("generateNativePartitionedSQL(count=%d) err = %v, want invalid initial partitions", count, err)
+			}
+		}
+	})
+
+	t.Run("partman rejects zero or negative partition size", func(t *testing.T) {
+		for _, size := range []int64{0, -10} {
+			cfg := Config{Partitioning: PartitionConfig{PartitionSize: size, InitialPartitions: 2, PartmanSchema: "partman", PartmanMaintenance: PartmanMaintenanceNone}}
+			if _, err := generatePartmanPartitionedSQL(&cfg, eventsIdent, headsIdent); err == nil || !strings.Contains(err.Error(), "invalid partition size") {
+				t.Fatalf("generatePartmanPartitionedSQL(size=%d) err = %v, want invalid partition size", size, err)
+			}
+		}
+	})
+
+	t.Run("partman rejects zero or negative initial partitions", func(t *testing.T) {
+		for _, count := range []int{0, -2} {
+			cfg := Config{Partitioning: PartitionConfig{PartitionSize: 100, InitialPartitions: count, PartmanSchema: "partman", PartmanMaintenance: PartmanMaintenanceNone}}
+			if _, err := generatePartmanPartitionedSQL(&cfg, eventsIdent, headsIdent); err == nil || !strings.Contains(err.Error(), "invalid initial partitions") {
+				t.Fatalf("generatePartmanPartitionedSQL(count=%d) err = %v, want invalid initial partitions", count, err)
+			}
+		}
+	})
+
+	t.Run("partman rejects empty or whitespace schema", func(t *testing.T) {
+		for _, schema := range []string{"", "   "} {
+			cfg := Config{Partitioning: PartitionConfig{PartitionSize: 100, InitialPartitions: 2, PartmanSchema: schema, PartmanMaintenance: PartmanMaintenanceNone}}
+			if _, err := generatePartmanPartitionedSQL(&cfg, eventsIdent, headsIdent); err == nil || !strings.Contains(err.Error(), "invalid partman schema") {
+				t.Fatalf("generatePartmanPartitionedSQL(schema=%q) err = %v, want invalid partman schema", schema, err)
+			}
+		}
+	})
+}
+
+func TestNormalizeConfig_RejectsBlankFolderAndInvalidFilename(t *testing.T) {
+	t.Run("blank output folder", func(t *testing.T) {
+		outDir := "   "
+		cfg := Config{OutputFolder: outDir, OutputFilename: "init.sql"}
+		if _, err := normalizeConfig(&cfg); err == nil || !strings.Contains(err.Error(), "output folder cannot be empty") {
+			t.Fatalf("normalizeConfig() err = %v, want output folder cannot be empty", err)
+		}
+		if err := GeneratePostgres(&cfg); err == nil || !strings.Contains(err.Error(), "output folder cannot be empty") {
+			t.Fatalf("GeneratePostgres() err = %v, want output folder cannot be empty", err)
+		}
+	})
+
+	for _, badFilename := range []string{"   ", ".", "..", "dir" + string(os.PathSeparator)} {
+		t.Run("invalid output filename "+badFilename, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "should-not-exist")
+			cfg := Config{OutputFolder: outDir, OutputFilename: badFilename}
+			if _, err := normalizeConfig(&cfg); err == nil || !strings.Contains(err.Error(), "invalid output filename") {
+				t.Fatalf("normalizeConfig(%q) err = %v, want invalid output filename", badFilename, err)
+			}
+			if err := GeneratePostgres(&cfg); err == nil || !strings.Contains(err.Error(), "invalid output filename") {
+				t.Fatalf("GeneratePostgres(%q) err = %v, want invalid output filename", badFilename, err)
 			}
 			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
 				t.Fatalf("expected output dir %q not to be created, statErr=%v", outDir, statErr)

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"eventsalsa.dev/store/migrations"
 )
@@ -69,6 +70,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	filenameSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "filename" {
+			filenameSet = true
+		}
+	})
+
+	if strings.TrimSpace(*outputFolder) == "" {
+		return writeError(stderr, errors.New("output folder cannot be empty"))
+	}
+	if filenameSet && strings.TrimSpace(*outputFilename) == "" {
+		return writeError(stderr, errors.New("output filename cannot be empty"))
+	}
+	if strings.TrimSpace(*eventsTable) == "" {
+		return writeError(stderr, errors.New("events table cannot be empty"))
+	}
+	if strings.TrimSpace(*streamHeadsTable) == "" {
+		return writeError(stderr, errors.New("stream heads table cannot be empty"))
+	}
+	if strings.TrimSpace(*partmanSchema) == "" {
+		return writeError(stderr, errors.New("partman schema cannot be empty"))
+	}
+
 	if err := validatePartitionFlags(
 		*partitionStrategy,
 		*partmanMaintenance,
@@ -87,7 +111,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	config.Partitioning.PartmanSchema = *partmanSchema
 	config.Partitioning.PartmanMaintenance = migrations.PartmanMaintenance(*partmanMaintenance)
 
-	if *outputFilename != "" {
+	if filenameSet {
 		config.OutputFilename = *outputFilename
 	}
 

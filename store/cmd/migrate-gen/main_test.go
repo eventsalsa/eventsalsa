@@ -189,6 +189,26 @@ func TestRunRejectsInvalidPartitionFlags(t *testing.T) {
 			args:    []string{"-initial-partitions", "-3"},
 			wantErr: "invalid initial partitions -3",
 		},
+		{
+			name:    "blank output folder",
+			args:    []string{"-output", "   "},
+			wantErr: "output folder cannot be empty",
+		},
+		{
+			name:    "blank events table",
+			args:    []string{"-events-table", "   "},
+			wantErr: "events table cannot be empty",
+		},
+		{
+			name:    "blank stream heads table",
+			args:    []string{"-stream-heads-table", "   "},
+			wantErr: "stream heads table cannot be empty",
+		},
+		{
+			name:    "blank partman schema",
+			args:    []string{"-partman-schema", "   "},
+			wantErr: "partman schema cannot be empty",
+		},
 	}
 
 	for _, tc := range tests {
@@ -199,6 +219,42 @@ func TestRunRejectsInvalidPartitionFlags(t *testing.T) {
 
 			args := append([]string{"-output", outputDir, "-filename", "bad.sql"}, tc.args...)
 			exitCode := run(args, &stdout, &stderr)
+			if exitCode != 1 {
+				t.Fatalf("run exit code = %d, want 1; stderr=%q", exitCode, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantErr) {
+				t.Fatalf("stderr = %q, want substring %q", stderr.String(), tc.wantErr)
+			}
+			if _, err := os.Stat(outputDir); !os.IsNotExist(err) {
+				t.Fatalf("expected output dir %q not to be created, err=%v", outputDir, err)
+			}
+		})
+	}
+}
+
+func TestRunRejectsExplicitBlankFilenameAndInvalidFilename(t *testing.T) {
+	tests := []struct {
+		name     string
+		filename string
+		wantErr  string
+	}{
+		{name: "empty filename", filename: "", wantErr: "output filename cannot be empty"},
+		{name: "whitespace filename", filename: "   ", wantErr: "output filename cannot be empty"},
+		{name: "dot filename", filename: ".", wantErr: `invalid output filename "."`},
+		{name: "dotdot filename", filename: "..", wantErr: `invalid output filename ".."`},
+		{name: "trailing separator filename", filename: "sub" + string(os.PathSeparator), wantErr: "invalid output filename"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir := filepath.Join(t.TempDir(), "should-not-exist")
+			var stdout bytes.Buffer
+			var stderr bytes.Buffer
+
+			exitCode := run([]string{"-output", outputDir, "-filename", tc.filename}, &stdout, &stderr)
 			if exitCode != 1 {
 				t.Fatalf("run exit code = %d, want 1; stderr=%q", exitCode, stderr.String())
 			}
