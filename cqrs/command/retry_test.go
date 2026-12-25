@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -273,4 +274,38 @@ func TestRetryMiddleware_ContextCancellationAndObservabilityStability(t *testing
 			t.Fatalf("expected stable CommandID across retries, got %v", seenCommandIDs)
 		}
 	})
+}
+
+func TestRetryMiddleware_MaxInt64Backoff(t *testing.T) {
+	t.Parallel()
+
+	type retryCmd struct{}
+
+	errRetry := errors.New("retryable")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	attempts := 0
+	h, err := command.Wrap(command.Func[retryCmd](func(_ context.Context, _ retryCmd) error {
+		attempts++
+		cancel()
+		return errRetry
+	}), command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 2,
+		BaseBackoff: math.MaxInt64,
+		RetryIf:     func(e error) bool { return errors.Is(e, errRetry) },
+	}))
+	if err != nil {
+		t.Fatalf("Wrap: %v", err)
+	}
+
+	start := time.Now()
+	runErr := h.Handle(ctx, retryCmd{})
+	elapsed := time.Since(start)
+	if !errors.Is(runErr, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", runErr)
+	}
+	if attempts != 1 || elapsed > 200*time.Millisecond {
+		t.Fatalf("expected immediate cancellation exit, got attempts=%d elapsed=%v", attempts, elapsed)
+	}
 }

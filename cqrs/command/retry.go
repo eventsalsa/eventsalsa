@@ -103,6 +103,6 @@ func jitteredDelay(attempt int, base, maxBackoff time.Duration) time.Duration {
 	if ceiling <= 0 {
 		return 0
 	}
-	// #nosec G404 -- backoff jitter is non-cryptographic
-	return time.Duration(rand.Int64N(int64(ceiling) + 1)) //nolint:gosec // G404: backoff jitter is non-cryptographic
+	// #nosec G404,G115 -- backoff jitter is non-cryptographic; ceiling is in [1, math.MaxInt64] so result fits in [0, ceiling]
+	return time.Duration(rand.Uint64N(uint64(ceiling) + 1)) //nolint:gosec // G404,G115: backoff jitter is non-cryptographic; ceiling is in [1, math.MaxInt64]
 }
