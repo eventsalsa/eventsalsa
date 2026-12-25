@@ -1295,7 +1295,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	// #332: State-based @encrypt skips eventmap-gen / EVENT006, and eventmap-gen targets Go 1.27 stdlib "uuid" (uuid.Nil()).
+	// EVENT006 checks @encrypt fields by default (opt out with -skip-encryption-parity for contexts not using eventmap-gen); eventmap-gen targets Go 1.27 stdlib "uuid" (uuid.Nil()).
 	stateBased := docs["eventsalsa-state-based"]
 	for _, want := range []string{
 		"EVENT006",
