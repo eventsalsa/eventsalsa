@@ -165,9 +165,11 @@ func (s *Store) CreateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 
 // RotateKey generates a new DEK, wraps it with the active KEK bound to
 // (scope, scopeID, current_version + 1) AAD, and atomically revokes the
-// previous active version while inserting the new version.
+// exact active key row read before wrapping while inserting the new version.
 // Returns ErrKeyDestroyed if the scope has been permanently destroyed via
-// DestroyKeys, or ErrKeyNotFound if no active key exists.
+// DestroyKeys, ErrKeyNotFound if no active key exists (or all keys were deleted
+// before the update ran), or ErrKeyConflict if the scope's key state changed
+// concurrently before the rotation acquired the scope lock.
 func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID string) (*encryption.EncryptedKey, error) {
 	if scope == "" {
 		return nil, fmt.Errorf("postgres rotate key: scope is required: %w", encryption.ErrInvalidConfig)
@@ -210,29 +212,9 @@ func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 
 	var key *encryption.EncryptedKey
 	committed, err := s.withScopeTx(ctx, conn, scope, scopeID, func(txConn pgxConn) error {
-		destroyed, checkErr := s.isDestroyed(ctx, txConn, scope, scopeID)
-		if checkErr != nil {
-			return fmt.Errorf("postgres rotate key: check tombstone: %w", checkErr)
-		}
-		if destroyed {
-			return fmt.Errorf("postgres rotate key: %w", encryption.ErrKeyDestroyed)
-		}
-
-		fqtn := s.fqtn()
-		query := fmt.Sprintf(`WITH revoked AS (
-		UPDATE %s
-		SET revoked_at = GREATEST(clock_timestamp(), created_at)
-		WHERE scope = $1 AND scope_id = $2 AND key_version = $3 AND revoked_at IS NULL
-		RETURNING key_version
-	)
-	INSERT INTO %s (scope, scope_id, key_version, encrypted_dek, kek_id)
-	SELECT $1, $2, $4, $5, $6
-	FROM revoked
-	RETURNING scope, scope_id, key_version, encrypted_dek, kek_id, created_at, revoked_at`, fqtn, fqtn) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
-
-		rotated, scanErr := scanEncryptedKey(txConn.QueryRow(ctx, query, scope, scopeID, current.KeyVersion, nextVersion, encDEK, kekID))
-		if scanErr != nil {
-			return fmt.Errorf("postgres rotate key: %w", scanErr)
+		rotated, rotateErr := s.rotateKeyInTx(ctx, txConn, current, nextVersion, encDEK, kekID)
+		if rotateErr != nil {
+			return rotateErr
 		}
 		key = rotated
 		return nil
@@ -244,6 +226,58 @@ func (s *Store) RotateKey(ctx context.Context, conn pgxConn, scope, scopeID stri
 		pending.Commit(dek)
 	}
 	return key, nil
+}
+
+func (s *Store) rotateKeyInTx(ctx context.Context, txConn pgxConn, current *encryption.EncryptedKey, nextVersion int, encDEK []byte, kekID string) (*encryption.EncryptedKey, error) {
+	destroyed, err := s.isDestroyed(ctx, txConn, current.Scope, current.ScopeID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres rotate key: check tombstone: %w", err)
+	}
+	if destroyed {
+		return nil, fmt.Errorf("postgres rotate key: %w", encryption.ErrKeyDestroyed)
+	}
+
+	fqtn := s.fqtn()
+	query := fmt.Sprintf(`WITH revoked AS (
+		UPDATE %s
+		SET revoked_at = GREATEST(clock_timestamp(), created_at)
+		WHERE scope = $1 AND scope_id = $2 AND key_version = $3
+			AND revoked_at IS NULL
+			AND created_at = $4
+			AND encrypted_dek = $5
+			AND kek_id = $6
+		RETURNING key_version
+	)
+	INSERT INTO %s (scope, scope_id, key_version, encrypted_dek, kek_id)
+	SELECT $1, $2, $7, $8, $9
+	FROM revoked
+	RETURNING scope, scope_id, key_version, encrypted_dek, kek_id, created_at, revoked_at`, fqtn, fqtn) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
+
+	rotated, scanErr := scanEncryptedKey(txConn.QueryRow(
+		ctx, query,
+		current.Scope, current.ScopeID, current.KeyVersion,
+		current.CreatedAt, current.EncryptedDEK, current.KEKID,
+		nextVersion, encDEK, kekID,
+	))
+	if errors.Is(scanErr, encryption.ErrKeyNotFound) {
+		return nil, s.resolveRotateMiss(ctx, txConn, current.Scope, current.ScopeID, current.KeyVersion)
+	}
+	if scanErr != nil {
+		return nil, fmt.Errorf("postgres rotate key: %w", scanErr)
+	}
+	return rotated, nil
+}
+
+func (s *Store) resolveRotateMiss(ctx context.Context, conn pgxConn, scope, scopeID string, expectedVersion int) error {
+	existsQuery := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE scope = $1 AND scope_id = $2)`, s.fqtn()) //#nosec G201 -- fqtn is derived from trusted postgres.Config schema/table settings, not user input.
+	var exists bool
+	if err := conn.QueryRow(ctx, existsQuery, scope, scopeID).Scan(&exists); err != nil {
+		return fmt.Errorf("postgres rotate key: check conflict: %w", err)
+	}
+	if exists {
+		return fmt.Errorf("postgres rotate key: active key version %d changed concurrently: %w", expectedVersion, encryption.ErrKeyConflict)
+	}
+	return fmt.Errorf("postgres rotate key: %w", encryption.ErrKeyNotFound)
 }
 
 // GetActiveKey returns the active (non-revoked) key for the given scope.
