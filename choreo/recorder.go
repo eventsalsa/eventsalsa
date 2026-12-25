@@ -92,7 +92,6 @@ type Recorder struct {
 	clock        func() time.Time
 	correlations map[string]string
 	traceStates  map[string]TraceState
-	rejections   map[string]bool
 	rawDir       string
 	nodes        []RawNode
 	mu           sync.Mutex
@@ -112,7 +111,6 @@ func NewRecorder(opts ...RecorderOption) *Recorder {
 		clock:        cfg.clock,
 		correlations: make(map[string]string),
 		traceStates:  make(map[string]TraceState),
-		rejections:   make(map[string]bool),
 		rawDir:       cfg.rawDir,
 	}
 }
@@ -167,27 +165,6 @@ func (r *Recorder) LookupTraceState(key string) (TraceState, bool) {
 	defer r.mu.Unlock()
 	st, ok := r.traceStates[key]
 	return st, ok
-}
-
-// MarkChildRejected flags key as having failed deterministically in a child handler so outer
-// retry filters preserve terminal rejection spans cleanly.
-func (r *Recorder) MarkChildRejected(key string) {
-	if r == nil || key == "" {
-		return
-	}
-	r.mu.Lock()
-	r.rejections[key] = true
-	r.mu.Unlock()
-}
-
-// WasChildRejected reports whether key was flagged via MarkChildRejected.
-func (r *Recorder) WasChildRejected(key string) bool {
-	if r == nil || key == "" {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.rejections[key]
 }
 
 func (r *Recorder) AppendRaw(nodes ...RawNode) {

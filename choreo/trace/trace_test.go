@@ -560,6 +560,65 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 	})
 }
 
+func TestCommandMiddleware_PreservesFirstCmdKeyBindingOnDuplicateCommandID(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			trace.CommandMiddleware(rec, "ordering"),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	command.MustRegister(bus, command.Func[placeOrderCmd](func(context.Context, placeOrderCmd) error {
+		return nil
+	}))
+
+	sharedCmdID := uuid.New().String()
+	firstCtx := choreo.WithFlowKey(context.Background(), "flow-first")
+	firstCtx = cqrs.WithObservability(firstCtx, cqrs.Observability{
+		CommandID: sharedCmdID,
+		TraceID:   "trace-first",
+	})
+	secondCtx := choreo.WithFlowKey(context.Background(), "flow-second")
+	secondCtx = cqrs.WithObservability(secondCtx, cqrs.Observability{
+		CommandID: sharedCmdID,
+		TraceID:   "trace-second",
+	})
+
+	if err := bus.Dispatch(firstCtx, placeOrderCmd{OrderID: "ord-dup"}); err != nil {
+		t.Fatalf("first Dispatch: %v", err)
+	}
+	if err := bus.Dispatch(secondCtx, placeOrderCmd{OrderID: "ord-dup"}); err != nil {
+		t.Fatalf("second Dispatch: %v", err)
+	}
+
+	nodes := rec.RawNodes()
+	if len(nodes) != 2 {
+		t.Fatalf("got %d raw nodes, want 2", len(nodes))
+	}
+	firstStepID := nodes[0].ID
+	if nodes[1].ID == firstStepID {
+		t.Fatalf("expected distinct step IDs on duplicate dispatch, both %q", firstStepID)
+	}
+
+	corr, ok := rec.LookupCorrelation("cmd:" + sharedCmdID)
+	if !ok || corr != firstStepID {
+		t.Fatalf("cmdKey correlation = (%q, %v), want first step %q", corr, ok, firstStepID)
+	}
+	st, ok := rec.LookupTraceState("cmd:" + sharedCmdID)
+	wantState := choreo.TraceState{
+		TraceID:       "trace-first",
+		CurrentStepID: firstStepID,
+		FlowKey:       "flow-first",
+	}
+	if !ok || st != wantState {
+		t.Fatalf("cmdKey trace state = (%+v, %v), want (%+v, true)", st, ok, wantState)
+	}
+}
+
 type namedStubReactor struct {
 	name string
 	fn   func(context.Context, store.PersistedEvent) error
