@@ -361,7 +361,11 @@ func (g *Generator) tryMatchEventField(
 		return true, nil
 	}
 
-	if embOwner, inEmbedded := g.findEmbeddedFieldOwner(ev, fieldName); inEmbedded {
+	embOwner, inEmbedded, err := g.findEmbeddedFieldOwner(ev, fieldName)
+	if err != nil {
+		return false, err
+	}
+	if inEmbedded {
 		return false, fmt.Errorf(
 			"cannot customize field %q on event %s v%d: customized fields in embedded struct %q are not supported",
 			fieldName, ev.Name, ev.Version, embOwner,
@@ -371,18 +375,22 @@ func (g *Generator) tryMatchEventField(
 	return false, nil
 }
 
-func (g *Generator) findEmbeddedFieldOwner(ev *EventInfo, fieldName string) (string, bool) {
+func (g *Generator) findEmbeddedFieldOwner(ev *EventInfo, fieldName string) (owner string, found bool, err error) {
 	visited := make(map[string]struct{})
 	for i := range ev.embedded {
 		emb := &ev.embedded[i]
 		if emb.goName == fieldName {
-			return emb.typeName, true
+			return emb.typeName, true, nil
 		}
-		if g.embeddedStructHasField(ev.ImportPath, ev.fileImports, emb, fieldName, visited) {
-			return emb.typeName, true
+		found, err := g.embeddedStructHasField(ev.ImportPath, ev.fileImports, emb, fieldName, visited)
+		if err != nil {
+			return "", false, err
+		}
+		if found {
+			return emb.typeName, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 func (g *Generator) embeddedStructHasField(
@@ -391,43 +399,50 @@ func (g *Generator) embeddedStructHasField(
 	emb *embeddedFieldInfo,
 	targetField string,
 	visited map[string]struct{},
-) bool {
+) (bool, error) {
 	targetPkgPath := currentPkgPath
 	if emb.pkgLocal != "" {
-		resolved, ok := matchImportSpec(emb.pkgLocal, currentImports)
+		resolved, ok, err := matchImportSpec(emb.pkgLocal, currentImports)
+		if err != nil {
+			return false, fmt.Errorf("embedded struct %s.%s: %w", emb.pkgLocal, emb.typeName, err)
+		}
 		if !ok {
-			return false
+			return false, nil
 		}
 		targetPkgPath = resolved
 	}
 
 	visitKey := targetPkgPath + "." + emb.typeName
 	if _, seen := visited[visitKey]; seen {
-		return false
+		return false, nil
 	}
 	visited[visitKey] = struct{}{}
 
 	pkgStructs := g.structsByPkg[targetPkgPath]
 	if pkgStructs == nil {
-		return false
+		return false, nil
 	}
 	st, ok := pkgStructs[emb.typeName]
 	if !ok {
-		return false
+		return false, nil
 	}
 	if _, has := st.fields[targetField]; has {
-		return true
+		return true, nil
 	}
 	for i := range st.embedded {
 		nested := &st.embedded[i]
 		if nested.goName == targetField {
-			return true
+			return true, nil
 		}
-		if g.embeddedStructHasField(targetPkgPath, st.fileImports, nested, targetField, visited) {
-			return true
+		found, err := g.embeddedStructHasField(targetPkgPath, st.fileImports, nested, targetField, visited)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (g *Generator) buildCustomPlan(matched []matchedCustomField) (*customPlan, error) {
@@ -531,7 +546,9 @@ func (g *Generator) collectCustomizedEventImports(
 					ev.Name, ev.Version, emb.typeName,
 				)
 			}
-			collectExprImports(emb.astType, ev.fileImports, genHints, nil)
+			if err := collectExprImports(emb.astType, ev.fileImports, genHints, nil); err != nil {
+				return nil, nil, fmt.Errorf("event %s v%d embedded field %s: %w", ev.Name, ev.Version, emb.goName, err)
+			}
 		}
 		for j := range ev.Fields {
 			f := &ev.Fields[j]
@@ -539,7 +556,9 @@ func (g *Generator) collectCustomizedEventImports(
 			if _, isCustom := customFields[f.Name]; isCustom {
 				testSet = testNeeded
 			}
-			collectExprImports(f.astType, ev.fileImports, genHints, testSet)
+			if err := collectExprImports(f.astType, ev.fileImports, genHints, testSet); err != nil {
+				return nil, nil, fmt.Errorf("event %s v%d field %s: %w", ev.Name, ev.Version, f.Name, err)
+			}
 		}
 	}
 	return genHints, testNeeded, nil
@@ -700,50 +719,72 @@ func firstDotImportPath(imports []fileImportInfo) string {
 	return ""
 }
 
-func matchImportSpec(selName string, imports []fileImportInfo) (string, bool) {
+func matchImportSpec(selName string, imports []fileImportInfo) (impPath string, matched bool, err error) {
 	// Pass 1: explicit alias
-	for _, imp := range imports {
-		if imp.alias != "" && imp.alias != "." && imp.alias == selName {
-			return imp.path, true
-		}
+	if matches := filterImports(imports, func(imp fileImportInfo) bool {
+		return imp.alias != "" && imp.alias != "." && imp.alias == selName
+	}); len(matches) > 0 {
+		return singleImportMatch(selName, "explicit alias", matches)
 	}
 	// Pass 2: exact base path segment
-	for _, imp := range imports {
-		if imp.alias == "" && path.Base(imp.path) == selName {
-			return imp.path, true
-		}
+	if matches := filterImports(imports, func(imp fileImportInfo) bool {
+		return imp.alias == "" && path.Base(imp.path) == selName
+	}); len(matches) > 0 {
+		return singleImportMatch(selName, "exact base path", matches)
 	}
 	return matchUnaliasedImportFallback(selName, imports)
 }
 
-func matchUnaliasedImportFallback(selName string, imports []fileImportInfo) (string, bool) {
+func matchUnaliasedImportFallback(selName string, imports []fileImportInfo) (impPath string, matched bool, err error) {
 	// Pass 3: major-versioned module path suffix (e.g. .../foo/v2)
-	for _, imp := range imports {
+	if matches := filterImports(imports, func(imp fileImportInfo) bool {
 		if imp.alias != "" {
-			continue
+			return false
 		}
 		base := path.Base(imp.path)
-		if isVersionSegment(base) {
-			parent := path.Dir(imp.path)
-			if parent != "." && path.Base(parent) == selName {
-				return imp.path, true
-			}
+		if !isVersionSegment(base) {
+			return false
 		}
+		parent := path.Dir(imp.path)
+		return parent != "." && path.Base(parent) == selName
+	}); len(matches) > 0 {
+		return singleImportMatch(selName, "versioned parent path", matches)
 	}
 	// Pass 4: dot-suffixed or hyphenated package path (e.g. gopkg.in/yaml.v3, go-money)
-	for _, imp := range imports {
+	if matches := filterImports(imports, func(imp fileImportInfo) bool {
 		if imp.alias != "" {
-			continue
+			return false
 		}
 		base := path.Base(imp.path)
 		if prefix, _, hasDot := strings.Cut(base, "."); hasDot && prefix == selName {
-			return imp.path, true
+			return true
 		}
-		if strings.TrimPrefix(base, "go-") == selName || strings.ReplaceAll(base, "-", "") == selName {
-			return imp.path, true
+		return strings.TrimPrefix(base, "go-") == selName || strings.ReplaceAll(base, "-", "") == selName
+	}); len(matches) > 0 {
+		return singleImportMatch(selName, "dot-suffixed or hyphenated path", matches)
+	}
+	return "", false, nil
+}
+
+func filterImports(imports []fileImportInfo, pred func(fileImportInfo) bool) []string {
+	var matches []string
+	for _, imp := range imports {
+		if pred(imp) {
+			matches = append(matches, imp.path)
 		}
 	}
-	return "", false
+	return matches
+}
+
+func singleImportMatch(selName, pass string, matches []string) (impPath string, matched bool, err error) {
+	if len(matches) == 1 {
+		return matches[0], true, nil
+	}
+	sort.Strings(matches)
+	return "", false, fmt.Errorf(
+		"ambiguous package identifier %q (%s matched multiple imports: %s); add an explicit import alias",
+		selName, pass, strings.Join(matches, ", "),
+	)
 }
 
 func isVersionSegment(seg string) bool {
@@ -777,11 +818,15 @@ func collectExprImports(
 	fileImports []fileImportInfo,
 	hints map[string]string,
 	usedSet map[string]struct{},
-) {
+) error {
 	if expr == nil {
-		return
+		return nil
 	}
+	var inspectErr error
 	ast.Inspect(expr, func(n ast.Node) bool {
+		if inspectErr != nil {
+			return false
+		}
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
@@ -790,7 +835,12 @@ func collectExprImports(
 		if !ok {
 			return true
 		}
-		if impPath, matched := matchImportSpec(xIdent.Name, fileImports); matched {
+		impPath, matched, err := matchImportSpec(xIdent.Name, fileImports)
+		if err != nil {
+			inspectErr = fmt.Errorf("in type %s.%s: %w", xIdent.Name, sel.Sel.Name, err)
+			return false
+		}
+		if matched {
 			if _, exists := hints[impPath]; !exists {
 				hints[impPath] = xIdent.Name
 			}
@@ -800,6 +850,7 @@ func collectExprImports(
 		}
 		return true
 	})
+	return inspectErr
 }
 
 func renderASTExpr(
@@ -869,7 +920,10 @@ func renderSelectorExpr(
 	if !ast.IsExported(t.Sel.Name) {
 		return "", fmt.Errorf("cannot reference unexported selector %s.%s from generated code", xIdent.Name, t.Sel.Name)
 	}
-	impPath, matched := matchImportSpec(xIdent.Name, fileImports)
+	impPath, matched, err := matchImportSpec(xIdent.Name, fileImports)
+	if err != nil {
+		return "", fmt.Errorf("in type %s.%s: %w", xIdent.Name, t.Sel.Name, err)
+	}
 	if !matched {
 		return "", fmt.Errorf("unresolved package identifier %q in type %s.%s", xIdent.Name, xIdent.Name, t.Sel.Name)
 	}

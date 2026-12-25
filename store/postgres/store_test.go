@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
@@ -93,18 +95,128 @@ func TestBuildGetHeadQuery(t *testing.T) {
 	}
 }
 
-func TestReadEvents_NonPositiveLimitReturnsNilWithoutQuery(t *testing.T) {
+type stubReadEventsTx struct {
+	pgx.Tx
+	queryCalled bool
+	lastArgs    []any
+	rows        pgx.Rows
+	queryErr    error
+}
+
+func (t *stubReadEventsTx) Query(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
+	t.queryCalled = true
+	t.lastArgs = args
+	if t.queryErr != nil {
+		return nil, t.queryErr
+	}
+	return t.rows, nil
+}
+
+type stubEventRows struct {
+	pgx.Rows
+	events []store.PersistedEvent
+	idx    int
+	closed bool
+}
+
+func (r *stubEventRows) Next() bool {
+	if r.idx >= len(r.events) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func assignScan[T any](dest any, val T) error {
+	ptr, ok := dest.(*T)
+	if !ok {
+		return fmt.Errorf("scan dest has type %T, want *%T", dest, val)
+	}
+	*ptr = val
+	return nil
+}
+
+func (r *stubEventRows) Scan(dest ...any) error {
+	e := r.events[r.idx-1]
+	values := []error{
+		assignScan(dest[0], e.GlobalPosition),
+		assignScan(dest[1], e.TransactionID),
+		assignScan(dest[2], e.StreamType),
+		assignScan(dest[3], e.StreamID),
+		assignScan(dest[4], e.StreamVersion),
+		assignScan(dest[5], e.EventID),
+		assignScan(dest[6], e.EventType),
+		assignScan(dest[7], e.EventVersion),
+		assignScan(dest[8], e.Payload),
+		assignScan(dest[9], e.TraceID),
+		assignScan(dest[10], e.CausationID),
+		assignScan(dest[11], e.Metadata),
+		assignScan(dest[12], e.CreatedAt),
+	}
+	return errors.Join(values...)
+}
+
+func (r *stubEventRows) Err() error { return nil }
+func (r *stubEventRows) Close()     { r.closed = true }
+
+func TestReadEvents_NonPositiveLimitReturnsError(t *testing.T) {
 	t.Parallel()
 
 	s := NewStore(DefaultStoreConfig())
 	for _, limit := range []int{0, -1, -100} {
-		events, err := s.ReadEvents(t.Context(), nil, store.Cursor{}, limit)
-		if err != nil {
-			t.Fatalf("ReadEvents(limit=%d) err = %v, want nil", limit, err)
+		tx := &stubReadEventsTx{}
+		events, err := s.ReadEvents(t.Context(), tx, store.Cursor{}, limit)
+		if err == nil {
+			t.Fatalf("ReadEvents(limit=%d) err = nil, want non-nil error", limit)
+		}
+		wantMsg := fmt.Sprintf("read events limit must be > 0, got %d", limit)
+		if !strings.Contains(err.Error(), wantMsg) {
+			t.Fatalf("ReadEvents(limit=%d) err = %q, want substring %q", limit, err.Error(), wantMsg)
 		}
 		if events != nil {
 			t.Fatalf("ReadEvents(limit=%d) events = %v, want nil", limit, events)
 		}
+		if tx.queryCalled {
+			t.Fatalf("ReadEvents(limit=%d) unexpectedly queried database", limit)
+		}
+	}
+}
+
+func TestReadEvents_PositiveLimitQueriesAndReturnsEvents(t *testing.T) {
+	t.Parallel()
+
+	want := store.PersistedEvent{
+		GlobalPosition: 7,
+		TransactionID:  42,
+		StreamType:     "Order",
+		StreamID:       "order-1",
+		StreamVersion:  1,
+		EventID:        uuid.New(),
+		EventType:      "OrderCreated",
+		EventVersion:   1,
+		Payload:        []byte(`{"ok":true}`),
+		Metadata:       []byte(`{}`),
+		CreatedAt:      time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC),
+	}
+	rows := &stubEventRows{events: []store.PersistedEvent{want}}
+	tx := &stubReadEventsTx{rows: rows}
+	s := NewStore(DefaultStoreConfig())
+
+	got, err := s.ReadEvents(t.Context(), tx, store.Cursor{TransactionID: 10, GlobalPosition: 3}, 1)
+	if err != nil {
+		t.Fatalf("ReadEvents(limit=1) unexpected error: %v", err)
+	}
+	if !tx.queryCalled {
+		t.Fatal("ReadEvents(limit=1) did not query database")
+	}
+	if !rows.closed {
+		t.Fatal("ReadEvents(limit=1) did not close rows")
+	}
+	if len(tx.lastArgs) != 3 || tx.lastArgs[2] != 1 {
+		t.Fatalf("query args = %#v, want limit 1 as args[2]", tx.lastArgs)
+	}
+	if len(got) != 1 || got[0].GlobalPosition != want.GlobalPosition || got[0].TransactionID != want.TransactionID || got[0].EventID != want.EventID {
+		t.Fatalf("ReadEvents(limit=1) = %+v, want [%+v]", got, want)
 	}
 }
 

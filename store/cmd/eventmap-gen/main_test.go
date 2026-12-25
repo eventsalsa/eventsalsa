@@ -432,3 +432,125 @@ func TestDetectModulePath(t *testing.T) {
 		}
 	})
 }
+
+func TestRun_ModuleAutoDetection(t *testing.T) {
+	const eventSrc = `package events
+
+type OrderCreated struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+`
+
+	writeSampleEvent := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatalf("mkdir events dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "order_created.go"), []byte(eventSrc), 0o600); err != nil {
+			t.Fatalf("write event file: %v", err)
+		}
+	}
+
+	t.Run("missing go.mod without -module fails loudly", func(t *testing.T) {
+		root := t.TempDir()
+		eventsDir := filepath.Join(root, "events")
+		outDir := filepath.Join(root, "generated")
+		writeSampleEvent(t, eventsDir)
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{
+			"-input", eventsDir,
+			"-output", outDir,
+		}, &stdout, &stderr)
+		if err == nil {
+			t.Fatal("expected error when go.mod is missing and -module is omitted")
+		}
+		for _, want := range []string{"could not auto-detect module path", "pass -module explicitly", "go.mod not found"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), want)
+			}
+		}
+		if _, statErr := os.Stat(filepath.Join(outDir, "event_mapping.gen.go")); !os.IsNotExist(statErr) {
+			t.Fatalf("expected no generated output file, stat err = %v", statErr)
+		}
+	})
+
+	t.Run("malformed go.mod without -module fails loudly", func(t *testing.T) {
+		root := t.TempDir()
+		eventsDir := filepath.Join(root, "events")
+		outDir := filepath.Join(root, "generated")
+		writeSampleEvent(t, eventsDir)
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("go 1.27.4\n"), 0o600); err != nil {
+			t.Fatalf("write malformed go.mod: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{
+			"-input", eventsDir,
+			"-output", outDir,
+		}, &stdout, &stderr)
+		if err == nil {
+			t.Fatal("expected error when go.mod is malformed and -module is omitted")
+		}
+		for _, want := range []string{"could not auto-detect module path", "pass -module explicitly", "missing module directive"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), want)
+			}
+		}
+		if _, statErr := os.Stat(filepath.Join(outDir, "event_mapping.gen.go")); !os.IsNotExist(statErr) {
+			t.Fatalf("expected no generated output file, stat err = %v", statErr)
+		}
+	})
+
+	t.Run("explicit -module succeeds without go.mod", func(t *testing.T) {
+		root := t.TempDir()
+		eventsDir := filepath.Join(root, "events")
+		outDir := filepath.Join(root, "generated")
+		writeSampleEvent(t, eventsDir)
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{
+			"-input", eventsDir,
+			"-output", outDir,
+			"-module", "example.com/explicit/events",
+		}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("run() unexpected error: %v\nstderr: %s", err, stderr.String())
+		}
+
+		content, readErr := os.ReadFile(filepath.Join(outDir, "event_mapping.gen.go"))
+		if readErr != nil {
+			t.Fatalf("read generated file: %v", readErr)
+		}
+		if !strings.Contains(string(content), `"example.com/explicit/events"`) {
+			t.Fatalf("generated file missing explicit module import:\n%s", string(content))
+		}
+	})
+
+	t.Run("valid go.mod auto-detects module path", func(t *testing.T) {
+		root := t.TempDir()
+		eventsDir := filepath.Join(root, "internal", "events")
+		outDir := filepath.Join(root, "generated")
+		writeSampleEvent(t, eventsDir)
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/detected\n"), 0o600); err != nil {
+			t.Fatalf("write go.mod: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{
+			"-input", eventsDir,
+			"-output", outDir,
+		}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("run() unexpected error: %v\nstderr: %s", err, stderr.String())
+		}
+
+		content, readErr := os.ReadFile(filepath.Join(outDir, "event_mapping.gen.go"))
+		if readErr != nil {
+			t.Fatalf("read generated file: %v", readErr)
+		}
+		if !strings.Contains(string(content), `"example.com/detected/internal/events"`) {
+			t.Fatalf("generated file missing auto-detected module import:\n%s", string(content))
+		}
+	})
+}

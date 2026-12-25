@@ -116,8 +116,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if detectedModulePath == "" {
 		detectedModulePath, err = detectModulePath(absInputDir)
 		if err != nil {
-			fmt.Fprintf(stderr, "Warning: could not auto-detect module path: %v\n", err)
-			fmt.Fprintf(stderr, "Using relative import paths. Consider using -module flag.\n")
+			return fmt.Errorf("could not auto-detect module path (pass -module explicitly): %w", err)
 		}
 	}
 

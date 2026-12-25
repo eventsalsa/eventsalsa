@@ -86,6 +86,7 @@ type EventReader interface {
 	// pg_snapshot_xmin(pg_current_snapshot()) and whose (TransactionID, GlobalPosition)
 	// tuple strictly follows after, ordered by (TransactionID ASC, GlobalPosition ASC).
 	// Passing a zero store.Cursor reads from the beginning of the global log.
+	// Returns an error when limit <= 0.
 	//
 	// WARNING: Direct SQL consumers must NOT tail the events table or persist checkpoints
 	// using raw global_position alone. BIGSERIAL sequences guarantee uniqueness, not
