@@ -131,14 +131,16 @@ func WrapInlineProjection(
 }
 
 // Handle executes the wrapped inline projection with event causation hydrated onto ctx.
+// When tx is obtained via WrapTxBeginner or WrapPgxPool, recording is deferred until tx.Commit
+// returns nil.
 //
 //nolint:gocritic // hugeParam: matches postgres.Projection contract
 func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped inline projection cannot be nil")
 	}
-	evCtx := ForEvent(ctx, w.rec, event)
-	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
+	evCtx := forEventWithTx(ctx, tx, w.rec, event)
+	step := &choreo.Step{
 		ParentID:  event.EventID.String(),
 		Kind:      choreo.KindProjection,
 		Name:      w.name,
@@ -150,7 +152,13 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 			"streamID":   event.StreamID,
 			"eventType":  event.EventType,
 		},
-	}, func(stepCtx context.Context) error {
+	}
+	if buf := traceBufferFromTx(tx); buf != nil {
+		return runBufferedStep(evCtx, buf, w.bc, step, "", func(stepCtx context.Context) error {
+			return w.inner.Handle(stepCtx, tx, event)
+		})
+	}
+	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, step, func(stepCtx context.Context) error {
 		return w.inner.Handle(stepCtx, tx, event)
 	})
 }
@@ -192,9 +200,10 @@ func (w *inlineBatchProjectionWrapper) Handle(
 		return errors.New("choreo/trace: wrapped inline batch projection cannot be nil")
 	}
 	err := w.inner.Handle(ctx, tx, events)
+	buf := traceBufferFromTx(tx)
 	for i := range events {
 		ev := events[i]
-		evCtx := ForEvent(ctx, w.rec, ev)
+		evCtx := forEventWithTx(ctx, tx, w.rec, ev)
 		step := &choreo.Step{
 			ParentID:  ev.EventID.String(),
 			Kind:      choreo.KindProjection,
@@ -206,6 +215,11 @@ func (w *inlineBatchProjectionWrapper) Handle(
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected
 			step.Error = err.Error()
+		}
+		if buf != nil {
+			st, _ := choreo.TraceStateFromContext(evCtx)
+			buf.recordStep(w.bc, st, step)
+			continue
 		}
 		w.rec.BoundedContext(w.bc).RecordStep(evCtx, step)
 	}
