@@ -10,35 +10,56 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 
 	"eventsalsa.dev/snapshot/migrations"
 )
 
 func main() {
-	var (
-		outputFolder   = flag.String("output", "migrations", "Output folder for migration file")
-		outputFilename = flag.String("filename", "", "Output filename (default: timestamp-based)")
-		snapshotsTable = flag.String("snapshots-table", "snapshots", "Name of snapshots table")
-	)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	flag.Parse()
-
+func run(args []string, stdout, stderr io.Writer) int {
 	config := migrations.DefaultConfig()
-	config.OutputFolder = *outputFolder
-	config.SnapshotsTable = *snapshotsTable
 
+	flags := flag.NewFlagSet("migrate-gen", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+
+	outputFolder := flags.String("output", config.OutputFolder, "Output folder for migration file")
+	outputFilename := flags.String("filename", "", "Output filename (default: timestamp-based)")
+	snapshotsTable := flags.String("snapshots-table", config.SnapshotsTable, "Name of snapshots table")
+
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	if *outputFolder != "" {
+		config.OutputFolder = *outputFolder
+	}
+	if *snapshotsTable != "" {
+		config.SnapshotsTable = *snapshotsTable
+	}
 	if *outputFilename != "" {
 		config.OutputFilename = *outputFilename
 	}
 
-	err := migrations.GeneratePostgres(&config)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating migration: %v\n", err)
-		os.Exit(1)
+	if err := migrations.GeneratePostgres(&config); err != nil {
+		if _, writeErr := fmt.Fprintf(stderr, "Error generating migration: %v\n", err); writeErr != nil {
+			return 1
+		}
+		return 1
 	}
 
-	fmt.Printf("Generated PostgreSQL migration: %s/%s\n", config.OutputFolder, config.OutputFilename)
+	if _, err := fmt.Fprintf(stdout, "Generated PostgreSQL migration: %s\n", filepath.Join(config.OutputFolder, config.OutputFilename)); err != nil {
+		return 1
+	}
+	return 0
 }
