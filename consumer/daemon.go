@@ -1327,8 +1327,15 @@ func buildBatchStats(
 		headCursor = lastCursor
 	}
 	var lag int64
-	if lastCursor != headCursor && headCursor.GlobalPosition > lastCursor.GlobalPosition {
-		lag = headCursor.GlobalPosition - lastCursor.GlobalPosition
+	if lastCursor.Before(headCursor) {
+		if headCursor.GlobalPosition > lastCursor.GlobalPosition {
+			lag = headCursor.GlobalPosition - lastCursor.GlobalPosition
+		} else {
+			// Transaction IDs can advance ahead of global_position when
+			// sequence values are assigned out of commit order; report a
+			// lower bound of 1 because headCursor is strictly ahead.
+			lag = 1
+		}
 	}
 
 	return BatchStats{

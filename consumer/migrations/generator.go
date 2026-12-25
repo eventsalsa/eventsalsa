@@ -1,11 +1,19 @@
 package migrations
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxPGIdentifierBytes = 63
+	identHashBytes       = 4
 )
 
 // Config configures consumer migration generation.
@@ -44,14 +52,19 @@ func DefaultConfig() Config {
 }
 
 // GeneratePostgres generates a PostgreSQL migration file.
+// Invalid table identifiers return an error before any directory or file is
+// created.
 func GeneratePostgres(config *Config) error {
 	normalized := normalizeConfig(config)
+
+	sql, err := generatePostgresSQL(&normalized)
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(normalized.OutputFolder, 0o750); err != nil {
 		return fmt.Errorf("failed to create output folder: %w", err)
 	}
-
-	sql := generatePostgresSQL(&normalized)
 
 	outputPath := filepath.Join(normalized.OutputFolder, normalized.OutputFilename)
 	if err := os.WriteFile(outputPath, []byte(sql), 0o600); err != nil {
@@ -61,14 +74,36 @@ func GeneratePostgres(config *Config) error {
 	return nil
 }
 
-func generatePostgresSQL(config *Config) string {
+func generatePostgresSQL(config *Config) (string, error) {
 	normalized := normalizeConfig(config)
 
+	instancesIdent, err := parseTableIdentifier(normalized.InstancesTable)
+	if err != nil {
+		return "", err
+	}
+	assignmentsIdent, err := parseTableIdentifier(normalized.AssignmentsTable)
+	if err != nil {
+		return "", err
+	}
+	checkpointsIdent, err := parseTableIdentifier(normalized.CheckpointsTable)
+	if err != nil {
+		return "", err
+	}
+	leaderLeasesIdent, err := parseTableIdentifier(normalized.LeaderLeasesTable)
+	if err != nil {
+		return "", err
+	}
+
+	instancesTable := instancesIdent.qualified()
+	assignmentsTable := assignmentsIdent.qualified()
+	checkpointsTable := checkpointsIdent.qualified()
+	leaderLeasesTable := leaderLeasesIdent.qualified()
+
 	schemaDDL := schemaStatements(
-		normalized.InstancesTable,
-		normalized.AssignmentsTable,
-		normalized.CheckpointsTable,
-		normalized.LeaderLeasesTable,
+		instancesIdent,
+		assignmentsIdent,
+		checkpointsIdent,
+		leaderLeasesIdent,
 	)
 
 	return fmt.Sprintf(`-- Consumer Infrastructure Migration
@@ -87,7 +122,7 @@ CREATE TABLE IF NOT EXISTS %s (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_%s_heartbeat
+CREATE INDEX IF NOT EXISTS %s
     ON %s (heartbeat_at);
 
 CREATE TABLE IF NOT EXISTS %s (
@@ -97,7 +132,7 @@ CREATE TABLE IF NOT EXISTS %s (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_%s_instance
+CREATE INDEX IF NOT EXISTS %s
     ON %s (instance_id);
 
 CREATE TABLE IF NOT EXISTS %s (
@@ -117,20 +152,20 @@ CREATE TABLE IF NOT EXISTS %s (
 );
 `,
 		time.Now().Format(time.RFC3339),
-		normalized.InstancesTable,
-		normalized.AssignmentsTable,
-		normalized.CheckpointsTable,
-		normalized.LeaderLeasesTable,
+		instancesTable,
+		assignmentsTable,
+		checkpointsTable,
+		leaderLeasesTable,
 		schemaDDL,
-		normalized.InstancesTable,
-		indexNameComponent(normalized.InstancesTable), normalized.InstancesTable,
-		normalized.AssignmentsTable,
-		normalized.InstancesTable,
-		indexNameComponent(normalized.AssignmentsTable), normalized.AssignmentsTable,
-		normalized.CheckpointsTable,
-		normalized.LeaderLeasesTable,
-		normalized.InstancesTable,
-	)
+		instancesTable,
+		indexName(instancesIdent, "_heartbeat"), instancesTable,
+		assignmentsTable,
+		instancesTable,
+		indexName(assignmentsIdent, "_instance"), assignmentsTable,
+		checkpointsTable,
+		leaderLeasesTable,
+		instancesTable,
+	), nil
 }
 
 func normalizeConfig(config *Config) Config {
@@ -161,21 +196,182 @@ func normalizeConfig(config *Config) Config {
 	return normalized
 }
 
-func schemaStatements(tableNames ...string) string {
+type tableIdentifier struct {
+	schema    string
+	table     string
+	tableName string
+}
+
+func (t tableIdentifier) qualified() string {
+	if t.schema == "" {
+		return t.table
+	}
+	return t.schema + "." + t.table
+}
+
+func parseTableIdentifier(raw string) (tableIdentifier, error) {
+	parts, err := splitQualifiedIdentifier(raw)
+	if err != nil {
+		return tableIdentifier{}, err
+	}
+	if len(parts) > 2 {
+		return tableIdentifier{}, fmt.Errorf("invalid table identifier %q: expected [schema.]table", raw)
+	}
+
+	if len(parts) == 1 {
+		tableName, uErr := unquotePGIdentifier(parts[0])
+		if uErr != nil {
+			return tableIdentifier{}, fmt.Errorf("invalid table identifier %q: %w", raw, uErr)
+		}
+		return tableIdentifier{
+			table:     parts[0],
+			tableName: tableName,
+		}, nil
+	}
+
+	if _, sErr := unquotePGIdentifier(parts[0]); sErr != nil {
+		return tableIdentifier{}, fmt.Errorf("invalid schema identifier in %q: %w", raw, sErr)
+	}
+	tableName, tErr := unquotePGIdentifier(parts[1])
+	if tErr != nil {
+		return tableIdentifier{}, fmt.Errorf("invalid table identifier in %q: %w", raw, tErr)
+	}
+
+	return tableIdentifier{
+		schema:    parts[0],
+		table:     parts[1],
+		tableName: tableName,
+	}, nil
+}
+
+func splitQualifiedIdentifier(raw string) ([]string, error) {
+	var parts []string
+	var cur strings.Builder
+	inQuotes := false
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuotes {
+			cur.WriteByte(ch)
+			if ch == '"' {
+				if i+1 < len(raw) && raw[i+1] == '"' {
+					cur.WriteByte(raw[i+1])
+					i++
+				} else {
+					inQuotes = false
+				}
+			}
+			continue
+		}
+
+		switch ch {
+		case '"':
+			inQuotes = true
+			cur.WriteByte(ch)
+		case '.':
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+
+	if inQuotes {
+		return nil, fmt.Errorf("invalid table identifier %q: unterminated double quote", raw)
+	}
+	parts = append(parts, strings.TrimSpace(cur.String()))
+	return parts, nil
+}
+
+func unquotePGIdentifier(ident string) (string, error) {
+	if ident == "" {
+		return "", fmt.Errorf("empty identifier")
+	}
+	if ident[0] != '"' {
+		if strings.ContainsRune(ident, '"') {
+			return "", fmt.Errorf("unexpected quote in unquoted identifier %q", ident)
+		}
+		return foldASCII(ident), nil
+	}
+	if len(ident) < 2 || ident[len(ident)-1] != '"' {
+		return "", fmt.Errorf("unterminated quoted identifier %q", ident)
+	}
+
+	var sb strings.Builder
+	for i := 1; i < len(ident)-1; i++ {
+		if ident[i] == '"' {
+			if i+1 >= len(ident)-1 || ident[i+1] != '"' {
+				return "", fmt.Errorf("unescaped quote in identifier %q", ident)
+			}
+			sb.WriteByte('"')
+			i++
+			continue
+		}
+		sb.WriteByte(ident[i])
+	}
+	if sb.Len() == 0 {
+		return "", fmt.Errorf("empty quoted identifier")
+	}
+	return sb.String(), nil
+}
+
+func foldASCII(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		sb.WriteByte(b)
+	}
+	return sb.String()
+}
+
+func fitPGIdentifier(prefix, base, suffix string) string {
+	full := prefix + base + suffix
+	if len(full) <= maxPGIdentifierBytes {
+		return full
+	}
+
+	sum := sha256.Sum256([]byte(full))
+	hash := hex.EncodeToString(sum[:identHashBytes])
+	maxBase := maxPGIdentifierBytes - len(prefix) - 1 - len(hash) - len(suffix)
+	if maxBase < 0 {
+		return truncateUTF8(hash, maxPGIdentifierBytes)
+	}
+	return prefix + truncateUTF8(base, maxBase) + "_" + hash + suffix
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for n < len(s) {
+		_, size := utf8.DecodeRuneInString(s[n:])
+		if n+size > maxBytes {
+			break
+		}
+		n += size
+	}
+	return s[:n]
+}
+
+func schemaStatements(tables ...tableIdentifier) string {
 	seen := make(map[string]struct{})
 	var statements []string
 
-	for _, tableName := range tableNames {
-		schemaName := schemaName(tableName)
-		if schemaName == "" {
+	for _, tbl := range tables {
+		if tbl.schema == "" {
 			continue
 		}
-		if _, ok := seen[schemaName]; ok {
+		if _, ok := seen[tbl.schema]; ok {
 			continue
 		}
 
-		seen[schemaName] = struct{}{}
-		statements = append(statements, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;\n", schemaName))
+		seen[tbl.schema] = struct{}{}
+		statements = append(statements, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;\n", tbl.schema))
 	}
 
 	if len(statements) == 0 {
@@ -185,23 +381,19 @@ func schemaStatements(tableNames ...string) string {
 	return strings.Join(statements, "")
 }
 
-func schemaName(tableName string) string {
-	if idx := strings.LastIndex(tableName, "."); idx >= 0 {
-		return tableName[:idx]
-	}
-
-	return ""
+func indexName(table tableIdentifier, suffix string) string {
+	return fitPGIdentifier("idx_", sanitizeIndexBase(table.tableName), suffix)
 }
 
-func indexNameComponent(tableName string) string {
-	base := tableName
-	if idx := strings.LastIndex(base, "."); idx >= 0 {
-		base = base[idx+1:]
+func sanitizeIndexBase(tableName string) string {
+	var sb strings.Builder
+	sb.Grow(len(tableName))
+	for _, r := range tableName {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('_')
+		}
 	}
-
-	base = strings.Trim(base, `"`)
-	base = strings.ReplaceAll(base, "-", "_")
-	base = strings.ReplaceAll(base, " ", "_")
-
-	return base
+	return sb.String()
 }

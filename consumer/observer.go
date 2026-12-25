@@ -15,7 +15,7 @@ type BatchStats struct { //nolint:govet // fieldalignment: readability over marg
 	LastPosition       int64         // Checkpoint position after batch execution
 	HeadTransactionID  uint64        // Settled log head transaction ID
 	HeadPosition       int64         // Settled log head position
-	Lag                int64         // Remaining settled events behind HeadPosition
+	Lag                int64         // Remaining events behind the head cursor (HeadPosition - LastPosition, or 1 when HeadTransactionID > LastTransactionID with HeadPosition <= LastPosition)
 	EventsRead         int           // Total events read in the batch window
 	EventsHandled      int           // Events applied by the handler after registration filtering
 	Duration           time.Duration // Total batch duration (probe + handle + checkpoint commit)

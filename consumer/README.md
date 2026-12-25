@@ -697,7 +697,7 @@ type Observer interface {
 
 ### Telemetry data structures
 
-- **`BatchStats`**: contains batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), `Detached` and `IsReactor` flags, and error status (`Error`).
+- **`BatchStats`**: contains batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = HeadPosition - LastPosition` when `HeadPosition > LastPosition`, `1` as a lower bound when `HeadTransactionID > LastTransactionID` with `HeadPosition <= LastPosition`, or `0` when caught up), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), `Detached` and `IsReactor` flags, and error status (`Error`).
 - **`DaemonStats`**: contains instance UUID (`InstanceID`) and leadership status (`IsLeader`).
 - **`DegradedStats`**: contains the handler name (`HandlerName`), the time of the first failure in the current run (`FirstFailureAt`), the consecutive failure count, the `IsReactor` flag, and the last error, reported for failures that do not stop the daemon.
 - **`PoisonBatchStats`**: contains the handler name (`HandlerName`), the checkpoint cursor target skipped to (`TargetTransactionID`, `TargetPosition`), the event count, the `IsReactor` flag, and the cause, reported after a poison handler records a batch or isolated event.

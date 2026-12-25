@@ -46,7 +46,10 @@ func TestGeneratePostgresSQL(t *testing.T) {
 		LeaderLeasesTable: "consumer_leader_leases",
 	}
 
-	sql := generatePostgresSQL(&config)
+	sql, err := generatePostgresSQL(&config)
+	if err != nil {
+		t.Fatalf("generatePostgresSQL failed: %v", err)
+	}
 
 	requiredStrings := []string{
 		"-- Consumer Infrastructure Migration",
@@ -99,7 +102,10 @@ func TestGeneratePostgresSQL_CustomTableNames(t *testing.T) {
 		LeaderLeasesTable: "custom_consumer_leases",
 	}
 
-	sql := generatePostgresSQL(&config)
+	sql, err := generatePostgresSQL(&config)
+	if err != nil {
+		t.Fatalf("generatePostgresSQL failed: %v", err)
+	}
 
 	requiredStrings := []string{
 		"CREATE TABLE IF NOT EXISTS custom_consumer_instances",
@@ -129,7 +135,10 @@ func TestGeneratePostgresSQL_SchemaQualifiedTableNames(t *testing.T) {
 		LeaderLeasesTable: "infra.consumer_leader_leases",
 	}
 
-	sql := generatePostgresSQL(&config)
+	sql, err := generatePostgresSQL(&config)
+	if err != nil {
+		t.Fatalf("generatePostgresSQL failed: %v", err)
+	}
 
 	requiredStrings := []string{
 		"CREATE SCHEMA IF NOT EXISTS infra;",
@@ -170,7 +179,190 @@ func TestGeneratePostgres_WritesFile(t *testing.T) {
 	}
 
 	sql := string(content)
-	if sql != generatePostgresSQL(&config) {
+	want, err := generatePostgresSQL(&config)
+	if err != nil {
+		t.Fatalf("generatePostgresSQL failed: %v", err)
+	}
+	if sql != want {
 		t.Fatal("generated file contents do not match generated SQL")
 	}
+}
+
+func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
+	t.Run("schema-qualified quoted table names containing dots", func(t *testing.T) {
+		config := Config{
+			InstancesTable:    `"my.schema"."consumer.instances"`,
+			AssignmentsTable:  `"my.schema"."consumer.assignments"`,
+			CheckpointsTable:  `"my.schema"."consumer.checkpoints"`,
+			LeaderLeasesTable: `"my.schema"."consumer.leader_leases"`,
+		}
+
+		sql, err := generatePostgresSQL(&config)
+		if err != nil {
+			t.Fatalf("generatePostgresSQL failed: %v", err)
+		}
+
+		for _, want := range []string{
+			`CREATE SCHEMA IF NOT EXISTS "my.schema";`,
+			`CREATE TABLE IF NOT EXISTS "my.schema"."consumer.instances"`,
+			`CREATE INDEX IF NOT EXISTS idx_consumer_instances_heartbeat`,
+			`ON "my.schema"."consumer.instances" (heartbeat_at);`,
+			`CREATE TABLE IF NOT EXISTS "my.schema"."consumer.assignments"`,
+			`instance_id UUID REFERENCES "my.schema"."consumer.instances"(instance_id) ON DELETE SET NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_consumer_assignments_instance`,
+			`ON "my.schema"."consumer.assignments" (instance_id);`,
+			`CREATE TABLE IF NOT EXISTS "my.schema"."consumer.checkpoints"`,
+			`CREATE TABLE IF NOT EXISTS "my.schema"."consumer.leader_leases"`,
+			`leader_id UUID REFERENCES "my.schema"."consumer.instances"(instance_id) ON DELETE CASCADE`,
+		} {
+			if !strings.Contains(sql, want) {
+				t.Errorf("missing %q in SQL:\n%s", want, sql)
+			}
+		}
+
+		if got := strings.Count(sql, "CREATE SCHEMA IF NOT EXISTS"); got != 1 {
+			t.Errorf("CREATE SCHEMA count = %d, want 1 in SQL:\n%s", got, sql)
+		}
+		if strings.Contains(sql, `"my.schema"."consumer;`) {
+			t.Errorf("found corrupted schema statement in SQL:\n%s", sql)
+		}
+	})
+
+	t.Run("unqualified quoted table name containing dots", func(t *testing.T) {
+		config := Config{
+			InstancesTable:    `"consumer.instances"`,
+			AssignmentsTable:  `"consumer.assignments"`,
+			CheckpointsTable:  `"consumer.checkpoints"`,
+			LeaderLeasesTable: `"consumer.leader_leases"`,
+		}
+
+		sql, err := generatePostgresSQL(&config)
+		if err != nil {
+			t.Fatalf("generatePostgresSQL failed: %v", err)
+		}
+
+		if strings.Contains(sql, "CREATE SCHEMA IF NOT EXISTS") {
+			t.Errorf("unexpected CREATE SCHEMA for unqualified quoted table in SQL:\n%s", sql)
+		}
+		for _, want := range []string{
+			`CREATE TABLE IF NOT EXISTS "consumer.instances"`,
+			`CREATE INDEX IF NOT EXISTS idx_consumer_instances_heartbeat`,
+			`ON "consumer.instances" (heartbeat_at);`,
+			`CREATE INDEX IF NOT EXISTS idx_consumer_assignments_instance`,
+			`ON "consumer.assignments" (instance_id);`,
+		} {
+			if !strings.Contains(sql, want) {
+				t.Errorf("missing %q in SQL:\n%s", want, sql)
+			}
+		}
+	})
+
+	t.Run("escaped double quotes and sanitized index names", func(t *testing.T) {
+		config := Config{
+			InstancesTable:    `"my.""schema"""."consumer.""inst""."`,
+			AssignmentsTable:  `"my.""schema"""."assign-v1.0"`,
+			CheckpointsTable:  `"my.""schema"""."checkpoints"`,
+			LeaderLeasesTable: `"my.""schema"""."leader leases"`,
+		}
+
+		sql, err := generatePostgresSQL(&config)
+		if err != nil {
+			t.Fatalf("generatePostgresSQL failed: %v", err)
+		}
+
+		for _, want := range []string{
+			`CREATE SCHEMA IF NOT EXISTS "my.""schema""";`,
+			`CREATE TABLE IF NOT EXISTS "my.""schema"""."consumer.""inst""."`,
+			`CREATE INDEX IF NOT EXISTS idx_consumer__inst___heartbeat`,
+			`ON "my.""schema"""."consumer.""inst""." (heartbeat_at);`,
+			`CREATE INDEX IF NOT EXISTS idx_assign_v1_0_instance`,
+			`ON "my.""schema"""."assign-v1.0" (instance_id);`,
+		} {
+			if !strings.Contains(sql, want) {
+				t.Errorf("missing %q in SQL:\n%s", want, sql)
+			}
+		}
+		if got := strings.Count(sql, "CREATE SCHEMA IF NOT EXISTS"); got != 1 {
+			t.Errorf("CREATE SCHEMA count = %d, want 1 in SQL:\n%s", got, sql)
+		}
+	})
+
+	t.Run("unquoted uppercase table name folds in index name", func(t *testing.T) {
+		config := Config{
+			InstancesTable:   "Infra.Consumer_Instances",
+			AssignmentsTable: "Infra.Consumer_Assignments",
+		}
+
+		sql, err := generatePostgresSQL(&config)
+		if err != nil {
+			t.Fatalf("generatePostgresSQL failed: %v", err)
+		}
+
+		for _, want := range []string{
+			"CREATE SCHEMA IF NOT EXISTS Infra;",
+			"CREATE INDEX IF NOT EXISTS idx_consumer_instances_heartbeat",
+			"CREATE INDEX IF NOT EXISTS idx_consumer_assignments_instance",
+		} {
+			if !strings.Contains(sql, want) {
+				t.Errorf("missing %q in SQL:\n%s", want, sql)
+			}
+		}
+	})
+
+	t.Run("long table names produce bounded distinct index names", func(t *testing.T) {
+		longA := strings.Repeat("a", 56)
+		longB := strings.Repeat("a", 55) + "b"
+
+		sqlA, err := generatePostgresSQL(&Config{InstancesTable: longA})
+		if err != nil {
+			t.Fatalf("generatePostgresSQL(longA) failed: %v", err)
+		}
+		sqlB, err := generatePostgresSQL(&Config{InstancesTable: longB})
+		if err != nil {
+			t.Fatalf("generatePostgresSQL(longB) failed: %v", err)
+		}
+
+		idxA := fitPGIdentifier("idx_", longA, "_heartbeat")
+		idxB := fitPGIdentifier("idx_", longB, "_heartbeat")
+
+		if len(idxA) > maxPGIdentifierBytes {
+			t.Fatalf("idxA %q exceeds %d bytes (%d)", idxA, maxPGIdentifierBytes, len(idxA))
+		}
+		if len(idxB) > maxPGIdentifierBytes {
+			t.Fatalf("idxB %q exceeds %d bytes (%d)", idxB, maxPGIdentifierBytes, len(idxB))
+		}
+		if idxA == idxB {
+			t.Fatalf("distinct long table names collided on index name %q", idxA)
+		}
+		if !strings.Contains(sqlA, idxA) {
+			t.Errorf("missing %q in SQL:\n%s", idxA, sqlA)
+		}
+		if !strings.Contains(sqlB, idxB) {
+			t.Errorf("missing %q in SQL:\n%s", idxB, sqlB)
+		}
+	})
+
+	t.Run("invalid identifiers return errors before creating output", func(t *testing.T) {
+		for _, bad := range []string{
+			`ordering."instances`,
+			`.instances`,
+			`ordering.`,
+			`""`,
+			`a.b.c`,
+			`foo"bar`,
+		} {
+			outDir := filepath.Join(t.TempDir(), "nested")
+			err := GeneratePostgres(&Config{
+				OutputFolder:   outDir,
+				OutputFilename: "bad.sql",
+				InstancesTable: bad,
+			})
+			if err == nil {
+				t.Errorf("expected error for invalid InstancesTable %q, got nil", bad)
+			}
+			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+				t.Errorf("output directory %q was created for invalid InstancesTable %q", outDir, bad)
+			}
+		}
+	})
 }
