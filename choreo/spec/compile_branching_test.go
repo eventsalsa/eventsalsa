@@ -462,8 +462,8 @@ scenario "cycle" {
 		t.Fatalf("LoadPath: err=%v diags=%+v", err, diags)
 	}
 	_, err = spec.CompileSnapshot(ws)
-	if err == nil || !strings.Contains(err.Error(), "causal depth exceeds") {
-		t.Fatalf("expected causal depth error on cyclic spec, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "causal cycle detected") {
+		t.Fatalf("expected causal cycle error on cyclic spec, got %v", err)
 	}
 }
 
