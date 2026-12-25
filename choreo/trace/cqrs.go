@@ -96,9 +96,13 @@ func RoutedCommandMiddleware(
 			if resolveBC != nil {
 				bc = resolveBC(cmd)
 			}
-			resolvedCtx, step := buildCommandStep(ctx, rec, cfg, cmd)
+			resolvedCtx, step, passOrigCtx := buildCommandStep(ctx, rec, cfg, cmd)
 			return rec.BoundedContext(bc).RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
-				execErr := next(stepCtx, cmd)
+				nextCtx := stepCtx
+				if passOrigCtx {
+					nextCtx = ctx
+				}
+				execErr := next(nextCtx, cmd)
 				if execErr != nil && cfg.rejectionFunc != nil && cfg.rejectionFunc(execErr) {
 					if parentState, ok := choreo.TraceStateFromContext(resolvedCtx); ok && parentState.CurrentStepID != "" {
 						rec.MarkChildRejected(parentState.CurrentStepID)
@@ -110,41 +114,12 @@ func RoutedCommandMiddleware(
 	}
 }
 
-func buildCommandStep(
+func resolveCommandExternal(
 	ctx context.Context,
 	rec *choreo.Recorder,
 	cfg commandConfig,
-	cmd any,
-) (context.Context, *choreo.Step) {
-	resolvedCtx := resolveContextForCommand(ctx, rec)
-	obs, _ := cqrs.ObservabilityFromContext(resolvedCtx)
-	state, hasState := choreo.TraceStateFromContext(resolvedCtx)
-
-	stepID := uuid.New().String()
-	traceID := firstNonEmpty(state.TraceID, obs.TraceID, uuid.New().String())
-	flowKey := state.FlowKey
-
-	if obs.CommandID != "" {
-		rec.BindCorrelation(cmdKey(obs.CommandID), stepID)
-		rec.BindTraceState(cmdKey(obs.CommandID), choreo.TraceState{
-			TraceID:       traceID,
-			CurrentStepID: stepID,
-			FlowKey:       flowKey,
-		})
-	}
-
-	var meta map[string]any
-	if obs.CommandID != "" {
-		meta = map[string]any{"commandId": obs.CommandID}
-	}
-
-	var actor string
-	if cfg.actorExtractor != nil && state.CurrentStepID == "" {
-		actor = strings.TrimSpace(cfg.actorExtractor(resolvedCtx))
-	}
-
-	var external string
-	isInboundACL := false
+	state choreo.TraceState,
+) (external string, isInboundACL bool) {
 	if state.CurrentStepID != "" {
 		if boundExt, ok := rec.LookupCorrelation(extACLKey(state.CurrentStepID)); ok && boundExt != "" {
 			external = boundExt
@@ -152,9 +127,54 @@ func buildCommandStep(
 		}
 	}
 	if cfg.externalExtractor != nil && (state.CurrentStepID == "" || isInboundACL) {
-		if ext := strings.TrimSpace(cfg.externalExtractor(resolvedCtx)); ext != "" {
+		if ext := strings.TrimSpace(cfg.externalExtractor(ctx)); ext != "" {
 			external = ext
 		}
+	}
+	return external, isInboundACL
+}
+
+func buildCommandStep(
+	ctx context.Context,
+	rec *choreo.Recorder,
+	cfg commandConfig,
+	cmd any,
+) (context.Context, *choreo.Step, bool) {
+	resolvedCtx := resolveContextForCommand(ctx, rec)
+	obs, _ := cqrs.ObservabilityFromContext(resolvedCtx)
+	state, hasState := choreo.TraceStateFromContext(resolvedCtx)
+
+	external, isInboundACL := resolveCommandExternal(resolvedCtx, rec, cfg, state)
+	stepID := uuid.New().String()
+	flowKey := state.FlowKey
+
+	var traceID string
+	var passOrigCtx bool
+	switch {
+	case obs.TraceID != "":
+		traceID = obs.TraceID
+	case isInboundACL:
+		traceID = state.TraceID
+	default:
+		passOrigCtx = true
+	}
+
+	var meta map[string]any
+	if obs.CommandID != "" {
+		meta = map[string]any{"commandId": obs.CommandID}
+		rec.BindCorrelation(cmdKey(obs.CommandID), stepID)
+		if traceID != "" {
+			rec.BindTraceState(cmdKey(obs.CommandID), choreo.TraceState{
+				TraceID:       traceID,
+				CurrentStepID: stepID,
+				FlowKey:       flowKey,
+			})
+		}
+	}
+
+	var actor string
+	if cfg.actorExtractor != nil && state.CurrentStepID == "" {
+		actor = strings.TrimSpace(cfg.actorExtractor(resolvedCtx))
 	}
 
 	step := &choreo.Step{
@@ -166,14 +186,14 @@ func buildCommandStep(
 		External: external,
 		Metadata: meta,
 	}
-	if !hasState || state.TraceID == "" {
+	if !passOrigCtx && traceID != "" && (!hasState || state.TraceID != traceID) {
 		resolvedCtx = choreo.WithTraceState(resolvedCtx, choreo.TraceState{
 			TraceID:       traceID,
 			CurrentStepID: state.CurrentStepID,
 			FlowKey:       flowKey,
 		})
 	}
-	return resolvedCtx, step
+	return resolvedCtx, step, passOrigCtx
 }
 
 func defaultCommandName(cmd any) string {

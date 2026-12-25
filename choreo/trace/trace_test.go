@@ -1469,3 +1469,159 @@ func TestTxBuffer_UsesRecorderClock(t *testing.T) {
 		t.Fatalf("projection Timestamp = %q, want %q", raw[1].Timestamp, wantProjTS)
 	}
 }
+
+func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing ObservabilityMiddleware passes ctx unchanged without synthesizing TraceID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "ordering"),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+
+		var gotState choreo.TraceState
+		var hasState bool
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+			gotState, hasState = choreo.TraceStateFromContext(ctx)
+			return nil
+		}))
+
+		rootCtx := choreo.WithFlowKey(context.Background(), "no-obs-flow")
+		if err := bus.Dispatch(rootCtx, placeOrderCmd{OrderID: "ord-no-obs"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		if hasState && (gotState.TraceID != "" || gotState.CurrentStepID != "") {
+			t.Fatalf("CommandMiddleware synthesized TraceState without ObservabilityMiddleware: %+v", gotState)
+		}
+	})
+
+	t.Run("empty obs.TraceID with CommandID does not bind fabricated TraceID to cmdKey", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "ordering"),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+			st, ok := choreo.TraceStateFromContext(ctx)
+			if ok && st.TraceID != "" {
+				return errors.New("fabricated TraceID leaked into handler context")
+			}
+			return nil
+		}))
+
+		ctx := cqrs.WithObservability(context.Background(), cqrs.Observability{
+			CommandID: "cmd-no-trace",
+		})
+		if err := bus.Dispatch(ctx, placeOrderCmd{OrderID: "ord-cmd-only"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		if st, ok := rec.LookupTraceState("cmd:cmd-no-trace"); ok {
+			t.Fatalf("cmdKey must not be bound with fabricated TraceID, got %+v", st)
+		}
+	})
+
+	t.Run("prefers obs.TraceID over policy state.TraceID when ContextWithEventCausation is omitted", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				command.ObservabilityMiddleware(),
+				trace.CommandMiddleware(rec, "payments"),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+
+		var gotObs cqrs.Observability
+		var gotState choreo.TraceState
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+			gotObs, _ = cqrs.ObservabilityFromContext(ctx)
+			gotState, _ = choreo.TraceStateFromContext(ctx)
+			return nil
+		}))
+
+		policyTraceID := "trace-from-policy"
+		policyCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       policyTraceID,
+			CurrentStepID: "policy-step-1",
+			FlowKey:       "broken-causation-flow",
+		})
+		// Dispatch without cqrspostgres.ContextWithEventCausation so ObservabilityMiddleware
+		// mints a fresh TraceID != policyTraceID.
+		if err := bus.Dispatch(policyCtx, placeOrderCmd{OrderID: "ord-broken"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		if gotObs.TraceID == "" || gotObs.TraceID == policyTraceID {
+			t.Fatalf("expected ObservabilityMiddleware to mint distinct TraceID, got %q", gotObs.TraceID)
+		}
+		if gotState.TraceID != gotObs.TraceID {
+			t.Fatalf("handler TraceState.TraceID = %q, want obs.TraceID %q (must not revert to policy TraceID %q)",
+				gotState.TraceID, gotObs.TraceID, policyTraceID)
+		}
+		bound, ok := rec.LookupTraceState("cmd:" + gotObs.CommandID)
+		if !ok || bound.TraceID != gotObs.TraceID {
+			t.Fatalf("bound cmdKey TraceState = (ok=%v, %+v), want TraceID %q", ok, bound, gotObs.TraceID)
+		}
+		var sawCmd bool
+		for _, n := range rec.RawNodes() {
+			if n.Kind == choreo.KindCommand && n.Name == "placeOrderCmd" {
+				sawCmd = true
+				if n.TraceID != gotObs.TraceID {
+					t.Fatalf("recorded command TraceID = %q, want obs.TraceID %q", n.TraceID, gotObs.TraceID)
+				}
+			}
+		}
+		if !sawCmd {
+			t.Fatal("missing recorded placeOrderCmd node")
+		}
+	})
+
+	t.Run("inbound webhook without obs.TraceID keeps ACL root TraceID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "payments"),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+
+		var gotState choreo.TraceState
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+			gotState, _ = choreo.TraceStateFromContext(ctx)
+			return nil
+		}))
+
+		var webhookTraceID string
+		err = trace.RunExternalWebhook(context.Background(), rec, "payments", "Stripe", func(aclCtx context.Context) error {
+			aclState, _ := choreo.TraceStateFromContext(aclCtx)
+			webhookTraceID = aclState.TraceID
+			return bus.Dispatch(aclCtx, placeOrderCmd{OrderID: "ord-wh"})
+		})
+		if err != nil {
+			t.Fatalf("RunExternalWebhook: %v", err)
+		}
+		if webhookTraceID == "" || gotState.TraceID != webhookTraceID {
+			t.Fatalf("inbound webhook command TraceID = %q, want ACL root TraceID %q", gotState.TraceID, webhookTraceID)
+		}
+	})
+}
