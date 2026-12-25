@@ -1,6 +1,6 @@
 # Upgrading Guide
 
-## Upgrading from `v0.8.x` to `v0.9.0` *(unreleased)*
+## Upgrading from `v0.8.x` to `v0.9.0`
 
 `v0.9.0` tightens contract enforcement across `postgres.Store.ReadEvents`, `cmd/eventmap-gen`, and `eventmap` so misconfiguration and ambiguous imports fail explicitly instead of succeeding silently.
 
@@ -42,7 +42,7 @@
 
 ---
 
-## Upgrading from `v0.4.0` to `v0.5.0` *(unreleased)*
+## Upgrading from `v0.4.0` to `v0.5.0`
 
 `v0.5.0` simplifies infrastructure causal metadata to **`TraceID`** and **`CausationID`** (removing `CorrelationID`), adds a partial `trace_id` index (`idx_events_trace`) across all migration strategies, and introduces helper APIs (`ExpectedVersion.Matches`, plus `MarshalEvent` and `FromESEventAs[T]` in `eventmap-gen`) for higher-level command handling.
 
