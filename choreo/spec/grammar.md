@@ -114,15 +114,15 @@ actor SupportAgent {
 }
 
 external Stripe {
-  dispatches HandleStripeWebhook via "Stripe Webhook ACL"
+  dispatches RecordPaymentNotification via "Stripe Inbound ACL"
 }
 
 external BankGateway // outbound-only (no body required)
 ```
 - `actor <Name> { dispatches CmdA, CmdB }` declares human or partner roles that initiate entry commands inside that bounded context.
 - `external <Name>` declares an external system (Event Storming pink sticky) scoped to that bounded context.
-  - Inbound webhooks declare `dispatches Cmd [via "<ACL>"]` (or comma-separated `dispatches CmdA, CmdB via "<Shared ACL>"`). `via` is optional; when omitted, compilation uses `<External> Inbound ACL`.
-  - Outbound-only external systems require no body and are referenced by `policy { calls <External> [via "<ACL>"] }`.
+  - Inbound deliveries declare `dispatches Cmd via "<ACL>"` (or comma-separated `dispatches CmdA, CmdB via "<Shared ACL>"`). Every dispatched command requires an explicit non-empty `via "<ACL Name>"`.
+  - Outbound-only external systems require no body and are referenced by `policy { calls <External> via "<ACL>" }`.
 - A single command may be dispatched by an `actor`, an `external`, and/or a `policy` simultaneously (e.g., `CancelOrder` dispatched by both `Customer` and `TimeoutPolicy`). Entry vs. downstream execution is derived strictly from live causal topology.
 
 ### Reactions (`on <Event>`)
@@ -135,7 +135,7 @@ on OrderCreated {
   projects order_summaries
 }
 ```
-Keep `projects` separate from `publishes` / `triggers` and avoid duplicating `projection P { on E }` with `on E { projects P }` to avoid `CHOREO104`.
+Every `publishes` statement requires an explicit non-empty `via "<ACL Name>"`. Keep `projects` separate from `publishes` / `triggers` and avoid duplicating `projection P { on E }` with `on E { projects P }` to avoid `CHOREO104`.
 
 ### Policy (Event/Contract -> Command or External Call)
 ```choreo
@@ -158,10 +158,11 @@ policy PaymentPolicy {
   }
 }
 ```
-- **Unguarded rules (`on <Event>` / `on contract <ID> [via "<ACL>"]`)** represent unconditional fan-out and are always included in compiled scenario snapshots.
-- **Guarded rules (`on <Event> [when "<condition>"]` / `on contract <ID> [via "<ACL>"] [when "<condition>"]`)** declare a non-empty declarative guard label (not an executable expression; whitespace is trimmed and empty/missing strings fail with `CHOREO001`). `when` is a contextual keyword only in policy rule headers.
+- **Unguarded rules (`on <Event>` / `on contract <ID> via "<ACL>"`)** represent unconditional fan-out and are always included in compiled scenario snapshots.
+- **Guarded rules (`on <Event> [when "<condition>"]` / `on contract <ID> via "<ACL>" [when "<condition>"]`)** declare a non-empty declarative guard label (not an executable expression; whitespace is trimmed and empty/missing strings fail with `CHOREO001`). `when` is a contextual keyword only in policy rule headers.
+- Every `calls <External> via "<ACL>"` and `on contract <ID> via "<ACL>"` requires an explicit non-empty `via "<ACL Name>"` (omitted or blank strings fail with `CHOREO001`).
 - Guards are **independent and may overlap**: if multiple guarded rules match a scenario's downstream targets, all matching guarded rules expand alongside all unguarded rules. If zero guarded rules match any target, all guarded and unguarded rules are retained as fallback.
-- **Atomic rule actions:** every `calls` and `dispatches` statement inside a single `on` rule runs together under that rule's guard. To model conditional branches within one policy, declare separate `on <Event> when "..."` or `on contract <ID> [via "..."] when "..."` blocks.
+- **Atomic rule actions:** every `calls` and `dispatches` statement inside a single `on` rule runs together under that rule's guard. To model conditional branches within one policy, declare separate `on <Event> when "..."` or `on contract <ID> via "..." when "..."` blocks.
 - **Duplicate rule keys (`CHOREO002`):** a single policy may not declare two event rules with the same `(eventName, when)` or two contract rules with the same `(contractID, when)` (including duplicate unguarded rules where `when` is empty). Distinct `when` guards for the same event or contract are valid.
 - Compiled policy nodes attach `metadata["when"] = "<condition>"` when guarded (omitted when unguarded). Structural spec-vs-trace diffs ignore `metadata`; non-structural spec-vs-spec diffs report guard additions, edits, and removals.
 

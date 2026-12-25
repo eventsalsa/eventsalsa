@@ -247,8 +247,25 @@ func (p *parser) parseExternal(ctxName string) *ExternalDecl {
 	return ext
 }
 
+func (p *parser) parseOptionalExternalVia() (via string, end Position, hasVia, viaErr bool) {
+	if p.peek().kind != tokIdent || p.peek().lexeme != "via" {
+		return "", Position{}, false, false
+	}
+	p.advance()
+	aclTok, ok := p.expectString("inbound ACL name")
+	if !ok {
+		return "", Position{}, true, true
+	}
+	if strings.TrimSpace(aclTok.literal) == "" {
+		p.errorAt(aclTok.span, "inbound ACL name must not be empty")
+		return "", aclTok.span.End, true, true
+	}
+	return aclTok.literal, aclTok.span.End, true, false
+}
+
 func (p *parser) parseExternalDispatchRules(dispTok *token) []ExternalDispatchRule {
 	var batch []ExternalDispatchRule
+	var hadViaErr []bool
 	anyVia := false
 	for {
 		cmdTok, ok := p.expectIdent("command name")
@@ -262,28 +279,31 @@ func (p *parser) parseExternalDispatchRules(dispTok *token) []ExternalDispatchRu
 		if len(batch) == 0 {
 			rule.Span.Start = dispTok.span.Start
 		}
-		hasVia := false
-		if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
-			hasVia = true
-			p.advance()
-			if aclTok, aclOK := p.expectString("inbound ACL name"); aclOK {
-				rule.ViaACL = aclTok.literal
-				rule.Span.End = aclTok.span.End
-			}
-		}
-		if hasVia && !anyVia && len(batch) > 0 {
-			for i := range batch {
-				batch[i].ViaACL = rule.ViaACL
-			}
-		}
+		via, end, hasVia, viaErr := p.parseOptionalExternalVia()
 		if hasVia {
+			rule.ViaACL = via
+			if end.Line != 0 {
+				rule.Span.End = end
+			}
+			if !anyVia && len(batch) > 0 {
+				for i := range batch {
+					batch[i].ViaACL = via
+					hadViaErr[i] = viaErr
+				}
+			}
 			anyVia = true
 		}
 		batch = append(batch, rule)
+		hadViaErr = append(hadViaErr, viaErr)
 		if p.peek().kind != tokComma {
 			break
 		}
 		p.advance()
+	}
+	for i := range batch {
+		if !hadViaErr[i] && strings.TrimSpace(batch[i].ViaACL) == "" {
+			p.errorAt(batch[i].Span, "external dispatches %q requires 'via \"<ACL Name>\"'", batch[i].Command.Name)
+		}
 	}
 	return batch
 }
@@ -963,7 +983,7 @@ func (p *parser) rejectRemovedCommandModifier(tok *token) {
 		p.errorAt(tok.span, "command modifier 'by' has been removed; declare 'actor <Name> { dispatches <Cmd> }' inside the context block instead")
 		p.skipLegacyTargetList(false)
 	case "from":
-		p.errorAt(tok.span, "command modifier 'from' has been removed; declare 'external <Name> { dispatches <Cmd> [via \"<ACL>\"] }' inside the context block instead")
+		p.errorAt(tok.span, "command modifier 'from' has been removed; declare 'external <Name> { dispatches <Cmd> via \"<ACL>\" }' inside the context block instead")
 		p.skipLegacyTargetList(true)
 	}
 }
@@ -988,6 +1008,23 @@ func (p *parser) skipLegacyTargetList(allowVia bool) {
 	}
 }
 
+func (p *parser) parseViaACL(aclPrompt, missingMsg string, fallbackSpan Span) (string, Position, bool) {
+	if p.peek().kind != tokIdent || p.peek().lexeme != "via" {
+		p.errorAt(fallbackSpan, "%s", missingMsg)
+		return "", fallbackSpan.End, false
+	}
+	p.advance()
+	aclTok, ok := p.expectString(aclPrompt)
+	if !ok {
+		return "", fallbackSpan.End, false
+	}
+	if strings.TrimSpace(aclTok.literal) == "" {
+		p.errorAt(aclTok.span, "%s must not be empty", aclPrompt)
+		return "", aclTok.span.End, false
+	}
+	return aclTok.literal, aclTok.span.End, true
+}
+
 func (p *parser) parseCallRule(aclPrompt string) (CallRule, bool) {
 	extTok, ok := p.expectIdent("external system name")
 	if !ok {
@@ -997,12 +1034,9 @@ func (p *parser) parseCallRule(aclPrompt string) (CallRule, bool) {
 		External: IdentRef{Name: extTok.lexeme, Span: extTok.span},
 		Span:     extTok.span,
 	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
-		p.advance()
-		if aclTok, aclOK := p.expectString(aclPrompt); aclOK {
-			rule.ViaACL = aclTok.literal
-			rule.Span.End = aclTok.span.End
-		}
+	if via, end, ok := p.parseViaACL(aclPrompt, fmt.Sprintf("calls %q requires 'via \"<ACL Name>\"'", extTok.lexeme), extTok.span); ok {
+		rule.ViaACL = via
+		rule.Span.End = end
 	}
 	return rule, true
 }
@@ -1072,12 +1106,9 @@ func (p *parser) parsePublishRule() (PublishRule, bool) {
 		Contract: ref,
 		Span:     ref.Span,
 	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
-		p.advance()
-		if aclTok, ok := p.expectString("outbound ACL name"); ok {
-			rule.ViaACL = aclTok.literal
-			rule.Span.End = aclTok.span.End
-		}
+	if via, end, ok := p.parseViaACL("outbound ACL name", fmt.Sprintf("publishes %q requires 'via \"<ACL Name>\"'", ref.ID), ref.Span); ok {
+		rule.ViaACL = via
+		rule.Span.End = end
 	}
 	return rule, true
 }
@@ -1209,11 +1240,8 @@ func (p *parser) parsePolicyContractRule(startPos Position) (PolicyContractRule,
 	rule := PolicyContractRule{
 		Contract: ref,
 	}
-	if p.peek().kind == tokIdent && p.peek().lexeme == "via" {
-		p.advance()
-		if aclTok, aclOK := p.expectString("inbound ACL name"); aclOK {
-			rule.ViaACL = aclTok.literal
-		}
+	if via, _, viaOK := p.parseViaACL("inbound ACL name", fmt.Sprintf("on contract %q requires 'via \"<ACL Name>\"'", ref.ID), ref.Span); viaOK {
+		rule.ViaACL = via
 	}
 	when, whenSpan, ok := p.parsePolicyWhenClause()
 	if !ok {

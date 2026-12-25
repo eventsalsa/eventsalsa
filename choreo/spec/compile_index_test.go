@@ -25,32 +25,6 @@ func parseWorkspaceForIndexTest(t *testing.T, name, src string) *Workspace {
 	return ws
 }
 
-func TestStripVersionSuffix(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{in: "", want: ""},
-		{in: "v1", want: "v1"},
-		{in: " v1", want: " v1"},
-		{in: "Invoice voided", want: "Invoice voided"},
-		{in: "Order v", want: "Order v"},
-		{in: "Order v1beta", want: "Order v1beta"},
-		{in: "Order v1 draft", want: "Order v1 draft"},
-		{in: "OrderPlaced v1", want: "OrderPlaced"},
-		{in: "OrderPlaced v12", want: "OrderPlaced"},
-		{in: "Order Placed v0", want: "Order Placed"},
-		{in: "Order v2 v3", want: "Order v2"},
-	}
-	for _, tc := range cases {
-		if got := stripVersionSuffix(tc.in); got != tc.want {
-			t.Errorf("stripVersionSuffix(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestBuildIndex_RejectsDuplicateAndConflictingDeclarations(t *testing.T) {
 	t.Parallel()
 
@@ -189,22 +163,6 @@ context payments {
   }
   external Stripe {
     dispatches RecordPayment via "Webhook ACL"
-  }
-}
-`,
-			wantErr: `conflicting dispatch "RecordPayment" for external system "Stripe" in context "payments"`,
-		},
-		{
-			name: "conflicting external command dispatch empty vs non-empty viaACL",
-			src: `
-context payments {
-  event PaymentReceived v1
-  command RecordPayment { emits PaymentReceived }
-  external Stripe {
-    dispatches RecordPayment
-  }
-  external Stripe {
-    dispatches RecordPayment via "Stripe ACL"
   }
 }
 `,

@@ -1233,7 +1233,7 @@ func TestLSP_EncryptSemanticTokensCompletionsHoverNavAndFormatting(t *testing.T)
   }
 
   on AccountCreated {
-    publishes accounts.integration.account_created.v1
+    publishes accounts.integration.account_created.v1 via "AccountCreated Outbound ACL"
   }
 }
 `

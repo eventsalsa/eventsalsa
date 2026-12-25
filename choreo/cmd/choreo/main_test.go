@@ -115,7 +115,7 @@ contract ordering.integration.order_placed.v1
 event OrderPlaced v1
 command PlaceOrder{rejects "empty order";emits OrderPlaced}
 actor Customer{dispatches PlaceOrder}
-on OrderPlaced{publishes ordering.integration.order_placed.v1}
+on OrderPlaced{publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"}
 }
 scenario "happy-order"{flow ordering.PlaceOrder by Customer->succeeded{reaches ordering.OrderPlaced}}
 `
@@ -664,7 +664,7 @@ func TestCLI_EncryptSpecFmtAndLint(t *testing.T) {
   }
 
   on AccountCreated {
-    publishes accounts.integration.account_created.v1
+    publishes accounts.integration.account_created.v1 via "AccountCreated Outbound ACL"
   }
 }
 `
