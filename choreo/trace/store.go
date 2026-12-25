@@ -6,7 +6,6 @@ import (
 	"maps"
 	"strings"
 	"sync"
-	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -328,7 +327,6 @@ func (b *TxBuffer) RecordEventEmission(
 		return ctx
 	}
 	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
-	step.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	b.mu.Lock()
 	b.pending = append(b.pending, bufferedStep{
 		traceID:   childState.TraceID,
@@ -349,7 +347,6 @@ func (b *TxBuffer) RecordProjectionUpdate(ctx context.Context, step ProjectionSt
 	built := buildProjectionStep(step)
 	built.ParentID = state.CurrentStepID
 	built.FlowKey = state.FlowKey
-	built.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	b.mu.Lock()
 	b.pending = append(b.pending, bufferedStep{
 		traceID: state.TraceID,
