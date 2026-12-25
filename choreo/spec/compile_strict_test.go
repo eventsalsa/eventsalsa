@@ -207,3 +207,224 @@ scenario "bad-proj" {
 		})
 	}
 }
+
+func TestCompileSnapshot_FailsOnUnreachableTargets(t *testing.T) {
+	t.Parallel()
+
+	base := `
+context payments {
+  external Stripe
+  event PaymentCaptured v1
+  event PaymentDeclined v1
+  event PaymentRefunded v1
+  contract payments.integration.captured.v1
+  contract payments.integration.refunded.v1
+
+  command PayOrder {
+    emits PaymentCaptured, PaymentDeclined
+  }
+  actor Buyer {
+    dispatches PayOrder
+  }
+  on PaymentCaptured {
+    publishes payments.integration.captured.v1 via "Captured ACL"
+  }
+}
+`
+	cases := []struct {
+		name    string
+		flow    string
+		wantErr string
+	}{
+		{
+			name: "unreachable reaches event",
+			flow: `
+scenario "bad-reaches" {
+  flow payments.PayOrder by Buyer -> succeeded {
+    reaches payments.PaymentRefunded
+  }
+}
+`,
+			wantErr: "unreachable target event:payments.PaymentRefunded from command payments.PayOrder",
+		},
+		{
+			name: "unreachable publishes contract",
+			flow: `
+scenario "bad-publishes" {
+  flow payments.PayOrder by Buyer -> succeeded {
+    reaches payments.PaymentCaptured
+    publishes payments.integration.refunded.v1
+  }
+}
+`,
+			wantErr: "unreachable target contract:payments.integration.refunded.v1 from command payments.PayOrder",
+		},
+		{
+			name: "unreachable calls external",
+			flow: `
+scenario "bad-calls" {
+  flow payments.PayOrder by Buyer -> succeeded {
+    reaches payments.PaymentCaptured
+    calls Stripe
+  }
+}
+`,
+			wantErr: "unreachable target external:Stripe from command payments.PayOrder",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ws := loadWorkspaceFromSource(t, "unreachable.choreo", base+tc.flow)
+			_, err := spec.CompileSnapshot(ws)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("CompileSnapshot err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestCompileSnapshot_ZeroMatchGuardsKeepOnlyUnguardedRules(t *testing.T) {
+	t.Parallel()
+
+	src := `
+context orders {
+  event OrderSubmitted v1
+  event AuditRecorded v1
+  event HighValueFlagged v1
+  event FraudFlagged v1
+  contract orders.integration.submitted.v1
+
+  command SubmitOrder { emits OrderSubmitted }
+  actor Customer { dispatches SubmitOrder }
+  command RecordAudit { emits AuditRecorded }
+  command FlagHighValue { emits HighValueFlagged }
+  command FlagFraud { emits FraudFlagged }
+
+  on OrderSubmitted {
+    publishes orders.integration.submitted.v1 via "Submitted ACL"
+  }
+  policy AuditPolicy {
+    on OrderSubmitted { dispatches RecordAudit }
+  }
+  policy HighValuePolicy {
+    on OrderSubmitted when "total > 1000" { dispatches FlagHighValue }
+  }
+  policy FraudPolicy {
+    on OrderSubmitted when "risk score high" { dispatches FlagFraud }
+  }
+}
+
+context billing {
+  event InvoiceQueued v1
+  event ReviewQueued v1
+  event EscalationQueued v1
+  command QueueInvoice { emits InvoiceQueued }
+  command QueueReview { emits ReviewQueued }
+  command QueueEscalation { emits EscalationQueued }
+
+  policy AlwaysBill {
+    on contract orders.integration.submitted.v1 via "Bill ACL" { dispatches QueueInvoice }
+  }
+  policy ConditionalReview {
+    on contract orders.integration.submitted.v1 via "Review ACL" when "manual review" { dispatches QueueReview }
+  }
+  policy ConditionalEscalation {
+    on contract orders.integration.submitted.v1 via "Escalation ACL" when "VIP account" { dispatches QueueEscalation }
+  }
+}
+
+scenario "stop-at-submitted" {
+  flow orders.SubmitOrder by Customer -> succeeded {
+    reaches orders.OrderSubmitted
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "guards.choreo", src)
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+
+	nodes := make(map[string]bool)
+	for _, n := range snap.Nodes {
+		if n.FlowKey == "stop-at-submitted" {
+			nodes[n.Name] = true
+		}
+	}
+	for _, want := range []string{"OrderSubmitted", "AuditPolicy", "AuditRecorded", "AlwaysBill", "InvoiceQueued"} {
+		if !nodes[want] {
+			t.Fatalf("expected unguarded node %q to be preserved, got %+v", want, nodes)
+		}
+	}
+	for _, drop := range []string{"HighValuePolicy", "HighValueFlagged", "FraudPolicy", "FraudFlagged", "ConditionalReview", "ReviewQueued", "ConditionalEscalation", "EscalationQueued"} {
+		if nodes[drop] {
+			t.Fatalf("expected unmatched guarded node %q to be omitted, got %+v", drop, nodes)
+		}
+	}
+}
+
+func TestCompileSnapshot_MultiEventCommandValidVsUnreachableAndDownstreamZeroMatch(t *testing.T) {
+	t.Parallel()
+
+	src := `
+context payments {
+  event PaymentCaptured v1
+  event PaymentDeclined v1
+  event ReceiptSent v1
+  event FollowUpFailed v1
+  event FollowUpSucceeded v1
+
+  command PayOrder {
+    emits PaymentCaptured, PaymentDeclined
+  }
+  actor Buyer { dispatches PayOrder }
+  command SendReceipt { emits ReceiptSent }
+  command Reconcile { emits FollowUpSucceeded, FollowUpFailed }
+
+  policy ReceiptPolicy {
+    on PaymentCaptured { dispatches SendReceipt }
+  }
+  policy ReconcilePolicy {
+    on PaymentCaptured { dispatches Reconcile }
+  }
+}
+
+scenario "captured-only" {
+  flow payments.PayOrder by Buyer -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "multi_event.choreo", src)
+	snap, err := spec.CompileSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompileSnapshot: %v", err)
+	}
+	nodes := make(map[string]bool)
+	for _, n := range snap.Nodes {
+		if n.FlowKey == "captured-only" {
+			nodes[n.Name] = true
+		}
+	}
+	if !nodes["PaymentCaptured"] || nodes["PaymentDeclined"] {
+		t.Fatalf("expected only PaymentCaptured to be emitted, got %+v", nodes)
+	}
+	if nodes["FollowUpSucceeded"] || nodes["FollowUpFailed"] {
+		t.Fatalf("downstream multi-event command with zero matching targets must not emit contradictory siblings: %+v", nodes)
+	}
+
+	unreachableSrc := src + `
+scenario "missing-event" {
+  flow payments.PayOrder by Buyer -> succeeded {
+    reaches payments.PaymentRefunded
+  }
+}
+`
+	unreachableWS := loadWorkspaceFromSource(t, "multi_event_bad.choreo", unreachableSrc)
+	_, err = spec.CompileSnapshot(unreachableWS)
+	if err == nil || !strings.Contains(err.Error(), "unreachable target event:payments.PaymentRefunded from command payments.PayOrder") {
+		t.Fatalf("expected unreachable target error for multi-event command, got %v", err)
+	}
+}

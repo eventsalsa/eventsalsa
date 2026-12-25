@@ -292,11 +292,16 @@ scenario "contract-guarded-with-unguarded" {
 		return out
 	}
 
-	// 1. Unguarded fan-out is preserved; zero guarded rules matched -> fallback keeps all guarded rules too.
+	// 1. Unguarded fan-out is preserved; unmatched guarded rules are pruned.
 	fanout := flowNodesByName("fanout-unguarded-preserved")
-	for _, want := range []string{"AuditPolicy", "FanoutPolicyB", "ReturnPolicy", "LateFeePolicy", "AlwaysArchivePolicy", "CondArchivePolicy", "SecondCondArchivePolicy"} {
+	for _, want := range []string{"AuditPolicy", "FanoutPolicyB", "AlwaysArchivePolicy"} {
 		if len(fanout[want]) == 0 {
-			t.Fatalf("fanout fallback missing %q: %+v", want, fanout)
+			t.Fatalf("fanout missing unguarded policy %q: %+v", want, fanout)
+		}
+	}
+	for _, drop := range []string{"ReturnPolicy", "LateFeePolicy", "CondArchivePolicy", "SecondCondArchivePolicy"} {
+		if len(fanout[drop]) != 0 {
+			t.Fatalf("fanout must not emit unmatched guarded policy %q: %+v", drop, fanout)
 		}
 	}
 
@@ -465,9 +470,8 @@ scenario "return-damaged" {
 		}
 	})
 
-	// Removing a guard on a multi-scenario spec also turns the policy into unguarded fan-out
-	// (3 nodes added in return-damaged, and 3 fallback nodes added in return-good because zero
-	// guarded rules match return-good).
+	// Removing a guard on a multi-scenario spec turns the policy into unguarded fan-out
+	// (3 nodes added in return-damaged; unmatched guarded siblings are not added to return-good).
 	t.Run("removed guard expands fanout in multi-scenario spec", func(t *testing.T) {
 		t.Parallel()
 		wsHead := loadWorkspaceFromSource(t, "head.choreo", strings.Replace(baseSrc, ` when "copy is intact"`, "", 1))
@@ -479,8 +483,8 @@ scenario "return-damaged" {
 		if dErr != nil {
 			t.Fatalf("diff removed guard multi: %v", dErr)
 		}
-		if d.Summary.ChangedNodes != 1 || d.Summary.AddedNodes != 6 || d.Summary.RemovedNodes != 0 {
-			t.Fatalf("expected +6/-0/~1 when removing guard enables fan-out & fallback, got %+v", d.Summary)
+		if d.Summary.ChangedNodes != 1 || d.Summary.AddedNodes != 3 || d.Summary.RemovedNodes != 0 {
+			t.Fatalf("expected +3/-0/~1 when removing guard enables fan-out, got %+v", d.Summary)
 		}
 	})
 

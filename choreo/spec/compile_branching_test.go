@@ -158,8 +158,11 @@ scenario "return-fallback" {
 	}
 
 	fallback := flowNodes("return-fallback")
-	if !fallback["RestockPolicy"] || !fallback["DamagePolicy"] || !fallback["NotifyPolicy"] {
-		t.Fatalf("return-fallback should retain full expansion when no branch matches downstream targets: %+v", fallback)
+	if !fallback["LoanReturned"] || !fallback["LoanReturned Outbound ACL"] {
+		t.Fatalf("return-fallback should retain unguarded nodes: %+v", fallback)
+	}
+	if fallback["RestockPolicy"] || fallback["DamagePolicy"] || fallback["NotifyPolicy"] {
+		t.Fatalf("return-fallback must not dump unmatched guarded policies: %+v", fallback)
 	}
 }
 
@@ -357,12 +360,6 @@ scenario "mixed-policy-call-only" {
     calls AuditAPI
   }
 }
-
-scenario "unmatched-fallback-keeps-siblings" {
-  flow loans.ReturnLoan by Clerk -> succeeded {
-    reaches loans.LoanReturned, loans.ArchivedViaEvent
-  }
-}
 `
 
 	dir := t.TempDir()
@@ -428,10 +425,21 @@ scenario "unmatched-fallback-keeps-siblings" {
 		t.Fatalf("expected unmatched guarded siblings to be pruned: %+v", callOnly)
 	}
 
-	fallback := flowNodes("unmatched-fallback-keeps-siblings")
-	if !fallback["Out A"] || !fallback["Out B"] || !fallback["TrigA"] || !fallback["TrigB"] || !fallback["SubA"] || !fallback["SubB"] || !fallback["MultiPolicyA"] || !fallback["MultiPolicyC"] {
-		t.Fatalf("unmatched target must fall back to full sibling expansion: %+v", fallback)
-	}
+	t.Run("unreachable target fails loudly", func(t *testing.T) {
+		t.Parallel()
+		badSrc := src + `
+scenario "unmatched-fallback-keeps-siblings" {
+  flow loans.ReturnLoan by Clerk -> succeeded {
+    reaches loans.LoanReturned, loans.ArchivedViaEvent
+  }
+}
+`
+		badWS := loadWorkspaceFromSource(t, "unreachable_edge.choreo", badSrc)
+		_, badErr := spec.CompileSnapshot(badWS)
+		if badErr == nil || !strings.Contains(badErr.Error(), "unreachable target") || !strings.Contains(badErr.Error(), "loans.ArchivedViaEvent") {
+			t.Fatalf("expected unreachable target error naming loans.ArchivedViaEvent, got %v", badErr)
+		}
+	})
 }
 
 func TestCompileSnapshot_CycleTerminatesWithDepthError(t *testing.T) {
