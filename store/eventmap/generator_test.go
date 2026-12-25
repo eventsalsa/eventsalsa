@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,9 +56,11 @@ func TestGenerator_Discover(t *testing.T) {
 
 func TestGenerator_ExtractVersion(t *testing.T) {
 	tests := []struct {
-		name     string
-		path     string
-		expected int
+		name      string
+		inputDir  string
+		path      string
+		expected  int
+		wantError string
 	}{
 		{
 			name:     "version 1 directory",
@@ -94,18 +97,238 @@ func TestGenerator_ExtractVersion(t *testing.T) {
 			path:     "events/v2_extra/event.go",
 			expected: 1,
 		},
+		{
+			name:     "ignores version dir above InputDir",
+			inputDir: "/tmp/v2/events",
+			path:     "/tmp/v2/events/v1/u.go",
+			expected: 1,
+		},
+		{
+			name:     "defaults to 1 when only ancestor above InputDir is versioned",
+			inputDir: "/tmp/v2/events",
+			path:     "/tmp/v2/events/u.go",
+			expected: 1,
+		},
+		{
+			name:     "uses innermost version dir relative to InputDir",
+			inputDir: "/tmp/events",
+			path:     "/tmp/events/v1/sub/v2/u.go",
+			expected: 2,
+		},
+		{
+			name:      "rejects v0 directory",
+			inputDir:  "/tmp/events",
+			path:      "/tmp/events/v0/u.go",
+			wantError: "version must be >= 1",
+		},
+		{
+			name:      "rejects nested v0 directory",
+			inputDir:  "/tmp/events",
+			path:      "/tmp/events/v1/sub/v0/u.go",
+			wantError: "version must be >= 1",
+		},
+		{
+			name:      "rejects v00 directory",
+			inputDir:  "/tmp/events",
+			path:      "/tmp/events/v00/u.go",
+			wantError: "version must be >= 1",
+		},
+		{
+			name:      "rejects overflowing version directory",
+			inputDir:  "/tmp/events",
+			path:      "/tmp/events/v999999999999999999999999/u.go",
+			wantError: "invalid version directory",
+		},
+		{
+			name:      "rejects path outside InputDir",
+			inputDir:  "/tmp/events",
+			path:      "/other/v2/u.go",
+			wantError: "outside input directory",
+		},
 	}
-
-	config := Config{}
-	gen := NewGenerator(&config)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			version := gen.extractVersion(tt.path)
+			gen := NewGenerator(&Config{InputDir: tt.inputDir})
+			version, err := gen.extractVersion(tt.path)
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("extractVersion(%q) err = %v, want substring %q", tt.path, err, tt.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("extractVersion(%q) unexpected error: %v", tt.path, err)
+			}
 			if version != tt.expected {
 				t.Errorf("extractVersion(%q) = %d, want %d", tt.path, version, tt.expected)
 			}
 		})
+	}
+}
+
+func TestGenerator_DiscoverRelativeVersionAndRejectsV0(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "v2", "events")
+	for _, rel := range []string{"v1", "v1/sub/v2"} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+	}
+	writeTestFile(t, filepath.Join(root, "root.go"), "package events\ntype RootCreated struct{}\n")
+	writeTestFile(t, filepath.Join(root, "v1", "u.go"), "package v1\ntype UserCreated struct{}\n")
+	writeTestFile(t, filepath.Join(root, "v1", "sub", "v2", "u.go"), "package v2\ntype UserCreated struct{}\n")
+
+	gen := NewGenerator(&Config{
+		InputDir:    root,
+		OutputDir:   t.TempDir(),
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+		ModulePath:  "example.com/events",
+	})
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover() failed: %v", err)
+	}
+
+	got := make(map[string][]int)
+	for _, ev := range gen.events {
+		got[ev.Name] = append(got[ev.Name], ev.Version)
+	}
+	for name := range got {
+		slices.Sort(got[name])
+	}
+	if !reflect.DeepEqual(got["RootCreated"], []int{1}) {
+		t.Errorf("RootCreated versions = %v, want [1]", got["RootCreated"])
+	}
+	if !reflect.DeepEqual(got["UserCreated"], []int{1, 2}) {
+		t.Errorf("UserCreated versions = %v, want [1 2]", got["UserCreated"])
+	}
+
+	v0Root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(v0Root, "v0"), 0o750); err != nil {
+		t.Fatalf("mkdir v0: %v", err)
+	}
+	writeTestFile(t, filepath.Join(v0Root, "v0", "u.go"), "package v0\ntype UserCreated struct{}\n")
+	v0Gen := NewGenerator(&Config{InputDir: v0Root})
+	err := v0Gen.Discover()
+	if err == nil || !strings.Contains(err.Error(), "version must be >= 1") {
+		t.Fatalf("Discover() on v0 err = %v, want version must be >= 1", err)
+	}
+}
+
+func TestGenerator_RejectsDuplicateEventVersions(t *testing.T) {
+	t.Run("v01 and v1", func(t *testing.T) {
+		root := t.TempDir()
+		for _, dir := range []string{"v01", "v1"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+				t.Fatalf("mkdir %s: %v", dir, err)
+			}
+			writeTestFile(t, filepath.Join(root, dir, "u.go"), "package "+dir+"\ntype Created struct{}\n")
+		}
+		gen := NewGenerator(&Config{
+			InputDir:    root,
+			OutputDir:   t.TempDir(),
+			OutputFile:  "event_mapping.gen.go",
+			PackageName: "generated",
+			ModulePath:  "example.com/events",
+		})
+		err := gen.Discover()
+		if err == nil || !strings.Contains(err.Error(), "duplicate event Created v1") {
+			t.Fatalf("Discover() err = %v, want duplicate event Created v1", err)
+		}
+	})
+
+	t.Run("different subtrees same version", func(t *testing.T) {
+		root := t.TempDir()
+		for _, dir := range []string{"a/v1", "b/v1"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+				t.Fatalf("mkdir %s: %v", dir, err)
+			}
+			writeTestFile(t, filepath.Join(root, dir, "u.go"), "package v1\ntype Created struct{}\n")
+		}
+		gen := NewGenerator(&Config{
+			InputDir:    root,
+			OutputDir:   t.TempDir(),
+			OutputFile:  "event_mapping.gen.go",
+			PackageName: "generated",
+			ModulePath:  "example.com/events",
+		})
+		err := gen.Discover()
+		if err == nil || !strings.Contains(err.Error(), "duplicate event Created v1") {
+			t.Fatalf("Discover() err = %v, want duplicate event Created v1", err)
+		}
+	})
+
+	t.Run("Generate validates duplicate events", func(t *testing.T) {
+		gen := NewGenerator(&Config{
+			OutputDir:   t.TempDir(),
+			OutputFile:  "event_mapping.gen.go",
+			PackageName: "generated",
+		})
+		gen.events = []EventInfo{
+			{Name: "Created", PackageName: "v1", ImportPath: "example.com/a/v1", Version: 1},
+			{Name: "Created", PackageName: "v1", ImportPath: "example.com/b/v1", Version: 1},
+		}
+		err := gen.Generate()
+		if err == nil || !strings.Contains(err.Error(), "duplicate event Created v1") {
+			t.Fatalf("Generate() err = %v, want duplicate event Created v1", err)
+		}
+	})
+}
+
+func TestGenerator_SkipsGenericStructs(t *testing.T) {
+	root := t.TempDir()
+	outDir := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "events.go"), `package events
+
+type Envelope[T any] struct {
+	Data T
+}
+
+type UserCreated struct {
+	ID string
+}
+`)
+	gen := NewGenerator(&Config{
+		InputDir:    root,
+		OutputDir:   outDir,
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+		ModulePath:  "example.com/events",
+	})
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover() failed: %v", err)
+	}
+	if len(gen.events) != 1 || gen.events[0].Name != "UserCreated" {
+		t.Fatalf("discovered events = %+v, want only UserCreated", gen.events)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate() failed: %v", err)
+	}
+	code, err := os.ReadFile(filepath.Join(outDir, "event_mapping.gen.go"))
+	if err != nil {
+		t.Fatalf("read generated file: %v", err)
+	}
+	if strings.Contains(string(code), "Envelope") {
+		t.Errorf("generated code should omit generic struct Envelope:\n%s", string(code))
+	}
+	if !strings.Contains(string(code), "UserCreated") {
+		t.Errorf("generated code missing UserCreated:\n%s", string(code))
+	}
+
+	onlyGeneric := t.TempDir()
+	writeTestFile(t, filepath.Join(onlyGeneric, "envelope.go"), "package events\ntype Envelope[T any] struct{ Data T }\n")
+	genOnly := NewGenerator(&Config{
+		InputDir:    onlyGeneric,
+		OutputDir:   t.TempDir(),
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+		ModulePath:  "example.com/events",
+	})
+	if err := genOnly.Discover(); err != nil {
+		t.Fatalf("Discover() failed: %v", err)
+	}
+	if err := genOnly.Generate(); err == nil || !strings.Contains(err.Error(), "no events discovered") {
+		t.Fatalf("Generate() err = %v, want no events discovered", err)
 	}
 }
 
