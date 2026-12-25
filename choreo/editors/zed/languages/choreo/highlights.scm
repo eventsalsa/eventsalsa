@@ -18,6 +18,7 @@
   "on"
   "policy"
   "scenario"
+  "step"
   "fields"
   "by"
   "from"
@@ -86,3 +87,9 @@
 (generic_type element: (identifier) @type.builtin)
 (optional_type (identifier) @type.builtin)
 (scenario_declaration name: (string) @title)
+(step_declaration command: (qualified_identifier) @function)
+(step_initiator actor: (identifier) @type)
+(step_initiator external: (identifier) @type)
+(step_outcome ["rejected" "noop"] @constant.builtin)
+(step_outcome (identifier) @type)
+(step_rule target: (qualified_identifier) @function)
