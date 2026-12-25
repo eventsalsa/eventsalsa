@@ -149,7 +149,7 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
       // trailing inside event rule
     }
     // inside policy before contract rule
-    on contract ordering.integration.order_placed.v1 {
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" {
       // inside contract rule
       dispatches CancelOrder
       // trailing inside contract rule
@@ -172,7 +172,7 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 		t.Parallel()
 		src := `context ordering {
   on Ev { // rule header comment
-    publishes ordering.v1 // publish trailing comment
+    publishes ordering.v1 via "Ev Outbound ACL" // publish trailing comment
   } // after rule
   policy P { // policy header comment
     on Ev { // policy event rule comment
@@ -185,7 +185,7 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
 		want := `context ordering {
   on Ev {
     // rule header comment
-    publishes ordering.v1
+    publishes ordering.v1 via "Ev Outbound ACL"
     // publish trailing comment
   }
 
@@ -283,7 +283,7 @@ func TestFormatSource_NestedCommentsAndStrictIdempotency(t *testing.T) {
     // trigger first
     triggers EscalatePolicy
     // publish second
-    publishes ordering.integration.order_placed.v1
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
     // projects third
     projects summary
     // trailing inside reaction
@@ -392,7 +392,7 @@ context blocks_with_comments {
   policy P {
     // first dispatch comment
     dispatches CmdA
-    on contract ordering.v1 {
+    on contract ordering.v1 via "Ordering Inbound ACL" {
       // inside contract rule
       dispatches CmdB
     }
@@ -412,7 +412,7 @@ context blocks_with_comments {
   policy P {
     // first dispatch comment
     dispatches CmdA, CmdC
-    on contract ordering.v1 {
+    on contract ordering.v1 via "Ordering Inbound ACL" {
       // inside contract rule
       dispatches CmdB
     }
@@ -489,7 +489,7 @@ context blocks_with_comments {
 
   external Stripe {
     dispatches HandleStripeWebhook via "Stripe Webhook ACL"
-    dispatches HandleAltWebhook
+    dispatches HandleAltWebhook via "Stripe Alt ACL"
   }
 
   external BatchWebhook {
@@ -508,7 +508,7 @@ context blocks_with_comments {
 		got := assertFormatIdempotent(t, "triggers.choreo", src)
 		for _, wantSub := range []string{
 			"  actor Customer {\n    dispatches PlaceOrder, CancelOrder\n  }",
-			"  external Stripe {\n    dispatches HandleStripeWebhook via \"Stripe Webhook ACL\"\n    dispatches HandleAltWebhook\n  }",
+			"  external Stripe {\n    dispatches HandleStripeWebhook via \"Stripe Webhook ACL\"\n    dispatches HandleAltWebhook via \"Stripe Alt ACL\"\n  }",
 			"  external BatchWebhook {\n    dispatches HandleStripeWebhook via \"Shared ACL\"\n    dispatches HandleAltWebhook via \"Shared ACL\"\n  }",
 			"\n  external BankGateway\n",
 		} {
@@ -547,7 +547,7 @@ func TestFormatSource_QuotesNonIdentifierContractIDs(t *testing.T) {
 
   projection p {
     on OrderPlaced {
-      publishes "o.2026"
+      publishes "o.2026" via "Order Projection ACL"
     }
   }
 
@@ -572,7 +572,7 @@ scenario "quoted-contract" {
 		for _, want := range []string{
 			`  contract "o.2026" {`,
 			`  contract ordering.integration.order_placed.v1`,
-			`      publishes "o.2026"`,
+			`      publishes "o.2026" via "Order Projection ACL"`,
 			`    publishes "o.2026" via "Order Outbound ACL"`,
 			`    on contract "o.2026" via "Order Inbound ACL" when "active" {`,
 			`    publishes "o.2026", ordering.integration.order_placed.v1`,
@@ -613,8 +613,8 @@ scenario "quoted-contract" {
 					"  event E v1\n" +
 					"  command Cmd {\n    emits E\n  }\n" +
 					"  contract " + quoted + "\n" +
-					"  on E {\n    publishes " + quoted + "\n  }\n" +
-					"  policy P {\n    on contract " + quoted + " {\n      dispatches Cmd\n    }\n  }\n" +
+					"  on E {\n    publishes " + quoted + " via \"Out ACL\"\n  }\n" +
+					"  policy P {\n    on contract " + quoted + " via \"In ACL\" {\n      dispatches Cmd\n    }\n  }\n" +
 					"}\n" +
 					"scenario \"s\" {\n  flow c.Cmd -> succeeded {\n    publishes " + quoted + "\n  }\n}\n"
 				got := assertFormatIdempotent(t, tc.name+".choreo", src)
@@ -624,8 +624,8 @@ scenario "quoted-contract" {
 				}
 				for _, wantLine := range []string{
 					"  contract " + wantToken + "\n",
-					"    publishes " + wantToken + "\n",
-					"    on contract " + wantToken + " {\n",
+					"    publishes " + wantToken + " via \"Out ACL\"\n",
+					"    on contract " + wantToken + " via \"In ACL\" {\n",
 				} {
 					if !strings.Contains(got, wantLine) {
 						t.Fatalf("expected %q in formatted output:\n%s", wantLine, got)

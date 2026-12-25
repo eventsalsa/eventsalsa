@@ -62,7 +62,7 @@ context ordering {
     dispatches PlaceOrder
   }
   on OrderPlaced {
-    publishes ordering.integration.order_placed.v1
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
 }
 `,
@@ -73,7 +73,7 @@ context payments {
   }
   event PaymentCaptured v1
   policy CollectionPolicy {
-    on contract ordering.integration.order_placed.v1 {
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" {
       dispatches CollectPayment
     }
   }
@@ -114,7 +114,7 @@ context ordering {
   }
   on CycleEv {
     triggers LoopPolicy
-    publishes ordering.old.v1
+    publishes ordering.old.v1 via "Old Outbound ACL"
   }
   policy LoopPolicy {
     dispatches LoopCmd
@@ -123,7 +123,7 @@ context ordering {
 context payments {
   event OtherEv v1
   policy P {
-    on contract ordering.old.v1 {
+    on contract ordering.old.v1 via "Old Inbound ACL" {
       dispatches CollectPayment
     }
   }
@@ -306,7 +306,7 @@ context ordering {
     dispatches Other
   }
   external Hook {
-    dispatches Pub, Pub
+    dispatches Pub, Pub via "Hook Inbound ACL"
   }
 }
 `,
@@ -365,7 +365,7 @@ context ordering {
   }
   on OrderPlaced {
     projects order_summaries
-    publishes ordering.integration.order_placed.v1
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
 }
 `,
@@ -393,7 +393,7 @@ context ordering {
   }
   projection LeakyProj {
     on OrderPlaced {
-      publishes payments.integration.paid.v1
+      publishes payments.integration.paid.v1 via "Bad ACL"
     }
     triggers UnknownPol
   }
@@ -549,7 +549,7 @@ context expenses {
     dispatches ApproveExpense
   }
   on ExpenseApproved {
-    publishes expenses.integration.expense_approved.v1
+    publishes expenses.integration.expense_approved.v1 via "ExpenseApproved Outbound ACL"
   }
 }
 context reimbursement {
@@ -558,7 +558,7 @@ context reimbursement {
     emits PayoutScheduled
   }
   policy SchedulePayoutPolicy {
-    on contract expenses.integration.expense_approved.v1 {
+    on contract expenses.integration.expense_approved.v1 via "ExpenseApproved Inbound ACL" {
       dispatches SchedulePayout
     }
   }
@@ -579,7 +579,7 @@ context expenses {
     dispatches ApproveExpense
   }
   on ExpenseApproved {
-    publishes expenses.integration.expense_approved.v2
+    publishes expenses.integration.expense_approved.v2 via "ExpenseApproved Outbound ACL"
   }
 }
 context reimbursement {
@@ -588,7 +588,7 @@ context reimbursement {
     emits PayoutScheduled
   }
   policy SchedulePayoutPolicy {
-    on contract expenses.integration.expense_approved.v2 {
+    on contract expenses.integration.expense_approved.v2 via "ExpenseApproved Inbound ACL" {
       dispatches SchedulePayout
     }
   }
@@ -611,7 +611,7 @@ context expenses {
     dispatches ApproveExpense
   }
   on ExpenseApproved {
-    publishes expenses.integration.expense_approved.v2
+    publishes expenses.integration.expense_approved.v2 via "ExpenseApproved Outbound ACL"
   }
 }
 context reimbursement {
@@ -620,7 +620,7 @@ context reimbursement {
     emits PayoutScheduled
   }
   policy SchedulePayoutPolicy {
-    on contract expenses.integration.expense_approved.v2 {
+    on contract expenses.integration.expense_approved.v2 via "ExpenseApproved Inbound ACL" {
       dispatches SchedulePayout
     }
   }
@@ -663,7 +663,7 @@ context payments {
   policy ChargePolicy {
     on ChargeRequested {
       calls Stripe via "Stripe Charge ACL"
-      calls BankGateway
+      calls BankGateway via "BankGateway Outbound ACL"
     }
   }
 }
@@ -692,7 +692,7 @@ context payments {
   event ChargeRequested v1
   command RequestCharge {
     aggregate Payment
-    calls Stripe
+    calls Stripe via "Stripe Charge ACL"
     emits ChargeRequested
   }
   command Hook {
@@ -700,12 +700,12 @@ context payments {
     emits ChargeRequested
   }
   external Stripe {
-    dispatches Hook, Hook
+    dispatches Hook, Hook via "Stripe Hook ACL"
   }
   external UnusedGateway
   policy ChargePolicy {
     on ChargeRequested {
-      calls MissingExt
+      calls MissingExt via "MissingExt Outbound ACL"
     }
   }
 }
@@ -765,7 +765,7 @@ context accounts {
     dispatches CreateAccount
   }
   on AccountCreated {
-    publishes accounts.integration.secret_rotated.v1
+    publishes accounts.integration.secret_rotated.v1 via "SecretRotated Outbound ACL"
   }
 }
 `,
@@ -802,7 +802,7 @@ context accounts {
     emits AccountCreated, OtherEv
   }
   on AccountCreated {
-    publishes accounts.integration.v1
+    publishes accounts.integration.v1 via "Accounts Outbound ACL"
   }
 }
 `,
@@ -842,7 +842,7 @@ context accounts {
     emits AccountCreated
   }
   on AccountCreated {
-    publishes accounts.integration.account_created.v1
+    publishes accounts.integration.account_created.v1 via "AccountCreated Outbound ACL"
   }
 }
 `,
@@ -1040,7 +1040,7 @@ context loans {
     dispatches OpenLoan
   }
   external Webhook {
-    dispatches HandleWebhook
+    dispatches HandleWebhook via "Webhook Inbound ACL"
   }
   policy ClosePolicy {
     on LoanCreated {
@@ -1121,7 +1121,7 @@ context treasury {
   }
   on ExpenseSubmitted {
     projects ExpenseBoard
-    publishes treasury.integration.expense_submitted.v1
+    publishes treasury.integration.expense_submitted.v1 via "ExpenseSubmitted Outbound ACL"
   }
 }
 `,
@@ -1225,7 +1225,7 @@ context loans {
   command QuarantineCopy { emits CopyQuarantined }
 
   on LoanReturned {
-    publishes loans.integration.loan_returned.v1
+    publishes loans.integration.loan_returned.v1 via "LoanReturned Outbound ACL"
   }
 
   policy ReturnPolicy {
@@ -1235,10 +1235,10 @@ context loans {
     on LoanReturned when "damaged" {
       dispatches QuarantineCopy
     }
-    on contract loans.integration.loan_returned.v1 when "intact" {
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" when "intact" {
       dispatches RestockCopy
     }
-    on contract loans.integration.loan_returned.v1 when "damaged" {
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" when "damaged" {
       dispatches QuarantineCopy
     }
   }
@@ -1293,14 +1293,14 @@ context loans {
   command RestockCopy { emits CopyRestocked }
 
   on LoanReturned {
-    publishes loans.integration.loan_returned.v1
+    publishes loans.integration.loan_returned.v1 via "LoanReturned Outbound ACL"
   }
 
   policy ReturnPolicy {
     on LoanReturned { dispatches RestockCopy }
     on LoanReturned { dispatches RestockCopy }
-    on contract loans.integration.loan_returned.v1 { dispatches RestockCopy }
-    on contract loans.integration.loan_returned.v1 { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" { dispatches RestockCopy }
   }
 }
 `,
@@ -1331,12 +1331,12 @@ context loans {
   command RestockCopy { emits CopyRestocked }
 
   on LoanReturned {
-    publishes loans.integration.loan_returned.v1
+    publishes loans.integration.loan_returned.v1 via "LoanReturned Outbound ACL"
   }
 
   policy ReturnPolicy {
-    on contract loans.integration.loan_returned.v1 when "overdue" { dispatches RestockCopy }
-    on contract loans.integration.loan_returned.v1 when "overdue" { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" when "overdue" { dispatches RestockCopy }
+    on contract loans.integration.loan_returned.v1 via "LoanReturned Inbound ACL" when "overdue" { dispatches RestockCopy }
   }
 }
 `,
@@ -1417,13 +1417,13 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
     dispatches AStart
   }
   on Started {
-    publishes orders.integration.loop.v1
+    publishes orders.integration.loop.v1 via "Loop Outbound ACL"
   }
   on Repeated {
-    publishes orders.integration.loop.v1
+    publishes orders.integration.loop.v1 via "Loop Outbound ACL"
   }
   policy LoopPolicy {
-    on contract orders.integration.loop.v1 {
+    on contract orders.integration.loop.v1 via "Loop Inbound ACL" {
       dispatches ZLoop
     }
   }
@@ -1456,10 +1456,10 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
     emits Pinged
   }
   on Pinged {
-    publishes alpha.integration.ping.v1
+    publishes alpha.integration.ping.v1 via "Ping Outbound ACL"
   }
   policy OnPong {
-    on contract beta.integration.pong.v1 {
+    on contract beta.integration.pong.v1 via "Pong Inbound ACL" {
       dispatches EmitPing
     }
   }
@@ -1472,10 +1472,10 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
     emits Ponged
   }
   on Ponged {
-    publishes beta.integration.pong.v1
+    publishes beta.integration.pong.v1 via "Pong Outbound ACL"
   }
   policy OnPing {
-    on contract alpha.integration.ping.v1 {
+    on contract alpha.integration.ping.v1 via "Ping Inbound ACL" {
       dispatches EmitPong
     }
   }
@@ -1490,7 +1490,7 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
     triggers GammaLoop
   }
   policy GammaLoop {
-    on contract alpha.integration.ping.v1 {
+    on contract alpha.integration.ping.v1 via "Ping Inbound ACL" {
       dispatches Reply
     }
   }

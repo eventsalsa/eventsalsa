@@ -30,11 +30,11 @@ type compiler struct {
 	synthesized bool
 }
 
-func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *CallRule) {
-	aclName := cr.ViaACL
-	if aclName == "" {
-		aclName = cr.External.Name + " Outbound ACL"
+func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *CallRule) error {
+	if strings.TrimSpace(cr.ViaACL) == "" {
+		return fmt.Errorf("choreo spec: call to external %q from policy %s.%s requires explicit via ACL name", cr.External.Name, bc, polName)
 	}
+	aclName := cr.ViaACL
 	outID := c.nextStepID()
 	c.raw = append(c.raw,
 		choreo.RawNode{
@@ -63,6 +63,7 @@ func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *Cal
 			Synthesized: c.synthesized,
 		},
 	)
+	return nil
 }
 
 type cmdExternalSource struct {
@@ -528,12 +529,11 @@ func (c *compiler) resolveEntryInitiation(
 		return commandInitiation{}, err
 	}
 	if extName != "" && init.parentID == "" {
+		if strings.TrimSpace(extACL) == "" {
+			return commandInitiation{}, fmt.Errorf("choreo spec: external %q dispatching %s.%s requires explicit via ACL name", extName, bc, cmd.Name)
+		}
 		init.singleExternal = extName
 		extNodeID := c.nextStepID()
-		inACL := extACL
-		if inACL == "" {
-			inACL = extName + " Inbound ACL"
-		}
 		inID := c.nextStepID()
 		c.raw = append(c.raw,
 			choreo.RawNode{
@@ -554,7 +554,7 @@ func (c *compiler) resolveEntryInitiation(
 				BC:           bc,
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryInboundACL,
-				Name:         inACL,
+				Name:         extACL,
 				External:     extName,
 				Mapping:      fmt.Sprintf("%s -> %s.%s", extName, bc, cmd.Name),
 				Outcome:      choreo.OutcomeSucceeded,
@@ -1003,7 +1003,9 @@ func (c *compiler) expandPolicyNode(
 		Synthesized: c.synthesized,
 	})
 	for i := range calls {
-		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
+		if err := c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i]); err != nil {
+			return err
+		}
 	}
 	for _, disp := range dispatches {
 		if err := c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, false, targets); err != nil {
@@ -1137,10 +1139,10 @@ func (c *compiler) expandPublish(
 	targets map[string]bool,
 ) error {
 	ct := c.idx.contracts[pub.Contract.ID]
-	aclName := pub.ViaACL
-	if aclName == "" {
-		aclName = evName + " Outbound ACL"
+	if strings.TrimSpace(pub.ViaACL) == "" {
+		return fmt.Errorf("choreo spec: publish of contract %q from event %s.%s requires explicit via ACL name", pub.Contract.ID, bc, evName)
 	}
+	aclName := pub.ViaACL
 	display := defaultContractDisplayName(pub.Contract.ID)
 	if ct != nil && ct.DisplayName != "" {
 		display = ct.DisplayName
@@ -1184,10 +1186,10 @@ func (c *compiler) expandPublish(
 	}
 	for si := range subs {
 		sub := &subs[si]
-		inACL := sub.rule.ViaACL
-		if inACL == "" {
-			inACL = stripVersionSuffix(display) + " Inbound ACL"
+		if strings.TrimSpace(sub.rule.ViaACL) == "" {
+			return fmt.Errorf("choreo spec: subscription to contract %q in policy %s.%s requires explicit via ACL name", pub.Contract.ID, sub.bc, sub.policy.Name)
 		}
+		inACL := sub.rule.ViaACL
 		inID := c.nextStepID()
 		c.raw = append(c.raw, choreo.RawNode{
 			ID:           inID,
@@ -1208,19 +1210,6 @@ func (c *compiler) expandPublish(
 		}
 	}
 	return nil
-}
-
-func stripVersionSuffix(display string) string {
-	idx := strings.LastIndexByte(display, ' ')
-	if idx <= 0 || idx+2 >= len(display) || display[idx+1] != 'v' {
-		return display
-	}
-	for i := idx + 2; i < len(display); i++ {
-		if display[i] < '0' || display[i] > '9' {
-			return display
-		}
-	}
-	return display[:idx]
 }
 
 func sortedContextNames(ws *Workspace) []string {

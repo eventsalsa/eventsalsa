@@ -213,7 +213,7 @@ func TestServer_LintFmtAndGrammar(t *testing.T) {
 	unformatted := `context ordering{contract ordering.integration.order_placed.v1
 event OrderPlaced v1
 command PlaceOrder{rejects "empty";emits OrderPlaced}
-on OrderPlaced{publishes ordering.integration.order_placed.v1}
+on OrderPlaced{publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"}
 }
 `
 	warningSpec := `context ordering {

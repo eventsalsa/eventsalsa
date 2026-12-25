@@ -238,7 +238,7 @@ func TestVerify_DualCommand_ContractRuleDispatchesPublicCommand(t *testing.T) {
     dispatches PlaceOrder
   }
   on OrderPlaced {
-    publishes ordering.integration.order_placed.v1
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
 }
 
@@ -251,7 +251,7 @@ context payments {
     dispatches CollectPayment
   }
   policy CollectionPolicy {
-    on contract ordering.integration.order_placed.v1 {
+    on contract ordering.integration.order_placed.v1 via "OrderPlaced Inbound ACL" {
       dispatches CollectPayment
     }
   }
@@ -440,13 +440,13 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
     dispatches CancelOrder via "Stripe Cancel ACL"
   }
   external BareWebhook {
-    dispatches CancelOrder
+    dispatches CancelOrder via "BareWebhook Inbound ACL"
   }
   external BankGateway
   policy ExpiryPolicy {
     on OrderExpired {
       dispatches CancelOrder
-      calls BankGateway
+      calls BankGateway via "BankGateway Outbound ACL"
     }
   }
 }
@@ -471,19 +471,19 @@ scenario "from-policy" {
 		if err != nil {
 			t.Fatalf("CompileSnapshot: %v", err)
 		}
-		var sawStripeACL, sawDefaultACL bool
+		var sawStripeACL, sawWebhookACL bool
 		for _, n := range compiled.Nodes {
 			if n.Kind == choreo.KindBoundary && n.BoundaryRole == choreo.BoundaryInboundACL {
 				if n.Name == "Stripe Cancel ACL" {
 					sawStripeACL = true
 				}
 				if n.Name == "BareWebhook Inbound ACL" {
-					sawDefaultACL = true
+					sawWebhookACL = true
 				}
 			}
 		}
-		if !sawStripeACL || !sawDefaultACL {
-			t.Fatalf("expected custom and default inbound ACL labels (stripe=%t default=%t)", sawStripeACL, sawDefaultACL)
+		if !sawStripeACL || !sawWebhookACL {
+			t.Fatalf("expected explicit inbound ACL labels (stripe=%t webhook=%t)", sawStripeACL, sawWebhookACL)
 		}
 		rep, err := spec.Verify(triWS, compiled, spec.VerifyConfig{})
 		if err != nil {

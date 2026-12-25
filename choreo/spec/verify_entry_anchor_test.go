@@ -114,11 +114,11 @@ func TestVerify_CommandUnderContractOrBareInboundACLRoot(t *testing.T) {
   external Stripe { dispatches PlaceOrder via "Stripe Order ACL" }
 
   on OrderPlaced {
-    publishes orders.integration.placed.v1
+    publishes orders.integration.placed.v1 via "OrderPlaced Outbound ACL"
   }
 
   policy PlacedPolicy {
-    on contract orders.integration.placed.v1 {
+    on contract orders.integration.placed.v1 via "OrderPlaced Inbound ACL" {
       dispatches FollowUp
     }
   }

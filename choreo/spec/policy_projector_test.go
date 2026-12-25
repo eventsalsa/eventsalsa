@@ -191,7 +191,7 @@ func TestCompileSnapshot_DeduplicatesRedundantReactionProjection(t *testing.T) {
   }
   on ExpenseSubmitted {
     projects ExpenseBoard
-    publishes treasury.integration.expense_submitted.v1
+    publishes treasury.integration.expense_submitted.v1 via "ExpenseSubmitted Outbound ACL"
   }
 }
 
@@ -222,7 +222,7 @@ scenario "submit" {
 
 	// Also verify deduplication when a scenario targets the published contract (selectReactions active)
 	// and when the reaction only declares projects.
-	srcOnlyProj := strings.Replace(src, "    publishes treasury.integration.expense_submitted.v1\n", "", 1)
+	srcOnlyProj := strings.Replace(src, "    publishes treasury.integration.expense_submitted.v1 via \"ExpenseSubmitted Outbound ACL\"\n", "", 1)
 	f2, diags2 := spec.ParseFile("treasury2.choreo", []byte(srcOnlyProj))
 	if len(diags2) > 0 {
 		t.Fatalf("unexpected parse diags2: %+v", diags2)
