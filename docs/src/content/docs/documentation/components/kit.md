@@ -456,7 +456,7 @@ Committed [`spec_conformance_test.go`](https://github.com/eventsalsa/eventsalsa/
 
 ```go
 ws, parseDiags, err := spec.LoadPath("specs")
-// ... assert len(parseDiags) == 0 and len(lint.Analyze(ws, lint.Config{})) == 0
+// ... assert len(parseDiags) == 0, err == nil, and len(lintDiags) == 0 from lint.Analyze(ws, lint.Config{})
 live, err := choreo.ReadSnapshotFile(filepath.Join("artifacts", "choreography-trace.json"))
 report, err := spec.Verify(ws, live, spec.VerifyConfig{})
 if !report.OK {

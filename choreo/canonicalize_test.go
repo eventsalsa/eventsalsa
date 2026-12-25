@@ -2,6 +2,7 @@ package choreo_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"eventsalsa.dev/choreo"
@@ -891,31 +892,39 @@ func TestCanonicalize_DuplicateAndAnonymousIDs(t *testing.T) {
 		}
 	})
 
-	t.Run("skips literal anon-N IDs when synthesizing anonymous IDs", func(t *testing.T) {
+	t.Run("rejects blank RawNode ID with index and identity context", func(t *testing.T) {
 		t.Parallel()
 
-		raw := []choreo.RawNode{
-			{ID: "", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "AnonFirst", Outcome: choreo.OutcomeSucceeded},
-			{ID: "anon-1", TraceID: "t2", BC: "ordering", Kind: choreo.KindCommand, Name: "LiteralOne", Outcome: choreo.OutcomeSucceeded},
-			{ID: "   ", TraceID: "t3", BC: "ordering", Kind: choreo.KindCommand, Name: "AnonSecond", Outcome: choreo.OutcomeSucceeded},
-			{ID: "anon-2", TraceID: "t4", BC: "ordering", Kind: choreo.KindCommand, Name: "LiteralTwo", Outcome: choreo.OutcomeSucceeded},
+		cases := []struct {
+			name string
+			raw  []choreo.RawNode
+			want string
+		}{
+			{
+				name: "empty ID",
+				raw: []choreo.RawNode{
+					{ID: "n1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "Ok", Outcome: choreo.OutcomeSucceeded},
+					{ID: "", TraceID: "t1", BC: "payments", Kind: choreo.KindEvent, Name: "MissingID", Outcome: choreo.OutcomeSucceeded},
+				},
+				want: "index 1 (payments/event/MissingID)",
+			},
+			{
+				name: "whitespace ID",
+				raw: []choreo.RawNode{
+					{ID: "   \t ", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "BlankID", Outcome: choreo.OutcomeSucceeded},
+				},
+				want: "index 0 (ordering/command/BlankID)",
+			},
 		}
 
-		snap, err := choreo.Canonicalize(raw)
-		if err != nil {
-			t.Fatalf("Canonicalize: %v", err)
-		}
-		if len(snap.Nodes) != 4 {
-			t.Fatalf("got %d nodes, want 4: %+v", len(snap.Nodes), snap.Nodes)
-		}
-		gotNames := make(map[string]bool, len(snap.Nodes))
-		for _, n := range snap.Nodes {
-			gotNames[n.Name] = true
-		}
-		for _, want := range []string{"AnonFirst", "LiteralOne", "AnonSecond", "LiteralTwo"} {
-			if !gotNames[want] {
-				t.Fatalf("missing node %q in snapshot %+v", want, snap.Nodes)
-			}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, err := choreo.Canonicalize(tc.raw)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Canonicalize error = %v, want substring %q", err, tc.want)
+				}
+			})
 		}
 	})
 }
@@ -1020,6 +1029,73 @@ func TestCanonicalize_UnmarshalableMetadata(t *testing.T) {
 		}}
 		if _, err := choreo.Canonicalize(raw, choreo.WithScrubKeys("custom")); err != nil {
 			t.Fatalf("expected scrubbed/volatile unmarshalable metadata to be skipped, got %v", err)
+		}
+	})
+}
+
+func TestCanonicalize_FlowKeyFollowsAnchorChainOnly(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ignores sibling root flowKey", func(t *testing.T) {
+		t.Parallel()
+		raw := []choreo.RawNode{
+			{ID: "ext-root", TraceID: "t1", FlowKey: "sibling-root-flow", BC: "payments", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			{ID: "cmd-root", TraceID: "t1", FlowKey: "", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Flows) != 1 || snap.Flows[0].Name != "PlaceOrder" || snap.Flows[0].FlowKey != "" {
+			t.Fatalf("Flows = %+v, want PlaceOrder with empty flowKey", snap.Flows)
+		}
+	})
+
+	t.Run("ignores sibling branch flowKey under same root", func(t *testing.T) {
+		t.Parallel()
+		raw := []choreo.RawNode{
+			{ID: "root", TraceID: "t1", FlowKey: "", BC: "payments", Kind: choreo.KindExternal, Name: "Gateway", Outcome: choreo.OutcomeSucceeded},
+			{ID: "sib", ParentID: "root", TraceID: "t1", FlowKey: "sibling-branch-flow", BC: "payments", Kind: choreo.KindEvent, Name: "WebhookLogged", Outcome: choreo.OutcomeSucceeded},
+			{ID: "cmd", ParentID: "root", TraceID: "t1", FlowKey: "", BC: "orders", Kind: choreo.KindCommand, Name: "ConfirmPayment", Outcome: choreo.OutcomeSucceeded},
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Flows) != 1 || snap.Flows[0].Name != "ConfirmPayment" || snap.Flows[0].FlowKey != "" {
+			t.Fatalf("Flows = %+v, want ConfirmPayment with empty flowKey", snap.Flows)
+		}
+	})
+
+	t.Run("picks nearest non-empty flowKey on anchor chain", func(t *testing.T) {
+		t.Parallel()
+		raw := []choreo.RawNode{
+			{ID: "root", TraceID: "t1", FlowKey: "root-flow", BC: "payments", Kind: choreo.KindExternal, Name: "Gateway", Outcome: choreo.OutcomeSucceeded},
+			{ID: "acl", ParentID: "root", TraceID: "t1", FlowKey: "acl-flow", BC: "orders", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "InboundACL", External: "Gateway", Outcome: choreo.OutcomeSucceeded},
+			{ID: "cmd", ParentID: "acl", TraceID: "t1", FlowKey: "", BC: "orders", Kind: choreo.KindCommand, Name: "ConfirmPayment", Outcome: choreo.OutcomeSucceeded},
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Flows) != 1 || snap.Flows[0].Name != "ConfirmPayment" || snap.Flows[0].FlowKey != "acl-flow" {
+			t.Fatalf("Flows = %+v, want ConfirmPayment with flowKey %q", snap.Flows, "acl-flow")
+		}
+	})
+
+	t.Run("inherits root flowKey when intermediate boundary and anchor are empty", func(t *testing.T) {
+		t.Parallel()
+		raw := []choreo.RawNode{
+			{ID: "root", TraceID: "t1", FlowKey: "root-flow", BC: "payments", Kind: choreo.KindExternal, Name: "Gateway", Outcome: choreo.OutcomeSucceeded},
+			{ID: "acl", ParentID: "root", TraceID: "t1", FlowKey: "", BC: "orders", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "InboundACL", External: "Gateway", Outcome: choreo.OutcomeSucceeded},
+			{ID: "cmd", ParentID: "acl", TraceID: "t1", FlowKey: "", BC: "orders", Kind: choreo.KindCommand, Name: "ConfirmPayment", Outcome: choreo.OutcomeSucceeded},
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Flows) != 1 || snap.Flows[0].Name != "ConfirmPayment" || snap.Flows[0].FlowKey != "root-flow" {
+			t.Fatalf("Flows = %+v, want ConfirmPayment with flowKey %q", snap.Flows, "root-flow")
 		}
 	})
 }

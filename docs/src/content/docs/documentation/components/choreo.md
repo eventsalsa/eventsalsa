@@ -62,7 +62,7 @@ Reading line diffs across five packages rarely tells a reviewer whether a PR acc
 
 </div>
 
-The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps, actor assignments, and contract boundaries—and `diff.RenderMarkdown(d)` produces an instant summary for pull request comments:
+The diff viewer opens in **Touched Only** mode by default so reviewers focus immediately on added (`+`, glowing green border), removed (`-`, dashed red border), or modified (`~`, yellow border) steps, actor assignments, and contract boundaries—and `diff.RenderMarkdown(d)` returns `(string, error)` to produce an instant summary for pull request comments (rejecting `nil` diffs or unknown diff statuses):
 
 ```markdown
 ## Choreography Diff Summary

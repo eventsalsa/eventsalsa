@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -100,4 +101,153 @@ func TestGroupDiagnosticsByFile_FilelessAndReadErrors(t *testing.T) {
 	if note.Method != "window/showMessage" || note.Params.Type != MessageTypeError || !strings.Contains(note.Params.Message, "workspace-level error") {
 		t.Fatalf("unexpected showMessage notification: %+v", note)
 	}
+}
+
+func TestLSP_HandlersStrictInitAndNotifications(t *testing.T) {
+	t.Parallel()
+
+	t.Run("initialize rejects invalid non-empty rootUri", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		srv := NewServer(strings.NewReader(""), &out)
+		params, err := json.Marshal(InitializeParams{RootURI: "http://example.com/not-file"})
+		if err != nil {
+			t.Fatalf("marshal params: %v", err)
+		}
+		res, respErr := srv.handleInitialize(params)
+		if res != nil || respErr == nil || respErr.Code != -32602 {
+			t.Fatalf("handleInitialize = (%v, %+v), want (nil, -32602)", res, respErr)
+		}
+	})
+
+	t.Run("initialize falls back to rootPath when rootUri is empty", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		var out bytes.Buffer
+		srv := NewServer(strings.NewReader(""), &out)
+		params, err := json.Marshal(InitializeParams{RootPath: tmp})
+		if err != nil {
+			t.Fatalf("marshal params: %v", err)
+		}
+		res, respErr := srv.handleInitialize(params)
+		if res == nil || respErr != nil {
+			t.Fatalf("handleInitialize = (%v, %+v), want success", res, respErr)
+		}
+		if srv.rootDir != normalizeLSPPath(tmp) {
+			t.Fatalf("rootDir = %q, want %q", srv.rootDir, normalizeLSPPath(tmp))
+		}
+	})
+
+	t.Run("document notifications emit showMessage error on malformed JSON or invalid URI", func(t *testing.T) {
+		t.Parallel()
+		methods := []string{
+			"textDocument/didOpen",
+			"textDocument/didChange",
+			"textDocument/didSave",
+			"textDocument/didClose",
+		}
+		for _, method := range methods {
+			t.Run(method+"/malformed_json", func(t *testing.T) {
+				t.Parallel()
+				var out bytes.Buffer
+				srv := NewServer(strings.NewReader(""), &out)
+				if err := srv.handleNotification(method, json.RawMessage("{invalid")); err != nil {
+					t.Fatalf("handleNotification(%s): %v", method, err)
+				}
+				assertShowMessageError(t, out.String(), "invalid")
+			})
+			t.Run(method+"/empty_uri", func(t *testing.T) {
+				t.Parallel()
+				var out bytes.Buffer
+				srv := NewServer(strings.NewReader(""), &out)
+				if err := srv.handleNotification(method, json.RawMessage(`{"textDocument":{"uri":""}}`)); err != nil {
+					t.Fatalf("handleNotification(%s): %v", method, err)
+				}
+				assertShowMessageError(t, out.String(), "URI")
+			})
+			t.Run(method+"/invalid_uri", func(t *testing.T) {
+				t.Parallel()
+				var out bytes.Buffer
+				srv := NewServer(strings.NewReader(""), &out)
+				if err := srv.handleNotification(method, json.RawMessage(`{"textDocument":{"uri":"http://bad/doc.choreo"}}`)); err != nil {
+					t.Fatalf("handleNotification(%s): %v", method, err)
+				}
+				assertShowMessageError(t, out.String(), "URI")
+			})
+		}
+	})
+
+	t.Run("didChange with valid URI and empty contentChanges is silent no-op", func(t *testing.T) {
+		t.Parallel()
+		tmp := t.TempDir()
+		uri := URIForPath(filepath.Join(tmp, "doc.choreo"))
+		params, err := json.Marshal(DidChangeTextDocumentParams{
+			TextDocument:   VersionedTextDocumentIdentifier{URI: uri, Version: 1},
+			ContentChanges: nil,
+		})
+		if err != nil {
+			t.Fatalf("marshal params: %v", err)
+		}
+		var out bytes.Buffer
+		srv := NewServer(strings.NewReader(""), &out)
+		if err := srv.handleNotification("textDocument/didChange", params); err != nil {
+			t.Fatalf("handleNotification(didChange): %v", err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("expected silent no-op, got output %q", out.String())
+		}
+	})
+}
+
+func assertShowMessageError(t *testing.T, raw, wantSub string) {
+	t.Helper()
+	idx := strings.Index(raw, "\r\n\r\n")
+	if idx < 0 {
+		t.Fatalf("expected window/showMessage notification, got %q", raw)
+	}
+	var note struct {
+		Method string            `json:"method"`
+		Params ShowMessageParams `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(raw[idx+4:]), &note); err != nil {
+		t.Fatalf("unmarshal notification %q: %v", raw, err)
+	}
+	if note.Method != "window/showMessage" || note.Params.Type != MessageTypeError || !strings.Contains(note.Params.Message, wantSub) {
+		t.Fatalf("unexpected notification: %+v (want substring %q)", note, wantSub)
+	}
+}
+
+func TestReadMessage_RejectsMalformedHeaders(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "missing colon", input: "Content-Length 2\r\n\r\n{}", want: "missing colon"},
+		{name: "empty header name", input: ": 2\r\n\r\n{}", want: "empty header name"},
+		{name: "whitespace header name", input: "   \t: 2\r\n\r\n{}", want: "empty header name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ReadMessage(bufio.NewReader(strings.NewReader(tc.input))); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ReadMessage error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("accepts valid message", func(t *testing.T) {
+		t.Parallel()
+		const payload = `{"jsonrpc":"2.0"}`
+		var wire bytes.Buffer
+		if err := WriteMessage(&wire, []byte(payload)); err != nil {
+			t.Fatalf("WriteMessage: %v", err)
+		}
+		got, err := ReadMessage(bufio.NewReader(&wire))
+		if err != nil || string(got) != payload {
+			t.Fatalf("ReadMessage = (%q, %v), want (%q, nil)", got, err, payload)
+		}
+	})
 }

@@ -534,7 +534,7 @@ scenario "place" {
 		{name: "int_1", version: 1, wantOK: true},
 		{name: "int64_1", version: int64(1), wantOK: true},
 		{name: "float_exact_1", version: float64(1.0), wantOK: true},
-		{name: "string_1", version: "1", wantOK: true},
+		{name: "string_1_rejected", version: "1", wantOK: false, wantDetail: "invalid eventVersion"},
 		{name: "float_fractional_1_5", version: float64(1.5), wantOK: false, wantDetail: "invalid eventVersion"},
 		{name: "float_fractional_neg_1_5", version: float64(-1.5), wantOK: false, wantDetail: "invalid eventVersion"},
 		{name: "float_nan", version: math.NaN(), wantOK: false, wantDetail: "invalid eventVersion"},

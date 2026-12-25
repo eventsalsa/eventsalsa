@@ -19,7 +19,11 @@ import (
 )
 
 func loadSnapshotAndAggregates(path, specPath string) (*choreo.Snapshot, *viewer.AggregateLookup, error) {
-	if spec.IsSpecPath(path) {
+	isSpec, specErr := spec.IsSpecPath(path)
+	if specErr != nil {
+		return nil, nil, specErr
+	}
+	if isSpec {
 		ws, err := loadAndValidateSpec(path, nil)
 		if err != nil {
 			return nil, nil, err
@@ -46,7 +50,11 @@ func loadSnapshotAndAggregates(path, specPath string) (*choreo.Snapshot, *viewer
 }
 
 func loadSnapshotOrSpec(path string) (*choreo.Snapshot, error) {
-	if spec.IsSpecPath(path) {
+	isSpec, specErr := spec.IsSpecPath(path)
+	if specErr != nil {
+		return nil, specErr
+	}
+	if isSpec {
 		ws, err := loadAndValidateSpec(path, nil)
 		if err != nil {
 			return nil, err
@@ -63,7 +71,11 @@ func loadAndValidateSpec(target string, base *spec.Workspace) (*spec.Workspace, 
 	}
 	all := make([]spec.Diagnostic, 0, len(parseDiags))
 	all = append(all, parseDiags...)
-	all = append(all, lint.Analyze(ws, lint.Config{BaseWorkspace: base})...)
+	lintDiags, err := lint.Analyze(ws, lint.Config{BaseWorkspace: base})
+	if err != nil {
+		return nil, err
+	}
+	all = append(all, lintDiags...)
 	for i := range all {
 		if all[i].Severity == spec.SeverityError {
 			return nil, fmt.Errorf("spec validation failed: %s", all[i].String())
@@ -186,7 +198,11 @@ func runLint(args []string, stdout io.Writer) error {
 	}
 	all := make([]spec.Diagnostic, 0, len(parseDiags))
 	all = append(all, parseDiags...)
-	all = append(all, lint.Analyze(ws, lint.Config{BaseWorkspace: baseWS})...)
+	lintDiags, err := lint.Analyze(ws, lint.Config{BaseWorkspace: baseWS})
+	if err != nil {
+		return err
+	}
+	all = append(all, lintDiags...)
 
 	if *jsonOut {
 		enc := json.NewEncoder(stdout)

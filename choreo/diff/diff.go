@@ -143,7 +143,10 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 	summary.AddedEdges = addedEdges
 	summary.RemovedEdges = removedEdges
 
-	diffFlows, touched := diffFlowsList(base.Flows, head.Flows, diffNodes)
+	diffFlows, touched, err := diffFlowsList(base.Flows, head.Flows, diffNodes)
+	if err != nil {
+		return nil, err
+	}
 	summary.TouchedFlows = touched
 
 	genAt := head.GeneratedAt
@@ -656,10 +659,13 @@ func diffEdgesMap(
 func diffFlowsList(
 	baseFlows, headFlows []choreo.Flow,
 	diffNodes []DiffNode,
-) (flows []DiffFlow, touched int) {
+) (flows []DiffFlow, touched int, err error) {
 	baseByKey := indexFlowsByIdentity(baseFlows)
 	headByKey := indexFlowsByIdentity(headFlows)
-	flowStats := collectFlowStatusCounts(baseFlows, headFlows, diffNodes)
+	flowStats, err := collectFlowStatusCounts(baseFlows, headFlows, diffNodes)
+	if err != nil {
+		return nil, 0, err
+	}
 	allKeys := collectSortedFlowKeys(baseByKey, headByKey)
 
 	out := make([]DiffFlow, 0, len(allKeys))
@@ -670,7 +676,7 @@ func diffFlowsList(
 		}
 		out = append(out, df)
 	}
-	return out, touched
+	return out, touched, nil
 }
 
 func indexFlowsByIdentity(flows []choreo.Flow) map[string]choreo.Flow {
@@ -681,28 +687,50 @@ func indexFlowsByIdentity(flows []choreo.Flow) map[string]choreo.Flow {
 	return out
 }
 
+func indexFlowTraces(side string, flows []choreo.Flow) (map[string]string, error) {
+	out := make(map[string]string, len(flows))
+	for i := range flows {
+		tid := strings.TrimSpace(flows[i].TraceID)
+		if tid == "" {
+			return nil, fmt.Errorf("choreo/diff: %s flow[%d] (%s/%s) has empty traceId", side, i, flows[i].BC, flows[i].Name)
+		}
+		if _, dup := out[tid]; dup {
+			return nil, fmt.Errorf("choreo/diff: duplicate %s flow traceId %q", side, tid)
+		}
+		out[tid] = flowIdentity(&flows[i])
+	}
+	return out, nil
+}
+
 func collectFlowStatusCounts(
 	baseFlows, headFlows []choreo.Flow,
 	diffNodes []DiffNode,
-) map[string][4]int {
-	baseTraceToKey := make(map[string]string, len(baseFlows))
-	for i := range baseFlows {
-		baseTraceToKey[baseFlows[i].TraceID] = flowIdentity(&baseFlows[i])
+) (map[string][4]int, error) {
+	baseTraceToKey, err := indexFlowTraces("base", baseFlows)
+	if err != nil {
+		return nil, err
 	}
-	headTraceToKey := make(map[string]string, len(headFlows))
-	for i := range headFlows {
-		headTraceToKey[headFlows[i].TraceID] = flowIdentity(&headFlows[i])
+	headTraceToKey, err := indexFlowTraces("head", headFlows)
+	if err != nil {
+		return nil, err
 	}
 
 	stats := make(map[string][4]int) // [added, removed, changed, unchanged]
 	for i := range diffNodes {
 		n := &diffNodes[i]
-		key := headTraceToKey[n.TraceID]
+		tid := strings.TrimSpace(n.TraceID)
+		var key string
+		var ok bool
 		if n.Status == StatusRemoved {
-			key = baseTraceToKey[n.TraceID]
-		}
-		if key == "" {
-			continue
+			key, ok = baseTraceToKey[tid]
+			if !ok {
+				return nil, fmt.Errorf("choreo/diff: removed node %q references unknown base flow traceId %q", n.ID, n.TraceID)
+			}
+		} else {
+			key, ok = headTraceToKey[tid]
+			if !ok {
+				return nil, fmt.Errorf("choreo/diff: node %q (status=%q) references unknown head flow traceId %q", n.ID, n.Status, n.TraceID)
+			}
 		}
 		st := stats[key]
 		switch n.Status {
@@ -714,10 +742,12 @@ func collectFlowStatusCounts(
 			st[2]++
 		case StatusUnchanged:
 			st[3]++
+		default:
+			return nil, fmt.Errorf("choreo/diff: node %q has unknown diff status %q", n.ID, n.Status)
 		}
 		stats[key] = st
 	}
-	return stats
+	return stats, nil
 }
 
 func collectSortedFlowKeys(a, b map[string]choreo.Flow) []string {

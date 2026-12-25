@@ -272,8 +272,18 @@ func runDiff(args []string, stdout io.Writer) error {
 	}
 
 	compareOpts := []diff.CompareOption{diff.WithRefs(*baseRef, *headRef)}
-	if strings.TrimSpace(*basePath) != "" && spec.IsSpecPath(*basePath) != spec.IsSpecPath(*headPath) {
-		compareOpts = append(compareOpts, diff.WithStructural())
+	if strings.TrimSpace(*basePath) != "" {
+		baseIsSpec, specErr := spec.IsSpecPath(*basePath)
+		if specErr != nil {
+			return specErr
+		}
+		headIsSpec, specErr := spec.IsSpecPath(*headPath)
+		if specErr != nil {
+			return specErr
+		}
+		if baseIsSpec != headIsSpec {
+			compareOpts = append(compareOpts, diff.WithStructural())
+		}
 	}
 	d, err := diff.Compare(baseSnap, headSnap, compareOpts...)
 	if err != nil {
@@ -311,9 +321,13 @@ func writeDiffOutputs(d *diff.ChoreographyDiff, jsonOut, htmlOut, mdOut, theme s
 		if mkErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkErr != nil {
 			return fmt.Errorf("create markdown output dir: %w", mkErr)
 		}
+		md, mdErr := diff.RenderMarkdown(d)
+		if mdErr != nil {
+			return mdErr
+		}
 		// #nosec G304,G703 -- caller-supplied markdown artifact path
 		//nolint:gosec // G304,G703: caller-supplied markdown artifact path
-		if writeErr := os.WriteFile(clean, []byte(diff.RenderMarkdown(d)), 0o600); writeErr != nil {
+		if writeErr := os.WriteFile(clean, []byte(md), 0o600); writeErr != nil {
 			return fmt.Errorf("write markdown diff %s: %w", clean, writeErr)
 		}
 	}

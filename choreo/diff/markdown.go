@@ -1,15 +1,16 @@
 package diff
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
 // RenderMarkdown formats d as a GitHub Pull Request comment summarizing touched workflows,
 // added/removed/changed contracts and mappings, and a compact Mermaid graph preview.
-func RenderMarkdown(d *ChoreographyDiff) string {
+func RenderMarkdown(d *ChoreographyDiff) (string, error) {
 	if d == nil {
-		return ""
+		return "", errors.New("choreo/diff: diff cannot be nil")
 	}
 	var sb strings.Builder
 	sb.WriteString("## Choreography Diff Summary\n\n")
@@ -40,20 +41,29 @@ func RenderMarkdown(d *ChoreographyDiff) string {
 		len(d.Flows),
 	)
 
-	writeTouchedFlowsSection(&sb, d)
-	writeContractChangesSection(&sb, d)
-	writeMermaidPreview(&sb, d)
+	if err := writeTouchedFlowsSection(&sb, d); err != nil {
+		return "", err
+	}
+	if err := writeContractChangesSection(&sb, d); err != nil {
+		return "", err
+	}
+	if err := writeMermaidPreview(&sb, d); err != nil {
+		return "", err
+	}
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func writeTouchedFlowsSection(sb *strings.Builder, d *ChoreographyDiff) {
+func writeTouchedFlowsSection(sb *strings.Builder, d *ChoreographyDiff) error {
 	sb.WriteString("### Touched Flows\n\n")
 	sb.WriteString("| Flow | Context | Status | Outcome | + / - / ~ |\n")
 	sb.WriteString("| :--- | :--- | :--- | :--- | :--- |\n")
 	written := 0
 	for i := range d.Flows {
 		f := &d.Flows[i]
+		if !isValidDiffStatus(f.Status) {
+			return fmt.Errorf("choreo/diff: flow[%d] (%s) has unknown diff status %q", i, f.Name, f.Status)
+		}
 		if f.Status == StatusUnchanged {
 			continue
 		}
@@ -78,6 +88,7 @@ func writeTouchedFlowsSection(sb *strings.Builder, d *ChoreographyDiff) {
 		sb.WriteString("| *(none)* | - | unchanged | - | +0 / -0 / ~0 |\n")
 	}
 	sb.WriteByte('\n')
+	return nil
 }
 
 type contractBulletEntry struct {
@@ -86,13 +97,16 @@ type contractBulletEntry struct {
 	count int
 }
 
-func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) {
+func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) error {
 	var entries []*contractBulletEntry
 	byKey := make(map[string]*contractBulletEntry)
 
 	for i := range d.Nodes {
 		n := &d.Nodes[i]
-		line, ok := formatContractChangeBullet(n)
+		line, ok, err := formatContractChangeBullet(n)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			continue
 		}
@@ -111,7 +125,7 @@ func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) {
 		}
 	}
 	if len(entries) == 0 {
-		return
+		return nil
 	}
 	sb.WriteString("### Contract & Node Changes\n\n")
 	for _, e := range entries {
@@ -125,14 +139,18 @@ func writeContractChangesSection(sb *strings.Builder, d *ChoreographyDiff) {
 		sb.WriteByte('\n')
 	}
 	sb.WriteByte('\n')
+	return nil
 }
 
-func formatContractChangeBullet(n *DiffNode) (string, bool) {
+func formatContractChangeBullet(n *DiffNode) (bullet string, ok bool, err error) {
+	if !isValidDiffStatus(n.Status) {
+		return "", false, fmt.Errorf("choreo/diff: node %q has unknown diff status %q", n.ID, n.Status)
+	}
 	if n.Status == StatusUnchanged {
-		return "", false
+		return "", false, nil
 	}
 	if !isContractNode(&n.Node) && n.Status != StatusChanged {
-		return "", false
+		return "", false, nil
 	}
 	kind := escapeMarkdownInline(string(n.Kind))
 	switch n.Status {
@@ -144,7 +162,7 @@ func formatContractChangeBullet(n *DiffNode) (string, bool) {
 			kind,
 			formatContractCode(n.Name),
 			formatContractCode(target),
-		), true
+		), true, nil
 	case StatusRemoved:
 		target := emptyFallback(n.Contract, emptyFallback(n.External, n.Mapping))
 		return fmt.Sprintf(
@@ -153,7 +171,7 @@ func formatContractChangeBullet(n *DiffNode) (string, bool) {
 			kind,
 			formatContractCode(n.Name),
 			formatContractCode(target),
-		), true
+		), true, nil
 	case StatusChanged:
 		fieldDiffs := make([]string, 0, len(n.ChangedFields))
 		for _, c := range n.ChangedFields {
@@ -170,28 +188,44 @@ func formatContractChangeBullet(n *DiffNode) (string, bool) {
 			kind,
 			formatContractCode(n.Name),
 			strings.Join(fieldDiffs, ", "),
-		), true
+		), true, nil
 	case StatusUnchanged:
-		return "", false
+		return "", false, nil
 	default:
-		return "", false
+		return "", false, fmt.Errorf("choreo/diff: node %q has unknown diff status %q", n.ID, n.Status)
 	}
 }
 
-func writeMermaidPreview(sb *strings.Builder, d *ChoreographyDiff) {
+func writeMermaidPreview(sb *strings.Builder, d *ChoreographyDiff) error {
+	for i := range d.Edges {
+		if !isValidDiffStatus(d.Edges[i].Status) {
+			return fmt.Errorf("choreo/diff: edge[%d] (%s -> %s) has unknown diff status %q", i, d.Edges[i].From, d.Edges[i].To, d.Edges[i].Status)
+		}
+	}
 	edges, nodeMap := collectTouchedMermaidEdges(d)
 	if len(edges) == 0 {
-		return
+		return nil
 	}
 
 	sb.WriteString("### Diff Graph Preview\n\n```mermaid\nflowchart LR\n")
 	alias := make(map[string]string)
 	for _, e := range edges {
-		fromID := ensureMermaidAlias(sb, alias, nodeMap, e.From)
-		toID := ensureMermaidAlias(sb, alias, nodeMap, e.To)
-		fmt.Fprintf(sb, "    %s %s %s\n", fromID, mermaidArrow(e.Status), toID)
+		fromID, err := ensureMermaidAlias(sb, alias, nodeMap, e.From)
+		if err != nil {
+			return err
+		}
+		toID, err := ensureMermaidAlias(sb, alias, nodeMap, e.To)
+		if err != nil {
+			return err
+		}
+		arrow, err := mermaidArrow(e.Status)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(sb, "    %s %s %s\n", fromID, arrow, toID)
 	}
 	sb.WriteString("```\n")
+	return nil
 }
 
 func collectTouchedMermaidEdges(d *ChoreographyDiff) (edges []DiffEdge, nodeMap map[string]DiffNode) {
@@ -221,43 +255,47 @@ func ensureMermaidAlias(
 	alias map[string]string,
 	nodeMap map[string]DiffNode,
 	id string,
-) string {
+) (string, error) {
 	if a, ok := alias[id]; ok {
-		return a
+		return a, nil
 	}
 	a := fmt.Sprintf("n%d", len(alias)+1)
 	alias[id] = a
 	if n, ok := nodeMap[id]; ok {
-		fmt.Fprintf(sb, "    %s[\"%s: %s%s\"]\n", a, sanitizeMermaid(n.BC), sanitizeMermaid(n.Name), statusTag(n.Status))
+		tag, err := statusTag(n.Status)
+		if err != nil {
+			return "", fmt.Errorf("choreo/diff: node %q: %w", n.ID, err)
+		}
+		fmt.Fprintf(sb, "    %s[\"%s: %s%s\"]\n", a, sanitizeMermaid(n.BC), sanitizeMermaid(n.Name), tag)
 	}
-	return a
+	return a, nil
 }
 
-func statusTag(st Status) string {
+func statusTag(st Status) (string, error) {
 	switch st {
 	case StatusAdded:
-		return " [+]"
+		return " [+]", nil
 	case StatusRemoved:
-		return " [-]"
+		return " [-]", nil
 	case StatusChanged:
-		return " [~]"
+		return " [~]", nil
 	case StatusUnchanged:
-		return ""
+		return "", nil
 	default:
-		return ""
+		return "", fmt.Errorf("unknown diff status %q", st)
 	}
 }
 
-func mermaidArrow(st Status) string {
+func mermaidArrow(st Status) (string, error) {
 	switch st {
 	case StatusRemoved:
-		return "-.->|removed|"
+		return "-.->|removed|", nil
 	case StatusAdded:
-		return "==>|added|"
+		return "==>|added|", nil
 	case StatusChanged, StatusUnchanged:
-		return "-->"
+		return "-->", nil
 	default:
-		return "-->"
+		return "", fmt.Errorf("choreo/diff: unknown diff status %q", st)
 	}
 }
 

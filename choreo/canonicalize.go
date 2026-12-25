@@ -150,7 +150,10 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 
 	for idx, g := range groups {
 		traceAlias := fmt.Sprintf("trace-%d", idx+1)
-		gNodes, gEdges, gFlow := materializeTraceGroup(g, traceAlias, usedIDs, outcomes, &cfg)
+		gNodes, gEdges, gFlow, matErr := materializeTraceGroup(g, traceAlias, usedIDs, outcomes, &cfg)
+		if matErr != nil {
+			return nil, matErr
+		}
 		nodes = append(nodes, gNodes...)
 		edges = append(edges, gEdges...)
 		flows = append(flows, gFlow)
@@ -181,33 +184,17 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 }
 
 func normalizeRawNodes(raw []RawNode) ([]*RawNode, error) {
-	reservedIDs := make(map[string]struct{}, len(raw))
-	for i := range raw {
-		if id := raw[i].ID; strings.TrimSpace(id) != "" {
-			reservedIDs[id] = struct{}{}
-		}
-	}
-
-	nextAnon := 1
-	mintAnonID := func() string {
-		for {
-			candidate := fmt.Sprintf("anon-%d", nextAnon)
-			nextAnon++
-			if _, exists := reservedIDs[candidate]; !exists {
-				reservedIDs[candidate] = struct{}{}
-				return candidate
-			}
-		}
-	}
-
 	byID := make(map[string]*RawNode, len(raw))
 	order := make([]string, 0, len(raw))
 
 	for i := range raw {
-		cp := cloneRawNode(&raw[i])
-		if strings.TrimSpace(cp.ID) == "" {
-			cp.ID = mintAnonID()
+		if strings.TrimSpace(raw[i].ID) == "" {
+			return nil, fmt.Errorf(
+				"choreo: raw node at index %d (%s/%s/%s) has empty ID",
+				i, raw[i].BC, raw[i].Kind, raw[i].Name,
+			)
 		}
+		cp := cloneRawNode(&raw[i])
 		if existing, ok := byID[cp.ID]; ok {
 			if err := validateDuplicateRawNodeUpdate(existing, &cp); err != nil {
 				return nil, err
@@ -632,19 +619,22 @@ func materializeTraceGroup(
 	usedIDs map[string]int,
 	outcomes map[string]Outcome,
 	cfg *compileConfig,
-) ([]Node, []Edge, Flow) {
+) ([]Node, []Edge, Flow, error) {
 	walkedRoots := make([]walkedNode, 0, len(g.roots))
 	var nodes []Node
 	var edges []Edge
 
 	for _, r := range g.roots {
-		w := walkForestNode(r, "", "", traceAlias, false, usedIDs, outcomes, cfg)
+		w, err := walkForestNode(r, "", "", traceAlias, false, usedIDs, outcomes, cfg)
+		if err != nil {
+			return nil, nil, Flow{}, err
+		}
 		walkedRoots = append(walkedRoots, w)
 		collectWalked(&w, &nodes, &edges)
 	}
 
 	flow := buildFlowSummary(walkedRoots, traceAlias, len(nodes))
-	return nodes, edges, flow
+	return nodes, edges, flow, nil
 }
 
 func walkForestNode(
@@ -656,7 +646,7 @@ func walkForestNode(
 	usedIDs map[string]int,
 	outcomes map[string]Outcome,
 	cfg *compileConfig,
-) walkedNode {
+) (walkedNode, error) {
 	raw := fn.raw
 	isEntryCmd := !hasDomainAncestor && raw.Kind == KindCommand
 
@@ -668,13 +658,16 @@ func walkForestNode(
 	}
 
 	finalID := allocateCanonicalID(raw, effectiveBase, usedIDs)
-	node := materializeNode(raw, finalID, actualParentID, traceAlias, outcomes[raw.ID], cfg)
+	node, err := materializeNode(raw, finalID, actualParentID, traceAlias, outcomes[raw.ID], cfg)
+	if err != nil {
+		return walkedNode{}, err
+	}
 
 	nextHasDomain := hasDomainAncestor || isDomainStepKind(raw.Kind)
 
 	children := make([]walkedNode, 0, len(fn.children))
 	for _, child := range fn.children {
-		children = append(children, walkForestNode(
+		walkedChild, childErr := walkForestNode(
 			child,
 			finalID,
 			finalID,
@@ -683,10 +676,14 @@ func walkForestNode(
 			usedIDs,
 			outcomes,
 			cfg,
-		))
+		)
+		if childErr != nil {
+			return walkedNode{}, childErr
+		}
+		children = append(children, walkedChild)
 	}
 
-	return walkedNode{node: node, children: children}
+	return walkedNode{node: node, children: children}, nil
 }
 
 func allocateCanonicalID(raw *RawNode, effectiveBase string, usedIDs map[string]int) string {
@@ -709,7 +706,11 @@ func materializeNode(
 	traceAlias string,
 	outcome Outcome,
 	cfg *compileConfig,
-) Node {
+) (Node, error) {
+	ts, err := resolveCanonicalTimestamp(raw.Timestamp, cfg)
+	if err != nil {
+		return Node{}, fmt.Errorf("choreo: node %q (%s/%s/%s): %w", raw.ID, raw.BC, raw.Kind, raw.Name, err)
+	}
 	return Node{
 		Metadata:     scrubMetadata(raw.Metadata, cfg.scrubKeys),
 		ID:           id,
@@ -721,7 +722,7 @@ func materializeNode(
 		BC:           raw.BC,
 		Kind:         raw.Kind,
 		Name:         raw.Name,
-		Timestamp:    resolveCanonicalTimestamp(raw.Timestamp, cfg),
+		Timestamp:    ts,
 		Contract:     raw.Contract,
 		Mapping:      raw.Mapping,
 		BoundaryRole: raw.BoundaryRole,
@@ -733,14 +734,17 @@ func materializeNode(
 		Actors:       NormalizeActors(raw.Actors...),
 		Externals:    NormalizeExternals(raw.Externals...),
 		Synthesized:  raw.Synthesized,
-	}
+	}, nil
 }
 
-func resolveCanonicalTimestamp(rawTS string, cfg *compileConfig) string {
-	if cfg.liveTimestamps && strings.TrimSpace(rawTS) != "" {
-		return rawTS
+func resolveCanonicalTimestamp(rawTS string, cfg *compileConfig) (string, error) {
+	if cfg.liveTimestamps {
+		if strings.TrimSpace(rawTS) == "" {
+			return "", errors.New("timestamp cannot be empty when WithLiveTimestamps is enabled")
+		}
+		return rawTS, nil
 	}
-	return cfg.canonicalTimestamp
+	return cfg.canonicalTimestamp, nil
 }
 
 func resolveNodeOutcomes(nodes []*RawNode) (map[string]Outcome, error) {
@@ -788,14 +792,18 @@ func collectWalked(w *walkedNode, nodes *[]Node, edges *[]Edge) {
 }
 
 func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow {
-	anchorRoot, anchor := chooseFlowAnchorRoot(roots)
-	flowKey := anchor.FlowKey
-	for i := range roots {
-		if flowKey != "" {
+	anchorPath := chooseFlowAnchorRoot(roots)
+	var anchorRoot *walkedNode
+	anchor := &Node{}
+	if len(anchorPath) > 0 {
+		anchorRoot = anchorPath[0]
+		anchor = &anchorPath[len(anchorPath)-1].node
+	}
+	flowKey := ""
+	for i := len(anchorPath) - 1; i >= 0; i-- {
+		if anchorPath[i].node.FlowKey != "" {
+			flowKey = anchorPath[i].node.FlowKey
 			break
-		}
-		if roots[i].node.FlowKey != "" {
-			flowKey = roots[i].node.FlowKey
 		}
 	}
 
@@ -848,41 +856,44 @@ func hasSynthesizedNode(w *walkedNode) bool {
 	return false
 }
 
-func chooseFlowAnchorRoot(roots []walkedNode) (anchorRoot *walkedNode, anchor *Node) {
+func chooseFlowAnchorRoot(roots []walkedNode) []*walkedNode {
 	if len(roots) == 0 {
-		return nil, &Node{}
+		return nil
 	}
 
 	type queueEntry struct {
-		root *walkedNode
-		curr *walkedNode
+		path []*walkedNode
 	}
 
 	queue := make([]queueEntry, 0, len(roots))
 	for i := range roots {
 		if roots[i].node.Kind == KindCommand {
-			return &roots[i], &roots[i].node
+			return []*walkedNode{&roots[i]}
 		}
 		if roots[i].node.Kind == KindBoundary || roots[i].node.Kind == KindExternal {
-			queue = append(queue, queueEntry{root: &roots[i], curr: &roots[i]})
+			queue = append(queue, queueEntry{path: []*walkedNode{&roots[i]}})
 		}
 	}
 
 	for len(queue) > 0 {
 		item := queue[0]
 		queue = queue[1:]
-		for i := range item.curr.children {
-			child := &item.curr.children[i]
-			if child.node.Kind == KindCommand {
-				return item.root, &child.node
-			}
-			if child.node.Kind == KindBoundary || child.node.Kind == KindExternal {
-				queue = append(queue, queueEntry{root: item.root, curr: child})
+		curr := item.path[len(item.path)-1]
+		for i := range curr.children {
+			child := &curr.children[i]
+			if child.node.Kind == KindCommand || child.node.Kind == KindBoundary || child.node.Kind == KindExternal {
+				next := make([]*walkedNode, len(item.path)+1)
+				copy(next, item.path)
+				next[len(item.path)] = child
+				if child.node.Kind == KindCommand {
+					return next
+				}
+				queue = append(queue, queueEntry{path: next})
 			}
 		}
 	}
 
-	return &roots[0], &roots[0].node
+	return []*walkedNode{&roots[0]}
 }
 
 func findPreDomainRejection(root *walkedNode) *Node {

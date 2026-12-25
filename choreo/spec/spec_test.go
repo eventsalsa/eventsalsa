@@ -81,15 +81,18 @@ scenario "happy-order" {
 	if mkErr := os.MkdirAll(colocated, 0o750); mkErr != nil {
 		t.Fatalf("mkdir: %v", mkErr)
 	}
-	if spec.IsSpecPath(dir) {
-		t.Fatalf("IsSpecPath should be false before writing .choreo files")
+	if isSpec, err := spec.IsSpecPath(dir); err != nil || isSpec {
+		t.Fatalf("IsSpecPath should be (false, nil) before writing .choreo files, got (%t, %v)", isSpec, err)
 	}
 	specPath := filepath.Join(colocated, "ordering.choreo")
 	if wErr := os.WriteFile(specPath, formatted, 0o600); wErr != nil {
 		t.Fatalf("write spec: %v", wErr)
 	}
-	if !spec.IsSpecPath(dir) || !spec.IsSpecPath(specPath) {
-		t.Fatal("IsSpecPath should detect both directory and file")
+	if dirOK, dirErr := spec.IsSpecPath(dir); dirErr != nil || !dirOK {
+		t.Fatalf("IsSpecPath(%q) = (%t, %v), want (true, nil)", dir, dirOK, dirErr)
+	}
+	if fileOK, fileErr := spec.IsSpecPath(specPath); fileErr != nil || !fileOK {
+		t.Fatalf("IsSpecPath(%q) = (%t, %v), want (true, nil)", specPath, fileOK, fileErr)
 	}
 
 	ws, diags, loadErr := spec.LoadPath(dir)
@@ -490,17 +493,22 @@ func TestLoader_RejectsEmptyPaths(t *testing.T) {
 	}
 	t.Chdir(dir)
 
-	if !spec.IsSpecPath(".") {
-		t.Fatal("IsSpecPath(\".\") = false, want true when current directory contains a .choreo file")
+	if ok, isErr := spec.IsSpecPath("."); isErr != nil || !ok {
+		t.Fatalf("IsSpecPath(\".\") = (%t, %v), want (true, nil) when current directory contains a .choreo file", ok, isErr)
 	}
 	paths, rootDir, err := spec.DiscoverFiles(".")
 	if err != nil || len(paths) != 1 || rootDir != "." {
 		t.Fatalf("DiscoverFiles(\".\") = (%v, %q, %v), want 1 file rooted at \".\"", paths, rootDir, err)
 	}
 
+	missing := filepath.Join(dir, "does-not-exist")
+	if ok, isErr := spec.IsSpecPath(missing); isErr != nil || ok {
+		t.Fatalf("IsSpecPath(%q) = (%t, %v), want (false, nil)", missing, ok, isErr)
+	}
+
 	for _, target := range []string{"", " ", "\t\n"} {
-		if spec.IsSpecPath(target) {
-			t.Fatalf("IsSpecPath(%q) = true, want false", target)
+		if ok, isErr := spec.IsSpecPath(target); isErr != nil || ok {
+			t.Fatalf("IsSpecPath(%q) = (%t, %v), want (false, nil)", target, ok, isErr)
 		}
 		gotPaths, gotRoot, discErr := spec.DiscoverFiles(target)
 		if discErr == nil || !strings.Contains(discErr.Error(), "empty target path") || len(gotPaths) != 0 || gotRoot != "" {
@@ -1386,5 +1394,42 @@ func TestParseFile_RejectsRemovedTriggerAndPublicSyntax(t *testing.T) {
 				t.Fatalf("unexpected diagnostic for %s: %+v (want %q)", tc.name, diags[0], tc.wantSub)
 			}
 		})
+	}
+}
+
+func TestIsSpecPathAndLoadOverlay_PropagatesWalkErrors(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks are bypassed as root")
+	}
+
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0o750); err != nil {
+		t.Fatalf("mkdir locked: %v", err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatalf("chmod locked: %v", err)
+	}
+	t.Cleanup(func() {
+		if chErr := os.Chmod(locked, 0o750); chErr != nil {
+			t.Errorf("restore permissions on %s: %v", locked, chErr)
+		}
+	})
+
+	if ok, err := spec.IsSpecPath(root); err == nil || ok {
+		t.Fatalf("IsSpecPath(%q) = (%t, %v), want (false, walk error)", root, ok, err)
+	}
+	if _, _, err := spec.LoadOverlay(root, nil); err == nil {
+		t.Fatalf("LoadOverlay(%q) error = nil, want walk error", root)
+	}
+
+	missing := filepath.Join(root, "does-not-exist")
+	if ok, err := spec.IsSpecPath(missing); err != nil || ok {
+		t.Fatalf("IsSpecPath(%q) = (%t, %v), want (false, nil)", missing, ok, err)
+	}
+	ws, diags, err := spec.LoadOverlay(missing, nil)
+	if err != nil || ws == nil || len(diags) != 0 {
+		t.Fatalf("LoadOverlay(%q) = (%v, %v, %v), want empty workspace with nil error", missing, ws, diags, err)
 	}
 }

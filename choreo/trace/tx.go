@@ -69,8 +69,9 @@ func (b *txTraceBuffer) recordStep(bc string, state choreo.TraceState, step *cho
 		stepCopy.Metadata = maps.Clone(step.Metadata)
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.settled {
+		b.mu.Unlock()
+		b.rec.RecordError(fmt.Errorf("choreo/trace: recordStep(%s/%s) called on settled transaction buffer", bc, step.Name))
 		return
 	}
 	b.ops = append(b.ops, txTraceOp{
@@ -80,6 +81,7 @@ func (b *txTraceBuffer) recordStep(bc string, state choreo.TraceState, step *cho
 			step:  stepCopy,
 		},
 	})
+	b.mu.Unlock()
 }
 
 func (b *txTraceBuffer) bindTraceState(key string, state choreo.TraceState) {
@@ -87,8 +89,9 @@ func (b *txTraceBuffer) bindTraceState(key string, state choreo.TraceState) {
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.settled {
+		b.mu.Unlock()
+		b.rec.RecordError(fmt.Errorf("choreo/trace: bindTraceState(%q) called on settled transaction buffer", key))
 		return
 	}
 	b.bindings[key] = state
@@ -98,6 +101,7 @@ func (b *txTraceBuffer) bindTraceState(key string, state choreo.TraceState) {
 			state: state,
 		},
 	})
+	b.mu.Unlock()
 }
 
 func (b *txTraceBuffer) bindTraceStateIfAbsent(key string, state choreo.TraceState) {
@@ -105,15 +109,18 @@ func (b *txTraceBuffer) bindTraceStateIfAbsent(key string, state choreo.TraceSta
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.settled {
+		b.mu.Unlock()
+		b.rec.RecordError(fmt.Errorf("choreo/trace: bindTraceStateIfAbsent(%q) called on settled transaction buffer", key))
 		return
 	}
 	if _, exists := b.bindings[key]; exists {
+		b.mu.Unlock()
 		return
 	}
 	if b.parent != nil {
 		if _, exists := b.parent.lookupTraceState(key); exists {
+			b.mu.Unlock()
 			return
 		}
 	}
@@ -125,6 +132,7 @@ func (b *txTraceBuffer) bindTraceStateIfAbsent(key string, state choreo.TraceSta
 			bindIfAbsent: true,
 		},
 	})
+	b.mu.Unlock()
 }
 
 func (b *txTraceBuffer) lookupTraceState(key string) (choreo.TraceState, bool) {
@@ -141,8 +149,9 @@ func (b *txTraceBuffer) lookupTraceState(key string) (choreo.TraceState, bool) {
 
 func (b *txTraceBuffer) flushToParent(parent *txTraceBuffer, ops []txTraceOp) {
 	parent.mu.Lock()
-	defer parent.mu.Unlock()
 	if parent.settled {
+		parent.mu.Unlock()
+		b.rec.RecordError(fmt.Errorf("choreo/trace: flushToParent called on settled parent transaction buffer with %d op(s)", len(ops)))
 		return
 	}
 	for _, op := range ops {
@@ -154,6 +163,7 @@ func (b *txTraceBuffer) flushToParent(parent *txTraceBuffer, ops []txTraceOp) {
 		}
 		parent.ops = append(parent.ops, op)
 	}
+	parent.mu.Unlock()
 }
 
 func (b *txTraceBuffer) hasBinding(key string) bool {
@@ -174,6 +184,7 @@ func (b *txTraceBuffer) flush() {
 	b.mu.Lock()
 	if b.settled {
 		b.mu.Unlock()
+		b.rec.RecordError(fmt.Errorf("choreo/trace: flush called on settled transaction buffer"))
 		return
 	}
 	b.settled = true

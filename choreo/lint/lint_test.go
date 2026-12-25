@@ -21,6 +21,15 @@ func parseWorkspace(t *testing.T, files map[string]string) *spec.Workspace {
 	return spec.MergeFiles("", parsed...)
 }
 
+func mustAnalyze(t *testing.T, ws *spec.Workspace, cfg lint.Config) []spec.Diagnostic {
+	t.Helper()
+	diags, err := lint.Analyze(ws, cfg)
+	if err != nil {
+		t.Fatalf("lint.Analyze: %v", err)
+	}
+	return diags
+}
+
 func hasCode(diags []spec.Diagnostic, code string) bool {
 	for i := range diags {
 		if diags[i].Code == code {
@@ -80,7 +89,7 @@ context payments {
 }
 `,
 	})
-	diags := lint.Analyze(ws, lint.Config{})
+	diags := mustAnalyze(t, ws, lint.Config{})
 	if len(diags) != 0 {
 		t.Fatalf("expected clean lint, got %+v", diags)
 	}
@@ -133,7 +142,7 @@ context payments {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		for _, want := range []string{
 			"CHOREO002",
 			"CHOREO004",
@@ -160,7 +169,7 @@ context a {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		if !hasCode(diags, "CHOREO003") {
 			t.Fatalf("expected CHOREO003, got %+v", diags)
 		}
@@ -192,7 +201,7 @@ context ordering {
 }
 `,
 		})
-		diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+		diags := mustAnalyze(t, head, lint.Config{BaseWorkspace: base})
 		if !hasCode(diags, "CHOREO006") {
 			t.Fatalf("expected CHOREO006 on frozen field/contract mutation, got %+v", diags)
 		}
@@ -246,7 +255,7 @@ context payments {
 }
 `,
 		})
-		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
+		if diags := mustAnalyze(t, clean, lint.Config{}); len(diags) != 0 {
 			t.Fatalf("expected clean merged/scoped actor workspace, got %+v", diags)
 		}
 
@@ -263,7 +272,7 @@ context ordering {
 }
 `,
 		})
-		hDiags := lint.Analyze(hygiene, lint.Config{})
+		hDiags := mustAnalyze(t, hygiene, lint.Config{})
 		for _, want := range []string{"unreachable", "dispatches no commands", "never used"} {
 			var found bool
 			for _, d := range hDiags {
@@ -316,7 +325,7 @@ scenario "wrong-actor" {
 }
 `,
 		})
-		diags := lint.Analyze(bad, lint.Config{})
+		diags := mustAnalyze(t, bad, lint.Config{})
 		var dupActor, dupExt, missingCmd, unknownActor, wrongActor bool
 		for _, d := range diags {
 			switch {
@@ -358,7 +367,7 @@ context ordering {
 }
 `,
 		})
-		mixedDiags := lint.Analyze(mixed, lint.Config{})
+		mixedDiags := mustAnalyze(t, mixed, lint.Config{})
 		if !hasCode(mixedDiags, "CHOREO104") {
 			t.Fatalf("expected CHOREO104 warning on mixed on block, got %+v", mixedDiags)
 		}
@@ -401,7 +410,7 @@ context ordering {
 }
 `,
 		})
-		badDiags := lint.Analyze(badSeparation, lint.Config{})
+		badDiags := mustAnalyze(t, badSeparation, lint.Config{})
 		for _, code := range []string{"CHOREO002", "CHOREO003", "CHOREO004"} {
 			if !hasCode(badDiags, code) {
 				t.Fatalf("expected %s in projection/policy lint diagnostics, got %+v", code, badDiags)
@@ -426,7 +435,7 @@ context ordering {
 }
 `,
 		})
-		cycleDiags := lint.Analyze(cyclic, lint.Config{})
+		cycleDiags := mustAnalyze(t, cyclic, lint.Config{})
 		if !hasCode(cycleDiags, "CHOREO007") {
 			t.Fatalf("expected CHOREO007 cycle through policy, got %+v", cycleDiags)
 		}
@@ -461,7 +470,7 @@ context ordering {
 }
 `,
 		})
-		if multiDiags := lint.Analyze(nonCyclicMultiRule, lint.Config{}); len(multiDiags) > 0 {
+		if multiDiags := mustAnalyze(t, nonCyclicMultiRule, lint.Config{}); len(multiDiags) > 0 {
 			t.Fatalf("multi-rule acyclic policy must not warn or cycle, got %+v", multiDiags)
 		}
 	})
@@ -496,7 +505,7 @@ context ordering {
 }
 `,
 		})
-		if diags := lint.Analyze(clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
+		if diags := mustAnalyze(t, clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
 			t.Fatalf("expected 0 diagnostics for identical collection/optional frozen spec, got %+v", diags)
 		}
 
@@ -508,7 +517,7 @@ context ordering {
 			head := parseWorkspace(t, map[string]string{
 				"head.choreo": "context ordering {\n  event OrderPlaced v1 frozen {\n    fields {\n" + headFields + "\n    }\n  }\n}\n",
 			})
-			diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+			diags := mustAnalyze(t, head, lint.Config{BaseWorkspace: base})
 			if !hasCode(diags, "CHOREO006") {
 				t.Fatalf("%s: expected CHOREO006, got %+v", name, diags)
 			}
@@ -583,7 +592,7 @@ context reimbursement {
 }
 `,
 		})
-		if diags := lint.Analyze(headCutover, lint.Config{BaseWorkspace: baseLive}); len(diags) != 0 {
+		if diags := mustAnalyze(t, headCutover, lint.Config{BaseWorkspace: baseLive}); len(diags) != 0 {
 			t.Fatalf("expected 0 diagnostics when cutting over to v2 with deprecated v1 tombstone, got %+v", diags)
 		}
 
@@ -615,10 +624,10 @@ context reimbursement {
 }
 `,
 		})
-		if diags := lint.Analyze(headRemovedAfterDeprecation, lint.Config{BaseWorkspace: headCutover}); len(diags) != 0 {
+		if diags := mustAnalyze(t, headRemovedAfterDeprecation, lint.Config{BaseWorkspace: headCutover}); len(diags) != 0 {
 			t.Fatalf("expected 0 diagnostics when removing previously deprecated contract, got %+v", diags)
 		}
-		if diags := lint.Analyze(headRemovedAfterDeprecation, lint.Config{BaseWorkspace: baseLive}); !hasCode(diags, "CHOREO006") {
+		if diags := mustAnalyze(t, headRemovedAfterDeprecation, lint.Config{BaseWorkspace: baseLive}); !hasCode(diags, "CHOREO006") {
 			t.Fatalf("expected CHOREO006 when removing non-deprecated baseline contract, got %+v", diags)
 		}
 	})
@@ -662,7 +671,7 @@ scenario "card-flow" {
 }
 `,
 		})
-		if diags := lint.Analyze(clean, lint.Config{}); len(diags) != 0 {
+		if diags := mustAnalyze(t, clean, lint.Config{}); len(diags) != 0 {
 			t.Fatalf("expected 0 diagnostics for clean external system flows, got %+v", diags)
 		}
 
@@ -697,7 +706,7 @@ scenario "bad-sc" {
 }
 `,
 		})
-		diags := lint.Analyze(bad, lint.Config{})
+		diags := mustAnalyze(t, bad, lint.Config{})
 		for _, want := range []string{"CHOREO002", "CHOREO003", "CHOREO004", "CHOREO102"} {
 			if !hasCode(diags, want) {
 				t.Fatalf("expected diagnostic code %s for invalid external usages, got %+v", want, diags)
@@ -750,7 +759,7 @@ context accounts {
 }
 `,
 		})
-		if diags := lint.Analyze(clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
+		if diags := mustAnalyze(t, clean, lint.Config{BaseWorkspace: clean}); len(diags) != 0 {
 			t.Fatalf("expected 0 diagnostics for valid @encrypt workspace, got %+v", diags)
 		}
 
@@ -787,7 +796,7 @@ context accounts {
 }
 `,
 		})
-		badDiags := lint.Analyze(badBy, lint.Config{})
+		badDiags := mustAnalyze(t, badBy, lint.Config{})
 		choreo003Count := 0
 		for i := range badDiags {
 			if badDiags[i].Code == "CHOREO003" {
@@ -827,7 +836,7 @@ context accounts {
 }
 `,
 		})
-		ceDiags := lint.Analyze(contractErasable, lint.Config{})
+		ceDiags := mustAnalyze(t, contractErasable, lint.Config{})
 		var choreo105Count int
 		for i := range ceDiags {
 			if ceDiags[i].Code == "CHOREO105" {
@@ -850,7 +859,7 @@ context accounts {
 			head := parseWorkspace(t, map[string]string{
 				"head.choreo": "context accounts {\n  event AccountCreated v1 frozen {\n    fields {\n" + headFields + "\n    }\n  }\n}\n",
 			})
-			diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+			diags := mustAnalyze(t, head, lint.Config{BaseWorkspace: base})
 			if !hasCode(diags, "CHOREO006") {
 				t.Fatalf("%s: expected CHOREO006, got %+v", name, diags)
 			}
@@ -992,7 +1001,7 @@ scenario "root-check" {
 }
 `,
 			})
-			diags := lint.Analyze(ws, lint.Config{})
+			diags := mustAnalyze(t, ws, lint.Config{})
 			var foundWant bool
 			for _, d := range diags {
 				if tc.forbid != "" && d.Code == tc.forbid {
@@ -1030,7 +1039,7 @@ context treasury {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var count int
 		for _, d := range diags {
 			if d.Code == "CHOREO104" {
@@ -1065,7 +1074,7 @@ context treasury {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var sawMixed, sawRedundant bool
 		for _, d := range diags {
 			if d.Code == "CHOREO104" && d.Severity == spec.SeverityWarning {
@@ -1104,7 +1113,7 @@ context treasury {
 }
 `,
 		})
-		if diags := lint.Analyze(ws, lint.Config{}); len(diags) != 0 {
+		if diags := mustAnalyze(t, ws, lint.Config{}); len(diags) != 0 {
 			t.Fatalf("expected clean lint when events differ, got %+v", diags)
 		}
 	})
@@ -1131,7 +1140,7 @@ context treasury {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var found bool
 		for _, d := range diags {
 			if d.Code == "CHOREO104" && d.Severity == spec.SeverityWarning && strings.Contains(d.Message, "redundantly projects") {
@@ -1184,7 +1193,7 @@ context loans {
 }
 `,
 		})
-		if diags := lint.Analyze(ws, lint.Config{}); len(diags) != 0 {
+		if diags := mustAnalyze(t, ws, lint.Config{}); len(diags) != 0 {
 			t.Fatalf("expected clean lint for distinct when guards, got %+v", diags)
 		}
 	})
@@ -1212,7 +1221,7 @@ context loans {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		if !hasCode(diags, "CHOREO002") {
 			t.Fatalf("expected CHOREO002 for duplicate (event, when), got %+v", diags)
 		}
@@ -1244,7 +1253,7 @@ context loans {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		count := 0
 		for _, d := range diags {
 			if d.Code == "CHOREO002" {
@@ -1280,7 +1289,7 @@ context loans {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		if !hasCode(diags, "CHOREO002") {
 			t.Fatalf("expected CHOREO002 for duplicate (contract, when), got %+v", diags)
 		}
@@ -1308,7 +1317,7 @@ func TestAnalyze_RemovedBaselineSpansCHOREO006(t *testing.T) {
 `,
 	})
 
-	diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+	diags := mustAnalyze(t, head, lint.Config{BaseWorkspace: base})
 	var sawEvent, sawContract bool
 	for _, d := range diags {
 		if d.Code != "CHOREO006" {
@@ -1370,7 +1379,7 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
 `,
 		})
 
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var found bool
 		for _, d := range diags {
 			if d.Code == "CHOREO007" && strings.Contains(d.Message, "ct:orders.integration.loop.v1") {
@@ -1440,7 +1449,7 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
 		ws := parseWorkspace(t, files)
 		var baseline []string
 		for i := range 25 {
-			diags := lint.Analyze(ws, lint.Config{})
+			diags := mustAnalyze(t, ws, lint.Config{})
 			var cycleLines []string
 			for _, d := range diags {
 				if d.Code == "CHOREO007" {
@@ -1479,7 +1488,7 @@ context orders {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		if hasCode(diags, "CHOREO106") {
 			t.Fatalf("expected no CHOREO106 when no scenarios exist, got %+v", diags)
 		}
@@ -1501,7 +1510,7 @@ scenario "partial" {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var msgs []string
 		for i := range diags {
 			if diags[i].Code == "CHOREO106" {
@@ -1535,7 +1544,7 @@ scenario "actor-only" {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var warnings []spec.Diagnostic
 		for i := range diags {
 			if diags[i].Code == "CHOREO106" {
@@ -1566,7 +1575,7 @@ scenario "covered" {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		if len(diags) != 0 {
 			t.Fatalf("expected zero diagnostics when all triggers are covered, got %+v", diags)
 		}
@@ -1594,7 +1603,7 @@ context orders {
 }
 `,
 		})
-		diags := lint.Analyze(ws, lint.Config{})
+		diags := mustAnalyze(t, ws, lint.Config{})
 		var count int
 		for i := range diags {
 			if diags[i].Code == "CHOREO106" {
@@ -1603,6 +1612,39 @@ context orders {
 		}
 		if count != 1 {
 			t.Fatalf("expected exactly 1 deduplicated CHOREO106 warning, got %d: %+v", count, diags)
+		}
+	})
+}
+
+func TestAnalyze_NilWorkspaceAndDeterministicMessageSort(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects nil workspace", func(t *testing.T) {
+		t.Parallel()
+		if diags, err := lint.Analyze(nil, lint.Config{}); err == nil || diags != nil {
+			t.Fatalf("Analyze(nil) = (%v, %v), want (nil, error)", diags, err)
+		}
+	})
+
+	t.Run("sorts diagnostics with identical location and code by message", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"same.choreo": `context orders { command PlaceOrder { } }`,
+		})
+		diags := mustAnalyze(t, ws, lint.Config{})
+		var sameLoc []spec.Diagnostic
+		for _, d := range diags {
+			if d.Code == "CHOREO102" && d.Span.File == "same.choreo" && d.Span.Start.Line == 1 {
+				sameLoc = append(sameLoc, d)
+			}
+		}
+		if len(sameLoc) < 2 {
+			t.Fatalf("expected at least 2 CHOREO102 diagnostics on line 1, got %+v", diags)
+		}
+		for i := 1; i < len(sameLoc); i++ {
+			if sameLoc[i-1].Message > sameLoc[i].Message {
+				t.Fatalf("diagnostics not sorted by message: %q > %q", sameLoc[i-1].Message, sameLoc[i].Message)
+			}
 		}
 	})
 }

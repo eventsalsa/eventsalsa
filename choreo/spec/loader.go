@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,30 +11,42 @@ import (
 )
 
 // IsSpecPath reports whether target points to a .choreo file or a directory containing at least one .choreo file.
-func IsSpecPath(target string) bool {
+// Missing paths (fs.ErrNotExist) return (false, nil); stat and walk errors are propagated.
+func IsSpecPath(target string) (bool, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
-		return false
+		return false, nil
 	}
 	clean := filepath.Clean(trimmed)
-	if clean == "." && !hasSpecFiles(".") {
-		return false
+	if clean == "." {
+		has, err := hasSpecFiles(".")
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return has, err
 	}
 	info, err := os.Stat(clean)
 	if err != nil {
-		return false
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("choreo spec: stat %s: %w", clean, err)
 	}
 	if !info.IsDir() {
-		return strings.EqualFold(filepath.Ext(clean), ".choreo")
+		return strings.EqualFold(filepath.Ext(clean), ".choreo"), nil
 	}
-	return hasSpecFiles(clean)
+	has, err := hasSpecFiles(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return has, err
 }
 
-func hasSpecFiles(dir string) bool {
+func hasSpecFiles(dir string) (bool, error) {
 	found := false
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, wErr error) error {
 		if wErr != nil {
-			return nil
+			return wErr
 		}
 		if d.IsDir() {
 			if shouldSkipDir(path, d.Name(), dir) {
@@ -47,7 +60,10 @@ func hasSpecFiles(dir string) bool {
 		}
 		return nil
 	})
-	return err == nil && found
+	if err != nil {
+		return false, fmt.Errorf("choreo spec: walk %s: %w", dir, err)
+	}
+	return found, nil
 }
 
 // DiscoverFiles returns all .choreo file paths under target (single file or recursive directory).
@@ -147,8 +163,8 @@ func LoadOverlay(rootDir string, overlays map[string][]byte, explicit ...string)
 				paths = append(paths, p)
 			}
 		}
-	} else if strings.TrimSpace(rootDir) != "" && hasSpecFiles(rootDir) {
-		discovered, _, err := DiscoverFiles(rootDir)
+	} else if strings.TrimSpace(rootDir) != "" {
+		discovered, err := discoverOverlayPaths(rootDir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -191,6 +207,24 @@ func LoadOverlay(rootDir string, overlays map[string][]byte, explicit ...string)
 
 	ws := MergeFiles(rootDir, files...)
 	return ws, allDiags, nil
+}
+
+func discoverOverlayPaths(rootDir string) ([]string, error) {
+	has, err := hasSpecFiles(rootDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !has {
+		return nil, nil
+	}
+	discovered, _, err := DiscoverFiles(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	return discovered, nil
 }
 
 func readSpecFileBounded(p string) ([]byte, error) {

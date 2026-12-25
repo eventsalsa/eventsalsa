@@ -130,7 +130,11 @@ func verifyLiveSuiteConformance(rec *choreo.Recorder) error {
 			return fmt.Errorf("spec parse error: %s", parseDiags[i].String())
 		}
 	}
-	for _, d := range lint.Analyze(ws, lint.Config{}) {
+	lintDiags, err := lint.Analyze(ws, lint.Config{})
+	if err != nil {
+		return fmt.Errorf("lint.Analyze: %w", err)
+	}
+	for _, d := range lintDiags {
 		if d.Severity == spec.SeverityError {
 			return fmt.Errorf("spec lint error: %s", d.String())
 		}
