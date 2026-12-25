@@ -412,7 +412,7 @@ func TestServer_RenderAggregatesParityWithCLI(t *testing.T) {
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("LoadPath: err=%v diags=%v", err, diags)
 	}
-	cliSnap, err := spec.CompileSnapshot(ws)
+	cliSnap, err := spec.CompilePreviewSnapshot(ws)
 	if err != nil {
 		t.Fatalf("CompileSnapshot: %v", err)
 	}

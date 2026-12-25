@@ -388,7 +388,7 @@ func (s *Server) handleRender(rawArgs json.RawMessage) (ToolCallResult, *Respons
 			IsError:           true,
 		}, nil
 	}
-	snap, err := spec.CompileSnapshot(ws)
+	snap, err := spec.CompilePreviewSnapshot(ws)
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("compile snapshot: %v", err)), nil
 	}

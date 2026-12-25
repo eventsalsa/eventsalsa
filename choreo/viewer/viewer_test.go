@@ -1201,3 +1201,84 @@ assert.ok(destroyCount >= 2);
 		t.Fatalf("inspector lifecycle JS test failed: %v\n%s", rErr, out)
 	}
 }
+
+func TestRenderSynthesized_UncoveredStylingAndInspector(t *testing.T) {
+	t.Parallel()
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{
+			ID: "cmd-declared", TraceID: "t1", FlowKey: "declared",
+			Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "CancelOrder",
+			Outcome: choreo.OutcomeRejected, Error: "cannot cancel",
+		},
+		{
+			ID: "cmd-synth", TraceID: "t2", FlowKey: "",
+			External: "Stripe", BC: "orders", Kind: choreo.KindCommand, Name: "CancelOrder",
+			Outcome: choreo.OutcomeSucceeded, Synthesized: true,
+		},
+		{
+			ID: "evt-synth", ParentID: "cmd-synth", TraceID: "t2", FlowKey: "",
+			BC: "orders", Kind: choreo.KindEvent, Name: "OrderCanceled",
+			Outcome: choreo.OutcomeSucceeded, Synthesized: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+
+	payload, err := viewer.BuildSnapshotPayload(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("BuildSnapshotPayload: %v", err)
+	}
+	var sawSynthFlow bool
+	for _, f := range payload.Snapshot.Flows {
+		if f.FlowKey == "" && f.Synthesized {
+			sawSynthFlow = true
+		}
+	}
+	if !sawSynthFlow {
+		t.Fatalf("expected synthesized flow in viewer payload, got %+v", payload.Snapshot.Flows)
+	}
+
+	rendered, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderSnapshot: %v", err)
+	}
+	html := string(rendered)
+	for _, want := range []string{
+		`"synthesized":true`,
+		`opacity="0.74"`,
+		`stroke-dasharray="6 4"`,
+		`edge[?synthesized]`,
+		`.flow-uncovered`,
+		`--uncovered-bg:`,
+		`no scenario`,
+		`No scenario covers this path yet`,
+		`list.every((x) => !!x.synthesized)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("rendered viewer HTML missing %q", want)
+		}
+	}
+
+	d, err := diff.Compare(snap, snap, diff.WithRefs("base", "head"))
+	if err != nil {
+		t.Fatalf("diff.Compare: %v", err)
+	}
+	var sawSynthDiffFlow bool
+	for _, f := range d.Flows {
+		if f.FlowKey == "" && f.Synthesized {
+			sawSynthDiffFlow = true
+		}
+	}
+	if !sawSynthDiffFlow {
+		t.Fatalf("expected DiffFlow.Synthesized=true in diff output, got %+v", d.Flows)
+	}
+	diffHTML, err := viewer.RenderDiff(d, viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderDiff: %v", err)
+	}
+	if !strings.Contains(string(diffHTML), `"synthesized":true`) {
+		t.Fatal("diff HTML missing synthesized:true")
+	}
+}

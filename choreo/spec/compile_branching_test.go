@@ -607,7 +607,7 @@ scenario "label-only" {
 	}
 }
 
-func TestCompileSnapshot_SynthesizesUncoveredInitiatorEntries(t *testing.T) {
+func TestCompilePreviewSnapshot_SynthesizesUncoveredInitiatorEntries(t *testing.T) {
 	t.Parallel()
 
 	t.Run("actor covered synthesizes external", func(t *testing.T) {
@@ -626,23 +626,48 @@ scenario "customer-cancel" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "dual_actor_covered.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+
+		strictSnap, err := spec.CompileSnapshot(ws)
 		if err != nil {
 			t.Fatalf("CompileSnapshot: %v", err)
 		}
+		for _, f := range strictSnap.Flows {
+			if f.FlowKey == "" || f.Synthesized {
+				t.Fatalf("CompileSnapshot must not synthesize uncovered flows, got %+v", strictSnap.Flows)
+			}
+		}
+
+		snap, err := spec.CompilePreviewSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
+		}
 		var sawCustomerFlow, sawSynthStripe bool
 		for _, n := range snap.Nodes {
+			if n.FlowKey == "customer-cancel" && n.Synthesized {
+				t.Fatalf("declared scenario node must not be synthesized: %+v", n)
+			}
+			if n.FlowKey == "" && !n.Synthesized {
+				t.Fatalf("uncovered node must be marked synthesized: %+v", n)
+			}
 			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" {
 				if n.FlowKey == "customer-cancel" && n.Actor == "Customer" {
 					sawCustomerFlow = true
 				}
-				if n.FlowKey == "" && n.External == "Stripe" {
+				if n.FlowKey == "" && n.External == "Stripe" && n.Synthesized {
 					sawSynthStripe = true
 				}
 			}
 		}
 		if !sawCustomerFlow || !sawSynthStripe {
 			t.Fatalf("expected declared Customer flow and synthesized Stripe flow (customer=%t stripe=%t), nodes=%+v", sawCustomerFlow, sawSynthStripe, snap.Nodes)
+		}
+		for _, f := range snap.Flows {
+			if f.FlowKey == "customer-cancel" && f.Synthesized {
+				t.Fatalf("declared flow must not be synthesized: %+v", f)
+			}
+			if f.FlowKey == "" && !f.Synthesized {
+				t.Fatalf("uncovered flow must be marked synthesized: %+v", f)
+			}
 		}
 		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
 		if err != nil {
@@ -670,20 +695,20 @@ scenario "stripe-cancel" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "dual_ext_covered.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+		snap, err := spec.CompilePreviewSnapshot(ws)
 		if err != nil {
-			t.Fatalf("CompileSnapshot: %v", err)
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
 		}
 		var sawStripeFlow, sawSynthCustomer, sawSynthAdyen bool
 		for _, n := range snap.Nodes {
 			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" {
-				if n.FlowKey == "stripe-cancel" && n.External == "Stripe" {
+				if n.FlowKey == "stripe-cancel" && n.External == "Stripe" && !n.Synthesized {
 					sawStripeFlow = true
 				}
-				if n.FlowKey == "" && n.Actor == "Customer" {
+				if n.FlowKey == "" && n.Actor == "Customer" && n.Synthesized {
 					sawSynthCustomer = true
 				}
-				if n.FlowKey == "" && n.External == "Adyen" {
+				if n.FlowKey == "" && n.External == "Adyen" && n.Synthesized {
 					sawSynthAdyen = true
 				}
 			}
@@ -709,13 +734,13 @@ scenario "agent-cancel" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "dual_actors.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+		snap, err := spec.CompilePreviewSnapshot(ws)
 		if err != nil {
-			t.Fatalf("CompileSnapshot: %v", err)
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
 		}
 		var synthActors []string
 		for _, n := range snap.Nodes {
-			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.Synthesized {
 				synthActors = append(synthActors, n.Actor)
 			}
 		}
@@ -740,13 +765,13 @@ scenario "actor-stripe" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "same_name.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+		snap, err := spec.CompilePreviewSnapshot(ws)
 		if err != nil {
-			t.Fatalf("CompileSnapshot: %v", err)
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
 		}
 		var sawSynthExternal bool
 		for _, n := range snap.Nodes {
-			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.External == "Stripe" {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.External == "Stripe" && n.Synthesized {
 				sawSynthExternal = true
 			}
 		}
@@ -769,13 +794,22 @@ scenario "customer-rejected" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "rejected_actor.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+
+		strictSnap, err := spec.CompileSnapshot(ws)
 		if err != nil {
 			t.Fatalf("CompileSnapshot: %v", err)
 		}
+		if len(strictSnap.Flows) != 1 || strictSnap.Flows[0].FlowKey != "customer-rejected" || strictSnap.Flows[0].Synthesized {
+			t.Fatalf("expected CompileSnapshot to emit only declared rejected flow, got %+v", strictSnap.Flows)
+		}
+
+		snap, err := spec.CompilePreviewSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
+		}
 		var synthActors, synthExts []string
 		for _, n := range snap.Nodes {
-			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.Synthesized {
 				if n.Actor != "" {
 					synthActors = append(synthActors, n.Actor)
 				}
@@ -803,13 +837,13 @@ scenario "unspecified-rejected" {
 }
 `
 		ws := loadWorkspaceFromSource(t, "unspecified_rejected.choreo", src)
-		snap, err := spec.CompileSnapshot(ws)
+		snap, err := spec.CompilePreviewSnapshot(ws)
 		if err != nil {
-			t.Fatalf("CompileSnapshot: %v", err)
+			t.Fatalf("CompilePreviewSnapshot: %v", err)
 		}
 		var synthActors, synthExts []string
 		for _, n := range snap.Nodes {
-			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" {
+			if n.Kind == choreo.KindCommand && n.Name == "CancelOrder" && n.FlowKey == "" && n.Synthesized {
 				if n.Actor != "" {
 					synthActors = append(synthActors, n.Actor)
 				}
@@ -822,4 +856,111 @@ scenario "unspecified-rejected" {
 			t.Fatalf("expected no synthesized actor and synthesized Stripe only, got actors=%v exts=%v", synthActors, synthExts)
 		}
 	})
+}
+
+func TestCompilePreviewSnapshot_StampsSynthesizedOnAllNodeKinds(t *testing.T) {
+	t.Parallel()
+
+	src := `
+context orders {
+  contract orders.integration.order_canceled.v1
+  projection order_summary {
+    on OrderCanceled
+  }
+  event OrderCanceled v1
+  command CancelOrder {
+    emits OrderCanceled
+  }
+  actor Customer {
+    dispatches CancelOrder
+  }
+  external Stripe {
+    dispatches CancelOrder via "Stripe Cancel ACL"
+  }
+  on OrderCanceled {
+    publishes orders.integration.order_canceled.v1 via "OrderCanceled Outbound ACL"
+  }
+}
+
+context billing {
+  event RefundIssued v1
+  command IssueRefund {
+    emits RefundIssued
+  }
+  external SendGrid {}
+  policy RefundPolicy {
+    on contract orders.integration.order_canceled.v1 via "OrderCanceled Inbound ACL" {
+      calls SendGrid via "SendGrid Email ACL"
+      dispatches IssueRefund
+    }
+  }
+}
+
+scenario "customer-rejected" {
+  flow orders.CancelOrder by Customer -> rejected
+}
+`
+	ws := loadWorkspaceFromSource(t, "all_kinds_synth.choreo", src)
+	snap, err := spec.CompilePreviewSnapshot(ws)
+	if err != nil {
+		t.Fatalf("CompilePreviewSnapshot: %v", err)
+	}
+
+	var synthTraceID string
+	var declaredTraceID string
+	for _, f := range snap.Flows {
+		switch f.FlowKey {
+		case "customer-rejected":
+			if f.Synthesized {
+				t.Fatalf("declared flow must not be synthesized: %+v", f)
+			}
+			declaredTraceID = f.TraceID
+		case "":
+			if !f.Synthesized {
+				t.Fatalf("synthesized flow must have Synthesized=true: %+v", f)
+			}
+			synthTraceID = f.TraceID
+		default:
+			t.Fatalf("unexpected flow: %+v", f)
+		}
+	}
+	if declaredTraceID == "" || synthTraceID == "" {
+		t.Fatalf("expected both declared and synthesized flows, got %+v", snap.Flows)
+	}
+
+	seenKinds := make(map[string]bool)
+	for _, n := range snap.Nodes {
+		if n.TraceID == declaredTraceID {
+			if n.Synthesized {
+				t.Fatalf("declared node must have Synthesized=false: %+v", n)
+			}
+			continue
+		}
+		if n.TraceID != synthTraceID {
+			t.Fatalf("unexpected node trace: %+v", n)
+		}
+		if !n.Synthesized {
+			t.Fatalf("synthesized flow node missing Synthesized=true: %+v", n)
+		}
+		key := string(n.Kind)
+		if n.BoundaryRole != "" {
+			key += ":" + string(n.BoundaryRole)
+		}
+		seenKinds[key] = true
+	}
+
+	for _, want := range []string{
+		"external",
+		"boundary:inbound-acl",
+		"command",
+		"event",
+		"projection",
+		"boundary:outbound-acl",
+		"boundary:integration-event",
+		"policy",
+	} {
+		if !seenKinds[want] {
+			t.Fatalf("expected synthesized node kind %q, got %v", want, seenKinds)
+		}
+	}
 }

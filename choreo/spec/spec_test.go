@@ -662,7 +662,7 @@ context ordering {
 	}
 
 	ws := spec.MergeFiles("", f)
-	snap, compErr := spec.CompileSnapshot(ws)
+	snap, compErr := spec.CompilePreviewSnapshot(ws)
 	if compErr != nil {
 		t.Fatalf("CompileSnapshot: %v", compErr)
 	}

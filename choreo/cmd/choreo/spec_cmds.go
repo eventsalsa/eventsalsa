@@ -24,7 +24,7 @@ func loadSnapshotAndAggregates(path, specPath string) (*choreo.Snapshot, *viewer
 		if err != nil {
 			return nil, nil, err
 		}
-		snap, err := spec.CompileSnapshot(ws)
+		snap, err := spec.CompilePreviewSnapshot(ws)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -51,7 +51,7 @@ func loadSnapshotOrSpec(path string) (*choreo.Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
-		return spec.CompileSnapshot(ws)
+		return spec.CompilePreviewSnapshot(ws)
 	}
 	return choreo.ReadSnapshotFile(path)
 }

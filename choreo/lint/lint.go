@@ -14,7 +14,7 @@ type Config struct {
 	BaseWorkspace *spec.Workspace
 }
 
-// Analyze inspects ws and returns sorted semantic diagnostics (CHOREO002–CHOREO105).
+// Analyze inspects ws and returns sorted semantic diagnostics (CHOREO002–CHOREO106).
 func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 	if ws == nil {
 		return nil
@@ -32,6 +32,7 @@ func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 	a.checkFrozenAndContractCompatibility()
 	a.checkCausalCycles()
 	a.checkHygiene()
+	a.checkScenarioCoverage()
 
 	diags := a.byCode
 	sort.Slice(diags, func(i, j int) bool {
@@ -1014,4 +1015,95 @@ func (a *analyzer) checkCommandHygiene(bc string, cmd *spec.CommandDecl) {
 		a.addDiag("CHOREO102", spec.SeverityWarning, cmd.NameSpan,
 			"command %q in context %q is unreachable (not dispatched by any actor, external system, or policy)", cmd.Name, bc)
 	}
+}
+
+type scenarioTriggerKind uint8
+
+const (
+	scenarioTriggerUnspecified scenarioTriggerKind = iota
+	scenarioTriggerActor
+	scenarioTriggerExternal
+)
+
+type scenarioTriggerKey struct {
+	bc   string
+	cmd  string
+	name string
+	kind scenarioTriggerKind
+}
+
+func (a *analyzer) checkScenarioCoverage() {
+	if len(a.ws.Scenarios) == 0 {
+		return
+	}
+	covered := a.collectCoveredTriggers()
+
+	bcs := make([]string, 0, len(a.ws.Contexts))
+	for bc := range a.ws.Contexts {
+		bcs = append(bcs, bc)
+	}
+	sort.Strings(bcs)
+
+	reported := make(map[scenarioTriggerKey]bool)
+	for _, bc := range bcs {
+		a.checkContextScenarioCoverage(bc, a.ws.Contexts[bc], covered, reported)
+	}
+}
+
+func (a *analyzer) collectCoveredTriggers() map[scenarioTriggerKey]bool {
+	covered := make(map[scenarioTriggerKey]bool)
+	for _, sc := range a.ws.Scenarios {
+		for _, fl := range sc.Flows {
+			if fl.Actor.Name != "" {
+				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, name: fl.Actor.Name, kind: scenarioTriggerActor}] = true
+			}
+			if fl.External.Name != "" {
+				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, name: fl.External.Name, kind: scenarioTriggerExternal}] = true
+			}
+			if fl.Actor.Name == "" && fl.External.Name == "" {
+				covered[scenarioTriggerKey{bc: fl.Context, cmd: fl.Command.Name, kind: scenarioTriggerUnspecified}] = true
+			}
+		}
+	}
+	return covered
+}
+
+func (a *analyzer) checkContextScenarioCoverage(
+	bc string,
+	mc *spec.MergedContext,
+	covered, reported map[scenarioTriggerKey]bool,
+) {
+	for _, act := range mc.Actors {
+		for i := range act.Dispatches {
+			a.reportUncoveredTrigger(bc, scenarioTriggerActor, act.Name, &act.Dispatches[i], covered, reported)
+		}
+	}
+	for _, ext := range mc.Externals {
+		for i := range ext.Dispatches {
+			a.reportUncoveredTrigger(bc, scenarioTriggerExternal, ext.Name, &ext.Dispatches[i].Command, covered, reported)
+		}
+	}
+}
+
+func (a *analyzer) reportUncoveredTrigger(
+	bc string,
+	kind scenarioTriggerKind,
+	name string,
+	cmdRef *spec.IdentRef,
+	covered, reported map[scenarioTriggerKey]bool,
+) {
+	if a.idx.cmds[bc][cmdRef.Name] == nil {
+		return
+	}
+	tk := scenarioTriggerKey{bc: bc, cmd: cmdRef.Name, name: name, kind: kind}
+	if reported[tk] || covered[tk] || covered[scenarioTriggerKey{bc: bc, cmd: cmdRef.Name, kind: scenarioTriggerUnspecified}] {
+		return
+	}
+	reported[tk] = true
+	label := "actor"
+	if kind == scenarioTriggerExternal {
+		label = "external"
+	}
+	a.addDiag("CHOREO106", spec.SeverityWarning, cmdRef.Span,
+		"%s %q -> command %s.%s has no covering scenario flow", label, name, bc, cmdRef.Name)
 }

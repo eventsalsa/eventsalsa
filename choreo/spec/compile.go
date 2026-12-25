@@ -20,12 +20,13 @@ type policyEventRuleRef struct {
 }
 
 type compiler struct {
-	ws       *Workspace
-	idx      *specIndex
-	visiting map[string]bool
-	raw      []choreo.RawNode
-	traceSeq int
-	stepSeq  int
+	ws          *Workspace
+	idx         *specIndex
+	visiting    map[string]bool
+	raw         []choreo.RawNode
+	traceSeq    int
+	stepSeq     int
+	synthesized bool
 }
 
 func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *CallRule) {
@@ -47,16 +48,18 @@ func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *Cal
 			External:     cr.External.Name,
 			Mapping:      fmt.Sprintf("%s.%s -> %s", bc, polName, cr.External.Name),
 			Outcome:      choreo.OutcomeSucceeded,
+			Synthesized:  c.synthesized,
 		},
 		choreo.RawNode{
-			ID:       c.nextStepID(),
-			ParentID: outID,
-			TraceID:  traceID,
-			FlowKey:  flowKey,
-			BC:       "",
-			Kind:     choreo.KindExternal,
-			Name:     cr.External.Name,
-			Outcome:  choreo.OutcomeSucceeded,
+			ID:          c.nextStepID(),
+			ParentID:    outID,
+			TraceID:     traceID,
+			FlowKey:     flowKey,
+			BC:          "",
+			Kind:        choreo.KindExternal,
+			Name:        cr.External.Name,
+			Outcome:     choreo.OutcomeSucceeded,
+			Synthesized: c.synthesized,
 		},
 	)
 }
@@ -279,8 +282,18 @@ func (c *compiler) synthesizeUncoveredActors(
 	return nil
 }
 
-// CompileSnapshot compiles a parsed Workspace into a canonical deterministic choreo.Snapshot.
+// CompileSnapshot compiles only declared scenarios in ws into a canonical deterministic choreo.Snapshot.
 func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
+	return compileWorkspace(ws, false, opts...)
+}
+
+// CompilePreviewSnapshot compiles all declared scenarios in ws and synthesizes uncovered declared
+// actor/external triggers, marking every node and flow emitted inside a synthesized flow with Synthesized: true.
+func CompilePreviewSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
+	return compileWorkspace(ws, true, opts...)
+}
+
+func compileWorkspace(ws *Workspace, includeUncovered bool, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
 	if ws == nil {
 		return nil, errors.New("choreo spec: workspace cannot be nil")
 	}
@@ -301,15 +314,17 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		}
 	}
 
-	bcNames := sortedContextNames(ws)
-	for _, bc := range bcNames {
-		mc := ws.Contexts[bc]
-		cmds := append([]*CommandDecl(nil), mc.Commands...)
-		sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
-		for _, cmd := range cmds {
-			key := bc + "." + cmd.Name
-			if err := c.synthesizeUncoveredEntries(bc, cmd.Name, idx.cmdActors[key], idx.cmdExternals[key], coveredEntry); err != nil {
-				return nil, err
+	if includeUncovered {
+		bcNames := sortedContextNames(ws)
+		for _, bc := range bcNames {
+			mc := ws.Contexts[bc]
+			cmds := append([]*CommandDecl(nil), mc.Commands...)
+			sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
+			for _, cmd := range cmds {
+				key := bc + "." + cmd.Name
+				if err := c.synthesizeUncoveredEntries(bc, cmd.Name, idx.cmdActors[key], idx.cmdExternals[key], coveredEntry); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -323,6 +338,10 @@ func (c *compiler) nextStepID() string {
 }
 
 func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesized bool) error {
+	prevSynthesized := c.synthesized
+	c.synthesized = synthesized
+	defer func() { c.synthesized = prevSynthesized }()
+
 	c.traceSeq++
 	traceID := fmt.Sprintf("spec-trace-%d", c.traceSeq)
 
@@ -425,13 +444,14 @@ func (c *compiler) resolveEntryInitiation(
 		inID := c.nextStepID()
 		c.raw = append(c.raw,
 			choreo.RawNode{
-				ID:      extNodeID,
-				TraceID: traceID,
-				FlowKey: flowKey,
-				BC:      "",
-				Kind:    choreo.KindExternal,
-				Name:    extName,
-				Outcome: choreo.OutcomeSucceeded,
+				ID:          extNodeID,
+				TraceID:     traceID,
+				FlowKey:     flowKey,
+				BC:          "",
+				Kind:        choreo.KindExternal,
+				Name:        extName,
+				Outcome:     choreo.OutcomeSucceeded,
+				Synthesized: c.synthesized,
 			},
 			choreo.RawNode{
 				ID:           inID,
@@ -445,6 +465,7 @@ func (c *compiler) resolveEntryInitiation(
 				External:     extName,
 				Mapping:      fmt.Sprintf("%s -> %s.%s", extName, bc, cmd.Name),
 				Outcome:      choreo.OutcomeSucceeded,
+				Synthesized:  c.synthesized,
 			},
 		)
 		init.parentID = inID
@@ -510,18 +531,19 @@ func (c *compiler) expandCommand(
 
 	cmdID := c.nextStepID()
 	c.raw = append(c.raw, choreo.RawNode{
-		ID:        cmdID,
-		ParentID:  init.parentID,
-		TraceID:   traceID,
-		FlowKey:   flowKey,
-		Actor:     init.singleActor,
-		External:  init.singleExternal,
-		BC:        bc,
-		Kind:      choreo.KindCommand,
-		Name:      cmd.Name,
-		Outcome:   outcome,
-		Actors:    init.multiActors,
-		Externals: init.multiExternals,
+		ID:          cmdID,
+		ParentID:    init.parentID,
+		TraceID:     traceID,
+		FlowKey:     flowKey,
+		Actor:       init.singleActor,
+		External:    init.singleExternal,
+		BC:          bc,
+		Kind:        choreo.KindCommand,
+		Name:        cmd.Name,
+		Outcome:     outcome,
+		Actors:      init.multiActors,
+		Externals:   init.multiExternals,
+		Synthesized: c.synthesized,
 	})
 	if noop || outcome == choreo.OutcomeRejected {
 		return nil
@@ -727,15 +749,16 @@ func (c *compiler) expandEvent(
 ) error {
 	evID := c.nextStepID()
 	c.raw = append(c.raw, choreo.RawNode{
-		ID:       evID,
-		ParentID: cmdID,
-		TraceID:  traceID,
-		FlowKey:  flowKey,
-		BC:       bc,
-		Kind:     choreo.KindEvent,
-		Name:     evName,
-		Outcome:  choreo.OutcomeSucceeded,
-		Metadata: c.eventMetadata(bc, evName),
+		ID:          evID,
+		ParentID:    cmdID,
+		TraceID:     traceID,
+		FlowKey:     flowKey,
+		BC:          bc,
+		Kind:        choreo.KindEvent,
+		Name:        evName,
+		Outcome:     choreo.OutcomeSucceeded,
+		Metadata:    c.eventMetadata(bc, evName),
+		Synthesized: c.synthesized,
 	})
 
 	emittedProjs := make(map[string]bool)
@@ -787,17 +810,18 @@ func (c *compiler) emitProjectionNode(
 		delivery = choreo.DeliveryInline
 	}
 	c.raw = append(c.raw, choreo.RawNode{
-		ID:        c.nextStepID(),
-		ParentID:  evID,
-		TraceID:   traceID,
-		FlowKey:   flowKey,
-		BC:        bc,
-		Kind:      choreo.KindProjection,
-		Name:      name,
-		ReadModel: proj.Table,
-		Operation: proj.Operation,
-		Delivery:  delivery,
-		Outcome:   choreo.OutcomeSucceeded,
+		ID:          c.nextStepID(),
+		ParentID:    evID,
+		TraceID:     traceID,
+		FlowKey:     flowKey,
+		BC:          bc,
+		Kind:        choreo.KindProjection,
+		Name:        name,
+		ReadModel:   proj.Table,
+		Operation:   proj.Operation,
+		Delivery:    delivery,
+		Outcome:     choreo.OutcomeSucceeded,
+		Synthesized: c.synthesized,
 	})
 	return nil
 }
@@ -874,15 +898,16 @@ func (c *compiler) expandPolicyNode(
 	}
 	polID := c.nextStepID()
 	c.raw = append(c.raw, choreo.RawNode{
-		ID:       polID,
-		ParentID: parentID,
-		TraceID:  traceID,
-		FlowKey:  flowKey,
-		BC:       bc,
-		Kind:     choreo.KindPolicy,
-		Name:     pol.Name,
-		Outcome:  choreo.OutcomeSucceeded,
-		Metadata: metadata,
+		ID:          polID,
+		ParentID:    parentID,
+		TraceID:     traceID,
+		FlowKey:     flowKey,
+		BC:          bc,
+		Kind:        choreo.KindPolicy,
+		Name:        pol.Name,
+		Outcome:     choreo.OutcomeSucceeded,
+		Metadata:    metadata,
+		Synthesized: c.synthesized,
 	})
 	for i := range calls {
 		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
@@ -1041,6 +1066,7 @@ func (c *compiler) expandPublish(
 		Contract:     pub.Contract.ID,
 		Mapping:      fmt.Sprintf("domain.%s -> %s", evName, pub.Contract.ID),
 		Outcome:      choreo.OutcomeSucceeded,
+		Synthesized:  c.synthesized,
 	})
 
 	ieID := c.nextStepID()
@@ -1056,6 +1082,7 @@ func (c *compiler) expandPublish(
 		Contract:     pub.Contract.ID,
 		Mapping:      "Published integration contract",
 		Outcome:      choreo.OutcomeSucceeded,
+		Synthesized:  c.synthesized,
 	})
 
 	subs, err := c.selectSubscribers(c.idx.subscribers[pub.Contract.ID], targets)
@@ -1080,6 +1107,7 @@ func (c *compiler) expandPublish(
 			Name:         inACL,
 			Contract:     pub.Contract.ID,
 			Outcome:      choreo.OutcomeSucceeded,
+			Synthesized:  c.synthesized,
 		})
 
 		if err := c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls, targets); err != nil {
