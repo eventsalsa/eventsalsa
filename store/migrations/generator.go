@@ -2,11 +2,22 @@
 package migrations
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
+)
+
+const (
+	defaultPartitionSize     = int64(10000000)
+	defaultInitialPartitions = 4
+	maxPGIdentifierBytes     = 63
+	identHashBytes           = 4
 )
 
 // PartitionStrategy defines the partitioning approach for the events table.
@@ -97,14 +108,14 @@ func DefaultConfig() Config {
 func GeneratePostgres(config *Config) error {
 	normalized := normalizeConfig(config)
 
-	// Ensure output folder exists
-	if err := os.MkdirAll(normalized.OutputFolder, 0o750); err != nil {
-		return fmt.Errorf("failed to create output folder: %w", err)
-	}
-
 	sql, err := SQL(&normalized)
 	if err != nil {
 		return err
+	}
+
+	// Ensure output folder exists
+	if err := os.MkdirAll(normalized.OutputFolder, 0o750); err != nil {
+		return fmt.Errorf("failed to create output folder: %w", err)
 	}
 
 	outputPath := filepath.Join(normalized.OutputFolder, normalized.OutputFilename)
@@ -119,13 +130,22 @@ func GeneratePostgres(config *Config) error {
 func SQL(config *Config) (string, error) {
 	normalized := normalizeConfig(config)
 
+	eventsIdent, err := parseTableIdentifier(normalized.EventsTable)
+	if err != nil {
+		return "", err
+	}
+	streamHeadsIdent, err := parseTableIdentifier(normalized.StreamHeadsTable)
+	if err != nil {
+		return "", err
+	}
+
 	switch normalized.Partitioning.Strategy {
 	case PartitionStrategyNative:
-		return generateNativePartitionedSQL(&normalized), nil
+		return generateNativePartitionedSQL(&normalized, eventsIdent, streamHeadsIdent)
 	case PartitionStrategyPartman:
-		return generatePartmanPartitionedSQL(&normalized), nil
+		return generatePartmanPartitionedSQL(&normalized, eventsIdent, streamHeadsIdent), nil
 	default:
-		return generateUnpartitionedSQL(&normalized), nil
+		return generateUnpartitionedSQL(eventsIdent, streamHeadsIdent), nil
 	}
 }
 
@@ -166,9 +186,9 @@ func normalizeConfig(config *Config) Config {
 	return normalized
 }
 
-func generateUnpartitionedSQL(config *Config) string {
-	eventsIdx := indexNameComponent(config.EventsTable)
-	streamHeadsIdx := indexNameComponent(config.StreamHeadsTable)
+func generateUnpartitionedSQL(eventsIdent, streamHeadsIdent tableIdentifier) string {
+	eventsTable := eventsIdent.qualified()
+	streamHeadsTable := streamHeadsIdent.qualified()
 
 	return fmt.Sprintf(`-- Event Sourcing Infrastructure Migration
 -- Generated: %s
@@ -194,23 +214,23 @@ CREATE TABLE IF NOT EXISTS %s (
 );
 
 -- Index for stream reads
-CREATE INDEX IF NOT EXISTS idx_%s_stream 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, stream_id, stream_version);
 
 -- Index for event type queries
-CREATE INDEX IF NOT EXISTS idx_%s_event_type 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (event_type, global_position);
 
 -- Index for distributed trace lookups
-CREATE INDEX IF NOT EXISTS idx_%s_trace 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (trace_id) WHERE trace_id IS NOT NULL;
 
 -- Index for scoped sequential reads (stream_type + global_position)
-CREATE INDEX IF NOT EXISTS idx_%s_stream_type_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, global_position);
 
 -- Index for transaction-ordered / snapshot-aware reads
-CREATE INDEX IF NOT EXISTS idx_%s_transaction_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (transaction_id, global_position);
 
 -- Stream heads table tracks the current version of each stream
@@ -226,46 +246,52 @@ CREATE TABLE IF NOT EXISTS %s (
 );
 
 -- Index for observability
-CREATE INDEX IF NOT EXISTS idx_%s_updated 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (updated_at);
 `,
 		time.Now().Format(time.RFC3339),
-		schemaStatements(config.EventsTable, config.StreamHeadsTable),
-		config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		config.StreamHeadsTable,
-		streamHeadsIdx, config.StreamHeadsTable,
+		schemaStatements(eventsIdent, streamHeadsIdent),
+		eventsTable,
+		indexName(eventsIdent, "_stream"), eventsTable,
+		indexName(eventsIdent, "_event_type"), eventsTable,
+		indexName(eventsIdent, "_trace"), eventsTable,
+		indexName(eventsIdent, "_stream_type_position"), eventsTable,
+		indexName(eventsIdent, "_transaction_position"), eventsTable,
+		streamHeadsTable,
+		indexName(streamHeadsIdent, "_updated"), streamHeadsTable,
 	)
 }
 
-func generateNativePartitionedSQL(config *Config) string {
+func generateNativePartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) (string, error) {
 	partitionSize := config.Partitioning.PartitionSize
 	if partitionSize <= 0 {
-		partitionSize = 10000000
+		partitionSize = defaultPartitionSize
 	}
 
 	initialPartitions := config.Partitioning.InitialPartitions
 	if initialPartitions <= 0 {
-		initialPartitions = 4
+		initialPartitions = defaultInitialPartitions
 	}
 
-	eventsIdx := indexNameComponent(config.EventsTable)
-	streamHeadsIdx := indexNameComponent(config.StreamHeadsTable)
+	if err := validatePartitionRange(partitionSize, initialPartitions); err != nil {
+		return "", err
+	}
+
+	eventsTable := eventsIdent.qualified()
+	streamHeadsTable := streamHeadsIdent.qualified()
+	seqName := eventsIdent.formatDerived("_global_position_seq")
+	seqLiteral := escapeSQLLiteral(seqName)
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, `-- Event Sourcing Infrastructure Migration (Native RANGE Partitioned)
 -- Generated: %s
 
 %s-- Sequence for global_position across partitions
-CREATE SEQUENCE IF NOT EXISTS %s_global_position_seq;
+CREATE SEQUENCE IF NOT EXISTS %s;
 
 -- Partitioned events table by global_position RANGE
 CREATE TABLE IF NOT EXISTS %s (
-    global_position BIGINT NOT NULL DEFAULT nextval('%s_global_position_seq'),
+    global_position BIGINT NOT NULL DEFAULT nextval('%s'),
     transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),
     stream_type TEXT NOT NULL,
     stream_id TEXT NOT NULL,
@@ -283,36 +309,36 @@ CREATE TABLE IF NOT EXISTS %s (
 ) PARTITION BY RANGE (global_position);
 `,
 		time.Now().Format(time.RFC3339),
-		schemaStatements(config.EventsTable, config.StreamHeadsTable),
-		config.EventsTable,
-		config.EventsTable,
-		config.EventsTable,
+		schemaStatements(eventsIdent, streamHeadsIdent),
+		seqName,
+		eventsTable,
+		seqLiteral,
 	)
 
 	sb.WriteString("\n-- Pre-allocated initial partitions\n")
 	for p := 0; p < initialPartitions; p++ {
 		fromPos := int64(p)*partitionSize + 1
 		toPos := int64(p+1)*partitionSize + 1
-		partitionName := fmt.Sprintf("%s_p%010d_p%010d", config.EventsTable, fromPos, toPos-1)
+		partitionName := eventsIdent.formatDerived(fmt.Sprintf("_p%010d_p%010d", fromPos, toPos-1))
 
 		fmt.Fprintf(&sb, "CREATE TABLE IF NOT EXISTS %s PARTITION OF %s\n    FOR VALUES FROM (%d) TO (%d);\n\n",
-			partitionName, config.EventsTable, fromPos, toPos)
+			partitionName, eventsTable, fromPos, toPos)
 	}
 
 	fmt.Fprintf(&sb, `-- Indexes on parent table (automatically applied to child partitions)
-CREATE INDEX IF NOT EXISTS idx_%s_stream 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, stream_id, stream_version);
 
-CREATE INDEX IF NOT EXISTS idx_%s_event_type 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (event_type, global_position);
 
-CREATE INDEX IF NOT EXISTS idx_%s_trace 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (trace_id) WHERE trace_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_%s_stream_type_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, global_position);
 
-CREATE INDEX IF NOT EXISTS idx_%s_transaction_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (transaction_id, global_position);
 
 -- Stream heads table tracks the current version of each stream
@@ -325,30 +351,30 @@ CREATE TABLE IF NOT EXISTS %s (
     PRIMARY KEY (stream_type, stream_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_%s_updated 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (updated_at);
 `,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		config.StreamHeadsTable,
-		streamHeadsIdx, config.StreamHeadsTable,
+		indexName(eventsIdent, "_stream"), eventsTable,
+		indexName(eventsIdent, "_event_type"), eventsTable,
+		indexName(eventsIdent, "_trace"), eventsTable,
+		indexName(eventsIdent, "_stream_type_position"), eventsTable,
+		indexName(eventsIdent, "_transaction_position"), eventsTable,
+		streamHeadsTable,
+		indexName(streamHeadsIdent, "_updated"), streamHeadsTable,
 	)
 
-	return sb.String()
+	return sb.String(), nil
 }
 
-func generatePartmanPartitionedSQL(config *Config) string {
+func generatePartmanPartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) string {
 	partitionSize := config.Partitioning.PartitionSize
 	if partitionSize <= 0 {
-		partitionSize = 10000000
+		partitionSize = defaultPartitionSize
 	}
 
 	premake := config.Partitioning.InitialPartitions
 	if premake <= 0 {
-		premake = 4
+		premake = defaultInitialPartitions
 	}
 
 	partmanSchema := config.Partitioning.PartmanSchema
@@ -356,15 +382,10 @@ func generatePartmanPartitionedSQL(config *Config) string {
 		partmanSchema = "partman"
 	}
 
-	parentTable := config.EventsTable
-	if !strings.Contains(parentTable, ".") {
-		parentTable = "public." + parentTable
-	}
-
-	parentTableLiteral := escapeSQLLiteral(parentTable)
-
-	eventsIdx := indexNameComponent(config.EventsTable)
-	streamHeadsIdx := indexNameComponent(config.StreamHeadsTable)
+	eventsTable := eventsIdent.qualified()
+	streamHeadsTable := streamHeadsIdent.qualified()
+	seqName := eventsIdent.formatDerived("_global_position_seq")
+	seqLiteral := escapeSQLLiteral(seqName)
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, `-- Event Sourcing Infrastructure Migration (pg_partman Managed)
@@ -375,11 +396,11 @@ CREATE SCHEMA IF NOT EXISTS %s;
 CREATE EXTENSION IF NOT EXISTS pg_partman WITH SCHEMA %s;
 
 %s-- Sequence for global_position across partitions
-CREATE SEQUENCE IF NOT EXISTS %s_global_position_seq;
+CREATE SEQUENCE IF NOT EXISTS %s;
 
 -- Partitioned events table by global_position RANGE
 CREATE TABLE IF NOT EXISTS %s (
-    global_position BIGINT NOT NULL DEFAULT nextval('%s_global_position_seq'),
+    global_position BIGINT NOT NULL DEFAULT nextval('%s'),
     transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),
     stream_type TEXT NOT NULL,
     stream_id TEXT NOT NULL,
@@ -399,27 +420,27 @@ CREATE TABLE IF NOT EXISTS %s (
 		time.Now().Format(time.RFC3339),
 		partmanSchema,
 		partmanSchema,
-		schemaStatements(config.EventsTable, config.StreamHeadsTable),
-		config.EventsTable,
-		config.EventsTable,
-		config.EventsTable,
+		schemaStatements(eventsIdent, streamHeadsIdent),
+		seqName,
+		eventsTable,
+		seqLiteral,
 	)
 
 	fmt.Fprintf(&sb, `
 -- Indexes on parent table (automatically applied to child partitions)
-CREATE INDEX IF NOT EXISTS idx_%s_stream 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, stream_id, stream_version);
 
-CREATE INDEX IF NOT EXISTS idx_%s_event_type 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (event_type, global_position);
 
-CREATE INDEX IF NOT EXISTS idx_%s_trace 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (trace_id) WHERE trace_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_%s_stream_type_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (stream_type, global_position);
 
-CREATE INDEX IF NOT EXISTS idx_%s_transaction_position 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (transaction_id, global_position);
 
 -- Stream heads table tracks the current version of each stream
@@ -432,46 +453,24 @@ CREATE TABLE IF NOT EXISTS %s (
     PRIMARY KEY (stream_type, stream_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_%s_updated 
+CREATE INDEX IF NOT EXISTS %s 
     ON %s (updated_at);
 
--- Register partitioned table with pg_partman
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM %s.part_config
-        WHERE parent_table = '%s'
-    ) THEN
-        PERFORM %s.create_parent(
-            p_parent_table => '%s',
-            p_control => 'global_position',
-            p_type => 'range',
-            p_interval => '%d',
-            p_premake => %d
-        );
-    END IF;
-END
-$$;
 `,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		eventsIdx, config.EventsTable,
-		config.StreamHeadsTable,
-		streamHeadsIdx, config.StreamHeadsTable,
-		partmanSchema,
-		parentTableLiteral,
-		partmanSchema,
-		parentTableLiteral,
-		partitionSize,
-		premake,
+		indexName(eventsIdent, "_stream"), eventsTable,
+		indexName(eventsIdent, "_event_type"), eventsTable,
+		indexName(eventsIdent, "_trace"), eventsTable,
+		indexName(eventsIdent, "_stream_type_position"), eventsTable,
+		indexName(eventsIdent, "_transaction_position"), eventsTable,
+		streamHeadsTable,
+		indexName(streamHeadsIdent, "_updated"), streamHeadsTable,
 	)
+
+	writePartmanRegistration(&sb, eventsIdent, partmanSchema, partitionSize, premake)
 
 	switch config.Partitioning.PartmanMaintenance {
 	case PartmanMaintenancePgCron:
-		cronJobNameLiteral := escapeSQLLiteral("partman-maintenance-" + config.EventsTable)
+		cronJobNameLiteral := escapeSQLLiteral("partman-maintenance-" + eventsTable)
 		fmt.Fprintf(&sb, `
 -- Automated maintenance with pg_cron
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -499,21 +498,276 @@ SELECT cron.schedule('%s', '0 * * * *', $$CALL %s.run_maintenance_proc()$$);
 	return sb.String()
 }
 
-func schemaStatements(tableNames ...string) string {
+func writePartmanRegistration(sb *strings.Builder, eventsIdent tableIdentifier, partmanSchema string, partitionSize int64, premake int) {
+	if eventsIdent.schema == "" {
+		// Resolve the target schema dynamically from search_path via current_schema().
+		fmt.Fprintf(sb, `-- Register partitioned table with pg_partman
+DO $$
+DECLARE
+    v_parent_table text := format('%%I.%%I', current_schema(), '%s');
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM %s.part_config
+        WHERE parent_table = v_parent_table
+    ) THEN
+        PERFORM %s.create_parent(
+            p_parent_table => v_parent_table,
+            p_control => 'global_position',
+            p_type => 'range',
+            p_interval => '%d',
+            p_premake => %d
+        );
+    END IF;
+END
+$$;
+`,
+			escapeSQLLiteral(eventsIdent.tableName),
+			partmanSchema,
+			partmanSchema,
+			partitionSize,
+			premake,
+		)
+		return
+	}
+
+	parentTableLiteral := escapeSQLLiteral(eventsIdent.qualified())
+	fmt.Fprintf(sb, `-- Register partitioned table with pg_partman
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM %s.part_config
+        WHERE parent_table = '%s'
+    ) THEN
+        PERFORM %s.create_parent(
+            p_parent_table => '%s',
+            p_control => 'global_position',
+            p_type => 'range',
+            p_interval => '%d',
+            p_premake => %d
+        );
+    END IF;
+END
+$$;
+`,
+		partmanSchema,
+		parentTableLiteral,
+		partmanSchema,
+		parentTableLiteral,
+		partitionSize,
+		premake,
+	)
+}
+
+func validatePartitionRange(partitionSize int64, initialPartitions int) error {
+	// Native partitions cover [1, 1 + initialPartitions*partitionSize), so the
+	// final exclusive bound must fit in int64 (PostgreSQL BIGINT).
+	maxSpan := int64(math.MaxInt64 - 1)
+	if int64(initialPartitions) > maxSpan/partitionSize {
+		return fmt.Errorf(
+			"partition range overflows int64: partition_size=%d, initial_partitions=%d",
+			partitionSize,
+			initialPartitions,
+		)
+	}
+	return nil
+}
+
+type tableIdentifier struct {
+	schema    string
+	table     string
+	tableName string
+	quoted    bool
+}
+
+func (t tableIdentifier) qualified() string {
+	if t.schema == "" {
+		return t.table
+	}
+	return t.schema + "." + t.table
+}
+
+func (t tableIdentifier) formatDerived(suffix string) string {
+	name := fitPGIdentifier("", t.tableName, suffix)
+	if t.quoted {
+		name = quotePGIdentifier(name)
+	}
+	if t.schema == "" {
+		return name
+	}
+	return t.schema + "." + name
+}
+
+func parseTableIdentifier(raw string) (tableIdentifier, error) {
+	parts, err := splitQualifiedIdentifier(raw)
+	if err != nil {
+		return tableIdentifier{}, err
+	}
+	if len(parts) > 2 {
+		return tableIdentifier{}, fmt.Errorf("invalid table identifier %q: expected [schema.]table", raw)
+	}
+
+	if len(parts) == 1 {
+		tableName, quoted, uErr := unquotePGIdentifier(parts[0])
+		if uErr != nil {
+			return tableIdentifier{}, fmt.Errorf("invalid table identifier %q: %w", raw, uErr)
+		}
+		return tableIdentifier{
+			table:     parts[0],
+			tableName: tableName,
+			quoted:    quoted,
+		}, nil
+	}
+
+	if _, _, sErr := unquotePGIdentifier(parts[0]); sErr != nil {
+		return tableIdentifier{}, fmt.Errorf("invalid schema identifier in %q: %w", raw, sErr)
+	}
+	tableName, quoted, tErr := unquotePGIdentifier(parts[1])
+	if tErr != nil {
+		return tableIdentifier{}, fmt.Errorf("invalid table identifier in %q: %w", raw, tErr)
+	}
+
+	return tableIdentifier{
+		schema:    parts[0],
+		table:     parts[1],
+		tableName: tableName,
+		quoted:    quoted,
+	}, nil
+}
+
+func splitQualifiedIdentifier(raw string) ([]string, error) {
+	var parts []string
+	var cur strings.Builder
+	inQuotes := false
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuotes {
+			cur.WriteByte(ch)
+			if ch == '"' {
+				if i+1 < len(raw) && raw[i+1] == '"' {
+					cur.WriteByte(raw[i+1])
+					i++
+				} else {
+					inQuotes = false
+				}
+			}
+			continue
+		}
+
+		switch ch {
+		case '"':
+			inQuotes = true
+			cur.WriteByte(ch)
+		case '.':
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+
+	if inQuotes {
+		return nil, fmt.Errorf("invalid table identifier %q: unterminated double quote", raw)
+	}
+	parts = append(parts, strings.TrimSpace(cur.String()))
+	return parts, nil
+}
+
+func unquotePGIdentifier(ident string) (name string, quoted bool, err error) {
+	if ident == "" {
+		return "", false, fmt.Errorf("empty identifier")
+	}
+	if ident[0] != '"' {
+		if strings.ContainsRune(ident, '"') {
+			return "", false, fmt.Errorf("unexpected quote in unquoted identifier %q", ident)
+		}
+		return foldASCII(ident), false, nil
+	}
+	if len(ident) < 2 || ident[len(ident)-1] != '"' {
+		return "", false, fmt.Errorf("unterminated quoted identifier %q", ident)
+	}
+
+	var sb strings.Builder
+	for i := 1; i < len(ident)-1; i++ {
+		if ident[i] == '"' {
+			if i+1 >= len(ident)-1 || ident[i+1] != '"' {
+				return "", false, fmt.Errorf("unescaped quote in identifier %q", ident)
+			}
+			sb.WriteByte('"')
+			i++
+			continue
+		}
+		sb.WriteByte(ident[i])
+	}
+	if sb.Len() == 0 {
+		return "", false, fmt.Errorf("empty quoted identifier")
+	}
+	return sb.String(), true, nil
+}
+
+func foldASCII(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		sb.WriteByte(b)
+	}
+	return sb.String()
+}
+
+func quotePGIdentifier(ident string) string {
+	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
+}
+
+func fitPGIdentifier(prefix, base, suffix string) string {
+	full := prefix + base + suffix
+	if len(full) <= maxPGIdentifierBytes {
+		return full
+	}
+
+	sum := sha256.Sum256([]byte(full))
+	hash := hex.EncodeToString(sum[:identHashBytes])
+	maxBase := maxPGIdentifierBytes - len(prefix) - 1 - len(hash) - len(suffix)
+	if maxBase < 0 {
+		return truncateUTF8(hash, maxPGIdentifierBytes)
+	}
+	return prefix + truncateUTF8(base, maxBase) + "_" + hash + suffix
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for n < len(s) {
+		_, size := utf8.DecodeRuneInString(s[n:])
+		if n+size > maxBytes {
+			break
+		}
+		n += size
+	}
+	return s[:n]
+}
+
+func schemaStatements(tables ...tableIdentifier) string {
 	seen := make(map[string]struct{})
 	var statements []string
 
-	for _, tableName := range tableNames {
-		schema := schemaName(tableName)
-		if schema == "" {
+	for _, tbl := range tables {
+		if tbl.schema == "" {
 			continue
 		}
-		if _, ok := seen[schema]; ok {
+		if _, ok := seen[tbl.schema]; ok {
 			continue
 		}
 
-		seen[schema] = struct{}{}
-		statements = append(statements, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;\n", schema))
+		seen[tbl.schema] = struct{}{}
+		statements = append(statements, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;\n", tbl.schema))
 	}
 
 	if len(statements) == 0 {
@@ -523,27 +777,23 @@ func schemaStatements(tableNames ...string) string {
 	return strings.Join(statements, "") + "\n"
 }
 
-func schemaName(tableName string) string {
-	if idx := strings.LastIndex(tableName, "."); idx >= 0 {
-		return tableName[:idx]
-	}
-
-	return ""
-}
-
 func escapeSQLLiteral(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
-func indexNameComponent(tableName string) string {
-	base := tableName
-	if idx := strings.LastIndex(base, "."); idx >= 0 {
-		base = base[idx+1:]
+func indexName(table tableIdentifier, suffix string) string {
+	return fitPGIdentifier("idx_", sanitizeIndexBase(table.tableName), suffix)
+}
+
+func sanitizeIndexBase(tableName string) string {
+	var sb strings.Builder
+	sb.Grow(len(tableName))
+	for _, r := range tableName {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('_')
+		}
 	}
-
-	base = strings.Trim(base, `"`)
-	base = strings.ReplaceAll(base, "-", "_")
-	base = strings.ReplaceAll(base, " ", "_")
-
-	return base
+	return sb.String()
 }
