@@ -77,7 +77,10 @@ func runMain(m *testing.M) (int, error) {
 	rawDir := strings.TrimSpace(os.Getenv(choreo.EnvRawDir))
 	var rec *choreo.Recorder
 	if fullSuite || traceOut != "" || rawDir != "" {
-		rec = choreo.NewRecorder()
+		rec, err = choreo.NewRecorder()
+		if err != nil {
+			return 1, fmt.Errorf("new recorder: %w", err)
+		}
 	}
 
 	suiteCtx, suiteCancel := context.WithCancel(context.Background())

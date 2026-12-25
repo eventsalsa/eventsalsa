@@ -77,45 +77,54 @@ type inlineBatchProjectionWrapper struct {
 func resolveInlineProjectionMeta(
 	inner any,
 	readModel string,
-	fallbackName string,
 	opts []ConsumerOption,
-) (name, model, op string) {
-	cfg := buildConsumerConfig(opts)
+) (name, model, op string, err error) {
+	cfg, err := buildConsumerConfig(opts)
+	if err != nil {
+		return "", "", "", err
+	}
+	if isNilValue(inner) {
+		return "", "", "", errors.New("choreo/trace: inline projection cannot be nil")
+	}
 	name = cfg.projName
 	if name == "" {
-		name = resolveNamedOrDefault(inner, readModel, fallbackName)
+		if n, ok := inner.(namedHandler); ok {
+			name = strings.TrimSpace(n.Name())
+		}
+		if name == "" {
+			return "", "", "", errors.New("choreo/trace: inline projection name is required (implement Name() or pass WithProjectionName)")
+		}
 	}
-	model = strings.TrimSpace(readModel)
-	if cfg.readModel != "" {
-		model = cfg.readModel
-	}
+	model = cfg.readModel
 	if model == "" {
-		model = name
+		model = strings.TrimSpace(readModel)
+		if model == "" {
+			return "", "", "", errors.New("choreo/trace: inline projection readModel cannot be empty")
+		}
 	}
-	op = cfg.operation
-	if op == "" {
-		op = "upsert"
-	}
-	return name, model, op
+	return name, model, cfg.operation, nil
 }
 
 // WrapInlineProjection wraps a cqrs/persistence/postgres inline Projection so persisted events
 // processed inside the write transaction emit linked KindProjection nodes in rec.
-// The resolved readModel (trimmed readModel, overridden by WithReadModel, or falling back to
-// the projection name when blank) is recorded verbatim; pass "<bc>.<projection_name>" to match
-// the spec compiler's default identifier format.
-// Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
+// The resolved readModel (from WithReadModel, or trimmed readModel) is recorded verbatim; pass
+// "<bc>.<projection_name>" to match the spec compiler's default identifier format.
+// Pass WithProjectionName when inner does not implement Name(), and WithReadModel or
+// WithOperation to override default metadata. Inputs and options are validated even when rec is nil.
 func WrapInlineProjection(
 	rec *choreo.Recorder,
 	bc string,
 	readModel string,
 	inner cqrspostgres.Projection,
 	opts ...ConsumerOption,
-) cqrspostgres.Projection {
-	if rec == nil || inner == nil {
-		return inner
+) (cqrspostgres.Projection, error) {
+	name, model, op, err := resolveInlineProjectionMeta(inner, readModel, opts)
+	if err != nil {
+		return nil, err
 	}
-	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineProjection", opts)
+	if rec == nil {
+		return inner, nil
+	}
 	return &inlineProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
@@ -123,7 +132,7 @@ func WrapInlineProjection(
 		readModel: model,
 		op:        op,
 		inner:     inner,
-	}
+	}, nil
 }
 
 // Handle executes the wrapped inline projection with event causation hydrated onto ctx.
@@ -161,26 +170,29 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 
 // WrapInlineBatchProjection wraps a cqrs/persistence/postgres inline BatchProjection so persisted
 // events emit linked KindProjection spans in rec.
-// The resolved readModel (trimmed readModel, overridden by WithReadModel, or falling back to
-// the projection name when blank) is recorded verbatim; pass "<bc>.<projection_name>" to match
-// the spec compiler's default identifier format.
+// The resolved readModel (from WithReadModel, or trimmed readModel) is recorded verbatim; pass
+// "<bc>.<projection_name>" to match the spec compiler's default identifier format.
 // For single-event batches, ctx is hydrated with event causation before calling inner.Handle;
 // empty and multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as
 // rejected KindProjection spans for every event in the batch (re-panicking panics intact). Each
 // span includes streamType, streamID, and eventType metadata, and batch errors apply to every
-// event in the batch.
-// Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
+// event in the batch. Pass WithProjectionName when inner does not implement Name(), and
+// WithReadModel or WithOperation to override default metadata. Inputs and options are validated
+// even when rec is nil.
 func WrapInlineBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
 	readModel string,
 	inner cqrspostgres.BatchProjection,
 	opts ...ConsumerOption,
-) cqrspostgres.BatchProjection {
-	if rec == nil || inner == nil {
-		return inner
+) (cqrspostgres.BatchProjection, error) {
+	name, model, op, err := resolveInlineProjectionMeta(inner, readModel, opts)
+	if err != nil {
+		return nil, err
 	}
-	name, model, op := resolveInlineProjectionMeta(inner, readModel, "InlineBatchProjection", opts)
+	if rec == nil {
+		return inner, nil
+	}
 	return &inlineBatchProjectionWrapper{
 		rec:       rec,
 		bc:        bc,
@@ -188,7 +200,7 @@ func WrapInlineBatchProjection(
 		readModel: model,
 		op:        op,
 		inner:     inner,
-	}
+	}, nil
 }
 
 // Handle executes the wrapped inline batch projection and records a KindProjection span for each
@@ -214,16 +226,4 @@ func (w *inlineBatchProjectionWrapper) Handle(
 
 type namedHandler interface {
 	Name() string
-}
-
-func resolveNamedOrDefault(v any, explicit, fallback string) string {
-	if n, ok := v.(namedHandler); ok {
-		if s := strings.TrimSpace(n.Name()); s != "" {
-			return s
-		}
-	}
-	if s := strings.TrimSpace(explicit); s != "" {
-		return s
-	}
-	return fallback
 }

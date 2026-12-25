@@ -94,7 +94,10 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 		t.Fatalf("create order_views: %v", execErr)
 	}
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	rawStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	tracedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 
@@ -124,7 +127,7 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 		t.Fatalf("NewEventMapCodec: %v", err)
 	}
 
-	inlineProj := trace.WrapInlineProjection(rec, "ordering", "order_views", cqrspostgres.ProjectionFunc(
+	inlineProj, err := trace.WrapInlineProjection(rec, "ordering", "order_views", cqrspostgres.ProjectionFunc(
 		func(ctx context.Context, tx pgx.Tx, pe store.PersistedEvent) error {
 			status := "PLACED"
 			if pe.EventType == "OrderConfirmed" {
@@ -136,7 +139,10 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 			`, pe.StreamID, status)
 			return exErr
 		},
-	))
+	), trace.WithProjectionName("order_views"))
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
 
 	repo, err := cqrspostgres.NewEventRepository(cqrspostgres.EventRepositoryConfig[any]{
 		DB:          pool,
@@ -166,10 +172,14 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "ordering")
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.CommandMiddleware(rec, "ordering"),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -195,10 +205,13 @@ func TestPostgresEndToEnd_InlineProjectionAndAsyncPolicyTracing(t *testing.T) {
 
 	doneCh := make(chan string, 1)
 	reg := consumer.NewRegistry()
-	confirmPolicy := trace.WrapReactor(rec, "ordering", &confirmOnPlacedReactor{
+	confirmPolicy, err := trace.WrapReactor(rec, "ordering", &confirmOnPlacedReactor{
 		dispatch: bus.Dispatch,
 		doneCh:   doneCh,
 	}, trace.WithPolicyName("AutoConfirmPolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor: %v", err)
+	}
 	if addErr := reg.Add(confirmPolicy, consumer.OnEventTypes("OrderPlaced"), consumer.WithMaxRetries(2)); addErr != nil {
 		t.Fatalf("Registry.Add policy reactor: %v", addErr)
 	}

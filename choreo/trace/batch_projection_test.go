@@ -106,12 +106,15 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 			name:       "WrapTxBatchProjection",
 			supportsTx: true,
 			run: func(rec *choreo.Recorder, tx pgx.Tx, events []store.PersistedEvent, fn func(context.Context, []store.PersistedEvent) error) error {
-				h := trace.WrapTxBatchProjection(rec, "ordering", &fnTxBatchProj{
+				h, err := trace.WrapTxBatchProjection(rec, "ordering", &fnTxBatchProj{
 					name: "tx_batch_proj",
 					fn: func(ctx context.Context, _ pgx.Tx, evs []store.PersistedEvent) error {
 						return fn(ctx, evs)
 					},
-				})
+				}, trace.WithReadModel("ordering.tx_batch_rm"))
+				if err != nil {
+					return err
+				}
 				return h.Handle(context.Background(), tx, events)
 			},
 		},
@@ -119,10 +122,13 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 			name:       "WrapDetachedBatchProjection",
 			supportsTx: false,
 			run: func(rec *choreo.Recorder, _ pgx.Tx, events []store.PersistedEvent, fn func(context.Context, []store.PersistedEvent) error) error {
-				h := trace.WrapDetachedBatchProjection(rec, "ordering", &fnDetachedBatchProj{
+				h, err := trace.WrapDetachedBatchProjection(rec, "ordering", &fnDetachedBatchProj{
 					name: "detached_batch_proj",
 					fn:   fn,
-				})
+				}, trace.WithReadModel("ordering.detached_batch_rm"))
+				if err != nil {
+					return err
+				}
 				return h.Handle(context.Background(), events)
 			},
 		},
@@ -130,12 +136,15 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 			name:       "WrapInlineBatchProjection",
 			supportsTx: true,
 			run: func(rec *choreo.Recorder, tx pgx.Tx, events []store.PersistedEvent, fn func(context.Context, []store.PersistedEvent) error) error {
-				h := trace.WrapInlineBatchProjection(rec, "ordering", "ordering.inline_batch_rm", &fnInlineBatchProj{
+				h, err := trace.WrapInlineBatchProjection(rec, "ordering", "ordering.inline_batch_rm", &fnInlineBatchProj{
 					name: "inline_batch_proj",
 					fn: func(ctx context.Context, _ pgx.Tx, evs []store.PersistedEvent) error {
 						return fn(ctx, evs)
 					},
 				})
+				if err != nil {
+					return err
+				}
 				return h.Handle(context.Background(), tx, events)
 			},
 		},
@@ -147,7 +156,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 
 			t.Run("success stamps OutcomeSucceeded and per-event metadata", func(t *testing.T) {
 				t.Parallel()
-				rec := choreo.NewRecorder()
+				rec, recErr := choreo.NewRecorder()
+				if recErr != nil {
+					t.Fatalf("NewRecorder: %v", recErr)
+				}
 				events := sampleBatchEvents(uuid.New().String())
 				if err := tc.run(rec, nil, events, func(context.Context, []store.PersistedEvent) error { return nil }); err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -157,7 +169,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 
 			t.Run("error stamps OutcomeRejected and error text on every event", func(t *testing.T) {
 				t.Parallel()
-				rec := choreo.NewRecorder()
+				rec, recErr := choreo.NewRecorder()
+				if recErr != nil {
+					t.Fatalf("NewRecorder: %v", recErr)
+				}
 				events := sampleBatchEvents(uuid.New().String())
 				boom := errors.New("batch write failed")
 				err := tc.run(rec, nil, events, func(context.Context, []store.PersistedEvent) error { return boom })
@@ -169,7 +184,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 
 			t.Run("panic records OutcomeRejected on every event and re-panics intact", func(t *testing.T) {
 				t.Parallel()
-				rec := choreo.NewRecorder()
+				rec, recErr := choreo.NewRecorder()
+				if recErr != nil {
+					t.Fatalf("NewRecorder: %v", recErr)
+				}
 				events := sampleBatchEvents(uuid.New().String())
 				gotPanic := capturePanic(func() {
 					if err := tc.run(rec, nil, events, func(context.Context, []store.PersistedEvent) error {
@@ -186,7 +204,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 
 			t.Run("runtime.Goexit records OutcomeRejected on every event", func(t *testing.T) {
 				t.Parallel()
-				rec := choreo.NewRecorder()
+				rec, recErr := choreo.NewRecorder()
+				if recErr != nil {
+					t.Fatalf("NewRecorder: %v", recErr)
+				}
 				events := sampleBatchEvents(uuid.New().String())
 				done := make(chan struct{})
 				go func() {
@@ -204,7 +225,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 
 			t.Run("single-event batch hydrates event causation and multi-event or empty leaves ctx unchanged", func(t *testing.T) {
 				t.Parallel()
-				rec := choreo.NewRecorder()
+				rec, recErr := choreo.NewRecorder()
+				if recErr != nil {
+					t.Fatalf("NewRecorder: %v", recErr)
+				}
 				traceID := uuid.New().String()
 				events := sampleBatchEvents(traceID)
 				rec.BindTraceState("evt:"+events[0].EventID.String(), choreo.TraceState{
@@ -251,7 +275,10 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 			if tc.supportsTx {
 				t.Run("buffered tx defers batch error and panic spans and hydrates single-event from tx buffer", func(t *testing.T) {
 					t.Parallel()
-					rec := choreo.NewRecorder()
+					rec, recErr := choreo.NewRecorder()
+					if recErr != nil {
+						t.Fatalf("NewRecorder: %v", recErr)
+					}
 					beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 					wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
 					tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
@@ -326,7 +353,13 @@ func TestBatchProjections_OutcomeMetadataAndPanicGoexit(t *testing.T) {
 func TestRunBufferedStep_GoexitRecordsRuntimeGoexit(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 	tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
 	if err != nil {
@@ -340,13 +373,16 @@ func TestRunBufferedStep_GoexitRecordsRuntimeGoexit(t *testing.T) {
 		EventType:  "OrderPlaced",
 		TraceID:    store.NullString{String: uuid.New().String(), Valid: true},
 	}
-	reactor := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+	reactor, err := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
 		name: "goexit_policy",
 		fn: func(context.Context, pgx.Tx, store.PersistedEvent) error {
 			runtime.Goexit()
 			return nil
 		},
 	})
+	if err != nil {
+		t.Fatalf("WrapTxReactor: %v", err)
+	}
 
 	done := make(chan struct{})
 	go func() {

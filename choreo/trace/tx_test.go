@@ -86,7 +86,13 @@ func (p *fakePgxPool) QueryRow(context.Context, string, ...any) pgx.Row        {
 func TestWrapPgxPool_CommitRollbackAndDelegation(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawPool := &fakePgxPool{}
 	if got := trace.WrapPgxPool(nil, rawPool); got != rawPool {
 		t.Fatal("expected inner returned when rec is nil")
@@ -132,22 +138,43 @@ func TestWrapPgxPool_CommitRollbackAndDelegation(t *testing.T) {
 func TestWrapTxBeginner_CommitFlushesAllTransactionalWrappers(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
-	inlineProj := trace.WrapInlineProjection(rec, "ordering", "orders_inline", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
-	inlineBatch := trace.WrapInlineBatchProjection(rec, "ordering", "orders_inline_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
-	txProj := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithProjectionName("async_single"))
-	txBatch := trace.WrapTxBatchProjection(rec, "ordering", &stubTxB{}, trace.WithProjectionName("async_batch"))
+	inlineProj, err := trace.WrapInlineProjection(rec, "ordering", "orders_inline", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
+	inlineBatch, err := trace.WrapInlineBatchProjection(rec, "ordering", "orders_inline_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+	if err != nil {
+		t.Fatalf("WrapInlineBatchProjection: %v", err)
+	}
+	txProj, err := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithProjectionName("async_single"), trace.WithReadModel("ordering.async_single"))
+	if err != nil {
+		t.Fatalf("WrapTxProjection: %v", err)
+	}
+	txBatch, err := trace.WrapTxBatchProjection(rec, "ordering", &stubTxB{}, trace.WithProjectionName("async_batch"), trace.WithReadModel("ordering.async_batch"))
+	if err != nil {
+		t.Fatalf("WrapTxBatchProjection: %v", err)
+	}
 
 	var reactorSawTrace choreo.TraceState
-	txReactor := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
+	txReactor, err := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
 		name: "order_reactor",
 		fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 			reactorSawTrace, _ = choreo.TraceStateFromContext(ctx)
 			return nil
 		},
 	}, trace.WithPolicyName("OrderPlacedPolicy"))
+	if err != nil {
+		t.Fatalf("WrapTxReactor: %v", err)
+	}
 
 	rawBeginner := &fakeTxBeginner{}
 	beginner := trace.WrapTxBeginner(rec, rawBeginner)
@@ -267,11 +294,20 @@ func TestWrapTxBeginner_CommitFlushesAllTransactionalWrappers(t *testing.T) {
 func TestWrapTxBeginner_RollbackDiscardsPhantomSteps(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 	boom := errors.New("inline projection constraint violation")
-	failingInline := trace.WrapInlineProjection(rec, "ordering", "orders_inline", &errInlineProj{err: boom})
+	failingInline, err := trace.WrapInlineProjection(rec, "ordering", "orders_inline", &errInlineProj{err: boom})
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
 
 	rawTx := &fakeTx{}
 	beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{nextTx: rawTx})
@@ -318,13 +354,22 @@ func TestWrapTxBeginner_RollbackDiscardsPhantomSteps(t *testing.T) {
 func TestWrapTxBeginner_FailedCommitDiscardsPhantomStepsAndPolicyKey(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
-	txReactor := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
+	txReactor, err := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
 		name: "order_reactor",
 		fn:   func(context.Context, pgx.Tx, store.PersistedEvent) error { return nil },
 	}, trace.WithPolicyName("OrderPlacedPolicy"))
+	if err != nil {
+		t.Fatalf("WrapTxReactor: %v", err)
+	}
 
 	commitErr := errors.New("ERROR: could not serialize access due to concurrent update (SQLSTATE 40001)")
 	rawTx := &fakeTx{commitErr: commitErr}
@@ -378,7 +423,13 @@ func TestWrapTxBeginner_SavepointNestedBeginSemantics(t *testing.T) {
 	t.Run("committed savepoint discarded when outer rolls back", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 
@@ -421,7 +472,13 @@ func TestWrapTxBeginner_SavepointNestedBeginSemantics(t *testing.T) {
 	t.Run("rolled back savepoint keeps outer ops on commit", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 
@@ -473,7 +530,13 @@ func TestWrapTxBeginner_SavepointNestedBeginSemantics(t *testing.T) {
 func TestWrapTxBeginner_ConcurrentWritesAndNilSafety(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawBeginner := &fakeTxBeginner{}
 	if got := trace.WrapTxBeginner(nil, rawBeginner); got != rawBeginner {
 		t.Fatal("expected inner returned when rec is nil")
@@ -542,7 +605,13 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 	t.Run("same transaction and savepoint preserve first binding", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 		evID := uuid.New()
 		traceID := uuid.New().String()
@@ -569,13 +638,16 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 		}
 
 		var stepIDs []string
-		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		reactor, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
 				stepIDs = append(stepIDs, st.CurrentStepID)
 				return nil
 			},
 		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
 		if err != nil {
@@ -618,7 +690,13 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 	t.Run("savepoint flush preserves outer binding when child runs first then outer overwrites nothing", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 		evID := uuid.New()
 		traceID := uuid.New().String()
@@ -638,13 +716,16 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 		}
 
 		var stepIDs []string
-		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		reactor, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
 				stepIDs = append(stepIDs, st.CurrentStepID)
 				return nil
 			},
 		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		outer, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
 		if err != nil {
@@ -679,7 +760,13 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 	t.Run("subsequent committed transaction preserves previously committed binding and child subtree", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 		evID := uuid.New()
 		traceID := uuid.New().String()
@@ -706,13 +793,16 @@ func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
 		}
 
 		var stepIDs []string
-		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		reactor, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
 				stepIDs = append(stepIDs, st.CurrentStepID)
 				return nil
 			},
 		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		tx1, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
 		if err != nil {

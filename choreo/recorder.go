@@ -68,21 +68,28 @@ type recorderConfig struct {
 }
 
 // RecorderOption configures a Recorder instance.
-type RecorderOption func(*recorderConfig)
+type RecorderOption func(*recorderConfig) error
 
 // WithRecorderClock overrides the wall-clock source used when stamping raw spans.
 func WithRecorderClock(clock func() time.Time) RecorderOption {
-	return func(cfg *recorderConfig) {
-		if clock != nil {
-			cfg.clock = clock
+	return func(cfg *recorderConfig) error {
+		if clock == nil {
+			return errors.New("choreo: recorder clock cannot be nil")
 		}
+		cfg.clock = clock
+		return nil
 	}
 }
 
 // WithRawDir sets a default directory used by FlushRaw when writing per-process JSONL files.
 func WithRawDir(dir string) RecorderOption {
-	return func(cfg *recorderConfig) {
-		cfg.rawDir = strings.TrimSpace(dir)
+	return func(cfg *recorderConfig) error {
+		trimmed := strings.TrimSpace(dir)
+		if trimmed == "" {
+			return errors.New("choreo: raw directory cannot be empty")
+		}
+		cfg.rawDir = trimmed
+		return nil
 	}
 }
 
@@ -99,13 +106,16 @@ type Recorder struct {
 }
 
 // NewRecorder constructs a Recorder configured with opts.
-func NewRecorder(opts ...RecorderOption) *Recorder {
+func NewRecorder(opts ...RecorderOption) (*Recorder, error) {
 	cfg := recorderConfig{
 		clock: func() time.Time { return time.Now().UTC() },
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("choreo: recorder option at index %d cannot be nil", i)
+		}
+		if err := opt(&cfg); err != nil {
+			return nil, err
 		}
 	}
 	return &Recorder{
@@ -113,7 +123,7 @@ func NewRecorder(opts ...RecorderOption) *Recorder {
 		correlations: make(map[string]string),
 		traceStates:  make(map[string]TraceState),
 		rawDir:       cfg.rawDir,
-	}
+	}, nil
 }
 
 // BoundedContext returns a handle bound to bounded context name bc.

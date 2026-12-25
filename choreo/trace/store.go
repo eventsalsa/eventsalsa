@@ -3,6 +3,7 @@ package trace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"sync"
@@ -195,17 +196,33 @@ type eventEmissionConfig struct {
 	stepID string
 }
 
-// EventEmissionOption configures RecordEventEmission and TxBuffer.RecordEventEmission.
-type EventEmissionOption func(*eventEmissionConfig)
+// EventEmissionOption configures RecordEventEmission, TxBuffer.RecordEventEmission, and RunEventEmission.
+type EventEmissionOption func(*eventEmissionConfig) error
 
 // WithEventStepID sets a caller-chosen step ID for an emitted domain event.
-// Surrounding whitespace is trimmed, and blank values are ignored so UUID fallback remains default.
+// Surrounding whitespace is trimmed; blank values return an error.
 func WithEventStepID(stepID string) EventEmissionOption {
-	return func(cfg *eventEmissionConfig) {
-		if trimmed := strings.TrimSpace(stepID); trimmed != "" {
-			cfg.stepID = trimmed
+	return func(cfg *eventEmissionConfig) error {
+		trimmed := strings.TrimSpace(stepID)
+		if trimmed == "" {
+			return errors.New("choreo/trace: event step ID cannot be empty")
+		}
+		cfg.stepID = trimmed
+		return nil
+	}
+}
+
+func buildEventEmissionConfig(opts []EventEmissionOption) (eventEmissionConfig, error) {
+	var cfg eventEmissionConfig
+	for i, opt := range opts {
+		if opt == nil {
+			return eventEmissionConfig{}, fmt.Errorf("choreo/trace: event emission option at index %d cannot be nil", i)
+		}
+		if err := opt(&cfg); err != nil {
+			return eventEmissionConfig{}, err
 		}
 	}
+	return cfg, nil
 }
 
 func resolveEventEmissionMeta(
@@ -213,13 +230,21 @@ func resolveEventEmissionMeta(
 	eventName string,
 	metadata map[string]any,
 	opts ...EventEmissionOption,
-) (*choreo.Step, choreo.TraceState) {
-	var cfg eventEmissionConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
+) (*choreo.Step, choreo.TraceState, error) {
+	cfg, err := buildEventEmissionConfig(opts)
+	if err != nil {
+		return nil, choreo.TraceState{}, err
 	}
+	step, childState := buildEventEmissionMeta(ctx, eventName, metadata, cfg)
+	return step, childState, nil
+}
+
+func buildEventEmissionMeta(
+	ctx context.Context,
+	eventName string,
+	metadata map[string]any,
+	cfg eventEmissionConfig,
+) (*choreo.Step, choreo.TraceState) {
 	state, _ := choreo.TraceStateFromContext(ctx)
 	stepID := cfg.stepID
 	if stepID == "" {
@@ -251,7 +276,7 @@ func resolveEventEmissionMeta(
 
 // RecordEventEmission records a domain event step explicitly (useful for state-based persistence
 // adapters that do not use store.EventStore) and returns the child context whose CurrentStepID
-// points to the emitted event.
+// points to the emitted event. Options are validated even when rec is nil.
 func RecordEventEmission(
 	ctx context.Context,
 	rec *choreo.Recorder,
@@ -259,11 +284,15 @@ func RecordEventEmission(
 	eventName string,
 	metadata map[string]any,
 	opts ...EventEmissionOption,
-) context.Context {
-	if rec == nil {
-		return ctx
+) (context.Context, error) {
+	cfg, err := buildEventEmissionConfig(opts)
+	if err != nil {
+		return ctx, err
 	}
-	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	if rec == nil {
+		return ctx, nil
+	}
+	step, childState := buildEventEmissionMeta(ctx, eventName, metadata, cfg)
 	evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
 		TraceID:       childState.TraceID,
 		CurrentStepID: step.ParentID,
@@ -273,7 +302,7 @@ func RecordEventEmission(
 	if st, ok := choreo.TraceStateFromContext(childCtx); ok {
 		rec.BindTraceState(evtKey(step.StepID), st)
 	}
-	return childCtx
+	return childCtx, nil
 }
 
 type bufferedStep struct {
@@ -312,16 +341,21 @@ func NewTxBuffer(rec *choreo.Recorder, bc string) *TxBuffer {
 
 // RecordEventEmission buffers a KindEvent step without writing to rec or binding trace state
 // until Commit is called, returning a child context carrying the event's TraceState.
+// Options are validated even when b or b.rec is nil.
 func (b *TxBuffer) RecordEventEmission(
 	ctx context.Context,
 	eventName string,
 	metadata map[string]any,
 	opts ...EventEmissionOption,
-) context.Context {
-	if b == nil || b.rec == nil {
-		return ctx
+) (context.Context, error) {
+	cfg, err := buildEventEmissionConfig(opts)
+	if err != nil {
+		return ctx, err
 	}
-	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	if b == nil || b.rec == nil {
+		return ctx, nil
+	}
+	step, childState := buildEventEmissionMeta(ctx, eventName, metadata, cfg)
 	b.mu.Lock()
 	b.pending = append(b.pending, bufferedStep{
 		traceID:   childState.TraceID,
@@ -329,7 +363,7 @@ func (b *TxBuffer) RecordEventEmission(
 		bindEvent: true,
 	})
 	b.mu.Unlock()
-	return choreo.WithTraceState(ctx, childState)
+	return choreo.WithTraceState(ctx, childState), nil
 }
 
 // RecordProjectionUpdate buffers a KindProjection step beneath ctx's current causal step without
@@ -401,7 +435,7 @@ func (b *TxBuffer) Discard() {
 
 // RunEventEmission records an event emission step around fn, propagates the event TraceState
 // into fn, and binds evtKey(step.StepID) on rec when fn returns nil. On error or panic, no
-// evtKey binding is written.
+// evtKey binding is written. Options are validated even when rec is nil.
 func RunEventEmission(
 	ctx context.Context,
 	rec *choreo.Recorder,
@@ -411,10 +445,13 @@ func RunEventEmission(
 	fn func(context.Context) error,
 	opts ...EventEmissionOption,
 ) error {
+	step, childState, err := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	if err != nil {
+		return err
+	}
 	if rec == nil {
 		return fn(ctx)
 	}
-	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
 	evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
 		TraceID:       childState.TraceID,
 		CurrentStepID: step.ParentID,
@@ -422,7 +459,7 @@ func RunEventEmission(
 	})
 	var boundState choreo.TraceState
 	var hasBound bool
-	err := rec.BoundedContext(bc).RunInStep(evCtx, step, func(stepCtx context.Context) error {
+	err = rec.BoundedContext(bc).RunInStep(evCtx, step, func(stepCtx context.Context) error {
 		boundState, hasBound = choreo.TraceStateFromContext(stepCtx)
 		return fn(stepCtx)
 	})

@@ -1089,7 +1089,13 @@ func recordExternalPaymentsLiveSnapshot(
 ) *choreo.Snapshot {
 	t.Helper()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	bc := rec.BoundedContext("payments")
 	ext := rec.BoundedContext("")
 

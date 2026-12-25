@@ -2,6 +2,7 @@ package choreo
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,42 +18,53 @@ type compileConfig struct {
 }
 
 // CompileOption configures Canonicalize behavior.
-type CompileOption func(*compileConfig)
+type CompileOption func(*compileConfig) error
 
 // WithLiveTimestamps preserves recorded wall-clock timestamps on Snapshot instead of
 // normalizing them to DefaultCanonicalTimestamp.
 func WithLiveTimestamps() CompileOption {
-	return func(cfg *compileConfig) {
+	return func(cfg *compileConfig) error {
 		cfg.liveTimestamps = true
+		return nil
 	}
 }
 
 // WithCanonicalTimestamp overrides DefaultCanonicalTimestamp when normalizing timestamps.
 func WithCanonicalTimestamp(ts string) CompileOption {
-	return func(cfg *compileConfig) {
-		if strings.TrimSpace(ts) != "" {
-			cfg.canonicalTimestamp = ts
+	return func(cfg *compileConfig) error {
+		if strings.TrimSpace(ts) == "" {
+			return errors.New("choreo: canonical timestamp cannot be empty")
 		}
+		cfg.canonicalTimestamp = ts
+		return nil
 	}
 }
 
 // WithMaxCausalDepth overrides DefaultMaxCausalDepth for cycle and recursion defense.
 func WithMaxCausalDepth(depth int) CompileOption {
-	return func(cfg *compileConfig) {
-		if depth > 0 {
-			cfg.maxCausalDepth = depth
+	return func(cfg *compileConfig) error {
+		if depth <= 0 {
+			return fmt.Errorf("choreo: max causal depth must be positive (got %d)", depth)
 		}
+		cfg.maxCausalDepth = depth
+		return nil
 	}
 }
 
 // WithScrubKeys strips volatile metadata keys from compiled Snapshot nodes.
 func WithScrubKeys(keys ...string) CompileOption {
-	return func(cfg *compileConfig) {
-		for _, k := range keys {
-			if k = strings.TrimSpace(k); k != "" {
-				cfg.scrubKeys[k] = true
-			}
+	return func(cfg *compileConfig) error {
+		if len(keys) == 0 {
+			return errors.New("choreo: scrub keys cannot be empty")
 		}
+		for _, k := range keys {
+			trimmed := strings.TrimSpace(k)
+			if trimmed == "" {
+				return errors.New("choreo: scrub key cannot be empty")
+			}
+			cfg.scrubKeys[trimmed] = true
+		}
+		return nil
 	}
 }
 
@@ -60,12 +72,13 @@ func WithScrubKeys(keys ...string) CompileOption {
 // superseded by a succeeded sibling or by another rejected sibling with the same
 // normalized error message. By default, Canonicalize preserves all recorded attempts.
 func WithPruneSupersededRetries() CompileOption {
-	return func(cfg *compileConfig) {
+	return func(cfg *compileConfig) error {
 		cfg.pruneSupersededRetries = true
+		return nil
 	}
 }
 
-func defaultCompileConfig(opts []CompileOption) compileConfig {
+func defaultCompileConfig(opts []CompileOption) (compileConfig, error) {
 	cfg := compileConfig{
 		scrubKeys: map[string]bool{
 			"messageId":    true,
@@ -75,18 +88,24 @@ func defaultCompileConfig(opts []CompileOption) compileConfig {
 		canonicalTimestamp: DefaultCanonicalTimestamp,
 		maxCausalDepth:     DefaultMaxCausalDepth,
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return compileConfig{}, fmt.Errorf("choreo: compile option at index %d cannot be nil", i)
+		}
+		if err := opt(&cfg); err != nil {
+			return compileConfig{}, err
 		}
 	}
-	return cfg
+	return cfg, nil
 }
 
 // Canonicalize transforms unordered, multi-process RawNode execution spans into a deterministic,
 // git-diffable Snapshot with stable trace aliases and collision-free canonical IDs.
 func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
-	cfg := defaultCompileConfig(opts)
+	cfg, err := defaultCompileConfig(opts)
+	if err != nil {
+		return nil, err
+	}
 
 	normalized, err := normalizeRawNodes(raw)
 	if err != nil {

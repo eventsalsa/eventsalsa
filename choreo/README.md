@@ -32,7 +32,10 @@ go get eventsalsa.dev/choreo/trace
 Requires Go `1.27.4+`.
 
 ```go
-rec := choreo.NewRecorder()
+rec, err := choreo.NewRecorder()
+if err != nil {
+	return err
+}
 
 // Attach trace.CommandMiddleware, WrapEventStore, WrapInlineProjection, WrapTxProjection, and WrapReactor (WithReactorAsRelay for relays or WithPolicyName for side-effect policies) in integration tests,
 // and label scenarios directly on context before dispatching root commands:

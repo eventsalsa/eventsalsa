@@ -127,7 +127,10 @@ func TestCLI_E2ESpecVerifyAndRawCompilePipeline(t *testing.T) {
 
 	// 3. Round-trip multi-process raw spans -> choreo compile -> choreo verify.
 	rawDir := t.TempDir()
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+	if recErr != nil {
+		t.Fatalf("NewRecorder: %v", recErr)
+	}
 	for _, n := range liveSnap.Nodes {
 		raw := choreo.RawNode{
 			ID:           n.ID,
