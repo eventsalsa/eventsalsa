@@ -39,7 +39,10 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 		return nil, errors.New("choreo spec: live snapshot cannot be nil")
 	}
 
-	model := buildVerifyModel(ws)
+	model, err := buildVerifyModel(ws)
+	if err != nil {
+		return nil, err
+	}
 	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
@@ -383,8 +386,11 @@ type expectedContract struct {
 	element string
 }
 
-func buildVerifyModel(ws *Workspace) *verifyModel {
-	idx := buildIndex(ws)
+func buildVerifyModel(ws *Workspace) (*verifyModel, error) {
+	idx, err := buildIndex(ws)
+	if err != nil {
+		return nil, err
+	}
 	m := &verifyModel{
 		cmds:            make(map[string]*CommandDecl),
 		cmdActors:       make(map[string][]string),
@@ -414,7 +420,7 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		m.projKeys = append(m.projKeys, k)
 	}
 	sort.Strings(m.projKeys)
-	return m
+	return m, nil
 }
 
 func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *MergedContext) {
