@@ -370,13 +370,18 @@ func readAddonsMarker(path string) []Addon {
 		return nil
 	}
 	content := string(data)
-	start := strings.Index(content, addonsBeginPrefix)
+	startIdx, endIdx, found, err := findManagedBlock(content)
+	if err != nil || !found {
+		return nil
+	}
+	block := content[startIdx+len(beginMarker) : endIdx]
+	start := strings.Index(block, addonsBeginPrefix)
 	if start < 0 {
 		return nil
 	}
-	rest := content[start+len(addonsBeginPrefix):]
+	rest := block[start+len(addonsBeginPrefix):]
 	end := strings.Index(rest, addonsEndSuffix)
-	if end < 0 {
+	if end < 0 || strings.Contains(rest[:end], "\n") {
 		return nil
 	}
 	var out []Addon
@@ -905,6 +910,44 @@ func checkManagedTarget(projRoot *os.Root, root, path string) (rel string, info 
 	return rel, info, nil
 }
 
+func markerPositions(content, marker string) []int {
+	var positions []int
+	offset := 0
+	for {
+		idx := strings.Index(content[offset:], marker)
+		if idx < 0 {
+			return positions
+		}
+		pos := offset + idx
+		positions = append(positions, pos)
+		offset = pos + len(marker)
+	}
+}
+
+func findManagedBlock(content string) (startIdx, endIdx int, found bool, err error) {
+	begins := markerPositions(content, beginMarker)
+	ends := markerPositions(content, endMarker)
+	if len(begins) == 0 && len(ends) == 0 {
+		return -1, -1, false, nil
+	}
+	if len(begins) == 0 {
+		return -1, -1, false, fmt.Errorf("malformed managed block: found %d %s without %s", len(ends), endMarker, beginMarker)
+	}
+	if len(ends) == 0 {
+		return -1, -1, false, fmt.Errorf("malformed managed block: found %d %s without %s", len(begins), beginMarker, endMarker)
+	}
+	if len(begins) != 1 || len(ends) != 1 {
+		return -1, -1, false, fmt.Errorf(
+			"malformed managed block: expected 1 %s and 1 %s, found %d begin and %d end",
+			beginMarker, endMarker, len(begins), len(ends),
+		)
+	}
+	if ends[0] < begins[0] {
+		return -1, -1, false, fmt.Errorf("malformed managed block: %s appears before %s", endMarker, beginMarker)
+	}
+	return begins[0], ends[0], true, nil
+}
+
 func renderBlockFile(projRoot *os.Root, root, path, body string) (string, error) {
 	fenced := beginMarker + "\n" + strings.TrimSpace(body) + "\n" + endMarker
 	clean := filepath.Clean(path)
@@ -923,9 +966,11 @@ func renderBlockFile(projRoot *os.Root, root, path, body string) (string, error)
 		return "", fmt.Errorf("kit: read %s: %w", clean, err)
 	}
 	existing := string(existingBytes)
-	startIdx := strings.Index(existing, beginMarker)
-	endIdx := strings.Index(existing, endMarker)
-	if startIdx >= 0 && endIdx >= startIdx {
+	startIdx, endIdx, found, err := findManagedBlock(existing)
+	if err != nil {
+		return "", fmt.Errorf("kit: %s: %w", clean, err)
+	}
+	if found {
 		before := existing[:startIdx]
 		after := existing[endIdx+len(endMarker):]
 		return before + fenced + after, nil
@@ -1188,10 +1233,17 @@ func cleanupLegacyFencedFile(projRoot *os.Root, root, path string, dryRun bool) 
 	if rErr != nil {
 		return nil, fmt.Errorf("kit: read %s: %w", clean, rErr)
 	}
-	stripped, hadBlock := stripKitFencedBlock(string(raw))
+	stripped, hadBlock, err := stripKitFencedBlock(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("kit: %s: %w", clean, err)
+	}
 	if !hadBlock {
 		return nil, nil
 	}
+	return applyStrippedFile(projRoot, clean, rel, stripped, dryRun)
+}
+
+func applyStrippedFile(projRoot *os.Root, clean, rel, stripped string, dryRun bool) (*FileAction, error) {
 	if strings.TrimSpace(stripped) == "" {
 		if !dryRun {
 			if rmErr := projRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -1209,27 +1261,29 @@ func cleanupLegacyFencedFile(projRoot *os.Root, root, path string, dryRun bool) 
 }
 
 func isOnlyKitFencedContent(raw string) bool {
-	stripped, hadBlock := stripKitFencedBlock(raw)
-	return hadBlock && strings.TrimSpace(stripped) == ""
+	stripped, hadBlock, err := stripKitFencedBlock(raw)
+	return err == nil && hadBlock && strings.TrimSpace(stripped) == ""
 }
 
-func stripKitFencedBlock(raw string) (string, bool) {
-	startIdx := strings.Index(raw, beginMarker)
-	endIdx := strings.Index(raw, endMarker)
-	if startIdx < 0 || endIdx < startIdx {
-		return raw, false
+func stripKitFencedBlock(raw string) (stripped string, hadBlock bool, err error) {
+	startIdx, endIdx, found, err := findManagedBlock(raw)
+	if err != nil {
+		return raw, false, err
+	}
+	if !found {
+		return raw, false, nil
 	}
 	before := strings.TrimRight(raw[:startIdx], "\n")
 	after := strings.TrimLeft(raw[endIdx+len(endMarker):], "\n")
 	switch {
 	case before != "" && after != "":
-		return before + "\n\n" + after + "\n", true
+		return before + "\n\n" + after + "\n", true, nil
 	case before != "":
-		return before + "\n", true
+		return before + "\n", true, nil
 	case after != "":
-		return after, true
+		return after, true, nil
 	default:
-		return "", true
+		return "", true, nil
 	}
 }
 
