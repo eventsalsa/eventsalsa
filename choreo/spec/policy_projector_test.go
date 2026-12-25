@@ -81,10 +81,7 @@ func TestSpec_ProjectionOnAndPolicyEventRulesRoundTripCompileAndVerify(t *testin
 }
 
 scenario "place-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, ordering.OrderCancelled, ordering.AuditLogged
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 
@@ -196,9 +193,7 @@ func TestCompileSnapshot_DeduplicatesRedundantReactionProjection(t *testing.T) {
 }
 
 scenario "submit" {
-  flow treasury.SubmitExpense by Clerk -> succeeded {
-    reaches treasury.ExpenseSubmitted
-  }
+  step treasury.SubmitExpense by Clerk
 }
 `
 	f, diags := spec.ParseFile("treasury.choreo", []byte(src))
@@ -251,7 +246,7 @@ scenario "submit" {
   on ExpenseSubmitted { projects ExpenseBoard }
 }
 scenario "s" {
-  flow treasury.SubmitExpense by Clerk -> succeeded { reaches treasury.ExpenseSubmitted }
+  step treasury.SubmitExpense by Clerk
 }
 `
 	f3, diags3 := spec.ParseFile("treasury3.choreo", []byte(srcTwoReactions))

@@ -1663,7 +1663,7 @@
           "type": "REPEAT",
           "content": {
             "type": "SYMBOL",
-            "name": "flow_declaration"
+            "name": "step_declaration"
           }
         },
         {
@@ -1672,12 +1672,12 @@
         }
       ]
     },
-    "flow_declaration": {
+    "step_declaration": {
       "type": "SEQ",
       "members": [
         {
           "type": "STRING",
-          "value": "flow"
+          "value": "step"
         },
         {
           "type": "FIELD",
@@ -1688,45 +1688,11 @@
           }
         },
         {
-          "type": "REPEAT",
+          "type": "FIELD",
+          "name": "initiator",
           "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "STRING",
-                    "value": "by"
-                  },
-                  {
-                    "type": "FIELD",
-                    "name": "actor",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "identifier"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "STRING",
-                    "value": "from"
-                  },
-                  {
-                    "type": "FIELD",
-                    "name": "external",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "identifier"
-                    }
-                  }
-                ]
-              }
-            ]
+            "type": "SYMBOL",
+            "name": "step_initiator"
           }
         },
         {
@@ -1740,8 +1706,12 @@
                   "value": "->"
                 },
                 {
-                  "type": "SYMBOL",
-                  "name": "outcome"
+                  "type": "FIELD",
+                  "name": "outcome",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "step_outcome"
+                  }
                 }
               ]
             },
@@ -1764,7 +1734,7 @@
                   "type": "REPEAT",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "_flow_property"
+                    "name": "step_rule"
                   }
                 },
                 {
@@ -1780,13 +1750,48 @@
         }
       ]
     },
-    "outcome": {
+    "step_initiator": {
       "type": "CHOICE",
       "members": [
         {
-          "type": "STRING",
-          "value": "succeeded"
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "by"
+            },
+            {
+              "type": "FIELD",
+              "name": "actor",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            }
+          ]
         },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "from"
+            },
+            {
+              "type": "FIELD",
+              "name": "external",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "step_outcome": {
+      "type": "CHOICE",
+      "members": [
         {
           "type": "STRING",
           "value": "rejected"
@@ -1794,108 +1799,78 @@
         {
           "type": "STRING",
           "value": "noop"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "identifier"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "identifier"
+                  }
+                ]
+              }
+            }
+          ]
         }
       ]
     },
-    "_flow_property": {
-      "type": "CHOICE",
+    "step_rule": {
+      "type": "SEQ",
       "members": [
         {
-          "type": "SEQ",
+          "type": "FIELD",
+          "name": "target",
+          "content": {
+            "type": "SYMBOL",
+            "name": "qualified_identifier"
+          }
+        },
+        {
+          "type": "CHOICE",
           "members": [
-            {
-              "type": "STRING",
-              "value": "reaches"
-            },
             {
               "type": "SEQ",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "qualified_identifier"
+                  "type": "STRING",
+                  "value": "->"
                 },
                 {
-                  "type": "REPEAT",
+                  "type": "FIELD",
+                  "name": "outcome",
                   "content": {
-                    "type": "SEQ",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": ","
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "qualified_identifier"
-                      }
-                    ]
+                    "type": "SYMBOL",
+                    "name": "step_outcome"
                   }
                 }
               ]
-            }
-          ]
-        },
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "STRING",
-              "value": "publishes"
             },
             {
               "type": "SEQ",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "contract_ref"
+                  "type": "STRING",
+                  "value": "when"
                 },
                 {
-                  "type": "REPEAT",
+                  "type": "FIELD",
+                  "name": "when",
                   "content": {
-                    "type": "SEQ",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": ","
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "contract_ref"
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "STRING",
-              "value": "calls"
-            },
-            {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "identifier"
-                },
-                {
-                  "type": "REPEAT",
-                  "content": {
-                    "type": "SEQ",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": ","
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "identifier"
-                      }
-                    ]
+                    "type": "SYMBOL",
+                    "name": "string"
                   }
                 }
               ]

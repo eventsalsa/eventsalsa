@@ -107,10 +107,10 @@ context orders {
   actor Customer { dispatches PlaceOrder }
 }
 scenario "place-order" {
-  flow orders.PlaceOrder by Customer -> succeeded
+  step orders.PlaceOrder by Customer
 }
 scenario "place-order" {
-  flow orders.PlaceOrder by Customer -> succeeded
+  step orders.PlaceOrder by Customer
 }
 `,
 			wantErr: `duplicate scenario "place-order"`,
@@ -213,18 +213,10 @@ context orders {
 }
 
 scenario "multi-version-and-split-blocks" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
-  flow orders.CancelOrder by Customer -> succeeded {
-    reaches orders.OrderCancelled
-  }
-  flow orders.RecordWebhook from Stripe -> succeeded {
-    reaches orders.WebhookRecorded
-  }
-  flow orders.RecordRefund from Stripe -> succeeded {
-    reaches orders.RefundRecorded
-  }
+  step orders.PlaceOrder by Customer
+  step orders.CancelOrder by Customer
+  step orders.RecordWebhook from Stripe
+  step orders.RecordRefund from Stripe
 }
 `
 	ws := parseWorkspaceForIndexTest(t, "valid_split.choreo", src)

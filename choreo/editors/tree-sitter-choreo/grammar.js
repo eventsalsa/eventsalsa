@@ -272,27 +272,35 @@ module.exports = grammar({
       'scenario',
       field('name', $.string),
       '{',
-      repeat($.flow_declaration),
+      repeat($.step_declaration),
       '}',
     ),
 
-    flow_declaration: $ => seq(
-      'flow',
+    step_declaration: $ => seq(
+      'step',
       field('command', $.qualified_identifier),
-      repeat(choice(
-        seq('by', field('actor', $.identifier)),
-        seq('from', field('external', $.identifier)),
-      )),
-      optional(seq('->', $.outcome)),
-      optional(seq('{', repeat($._flow_property), '}')),
+      field('initiator', $.step_initiator),
+      optional(seq('->', field('outcome', $.step_outcome))),
+      optional(seq('{', repeat($.step_rule), '}')),
     ),
 
-    outcome: _ => choice('succeeded', 'rejected', 'noop'),
+    step_initiator: $ => choice(
+      seq('by', field('actor', $.identifier)),
+      seq('from', field('external', $.identifier)),
+    ),
 
-    _flow_property: $ => choice(
-      seq('reaches', commaSep1($.qualified_identifier)),
-      seq('publishes', commaSep1($.contract_ref)),
-      seq('calls', commaSep1($.identifier)),
+    step_outcome: $ => choice(
+      'rejected',
+      'noop',
+      commaSep1($.identifier),
+    ),
+
+    step_rule: $ => seq(
+      field('target', $.qualified_identifier),
+      choice(
+        seq('->', field('outcome', $.step_outcome)),
+        seq('when', field('when', $.string)),
+      ),
     ),
 
     contract_ref: $ => choice(

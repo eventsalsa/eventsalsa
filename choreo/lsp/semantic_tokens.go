@@ -244,25 +244,41 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 	if sc == nil {
 		return
 	}
-	for _, fl := range sc.Flows {
-		c.emitQualified(&fl.Command, semTokFunction, 0)
-		c.emitSpan(fl.Actor.Span, semTokType, 0)
-		c.emitSpan(fl.External.Span, semTokType, 0)
-		for _, ext := range fl.Calls {
-			c.emitSpan(ext.Span, semTokType, 0)
-		}
-		for i := range fl.Reaches {
-			ev := &fl.Reaches[i]
+	for _, st := range sc.Steps {
+		c.emitQualified(&st.Command, semTokFunction, 0)
+		c.emitSpan(st.Actor.Span, semTokType, 0)
+		c.emitSpan(st.External.Span, semTokType, 0)
+		for _, ev := range st.Emits {
 			mods := uint32(0)
-			if c.isEventFrozen(ev.Context, ev.Name) {
+			if c.isEventFrozen(st.Context, ev.Name) {
 				mods |= semModReadonly
 			}
-			c.emitQualified(ev, semTokEvent, mods)
+			c.emitSpan(ev.Span, semTokEvent, mods)
 		}
-		for _, pub := range fl.Publishes {
-			c.emitSpan(pub.Span, semTokInterface, c.contractModifiers(pub.ID))
+		for i := range st.Rules {
+			r := &st.Rules[i]
+			c.emitQualified(&r.Target, c.stepRuleTargetTokenType(r.Target.Context, r.Target.Name), 0)
+			for _, ev := range r.Emits {
+				mods := uint32(0)
+				if c.isEventFrozen(r.Target.Context, ev.Name) {
+					mods |= semModReadonly
+				}
+				c.emitSpan(ev.Span, semTokEvent, mods)
+			}
 		}
 	}
+}
+
+func (c *semTokenCollector) stepRuleTargetTokenType(bc, name string) uint32 {
+	if c.ws != nil && c.ws.Contexts[bc] != nil {
+		mc := c.ws.Contexts[bc]
+		for _, cmd := range mc.Commands {
+			if cmd.Name == name {
+				return semTokFunction
+			}
+		}
+	}
+	return semTokType
 }
 
 func (c *semTokenCollector) collectFields(fields []spec.FieldDecl) {

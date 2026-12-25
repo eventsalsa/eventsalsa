@@ -2,7 +2,6 @@
 (string) @string
 (integer) @number
 (version) @number
-(outcome) @constant.builtin
 (attribute "@" @punctuation.special ["optional" "nullable" "encrypt"] @attribute)
 (attribute lifecycle: ["erasable" "rotatable"] @constant.builtin)
 (attribute by: (identifier) @property)
@@ -19,7 +18,6 @@
   "on"
   "policy"
   "scenario"
-  "flow"
   "fields"
   "by"
   "from"
@@ -44,7 +42,6 @@
   "dispatches"
   "via"
   "when"
-  "reaches"
 ] @keyword
 
 [
@@ -89,6 +86,3 @@
 (generic_type element: (identifier) @type.builtin)
 (optional_type (identifier) @type.builtin)
 (scenario_declaration name: (string) @title)
-(flow_declaration command: (qualified_identifier) @function)
-(flow_declaration actor: (identifier) @type)
-(flow_declaration external: (identifier) @type)

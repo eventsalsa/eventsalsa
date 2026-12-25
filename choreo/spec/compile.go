@@ -20,52 +20,6 @@ type policyEventRuleRef struct {
 	rule   PolicyEventRule
 }
 
-type compiler struct {
-	ws          *Workspace
-	idx         *specIndex
-	visiting    map[string]bool
-	raw         []choreo.RawNode
-	traceSeq    int
-	stepSeq     int
-	synthesized bool
-}
-
-func (c *compiler) emitCall(traceID, flowKey, polID, bc, polName string, cr *CallRule) error {
-	if strings.TrimSpace(cr.ViaACL) == "" {
-		return fmt.Errorf("choreo spec: call to external %q from policy %s.%s requires explicit via ACL name", cr.External.Name, bc, polName)
-	}
-	aclName := cr.ViaACL
-	outID := c.nextStepID()
-	c.raw = append(c.raw,
-		choreo.RawNode{
-			ID:           outID,
-			ParentID:     polID,
-			TraceID:      traceID,
-			FlowKey:      flowKey,
-			BC:           bc,
-			Kind:         choreo.KindBoundary,
-			BoundaryRole: choreo.BoundaryOutboundACL,
-			Name:         aclName,
-			External:     cr.External.Name,
-			Mapping:      fmt.Sprintf("%s.%s -> %s", bc, polName, cr.External.Name),
-			Outcome:      choreo.OutcomeSucceeded,
-			Synthesized:  c.synthesized,
-		},
-		choreo.RawNode{
-			ID:          c.nextStepID(),
-			ParentID:    outID,
-			TraceID:     traceID,
-			FlowKey:     flowKey,
-			BC:          "",
-			Kind:        choreo.KindExternal,
-			Name:        cr.External.Name,
-			Outcome:     choreo.OutcomeSucceeded,
-			Synthesized: c.synthesized,
-		},
-	)
-	return nil
-}
-
 type cmdExternalSource struct {
 	name   string
 	viaACL string
@@ -73,6 +27,8 @@ type cmdExternalSource struct {
 
 type specIndex struct {
 	cmds            map[string]map[string]*CommandDecl
+	actors          map[string]map[string]*ActorDecl
+	externals       map[string]map[string]*ExternalDecl
 	cmdActors       map[string][]string
 	cmdExternals    map[string][]cmdExternalSource
 	projs           map[string]map[string]*ProjectionDecl
@@ -89,9 +45,52 @@ type eventVersionKey struct {
 	version int
 }
 
+type compiler struct {
+	ws          *Workspace
+	idx         *specIndex
+	raw         []choreo.RawNode
+	traceSeq    int
+	stepSeq     int
+	synthesized bool
+}
+
+type stepExec struct {
+	cmdRules     map[string]*StepRule
+	cmdUsed      map[string]bool
+	policyRej    map[string]*StepRule
+	policyRejUse map[string]bool
+	policyWhen   map[string]map[string]bool
+	whenUsed     map[string]map[string]bool
+	extRej       map[string]*StepRule
+	extRejUsed   map[string]bool
+	visiting     map[string]bool
+	traceID      string
+	flowKey      string
+	synthesized  bool
+}
+
+func newStepExec(traceID, flowKey string, synthesized bool) *stepExec {
+	return &stepExec{
+		traceID:      traceID,
+		flowKey:      flowKey,
+		synthesized:  synthesized,
+		cmdRules:     make(map[string]*StepRule),
+		cmdUsed:      make(map[string]bool),
+		policyRej:    make(map[string]*StepRule),
+		policyRejUse: make(map[string]bool),
+		policyWhen:   make(map[string]map[string]bool),
+		whenUsed:     make(map[string]map[string]bool),
+		extRej:       make(map[string]*StepRule),
+		extRejUsed:   make(map[string]bool),
+		visiting:     make(map[string]bool),
+	}
+}
+
 func buildIndex(ws *Workspace) (*specIndex, error) {
 	idx := &specIndex{
 		cmds:            make(map[string]map[string]*CommandDecl, len(ws.Contexts)),
+		actors:          make(map[string]map[string]*ActorDecl, len(ws.Contexts)),
+		externals:       make(map[string]map[string]*ExternalDecl, len(ws.Contexts)),
 		cmdActors:       make(map[string][]string),
 		cmdExternals:    make(map[string][]cmdExternalSource),
 		projs:           make(map[string]map[string]*ProjectionDecl, len(ws.Contexts)),
@@ -219,8 +218,19 @@ func indexContextPolicies(idx *specIndex, bc string, mc *MergedContext) error {
 }
 
 func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) error {
+	if err := indexActors(idx, bc, mc.Actors); err != nil {
+		return err
+	}
+	return indexExternals(idx, bc, mc.Externals)
+}
+
+func indexActors(idx *specIndex, bc string, actors []*ActorDecl) error {
+	idx.actors[bc] = make(map[string]*ActorDecl, len(actors))
 	actorSets := make(map[string]map[string]bool)
-	for _, act := range mc.Actors {
+	for _, act := range actors {
+		if _, exists := idx.actors[bc][act.Name]; !exists {
+			idx.actors[bc][act.Name] = act
+		}
 		for _, d := range act.Dispatches {
 			k := bc + "." + d.Name
 			if actorSets[k] == nil {
@@ -240,9 +250,16 @@ func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) error
 		sort.Strings(names)
 		idx.cmdActors[k] = names
 	}
+	return nil
+}
 
+func indexExternals(idx *specIndex, bc string, externals []*ExternalDecl) error {
+	idx.externals[bc] = make(map[string]*ExternalDecl, len(externals))
 	extMaps := make(map[string]map[string]cmdExternalSource)
-	for _, ext := range mc.Externals {
+	for _, ext := range externals {
+		if _, exists := idx.externals[bc][ext.Name]; !exists {
+			idx.externals[bc][ext.Name] = ext
+		}
 		for i := range ext.Dispatches {
 			d := &ext.Dispatches[i]
 			k := bc + "." + d.Command.Name
@@ -278,8 +295,7 @@ func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) error
 type initiatorKind uint8
 
 const (
-	initiatorUnspecified initiatorKind = iota
-	initiatorActor
+	initiatorActor initiatorKind = iota + 1
 	initiatorExternal
 )
 
@@ -290,15 +306,12 @@ type entryKey struct {
 	kind initiatorKind
 }
 
-func markCoveredEntry(covered map[entryKey]bool, fl *ScenarioFlow) {
-	if fl.Actor.Name != "" {
-		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorActor, name: fl.Actor.Name}] = true
+func markCoveredEntry(covered map[entryKey]bool, st *ScenarioStep) {
+	if st.Actor.Name != "" {
+		covered[entryKey{bc: st.Context, cmd: st.Command.Name, kind: initiatorActor, name: st.Actor.Name}] = true
 	}
-	if fl.External.Name != "" {
-		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorExternal, name: fl.External.Name}] = true
-	}
-	if fl.Actor.Name == "" && fl.External.Name == "" {
-		covered[entryKey{bc: fl.Context, cmd: fl.Command.Name, kind: initiatorUnspecified}] = true
+	if st.External.Name != "" {
+		covered[entryKey{bc: st.Context, cmd: st.Command.Name, kind: initiatorExternal, name: st.External.Name}] = true
 	}
 }
 
@@ -308,65 +321,31 @@ func (c *compiler) synthesizeUncoveredEntries(
 	exts []cmdExternalSource,
 	covered map[entryKey]bool,
 ) error {
-	if len(actors) == 0 && len(exts) == 0 {
-		return nil
-	}
-	unspecifiedCovered := covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorUnspecified}]
-	if len(actors) > 0 && !unspecifiedCovered {
-		if err := c.synthesizeUncoveredActors(bc, cmdName, actors, covered); err != nil {
-			return err
-		}
-	}
-	if len(actors) == 0 && unspecifiedCovered {
-		return nil
-	}
-	for i := range exts {
-		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorExternal, name: exts[i].name}] {
-			continue
-		}
-		fl := &ScenarioFlow{
-			Context:  bc,
-			Command:  QualifiedRef{Context: bc, Name: cmdName},
-			External: IdentRef{Name: exts[i].name},
-			Outcome:  choreo.OutcomeSucceeded,
-		}
-		if err := c.emitScenarioFlow("", fl, true); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *compiler) synthesizeUncoveredActors(
-	bc, cmdName string,
-	actors []string,
-	covered map[entryKey]bool,
-) error {
-	anyCovered := false
-	var uncovered []string
 	for _, actor := range actors {
 		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorActor, name: actor}] {
-			anyCovered = true
-		} else {
-			uncovered = append(uncovered, actor)
+			continue
 		}
-	}
-	if !anyCovered {
-		fl := &ScenarioFlow{
-			Context: bc,
-			Command: QualifiedRef{Context: bc, Name: cmdName},
-			Outcome: choreo.OutcomeSucceeded,
-		}
-		return c.emitScenarioFlow("", fl, true)
-	}
-	for _, actor := range uncovered {
-		fl := &ScenarioFlow{
+		st := &ScenarioStep{
 			Context: bc,
 			Command: QualifiedRef{Context: bc, Name: cmdName},
 			Actor:   IdentRef{Name: actor},
 			Outcome: choreo.OutcomeSucceeded,
 		}
-		if err := c.emitScenarioFlow("", fl, true); err != nil {
+		if err := c.emitScenarioStep("", st, true); err != nil {
+			return err
+		}
+	}
+	for i := range exts {
+		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorExternal, name: exts[i].name}] {
+			continue
+		}
+		st := &ScenarioStep{
+			Context:  bc,
+			Command:  QualifiedRef{Context: bc, Name: cmdName},
+			External: IdentRef{Name: exts[i].name},
+			Outcome:  choreo.OutcomeSucceeded,
+		}
+		if err := c.emitScenarioStep("", st, true); err != nil {
 			return err
 		}
 	}
@@ -378,8 +357,9 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 	return compileWorkspace(ws, false, opts...)
 }
 
-// CompilePreviewSnapshot compiles all declared scenarios in ws and synthesizes uncovered declared
-// actor/external triggers, marking every node and flow emitted inside a synthesized flow with Synthesized: true.
+// CompilePreviewSnapshot compiles all declared scenarios in ws and synthesizes one distinct
+// Synthesized: true flow per uncovered declared actor and external dispatch. Inside synthesized
+// preview flows, all declared multi-emit events and guarded policy rules expand.
 func CompilePreviewSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snapshot, error) {
 	return compileWorkspace(ws, true, opts...)
 }
@@ -393,24 +373,22 @@ func compileWorkspace(ws *Workspace, includeUncovered bool, opts ...choreo.Compi
 		return nil, err
 	}
 	c := &compiler{
-		ws:       ws,
-		idx:      idx,
-		visiting: make(map[string]bool),
+		ws:  ws,
+		idx: idx,
 	}
 
 	coveredEntry := make(map[entryKey]bool)
 	for _, sc := range ws.Scenarios {
-		for _, fl := range sc.Flows {
-			markCoveredEntry(coveredEntry, fl)
-			if err := c.emitScenarioFlow(sc.FlowKey, fl, false); err != nil {
+		for _, st := range sc.Steps {
+			markCoveredEntry(coveredEntry, st)
+			if err := c.emitScenarioStep(sc.FlowKey, st, false); err != nil {
 				return nil, err
 			}
 		}
 	}
 
 	if includeUncovered {
-		bcNames := sortedContextNames(ws)
-		for _, bc := range bcNames {
+		for _, bc := range sortedContextNames(ws) {
 			mc := ws.Contexts[bc]
 			cmds := append([]*CommandDecl(nil), mc.Commands...)
 			sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
@@ -426,150 +404,715 @@ func compileWorkspace(ws *Workspace, includeUncovered bool, opts ...choreo.Compi
 	return choreo.Canonicalize(c.raw, opts...)
 }
 
+func compileStepSnapshot(ws *Workspace, idx *specIndex, flowKey string, st *ScenarioStep) (*choreo.Snapshot, error) {
+	c := &compiler{
+		ws:  ws,
+		idx: idx,
+	}
+	if err := c.emitScenarioStep(flowKey, st, false); err != nil {
+		return nil, err
+	}
+	return choreo.Canonicalize(c.raw)
+}
+
 func (c *compiler) nextStepID() string {
 	c.stepSeq++
 	return fmt.Sprintf("spec-step-%d", c.stepSeq)
 }
 
-func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesized bool) error {
+func (c *compiler) emitScenarioStep(flowKey string, st *ScenarioStep, synthesized bool) error {
 	prevSynthesized := c.synthesized
 	c.synthesized = synthesized
 	defer func() { c.synthesized = prevSynthesized }()
 
 	c.traceSeq++
 	traceID := fmt.Sprintf("spec-trace-%d", c.traceSeq)
+	se := newStepExec(traceID, flowKey, synthesized)
 
-	targets := make(map[string]bool, len(fl.Reaches)+len(fl.Publishes)+len(fl.Calls))
-	for i := range fl.Reaches {
-		targets["event:"+fl.Reaches[i].Context+"."+fl.Reaches[i].Name] = true
+	cmd, err := c.lookupCommand(st.Context, st.Command.Name)
+	if err != nil {
+		return err
 	}
-	for _, p := range fl.Publishes {
-		targets["contract:"+p.ID] = true
-	}
-	for _, ext := range fl.Calls {
-		targets["external:"+ext.Name] = true
-	}
-
-	noDownstream := fl.Noop || (!synthesized && len(targets) == 0)
-	if !synthesized && fl.Outcome == choreo.OutcomeSucceeded && !fl.Noop && len(targets) > 0 {
-		cmd, err := c.lookupCommand(fl.Context, fl.Command.Name)
-		if err != nil {
+	if !synthesized {
+		if err := c.validateEntryStep(flowKey, st, cmd); err != nil {
 			return err
 		}
-		if valErr := c.validateFlowTargets(fl.Context, cmd, targets); valErr != nil {
-			return valErr
+		if err := c.populateStepRules(flowKey, st, se); err != nil {
+			return err
 		}
 	}
-	return c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, noDownstream, targets)
+
+	if err := c.expandEntryCommand(se, st, cmd); err != nil {
+		return err
+	}
+	if !synthesized {
+		return validateUnusedRules(flowKey, st, se)
+	}
+	return nil
 }
 
-func (c *compiler) validateFlowTargets(bc string, cmd *CommandDecl, targets map[string]bool) error {
-	keys := make([]string, 0, len(targets))
-	for k := range targets {
-		keys = append(keys, k)
+func (c *compiler) validateEntryStep(flowKey string, st *ScenarioStep, cmd *CommandDecl) error {
+	hasActor := st.Actor.Name != ""
+	hasExt := st.External.Name != ""
+	if hasActor == hasExt {
+		return fmt.Errorf("choreo spec: scenario %q step %s.%s must declare exactly one initiator ('by <Actor>' or 'from <External>')", flowKey, st.Context, st.Command.Name)
 	}
-	sort.Strings(keys)
-
-	for _, targetKey := range keys {
-		single := map[string]bool{targetKey: true}
-		reachable := false
-		for _, evRef := range cmd.Emits {
-			ok, err := c.eventReachesAnyTarget(bc, evRef.Name, single)
-			if err != nil {
-				return err
-			}
-			if ok {
-				reachable = true
-				break
-			}
+	if st.Noop || st.Outcome == choreo.OutcomeRejected {
+		if st.HasBody || len(st.Rules) > 0 || len(st.Emits) > 0 {
+			return fmt.Errorf("choreo spec: scenario %q step %s.%s with rejected/noop outcome cannot declare emits or rules", flowKey, st.Context, st.Command.Name)
 		}
-		if !reachable {
-			return fmt.Errorf("choreo spec: unreachable target %s from command %s.%s", targetKey, bc, cmd.Name)
+		return nil
+	}
+	if st.HasBody && len(st.Rules) == 0 {
+		return fmt.Errorf("choreo spec: scenario %q step %s.%s must not have an empty body block", flowKey, st.Context, st.Command.Name)
+	}
+	if len(st.Emits) > 0 {
+		return validateSelectedEmits(flowKey, st.Context, cmd, st.Emits)
+	}
+	if len(cmd.Emits) > 1 {
+		names := identRefNames(cmd.Emits)
+		return fmt.Errorf("choreo spec: scenario %q step %s.%s emits %d events (%s); specify '-> <Event>'", flowKey, st.Context, st.Command.Name, len(cmd.Emits), strings.Join(names, ", "))
+	}
+	return nil
+}
+
+func validateSelectedEmits(flowKey, bc string, cmd *CommandDecl, selected []IdentRef) error {
+	allowed := make(map[string]bool, len(cmd.Emits))
+	for _, ev := range cmd.Emits {
+		allowed[ev.Name] = true
+	}
+	seen := make(map[string]bool, len(selected))
+	for _, ev := range selected {
+		if seen[ev.Name] {
+			return fmt.Errorf("choreo spec: duplicate emitted event %q for %s.%s in scenario %q", ev.Name, bc, cmd.Name, flowKey)
+		}
+		seen[ev.Name] = true
+		if !allowed[ev.Name] {
+			return fmt.Errorf("choreo spec: command %s.%s does not emit %q (scenario %q)", bc, cmd.Name, ev.Name, flowKey)
 		}
 	}
 	return nil
 }
 
-type commandInitiation struct {
-	parentID       string
-	singleActor    string
-	multiActors    []string
-	singleExternal string
-	multiExternals []string
-}
-
-func resolveEntryActorMeta(actors []string, flowActor, flowExternal string) (single string, multi []string) {
-	switch {
-	case flowActor != "":
-		return flowActor, nil
-	case flowExternal != "":
-		return "", nil
-	case len(actors) == 1:
-		return actors[0], nil
-	case len(actors) > 1:
-		return "", choreo.NormalizeActors(actors...)
-	default:
-		return "", nil
-	}
-}
-
-func (c *compiler) resolveEntryInitiation(
-	traceID, flowKey, parentID, bc, flowActor, flowExternal string,
-	cmd *CommandDecl,
-) (commandInitiation, error) {
-	key := bc + "." + cmd.Name
-	actors := c.idx.cmdActors[key]
-	exts := c.idx.cmdExternals[key]
-
-	init := commandInitiation{parentID: parentID}
-	init.singleActor, init.multiActors = resolveEntryActorMeta(actors, flowActor, flowExternal)
-
-	extName, extACL, err := resolveCommandExternalOrigin(bc, cmd.Name, actors, exts, flowExternal)
-	if err != nil {
-		return commandInitiation{}, err
-	}
-	if extName != "" && init.parentID == "" {
-		if strings.TrimSpace(extACL) == "" {
-			return commandInitiation{}, fmt.Errorf("choreo spec: external %q dispatching %s.%s requires explicit via ACL name", extName, bc, cmd.Name)
+func (c *compiler) populateStepRules(flowKey string, st *ScenarioStep, se *stepExec) error {
+	entryKey := st.Context + "." + st.Command.Name
+	for i := range st.Rules {
+		r := &st.Rules[i]
+		targetKey := r.Target.Context + "." + r.Target.Name
+		if targetKey == entryKey {
+			return fmt.Errorf("choreo spec: scenario %q step %s cannot repeat entry command inside its own rule block", flowKey, entryKey)
 		}
-		init.singleExternal = extName
+		if _, ok := c.idx.cmds[r.Target.Context]; !ok {
+			return fmt.Errorf("choreo spec: undeclared context %q in scenario %q", r.Target.Context, flowKey)
+		}
+		switch {
+		case c.idx.cmds[r.Target.Context][r.Target.Name] != nil:
+			if err := c.registerCommandRule(flowKey, targetKey, c.idx.cmds[r.Target.Context][r.Target.Name], r, se); err != nil {
+				return err
+			}
+		case c.idx.policies[r.Target.Context][r.Target.Name] != nil:
+			if err := c.registerPolicyRule(flowKey, targetKey, c.idx.policies[r.Target.Context][r.Target.Name], r, se); err != nil {
+				return err
+			}
+		case c.idx.externals[r.Target.Context][r.Target.Name] != nil:
+			if err := registerExternalRule(flowKey, targetKey, r, se); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("choreo spec: undeclared step rule target %s in scenario %q", targetKey, flowKey)
+		}
+	}
+	return nil
+}
+
+func (c *compiler) registerCommandRule(flowKey, targetKey string, cmd *CommandDecl, r *StepRule, se *stepExec) error {
+	if r.Kind == StepRuleWhen {
+		return fmt.Errorf("choreo spec: command %s cannot use 'when' rule in scenario %q", targetKey, flowKey)
+	}
+	if _, dup := se.cmdRules[targetKey]; dup {
+		return fmt.Errorf("choreo spec: duplicate rule for command %s in scenario %q", targetKey, flowKey)
+	}
+	if r.Kind == StepRuleEmits {
+		if err := validateSelectedEmits(flowKey, r.Target.Context, cmd, r.Emits); err != nil {
+			return err
+		}
+	}
+	se.cmdRules[targetKey] = r
+	return nil
+}
+
+func (c *compiler) registerPolicyRule(flowKey, targetKey string, pol *PolicyDecl, r *StepRule, se *stepExec) error {
+	switch r.Kind {
+	case StepRuleWhen:
+		if strings.TrimSpace(r.When) == "" {
+			return fmt.Errorf("choreo spec: policy %s 'when' guard must not be empty in scenario %q", targetKey, flowKey)
+		}
+		if !policyHasGuard(pol, r.When) {
+			return fmt.Errorf("choreo spec: policy %s has no rule with guard %q (scenario %q)", targetKey, r.When, flowKey)
+		}
+		if se.policyWhen[targetKey] == nil {
+			se.policyWhen[targetKey] = make(map[string]bool)
+		}
+		if se.policyWhen[targetKey][r.When] {
+			return fmt.Errorf("choreo spec: duplicate 'when %q' rule for policy %s in scenario %q", r.When, targetKey, flowKey)
+		}
+		se.policyWhen[targetKey][r.When] = true
+		return nil
+	case StepRuleRejected:
+		if _, dup := se.policyRej[targetKey]; dup {
+			return fmt.Errorf("choreo spec: duplicate rejected rule for policy %s in scenario %q", targetKey, flowKey)
+		}
+		se.policyRej[targetKey] = r
+		return nil
+	default:
+		return fmt.Errorf("choreo spec: policy %s only supports '-> rejected' or 'when \"...\"' in scenario %q", targetKey, flowKey)
+	}
+}
+
+func registerExternalRule(flowKey, targetKey string, r *StepRule, se *stepExec) error {
+	if r.Kind != StepRuleRejected {
+		return fmt.Errorf("choreo spec: external %s only supports '-> rejected' in scenario %q", targetKey, flowKey)
+	}
+	if _, dup := se.extRej[targetKey]; dup {
+		return fmt.Errorf("choreo spec: duplicate rejected rule for external %s in scenario %q", targetKey, flowKey)
+	}
+	se.extRej[targetKey] = r
+	return nil
+}
+
+func policyHasGuard(pol *PolicyDecl, guard string) bool {
+	for i := range pol.EventRules {
+		if pol.EventRules[i].When == guard {
+			return true
+		}
+	}
+	for i := range pol.ContractRules {
+		if pol.ContractRules[i].When == guard {
+			return true
+		}
+	}
+	return false
+}
+
+func validateUnusedRules(flowKey string, st *ScenarioStep, se *stepExec) error {
+	entry := st.Context + "." + st.Command.Name
+	for _, k := range sortedBoolKeysMap(se.cmdRules) {
+		if !se.cmdUsed[k] {
+			return fmt.Errorf("choreo spec: unused step rule for command %s in scenario %q step %s", k, flowKey, entry)
+		}
+	}
+	for _, k := range sortedBoolKeysMap(se.policyRej) {
+		if !se.policyRejUse[k] {
+			return fmt.Errorf("choreo spec: unused step rule for policy %s -> rejected in scenario %q step %s", k, flowKey, entry)
+		}
+	}
+	for _, k := range sortedBoolKeysMap(se.extRej) {
+		if !se.extRejUsed[k] {
+			return fmt.Errorf("choreo spec: unused step rule for external %s -> rejected in scenario %q step %s", k, flowKey, entry)
+		}
+	}
+	polKeys := make([]string, 0, len(se.policyWhen))
+	for k := range se.policyWhen {
+		polKeys = append(polKeys, k)
+	}
+	sort.Strings(polKeys)
+	for _, k := range polKeys {
+		guards := make([]string, 0, len(se.policyWhen[k]))
+		for g := range se.policyWhen[k] {
+			guards = append(guards, g)
+		}
+		sort.Strings(guards)
+		for _, g := range guards {
+			if se.whenUsed[k] == nil || !se.whenUsed[k][g] {
+				return fmt.Errorf("choreo spec: unused step rule for policy %s when %q in scenario %q step %s", k, g, flowKey, entry)
+			}
+		}
+	}
+	return nil
+}
+
+func sortedBoolKeysMap[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func (c *compiler) expandEntryCommand(se *stepExec, st *ScenarioStep, cmd *CommandDecl) error {
+	visitKey := st.Context + "." + cmd.Name
+	if se.visiting[visitKey] {
+		return fmt.Errorf("choreo spec: causal cycle detected at command %s", visitKey)
+	}
+	se.visiting[visitKey] = true
+	defer delete(se.visiting, visitKey)
+
+	parentID, actor, external, err := c.resolveEntryInitiation(se, st, cmd)
+	if err != nil {
+		return err
+	}
+
+	cmdID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          cmdID,
+		ParentID:    parentID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		Actor:       actor,
+		External:    external,
+		BC:          st.Context,
+		Kind:        choreo.KindCommand,
+		Name:        cmd.Name,
+		Outcome:     st.Outcome,
+		Synthesized: c.synthesized,
+	})
+	if st.Noop || st.Outcome == choreo.OutcomeRejected {
+		return nil
+	}
+	emits := cmd.Emits
+	if len(st.Emits) > 0 {
+		emits = st.Emits
+	}
+	for _, evRef := range emits {
+		if err := c.expandEvent(se, cmdID, st.Context, evRef.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) resolveEntryInitiation(se *stepExec, st *ScenarioStep, cmd *CommandDecl) (parentID, actor, external string, err error) {
+	key := st.Context + "." + cmd.Name
+	if st.Actor.Name != "" {
+		if !containsString(c.idx.cmdActors[key], st.Actor.Name) {
+			return "", "", "", fmt.Errorf("choreo spec: actor %q does not dispatch %s in scenario %q", st.Actor.Name, key, se.flowKey)
+		}
+		return "", st.Actor.Name, "", nil
+	}
+	if st.External.Name != "" {
+		var extSrc *cmdExternalSource
+		exts := c.idx.cmdExternals[key]
+		for i := range exts {
+			if exts[i].name == st.External.Name {
+				extSrc = &exts[i]
+				break
+			}
+		}
+		if extSrc == nil {
+			return "", "", "", fmt.Errorf("choreo spec: external %q does not dispatch %s in scenario %q", st.External.Name, key, se.flowKey)
+		}
+		if strings.TrimSpace(extSrc.viaACL) == "" {
+			return "", "", "", fmt.Errorf("choreo spec: external %q dispatching %s requires explicit via ACL name", extSrc.name, key)
+		}
 		extNodeID := c.nextStepID()
 		inID := c.nextStepID()
 		c.raw = append(c.raw,
 			choreo.RawNode{
 				ID:          extNodeID,
-				TraceID:     traceID,
-				FlowKey:     flowKey,
+				TraceID:     se.traceID,
+				FlowKey:     se.flowKey,
 				BC:          "",
 				Kind:        choreo.KindExternal,
-				Name:        extName,
+				Name:        extSrc.name,
 				Outcome:     choreo.OutcomeSucceeded,
 				Synthesized: c.synthesized,
 			},
 			choreo.RawNode{
 				ID:           inID,
 				ParentID:     extNodeID,
-				TraceID:      traceID,
-				FlowKey:      flowKey,
-				BC:           bc,
+				TraceID:      se.traceID,
+				FlowKey:      se.flowKey,
+				BC:           st.Context,
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryInboundACL,
-				Name:         extACL,
-				External:     extName,
-				Mapping:      fmt.Sprintf("%s -> %s.%s", extName, bc, cmd.Name),
+				Name:         extSrc.viaACL,
+				External:     extSrc.name,
+				Mapping:      fmt.Sprintf("%s -> %s", extSrc.name, key),
 				Outcome:      choreo.OutcomeSucceeded,
 				Synthesized:  c.synthesized,
 			},
 		)
-		init.parentID = inID
-	} else if len(actors) == 0 && len(exts) > 1 {
-		names := make([]string, len(exts))
-		for i := range exts {
-			names[i] = exts[i].name
-		}
-		init.multiExternals = choreo.NormalizeExternals(names...)
+		return inID, "", extSrc.name, nil
 	}
-	return init, nil
+	return "", "", "", fmt.Errorf("choreo spec: scenario %q step %s requires an initiator", se.flowKey, key)
+}
+
+func (c *compiler) expandDownstreamCommand(se *stepExec, parentID, bc, cmdName string) error {
+	cmd, err := c.lookupCommand(bc, cmdName)
+	if err != nil {
+		return err
+	}
+	visitKey := bc + "." + cmdName
+	if se.visiting[visitKey] {
+		return fmt.Errorf("choreo spec: causal cycle detected at command %s", visitKey)
+	}
+	se.visiting[visitKey] = true
+	defer delete(se.visiting, visitKey)
+
+	outcome := choreo.OutcomeSucceeded
+	emits := cmd.Emits
+	if !se.synthesized {
+		if r, ok := se.cmdRules[visitKey]; ok {
+			se.cmdUsed[visitKey] = true
+			switch r.Kind {
+			case StepRuleRejected:
+				return c.appendCommandNode(se, parentID, bc, cmd.Name, choreo.OutcomeRejected)
+			case StepRuleNoop:
+				return c.appendCommandNode(se, parentID, bc, cmd.Name, choreo.OutcomeSucceeded)
+			case StepRuleEmits:
+				emits = r.Emits
+			case StepRuleWhen:
+				return fmt.Errorf("choreo spec: command %s cannot use 'when' rule in scenario %q", visitKey, se.flowKey)
+			}
+		} else if len(cmd.Emits) > 1 {
+			names := identRefNames(cmd.Emits)
+			return fmt.Errorf("choreo spec: downstream command %s emits %d events (%s); add rule '%s -> <Event>' in scenario %q", visitKey, len(cmd.Emits), strings.Join(names, ", "), visitKey, se.flowKey)
+		}
+	}
+
+	cmdID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          cmdID,
+		ParentID:    parentID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		BC:          bc,
+		Kind:        choreo.KindCommand,
+		Name:        cmd.Name,
+		Outcome:     outcome,
+		Synthesized: c.synthesized,
+	})
+	for _, evRef := range emits {
+		if err := c.expandEvent(se, cmdID, bc, evRef.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) appendCommandNode(se *stepExec, parentID, bc, name string, outcome choreo.Outcome) error {
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          c.nextStepID(),
+		ParentID:    parentID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		BC:          bc,
+		Kind:        choreo.KindCommand,
+		Name:        name,
+		Outcome:     outcome,
+		Synthesized: c.synthesized,
+	})
+	return nil
+}
+
+func (c *compiler) expandEvent(se *stepExec, cmdID, bc, evName string) error {
+	evID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          evID,
+		ParentID:    cmdID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		BC:          bc,
+		Kind:        choreo.KindEvent,
+		Name:        evName,
+		Outcome:     choreo.OutcomeSucceeded,
+		Metadata:    c.eventMetadata(bc, evName),
+		Synthesized: c.synthesized,
+	})
+
+	emittedProjs := make(map[string]bool)
+	for _, proj := range c.idx.projSubscribers[bc][evName] {
+		if emittedProjs[proj.Name] {
+			continue
+		}
+		emittedProjs[proj.Name] = true
+		if err := c.emitProjectionNode(se, evID, bc, proj.Name, proj); err != nil {
+			return err
+		}
+	}
+	for _, rx := range c.idx.reactions[bc][evName] {
+		if err := c.emitReactionProjections(se, evID, bc, rx, emittedProjs); err != nil {
+			return err
+		}
+	}
+	for _, rx := range c.idx.reactions[bc][evName] {
+		if err := c.expandReaction(se, evID, bc, evName, rx); err != nil {
+			return err
+		}
+	}
+	for i := range c.idx.policyEvents[bc][evName] {
+		pr := &c.idx.policyEvents[bc][evName][i]
+		polKey := bc + "." + pr.policy.Name
+		if !c.shouldFireGuard(se, polKey, pr.rule.When) {
+			continue
+		}
+		if err := c.expandPolicyNode(se, evID, bc, pr.policy, pr.rule.When, pr.rule.Dispatches, pr.rule.Calls); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) shouldFireGuard(se *stepExec, polKey, when string) bool {
+	if when == "" || se.synthesized {
+		return true
+	}
+	if !se.policyWhen[polKey][when] {
+		return false
+	}
+	if se.whenUsed[polKey] == nil {
+		se.whenUsed[polKey] = make(map[string]bool)
+	}
+	se.whenUsed[polKey][when] = true
+	return true
+}
+
+func (c *compiler) emitProjectionNode(se *stepExec, evID, bc, name string, proj *ProjectionDecl) error {
+	if proj == nil {
+		return fmt.Errorf("choreo spec: undeclared projection %s.%s", bc, name)
+	}
+	delivery := proj.Delivery
+	if delivery == "" {
+		delivery = choreo.DeliveryInline
+	}
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          c.nextStepID(),
+		ParentID:    evID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		BC:          bc,
+		Kind:        choreo.KindProjection,
+		Name:        name,
+		ReadModel:   proj.Table,
+		Operation:   proj.Operation,
+		Delivery:    delivery,
+		Outcome:     choreo.OutcomeSucceeded,
+		Synthesized: c.synthesized,
+	})
+	return nil
+}
+
+func (c *compiler) emitReactionProjections(se *stepExec, evID, bc string, rx *ReactionDecl, emittedProjs map[string]bool) error {
+	for _, projRef := range rx.Projects {
+		if emittedProjs[projRef.Name] {
+			continue
+		}
+		emittedProjs[projRef.Name] = true
+		if err := c.emitProjectionNode(se, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) expandReaction(se *stepExec, evID, bc, evName string, rx *ReactionDecl) error {
+	for i := range rx.Publishes {
+		if err := c.expandPublish(se, evID, bc, evName, &rx.Publishes[i]); err != nil {
+			return err
+		}
+	}
+	for _, trigRef := range rx.Triggers {
+		pol, err := c.lookupPolicy(bc, trigRef.Name)
+		if err != nil {
+			return err
+		}
+		if err := c.expandPolicyNode(se, evID, bc, pol, "", pol.Dispatches, pol.Calls); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) expandPolicyNode(
+	se *stepExec,
+	parentID, bc string,
+	pol *PolicyDecl,
+	when string,
+	dispatches []IdentRef,
+	calls []CallRule,
+) error {
+	polKey := bc + "." + pol.Name
+	var metadata map[string]any
+	if when != "" {
+		metadata = map[string]any{"when": when}
+	}
+	_, polRejected := se.policyRej[polKey]
+	if se.synthesized {
+		polRejected = false
+	}
+	polOutcome := choreo.OutcomeSucceeded
+	if polRejected {
+		se.policyRejUse[polKey] = true
+		polOutcome = choreo.OutcomeRejected
+	}
+
+	polID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:          polID,
+		ParentID:    parentID,
+		TraceID:     se.traceID,
+		FlowKey:     se.flowKey,
+		BC:          bc,
+		Kind:        choreo.KindPolicy,
+		Name:        pol.Name,
+		Outcome:     polOutcome,
+		Metadata:    metadata,
+		Synthesized: c.synthesized,
+	})
+
+	if err := c.expandPolicyCalls(se, polID, bc, pol.Name, calls, polRejected); err != nil {
+		return err
+	}
+	return c.expandPolicyDispatches(se, polID, bc, dispatches, polRejected)
+}
+
+func (c *compiler) expandPolicyCalls(se *stepExec, polID, bc, polName string, calls []CallRule, polRejected bool) error {
+	for i := range calls {
+		extKey := bc + "." + calls[i].External.Name
+		_, extRejected := se.extRej[extKey]
+		if se.synthesized {
+			extRejected = false
+		}
+		if polRejected && !extRejected {
+			continue
+		}
+		callOutcome := choreo.OutcomeSucceeded
+		if extRejected {
+			se.extRejUsed[extKey] = true
+			callOutcome = choreo.OutcomeRejected
+		}
+		if err := c.emitCall(se, polID, bc, polName, &calls[i], callOutcome); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) expandPolicyDispatches(se *stepExec, polID, bc string, dispatches []IdentRef, polRejected bool) error {
+	for _, disp := range dispatches {
+		dispKey := bc + "." + disp.Name
+		if polRejected {
+			if r := se.cmdRules[dispKey]; r != nil && r.Kind == StepRuleRejected {
+				se.cmdUsed[dispKey] = true
+				if err := c.appendCommandNode(se, polID, bc, disp.Name, choreo.OutcomeRejected); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := c.expandDownstreamCommand(se, polID, bc, disp.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) emitCall(se *stepExec, polID, bc, polName string, cr *CallRule, outcome choreo.Outcome) error {
+	if strings.TrimSpace(cr.ViaACL) == "" {
+		return fmt.Errorf("choreo spec: call to external %q from policy %s.%s requires explicit via ACL name", cr.External.Name, bc, polName)
+	}
+	outID := c.nextStepID()
+	c.raw = append(c.raw,
+		choreo.RawNode{
+			ID:           outID,
+			ParentID:     polID,
+			TraceID:      se.traceID,
+			FlowKey:      se.flowKey,
+			BC:           bc,
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryOutboundACL,
+			Name:         cr.ViaACL,
+			External:     cr.External.Name,
+			Mapping:      fmt.Sprintf("%s.%s -> %s", bc, polName, cr.External.Name),
+			Outcome:      outcome,
+			Synthesized:  c.synthesized,
+		},
+		choreo.RawNode{
+			ID:          c.nextStepID(),
+			ParentID:    outID,
+			TraceID:     se.traceID,
+			FlowKey:     se.flowKey,
+			BC:          "",
+			Kind:        choreo.KindExternal,
+			Name:        cr.External.Name,
+			Outcome:     outcome,
+			Synthesized: c.synthesized,
+		},
+	)
+	return nil
+}
+
+func (c *compiler) expandPublish(se *stepExec, evID, bc, evName string, pub *PublishRule) error {
+	ct := c.idx.contracts[pub.Contract.ID]
+	if strings.TrimSpace(pub.ViaACL) == "" {
+		return fmt.Errorf("choreo spec: publish of contract %q from event %s.%s requires explicit via ACL name", pub.Contract.ID, bc, evName)
+	}
+	display := defaultContractDisplayName(pub.Contract.ID)
+	if ct != nil && ct.DisplayName != "" {
+		display = ct.DisplayName
+	}
+
+	outID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:           outID,
+		ParentID:     evID,
+		TraceID:      se.traceID,
+		FlowKey:      se.flowKey,
+		BC:           bc,
+		Kind:         choreo.KindBoundary,
+		BoundaryRole: choreo.BoundaryOutboundACL,
+		Name:         pub.ViaACL,
+		Contract:     pub.Contract.ID,
+		Mapping:      fmt.Sprintf("domain.%s -> %s", evName, pub.Contract.ID),
+		Outcome:      choreo.OutcomeSucceeded,
+		Synthesized:  c.synthesized,
+	})
+
+	ieID := c.nextStepID()
+	c.raw = append(c.raw, choreo.RawNode{
+		ID:           ieID,
+		ParentID:     outID,
+		TraceID:      se.traceID,
+		FlowKey:      se.flowKey,
+		BC:           bc,
+		Kind:         choreo.KindBoundary,
+		BoundaryRole: choreo.BoundaryIntegrationEvent,
+		Name:         display,
+		Contract:     pub.Contract.ID,
+		Mapping:      "Published integration contract",
+		Outcome:      choreo.OutcomeSucceeded,
+		Synthesized:  c.synthesized,
+	})
+
+	for si := range c.idx.subscribers[pub.Contract.ID] {
+		sub := &c.idx.subscribers[pub.Contract.ID][si]
+		polKey := sub.bc + "." + sub.policy.Name
+		if !c.shouldFireGuard(se, polKey, sub.rule.When) {
+			continue
+		}
+		if strings.TrimSpace(sub.rule.ViaACL) == "" {
+			return fmt.Errorf("choreo spec: subscription to contract %q in policy %s.%s requires explicit via ACL name", pub.Contract.ID, sub.bc, sub.policy.Name)
+		}
+		inID := c.nextStepID()
+		c.raw = append(c.raw, choreo.RawNode{
+			ID:           inID,
+			ParentID:     ieID,
+			TraceID:      se.traceID,
+			FlowKey:      se.flowKey,
+			BC:           sub.bc,
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryInboundACL,
+			Name:         sub.rule.ViaACL,
+			Contract:     pub.Contract.ID,
+			Outcome:      choreo.OutcomeSucceeded,
+			Synthesized:  c.synthesized,
+		})
+		if err := c.expandPolicyNode(se, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *compiler) lookupCommand(bc, cmdName string) (*CommandDecl, error) {
@@ -596,224 +1139,6 @@ func (c *compiler) lookupPolicy(bc, polName string) (*PolicyDecl, error) {
 	return pol, nil
 }
 
-func (c *compiler) expandCommand(
-	traceID, flowKey, parentID, bc, cmdName, flowActor, flowExternal string,
-	isEntry bool,
-	outcome choreo.Outcome,
-	noop bool,
-	targets map[string]bool,
-) error {
-	cmd, err := c.lookupCommand(bc, cmdName)
-	if err != nil {
-		return err
-	}
-	visitKey := bc + "." + cmdName
-	if c.visiting[visitKey] {
-		return fmt.Errorf("choreo spec: causal cycle detected at command %s", visitKey)
-	}
-	c.visiting[visitKey] = true
-	defer delete(c.visiting, visitKey)
-
-	init := commandInitiation{parentID: parentID}
-	if isEntry {
-		init, err = c.resolveEntryInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
-		if err != nil {
-			return err
-		}
-	}
-
-	cmdID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:          cmdID,
-		ParentID:    init.parentID,
-		TraceID:     traceID,
-		FlowKey:     flowKey,
-		Actor:       init.singleActor,
-		External:    init.singleExternal,
-		BC:          bc,
-		Kind:        choreo.KindCommand,
-		Name:        cmd.Name,
-		Outcome:     outcome,
-		Actors:      init.multiActors,
-		Externals:   init.multiExternals,
-		Synthesized: c.synthesized,
-	})
-	if noop || outcome == choreo.OutcomeRejected {
-		return nil
-	}
-
-	selectedEmits, err := c.selectEmittedEvents(bc, cmd.Emits, targets)
-	if err != nil {
-		return err
-	}
-	for _, evRef := range selectedEmits {
-		if err := c.expandEvent(traceID, flowKey, cmdID, bc, evRef.Name, targets); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func resolveCommandExternalOrigin(bc, cmdName string, actors []string, exts []cmdExternalSource, flowExternal string) (name, viaACL string, err error) {
-	if flowExternal != "" {
-		for i := range exts {
-			if exts[i].name == flowExternal {
-				return flowExternal, exts[i].viaACL, nil
-			}
-		}
-		return "", "", fmt.Errorf("choreo spec: undeclared external %q for command %s.%s", flowExternal, bc, cmdName)
-	}
-	if len(exts) == 1 && len(actors) == 0 {
-		return exts[0].name, exts[0].viaACL, nil
-	}
-	return "", "", nil
-}
-
-func (c *compiler) selectEmittedEvents(bc string, emits []IdentRef, targets map[string]bool) ([]IdentRef, error) {
-	if len(emits) <= 1 || len(targets) == 0 {
-		return emits, nil
-	}
-	var matched []IdentRef
-	for _, evRef := range emits {
-		ok, err := c.eventReachesAnyTarget(bc, evRef.Name, targets)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			matched = append(matched, evRef)
-		}
-	}
-	return matched, nil
-}
-
-func (c *compiler) eventReachesAnyTarget(bc, evName string, targets map[string]bool) (bool, error) {
-	return c.walkEventTargets(bc, evName, targets, make(map[string]bool), make(map[string]bool))
-}
-
-func (c *compiler) walkEventTargets(
-	curBC, curEvent string,
-	targets, visiting, done map[string]bool,
-) (bool, error) {
-	key := curBC + "." + curEvent
-	if targets["event:"+key] {
-		return true, nil
-	}
-	if visiting[key] {
-		return false, fmt.Errorf("choreo spec: causal cycle detected at event %s", key)
-	}
-	if done[key] {
-		return false, nil
-	}
-	visiting[key] = true
-	defer func() {
-		delete(visiting, key)
-		done[key] = true
-	}()
-
-	for _, rx := range c.idx.reactions[curBC][curEvent] {
-		ok, err := c.reactionReachesTarget(curBC, rx, targets, visiting, done)
-		if err != nil || ok {
-			return ok, err
-		}
-	}
-	for i := range c.idx.policyEvents[curBC][curEvent] {
-		pr := &c.idx.policyEvents[curBC][curEvent][i]
-		if c.callsReachTarget(pr.rule.Calls, targets) {
-			return true, nil
-		}
-		ok, err := c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visiting, done)
-		if err != nil || ok {
-			return ok, err
-		}
-	}
-	return false, nil
-}
-
-func (c *compiler) reactionReachesTarget(
-	curBC string,
-	rx *ReactionDecl,
-	targets, visiting, done map[string]bool,
-) (bool, error) {
-	ok, err := c.publishTargetsReach(rx.Publishes, targets, visiting, done)
-	if err != nil || ok {
-		return ok, err
-	}
-	return c.triggerTargetsReach(curBC, rx.Triggers, targets, visiting, done)
-}
-
-func (c *compiler) publishTargetsReach(
-	publishes []PublishRule,
-	targets, visiting, done map[string]bool,
-) (bool, error) {
-	for i := range publishes {
-		pub := &publishes[i]
-		if targets["contract:"+pub.Contract.ID] {
-			return true, nil
-		}
-		subs := c.idx.subscribers[pub.Contract.ID]
-		for si := range subs {
-			if c.callsReachTarget(subs[si].rule.Calls, targets) {
-				return true, nil
-			}
-			ok, err := c.dispatchesReachTarget(subs[si].bc, subs[si].rule.Dispatches, targets, visiting, done)
-			if err != nil || ok {
-				return ok, err
-			}
-		}
-	}
-	return false, nil
-}
-
-func (c *compiler) triggerTargetsReach(
-	curBC string,
-	triggers []IdentRef,
-	targets, visiting, done map[string]bool,
-) (bool, error) {
-	for _, trig := range triggers {
-		pol, err := c.lookupPolicy(curBC, trig.Name)
-		if err != nil {
-			return false, err
-		}
-		if c.callsReachTarget(pol.Calls, targets) {
-			return true, nil
-		}
-		ok, err := c.dispatchesReachTarget(curBC, pol.Dispatches, targets, visiting, done)
-		if err != nil || ok {
-			return ok, err
-		}
-	}
-	return false, nil
-}
-
-func (c *compiler) callsReachTarget(calls []CallRule, targets map[string]bool) bool {
-	for i := range calls {
-		if targets["external:"+calls[i].External.Name] {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *compiler) dispatchesReachTarget(
-	bc string,
-	dispatches []IdentRef,
-	targets, visiting, done map[string]bool,
-) (bool, error) {
-	for _, disp := range dispatches {
-		cmd, err := c.lookupCommand(bc, disp.Name)
-		if err != nil {
-			return false, err
-		}
-		for _, nextEv := range cmd.Emits {
-			ok, err := c.walkEventTargets(bc, nextEv.Name, targets, visiting, done)
-			if err != nil || ok {
-				return ok, err
-			}
-		}
-	}
-	return false, nil
-}
-
 func (c *compiler) eventMetadata(bc, evName string) map[string]any {
 	mc, ok := c.ws.Contexts[bc]
 	if !ok {
@@ -836,387 +1161,28 @@ func (c *compiler) eventMetadata(bc, evName string) map[string]any {
 	return map[string]any{"eventVersion": ver}
 }
 
-func (c *compiler) expandEvent(
-	traceID, flowKey, cmdID, bc, evName string,
-	targets map[string]bool,
-) error {
-	evID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:          evID,
-		ParentID:    cmdID,
-		TraceID:     traceID,
-		FlowKey:     flowKey,
-		BC:          bc,
-		Kind:        choreo.KindEvent,
-		Name:        evName,
-		Outcome:     choreo.OutcomeSucceeded,
-		Metadata:    c.eventMetadata(bc, evName),
-		Synthesized: c.synthesized,
-	})
-
-	emittedProjs := make(map[string]bool)
-	for _, proj := range c.idx.projSubscribers[bc][evName] {
-		if emittedProjs[proj.Name] {
-			continue
-		}
-		emittedProjs[proj.Name] = true
-		if err := c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj); err != nil {
-			return err
-		}
-	}
-	for _, rx := range c.idx.reactions[bc][evName] {
-		if err := c.emitReactionProjections(traceID, flowKey, evID, bc, rx, emittedProjs); err != nil {
-			return err
-		}
-	}
-	rxs, err := c.selectReactions(bc, c.idx.reactions[bc][evName], targets)
-	if err != nil {
-		return err
-	}
-	for _, rx := range rxs {
-		if expErr := c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets); expErr != nil {
-			return expErr
-		}
-	}
-	policyEvents, err := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
-	if err != nil {
-		return err
-	}
-	for i := range policyEvents {
-		pr := &policyEvents[i]
-		if polErr := c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.When, pr.rule.Dispatches, pr.rule.Calls, targets); polErr != nil {
-			return polErr
-		}
-	}
-	return nil
-}
-
-func (c *compiler) emitProjectionNode(
-	traceID, flowKey, evID, bc, name string,
-	proj *ProjectionDecl,
-) error {
-	if proj == nil {
-		return fmt.Errorf("choreo spec: undeclared projection %s.%s", bc, name)
-	}
-	delivery := proj.Delivery
-	if delivery == "" {
-		delivery = choreo.DeliveryInline
-	}
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:          c.nextStepID(),
-		ParentID:    evID,
-		TraceID:     traceID,
-		FlowKey:     flowKey,
-		BC:          bc,
-		Kind:        choreo.KindProjection,
-		Name:        name,
-		ReadModel:   proj.Table,
-		Operation:   proj.Operation,
-		Delivery:    delivery,
-		Outcome:     choreo.OutcomeSucceeded,
-		Synthesized: c.synthesized,
-	})
-	return nil
-}
-
-// emitReactionProjections emits reaction-declared projections unconditionally, matching
-// projection { on Event } subscriptions regardless of scenario branch selection.
-func (c *compiler) emitReactionProjections(
-	traceID, flowKey, evID, bc string,
-	rx *ReactionDecl,
-	emittedProjs map[string]bool,
-) error {
-	for _, projRef := range rx.Projects {
-		if emittedProjs[projRef.Name] {
-			continue
-		}
-		emittedProjs[projRef.Name] = true
-		if err := c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *compiler) expandReaction(
-	traceID, flowKey, evID, bc, evName string,
-	rx *ReactionDecl,
-	targets map[string]bool,
-) error {
-	pubs, err := c.selectPublishes(rx.Publishes, targets)
-	if err != nil {
-		return err
-	}
-	for i := range pubs {
-		if pubErr := c.expandPublish(traceID, flowKey, evID, bc, evName, &pubs[i], targets); pubErr != nil {
-			return pubErr
-		}
-	}
-
-	trigs, err := c.selectTriggers(bc, rx.Triggers, targets)
-	if err != nil {
-		return err
-	}
-	return c.expandTriggers(traceID, flowKey, evID, bc, trigs, targets)
-}
-
-func (c *compiler) expandTriggers(
-	traceID, flowKey, parentID, bc string,
-	triggers []IdentRef,
-	targets map[string]bool,
-) error {
-	for _, trigRef := range triggers {
-		pol, err := c.lookupPolicy(bc, trigRef.Name)
-		if err != nil {
-			return err
-		}
-		if err := c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, "", pol.Dispatches, pol.Calls, targets); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *compiler) expandPolicyNode(
-	traceID, flowKey, parentID, bc string,
-	pol *PolicyDecl,
-	when string,
-	dispatches []IdentRef,
-	calls []CallRule,
-	targets map[string]bool,
-) error {
-	var metadata map[string]any
-	if when != "" {
-		metadata = map[string]any{"when": when}
-	}
-	polID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:          polID,
-		ParentID:    parentID,
-		TraceID:     traceID,
-		FlowKey:     flowKey,
-		BC:          bc,
-		Kind:        choreo.KindPolicy,
-		Name:        pol.Name,
-		Outcome:     choreo.OutcomeSucceeded,
-		Metadata:    metadata,
-		Synthesized: c.synthesized,
-	})
-	for i := range calls {
-		if err := c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i]); err != nil {
-			return err
-		}
-	}
-	for _, disp := range dispatches {
-		if err := c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, false, targets); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *compiler) selectReactions(bc string, rxs []*ReactionDecl, targets map[string]bool) ([]*ReactionDecl, error) {
-	if len(rxs) <= 1 || len(targets) == 0 {
-		return rxs, nil
-	}
-	var matched []*ReactionDecl
-	for _, rx := range rxs {
-		ok, err := c.reactionReachesTarget(bc, rx, targets, make(map[string]bool), make(map[string]bool))
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			matched = append(matched, rx)
-		}
-	}
-	if len(matched) > 0 {
-		return matched, nil
-	}
-	return rxs, nil
-}
-
-func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(*T) (bool, error)) ([]T, error) {
-	hasGuarded := false
-	matched := make([]bool, len(rules))
-	matchCount := 0
-	for i := range rules {
-		if guardOf(&rules[i]) == "" {
-			continue
-		}
-		hasGuarded = true
-		ok, err := matches(&rules[i])
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			matched[i] = true
-			matchCount++
-		}
-	}
-	if !hasGuarded {
-		return rules, nil
-	}
-	out := make([]T, 0, len(rules))
-	for i := range rules {
-		if guardOf(&rules[i]) == "" || (matchCount > 0 && matched[i]) {
-			out = append(out, rules[i])
-		}
-	}
-	return out, nil
-}
-
-func (c *compiler) selectPolicyEvents(bc string, prs []policyEventRuleRef, targets map[string]bool) ([]policyEventRuleRef, error) {
-	if len(prs) <= 1 || len(targets) == 0 {
-		return prs, nil
-	}
-	return filterGuardedRules(prs, func(pr *policyEventRuleRef) string {
-		return pr.rule.When
-	}, func(pr *policyEventRuleRef) (bool, error) {
-		if c.callsReachTarget(pr.rule.Calls, targets) {
-			return true, nil
-		}
-		return c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), make(map[string]bool))
-	})
-}
-
-func (c *compiler) selectPublishes(pubs []PublishRule, targets map[string]bool) ([]PublishRule, error) {
-	if len(pubs) <= 1 || len(targets) == 0 {
-		return pubs, nil
-	}
-	var matched []PublishRule
-	for i := range pubs {
-		ok, err := c.publishTargetsReach(pubs[i:i+1], targets, make(map[string]bool), make(map[string]bool))
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			matched = append(matched, pubs[i])
-		}
-	}
-	if len(matched) > 0 {
-		return matched, nil
-	}
-	return pubs, nil
-}
-
-func (c *compiler) selectTriggers(bc string, triggers []IdentRef, targets map[string]bool) ([]IdentRef, error) {
-	if len(triggers) <= 1 || len(targets) == 0 {
-		return triggers, nil
-	}
-	var matched []IdentRef
-	for _, trig := range triggers {
-		ok, err := c.triggerTargetsReach(bc, []IdentRef{trig}, targets, make(map[string]bool), make(map[string]bool))
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			matched = append(matched, trig)
-		}
-	}
-	if len(matched) > 0 {
-		return matched, nil
-	}
-	return triggers, nil
-}
-
-func (c *compiler) selectSubscribers(subs []subscriberRef, targets map[string]bool) ([]subscriberRef, error) {
-	if len(subs) <= 1 || len(targets) == 0 {
-		return subs, nil
-	}
-	return filterGuardedRules(subs, func(sub *subscriberRef) string {
-		return sub.rule.When
-	}, func(sub *subscriberRef) (bool, error) {
-		if c.callsReachTarget(sub.rule.Calls, targets) {
-			return true, nil
-		}
-		return c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), make(map[string]bool))
-	})
-}
-
-func (c *compiler) expandPublish(
-	traceID, flowKey, evID, bc, evName string,
-	pub *PublishRule,
-	targets map[string]bool,
-) error {
-	ct := c.idx.contracts[pub.Contract.ID]
-	if strings.TrimSpace(pub.ViaACL) == "" {
-		return fmt.Errorf("choreo spec: publish of contract %q from event %s.%s requires explicit via ACL name", pub.Contract.ID, bc, evName)
-	}
-	aclName := pub.ViaACL
-	display := defaultContractDisplayName(pub.Contract.ID)
-	if ct != nil && ct.DisplayName != "" {
-		display = ct.DisplayName
-	}
-
-	outID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:           outID,
-		ParentID:     evID,
-		TraceID:      traceID,
-		FlowKey:      flowKey,
-		BC:           bc,
-		Kind:         choreo.KindBoundary,
-		BoundaryRole: choreo.BoundaryOutboundACL,
-		Name:         aclName,
-		Contract:     pub.Contract.ID,
-		Mapping:      fmt.Sprintf("domain.%s -> %s", evName, pub.Contract.ID),
-		Outcome:      choreo.OutcomeSucceeded,
-		Synthesized:  c.synthesized,
-	})
-
-	ieID := c.nextStepID()
-	c.raw = append(c.raw, choreo.RawNode{
-		ID:           ieID,
-		ParentID:     outID,
-		TraceID:      traceID,
-		FlowKey:      flowKey,
-		BC:           bc,
-		Kind:         choreo.KindBoundary,
-		BoundaryRole: choreo.BoundaryIntegrationEvent,
-		Name:         display,
-		Contract:     pub.Contract.ID,
-		Mapping:      "Published integration contract",
-		Outcome:      choreo.OutcomeSucceeded,
-		Synthesized:  c.synthesized,
-	})
-
-	subs, err := c.selectSubscribers(c.idx.subscribers[pub.Contract.ID], targets)
-	if err != nil {
-		return err
-	}
-	for si := range subs {
-		sub := &subs[si]
-		if strings.TrimSpace(sub.rule.ViaACL) == "" {
-			return fmt.Errorf("choreo spec: subscription to contract %q in policy %s.%s requires explicit via ACL name", pub.Contract.ID, sub.bc, sub.policy.Name)
-		}
-		inACL := sub.rule.ViaACL
-		inID := c.nextStepID()
-		c.raw = append(c.raw, choreo.RawNode{
-			ID:           inID,
-			ParentID:     ieID,
-			TraceID:      traceID,
-			FlowKey:      flowKey,
-			BC:           sub.bc,
-			Kind:         choreo.KindBoundary,
-			BoundaryRole: choreo.BoundaryInboundACL,
-			Name:         inACL,
-			Contract:     pub.Contract.ID,
-			Outcome:      choreo.OutcomeSucceeded,
-			Synthesized:  c.synthesized,
-		})
-
-		if err := c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls, targets); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func sortedContextNames(ws *Workspace) []string {
 	names := make([]string, 0, len(ws.Contexts))
 	for name := range ws.Contexts {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	return names
+}
+
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func identRefNames(refs []IdentRef) []string {
+	names := make([]string, len(refs))
+	for i := range refs {
+		names[i] = refs[i].Name
+	}
 	return names
 }

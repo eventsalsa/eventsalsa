@@ -41,9 +41,7 @@ func TestVerify_PolicyOnlyCommandWithIncomingEdgeOnly(t *testing.T) {
 }
 
 scenario "edge-only-followup" {
-  flow orders.Start by Operator -> succeeded {
-    reaches orders.Started, orders.Finished
-  }
+  step orders.Start by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "edge_only_followup.choreo", src)
@@ -125,10 +123,7 @@ func TestVerify_CommandUnderContractOrBareInboundACLRoot(t *testing.T) {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Operator -> succeeded {
-    reaches orders.OrderPlaced
-    publishes orders.integration.placed.v1
-  }
+  step orders.PlaceOrder by Operator
 }
 `
 	ws := loadWorkspaceFromSource(t, "contract_acl_root.choreo", src)
@@ -220,14 +215,12 @@ func TestVerify_ScenarioExternalAnchorMatching(t *testing.T) {
 }
 
 scenario "stripe-webhook" {
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.HandleWebhook from Stripe
 }
 `
 	ws := loadWorkspaceFromSource(t, "external_anchor.choreo", src)
 
-	t.Run("dropped_external_parent_with_inbound_acl_external_passes", func(t *testing.T) {
+	t.Run("dropped_external_parent_with_inbound_acl_external_fails_strict_step_match", func(t *testing.T) {
 		t.Parallel()
 		snap := &choreo.Snapshot{
 			Version: choreo.SnapshotVersion,
@@ -248,12 +241,12 @@ scenario "stripe-webhook" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if !rep.OK {
-			t.Fatalf("expected dropped external parent with inACL.External=Stripe to pass, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "stripe-webhook", "expected node ext:Stripe") {
+			t.Fatalf("expected strict step match to flag missing ext:Stripe root, got %+v", rep.Mismatches)
 		}
 	})
 
-	t.Run("external_parent_with_empty_inbound_acl_external_matches_anchor", func(t *testing.T) {
+	t.Run("external_parent_with_empty_inbound_acl_external_fails_boundary_match", func(t *testing.T) {
 		t.Parallel()
 		snap := &choreo.Snapshot{
 			Version: choreo.SnapshotVersion,
@@ -276,10 +269,12 @@ scenario "stripe-webhook" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if hasVerifyMismatch(rep, "scenario-mismatch", "", "") ||
-			hasVerifyMismatch(rep, "external-mismatch", "", "") ||
+		if hasVerifyMismatch(rep, "external-mismatch", "", "") ||
 			hasVerifyMismatch(rep, "undeclared-node", "HandleWebhook", "") {
 			t.Fatalf("expected HandleWebhook to resolve external Stripe via ancestor KindExternal, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "undeclared-node", "Stripe Webhook ACL", "") {
+			t.Fatalf("expected undeclared-node for inbound ACL missing External field, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -305,7 +300,7 @@ scenario "stripe-webhook" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "from Stripe", "") {
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "from Stripe", "expected initiating external system") {
 			t.Fatalf("expected scenario-mismatch for unrelated Stripe->inACL in same trace, got %+v", rep.Mismatches)
 		}
 	})
@@ -404,9 +399,7 @@ func TestVerify_EventVersionValidation(t *testing.T) {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "event_version.choreo", src)

@@ -263,15 +263,16 @@ context ordering {
         (identifier)))))
 
 ================================================================================
-Scenario and flow declarations
+Scenario and step declarations
 ================================================================================
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
+  step ordering.PlaceOrder by Customer -> OrderPlaced {
+    payments.FraudPolicy when "vip review"
+    payments.Stripe -> rejected
+    payments.CollectPayment -> PaymentCaptured, PaymentDeclined
   }
-  flow ordering.PlaceOrder -> rejected
+  step ordering.PlaceOrder by Customer -> rejected
 }
 
 --------------------------------------------------------------------------------
@@ -279,35 +280,46 @@ scenario "happy-order" {
 (source_file
   (scenario_declaration
     name: (string)
-    (flow_declaration
+    (step_declaration
       command: (qualified_identifier
         (identifier)
         (identifier))
-      actor: (identifier)
-      (outcome)
-      (qualified_identifier
-        (identifier)
+      initiator: (step_initiator
+        actor: (identifier))
+      outcome: (step_outcome
         (identifier))
-      (contract_ref
-        (dotted_identifier
+      (step_rule
+        target: (qualified_identifier
           (identifier)
+          (identifier))
+        when: (string))
+      (step_rule
+        target: (qualified_identifier
           (identifier)
+          (identifier))
+        outcome: (step_outcome))
+      (step_rule
+        target: (qualified_identifier
+          (identifier)
+          (identifier))
+        outcome: (step_outcome
           (identifier)
           (identifier))))
-    (flow_declaration
+    (step_declaration
       command: (qualified_identifier
         (identifier)
         (identifier))
-      (outcome))))
+      initiator: (step_initiator
+        actor: (identifier))
+      outcome: (step_outcome))))
 
 ================================================================================
 Scenario noop outcome
 ================================================================================
 
 scenario "idempotent-noop" {
-  flow ordering.PlaceOrder by Customer -> noop
-  flow ordering.PlaceOrder from Stripe -> noop
-  flow ordering.PlaceOrder -> noop
+  step ordering.PlaceOrder by Customer -> noop
+  step ordering.PlaceOrder from Stripe -> noop
 }
 
 --------------------------------------------------------------------------------
@@ -315,23 +327,20 @@ scenario "idempotent-noop" {
 (source_file
   (scenario_declaration
     name: (string)
-    (flow_declaration
+    (step_declaration
       command: (qualified_identifier
         (identifier)
         (identifier))
-      actor: (identifier)
-      (outcome))
-    (flow_declaration
+      initiator: (step_initiator
+        actor: (identifier))
+      outcome: (step_outcome))
+    (step_declaration
       command: (qualified_identifier
         (identifier)
         (identifier))
-      external: (identifier)
-      (outcome))
-    (flow_declaration
-      command: (qualified_identifier
-        (identifier)
-        (identifier))
-      (outcome))))
+      initiator: (step_initiator
+        external: (identifier))
+      outcome: (step_outcome))))
 
 ================================================================================
 External systems, policy calls, and webhook entrypoints
@@ -372,9 +381,8 @@ context payments {
 }
 
 scenario "gateway-flow" {
-  flow payments.CollectWebhook from Stripe -> succeeded {
-    reaches payments.ChargeSucceeded
-    calls Stripe
+  step payments.CollectWebhook from Stripe {
+    payments.Stripe -> rejected
   }
 }
 
@@ -443,16 +451,17 @@ scenario "gateway-flow" {
           external: (identifier)))))
   (scenario_declaration
     name: (string)
-    (flow_declaration
+    (step_declaration
       command: (qualified_identifier
         (identifier)
         (identifier))
-      external: (identifier)
-      (outcome)
-      (qualified_identifier
-        (identifier)
-        (identifier))
-      (identifier))))
+      initiator: (step_initiator
+        external: (identifier))
+      (step_rule
+        target: (qualified_identifier
+          (identifier)
+          (identifier))
+        outcome: (step_outcome)))))
 
 ================================================================================
 Field encryption attributes

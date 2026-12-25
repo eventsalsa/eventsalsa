@@ -44,10 +44,7 @@ const validSpecFile = `context ordering {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 

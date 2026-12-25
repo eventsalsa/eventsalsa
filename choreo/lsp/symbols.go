@@ -248,31 +248,27 @@ func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext)
 }
 
 func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
-	hover := fmt.Sprintf("**scenario** %q (%d flow(s))", sc.FlowKey, len(sc.Flows))
+	hover := fmt.Sprintf("**scenario** %q (%d step(s))", sc.FlowKey, len(sc.Steps))
 	idx.addDef("scenario:"+sc.FlowKey, "scenario", sc.FlowKey, hover, sc.NameSpan)
-	for _, fl := range sc.Flows {
-		if fl.Actor.Name != "" {
-			idx.addRef("actor:"+fl.Context+"."+fl.Actor.Name, fl.Actor.Span)
+	for _, st := range sc.Steps {
+		if st.Actor.Name != "" {
+			idx.addRef("actor:"+st.Context+"."+st.Actor.Name, st.Actor.Span)
 		}
-		if fl.External.Name != "" {
-			idx.addRef("external:"+fl.Context+"."+fl.External.Name, fl.External.Span)
+		if st.External.Name != "" {
+			idx.addRef("external:"+st.Context+"."+st.External.Name, st.External.Span)
 		}
-		idx.addRef("cmd:"+fl.Command.Context+"."+fl.Command.Name, fl.Command.Span)
-		for i := range fl.Reaches {
-			ev := &fl.Reaches[i]
-			idx.addRef("event:"+ev.Context+"."+ev.Name, ev.Span)
+		idx.addRef("cmd:"+st.Command.Context+"."+st.Command.Name, st.Command.Span)
+		for _, ev := range st.Emits {
+			idx.addRef("event:"+st.Context+"."+ev.Name, ev.Span)
 		}
-		for _, pub := range fl.Publishes {
-			idx.addRef("contract:"+pub.ID, pub.Span)
-		}
-		for _, ext := range fl.Calls {
-			localKey := "external:" + fl.Context + "." + ext.Name
-			if _, ok := idx.byKey[localKey]; ok {
-				idx.addRef(localKey, ext.Span)
-				continue
-			}
-			for _, extBC := range idx.extContexts[ext.Name] {
-				idx.addRef("external:"+extBC+"."+ext.Name, ext.Span)
+		for i := range st.Rules {
+			r := &st.Rules[i]
+			targetKey := r.Target.Context + "." + r.Target.Name
+			idx.addRef("cmd:"+targetKey, r.Target.Span)
+			idx.addRef("policy:"+targetKey, r.Target.Span)
+			idx.addRef("external:"+targetKey, r.Target.Span)
+			for _, ev := range r.Emits {
+				idx.addRef("event:"+r.Target.Context+"."+ev.Name, ev.Span)
 			}
 		}
 	}
@@ -333,15 +329,19 @@ func docSymbolsForFile(f *spec.File, src []byte) []DocumentSymbol {
 		out = append(out, sym)
 	}
 	for _, sc := range f.Scenarios {
-		children := make([]DocumentSymbol, 0, len(sc.Flows))
-		for _, fl := range sc.Flows {
-			r := SpanToRange(src, fl.Span)
+		children := make([]DocumentSymbol, 0, len(sc.Steps))
+		for _, st := range sc.Steps {
+			detail := string(st.Outcome)
+			if st.Noop {
+				detail = "noop"
+			}
+			r := SpanToRange(src, st.Span)
 			children = append(children, DocumentSymbol{
-				Name:           fl.Command.Context + "." + fl.Command.Name,
-				Detail:         string(fl.Outcome),
+				Name:           st.Command.Context + "." + st.Command.Name,
+				Detail:         detail,
 				Kind:           symbolKindMethod,
 				Range:          r,
-				SelectionRange: SpanToRange(src, fl.Command.Span),
+				SelectionRange: SpanToRange(src, st.Command.Span),
 			})
 		}
 		out = append(out, DocumentSymbol{

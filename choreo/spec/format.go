@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"eventsalsa.dev/choreo"
 )
 
 // FormatSource parses src and renders a canonically formatted .choreo file preserving comments.
@@ -658,73 +660,57 @@ func (w *formatter) formatPolicyRuleBody(dispatches []IdentRef, dispatchesSpan S
 
 func (w *formatter) formatScenario(sc *ScenarioDecl) {
 	w.line("scenario " + strconv.Quote(sc.FlowKey) + " {")
-	for _, fl := range sc.Flows {
-		w.emitCommentsBeforePos(fl.Span.Start, "  ")
-		w.formatScenarioFlow(fl)
+	for _, st := range sc.Steps {
+		w.emitCommentsBeforePos(st.Span.Start, "  ")
+		w.formatScenarioStep(st)
 	}
 	w.emitCommentsBeforePos(sc.Span.End, "  ")
 	w.line("}")
 }
 
-func (w *formatter) formatScenarioFlow(fl *ScenarioFlow) {
-	header := "  flow " + fl.Context + "." + fl.Command.Name
-	if fl.Actor.Name != "" {
-		header += " by " + fl.Actor.Name
+func (w *formatter) formatScenarioStep(st *ScenarioStep) {
+	header := "  step " + st.Context + "." + st.Command.Name
+	if st.Actor.Name != "" {
+		header += " by " + st.Actor.Name
+	} else if st.External.Name != "" {
+		header += " from " + st.External.Name
 	}
-	if fl.External.Name != "" {
-		header += " from " + fl.External.Name
-	}
-	if fl.Noop {
+	switch {
+	case st.Noop:
 		header += " -> noop"
-	} else {
-		header += " -> " + string(fl.Outcome)
+	case st.Outcome == choreo.OutcomeRejected:
+		header += " -> rejected"
+	case len(st.Emits) > 0:
+		header += " -> " + joinIdentRefs(st.Emits)
 	}
 
-	if len(fl.Reaches) == 0 && len(fl.Publishes) == 0 && len(fl.Calls) == 0 &&
-		!w.hasCommentsInRange(fl.Span.Start, fl.Span.End) {
+	if len(st.Rules) == 0 && !w.hasCommentsInRange(st.Span.Start, st.Span.End) {
 		w.line(header)
 		return
 	}
 
-	items := make([]formatItem, 0, 3)
-	if len(fl.Reaches) > 0 {
-		items = append(items, formatItem{
-			fn: func() {
-				parts := make([]string, len(fl.Reaches))
-				for i := range fl.Reaches {
-					q := &fl.Reaches[i]
-					parts[i] = q.Context + "." + q.Name
-				}
-				w.line("    reaches " + strings.Join(parts, ", "))
-			},
-			pos:   fl.ReachesSpan.Start,
-			order: 0,
-		})
-	}
-	if len(fl.Publishes) > 0 {
-		items = append(items, formatItem{
-			fn: func() {
-				parts := make([]string, len(fl.Publishes))
-				for i, c := range fl.Publishes {
-					parts[i] = formatContractID(c.ID)
-				}
-				w.line("    publishes " + strings.Join(parts, ", "))
-			},
-			pos:   fl.PublishesSpan.Start,
-			order: 1,
-		})
-	}
-	if len(fl.Calls) > 0 {
-		items = append(items, formatItem{
-			fn:    func() { w.line("    calls " + joinIdentRefs(fl.Calls)) },
-			pos:   fl.CallsSpan.Start,
-			order: 2,
-		})
-	}
-
 	w.line(header + " {")
-	w.emitBlockItems(items, fl.Span.End, "    ")
+	for i := range st.Rules {
+		r := &st.Rules[i]
+		w.emitCommentsBeforePos(r.Span.Start, "    ")
+		w.formatStepRule("    ", r)
+	}
+	w.emitCommentsBeforePos(st.Span.End, "    ")
 	w.line("  }")
+}
+
+func (w *formatter) formatStepRule(indent string, r *StepRule) {
+	target := r.Target.Context + "." + r.Target.Name
+	switch r.Kind {
+	case StepRuleRejected:
+		w.line(indent + target + " -> rejected")
+	case StepRuleNoop:
+		w.line(indent + target + " -> noop")
+	case StepRuleEmits:
+		w.line(indent + target + " -> " + joinIdentRefs(r.Emits))
+	case StepRuleWhen:
+		w.line(indent + target + " when " + strconv.Quote(r.When))
+	}
 }
 
 func (w *formatter) formatFields(indent string, fields []FieldDecl, endPos Position) {

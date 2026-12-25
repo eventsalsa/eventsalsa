@@ -39,11 +39,7 @@ func TestVerify_DownstreamRejectionsFailSucceededFlow(t *testing.T) {
 }
 
 scenario "place" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, ordering.Followed
-    publishes ordering.integration.order_placed.v1
-    calls Stripe
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "downstream_rejections.choreo", src)
@@ -80,17 +76,17 @@ scenario "place" {
 	})
 
 	cases := []struct {
-		name           string
-		failID         string
-		wantElem       string
-		wantExpectMiss string
+		name          string
+		failID        string
+		wantElem      string
+		wantDetailSub string
 	}{
-		{name: "rejected_policy", failID: "p1", wantElem: "OrderPolicy"},
-		{name: "rejected_projection", failID: "pr1", wantElem: "OrderView"},
-		{name: "rejected_followup_command", failID: "c2", wantElem: "FollowUp"},
-		{name: "rejected_event_cannot_satisfy_reaches", failID: "e2", wantElem: "Followed", wantExpectMiss: "reaches ordering.Followed"},
-		{name: "rejected_integration_event_cannot_satisfy_publishes", failID: "ie1", wantElem: "OrderPlaced v1", wantExpectMiss: "publishes ordering.integration.order_placed.v1"},
-		{name: "rejected_external_cannot_satisfy_calls", failID: "ext", wantElem: "Stripe", wantExpectMiss: "calls Stripe"},
+		{name: "rejected_policy", failID: "p1", wantElem: "OrderPolicy", wantDetailSub: "outcome mismatch"},
+		{name: "rejected_projection", failID: "pr1", wantElem: "OrderView", wantDetailSub: "outcome mismatch"},
+		{name: "rejected_followup_command", failID: "c2", wantElem: "FollowUp", wantDetailSub: "outcome mismatch"},
+		{name: "rejected_event_cannot_satisfy_expected_step", failID: "e2", wantElem: "Followed", wantDetailSub: "outcome mismatch"},
+		{name: "rejected_integration_event_cannot_satisfy_expected_step", failID: "ie1", wantElem: "OrderPlaced v1", wantDetailSub: "outcome mismatch"},
+		{name: "rejected_external_cannot_satisfy_expected_step", failID: "ext", wantElem: "Stripe", wantDetailSub: "outcome mismatch"},
 	}
 
 	for _, tc := range cases {
@@ -114,14 +110,11 @@ scenario "place" {
 			if rep.OK {
 				t.Fatalf("expected Verify to fail for %s", tc.name)
 			}
-			if !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", tc.wantElem) {
-				t.Fatalf("expected scenario-mismatch naming %q, got %+v", tc.wantElem, rep.Mismatches)
+			if !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", tc.wantDetailSub) {
+				t.Fatalf("expected scenario-mismatch containing %q, got %+v", tc.wantDetailSub, rep.Mismatches)
 			}
 			if !hasVerifyMismatch(rep, "unexpected-rejection", tc.wantElem, "boom") {
 				t.Fatalf("expected unexpected-rejection naming %q, got %+v", tc.wantElem, rep.Mismatches)
-			}
-			if tc.wantExpectMiss != "" && !hasVerifyMismatch(rep, "scenario-mismatch", tc.wantExpectMiss, "") {
-				t.Fatalf("expected expectation mismatch %q, got %+v", tc.wantExpectMiss, rep.Mismatches)
 			}
 		})
 	}
@@ -170,7 +163,7 @@ func TestVerify_ValidEntryAndPreDomainRejectionsStillPass(t *testing.T) {
 }
 
 scenario "webhook-rejected" {
-  flow payments.HandleWebhook from Stripe -> rejected
+  step payments.HandleWebhook from Stripe -> rejected
 }
 `
 	ws := loadWorkspaceFromSource(t, "predomain_rejected.choreo", src)
@@ -333,10 +326,7 @@ func TestVerify_InboundWebhookRootDoesNotSatisfyCalls(t *testing.T) {
 }
 
 scenario "webhook-roundtrip" {
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-    calls Stripe
-  }
+  step payments.HandleWebhook from Stripe
 }
 `
 	ws := loadWorkspaceFromSource(t, "inbound_webhook_calls.choreo", src)
@@ -358,8 +348,8 @@ scenario "webhook-roundtrip" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "calls Stripe", "") {
-			t.Fatalf("expected scenario-mismatch for missing outbound calls Stripe, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "webhook-roundtrip", "missing expected child pol:payments:ReconcilePolicy") {
+			t.Fatalf("expected scenario-mismatch for missing outbound Stripe call, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -396,7 +386,7 @@ scenario "webhook-roundtrip" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "calls Stripe", "") {
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "webhook-roundtrip", "") {
 			t.Fatalf("expected scenario-mismatch when outbound call bypasses outbound ACL, got %+v", rep.Mismatches)
 		}
 	})
@@ -593,9 +583,7 @@ func TestVerify_AnchorInitiatorCrossCheck(t *testing.T) {
 }
 
 scenario "webhook-by-customer" {
-  flow payments.HandleWebhook by Customer -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.HandleWebhook by Customer
 }
 `
 		ws := loadWorkspaceFromSource(t, "secondary_entry_actor.choreo", src)
@@ -637,9 +625,7 @@ scenario "webhook-by-customer" {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 		ws := loadWorkspaceFromSource(t, "missing_anchor_actor.choreo", src)
@@ -671,9 +657,7 @@ scenario "place" {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 		ws := loadWorkspaceFromSource(t, "disagreeing_anchor_actor.choreo", src)
@@ -706,9 +690,7 @@ scenario "place" {
 }
 
 scenario "webhook" {
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.HandleWebhook from Stripe
 }
 `
 		ws := loadWorkspaceFromSource(t, "missing_anchor_external.choreo", src)
@@ -740,9 +722,7 @@ scenario "webhook" {
 }
 
 scenario "webhook" {
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.HandleWebhook from Stripe
 }
 `
 		ws := loadWorkspaceFromSource(t, "disagreeing_anchor_external.choreo", src)
@@ -800,11 +780,7 @@ func TestVerify_ScenarioSingleTraceOppositeOutcomeAndNoopStrictness(t *testing.T
 }
 
 scenario "place" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-    calls Stripe
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 		ws := loadWorkspaceFromSource(t, "no_union.choreo", src)
@@ -828,7 +804,7 @@ scenario "place" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", "no single scenario trace satisfied all") {
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", "missing expected child") {
 			t.Fatalf("expected single-trace scenario-mismatch, got %+v", rep.Mismatches)
 		}
 	})
@@ -842,9 +818,7 @@ scenario "place" {
 }
 
 scenario "place" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 		ws := loadWorkspaceFromSource(t, "opposite_outcome.choreo", src)
@@ -860,8 +834,8 @@ scenario "place" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", `outcome "rejected" not declared`) {
-			t.Fatalf("expected unexpected outcome scenario-mismatch, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "ordering.PlaceOrder", `expected outcome "succeeded", got "rejected"`) {
+			t.Fatalf("expected unexpected live trace outcome mismatch, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -874,10 +848,8 @@ scenario "place" {
 }
 
 scenario "place" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
-  flow ordering.PlaceOrder by Customer -> rejected
+  step ordering.PlaceOrder by Customer
+  step ordering.PlaceOrder by Customer -> rejected
 }
 `
 		ws := loadWorkspaceFromSource(t, "declared_opposite_outcome.choreo", src)
@@ -898,7 +870,7 @@ scenario "place" {
 		}
 	})
 
-	t.Run("bare_noop_does_not_excuse_uncovered_initiator_violation", func(t *testing.T) {
+	t.Run("extra_trace_from_uncovered_initiator_fails", func(t *testing.T) {
 		t.Parallel()
 		src := `context loans {
   event LoanCanceled v1
@@ -908,13 +880,11 @@ scenario "place" {
 }
 
 scenario "mixed" {
-  flow loans.CancelLoan by Admin -> succeeded {
-    reaches loans.LoanCanceled
-  }
-  flow loans.CancelLoan -> noop
+  step loans.CancelLoan by Admin
+  step loans.CancelLoan by Customer -> noop
 }
 `
-		ws := loadWorkspaceFromSource(t, "bare_noop_mask.choreo", src)
+		ws := loadWorkspaceFromSource(t, "extra_trace_mask.choreo", src)
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
 			{ID: "s1", TraceID: "t1", FlowKey: "mixed", Actor: "Admin", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
 			{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded},
@@ -929,8 +899,8 @@ scenario "mixed" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "noop loans.CancelLoan", `noop flow emitted event "LoanCanceled"`) {
-			t.Fatalf("expected bare noop to reject uncovered Customer violation, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "mixed", "unexpected live trace") {
+			t.Fatalf("expected unmatched extra Customer trace failure, got %+v", rep.Mismatches)
 		}
 	})
 
@@ -944,11 +914,11 @@ scenario "mixed" {
 }
 
 scenario "cancel-noop" {
-  flow loans.CancelLoan by Customer -> noop
+  step loans.CancelLoan by Customer -> noop
 }
 
 scenario "cancel-rejected" {
-  flow loans.CancelLoan by Customer -> rejected
+  step loans.CancelLoan by Customer -> rejected
 }
 `
 		ws := loadWorkspaceFromSource(t, "external_in_noop_rejected.choreo", src)
@@ -967,8 +937,8 @@ scenario "cancel-rejected" {
 		if err != nil {
 			t.Fatalf("Verify noop: %v", err)
 		}
-		if noopRep.OK || !hasVerifyMismatch(noopRep, "scenario-mismatch", "noop loans.CancelLoan", `noop flow emitted external "Stripe"`) {
-			t.Fatalf("expected noop flow to reject unrelated external root, got %+v", noopRep.Mismatches)
+		if noopRep.OK || !hasVerifyMismatch(noopRep, "scenario-mismatch", "cancel-noop", "unexpected extra child ext:Stripe") {
+			t.Fatalf("expected noop step to reject unrelated external root, got %+v", noopRep.Mismatches)
 		}
 
 		rejSnap := &choreo.Snapshot{
@@ -985,8 +955,8 @@ scenario "cancel-rejected" {
 		if err != nil {
 			t.Fatalf("Verify rejected: %v", err)
 		}
-		if rejRep.OK || !hasVerifyMismatch(rejRep, "scenario-mismatch", "rejected loans.CancelLoan", `rejected flow emitted external "Stripe"`) {
-			t.Fatalf("expected rejected flow to reject unrelated external root, got %+v", rejRep.Mismatches)
+		if rejRep.OK || !hasVerifyMismatch(rejRep, "scenario-mismatch", "cancel-rejected", "unexpected extra child ext:Stripe") {
+			t.Fatalf("expected rejected step to reject unrelated external root, got %+v", rejRep.Mismatches)
 		}
 	})
 }
@@ -1006,9 +976,7 @@ func TestVerify_StrictDeliveryEventVersionAndToInt(t *testing.T) {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "strict_meta.choreo", src)
@@ -1131,9 +1099,7 @@ func TestVerify_AmbiguousNormalizedTableFallbackRejected(t *testing.T) {
 }
 
 scenario "place" {
-  flow orders.PlaceOrder by Customer -> succeeded {
-    reaches orders.OrderPlaced
-  }
+  step orders.PlaceOrder by Customer
 }
 `
 	ws := loadWorkspaceFromSource(t, "ambiguous_norm_table.choreo", src)

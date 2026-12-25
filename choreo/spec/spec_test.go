@@ -60,10 +60,7 @@ context ordering {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 
@@ -169,10 +166,7 @@ context payments {
 }
 
 scenario "happy-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced, payments.PaymentCaptured
-    publishes ordering.integration.order_placed.v1
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 	f, diags := spec.ParseFile("sys.choreo", []byte(src))
@@ -281,7 +275,7 @@ context b {
   }
 }
 scenario "s" {
-  flow b.Cmd -> succeeded
+  step b.Cmd by User
 }`,
 		},
 		{
@@ -338,21 +332,15 @@ context ordering {
 }
 
 scenario "customer-place" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
+  step ordering.PlaceOrder by Customer
 }
 
 scenario "agent-cancel" {
-  flow ordering.CancelOrder by SupportAgent -> succeeded {
-    reaches ordering.OrderCanceled
-  }
+  step ordering.CancelOrder by SupportAgent
 }
 
 scenario "customer-cancel" {
-  flow ordering.CancelOrder by Customer -> succeeded {
-    reaches ordering.OrderCanceled
-  }
+  step ordering.CancelOrder by Customer
 }
 `
 
@@ -574,9 +562,7 @@ context ordering {
 }
 
 scenario "place-order" {
-  flow ordering.PlaceOrder by Customer -> succeeded {
-    reaches ordering.OrderPlaced
-  }
+  step ordering.PlaceOrder by Customer
 }
 `
 
@@ -907,14 +893,9 @@ context payments {
 }
 
 scenario "card-payment" {
-  flow payments.InitiateCharge by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-  }
+  step payments.InitiateCharge by Customer
 
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.HandleWebhook from Stripe
 }
 `
 	f, diags := spec.ParseFile("payments.choreo", []byte(src))
@@ -1014,13 +995,8 @@ func TestSpec_ExternalSystemsVerifyMismatches(t *testing.T) {
 }
 
 scenario "card-payment" {
-  flow payments.InitiateCharge by Customer -> succeeded {
-    reaches payments.ChargeRequested
-    calls Stripe
-  }
-  flow payments.HandleWebhook from Stripe -> succeeded {
-    reaches payments.PaymentCaptured
-  }
+  step payments.InitiateCharge by Customer
+  step payments.HandleWebhook from Stripe
 }
 `
 	f, diags := spec.ParseFile("payments.choreo", []byte(src))
@@ -1041,12 +1017,12 @@ scenario "card-payment" {
 		}
 		var sawScenarioMismatch bool
 		for _, m := range report.Mismatches {
-			if m.Kind == "scenario-mismatch" && strings.Contains(m.Element, "calls Stripe") {
+			if m.Kind == "scenario-mismatch" && strings.Contains(m.Detail, "bnd:payments:outbound-acl:ext:Stripe") {
 				sawScenarioMismatch = true
 			}
 		}
 		if !sawScenarioMismatch {
-			t.Fatalf("expected scenario-mismatch for missing calls Stripe, got %+v", report.Mismatches)
+			t.Fatalf("expected scenario-mismatch for missing outbound Stripe call, got %+v", report.Mismatches)
 		}
 	})
 

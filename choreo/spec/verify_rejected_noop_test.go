@@ -33,11 +33,11 @@ func TestVerify_RejectedFlowForbidsDownstreamEmissions(t *testing.T) {
 }
 
 scenario "cancel-rejected" {
-  flow loans.CancelLoan by Customer -> rejected
+  step loans.CancelLoan by Customer -> rejected
 }
 
 scenario "webhook-rejected" {
-  flow loans.HandleWebhook from Webhook -> rejected
+  step loans.HandleWebhook from Webhook -> rejected
 }
 `
 	f, diags := spec.ParseFile("rejected.choreo", []byte(src))
@@ -98,19 +98,19 @@ scenario "webhook-rejected" {
 			}
 			var sawRejectedDetail bool
 			for _, mm := range rep.Mismatches {
-				if mm.Kind == "scenario-mismatch" && strings.Contains(mm.Detail, "rejected flow emitted") {
+				if mm.Kind == "scenario-mismatch" && strings.Contains(mm.Element, "cancel-rejected") {
 					sawRejectedDetail = true
 					break
 				}
 			}
 			if !sawRejectedDetail {
-				t.Fatalf("expected rejected flow mismatch detail, got %+v", rep.Mismatches)
+				t.Fatalf("expected rejected step mismatch detail, got %+v", rep.Mismatches)
 			}
 		})
 	}
 }
 
-func TestVerify_NoopSiblingBareInitiatorMatching(t *testing.T) {
+func TestVerify_NoopSiblingInitiatorMatching(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -120,15 +120,15 @@ func TestVerify_NoopSiblingBareInitiatorMatching(t *testing.T) {
 		wantOK   bool
 	}{
 		{
-			name: "bare_succeeded_with_actor_noop",
+			name: "actor_succeeded_with_same_actor_noop",
 			specSrc: `context loans {
   event LoanCanceled v1
   command CancelLoan { emits LoanCanceled }
   actor Customer { dispatches CancelLoan }
 }
 scenario "mixed" {
-  flow loans.CancelLoan -> succeeded { reaches loans.LoanCanceled }
-  flow loans.CancelLoan by Customer -> noop
+  step loans.CancelLoan by Customer
+  step loans.CancelLoan by Customer -> noop
 }
 `,
 			rawNodes: []choreo.RawNode{
@@ -139,34 +139,15 @@ scenario "mixed" {
 			wantOK: true,
 		},
 		{
-			name: "actor_succeeded_with_bare_noop",
-			specSrc: `context loans {
-  event LoanCanceled v1
-  command CancelLoan { emits LoanCanceled }
-  actor Customer { dispatches CancelLoan }
-}
-scenario "mixed" {
-  flow loans.CancelLoan by Customer -> succeeded { reaches loans.LoanCanceled }
-  flow loans.CancelLoan -> noop
-}
-`,
-			rawNodes: []choreo.RawNode{
-				{ID: "s1", TraceID: "t1", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
-				{ID: "e1", ParentID: "s1", TraceID: "t1", FlowKey: "mixed", BC: "loans", Kind: choreo.KindEvent, Name: "LoanCanceled", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
-				{ID: "n1", TraceID: "t2", FlowKey: "mixed", Actor: "Customer", BC: "loans", Kind: choreo.KindCommand, Name: "CancelLoan", Outcome: choreo.OutcomeSucceeded},
-			},
-			wantOK: true,
-		},
-		{
-			name: "bare_succeeded_with_external_noop",
+			name: "external_succeeded_with_same_external_noop",
 			specSrc: `context loans {
   event LoanCanceled v1
   command HandleWebhook { emits LoanCanceled }
   external Webhook { dispatches HandleWebhook via "Webhook Inbound ACL" }
 }
 scenario "mixed" {
-  flow loans.HandleWebhook -> succeeded { reaches loans.LoanCanceled }
-  flow loans.HandleWebhook from Webhook -> noop
+  step loans.HandleWebhook from Webhook
+  step loans.HandleWebhook from Webhook -> noop
 }
 `,
 			rawNodes: []choreo.RawNode{
@@ -189,8 +170,8 @@ scenario "mixed" {
   actor Admin { dispatches CancelLoan }
 }
 scenario "mixed" {
-  flow loans.CancelLoan by Admin -> succeeded { reaches loans.LoanCanceled }
-  flow loans.CancelLoan by Customer -> noop
+  step loans.CancelLoan by Admin
+  step loans.CancelLoan by Customer -> noop
 }
 `,
 			rawNodes: []choreo.RawNode{
@@ -210,8 +191,8 @@ scenario "mixed" {
   external Webhook { dispatches CancelLoan via "Webhook Inbound ACL" }
 }
 scenario "mixed" {
-  flow loans.CancelLoan from Webhook -> succeeded { reaches loans.LoanCanceled }
-  flow loans.CancelLoan by Customer -> noop
+  step loans.CancelLoan from Webhook
+  step loans.CancelLoan by Customer -> noop
 }
 `,
 			rawNodes: []choreo.RawNode{
@@ -225,7 +206,7 @@ scenario "mixed" {
 			wantOK: false,
 		},
 		{
-			name: "actor_and_bare_noop_count_independently",
+			name: "two_distinct_actor_noops_match_one_to_one",
 			specSrc: `context loans {
   event LoanCanceled v1
   command CancelLoan { emits LoanCanceled }
@@ -233,8 +214,8 @@ scenario "mixed" {
   actor Admin { dispatches CancelLoan }
 }
 scenario "mixed" {
-  flow loans.CancelLoan by Customer -> noop
-  flow loans.CancelLoan -> noop
+  step loans.CancelLoan by Customer -> noop
+  step loans.CancelLoan by Admin -> noop
 }
 `,
 			rawNodes: []choreo.RawNode{

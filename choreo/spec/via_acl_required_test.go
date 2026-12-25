@@ -297,12 +297,8 @@ func TestParseFile_ExternalDispatchesCommaListSharedVia(t *testing.T) {
   }
 }
 scenario "adyen" {
-  flow payments.HandleDispute from Adyen -> succeeded {
-    reaches payments.Disputed
-  }
-  flow payments.HandleRefund from Adyen -> succeeded {
-    reaches payments.Refunded
-  }
+  step payments.HandleDispute from Adyen
+  step payments.HandleRefund from Adyen
 }
 `
 	f, diags := ParseFile("adyen.choreo", []byte(src))
@@ -607,12 +603,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "ext",
-					Flows: []*ScenarioFlow{{
+					Steps: []*ScenarioStep{{
 						Context:  "payments",
 						Command:  QualifiedRef{Context: "payments", Name: "Handle"},
 						External: IdentRef{Name: "Stripe"},
 						Outcome:  choreo.OutcomeSucceeded,
-						Reaches:  []QualifiedRef{{Context: "payments", Name: "Recorded"}},
 					}},
 				}},
 			}),
@@ -638,12 +633,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "call",
-					Flows: []*ScenarioFlow{{
+					Steps: []*ScenarioStep{{
 						Context: "payments",
 						Command: QualifiedRef{Context: "payments", Name: "Start"},
 						Actor:   IdentRef{Name: "User"},
 						Outcome: choreo.OutcomeSucceeded,
-						Calls:   []IdentRef{{Name: "Bank"}},
 					}},
 				}},
 			}),
@@ -666,12 +660,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "pub",
-					Flows: []*ScenarioFlow{{
-						Context:   "ordering",
-						Command:   QualifiedRef{Context: "ordering", Name: "Place"},
-						Actor:     IdentRef{Name: "User"},
-						Outcome:   choreo.OutcomeSucceeded,
-						Publishes: []ContractRef{{ID: "ordering.integration.placed.v1"}},
+					Steps: []*ScenarioStep{{
+						Context: "ordering",
+						Command: QualifiedRef{Context: "ordering", Name: "Place"},
+						Actor:   IdentRef{Name: "User"},
+						Outcome: choreo.OutcomeSucceeded,
 					}},
 				}},
 			}),
@@ -706,12 +699,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "sub",
-					Flows: []*ScenarioFlow{{
+					Steps: []*ScenarioStep{{
 						Context: "ordering",
 						Command: QualifiedRef{Context: "ordering", Name: "Place"},
 						Actor:   IdentRef{Name: "User"},
 						Outcome: choreo.OutcomeSucceeded,
-						Reaches: []QualifiedRef{{Context: "ordering", Name: "Done"}},
 					}},
 				}},
 			}),
@@ -739,12 +731,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "triggered-call",
-					Flows: []*ScenarioFlow{{
+					Steps: []*ScenarioStep{{
 						Context: "payments",
 						Command: QualifiedRef{Context: "payments", Name: "Start"},
 						Actor:   IdentRef{Name: "User"},
 						Outcome: choreo.OutcomeSucceeded,
-						Calls:   []IdentRef{{Name: "Bank"}},
 					}},
 				}},
 			}),
@@ -777,12 +768,11 @@ func TestCompileSnapshot_RejectsEmptyViaACLWithoutFallback(t *testing.T) {
 				}},
 				Scenarios: []*ScenarioDecl{{
 					FlowKey: "contract-call",
-					Flows: []*ScenarioFlow{{
+					Steps: []*ScenarioStep{{
 						Context: "ordering",
 						Command: QualifiedRef{Context: "ordering", Name: "Place"},
 						Actor:   IdentRef{Name: "User"},
 						Outcome: choreo.OutcomeSucceeded,
-						Calls:   []IdentRef{{Name: "Bank"}},
 					}},
 				}},
 			}),

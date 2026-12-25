@@ -12,7 +12,6 @@
   (policy_contract_rule)
   (fields_block)
   (scenario_declaration)
-  (flow_declaration)
 ] @indent
 
 "}" @outdent

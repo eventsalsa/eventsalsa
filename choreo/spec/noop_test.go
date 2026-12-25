@@ -35,27 +35,23 @@ func TestNoop_ParseFormatCompileAndVerify(t *testing.T) {
 }
 
 scenario "cancel-happy" {
-  flow loans.CancelLoan by Clerk -> succeeded {
-    reaches loans.LoanCanceled
-  }
+  step loans.CancelLoan by Clerk
 }
 
 scenario "webhook-happy" {
-  flow loans.HandleWebhook from Webhook -> succeeded {
-    reaches loans.LoanCanceled
-  }
+  step loans.HandleWebhook from Webhook
 }
 
 scenario "cancel-noop" {
-  flow loans.CancelLoan by Clerk -> noop
+  step loans.CancelLoan by Clerk -> noop
 }
 
 scenario "webhook-noop" {
-  flow loans.HandleWebhook from Webhook -> noop
+  step loans.HandleWebhook from Webhook -> noop
 }
 
 scenario "cancel-rejected" {
-  flow loans.CancelLoan by Clerk -> rejected
+  step loans.CancelLoan by Clerk -> rejected
 }
 `
 
@@ -64,8 +60,8 @@ scenario "cancel-rejected" {
 	if err != nil {
 		t.Fatalf("FormatSource: %v", err)
 	}
-	if !strings.Contains(string(formatted), "flow loans.CancelLoan by Clerk -> noop") ||
-		!strings.Contains(string(formatted), "flow loans.HandleWebhook from Webhook -> noop") {
+	if !strings.Contains(string(formatted), "step loans.CancelLoan by Clerk -> noop") ||
+		!strings.Contains(string(formatted), "step loans.HandleWebhook from Webhook -> noop") {
 		t.Fatalf("FormatSource dropped -> noop:\n%s", formatted)
 	}
 
@@ -135,13 +131,13 @@ scenario "cancel-rejected" {
 	}
 	var sawNoopMismatch bool
 	for _, mm := range badReport.Mismatches {
-		if strings.Contains(mm.Detail, "noop flow emitted") {
+		if mm.Kind == "scenario-mismatch" && strings.Contains(mm.Detail, "unexpected extra child evt:loans:LoanCanceled") {
 			sawNoopMismatch = true
 			break
 		}
 	}
 	if !sawNoopMismatch {
-		t.Fatalf("expected noop flow mismatch detail, got %+v", badReport.Mismatches)
+		t.Fatalf("expected noop extra-event mismatch detail, got %+v", badReport.Mismatches)
 	}
 
 	// Matrix of every violating node kind, direct outbound external call, mixed clean+violating traces, and wrong outcome.
@@ -197,16 +193,16 @@ context loans {
   command Cancel {}
   actor Clerk { dispatches Cancel }
 }
-scenario "bad" { flow loans.Cancel by Clerk -> bogus }
+scenario "bad" { step loans.Cancel by Clerk -> succeeded }
 `))
 	var sawMsg bool
 	for _, d := range diags {
-		if strings.Contains(d.Message, "succeeded, noop, or rejected") {
+		if d.Code == "CHOREO001" && strings.Contains(d.Message, "-> succeeded") {
 			sawMsg = true
 		}
 	}
 	if !sawMsg {
-		t.Fatalf("expected outcome diagnostic listing succeeded, noop, or rejected, got %+v", diags)
+		t.Fatalf("expected CHOREO001 diagnostic rejecting '-> succeeded', got %+v", diags)
 	}
 
 	// Context-only spec (zero scenarios) still synthesizes full topology.
@@ -241,7 +237,7 @@ context loans {
   actor Clerk { dispatches CancelLoan }
 }
 scenario "" {
-  flow loans.CancelLoan by Clerk -> succeeded
+  step loans.CancelLoan by Clerk
 }
 `), 0o600); wErr != nil {
 		t.Fatalf("write empty_key spec: %v", wErr)
@@ -254,8 +250,8 @@ scenario "" {
 	if err != nil {
 		t.Fatalf("CompileSnapshot empty key: %v", err)
 	}
-	if len(snapEmpty.Nodes) != 1 {
-		t.Fatalf("declared scenario \"\" without targets must emit only command node, got %+v", snapEmpty.Nodes)
+	if len(snapEmpty.Nodes) != 2 {
+		t.Fatalf("declared scenario \"\" should compile command + single emitted event, got %+v", snapEmpty.Nodes)
 	}
 }
 
@@ -283,17 +279,13 @@ func TestNoop_SiblingSucceededAndNoopInSameScenario(t *testing.T) {
 }
 
 scenario "duplicate-return-noop" {
-  flow loans.ReturnCopy by Clerk -> succeeded {
-    reaches loans.CopyReturned
-  }
-  flow loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk
+  step loans.ReturnCopy by Clerk -> noop
 }
 
 scenario "duplicate-webhook-noop" {
-  flow loans.HandleWebhook from Webhook -> succeeded {
-    reaches loans.CopyReturned
-  }
-  flow loans.HandleWebhook from Webhook -> noop
+  step loans.HandleWebhook from Webhook
+  step loans.HandleWebhook from Webhook -> noop
 }
 `
 	dir := t.TempDir()
@@ -363,8 +355,8 @@ scenario "duplicate-webhook-noop" {
   actor Clerk { dispatches ReturnCopy }
 }
 scenario "two-noop" {
-  flow loans.ReturnCopy by Clerk -> noop
-  flow loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk -> noop
 }
 `
 	twoNoopDir := t.TempDir()
@@ -398,7 +390,7 @@ scenario "two-noop" {
   actor Clerk { dispatches ReturnCopy }
 }
 scenario "one-noop" {
-  flow loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk -> noop
 }
 `
 	oneNoopDir := t.TempDir()
@@ -431,9 +423,9 @@ scenario "one-noop" {
   actor Clerk { dispatches ReturnCopy }
 }
 scenario "mixed-short" {
-  flow loans.ReturnCopy by Clerk -> succeeded { reaches loans.CopyReturned }
-  flow loans.ReturnCopy by Clerk -> noop
-  flow loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk
+  step loans.ReturnCopy by Clerk -> noop
+  step loans.ReturnCopy by Clerk -> noop
 }
 `
 	mixedShortDir := t.TempDir()
@@ -461,13 +453,13 @@ scenario "mixed-short" {
 	}
 	var sawCountMsg bool
 	for _, mm := range msRep.Mismatches {
-		if strings.Contains(mm.Detail, "expected 2 clean noop trace(s), found 1") {
+		if mm.Kind == "scenario-mismatch" && strings.Contains(mm.Element, "mixed-short") {
 			sawCountMsg = true
 			break
 		}
 	}
 	if !sawCountMsg {
-		t.Fatalf("expected clean noop count detail, got %+v", msRep.Mismatches)
+		t.Fatalf("expected unmatched step mismatch for mixed-short, got %+v", msRep.Mismatches)
 	}
 
 	// Only 1 clean noop (missing succeeded event) fails succeeded flow's reaches assertion.
