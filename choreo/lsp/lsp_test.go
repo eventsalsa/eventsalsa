@@ -1438,3 +1438,94 @@ func TestLSP_EncryptSemanticTokensCompletionsHoverNavAndFormatting(t *testing.T)
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_FormattingEmptiedOpenBuffer(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "billing.choreo")
+	onDiskSrc := "context billing{  event InvoiceIssued v1\n}\n"
+	if err := os.WriteFile(specPath, []byte(onDiskSrc), 0o600); err != nil {
+		t.Fatalf("write %s: %v", specPath, err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	if initResp.Error != nil {
+		t.Fatalf("initialize error: %+v", initResp.Error)
+	}
+	client.notify("initialized", map[string]any{})
+
+	uri := lsp.URIForPath(specPath)
+	client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+		TextDocument: lsp.TextDocumentItem{
+			URI:        uri,
+			LanguageID: "choreo",
+			Version:    1,
+			Text:       onDiskSrc,
+		},
+	})
+	client.notify("textDocument/didChange", lsp.DidChangeTextDocumentParams{
+		TextDocument: lsp.VersionedTextDocumentIdentifier{
+			URI:     uri,
+			Version: 2,
+		},
+		ContentChanges: []lsp.TextDocumentContentChangeEvent{{Text: ""}},
+	})
+
+	fmtEmptyResp := client.call(2, "textDocument/formatting", lsp.DocumentFormattingParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+	})
+	if fmtEmptyResp.Error != nil {
+		t.Fatalf("formatting error for emptied open buffer: %+v", fmtEmptyResp.Error)
+	}
+	var emptyEdits []lsp.TextEdit
+	if err := json.Unmarshal(fmtEmptyResp.Result, &emptyEdits); err != nil {
+		t.Fatalf("unmarshal formatting result: %v", err)
+	}
+	if len(emptyEdits) != 0 {
+		t.Fatalf("expected no formatting edits for emptied open buffer, got %+v", emptyEdits)
+	}
+
+	client.notify("textDocument/didClose", lsp.DidCloseTextDocumentParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+	})
+
+	fmtDiskResp := client.call(3, "textDocument/formatting", lsp.DocumentFormattingParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+	})
+	if fmtDiskResp.Error != nil {
+		t.Fatalf("formatting error after didClose: %+v", fmtDiskResp.Error)
+	}
+	var diskEdits []lsp.TextEdit
+	if err := json.Unmarshal(fmtDiskResp.Result, &diskEdits); err != nil {
+		t.Fatalf("unmarshal formatting result after didClose: %v", err)
+	}
+	if len(diskEdits) != 1 || !strings.Contains(diskEdits[0].NewText, "context billing {") {
+		t.Fatalf("expected formatting edit from on-disk file after didClose, got %+v", diskEdits)
+	}
+
+	_ = client.call(4, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
