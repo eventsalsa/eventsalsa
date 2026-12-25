@@ -313,7 +313,9 @@ func runReactorEvent(
 	if cfg.policyName != "" {
 		name = cfg.policyName
 	}
-	return rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
+	var stepState choreo.TraceState
+	var hasStepState bool
+	err := rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
 		ParentID:         event.EventID.String(),
 		FallbackParentID: nullStringVal(event.CausationID),
 		Kind:             choreo.KindPolicy,
@@ -324,11 +326,15 @@ func runReactorEvent(
 			"eventType":  event.EventType,
 		},
 	}, func(stepCtx context.Context) error {
-		if state, ok := choreo.TraceStateFromContext(stepCtx); ok && state.CurrentStepID != "" {
-			rec.BindTraceState(policyKey(bc, name, event.EventID.String()), state)
-		}
+		stepState, hasStepState = choreo.TraceStateFromContext(stepCtx)
 		return fn(stepCtx)
 	})
+	// Bind policyKey only after RunInStep succeeds so failed attempts cannot overwrite a
+	// succeeded binding or expose a rejected step ID to downstream metadata lookups.
+	if err == nil && hasStepState && stepState.CurrentStepID != "" {
+		rec.BindTraceState(policyKey(bc, name, event.EventID.String()), stepState)
+	}
+	return err
 }
 
 //nolint:gocritic // hugeParam: internal helper taking event value
