@@ -285,6 +285,11 @@ type bufferedStep struct {
 // TxBuffer defers recording state-based event emission and projection update spans until a
 // surrounding database transaction commits, while still returning event TraceState immediately
 // so test wrappers can embed it in outbox metadata or chain dependent projection updates.
+// Step and trace IDs are minted eagerly before commit so callers can propagate them immediately,
+// and are never written to rec when Discard is called or Commit is omitted. Span timestamps are
+// stamped from the recorder clock when Commit writes each buffered entry to rec.
+// For pgx.Tx-based pipelines (EventStoreWrapper.Append, inline/tx projections, and tx reactors),
+// use WrapTxBeginner or WrapPgxPool instead.
 // TxBuffer is strictly test-side scaffolding for integration_test/ wrappers around existing
 // bootstrap-injected persistence.Adapter or outbox ports; never pass TxBuffer into production
 // packages or add test-only commit hooks or TxRunner interfaces to internal/ to attach it.
@@ -394,7 +399,9 @@ func (b *TxBuffer) Discard() {
 	b.mu.Unlock()
 }
 
-// RunEventEmission records an event emission step around fn and propagates the event TraceState.
+// RunEventEmission records an event emission step around fn, propagates the event TraceState
+// into fn, and binds evtKey(step.StepID) on rec when fn returns nil. On error or panic, no
+// evtKey binding is written.
 func RunEventEmission(
 	ctx context.Context,
 	rec *choreo.Recorder,
@@ -402,15 +409,27 @@ func RunEventEmission(
 	eventName string,
 	metadata map[string]any,
 	fn func(context.Context) error,
+	opts ...EventEmissionOption,
 ) error {
 	if rec == nil {
 		return fn(ctx)
 	}
-	return rec.BoundedContext(bc).RunInStep(ctx, &choreo.Step{
-		Kind:     choreo.KindEvent,
-		Name:     eventName,
-		Metadata: metadata,
-	}, fn)
+	step, childState := resolveEventEmissionMeta(ctx, eventName, metadata, opts...)
+	evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
+		TraceID:       childState.TraceID,
+		CurrentStepID: step.ParentID,
+		FlowKey:       step.FlowKey,
+	})
+	var boundState choreo.TraceState
+	var hasBound bool
+	err := rec.BoundedContext(bc).RunInStep(evCtx, step, func(stepCtx context.Context) error {
+		boundState, hasBound = choreo.TraceStateFromContext(stepCtx)
+		return fn(stepCtx)
+	})
+	if err == nil && hasBound {
+		rec.BindTraceState(evtKey(step.StepID), boundState)
+	}
+	return err
 }
 
 func firstNonEmpty(vals ...string) string {
