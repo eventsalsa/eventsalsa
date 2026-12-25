@@ -224,7 +224,7 @@ scenario "happy-order" {
 		t.Fatalf("expected undeclared-node and version-mismatch, got %+v", driftReport.Mismatches)
 	}
 
-	// Verify tableless projections match via ReadModel or BC-prefixed consumer names.
+	// BC-prefixed / ReadModel-only projection names fail exact matching.
 	prefixed := *liveSnap
 	prefixed.Nodes = append([]choreo.Node(nil), liveSnap.Nodes...)
 	for i := range prefixed.Nodes {
@@ -237,8 +237,20 @@ scenario "happy-order" {
 	if err != nil {
 		t.Fatalf("Verify prefixed projection: %v", err)
 	}
-	if !prefixedRep.OK {
-		t.Fatalf("expected BC-prefixed / ReadModel projection to verify cleanly, got %+v", prefixedRep.Mismatches)
+	if prefixedRep.OK {
+		t.Fatal("expected BC-prefixed / ReadModel-only projection name to fail exact matching")
+	}
+	var sawPrefixedUndeclared, sawMissingOrderSummaries bool
+	for _, mm := range prefixedRep.Mismatches {
+		if mm.Kind == "undeclared-node" && mm.Element == "ordering:projection:ordering.order_summaries" {
+			sawPrefixedUndeclared = true
+		}
+		if mm.Kind == "missing-node" && mm.Element == "projection order_summaries" {
+			sawMissingOrderSummaries = true
+		}
+	}
+	if !sawPrefixedUndeclared || !sawMissingOrderSummaries {
+		t.Fatalf("expected undeclared-node for ordering.order_summaries and missing-node for projection order_summaries, got %+v", prefixedRep.Mismatches)
 	}
 }
 

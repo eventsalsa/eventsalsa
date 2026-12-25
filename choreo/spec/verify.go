@@ -445,7 +445,6 @@ type verifyModel struct {
 	externals         map[string]bool
 	seenExpExt        map[string]bool
 	projs             map[string]*ProjectionDecl
-	projKeys          []string
 	policies          map[string]*PolicyDecl
 	outboundACLs      map[string]bool
 	pubContracts      map[string]bool
@@ -507,11 +506,6 @@ func buildVerifyModel(ws *Workspace) (*verifyModel, *specIndex, error) {
 		}
 		addContextExpectations(m, idx, bc, mc)
 	}
-	m.projKeys = make([]string, 0, len(m.projs))
-	for k := range m.projs {
-		m.projKeys = append(m.projKeys, k)
-	}
-	sort.Strings(m.projKeys)
 	return m, idx, nil
 }
 
@@ -821,46 +815,9 @@ func (m *verifyModel) matchCommandNode(
 }
 
 func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
-	if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.Name }); ok {
-		return k, true
-	}
-	if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return n.Name == pr.Context+"."+pr.Name }); ok {
-		return k, true
-	}
-	if n.ReadModel != "" {
-		if k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.ReadModel }); count > 0 {
-			return k, count == 1
-		}
-		if k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Table == n.ReadModel }); count > 0 {
-			return k, count == 1
-		}
-	}
-	k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return strings.ReplaceAll(pr.Table, ".", "_") == n.Name })
-	return k, count == 1
-}
-
-func (m *verifyModel) findProjection(bc string, match func(*ProjectionDecl) bool) (string, bool) {
-	for _, k := range m.projKeys {
-		pr := m.projs[k]
-		if pr.Context == bc && match(pr) {
-			return k, true
-		}
-	}
-	return "", false
-}
-
-func (m *verifyModel) matchUniqueProjection(bc string, match func(*ProjectionDecl) bool) (matchedKey string, count int) {
-	for _, k := range m.projKeys {
-		pr := m.projs[k]
-		if pr.Context == bc && match(pr) {
-			matchedKey = k
-			count++
-		}
-	}
-	if count != 1 {
-		return "", count
-	}
-	return matchedKey, 1
+	k := projKey(n.BC, n.Name)
+	_, ok := m.projs[k]
+	return k, ok
 }
 
 func (m *verifyModel) matchBoundaryNode(n *choreo.Node) (string, bool) {
