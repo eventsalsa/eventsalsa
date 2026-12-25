@@ -350,3 +350,138 @@ func TestCheck_UnderscoreUXDirectoryIsPassThrough(t *testing.T) {
 		t.Fatalf("expected SPEC004 for specs/random/, got: %v", vs)
 	}
 }
+
+func TestCheck_CaseInsensitiveExtensions(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/infra.MD", "# Service Infra\n")
+	writeSpecFile(t, dir, "specs/ordering/ordering.CHOREO", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.MD", "# Ordering\nSee [Refunds](Refunds.MD).\n")
+	writeSpecFile(t, dir, "specs/ordering/Refunds.MD", "# Refunds\n")
+	writeSpecFile(t, dir, "specs/ordering/infra.MD", "# Ordering Infra\n")
+	writeSpecFile(t, dir, "specs/ordering/scenarios/place.CHOREO", "scenario \"place\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+	writeSpecFile(t, dir, "specs/journeys/Checkout.MD", "# Checkout\n")
+	writeSpecFile(t, dir, "specs/journeys/Checkout.CHOREO", "scenario \"checkout\" {\n  flow ordering.PlaceOrder by Customer -> succeeded\n}\n")
+
+	for _, lvl := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: lvl})
+		if err != nil {
+			t.Fatalf("Check(%s): %v", lvl, err)
+		}
+		if len(vs) != 0 {
+			t.Fatalf("expected 0 violations with uppercase extensions (%s), got: %v", lvl, vs)
+		}
+	}
+
+	writeSpecFile(t, dir, "specs/journeys/Unpaired.MD", "# Unpaired\n")
+
+	looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
+	if err != nil {
+		t.Fatalf("Check loose with unpaired journey: %v", err)
+	}
+	if len(looseVs) != 0 {
+		t.Fatalf("expected 0 violations in loose mode with Unpaired.MD, got: %v", looseVs)
+	}
+
+	strictVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict with unpaired journey: %v", err)
+	}
+	if len(strictVs) != 1 || strictVs[0].Code != speccheck.CodeBrokenOrOrphan ||
+		!strings.Contains(strictVs[0].Message, "specs/journeys/Unpaired.choreo") ||
+		strings.Contains(strictVs[0].Message, "Unpaired.MD.choreo") {
+		t.Fatalf("expected SPEC003 requesting specs/journeys/Unpaired.choreo, got: %v", strictVs)
+	}
+}
+
+func TestCheck_PercentEncodedAndProtocolRelativeLinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/fee rules.md", "# Fee Rules\n## Rules\n1. Flat fee.\n")
+	writeSpecFile(t, dir, "specs/ordering/literal%ZZ.md", "# Literal Percent\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", strings.Join([]string{
+		"# Ordering",
+		"- [Fee Rules](fee%20rules.md#rules)",
+		"- [Fee Rules Angle](<fee%20rules.md> \"Fee Rules\")",
+		"- [Ext](//example.com/x)",
+		"- [Ext Angle](<//example.com/y> \"External\")",
+		"- [Literal](literal%ZZ.md)",
+		"- [Bad Escape](bad%ZZ.md)",
+	}, "\n")+"\n")
+
+	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	if len(vs) != 1 || vs[0].Code != speccheck.CodeBrokenOrOrphan || vs[0].Line != 7 || !strings.Contains(vs[0].Message, "bad%ZZ.md") {
+		t.Fatalf("expected only broken link violation for bad%%ZZ.md on line 7, got: %v", vs)
+	}
+}
+
+func TestCheck_MultilineRefLinksAndNestedImageLinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/adjustments.md", "# Adjustments\n")
+	writeSpecFile(t, dir, "specs/ordering/indented.md", "# Indented\n")
+	writeSpecFile(t, dir, "specs/ordering/fee rules.md", "# Fee Rules\n")
+	writeSpecFile(t, dir, "specs/ordering/b.svg", "<svg/>")
+	writeSpecFile(t, dir, "specs/ordering/fees.md", "# Fees\n")
+	writeSpecFile(t, dir, "specs/ordering/webhooks.md", "# Webhooks\n")
+	writeSpecFile(t, dir, "specs/ordering/callbacks.md", "# Callbacks\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", strings.Join([]string{
+		"# Ordering",
+		"- See [Adjustments][adj]",
+		"- See [Indented][ind]",
+		"- See [Fees][pct]",
+		"- [![b](b.svg)](fees.md)",
+		"- [![badge](https://example.com/badge.svg)](webhooks.md)",
+		"- [![missing-img](missing.svg)](callbacks.md)",
+		"",
+		"[adj]:",
+		"  adjustments.md",
+		"[ind]:",
+		"    indented.md \"Indented\"",
+		"[pct]:",
+		"  fee%20rules.md",
+		"[ext]:",
+		"  //example.com/ext",
+		"[empty]:",
+		"## Open Decisions",
+	}, "\n")+"\n")
+
+	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	var openDecisions, brokenMissingImg bool
+	for _, v := range vs {
+		switch {
+		case v.Code == speccheck.CodeOpenDecisions && v.Line == 18:
+			openDecisions = true
+		case v.Code == speccheck.CodeBrokenOrOrphan && v.Line == 7 && strings.Contains(v.Message, "missing.svg"):
+			brokenMissingImg = true
+		default:
+			t.Fatalf("unexpected violation: %v", v)
+		}
+	}
+	if !openDecisions || !brokenMissingImg || len(vs) != 2 {
+		t.Fatalf("expected Open Decisions on line 18 and broken missing.svg on line 7, got: %v", vs)
+	}
+
+	// Blank line ends a pending reference definition without treating subsequent text as a link target.
+	blankDir := t.TempDir()
+	writeSpecFile(t, blankDir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n  actor Customer { dispatches PlaceOrder }\n}\n")
+	writeSpecFile(t, blankDir, "specs/ordering/domain.md", "# Ordering\n[dangling]:\n\nPlain prose after blank line.\n")
+	blankVs, err := speccheck.Check(speccheck.Options{Dir: blankDir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict blank ref def: %v", err)
+	}
+	if len(blankVs) != 0 {
+		t.Fatalf("expected 0 violations after blank line ends ref def, got: %v", blankVs)
+	}
+}

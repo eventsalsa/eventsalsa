@@ -1,6 +1,7 @@
 package speccheck
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,8 +10,8 @@ import (
 
 var (
 	atxHeadingRe = regexp.MustCompile(`^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$`)
-	mdLinkRe     = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\r\n]+)\)`)
 	refLinkRe    = regexp.MustCompile(`^\[([^\]]+)\]:[ \t]+(.+?)[ \t]*$`)
+	refDefOnlyRe = regexp.MustCompile(`^\[([^\]]+)\]:[ \t]*$`)
 	listPrefixRe = regexp.MustCompile(`^(?:[-*+]|\d+[.)])[ \t]+`)
 )
 
@@ -31,14 +32,16 @@ func scanMarkdown(src []byte) mdScanResult {
 	var res mdScanResult
 	var fenceChar byte
 	fenceLen := 0
+	pendingRefDef := false
 
 	for idx, rawLine := range lines {
 		nextChar, nextLen, handled := updateFenceState(rawLine, fenceChar, fenceLen)
 		fenceChar, fenceLen = nextChar, nextLen
 		if handled || fenceLen > 0 {
+			pendingRefDef = false
 			continue
 		}
-		scanMarkdownLine(rawLine, idx+1, &res)
+		scanMarkdownLine(rawLine, idx+1, &pendingRefDef, &res)
 	}
 	return res
 }
@@ -58,7 +61,13 @@ func updateFenceState(rawLine string, fenceChar byte, fenceLen int) (nextChar by
 	return fenceChar, fenceLen, true
 }
 
-func scanMarkdownLine(rawLine string, lineNum int, res *mdScanResult) {
+func scanMarkdownLine(rawLine string, lineNum int, pendingRefDef *bool, res *mdScanResult) {
+	if *pendingRefDef {
+		*pendingRefDef = false
+		if consumePendingRefDef(rawLine, lineNum, res) {
+			return
+		}
+	}
 	if startsAsIndentedCode(rawLine) {
 		if !listPrefixRe.MatchString(strings.TrimLeft(rawLine, " \t")) {
 			return
@@ -74,17 +83,70 @@ func scanMarkdownLine(rawLine string, lineNum int, res *mdScanResult) {
 			}
 			return
 		}
+		if refDefOnlyRe.MatchString(trimmed) {
+			*pendingRefDef = true
+			return
+		}
 	}
 
 	stripped := stripInlineCodeSpans(rawLine)
-	for _, match := range mdLinkRe.FindAllStringSubmatch(stripped, -1) {
-		if len(match) < 2 {
-			continue
-		}
-		if target, ok := normalizeLocalLinkTarget(match[1]); ok {
+	for _, rawTarget := range extractInlineLinks(stripped) {
+		if target, ok := normalizeLocalLinkTarget(rawTarget); ok {
 			res.links = append(res.links, mdLink{target: target, line: lineNum})
 		}
 	}
+}
+
+func consumePendingRefDef(rawLine string, lineNum int, res *mdScanResult) bool {
+	dest := strings.TrimSpace(rawLine)
+	if dest == "" {
+		return true
+	}
+	if !startsAsIndentedCode(rawLine) {
+		trimmed := strings.TrimLeft(rawLine, " ")
+		if atxHeadingRe.MatchString(trimmed) || refLinkRe.MatchString(trimmed) || refDefOnlyRe.MatchString(trimmed) {
+			return false
+		}
+	}
+	if target, ok := normalizeLocalLinkTarget(dest); ok {
+		res.links = append(res.links, mdLink{target: target, line: lineNum})
+	}
+	return true
+}
+
+func extractInlineLinks(s string) []string {
+	var (
+		targets []string
+		stack   []int
+	)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			continue
+		}
+		switch s[i] {
+		case '[':
+			stack = append(stack, i)
+		case ']':
+			if len(stack) == 0 {
+				continue
+			}
+			stack = stack[:len(stack)-1]
+			if i+1 >= len(s) || s[i+1] != '(' {
+				continue
+			}
+			destStart := i + 2
+			destEnd := strings.IndexByte(s[destStart:], ')')
+			if destEnd < 0 {
+				return targets
+			}
+			if destEnd == 0 {
+				continue
+			}
+			targets = append(targets, s[destStart:destStart+destEnd])
+		}
+	}
+	return targets
 }
 
 func startsAsIndentedCode(line string) bool {
@@ -187,8 +249,11 @@ func normalizeLocalLinkTarget(raw string) (string, bool) {
 	if trimmed == "" {
 		return "", false
 	}
-	if hasURIScheme(trimmed) {
+	if strings.HasPrefix(trimmed, "//") || hasURIScheme(trimmed) {
 		return "", false
+	}
+	if unescaped, err := url.PathUnescape(trimmed); err == nil {
+		trimmed = unescaped
 	}
 	return trimmed, true
 }
