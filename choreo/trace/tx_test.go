@@ -535,3 +535,248 @@ func (*errInlineProj) Name() string { return "failing_inline" }
 func (e *errInlineProj) Handle(context.Context, pgx.Tx, store.PersistedEvent) error {
 	return e.err
 }
+
+func TestWrapTxBeginner_PreservesFirstSucceededPolicyKeyBinding(t *testing.T) {
+	t.Parallel()
+
+	t.Run("same transaction and savepoint preserve first binding", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
+		evID := uuid.New()
+		traceID := uuid.New().String()
+		flowKey := "tx-pol-dup-same"
+
+		rec.BoundedContext("payouts").RecordStep(choreo.WithFlowKey(context.Background(), flowKey), &choreo.Step{
+			StepID:  evID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "PayoutQueued",
+			FlowKey: flowKey,
+		})
+		rec.BindTraceState("evt:"+evID.String(), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: evID.String(),
+			FlowKey:       flowKey,
+		})
+
+		pe := store.PersistedEvent{
+			StreamType: "Payout",
+			StreamID:   "pay-tx-dup-1",
+			EventID:    evID,
+			EventType:  "PayoutQueued",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		var stepIDs []string
+		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				stepIDs = append(stepIDs, st.CurrentStepID)
+				return nil
+			},
+		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+
+		tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx: %v", err)
+		}
+		if err := reactor.React(context.Background(), tx, pe); err != nil {
+			t.Fatalf("React 1: %v", err)
+		}
+		if err := reactor.React(context.Background(), tx, pe); err != nil {
+			t.Fatalf("React 2: %v", err)
+		}
+		sub, err := tx.Begin(context.Background())
+		if err != nil {
+			t.Fatalf("tx.Begin savepoint: %v", err)
+		}
+		if err := reactor.React(context.Background(), sub, pe); err != nil {
+			t.Fatalf("React savepoint: %v", err)
+		}
+		if err := sub.Commit(context.Background()); err != nil {
+			t.Fatalf("sub.Commit: %v", err)
+		}
+		if err := tx.Commit(context.Background()); err != nil {
+			t.Fatalf("tx.Commit: %v", err)
+		}
+
+		if len(stepIDs) != 3 || stepIDs[0] == "" || stepIDs[0] == stepIDs[1] || stepIDs[0] == stepIDs[2] {
+			t.Fatalf("expected 3 distinct step IDs, got %v", stepIDs)
+		}
+
+		rehydrated := trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaEventID: evID.String(),
+			messaging.MetaTraceID: traceID,
+		}, trace.WithPolicy("payouts", "PayoutDispatchPolicy"))
+		st, ok := choreo.TraceStateFromContext(rehydrated)
+		if !ok || st.CurrentStepID != stepIDs[0] || st.TraceID != traceID || st.FlowKey != flowKey {
+			t.Fatalf("policyKey after commit = (ok=%v, %+v), want first step %q", ok, st, stepIDs[0])
+		}
+	})
+
+	t.Run("savepoint flush preserves outer binding when child runs first then outer overwrites nothing", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
+		evID := uuid.New()
+		traceID := uuid.New().String()
+		flowKey := "tx-pol-sp-first"
+
+		rec.BindTraceState("evt:"+evID.String(), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: evID.String(),
+			FlowKey:       flowKey,
+		})
+		pe := store.PersistedEvent{
+			StreamType: "Payout",
+			StreamID:   "pay-tx-dup-sp",
+			EventID:    evID,
+			EventType:  "PayoutQueued",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		var stepIDs []string
+		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				stepIDs = append(stepIDs, st.CurrentStepID)
+				return nil
+			},
+		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+
+		outer, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx: %v", err)
+		}
+		sub, err := outer.Begin(context.Background())
+		if err != nil {
+			t.Fatalf("outer.Begin: %v", err)
+		}
+		if err := reactor.React(context.Background(), sub, pe); err != nil {
+			t.Fatalf("React sub: %v", err)
+		}
+		if err := sub.Commit(context.Background()); err != nil {
+			t.Fatalf("sub.Commit: %v", err)
+		}
+		if err := reactor.React(context.Background(), outer, pe); err != nil {
+			t.Fatalf("React outer: %v", err)
+		}
+		if err := outer.Commit(context.Background()); err != nil {
+			t.Fatalf("outer.Commit: %v", err)
+		}
+
+		st, ok := choreo.TraceStateFromContext(trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaEventID: evID.String(),
+			messaging.MetaTraceID: traceID,
+		}, trace.WithPolicy("payouts", "PayoutDispatchPolicy")))
+		if !ok || st.CurrentStepID != stepIDs[0] {
+			t.Fatalf("policyKey = (ok=%v, %+v), want savepoint first step %q", ok, st, stepIDs[0])
+		}
+	})
+
+	t.Run("subsequent committed transaction preserves previously committed binding and child subtree", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
+		evID := uuid.New()
+		traceID := uuid.New().String()
+		flowKey := "tx-pol-cross-tx"
+
+		rec.BoundedContext("payouts").RecordStep(choreo.WithFlowKey(context.Background(), flowKey), &choreo.Step{
+			StepID:  evID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "PayoutQueued",
+			FlowKey: flowKey,
+		})
+		rec.BindTraceState("evt:"+evID.String(), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: evID.String(),
+			FlowKey:       flowKey,
+		})
+
+		pe := store.PersistedEvent{
+			StreamType: "Payout",
+			StreamID:   "pay-tx-cross-1",
+			EventID:    evID,
+			EventType:  "PayoutQueued",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		var stepIDs []string
+		reactor := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				stepIDs = append(stepIDs, st.CurrentStepID)
+				return nil
+			},
+		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+
+		tx1, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx 1: %v", err)
+		}
+		if err := reactor.React(context.Background(), tx1, pe); err != nil {
+			t.Fatalf("React tx1: %v", err)
+		}
+		if err := tx1.Commit(context.Background()); err != nil {
+			t.Fatalf("Commit tx1: %v", err)
+		}
+
+		tx2, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatalf("BeginTx 2: %v", err)
+		}
+		if err := reactor.React(context.Background(), tx2, pe); err != nil {
+			t.Fatalf("React tx2: %v", err)
+		}
+		if err := tx2.Commit(context.Background()); err != nil {
+			t.Fatalf("Commit tx2: %v", err)
+		}
+
+		if len(stepIDs) != 2 || stepIDs[0] == stepIDs[1] {
+			t.Fatalf("expected 2 distinct step IDs, got %v", stepIDs)
+		}
+		rehydratedCtx := trace.ForMessageMetadata(context.Background(), rec, map[string]string{
+			messaging.MetaEventID: evID.String(),
+			messaging.MetaTraceID: traceID,
+		}, trace.WithPolicy("payouts", "PayoutDispatchPolicy"))
+		st, ok := choreo.TraceStateFromContext(rehydratedCtx)
+		if !ok || st.CurrentStepID != stepIDs[0] {
+			t.Fatalf("policyKey after tx2 commit = (ok=%v, %+v), want first step %q", ok, st, stepIDs[0])
+		}
+
+		rec.BoundedContext("payouts").RecordStep(rehydratedCtx, &choreo.Step{
+			Kind: choreo.KindCommand,
+			Name: "DispatchPayout",
+		})
+		var childRawParentID string
+		for _, n := range rec.RawNodes() {
+			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" {
+				childRawParentID = n.ParentID
+			}
+		}
+		if childRawParentID != stepIDs[0] {
+			t.Fatalf("child command raw ParentID = %q, want first succeeded step %q (not %q)", childRawParentID, stepIDs[0], stepIDs[1])
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		var policyNodeID, childParentID string
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindPolicy && n.Name == "PayoutDispatchPolicy" && n.Outcome == choreo.OutcomeSucceeded && policyNodeID == "" {
+				policyNodeID = n.ID
+			}
+			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" {
+				childParentID = n.ParentID
+			}
+		}
+		if policyNodeID == "" || childParentID != policyNodeID {
+			t.Fatalf("child command compiled ParentID = %q, want policy node %q", childParentID, policyNodeID)
+		}
+	})
+}

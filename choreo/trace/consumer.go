@@ -146,6 +146,8 @@ func WrapDetachedBatchProjection(
 // WrapReactor wraps r preserving the consumer.Reactor handler shape and partial-commit contract.
 // Non-relay reactors record choreo.KindPolicy steps (named via WithPolicyName or r.Name()); pass
 // WithReactorAsRelay() when r acts solely as a transparent outbox-free integration bridge.
+// policyKey is bound upon successful completion so async downstream lookups resolve post-commit,
+// and duplicate successful redeliveries preserve the first succeeded binding.
 func WrapReactor(
 	rec *choreo.Recorder,
 	bc string,
@@ -167,6 +169,9 @@ func WrapReactor(
 // checkpoint-transaction contract. Non-relay reactors record choreo.KindPolicy steps
 // (named via WithPolicyName or r.Name()); pass WithReactorAsRelay() when r acts solely
 // as a transparent bridge.
+// policyKey is bound upon successful completion (deferred until commit when tx is buffered) so
+// async downstream lookups resolve post-commit, and duplicate successful redeliveries preserve
+// the first succeeded binding.
 func WrapTxReactor(
 	rec *choreo.Recorder,
 	bc string,
@@ -334,10 +339,12 @@ func runReactorEvent(
 		stepState, hasStepState = choreo.TraceStateFromContext(stepCtx)
 		return fn(stepCtx)
 	})
-	// Bind policyKey only after RunInStep succeeds so failed attempts cannot overwrite a
-	// succeeded binding or expose a rejected step ID to downstream metadata lookups.
+	// Bind policyKey only after RunInStep succeeds and only when absent so failed attempts
+	// and duplicate successful redeliveries preserve the first succeeded binding.
 	if err == nil && hasStepState && stepState.CurrentStepID != "" {
-		rec.BindTraceState(key, stepState)
+		if _, exists := rec.LookupTraceState(key); !exists {
+			rec.BindTraceState(key, stepState)
+		}
 	}
 	return err
 }
