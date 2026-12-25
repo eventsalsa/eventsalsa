@@ -2,6 +2,7 @@ package speccheck
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 const maxSpecBytes = 4 << 20 // 4 MiB
 
 type specFile struct {
-	abs  string
 	rel  string // slash-separated relative to specsRoot
 	ext  string // ".choreo" or ".md"
 	disp string // slash-separated path relative to Check root (or clean abs)
@@ -128,6 +128,14 @@ func shouldSkipWalkDir(dirPath, name string) bool {
 }
 
 func checkSpecsRoot(baseDir, specsRoot string, explicit bool, level Level) ([]Violation, error) {
+	rootFS, err := os.OpenRoot(specsRoot)
+	if err != nil {
+		return nil, fmt.Errorf("kit/speccheck: open specs root %s: %w", specsRoot, err)
+	}
+	defer func() {
+		_ = rootFS.Close()
+	}()
+
 	files, err := collectSpecFiles(baseDir, specsRoot)
 	if err != nil {
 		return nil, err
@@ -157,14 +165,14 @@ func checkSpecsRoot(baseDir, specsRoot string, explicit bool, level Level) ([]Vi
 	var violations []Violation
 	violations = append(violations, validatePathAllowlists(choreoFiles, mdFiles, level)...)
 
-	mdDocs, mdViolations, err := validateMarkdownFiles(mdFiles, level)
+	mdDocs, mdViolations, err := validateMarkdownFiles(rootFS, mdFiles, level)
 	if err != nil {
 		return nil, err
 	}
 	violations = append(violations, mdViolations...)
 
 	if level == LevelStrict {
-		strictViolations, parseErr := validateStrictBundle(baseDir, specsRoot, files, fileSet, choreoFiles, mdDocs)
+		strictViolations, parseErr := validateStrictBundle(rootFS, baseDir, specsRoot, files, fileSet, choreoFiles, mdDocs)
 		if parseErr != nil {
 			return nil, parseErr
 		}
@@ -198,7 +206,6 @@ func collectSpecFiles(baseDir, specsRoot string) ([]specFile, error) {
 			return err
 		}
 		files = append(files, specFile{
-			abs:  p,
 			rel:  filepath.ToSlash(rel),
 			ext:  ext,
 			disp: displayPath(baseDir, p),
@@ -278,12 +285,12 @@ func isAllowedChoreoRel(rel string) bool {
 	}
 }
 
-func validateMarkdownFiles(mdFiles []specFile, level Level) (map[string]mdDoc, []Violation, error) {
+func validateMarkdownFiles(rootFS *os.Root, mdFiles []specFile, level Level) (map[string]mdDoc, []Violation, error) {
 	docs := make(map[string]mdDoc, len(mdFiles))
 	var violations []Violation
 
 	for _, f := range mdFiles {
-		raw, err := readSpecFile(f.abs)
+		raw, err := readSpecFile(rootFS, f)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -302,13 +309,13 @@ func validateMarkdownFiles(mdFiles []specFile, level Level) (map[string]mdDoc, [
 			}
 		}
 		for _, lnk := range scan.links {
-			if _, ok := resolveRelativeLink(f.abs, lnk.target); !ok {
+			if _, diag := resolveRelativeLink(rootFS, f.rel, lnk.target); diag != "" {
 				violations = append(violations, Violation{
 					Code:    CodeBrokenOrOrphan,
 					Rule:    "broken-or-orphan-markdown",
 					File:    f.disp,
 					Line:    lnk.line,
-					Message: fmt.Sprintf("broken local link %q", lnk.target),
+					Message: diag,
 				})
 			}
 		}
@@ -317,15 +324,16 @@ func validateMarkdownFiles(mdFiles []specFile, level Level) (map[string]mdDoc, [
 }
 
 func validateStrictBundle(
+	rootFS *os.Root,
 	baseDir, specsRoot string,
 	files []specFile,
 	fileSet map[string]bool,
 	choreoFiles []specFile,
 	mdDocs map[string]mdDoc,
 ) ([]Violation, error) {
-	violations := validateMarkdownLinksClosure(specsRoot, files, fileSet, mdDocs)
+	violations := validateMarkdownLinksClosure(rootFS, files, fileSet, mdDocs)
 
-	declaredCtxs, declViolations, err := collectChoreoContextDecls(choreoFiles)
+	declaredCtxs, declViolations, err := collectChoreoContextDecls(rootFS, choreoFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -335,12 +343,12 @@ func validateStrictBundle(
 	return violations, nil
 }
 
-func collectChoreoContextDecls(choreoFiles []specFile) (map[string]specFile, []Violation, error) {
+func collectChoreoContextDecls(rootFS *os.Root, choreoFiles []specFile) (map[string]specFile, []Violation, error) {
 	declaredCtxs := make(map[string]specFile)
 	var violations []Violation
 
 	for _, cf := range choreoFiles {
-		raw, err := readSpecFile(cf.abs)
+		raw, err := readSpecFile(rootFS, cf)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -419,12 +427,12 @@ func checkStaleContextDirs(baseDir, specsRoot string, files []specFile, declared
 }
 
 func validateMarkdownLinksClosure(
-	specsRoot string,
+	rootFS *os.Root,
 	files []specFile,
 	fileSet map[string]bool,
 	mdDocs map[string]mdDoc,
 ) []Violation {
-	linkedFromDomain := collectDomainMarkdownLinks(specsRoot, mdDocs)
+	linkedFromDomain := collectDomainMarkdownLinks(rootFS, mdDocs)
 	var violations []Violation
 
 	for _, f := range files {
@@ -435,7 +443,7 @@ func validateMarkdownLinksClosure(
 	return violations
 }
 
-func collectDomainMarkdownLinks(specsRoot string, mdDocs map[string]mdDoc) map[string]map[string]bool {
+func collectDomainMarkdownLinks(rootFS *os.Root, mdDocs map[string]mdDoc) map[string]map[string]bool {
 	linkedFromDomain := make(map[string]map[string]bool)
 	for rel, doc := range mdDocs {
 		parts := strings.Split(rel, "/")
@@ -444,13 +452,11 @@ func collectDomainMarkdownLinks(specsRoot string, mdDocs map[string]mdDoc) map[s
 		}
 		linked := make(map[string]bool)
 		for _, lnk := range doc.scan.links {
-			resolved, ok := resolveRelativeLink(doc.file.abs, lnk.target)
-			if !ok {
+			targetRel, diag := resolveRelativeLink(rootFS, doc.file.rel, lnk.target)
+			if diag != "" {
 				continue
 			}
-			if targetRel, rErr := filepath.Rel(specsRoot, resolved); rErr == nil {
-				linked[filepath.ToSlash(targetRel)] = true
-			}
+			linked[targetRel] = true
 		}
 		linkedFromDomain[parts[0]] = linked
 	}
@@ -515,19 +521,33 @@ func collectDiskContextDirs(files []specFile) []string {
 	return dirs
 }
 
-func readSpecFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+// readSpecFile opens and reads f strictly within rootFS, enforcing maxSpecBytes
+// against both the opened file metadata and the actual bytes read.
+func readSpecFile(rootFS *os.Root, f specFile) ([]byte, error) {
+	file, err := rootFS.Open(filepath.FromSlash(f.rel))
 	if err != nil {
-		return nil, fmt.Errorf("kit/speccheck: stat %s: %w", path, err)
+		return nil, fmt.Errorf("kit/speccheck: open %s: %w", f.disp, err)
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("kit/speccheck: stat %s: %w", f.disp, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("kit/speccheck: %s is a directory", f.disp)
 	}
 	if info.Size() > maxSpecBytes {
-		return nil, fmt.Errorf("kit/speccheck: %s exceeds maximum allowed size (%d bytes)", path, maxSpecBytes)
+		return nil, fmt.Errorf("kit/speccheck: %s exceeds maximum allowed size (%d bytes)", f.disp, maxSpecBytes)
 	}
-	// #nosec G304 -- spec file path discovered via caller -dir/-specs walk
-	//nolint:gosec // G304: spec file path discovered via caller -dir/-specs walk
-	raw, err := os.ReadFile(filepath.Clean(path))
+	raw, err := io.ReadAll(io.LimitReader(file, maxSpecBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("kit/speccheck: read %s: %w", path, err)
+		return nil, fmt.Errorf("kit/speccheck: read %s: %w", f.disp, err)
+	}
+	if int64(len(raw)) > maxSpecBytes {
+		return nil, fmt.Errorf("kit/speccheck: %s exceeds maximum allowed size (%d bytes)", f.disp, maxSpecBytes)
 	}
 	return raw, nil
 }

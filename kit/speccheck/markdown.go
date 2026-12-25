@@ -1,6 +1,9 @@
 package speccheck
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -267,14 +270,38 @@ func hasURIScheme(s string) bool {
 	return slash < 0 || colon < slash
 }
 
-func resolveRelativeLink(mdFile, target string) (string, bool) {
+// resolveRelativeLink resolves target relative to mdRel inside rootFS and rejects
+// paths or symlinks that escape rootFS. It returns either the slash-separated
+// relative path inside rootFS or a diagnostic message explaining the failure.
+func resolveRelativeLink(rootFS *os.Root, mdRel, target string) (resolvedRel, diag string) {
+	if target == "" {
+		return "", fmt.Sprintf("broken local link %q", target)
+	}
 	if filepath.IsAbs(target) || strings.HasPrefix(target, "/") {
-		return "", false
+		return "", fmt.Sprintf("local link %q escapes specs root", target)
 	}
-	joined := filepath.Clean(filepath.Join(filepath.Dir(mdFile), filepath.FromSlash(target)))
-	info, err := os.Stat(joined)
-	if err != nil || info.IsDir() {
-		return "", false
+	dir := filepath.Dir(filepath.FromSlash(mdRel))
+	relTarget := filepath.FromSlash(target)
+	joined := filepath.Clean(filepath.Join(dir, relTarget))
+	if !filepath.IsLocal(joined) {
+		return "", fmt.Sprintf("local link %q escapes specs root", target)
 	}
-	return joined, true
+	if joined == "." {
+		return "", fmt.Sprintf("broken local link %q", target)
+	}
+	unclean := relTarget
+	if dir != "." {
+		unclean = dir + string(filepath.Separator) + relTarget
+	}
+	info, err := rootFS.Stat(unclean)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Sprintf("broken local link %q", target)
+		}
+		return "", fmt.Sprintf("broken local link %q: %v", target, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Sprintf("broken local link %q", target)
+	}
+	return filepath.ToSlash(joined), ""
 }
