@@ -1,12 +1,8 @@
 package trace_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 	"uuid"
@@ -546,98 +542,86 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 	})
 }
 
-func TestParity_HTTPClientAndTransport(t *testing.T) {
+func TestParity_ExternalWrappers(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Gateway-Id", "gw-42")
-		switch r.URL.Path {
-		case "/ok":
-			w.WriteHeader(http.StatusOK)
-			writeTestBody(t, w, `{"status":"paid"}`)
-		case "/422":
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			writeTestBody(t, w, `{"error":"card_declined"}`)
-		case "/502":
-			w.WriteHeader(http.StatusBadGateway)
-			writeTestBody(t, w, `bad gateway`)
-		}
-	}))
-	t.Cleanup(srv.Close)
+	boom := errors.New("external adapter failed")
+	const wantPanic = "external adapter panic"
+	ctx := choreo.WithFlowKey(context.Background(), "external-parity-flow")
 
-	baseClient := srv.Client()
-	wrappedClient := trace.WrapHTTPClient(choreo.NewRecorder(), "payments", "Stripe", baseClient)
-	ctx := choreo.WithFlowKey(context.Background(), "http-parity-flow")
+	type wrapperCase struct {
+		name string
+		wrap func(rec *choreo.Recorder, fn func(context.Context) error) error
+	}
+	wrappers := []wrapperCase{
+		{
+			name: "RunExternalCall",
+			wrap: func(rec *choreo.Recorder, fn func(context.Context) error) error {
+				return trace.RunExternalCall(ctx, rec, "payments", "Stripe", fn)
+			},
+		},
+		{
+			name: "RunInboundExternal",
+			wrap: func(rec *choreo.Recorder, fn func(context.Context) error) error {
+				return trace.RunInboundExternal(ctx, rec, "payments", "Stripe", fn)
+			},
+		},
+	}
 
-	for _, tc := range []struct {
-		path       string
-		wantStatus int
-		wantBody   string
-	}{
-		{path: "/ok", wantStatus: http.StatusOK, wantBody: `{"status":"paid"}`},
-		{path: "/422", wantStatus: http.StatusUnprocessableEntity, wantBody: `{"error":"card_declined"}`},
-		{path: "/502", wantStatus: http.StatusBadGateway, wantBody: `bad gateway`},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
+	type outcomeCase struct {
+		name      string
+		err       error
+		panicVal  any
+		wantCalls int
+	}
+	outcomes := []outcomeCase{
+		{name: "success", wantCalls: 1},
+		{name: "error identity", err: boom, wantCalls: 1},
+		{name: "panic identity", panicVal: wantPanic, wantCalls: 1},
+	}
+
+	for _, w := range wrappers {
+		t.Run(w.name, func(t *testing.T) {
 			t.Parallel()
 
-			doReq := func(c *http.Client) (int, string, string, error) {
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+tc.path, bytes.NewBufferString(`{}`))
-				if err != nil {
-					return 0, "", "", err
-				}
-				resp, err := c.Do(req)
-				if err != nil {
-					return 0, "", "", err
-				}
-				defer func() { _ = resp.Body.Close() }()
-				body, readErr := io.ReadAll(resp.Body)
-				return resp.StatusCode, string(body), resp.Header.Get("X-Gateway-Id"), readErr
-			}
+			for _, oc := range outcomes {
+				t.Run(oc.name, func(t *testing.T) {
+					t.Parallel()
 
-			sU, bU, hU, errU := doReq(baseClient)
-			sW, bW, hW, errW := doReq(wrappedClient)
-			if errU != nil || errW != nil {
-				t.Fatalf("unexpected errors: unwrapped=%v wrapped=%v", errU, errW)
-			}
-			if sU != sW || sW != tc.wantStatus {
-				t.Fatalf("status mismatch: unwrapped=%d wrapped=%d want=%d", sU, sW, tc.wantStatus)
-			}
-			if bU != bW || bW != tc.wantBody {
-				t.Fatalf("body mismatch: unwrapped=%q wrapped=%q want=%q", bU, bW, tc.wantBody)
-			}
-			if hU != hW || hW != "gw-42" {
-				t.Fatalf("header mismatch: unwrapped=%q wrapped=%q want=gw-42", hU, hW)
+					var callsU, callsW, callsNil int
+					makeFn := func(counter *int) func(context.Context) error {
+						return func(context.Context) error {
+							*counter++
+							if oc.panicVal != nil {
+								panic(oc.panicVal)
+							}
+							return oc.err
+						}
+					}
+
+					var errU, errW, errNil error
+					pU := capturePanic(func() { errU = makeFn(&callsU)(ctx) })
+					rec := choreo.NewRecorder()
+					pW := capturePanic(func() { errW = w.wrap(rec, makeFn(&callsW)) })
+					pNil := capturePanic(func() { errNil = w.wrap(nil, makeFn(&callsNil)) })
+
+					if callsU != oc.wantCalls || callsW != oc.wantCalls || callsNil != oc.wantCalls {
+						t.Fatalf("calls mismatch: unwrapped=%d wrapped=%d nilRec=%d want=%d",
+							callsU, callsW, callsNil, oc.wantCalls)
+					}
+					if !errors.Is(errU, oc.err) || !errors.Is(errW, oc.err) || !errors.Is(errNil, oc.err) {
+						t.Fatalf("err mismatch: unwrapped=%v wrapped=%v nilRec=%v want=%v",
+							errU, errW, errNil, oc.err)
+					}
+					if pU != oc.panicVal || pW != oc.panicVal || pNil != oc.panicVal {
+						t.Fatalf("panic mismatch: unwrapped=%v wrapped=%v nilRec=%v want=%v",
+							pU, pW, pNil, oc.panicVal)
+					}
+					if len(rec.RawNodes()) == 0 {
+						t.Fatalf("expected recorded spans when recorder is non-nil for %s/%s", w.name, oc.name)
+					}
+				})
 			}
 		})
 	}
-
-	t.Run("transport error identical", func(t *testing.T) {
-		t.Parallel()
-
-		dialErr := errors.New("dial tcp: connection refused")
-		baseRT := roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return nil, dialErr
-		})
-		wrappedRT := trace.WrapHTTPTransport(choreo.NewRecorder(), "payments", "Stripe", baseRT)
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
-		if err != nil {
-			t.Fatalf("NewRequestWithContext: %v", err)
-		}
-		respU, errU := baseRT.RoundTrip(req)
-		respW, errW := wrappedRT.RoundTrip(req)
-		if respU != nil {
-			_ = respU.Body.Close()
-		}
-		if respW != nil {
-			_ = respW.Body.Close()
-		}
-		if respU != nil || respW != nil {
-			t.Fatalf("expected nil responses, got unwrapped=%v wrapped=%v", respU, respW)
-		}
-		if !errors.Is(errU, dialErr) || !errors.Is(errW, dialErr) {
-			t.Fatalf("transport error mismatch: unwrapped=%v wrapped=%v want=%v", errU, errW, dialErr)
-		}
-	})
 }

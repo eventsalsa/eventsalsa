@@ -23,8 +23,8 @@ go get eventsalsa.dev/choreo/trace
 | `trace.WrapTxProjection` / `WrapTxBatchProjection` | `consumer.TxProjection` / `TxBatchProjection` | Async PostgreSQL-transactional `projection` (`delivery: "async"`) spans |
 | `trace.WrapDetachedProjection` / `WrapDetachedBatchProjection` | `consumer.DetachedProjection` / `DetachedBatchProjection` | Async detached read-model `projection` (`delivery: "async"`) spans |
 | `trace.WrapReactor` | `consumer.Reactor` | Async domain `policy` (`KindPolicy`) spans (`WithPolicyName` override, or `WithReactorAsRelay()` pass-through for outbox-free boundary relays) |
-| `trace.WrapHTTPClient` / `WrapHTTPTransport` / `RunExternalCall` | Outbound external calls inside policies or adapters | `BoundaryOutboundACL` (`External`, default `"<External> Outbound ACL"`) -> `KindExternal` spans |
-| `trace.RunInboundExternal` | Inbound external deliveries and callbacks | `KindExternal` -> `BoundaryInboundACL` (`External`, default `"<External> Inbound ACL"`) binding dispatched commands automatically as entry commands |
+| `trace.RunExternalCall` | Test-seam decorator around production-wired outbound gateway ports | `BoundaryOutboundACL` (`External`, default `"<External> Outbound ACL"`, `Mapping`, default `"<bc> -> <External>"`) -> `KindExternal` spans |
+| `trace.RunInboundExternal` | Test-seam decorator around production-wired inbound ingress adapters | `KindExternal` -> `BoundaryInboundACL` (`External`, default `"<External> Inbound ACL"`, `Mapping`, default `"<External> -> <bc>"`) binding dispatched commands automatically as entry commands |
 | `trace.ForEvent` | `store.PersistedEvent` | Restores `choreo.TraceState` in custom loops, Watermill publishers, or non-ES handlers |
 | `trace.RecordEventEmission` / `RecordProjectionUpdate` / `RunEventEmission` / `NewTxBuffer` | Plain state-based persistence | Lightweight test-only spans when using `cqrs/persistence` without an Event Store (`WithEventStepID` for caller-chosen event IDs; `NewTxBuffer` to defer spans until commit around existing `persistence.Adapter` / outbox test seams without modifying `internal/`) |
 
