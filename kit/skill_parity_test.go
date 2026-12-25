@@ -73,3 +73,127 @@ func TestSkillRuntimeParity_StormingAndEncryption(t *testing.T) {
 		t.Error("eventsalsa-encryption skill must accurately document ParseFromMap defaulting absent MetaEncryption to EncryptionNone")
 	}
 }
+
+func TestSkillRuntimeParity_MetadataSentinelsDefaultsAndInterfaces(t *testing.T) {
+	t.Parallel()
+
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	skillByName := make(map[string]string, len(skills))
+	for _, sk := range skills {
+		skillByName[sk.Name] = sk.Content
+	}
+
+	addons, err := kit.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+	addonByID := make(map[kit.Addon]string, len(addons))
+	for _, a := range addons {
+		addonByID[a.ID] = a.Content
+	}
+
+	requireContains := func(label, doc string, wants []string) {
+		t.Helper()
+		if doc == "" {
+			t.Fatalf("missing embedded doc %s", label)
+		}
+		for _, want := range wants {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s must document %q", label, want)
+			}
+		}
+	}
+	requireExcludes := func(label, doc string, forbiddens []string) {
+		t.Helper()
+		for _, forbidden := range forbiddens {
+			if strings.Contains(doc, forbidden) {
+				t.Errorf("%s must not contain %q", label, forbidden)
+			}
+		}
+	}
+
+	// 1. actor/external placement enforced by choreo lint (CHOREO001), not check-specs SPEC004.
+	requireContains("eventsalsa-choreo", skillByName["eventsalsa-choreo"], []string{
+		"directory-to-`context` declaration symmetry",
+		"choreo lint` as `CHOREO001`",
+	})
+	requireExcludes("eventsalsa-choreo", skillByName["eventsalsa-choreo"], []string{
+		"context symmetry with `actor`/`external` declared inside `<ctx>/*.choreo`",
+	})
+
+	// 2. Canonical wire metadata keys from cqrs/messaging.
+	for _, name := range []string{"eventsalsa-watermill", "eventsalsa-cqrs"} {
+		requireContains(name, skillByName[name], []string{
+			"eventsalsa_event_id",
+			"eventsalsa_causation_id",
+			"eventsalsa_trace_id",
+			"meta[messaging.MetaEventID]",
+		})
+		requireExcludes(name, skillByName[name], []string{
+			"CausationID = event_id",
+		})
+	}
+	requireExcludes("eventsalsa-watermill", skillByName["eventsalsa-watermill"], []string{
+		"Forward `event_id` / `MetaEventID`",
+	})
+	requireContains("eventsalsa-encryption", skillByName["eventsalsa-encryption"], []string{
+		"`eventsalsa_type` / `MetaType`",
+		"`eventsalsa_bc` / `MetaBC`",
+		"`eventsalsa_event_id` / `MetaEventID`",
+	})
+	requireExcludes("eventsalsa-encryption", skillByName["eventsalsa-encryption"], []string{
+		"(`type`, `bc`, `event_id`)",
+	})
+
+	// 3. GetKey/GetActiveKey return ErrKeyNotFound after DestroyKeys.
+	requireContains("eventsalsa-watermill", skillByName["eventsalsa-watermill"], []string{
+		"`GetKey` and `GetActiveKey` return **`encryption.ErrKeyNotFound`** after `DestroyKeys`",
+		"IsDestroyed",
+	})
+	requireExcludes("eventsalsa-watermill", skillByName["eventsalsa-watermill"], []string{
+		"If decryption returns **`encryption.ErrKeyDestroyed`**",
+		"acks & skips `ErrKeyDestroyed`",
+	})
+	requireContains("eventsalsa-encryption", skillByName["eventsalsa-encryption"], []string{
+		"`GetKey`/`GetActiveKey` returning `ErrKeyNotFound`; `CreateKey`, `RotateKey`, and `IsDestroyed` surfacing `ErrKeyDestroyed`",
+		"`GetKey`/`GetActiveKey` returning `ErrKeyNotFound`, verified with `IsDestroyed`",
+	})
+	requireExcludes("eventsalsa-encryption", skillByName["eventsalsa-encryption"], []string{
+		"(`ErrKeyNotFound` / `ErrKeyDestroyed`)",
+		"`ErrKeyDestroyed` skip semantics",
+	})
+
+	// 4. snapshot/migrations default table & automatic CREATE SCHEMA when qualified.
+	requireContains("eventsalsa-event-sourcing", skillByName["eventsalsa-event-sourcing"], []string{
+		"unqualified `snapshots` table",
+		"-snapshots-table <schema>.snapshots",
+		"automatically emits `CREATE SCHEMA IF NOT EXISTS <schema>;`",
+	})
+	requireExcludes("eventsalsa-event-sourcing", skillByName["eventsalsa-event-sourcing"], []string{
+		"Run `CREATE SCHEMA IF NOT EXISTS` in a preceding migration before `snapshot/migrations`.",
+	})
+
+	// 5. store/migrations defaults to PartitionStrategyNone.
+	requireContains("eventsalsa-event-sourcing", skillByName["eventsalsa-event-sourcing"], []string{
+		"PartitionStrategyNone",
+		"-partition-strategy native",
+		"-partition-strategy partman",
+	})
+
+	// 6. consumer.New requires store.EventReader + dispatcher.HeadQuerier.
+	requireContains("eventsalsa-choreo-trace", skillByName["eventsalsa-choreo-trace"], []string{
+		"`store.EventReader` + `dispatcher.HeadQuerier`",
+	})
+	requireExcludes("eventsalsa-choreo-trace", skillByName["eventsalsa-choreo-trace"], []string{
+		"`EventReader` + `HeadReader`",
+	})
+	requireContains("addon:fx", addonByID["fx"], []string{
+		"`store.EventReader` + `dispatcher.HeadQuerier`",
+	})
+	requireExcludes("addon:fx", addonByID["fx"], []string{
+		"`EventReader` + `HeadReader`",
+	})
+}

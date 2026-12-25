@@ -9,7 +9,7 @@ Applies when persisting bounded-context state as append-only event streams using
 
 ## 1. Event Store, Partitioning & Migrations (`eventsalsa/store`)
 
-- **OCC & numeric range partitioning:** Use `NoStream()`, `Exact(n)`, or `Any()` with `events` partitioned by numeric `global_position` (keeping `stream_heads` unpartitioned for OCC). Align `migrations.Config` table names with `storepostgres.StoreConfig`; readers advance behind `pg_snapshot_xmin` ordered by `(transaction_id, global_position)`. Honor any partitioning cadence (e.g., `pg_partman`), premake window, or archive/drop retention declared in `specs/**/infra.md`.
+- **OCC & optional numeric range partitioning:** Use `NoStream()`, `Exact(n)`, or `Any()` with `stream_heads` unpartitioned for OCC. `store/migrations` (`DefaultConfig()`) defaults to `PartitionStrategyNone` (an unpartitioned `events` table); opt into numeric `global_position` RANGE partitioning with `-partition-strategy native` or `-partition-strategy partman` when required. Align `migrations.Config` table names with `storepostgres.StoreConfig`; readers advance behind `pg_snapshot_xmin` ordered by `(transaction_id, global_position)`. Honor any partitioning cadence (e.g., `pg_partman`), premake window, or archive/drop retention declared in `specs/**/infra.md`.
 - **Manual `migrate-gen` invocation:** Scaffold one-off SQL migrations manually via `go run eventsalsa.dev/store/cmd/migrate-gen@latest` rather than `//go:generate`—do not rely on a pre-installed `migrate-gen` binary on `PATH`, because multiple `eventsalsa.dev` modules expose `cmd/migrate-gen` under the same name.
 
 ## 2. Schema Evolution (`eventmap-gen` & `check-events`)
@@ -32,7 +32,7 @@ Applies when persisting bounded-context state as append-only event streams using
 
 ## 3. Snapshots (`eventsalsa/snapshot`)
 
-- Run `CREATE SCHEMA IF NOT EXISTS` in a preceding migration before `snapshot/migrations`.
+- `snapshot/migrations` defaults to the unqualified `snapshots` table; when passing a schema-qualified `-snapshots-table <schema>.snapshots`, the generated migration automatically emits `CREATE SCHEMA IF NOT EXISTS <schema>;` before `CREATE TABLE IF NOT EXISTS`. (By contrast, `encryption/postgres/migrations` defaults to `infrastructure.encryption_keys` and requires a preceding `CREATE SCHEMA IF NOT EXISTS infrastructure;`.)
 - Configure `SchemaVersion` checks, batch stream replay via `ApplyBatch`, and `PayloadTransformer`s receiving explicit `(ctx, tx, meta)` outside schema versioning (`Load`: `Transformers.Restore` -> `Upcasters` `v -> v+1` over plaintext bytes -> `Codec.Decode`), honoring KMS/KEK or snapshot retention overrides in `specs/**/infra.md`.
 - Purge snapshots when deleting a stream via `snapshot.Store.Delete(ctx, tx, streamType, streamID)`. CQRS snapshot adapters wrap saves in savepoints by default (`FailOnSnapshotSaveError: false`). Avoid unbatched `DELETE FROM snapshots WHERE schema_version < ...`, which pins `pg_snapshot_xmin`.
 
