@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"eventsalsa.dev/choreo"
 )
@@ -82,7 +83,12 @@ type specIndex struct {
 	subscribers     map[string][]subscriberRef
 }
 
-func buildIndex(ws *Workspace) *specIndex {
+type eventVersionKey struct {
+	name    string
+	version int
+}
+
+func buildIndex(ws *Workspace) (*specIndex, error) {
 	idx := &specIndex{
 		cmds:            make(map[string]map[string]*CommandDecl, len(ws.Contexts)),
 		cmdActors:       make(map[string][]string),
@@ -95,58 +101,132 @@ func buildIndex(ws *Workspace) *specIndex {
 		contracts:       make(map[string]*ContractDecl),
 		subscribers:     make(map[string][]subscriberRef),
 	}
-	for bc, mc := range ws.Contexts {
-		idx.cmds[bc] = make(map[string]*CommandDecl, len(mc.Commands))
-		for _, c := range mc.Commands {
-			idx.cmds[bc][c.Name] = c
-		}
-		indexContextDispatchers(idx, bc, mc)
-		idx.projs[bc] = make(map[string]*ProjectionDecl, len(mc.Projections))
-		idx.projSubscribers[bc] = make(map[string][]*ProjectionDecl)
-		for _, pr := range mc.Projections {
-			idx.projs[bc][pr.Name] = pr
-			for _, evRef := range pr.On {
-				idx.projSubscribers[bc][evRef.Name] = append(idx.projSubscribers[bc][evRef.Name], pr)
-			}
-		}
-		idx.reactions[bc] = make(map[string][]*ReactionDecl)
-		for _, rx := range mc.Reactions {
-			idx.reactions[bc][rx.Event.Name] = append(idx.reactions[bc][rx.Event.Name], rx)
-		}
-		idx.policyEvents[bc] = make(map[string][]policyEventRuleRef)
-		idx.policies[bc] = make(map[string]*PolicyDecl, len(mc.Policies))
-		for _, pol := range mc.Policies {
-			idx.policies[bc][pol.Name] = pol
-			for i := range pol.EventRules {
-				er := pol.EventRules[i]
-				idx.policyEvents[bc][er.Event.Name] = append(idx.policyEvents[bc][er.Event.Name], policyEventRuleRef{
-					policy: pol,
-					rule:   er,
-				})
-			}
-			for i := range pol.ContractRules {
-				cr := pol.ContractRules[i]
-				idx.subscribers[cr.Contract.ID] = append(idx.subscribers[cr.Contract.ID], subscriberRef{
-					bc:     bc,
-					policy: pol,
-					rule:   cr,
-				})
-			}
-		}
-		for _, ct := range mc.Contracts {
-			idx.contracts[ct.ID] = ct
+	for _, bc := range sortedContextNames(ws) {
+		if err := indexContext(idx, bc, ws.Contexts[bc]); err != nil {
+			return nil, err
 		}
 	}
-	return idx
+	seenScenarios := make(map[string]bool, len(ws.Scenarios))
+	for _, sc := range ws.Scenarios {
+		if seenScenarios[sc.FlowKey] {
+			return nil, fmt.Errorf("choreo spec: duplicate scenario %q", sc.FlowKey)
+		}
+		seenScenarios[sc.FlowKey] = true
+	}
+	return idx, nil
 }
 
-func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) {
+func indexContext(idx *specIndex, bc string, mc *MergedContext) error {
+	if err := checkUniqueAggregatesAndEvents(bc, mc); err != nil {
+		return err
+	}
+	if err := indexContextCommands(idx, bc, mc); err != nil {
+		return err
+	}
+	if err := indexContextDispatchers(idx, bc, mc); err != nil {
+		return err
+	}
+	if err := indexContextProjections(idx, bc, mc); err != nil {
+		return err
+	}
+	idx.reactions[bc] = make(map[string][]*ReactionDecl)
+	for _, rx := range mc.Reactions {
+		idx.reactions[bc][rx.Event.Name] = append(idx.reactions[bc][rx.Event.Name], rx)
+	}
+	if err := indexContextPolicies(idx, bc, mc); err != nil {
+		return err
+	}
+	for _, ct := range mc.Contracts {
+		if _, exists := idx.contracts[ct.ID]; exists {
+			return fmt.Errorf("choreo spec: duplicate contract %q", ct.ID)
+		}
+		idx.contracts[ct.ID] = ct
+	}
+	return nil
+}
+
+func checkUniqueAggregatesAndEvents(bc string, mc *MergedContext) error {
+	seenAggs := make(map[string]bool, len(mc.Aggregates))
+	for _, agg := range mc.Aggregates {
+		if seenAggs[agg.Name] {
+			return fmt.Errorf("choreo spec: duplicate aggregate %q in context %q", agg.Name, bc)
+		}
+		seenAggs[agg.Name] = true
+	}
+	seenEvents := make(map[eventVersionKey]bool, len(mc.Events))
+	for _, ev := range mc.Events {
+		ek := eventVersionKey{name: ev.Name, version: ev.Version}
+		if seenEvents[ek] {
+			return fmt.Errorf("choreo spec: duplicate event %q v%d in context %q", ev.Name, ev.Version, bc)
+		}
+		seenEvents[ek] = true
+	}
+	return nil
+}
+
+func indexContextCommands(idx *specIndex, bc string, mc *MergedContext) error {
+	idx.cmds[bc] = make(map[string]*CommandDecl, len(mc.Commands))
+	for _, c := range mc.Commands {
+		if _, exists := idx.cmds[bc][c.Name]; exists {
+			return fmt.Errorf("choreo spec: duplicate command %q in context %q", c.Name, bc)
+		}
+		idx.cmds[bc][c.Name] = c
+	}
+	return nil
+}
+
+func indexContextProjections(idx *specIndex, bc string, mc *MergedContext) error {
+	idx.projs[bc] = make(map[string]*ProjectionDecl, len(mc.Projections))
+	idx.projSubscribers[bc] = make(map[string][]*ProjectionDecl)
+	for _, pr := range mc.Projections {
+		if _, exists := idx.projs[bc][pr.Name]; exists {
+			return fmt.Errorf("choreo spec: duplicate projection %q in context %q", pr.Name, bc)
+		}
+		idx.projs[bc][pr.Name] = pr
+		for _, evRef := range pr.On {
+			idx.projSubscribers[bc][evRef.Name] = append(idx.projSubscribers[bc][evRef.Name], pr)
+		}
+	}
+	return nil
+}
+
+func indexContextPolicies(idx *specIndex, bc string, mc *MergedContext) error {
+	idx.policyEvents[bc] = make(map[string][]policyEventRuleRef)
+	idx.policies[bc] = make(map[string]*PolicyDecl, len(mc.Policies))
+	for _, pol := range mc.Policies {
+		if _, exists := idx.policies[bc][pol.Name]; exists {
+			return fmt.Errorf("choreo spec: duplicate policy %q in context %q", pol.Name, bc)
+		}
+		idx.policies[bc][pol.Name] = pol
+		for i := range pol.EventRules {
+			er := pol.EventRules[i]
+			idx.policyEvents[bc][er.Event.Name] = append(idx.policyEvents[bc][er.Event.Name], policyEventRuleRef{
+				policy: pol,
+				rule:   er,
+			})
+		}
+		for i := range pol.ContractRules {
+			cr := pol.ContractRules[i]
+			idx.subscribers[cr.Contract.ID] = append(idx.subscribers[cr.Contract.ID], subscriberRef{
+				bc:     bc,
+				policy: pol,
+				rule:   cr,
+			})
+		}
+	}
+	return nil
+}
+
+func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) error {
 	actorSets := make(map[string]map[string]bool)
 	for _, act := range mc.Actors {
 		for _, d := range act.Dispatches {
 			k := bc + "." + d.Name
 			if actorSets[k] == nil {
 				actorSets[k] = make(map[string]bool)
+			}
+			if actorSets[k][act.Name] {
+				return fmt.Errorf("choreo spec: duplicate dispatch %q for actor %q in context %q", d.Name, act.Name, bc)
 			}
 			actorSets[k][act.Name] = true
 		}
@@ -168,10 +248,19 @@ func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) {
 			if extMaps[k] == nil {
 				extMaps[k] = make(map[string]cmdExternalSource)
 			}
-			prev, exists := extMaps[k][ext.Name]
-			if !exists || (prev.viaACL == "" && d.ViaACL != "") {
-				extMaps[k][ext.Name] = cmdExternalSource{name: ext.Name, viaACL: d.ViaACL}
+			if prev, exists := extMaps[k][ext.Name]; exists {
+				if prev.viaACL != d.ViaACL {
+					return fmt.Errorf(
+						"choreo spec: conflicting dispatch %q for external system %q in context %q (via %q vs %q)",
+						d.Command.Name, ext.Name, bc, prev.viaACL, d.ViaACL,
+					)
+				}
+				return fmt.Errorf(
+					"choreo spec: duplicate dispatch %q for external system %q in context %q",
+					d.Command.Name, ext.Name, bc,
+				)
 			}
+			extMaps[k][ext.Name] = cmdExternalSource{name: ext.Name, viaACL: d.ViaACL}
 		}
 	}
 	for k, m := range extMaps {
@@ -182,6 +271,7 @@ func indexContextDispatchers(idx *specIndex, bc string, mc *MergedContext) {
 		sort.Slice(sources, func(i, j int) bool { return sources[i].name < sources[j].name })
 		idx.cmdExternals[k] = sources
 	}
+	return nil
 }
 
 type initiatorKind uint8
@@ -297,7 +387,10 @@ func compileWorkspace(ws *Workspace, includeUncovered bool, opts ...choreo.Compi
 	if ws == nil {
 		return nil, errors.New("choreo spec: workspace cannot be nil")
 	}
-	idx := buildIndex(ws)
+	idx, err := buildIndex(ws)
+	if err != nil {
+		return nil, err
+	}
 	c := &compiler{
 		ws:       ws,
 		idx:      idx,
@@ -1118,12 +1211,16 @@ func (c *compiler) expandPublish(
 }
 
 func stripVersionSuffix(display string) string {
-	for i := len(display) - 1; i >= 0; i-- {
-		if display[i] == ' ' && i+2 <= len(display) && display[i+1] == 'v' {
-			return display[:i]
+	idx := strings.LastIndexByte(display, ' ')
+	if idx <= 0 || idx+2 >= len(display) || display[idx+1] != 'v' {
+		return display
+	}
+	for i := idx + 2; i < len(display); i++ {
+		if display[i] < '0' || display[i] > '9' {
+			return display
 		}
 	}
-	return display
+	return display[:idx]
 }
 
 func sortedContextNames(ws *Workspace) []string {
