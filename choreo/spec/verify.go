@@ -90,6 +90,18 @@ func verifyLiveNodes(
 			continue
 		}
 		seenNodes[key] = true
+		if n.Outcome == choreo.OutcomeRejected && !isAllowedRejectionNode(n, liveByID, hasIncoming) {
+			detail := fmt.Sprintf("non-entry %s %q rejected in live trace", n.Kind, n.Name)
+			if n.Error != "" {
+				detail = fmt.Sprintf("%s: %s", detail, n.Error)
+			}
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "unexpected-rejection",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  detail,
+			})
+		}
 		if n.Kind == choreo.KindCommand && isEntryCommand(n, liveByID, hasIncoming) {
 			if mm := checkCommandInitiators(model.cmdActors[key], model.cmdExternals[key], n, liveByID); mm != nil {
 				mismatches = append(mismatches, *mm)
@@ -532,6 +544,35 @@ func isExternalInboundACL(n *choreo.Node) bool {
 		strings.TrimSpace(n.Contract) == ""
 }
 
+func isAllowedRejectionNode(n *choreo.Node, liveByID map[string]*choreo.Node, hasIncoming map[string]bool) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == choreo.KindCommand {
+		return isEntryCommand(n, liveByID, hasIncoming)
+	}
+	if n.Kind != choreo.KindExternal && !isExternalInboundACL(n) {
+		return false
+	}
+	seen := map[string]bool{n.ID: true}
+	currID := n.ParentID
+	for currID != "" {
+		if seen[currID] {
+			return false
+		}
+		seen[currID] = true
+		parent, ok := liveByID[currID]
+		if !ok {
+			return false
+		}
+		if parent.Kind != choreo.KindExternal && !isExternalInboundACL(parent) {
+			return false
+		}
+		currID = parent.ParentID
+	}
+	return true
+}
+
 func (m *verifyModel) matchCommandNode(
 	n *choreo.Node,
 	liveByID map[string]*choreo.Node,
@@ -804,6 +845,7 @@ func checkScenarioFlowExpectations(
 		return checkRejectedFlowTraces(sc, fl, matchingTraces, nodesByTrace)
 	}
 	var out []Mismatch
+	out = append(out, checkSucceededFlowRejections(sc, fl, matchingTraces, nodesByTrace)...)
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
 		if !traceGroupHasEvent(matchingTraces, nodesByTrace, reqEv.Context, reqEv.Name) {
@@ -981,6 +1023,33 @@ func isDescendantOf(n *choreo.Node, anchorID string, byID map[string]*choreo.Nod
 	return false
 }
 
+func checkSucceededFlowRejections(
+	sc *ScenarioDecl,
+	fl *ScenarioFlow,
+	matchingTraces []choreo.Flow,
+	nodesByTrace map[string][]*choreo.Node,
+) []Mismatch {
+	var out []Mismatch
+	for i := range matchingTraces {
+		for _, n := range nodesByTrace[matchingTraces[i].TraceID] {
+			if n.Outcome != choreo.OutcomeRejected {
+				continue
+			}
+			detail := fmt.Sprintf("succeeded flow contains rejected %s %q", n.Kind, n.Name)
+			if n.Error != "" {
+				detail = fmt.Sprintf("%s: %s", detail, n.Error)
+			}
+			out = append(out, Mismatch{
+				Kind:    "scenario-mismatch",
+				BC:      n.BC,
+				Element: fmt.Sprintf("scenario %q flow %s.%s", sc.FlowKey, fl.Context, fl.Command.Name),
+				Detail:  detail,
+			})
+		}
+	}
+	return out
+}
+
 func traceGroupHasExternal(
 	flows []choreo.Flow,
 	nodesByTrace map[string][]*choreo.Node,
@@ -988,7 +1057,7 @@ func traceGroupHasExternal(
 ) bool {
 	for i := range flows {
 		for _, n := range nodesByTrace[flows[i].TraceID] {
-			if n.Kind == choreo.KindExternal && n.Name == extName {
+			if n.Kind == choreo.KindExternal && n.Name == extName && n.Outcome != choreo.OutcomeRejected {
 				return true
 			}
 		}
@@ -1003,7 +1072,7 @@ func traceGroupHasEvent(
 ) bool {
 	for i := range flows {
 		for _, n := range nodesByTrace[flows[i].TraceID] {
-			if n.Kind == choreo.KindEvent && n.BC == bc && n.Name == name {
+			if n.Kind == choreo.KindEvent && n.BC == bc && n.Name == name && n.Outcome != choreo.OutcomeRejected {
 				return true
 			}
 		}
@@ -1020,7 +1089,8 @@ func traceGroupHasContract(
 		for _, n := range nodesByTrace[flows[i].TraceID] {
 			if n.Kind == choreo.KindBoundary &&
 				n.BoundaryRole == choreo.BoundaryIntegrationEvent &&
-				n.Contract == contractID {
+				n.Contract == contractID &&
+				n.Outcome != choreo.OutcomeRejected {
 				return true
 			}
 		}
