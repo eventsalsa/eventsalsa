@@ -3,9 +3,11 @@
 package infra
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 	"uuid"
 
@@ -18,6 +20,7 @@ import (
 type Option func(*eventOptions)
 
 type eventOptions struct {
+	err         error
 	causationID store.NullString
 	traceID     store.NullString
 	metadata    []byte
@@ -26,6 +29,12 @@ type eventOptions struct {
 // WithCausationID sets the causation ID for the event.
 func WithCausationID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyCausationID
+			}
+			return
+		}
 		o.causationID = store.NullString{String: id, Valid: true}
 	}
 }
@@ -33,14 +42,21 @@ func WithCausationID(id string) Option {
 // WithTraceID sets the trace ID for the event.
 func WithTraceID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyTraceID
+			}
+			return
+		}
 		o.traceID = store.NullString{String: id, Valid: true}
 	}
 }
 
 // WithMetadata sets custom metadata for the event.
 func WithMetadata(metadata []byte) Option {
+	cloned := bytes.Clone(metadata)
 	return func(o *eventOptions) {
-		o.metadata = metadata
+		o.metadata = cloned
 	}
 }
 
@@ -68,12 +84,17 @@ func MarshalEvent(e any) (eventType string, version int, payload []byte, err err
 		return "", 0, nil, err
 	}
 
+	version, err = getEventVersion(e)
+	if err != nil {
+		return "", 0, nil, err
+	}
+
 	payload, err = json.Marshal(e)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 	}
 
-	return eventType, getEventVersion(e), payload, nil
+	return eventType, version, payload, nil
 }
 
 // ToESEvents converts domain events to store.Event instances.
@@ -83,6 +104,9 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return nil, options.err
 	}
 
 	result := make([]store.Event, 0, len(events))
@@ -97,17 +121,20 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 			return nil, err
 		}
 
+		version, err := getEventVersion(e)
+		if err != nil {
+			return nil, err
+		}
+
 		payload, err := json.Marshal(e)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 		}
 
-		metadata := options.metadata
-		if metadata == nil {
-			metadata = []byte("{}")
+		metadata := []byte("{}")
+		if len(options.metadata) > 0 {
+			metadata = bytes.Clone(options.metadata)
 		}
-
-		version := getEventVersion(e)
 
 		event := store.Event{
 			StreamType:   streamType,
@@ -129,14 +156,14 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 }
 
 // getEventVersion returns the version for a given domain event.
-func getEventVersion(e any) int {
+func getEventVersion(e any) (int, error) {
 	switch e.(type) {
 	case events.OrderConfirmed, *events.OrderConfirmed:
-		return 1
+		return 1, nil
 	case events.OrderPlaced, *events.OrderPlaced:
-		return 1
+		return 1, nil
 	default:
-		return 1
+		return 0, fmt.Errorf("%w: unknown event type %T", store.ErrUnknownEvent, e)
 	}
 }
 
@@ -223,15 +250,18 @@ func ToOrderConfirmedV1(streamType string, streamID string, e events.OrderConfir
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.err != nil {
+		return store.Event{}, options.err
+	}
 
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return store.Event{}, fmt.Errorf("failed to marshal OrderConfirmed: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
@@ -272,15 +302,18 @@ func ToOrderPlacedV1(streamType string, streamID string, e events.OrderPlaced, o
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.err != nil {
+		return store.Event{}, options.err
+	}
 
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return store.Event{}, fmt.Errorf("failed to marshal OrderPlaced: %w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{

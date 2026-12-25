@@ -674,3 +674,208 @@ type Created struct {
 		}
 	})
 }
+
+func TestGenerate_CustomTestCodecStrictAssertions(t *testing.T) {
+	t.Parallel()
+
+	const modName = "example.com/customstricttest"
+	modRoot, outDir := setupCustomTestModule(t, modName)
+	eventsDir := filepath.Join(modRoot, "events")
+	writeFile(t, filepath.Join(eventsDir, "v1", "events.go"), `package v1
+
+type SecretCreated struct {
+	Email string `+"`json:\"email\"`"+`
+}
+`)
+	writeFile(t, filepath.Join(eventsDir, "v2", "events.go"), `package v2
+
+type SecretCreated struct {
+	Email string `+"`json:\"email\"`"+`
+	Note  string `+"`json:\"note\"`"+`
+}
+`)
+
+	gen := eventmap.NewGenerator(&eventmap.Config{
+		InputDir:     eventsDir,
+		OutputDir:    outDir,
+		OutputFile:   "event_mapping.gen.go",
+		PackageName:  "generated",
+		ModulePath:   modName + "/events",
+		CustomFields: []eventmap.CustomFieldSpec{{Event: "SecretCreated", Field: "Email"}},
+		Upcasts:      []eventmap.UpcastSpec{{Event: "SecretCreated", FromVersion: 1, ToVersion: 2}},
+	})
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	testBytes, err := os.ReadFile(filepath.Join(outDir, "event_mapping.gen_test.go"))
+	if err != nil {
+		t.Fatalf("read generated test file: %v", err)
+	}
+	testCode := string(testBytes)
+	if strings.Contains(testCode, "if len(raw) == 0") {
+		t.Fatalf("generated test codec stub must not short-circuit empty raw JSON:\n%s", testCode)
+	}
+	if strings.Contains(testCode, "_ = decoded") {
+		t.Fatalf("generated test must assert decoded value instead of discarding it:\n%s", testCode)
+	}
+	for _, want := range []string{
+		`"reflect"`,
+		"reflect.DeepEqual(decoded, want)",
+		"reflect.DeepEqual(decoded, dEv)",
+	} {
+		if !strings.Contains(testCode, want) {
+			t.Fatalf("generated test missing %q:\n%s", want, testCode)
+		}
+	}
+
+	writeFile(t, filepath.Join(outDir, "extra_strict_test.go"), `package generated
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"eventsalsa.dev/store"
+	v1 "`+modName+`/events/v1"
+	v2 "`+modName+`/events/v2"
+)
+
+func TestStrictErrors(t *testing.T) {
+	t.Run("getEventVersion returns ErrUnknownEvent", func(t *testing.T) {
+		if _, err := getEventVersion(struct{}{}); !errors.Is(err, store.ErrUnknownEvent) {
+			t.Fatalf("getEventVersion(unknown) err = %v, want ErrUnknownEvent", err)
+		}
+	})
+
+	t.Run("empty wire JSON fails decode", func(t *testing.T) {
+		custom := CustomCodecs[struct{}]{
+			SecretCreatedV1Email: FieldCodec[struct{}, v1.SecretCreated, string]{
+				Encode: func(_ context.Context, _ struct{}, _, _ string, _ v1.SecretCreated, val string) (json.RawMessage, error) {
+					return json.Marshal(val)
+				},
+				Decode: func(_ context.Context, _ struct{}, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+					var val string
+					if err := json.Unmarshal(raw, &val); err != nil {
+						return "", err
+					}
+					return val, nil
+				},
+			},
+			SecretCreatedV2Email: FieldCodec[struct{}, v2.SecretCreated, string]{
+				Encode: func(_ context.Context, _ struct{}, _, _ string, _ v2.SecretCreated, val string) (json.RawMessage, error) {
+					return json.Marshal(val)
+				},
+				Decode: func(_ context.Context, _ struct{}, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+					var val string
+					if err := json.Unmarshal(raw, &val); err != nil {
+						return "", err
+					}
+					return val, nil
+				},
+			},
+		}
+		up := Upcasters{
+			SecretCreatedV1ToV2: func(e v1.SecretCreated) (v2.SecretCreated, error) {
+				return v2.SecretCreated{Email: e.Email}, nil
+			},
+		}
+		codec, err := NewCodec(custom, up)
+		if err != nil {
+			t.Fatalf("NewCodec: %v", err)
+		}
+		if _, err := codec.Decode(context.Background(), struct{}{}, store.PersistedEvent{
+			EventType:    "SecretCreated",
+			EventVersion: 2,
+			Payload:      []byte("{}"),
+		}); err == nil {
+			t.Fatal("expected error decoding missing/empty custom field JSON")
+		}
+
+		if _, err := codec.Encode(context.Background(), struct{}{}, "S", "id-1", v2.SecretCreated{}, WithTraceID("   ")); !errors.Is(err, store.ErrEmptyTraceID) {
+			t.Fatalf("Codec.Encode empty trace err = %v, want ErrEmptyTraceID", err)
+		}
+		if _, err := codec.Encode(context.Background(), struct{}{}, "S", "id-1", v2.SecretCreated{}, WithCausationID(""), WithTraceID("")); !errors.Is(err, store.ErrEmptyCausationID) {
+			t.Fatalf("Codec.Encode first err = %v, want ErrEmptyCausationID", err)
+		}
+	})
+}
+`)
+
+	runGeneratedGoTest(t, modRoot)
+}
+
+func TestGenerator_GetEventVersionAndOptionsErrors(t *testing.T) {
+	t.Parallel()
+
+	const modName = "example.com/genoptsstrict"
+	modRoot, outDir := setupCustomTestModule(t, modName)
+	eventsDir := filepath.Join(modRoot, "events")
+	writeFile(t, filepath.Join(eventsDir, "events.go"), `package events
+
+type OrderPlaced struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+}
+`)
+
+	gen := eventmap.NewGenerator(&eventmap.Config{
+		InputDir:    eventsDir,
+		OutputDir:   outDir,
+		OutputFile:  "event_mapping.gen.go",
+		PackageName: "generated",
+		ModulePath:  modName + "/events",
+	})
+	if err := gen.Discover(); err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if err := gen.Generate(); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	writeFile(t, filepath.Join(outDir, "extra_opts_test.go"), `package generated
+
+import (
+	"errors"
+	"testing"
+
+	"eventsalsa.dev/store"
+	"`+modName+`/events"
+)
+
+func TestGetEventVersionAndOptionErrors(t *testing.T) {
+	if _, err := getEventVersion(struct{}{}); !errors.Is(err, store.ErrUnknownEvent) {
+		t.Fatalf("getEventVersion(unknown) err = %v, want ErrUnknownEvent", err)
+	}
+	v, err := getEventVersion(events.OrderPlaced{OrderID: "1"})
+	if err != nil || v != 1 {
+		t.Fatalf("getEventVersion(OrderPlaced) = (%d, %v), want (1, nil)", v, err)
+	}
+
+	if _, err := ToOrderPlacedV1("Order", "1", events.OrderPlaced{OrderID: "1"}, WithTraceID("")); !errors.Is(err, store.ErrEmptyTraceID) {
+		t.Fatalf("ToOrderPlacedV1 empty trace err = %v, want ErrEmptyTraceID", err)
+	}
+	if _, err := ToOrderPlacedV1("Order", "1", events.OrderPlaced{OrderID: "1"}, WithCausationID(" \t ")); !errors.Is(err, store.ErrEmptyCausationID) {
+		t.Fatalf("ToOrderPlacedV1 empty causation err = %v, want ErrEmptyCausationID", err)
+	}
+	if _, err := ToOrderPlacedV1("Order", "1", events.OrderPlaced{OrderID: "1"}, WithTraceID(""), WithCausationID("")); !errors.Is(err, store.ErrEmptyTraceID) {
+		t.Fatalf("ToOrderPlacedV1 first err = %v, want ErrEmptyTraceID", err)
+	}
+
+	if _, err := ToESEvents("Order", "1", []events.OrderPlaced{{OrderID: "1"}}, WithCausationID("")); !errors.Is(err, store.ErrEmptyCausationID) {
+		t.Fatalf("ToESEvents empty causation err = %v, want ErrEmptyCausationID", err)
+	}
+	if _, err := ToESEvents("Order", "1", []events.OrderPlaced{{OrderID: "1"}}, WithTraceID("   ")); !errors.Is(err, store.ErrEmptyTraceID) {
+		t.Fatalf("ToESEvents empty trace err = %v, want ErrEmptyTraceID", err)
+	}
+	if _, err := ToESEvents("Order", "1", []events.OrderPlaced{{OrderID: "1"}}, WithCausationID(""), WithTraceID("")); !errors.Is(err, store.ErrEmptyCausationID) {
+		t.Fatalf("ToESEvents first err = %v, want ErrEmptyCausationID", err)
+	}
+}
+`)
+
+	runGeneratedGoTest(t, modRoot)
+}

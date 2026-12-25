@@ -431,6 +431,62 @@ func TestDetectModulePath(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+
+	t.Run("fails immediately when startDir cannot be opened", func(t *testing.T) {
+		parent := t.TempDir()
+		if err := os.WriteFile(filepath.Join(parent, "go.mod"), []byte("module example.com/parent\n"), 0o600); err != nil {
+			t.Fatalf("write parent go.mod: %v", err)
+		}
+		missing := filepath.Join(parent, "does-not-exist")
+		if _, err := detectModulePath(missing); err == nil {
+			t.Fatal("expected error when startDir does not exist")
+		} else if !strings.Contains(err.Error(), "open directory") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("fails immediately when go.mod is a directory without walking up", func(t *testing.T) {
+		parent := t.TempDir()
+		child := filepath.Join(parent, "sub")
+		if err := os.MkdirAll(filepath.Join(child, "go.mod"), 0o750); err != nil {
+			t.Fatalf("mkdir fake go.mod dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(parent, "go.mod"), []byte("module example.com/parent\n"), 0o600); err != nil {
+			t.Fatalf("write parent go.mod: %v", err)
+		}
+		if _, err := detectModulePath(child); err == nil {
+			t.Fatal("expected error when go.mod is a directory")
+		} else if !strings.Contains(err.Error(), "read go.mod") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("fails immediately when go.mod is unreadable without walking up", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("skipping permission test running as root")
+		}
+		parent := t.TempDir()
+		child := filepath.Join(parent, "sub")
+		if err := os.MkdirAll(child, 0o750); err != nil {
+			t.Fatalf("mkdir child: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(parent, "go.mod"), []byte("module example.com/parent\n"), 0o600); err != nil {
+			t.Fatalf("write parent go.mod: %v", err)
+		}
+		goModPath := filepath.Join(child, "go.mod")
+		if err := os.WriteFile(goModPath, []byte("module example.com/child\n"), 0o000); err != nil {
+			t.Fatalf("write unreadable go.mod: %v", err)
+		}
+		t.Cleanup(func() {
+			//nolint:errcheck // best-effort chmod for TempDir cleanup
+			_ = os.Chmod(goModPath, 0o600)
+		})
+		if _, err := detectModulePath(child); err == nil {
+			t.Fatal("expected error when go.mod is unreadable")
+		} else if !strings.Contains(err.Error(), "read go.mod") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }
 
 func TestRun_ModuleAutoDetection(t *testing.T) {

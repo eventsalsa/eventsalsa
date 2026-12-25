@@ -1,13 +1,16 @@
 package eventmap
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -99,21 +102,27 @@ func (g *Generator) Discover() error {
 	return g.validateUniqueEvents()
 }
 
-func (g *Generator) discoverFile(path string) error {
-	version, err := g.extractVersion(path)
+func (g *Generator) discoverFile(filePath string) error {
+	version, err := g.extractVersion(filePath)
 	if err != nil {
 		return err
 	}
 
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	file, err := parser.ParseFile(fset, filePath, nil, parser.ParseComments)
 	if err != nil {
-		return fmt.Errorf("failed to parse %s: %w", path, err)
+		return fmt.Errorf("failed to parse %s: %w", filePath, err)
 	}
 
 	packageName := file.Name.Name
-	importPath := g.buildImportPath(path)
-	fileImports := extractFileImports(file)
+	importPath, err := g.buildImportPath(filePath)
+	if err != nil {
+		return err
+	}
+	fileImports, err := extractFileImports(file)
+	if err != nil {
+		return fmt.Errorf("failed to extract imports from %s: %w", filePath, err)
+	}
 
 	if g.structsByPkg == nil {
 		g.structsByPkg = make(map[string]map[string]discoveredStruct)
@@ -122,6 +131,17 @@ func (g *Generator) discoverFile(path string) error {
 		g.structsByPkg[importPath] = make(map[string]discoveredStruct)
 	}
 
+	return g.discoverFileStructs(file, filePath, packageName, importPath, version, fileImports)
+}
+
+func (g *Generator) discoverFileStructs(
+	file *ast.File,
+	filePath string,
+	packageName string,
+	importPath string,
+	version int,
+	fileImports []fileImportInfo,
+) error {
 	for _, decl := range file.Decls {
 		genDecl, ok := decl.(*ast.GenDecl)
 		if !ok || genDecl.Tok != token.TYPE {
@@ -143,7 +163,9 @@ func (g *Generator) discoverFile(path string) error {
 				continue
 			}
 
-			g.recordDiscoveredStruct(typeSpec, structType, packageName, importPath, version, fileImports)
+			if err := g.recordDiscoveredStruct(typeSpec, structType, packageName, importPath, version, fileImports); err != nil {
+				return fmt.Errorf("failed to inspect struct %s in %s: %w", typeSpec.Name.Name, filePath, err)
+			}
 		}
 	}
 
@@ -157,8 +179,11 @@ func (g *Generator) recordDiscoveredStruct(
 	importPath string,
 	version int,
 	fileImports []fileImportInfo,
-) {
-	fields := g.extractFields(structType)
+) error {
+	fields, err := g.extractFields(structType)
+	if err != nil {
+		return err
+	}
 	embedded := extractEmbeddedFields(structType)
 
 	fieldSet := make(map[string]struct{}, len(fields))
@@ -173,7 +198,7 @@ func (g *Generator) recordDiscoveredStruct(
 	}
 
 	if !typeSpec.Name.IsExported() {
-		return
+		return nil
 	}
 
 	g.events = append(g.events, EventInfo{
@@ -185,28 +210,29 @@ func (g *Generator) recordDiscoveredStruct(
 		embedded:    embedded,
 		fileImports: fileImports,
 	})
+	return nil
 }
 
 // extractVersion extracts the version number from directory segments relative
 // to InputDir, scanning from the deepest directory outward. It returns 1 when
 // no version directory is present and rejects versions below 1.
-func (g *Generator) extractVersion(path string) (int, error) {
-	relPath := path
+func (g *Generator) extractVersion(filePath string) (int, error) {
+	relPath := filePath
 	if g.config.InputDir != "" {
 		absInput, err := filepath.Abs(g.config.InputDir)
 		if err != nil {
 			return 0, fmt.Errorf("resolve input directory %q: %w", g.config.InputDir, err)
 		}
-		absPath, err := filepath.Abs(path)
+		absPath, err := filepath.Abs(filePath)
 		if err != nil {
-			return 0, fmt.Errorf("resolve event path %q: %w", path, err)
+			return 0, fmt.Errorf("resolve event path %q: %w", filePath, err)
 		}
 		relPath, err = filepath.Rel(absInput, absPath)
 		if err != nil {
-			return 0, fmt.Errorf("compute relative path for %q: %w", path, err)
+			return 0, fmt.Errorf("compute relative path for %q: %w", filePath, err)
 		}
 		if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
-			return 0, fmt.Errorf("event path %q is outside input directory %q", path, g.config.InputDir)
+			return 0, fmt.Errorf("event path %q is outside input directory %q", filePath, g.config.InputDir)
 		}
 	}
 
@@ -252,35 +278,45 @@ func (g *Generator) validateUniqueEvents() error {
 }
 
 // buildImportPath builds the import path for a given file path.
-func (g *Generator) buildImportPath(filePath string) string {
-	relPath, err := filepath.Rel(g.config.InputDir, filepath.Dir(filePath))
+func (g *Generator) buildImportPath(filePath string) (string, error) {
+	if g.config.InputDir == "" {
+		return "", fmt.Errorf("input directory must not be empty")
+	}
+
+	absInput, err := filepath.Abs(g.config.InputDir)
 	if err != nil {
-		relPath = filepath.Dir(filePath)
+		return "", fmt.Errorf("resolve input directory %q: %w", g.config.InputDir, err)
+	}
+	absDir, err := filepath.Abs(filepath.Dir(filePath))
+	if err != nil {
+		return "", fmt.Errorf("resolve event directory for %q: %w", filePath, err)
+	}
+
+	relPath, err := filepath.Rel(absInput, absDir)
+	if err != nil {
+		return "", fmt.Errorf("compute relative path from %q to %q: %w", absInput, absDir, err)
+	}
+	if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("event path %q is outside input directory %q", filePath, g.config.InputDir)
 	}
 
 	if g.config.ModulePath != "" {
-		return filepath.Join(g.config.ModulePath, relPath)
+		return path.Join(g.config.ModulePath, filepath.ToSlash(relPath)), nil
 	}
 
-	// Try to determine from input directory
-	absInput, err := filepath.Abs(g.config.InputDir)
+	cwd, err := os.Getwd()
 	if err != nil {
-		return filepath.ToSlash(relPath)
+		return "", fmt.Errorf("get working directory: %w", err)
 	}
-	absFile, err := filepath.Abs(filePath)
+	cwdRel, err := filepath.Rel(cwd, absDir)
 	if err != nil {
-		return filepath.ToSlash(relPath)
+		return "", fmt.Errorf("compute relative path from working directory %q to %q: %w", cwd, absDir, err)
 	}
-	relPath, err = filepath.Rel(absInput, filepath.Dir(absFile))
-	if err != nil {
-		return filepath.ToSlash(relPath)
-	}
-
-	return filepath.ToSlash(relPath)
+	return filepath.ToSlash(cwdRel), nil
 }
 
 // extractFields extracts field information from a struct type.
-func (g *Generator) extractFields(structType *ast.StructType) []FieldInfo {
+func (g *Generator) extractFields(structType *ast.StructType) ([]FieldInfo, error) {
 	fields := make([]FieldInfo, 0)
 
 	for _, field := range structType.Fields.List {
@@ -293,16 +329,24 @@ func (g *Generator) extractFields(structType *ast.StructType) []FieldInfo {
 				continue
 			}
 
+			typeStr, err := g.typeToString(field.Type)
+			if err != nil {
+				return nil, fmt.Errorf("field %s: %w", name.Name, err)
+			}
+
 			fieldInfo := FieldInfo{
 				Name:    name.Name,
-				Type:    g.typeToString(field.Type),
+				Type:    typeStr,
 				astType: field.Type,
 			}
 
 			// Extract JSON tag if present
 			if field.Tag != nil {
 				fieldInfo.rawTag = field.Tag.Value
-				wireKey, ignored, hasJSON := parseFieldJSONTag(field.Tag.Value)
+				wireKey, ignored, hasJSON, tagErr := parseFieldJSONTag(field.Tag.Value)
+				if tagErr != nil {
+					return nil, fmt.Errorf("field %s: %w", name.Name, tagErr)
+				}
 				if hasJSON {
 					fieldInfo.jsonWireKey = wireKey
 					fieldInfo.jsonIgnored = ignored
@@ -323,7 +367,7 @@ func (g *Generator) extractFields(structType *ast.StructType) []FieldInfo {
 		}
 	}
 
-	return fields
+	return fields, nil
 }
 
 func extractEmbeddedFields(structType *ast.StructType) []embeddedFieldInfo {
@@ -340,21 +384,16 @@ func extractEmbeddedFields(structType *ast.StructType) []embeddedFieldInfo {
 }
 
 // typeToString converts an AST type to a string representation.
-func (g *Generator) typeToString(expr ast.Expr) string {
-	switch t := expr.(type) {
-	case *ast.Ident:
-		return t.Name
-	case *ast.StarExpr:
-		return "*" + g.typeToString(t.X)
-	case *ast.ArrayType:
-		return "[]" + g.typeToString(t.Elt)
-	case *ast.MapType:
-		return "map[" + g.typeToString(t.Key) + "]" + g.typeToString(t.Value)
-	case *ast.SelectorExpr:
-		return g.typeToString(t.X) + "." + t.Sel.Name
-	default:
-		return "interface{}"
+func (g *Generator) typeToString(expr ast.Expr) (string, error) {
+	if expr == nil {
+		return "", fmt.Errorf("nil type expression")
 	}
+	var buf bytes.Buffer
+	fset := token.NewFileSet()
+	if err := printer.Fprint(&buf, fset, expr); err != nil {
+		return "", fmt.Errorf("format type expression %T: %w", expr, err)
+	}
+	return buf.String(), nil
 }
 
 // Generate generates the mapping code and writes it to the output file.
@@ -542,6 +581,7 @@ func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (alias
 		"json":    {},
 		"fmt":     {},
 		"reflect": {},
+		"strings": {},
 		"time":    {},
 		"uuid":    {},
 		"store":   {},
@@ -589,6 +629,7 @@ func (g *Generator) generateImports() string {
 	sb.WriteString("\t\"encoding/json\"\n")
 	sb.WriteString("\t\"fmt\"\n")
 	sb.WriteString("\t\"reflect\"\n")
+	sb.WriteString("\t\"strings\"\n")
 	sb.WriteString("\t\"time\"\n")
 	sb.WriteString("\t\"uuid\"\n")
 	sb.WriteString("\n")
@@ -613,6 +654,7 @@ func (g *Generator) generateOptionsType() string {
 type Option func(*eventOptions)
 
 type eventOptions struct {
+	err         error
 	causationID store.NullString
 	traceID     store.NullString
 	metadata    []byte
@@ -621,6 +663,12 @@ type eventOptions struct {
 // WithCausationID sets the causation ID for the event.
 func WithCausationID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyCausationID
+			}
+			return
+		}
 		o.causationID = store.NullString{String: id, Valid: true}
 	}
 }
@@ -628,6 +676,12 @@ func WithCausationID(id string) Option {
 // WithTraceID sets the trace ID for the event.
 func WithTraceID(id string) Option {
 	return func(o *eventOptions) {
+		if strings.TrimSpace(id) == "" {
+			if o.err == nil {
+				o.err = store.ErrEmptyTraceID
+			}
+			return
+		}
 		o.traceID = store.NullString{String: id, Valid: true}
 	}
 }
@@ -684,15 +738,11 @@ func (g *Generator) generateMarshalEventWithCustom() string {
 
 func (g *Generator) generateMarshalEventWithPlan(failOnCustom bool) string {
 	customCheck := ""
-	versionExpr := "getEventVersion(e)"
 	if failOnCustom {
-		customCheck = `
-	version = getEventVersion(e)
-	if hasCustomFields(eventType, version) {
+		customCheck = `	if hasCustomFields(eventType, version) {
 		return "", 0, nil, fmt.Errorf("event %s v%d has custom-encoded fields; use Codec.Encode instead of MarshalEvent", eventType, version)
 	}
 `
-		versionExpr = "version"
 	}
 
 	return fmt.Sprintf(`// MarshalEvent serializes a domain event into its event type, schema version, and JSON payload.
@@ -705,14 +755,19 @@ func MarshalEvent(e any) (eventType string, version int, payload []byte, err err
 	if err != nil {
 		return "", 0, nil, err
 	}
+
+	version, err = getEventVersion(e)
+	if err != nil {
+		return "", 0, nil, err
+	}
 %s
 	payload, err = json.Marshal(e)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("failed to marshal event %%s: %%w", eventType, err)
 	}
 
-	return eventType, %s, payload, nil
-}`, customCheck, versionExpr)
+	return eventType, version, payload, nil
+}`, customCheck)
 }
 
 // generateToESEvents generates the ToESEvents function.
@@ -726,7 +781,10 @@ func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[st
 
 	var payloadAndVersionBlock string
 	if failOnCustom {
-		payloadAndVersionBlock = `		version := getEventVersion(e)
+		payloadAndVersionBlock = `		version, err := getEventVersion(e)
+		if err != nil {
+			return nil, err
+		}
 		if hasCustomFields(eventType, version) {
 			return nil, fmt.Errorf("event %s v%d has custom-encoded fields; use Codec.Encode instead of ToESEvents", eventType, version)
 		}
@@ -741,7 +799,12 @@ func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[st
 			metadata = bytes.Clone(options.metadata)
 		}`
 	} else {
-		payloadAndVersionBlock = `		payload, err := json.Marshal(e)
+		payloadAndVersionBlock = `		version, err := getEventVersion(e)
+		if err != nil {
+			return nil, err
+		}
+
+		payload, err := json.Marshal(e)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 		}
@@ -749,9 +812,7 @@ func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[st
 		metadata := []byte("{}")
 		if len(options.metadata) > 0 {
 			metadata = bytes.Clone(options.metadata)
-		}
-
-		version := getEventVersion(e)`
+		}`
 	}
 
 	fmt.Fprintf(&sb, `// ToESEvents converts domain events to store.Event instances.
@@ -761,6 +822,9 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return nil, options.err
 	}
 
 	result := make([]store.Event, 0, len(events))
@@ -797,7 +861,7 @@ func ToESEvents[T any](streamType string, streamID string, events []T, opts ...O
 }
 
 // getEventVersion returns the version for a given domain event.
-func getEventVersion(e any) int {
+func getEventVersion(e any) (int, error) {
 	switch e.(type) {
 `, payloadAndVersionBlock)
 
@@ -807,11 +871,11 @@ func getEventVersion(e any) int {
 		alias := eventPkgAlias(event, aliases)
 		fmt.Fprintf(&sb, "\tcase %s.%s, *%s.%s:\n",
 			alias, event.Name, alias, event.Name)
-		fmt.Fprintf(&sb, "\t\treturn %d\n", event.Version)
+		fmt.Fprintf(&sb, "\t\treturn %d, nil\n", event.Version)
 	}
 
 	sb.WriteString(`	default:
-		return 1
+		return 0, fmt.Errorf("%w: unknown event type %T", store.ErrUnknownEvent, e)
 	}
 }`)
 
@@ -980,6 +1044,9 @@ func To%sV%d(streamType string, streamID string, e %s.%s, opts ...Option) (store
 	options := &eventOptions{}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.err != nil {
+		return store.Event{}, options.err
 	}
 
 	payload, err := json.Marshal(e)

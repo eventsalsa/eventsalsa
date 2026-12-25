@@ -489,6 +489,7 @@ func initBaseAliases(eventAliases map[string]string) (allAliases map[string]stri
 		"json":    {},
 		"fmt":     {},
 		"reflect": {},
+		"strings": {},
 		"time":    {},
 		"uuid":    {},
 		"store":   {},
@@ -504,6 +505,7 @@ func initBaseAliases(eventAliases map[string]string) (allAliases map[string]stri
 		"encoding/json":        "json",
 		"fmt":                  "fmt",
 		"reflect":              "reflect",
+		"strings":              "strings",
 		"time":                 "time",
 		"uuid":                 "uuid",
 		"eventsalsa.dev/store": "store",
@@ -691,12 +693,15 @@ func formatNormalFieldTag(f *FieldInfo) string {
 	return fmt.Sprintf("`json:%q`", val)
 }
 
-func extractFileImports(file *ast.File) []fileImportInfo {
+func extractFileImports(file *ast.File) ([]fileImportInfo, error) {
 	imports := make([]fileImportInfo, 0, len(file.Imports))
 	for _, imp := range file.Imports {
+		if imp == nil || imp.Path == nil {
+			return nil, fmt.Errorf("import spec has nil path")
+		}
 		impPath, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("invalid import path literal %q: %w", imp.Path.Value, err)
 		}
 		alias := ""
 		if imp.Name != nil {
@@ -707,7 +712,7 @@ func extractFileImports(file *ast.File) []fileImportInfo {
 		}
 		imports = append(imports, fileImportInfo{alias: alias, path: impPath})
 	}
-	return imports
+	return imports, nil
 }
 
 func firstDotImportPath(imports []fileImportInfo) string {
@@ -929,7 +934,7 @@ func renderSelectorExpr(
 	}
 	alias, ok := allAliases[impPath]
 	if !ok {
-		alias = xIdent.Name
+		return "", fmt.Errorf("missing import alias for package %q in type %s.%s", impPath, xIdent.Name, t.Sel.Name)
 	}
 	return alias + "." + t.Sel.Name, nil
 }
@@ -1316,20 +1321,20 @@ func extractEmbeddedField(field *ast.Field) (embeddedFieldInfo, bool) {
 	return embeddedFieldInfo{}, false
 }
 
-func parseFieldJSONTag(tagLiteral string) (wireKey string, ignored, ok bool) {
+func parseFieldJSONTag(tagLiteral string) (wireKey string, ignored, ok bool, err error) {
 	unquoted, err := strconv.Unquote(tagLiteral)
 	if err != nil {
-		return "", false, false
+		return "", false, false, fmt.Errorf("invalid struct tag literal %q: %w", tagLiteral, err)
 	}
 	jsonVal, hasJSON := reflect.StructTag(unquoted).Lookup("json")
 	if !hasJSON {
-		return "", false, false
+		return "", false, false, nil
 	}
 	if jsonVal == "-" {
-		return "", true, true
+		return "", true, true, nil
 	}
 	key, _, _ := strings.Cut(jsonVal, ",")
-	return key, false, true
+	return key, false, true, nil
 }
 
 func isCustomizedEvent(plan *customPlan, eventName string, version int) bool {
@@ -1348,6 +1353,7 @@ func (g *Generator) generateCustomImports(plan *customPlan) string {
 		"encoding/json": "",
 		"fmt":           "",
 		"reflect":       "",
+		"strings":       "",
 		"time":          "",
 		"uuid":          "",
 	}
@@ -1650,6 +1656,9 @@ func (c *Codec[D]) Encode(ctx context.Context, dep D, streamType, streamID strin
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.err != nil {
+		return store.Event{}, options.err
+	}
 
 	metadata := []byte("{}")
 	if len(options.metadata) > 0 {
@@ -1892,6 +1901,7 @@ func (g *Generator) generateCustomTestImports(plan *customPlan) string {
 	stdlibSet := map[string]string{
 		"context":       "",
 		"encoding/json": "",
+		"reflect":       "",
 		"testing":       "",
 		"time":          "",
 		"uuid":          "",
@@ -2041,9 +2051,6 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 		fmt.Fprintf(&sb, "\t\t\tDecode: func(_ context.Context, _ struct{}, _ store.PersistedEvent, raw json.RawMessage) (%s, error) {\n",
 			m.fieldType)
 		fmt.Fprintf(&sb, "\t\t\t\tvar val %s\n", m.fieldType)
-		sb.WriteString("\t\t\t\tif len(raw) == 0 {\n")
-		sb.WriteString("\t\t\t\t\treturn val, nil\n")
-		sb.WriteString("\t\t\t\t}\n")
 		sb.WriteString("\t\t\t\tif err := json.Unmarshal(raw, &val); err != nil {\n")
 		sb.WriteString("\t\t\t\t\treturn val, err\n")
 		sb.WriteString("\t\t\t\t}\n")
@@ -2110,7 +2117,16 @@ func (g *Generator) generateTestCodec(plan *customPlan, up *upcastPlan, uncustom
 		sb.WriteString("\t\tif decErr != nil {\n")
 		sb.WriteString("\t\t\tt.Fatalf(\"DecodeAs() failed: %v\", decErr)\n")
 		sb.WriteString("\t\t}\n")
-		sb.WriteString("\t\t_ = decoded\n")
+		if up != nil && term != ev {
+			fmt.Fprintf(&sb, "\t\twant := %s.%s{}\n", termAlias, term.Name)
+			sb.WriteString("\t\tif !reflect.DeepEqual(decoded, want) {\n")
+			sb.WriteString("\t\t\tt.Fatalf(\"DecodeAs() = %#v, want %#v\", decoded, want)\n")
+			sb.WriteString("\t\t}\n")
+		} else {
+			sb.WriteString("\t\tif !reflect.DeepEqual(decoded, dEv) {\n")
+			sb.WriteString("\t\t\tt.Fatalf(\"DecodeAs() = %#v, want %#v\", decoded, dEv)\n")
+			sb.WriteString("\t\t}\n")
+		}
 		sb.WriteString("\t})\n")
 	}
 

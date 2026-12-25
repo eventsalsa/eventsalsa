@@ -449,9 +449,9 @@ func TestNullString_Value(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "valid NullString with empty string returns nil",
+			name:    "valid NullString with empty string returns empty string",
 			ns:      NullString{String: "", Valid: true},
-			wantVal: nil,
+			wantVal: "",
 			wantErr: false,
 		},
 		{
