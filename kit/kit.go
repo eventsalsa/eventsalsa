@@ -459,7 +459,7 @@ func Addons() ([]AddonPack, error) {
 // Install renders and writes embedded rules, skills, and selected optional add-ons into opts.ProjectDir idempotently.
 //
 //nolint:gocritic // hugeParam: value InstallOptions struct simplifies caller literals
-func Install(opts InstallOptions) ([]FileAction, error) {
+func Install(opts InstallOptions) (actions []FileAction, err error) {
 	root := cleanProjectDir(opts.ProjectDir)
 	targets, err := resolveTargets(opts.Targets)
 	if err != nil {
@@ -482,11 +482,25 @@ func Install(opts InstallOptions) ([]FileAction, error) {
 		return nil, err
 	}
 
+	projRoot, err := openProjectRoot(root, opts.DryRun)
+	if err != nil {
+		return nil, err
+	}
+	if projRoot != nil {
+		defer func() {
+			if closeErr := projRoot.Close(); err == nil && closeErr != nil {
+				err = fmt.Errorf("kit: close project root %s: %w", root, closeErr)
+			}
+		}()
+	}
+
 	plan := newInstallPlan()
-	planBaseline(root, rules, skills, allPacks, selectedPacks, activeAddons, &plan)
+	if err := planBaseline(projRoot, root, rules, skills, allPacks, selectedPacks, activeAddons, &plan); err != nil {
+		return nil, err
+	}
 	planLegacyRuleCleanup(root, &plan)
 	planClaudeTarget(root, containsTarget(targets, TargetClaude), skills, allPacks, activeAddons, &plan)
-	return executeInstallPlan(&plan, opts.DryRun)
+	return executeInstallPlan(projRoot, root, &plan, opts.DryRun)
 }
 
 func resolveTargets(targets []Target) ([]Target, error) {
@@ -575,30 +589,36 @@ func newInstallPlan() installPlan {
 	}
 }
 
-func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
+func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRun bool) ([]FileAction, error) {
 	writePaths := sortedMapKeys(plan.writes)
 	symlinkPaths := sortedSymlinkKeys(plan.symlinks)
 	removePaths := sortedBoolKeys(plan.removals)
 	removeLinkPaths := sortedSymlinkKeys(plan.symlinkRemovals)
 	cleanupPaths := sortedBoolKeys(plan.fencedCleanups)
 
+	if err := validateInstallPlan(
+		projRoot, root, writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths,
+	); err != nil {
+		return nil, err
+	}
+
 	actions := make([]FileAction, 0, len(writePaths)+len(symlinkPaths)+len(removePaths)+len(removeLinkPaths)+len(cleanupPaths))
 	for _, p := range writePaths {
-		act, applyErr := applyManagedFile(p, plan.writes[p], dryRun)
+		act, applyErr := applyManagedFile(projRoot, root, p, plan.writes[p], dryRun)
 		if applyErr != nil {
 			return nil, applyErr
 		}
 		actions = append(actions, act)
 	}
 	for _, p := range symlinkPaths {
-		act, symErr := applyCompatibilitySymlink(p, plan.symlinks[p], dryRun)
+		act, symErr := applyCompatibilitySymlink(projRoot, root, p, plan.symlinks[p], dryRun)
 		if symErr != nil {
 			return nil, symErr
 		}
 		actions = append(actions, act)
 	}
 	for _, p := range removePaths {
-		act, rmErr := removeManagedSkillFile(p, dryRun)
+		act, rmErr := removeManagedSkillFile(projRoot, root, p, dryRun)
 		if rmErr != nil {
 			return nil, rmErr
 		}
@@ -607,7 +627,7 @@ func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
 		}
 	}
 	for _, p := range removeLinkPaths {
-		act, rmErr := removeCompatibilitySymlink(p, plan.symlinkRemovals[p], dryRun)
+		act, rmErr := removeCompatibilitySymlink(projRoot, root, p, plan.symlinkRemovals[p], dryRun)
 		if rmErr != nil {
 			return nil, rmErr
 		}
@@ -616,7 +636,7 @@ func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
 		}
 	}
 	for _, p := range cleanupPaths {
-		act, clErr := cleanupLegacyFencedFile(p, dryRun)
+		act, clErr := cleanupLegacyFencedFile(projRoot, root, p, dryRun)
 		if clErr != nil {
 			return nil, clErr
 		}
@@ -627,16 +647,42 @@ func executeInstallPlan(plan *installPlan, dryRun bool) ([]FileAction, error) {
 	return actions, nil
 }
 
+func validateInstallPlan(
+	projRoot *os.Root,
+	root string,
+	writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths []string,
+) error {
+	for _, p := range writePaths {
+		if _, _, err := checkManagedTarget(projRoot, root, p); err != nil {
+			return err
+		}
+	}
+	for _, group := range [][]string{symlinkPaths, removePaths, removeLinkPaths, cleanupPaths} {
+		for _, p := range group {
+			if _, err := checkConfinedPath(projRoot, root, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func planBaseline(
+	projRoot *os.Root,
 	root, rules string,
 	skills []Skill,
 	allPacks, selectedPacks []AddonPack,
 	activeAddons map[Addon]bool,
 	plan *installPlan,
-) {
+) error {
 	agentsPath := filepath.Join(root, "AGENTS.md")
-	plan.writes[agentsPath] = renderBlockFile(agentsPath, renderCombinedBlock(rules, skills, selectedPacks))
+	rendered, err := renderBlockFile(projRoot, root, agentsPath, renderCombinedBlock(rules, skills, selectedPacks))
+	if err != nil {
+		return err
+	}
+	plan.writes[agentsPath] = rendered
 	planSkillDirectory(filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
+	return nil
 }
 
 func planLegacyRuleCleanup(root string, plan *installPlan) {
@@ -761,16 +807,120 @@ func renderCombinedBlock(rules string, skills []Skill, selectedPacks []AddonPack
 	return b.String()
 }
 
-func renderBlockFile(path, body string) string {
-	fenced := beginMarker + "\n" + strings.TrimSpace(body) + "\n" + endMarker
-	// #nosec G304 -- target path derived from caller ProjectDir
-	//nolint:gosec // G304: target path derived from caller ProjectDir
-	existingBytes, err := os.ReadFile(filepath.Clean(path))
+func openProjectRoot(root string, dryRun bool) (*os.Root, error) {
+	if !dryRun {
+		// #nosec G301,G703 -- caller project directory
+		//nolint:gosec // G301,G703: caller project directory
+		if mkErr := os.MkdirAll(root, 0o750); mkErr != nil {
+			return nil, fmt.Errorf("kit: mkdir %s: %w", root, mkErr)
+		}
+	}
+	projRoot, err := os.OpenRoot(root)
+	if err != nil {
+		if dryRun && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("kit: open project root %s: %w", root, err)
+	}
+	return projRoot, nil
+}
+
+func relPathInRoot(root, clean string) (string, error) {
+	rel, err := filepath.Rel(root, clean)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("kit: path %s escapes project directory %s", clean, root)
+	}
+	return rel, nil
+}
+
+func ensureNoSymlinkParents(projRoot *os.Root, root, rel string) error {
+	if projRoot == nil {
+		return nil
+	}
+	dir := filepath.Dir(rel)
+	if dir == "." || dir == "" {
+		return nil
+	}
+	cur := ""
+	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = filepath.Join(cur, part)
+		}
+		info, err := projRoot.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("kit: stat %s: %w", filepath.Join(root, cur), err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("kit: refusing to traverse symlink directory %s", filepath.Join(root, cur))
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("kit: parent path %s is not a directory", filepath.Join(root, cur))
+		}
+	}
+	return nil
+}
+
+func checkConfinedPath(projRoot *os.Root, root, path string) (string, error) {
+	clean := filepath.Clean(path)
+	rel, err := relPathInRoot(root, clean)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureNoSymlinkParents(projRoot, root, rel); err != nil {
+		return "", err
+	}
+	return rel, nil
+}
+
+func checkManagedTarget(projRoot *os.Root, root, path string) (rel string, info os.FileInfo, err error) {
+	clean := filepath.Clean(path)
+	rel, err = checkConfinedPath(projRoot, root, clean)
+	if err != nil {
+		return "", nil, err
+	}
+	if projRoot == nil {
+		return rel, nil, nil
+	}
+	info, err = projRoot.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fenced + "\n"
+			return rel, nil, nil
 		}
-		return fenced + "\n"
+		return "", nil, fmt.Errorf("kit: stat %s: %w", clean, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", nil, fmt.Errorf("kit: refusing to follow symlink %s", clean)
+	}
+	if info.IsDir() {
+		return "", nil, fmt.Errorf("kit: target path %s is a directory", clean)
+	}
+	return rel, info, nil
+}
+
+func renderBlockFile(projRoot *os.Root, root, path, body string) (string, error) {
+	fenced := beginMarker + "\n" + strings.TrimSpace(body) + "\n" + endMarker
+	clean := filepath.Clean(path)
+	rel, info, err := checkManagedTarget(projRoot, root, clean)
+	if err != nil {
+		return "", err
+	}
+	if projRoot == nil || info == nil {
+		return fenced + "\n", nil
+	}
+	existingBytes, err := projRoot.ReadFile(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fenced + "\n", nil
+		}
+		return "", fmt.Errorf("kit: read %s: %w", clean, err)
 	}
 	existing := string(existingBytes)
 	startIdx := strings.Index(existing, beginMarker)
@@ -778,13 +928,13 @@ func renderBlockFile(path, body string) string {
 	if startIdx >= 0 && endIdx >= startIdx {
 		before := existing[:startIdx]
 		after := existing[endIdx+len(endMarker):]
-		return before + fenced + after
+		return before + fenced + after, nil
 	}
 	trimmed := strings.TrimRight(existing, "\n")
 	if trimmed == "" {
-		return fenced + "\n"
+		return fenced + "\n", nil
 	}
-	return trimmed + "\n\n" + fenced + "\n"
+	return trimmed + "\n\n" + fenced + "\n", nil
 }
 
 func stampSkillContent(content string) string {
@@ -802,40 +952,51 @@ func stampSkillContent(content string) string {
 	return managedHeader + "\n\n" + content
 }
 
-func applyManagedFile(path, want string, dryRun bool) (FileAction, error) {
+func applyManagedFile(projRoot *os.Root, root, path, want string, dryRun bool) (FileAction, error) {
 	clean := filepath.Clean(path)
-	// #nosec G304 -- caller project directory file path
-	//nolint:gosec // G304: caller project directory file path
-	existing, err := os.ReadFile(clean)
+	rel, info, err := checkManagedTarget(projRoot, root, clean)
+	if err != nil {
+		return FileAction{}, err
+	}
 	status := "created"
-	if err == nil {
-		if string(existing) == want {
-			return FileAction{Path: clean, Status: "unchanged"}, nil
+	if info != nil {
+		existing, rErr := projRoot.ReadFile(rel)
+		if rErr != nil {
+			if !errors.Is(rErr, os.ErrNotExist) {
+				return FileAction{}, fmt.Errorf("kit: read %s: %w", clean, rErr)
+			}
+		} else {
+			if string(existing) == want {
+				return FileAction{Path: clean, Status: "unchanged"}, nil
+			}
+			status = "updated"
 		}
-		status = "updated"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return FileAction{}, fmt.Errorf("kit: read %s: %w", clean, err)
 	}
 
 	if dryRun {
 		return FileAction{Path: clean, Status: status}, nil
 	}
-	// #nosec G301,G703 -- caller project directory
-	//nolint:gosec // G301,G703: caller project directory
-	if mkErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkErr != nil {
-		return FileAction{}, fmt.Errorf("kit: mkdir %s: %w", filepath.Dir(clean), mkErr)
+	if dir := filepath.Dir(rel); dir != "." {
+		if mkErr := projRoot.MkdirAll(dir, 0o750); mkErr != nil {
+			return FileAction{}, fmt.Errorf("kit: mkdir %s: %w", filepath.Dir(clean), mkErr)
+		}
 	}
-	// #nosec G306,G703 -- markdown instructions and skill definitions readable by editors/CLI
-	//nolint:gosec // G306,G703: markdown instructions and skill definitions
-	if wErr := os.WriteFile(clean, []byte(want), 0o600); wErr != nil {
+	if wErr := projRoot.WriteFile(rel, []byte(want), 0o600); wErr != nil {
 		return FileAction{}, fmt.Errorf("kit: write %s: %w", clean, wErr)
 	}
 	return FileAction{Path: clean, Status: status}, nil
 }
 
-func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
+func removeManagedSkillFile(projRoot *os.Root, root, path string, dryRun bool) (*FileAction, error) {
 	clean := filepath.Clean(path)
-	info, err := os.Lstat(clean)
+	rel, err := checkConfinedPath(projRoot, root, clean)
+	if err != nil {
+		return nil, err
+	}
+	if projRoot == nil {
+		return nil, nil
+	}
+	info, err := projRoot.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -845,9 +1006,7 @@ func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
 	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 		return nil, nil
 	}
-	// #nosec G304 -- caller project directory file path
-	//nolint:gosec // G304: caller project directory file path
-	existing, err := os.ReadFile(clean)
+	existing, err := projRoot.ReadFile(rel)
 	if err != nil {
 		return nil, fmt.Errorf("kit: read %s: %w", clean, err)
 	}
@@ -855,73 +1014,109 @@ func removeManagedSkillFile(path string, dryRun bool) (*FileAction, error) {
 		return nil, nil
 	}
 	if !dryRun {
-		// #nosec G304,G703 -- caller project directory managed file cleanup
-		//nolint:gosec // G304,G703: caller project directory managed file cleanup
-		if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if rmErr := projRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("kit: remove %s: %w", clean, rmErr)
 		}
-		pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
+		pruneEmptyDirHierarchy(projRoot, filepath.Dir(rel), 2)
 	}
 	return &FileAction{Path: clean, Status: "removed"}, nil
 }
 
-func applyCompatibilitySymlink(path string, spec symlinkSpec, dryRun bool) (FileAction, error) {
+func applyCompatibilitySymlink(
+	projRoot *os.Root,
+	root, path string,
+	spec symlinkSpec,
+	dryRun bool,
+) (FileAction, error) {
 	clean := filepath.Clean(path)
-	info, err := os.Lstat(clean)
-	status := "created"
-	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			gotTarget, rErr := os.Readlink(clean)
-			if rErr != nil {
-				return FileAction{}, fmt.Errorf("kit: readlink %s: %w", clean, rErr)
-			}
-			if filepath.ToSlash(filepath.Clean(gotTarget)) == spec.targetRel {
-				return FileAction{Path: clean, Status: "unchanged"}, nil
-			}
-			return FileAction{}, fmt.Errorf("kit: %s already symlinks to %q; align or remove it manually before creating link to %q", clean, gotTarget, spec.targetRel)
-		}
-		if spec.isInstruction {
-			// #nosec G304 -- caller project directory file path
-			//nolint:gosec // G304: caller project directory file path
-			raw, rErr := os.ReadFile(clean)
-			if rErr != nil {
-				return FileAction{}, fmt.Errorf("kit: read %s: %w", clean, rErr)
-			}
-			if !isOnlyKitFencedContent(string(raw)) {
-				return FileAction{}, fmt.Errorf("kit: existing %s contains custom content; merge notes into AGENTS.md or link %s -> %s manually", clean, filepath.Base(clean), spec.targetRel)
-			}
-		} else if !isManagedSkillDirOnly(clean) {
-			return FileAction{}, fmt.Errorf("kit: existing %s is not solely kit-managed; remove or link %s -> %s manually", clean, clean, spec.targetRel)
-		}
-		status = "updated"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return FileAction{}, fmt.Errorf("kit: stat %s: %w", clean, err)
+	rel, err := checkConfinedPath(projRoot, root, clean)
+	if err != nil {
+		return FileAction{}, err
 	}
-
-	if dryRun {
+	if projRoot == nil {
+		return FileAction{Path: clean, Status: "created"}, nil
+	}
+	status, err := inspectExistingSymlinkTarget(projRoot, clean, rel, spec)
+	if err != nil {
+		return FileAction{}, err
+	}
+	if status == "unchanged" || dryRun {
 		return FileAction{Path: clean, Status: status}, nil
 	}
 	if status == "updated" {
-		// #nosec G304,G703 -- replacing verified kit-only file/dir with symlink
-		//nolint:gosec // G304,G703: replacing verified kit-only file/dir
-		if rmErr := os.RemoveAll(clean); rmErr != nil {
+		if rmErr := projRoot.RemoveAll(rel); rmErr != nil {
 			return FileAction{}, fmt.Errorf("kit: replace %s: %w", clean, rmErr)
 		}
 	}
-	// #nosec G301,G703 -- caller project directory
-	//nolint:gosec // G301,G703: caller project directory
-	if mkErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkErr != nil {
-		return FileAction{}, fmt.Errorf("kit: mkdir %s: %w", filepath.Dir(clean), mkErr)
+	if dir := filepath.Dir(rel); dir != "." {
+		if mkErr := projRoot.MkdirAll(dir, 0o750); mkErr != nil {
+			return FileAction{}, fmt.Errorf("kit: mkdir %s: %w", filepath.Dir(clean), mkErr)
+		}
 	}
-	if symErr := os.Symlink(spec.targetRel, clean); symErr != nil {
+	if symErr := projRoot.Symlink(spec.targetRel, rel); symErr != nil {
 		return FileAction{}, fmt.Errorf("kit: symlink %s -> %s: %w", clean, spec.targetRel, symErr)
 	}
 	return FileAction{Path: clean, Status: status}, nil
 }
 
-func removeCompatibilitySymlink(path string, spec symlinkSpec, dryRun bool) (*FileAction, error) {
+func inspectExistingSymlinkTarget(projRoot *os.Root, clean, rel string, spec symlinkSpec) (string, error) {
+	info, err := projRoot.Lstat(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "created", nil
+		}
+		return "", fmt.Errorf("kit: stat %s: %w", clean, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		gotTarget, rErr := projRoot.Readlink(rel)
+		if rErr != nil {
+			return "", fmt.Errorf("kit: readlink %s: %w", clean, rErr)
+		}
+		if filepath.ToSlash(filepath.Clean(gotTarget)) == spec.targetRel {
+			return "unchanged", nil
+		}
+		return "", fmt.Errorf(
+			"kit: %s already symlinks to %q; align or remove it manually before creating link to %q",
+			clean, gotTarget, spec.targetRel,
+		)
+	}
+	if spec.isInstruction {
+		raw, rErr := projRoot.ReadFile(rel)
+		if rErr != nil {
+			return "", fmt.Errorf("kit: read %s: %w", clean, rErr)
+		}
+		if !isOnlyKitFencedContent(string(raw)) {
+			return "", fmt.Errorf(
+				"kit: existing %s contains custom content; merge notes into AGENTS.md or link %s -> %s manually",
+				clean, filepath.Base(clean), spec.targetRel,
+			)
+		}
+		return "updated", nil
+	}
+	if !isManagedSkillDirOnly(projRoot, rel) {
+		return "", fmt.Errorf(
+			"kit: existing %s is not solely kit-managed; remove or link %s -> %s manually",
+			clean, clean, spec.targetRel,
+		)
+	}
+	return "updated", nil
+}
+
+func removeCompatibilitySymlink(
+	projRoot *os.Root,
+	root, path string,
+	spec symlinkSpec,
+	dryRun bool,
+) (*FileAction, error) {
 	clean := filepath.Clean(path)
-	info, err := os.Lstat(clean)
+	rel, err := checkConfinedPath(projRoot, root, clean)
+	if err != nil {
+		return nil, err
+	}
+	if projRoot == nil {
+		return nil, nil
+	}
+	info, err := projRoot.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -929,46 +1124,57 @@ func removeCompatibilitySymlink(path string, spec symlinkSpec, dryRun bool) (*Fi
 		return nil, fmt.Errorf("kit: stat %s: %w", clean, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		gotTarget, rErr := os.Readlink(clean)
-		if rErr != nil {
-			return nil, fmt.Errorf("kit: readlink %s: %w", clean, rErr)
-		}
-		if filepath.ToSlash(filepath.Clean(gotTarget)) != spec.targetRel {
-			return nil, nil
-		}
-		if !dryRun {
-			// #nosec G304,G703 -- removing kit compatibility symlink only
-			//nolint:gosec // G304,G703: removing kit compatibility symlink
-			if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return nil, fmt.Errorf("kit: remove symlink %s: %w", clean, rmErr)
-			}
-			if !spec.isInstruction {
-				pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
-			}
-		}
-		return &FileAction{Path: clean, Status: "removed"}, nil
+		return removeExistingSymlink(projRoot, clean, rel, spec, dryRun)
 	}
-
 	if spec.isInstruction {
-		return cleanupLegacyFencedFile(clean, dryRun)
+		return cleanupLegacyFencedFile(projRoot, root, clean, dryRun)
 	}
-	if !isManagedSkillDirOnly(clean) {
+	if !isManagedSkillDirOnly(projRoot, rel) {
 		return nil, nil
 	}
 	if !dryRun {
-		// #nosec G304,G703 -- removing legacy kit-only skill dir
-		//nolint:gosec // G304,G703: removing legacy kit-only skill dir
-		if rmErr := os.RemoveAll(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if rmErr := projRoot.RemoveAll(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("kit: remove %s: %w", clean, rmErr)
 		}
-		pruneEmptyDirHierarchy(filepath.Dir(clean), 2)
+		pruneEmptyDirHierarchy(projRoot, filepath.Dir(rel), 2)
 	}
 	return &FileAction{Path: clean, Status: "removed"}, nil
 }
 
-func cleanupLegacyFencedFile(path string, dryRun bool) (*FileAction, error) {
+func removeExistingSymlink(
+	projRoot *os.Root,
+	clean, rel string,
+	spec symlinkSpec,
+	dryRun bool,
+) (*FileAction, error) {
+	gotTarget, rErr := projRoot.Readlink(rel)
+	if rErr != nil {
+		return nil, fmt.Errorf("kit: readlink %s: %w", clean, rErr)
+	}
+	if filepath.ToSlash(filepath.Clean(gotTarget)) != spec.targetRel {
+		return nil, nil
+	}
+	if !dryRun {
+		if rmErr := projRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("kit: remove symlink %s: %w", clean, rmErr)
+		}
+		if !spec.isInstruction {
+			pruneEmptyDirHierarchy(projRoot, filepath.Dir(rel), 2)
+		}
+	}
+	return &FileAction{Path: clean, Status: "removed"}, nil
+}
+
+func cleanupLegacyFencedFile(projRoot *os.Root, root, path string, dryRun bool) (*FileAction, error) {
 	clean := filepath.Clean(path)
-	info, err := os.Lstat(clean)
+	rel, err := checkConfinedPath(projRoot, root, clean)
+	if err != nil {
+		return nil, err
+	}
+	if projRoot == nil {
+		return nil, nil
+	}
+	info, err := projRoot.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -978,9 +1184,7 @@ func cleanupLegacyFencedFile(path string, dryRun bool) (*FileAction, error) {
 	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 		return nil, nil
 	}
-	// #nosec G304 -- caller project directory file path
-	//nolint:gosec // G304: caller project directory file path
-	raw, rErr := os.ReadFile(clean)
+	raw, rErr := projRoot.ReadFile(rel)
 	if rErr != nil {
 		return nil, fmt.Errorf("kit: read %s: %w", clean, rErr)
 	}
@@ -990,18 +1194,14 @@ func cleanupLegacyFencedFile(path string, dryRun bool) (*FileAction, error) {
 	}
 	if strings.TrimSpace(stripped) == "" {
 		if !dryRun {
-			// #nosec G304,G703 -- caller project directory managed file cleanup
-			//nolint:gosec // G304,G703: caller project directory managed file cleanup
-			if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			if rmErr := projRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return nil, fmt.Errorf("kit: remove %s: %w", clean, rmErr)
 			}
 		}
 		return &FileAction{Path: clean, Status: "removed"}, nil
 	}
 	if !dryRun {
-		// #nosec G306,G703 -- markdown instructions readable by editors/CLI
-		//nolint:gosec // G306,G703: markdown instructions
-		if wErr := os.WriteFile(clean, []byte(stripped), 0o600); wErr != nil {
+		if wErr := projRoot.WriteFile(rel, []byte(stripped), 0o600); wErr != nil {
 			return nil, fmt.Errorf("kit: write %s: %w", clean, wErr)
 		}
 	}
@@ -1033,21 +1233,31 @@ func stripKitFencedBlock(raw string) (string, bool) {
 	}
 }
 
-func isManagedSkillDirOnly(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "SKILL.md" || entries[0].IsDir() {
+func isManagedSkillDirOnly(projRoot *os.Root, relDir string) bool {
+	dirInfo, err := projRoot.Lstat(relDir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
 		return false
 	}
-	// #nosec G304 -- caller project directory skill file path
-	//nolint:gosec // G304: caller project directory skill file path
-	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	entries, err := fs.ReadDir(projRoot.FS(), filepath.ToSlash(relDir))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "SKILL.md" {
+		return false
+	}
+	skillRel := filepath.Join(relDir, "SKILL.md")
+	skillInfo, err := projRoot.Lstat(skillRel)
+	if err != nil || !skillInfo.Mode().IsRegular() {
+		return false
+	}
+	data, err := projRoot.ReadFile(skillRel)
 	return err == nil && strings.Contains(string(data), managedHeader)
 }
 
-func pruneEmptyDirHierarchy(dir string, depth int) {
-	cur := dir
+func pruneEmptyDirHierarchy(projRoot *os.Root, relDir string, depth int) {
+	cur := relDir
 	for i := 0; i < depth; i++ {
-		if rmErr := os.Remove(cur); rmErr != nil {
+		if cur == "." || cur == "" {
+			return
+		}
+		if rmErr := projRoot.Remove(cur); rmErr != nil {
 			return
 		}
 		cur = filepath.Dir(cur)
