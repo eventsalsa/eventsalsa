@@ -3,6 +3,7 @@ package trace_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -425,10 +426,10 @@ func TestWrapHTTPTransport_CustomClassifierOnRoundTripError(t *testing.T) {
 		wantErrText string
 	}{
 		{
-			name:        "classifier returns nil suppresses telemetry rejection",
+			name:        "classifier returns nil preserves transport error rejection",
 			classifyErr: nil,
-			wantOutcome: choreo.OutcomeSucceeded,
-			wantErrText: "",
+			wantOutcome: choreo.OutcomeRejected,
+			wantErrText: rawErr.Error(),
 		},
 		{
 			name:        "classifier returns normalized error",
@@ -484,6 +485,116 @@ func TestWrapHTTPTransport_CustomClassifierOnRoundTripError(t *testing.T) {
 			assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryOutboundACL, tc.wantOutcome, tc.wantErrText)
 		})
 	}
+}
+
+func TestWrapHTTPTransport_DefaultRejects4xxAndAllowsCustomOptIn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default rejects 4xx statuses while preserving response", func(t *testing.T) {
+		t.Parallel()
+
+		statuses := []int{
+			http.StatusBadRequest,
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusNotFound,
+			http.StatusUnprocessableEntity,
+			http.StatusTooManyRequests,
+		}
+		for _, status := range statuses {
+			t.Run(http.StatusText(status), func(t *testing.T) {
+				t.Parallel()
+
+				rec := choreo.NewRecorder()
+				transport := trace.WrapHTTPTransport(
+					rec,
+					"payments",
+					"Stripe",
+					roundTripFunc(func(*http.Request) (*http.Response, error) {
+						return &http.Response{
+							StatusCode: status,
+							Header:     make(http.Header),
+							Body:       http.NoBody,
+						}, nil
+					}),
+				)
+				ctx := choreo.WithFlowKey(context.Background(), "rt-4xx-flow")
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
+				if err != nil {
+					t.Fatalf("NewRequestWithContext: %v", err)
+				}
+				resp, rtErr := transport.RoundTrip(req)
+				if rtErr != nil {
+					t.Fatalf("RoundTrip error = %v, want nil", rtErr)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				if resp.StatusCode != status {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, status)
+				}
+
+				snap, err := rec.Compile()
+				if err != nil {
+					t.Fatalf("Compile: %v", err)
+				}
+				assertExternalAndACLOutcome(
+					t,
+					snap.Nodes,
+					choreo.BoundaryOutboundACL,
+					choreo.OutcomeRejected,
+					fmt.Sprintf("external HTTP status %d", status),
+				)
+			})
+		}
+	})
+
+	t.Run("custom classifier may opt in expected 402 as succeeded", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		transport := trace.WrapHTTPTransport(
+			rec,
+			"payments",
+			"Stripe",
+			roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusPaymentRequired,
+					Header:     make(http.Header),
+					Body:       http.NoBody,
+				}, nil
+			}),
+			trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
+				if err != nil {
+					return err
+				}
+				if resp != nil && resp.StatusCode == http.StatusPaymentRequired {
+					return nil
+				}
+				if resp != nil && resp.StatusCode >= http.StatusBadRequest {
+					return errors.New("unexpected error status")
+				}
+				return nil
+			}),
+		)
+		ctx := choreo.WithFlowKey(context.Background(), "rt-402-flow")
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
+		if err != nil {
+			t.Fatalf("NewRequestWithContext: %v", err)
+		}
+		resp, rtErr := transport.RoundTrip(req)
+		if rtErr != nil {
+			t.Fatalf("RoundTrip error = %v, want nil", rtErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusPaymentRequired {
+			t.Fatalf("status = %d, want 402", resp.StatusCode)
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryOutboundACL, choreo.OutcomeSucceeded, "")
+	})
 }
 
 func TestExternalWebhookMiddleware_HTTPStatusOutcomes(t *testing.T) {
