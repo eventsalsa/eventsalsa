@@ -292,7 +292,11 @@ func (s *snapshotCore[S, E]) commitInTx(
 	if err := s.core.appendTx(txCtx, tx, id, loadRes.StreamVersion, events); err != nil {
 		return err
 	}
-	if !loadRes.ShouldSnapshot(s.snap.policy, int64(len(events))) {
+	shouldSnap, err := loadRes.ShouldSnapshot(s.snap.policy, int64(len(events)))
+	if err != nil {
+		return err
+	}
+	if !shouldSnap {
 		return nil
 	}
 

@@ -100,9 +100,12 @@ func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter) (*App
 
 func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 	orderingStore := storepostgres.NewStore(orderingpersistence.NewStoreConfig())
-	orderingSnaps := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+	orderingSnaps, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable(orderingpersistence.SnapshotsTable),
 	))
+	if err != nil {
+		return nil, err
+	}
 	orderAdapter, err := orderingpersistence.NewOrderAdapter(
 		pool,
 		orderingStore,

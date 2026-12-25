@@ -96,7 +96,14 @@ dispatchCtx := postgres.ContextWithEventCausation(ctx, persistedEvent)
 Pair `eventsalsa.dev/snapshot` (`snapshotpostgres.NewStore(...)`) with `NewSnapshotAdapter` to get a standard `persistence.Adapter[S, E]` usable with `persistence.NewCommandHandler`:
 
 ```go
-snapStore := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+if err != nil {
+	return err
+}
+policy, err := snapshot.EveryNEvents(50)
+if err != nil {
+	return err
+}
 orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
 	EventRepository: postgres.EventRepositoryConfig[any]{
 		DB:          pool,
@@ -110,7 +117,7 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 		Store:         snapStore,
 		Codec:         snapshot.JSON[domain.Order](),
 		SchemaVersion: 1,
-		Policy:        snapshot.EveryNEvents(50),
+		Policy:        policy,
 	},
 })
 ```

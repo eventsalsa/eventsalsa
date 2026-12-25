@@ -62,6 +62,10 @@ func TestNewOrderSnapshotAdapter(t *testing.T) {
 		t.Fatalf("missing DB err = %v, want %v", err, postgres.ErrNilDB)
 	}
 
+	policy, err := snapshot.EveryNEvents(5)
+	if err != nil {
+		t.Fatalf("EveryNEvents(5) err = %v", err)
+	}
 	adapter, err := persistence.NewOrderSnapshotAdapter(
 		stubTxBeginner{},
 		stubStoreAndReader{},
@@ -69,7 +73,7 @@ func TestNewOrderSnapshotAdapter(t *testing.T) {
 		nil,
 		persistence.WithStreamType("CustomOrder"),
 		persistence.WithSchemaVersion(2),
-		persistence.WithSnapshotPolicy(snapshot.EveryNEvents(5)),
+		persistence.WithSnapshotPolicy(policy),
 		persistence.WithSnapshotCompression(false),
 	)
 	if err != nil {

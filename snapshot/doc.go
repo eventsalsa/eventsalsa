@@ -28,7 +28,15 @@
 //	if err != nil {
 //		return err
 //	}
-//	if res.ShouldSnapshot(snapshot.EveryNEvents(100), int64(len(events))) {
+//	policy, err := snapshot.EveryNEvents(100)
+//	if err != nil {
+//		return err
+//	}
+//	shouldSnap, err := res.ShouldSnapshot(policy, int64(len(events)))
+//	if err != nil {
+//		return err
+//	}
+//	if shouldSnap {
 //		err = repo.Save(ctx, tx, userID, appendRes.ToVersion(), updatedUser)
 //		if err != nil {
 //			return err

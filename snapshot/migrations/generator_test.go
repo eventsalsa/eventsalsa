@@ -191,14 +191,6 @@ func TestGeneratePostgres_SchemaAndQuoting(t *testing.T) {
 			},
 		},
 		{
-			name:  "unquoted hyphenated table",
-			table: "my-snapshots",
-			wantDDL: []string{
-				`CREATE TABLE IF NOT EXISTS "my-snapshots" (`,
-			},
-			avoidDDL: []string{"CREATE SCHEMA"},
-		},
-		{
 			name:  "quoted hyphenated table",
 			table: `"my-snapshots"`,
 			wantDDL: []string{
@@ -291,6 +283,12 @@ func TestGeneratePostgres_RejectsInvalidConfigBeforeCreatingDir(t *testing.T) {
 			name: "unterminated quoted table name",
 			cfg: func(outDir string) migrations.Config {
 				return migrations.Config{OutputFolder: outDir, OutputFilename: "init.sql", SnapshotsTable: `app."snapshots`}
+			},
+		},
+		{
+			name: "unquoted hyphenated table name",
+			cfg: func(outDir string) migrations.Config {
+				return migrations.Config{OutputFolder: outDir, OutputFilename: "init.sql", SnapshotsTable: "my-snapshots"}
 			},
 		},
 	}

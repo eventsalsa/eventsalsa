@@ -8,8 +8,7 @@ import (
 
 // Table holds formatted SQL identifier tokens for an optional schema and table name.
 // Simple unquoted ASCII identifiers remain unquoted; explicitly double-quoted
-// identifiers and identifiers containing special characters are double-quoted with
-// embedded double quotes doubled.
+// identifiers are preserved with embedded double quotes doubled.
 type Table struct {
 	Schema string
 	Name   string
@@ -106,10 +105,10 @@ func formatSegment(ident string) (string, error) {
 		if strings.ContainsRune(ident, '\x00') {
 			return "", fmt.Errorf("identifier %q contains NUL byte", ident)
 		}
-		if isSimpleUnquoted(ident) {
-			return ident, nil
+		if !isSimpleUnquoted(ident) {
+			return "", fmt.Errorf("invalid unquoted identifier %q: must start with an ASCII letter or underscore and contain only ASCII letters, digits, or underscores (wrap special identifiers in double quotes)", ident)
 		}
-		return quote(ident), nil
+		return ident, nil
 	}
 
 	unquoted, err := unquote(ident)

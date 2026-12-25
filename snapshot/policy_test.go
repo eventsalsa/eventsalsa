@@ -1,6 +1,7 @@
 package snapshot_test
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -9,7 +10,10 @@ import (
 
 func TestSnapshotPolicy(t *testing.T) {
 	t.Run("EveryNEvents", func(t *testing.T) {
-		policy := snapshot.EveryNEvents(100)
+		policy, err := snapshot.EveryNEvents(100)
+		if err != nil {
+			t.Fatalf("EveryNEvents(100) unexpected error: %v", err)
+		}
 
 		// 1. Not enough events: snapshot at v100, current at v150, 20 new events (total delta 50+20=70 < 100)
 		res := snapshot.Result[*userState]{
@@ -17,18 +21,18 @@ func TestSnapshotPolicy(t *testing.T) {
 			SnapshotVersion: 100,
 			SnapshotHit:     true,
 		}
-		if res.ShouldSnapshot(policy, 20) {
-			t.Errorf("expected EveryNEvents(100) to return false for 70 events delta")
+		if got, err := res.ShouldSnapshot(policy, 20); err != nil || got {
+			t.Errorf("ShouldSnapshot(policy, 20) = (%v, %v), want (false, nil)", got, err)
 		}
 
 		// 2. Exactly reaches threshold: delta 50 + 50 appended = 100
-		if !res.ShouldSnapshot(policy, 50) {
-			t.Errorf("expected EveryNEvents(100) to return true for 100 events delta")
+		if got, err := res.ShouldSnapshot(policy, 50); err != nil || !got {
+			t.Errorf("ShouldSnapshot(policy, 50) = (%v, %v), want (true, nil)", got, err)
 		}
 
 		// 3. Multi-event batch jumps over threshold: delta 50 + 65 appended = 115 >= 100
-		if !res.ShouldSnapshot(policy, 65) {
-			t.Errorf("expected EveryNEvents(100) to return true for 115 events delta (batch jump)")
+		if got, err := res.ShouldSnapshot(policy, 65); err != nil || !got {
+			t.Errorf("ShouldSnapshot(policy, 65) = (%v, %v), want (true, nil)", got, err)
 		}
 
 		// 4. Direct policy call
@@ -42,19 +46,21 @@ func TestSnapshotPolicy(t *testing.T) {
 			SnapshotVersion: 0,
 			SnapshotHit:     false,
 		}
-		if !noSnapRes.ShouldSnapshot(policy, 25) {
-			t.Errorf("expected EveryNEvents(100) to return true for 105 events since inception")
+		if got, err := noSnapRes.ShouldSnapshot(policy, 25); err != nil || !got {
+			t.Errorf("ShouldSnapshot(policy, 25) = (%v, %v), want (true, nil)", got, err)
 		}
 
-		// 6. Invalid n (<= 0) returns false
-		zeroPolicy := snapshot.EveryNEvents(0)
-		if res.ShouldSnapshot(zeroPolicy, 1000) {
-			t.Errorf("expected EveryNEvents(0) to return false")
+		// 6. Invalid n (<= 0) returns ErrInvalidSnapshotInterval
+		for _, badN := range []int64{0, -1, math.MinInt64} {
+			p, err := snapshot.EveryNEvents(badN)
+			if p != nil || !errors.Is(err, snapshot.ErrInvalidSnapshotInterval) {
+				t.Errorf("EveryNEvents(%d) = (%v, %v), want (nil, ErrInvalidSnapshotInterval)", badN, p, err)
+			}
 		}
 
-		// 7. Nil policy returns false
-		if res.ShouldSnapshot(nil, 1000) {
-			t.Errorf("expected nil policy to return false")
+		// 7. Nil policy returns ErrNilPolicy
+		if got, err := res.ShouldSnapshot(nil, 1000); got || !errors.Is(err, snapshot.ErrNilPolicy) {
+			t.Errorf("ShouldSnapshot(nil, 1000) = (%v, %v), want (false, ErrNilPolicy)", got, err)
 		}
 	})
 
@@ -163,25 +169,28 @@ func TestSnapshotPolicy(t *testing.T) {
 				appendedCount:   0,
 				want:            false,
 			},
-			{
-				name:            "negative threshold does not trigger snapshot",
-				n:               -5,
-				streamVersion:   100,
-				snapshotVersion: 0,
-				appendedCount:   100,
-				want:            false,
-			},
 		}
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				got := snapshot.EveryNEvents(tc.n)(tc.streamVersion, tc.snapshotVersion, tc.appendedCount)
+				policy, err := snapshot.EveryNEvents(tc.n)
+				if err != nil {
+					t.Fatalf("EveryNEvents(%d) unexpected error: %v", tc.n, err)
+				}
+				got := policy(tc.streamVersion, tc.snapshotVersion, tc.appendedCount)
 				if got != tc.want {
 					t.Errorf("EveryNEvents(%d)(%d, %d, %d) = %v, want %v",
 						tc.n, tc.streamVersion, tc.snapshotVersion, tc.appendedCount, got, tc.want)
 				}
 			})
 		}
+
+		t.Run("negative threshold returns ErrInvalidSnapshotInterval", func(t *testing.T) {
+			policy, err := snapshot.EveryNEvents(-5)
+			if policy != nil || !errors.Is(err, snapshot.ErrInvalidSnapshotInterval) {
+				t.Fatalf("EveryNEvents(-5) = (%v, %v), want (nil, ErrInvalidSnapshotInterval)", policy, err)
+			}
+		})
 	})
 
 	t.Run("Never", func(t *testing.T) {
@@ -190,8 +199,8 @@ func TestSnapshotPolicy(t *testing.T) {
 			StreamVersion:   1000,
 			SnapshotVersion: 0,
 		}
-		if res.ShouldSnapshot(policy, 1000) {
-			t.Errorf("expected Never() to return false")
+		if got, err := res.ShouldSnapshot(policy, 1000); err != nil || got {
+			t.Errorf("ShouldSnapshot(Never(), 1000) = (%v, %v), want (false, nil)", got, err)
 		}
 	})
 }

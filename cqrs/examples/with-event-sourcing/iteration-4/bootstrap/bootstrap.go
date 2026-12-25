@@ -45,13 +45,24 @@ func Open(ctx context.Context, cfg config.Config) (*App, error) {
 		return nil, schemaErr
 	}
 
+	snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	snapPolicy, err := snapshot.EveryNEvents(cfg.Snapshot.EveryNEvents)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+
 	orders, err := infrapersistence.NewOrderSnapshotAdapter(
 		pool,
 		storepostgres.NewStore(storepostgres.DefaultStoreConfig()),
-		snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig()),
+		snapStore,
 		infrapersistence.WithStreamType(cfg.Snapshot.StreamType),
 		infrapersistence.WithSchemaVersion(cfg.Snapshot.SchemaVersion),
-		infrapersistence.WithSnapshotPolicy(snapshot.EveryNEvents(cfg.Snapshot.EveryNEvents)),
+		infrapersistence.WithSnapshotPolicy(snapPolicy),
 		infrapersistence.WithSnapshotCompression(cfg.Snapshot.Compress),
 	)
 	if err != nil {

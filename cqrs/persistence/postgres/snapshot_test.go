@@ -63,11 +63,22 @@ type typedNilSnapshotStore struct{ snapshot.Store }
 type typedNilSnapshotCodec struct{ snapshot.Codec[accountState] }
 type typedNilTransformer struct{ snapshot.PayloadTransformer }
 
+func mustEveryNEvents(t *testing.T, n int64) snapshot.Policy {
+	t.Helper()
+	policy, err := snapshot.EveryNEvents(n)
+	if err != nil {
+		t.Fatalf("EveryNEvents(%d): %v", n, err)
+	}
+	return policy
+}
+
 func baseSnapAdapterCfg(
+	t *testing.T,
 	db *spyDB,
 	s *spyStore,
 	snapStore snapshot.Store,
 ) postgres.SnapshotAdapterConfig[accountState, any] {
+	t.Helper()
 	return postgres.SnapshotAdapterConfig[accountState, any]{
 		Decider: accountDecider(),
 		EventRepository: postgres.EventRepositoryConfig[any]{
@@ -80,7 +91,7 @@ func baseSnapAdapterCfg(
 			Store:         snapStore,
 			Codec:         snapshot.JSON[accountState](),
 			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(3),
+			Policy:        mustEveryNEvents(t, 3),
 		},
 	}
 }
@@ -221,7 +232,7 @@ func TestNewSnapshotAdapter_ValidationAndDefensiveCopies(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := baseSnapAdapterCfg(db, s, snapStore)
+			cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 			tc.mutate(&cfg)
 			_, err := postgres.NewSnapshotAdapter(cfg)
 			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
@@ -238,7 +249,7 @@ func TestNewSnapshotAdapter_ValidationAndDefensiveCopies(t *testing.T) {
 		1: func(_ int, b []byte) ([]byte, error) { return b, nil },
 	}
 	transformers := []snapshot.PayloadTransformer{snapshot.Gzip()}
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	cfg.Snapshot.SchemaVersion = 2
 	cfg.Snapshot.Upcasters = upcasters
 	cfg.Snapshot.Transformers = transformers
@@ -277,7 +288,7 @@ func TestSnapshotAdapter_NarrowLifecycleBatchDecodeAndDeltaReplay(t *testing.T) 
 	}
 
 	var projSeen []store.PersistedEvent
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	cfg.Decider = decider
 	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
 		EncodeFunc: baseCodec.Encode,
@@ -440,9 +451,9 @@ func TestSnapshotAdapter_UpcasterAndFallbackTransformers(t *testing.T) {
 	}
 
 	var rejectedReasons []string
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	cfg.Snapshot.SchemaVersion = 2
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(4)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 4)
 	cfg.Snapshot.Transformers = []snapshot.PayloadTransformer{gzip}
 	cfg.Snapshot.Upcasters = map[int]snapshot.Upcaster{
 		1: func(_ int, raw []byte) ([]byte, error) {
@@ -516,8 +527,8 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 	ctx := context.Background()
 
 	// Default zero-value config fails loudly and rolls back outer write tx cleanly.
-	defaultCfg := baseSnapAdapterCfg(db, s, snapStore)
-	defaultCfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	defaultCfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	defaultCfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	defaultCfg.Snapshot.Codec = failingSnapshotCodec{base: snapshot.JSON[accountState](), encodeErr: codecErr}
 	defaultAdapter, err := postgres.NewSnapshotAdapter(defaultCfg)
 	if err != nil {
@@ -536,8 +547,8 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 		saveErrCount int
 		saveErrVer   int64
 	)
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	cfg.Snapshot.BestEffortSnapshotSave = true
 	cfg.Snapshot.Logger = logger
 	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, ver int64, err error) {
@@ -708,8 +719,8 @@ func TestSnapshotAdapter_SavepointIsolationErrorsAndOCCRetry(t *testing.T) {
 
 	// OCC conflict wraps persistence.ErrConcurrencyConflict & store.ErrOptimisticConcurrency,
 	// skips snapshot save on the conflicted attempt, and retries cleanly via RetryMiddleware.
-	atomicCfg := baseSnapAdapterCfg(db, s, snapStore)
-	atomicCfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	atomicCfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	atomicCfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	atomicAdapter, err := postgres.NewSnapshotAdapter(atomicCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -760,8 +771,8 @@ func TestSnapshotAdapter_BestEffortPropagatesPlainStorePutError(t *testing.T) {
 	logger := &spyLogger{}
 	var saveErrCount int
 
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	cfg.Snapshot.BestEffortSnapshotSave = true
 	cfg.Snapshot.Logger = logger
 	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, _ int64, _ error) {
@@ -805,8 +816,8 @@ func TestSnapshotAdapter_BestEffortIsolatesNonFatalTransformError(t *testing.T) 
 		capturedErr  error
 	)
 
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	cfg.Snapshot.BestEffortSnapshotSave = true
 	cfg.Snapshot.Logger = logger
 	cfg.Snapshot.Transformers = []snapshot.PayloadTransformer{errTransformer{transformErr: transformErr}}
@@ -850,8 +861,8 @@ func TestSnapshotAdapter_FatalSaveErrorOmitsErrTxClosedRollback(t *testing.T) {
 	logger := &spyLogger{}
 	var saveErrCount int
 
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	cfg.Snapshot.BestEffortSnapshotSave = true
 	cfg.Snapshot.Logger = logger
 	cfg.Snapshot.OnSnapshotSaveError = func(_ context.Context, _ string, _ int64, _ error) {
@@ -908,9 +919,9 @@ func TestSnapshotAdapter_SingleTxModeAndBatchDecode(t *testing.T) {
 	var lastDecodeLen int
 	var encodeDB, decodeDB postgres.DBTX
 
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	cfg.SingleTx = true
-	cfg.Snapshot.Policy = snapshot.EveryNEvents(1)
+	cfg.Snapshot.Policy = mustEveryNEvents(t, 1)
 	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
 		EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
 			encodeDB = exec
@@ -1000,7 +1011,7 @@ func TestSnapshotAdapter_LoadDecodeEncodeAndDecideErrors(t *testing.T) {
 	encodeErr := errors.New("encode failure")
 	var failDecode, failEncode bool
 
-	cfg := baseSnapAdapterCfg(db, s, snapStore)
+	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	baseCodec := jsonAccountCodec()
 	cfg.EventRepository.Codec = postgres.FuncEventCodec[any]{
 		EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {

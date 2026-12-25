@@ -290,6 +290,14 @@ If your `consumer.Reactor` relays committed events onto a **Watermill** topic fo
 For high-volume streams, **`postgres.NewSnapshotAdapter`** composes [`eventsalsa.dev/snapshot`](../../snapshot/) directly behind a standard `persistence.Adapter[S, E]`, constructing the `snapshot.Repository[S]` once with `ApplyBatch` (calling `EventCodec.Decode(ctx, tx, events)` in a single batch inside `InReadTx`):
 
 ```go
+snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+if err != nil {
+	return err
+}
+policy, err := snapshot.EveryNEvents(50)
+if err != nil {
+	return err
+}
 orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{
 	Decider: persistence.Decider[domain.Order, any]{
 		Initial: domain.InitialOrder,
@@ -303,10 +311,10 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 		Projections: []postgres.Projection{&OrderOverviewProjection{}},
 	},
 	Snapshot: postgres.SnapshotConfig[domain.Order]{
-		Store:         snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig()),
+		Store:         snapStore,
 		Codec:         snapshot.JSON[domain.Order](),
 		SchemaVersion: 1,
-		Policy:        snapshot.EveryNEvents(50),
+		Policy:        policy,
 		Version:       func(o domain.Order) int64 { return o.Version },
 		Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
 	},
