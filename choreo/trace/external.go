@@ -52,7 +52,10 @@ func WithExternalMapping(mapping string) ExternalOption {
 
 // WithHTTPOutcomeClassifier customizes how HTTP responses or transport errors from WrapHTTPTransport
 // and ExternalWebhookMiddleware are recorded onto external and ACL boundary steps without altering
-// the HTTP response or error observed by the application.
+// the HTTP response or error observed by the application. Outbound HTTP wrappers fail on HTTP
+// status >= 400 by default, while ExternalWebhookMiddleware fails on HTTP status >= 500 by default.
+// Custom classifiers may normalize transport errors, but returning nil for a non-nil transport
+// error still records the transport error as rejected.
 func WithHTTPOutcomeClassifier(fn func(*http.Response, error) error) ExternalOption {
 	return func(cfg *externalConfig) {
 		if fn != nil {
@@ -77,9 +80,9 @@ func WithWebhookResolver(fn func(*http.Request) (externalName, inboundACL string
 	}
 }
 
-func buildExternalConfig(opts []ExternalOption) externalConfig {
+func buildExternalConfig(opts []ExternalOption, defaultClassifier func(*http.Response, error) error) externalConfig {
 	cfg := externalConfig{
-		httpClassifier: defaultHTTPOutcomeClassifier,
+		httpClassifier: defaultClassifier,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -89,7 +92,17 @@ func buildExternalConfig(opts []ExternalOption) externalConfig {
 	return cfg
 }
 
-func defaultHTTPOutcomeClassifier(resp *http.Response, err error) error {
+func defaultOutboundHTTPOutcomeClassifier(resp *http.Response, err error) error {
+	if err != nil {
+		return err
+	}
+	if resp != nil && resp.StatusCode >= http.StatusBadRequest {
+		return fmt.Errorf("external HTTP status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func defaultInboundHTTPOutcomeClassifier(resp *http.Response, err error) error {
 	if err != nil {
 		return err
 	}
@@ -113,6 +126,9 @@ func classifyHTTPOutcome(classifier func(*http.Response, error) error, resp *htt
 	}
 	if clsErr := classifier(resp, err); clsErr != nil {
 		return &classifiedCallError{telemetryErr: clsErr}
+	}
+	if err != nil {
+		return &classifiedCallError{telemetryErr: err}
 	}
 	return nil
 }
@@ -207,7 +223,7 @@ func RunExternalCall(
 	fn func(context.Context) error,
 	opts ...ExternalOption,
 ) error {
-	return execExternalCall(ctx, rec, bc, externalName, buildExternalConfig(opts), fn)
+	return execExternalCall(ctx, rec, bc, externalName, buildExternalConfig(opts, defaultOutboundHTTPOutcomeClassifier), fn)
 }
 
 type externalTransport struct {
@@ -237,7 +253,7 @@ func WrapHTTPTransport(
 		rec:      rec,
 		bc:       bc,
 		external: strings.TrimSpace(externalName),
-		cfg:      buildExternalConfig(opts),
+		cfg:      buildExternalConfig(opts, defaultOutboundHTTPOutcomeClassifier),
 		next:     next,
 	}
 }
@@ -298,7 +314,7 @@ func RunExternalWebhook(
 	if rec == nil || extName == "" {
 		return fn(ctx)
 	}
-	cfg := buildExternalConfig(opts)
+	cfg := buildExternalConfig(opts, defaultInboundHTTPOutcomeClassifier)
 	inACL := cfg.inboundACL
 	if inACL == "" {
 		inACL = extName + " Inbound ACL"
@@ -337,7 +353,7 @@ func ExternalWebhookMiddleware(
 	if rec == nil {
 		return func(next http.Handler) http.Handler { return next }
 	}
-	cfg := buildExternalConfig(opts)
+	cfg := buildExternalConfig(opts, defaultInboundHTTPOutcomeClassifier)
 	defaultExt := strings.TrimSpace(externalName)
 
 	return func(next http.Handler) http.Handler {
