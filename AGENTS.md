@@ -71,7 +71,10 @@ make check-kit
 
 Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimports` because Go 1.27 generic methods such as `spectest.Spec.When[C any]` in `spectest/` are not supported by `goimports`), `golangci-lint` against the root `.golangci.yml`, race-enabled unit tests (`-race`), integration tests (`testcontainers-go` for PostgreSQL-backed modules; in-process suite for `cqrs`), `gosec`, and `govulncheck`. For `docs/` changes, verify `make docs-build` (`(cd docs && ./node_modules/.bin/tsc -p tsconfig.worker.json)` and `npm --prefix docs run build`).
 
-**Comprehensive Test Matrix**: Every code, schema, skill, or specification change touching behavioral, parser, compiler, verifier, persistence, or guardrail logic must include a `## Test Matrix` table (`| Case | Type | Verification | Result |`) in its walkthrough and PR description. Cover happy paths, failure/rejection paths, edge/boundary cases, regression checks, and unwrapped-vs-wrapped parity or concurrency where applicable. Map each row to a concrete automated test (`<package>.<TestFunction>` or subtest) and its observed outcome rather than command summaries alone.
+**Test Matrix Gate (Completion Precondition)**: Every code, schema, skill, or specification change touching behavioral, parser, compiler, verifier, persistence, or guardrail logic must pass a Test Matrix precondition before a PR is opened or updated:
+- **Define required coverage up front**: Enumerate the required cases across happy paths, failure/rejection paths, edge/boundary cases, regression checks, and unwrapped-vs-wrapped parity or concurrency where applicable.
+- **Check the suite against the matrix as a blocking gate**: Audit the implementation and tests against every enumerated row so each case maps to a concrete automated test (`<package>.<TestFunction>` or subtest). Any uncovered or weakly asserted row is a blocking gap that must be closed with a test before proceeding.
+- **Attach verified evidence**: Include the passing `## Test Matrix` table (`| Case | Type | Verification | Result |`) in the walkthrough and PR description as evidence that every precondition row passed rather than relying on command summaries alone.
 
 ---
 
