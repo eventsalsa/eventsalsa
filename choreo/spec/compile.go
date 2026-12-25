@@ -338,7 +338,43 @@ func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesize
 	}
 
 	noDownstream := fl.Noop || (!synthesized && len(targets) == 0)
+	if !synthesized && fl.Outcome == choreo.OutcomeSucceeded && !fl.Noop && len(targets) > 0 {
+		cmd, err := c.lookupCommand(fl.Context, fl.Command.Name)
+		if err != nil {
+			return err
+		}
+		if valErr := c.validateFlowTargets(fl.Context, cmd, targets); valErr != nil {
+			return valErr
+		}
+	}
 	return c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, noDownstream, targets)
+}
+
+func (c *compiler) validateFlowTargets(bc string, cmd *CommandDecl, targets map[string]bool) error {
+	keys := make([]string, 0, len(targets))
+	for k := range targets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, targetKey := range keys {
+		single := map[string]bool{targetKey: true}
+		reachable := false
+		for _, evRef := range cmd.Emits {
+			ok, err := c.eventReachesAnyTarget(bc, evRef.Name, single)
+			if err != nil {
+				return err
+			}
+			if ok {
+				reachable = true
+				break
+			}
+		}
+		if !reachable {
+			return fmt.Errorf("choreo spec: unreachable target %s from command %s.%s", targetKey, bc, cmd.Name)
+		}
+	}
+	return nil
 }
 
 type commandInitiation struct {
@@ -532,10 +568,7 @@ func (c *compiler) selectEmittedEvents(bc string, emits []IdentRef, targets map[
 			matched = append(matched, evRef)
 		}
 	}
-	if len(matched) > 0 {
-		return matched, nil
-	}
-	return emits, nil
+	return matched, nil
 }
 
 func (c *compiler) eventReachesAnyTarget(bc, evName string, targets map[string]bool) (bool, error) {
@@ -877,12 +910,12 @@ func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(
 			matchCount++
 		}
 	}
-	if !hasGuarded || matchCount == 0 {
+	if !hasGuarded {
 		return rules, nil
 	}
-	out := make([]T, 0, len(rules)-1)
+	out := make([]T, 0, len(rules))
 	for i := range rules {
-		if guardOf(&rules[i]) == "" || matched[i] {
+		if guardOf(&rules[i]) == "" || (matchCount > 0 && matched[i]) {
 			out = append(out, rules[i])
 		}
 	}
