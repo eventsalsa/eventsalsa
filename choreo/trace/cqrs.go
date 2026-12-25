@@ -13,7 +13,6 @@ import (
 
 type commandConfig struct {
 	namer             func(any) string
-	rejectionFunc     func(error) bool
 	actorExtractor    func(context.Context) string
 	externalExtractor func(context.Context) string
 }
@@ -26,15 +25,6 @@ func WithCommandNamer(fn func(cmd any) string) CommandOption {
 	return func(cfg *commandConfig) {
 		if fn != nil {
 			cfg.namer = fn
-		}
-	}
-}
-
-// WithRejectionClassifier customizes how non-nil errors are categorized in step metadata.
-func WithRejectionClassifier(fn func(error) bool) CommandOption {
-	return func(cfg *commandConfig) {
-		if fn != nil {
-			cfg.rejectionFunc = fn
 		}
 	}
 }
@@ -63,15 +53,17 @@ func WithExternalExtractor(fn func(context.Context) string) CommandOption {
 }
 
 // CommandMiddleware returns a command.Middleware recording each command execution into rec
-// under bounded context bc. Mount it immediately inside command.ObservabilityMiddleware and
-// outside RetryMiddleware so Obs.CommandID links cleanly to appended events.
+// under bounded context bc. It must be mounted inside command.ObservabilityMiddleware and
+// outside RetryMiddleware so each obs.CommandID binds once and links cleanly to appended events.
 func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) command.Middleware {
 	return RoutedCommandMiddleware(rec, func(any) string { return bc }, opts...)
 }
 
 // RoutedCommandMiddleware returns a command.Middleware resolving each dispatched command's
 // bounded context via resolveBC before recording execution into rec. Use it when multiple
-// bounded contexts share a single *command.Bus.
+// bounded contexts share a single *command.Bus. It must be mounted inside
+// command.ObservabilityMiddleware and outside RetryMiddleware so each obs.CommandID binds once
+// and links cleanly to appended events.
 func RoutedCommandMiddleware(
 	rec *choreo.Recorder,
 	resolveBC func(cmd any) string,
@@ -81,8 +73,7 @@ func RoutedCommandMiddleware(
 		return func(next command.UntypedFunc) command.UntypedFunc { return next }
 	}
 	cfg := commandConfig{
-		namer:         defaultCommandName,
-		rejectionFunc: command.IsRejected,
+		namer: defaultCommandName,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -102,13 +93,7 @@ func RoutedCommandMiddleware(
 				if passOrigCtx {
 					nextCtx = ctx
 				}
-				execErr := next(nextCtx, cmd)
-				if execErr != nil && cfg.rejectionFunc != nil && cfg.rejectionFunc(execErr) {
-					if parentState, ok := choreo.TraceStateFromContext(resolvedCtx); ok && parentState.CurrentStepID != "" {
-						rec.MarkChildRejected(parentState.CurrentStepID)
-					}
-				}
-				return execErr
+				return next(nextCtx, cmd)
 			})
 		}
 	}
@@ -163,13 +148,18 @@ func buildCommandStep(
 	var meta map[string]any
 	if obs.CommandID != "" {
 		meta = map[string]any{"commandId": obs.CommandID}
-		rec.BindCorrelation(cmdKey(obs.CommandID), stepID)
+		key := cmdKey(obs.CommandID)
+		if _, exists := rec.LookupCorrelation(key); !exists {
+			rec.BindCorrelation(key, stepID)
+		}
 		if traceID != "" {
-			rec.BindTraceState(cmdKey(obs.CommandID), choreo.TraceState{
-				TraceID:       traceID,
-				CurrentStepID: stepID,
-				FlowKey:       flowKey,
-			})
+			if _, exists := rec.LookupTraceState(key); !exists {
+				rec.BindTraceState(key, choreo.TraceState{
+					TraceID:       traceID,
+					CurrentStepID: stepID,
+					FlowKey:       flowKey,
+				})
+			}
 		}
 	}
 
