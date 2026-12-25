@@ -224,7 +224,7 @@ context loans {
 	if err != nil || len(pDiags) > 0 {
 		t.Fatalf("LoadPath ctx-only: err=%v diags=%+v", err, pDiags)
 	}
-	snapOnly, err := spec.CompileSnapshot(wsOnly)
+	snapOnly, err := spec.CompilePreviewSnapshot(wsOnly)
 	if err != nil {
 		t.Fatalf("CompileSnapshot ctx-only: %v", err)
 	}

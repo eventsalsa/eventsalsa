@@ -706,6 +706,7 @@ func materializeNode(
 		Error:        raw.Error,
 		Actors:       NormalizeActors(raw.Actors...),
 		Externals:    NormalizeExternals(raw.Externals...),
+		Synthesized:  raw.Synthesized,
 	}
 }
 
@@ -793,7 +794,32 @@ func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow
 		Outcome:      outcome,
 		Error:        errMsg,
 		NodeCount:    nodeCount,
+		Synthesized:  anchor.Synthesized || anySynthesized(roots),
 	}
+}
+
+func anySynthesized(roots []walkedNode) bool {
+	for i := range roots {
+		if hasSynthesizedNode(&roots[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSynthesizedNode(w *walkedNode) bool {
+	if w == nil {
+		return false
+	}
+	if w.node.Synthesized {
+		return true
+	}
+	for i := range w.children {
+		if hasSynthesizedNode(&w.children[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 func chooseFlowAnchorRoot(roots []walkedNode) (anchorRoot *walkedNode, anchor *Node) {

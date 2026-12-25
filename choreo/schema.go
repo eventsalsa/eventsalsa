@@ -106,6 +106,7 @@ type RawNode struct {
 	Error        string         `json:"error,omitempty"`
 	Actors       []string       `json:"actors,omitempty"`
 	Externals    []string       `json:"externals,omitempty"`
+	Synthesized  bool           `json:"synthesized,omitempty"`
 }
 
 // Node represents a canonicalized Event Storming node inside a Snapshot.
@@ -131,6 +132,7 @@ type Node struct {
 	Error        string         `json:"error,omitempty"`
 	Actors       []string       `json:"actors,omitempty"`
 	Externals    []string       `json:"externals,omitempty"`
+	Synthesized  bool           `json:"synthesized,omitempty"`
 }
 
 // Edge represents a directed causal transition from ParentID (From) to Node.ID (To).
@@ -153,6 +155,7 @@ type Flow struct {
 	Outcome      Outcome  `json:"outcome"`
 	Error        string   `json:"error,omitempty"`
 	NodeCount    int      `json:"nodeCount"`
+	Synthesized  bool     `json:"synthesized,omitempty"`
 }
 
 // EffectiveActors returns the sorted, deduplicated list of actors attached to n (combining

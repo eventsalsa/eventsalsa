@@ -66,6 +66,7 @@ type DiffFlow struct { //nolint:revive // exported DiffFlow name is clearer acro
 	Removed      int             `json:"removed"`
 	Changed      int             `json:"changed"`
 	Unchanged    int             `json:"unchanged"`
+	Synthesized  bool            `json:"synthesized,omitempty"`
 }
 
 // Summary aggregates snapshot-wide diff totals.
@@ -740,6 +741,7 @@ func buildDiffFlowEntry(
 		Removed:      counts[1],
 		Changed:      counts[2],
 		Unchanged:    counts[3],
+		Synthesized:  active.Synthesized,
 	}
 }
 

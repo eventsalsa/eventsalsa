@@ -262,6 +262,9 @@ scenario "order-and-collect" {
     reaches ordering.OrderPlaced, payments.PaymentCaptured
     publishes ordering.integration.order_placed.v1
   }
+  flow payments.CollectPayment by Operator -> succeeded {
+    reaches payments.PaymentCaptured
+  }
 }
 `
 	ws := parseDualCommandWorkspace(t, src)

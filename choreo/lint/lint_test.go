@@ -228,8 +228,17 @@ context ordering {
   }
 }
 scenario "s1" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+  flow ordering.CancelOrder by Customer -> succeeded {
+    reaches ordering.OrderCanceled
+  }
   flow ordering.CancelOrder by SupportAgent -> succeeded {
     reaches ordering.OrderCanceled
+  }
+  flow payments.AuthorizePayment by Customer -> succeeded {
+    reaches payments.PaymentAuthorized
   }
 }
 `,
@@ -1512,6 +1521,158 @@ func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
 			if strings.Join(cycleLines, "\n") != strings.Join(baseline, "\n") {
 				t.Fatalf("iteration %d: non-deterministic CHOREO007 diagnostics:\ngot:  %v\nwant: %v", i, cycleLines, baseline)
 			}
+		}
+	})
+}
+
+func TestAnalyze_CHOREO106_ScenarioCoverage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("silent_when_no_scenarios", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"ctx.choreo": `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		if hasCode(diags, "CHOREO106") {
+			t.Fatalf("expected no CHOREO106 when no scenarios exist, got %+v", diags)
+		}
+	})
+
+	t.Run("warns_on_uncovered_actor_and_external_triggers", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"ctx.choreo": `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches CancelOrder }
+  actor SupportAgent { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "partial" {
+  flow orders.CancelOrder by Customer -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var msgs []string
+		for i := range diags {
+			if diags[i].Code == "CHOREO106" {
+				if diags[i].Severity != spec.SeverityWarning {
+					t.Fatalf("expected CHOREO106 severity warning, got %s", diags[i].Severity)
+				}
+				msgs = append(msgs, diags[i].Message)
+			}
+		}
+		if len(msgs) != 2 {
+			t.Fatalf("expected 2 CHOREO106 warnings, got %d: %+v", len(msgs), diags)
+		}
+		joined := strings.Join(msgs, "\n")
+		if !strings.Contains(joined, `actor "SupportAgent"`) || !strings.Contains(joined, `external "Stripe"`) {
+			t.Fatalf("expected warnings for SupportAgent and Stripe, got:\n%s", joined)
+		}
+	})
+
+	t.Run("same_name_actor_and_external_remain_distinct", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"ctx.choreo": `
+context orders {
+  event OrderCanceled v1
+  command CancelOrder { emits OrderCanceled }
+  actor Stripe { dispatches CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "actor-only" {
+  flow orders.CancelOrder by Stripe -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var warnings []spec.Diagnostic
+		for i := range diags {
+			if diags[i].Code == "CHOREO106" {
+				warnings = append(warnings, diags[i])
+			}
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0].Message, `external "Stripe"`) {
+			t.Fatalf("expected single CHOREO106 warning for external Stripe, got %+v", warnings)
+		}
+	})
+
+	t.Run("bare_initiator_and_explicit_coverage_silence_warning", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"ctx.choreo": `
+context orders {
+  event OrderPlaced v1
+  event OrderCanceled v1
+  command PlaceOrder { emits OrderPlaced }
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches PlaceOrder, CancelOrder }
+  external Stripe { dispatches CancelOrder via "Stripe Cancel ACL" }
+}
+scenario "covered" {
+  flow orders.PlaceOrder by Customer -> succeeded {
+    reaches orders.OrderPlaced
+  }
+  flow orders.CancelOrder -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		if len(diags) != 0 {
+			t.Fatalf("expected zero diagnostics when all triggers are covered, got %+v", diags)
+		}
+	})
+
+	t.Run("deduplicates_repeated_actor_declarations", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"a.choreo": `
+context orders {
+  event OrderPlaced v1
+  event OrderCanceled v1
+  command PlaceOrder { emits OrderPlaced }
+  command CancelOrder { emits OrderCanceled }
+  actor Customer { dispatches PlaceOrder }
+  actor SupportAgent { dispatches CancelOrder }
+}
+scenario "s1" {
+  flow orders.CancelOrder by SupportAgent -> succeeded {
+    reaches orders.OrderCanceled
+  }
+}
+`,
+			"b.choreo": `
+context orders {
+  actor Customer { dispatches PlaceOrder }
+}
+`,
+		})
+		diags := lint.Analyze(ws, lint.Config{})
+		var count int
+		for i := range diags {
+			if diags[i].Code == "CHOREO106" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected exactly 1 deduplicated CHOREO106 warning, got %d: %+v", count, diags)
 		}
 	})
 }
