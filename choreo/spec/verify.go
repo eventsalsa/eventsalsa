@@ -43,23 +43,31 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 	if err != nil {
 		return nil, err
 	}
-	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
-	for i := range live.Nodes {
-		n := &live.Nodes[i]
-		liveByID[n.ID] = n
+
+	var mismatches []Mismatch
+	if strings.TrimSpace(live.Version) != choreo.SnapshotVersion {
+		mismatches = append(mismatches, Mismatch{
+			Kind:    "version-mismatch",
+			Element: "snapshot",
+			Detail:  fmt.Sprintf("snapshot version %q does not match expected %q", live.Version, choreo.SnapshotVersion),
+		})
 	}
+
+	liveByID, idMismatches := indexLiveNodes(live.Nodes)
+	mismatches = append(mismatches, idMismatches...)
 	hasIncoming, validEdges, integrityMismatches := validateSnapshotIntegrity(live, liveByID)
+	mismatches = append(mismatches, integrityMismatches...)
 
 	seenNodes := make(map[string]bool)
 	seenContracts := make(map[string]bool)
-	mismatches := integrityMismatches
-	mismatches = append(mismatches, verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts)...)
+	seenCmdActors := make(map[string]map[string]bool)
+	mismatches = append(mismatches, verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts, seenCmdActors)...)
 
 	seenEdges, seenRuleEdges, edgeMismatches := verifyLiveEdges(live, validEdges, model, liveByID, hasIncoming)
 	mismatches = append(mismatches, edgeMismatches...)
 
 	if !cfg.AllowUnexercised {
-		mismatches = append(mismatches, checkMissingDeclared(model, seenNodes, seenContracts, seenEdges, seenRuleEdges)...)
+		mismatches = append(mismatches, checkMissingDeclared(model, seenNodes, seenContracts, seenEdges, seenRuleEdges, seenCmdActors)...)
 	}
 
 	mismatches = append(mismatches, checkScenarios(ws, live)...)
@@ -69,6 +77,34 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 		OK:         len(mismatches) == 0,
 		Mismatches: mismatches,
 	}, nil
+}
+
+func indexLiveNodes(nodes []choreo.Node) (map[string]*choreo.Node, []Mismatch) {
+	liveByID := make(map[string]*choreo.Node, len(nodes))
+	var mismatches []Mismatch
+	for i := range nodes {
+		n := &nodes[i]
+		if strings.TrimSpace(n.ID) == "" {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "invalid-node-id",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  "live node has an empty ID",
+			})
+			continue
+		}
+		if _, exists := liveByID[n.ID]; exists {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "duplicate-node-id",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  fmt.Sprintf("duplicate live node ID %q in snapshot", n.ID),
+			})
+			continue
+		}
+		liveByID[n.ID] = n
+	}
+	return liveByID, mismatches
 }
 
 type edgePair struct {
@@ -180,6 +216,7 @@ func verifyLiveNodes(
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
 	hasIncoming, seenNodes, seenContracts map[string]bool,
+	seenCmdActors map[string]map[string]bool,
 ) []Mismatch {
 	var mismatches []Mismatch
 	for i := range live.Nodes {
@@ -207,10 +244,8 @@ func verifyLiveNodes(
 				Detail:  detail,
 			})
 		}
-		if n.Kind == choreo.KindCommand && isEntryCommand(n, liveByID, hasIncoming) {
-			if mm := checkCommandInitiators(model.cmdActors[key], model.cmdExternals[key], n, liveByID); mm != nil {
-				mismatches = append(mismatches, *mm)
-			}
+		if n.Kind == choreo.KindCommand {
+			mismatches = append(mismatches, verifyCommandNodeInitiators(model, key, n, liveByID, hasIncoming, seenCmdActors)...)
 		}
 		if n.Kind == choreo.KindBoundary && boundaryTarget(n) != "" {
 			seenContracts[boundaryKey(n.BC, n.BoundaryRole, n.Contract, n.External)] = true
@@ -225,6 +260,46 @@ func verifyLiveNodes(
 				mismatches = append(mismatches, *mm)
 			}
 		}
+	}
+	return mismatches
+}
+
+func verifyCommandNodeInitiators(
+	model *verifyModel,
+	key string,
+	n *choreo.Node,
+	liveByID map[string]*choreo.Node,
+	hasIncoming map[string]bool,
+	seenCmdActors map[string]map[string]bool,
+) []Mismatch {
+	if isEntryCommand(n, liveByID, hasIncoming) {
+		for _, actor := range n.EffectiveActors() {
+			if seenCmdActors[key] == nil {
+				seenCmdActors[key] = make(map[string]bool)
+			}
+			seenCmdActors[key][actor] = true
+		}
+		if mm := checkCommandInitiators(model.cmdActors[key], model.cmdExternals[key], n, liveByID); mm != nil {
+			return []Mismatch{*mm}
+		}
+		return nil
+	}
+	var mismatches []Mismatch
+	if actors := n.EffectiveActors(); len(actors) > 0 {
+		mismatches = append(mismatches, Mismatch{
+			Kind:    "actor-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail:  fmt.Sprintf("downstream command %s.%s must not carry initiating actors (%s)", n.BC, n.Name, strings.Join(actors, ", ")),
+		})
+	}
+	if externals := n.EffectiveExternals(); len(externals) > 0 {
+		mismatches = append(mismatches, Mismatch{
+			Kind:    "external-mismatch",
+			BC:      n.BC,
+			Element: formatNodeElement(n),
+			Detail:  fmt.Sprintf("downstream command %s.%s must not carry initiating external systems (%s)", n.BC, n.Name, strings.Join(externals, ", ")),
+		})
 	}
 	return mismatches
 }
@@ -369,6 +444,7 @@ type verifyModel struct {
 	allowedEdges      map[string]bool
 	policyRuleEdges   map[policyRuleEdge]bool
 	expectedKeys      []expectedNode
+	expectedActors    []expectedActor
 	expectedCons      []expectedContract
 	expectedEdge      []string
 	expectedRuleEdges []policyRuleEdge
@@ -378,6 +454,13 @@ type expectedNode struct {
 	key     string
 	bc      string
 	element string
+}
+
+type expectedActor struct {
+	cmdKey  string
+	bc      string
+	cmdName string
+	actor   string
 }
 
 type expectedContract struct {
@@ -435,6 +518,14 @@ func addContextExpectations(m *verifyModel, idx *specIndex, bc string, mc *Merge
 		idxKey := bc + "." + cmd.Name
 		if actors := idx.cmdActors[idxKey]; len(actors) > 0 {
 			m.cmdActors[k] = actors
+			for _, actor := range actors {
+				m.expectedActors = append(m.expectedActors, expectedActor{
+					cmdKey:  k,
+					bc:      bc,
+					cmdName: cmd.Name,
+					actor:   actor,
+				})
+			}
 		}
 		if exts := idx.cmdExternals[idxKey]; len(exts) > 0 {
 			names := make([]string, len(exts))
@@ -910,6 +1001,7 @@ func checkMissingDeclared(
 	model *verifyModel,
 	seenNodes, seenContracts, seenEdges map[string]bool,
 	seenRuleEdges map[policyRuleEdge]bool,
+	seenCmdActors map[string]map[string]bool,
 ) []Mismatch {
 	var out []Mismatch
 	for _, item := range model.expectedKeys {
@@ -919,6 +1011,16 @@ func checkMissingDeclared(
 				BC:      item.bc,
 				Element: item.element,
 				Detail:  "declared element was not observed in live trace snapshot",
+			})
+		}
+	}
+	for _, ea := range model.expectedActors {
+		if !seenCmdActors[ea.cmdKey][ea.actor] {
+			out = append(out, Mismatch{
+				Kind:    "missing-actor",
+				BC:      ea.bc,
+				Element: fmt.Sprintf("actor %s -> %s", ea.actor, ea.cmdName),
+				Detail:  fmt.Sprintf("declared actor dispatch %s -> %s.%s was not observed in live trace snapshot", ea.actor, ea.bc, ea.cmdName),
 			})
 		}
 	}
@@ -956,11 +1058,48 @@ func checkMissingDeclared(
 
 func checkScenarios(ws *Workspace, live *choreo.Snapshot) []Mismatch {
 	var out []Mismatch
+	if len(ws.Scenarios) == 0 {
+		out = append(out, Mismatch{
+			Kind:    "missing-scenario",
+			Element: "workspace",
+			Detail:  "specification declares no scenarios to verify",
+		})
+	}
+
+	declaredScenarios := make(map[string]bool, len(ws.Scenarios))
+	for _, sc := range ws.Scenarios {
+		declaredScenarios[sc.FlowKey] = true
+	}
+	for i := range live.Flows {
+		lf := &live.Flows[i]
+		if strings.TrimSpace(lf.FlowKey) == "" {
+			out = append(out, Mismatch{
+				Kind:    "undeclared-flow",
+				BC:      lf.BC,
+				Element: fmt.Sprintf("trace %q %s.%s", lf.TraceID, lf.BC, lf.Name),
+				Detail:  "live flow has an empty flowKey",
+			})
+			continue
+		}
+		if !declaredScenarios[lf.FlowKey] {
+			out = append(out, Mismatch{
+				Kind:    "undeclared-flow",
+				BC:      lf.BC,
+				Element: fmt.Sprintf("flow %q %s.%s", lf.FlowKey, lf.BC, lf.Name),
+				Detail:  fmt.Sprintf("live flow key %q is not declared in specification scenarios", lf.FlowKey),
+			})
+		}
+	}
+
 	nodesByTrace := make(map[string][]*choreo.Node)
 	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
-		liveByID[n.ID] = n
+		if strings.TrimSpace(n.ID) != "" {
+			if _, exists := liveByID[n.ID]; !exists {
+				liveByID[n.ID] = n
+			}
+		}
 		nodesByTrace[n.TraceID] = append(nodesByTrace[n.TraceID], n)
 	}
 

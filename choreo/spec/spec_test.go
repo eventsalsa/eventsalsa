@@ -348,6 +348,12 @@ scenario "agent-cancel" {
     reaches ordering.OrderCanceled
   }
 }
+
+scenario "customer-cancel" {
+  flow ordering.CancelOrder by Customer -> succeeded {
+    reaches ordering.OrderCanceled
+  }
+}
 `
 
 	first, err := spec.FormatSource("actors.choreo", []byte(src))
@@ -566,6 +572,12 @@ context ordering {
     dispatches PlaceOrder
   }
 }
+
+scenario "place-order" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    reaches ordering.OrderPlaced
+  }
+}
 `
 
 	first, err := spec.FormatSource("fields.choreo", []byte(src))
@@ -662,7 +674,7 @@ context ordering {
 	}
 
 	ws := spec.MergeFiles("", f)
-	snap, compErr := spec.CompilePreviewSnapshot(ws)
+	snap, compErr := spec.CompileSnapshot(ws)
 	if compErr != nil {
 		t.Fatalf("CompileSnapshot: %v", compErr)
 	}
