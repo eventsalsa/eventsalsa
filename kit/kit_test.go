@@ -1087,7 +1087,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 	choreoSkill := docs["eventsalsa-choreo"]
 	for _, want := range []string{
 		`on <Event> when "<condition>"`,
-		`on contract <ID> [via "<ACL>"] when "<condition>"`,
+		`on contract <ID> via "<ACL>" when "<condition>"`,
 		"declarative, human-readable guard labels",
 		"unconditional fan-out",
 		"atomic under that rule's guard",
@@ -1802,5 +1802,134 @@ func assertFileContent(t *testing.T, path, want string) {
 	}
 	if string(got) != want {
 		t.Fatalf("%s content = %q, want %q", path, string(got), want)
+	}
+}
+
+func TestExternalSystemsGuardrails(t *testing.T) {
+	t.Parallel()
+
+	rules, err := kit.RulesContent()
+	if err != nil {
+		t.Fatalf("RulesContent: %v", err)
+	}
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	addons, err := kit.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+
+	docs := make(map[string]string, 1+len(skills)+len(addons))
+	docs["rules"] = rules
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+	for _, a := range addons {
+		docs[string(a.ID)] = a.Content
+	}
+
+	for _, removed := range []string{
+		"ExternalWebhookMiddleware",
+		"RunExternalWebhook",
+		"WithWebhookMatcher",
+		"WithWebhookResolver",
+		"WithExternalExtractor",
+		"WithHTTPOutcomeClassifier",
+		"WrapHTTPClient",
+		"WrapHTTPTransport",
+	} {
+		for docName, body := range docs {
+			if strings.Contains(body, removed) {
+				t.Errorf("%s must not reference removed helper %q", docName, removed)
+			}
+		}
+	}
+
+	tactical := docs["eventsalsa-tactical"]
+	for _, want := range []string{
+		"**Actor:**",
+		"**Peer Bounded Context",
+		"**External System & ACLs:**",
+		"**Outbound ACL**",
+		"**Inbound ACL**",
+		"Production code (`<ctx>/infra/gateways/`",
+		"never own external infrastructure or ACL logic",
+	} {
+		if !strings.Contains(tactical, want) {
+			t.Errorf("eventsalsa-tactical must document %q", want)
+		}
+	}
+
+	choreo := docs["eventsalsa-choreo"]
+	if !strings.Contains(choreo, `via "<ACL Name>"`) {
+		t.Error(`eventsalsa-choreo must require explicit via "<ACL Name>"`)
+	}
+	if strings.Contains(choreo, "[via") {
+		t.Error("eventsalsa-choreo must not mark via as optional ([via)")
+	}
+
+	choreoTrace := docs["eventsalsa-choreo-trace"]
+	for _, want := range []string{
+		"trace.RunExternalCall",
+		"trace.RunInboundExternal",
+		"BoundaryInboundACL",
+		`Step.External = "<External>"`,
+		"Never implement those responsibilities inside `*_test.go`",
+		"never emit synthesized `RunExternalCall` or `RunInboundExternal` spans without running the real production adapter",
+	} {
+		if !strings.Contains(choreoTrace, want) {
+			t.Errorf("eventsalsa-choreo-trace must document %q", want)
+		}
+	}
+
+	oracle := docs["eventsalsa-oracle"]
+	for _, want := range []string{
+		"production ownership of external boundaries (blocking):",
+		"production code owns all external gateways",
+		"hosting external infrastructure or ACL logic",
+		"synthesized `RunExternalCall` / `RunInboundExternal` spans without running the real production adapter",
+	} {
+		if !strings.Contains(oracle, want) {
+			t.Errorf("eventsalsa-oracle must document %q", want)
+		}
+	}
+
+	fx := docs[string(kit.AddonFx)]
+	for _, want := range []string{
+		"outbound gateway port interfaces",
+		"ingress adapter seams",
+		"trace.RunExternalCall",
+		"trace.RunInboundExternal",
+	} {
+		if !strings.Contains(fx, want) {
+			t.Errorf("eventsalsa-fx must document %q", want)
+		}
+	}
+	for _, stale := range []string{"outbound `*http.Client` transports", "webhook `http.Handler`s"} {
+		if strings.Contains(fx, stale) {
+			t.Errorf("eventsalsa-fx must not reference %q", stale)
+		}
+	}
+
+	storming := docs[string(kit.AddonStorming)]
+	for _, want := range []string{
+		"RecordPaymentNotification",
+		"PaymentGateway Inbound ACL",
+		"PaymentGateway Outbound ACL",
+	} {
+		if !strings.Contains(storming, want) {
+			t.Errorf("storming add-on must document %q", want)
+		}
+	}
+	for _, stale := range []string{
+		"HandleGatewayWebhook",
+		"PaymentGateway Webhook ACL",
+		"PaymentGateway Charge ACL",
+	} {
+		if strings.Contains(storming, stale) {
+			t.Errorf("storming add-on must not reference %q", stale)
+		}
 	}
 }
