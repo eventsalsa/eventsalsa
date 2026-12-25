@@ -88,7 +88,10 @@ func defaultCompileConfig(opts []CompileOption) compileConfig {
 func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 	cfg := defaultCompileConfig(opts)
 
-	normalized := normalizeRawNodes(raw)
+	normalized, err := normalizeRawNodes(raw)
+	if err != nil {
+		return nil, err
+	}
 	if len(normalized) == 0 {
 		ts := cfg.canonicalTimestamp
 		return &Snapshot{
@@ -150,16 +153,38 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 	}, nil
 }
 
-func normalizeRawNodes(raw []RawNode) []*RawNode {
+func normalizeRawNodes(raw []RawNode) ([]*RawNode, error) {
+	reservedIDs := make(map[string]struct{}, len(raw))
+	for i := range raw {
+		if id := raw[i].ID; strings.TrimSpace(id) != "" {
+			reservedIDs[id] = struct{}{}
+		}
+	}
+
+	nextAnon := 1
+	mintAnonID := func() string {
+		for {
+			candidate := fmt.Sprintf("anon-%d", nextAnon)
+			nextAnon++
+			if _, exists := reservedIDs[candidate]; !exists {
+				reservedIDs[candidate] = struct{}{}
+				return candidate
+			}
+		}
+	}
+
 	byID := make(map[string]*RawNode, len(raw))
 	order := make([]string, 0, len(raw))
 
 	for i := range raw {
 		cp := cloneRawNode(&raw[i])
 		if strings.TrimSpace(cp.ID) == "" {
-			cp.ID = fmt.Sprintf("anon-%d", i+1)
+			cp.ID = mintAnonID()
 		}
 		if existing, ok := byID[cp.ID]; ok {
+			if err := validateDuplicateRawNodeUpdate(existing, &cp); err != nil {
+				return nil, err
+			}
 			*existing = cp
 			continue
 		}
@@ -171,7 +196,28 @@ func normalizeRawNodes(raw []RawNode) []*RawNode {
 	for _, id := range order {
 		out = append(out, byID[id])
 	}
-	return out
+	return out, nil
+}
+
+func validateDuplicateRawNodeUpdate(existing, next *RawNode) error {
+	if existing.BC != next.BC ||
+		existing.Kind != next.Kind ||
+		existing.Name != next.Name ||
+		existing.TraceID != next.TraceID {
+		return fmt.Errorf(
+			"choreo: conflicting duplicate node ID %q identity: existing (%s/%s/%s trace=%s) vs new (%s/%s/%s trace=%s)",
+			next.ID,
+			existing.BC, existing.Kind, existing.Name, existing.TraceID,
+			next.BC, next.Kind, next.Name, next.TraceID,
+		)
+	}
+	if existing.Outcome != "" || strings.TrimSpace(existing.Error) != "" {
+		return fmt.Errorf(
+			"choreo: conflicting duplicate node ID %q: cannot overwrite settled node (outcome=%q error=%q) with (outcome=%q error=%q)",
+			next.ID, existing.Outcome, existing.Error, next.Outcome, next.Error,
+		)
+	}
+	return nil
 }
 
 func resolveParentID(n *RawNode, byID map[string]*RawNode) string {
