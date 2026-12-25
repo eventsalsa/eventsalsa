@@ -46,3 +46,7 @@
 (scenario_declaration
   "scenario" @context
   name: (string) @name) @item
+
+(step_declaration
+  "step" @context
+  command: (qualified_identifier) @name) @item

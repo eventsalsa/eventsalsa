@@ -12,6 +12,7 @@
   (policy_contract_rule)
   (fields_block)
   (scenario_declaration)
+  (step_declaration)
 ] @indent
 
 "}" @outdent
