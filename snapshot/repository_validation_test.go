@@ -188,86 +188,29 @@ func TestRepository_Load_ValidatesMetadataBeforeRestore(t *testing.T) {
 		}
 	})
 
-	t.Run("schema version greater than repository schema version skips before restorePayload", func(t *testing.T) {
-		restoreCalls := 0
-		var rejectedReason string
-
-		cfg := defaultTestConfig()
-		cfg.SchemaVersion = 2
-		cfg.FailOnCorruptSnapshot = true
-		cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
-		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, _ error) {
-			rejectedReason = reason
-		}
-
-		snapStore := &mockSnapshotStore{
-			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
-				return snapshot.Snapshot{
-					StreamType:    streamType,
-					StreamID:      streamID,
-					StreamVersion: 5,
-					SchemaVersion: 3,
-					Payload:       []byte(`{"id":"u-1","name":"Future"}`),
-				}, nil
-			},
-		}
-		reader := fullReplayReader(t, store.PersistedEvent{
-			StreamVersion: 1,
-			Payload:       mustMarshalEvent(t, userEvent{Name: "Replayed"}),
-		})
-
-		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
-		if err != nil {
-			t.Fatalf("NewRepository: %v", err)
-		}
-
-		res, err := repo.Load(ctx, nil, "u-1")
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if restoreCalls != 0 {
-			t.Errorf("expected 0 restore calls, got %d", restoreCalls)
-		}
-		if res.SnapshotHit || res.State.Name != "Replayed" {
-			t.Errorf("unexpected result: hit=%v name=%q", res.SnapshotHit, res.State.Name)
-		}
-		if rejectedReason != "snapshot schema version is newer than configured repository schema version" {
-			t.Errorf("unexpected rejected reason: %q", rejectedReason)
-		}
-	})
-
-	t.Run("schema version zero or negative skips before restorePayload", func(t *testing.T) {
-		for _, tc := range []struct {
-			name      string
-			schemaVer int
-			wantSub   string
-		}{
-			{name: "zero", schemaVer: 0, wantSub: "invalid snapshot schema version 0"},
-			{name: "negative", schemaVer: -2, wantSub: "invalid snapshot schema version -2"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
+	t.Run("empty zero snapshot skips resolveSnapshot and replays cleanly", func(t *testing.T) {
+		for _, failOnCorrupt := range []bool{false, true} {
+			name := "failOnCorrupt=false"
+			if failOnCorrupt {
+				name = "failOnCorrupt=true"
+			}
+			t.Run(name, func(t *testing.T) {
 				restoreCalls := 0
 				logger := &mockLogger{}
-				var rejectedReason string
+				rejectedCalls := 0
 
 				cfg := defaultTestConfig()
 				cfg.SchemaVersion = 2
 				cfg.Logger = logger
-				cfg.FailOnCorruptSnapshot = true
+				cfg.FailOnCorruptSnapshot = failOnCorrupt
 				cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
-				cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, _ error) {
-					rejectedReason = reason
+				cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) {
+					rejectedCalls++
 				}
 
 				snapStore := &mockSnapshotStore{
-					getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
-						return snapshot.Snapshot{
-							StreamType:    streamType,
-							StreamID:      streamID,
-							StreamVersion: 5,
-							SchemaVersion: tc.schemaVer,
-							Payload:       []byte(`{"id":"u-1","name":"InvalidSchema"}`),
-						}, nil
+					getFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _ int) (snapshot.Snapshot, error) {
+						return snapshot.Snapshot{}, nil
 					},
 				}
 				reader := fullReplayReader(t, store.PersistedEvent{
@@ -287,14 +230,227 @@ func TestRepository_Load_ValidatesMetadataBeforeRestore(t *testing.T) {
 				if restoreCalls != 0 {
 					t.Errorf("expected 0 restore calls, got %d", restoreCalls)
 				}
-				if res.SnapshotHit || res.State.Name != "Replayed" {
-					t.Errorf("unexpected result: hit=%v name=%q", res.SnapshotHit, res.State.Name)
+				if rejectedCalls != 0 {
+					t.Errorf("expected 0 OnSnapshotRejected calls, got %d", rejectedCalls)
+				}
+				if logger.errorCalls != 0 || logger.debugCalls != 0 {
+					t.Errorf("expected no logs on empty cache miss, got error=%d debug=%d",
+						logger.errorCalls, logger.debugCalls)
+				}
+				if res.SnapshotHit || res.StreamVersion != 1 || res.State.Name != "Replayed" {
+					t.Errorf("unexpected result: hit=%v version=%d name=%q",
+						res.SnapshotHit, res.StreamVersion, res.State.Name)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid snapshot metadata logs and replays in resilient mode and fails in strict mode", func(t *testing.T) {
+		snapPayload, err := json.Marshal(&userState{ID: "u-1", Name: "OverflowSnap", Email: "snap@example.com"})
+		if err != nil {
+			t.Fatalf("marshal snapshot payload: %v", err)
+		}
+
+		cases := []struct {
+			name       string
+			snap       snapshot.Snapshot
+			wantReason string
+		}{
+			{
+				name: "zero stream version with non-empty payload",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: 0,
+					SchemaVersion: 0,
+					Payload:       []byte(`{"id":"u-1","name":"ZeroVersion"}`),
+				},
+				wantReason: "invalid snapshot stream version 0",
+			},
+			{
+				name: "zero stream version with non-zero schema version",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: 0,
+					SchemaVersion: 1,
+					Payload:       nil,
+				},
+				wantReason: "invalid snapshot stream version 0",
+			},
+			{
+				name: "negative stream version",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: -1,
+					SchemaVersion: 1,
+					Payload:       []byte(`{"id":"u-1","name":"Negative"}`),
+				},
+				wantReason: "invalid snapshot stream version -1",
+			},
+			{
+				name: "stream version MaxInt64",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: math.MaxInt64,
+					SchemaVersion: 1,
+					Payload:       snapPayload,
+				},
+				wantReason: "snapshot stream version 9223372036854775807 exceeds maximum supported version",
+			},
+			{
+				name: "schema version zero",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: 5,
+					SchemaVersion: 0,
+					Payload:       []byte(`{"id":"u-1","name":"InvalidSchema"}`),
+				},
+				wantReason: "invalid snapshot schema version 0",
+			},
+			{
+				name: "schema version negative",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: 5,
+					SchemaVersion: -2,
+					Payload:       []byte(`{"id":"u-1","name":"InvalidSchema"}`),
+				},
+				wantReason: "invalid snapshot schema version -2",
+			},
+			{
+				name: "schema version greater than repository schema version",
+				snap: snapshot.Snapshot{
+					StreamType:    "User",
+					StreamID:      "u-1",
+					StreamVersion: 5,
+					SchemaVersion: 3,
+					Payload:       []byte(`{"id":"u-1","name":"Future"}`),
+				},
+				wantReason: "snapshot schema version is newer than configured repository schema version",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name+"/failOnCorrupt=false", func(t *testing.T) {
+				restoreCalls := 0
+				logger := &mockLogger{}
+				var rejectedReason string
+				var rejectedErr error
+
+				cfg := defaultTestConfig()
+				cfg.SchemaVersion = 2
+				cfg.Logger = logger
+				cfg.FailOnCorruptSnapshot = false
+				cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
+				cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, err error) {
+					rejectedReason = reason
+					rejectedErr = err
+				}
+
+				snapStore := &mockSnapshotStore{
+					getFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _ int) (snapshot.Snapshot, error) {
+						return tc.snap, nil
+					},
+				}
+				reader := fullReplayReader(t,
+					store.PersistedEvent{StreamVersion: 1, Payload: mustMarshalEvent(t, userEvent{Name: "Alice"})},
+					store.PersistedEvent{StreamVersion: 2, Payload: mustMarshalEvent(t, userEvent{Email: "alice@example.com"})},
+				)
+
+				repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+				if err != nil {
+					t.Fatalf("NewRepository: %v", err)
+				}
+
+				res, err := repo.Load(ctx, nil, "u-1")
+				if err != nil {
+					t.Fatalf("expected resilient fallback, got: %v", err)
+				}
+				if restoreCalls != 0 {
+					t.Errorf("expected 0 restore calls, got %d", restoreCalls)
+				}
+				if res.SnapshotHit || res.SnapshotVersion != 0 {
+					t.Errorf("expected snapshot miss, got hit=%v snapshotVersion=%d", res.SnapshotHit, res.SnapshotVersion)
+				}
+				if res.StreamVersion != 2 || res.EventsReplayed != 2 {
+					t.Errorf("expected StreamVersion=2 EventsReplayed=2, got version=%d replayed=%d",
+						res.StreamVersion, res.EventsReplayed)
+				}
+				if res.State.Name != "Alice" || res.State.Email != "alice@example.com" {
+					t.Errorf("unexpected replayed state: %+v", res.State)
 				}
 				if logger.errorCalls == 0 {
-					t.Error("expected error log for invalid schema version")
+					t.Error("expected error log for invalid snapshot metadata")
 				}
-				if !strings.Contains(rejectedReason, tc.wantSub) {
-					t.Errorf("expected rejected reason containing %q, got %q", tc.wantSub, rejectedReason)
+				if rejectedReason != tc.wantReason {
+					t.Errorf("rejected reason = %q, want %q", rejectedReason, tc.wantReason)
+				}
+				if rejectedErr != nil {
+					t.Errorf("expected nil rejectedErr, got: %v", rejectedErr)
+				}
+			})
+
+			t.Run(tc.name+"/failOnCorrupt=true", func(t *testing.T) {
+				restoreCalls := 0
+				readCalls := 0
+				logger := &mockLogger{}
+				rejectedCalls := 0
+
+				cfg := defaultTestConfig()
+				cfg.SchemaVersion = 2
+				cfg.Logger = logger
+				cfg.FailOnCorruptSnapshot = true
+				cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
+				cfg.OnSnapshotRejected = func(_ context.Context, _, _ string, _ error) {
+					rejectedCalls++
+				}
+
+				snapStore := &mockSnapshotStore{
+					getFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _ int) (snapshot.Snapshot, error) {
+						return tc.snap, nil
+					},
+				}
+				reader := &mockStreamReader{
+					readStreamFunc: func(_ context.Context, _ pgx.Tx, _, _ string, _, _ *int64) (store.Stream, error) {
+						readCalls++
+						return store.Stream{}, nil
+					},
+				}
+
+				repo, err := snapshot.NewRepository(reader, snapStore, cfg)
+				if err != nil {
+					t.Fatalf("NewRepository: %v", err)
+				}
+
+				_, err = repo.Load(ctx, nil, "u-1")
+				if err == nil {
+					t.Fatal("expected ErrCorruptSnapshot error, got nil")
+				}
+				if !errors.Is(err, snapshot.ErrCorruptSnapshot) {
+					t.Errorf("expected error wrapping ErrCorruptSnapshot, got: %v", err)
+				}
+				if !strings.Contains(err.Error(), tc.wantReason) {
+					t.Errorf("expected error containing %q, got: %v", tc.wantReason, err)
+				}
+				if strings.Contains(err.Error(), "%!w") {
+					t.Errorf("unexpected malformed format verb in error: %v", err)
+				}
+				if restoreCalls != 0 {
+					t.Errorf("expected 0 restore calls, got %d", restoreCalls)
+				}
+				if readCalls != 0 {
+					t.Errorf("expected 0 ReadStream calls, got %d", readCalls)
+				}
+				if logger.errorCalls != 0 {
+					t.Errorf("expected 0 error logs in strict mode, got %d", logger.errorCalls)
+				}
+				if rejectedCalls != 0 {
+					t.Errorf("expected 0 OnSnapshotRejected calls in strict mode, got %d", rejectedCalls)
 				}
 			})
 		}
@@ -332,121 +488,6 @@ func TestRepository_Load_ValidatesMetadataBeforeRestore(t *testing.T) {
 		}
 		if restoreCalls != 0 {
 			t.Errorf("expected 0 restore calls, got %d", restoreCalls)
-		}
-	})
-
-	t.Run("stream version MaxInt64 skips before restorePayload and avoids overflow", func(t *testing.T) {
-		restoreCalls := 0
-		logger := &mockLogger{}
-		var rejectedReason string
-
-		cfg := defaultTestConfig()
-		cfg.Logger = logger
-		cfg.FailOnCorruptSnapshot = true
-		cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
-		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, _ error) {
-			rejectedReason = reason
-		}
-
-		snapPayload, err := json.Marshal(&userState{ID: "u-1", Name: "OverflowSnap", Email: "snap@example.com"})
-		if err != nil {
-			t.Fatalf("marshal snapshot payload: %v", err)
-		}
-		snapStore := &mockSnapshotStore{
-			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
-				return snapshot.Snapshot{
-					StreamType:    streamType,
-					StreamID:      streamID,
-					StreamVersion: math.MaxInt64,
-					SchemaVersion: 1,
-					Payload:       snapPayload,
-				}, nil
-			},
-		}
-		reader := fullReplayReader(t,
-			store.PersistedEvent{StreamVersion: 1, Payload: mustMarshalEvent(t, userEvent{Name: "Alice"})},
-			store.PersistedEvent{StreamVersion: 2, Payload: mustMarshalEvent(t, userEvent{Email: "alice@example.com"})},
-		)
-
-		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
-		if err != nil {
-			t.Fatalf("NewRepository: %v", err)
-		}
-
-		res, err := repo.Load(ctx, nil, "u-1")
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if restoreCalls != 0 {
-			t.Errorf("expected 0 restore calls, got %d", restoreCalls)
-		}
-		if res.SnapshotHit || res.SnapshotVersion != 0 {
-			t.Errorf("expected snapshot miss, got hit=%v snapshotVersion=%d", res.SnapshotHit, res.SnapshotVersion)
-		}
-		if res.StreamVersion != 2 || res.EventsReplayed != 2 {
-			t.Errorf("expected StreamVersion=2 EventsReplayed=2, got version=%d replayed=%d",
-				res.StreamVersion, res.EventsReplayed)
-		}
-		if res.State.Name != "Alice" || res.State.Email != "alice@example.com" {
-			t.Errorf("unexpected replayed state: %+v", res.State)
-		}
-		if logger.errorCalls == 0 {
-			t.Error("expected error log for MaxInt64 snapshot stream version")
-		}
-		if !strings.Contains(rejectedReason, "exceeds maximum supported version") {
-			t.Errorf("unexpected rejected reason: %q", rejectedReason)
-		}
-	})
-
-	t.Run("negative stream version skips before restorePayload", func(t *testing.T) {
-		restoreCalls := 0
-		logger := &mockLogger{}
-		var rejectedReason string
-
-		cfg := defaultTestConfig()
-		cfg.Logger = logger
-		cfg.FailOnCorruptSnapshot = true
-		cfg.Transformers = []snapshot.PayloadTransformer{spyTransformer(&restoreCalls)}
-		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, _ error) {
-			rejectedReason = reason
-		}
-
-		snapStore := &mockSnapshotStore{
-			getFunc: func(_ context.Context, _ pgx.Tx, streamType, streamID string, _ int) (snapshot.Snapshot, error) {
-				return snapshot.Snapshot{
-					StreamType:    streamType,
-					StreamID:      streamID,
-					StreamVersion: -1,
-					SchemaVersion: 1,
-					Payload:       []byte(`{"id":"u-1","name":"Negative"}`),
-				}, nil
-			},
-		}
-		reader := fullReplayReader(t, store.PersistedEvent{
-			StreamVersion: 1,
-			Payload:       mustMarshalEvent(t, userEvent{Name: "Replayed"}),
-		})
-
-		repo, err := snapshot.NewRepository(reader, snapStore, cfg)
-		if err != nil {
-			t.Fatalf("NewRepository: %v", err)
-		}
-
-		res, err := repo.Load(ctx, nil, "u-1")
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if restoreCalls != 0 {
-			t.Errorf("expected 0 restore calls, got %d", restoreCalls)
-		}
-		if res.SnapshotHit || res.StreamVersion != 1 || res.State.Name != "Replayed" {
-			t.Errorf("unexpected result: hit=%v version=%d name=%q", res.SnapshotHit, res.StreamVersion, res.State.Name)
-		}
-		if logger.errorCalls == 0 {
-			t.Error("expected error log for negative snapshot stream version")
-		}
-		if !strings.Contains(rejectedReason, "invalid snapshot stream version -1") {
-			t.Errorf("unexpected rejected reason: %q", rejectedReason)
 		}
 	})
 

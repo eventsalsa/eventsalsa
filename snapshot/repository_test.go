@@ -1181,9 +1181,11 @@ func TestRepository_OnSnapshotRejected(t *testing.T) {
 
 	t.Run("triggers OnSnapshotRejected on newer schema version", func(t *testing.T) {
 		var rejectedReason string
+		logger := &mockLogger{}
 
 		cfg := defaultTestConfig()
 		cfg.SchemaVersion = 1
+		cfg.Logger = logger
 		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, _ error) {
 			rejectedReason = reason
 		}
@@ -1211,6 +1213,9 @@ func TestRepository_OnSnapshotRejected(t *testing.T) {
 			t.Fatalf("Load: %v", err)
 		}
 
+		if logger.errorCalls == 0 {
+			t.Error("expected logger.Error to be called on newer schema version")
+		}
 		if rejectedReason != "snapshot schema version is newer than configured repository schema version" {
 			t.Errorf("expected reason 'snapshot schema version is newer than configured repository schema version', got %q", rejectedReason)
 		}

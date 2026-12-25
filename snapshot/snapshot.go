@@ -8,11 +8,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrCorruptSnapshot indicates that a persisted snapshot payload could not be
-// restored, upcasted, or decoded.
+// ErrCorruptSnapshot indicates that a persisted snapshot has invalid metadata or
+// a payload that could not be restored, upcasted, or decoded.
 //
 // When RepositoryConfig.FailOnCorruptSnapshot is true, Repository.Load wraps
-// non-fatal restore, upcast, and decode errors with ErrCorruptSnapshot.
+// non-fatal metadata, restore, upcast, and decode errors with ErrCorruptSnapshot.
 // Custom Codec and PayloadTransformer implementations may also return or wrap
 // ErrCorruptSnapshot to classify payload corruption or integrity failures.
 var ErrCorruptSnapshot = errors.New("corrupt snapshot")
