@@ -2,6 +2,19 @@
 
 > **Monorepo Cutover (`v0.3.0`+):** After `v0.2.0`, `store` moved from `github.com/eventsalsa/store` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under the vanity import path `eventsalsa.dev/store`. Historical entries below are preserved from the original repository.
 
+## [0.9.0](https://github.com/eventsalsa/eventsalsa/compare/store/v0.8.1...store/v0.9.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **store:** reject non-positive ReadEvents limit, module detection errors, and ambiguous imports ([#664](https://github.com/eventsalsa/eventsalsa/issues/664))
+
+### Bug Fixes
+
+* **store:** enforce strict eventmap errors and NullString semantics ([#672](https://github.com/eventsalsa/eventsalsa/issues/672)) ([06055b6](https://github.com/eventsalsa/eventsalsa/commit/06055b6862cbe037e424319a5e8c358670b88f5e))
+* **store:** enforce strict eventmap, migrations, and constraint checks ([#685](https://github.com/eventsalsa/eventsalsa/issues/685)) ([ba46f47](https://github.com/eventsalsa/eventsalsa/commit/ba46f47345f47ffb6564c244ba9519950d194d9b))
+* **store:** reject non-positive ReadEvents limit, module detection errors, and ambiguous imports ([#664](https://github.com/eventsalsa/eventsalsa/issues/664)) ([d5d678b](https://github.com/eventsalsa/eventsalsa/commit/d5d678b89f1928844a0f41c5214a18ca14e19be8)), refs [#560](https://github.com/eventsalsa/eventsalsa/issues/560) [#561](https://github.com/eventsalsa/eventsalsa/issues/561) [#562](https://github.com/eventsalsa/eventsalsa/issues/562)
+
 ## [0.8.1](https://github.com/eventsalsa/eventsalsa/compare/store/v0.8.0...store/v0.8.1) (2026-12-25)
 
 

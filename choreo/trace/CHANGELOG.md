@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.0.13](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.12...choreo/trace/v0.0.13) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667))
+* **consumer:** fail loudly on invalid config, strategies, dispatchers, and missing checkpoints ([#668](https://github.com/eventsalsa/eventsalsa/issues/668))
+* **choreo:** replace scenario flow/reaches with minimal step syntax, mandatory initiators, and downstream failures ([#555](https://github.com/eventsalsa/eventsalsa/issues/555))
+
+### Features
+
+* **choreo:** replace scenario flow/reaches with minimal step syntax, mandatory initiators, and downstream failures ([#555](https://github.com/eventsalsa/eventsalsa/issues/555)) ([562f70a](https://github.com/eventsalsa/eventsalsa/commit/562f70aa542938fbee0312bbdb70bf1e5aa6d1a1))
+
+
+### Bug Fixes
+
+* **choreo/trace:** align batch projection panic, metadata, and context handling ([b1f3fac](https://github.com/eventsalsa/eventsalsa/commit/b1f3fac5aa31ec31dee54d3298c82025f2a07c1f)), refs [#517](https://github.com/eventsalsa/eventsalsa/issues/517)
+* **choreo/trace:** bind evtKey in RunEventEmission and align TxBuffer documentation ([0c5c5a3](https://github.com/eventsalsa/eventsalsa/commit/0c5c5a33a9a4ccd6ee0abae14eaa90f8cd56fd46)), refs [#521](https://github.com/eventsalsa/eventsalsa/issues/521)
+* **choreo/trace:** buffer transactional wrapper recording until DB Commit ([331b4d7](https://github.com/eventsalsa/eventsalsa/commit/331b4d7b535ad58fd81719e3823243e62e68e3f6))
+* **choreo/trace:** derive event parent and trace ID strictly from persisted event fields ([37b6dc0](https://github.com/eventsalsa/eventsalsa/commit/37b6dc06931118a712152c288a69b384c2ee2e61)), refs [#518](https://github.com/eventsalsa/eventsalsa/issues/518)
+* **choreo/trace:** fail outbound HTTP 4xx by default and preserve transport errors in classifiers ([70211fb](https://github.com/eventsalsa/eventsalsa/commit/70211fb2b73ff751b72fa1621d35639f45bdda58))
+* **choreo/trace:** forward events verbatim in EventStoreWrapper.Append ([#536](https://github.com/eventsalsa/eventsalsa/issues/536)) ([e59ab86](https://github.com/eventsalsa/eventsalsa/commit/e59ab8620b2932b753ad1e7697fbbde23c4ca0d4))
+* **choreo/trace:** prefer obs.TraceID and stop synthesizing TraceID in CommandMiddleware ([16d05cc](https://github.com/eventsalsa/eventsalsa/commit/16d05cc531bf62ed19c9957afa76419ef3afd544))
+* **choreo/trace:** prefer wire TraceID over cache and reject silent WithPolicy fallbacks ([6a7f09b](https://github.com/eventsalsa/eventsalsa/commit/6a7f09b904b322ee638009d401eef56787c67061)), refs [#515](https://github.com/eventsalsa/eventsalsa/issues/515)
+* **choreo/trace:** preserve first succeeded policyKey binding across duplicate redeliveries ([fac58c5](https://github.com/eventsalsa/eventsalsa/commit/fac58c59ccf797948b4451427dbe033cd13fe8ee)), refs [#516](https://github.com/eventsalsa/eventsalsa/issues/516)
+* **choreo/trace:** remove silent bc prefix rewriting on inline projections ([7f3bcfa](https://github.com/eventsalsa/eventsalsa/commit/7f3bcfa29cf533693f982e87a706194bc97b42db)), refs [#519](https://github.com/eventsalsa/eventsalsa/issues/519)
+* **choreo/trace:** return inner directly from WrapEventStore on nil rec or inner ([501b13d](https://github.com/eventsalsa/eventsalsa/commit/501b13db1f47e9bab5ec0469eb73964af1ceaff5)), refs [#520](https://github.com/eventsalsa/eventsalsa/issues/520)
+* **choreo/trace:** tighten resolveContextForCommand and guard actorExtractor on downstream commands ([eac221b](https://github.com/eventsalsa/eventsalsa/commit/eac221bf255251764f64d7579d367cd0b09784ba))
+* **choreo:** enforce strict options and explicit projection/reactor wrappers ([#678](https://github.com/eventsalsa/eventsalsa/issues/678)) ([644a345](https://github.com/eventsalsa/eventsalsa/commit/644a3459066eafc3a2b2af75ac36eca2e2339120)), refs [#609](https://github.com/eventsalsa/eventsalsa/issues/609) [#610](https://github.com/eventsalsa/eventsalsa/issues/610)
+* **choreo:** enforce strict validation and determinism across choreo ([#683](https://github.com/eventsalsa/eventsalsa/issues/683)) ([3fab4c8](https://github.com/eventsalsa/eventsalsa/commit/3fab4c839a5b6ecd590230639539c44937473d7e))
+* **choreo:** make retry pruning opt-in and tighten grouping and preservation rules ([#537](https://github.com/eventsalsa/eventsalsa/issues/537)) ([2ab4c64](https://github.com/eventsalsa/eventsalsa/commit/2ab4c640ddc4e111fdcf0baba940d2827e6b2375))
+* **consumer:** fail loudly on invalid config, strategies, dispatchers, and missing checkpoints ([#668](https://github.com/eventsalsa/eventsalsa/issues/668)) ([b2f6bf6](https://github.com/eventsalsa/eventsalsa/commit/b2f6bf6035eed3b39e34f8b4fd3701c22e90ae61))
+* **cqrs:** enforce strict IDs, retry config, event versions, causation, and envelope encryption ([#676](https://github.com/eventsalsa/eventsalsa/issues/676)) ([3f68c76](https://github.com/eventsalsa/eventsalsa/commit/3f68c76ac919c2a6c55317b5a07c5ad634f4cba2))
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667)) ([72141be](https://github.com/eventsalsa/eventsalsa/commit/72141be43a3c2f5fa88e88e6dc21de09e1cfbde4))
+
 ## [0.0.12](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.11...choreo/trace/v0.0.12) (2026-12-25)
 
 

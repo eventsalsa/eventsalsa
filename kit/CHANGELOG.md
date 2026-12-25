@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.0.24](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.23...kit/v0.0.24) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667))
+
+### Bug Fixes
+
+* **choreo/trace:** remove silent bc prefix rewriting on inline projections ([7f3bcfa](https://github.com/eventsalsa/eventsalsa/commit/7f3bcfa29cf533693f982e87a706194bc97b42db)), refs [#519](https://github.com/eventsalsa/eventsalsa/issues/519)
+* **choreo:** enforce strict options and explicit projection/reactor wrappers ([#678](https://github.com/eventsalsa/eventsalsa/issues/678)) ([644a345](https://github.com/eventsalsa/eventsalsa/commit/644a3459066eafc3a2b2af75ac36eca2e2339120)), refs [#609](https://github.com/eventsalsa/eventsalsa/issues/609) [#610](https://github.com/eventsalsa/eventsalsa/issues/610)
+* **cqrs:** enforce strict IDs, retry config, event versions, causation, and envelope encryption ([#676](https://github.com/eventsalsa/eventsalsa/issues/676)) ([3f68c76](https://github.com/eventsalsa/eventsalsa/commit/3f68c76ac919c2a6c55317b5a07c5ad634f4cba2))
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667)) ([72141be](https://github.com/eventsalsa/eventsalsa/commit/72141be43a3c2f5fa88e88e6dc21de09e1cfbde4))
+* **kit:** enforce strict add-ons markers, discovery, git, sniffing, and markdown links ([#681](https://github.com/eventsalsa/eventsalsa/issues/681)) ([7306255](https://github.com/eventsalsa/eventsalsa/commit/7306255b791c5e59ef9eef0a5a30391c8f32ff66))
+* **kit:** enforce strict specs, EVENT006, event dir, and git repo resolution ([#669](https://github.com/eventsalsa/eventsalsa/issues/669)) ([5d0f7aa](https://github.com/eventsalsa/eventsalsa/commit/5d0f7aa0750b9b63c5df576ccf6ad9f7bb2b9e91))
+* **kit:** fail on missing/ambiguous Go modules and unknown .choreo syntax in eventcheck ([#666](https://github.com/eventsalsa/eventsalsa/issues/666)) ([00adf7b](https://github.com/eventsalsa/eventsalsa/commit/00adf7b98525037d3b4ee657b10f7685446fa762)), refs [#573](https://github.com/eventsalsa/eventsalsa/issues/573) [#574](https://github.com/eventsalsa/eventsalsa/issues/574) [#575](https://github.com/eventsalsa/eventsalsa/issues/575)
+* **snapshot:** enforce strict gzip arity and upfront level validation ([#686](https://github.com/eventsalsa/eventsalsa/issues/686)) ([302500f](https://github.com/eventsalsa/eventsalsa/commit/302500fa75d1709fa62ff1293c207ed430d97668)), refs [#629](https://github.com/eventsalsa/eventsalsa/issues/629)
+
 ## [0.0.23](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.22...kit/v0.0.23) (2026-12-25)
 
 

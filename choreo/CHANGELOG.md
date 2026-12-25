@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.0.26](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.25...choreo/v0.0.26) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **choreo:** validate diff files strictly and require exact projection name matching ([#665](https://github.com/eventsalsa/eventsalsa/issues/665))
+* **choreo:** replace scenario flow/reaches with minimal step syntax, mandatory initiators, and downstream failures ([#555](https://github.com/eventsalsa/eventsalsa/issues/555))
+
+### Features
+
+* **choreo/editors:** bump Zed grammar rev and highlight scenario step syntax ([#556](https://github.com/eventsalsa/eventsalsa/issues/556)) ([b63f3ca](https://github.com/eventsalsa/eventsalsa/commit/b63f3ca390f5ac50eb651febcfa91cce60f3dcf1))
+* **choreo/spec:** require explicit via ACL names on boundaries ([#552](https://github.com/eventsalsa/eventsalsa/issues/552)) ([401c9ce](https://github.com/eventsalsa/eventsalsa/commit/401c9ce7c2dfa19a7e14dd46dc57b0115f0c20d0))
+* **choreo:** replace scenario flow/reaches with minimal step syntax, mandatory initiators, and downstream failures ([#555](https://github.com/eventsalsa/eventsalsa/issues/555)) ([562f70a](https://github.com/eventsalsa/eventsalsa/commit/562f70aa542938fbee0312bbdb70bf1e5aa6d1a1))
+
+
+### Bug Fixes
+
+* **choreo/spec:** close Verify coverage and snapshot integrity gaps ([8d6e618](https://github.com/eventsalsa/eventsalsa/commit/8d6e6188351cc52912a92169e2bd70e5d35f7f5b)), refs [#529](https://github.com/eventsalsa/eventsalsa/issues/529)
+* **choreo/spec:** fail on duplicate declarations and tighten stripVersionSuffix ([b4e14b3](https://github.com/eventsalsa/eventsalsa/commit/b4e14b3c43a7f9b1095bbcacdee12672b19b226c)), refs [#527](https://github.com/eventsalsa/eventsalsa/issues/527)
+* **choreo:** compile strict scenarios by default and mark uncovered preview paths ([#544](https://github.com/eventsalsa/eventsalsa/issues/544)) ([d9783c4](https://github.com/eventsalsa/eventsalsa/commit/d9783c4edb44d10c41f99a0448de231b140bc9fc))
+* **choreo:** enforce single-trace scenario expectations, opposite outcomes, and strict noop matching ([8cb441f](https://github.com/eventsalsa/eventsalsa/commit/8cb441fdef14c8886da0f5f784b2247e38bdd538)), refs [#510](https://github.com/eventsalsa/eventsalsa/issues/510)
+* **choreo:** enforce strict errors across diff, canonicalize, spec, mcp, and lsp ([#673](https://github.com/eventsalsa/eventsalsa/issues/673)) ([48ed2d1](https://github.com/eventsalsa/eventsalsa/commit/48ed2d145c11ae273b22d80b615ad56490020fc2))
+* **choreo:** enforce strict options and explicit projection/reactor wrappers ([#678](https://github.com/eventsalsa/eventsalsa/issues/678)) ([644a345](https://github.com/eventsalsa/eventsalsa/commit/644a3459066eafc3a2b2af75ac36eca2e2339120)), refs [#609](https://github.com/eventsalsa/eventsalsa/issues/609) [#610](https://github.com/eventsalsa/eventsalsa/issues/610)
+* **choreo:** enforce strict Recorder step, binding, and snapshot validation ([d22fcca](https://github.com/eventsalsa/eventsalsa/commit/d22fccae6276000ee6e1b6ed87aaff7e1816bac9)), refs [#530](https://github.com/eventsalsa/eventsalsa/issues/530)
+* **choreo:** enforce strict validation and determinism across choreo ([#683](https://github.com/eventsalsa/eventsalsa/issues/683)) ([3fab4c8](https://github.com/eventsalsa/eventsalsa/commit/3fab4c839a5b6ecd590230639539c44937473d7e))
+* **choreo:** exclude inbound webhook roots from outbound calls matching ([a7ae89a](https://github.com/eventsalsa/eventsalsa/commit/a7ae89aca43970c1fb3356ddde1f4d5cf668ecc4))
+* **choreo:** fail on unreachable scenario targets and stop zero-match guarded fallbacks ([95370ff](https://github.com/eventsalsa/eventsalsa/commit/95370ff4f5d63096f0cd1752900f121cdadaea71)), refs [#507](https://github.com/eventsalsa/eventsalsa/issues/507)
+* **choreo:** fail Verify on downstream rejections and scope pre-domain rejection to anchor ([f205e62](https://github.com/eventsalsa/eventsalsa/commit/f205e6272ec6d02582126cef8d659bb48dcc758e))
+* **choreo:** honor WithMaxCausalDepth and fail on missing symbols in CompileSnapshot ([620a539](https://github.com/eventsalsa/eventsalsa/commit/620a539d86af0a013c6e0f00bb19eb167057c858)), refs [#508](https://github.com/eventsalsa/eventsalsa/issues/508)
+* **choreo:** make retry pruning opt-in and tighten grouping and preservation rules ([#537](https://github.com/eventsalsa/eventsalsa/issues/537)) ([2ab4c64](https://github.com/eventsalsa/eventsalsa/commit/2ab4c640ddc4e111fdcf0baba940d2827e6b2375))
+* **choreo:** record runtime.Goexit cleanly in RunInStep ([0b3f1e0](https://github.com/eventsalsa/eventsalsa/commit/0b3f1e06edc3582189dc72fc3c72d719190a321e)), refs [#525](https://github.com/eventsalsa/eventsalsa/issues/525)
+* **choreo:** reject ambiguous shared-table fallbacks in matchProjectionNode ([27e4564](https://github.com/eventsalsa/eventsalsa/commit/27e45647c28bcf2c155dd0807b79204ba2eb58ec)), refs [#512](https://github.com/eventsalsa/eventsalsa/issues/512)
+* **choreo:** reject conflicting duplicate IDs and anon-N collisions in normalizeRawNodes ([45f58a9](https://github.com/eventsalsa/eventsalsa/commit/45f58a988107b7d6eea07a206a6516f45c928d74))
+* **choreo:** reject unsettled or unknown Outcomes and trim Error whitespace in resolveNodeOutcome ([f7d0114](https://github.com/eventsalsa/eventsalsa/commit/f7d0114df3f4186a584fab75c79a05f4cacf3a49))
+* **choreo:** require Delivery and eventVersion in Verify and extend toInt ([6e379d1](https://github.com/eventsalsa/eventsalsa/commit/6e379d182830f63350fd4cd2f73c85a9f7a63613)), refs [#511](https://github.com/eventsalsa/eventsalsa/issues/511)
+* **choreo:** require valid causal source on KindPolicy nodes ([6b60317](https://github.com/eventsalsa/eventsalsa/commit/6b60317eb15484bcf731d030831217af3ea4163e))
+* **choreo:** restrict traceFlowHasActor to anchor node and cross-check Flow initiators ([e1a79a1](https://github.com/eventsalsa/eventsalsa/commit/e1a79a163fd25e97bb3462920af030413d82295a)), refs [#509](https://github.com/eventsalsa/eventsalsa/issues/509)
+* **choreo:** validate diff files strictly and require exact projection name matching ([#665](https://github.com/eventsalsa/eventsalsa/issues/665)) ([4308b66](https://github.com/eventsalsa/eventsalsa/commit/4308b66dc3764284b7c709a27c337756d3976cdc)), refs [#571](https://github.com/eventsalsa/eventsalsa/issues/571) [#572](https://github.com/eventsalsa/eventsalsa/issues/572)
+* **choreo:** validate edge endpoints, trace consistency, and ParentID parity in Verify ([4d44340](https://github.com/eventsalsa/eventsalsa/commit/4d4434057d5dc9b2258f87961cd95f8e0460aeba))
+
 ## [0.0.25](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.24...choreo/v0.0.25) (2026-12-25)
 
 

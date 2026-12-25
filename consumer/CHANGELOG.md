@@ -2,6 +2,19 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.10.0](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.2...consumer/v0.10.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **consumer:** fail loudly on invalid config, strategies, dispatchers, and missing checkpoints ([#668](https://github.com/eventsalsa/eventsalsa/issues/668))
+
+### Bug Fixes
+
+* **consumer:** enforce strict migration, observer, postgres, and config validation ([#684](https://github.com/eventsalsa/eventsalsa/issues/684)) ([540bf5b](https://github.com/eventsalsa/eventsalsa/commit/540bf5b6aab3e559b0b1610051c7083a80ba6552))
+* **consumer:** enforce strict validation, helpers, and unregistered handler observer ([#674](https://github.com/eventsalsa/eventsalsa/issues/674)) ([ea5a0f9](https://github.com/eventsalsa/eventsalsa/commit/ea5a0f95b5c9ab4658bac45bc0dc0ec3f2f77e99))
+* **consumer:** fail loudly on invalid config, strategies, dispatchers, and missing checkpoints ([#668](https://github.com/eventsalsa/eventsalsa/issues/668)) ([b2f6bf6](https://github.com/eventsalsa/eventsalsa/commit/b2f6bf6035eed3b39e34f8b4fd3701c22e90ae61))
+
 ## [0.9.2](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.1...consumer/v0.9.2) (2026-12-25)
 
 

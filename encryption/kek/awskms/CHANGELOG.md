@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/awskms/v0.0.2...encryption/kek/awskms/v0.0.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **encryption:** enforce strict options, deterministic key loading, explicit migration config, typed LRU list, and nil-receiver panic ([#682](https://github.com/eventsalsa/eventsalsa/issues/682)) ([ad8a5ba](https://github.com/eventsalsa/eventsalsa/commit/ad8a5ba0edaa95d74fefffb6eed07e7b7af2775d))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/awskms/v0.0.1...encryption/kek/awskms/v0.0.2) (2026-12-25)
 
 

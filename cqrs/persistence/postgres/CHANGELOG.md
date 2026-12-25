@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/postgres/v0.0.3...cqrs/persistence/postgres/v0.0.4) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667))
+
+### Bug Fixes
+
+* **cqrs:** enforce strict IDs, retry config, event versions, causation, and envelope encryption ([#676](https://github.com/eventsalsa/eventsalsa/issues/676)) ([3f68c76](https://github.com/eventsalsa/eventsalsa/commit/3f68c76ac919c2a6c55317b5a07c5ad634f4cba2))
+* **cqrs:** enforce strict tx options, chain, scope, and cleanup ([#680](https://github.com/eventsalsa/eventsalsa/issues/680)) ([dcf0b72](https://github.com/eventsalsa/eventsalsa/commit/dcf0b72bab4653f7d6e0d468b112314b0864222d)), refs [#642](https://github.com/eventsalsa/eventsalsa/issues/642) [#643](https://github.com/eventsalsa/eventsalsa/issues/643) [#644](https://github.com/eventsalsa/eventsalsa/issues/644) [#645](https://github.com/eventsalsa/eventsalsa/issues/645)
+* **cqrs:** remove WithMaskRejections and make snapshot save errors fail loudly by default ([#667](https://github.com/eventsalsa/eventsalsa/issues/667)) ([72141be](https://github.com/eventsalsa/eventsalsa/commit/72141be43a3c2f5fa88e88e6dc21de09e1cfbde4))
+* **snapshot:** enforce strict gzip arity and upfront level validation ([#686](https://github.com/eventsalsa/eventsalsa/issues/686)) ([302500f](https://github.com/eventsalsa/eventsalsa/commit/302500fa75d1709fa62ff1293c207ed430d97668)), refs [#629](https://github.com/eventsalsa/eventsalsa/issues/629)
+* **snapshot:** enforce strict policy, store, migrate-gen CLI, and pgident contracts ([#670](https://github.com/eventsalsa/eventsalsa/issues/670)) ([12960ac](https://github.com/eventsalsa/eventsalsa/commit/12960acf901c53c13a58e4db28f26cb091adc4a5))
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/postgres/v0.0.2...cqrs/persistence/postgres/v0.0.3) (2026-12-18)
 
 
