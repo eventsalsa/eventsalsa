@@ -1,8 +1,8 @@
 # Upgrading `eventsalsa/consumer`
 
-## Upgrading to the next `0.x` release (strict validation & missing checkpoint errors)
+## Upgrading from `v0.9.x` to `v0.10.0` (strict validation & missing checkpoint errors)
 
-The next `0.x` release introduces strict fail-loud contracts at daemon construction, dispatcher startup, and checkpoint reads:
+`v0.10.0` introduces strict fail-loud contracts at daemon construction, dispatcher startup, and checkpoint reads:
 
 ### 1. `consumer.New` now returns `(*Daemon, error)`
 
