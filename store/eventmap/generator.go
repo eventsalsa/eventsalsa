@@ -502,8 +502,8 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) str
 	sb.WriteString(g.generateFromESEventsWithPlans(plan, up, plan.eventAliases))
 	sb.WriteString("\n\n")
 
-	// Type-safe helpers (fail closed on custom events)
-	sb.WriteString(g.generateTypeHelpersWithCustom(plan, plan.eventAliases))
+	// Type-safe helpers (fail closed on custom or upcasted events)
+	sb.WriteString(g.generateTypeHelpersWithCustom(plan, up, plan.eventAliases))
 
 	return sb.String()
 }
@@ -538,6 +538,7 @@ func (g *Generator) resolveImportAliasesWithReserved(reserveContext bool) (alias
 	sort.Strings(sortedPaths)
 
 	used := map[string]struct{}{
+		"bytes":   {},
 		"json":    {},
 		"fmt":     {},
 		"reflect": {},
@@ -584,6 +585,7 @@ func (g *Generator) generateImports() string {
 	var sb strings.Builder
 
 	sb.WriteString("import (\n")
+	sb.WriteString("\t\"bytes\"\n")
 	sb.WriteString("\t\"encoding/json\"\n")
 	sb.WriteString("\t\"fmt\"\n")
 	sb.WriteString("\t\"reflect\"\n")
@@ -632,8 +634,9 @@ func WithTraceID(id string) Option {
 
 // WithMetadata sets custom metadata for the event.
 func WithMetadata(metadata []byte) Option {
+	cloned := bytes.Clone(metadata)
 	return func(o *eventOptions) {
-		o.metadata = metadata
+		o.metadata = cloned
 	}
 }`
 }
@@ -733,9 +736,9 @@ func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[st
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 		}
 
-		metadata := options.metadata
-		if metadata == nil {
-			metadata = []byte("{}")
+		metadata := []byte("{}")
+		if len(options.metadata) > 0 {
+			metadata = bytes.Clone(options.metadata)
 		}`
 	} else {
 		payloadAndVersionBlock = `		payload, err := json.Marshal(e)
@@ -743,9 +746,9 @@ func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[st
 			return nil, fmt.Errorf("failed to marshal event %s: %w", eventType, err)
 		}
 
-		metadata := options.metadata
-		if metadata == nil {
-			metadata = []byte("{}")
+		metadata := []byte("{}")
+		if len(options.metadata) > 0 {
+			metadata = bytes.Clone(options.metadata)
 		}
 
 		version := getEventVersion(e)`
@@ -939,10 +942,10 @@ func FromESEventAs[T any](pe store.PersistedEvent) (T, error) {
 // generateTypeHelpers generates type-safe per-event helper functions.
 func (g *Generator) generateTypeHelpers() string {
 	aliases, _ := g.resolveImportAliases()
-	return g.generateTypeHelpersWithCustom(nil, aliases)
+	return g.generateTypeHelpersWithCustom(nil, nil, aliases)
 }
 
-func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan, aliases map[string]string) string {
+func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan, up *upcastPlan, aliases map[string]string) string {
 	var sb strings.Builder
 
 	for i := range g.events {
@@ -984,9 +987,9 @@ func To%sV%d(streamType string, streamID string, e %s.%s, opts ...Option) (store
 		return store.Event{}, fmt.Errorf("failed to marshal %s: %%w", err)
 	}
 
-	metadata := options.metadata
-	if metadata == nil {
-		metadata = []byte("{}")
+	metadata := []byte("{}")
+	if len(options.metadata) > 0 {
+		metadata = bytes.Clone(options.metadata)
 	}
 
 	return store.Event{
@@ -1010,6 +1013,20 @@ func To%sV%d(streamType string, streamID string, e %s.%s, opts ...Option) (store
 			event.Name, event.Version)
 
 		// FromXXXVN function
+		if isUpcastSource(up, event.Name, event.Version) {
+			fmt.Fprintf(&sb, `// From%sV%d returns an error because %s v%d requires upcasting.
+//
+//nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
+func From%sV%d(pe store.PersistedEvent) (%s.%s, error) {
+	return %s.%s{}, fmt.Errorf("event %s v%d requires upcasting; use Decoder.Decode or Codec.Decode instead of From%sV%d")
+}
+
+`,
+				event.Name, event.Version, event.Name, event.Version,
+				event.Name, event.Version, alias, event.Name,
+				alias, event.Name, event.Name, event.Version, event.Name, event.Version)
+			continue
+		}
 		fmt.Fprintf(&sb, `// From%sV%d converts a persisted event to a domain event.
 // Returns an error if the event type or version doesn't match.
 func From%sV%d(pe store.PersistedEvent) (%s.%s, error) {
