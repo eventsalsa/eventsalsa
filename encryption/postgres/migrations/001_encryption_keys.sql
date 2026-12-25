@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS infrastructure.encryption_keys (
+CREATE TABLE IF NOT EXISTS "infrastructure"."encryption_keys" (
     scope TEXT NOT NULL,
     scope_id TEXT NOT NULL,
     key_version INT NOT NULL,
@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS infrastructure.encryption_keys (
     CONSTRAINT revoked_after_created CHECK (revoked_at IS NULL OR revoked_at >= created_at)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_encryption_keys_active
-    ON infrastructure.encryption_keys(scope, scope_id)
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_encryption_keys_active"
+    ON "infrastructure"."encryption_keys"(scope, scope_id)
     WHERE revoked_at IS NULL;
 
-CREATE INDEX IF NOT EXISTS idx_encryption_keys_kek_id
-    ON infrastructure.encryption_keys(kek_id, scope, scope_id, key_version);
+CREATE INDEX IF NOT EXISTS "idx_encryption_keys_kek_id"
+    ON "infrastructure"."encryption_keys"(kek_id, scope, scope_id, key_version);

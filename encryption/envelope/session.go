@@ -46,6 +46,10 @@ func (s *Session) Decrypt(ciphertext, aad []byte) ([]byte, error) {
 		return nil, encryption.ErrSessionClosed
 	}
 
+	return s.decryptLocked(ciphertext, aad)
+}
+
+func (s *Session) decryptLocked(ciphertext, aad []byte) ([]byte, error) {
 	pt, err := s.cipher.Decrypt(s.dek, ciphertext, aad)
 	if err != nil {
 		return nil, fmt.Errorf("session decrypt: %w", err)
@@ -64,11 +68,18 @@ func (s *Session) EncryptString(plaintext string, aad []byte) (string, error) {
 
 // DecryptString decodes base64-encoded ciphertext, decrypts it, and returns the UTF-8 plaintext string.
 func (s *Session) DecryptString(ciphertext string, aad []byte) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.closed {
+		return "", encryption.ErrSessionClosed
+	}
+
 	raw, err := base64.StdEncoding.DecodeString(ciphertext)
 	if err != nil {
 		return "", fmt.Errorf("session decrypt string: base64 decode: %w: %w", err, encryption.ErrDecryption)
 	}
-	pt, err := s.Decrypt(raw, aad)
+	pt, err := s.decryptLocked(raw, aad)
 	if err != nil {
 		return "", err
 	}

@@ -43,20 +43,89 @@ func TestSQLAppliesSchemaAndTableOverrides(t *testing.T) {
 		t.Fatalf("build migration SQL: %v", err)
 	}
 
-	if !strings.Contains(got, "CREATE TABLE IF NOT EXISTS custom_schema.custom_keys") {
-		t.Fatalf("expected custom schema and table in CREATE TABLE statement")
+	if !strings.Contains(got, `CREATE TABLE IF NOT EXISTS "custom_schema"."custom_keys"`) {
+		t.Fatalf("expected quoted custom schema and table in CREATE TABLE statement")
 	}
-	if !strings.Contains(got, "CREATE TABLE IF NOT EXISTS custom_schema.custom_keys_tombstones") {
-		t.Fatalf("expected custom schema and table in tombstones CREATE TABLE statement")
+	if !strings.Contains(got, `CREATE TABLE IF NOT EXISTS "custom_schema"."custom_keys_tombstones"`) {
+		t.Fatalf("expected quoted custom schema and table in tombstones CREATE TABLE statement")
 	}
-	if !strings.Contains(got, "ON custom_schema.custom_keys(scope, scope_id)") {
-		t.Fatalf("expected custom schema and table in index statement")
+	if !strings.Contains(got, `ON "custom_schema"."custom_keys"(scope, scope_id)`) {
+		t.Fatalf("expected quoted custom schema and table in index statement")
 	}
-	if !strings.Contains(got, "CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_keys_active") {
-		t.Fatalf("expected index names to follow custom table name")
+	if !strings.Contains(got, `CREATE UNIQUE INDEX IF NOT EXISTS "idx_custom_keys_active"`) {
+		t.Fatalf("expected quoted active index name to follow custom table name")
 	}
-	if strings.Contains(got, "infrastructure.encryption_keys") {
+	if !strings.Contains(got, `CREATE INDEX IF NOT EXISTS "idx_custom_keys_kek_id"`) {
+		t.Fatalf("expected quoted kek_id index name to follow custom table name")
+	}
+	if strings.Contains(got, "infrastructure") || strings.Contains(got, "encryption_keys") {
 		t.Fatalf("did not expect default schema/table in custom migration")
+	}
+}
+
+func TestSQLQuotesReservedIdentifiers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		schema string
+		table  string
+	}{
+		{name: "order and user", schema: "order", table: "user"},
+		{name: "group and order", schema: "group", table: "order"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := SQL(postgres.Config{Schema: tt.schema, Table: tt.table})
+			if err != nil {
+				t.Fatalf("build migration SQL: %v", err)
+			}
+
+			wantTable := `"` + tt.schema + `"."` + tt.table + `"`
+			wantTombstones := `"` + tt.schema + `"."` + tt.table + `_tombstones"`
+			wantActiveIdx := `"idx_` + tt.table + `_active"`
+			wantKEKIdx := `"idx_` + tt.table + `_kek_id"`
+
+			for _, snippet := range []string{
+				"CREATE TABLE IF NOT EXISTS " + wantTable + " (",
+				"CREATE TABLE IF NOT EXISTS " + wantTombstones + " (",
+				"CREATE UNIQUE INDEX IF NOT EXISTS " + wantActiveIdx,
+				"ON " + wantTable + "(scope, scope_id)",
+				"CREATE INDEX IF NOT EXISTS " + wantKEKIdx,
+				"ON " + wantTable + "(kek_id, scope, scope_id, key_version)",
+			} {
+				if !strings.Contains(got, snippet) {
+					t.Fatalf("expected %q in SQL:\n%s", snippet, got)
+				}
+			}
+			if strings.Contains(got, tt.schema+"."+tt.table) {
+				t.Fatalf("did not expect unquoted %s.%s in SQL:\n%s", tt.schema, tt.table, got)
+			}
+		})
+	}
+}
+
+func TestQuoteIdent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "order", want: `"order"`},
+		{input: "user", want: `"user"`},
+		{input: "group", want: `"group"`},
+		{input: `a"b`, want: `"a""b"`},
+		{input: `foo""bar`, want: `"foo""""bar"`},
+	}
+
+	for _, tt := range tests {
+		if got := quoteIdent(tt.input); got != tt.want {
+			t.Fatalf("quoteIdent(%q) = %q, want %q", tt.input, got, tt.want)
+		}
 	}
 }
 

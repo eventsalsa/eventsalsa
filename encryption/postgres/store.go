@@ -76,15 +76,15 @@ func NewStore(env *envelope.Envelope, cfg Config) *Store {
 	}
 }
 
-// fqtn returns the fully qualified table name (schema.table).
+// fqtn returns the double-quoted fully qualified table name ("schema"."table").
 func (s *Store) fqtn() string {
-	return fmt.Sprintf("%s.%s", s.cfg.Schema, s.cfg.Table)
+	return pgx.Identifier{s.cfg.Schema, s.cfg.Table}.Sanitize()
 }
 
-// tombstonesFQTN returns the fully qualified erasure tombstone table name
-// (schema.table_tombstones).
+// tombstonesFQTN returns the double-quoted fully qualified erasure tombstone
+// table name ("schema"."table_tombstones").
 func (s *Store) tombstonesFQTN() string {
-	return fmt.Sprintf("%s.%s_tombstones", s.cfg.Schema, s.cfg.Table)
+	return pgx.Identifier{s.cfg.Schema, s.cfg.Table + "_tombstones"}.Sanitize()
 }
 
 // CreateKey generates a new DEK via envelope, wraps it with the active KEK

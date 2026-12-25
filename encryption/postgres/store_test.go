@@ -17,14 +17,50 @@ func TestStoreTombstonesFQTN(t *testing.T) {
 
 	env := envelope.New(testutil.NewTestKeyring(), aesgcm.New())
 
-	defaultStore := NewStore(env, Config{})
-	if got := defaultStore.tombstonesFQTN(); got != "infrastructure.encryption_keys_tombstones" {
-		t.Fatalf("default tombstonesFQTN = %q, want %q", got, "infrastructure.encryption_keys_tombstones")
+	tests := []struct {
+		name           string
+		cfg            Config
+		wantFQTN       string
+		wantTombstones string
+	}{
+		{
+			name:           "defaults",
+			cfg:            Config{},
+			wantFQTN:       `"infrastructure"."encryption_keys"`,
+			wantTombstones: `"infrastructure"."encryption_keys_tombstones"`,
+		},
+		{
+			name:           "custom",
+			cfg:            Config{Schema: "tenant_a", Table: "deks"},
+			wantFQTN:       `"tenant_a"."deks"`,
+			wantTombstones: `"tenant_a"."deks_tombstones"`,
+		},
+		{
+			name:           "reserved keywords",
+			cfg:            Config{Schema: "order", Table: "user"},
+			wantFQTN:       `"order"."user"`,
+			wantTombstones: `"order"."user_tombstones"`,
+		},
+		{
+			name:           "embedded quotes",
+			cfg:            Config{Schema: `a"b`, Table: `c"d`},
+			wantFQTN:       `"a""b"."c""d"`,
+			wantTombstones: `"a""b"."c""d_tombstones"`,
+		},
 	}
 
-	customStore := NewStore(env, Config{Schema: "tenant_a", Table: "deks"})
-	if got := customStore.tombstonesFQTN(); got != "tenant_a.deks_tombstones" {
-		t.Fatalf("custom tombstonesFQTN = %q, want %q", got, "tenant_a.deks_tombstones")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := NewStore(env, tt.cfg)
+			if got := store.fqtn(); got != tt.wantFQTN {
+				t.Fatalf("fqtn = %q, want %q", got, tt.wantFQTN)
+			}
+			if got := store.tombstonesFQTN(); got != tt.wantTombstones {
+				t.Fatalf("tombstonesFQTN = %q, want %q", got, tt.wantTombstones)
+			}
+		})
 	}
 }
 
