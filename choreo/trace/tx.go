@@ -27,8 +27,9 @@ type txRecordStepOp struct {
 }
 
 type txBindStateOp struct {
-	key   string
-	state choreo.TraceState
+	key          string
+	state        choreo.TraceState
+	bindIfAbsent bool
 }
 
 type txTraceOp struct {
@@ -99,6 +100,33 @@ func (b *txTraceBuffer) bindTraceState(key string, state choreo.TraceState) {
 	})
 }
 
+func (b *txTraceBuffer) bindTraceStateIfAbsent(key string, state choreo.TraceState) {
+	if b == nil || b.rec == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.settled {
+		return
+	}
+	if _, exists := b.bindings[key]; exists {
+		return
+	}
+	if b.parent != nil {
+		if _, exists := b.parent.lookupTraceState(key); exists {
+			return
+		}
+	}
+	b.bindings[key] = state
+	b.ops = append(b.ops, txTraceOp{
+		bindState: &txBindStateOp{
+			key:          key,
+			state:        state,
+			bindIfAbsent: true,
+		},
+	})
+}
+
 func (b *txTraceBuffer) lookupTraceState(key string) (choreo.TraceState, bool) {
 	for cur := b; cur != nil; cur = cur.parent {
 		cur.mu.Lock()
@@ -138,6 +166,16 @@ func (b *txTraceBuffer) flush() {
 		}
 		for _, op := range ops {
 			if op.bindState != nil {
+				if op.bindState.bindIfAbsent {
+					if _, exists := parent.bindings[op.bindState.key]; exists {
+						continue
+					}
+					if parent.parent != nil {
+						if _, exists := parent.parent.lookupTraceState(op.bindState.key); exists {
+							continue
+						}
+					}
+				}
 				parent.bindings[op.bindState.key] = op.bindState.state
 			}
 			parent.ops = append(parent.ops, op)
@@ -156,6 +194,11 @@ func (b *txTraceBuffer) flush() {
 			continue
 		}
 		if op.bindState != nil {
+			if op.bindState.bindIfAbsent {
+				if _, exists := b.rec.LookupTraceState(op.bindState.key); exists {
+					continue
+				}
+			}
 			b.rec.BindTraceState(op.bindState.key, op.bindState.state)
 		}
 	}
@@ -276,7 +319,7 @@ func runBufferedStep(
 	}
 	buf.recordStep(bc, parentState, &stepCopy)
 	if err == nil && bindKey != "" {
-		buf.bindTraceState(bindKey, childState)
+		buf.bindTraceStateIfAbsent(bindKey, childState)
 	}
 	return err
 }

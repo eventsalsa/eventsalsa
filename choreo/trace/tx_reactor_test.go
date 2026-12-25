@@ -624,6 +624,104 @@ func TestForMessageMetadata(t *testing.T) {
 		}
 	})
 
+	t.Run("WithPolicy preserves first succeeded binding and child subtree across duplicate successful redelivery", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		eventID := uuid.New()
+		traceID := uuid.New().String()
+		flowKey := "policy-dup-success-flow"
+
+		rec.BoundedContext("payouts").RecordStep(choreo.WithFlowKey(context.Background(), flowKey), &choreo.Step{
+			StepID:  eventID.String(),
+			Kind:    choreo.KindEvent,
+			Name:    "PayoutQueued",
+			FlowKey: flowKey,
+		})
+		rec.BindTraceState("evt:"+eventID.String(), choreo.TraceState{
+			TraceID:       traceID,
+			CurrentStepID: eventID.String(),
+			FlowKey:       flowKey,
+		})
+
+		pe := store.PersistedEvent{
+			StreamType: "Payout",
+			StreamID:   "pay-dup-ok-1",
+			EventID:    eventID,
+			EventType:  "PayoutQueued",
+			TraceID:    store.NullString{String: traceID, Valid: true},
+		}
+
+		var stepIDs []string
+		wrapped := trace.WrapReactor(rec, "payouts", &namedStubReactor{
+			name: "PayoutDispatchPolicy",
+			fn: func(ctx context.Context, _ store.PersistedEvent) error {
+				st, _ := choreo.TraceStateFromContext(ctx)
+				stepIDs = append(stepIDs, st.CurrentStepID)
+				return nil
+			},
+		})
+
+		if err := wrapped.React(context.Background(), pe); err != nil {
+			t.Fatalf("delivery 1 React: %v", err)
+		}
+		if err := wrapped.React(context.Background(), pe); err != nil {
+			t.Fatalf("delivery 2 React: %v", err)
+		}
+		if len(stepIDs) != 2 || stepIDs[0] == "" || stepIDs[1] == "" || stepIDs[0] == stepIDs[1] {
+			t.Fatalf("expected two distinct policy steps, got %v", stepIDs)
+		}
+		firstStepID, secondStepID := stepIDs[0], stepIDs[1]
+
+		meta := map[string]string{
+			messaging.MetaEventID:     eventID.String(),
+			messaging.MetaCausationID: eventID.String(),
+			messaging.MetaTraceID:     traceID,
+		}
+		rehydratedCtx := trace.ForMessageMetadata(
+			context.Background(),
+			rec,
+			meta,
+			trace.WithPolicy("payouts", "PayoutDispatchPolicy"),
+		)
+		st, ok := choreo.TraceStateFromContext(rehydratedCtx)
+		if !ok || st.CurrentStepID != firstStepID || st.TraceID != traceID || st.FlowKey != flowKey {
+			t.Fatalf("WithPolicy = (ok=%v, %+v), want first succeeded step %q (trace=%q flow=%q)", ok, st, firstStepID, traceID, flowKey)
+		}
+
+		rec.BoundedContext("payouts").RecordStep(rehydratedCtx, &choreo.Step{
+			Kind: choreo.KindCommand,
+			Name: "DispatchPayout",
+		})
+
+		var childRawParentID string
+		for _, n := range rec.RawNodes() {
+			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" {
+				childRawParentID = n.ParentID
+			}
+		}
+		if childRawParentID != firstStepID {
+			t.Fatalf("child command raw ParentID = %q, want first succeeded step %q (not %q)", childRawParentID, firstStepID, secondStepID)
+		}
+
+		snap, err := rec.Compile()
+		if err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		var policyNodeID, childParentID string
+		for _, n := range snap.Nodes {
+			if n.Kind == choreo.KindPolicy && n.Name == "PayoutDispatchPolicy" && n.Outcome == choreo.OutcomeSucceeded && policyNodeID == "" {
+				policyNodeID = n.ID
+			}
+			if n.Kind == choreo.KindCommand && n.Name == "DispatchPayout" {
+				childParentID = n.ParentID
+			}
+		}
+		if policyNodeID == "" || childParentID != policyNodeID {
+			t.Fatalf("child command compiled ParentID = %q, want policy node %q", childParentID, policyNodeID)
+		}
+	})
+
 	t.Run("WithPolicy skips binding on failed initial delivery and binds subsequent success", func(t *testing.T) {
 		t.Parallel()
 
