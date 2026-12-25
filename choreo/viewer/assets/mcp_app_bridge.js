@@ -85,17 +85,22 @@
       return;
     }
     var sc = result.structuredContent;
-    if (!sc || !sc.snapshot) return;
-    if (sc.theme && sc.theme !== "system") {
-      themePinned = true;
-    }
+    if (!sc) return;
+    var isDiffPayload = sc.mode === "diff";
+    if (isDiffPayload ? !sc.diff : !sc.snapshot) return;
+    var nextTheme = typeof sc.theme === "string" ? sc.theme.trim() : "";
+    themePinned = nextTheme !== "" && nextTheme !== "system";
     if (typeof window.__choreoViewerMount === "function") {
       var payload = {
         mode: sc.mode || "map",
         theme: sc.theme || "",
-        title: sc.title || "",
-        snapshot: sc.snapshot
+        title: sc.title || ""
       };
+      if (isDiffPayload) {
+        payload.diff = sc.diff;
+      } else {
+        payload.snapshot = sc.snapshot;
+      }
       if (sc.aggregates && typeof sc.aggregates === "object" && !Array.isArray(sc.aggregates)) {
         payload.aggregates = sc.aggregates;
       }

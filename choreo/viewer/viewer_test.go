@@ -569,7 +569,8 @@ assert.strictEqual(h.sent.length, 4);
 h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
 assert.strictEqual(h.calls.themes.length, 2);
 
-// Nested params.result.structuredContent mounts a second snapshot cleanly and omits absent aggregates.
+// Nested params.result.structuredContent mounts a second snapshot cleanly, omits absent aggregates,
+// and resets themePinned when theme is omitted.
 h.dispatch({
   jsonrpc: "2.0",
   method: "ui/notifications/tool-result",
@@ -578,6 +579,56 @@ h.dispatch({
 assert.strictEqual(h.calls.mounts.length, 2);
 assert.deepStrictEqual(h.plain(h.calls.mounts[1].snapshot), { nodes: [2] });
 assert.strictEqual("aggregates" in h.calls.mounts[1], false);
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+assert.strictEqual(h.calls.themes.length, 3);
+
+// Explicit theme pins again; diff payload with theme: "system" mounts diff and unpins theme.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { mode: "map", theme: "stickies-dark", snapshot: { nodes: [20] } } }
+});
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "light" } });
+assert.strictEqual(h.calls.themes.length, 3);
+
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { mode: "diff", theme: "system", title: "Diff 1", diff: { nodes: [21] } } }
+});
+const diffMount = h.calls.mounts[h.calls.mounts.length - 1];
+assert.strictEqual(diffMount.mode, "diff");
+assert.strictEqual(diffMount.title, "Diff 1");
+assert.deepStrictEqual(h.plain(diffMount.diff), { nodes: [21] });
+assert.strictEqual("snapshot" in diffMount, false);
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "light" } });
+assert.strictEqual(h.calls.themes.length, 4);
+assert.strictEqual(h.calls.themes[3], "stickies-light");
+
+// Diff mode without diff field is ignored, even when snapshot is present.
+const mountCountBeforeBadDiff = h.calls.mounts.length;
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { mode: "diff" } } });
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { mode: "diff", snapshot: { nodes: [22] } } } });
+assert.strictEqual(h.calls.mounts.length, mountCountBeforeBadDiff);
+
+// Explicit empty theme string resets themePinned as well.
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { mode: "map", theme: "stickies-light", snapshot: { nodes: [23] } } }
+});
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+assert.strictEqual(h.calls.themes.length, 4);
+h.dispatch({
+  jsonrpc: "2.0",
+  method: "ui/notifications/tool-result",
+  params: { structuredContent: { mode: "map", theme: "", snapshot: { nodes: [24] } } }
+});
+h.dispatch({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+assert.strictEqual(h.calls.themes.length, 5);
+assert.strictEqual(h.calls.themes[4], "stickies-dark");
+
+const prevMounts = h.calls.mounts.length;
 
 // Nested params.result.structuredContent forwards aggregates and ignores non-object values.
 h.dispatch({
@@ -592,8 +643,8 @@ h.dispatch({
     }
   }
 });
-assert.strictEqual(h.calls.mounts.length, 3);
-assert.deepStrictEqual(h.plain(h.calls.mounts[2].aggregates), {
+assert.strictEqual(h.calls.mounts.length, prevMounts + 1);
+assert.deepStrictEqual(h.plain(h.calls.mounts[prevMounts].aggregates), {
   events: { "billing|Charged": "Invoice" }
 });
 h.dispatch({
@@ -601,15 +652,15 @@ h.dispatch({
   method: "ui/notifications/tool-result",
   params: { structuredContent: { snapshot: { nodes: [4] }, aggregates: ["invalid"] } }
 });
-assert.strictEqual(h.calls.mounts.length, 4);
-assert.strictEqual("aggregates" in h.calls.mounts[3], false);
+assert.strictEqual(h.calls.mounts.length, prevMounts + 2);
+assert.strictEqual("aggregates" in h.calls.mounts[prevMounts + 1], false);
 h.dispatch({
   jsonrpc: "2.0",
   method: "ui/notifications/tool-result",
   params: { structuredContent: { snapshot: { nodes: [5] }, aggregates: null } }
 });
-assert.strictEqual(h.calls.mounts.length, 5);
-assert.strictEqual("aggregates" in h.calls.mounts[4], false);
+assert.strictEqual(h.calls.mounts.length, prevMounts + 3);
+assert.strictEqual("aggregates" in h.calls.mounts[prevMounts + 2], false);
 
 // isError extracts text content and falls back when content is empty.
 h.dispatch({
@@ -813,5 +864,324 @@ func TestBuildSnapshotPayload_AndNewAggregateLookup(t *testing.T) {
 	}
 	if emptyPayload.Aggregates != nil {
 		t.Fatalf("expected empty AggregateLookup to be normalized to nil, got %+v", emptyPayload.Aggregates)
+	}
+}
+
+func TestViewer_WhenCollapseAndInspectorLifecycle(t *testing.T) {
+	t.Parallel()
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping viewer JS lifecycle test")
+	}
+
+	shell, err := viewer.RenderAppShell(viewer.Options{BundleAssets: true})
+	if err != nil {
+		t.Fatalf("RenderAppShell: %v", err)
+	}
+	html := string(shell)
+	const scriptStartMarker = "<script>\n(function () {\n  let payload ="
+	scriptStart := strings.Index(html, scriptStartMarker)
+	if scriptStart < 0 {
+		t.Fatal("could not locate inline viewer script block")
+	}
+	jsBody := html[scriptStart+len("<script>\n"):]
+	scriptEnd := strings.Index(jsBody, "</script>")
+	if scriptEnd < 0 {
+		t.Fatal("could not locate closing </script> tag")
+	}
+	jsBody = jsBody[:scriptEnd]
+
+	// 1. Unit-test buildUniqueRootDataset metadata.when merging without mutating raw nodes.
+	fnStart := strings.Index(jsBody, "function getWhenGuard(")
+	fnEnd := strings.Index(jsBody, "function getEdgeLabel(")
+	collapseStart := strings.Index(jsBody, "function mergeDiffStatuses(")
+	collapseEnd := strings.Index(jsBody, "function getActiveDataset(")
+	if fnStart < 0 || fnEnd <= fnStart || collapseStart < 0 || collapseEnd <= collapseStart {
+		t.Fatal("could not extract buildUniqueRootDataset helpers from viewer.html")
+	}
+	collapseHarness := `
+const assert = require("assert");
+const isDiff = false;
+const getBoundaryRole = (n) => (n && (n.boundaryRole || (n.metadata && n.metadata.boundaryRole))) || "";
+const getContract = (n) => (n && (n.contract || (n.metadata && n.metadata.contract))) || "";
+const getExternalTarget = (n) => (n && (n.external || (n.metadata && n.metadata.external))) || "";
+const getActors = (n) => {
+  const out = [];
+  if (n && n.actor) out.push(n.actor);
+  if (n && Array.isArray(n.actors)) out.push(...n.actors);
+  return Array.from(new Set(out));
+};
+const getExternals = (n) => (n && n.external ? [n.external] : []);
+` + jsBody[fnStart:fnEnd] + "\n" + jsBody[collapseStart:collapseEnd] + `
+
+const trace1Meta = {};
+const trace2Meta = { when: "order.total > 100" };
+let rawNodes = [
+  { id: "c1", traceId: "t1", flowKey: "f1", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "p1", parentId: "c1", traceId: "t1", flowKey: "f1", bc: "ordering", kind: "policy", name: "FraudCheck", metadata: trace1Meta },
+  { id: "c2", traceId: "t2", flowKey: "f2", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "p2", parentId: "c2", traceId: "t2", flowKey: "f2", bc: "ordering", kind: "policy", name: "FraudCheck", metadata: trace2Meta }
+];
+let rawEdges = [
+  { from: "c1", to: "p1" },
+  { from: "c2", to: "p2" }
+];
+let rawFlows = [
+  { traceId: "t1", anchorNodeId: "c1", flowKey: "f1", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { traceId: "t2", anchorNodeId: "c2", flowKey: "f2", bc: "ordering", kind: "command", name: "PlaceOrder" }
+];
+
+let ds = buildUniqueRootDataset();
+let policies = ds.nodes.filter((n) => n.kind === "policy" && n.name === "FraudCheck");
+assert.strictEqual(policies.length, 1);
+assert.strictEqual(getWhenGuard(policies[0]), "order.total > 100");
+assert.strictEqual(policies[0].metadata.when, "order.total > 100");
+assert.strictEqual(trace1Meta.when, undefined, "raw trace 1 metadata must not be mutated");
+
+// Preserve other keys in first.metadata alongside merged when guard.
+const noteMeta = { note: "audit" };
+rawNodes[1] = { ...rawNodes[1], metadata: noteMeta };
+ds = buildUniqueRootDataset();
+policies = ds.nodes.filter((n) => n.kind === "policy" && n.name === "FraudCheck");
+assert.deepStrictEqual(policies[0].metadata, { note: "audit", when: "order.total > 100" });
+assert.strictEqual(noteMeta.when, undefined);
+
+// Distinct non-empty guards merge deterministically.
+rawNodes[1] = { ...rawNodes[1], metadata: { when: "copy is intact" } };
+rawNodes[3] = { ...rawNodes[3], metadata: { when: "copy is damaged" } };
+ds = buildUniqueRootDataset();
+policies = ds.nodes.filter((n) => n.kind === "policy" && n.name === "FraudCheck");
+assert.strictEqual(policies[0].metadata.when, "copy is damaged; copy is intact");
+
+// Unguarded policies do not fabricate metadata or when.
+rawNodes = [
+  { id: "c1", traceId: "t1", flowKey: "f1", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "p1", parentId: "c1", traceId: "t1", flowKey: "f1", bc: "ordering", kind: "policy", name: "Audit" },
+  { id: "c2", traceId: "t2", flowKey: "f2", bc: "ordering", kind: "command", name: "PlaceOrder" },
+  { id: "p2", parentId: "c2", traceId: "t2", flowKey: "f2", bc: "ordering", kind: "policy", name: "Audit", metadata: {} }
+];
+ds = buildUniqueRootDataset();
+policies = ds.nodes.filter((n) => n.kind === "policy" && n.name === "Audit");
+assert.strictEqual(policies.length, 1);
+assert.strictEqual("metadata" in policies[0], false);
+assert.strictEqual(getWhenGuard(policies[0]), "");
+`
+	collapsePath := filepath.Join(t.TempDir(), "test_collapse.js")
+	if wErr := os.WriteFile(collapsePath, []byte(collapseHarness), 0o600); wErr != nil {
+		t.Fatalf("write collapse harness: %v", wErr)
+	}
+	if out, rErr := exec.CommandContext(t.Context(), nodeBin, collapsePath).CombinedOutput(); rErr != nil {
+		t.Fatalf("buildUniqueRootDataset JS test failed: %v\n%s", rErr, out)
+	}
+
+	// 2. Test full viewer script inspector cleanup and null-cy click guard.
+	inspectorHarness := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const src = fs.readFileSync(process.argv[2], "utf8");
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: (...cs) => cs.forEach((c) => set.add(c)),
+    remove: (...cs) => cs.forEach((c) => set.delete(c)),
+    toggle: (c, force) => {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return !!force;
+    },
+    contains: (c) => set.has(c),
+  };
+}
+
+function makeEl(id = "") {
+  let innerHTML = "";
+  const listeners = {};
+  const attrs = {};
+  return {
+    id,
+    value: "",
+    textContent: "",
+    style: {},
+    classList: makeClassList(),
+    children: [],
+    set innerHTML(v) {
+      innerHTML = String(v);
+      if (id === "inspector") {
+        // Track whether inspector-title is present after innerHTML updates.
+        if (innerHTML.includes('id="inspector-title"')) {
+          elements["inspector-title"] = inspectorTitleEl;
+        } else {
+          delete elements["inspector-title"];
+        }
+        // Simulate [data-focus-id] neighbor list items when rendered.
+        if (innerHTML.includes('data-focus-id=')) {
+          neighborLi = makeEl("neighbor-li");
+          neighborLi.setAttribute("data-focus-id", "e1");
+          lastStaleNeighborLi = neighborLi;
+        } else {
+          neighborLi = null;
+        }
+      }
+    },
+    get innerHTML() { return innerHTML; },
+    appendChild(child) { this.children.push(child); },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] || null; },
+    addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
+    click() { (listeners.click || []).forEach((fn) => fn({ currentTarget: this, target: this })); },
+    querySelectorAll(sel) {
+      if (id === "inspector" && sel === "[data-focus-id]" && neighborLi) return [neighborLi];
+      return [];
+    },
+  };
+}
+
+const inspectorTitleEl = makeEl("inspector-title");
+const elements = {};
+let neighborLi = null;
+let lastStaleNeighborLi = null;
+[
+  "mode-badge", "subtitle", "diff-legend-chips", "flow-heading",
+  "toggleFlowMode", "toggleTouchedOnly", "flow-subtitle", "inspector-title",
+  "toggleDir", "toggleSnapGrid", "toggleFlowGrouping", "fitBtn", "resetBtn",
+  "exportPngBtn", "search-box", "flowList", "flowFooter", "cy", "inspector"
+].forEach((id) => { elements[id] = id === "inspector-title" ? inspectorTitleEl : makeEl(id); });
+
+let tapHandlers = {};
+let destroyCount = 0;
+function makeFakeNode(data) {
+  const self = {
+    length: 1,
+    data: (k) => (k === undefined ? data : data[k]),
+    incomers: () => ({ length: 0, forEach: () => {} }),
+    outgoers: () => {
+      const target = {
+        data: () => ({ id: "e1", visualKind: "event", label: "Event\nOrderPlaced", raw: { name: "OrderPlaced" } }),
+      };
+      return { length: 1, forEach: (fn) => fn(target) };
+    },
+    predecessors: () => ({ union: () => self }),
+    successors: () => ({ union: () => self }),
+    parents: () => ({}),
+    union: () => self,
+    addClass: () => {},
+    removeClass: () => {},
+  };
+  return self;
+}
+
+const fakeNode = makeFakeNode({
+  id: "c1", visualKind: "command", rawKind: "command", bc: "ordering",
+  label: "Command\nPlaceOrder", raw: { id: "c1", kind: "command", name: "PlaceOrder", bc: "ordering" }
+});
+
+const doc = {
+  title: "",
+  body: { classList: makeClassList() },
+  documentElement: { setAttribute: () => {}, getAttribute: () => null },
+  getElementById: (id) => elements[id] || null,
+  querySelector: () => makeEl("meta"),
+  querySelectorAll: () => [],
+  createElement: (tag) => makeEl(tag),
+};
+
+const win = {
+  addEventListener: () => {},
+  cytoscape: () => {
+    tapHandlers = {};
+    const cyInst = {
+      on: (ev, sel, fn) => {
+        if (typeof sel === "function") { tapHandlers[ev] = sel; return; }
+        tapHandlers[ev + ":" + sel] = fn;
+      },
+      elements: () => ({ removeClass: () => {}, not: () => ({ addClass: () => {} }), addClass: () => {} }),
+      nodes: () => ({ forEach: () => {}, length: 0 }),
+      edges: () => ({ forEach: () => {}, length: 0 }),
+      layout: () => ({ on: () => {}, run: () => {} }),
+      fit: () => {},
+      resize: () => {},
+      style: () => {},
+      getElementById: () => ({ length: 0 }),
+      destroy: () => { destroyCount += 1; },
+    };
+    return cyInst;
+  },
+  cytoscapeDagre: () => {},
+};
+win.cytoscape.use = () => {};
+
+const ctx = { window: win, document: doc, console, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, btoa: (s) => Buffer.from(s).toString("base64") };
+vm.runInNewContext(src, ctx);
+
+const snapPayload = {
+  mode: "map",
+  snapshot: {
+    nodes: [{ id: "c1", traceId: "t1", flowKey: "f1", bc: "ordering", kind: "command", name: "PlaceOrder" }],
+    edges: [],
+    flows: [{ traceId: "t1", anchorNodeId: "c1", flowKey: "f1", bc: "ordering", kind: "command", name: "PlaceOrder" }],
+  }
+};
+
+function selectNode() {
+  assert.strictEqual(typeof tapHandlers["tap:node"], "function");
+  tapHandlers["tap:node"]({ target: fakeNode });
+  assert.strictEqual(doc.body.classList.contains("show-inspector"), true);
+  assert.ok(elements.inspector.innerHTML.includes('data-focus-id="e1"'));
+  assert.ok(lastStaleNeighborLi);
+}
+
+// Teardown clears #inspector, hides drawer, destroys cy, and guards stale click.
+win.__choreoViewerMount(snapPayload);
+selectNode();
+const staleAfterTeardown = lastStaleNeighborLi;
+win.__choreoViewerTeardown();
+assert.strictEqual(doc.body.classList.contains("show-inspector"), false);
+assert.strictEqual(elements.inspector.innerHTML.includes("data-focus-id"), false);
+assert.ok(elements["inspector-title"]);
+assert.doesNotThrow(() => staleAfterTeardown.click());
+
+// showMessage / empty state clears #inspector, hides drawer, and guards stale click.
+win.__choreoViewerMount(snapPayload);
+selectNode();
+const staleAfterEmpty = lastStaleNeighborLi;
+win.__choreoViewerShowMessage("boom");
+assert.strictEqual(doc.body.classList.contains("show-inspector"), false);
+assert.strictEqual(elements.inspector.innerHTML.includes("data-focus-id"), false);
+assert.ok(elements["inspector-title"]);
+assert.doesNotThrow(() => staleAfterEmpty.click());
+
+// Remounting a diff payload resets #inspector without throwing on missing #inspector-title.
+win.__choreoViewerMount(snapPayload);
+selectNode();
+win.__choreoViewerMount({ mode: "diff", diff: { nodes: [], edges: [], flows: [] } });
+assert.strictEqual(doc.body.classList.contains("show-inspector"), false);
+assert.strictEqual(elements.inspector.innerHTML.includes("data-focus-id"), false);
+assert.strictEqual(elements["inspector-title"].textContent, "Diff Inspector");
+
+// Mounting null payload also clears #inspector cleanly.
+selectNode();
+win.__choreoViewerMount(null);
+assert.strictEqual(doc.body.classList.contains("show-inspector"), false);
+assert.strictEqual(elements.inspector.innerHTML.includes("data-focus-id"), false);
+assert.ok(elements["inspector-title"]);
+assert.ok(destroyCount >= 2);
+`
+	inspectorScriptPath := filepath.Join(t.TempDir(), "viewer_inline.js")
+	if wErr := os.WriteFile(inspectorScriptPath, []byte(jsBody), 0o600); wErr != nil {
+		t.Fatalf("write inline viewer script: %v", wErr)
+	}
+	inspectorHarnessPath := filepath.Join(t.TempDir(), "test_inspector.js")
+	if wErr := os.WriteFile(inspectorHarnessPath, []byte(inspectorHarness), 0o600); wErr != nil {
+		t.Fatalf("write inspector harness: %v", wErr)
+	}
+	if out, rErr := exec.CommandContext(t.Context(), nodeBin, inspectorHarnessPath, inspectorScriptPath).CombinedOutput(); rErr != nil {
+		t.Fatalf("inspector lifecycle JS test failed: %v\n%s", rErr, out)
 	}
 }

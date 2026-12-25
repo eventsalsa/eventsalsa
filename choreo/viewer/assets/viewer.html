@@ -1846,7 +1846,9 @@
         }
       }
 
-      return {
+      const whenValues = Array.from(new Set(list.map((x) => getWhenGuard(x).trim()).filter(Boolean))).sort();
+
+      const mergedNode = {
         ...first,
         id: aid,
         parentId: archParent,
@@ -1862,6 +1864,11 @@
         changedFields: changedFields,
         runCount: list.length
       };
+      if (whenValues.length > 0) {
+        const baseMeta = (first.metadata && typeof first.metadata === "object" && !Array.isArray(first.metadata)) ? first.metadata : {};
+        mergedNode.metadata = { ...baseMeta, when: whenValues.join("; ") };
+      }
+      return mergedNode;
     });
 
     const edgeBuckets = new Map();
@@ -3582,6 +3589,7 @@
 
     el.querySelectorAll("[data-focus-id]").forEach((li) => {
       li.addEventListener("click", () => {
+        if (!cy) return;
         const target = cy.getElementById(li.getAttribute("data-focus-id"));
         if (target && target.length > 0) focusNode(target);
       });
@@ -3875,16 +3883,34 @@
     renderGraph();
   });
 
+  function resetInspector() {
+    const el = document.getElementById("inspector");
+    if (el) {
+      const title = isDiff ? "Diff Inspector" : "Inspector";
+      el.innerHTML =
+        '<div class="card">' +
+        '<h2 id="inspector-title">' + title + '</h2>' +
+        '<p class="empty-hint">' +
+        'Select an entry intention flow on the left, or click any sticky note, actor, ACL, or integration envelope to inspect metadata, contract mappings, and causal neighbors.' +
+        '</p></div>';
+    }
+    if (document.body && document.body.classList) {
+      document.body.classList.remove("show-inspector");
+    }
+    syncCompactButtons();
+  }
+
   function showEmptyState(message) {
     const flowList = document.getElementById("flowList");
     if (flowList) flowList.innerHTML = "";
     const flowFooter = document.getElementById("flowFooter");
     if (flowFooter) flowFooter.textContent = "";
-    const cyEl = document.getElementById("cy");
     if (cy) {
       cy.destroy();
       cy = null;
     }
+    resetInspector();
+    const cyEl = document.getElementById("cy");
     if (cyEl) {
       cyEl.innerHTML = "";
       const p = document.createElement("p");
@@ -3932,8 +3958,8 @@
     searchQuery = "";
     const searchEl = document.getElementById("search-box");
     if (searchEl) searchEl.value = "";
+    resetInspector();
     syncModeUI();
-    syncCompactButtons();
     applyHeaderMeta(payload);
     if (payload && payload.theme) {
       applyTheme(normalizeThemeMode(payload.theme) || currentThemeMode, { persist: false });
@@ -3955,6 +3981,7 @@
       cy.destroy();
       cy = null;
     }
+    resetInspector();
   };
   window.__choreoViewerApplyTheme = function (mode) {
     applyTheme(normalizeThemeMode(mode) || "system", { persist: false });
