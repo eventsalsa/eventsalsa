@@ -31,11 +31,22 @@ func (l *testLogger) Error(_ context.Context, _ string, _ ...any) {}
 
 type mockExecTx struct {
 	pgx.Tx
-	execFn func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	execFn     func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	queryRowFn func(ctx context.Context, sql string, arguments ...any) pgx.Row
 }
 
 func (m *mockExecTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
 	return m.execFn(ctx, sql, arguments...)
+}
+
+func (m *mockExecTx) QueryRow(ctx context.Context, sql string, arguments ...any) pgx.Row {
+	return m.queryRowFn(ctx, sql, arguments...)
+}
+
+type mockNoRows struct{}
+
+func (mockNoRows) Scan(_ ...any) error {
+	return pgx.ErrNoRows
 }
 
 func TestStoreConfig(t *testing.T) {
@@ -87,6 +98,212 @@ func TestStore_Get_Validation(t *testing.T) {
 			t.Fatalf("expected maxSchemaVersion error, got: %v", err)
 		}
 	})
+
+	t.Run("nil tx returns error", func(t *testing.T) {
+		_, err := store.Get(ctx, nil, "User", "u-1", 1)
+		if err == nil || err.Error() != "tx cannot be nil" {
+			t.Fatalf("expected nil tx error, got: %v", err)
+		}
+	})
+
+	t.Run("invalid table identifier returns error", func(t *testing.T) {
+		badStore := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+			snapshotpostgres.WithSnapshotsTable("a.b.c"),
+		))
+		tx := &mockExecTx{}
+		if _, err := badStore.Get(ctx, tx, "User", "u-1", 1); err == nil {
+			t.Fatal("expected error for invalid table identifier")
+		}
+	})
+}
+
+func TestNewStore_NilAndEmptyConfigDefaults(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name  string
+		store *snapshotpostgres.Store
+	}{
+		{name: "nil config", store: snapshotpostgres.NewStore(nil)},
+		{name: "empty SnapshotsTable", store: snapshotpostgres.NewStore(&snapshotpostgres.StoreConfig{})},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotSQL string
+			tx := &mockExecTx{
+				execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+					gotSQL = sql
+					return pgconn.NewCommandTag("INSERT 0 1"), nil
+				},
+			}
+			snap := &snapshot.Snapshot{
+				StreamType:    "User",
+				StreamID:      "u-1",
+				StreamVersion: 1,
+				SchemaVersion: 1,
+				Payload:       []byte(`{}`),
+			}
+			if err := tc.store.Put(ctx, tx, snap); err != nil {
+				t.Fatalf("Put failed: %v", err)
+			}
+			if !strings.Contains(gotSQL, "INSERT INTO snapshots (") {
+				t.Errorf("expected default snapshots table in SQL, got: %s", gotSQL)
+			}
+		})
+	}
+}
+
+func TestStore_Put_ValidationAndPayloadNormalization(t *testing.T) {
+	store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+	ctx := context.Background()
+	tx := &mockExecTx{
+		execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			t.Fatal("unexpected Exec call on invalid Put")
+			return pgconn.CommandTag{}, nil
+		},
+	}
+
+	t.Run("nil snapshot returns error", func(t *testing.T) {
+		err := store.Put(ctx, tx, nil)
+		if err == nil || err.Error() != "snapshot cannot be nil" {
+			t.Fatalf("expected nil snapshot error, got: %v", err)
+		}
+	})
+
+	t.Run("zero and negative schemaVersion return error", func(t *testing.T) {
+		for _, schemaVer := range []int{0, -1} {
+			snap := &snapshot.Snapshot{
+				StreamType:    "User",
+				StreamID:      "u-1",
+				StreamVersion: 1,
+				SchemaVersion: schemaVer,
+			}
+			if err := store.Put(ctx, tx, snap); err == nil {
+				t.Errorf("expected error for SchemaVersion=%d, got nil", schemaVer)
+			}
+		}
+	})
+
+	t.Run("zero and negative streamVersion return error", func(t *testing.T) {
+		for _, streamVer := range []int64{0, -2} {
+			snap := &snapshot.Snapshot{
+				StreamType:    "User",
+				StreamID:      "u-1",
+				StreamVersion: streamVer,
+				SchemaVersion: 1,
+			}
+			if err := store.Put(ctx, tx, snap); err == nil {
+				t.Errorf("expected error for StreamVersion=%d, got nil", streamVer)
+			}
+		}
+	})
+
+	t.Run("nil tx returns error", func(t *testing.T) {
+		snap := &snapshot.Snapshot{
+			StreamType:    "User",
+			StreamID:      "u-1",
+			StreamVersion: 1,
+			SchemaVersion: 1,
+		}
+		err := store.Put(ctx, nil, snap)
+		if err == nil || err.Error() != "tx cannot be nil" {
+			t.Fatalf("expected nil tx error, got: %v", err)
+		}
+	})
+
+	t.Run("nil payload is normalized to empty byte slice without mutating input", func(t *testing.T) {
+		var gotPayload any
+		execTx := &mockExecTx{
+			execFn: func(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+				gotPayload = args[4]
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
+			},
+		}
+		snap := &snapshot.Snapshot{
+			StreamType:    "User",
+			StreamID:      "u-1",
+			StreamVersion: 1,
+			SchemaVersion: 1,
+			Payload:       nil,
+		}
+		if err := store.Put(ctx, execTx, snap); err != nil {
+			t.Fatalf("Put failed: %v", err)
+		}
+		payload, ok := gotPayload.([]byte)
+		if !ok || payload == nil || len(payload) != 0 {
+			t.Fatalf("expected non-nil empty []byte, got %#v", gotPayload)
+		}
+		if snap.Payload != nil {
+			t.Errorf("expected caller snapshot Payload to remain nil, got %#v", snap.Payload)
+		}
+	})
+}
+
+func TestStore_QuotedTableIdentifiers(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		raw      string
+		wantSQLT string
+	}{
+		{raw: "app.snapshots", wantSQLT: "app.snapshots"},
+		{raw: "my-snapshots", wantSQLT: `"my-snapshots"`},
+		{raw: `"my.schema"."snap-shot"`, wantSQLT: `"my.schema"."snap-shot"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			store := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
+				snapshotpostgres.WithSnapshotsTable(tc.raw),
+			))
+			var getSQL, putSQL, delSQL string
+			tx := &mockExecTx{
+				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+					getSQL = sql
+					return mockNoRows{}
+				},
+				execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+					if strings.Contains(sql, "INSERT INTO") {
+						putSQL = sql
+					} else {
+						delSQL = sql
+					}
+					return pgconn.NewCommandTag("OK 1"), nil
+				},
+			}
+
+			if _, err := store.Get(ctx, tx, "User", "u-1", 1); err != nil {
+				t.Fatalf("Get failed: %v", err)
+			}
+			if !strings.Contains(getSQL, "FROM "+tc.wantSQLT) {
+				t.Errorf("Get SQL missing %q: %s", tc.wantSQLT, getSQL)
+			}
+
+			snap := &snapshot.Snapshot{
+				StreamType:    "User",
+				StreamID:      "u-1",
+				StreamVersion: 2,
+				SchemaVersion: 1,
+				Payload:       []byte(`{}`),
+			}
+			if err := store.Put(ctx, tx, snap); err != nil {
+				t.Fatalf("Put failed: %v", err)
+			}
+			if !strings.Contains(putSQL, "INSERT INTO "+tc.wantSQLT+" (") {
+				t.Errorf("Put SQL missing INSERT target %q: %s", tc.wantSQLT, putSQL)
+			}
+			if !strings.Contains(putSQL, "WHERE EXCLUDED.stream_version >= "+tc.wantSQLT+".stream_version") {
+				t.Errorf("Put SQL missing WHERE target %q: %s", tc.wantSQLT, putSQL)
+			}
+
+			if err := store.Delete(ctx, tx, "User", "u-1"); err != nil {
+				t.Fatalf("Delete failed: %v", err)
+			}
+			if !strings.Contains(delSQL, "DELETE FROM "+tc.wantSQLT) {
+				t.Errorf("Delete SQL missing %q: %s", tc.wantSQLT, delSQL)
+			}
+		})
+	}
 }
 
 func TestStore_Delete(t *testing.T) {
@@ -152,6 +369,14 @@ func TestStore_Delete(t *testing.T) {
 		var gotPgErr *pgconn.PgError
 		if !errors.As(err, &gotPgErr) || gotPgErr.Code != "42P01" {
 			t.Fatalf("expected wrapped *pgconn.PgError, got: %v", err)
+		}
+	})
+
+	t.Run("nil tx returns error", func(t *testing.T) {
+		store := snapshotpostgres.NewStore(snapshotpostgres.DefaultStoreConfig())
+		err := store.Delete(ctx, nil, "User", "u-1")
+		if err == nil || err.Error() != "tx cannot be nil" {
+			t.Fatalf("expected nil tx error, got: %v", err)
 		}
 	})
 }

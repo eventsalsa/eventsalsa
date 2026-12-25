@@ -13,5 +13,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     payload BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     
-    PRIMARY KEY (stream_type, stream_id, schema_version)
+    PRIMARY KEY (stream_type, stream_id, schema_version),
+    CHECK (stream_version > 0),
+    CHECK (schema_version > 0)
 );
