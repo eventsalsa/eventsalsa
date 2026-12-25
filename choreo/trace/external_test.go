@@ -12,6 +12,7 @@ import (
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/spec"
 	"eventsalsa.dev/choreo/trace"
+	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/store"
 )
@@ -69,12 +70,15 @@ func TestWrapHTTPClientAndRunExternalCall(t *testing.T) {
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "payments", rawStore)
 	command.MustRegister(bus, command.Func[requestChargeCmd](func(ctx context.Context, cmd requestChargeCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
 		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
 			EventID:      uuid.New(),
 			StreamType:   "Payment",
 			StreamID:     cmd.PaymentID,
 			EventType:    "ChargeRequested",
 			EventVersion: 1,
+			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
+			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
 		}})
 		return aErr
 	}))
@@ -208,22 +212,28 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 	}
 
 	command.MustRegister(bus, command.Func[requestChargeCmd](func(ctx context.Context, cmd requestChargeCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
 		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
 			EventID:      uuid.New(),
 			StreamType:   "Payment",
 			StreamID:     cmd.PaymentID,
 			EventType:    "ChargeRequested",
 			EventVersion: 1,
+			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
+			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
 		}})
 		return aErr
 	}))
 	command.MustRegister(bus, command.Func[handleWebhookCmd](func(ctx context.Context, cmd handleWebhookCmd) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
 		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
 			EventID:      uuid.New(),
 			StreamType:   "Payment",
 			StreamID:     cmd.PaymentID,
 			EventType:    "PaymentCaptured",
 			EventVersion: 1,
+			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
+			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
 		}})
 		return aErr
 	}))
