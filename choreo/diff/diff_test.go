@@ -1708,3 +1708,290 @@ func TestRenderMarkdown_DeduplicatesContractChangeBullets(t *testing.T) {
 		}
 	})
 }
+
+func TestCompare_DeduplicatesDuplicateNodeIDs(t *testing.T) {
+	t.Parallel()
+
+	dupEvent := choreo.Node{
+		ID:      "dup",
+		TraceID: "t1",
+		FlowKey: "f1",
+		BC:      "ordering",
+		Kind:    choreo.KindEvent,
+		Name:    "OrderPlaced",
+	}
+	dupBoundary := choreo.Node{
+		ID:           "dup-boundary",
+		TraceID:      "t1",
+		FlowKey:      "f1",
+		BC:           "ordering",
+		Kind:         choreo.KindBoundary,
+		BoundaryRole: choreo.BoundaryIntegrationEvent,
+		Contract:     "ordering.integration.placed.v1",
+		Name:         "Placed",
+	}
+
+	t.Run("duplicate IDs in head are counted once", func(t *testing.T) {
+		t.Parallel()
+		head := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}}
+		d, err := diff.Compare(nil, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if len(d.Nodes) != 1 || d.Summary.AddedNodes != 1 {
+			t.Fatalf("got len(Nodes)=%d AddedNodes=%d, want 1 and 1", len(d.Nodes), d.Summary.AddedNodes)
+		}
+	})
+
+	t.Run("duplicate IDs in base are counted once", func(t *testing.T) {
+		t.Parallel()
+		base := &choreo.Snapshot{Nodes: []choreo.Node{dupBoundary, dupBoundary}}
+		head := &choreo.Snapshot{}
+		d, err := diff.Compare(base, head)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if len(d.Nodes) != 1 || d.Summary.RemovedNodes != 1 ||
+			d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 1 {
+			t.Fatalf("got len(Nodes)=%d summary=%+v, want 1 node, 1 removed, 1 changed/removed contract",
+				len(d.Nodes), d.Summary)
+		}
+	})
+
+	t.Run("duplicate IDs in both base and head are matched once", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}}
+		d, err := diff.Compare(snap, snap)
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if len(d.Nodes) != 1 || d.Summary.UnchangedNodes != 1 ||
+			d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 {
+			t.Fatalf("got len(Nodes)=%d summary=%+v, want 1 unchanged node", len(d.Nodes), d.Summary)
+		}
+	})
+}
+
+func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
+	t.Parallel()
+
+	const contract = "ordering.integration.placed.v1"
+
+	base := &choreo.Snapshot{
+		Nodes: []choreo.Node{
+			{
+				ID:           "i1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Contract:     contract,
+				Name:         "Placed",
+			},
+		},
+	}
+	headWithOutbound := &choreo.Snapshot{
+		Nodes: []choreo.Node{
+			base.Nodes[0],
+			{
+				ID:           "o1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryOutboundACL,
+				Contract:     contract,
+				Name:         "Placed Outbound",
+			},
+		},
+	}
+
+	t.Run("adding a boundary role for an existing contract increments ChangedContracts", func(t *testing.T) {
+		t.Parallel()
+		d, err := diff.Compare(base, headWithOutbound)
+		if err != nil {
+			t.Fatalf("Compare forward: %v", err)
+		}
+		if d.Summary.AddedNodes != 1 || d.Summary.RemovedNodes != 0 ||
+			d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 0 {
+			t.Fatalf("forward summary = %+v, want +1/-0, ChangedContracts=1, RemovedContracts=0", d.Summary)
+		}
+	})
+
+	t.Run("removing that boundary role increments ChangedContracts and RemovedContracts", func(t *testing.T) {
+		t.Parallel()
+		d, err := diff.Compare(headWithOutbound, base)
+		if err != nil {
+			t.Fatalf("Compare reverse: %v", err)
+		}
+		if d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 1 ||
+			d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 1 {
+			t.Fatalf("reverse summary = %+v, want +0/-1, ChangedContracts=1, RemovedContracts=1", d.Summary)
+		}
+	})
+
+	t.Run("adding multiple new roles for an existing contract deduplicates ChangedContracts", func(t *testing.T) {
+		t.Parallel()
+		headWithTwoRoles := &choreo.Snapshot{
+			Nodes: append(
+				append([]choreo.Node(nil), headWithOutbound.Nodes...),
+				choreo.Node{
+					ID:           "a1",
+					BC:           "billing",
+					Kind:         choreo.KindBoundary,
+					BoundaryRole: choreo.BoundaryInboundACL,
+					Contract:     contract,
+					Name:         "Placed Inbound",
+				},
+			),
+		}
+		d, err := diff.Compare(base, headWithTwoRoles)
+		if err != nil {
+			t.Fatalf("Compare multiple roles: %v", err)
+		}
+		if d.Summary.AddedNodes != 2 || d.Summary.ChangedContracts != 1 || d.Summary.RemovedContracts != 0 {
+			t.Fatalf("multi-role summary = %+v, want +2, ChangedContracts=1, RemovedContracts=0", d.Summary)
+		}
+	})
+}
+
+func TestRenderMarkdown_EscapesRefsCellsBulletsAndMermaid(t *testing.T) {
+	t.Parallel()
+
+	d := &diff.ChoreographyDiff{
+		BaseRef: "main`bad\r\n```md\n# h1",
+		HeadRef: "feat`head\n```\rnext",
+		Flows: []diff.DiffFlow{
+			{
+				Name:    "Place|Order`x\n```",
+				FlowKey: "f1|k\r\n`",
+				BC:      "ord|bc\n`",
+				Status:  diff.Status("changed|st\n```"),
+				Outcome: choreo.Outcome("ok|out\r`"),
+				Added:   1,
+			},
+		},
+		Nodes: []diff.DiffNode{
+			{
+				Node: choreo.Node{
+					ID:           "n1",
+					BC:           "ord`bc\n```",
+					Kind:         choreo.NodeKind("boundary`k\n"),
+					Name:         "Ev`Name\r```",
+					BoundaryRole: choreo.BoundaryIntegrationEvent,
+					Contract:     "c```v1\n`",
+				},
+				Status: diff.StatusAdded,
+			},
+			{
+				Node: choreo.Node{
+					ID:           "n2",
+					BC:           "bil```bc",
+					Kind:         choreo.KindBoundary,
+					Name:         "Rm`Name",
+					BoundaryRole: choreo.BoundaryOutboundACL,
+					Contract:     "c`rm```",
+				},
+				Status: diff.StatusRemoved,
+			},
+			{
+				Node: choreo.Node{
+					ID:           "n3",
+					BC:           "ship`bc",
+					Kind:         choreo.KindBoundary,
+					Name:         "Ch`Name",
+					BoundaryRole: choreo.BoundaryInboundACL,
+					Contract:     "c.v1",
+				},
+				Status: diff.StatusChanged,
+				ChangedFields: []diff.FieldChange{
+					{Field: "map`f", Before: "a```b\nc", After: "x`y```z"},
+				},
+			},
+		},
+		Edges: []diff.DiffEdge{
+			{
+				Edge:   choreo.Edge{From: "n1", To: "n2"},
+				Status: diff.StatusAdded,
+			},
+		},
+	}
+
+	md := diff.RenderMarkdown(d)
+
+	// Comparison line must stay on a single line with no raw backticks inside ref spans.
+	const compPrefix = "**Comparison:** "
+	compIdx := strings.Index(md, compPrefix)
+	if compIdx < 0 {
+		t.Fatalf("missing comparison line:\n%s", md)
+	}
+	compLine := md[compIdx:]
+	if nl := strings.IndexByte(compLine, '\n'); nl >= 0 {
+		compLine = compLine[:nl]
+	}
+	if strings.Count(compLine, "`") != 4 || strings.Contains(compLine, "```") {
+		t.Fatalf("comparison line has unescaped backticks: %q", compLine)
+	}
+
+	// Touched Flows table row must remain on one line with 6 unescaped pipe delimiters.
+	const flowsHeader = "| :--- | :--- | :--- | :--- | :--- |\n"
+	flowsIdx := strings.Index(md, flowsHeader)
+	if flowsIdx < 0 {
+		t.Fatalf("missing touched flows header:\n%s", md)
+	}
+	flowsRest := md[flowsIdx+len(flowsHeader):]
+	flowsEnd := strings.Index(flowsRest, "\n\n")
+	if flowsEnd < 0 {
+		t.Fatalf("missing end of touched flows table:\n%s", md)
+	}
+	flowRows := strings.Split(flowsRest[:flowsEnd], "\n")
+	if len(flowRows) != 1 {
+		t.Fatalf("expected 1 flow table row, got %d:\n%s", len(flowRows), flowsRest[:flowsEnd])
+	}
+	unescapedPipes := strings.Count(flowRows[0], "|") - strings.Count(flowRows[0], `\|`)
+	if unescapedPipes != 6 {
+		t.Fatalf("expected 6 unescaped pipes in flow row, got %d: %q", unescapedPipes, flowRows[0])
+	}
+	if strings.Contains(flowRows[0], "```") || strings.Count(flowRows[0], "`") != 6 {
+		t.Fatalf("flow row has unescaped backticks: %q", flowRows[0])
+	}
+
+	// Contract & Node Changes bullets must stay one line per bullet without raw triple backticks.
+	const bulletsHeader = "### Contract & Node Changes\n\n"
+	bulletsIdx := strings.Index(md, bulletsHeader)
+	if bulletsIdx < 0 {
+		t.Fatalf("missing bullets section:\n%s", md)
+	}
+	bulletsRest := md[bulletsIdx+len(bulletsHeader):]
+	bulletsEnd := strings.Index(bulletsRest, "\n\n")
+	if bulletsEnd < 0 {
+		t.Fatalf("missing end of bullets section:\n%s", md)
+	}
+	bulletLines := strings.Split(bulletsRest[:bulletsEnd], "\n")
+	if len(bulletLines) != 3 {
+		t.Fatalf("expected 3 bullet lines, got %d:\n%s", len(bulletLines), bulletsRest[:bulletsEnd])
+	}
+	for i, line := range bulletLines {
+		if strings.Contains(line, "`") {
+			t.Fatalf("bullet %d contains raw backtick: %q", i, line)
+		}
+		if !strings.Contains(line, "&#96;") {
+			t.Fatalf("bullet %d expected escaped backtick entity: %q", i, line)
+		}
+	}
+
+	// Mermaid block must stay intact with no raw backticks inside node labels.
+	const mermaidOpen = "```mermaid\n"
+	mStart := strings.Index(md, mermaidOpen)
+	if mStart < 0 {
+		t.Fatalf("missing mermaid block:\n%s", md)
+	}
+	mBody := md[mStart+len(mermaidOpen):]
+	mClose := strings.Index(mBody, "\n```")
+	if mClose < 0 {
+		t.Fatalf("unclosed mermaid block:\n%s", md)
+	}
+	if strings.Contains(mBody[:mClose], "`") {
+		t.Fatalf("mermaid body contains raw backtick:\n%s", mBody[:mClose])
+	}
+	if !strings.Contains(mBody[:mClose], `n1["ord'bc ''': Ev'Name ''' [+]"]`) {
+		t.Fatalf("unexpected sanitized mermaid label:\n%s", mBody[:mClose])
+	}
+}
