@@ -45,7 +45,7 @@ For simpler domains—reference catalogs, user preferences, or CRUD-shaped setti
 
 In `eventsalsa`, **you do not have to pick one model for your entire system**. [`eventsalsa.dev/cqrs/persistence`](../../components/cqrs/persistence/) defines one pure `Decider[S, E]` contract and one `Adapter[S, E]` abstraction backed by both:
 
-- **Event-Sourced storage** via `EventRepository` on top of [`eventsalsa.dev/store`](../../components/store/)
+- **Event-Sourced storage** via `EventRepository[E]` on top of [`eventsalsa.dev/store`](../../components/store/)
 - **State-Based storage** via `StateRepository[S]` on plain PostgreSQL tables
 
 Your domain rules and [`eventsalsa.dev/spectest`](../../components/spectest/) unit tests stay identical either way, so each bounded context or aggregate can adopt event sourcing only where it earns its keep.
@@ -77,11 +77,12 @@ When handling a command, you load the aggregate's stream, validate invariants ag
 
 Internally, `store` reserves stream versions atomically on the `stream_heads` table inside the caller's PostgreSQL transaction. When two concurrent commands race on the same stream, one commits and the other fails cleanly with `store.ErrOptimisticConcurrency` instead of silently overwriting a decision.
 
-To keep domain logic isolated from SQL and infrastructure glue, `eventsalsa.dev/cqrs/persistence` models write behavior with the pure functional **`Decider[S, E]`** pattern:
+To keep domain logic isolated from SQL and infrastructure glue, `eventsalsa.dev/cqrs/persistence` separates state rehydration from per-command decision logic:
 
-- **`Initial(id string) S`**: constructs the empty starting state for a stream.
-- **`Evolve(state S, event E) S`**: folds a single historical or newly emitted event into state (stream rehydration).
-- **`Decide(state S, cmd C) ([]E, error)`**: checks business rules against `state` and returns newly emitted events, zero events for an idempotent no-op, or a domain error.
+- **`Decider[S, E]`** holds two pure state functions:
+  - **`Initial func(id string) S`**: constructs the empty starting state for a stream.
+  - **`Evolve func(state S, event E) S`**: folds a single historical or newly emitted event into state (stream rehydration).
+- **`decide func(state S, cmd C) ([]E, error)`** is passed separately per command to **`persistence.NewCommandHandler`** (alongside an `Adapter[S, E]` and `idOf func(cmd C) string`): it checks business rules against `state` and returns newly emitted events, zero events for an idempotent no-op, or a domain error.
 
 Because these functions are pure Go with zero database imports, [`eventsalsa.dev/spectest`](../../components/spectest/) exercises every business invariant in memory in microseconds using `Given / When / Then` assertions.
 
@@ -95,7 +96,7 @@ Instead, event-sourced systems pair naturally with CQRS: commands write to the e
 
 | Mode | Execution | Consistency | Best fit |
 | --- | --- | --- | --- |
-| **Inline projections** (`cqrs/persistence/postgres`) | Run inside the same `pgx.Tx` as `eventStore.Append` | Strong (read-after-write) | `1–2` lightweight local PostgreSQL tables or uniqueness lookups that callers read immediately after writing |
+| **Inline projections** (`cqrs/persistence/postgres`) | Run inside the same `pgx.Tx` as `eventStore.Append` | Strong (read-after-write) | 1–2 lightweight local PostgreSQL tables or uniqueness lookups that callers read immediately after writing |
 | **Async projections** (`consumer`) | Run in background daemons reading the global log | Eventual | Heavy rollups, many read models, search indexes, caches, or external stores where projection failures must not abort commands |
 
 [`eventsalsa.dev/consumer`](../../components/consumer/) offers single-event and batched handlers in both transaction-attached (`TxProjection`, `TxBatchProjection`) and transaction-detached (`DetachedProjection`, `DetachedBatchProjection`) shapes, scaling handlers across daemon instances with PostgreSQL-native coordination and checkpointing.
