@@ -49,22 +49,26 @@ const (
 )
 
 // PartitionConfig defines partitioning options for the events table.
+// Zero values select defaults; unknown non-empty enum values and negative
+// sizes or counts return validation errors.
 type PartitionConfig struct {
 	// Strategy determines how partitioning is handled (none, native, partman).
+	// Empty string defaults to PartitionStrategyNone.
 	Strategy PartitionStrategy
 
 	// PartmanSchema is the schema where the pg_partman extension is installed. Defaults to "partman".
 	PartmanSchema string
 
 	// PartmanMaintenance specifies the automated maintenance mechanism for pg_partman (none, bgw, pg_cron).
+	// Empty string defaults to PartmanMaintenanceNone.
 	PartmanMaintenance PartmanMaintenance
 
 	// PartitionSize is the number of global_position sequence values per partition (e.g. 10_000_000).
-	// Defaults to 10,000,000 when partitioning is enabled.
+	// Zero defaults to 10,000,000; negative values return a validation error.
 	PartitionSize int64
 
 	// InitialPartitions is the number of initial partitions to generate (for native or partman premake).
-	// Defaults to 4.
+	// Zero defaults to 4; negative values return a validation error.
 	InitialPartitions int
 }
 
@@ -105,8 +109,15 @@ func DefaultConfig() Config {
 }
 
 // GeneratePostgres generates a PostgreSQL migration file.
+// Zero values in config select DefaultConfig defaults; invalid table
+// identifiers, unknown non-empty partitioning enum values, negative partition
+// sizes or counts, and native partition ranges that overflow int64 return
+// errors before any directory or file is created.
 func GeneratePostgres(config *Config) error {
-	normalized := normalizeConfig(config)
+	normalized, err := normalizeConfig(config)
+	if err != nil {
+		return err
+	}
 
 	sql, err := SQL(&normalized)
 	if err != nil {
@@ -127,8 +138,15 @@ func GeneratePostgres(config *Config) error {
 }
 
 // SQL returns the PostgreSQL migration DDL for the supplied configuration.
+// Zero values in config select DefaultConfig defaults; invalid table
+// identifiers, unknown non-empty partitioning enum values, negative partition
+// sizes or counts, and native partition ranges that overflow int64 return
+// errors.
 func SQL(config *Config) (string, error) {
-	normalized := normalizeConfig(config)
+	normalized, err := normalizeConfig(config)
+	if err != nil {
+		return "", err
+	}
 
 	eventsIdent, err := parseTableIdentifier(normalized.EventsTable)
 	if err != nil {
@@ -140,19 +158,21 @@ func SQL(config *Config) (string, error) {
 	}
 
 	switch normalized.Partitioning.Strategy {
+	case PartitionStrategyNone:
+		return generateUnpartitionedSQL(eventsIdent, streamHeadsIdent), nil
 	case PartitionStrategyNative:
 		return generateNativePartitionedSQL(&normalized, eventsIdent, streamHeadsIdent)
 	case PartitionStrategyPartman:
-		return generatePartmanPartitionedSQL(&normalized, eventsIdent, streamHeadsIdent), nil
+		return generatePartmanPartitionedSQL(&normalized, eventsIdent, streamHeadsIdent)
 	default:
-		return generateUnpartitionedSQL(eventsIdent, streamHeadsIdent), nil
+		return "", invalidPartitionStrategyError(normalized.Partitioning.Strategy)
 	}
 }
 
-func normalizeConfig(config *Config) Config {
+func normalizeConfig(config *Config) (Config, error) {
 	normalized := DefaultConfig()
 	if config == nil {
-		return normalized
+		return normalized, nil
 	}
 
 	if config.OutputFolder != "" {
@@ -167,23 +187,89 @@ func normalizeConfig(config *Config) Config {
 	if config.StreamHeadsTable != "" {
 		normalized.StreamHeadsTable = config.StreamHeadsTable
 	}
-	if config.Partitioning.Strategy != "" {
-		normalized.Partitioning.Strategy = config.Partitioning.Strategy
-	}
-	if config.Partitioning.PartitionSize > 0 {
-		normalized.Partitioning.PartitionSize = config.Partitioning.PartitionSize
-	}
-	if config.Partitioning.InitialPartitions > 0 {
-		normalized.Partitioning.InitialPartitions = config.Partitioning.InitialPartitions
-	}
-	if config.Partitioning.PartmanSchema != "" {
-		normalized.Partitioning.PartmanSchema = config.Partitioning.PartmanSchema
-	}
-	if config.Partitioning.PartmanMaintenance != "" {
-		normalized.Partitioning.PartmanMaintenance = config.Partitioning.PartmanMaintenance
+	if err := normalizePartitionConfig(&normalized.Partitioning, config.Partitioning); err != nil {
+		return Config{}, err
 	}
 
-	return normalized
+	return normalized, nil
+}
+
+func normalizePartitionConfig(dst *PartitionConfig, src PartitionConfig) error {
+	if src.Strategy != "" {
+		if err := validatePartitionStrategy(src.Strategy); err != nil {
+			return err
+		}
+		dst.Strategy = src.Strategy
+	}
+	if src.PartitionSize < 0 {
+		return fmt.Errorf(
+			"invalid partition size %d: must be greater than 0 (or 0 to use default %d)",
+			src.PartitionSize,
+			defaultPartitionSize,
+		)
+	}
+	if src.PartitionSize > 0 {
+		dst.PartitionSize = src.PartitionSize
+	}
+	if src.InitialPartitions < 0 {
+		return fmt.Errorf(
+			"invalid initial partitions %d: must be greater than 0 (or 0 to use default %d)",
+			src.InitialPartitions,
+			defaultInitialPartitions,
+		)
+	}
+	if src.InitialPartitions > 0 {
+		dst.InitialPartitions = src.InitialPartitions
+	}
+	if src.PartmanSchema != "" {
+		dst.PartmanSchema = src.PartmanSchema
+	}
+	if src.PartmanMaintenance != "" {
+		if err := validatePartmanMaintenance(src.PartmanMaintenance); err != nil {
+			return err
+		}
+		dst.PartmanMaintenance = src.PartmanMaintenance
+	}
+
+	return nil
+}
+
+func validatePartitionStrategy(strategy PartitionStrategy) error {
+	switch strategy {
+	case PartitionStrategyNone, PartitionStrategyNative, PartitionStrategyPartman:
+		return nil
+	default:
+		return invalidPartitionStrategyError(strategy)
+	}
+}
+
+func validatePartmanMaintenance(maintenance PartmanMaintenance) error {
+	switch maintenance {
+	case PartmanMaintenanceNone, PartmanMaintenanceBGW, PartmanMaintenancePgCron:
+		return nil
+	default:
+		return invalidPartmanMaintenanceError(maintenance)
+	}
+}
+
+func invalidPartitionStrategyError(strategy PartitionStrategy) error {
+	return fmt.Errorf(
+		"invalid partition strategy %q: expected %q, %q, or %q",
+		strategy,
+		PartitionStrategyNone,
+		PartitionStrategyNative,
+		PartitionStrategyPartman,
+	)
+}
+
+func invalidPartmanMaintenanceError(maintenance PartmanMaintenance) error {
+	return fmt.Errorf(
+		"invalid partman maintenance mode %q: expected %q, %q, or %q",
+		maintenance,
+		PartmanMaintenanceNone,
+		PartmanMaintenanceBGW,
+		PartmanMaintenancePgCron,
+	)
 }
 
 func generateUnpartitionedSQL(eventsIdent, streamHeadsIdent tableIdentifier) string {
@@ -366,7 +452,7 @@ CREATE INDEX IF NOT EXISTS %s
 	return sb.String(), nil
 }
 
-func generatePartmanPartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) string {
+func generatePartmanPartitionedSQL(config *Config, eventsIdent, streamHeadsIdent tableIdentifier) (string, error) {
 	partitionSize := config.Partitioning.PartitionSize
 	if partitionSize <= 0 {
 		partitionSize = defaultPartitionSize
@@ -487,15 +573,18 @@ SELECT cron.schedule('%s', '0 * * * *', $$CALL %s.run_maintenance_proc()$$);
 --   pg_partman_bgw.dbname = '<your_database_name>'
 `)
 
-	default:
+	case PartmanMaintenanceNone:
 		fmt.Fprintf(&sb, `
 -- pg_partman Manual / External Maintenance:
 -- Run or schedule the following maintenance procedure periodically:
 --   CALL %s.run_maintenance_proc();
 `, partmanSchema)
+
+	default:
+		return "", invalidPartmanMaintenanceError(config.Partitioning.PartmanMaintenance)
 	}
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 func writePartmanRegistration(sb *strings.Builder, eventsIdent tableIdentifier, partmanSchema string, partitionSize int64, premake int) {
