@@ -5,7 +5,7 @@
 
 `eventsalsa.dev/spectest` provides a zero-database, sub-millisecond BDD `Given / When / Then` specification harness for testing pure Go decision (`decide`) and state-evolution (`initial`, `evolve`) functions in Go 1.27+.
 
-It relies strictly on the Go standard library (`errors`, `reflect`, `testing`)—with zero dependencies on `eventsalsa/cqrs`, `eventsalsa/store`, databases, or brokers—so domain unit tests remain fast and persistence-agnostic whether backed by Event Sourcing or relational state tables.
+It relies strictly on the Go standard library—with zero dependencies on `eventsalsa/cqrs`, `eventsalsa/store`, databases, or brokers—so domain unit tests remain fast and persistence-agnostic whether backed by Event Sourcing or relational state tables.
 
 ## Installation
 
@@ -102,14 +102,16 @@ func TestOrderSpecs(t *testing.T) {
 }
 ```
 
-## Assertions
+## Assertions & Guards
 
+- `When(streamID, cmd, decide)` fails immediately via `t.Fatal` if `streamID` is empty or whitespace-only, or if `decide` is `nil`.
+- Every `Outcome` returned by `When` registers a `t.Cleanup` check that fails the test with the caller's `file:line` if no `Then*` assertion method runs (unless the test has already failed or been skipped).
 - `Then(want ...E)` — asserts `When` succeeded and emitted the exact events in `want` (or zero events when empty).
 - `ThenNoEvents()` — asserts `When` succeeded without emitting any events.
 - `ThenState(check func(state S))` — asserts `When` succeeded and runs assertions against the folded post-command state.
-- `ThenError()` — asserts `When` returned a non-nil error.
-- `ThenErrorIs(target error)` — asserts the returned error matches `target` via `errors.Is`.
-- `ThenErrorCheck(check func(err error))` — asserts a non-nil error and passes it to `check`.
+- `ThenError()` — asserts `When` returned a non-nil error and emitted no events (`len(events) == 0`).
+- `ThenErrorIs(target error)` — asserts `When` returned an error matching `target` via `errors.Is` and emitted no events (`len(events) == 0`).
+- `ThenErrorCheck(check func(err error))` — asserts `When` returned a non-nil error, emitted no events (`len(events) == 0`), and passes the error to `check`.
 
 ## Development
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -193,17 +194,60 @@ func TestSpec_GivenClonesEventSlice(t *testing.T) {
 
 type recordingTB struct {
 	testing.TB
-	mu     sync.Mutex
-	failed bool
-	msg    string
+	mu       sync.Mutex
+	failed   bool
+	skipped  bool
+	msg      string
+	errs     []string
+	cleanups []func()
 }
 
 func (r *recordingTB) Helper() {}
 
+func (r *recordingTB) Cleanup(f func()) {
+	r.mu.Lock()
+	r.cleanups = append(r.cleanups, f)
+	r.mu.Unlock()
+}
+
+func (r *recordingTB) runCleanups() {
+	for {
+		r.mu.Lock()
+		if len(r.cleanups) == 0 {
+			r.mu.Unlock()
+			return
+		}
+		fn := r.cleanups[len(r.cleanups)-1]
+		r.cleanups = r.cleanups[:len(r.cleanups)-1]
+		r.mu.Unlock()
+		fn()
+	}
+}
+
+func (r *recordingTB) Error(args ...any) {
+	r.mu.Lock()
+	r.failed = true
+	msg := fmt.Sprint(args...)
+	r.msg = msg
+	r.errs = append(r.errs, msg)
+	r.mu.Unlock()
+}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	r.failed = true
+	msg := fmt.Sprintf(format, args...)
+	r.msg = msg
+	r.errs = append(r.errs, msg)
+	r.mu.Unlock()
+}
+
 func (r *recordingTB) Fatal(args ...any) {
 	r.mu.Lock()
 	r.failed = true
-	r.msg = fmt.Sprint(args...)
+	msg := fmt.Sprint(args...)
+	r.msg = msg
+	r.errs = append(r.errs, msg)
 	r.mu.Unlock()
 	runtime.Goexit()
 }
@@ -211,12 +255,49 @@ func (r *recordingTB) Fatal(args ...any) {
 func (r *recordingTB) Fatalf(format string, args ...any) {
 	r.mu.Lock()
 	r.failed = true
+	msg := fmt.Sprintf(format, args...)
+	r.msg = msg
+	r.errs = append(r.errs, msg)
+	r.mu.Unlock()
+	runtime.Goexit()
+}
+
+func (r *recordingTB) Failed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed
+}
+
+func (r *recordingTB) Skip(args ...any) {
+	r.mu.Lock()
+	r.skipped = true
+	r.msg = fmt.Sprint(args...)
+	r.mu.Unlock()
+	runtime.Goexit()
+}
+
+func (r *recordingTB) Skipf(format string, args ...any) {
+	r.mu.Lock()
+	r.skipped = true
 	r.msg = fmt.Sprintf(format, args...)
 	r.mu.Unlock()
 	runtime.Goexit()
 }
 
-func expectSpecFatal(t *testing.T, fn func(tb testing.TB)) {
+func (r *recordingTB) SkipNow() {
+	r.mu.Lock()
+	r.skipped = true
+	r.mu.Unlock()
+	runtime.Goexit()
+}
+
+func (r *recordingTB) Skipped() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.skipped
+}
+
+func runSpec(t *testing.T, fn func(tb testing.TB)) *recordingTB {
 	t.Helper()
 	rec := &recordingTB{TB: t}
 	done := make(chan struct{})
@@ -225,9 +306,20 @@ func expectSpecFatal(t *testing.T, fn func(tb testing.TB)) {
 		fn(rec)
 	}()
 	<-done
+	rec.runCleanups()
+	return rec
+}
+
+func expectSpecFatal(t *testing.T, fn func(tb testing.TB)) {
+	t.Helper()
+	rec := runSpec(t, fn)
 	if !rec.failed {
 		t.Fatal("expected spectest assertion to call Fatal/Fatalf, but it passed")
 	}
+}
+
+func decideEventsAndError(_ orderState, _ placeOrder) ([]any, error) {
+	return []any{orderPlaced{CustomerID: "cust-1", Currency: "EUR"}}, errOrderAlreadyPlaced
 }
 
 func TestSpec_AssertionFailuresAndGuards(t *testing.T) {
@@ -357,12 +449,217 @@ func TestSpec_AssertionFailuresAndGuards(t *testing.T) {
 					ThenErrorCheck(func(error) {})
 			},
 		},
+		{
+			name: "ThenError fails when events emitted alongside error",
+			run: func(tb testing.TB) {
+				spectest.For(tb, initialOrder, evolveOrder).
+					When("ord-1", placeOrder{}, decideEventsAndError).
+					ThenError()
+			},
+		},
+		{
+			name: "ThenErrorIs fails when events emitted alongside error",
+			run: func(tb testing.TB) {
+				spectest.For(tb, initialOrder, evolveOrder).
+					When("ord-1", placeOrder{}, decideEventsAndError).
+					ThenErrorIs(errOrderAlreadyPlaced)
+			},
+		},
+		{
+			name: "ThenErrorCheck fails when events emitted alongside error",
+			run: func(tb testing.TB) {
+				spectest.For(tb, initialOrder, evolveOrder).
+					When("ord-1", placeOrder{}, decideEventsAndError).
+					ThenErrorCheck(func(error) {})
+			},
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			expectSpecFatal(t, tc.run)
+		})
+	}
+}
+
+func TestSpec_BlankStreamIDRejected(t *testing.T) {
+	t.Parallel()
+
+	streamIDs := []struct {
+		name string
+		id   string
+	}{
+		{name: "empty", id: ""},
+		{name: "whitespace", id: "   \t\n"},
+	}
+
+	for _, tc := range streamIDs {
+		for _, viaGiven := range []bool{false, true} {
+			mode := "Spec.When"
+			if viaGiven {
+				mode = "GivenSpec.When"
+			}
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				var calledInitial, calledEvolve, calledDecide bool
+				rec := runSpec(t, func(tb testing.TB) {
+					spec := spectest.For(tb,
+						func(id string) orderState {
+							calledInitial = true
+							return initialOrder(id)
+						},
+						func(s orderState, e any) orderState {
+							calledEvolve = true
+							return evolveOrder(s, e)
+						},
+					)
+					decide := func(s orderState, cmd placeOrder) ([]any, error) {
+						calledDecide = true
+						return decidePlaceOrder(s, cmd)
+					}
+					if viaGiven {
+						spec.Given(orderPlaced{CustomerID: "cust-1", Currency: "EUR"}).
+							When(tc.id, placeOrder{}, decide)
+						return
+					}
+					spec.When(tc.id, placeOrder{}, decide)
+				})
+
+				if !rec.failed {
+					t.Fatalf("expected %s(%q) to fail", mode, tc.id)
+				}
+				if !strings.Contains(rec.msg, "streamID") {
+					t.Fatalf("expected streamID error message, got: %q", rec.msg)
+				}
+				if len(rec.errs) != 1 {
+					t.Fatalf("expected exactly one failure (no cleanup error), got %d: %v", len(rec.errs), rec.errs)
+				}
+				if len(rec.cleanups) != 0 {
+					t.Fatalf("expected no remaining cleanups, got %d", len(rec.cleanups))
+				}
+				if calledInitial || calledEvolve || calledDecide {
+					t.Fatalf("expected callbacks not to run (initial=%v, evolve=%v, decide=%v)", calledInitial, calledEvolve, calledDecide)
+				}
+			})
+		}
+	}
+}
+
+func TestSpec_ErrorWithEmptySliceAllowed(t *testing.T) {
+	t.Parallel()
+
+	decideEmptySliceErr := func(_ orderState, _ placeOrder) ([]any, error) {
+		return []any{}, errOrderAlreadyPlaced
+	}
+
+	spec := spectest.For(t, initialOrder, evolveOrder)
+	spec.When("ord-1", placeOrder{}, decideEmptySliceErr).
+		ThenError().
+		ThenErrorIs(errOrderAlreadyPlaced).
+		ThenErrorCheck(func(err error) {
+			if !errors.Is(err, errOrderAlreadyPlaced) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+}
+
+func TestSpec_UnassertedOutcomeCleanup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Spec.When unasserted fails at cleanup with file:line", func(t *testing.T) {
+		t.Parallel()
+		var expectedLoc string
+		rec := runSpec(t, func(tb testing.TB) {
+			spec := spectest.For(tb, initialOrder, evolveOrder)
+			_, _, line, _ := runtime.Caller(0)
+			expectedLoc = fmt.Sprintf("spec_test.go:%d", line+2)
+			spec.When("ord-1", placeOrder{CustomerID: "cust-1", Currency: "EUR"}, decidePlaceOrder)
+		})
+
+		if !rec.failed {
+			t.Fatal("expected unasserted Spec.When outcome to fail during cleanup")
+		}
+		if !strings.Contains(rec.msg, expectedLoc) {
+			t.Fatalf("expected cleanup error to include caller %q, got: %q", expectedLoc, rec.msg)
+		}
+	})
+
+	t.Run("GivenSpec.When unasserted fails at cleanup with file:line", func(t *testing.T) {
+		t.Parallel()
+		var expectedLoc string
+		rec := runSpec(t, func(tb testing.TB) {
+			spec := spectest.For(tb, initialOrder, evolveOrder)
+			_, _, line, _ := runtime.Caller(0)
+			expectedLoc = fmt.Sprintf("spec_test.go:%d", line+3)
+			spec.Given(orderPlaced{CustomerID: "cust-1", Currency: "EUR"}).
+				When("ord-1", confirmOrder{}, decideConfirmOrder)
+		})
+
+		if !rec.failed {
+			t.Fatal("expected unasserted GivenSpec.When outcome to fail during cleanup")
+		}
+		if !strings.Contains(rec.msg, expectedLoc) {
+			t.Fatalf("expected cleanup error to include caller %q, got: %q", expectedLoc, rec.msg)
+		}
+	})
+
+	t.Run("ThenState only satisfies assertion", func(t *testing.T) {
+		t.Parallel()
+		rec := runSpec(t, func(tb testing.TB) {
+			spectest.For(tb, initialOrder, evolveOrder).
+				When("ord-1", placeOrder{CustomerID: "cust-1", Currency: "EUR"}, decidePlaceOrder).
+				ThenState(func(s orderState) {
+					if !s.Placed {
+						tb.Fatal("expected placed state")
+					}
+				})
+		})
+
+		if rec.failed {
+			t.Fatalf("expected ThenState-only spec to pass cleanup, got: %v", rec.errs)
+		}
+	})
+
+	t.Run("t.Fatal before Then suppresses spurious cleanup failure", func(t *testing.T) {
+		t.Parallel()
+		rec := runSpec(t, func(tb testing.TB) {
+			spectest.For(tb, initialOrder, evolveOrder).
+				When("ord-1", placeOrder{CustomerID: "cust-1", Currency: "EUR"}, decidePlaceOrder)
+			tb.Fatal("aborted early")
+		})
+
+		if !rec.failed {
+			t.Fatal("expected test to remain failed")
+		}
+		if len(rec.errs) != 1 || rec.errs[0] != "aborted early" {
+			t.Fatalf("expected only original Fatal error, got: %v", rec.errs)
+		}
+	})
+
+	skipCases := []struct {
+		name string
+		skip func(tb testing.TB)
+	}{
+		{name: "Skip", skip: func(tb testing.TB) { tb.Skip("skipping") }},
+		{name: "Skipf", skip: func(tb testing.TB) { tb.Skipf("skipping %d", 1) }},
+		{name: "SkipNow", skip: func(tb testing.TB) { tb.SkipNow() }},
+	}
+	for _, sc := range skipCases {
+		t.Run("t."+sc.name+" before Then suppresses spurious cleanup failure", func(t *testing.T) {
+			t.Parallel()
+			rec := runSpec(t, func(tb testing.TB) {
+				spectest.For(tb, initialOrder, evolveOrder).
+					When("ord-1", placeOrder{CustomerID: "cust-1", Currency: "EUR"}, decidePlaceOrder)
+				sc.skip(tb)
+			})
+
+			if !rec.skipped {
+				t.Fatal("expected test to be marked skipped")
+			}
+			if rec.failed {
+				t.Fatalf("expected skipped test not to fail at cleanup, got: %v", rec.errs)
+			}
 		})
 	}
 }
