@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,23 @@ type RepositoryConfig[T any] struct {
 	// (e.g., corrupt payload, missing upcaster, schema mismatch, or version absent in log).
 	OnSnapshotRejected func(ctx context.Context, streamID string, reason string, err error)
 
+	// IsFatalError optionally classifies additional errors returned by a PayloadTransformer,
+	// Upcaster, or Codec as fatal during Repository.Load. When it returns true, Load aborts
+	// immediately with the error without invoking OnSnapshotRejected, falling back to
+	// ReadStream, or wrapping ErrCorruptSnapshot (regardless of FailOnCorruptSnapshot).
+	//
+	// Context errors, pgx/pgconn transaction and connection errors (pgx.ErrTxClosed,
+	// pgx.ErrTxCommitRollback, pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError),
+	// and net.Error values are always treated as fatal regardless of this hook.
+	//
+	// Example for callers using eventsalsa.dev/encryption while keeping snapshot decoupled:
+	//
+	//	IsFatalError: func(err error) bool {
+	//		return errors.Is(err, encryption.ErrKeyNotFound) ||
+	//			errors.Is(err, encryption.ErrKeyDestroyed)
+	//	},
+	IsFatalError func(err error) bool
+
 	// Upcasters provides sequential payload transformations across schema versions (e.g. 1 -> 2).
 	Upcasters map[int]Upcaster
 
@@ -63,9 +81,12 @@ type RepositoryConfig[T any] struct {
 	// fail fast wrapped with ErrCorruptSnapshot (if true) or gracefully fall back to replaying
 	// all events from version 1 (if false, default).
 	//
-	// Context cancellations/deadlines (ctx.Err(), context.Canceled, context.DeadlineExceeded) and
-	// PostgreSQL errors (*pgconn.PgError) never fall back regardless of this setting and are
-	// always returned immediately to prevent transaction poisoning (25P02) or masking retryable errors (40001).
+	// Context errors (ctx.Err(), context.Canceled, context.DeadlineExceeded), pgx/pgconn
+	// transaction and connection errors (pgx.ErrTxClosed, pgx.ErrTxCommitRollback,
+	// pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError), net.Error values, and
+	// errors matched by IsFatalError never fall back regardless of this setting and are
+	// always returned immediately to prevent transaction poisoning (25P02) or masking
+	// retryable, connection, or key-lookup errors (such as 40001).
 	FailOnCorruptSnapshot bool
 
 	// SkipStreamVerification disables the ReadStream(from=version, to=version) existence query in Save.
@@ -142,8 +163,10 @@ func NewRepository[T any](
 // Fallback semantics:
 // When FailOnCorruptSnapshot is false, non-fatal snapshot corruption (restore errors,
 // upcast errors, missing upcasters, decode errors, wrong-stream payloads, or snapshots absent
-// from the event log) falls back to full stream replay. Context errors and PostgreSQL errors
-// (*pgconn.PgError) always propagate immediately without falling back.
+// from the event log) falls back to full stream replay. Store and stream read errors, context
+// errors, pgx/pgconn transaction and connection errors (pgx.ErrTxClosed, pgx.ErrTxCommitRollback,
+// pgconn.ErrConnClosed, *pgconn.PgError, *pgconn.ConnectError), net.Error values, and errors
+// matched by IsFatalError always propagate immediately without falling back.
 // When FailOnCorruptSnapshot is true, non-fatal restore, upcast, and decode errors fail fast
 // and wrap ErrCorruptSnapshot.
 //
@@ -397,10 +420,11 @@ func (r *Repository[T]) upcastPayload(ctx context.Context, id string, snap *Snap
 	return currentPayload, true, nil
 }
 
-// handleSnapshotPayloadError distinguishes fatal context/PostgreSQL failures from
-// recoverable snapshot corruption. Context and pgconn errors always return non-nil so
-// callers abort immediately without touching tx; otherwise FailOnCorruptSnapshot returns
-// an ErrCorruptSnapshot-wrapped error, and resilient mode logs, notifies, and returns nil.
+// handleSnapshotPayloadError distinguishes fatal context, transaction, connection, network,
+// and IsFatalError-classified failures from recoverable snapshot corruption. Fatal errors
+// always return non-nil so callers abort immediately without touching tx; otherwise
+// FailOnCorruptSnapshot returns an ErrCorruptSnapshot-wrapped error, and resilient mode logs,
+// notifies OnSnapshotRejected, and returns nil.
 func (r *Repository[T]) handleSnapshotPayloadError(
 	ctx context.Context,
 	id string,
@@ -409,7 +433,7 @@ func (r *Repository[T]) handleSnapshotPayloadError(
 	err error,
 	logFields ...any,
 ) error {
-	if isFatalSnapshotError(ctx, err) {
+	if r.isFatalSnapshotError(ctx, err) {
 		return fmt.Errorf("%s: %w", reason, err)
 	}
 	if r.config.FailOnCorruptSnapshot {
@@ -433,15 +457,34 @@ func (r *Repository[T]) handleSnapshotPayloadError(
 	return nil
 }
 
-func isFatalSnapshotError(ctx context.Context, err error) bool {
+// isFatalSnapshotError classifies errors from the payload restore, upcast, and decode path.
+// Store and stream reads propagate all errors directly, so io.EOF and io.ErrUnexpectedEOF on
+// this path represent truncated payloads and remain recoverable as corruption.
+func (r *Repository[T]) isFatalSnapshotError(ctx context.Context, err error) bool {
 	if ctx != nil && ctx.Err() != nil {
 		return true
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
+	if errors.Is(err, pgx.ErrTxClosed) ||
+		errors.Is(err, pgx.ErrTxCommitRollback) ||
+		errors.Is(err, pgconn.ErrConnClosed) {
+		return true
+	}
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr)
+	if errors.As(err, &pgErr) {
+		return true
+	}
+	var connErr *pgconn.ConnectError
+	if errors.As(err, &connErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	return r.config.IsFatalError != nil && r.config.IsFatalError(err)
 }
 
 func wrapCorruptSnapshot(msg string, err error) error {

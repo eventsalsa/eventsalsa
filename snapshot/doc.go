@@ -10,7 +10,7 @@
 //   - Low-level persistence: Store interface for raw byte snapshot Get, Put, and Delete operations.
 //   - High-level orchestration: Repository[T] generic wrapper to automate rehydration via ApplyBatch.
 //   - Schema evolution & upcasting: Automatic version-checking with sequential in-memory Upcasters to eliminate full replay spikes.
-//   - Resilient cache semantics: Snapshots are disposable; non-fatal corrupt or missing snapshots transparently fall back to event replay, while context cancellations and PostgreSQL errors fail fast to avoid transaction poisoning.
+//   - Resilient cache semantics: Snapshots are disposable; non-fatal corrupt or missing snapshots transparently fall back to event replay, while store/stream read errors, context errors, pgx/pgconn transaction and connection errors, network errors, and IsFatalError matches fail fast to avoid transaction poisoning and masked outages.
 //   - Strict mode sentinel: FailOnCorruptSnapshot wraps non-fatal snapshot failures with ErrCorruptSnapshot.
 //   - Pluggable transactional serialization and transport: Codec[T] and PayloadTransformer both receive ctx, pgx.Tx, and PayloadMeta (with PureCodec and PureTransformer helpers for side-effect-free adapters).
 //   - Fast save path: SkipStreamVerification skips redundant event-log existence queries when Save runs right after Append.
