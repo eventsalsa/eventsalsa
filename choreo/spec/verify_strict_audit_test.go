@@ -189,3 +189,123 @@ scenario "webhook-rejected" {
 		t.Fatalf("expected valid pre-domain and entry rejection to pass, got %+v", rep.Mismatches)
 	}
 }
+
+func TestVerify_PolicyRequiresValidCausalSource(t *testing.T) {
+	t.Parallel()
+
+	src := `context ordering {
+  event EventA v1
+  event EventB v1
+  event DoneA v1
+  event DoneB v1
+
+  command StartA { emits EventA }
+  command StartB { emits EventB }
+  command CmdA { emits DoneA }
+  command CmdB { emits DoneB }
+
+  actor Operator { dispatches StartA, StartB }
+
+  policy MultiRulePolicy {
+    on EventA {
+      dispatches CmdA
+    }
+    on EventB {
+      dispatches CmdB
+    }
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "policy_causal_source.choreo", src)
+
+	t.Run("orphan_policy_fails_with_allow_unexercised", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "p1", TraceID: "t1", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "missing-causal-source", "MultiRulePolicy", "no valid declared triggering source") {
+			t.Fatalf("expected missing-causal-source for orphan policy, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("orphan_policy_cannot_bypass_per_rule_edge_checks", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "p1", TraceID: "t1", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdA", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK {
+			t.Fatalf("expected orphan policy dispatching CmdA to fail")
+		}
+		if !hasVerifyMismatch(rep, "missing-causal-source", "MultiRulePolicy", "") {
+			t.Fatalf("expected missing-causal-source, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "undeclared-edge", "MultiRulePolicy -> ordering:command:CmdA", "without a valid triggering source") {
+			t.Fatalf("expected undeclared-edge for orphan policy dispatch, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("policy_with_undeclared_parent_fails_per_rule_check", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "u1", TraceID: "t1", BC: "ordering", Kind: choreo.KindEvent, Name: "UnknownEvent", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "u1", TraceID: "t1", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdA", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK {
+			t.Fatalf("expected policy under undeclared event to fail")
+		}
+		if !hasVerifyMismatch(rep, "missing-causal-source", "MultiRulePolicy", "") {
+			t.Fatalf("expected missing-causal-source, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "undeclared-edge", "MultiRulePolicy -> ordering:command:CmdA", "without a valid triggering source") {
+			t.Fatalf("expected undeclared-edge rejecting fallback, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("policy_with_command_parent_is_not_valid_trigger", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "c1", TraceID: "t1", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdA", Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK {
+			t.Fatalf("expected policy under command parent to fail")
+		}
+		if !hasVerifyMismatch(rep, "missing-causal-source", "MultiRulePolicy", "") {
+			t.Fatalf("expected missing-causal-source, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "undeclared-edge", "MultiRulePolicy -> ordering:command:CmdA", "without a valid triggering source") {
+			t.Fatalf("expected undeclared-edge for policy under command parent, got %+v", rep.Mismatches)
+		}
+	})
+}

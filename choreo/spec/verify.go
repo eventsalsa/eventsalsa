@@ -133,6 +133,23 @@ func verifyLiveEdges(
 	policySources := collectPolicySources(live, model, liveByID, hasIncoming)
 	seenEdges = make(map[string]bool)
 	seenRuleEdges = make(map[policyRuleEdge]bool)
+	for i := range live.Nodes {
+		n := &live.Nodes[i]
+		if n.Kind != choreo.KindPolicy {
+			continue
+		}
+		if _, ok := model.matchLiveNode(n, liveByID, hasIncoming); !ok {
+			continue
+		}
+		if len(policySources[n.ID]) == 0 {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "missing-causal-source",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  fmt.Sprintf("policy %q has no valid declared triggering source", n.Name),
+			})
+		}
+	}
 	for _, e := range live.Edges {
 		u, uOK := liveByID[e.From]
 		v, vOK := liveByID[e.To]
@@ -158,11 +175,15 @@ func verifyLiveEdges(
 			sources := policySources[u.ID]
 			matched, ok := model.matchPolicyRuleEdges(sources, uKey, vKey)
 			if !ok {
+				detail := fmt.Sprintf("causal transition is not permitted by policy %q without a valid triggering source", u.Name)
+				if len(sources) > 0 {
+					detail = fmt.Sprintf("causal transition is not permitted by policy %q rule for %s", u.Name, strings.Join(sources, ", "))
+				}
 				mismatches = append(mismatches, Mismatch{
 					Kind:    "undeclared-edge",
 					BC:      u.BC,
 					Element: formatNodeElement(u) + " -> " + formatNodeElement(v),
-					Detail:  fmt.Sprintf("causal transition is not permitted by policy %q rule for %s", u.Name, strings.Join(sources, ", ")),
+					Detail:  detail,
 				})
 				continue
 			}
@@ -202,7 +223,8 @@ func collectPolicySources(
 		if !ok {
 			continue
 		}
-		if srcKey, srcOK := model.matchLiveNode(parent, liveByID, hasIncoming); srcOK {
+		polKey := policyKey(n.BC, n.Name)
+		if srcKey, srcOK := model.matchLiveNode(parent, liveByID, hasIncoming); srcOK && model.allowedEdges[srcKey+" -> "+polKey] {
 			addSource(n.ID, srcKey)
 		}
 	}
@@ -212,7 +234,8 @@ func collectPolicySources(
 		if !uOK || !vOK || v.Kind != choreo.KindPolicy {
 			continue
 		}
-		if srcKey, srcOK := model.matchLiveNode(u, liveByID, hasIncoming); srcOK {
+		polKey := policyKey(v.BC, v.Name)
+		if srcKey, srcOK := model.matchLiveNode(u, liveByID, hasIncoming); srcOK && model.allowedEdges[srcKey+" -> "+polKey] {
 			addSource(v.ID, srcKey)
 		}
 	}
@@ -409,7 +432,7 @@ func (m *verifyModel) addPolicyRuleEdge(sourceKey, pk, targetKey string) {
 
 func (m *verifyModel) matchPolicyRuleEdges(sources []string, pk, targetKey string) ([]policyRuleEdge, bool) {
 	if len(sources) == 0 {
-		return nil, m.allowedEdges[pk+" -> "+targetKey]
+		return nil, false
 	}
 	var matched []policyRuleEdge
 	for _, srcKey := range sources {
