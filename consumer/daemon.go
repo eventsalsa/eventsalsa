@@ -53,6 +53,10 @@ var (
 	// ErrMissingNotifyChannel indicates that the notify dispatcher was selected without a channel name.
 	ErrMissingNotifyChannel = errors.New("daemon notify dispatcher requires a channel name")
 
+	// ErrInvalidRebalanceInterval indicates that RebalanceInterval is not strictly less than
+	// HeartbeatTimeout when using LeaderStrategyLease.
+	ErrInvalidRebalanceInterval = errors.New("rebalance interval must be less than heartbeat timeout for lease leader strategy")
+
 	// ErrConsecutiveFailures indicates that a handler exceeded the maximum allowed
 	// consecutive batch failures, signaling an infrastructure-level problem.
 	ErrConsecutiveFailures = errors.New("handler exceeded max consecutive failures")
@@ -94,7 +98,8 @@ type Daemon struct { //nolint:govet // fieldalignment: readability over marginal
 	registry           *Registry
 	registrations      []registration
 	registrationByName map[string]registration
-	wg                 sync.WaitGroup
+	workersDone        chan struct{}
+	activeWorkers      int
 	mu                 sync.Mutex
 	id                 uuid.UUID
 	lastLeaderSuccess  time.Time
@@ -225,7 +230,7 @@ func (d *Daemon) Start(parent context.Context) error {
 
 	controlCtx, controlCancel := context.WithCancel(parent)
 	processingCtx, processingCancel := context.WithCancel(context.Background())
-	startup, err := d.markStarted(controlCancel, processingCancel)
+	startup, fatalErrCh, err := d.markStarted(controlCancel, processingCancel)
 	if err != nil {
 		controlCancel()
 		processingCancel()
@@ -248,16 +253,23 @@ func (d *Daemon) Start(parent context.Context) error {
 		return initErr
 	}
 
-	d.fatalErrCh = make(chan error, 1)
-
 	leaderDone := make(chan struct{})
-	d.leaderDone = leaderDone
+	d.setLeaderDone(leaderDone)
 
 	d.startBackground(controlCtx, func() { d.runHeartbeatLoop(controlCtx) })
-	d.startBackground(controlCtx, func() {
+	d.addWorker()
+	go func() {
+		defer d.workerDone()
 		defer close(leaderDone)
+
+		select {
+		case <-controlCtx.Done():
+			return
+		default:
+		}
+
 		d.runLeaderLoop(controlCtx)
-	})
+	}()
 	d.startBackground(controlCtx, func() { d.runAssignmentLoop(controlCtx, processingCtx) })
 	d.startBackground(controlCtx, func() {
 		if runErr := d.dispatcher.Start(controlCtx); runErr != nil && controlCtx.Err() == nil {
@@ -268,7 +280,7 @@ func (d *Daemon) Start(parent context.Context) error {
 	d.settleStartup(startup, nil)
 
 	select {
-	case runErr := <-d.fatalErrCh:
+	case runErr := <-fatalErrCh:
 		return runErr
 	case <-controlCtx.Done():
 		return nil
@@ -376,31 +388,27 @@ func (d *Daemon) shutdown(registered *bool) {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
 	defer shutdownCancel()
 
-	done := make(chan struct{})
-	go func() {
-		d.wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(timeout):
-		if processingCancel := d.getProcessingCancel(); processingCancel != nil {
-			logger.Error(shutdownCtx, "daemon shutdown timed out; canceling active batches", "instance_id", d.id)
-			processingCancel()
-		}
-
+	if done := d.workersDoneChan(); done != nil {
 		select {
 		case <-done:
 		case <-time.After(timeout):
-			logger.Error(shutdownCtx, "daemon shutdown did not complete after forced cancellation", "instance_id", d.id)
+			if processingCancel := d.getProcessingCancel(); processingCancel != nil {
+				logger.Error(shutdownCtx, "daemon shutdown timed out; canceling active batches", "instance_id", d.id)
+				processingCancel()
+			}
+
+			select {
+			case <-done:
+			case <-time.After(timeout):
+				logger.Error(shutdownCtx, "daemon shutdown did not complete after forced cancellation", "instance_id", d.id)
+			}
 		}
 	}
 
 	// A stuck handler can keep the overall wait above from completing, but the
 	// leader loop only needs to stop before the leader connection is released
 	// safely, otherwise releasing it races with an in-flight rebalance.
-	if leaderDone := d.leaderDone; leaderDone != nil {
+	if leaderDone := d.getLeaderDone(); leaderDone != nil {
 		select {
 		case <-leaderDone:
 		case <-time.After(timeout):
@@ -450,14 +458,17 @@ func (d *Daemon) reportFatal(err error) {
 		return
 	}
 
-	select {
-	case d.fatalErrCh <- err:
-	default:
-	}
-
 	d.mu.Lock()
+	fatalErrCh := d.fatalErrCh
 	cancel := d.cancel
 	d.mu.Unlock()
+
+	if fatalErrCh != nil {
+		select {
+		case fatalErrCh <- err:
+		default:
+		}
+	}
 
 	if cancel != nil {
 		cancel()
@@ -481,6 +492,12 @@ func (d *Daemon) validate() error {
 		if strings.TrimSpace(d.config.NotifyChannel) == "" {
 			return ErrMissingNotifyChannel
 		}
+	}
+	if d.config.LeaderStrategy == LeaderStrategyLease &&
+		d.config.HeartbeatTimeout > 0 &&
+		d.config.RebalanceInterval >= d.config.HeartbeatTimeout {
+		return fmt.Errorf("%w: rebalance=%s heartbeat_timeout=%s",
+			ErrInvalidRebalanceInterval, d.config.RebalanceInterval, d.config.HeartbeatTimeout)
 	}
 
 	if d.registry == nil {
@@ -549,12 +566,15 @@ func (d *Daemon) settleStartup(state *startupState, err error) {
 	close(state.done)
 }
 
-func (d *Daemon) markStarted(cancel, processingCancel context.CancelFunc) (*startupState, error) {
+func (d *Daemon) markStarted(cancel, processingCancel context.CancelFunc) (*startupState, chan error, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	if d.started {
-		return nil, ErrAlreadyStarted
+		return nil, nil, ErrAlreadyStarted
+	}
+	if d.activeWorkers > 0 {
+		return nil, nil, fmt.Errorf("%w: previous shutdown still draining", ErrAlreadyStarted)
 	}
 
 	state := d.ensureStartupLocked()
@@ -566,10 +586,13 @@ func (d *Daemon) markStarted(cancel, processingCancel context.CancelFunc) (*star
 		d.assignmentWakeup = make(chan struct{}, 1)
 	}
 
+	fatalErrCh := make(chan error, 1)
 	d.cancel = cancel
 	d.processingCancel = processingCancel
+	d.fatalErrCh = fatalErrCh
+	d.leaderDone = nil
 	d.started = true
-	return state, nil
+	return state, fatalErrCh, nil
 }
 
 func (d *Daemon) markStopped() {
@@ -578,14 +601,62 @@ func (d *Daemon) markStopped() {
 
 	d.cancel = nil
 	d.processingCancel = nil
+	if d.activeWorkers == 0 {
+		d.leaderDone = nil
+	}
 	d.started = false
 }
 
+func (d *Daemon) addWorker() {
+	d.mu.Lock()
+	d.addWorkerLocked()
+	d.mu.Unlock()
+}
+
+func (d *Daemon) addWorkerLocked() {
+	if d.activeWorkers == 0 {
+		d.workersDone = make(chan struct{})
+	}
+	d.activeWorkers++
+}
+
+func (d *Daemon) workerDone() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.activeWorkers--
+	if d.activeWorkers == 0 && d.workersDone != nil {
+		close(d.workersDone)
+		d.workersDone = nil
+	}
+}
+
+func (d *Daemon) workersDoneChan() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.workersDone
+}
+
+func (d *Daemon) setLeaderDone(ch chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.leaderDone = ch
+}
+
+func (d *Daemon) getLeaderDone() chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.leaderDone
+}
+
 func (d *Daemon) startBackground(ctx context.Context, fn func()) {
-	d.wg.Add(1)
+	d.addWorker()
 
 	go func() {
-		defer d.wg.Done()
+		defer d.workerDone()
 
 		select {
 		case <-ctx.Done():
@@ -709,7 +780,7 @@ func (d *Daemon) leaderCycleLease(ctx context.Context) error {
 
 	// Self-demotion check: if we are leader, verify we successfully renewed within HeartbeatTimeout.
 	if isCurrentlyLeader && !lastSuccess.IsZero() && now.Sub(lastSuccess) >= d.config.HeartbeatTimeout {
-		d.setLeader(false)
+		d.clearLeaderLease()
 		d.logger().Error(ctx, "leadership lease expired locally; relinquishing leadership", "instance_id", d.id, "last_success", lastSuccess, "elapsed", now.Sub(lastSuccess))
 		return nil
 	}
@@ -722,7 +793,7 @@ func (d *Daemon) leaderCycleLease(ctx context.Context) error {
 
 	if !acquired {
 		if isCurrentlyLeader {
-			d.setLeader(false)
+			d.clearLeaderLease()
 			d.logger().Info(ctx, "instance lost leader lease; relinquishing leadership", "instance_id", d.id)
 		}
 		return nil
@@ -788,6 +859,15 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 			d.logger().Error(ctx, "rebalance rollback failed", "instance_id", d.id, "error", rollbackErr)
 		}
 	}()
+
+	if d.config.LeaderStrategy == LeaderStrategyLease {
+		if err := postgres.AssertLeaseHeld(ctx, tx, d.config.LeaderLeasesTable, d.id); err != nil {
+			if errors.Is(err, postgres.ErrLeaseNotHeld) {
+				d.clearLeaderLease()
+			}
+			return fmt.Errorf("assert leader lease: %w", err)
+		}
+	}
 
 	if err := applyAssignments(ctx, tx, d.assignmentsTable(), nextAssignments); err != nil {
 		return fmt.Errorf("apply assignments: %w", err)
@@ -896,6 +976,7 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 		done := make(chan struct{})
 		d.runningHandlers[name] = handlerCancel
 		d.handlerDone[name] = done
+		d.addWorkerLocked()
 		toStart = append(toStart, handlerStart{
 			handler: assignedHandler,
 			ctx:     handlerCtx,
@@ -923,9 +1004,8 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 	for _, startRequest := range toStart {
 		d.logger().Info(ctx, "starting handler", "instance_id", d.id, "handler", startRequest.handler.name)
 
-		d.wg.Add(1)
 		go func(handlerCtx context.Context, done chan struct{}, entry registration) {
-			defer d.wg.Done()
+			defer d.workerDone()
 			defer close(done)
 			defer d.finishHandler(entry.name, done)
 
@@ -1800,15 +1880,17 @@ func (d *Daemon) ensureLeaderConn(ctx context.Context) (*pgxpool.Conn, error) {
 	}
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
-
 	if d.leaderConn != nil {
 		existing := d.leaderConn
-		existing.Release()
+		d.mu.Unlock()
+		if conn != nil {
+			conn.Release()
+		}
 		return existing, nil
 	}
 
 	d.leaderConn = conn
+	d.mu.Unlock()
 	return conn, nil
 }
 
@@ -1818,6 +1900,7 @@ func (d *Daemon) releaseLeaderConnection(ctx context.Context) error {
 	wasLeader := d.isLeader
 	d.leaderConn = nil
 	d.isLeader = false
+	d.lastLeaderSuccess = time.Time{}
 	d.mu.Unlock()
 
 	if d.config.LeaderStrategy == LeaderStrategyLease {
@@ -1863,6 +1946,7 @@ func (d *Daemon) dropLeaderConnection(ctx context.Context) {
 	wasLeader := d.isLeader
 	d.leaderConn = nil
 	d.isLeader = false
+	d.lastLeaderSuccess = time.Time{}
 	d.mu.Unlock()
 
 	if wasLeader {
@@ -1902,6 +1986,14 @@ func (d *Daemon) setLeader(isLeader bool) {
 	defer d.mu.Unlock()
 
 	d.isLeader = isLeader
+}
+
+func (d *Daemon) clearLeaderLease() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.isLeader = false
+	d.lastLeaderSuccess = time.Time{}
 }
 
 func (d *Daemon) shutdownTimeout() time.Duration {

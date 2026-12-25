@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"uuid"
 
@@ -87,7 +88,8 @@ func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignme
 	return assignments, nil
 }
 
-// SetAssignments atomically updates instance_id for the given handler-to-instance mapping.
+// SetAssignments atomically updates instance_id for the given handler-to-instance mapping
+// in deterministic handler_name order.
 // This should be called within a transaction by the leader during rebalancing.
 func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments map[string]uuid.UUID) error {
 	if len(assignments) == 0 {
@@ -96,6 +98,12 @@ func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments ma
 
 	table = resolveTableName(table, DefaultAssignmentsTable)
 
+	handlerNames := make([]string, 0, len(assignments))
+	for handlerName := range assignments {
+		handlerNames = append(handlerNames, handlerName)
+	}
+	sort.Strings(handlerNames)
+
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
 		UPDATE %s
@@ -103,7 +111,8 @@ func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments ma
 		WHERE handler_name = $2
 	`, table)
 
-	for handlerName, instanceID := range assignments {
+	for _, handlerName := range handlerNames {
+		instanceID := assignments[handlerName]
 		if _, err := tx.Exec(ctx, query, pgUUID(instanceID), handlerName); err != nil {
 			return fmt.Errorf("set assignment for handler %s: %w", handlerName, err)
 		}
