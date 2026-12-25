@@ -3,6 +3,7 @@ package trace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -90,6 +91,11 @@ func WrapTxProjection(
 }
 
 // WrapTxBatchProjection wraps h preserving the consumer.TxBatchProjection handler shape.
+// For single-event batches, ctx is hydrated with event causation before calling h; empty and
+// multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as rejected
+// KindProjection spans for every event in the batch (re-panicking panics intact). Each span
+// includes streamType, streamID, and eventType metadata, and batch errors apply to every event
+// in the batch.
 func WrapTxBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
@@ -126,6 +132,11 @@ func WrapDetachedProjection(
 }
 
 // WrapDetachedBatchProjection wraps h preserving the consumer.DetachedBatchProjection shape.
+// For single-event batches, ctx is hydrated with event causation before calling h; empty and
+// multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as rejected
+// KindProjection spans for every event in the batch (re-panicking panics intact). Each span
+// includes streamType, streamID, and eventType metadata, and batch errors apply to every event
+// in the batch.
 func WrapDetachedBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
@@ -240,8 +251,8 @@ func (w *txBatchProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, events
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
-		return w.inner.Handle(ctx, tx, events)
+	return runProjectionBatch(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func(callCtx context.Context) error {
+		return w.inner.Handle(callCtx, tx, events)
 	})
 }
 
@@ -258,8 +269,8 @@ func (w *detachedBatchProjectionWrapper) Handle(ctx context.Context, events []st
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped DetachedBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func() error {
-		return w.inner.Handle(ctx, events)
+	return runProjectionBatch(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func(callCtx context.Context) error {
+		return w.inner.Handle(callCtx, events)
 	})
 }
 
@@ -387,6 +398,14 @@ func runProjectionEvent(
 	return rec.BoundedContext(bc).RunInStep(evCtx, step, fn)
 }
 
+type batchProjectionMeta struct {
+	bc        string
+	name      string
+	readModel string
+	operation string
+	delivery  string
+}
+
 func runProjectionBatch(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -395,9 +414,8 @@ func runProjectionBatch(
 	name string,
 	cfg *consumerConfig,
 	events []store.PersistedEvent,
-	fn func() error,
+	fn func(context.Context) error,
 ) error {
-	err := fn()
 	if cfg.projName != "" {
 		name = cfg.projName
 	}
@@ -405,28 +423,79 @@ func runProjectionBatch(
 	if rm == "" {
 		rm = name
 	}
-	buf := traceBufferFromTx(tx)
-	for i := range events {
-		ev := events[i]
-		evCtx := forEventWithTx(ctx, tx, rec, ev)
-		step := &choreo.Step{
-			ParentID:  ev.EventID.String(),
-			Kind:      choreo.KindProjection,
-			Name:      name,
-			ReadModel: rm,
-			Operation: cfg.operation,
-			Delivery:  choreo.DeliveryAsync,
+	return execProjectionBatch(ctx, tx, rec, &batchProjectionMeta{
+		bc:        bc,
+		name:      name,
+		readModel: rm,
+		operation: cfg.operation,
+		delivery:  choreo.DeliveryAsync,
+	}, events, fn)
+}
+
+func execProjectionBatch(
+	ctx context.Context,
+	tx pgx.Tx,
+	rec *choreo.Recorder,
+	meta *batchProjectionMeta,
+	events []store.PersistedEvent,
+	fn func(context.Context) error,
+) error {
+	callCtx := ctx
+	if len(events) == 1 {
+		callCtx = forEventWithTx(callCtx, tx, rec, events[0])
+	}
+
+	record := func(outcome choreo.Outcome, errText string) {
+		buf := traceBufferFromTx(tx)
+		for i := range events {
+			ev := events[i]
+			evCtx := forEventWithTx(ctx, tx, rec, ev)
+			step := &choreo.Step{
+				ParentID:  ev.EventID.String(),
+				Kind:      choreo.KindProjection,
+				Name:      meta.name,
+				ReadModel: meta.readModel,
+				Operation: meta.operation,
+				Delivery:  meta.delivery,
+				Outcome:   outcome,
+				Error:     errText,
+				Metadata: map[string]any{
+					"streamType": ev.StreamType,
+					"streamID":   ev.StreamID,
+					"eventType":  ev.EventType,
+				},
+			}
+			if buf != nil {
+				st, _ := choreo.TraceStateFromContext(evCtx)
+				buf.recordStep(meta.bc, st, step)
+				continue
+			}
+			rec.BoundedContext(meta.bc).RecordStep(evCtx, step)
 		}
-		if err != nil {
-			step.Outcome = choreo.OutcomeRejected
-			step.Error = err.Error()
+	}
+
+	completed := false
+	defer func() {
+		if completed {
+			return
 		}
-		if buf != nil {
-			st, _ := choreo.TraceStateFromContext(evCtx)
-			buf.recordStep(bc, st, step)
-			continue
+		r := recover()
+		errText := "runtime.Goexit"
+		if r != nil {
+			errText = fmt.Sprint(r)
 		}
-		rec.BoundedContext(bc).RecordStep(evCtx, step)
+		record(choreo.OutcomeRejected, errText)
+		if r != nil {
+			panic(r)
+		}
+	}()
+
+	err := fn(callCtx)
+	completed = true
+	if err != nil {
+		record(choreo.OutcomeRejected, err.Error())
+	} else {
+		record(choreo.OutcomeSucceeded, "")
 	}
 	return err
 }

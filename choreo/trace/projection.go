@@ -167,6 +167,11 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 // events emit linked KindProjection spans in rec.
 // When bc is non-empty and the resolved readModel contains no ".", it is prefixed with bc + "."
 // to match the spec compiler's default <bc>.<projection_name> format.
+// For single-event batches, ctx is hydrated with event causation before calling inner.Handle;
+// empty and multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as
+// rejected KindProjection spans for every event in the batch (re-panicking panics intact). Each
+// span includes streamType, streamID, and eventType metadata, and batch errors apply to every
+// event in the batch.
 // Pass WithProjectionName, WithReadModel, or WithOperation to override default naming/metadata.
 func WrapInlineBatchProjection(
 	rec *choreo.Recorder,
@@ -199,31 +204,15 @@ func (w *inlineBatchProjectionWrapper) Handle(
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped inline batch projection cannot be nil")
 	}
-	err := w.inner.Handle(ctx, tx, events)
-	buf := traceBufferFromTx(tx)
-	for i := range events {
-		ev := events[i]
-		evCtx := forEventWithTx(ctx, tx, w.rec, ev)
-		step := &choreo.Step{
-			ParentID:  ev.EventID.String(),
-			Kind:      choreo.KindProjection,
-			Name:      w.name,
-			ReadModel: w.readModel,
-			Operation: w.op,
-			Delivery:  choreo.DeliveryInline,
-		}
-		if err != nil {
-			step.Outcome = choreo.OutcomeRejected
-			step.Error = err.Error()
-		}
-		if buf != nil {
-			st, _ := choreo.TraceStateFromContext(evCtx)
-			buf.recordStep(w.bc, st, step)
-			continue
-		}
-		w.rec.BoundedContext(w.bc).RecordStep(evCtx, step)
-	}
-	return err
+	return execProjectionBatch(ctx, tx, w.rec, &batchProjectionMeta{
+		bc:        w.bc,
+		name:      w.name,
+		readModel: w.readModel,
+		operation: w.op,
+		delivery:  choreo.DeliveryInline,
+	}, events, func(callCtx context.Context) error {
+		return w.inner.Handle(callCtx, tx, events)
+	})
 }
 
 type namedHandler interface {

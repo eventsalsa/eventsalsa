@@ -139,6 +139,34 @@ func (b *txTraceBuffer) lookupTraceState(key string) (choreo.TraceState, bool) {
 	return choreo.TraceState{}, false
 }
 
+func (b *txTraceBuffer) flushToParent(parent *txTraceBuffer, ops []txTraceOp) {
+	parent.mu.Lock()
+	defer parent.mu.Unlock()
+	if parent.settled {
+		return
+	}
+	for _, op := range ops {
+		if op.bindState != nil {
+			if op.bindState.bindIfAbsent && parent.hasBinding(op.bindState.key) {
+				continue
+			}
+			parent.bindings[op.bindState.key] = op.bindState.state
+		}
+		parent.ops = append(parent.ops, op)
+	}
+}
+
+func (b *txTraceBuffer) hasBinding(key string) bool {
+	if _, exists := b.bindings[key]; exists {
+		return true
+	}
+	if b.parent != nil {
+		_, exists := b.parent.lookupTraceState(key)
+		return exists
+	}
+	return false
+}
+
 func (b *txTraceBuffer) flush() {
 	if b == nil || b.rec == nil {
 		return
@@ -159,49 +187,34 @@ func (b *txTraceBuffer) flush() {
 		return
 	}
 	if parent != nil {
-		parent.mu.Lock()
-		defer parent.mu.Unlock()
-		if parent.settled {
-			return
-		}
-		for _, op := range ops {
-			if op.bindState != nil {
-				if op.bindState.bindIfAbsent {
-					if _, exists := parent.bindings[op.bindState.key]; exists {
-						continue
-					}
-					if parent.parent != nil {
-						if _, exists := parent.parent.lookupTraceState(op.bindState.key); exists {
-							continue
-						}
-					}
-				}
-				parent.bindings[op.bindState.key] = op.bindState.state
-			}
-			parent.ops = append(parent.ops, op)
-		}
+		b.flushToParent(parent, ops)
 		return
 	}
 
 	for _, op := range ops {
-		if op.recordStep != nil {
-			stepCopy := op.recordStep.step
-			if len(stepCopy.Metadata) > 0 {
-				stepCopy.Metadata = maps.Clone(stepCopy.Metadata)
-			}
-			stepCtx := choreo.WithTraceState(context.Background(), op.recordStep.state)
-			b.rec.BoundedContext(op.recordStep.bc).RecordStep(stepCtx, &stepCopy)
-			continue
+		b.applyOp(op)
+	}
+}
+
+func (b *txTraceBuffer) applyOp(op txTraceOp) {
+	if op.recordStep != nil {
+		stepCopy := op.recordStep.step
+		if len(stepCopy.Metadata) > 0 {
+			stepCopy.Metadata = maps.Clone(stepCopy.Metadata)
 		}
-		if op.bindState != nil {
-			if op.bindState.bindIfAbsent {
-				if _, exists := b.rec.LookupTraceState(op.bindState.key); exists {
-					continue
-				}
-			}
-			b.rec.BindTraceState(op.bindState.key, op.bindState.state)
+		stepCtx := choreo.WithTraceState(context.Background(), op.recordStep.state)
+		b.rec.BoundedContext(op.recordStep.bc).RecordStep(stepCtx, &stepCopy)
+		return
+	}
+	if op.bindState == nil {
+		return
+	}
+	if op.bindState.bindIfAbsent {
+		if _, exists := b.rec.LookupTraceState(op.bindState.key); exists {
+			return
 		}
 	}
+	b.rec.BindTraceState(op.bindState.key, op.bindState.state)
 }
 
 func (b *txTraceBuffer) discard() {
@@ -303,7 +316,11 @@ func runBufferedStep(
 			return
 		}
 		r := recover()
-		settleBufferedStepFailure(&stepCopy, fmt.Sprint(r))
+		errText := "runtime.Goexit"
+		if r != nil {
+			errText = fmt.Sprint(r)
+		}
+		settleBufferedStepFailure(&stepCopy, errText)
 		buf.recordStep(bc, parentState, &stepCopy)
 		if r != nil {
 			panic(r)
@@ -325,9 +342,7 @@ func runBufferedStep(
 }
 
 func settleBufferedStepFailure(step *choreo.Step, errText string) {
-	if step.Outcome == "" {
-		step.Outcome = choreo.OutcomeRejected
-	}
+	step.Outcome = choreo.OutcomeRejected
 	if step.Error == "" {
 		step.Error = errText
 	}
