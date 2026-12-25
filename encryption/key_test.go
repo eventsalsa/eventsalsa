@@ -79,3 +79,20 @@ func TestKeyScopeAAD_CanonicalAndCollisionFree(t *testing.T) {
 		t.Fatalf("KeyScope() = %+v", key.KeyScope())
 	}
 }
+
+func TestEncryptedKeyKeyScope_NilPanics(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected panic on nil *EncryptedKey receiver")
+		}
+		if got, want := r, "encryption: EncryptedKey cannot be nil"; got != want {
+			t.Fatalf("panic value = %v, want %q", got, want)
+		}
+	}()
+
+	var key *EncryptedKey
+	_ = key.KeyScope()
+}

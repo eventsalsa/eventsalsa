@@ -384,3 +384,58 @@ func TestCachingKeyringDeferredPut(t *testing.T) {
 		t.Fatalf("unwrapCalls after invalidated Commit = %d, want 2 (cache miss)", inner.unwrapCalls.Load())
 	}
 }
+
+func TestCachingKeyringSingleEntryAndUpdateRefresh(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	inner := &countingKeyring{activeID: "k1"}
+	cache, err := NewCachingKeyring(inner, CacheConfig{TTL: 5 * time.Minute, MaxEntries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return now }
+
+	dek1 := []byte("11111111111111111111111111111111")
+	dek2 := []byte("22222222222222222222222222222222")
+	aad := []byte("aad")
+
+	_, enc1, err := cache.Wrap(ctx, dek1, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-inserting existing key updates TTL and keeps head/tail consistent.
+	now = now.Add(4 * time.Minute)
+	cache.put(computeCacheKey("k1", enc1, aad), dek1, cache.epoch)
+	now = now.Add(2 * time.Minute)
+	got, err := cache.Unwrap(ctx, "k1", enc1, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.unwrapCalls.Load() != 0 {
+		t.Fatalf("unwrapCalls = %d, want 0 after TTL refresh", inner.unwrapCalls.Load())
+	}
+	if !bytes.Equal(got, dek1) {
+		t.Fatalf("got %x, want %x", got, dek1)
+	}
+
+	// Inserting a second key evicts the sole entry (head == tail).
+	if _, _, err := cache.Wrap(ctx, dek2, aad); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Unwrap(ctx, "k1", enc1, aad); err != nil {
+		t.Fatal(err)
+	}
+	if inner.unwrapCalls.Load() != 1 {
+		t.Fatalf("unwrapCalls = %d, want 1 after single-entry eviction", inner.unwrapCalls.Load())
+	}
+
+	cache.Invalidate()
+	if cache.head != nil || cache.tail != nil || len(cache.items) != 0 {
+		t.Fatalf("expected empty list and map after Invalidate: head=%v tail=%v items=%d", cache.head, cache.tail, len(cache.items))
+	}
+}

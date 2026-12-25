@@ -1,7 +1,6 @@
 package kek
 
 import (
-	"container/list"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -27,6 +26,8 @@ type CacheConfig struct {
 
 type cacheEntry struct {
 	expiresAt time.Time
+	prev      *cacheEntry
+	next      *cacheEntry
 	dek       []byte
 	key       [32]byte
 }
@@ -39,12 +40,13 @@ type cacheEntry struct {
 type CachingKeyring struct {
 	inner      Keyring
 	now        func() time.Time
-	items      map[[32]byte]*list.Element
-	order      *list.List
-	mu         sync.Mutex
+	items      map[[32]byte]*cacheEntry
+	head       *cacheEntry
+	tail       *cacheEntry
 	ttl        time.Duration
 	maxEntries int
 	epoch      uint64
+	mu         sync.Mutex
 	closed     bool
 }
 
@@ -65,8 +67,7 @@ func NewCachingKeyring(inner Keyring, cfg CacheConfig) (*CachingKeyring, error) 
 		ttl:        cfg.TTL,
 		maxEntries: cfg.MaxEntries,
 		now:        time.Now,
-		items:      make(map[[32]byte]*list.Element),
-		order:      list.New(),
+		items:      make(map[[32]byte]*cacheEntry),
 	}, nil
 }
 
@@ -168,21 +169,16 @@ func (c *CachingKeyring) Close() {
 }
 
 func (c *CachingKeyring) getLocked(key [32]byte) ([]byte, bool) {
-	elem, ok := c.items[key]
-	if !ok {
-		return nil, false
-	}
-
-	entry, ok := elem.Value.(*cacheEntry)
+	entry, ok := c.items[key]
 	if !ok {
 		return nil, false
 	}
 	if !c.now().Before(entry.expiresAt) {
-		c.removeElementLocked(elem)
+		c.removeEntryLocked(entry)
 		return nil, false
 	}
 
-	c.order.MoveToFront(elem)
+	c.moveToFrontLocked(entry)
 	out := make([]byte, len(entry.dek))
 	copy(out, entry.dek)
 	return out, true
@@ -198,26 +194,21 @@ func (c *CachingKeyring) put(key [32]byte, dek []byte, epoch uint64) {
 
 	now := c.now()
 
-	if elem, ok := c.items[key]; ok {
-		entry, ok := elem.Value.(*cacheEntry)
-		if !ok {
-			return
-		}
+	if entry, ok := c.items[key]; ok {
 		encryption.ZeroBytes(entry.dek)
 		entry.dek = make([]byte, len(dek))
 		copy(entry.dek, dek)
 		entry.expiresAt = now.Add(c.ttl)
-		c.order.MoveToFront(elem)
+		c.moveToFrontLocked(entry)
 		return
 	}
 
-	// Evict expired entries first, then LRU if still at capacity.
-	for c.order.Len() >= c.maxEntries {
-		back := c.order.Back()
-		if back == nil {
+	// Evict least-recently-used entries from the tail while at capacity.
+	for len(c.items) >= c.maxEntries {
+		if c.tail == nil {
 			break
 		}
-		c.removeElementLocked(back)
+		c.removeEntryLocked(c.tail)
 	}
 
 	dekCopy := make([]byte, len(dek))
@@ -228,26 +219,56 @@ func (c *CachingKeyring) put(key [32]byte, dek []byte, epoch uint64) {
 		dek:       dekCopy,
 		expiresAt: now.Add(c.ttl),
 	}
-	elem := c.order.PushFront(entry)
-	c.items[key] = elem
+	c.pushFrontLocked(entry)
+	c.items[key] = entry
 }
 
-func (c *CachingKeyring) removeElementLocked(elem *list.Element) {
-	c.order.Remove(elem)
-	entry, ok := elem.Value.(*cacheEntry)
-	if !ok {
+func (c *CachingKeyring) pushFrontLocked(entry *cacheEntry) {
+	entry.prev = nil
+	entry.next = c.head
+	if c.head != nil {
+		c.head.prev = entry
+	} else {
+		c.tail = entry
+	}
+	c.head = entry
+}
+
+func (c *CachingKeyring) unlinkLocked(entry *cacheEntry) {
+	if entry.prev != nil {
+		entry.prev.next = entry.next
+	} else {
+		c.head = entry.next
+	}
+	if entry.next != nil {
+		entry.next.prev = entry.prev
+	} else {
+		c.tail = entry.prev
+	}
+	entry.prev = nil
+	entry.next = nil
+}
+
+func (c *CachingKeyring) moveToFrontLocked(entry *cacheEntry) {
+	if c.head == entry {
 		return
 	}
+	c.unlinkLocked(entry)
+	c.pushFrontLocked(entry)
+}
+
+func (c *CachingKeyring) removeEntryLocked(entry *cacheEntry) {
+	c.unlinkLocked(entry)
 	encryption.ZeroBytes(entry.dek)
 	entry.dek = nil
 	delete(c.items, entry.key)
 }
 
 func (c *CachingKeyring) clearLocked() {
-	for elem := c.order.Front(); elem != nil; {
-		next := elem.Next()
-		c.removeElementLocked(elem)
-		elem = next
+	for entry := c.head; entry != nil; {
+		next := entry.next
+		c.removeEntryLocked(entry)
+		entry = next
 	}
 }
 

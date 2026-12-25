@@ -72,7 +72,7 @@ func NewWrapper(client Client, keyID string, opts ...Option) (*Wrapper, error) {
 	}
 	for _, opt := range opts {
 		if opt == nil {
-			continue
+			return nil, fmt.Errorf("awskms: option must not be nil: %w", encryption.ErrInvalidConfig)
 		}
 		if err := opt(w); err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -137,7 +138,13 @@ func NewKeyringFromMap(keys map[string][]byte, activeKeyID string, opts ...Optio
 			w.Close()
 		}
 	}
-	for id, rawKey := range keys {
+	ids := make([]string, 0, len(keys))
+	for id := range keys {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		rawKey := keys[id]
 		w, err := NewWrapper(id, rawKey, opts...)
 		if err != nil {
 			closeAll()
@@ -176,7 +183,13 @@ func NewKeyringFromFiles(cfg FileConfig, opts ...Option) (kek.Keyring, error) {
 		}
 	}()
 
-	for id, path := range cfg.KeyPaths {
+	ids := make([]string, 0, len(cfg.KeyPaths))
+	for id := range cfg.KeyPaths {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		path := cfg.KeyPaths[id]
 		data, err := os.ReadFile(path) //#nosec G304 -- KeyPaths are provided by trusted configuration, not user input //nolint:gosec
 		if err != nil {
 			return nil, fmt.Errorf("local kek: reading key %q: %w", id, err)

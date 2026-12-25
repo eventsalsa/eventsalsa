@@ -38,7 +38,6 @@ func DefaultConfig() Config {
 // SQL returns the PostgreSQL keystore migration SQL for the given config,
 // combining all embedded SQL migration files in filename order.
 func SQL(cfg postgres.Config) (string, error) {
-	cfg = postgres.ApplyDefaults(cfg)
 	if err := validateConfig(cfg); err != nil {
 		return "", err
 	}
@@ -86,11 +85,14 @@ func GeneratePostgres(config *Config) error {
 		return fmt.Errorf("config is required")
 	}
 
-	if config.OutputFolder == "" {
-		config.OutputFolder = "migrations"
+	if strings.TrimSpace(config.OutputFolder) == "" {
+		return fmt.Errorf("output folder cannot be empty")
 	}
-	if config.OutputFilename == "" {
-		config.OutputFilename = timestampedFilename()
+	if strings.TrimSpace(config.OutputFilename) == "" ||
+		config.OutputFilename == "." ||
+		config.OutputFilename == ".." ||
+		strings.HasSuffix(config.OutputFilename, string(os.PathSeparator)) {
+		return fmt.Errorf("invalid output filename %q", config.OutputFilename)
 	}
 
 	sql, err := SQL(config.Postgres)
