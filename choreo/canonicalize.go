@@ -653,7 +653,7 @@ func collectWalked(w *walkedNode, nodes *[]Node, edges *[]Edge) {
 }
 
 func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow {
-	anchor := chooseFlowAnchor(roots)
+	anchorRoot, anchor := chooseFlowAnchorRoot(roots)
 	flowKey := anchor.FlowKey
 	for i := range roots {
 		if flowKey != "" {
@@ -667,7 +667,7 @@ func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow
 	outcome := anchor.Outcome
 	errMsg := anchor.Error
 	if outcome != OutcomeRejected {
-		if rejNode := findPreDomainRejection(roots); rejNode != nil {
+		if rejNode := findPreDomainRejection(anchorRoot); rejNode != nil {
 			outcome = OutcomeRejected
 			errMsg = rejNode.Error
 		}
@@ -688,43 +688,48 @@ func buildFlowSummary(roots []walkedNode, traceAlias string, nodeCount int) Flow
 	}
 }
 
-func chooseFlowAnchor(roots []walkedNode) *Node {
+func chooseFlowAnchorRoot(roots []walkedNode) (anchorRoot *walkedNode, anchor *Node) {
 	if len(roots) == 0 {
-		return &Node{}
+		return nil, &Node{}
 	}
 
-	queue := make([]*walkedNode, 0, len(roots))
+	type queueEntry struct {
+		root *walkedNode
+		curr *walkedNode
+	}
+
+	queue := make([]queueEntry, 0, len(roots))
 	for i := range roots {
 		if roots[i].node.Kind == KindCommand {
-			return &roots[i].node
+			return &roots[i], &roots[i].node
 		}
 		if roots[i].node.Kind == KindBoundary || roots[i].node.Kind == KindExternal {
-			queue = append(queue, &roots[i])
+			queue = append(queue, queueEntry{root: &roots[i], curr: &roots[i]})
 		}
 	}
 
 	for len(queue) > 0 {
-		curr := queue[0]
+		item := queue[0]
 		queue = queue[1:]
-		for i := range curr.children {
-			child := &curr.children[i]
+		for i := range item.curr.children {
+			child := &item.curr.children[i]
 			if child.node.Kind == KindCommand {
-				return &child.node
+				return item.root, &child.node
 			}
 			if child.node.Kind == KindBoundary || child.node.Kind == KindExternal {
-				queue = append(queue, child)
+				queue = append(queue, queueEntry{root: item.root, curr: child})
 			}
 		}
 	}
 
-	return &roots[0].node
+	return &roots[0], &roots[0].node
 }
 
-func findPreDomainRejection(roots []walkedNode) *Node {
-	queue := make([]*walkedNode, 0, len(roots))
-	for i := range roots {
-		queue = append(queue, &roots[i])
+func findPreDomainRejection(root *walkedNode) *Node {
+	if root == nil {
+		return nil
 	}
+	queue := []*walkedNode{root}
 	for len(queue) > 0 {
 		curr := queue[0]
 		queue = queue[1:]
