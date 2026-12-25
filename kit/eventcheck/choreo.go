@@ -56,7 +56,7 @@ func checkSpecParity(headDir, specsFlag string, headSnap *snapshot) ([]Violation
 		return nil, nil
 	}
 
-	return compareSpecsToGo(contexts, headSnap), nil
+	return compareSpecsToGo(contexts, headSnap)
 }
 
 func discoverSpecFiles(headDir, specsFlag string) (files []string, baseRoot string, err error) {
@@ -168,7 +168,7 @@ func parseSpecFiles(specRoot string, paths []string) (map[string]*specContext, e
 	return contexts, nil
 }
 
-func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Violation {
+func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) ([]Violation, error) {
 	goByMod := make(map[string]map[eventKey]*EventInfo)
 	for i := range headSnap.events {
 		ev := &headSnap.events[i]
@@ -197,8 +197,22 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 			continue
 		}
 
-		goMod, ok := resolveSpecGoModule(bc, singleModAlias, sc.events, headSnap)
+		goMod, ok, err := resolveSpecGoModule(bc, singleModAlias, sc.events, headSnap)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
+			first := sc.events[0]
+			violations = append(violations, Violation{
+				Code:    CodeSpecParityDrift,
+				Rule:    "spec-parity",
+				File:    first.file,
+				Line:    first.line,
+				Module:  bc,
+				Event:   first.name,
+				Version: first.version,
+				Message: fmt.Sprintf("no matching Go events module found for .choreo context %q (%d declared event(s))", bc, len(sc.events)),
+			})
 			continue
 		}
 
@@ -210,7 +224,7 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot) []Vi
 		}
 		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg)...)
 	}
-	return violations
+	return violations, nil
 }
 
 func resolveTargetLoc(headSnap *snapshot, goMod string) string {
@@ -223,12 +237,12 @@ func resolveTargetLoc(headSnap *snapshot, goMod string) string {
 	return "Go events package"
 }
 
-func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, headSnap *snapshot) (string, bool) {
+func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, headSnap *snapshot) (goMod string, ok bool, err error) {
 	if headSnap.modules[bc] {
-		return bc, true
+		return bc, true, nil
 	}
 	if singleModAlias == bc && headSnap.modules[""] {
-		return "", true
+		return "", true, nil
 	}
 
 	var suffixMatches []string
@@ -249,12 +263,20 @@ func resolveSpecGoModule(bc, singleModAlias string, specEvents []specEvent, head
 	}
 
 	if len(suffixMatches) > 0 {
-		return pickBestMatchingModule(suffixMatches, specEvents), true
+		mod, matchErr := pickBestMatchingModule(bc, suffixMatches, specEvents)
+		if matchErr != nil {
+			return "", false, matchErr
+		}
+		return mod, true, nil
 	}
 	if len(parentMatches) > 0 {
-		return pickBestMatchingModule(parentMatches, specEvents), true
+		mod, matchErr := pickBestMatchingModule(bc, parentMatches, specEvents)
+		if matchErr != nil {
+			return "", false, matchErr
+		}
+		return mod, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 func modParentSegment(slashedMod string) string {
@@ -265,29 +287,44 @@ func modParentSegment(slashedMod string) string {
 	return parts[len(parts)-2]
 }
 
-func pickBestMatchingModule(matches []string, specEvents []specEvent) string {
+func pickBestMatchingModule(bc string, matches []string, specEvents []specEvent) (string, error) {
 	sort.Strings(matches)
 	if len(matches) == 1 {
-		return matches[0]
+		return matches[0], nil
 	}
 
 	// Disambiguate monorepo contexts by longest shared path prefix with the declaring spec file.
-	bestMod := ""
-	bestScore := -1
+	bestScore := 0
+	var tied []string
 	for _, mod := range matches {
 		modDir := filepath.ToSlash(mod)
+		modScore := 0
 		for i := range specEvents {
 			specDir := filepath.ToSlash(filepath.Dir(specEvents[i].file))
-			if score := sharedPrefixSegCount(specDir, modDir); score > bestScore {
-				bestScore = score
-				bestMod = mod
+			if score := sharedPrefixSegCount(specDir, modDir); score > modScore {
+				modScore = score
 			}
 		}
+		if modScore > bestScore {
+			bestScore = modScore
+			tied = []string{mod}
+		} else if modScore == bestScore && bestScore > 0 {
+			tied = append(tied, mod)
+		}
 	}
-	if bestScore > 0 {
-		return bestMod
+	if bestScore == 0 {
+		return "", fmt.Errorf(
+			"kit/eventcheck: ambiguous Go events module for .choreo context %q: candidates %s share no path prefix with spec files",
+			bc, strings.Join(matches, ", "),
+		)
 	}
-	return matches[0]
+	if len(tied) > 1 {
+		return "", fmt.Errorf(
+			"kit/eventcheck: ambiguous Go events module for .choreo context %q: candidates %s tie with %d shared path segment(s)",
+			bc, strings.Join(tied, ", "), bestScore,
+		)
+	}
+	return tied[0], nil
 }
 
 func sharedPrefixSegCount(a, b string) int {
@@ -872,12 +909,6 @@ func (p *choreoParser) parseTopLevelItem() (specContext, bool, error) {
 		return specContext{}, false, fmt.Errorf("kit/eventcheck: %s:%d: unexpected token %q in .choreo spec", p.file, tok.line, tok.lexeme)
 	}
 	switch tok.lexeme {
-	case "actor":
-		p.advance()
-		if !p.atEnd() && p.peek().kind == ctIdent {
-			p.advance()
-		}
-		return specContext{}, false, nil
 	case "scenario":
 		p.advance()
 		if !p.atEnd() && p.peek().kind == ctString {
@@ -895,36 +926,11 @@ func (p *choreoParser) parseTopLevelItem() (specContext, bool, error) {
 			return specContext{}, false, ctxErr
 		}
 		return ctx, true, nil
+	case "actor", "external":
+		return specContext{}, false, fmt.Errorf("kit/eventcheck: %s:%d: top-level %q is not valid in .choreo; declare it inside a context block", p.file, tok.line, tok.lexeme)
 	default:
-		// Skip unknown top-level declarations (for example future external blocks) cleanly
-		// so eventcheck stays forward-compatible with new .choreo constructs.
-		if err := p.skipUnknownTopLevel(); err != nil {
-			return specContext{}, false, err
-		}
-		return specContext{}, false, nil
+		return specContext{}, false, fmt.Errorf("kit/eventcheck: %s:%d: unexpected top-level keyword %q in .choreo spec (expected context or scenario)", p.file, tok.line, tok.lexeme)
 	}
-}
-
-func (p *choreoParser) skipUnknownTopLevel() error {
-	p.advance() // keyword
-	for !p.atEnd() {
-		tok := p.peek()
-		switch tok.kind {
-		case ctLBrace:
-			return p.skipBraceBlock()
-		case ctSemi:
-			p.advance()
-			return nil
-		case ctIdent:
-			if tok.lexeme == "actor" || tok.lexeme == "context" || tok.lexeme == "scenario" {
-				return nil
-			}
-			p.advance()
-		default:
-			p.advance()
-		}
-	}
-	return nil
 }
 
 func (p *choreoParser) atEnd() bool {
@@ -1001,7 +1007,7 @@ func (p *choreoParser) parseContext() (specContext, error) {
 			continue
 		}
 		if tok.kind == ctIdent {
-			if err := p.skipContextMember(); err != nil {
+			if err := p.skipContextMember(ctx.name); err != nil {
 				return specContext{}, err
 			}
 			continue
@@ -1013,33 +1019,56 @@ func (p *choreoParser) parseContext() (specContext, error) {
 
 func isChoreoContextMember(kw string) bool {
 	switch kw {
-	case "aggregate", "projection", "projector", "contract", "event", "command", "on", "policy", "actor", "external", "infra":
+	case "actor", "external", "aggregate", "projection", "contract", "event", "command", "on", "policy":
 		return true
 	default:
 		return false
 	}
 }
 
-func (p *choreoParser) skipContextMember() error {
+func (p *choreoParser) skipContextMember(ctxName string) error {
+	kwTok := p.peek()
+	if !isChoreoContextMember(kwTok.lexeme) {
+		return fmt.Errorf("kit/eventcheck: %s:%d: unknown context member %q in context %q", p.file, kwTok.line, kwTok.lexeme, ctxName)
+	}
 	p.advance() // member keyword
-	for !p.atEnd() {
-		tok := p.peek()
-		switch tok.kind {
-		case ctLBrace:
-			return p.skipBraceBlock()
-		case ctRBrace:
-			return nil
-		case ctSemi:
-			p.advance()
-			return nil
-		case ctIdent:
-			if isChoreoContextMember(tok.lexeme) {
-				return nil
+	if kwTok.lexeme == "contract" {
+		if err := p.skipContractHeader(); err != nil {
+			return err
+		}
+	} else {
+		nameTok := p.peek()
+		if nameTok.kind != ctIdent {
+			return fmt.Errorf("kit/eventcheck: %s:%d: expected name after %q in context %q, got %q", p.file, nameTok.line, kwTok.lexeme, ctxName, nameTok.lexeme)
+		}
+		p.advance()
+	}
+	if p.peek().kind == ctLBrace {
+		return p.skipBraceBlock()
+	}
+	return nil
+}
+
+func (p *choreoParser) skipContractHeader() error {
+	tok := p.peek()
+	switch tok.kind {
+	case ctString:
+		p.advance()
+	case ctIdent:
+		p.advance()
+		for p.peek().kind == ctOther && p.peek().lexeme == "." {
+			p.advance() // "."
+			seg := p.peek()
+			if seg.kind != ctIdent {
+				return fmt.Errorf("kit/eventcheck: %s:%d: expected identifier segment after '.' in contract reference, got %q", p.file, seg.line, seg.lexeme)
 			}
 			p.advance()
-		default:
-			p.advance()
 		}
+	default:
+		return fmt.Errorf("kit/eventcheck: %s:%d: expected contract identifier, got %q", p.file, tok.line, tok.lexeme)
+	}
+	if p.peek().kind == ctIdent && p.peek().lexeme == "deprecated" {
+		p.advance()
 	}
 	return nil
 }
@@ -1082,16 +1111,16 @@ func (p *choreoParser) parseEventBody(ev *specEvent, startLine int) error {
 		if tok.kind != ctIdent {
 			return fmt.Errorf("kit/eventcheck: %s:%d: unexpected token %q in event %q", p.file, tok.line, tok.lexeme, ev.name)
 		}
-		if err := p.parseEventProperty(ev, tok.lexeme); err != nil {
+		if err := p.parseEventProperty(ev, tok); err != nil {
 			return err
 		}
 	}
 	return fmt.Errorf("kit/eventcheck: %s:%d: unterminated event %q", p.file, startLine, ev.name)
 }
 
-func (p *choreoParser) parseEventProperty(ev *specEvent, prop string) error {
+func (p *choreoParser) parseEventProperty(ev *specEvent, propTok choreoToken) error {
 	p.advance()
-	switch prop {
+	switch propTok.lexeme {
 	case "fields":
 		fields, err := p.parseFieldsBlock()
 		if err != nil {
@@ -1109,9 +1138,7 @@ func (p *choreoParser) parseEventProperty(ev *specEvent, prop string) error {
 			p.advance()
 		}
 	default:
-		if p.peek().kind == ctLBrace {
-			return p.skipBraceBlock()
-		}
+		return fmt.Errorf("kit/eventcheck: %s:%d: unknown event property %q on event %q", p.file, propTok.line, propTok.lexeme, ev.name)
 	}
 	return nil
 }
@@ -1185,36 +1212,45 @@ func (p *choreoParser) parseFieldsBlock() ([]specField, error) {
 			isSlice:  isSlice,
 			optional: isOpt,
 		}
-		for p.peek().kind == ctAt {
-			p.advance()
-			attrTok := p.peek()
-			if attrTok.kind != ctIdent {
-				return nil, fmt.Errorf("kit/eventcheck: %s:%d: expected attribute after '@'", p.file, attrTok.line)
-			}
-			p.advance()
-			switch attrTok.lexeme {
-			case "pii":
-				return nil, fmt.Errorf("kit/eventcheck: %s:%d: @pii was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>])", p.file, attrTok.line)
-			case "blind_index":
-				return nil, fmt.Errorf("kit/eventcheck: %s:%d: @blind_index was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>]) and declare blind indexes in infra.md", p.file, attrTok.line)
-			case "optional", "nullable":
-				sf.optional = true
-			case "encrypt":
-				if sf.encrypted {
-					return nil, fmt.Errorf("kit/eventcheck: %s:%d: duplicate @encrypt attribute on field %q", p.file, attrTok.line, sf.name)
-				}
-				lifecycle, byField, encErr := p.parseEncryptAttr()
-				if encErr != nil {
-					return nil, encErr
-				}
-				sf.encrypted = true
-				sf.encryptLifecycle = lifecycle
-				sf.encryptBy = byField
-			}
+		if err := p.parseFieldAttrs(&sf); err != nil {
+			return nil, err
 		}
 		fields = append(fields, sf)
 	}
 	return nil, fmt.Errorf("kit/eventcheck: %s:%d: unterminated fields block", p.file, openTok.line)
+}
+
+func (p *choreoParser) parseFieldAttrs(sf *specField) error {
+	for p.peek().kind == ctAt {
+		p.advance()
+		attrTok := p.peek()
+		if attrTok.kind != ctIdent {
+			return fmt.Errorf("kit/eventcheck: %s:%d: expected attribute after '@'", p.file, attrTok.line)
+		}
+		p.advance()
+		switch attrTok.lexeme {
+		case "pii":
+			return fmt.Errorf("kit/eventcheck: %s:%d: @pii was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>])", p.file, attrTok.line)
+		case "blind_index":
+			return fmt.Errorf("kit/eventcheck: %s:%d: @blind_index was removed from .choreo; use @encrypt(erasable | rotatable [, by: <field>]) and declare blind indexes in infra.md", p.file, attrTok.line)
+		case "optional", "nullable":
+			sf.optional = true
+		case "encrypt":
+			if sf.encrypted {
+				return fmt.Errorf("kit/eventcheck: %s:%d: duplicate @encrypt attribute on field %q", p.file, attrTok.line, sf.name)
+			}
+			lifecycle, byField, encErr := p.parseEncryptAttr()
+			if encErr != nil {
+				return encErr
+			}
+			sf.encrypted = true
+			sf.encryptLifecycle = lifecycle
+			sf.encryptBy = byField
+		default:
+			return fmt.Errorf("kit/eventcheck: %s:%d: unknown field attribute @%s on field %q", p.file, attrTok.line, attrTok.lexeme, sf.name)
+		}
+	}
+	return nil
 }
 
 func (p *choreoParser) parseEncryptAttr() (lifecycle, byField string, err error) {

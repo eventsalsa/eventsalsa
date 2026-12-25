@@ -338,10 +338,6 @@ context ordering {
     }
   }
 }
-
-context unimplemented_bc {
-  event PendingThing v1
-}
 `)
 		// Colocated .choreo for payments context.
 		writeTestFile(t, dir, "internal/payments/payments.choreo", `context payments {
@@ -600,10 +596,9 @@ func TestCheck_ChoreoPolicyProjectorAndExternalForwardCompat(t *testing.T) {
 
 	tmp := t.TempDir()
 	writeTestFile(t, tmp, "specs/orders.choreo", `
-actor Customer
-external StripeGateway
-
 context ordering {
+  actor Customer
+  external StripeGateway
   aggregate Order
 
   projection order_summaries {
@@ -1335,6 +1330,12 @@ type OrderPlaced struct {
 				if err != nil {
 					t.Fatalf("Check(mode=%q, against=%q) failed: %v", mode, against, err)
 				}
+				if mode == eventcheck.DiscoveryEventmapGen {
+					if len(clean) != 1 || clean[0].Code != eventcheck.CodeSpecParityDrift || clean[0].Module != "ordering" || !strings.Contains(clean[0].Message, "no matching Go events module") {
+						t.Fatalf("expected single EVENT005 missing-module violation for ordering in eventmap-gen mode (against=%q), got %+v", against, clean)
+					}
+					continue
+				}
 				if len(clean) != 0 {
 					t.Fatalf("expected 0 violations when only plain/public events changed (mode=%q, against=%q), got %+v", mode, against, clean)
 				}
@@ -1389,10 +1390,20 @@ type OrderPlaced struct {
 			if len(violations) == 0 {
 				t.Fatalf("expected PaymentCaptured violations in eventmap-gen mode (against=%q)", against)
 			}
+			sawPayment := false
 			for i := range violations {
-				if violations[i].Event != "PaymentCaptured" {
-					t.Fatalf("DiscoveryEventmapGen(against=%q) leaked non-eventmap-gen event: %+v", against, violations[i])
+				v := violations[i]
+				if v.Event == "PaymentCaptured" {
+					sawPayment = true
+					continue
 				}
+				if v.Code == eventcheck.CodeSpecParityDrift && v.Module == "ordering" && strings.Contains(v.Message, "no matching Go events module") {
+					continue
+				}
+				t.Fatalf("DiscoveryEventmapGen(against=%q) leaked non-eventmap-gen violation: %+v", against, v)
+			}
+			if !sawPayment {
+				t.Fatalf("expected PaymentCaptured violations in eventmap-gen mode (against=%q), got %+v", against, violations)
 			}
 		}
 	})
@@ -1436,19 +1447,31 @@ type OrderCreated struct {
 			t.Fatalf("expected auto discovery to detect drift, got err=%v violations=%+v", err, autoDrift)
 		}
 
-		// Strictly eventmap-gen finds 0 targets and returns 0 violations cleanly (even on leaf domain/events dir).
-		for _, dir := range []string{repo, filepath.Join(repo, "internal", "ordering", "domain", "events")} {
-			strictViolations, strictErr := eventcheck.Check(eventcheck.Options{
-				Dir:       dir,
-				Against:   "main",
-				Discovery: eventcheck.DiscoveryEventmapGen,
-			})
-			if strictErr != nil {
-				t.Fatalf("Check(dir=%s, eventmap-gen) unexpected error: %v", dir, strictErr)
-			}
-			if len(strictViolations) != 0 {
-				t.Fatalf("expected 0 violations in eventmap-gen mode with zero targets (dir=%s), got %+v", dir, strictViolations)
-			}
+		// Strictly eventmap-gen finds 0 Go targets: repo still flags the .choreo context with EVENT005,
+		// while the leaf domain/events dir (no .choreo files) returns 0 violations cleanly.
+		repoStrict, repoStrictErr := eventcheck.Check(eventcheck.Options{
+			Dir:       repo,
+			Against:   "main",
+			Discovery: eventcheck.DiscoveryEventmapGen,
+		})
+		if repoStrictErr != nil {
+			t.Fatalf("Check(dir=%s, eventmap-gen) unexpected error: %v", repo, repoStrictErr)
+		}
+		if len(repoStrict) != 1 || repoStrict[0].Code != eventcheck.CodeSpecParityDrift || repoStrict[0].Module != "ordering" || !strings.Contains(repoStrict[0].Message, "no matching Go events module") {
+			t.Fatalf("expected single EVENT005 missing-module violation for ordering in eventmap-gen mode, got %+v", repoStrict)
+		}
+
+		leafDir := filepath.Join(repo, "internal", "ordering", "domain", "events")
+		leafViolations, leafErr := eventcheck.Check(eventcheck.Options{
+			Dir:       leafDir,
+			Against:   "main",
+			Discovery: eventcheck.DiscoveryEventmapGen,
+		})
+		if leafErr != nil {
+			t.Fatalf("Check(dir=%s, eventmap-gen) unexpected error: %v", leafDir, leafErr)
+		}
+		if len(leafViolations) != 0 {
+			t.Fatalf("expected 0 violations in eventmap-gen mode with zero targets and no .choreo (dir=%s), got %+v", leafDir, leafViolations)
 		}
 
 		// Invalid discovery mode must return a clear error.

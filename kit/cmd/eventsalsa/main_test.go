@@ -321,20 +321,24 @@ type OrderCreated struct {
 		t.Fatalf("expected EVENT004 and EVENT005 violations, got %+v", parsed)
 	}
 
-	// Strict eventmap-gen discovery ignores un-annotated domain/events cleanly.
-	var strictPass bytes.Buffer
+	// Strict eventmap-gen discovery skips un-annotated domain/events Go diffing while
+	// still flagging .choreo contexts that declare events with no matching discovered module.
+	var strictOut bytes.Buffer
 	if err := run([]string{
 		"check-events",
 		"-dir", repo,
 		"-against", "main",
 		"-discovery", "eventmap-gen",
 		"-format", "json",
-	}, &strictPass); err != nil {
-		t.Fatalf("expected -discovery eventmap-gen to ignore un-annotated domain/events, got %v\n%s", err, strictPass.String())
+	}, &strictOut); err == nil {
+		t.Fatal("expected -discovery eventmap-gen to fail with EVENT005 for ordering context lacking eventmap-gen module")
 	}
 	var strictParsed []eventcheck.Violation
-	if err := json.Unmarshal(strictPass.Bytes(), &strictParsed); err != nil || len(strictParsed) != 0 {
-		t.Fatalf("expected [] JSON violations in eventmap-gen mode without eventmap-gen targets, got %s (err=%v)", strictPass.String(), err)
+	if err := json.Unmarshal(strictOut.Bytes(), &strictParsed); err != nil {
+		t.Fatalf("unmarshal eventmap-gen JSON: %v\n%s", err, strictOut.String())
+	}
+	if len(strictParsed) != 1 || strictParsed[0].Code != eventcheck.CodeSpecParityDrift || strictParsed[0].Module != "ordering" || !strings.Contains(strictParsed[0].Message, "no matching Go events module") {
+		t.Fatalf("expected single EVENT005 missing-module violation for ordering in eventmap-gen mode, got %s", strictOut.String())
 	}
 
 	// Verify EVENT006 JSON output via CLI when eventmap-gen is configured without -custom for an @encrypt field.
