@@ -45,7 +45,13 @@ func (a *appendOnlyEventStore) Append(
 func TestEventStoreWrapper_ForwardsEventsVerbatim(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 
@@ -148,7 +154,13 @@ func TestEventStoreWrapper_ForwardsEventsVerbatim(t *testing.T) {
 func TestEventStoreWrapper_StrictPersistedTraceAndParent(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
 
 	cmdID := uuid.New().String()
@@ -249,7 +261,13 @@ func TestEventStoreWrapper_StrictPersistedTraceAndParent(t *testing.T) {
 func TestWrapEventStore_NilGuardsAndInterfaceParity(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rawWithReader := &fakeEventStore{}
 	rawAppendOnly := &appendOnlyEventStore{}
 
@@ -307,7 +325,13 @@ func TestRunEventEmission(t *testing.T) {
 	t.Run("success binds evtKey, honors WithEventStepID, and clones metadata", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
 			TraceID:       "tr-run-evt",
 			CurrentStepID: "cmd-run-evt",
@@ -356,7 +380,13 @@ func TestRunEventEmission(t *testing.T) {
 	t.Run("error does not bind evtKey and records rejected outcome", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		boom := errors.New("publish failed")
 		err := trace.RunEventEmission(
 			context.Background(),

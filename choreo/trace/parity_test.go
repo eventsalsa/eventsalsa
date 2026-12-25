@@ -141,7 +141,11 @@ func TestParity_EventStoreAppend(t *testing.T) {
 
 		rawA := &parityEventStore{}
 		rawB := &parityEventStore{}
-		wrappedB := trace.WrapEventStore(choreo.NewRecorder(), "ordering", rawB)
+		recB, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		wrappedB := trace.WrapEventStore(recB, "ordering", rawB)
 
 		resA, errA := rawA.Append(ctx, nil, store.NoStream(), input)
 		resB, errB := wrappedB.Append(ctx, nil, store.NoStream(), input)
@@ -162,7 +166,11 @@ func TestParity_EventStoreAppend(t *testing.T) {
 		boom := errors.New("optimistic concurrency conflict")
 		rawA := &parityEventStore{appendErr: boom}
 		rawB := &parityEventStore{appendErr: boom}
-		wrappedB := trace.WrapEventStore(choreo.NewRecorder(), "ordering", rawB)
+		recB, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		wrappedB := trace.WrapEventStore(recB, "ordering", rawB)
 
 		_, errA := rawA.Append(ctx, nil, store.NoStream(), input)
 		_, errB := wrappedB.Append(ctx, nil, store.NoStream(), input)
@@ -176,7 +184,11 @@ func TestParity_EventStoreAppend(t *testing.T) {
 
 		rawA := &parityEventStore{panicVal: "store boom"}
 		rawB := &parityEventStore{panicVal: "store boom"}
-		wrappedB := trace.WrapEventStore(choreo.NewRecorder(), "ordering", rawB)
+		recB, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		wrappedB := trace.WrapEventStore(recB, "ordering", rawB)
 
 		pA := capturePanic(func() {
 			if _, err := rawA.Append(ctx, nil, store.NoStream(), input); err != nil {
@@ -216,7 +228,15 @@ func TestParity_CommandMiddleware(t *testing.T) {
 			mws = append(mws, obsMW)
 		}
 		if wrapped {
-			mws = append(mws, trace.CommandMiddleware(choreo.NewRecorder(), "ordering"))
+			rec, err := choreo.NewRecorder()
+			if err != nil {
+				t.Fatalf("NewRecorder: %v", err)
+			}
+			traceMW, err := trace.CommandMiddleware(rec, "ordering")
+			if err != nil {
+				t.Fatalf("CommandMiddleware: %v", err)
+			}
+			mws = append(mws, traceMW)
 		}
 		var opts []command.BusOption
 		if len(mws) > 0 {
@@ -405,7 +425,13 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		})
 	}
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 
 	for _, tc := range []struct {
 		name     string
@@ -416,7 +442,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		{name: "panic", panicVal: panicMsg},
 	} {
 		rU := &parityReactor{name: "r", err: tc.err, panicVal: tc.panicVal}
-		rW := trace.WrapReactor(rec, "bc", rU)
+		rW, err := trace.WrapReactor(rec, "bc", rU)
+		if err != nil {
+			t.Fatalf("WrapReactor: %v", err)
+		}
 		assertParity(t, "Reactor/"+tc.name,
 			func() error { return rU.React(context.Background(), pe) },
 			func() error { return rW.React(context.Background(), pe) },
@@ -424,7 +453,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		trU := &parityTxReactor{name: "tr", err: tc.err, panicVal: tc.panicVal}
-		trW := trace.WrapTxReactor(rec, "bc", trU)
+		trW, err := trace.WrapTxReactor(rec, "bc", trU)
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 		assertParity(t, "TxReactor/"+tc.name,
 			func() error { return trU.React(context.Background(), nil, pe) },
 			func() error { return trW.React(context.Background(), nil, pe) },
@@ -432,7 +464,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		ipU := &parityTxProj{name: "ip", err: tc.err, panicVal: tc.panicVal}
-		ipW := trace.WrapInlineProjection(rec, "bc", "model", ipU)
+		ipW, err := trace.WrapInlineProjection(rec, "bc", "model", ipU)
+		if err != nil {
+			t.Fatalf("WrapInlineProjection: %v", err)
+		}
 		assertParity(t, "InlineProjection/"+tc.name,
 			func() error { return ipU.Handle(context.Background(), nil, pe) },
 			func() error { return ipW.Handle(context.Background(), nil, pe) },
@@ -440,7 +475,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		ibpU := &parityTxBatchProj{name: "ibp", err: tc.err, panicVal: tc.panicVal}
-		ibpW := trace.WrapInlineBatchProjection(rec, "bc", "model", ibpU)
+		ibpW, err := trace.WrapInlineBatchProjection(rec, "bc", "model", ibpU)
+		if err != nil {
+			t.Fatalf("WrapInlineBatchProjection: %v", err)
+		}
 		assertParity(t, "InlineBatchProjection/"+tc.name,
 			func() error { return ibpU.Handle(context.Background(), nil, batch) },
 			func() error { return ibpW.Handle(context.Background(), nil, batch) },
@@ -448,7 +486,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		tpU := &parityTxProj{name: "tp", err: tc.err, panicVal: tc.panicVal}
-		tpW := trace.WrapTxProjection(rec, "bc", tpU)
+		tpW, err := trace.WrapTxProjection(rec, "bc", tpU, trace.WithReadModel("bc.tp"))
+		if err != nil {
+			t.Fatalf("WrapTxProjection: %v", err)
+		}
 		assertParity(t, "TxProjection/"+tc.name,
 			func() error { return tpU.Handle(context.Background(), nil, pe) },
 			func() error { return tpW.Handle(context.Background(), nil, pe) },
@@ -456,7 +497,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		dpU := &parityDetProj{name: "dp", err: tc.err, panicVal: tc.panicVal}
-		dpW := trace.WrapDetachedProjection(rec, "bc", dpU)
+		dpW, err := trace.WrapDetachedProjection(rec, "bc", dpU, trace.WithReadModel("bc.dp"))
+		if err != nil {
+			t.Fatalf("WrapDetachedProjection: %v", err)
+		}
 		assertParity(t, "DetachedProjection/"+tc.name,
 			func() error { return dpU.Handle(context.Background(), pe) },
 			func() error { return dpW.Handle(context.Background(), pe) },
@@ -464,7 +508,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 		)
 
 		dbpU := &parityDetBatchProj{name: "dbp", err: tc.err, panicVal: tc.panicVal}
-		dbpW := trace.WrapDetachedBatchProjection(rec, "bc", dbpU)
+		dbpW, err := trace.WrapDetachedBatchProjection(rec, "bc", dbpU, trace.WithReadModel("bc.dbp"))
+		if err != nil {
+			t.Fatalf("WrapDetachedBatchProjection: %v", err)
+		}
 		assertParity(t, "DetachedBatchProjection/"+tc.name,
 			func() error { return dbpU.Handle(context.Background(), batch) },
 			func() error { return dbpW.Handle(context.Background(), batch) },
@@ -499,7 +546,10 @@ func TestParity_ConsumerAndProjectionWrappers(t *testing.T) {
 				t.Parallel()
 
 				runTx := func(wrapped bool) (rows []store.Event, rawNodes int, txErr error) {
-					rec := choreo.NewRecorder()
+					rec, recErr := choreo.NewRecorder()
+					if recErr != nil {
+						t.Fatalf("NewRecorder: %v", recErr)
+					}
 					rawStore := &parityEventStore{}
 					var es store.EventStore = rawStore
 					rawBeginner := &parityTxBeginner{store: rawStore, commitErr: mode.commitErr}
@@ -605,7 +655,10 @@ func TestParity_ExternalWrappers(t *testing.T) {
 
 					var errU, errW, errNil error
 					pU := capturePanic(func() { errU = makeFn(&callsU)(ctx) })
-					rec := choreo.NewRecorder()
+					rec, recErr := choreo.NewRecorder()
+					if recErr != nil {
+						t.Fatalf("NewRecorder: %v", recErr)
+					}
 					pW := capturePanic(func() { errW = w.wrap(rec, makeFn(&callsW)) })
 					pNil := capturePanic(func() { errNil = w.wrap(nil, makeFn(&callsNil)) })
 

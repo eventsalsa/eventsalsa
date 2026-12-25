@@ -112,7 +112,10 @@ func parseDualCommandWorkspace(t *testing.T, src string) *spec.Workspace {
 
 func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 	t.Helper()
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+	if recErr != nil {
+		t.Fatalf("NewRecorder: %v", recErr)
+	}
 	bc := rec.BoundedContext("orders")
 
 	// 1. Auto-escalation flow: CreateOrder (public) -> OrderCreated
@@ -519,7 +522,10 @@ scenario "from-policy" {
 
 	t.Run("entry_only_exercised_missing_policy_edge_reports_missing_edge", func(t *testing.T) {
 		t.Parallel()
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+		if recErr != nil {
+			t.Fatalf("NewRecorder: %v", recErr)
+		}
 		bc := rec.BoundedContext("orders")
 		for _, flow := range []struct {
 			key string

@@ -28,7 +28,10 @@ func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
 	rawHeadDir := filepath.Join(tmp, "raw-head")
 
 	writeBase := func() {
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+		if recErr != nil {
+			t.Fatalf("NewRecorder: %v", recErr)
+		}
 		ctx := choreo.WithFlowKey(context.Background(), "order-flow")
 		rec.BoundedContext("ordering").RecordStep(ctx, &choreo.Step{
 			StepID:       "b1",
@@ -43,7 +46,10 @@ func TestCLI_CompileRenderDiffCheckWorkflow(t *testing.T) {
 	}
 
 	writeHead := func() {
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+		if recErr != nil {
+			t.Fatalf("NewRecorder: %v", recErr)
+		}
 		ctx := choreo.WithFlowKey(context.Background(), "order-flow")
 		rec.BoundedContext("ordering").RecordStep(ctx, &choreo.Step{
 			StepID:       "h1",
@@ -241,7 +247,10 @@ scenario "card-flow" {
 	}
 
 	rawDir := filepath.Join(tmp, "raw")
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+	if recErr != nil {
+		t.Fatalf("NewRecorder: %v", recErr)
+	}
 	pay := rec.BoundedContext("payments")
 	ext := rec.BoundedContext("")
 
@@ -1127,7 +1136,10 @@ func TestCLI_RejectsUnexpectedPositionalArgs(t *testing.T) {
 	}
 
 	rawDir := filepath.Join(tmp, "raw")
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+	if recErr != nil {
+		t.Fatalf("NewRecorder: %v", recErr)
+	}
 	rec.BoundedContext("ordering").RecordStep(t.Context(), &choreo.Step{
 		StepID: "s1",
 		Kind:   choreo.KindCommand,

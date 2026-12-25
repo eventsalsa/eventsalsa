@@ -89,19 +89,29 @@ func (*fakeInlineProj) Handle(_ context.Context, _ pgx.Tx, _ store.PersistedEven
 func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
-	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.order_summaries", &fakeInlineProj{})
+	inlineProj, err := trace.WrapInlineProjection(rec, "ordering", "ordering.order_summaries", &fakeInlineProj{})
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
 
 	obsMW, err := command.ObservabilityMiddleware()
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "ordering")
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.CommandMiddleware(rec, "ordering"),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -172,16 +182,23 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 func TestCommandMiddleware_RecordsRejection(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	domainErr := errors.New("insufficient inventory")
 	obsMW, err := command.ObservabilityMiddleware()
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "ordering")
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.CommandMiddleware(rec, "ordering"),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -231,17 +248,24 @@ func (r *stubReact) React(ctx context.Context, pe store.PersistedEvent) error { 
 func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	reg := consumer.NewRegistry()
 
 	obsMW, err := command.ObservabilityMiddleware()
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "payments")
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.CommandMiddleware(rec, "payments"),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -265,7 +289,7 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 		TraceID:      store.NullString{String: uuid.New().String(), Valid: true},
 	}
 
-	reactor := trace.WrapReactor(rec, "payments", &stubReact{
+	reactor, err := trace.WrapReactor(rec, "payments", &stubReact{
 		fn: func(ctx context.Context, ev store.PersistedEvent) error {
 			// Intentionally forget ContextWithEventCausation on first test pass to prove trace
 			// never masks missing production causation wiring!
@@ -280,12 +304,31 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 			return bus.Dispatch(causeCtx, placeOrderCmd{OrderID: ev.StreamID})
 		},
 	})
+	if err != nil {
+		t.Fatalf("WrapReactor: %v", err)
+	}
 
+	txProj, err := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("orders_view"))
+	if err != nil {
+		t.Fatalf("WrapTxProjection: %v", err)
+	}
+	txBatch, err := trace.WrapTxBatchProjection(rec, "ordering", &stubTxB{}, trace.WithReadModel("orders_batch_view"), trace.WithOperation("insert"))
+	if err != nil {
+		t.Fatalf("WrapTxBatchProjection: %v", err)
+	}
+	detProj, err := trace.WrapDetachedProjection(rec, "ordering", &stubDet{}, trace.WithReadModel("det_orders_view"))
+	if err != nil {
+		t.Fatalf("WrapDetachedProjection: %v", err)
+	}
+	detBatch, err := trace.WrapDetachedBatchProjection(rec, "ordering", &stubDetB{}, trace.WithReadModel("det_orders_batch_view"))
+	if err != nil {
+		t.Fatalf("WrapDetachedBatchProjection: %v", err)
+	}
 	for _, h := range []any{
-		trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("orders_view")),
-		trace.WrapTxBatchProjection(rec, "ordering", &stubTxB{}, trace.WithOperation("insert")),
-		trace.WrapDetachedProjection(rec, "ordering", &stubDet{}),
-		trace.WrapDetachedBatchProjection(rec, "ordering", &stubDetB{}),
+		txProj,
+		txBatch,
+		detProj,
+		detBatch,
 		reactor,
 	} {
 		if addErr := reg.Add(h); addErr != nil {
@@ -317,7 +360,10 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 	if errNil == nil {
 		t.Fatal("expected error")
 	}
-	emittedCtx := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderUpdated", nil)
+	emittedCtx, err := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderUpdated", nil)
+	if err != nil {
+		t.Fatalf("RecordEventEmission: %v", err)
+	}
 	trace.RecordProjectionUpdate(emittedCtx, rec, "ordering", trace.ProjectionStep{
 		Name:      "OrderReadModel",
 		ReadModel: "orders",
@@ -342,7 +388,10 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 
 	type internalCmd struct{ OrderID string }
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 
@@ -350,10 +399,14 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware ordering: %v", err)
 	}
+	ordTraceMW, err := trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFrom))
+	if err != nil {
+		t.Fatalf("CommandMiddleware ordering: %v", err)
+	}
 	orderingBus, err := command.NewBus(
 		command.WithMiddleware(
 			ordObsMW,
-			trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFrom)),
+			ordTraceMW,
 		),
 	)
 	if err != nil {
@@ -363,10 +416,14 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware payments: %v", err)
 	}
+	payTraceMW, err := trace.CommandMiddleware(rec, "payments", trace.WithActorExtractor(actorFrom))
+	if err != nil {
+		t.Fatalf("CommandMiddleware payments: %v", err)
+	}
 	paymentsBus, err := command.NewBus(
 		command.WithMiddleware(
 			payObsMW,
-			trace.CommandMiddleware(rec, "payments", trace.WithActorExtractor(actorFrom)),
+			payTraceMW,
 		),
 	)
 	if err != nil {
@@ -378,7 +435,7 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 		reactorDispatched = true
 		return nil
 	}))
-	reactor := trace.WrapReactor(rec, "payments", &stubReact{
+	reactor, err := trace.WrapReactor(rec, "payments", &stubReact{
 		fn: func(ctx context.Context, pe store.PersistedEvent) error {
 			// Even if the consumer context still carried an actor value, downstream
 			// policy commands have a causal parent step and MUST stay actor-less.
@@ -389,6 +446,9 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 			return paymentsBus.Dispatch(causeCtx, internalCmd{OrderID: pe.StreamID})
 		},
 	})
+	if err != nil {
+		t.Fatalf("WrapReactor: %v", err)
+	}
 
 	command.MustRegister(orderingBus, command.Func[placeOrderCmd](func(ctx context.Context, cmd placeOrderCmd) error {
 		obs, _ := cqrs.ObservabilityFromContext(ctx)
@@ -451,7 +511,10 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 	t.Run("WithFlowKey context resolves registered obs.CausationID and trims fields", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		evID := uuid.New().String()
 		rec.BindTraceState("evt:"+evID, choreo.TraceState{
 			TraceID:       "cached-trace",
@@ -460,12 +523,16 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 		})
 
 		actorCalled := false
+		traceMW, err := trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
+			actorCalled = true
+			return "Customer"
+		}))
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
-					actorCalled = true
-					return "Customer"
-				})),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -501,14 +568,21 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 	t.Run("unregistered obs.CausationID does not set raw ParentID and skips actorExtractor", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		actorCalled := false
+		traceMW, err := trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
+			actorCalled = true
+			return "Customer"
+		}))
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
-					actorCalled = true
-					return "Customer"
-				})),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -542,7 +616,10 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 	t.Run("missing obs.TraceID is not rescued from cached cmdKey TraceID", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		parentCmdID := "parent-cmd-1"
 		rec.BindTraceState("cmd:"+parentCmdID, choreo.TraceState{
 			TraceID:       "cached-parent-trace",
@@ -551,9 +628,13 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 		})
 
 		var insideState choreo.TraceState
+		traceMW, err := trace.CommandMiddleware(rec, "ordering")
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "ordering"),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -590,10 +671,17 @@ func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
 func TestCommandMiddleware_PreservesFirstCmdKeyBindingOnDuplicateCommandID(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
+	traceMW, err := trace.CommandMiddleware(rec, "ordering")
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			trace.CommandMiddleware(rec, "ordering"),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -664,7 +752,10 @@ func (r *namedStubReactor) React(ctx context.Context, pe store.PersistedEvent) e
 func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	ev := store.PersistedEvent{
 		StreamType:     "Order",
 		StreamID:       "ord-1",
@@ -683,44 +774,59 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 		FlowKey: "roles",
 	})
 
-	asyncProj := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("ordering.orders"))
+	asyncProj, err := trace.WrapTxProjection(rec, "ordering", &stubTxProj{}, trace.WithReadModel("ordering.orders"))
+	if err != nil {
+		t.Fatalf("WrapTxProjection asyncProj: %v", err)
+	}
 	if err := asyncProj.Handle(context.Background(), nil, ev); err != nil {
 		t.Fatalf("asyncProj.Handle: %v", err)
 	}
 
-	namedProj := trace.WrapTxProjection(
+	namedProj, err := trace.WrapTxProjection(
 		rec,
 		"ordering",
 		&stubTxProj{},
 		trace.WithProjectionName("order_board"),
 		trace.WithReadModel("ordering.order_board"),
 	)
+	if err != nil {
+		t.Fatalf("WrapTxProjection namedProj: %v", err)
+	}
 	if err := namedProj.Handle(context.Background(), nil, ev); err != nil {
 		t.Fatalf("namedProj.Handle: %v", err)
 	}
 
-	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.inline_orders", &fakeInlineProj{})
+	inlineProj, err := trace.WrapInlineProjection(rec, "ordering", "ordering.inline_orders", &fakeInlineProj{})
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
 	if err := inlineProj.Handle(context.Background(), nil, ev); err != nil {
 		t.Fatalf("inlineProj.Handle: %v", err)
 	}
 
-	defaultReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{name: "EmailPolicy"})
+	defaultReactor, err := trace.WrapReactor(rec, "ordering", &namedStubReactor{name: "EmailPolicy"})
+	if err != nil {
+		t.Fatalf("WrapReactor default: %v", err)
+	}
 	if err := defaultReactor.React(context.Background(), ev); err != nil {
 		t.Fatalf("defaultReactor.React: %v", err)
 	}
 
-	namedReactor := trace.WrapReactor(
+	namedReactor, err := trace.WrapReactor(
 		rec,
 		"ordering",
 		&namedStubReactor{name: "internal_webhook_handler"},
 		trace.WithPolicyName("WebhookPolicy"),
 	)
+	if err != nil {
+		t.Fatalf("WrapReactor named: %v", err)
+	}
 	if err := namedReactor.React(context.Background(), ev); err != nil {
 		t.Fatalf("namedReactor.React: %v", err)
 	}
 
 	var relaySawParent bool
-	relayReactor := trace.WrapReactor(rec, "ordering", &namedStubReactor{
+	relayReactor, err := trace.WrapReactor(rec, "ordering", &namedStubReactor{
 		name: "RelayBridge",
 		fn: func(ctx context.Context, _ store.PersistedEvent) error {
 			st, ok := choreo.TraceStateFromContext(ctx)
@@ -728,6 +834,9 @@ func TestWrapReactorAndProjections_DistinguishRolesAndDelivery(t *testing.T) {
 			return nil
 		},
 	}, trace.WithReactorAsRelay())
+	if err != nil {
+		t.Fatalf("WrapReactor relay: %v", err)
+	}
 	if err := relayReactor.React(context.Background(), ev); err != nil {
 		t.Fatalf("relayReactor.React: %v", err)
 	}
@@ -773,24 +882,31 @@ func TestRoutedCommandMiddleware(t *testing.T) {
 
 	type capturePaymentCmd struct{ ID string }
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	obsMW, err := command.ObservabilityMiddleware()
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	routedMW, err := trace.RoutedCommandMiddleware(rec, func(cmd any) string {
+		switch cmd.(type) {
+		case placeOrderCmd:
+			return "ordering"
+		case capturePaymentCmd:
+			return "payments"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("RoutedCommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.RoutedCommandMiddleware(rec, func(cmd any) string {
-				switch cmd.(type) {
-				case placeOrderCmd:
-					return "ordering"
-				case capturePaymentCmd:
-					return "payments"
-				default:
-					return ""
-				}
-			}),
+			routedMW,
 		),
 	)
 	if err != nil {
@@ -830,7 +946,10 @@ func TestRoutedCommandMiddleware(t *testing.T) {
 func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	ev := store.PersistedEvent{
 		EventID:       uuid.New(),
 		StreamType:    "expense",
@@ -849,7 +968,7 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 	})
 
 	// Named override replaces inner.Name() without breaking default 4-arg callers.
-	p := trace.WrapInlineProjection(
+	p, err := trace.WrapInlineProjection(
 		rec,
 		"expense",
 		"expense.expense_claims",
@@ -857,11 +976,14 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 		trace.WithProjectionName("expense_claims"),
 		trace.WithOperation("update"),
 	)
+	if err != nil {
+		t.Fatalf("WrapInlineProjection: %v", err)
+	}
 	if err := p.Handle(ctx, nil, ev); err != nil {
 		t.Fatalf("WrapInlineProjection.Handle: %v", err)
 	}
 
-	bp := trace.WrapInlineBatchProjection(
+	bp, err := trace.WrapInlineBatchProjection(
 		rec,
 		"expense",
 		"expense.expense_claims_batch",
@@ -870,6 +992,9 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 		trace.WithReadModel("expense.claims_read"),
 		trace.WithOperation("upsert"),
 	)
+	if err != nil {
+		t.Fatalf("WrapInlineBatchProjection: %v", err)
+	}
 	if err := bp.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
 		t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
 	}
@@ -893,7 +1018,10 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	ev := store.PersistedEvent{
 		EventID:       uuid.New(),
 		StreamType:    "expense",
@@ -911,57 +1039,62 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 		Name:   ev.EventType,
 	})
 
-	// Nil guards return inner unchanged (or nil when inner is nil).
+	// Nil recorder returns valid inner unchanged; nil inner returns an error.
 	inner := &fakeInlineProj{}
 	innerBatch := &fakeInlineBatchProj{}
-	if got := trace.WrapInlineProjection(nil, "expense", "m", inner, trace.WithProjectionName("x")); got != inner {
-		t.Fatalf("WrapInlineProjection(nil rec) did not return inner")
+	if got, wrapErr := trace.WrapInlineProjection(nil, "expense", "m", inner, trace.WithProjectionName("x")); wrapErr != nil || got != inner {
+		t.Fatalf("WrapInlineProjection(nil rec) = (%v, %v), want (inner, nil)", got, wrapErr)
 	}
-	if got := trace.WrapInlineProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); got != nil {
-		t.Fatalf("WrapInlineProjection(nil inner) = %v, want nil", got)
+	if got, wrapErr := trace.WrapInlineProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); wrapErr == nil || got != nil {
+		t.Fatalf("WrapInlineProjection(nil inner) = (%v, %v), want (nil, error)", got, wrapErr)
 	}
-	if got := trace.WrapInlineBatchProjection(nil, "expense", "m", innerBatch, trace.WithProjectionName("x")); got != innerBatch {
-		t.Fatalf("WrapInlineBatchProjection(nil rec) did not return inner")
+	if got, wrapErr := trace.WrapInlineBatchProjection(nil, "expense", "m", innerBatch, trace.WithProjectionName("x")); wrapErr != nil || got != innerBatch {
+		t.Fatalf("WrapInlineBatchProjection(nil rec) = (%v, %v), want (innerBatch, nil)", got, wrapErr)
 	}
-	if got := trace.WrapInlineBatchProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); got != nil {
-		t.Fatalf("WrapInlineBatchProjection(nil inner) = %v, want nil", got)
-	}
-
-	// Default 4-arg batch wrapper preserves inner.Name(), defaults op to upsert, and ignores blank readModel.
-	bpDefault := trace.WrapInlineBatchProjection(rec, "expense", "   ", innerBatch)
-	if err := bpDefault.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
-		t.Fatalf("bpDefault.Handle: %v", err)
+	if got, wrapErr := trace.WrapInlineBatchProjection(rec, "expense", "m", nil, trace.WithProjectionName("x")); wrapErr == nil || got != nil {
+		t.Fatalf("WrapInlineBatchProjection(nil inner) = (%v, %v), want (nil, error)", got, wrapErr)
 	}
 
-	// WithReadModel alone preserves inner.Name() while overriding ReadModel; nil opt & blank op are handled safely.
-	pModelOnly := trace.WrapInlineProjection(
+	// Blank readModel, blank op, nil option, and unnamed inner without WithProjectionName fail loudly.
+	if _, wrapErr := trace.WrapInlineBatchProjection(rec, "expense", "   ", innerBatch); wrapErr == nil {
+		t.Fatal("expected error for blank readModel without WithReadModel")
+	}
+	if _, wrapErr := trace.WrapInlineProjection(rec, "expense", "ignored.model", inner, nil, trace.WithReadModel("expense.custom_model")); wrapErr == nil {
+		t.Fatal("expected error for nil ConsumerOption")
+	}
+	if _, wrapErr := trace.WrapInlineProjection(rec, "expense", "expense.m", inner, trace.WithOperation("   ")); wrapErr == nil {
+		t.Fatal("expected error for blank WithOperation")
+	}
+	if _, wrapErr := trace.WrapInlineProjection(rec, "expense", "expense.m", &unnamedInlineProj{}); wrapErr == nil {
+		t.Fatal("expected error for unnamed inline projection without WithProjectionName")
+	}
+	if _, wrapErr := trace.WrapInlineBatchProjection(rec, "expense", "expense.m", &unnamedInlineBatchProj{}); wrapErr == nil {
+		t.Fatal("expected error for unnamed inline batch projection without WithProjectionName")
+	}
+
+	// WithReadModel alone preserves inner.Name() while overriding ReadModel and keeping default upsert operation.
+	pModelOnly, err := trace.WrapInlineProjection(
 		rec,
 		"expense",
 		"ignored.model",
 		inner,
-		nil,
 		trace.WithReadModel("expense.custom_model"),
-		trace.WithOperation("   "),
 	)
+	if err != nil {
+		t.Fatalf("pModelOnly: %v", err)
+	}
 	if err := pModelOnly.Handle(ctx, nil, ev); err != nil {
 		t.Fatalf("pModelOnly.Handle: %v", err)
 	}
 
-	// Blank inner.Name() and blank readModel fall back to default names.
-	pFallback := trace.WrapInlineProjection(rec, "expense", "", &unnamedInlineProj{})
-	if err := pFallback.Handle(ctx, nil, ev); err != nil {
-		t.Fatalf("pFallback.Handle: %v", err)
-	}
-	bpFallback := trace.WrapInlineBatchProjection(rec, "expense", "   ", &unnamedInlineBatchProj{})
-	if err := bpFallback.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
-		t.Fatalf("bpFallback.Handle: %v", err)
-	}
-
 	// Empty batch invokes inner and emits no extra projection node.
 	emptyCalled := 0
-	bpEmpty := trace.WrapInlineBatchProjection(rec, "expense", "empty_model", &unnamedInlineBatchProj{
+	bpEmpty, err := trace.WrapInlineBatchProjection(rec, "expense", "empty_model", &unnamedInlineBatchProj{
 		fn: func() error { emptyCalled++; return nil },
 	}, trace.WithProjectionName("never_recorded"))
+	if err != nil {
+		t.Fatalf("bpEmpty: %v", err)
+	}
 	if err := bpEmpty.Handle(ctx, nil, nil); err != nil {
 		t.Fatalf("bpEmpty.Handle: %v", err)
 	}
@@ -971,13 +1104,19 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 
 	// Inner error propagation records rejected outcome and error text.
 	wantErr := errors.New("db write failed")
-	pErr := trace.WrapInlineProjection(rec, "expense", "err_model", &unnamedInlineProj{err: wantErr}, trace.WithProjectionName("err_inline"))
+	pErr, err := trace.WrapInlineProjection(rec, "expense", "err_model", &unnamedInlineProj{err: wantErr}, trace.WithProjectionName("err_inline"))
+	if err != nil {
+		t.Fatalf("pErr: %v", err)
+	}
 	if err := pErr.Handle(ctx, nil, ev); !errors.Is(err, wantErr) {
 		t.Fatalf("pErr.Handle err = %v, want %v", err, wantErr)
 	}
-	bpErr := trace.WrapInlineBatchProjection(rec, "expense", "err_batch_model", &unnamedInlineBatchProj{
+	bpErr, err := trace.WrapInlineBatchProjection(rec, "expense", "err_batch_model", &unnamedInlineBatchProj{
 		fn: func() error { return wantErr },
 	}, trace.WithProjectionName("err_batch"))
+	if err != nil {
+		t.Fatalf("bpErr: %v", err)
+	}
 	if err := bpErr.Handle(ctx, nil, []store.PersistedEvent{ev}); !errors.Is(err, wantErr) {
 		t.Fatalf("bpErr.Handle err = %v, want %v", err, wantErr)
 	}
@@ -991,17 +1130,8 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 		byName[n.Name] = n
 	}
 
-	if got := byName["expense.expense_claims_batch.v1"]; got.ReadModel != "expense.expense_claims_batch.v1" || got.Operation != "upsert" {
-		t.Fatalf("bpDefault node = %+v", got)
-	}
 	if got := byName[inner.Name()]; got.ReadModel != "expense.custom_model" || got.Operation != "upsert" {
 		t.Fatalf("pModelOnly node = %+v", got)
-	}
-	if got := byName["InlineProjection"]; got.ReadModel != "InlineProjection" || got.Operation != "upsert" {
-		t.Fatalf("pFallback node = %+v", got)
-	}
-	if got := byName["InlineBatchProjection"]; got.ReadModel != "InlineBatchProjection" || got.Operation != "upsert" {
-		t.Fatalf("bpFallback node = %+v", got)
 	}
 	if _, exists := byName["never_recorded"]; exists {
 		t.Fatalf("empty batch should not emit projection node, got %+v", byName["never_recorded"])
@@ -1063,12 +1193,12 @@ func TestWrapInlineProjection_PreservesReadModelVerbatim(t *testing.T) {
 			wantReadModel: "order_summaries",
 		},
 		{
-			name:          "empty readModel falls back to WithProjectionName verbatim",
+			name:          "empty readModel with WithProjectionName returns error",
 			bc:            "ordering",
 			readModel:     "",
 			opts:          []trace.ConsumerOption{trace.WithProjectionName("order_summaries")},
-			wantNodeName:  "order_summaries",
-			wantReadModel: "order_summaries",
+			wantNodeName:  "",
+			wantReadModel: "",
 		},
 		{
 			name:          "empty bc leaves bare readModel verbatim",
@@ -1098,7 +1228,10 @@ func TestWrapInlineProjection_PreservesReadModelVerbatim(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			rec := choreo.NewRecorder()
+			rec, err := choreo.NewRecorder()
+			if err != nil {
+				t.Fatalf("NewRecorder: %v", err)
+			}
 			ev := store.PersistedEvent{
 				EventID:       uuid.New(),
 				StreamType:    "Order",
@@ -1117,12 +1250,30 @@ func TestWrapInlineProjection_PreservesReadModelVerbatim(t *testing.T) {
 			})
 
 			if tc.batch {
-				bp := trace.WrapInlineBatchProjection(rec, tc.bc, tc.readModel, &fakeInlineBatchProj{}, tc.opts...)
+				bp, wrapErr := trace.WrapInlineBatchProjection(rec, tc.bc, tc.readModel, &fakeInlineBatchProj{}, tc.opts...)
+				if tc.wantReadModel == "" {
+					if wrapErr == nil {
+						t.Fatal("expected error for empty readModel")
+					}
+					return
+				}
+				if wrapErr != nil {
+					t.Fatalf("WrapInlineBatchProjection: %v", wrapErr)
+				}
 				if err := bp.Handle(ctx, nil, []store.PersistedEvent{ev}); err != nil {
 					t.Fatalf("Handle batch: %v", err)
 				}
 			} else {
-				p := trace.WrapInlineProjection(rec, tc.bc, tc.readModel, &fakeInlineProj{}, tc.opts...)
+				p, wrapErr := trace.WrapInlineProjection(rec, tc.bc, tc.readModel, &fakeInlineProj{}, tc.opts...)
+				if tc.wantReadModel == "" {
+					if wrapErr == nil {
+						t.Fatal("expected error for empty readModel")
+					}
+					return
+				}
+				if wrapErr != nil {
+					t.Fatalf("WrapInlineProjection: %v", wrapErr)
+				}
 				if err := p.Handle(ctx, nil, ev); err != nil {
 					t.Fatalf("Handle: %v", err)
 				}
@@ -1184,14 +1335,20 @@ func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
 	t.Run("default generates UUID and binds evtKey", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
 			TraceID:       "tr-evt-default",
 			CurrentStepID: "cmd-1",
 			FlowKey:       "happy",
 		})
 		meta := map[string]any{"source": "state"}
-		childCtx := trace.RecordEventEmission(parentCtx, rec, "ordering", "OrderPlaced", meta)
+		childCtx, err := trace.RecordEventEmission(parentCtx, rec, "ordering", "OrderPlaced", meta)
+		if err != nil {
+			t.Fatalf("RecordEventEmission: %v", err)
+		}
 		meta["source"] = "mutated"
 
 		st, ok := choreo.TraceStateFromContext(childCtx)
@@ -1232,13 +1389,16 @@ func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
 	t.Run("WithEventStepID preserves trimmed ID and binds evtKey", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
 			TraceID:       "tr-evt-custom",
 			CurrentStepID: "cmd-custom",
 			FlowKey:       "custom-flow",
 		})
-		childCtx := trace.RecordEventEmission(
+		childCtx, err := trace.RecordEventEmission(
 			parentCtx,
 			rec,
 			"ordering",
@@ -1246,6 +1406,9 @@ func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
 			map[string]any{"amount": 42},
 			trace.WithEventStepID("  evt-custom-1  "),
 		)
+		if err != nil {
+			t.Fatalf("RecordEventEmission: %v", err)
+		}
 		st, ok := choreo.TraceStateFromContext(childCtx)
 		if !ok || st.CurrentStepID != "evt-custom-1" {
 			t.Fatalf("child TraceState = (%+v, %v), want CurrentStepID=evt-custom-1", st, ok)
@@ -1260,58 +1423,45 @@ func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("blank WithEventStepID and nil option fall back to UUID or preserve prior ID", func(t *testing.T) {
+	t.Run("blank WithEventStepID and nil option return errors without recording", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
-		ctxFallback := trace.RecordEventEmission(
-			context.Background(),
-			rec,
-			"ordering",
-			"OrderDrafted",
-			nil,
-			nil,
-			trace.WithEventStepID("   "),
-		)
-		st, ok := choreo.TraceStateFromContext(ctxFallback)
-		if !ok {
-			t.Fatal("expected TraceState on ctxFallback")
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
 		}
-		if _, err := uuid.Parse(st.CurrentStepID); err != nil {
-			t.Fatalf("expected generated UUID on blank step ID, got %q: %v", st.CurrentStepID, err)
+		if _, err := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderDrafted", nil, nil); err == nil {
+			t.Fatal("expected error for nil EventEmissionOption")
 		}
-		if _, found := rec.LookupTraceState("evt:" + st.CurrentStepID); !found {
-			t.Fatalf("expected evtKey bound for generated UUID %q", st.CurrentStepID)
+		if _, err := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderDrafted", nil, trace.WithEventStepID("   ")); err == nil {
+			t.Fatal("expected error for blank WithEventStepID")
 		}
-
-		ctxKept := trace.RecordEventEmission(
-			context.Background(),
-			rec,
-			"ordering",
-			"OrderKept",
-			nil,
-			trace.WithEventStepID("evt-kept"),
-			trace.WithEventStepID("   "),
-			nil,
-		)
-		keptState, ok := choreo.TraceStateFromContext(ctxKept)
-		if !ok || keptState.CurrentStepID != "evt-kept" {
-			t.Fatalf("expected blank option not to overwrite prior ID, got (%+v, %v)", keptState, ok)
+		if _, err := trace.RecordEventEmission(context.Background(), rec, "ordering", "OrderKept", nil, trace.WithEventStepID("evt-kept"), trace.WithEventStepID("   ")); err == nil {
+			t.Fatal("expected error for trailing blank WithEventStepID")
+		}
+		if _, err := trace.RecordEventEmission(context.Background(), nil, "ordering", "OrderKept", nil, trace.WithEventStepID("   ")); err == nil {
+			t.Fatal("expected error for blank WithEventStepID even with nil recorder")
+		}
+		if _, err := trace.RecordEventEmission(context.Background(), nil, "ordering", "OrderKept", nil, nil); err == nil {
+			t.Fatal("expected error for nil option even with nil recorder")
+		}
+		if got := rec.RawNodes(); len(got) != 0 {
+			t.Fatalf("expected 0 recorded nodes after rejected options, got %+v", got)
 		}
 	})
 
-	t.Run("nil recorder returns ctx unchanged without panic", func(t *testing.T) {
+	t.Run("nil recorder with valid options returns ctx unchanged without error", func(t *testing.T) {
 		t.Parallel()
 
 		type markerKey struct{}
 		ctx := context.WithValue(context.Background(), markerKey{}, "present")
-		got := trace.RecordEventEmission(ctx, nil, "ordering", "OrderSkipped", map[string]any{"k": "v"}, trace.WithEventStepID("evt-x"))
-		if got != ctx {
-			t.Fatalf("expected original ctx unchanged, got %v", got)
+		got, err := trace.RecordEventEmission(ctx, nil, "ordering", "OrderSkipped", map[string]any{"k": "v"}, trace.WithEventStepID("evt-x"))
+		if err != nil || got != ctx {
+			t.Fatalf("RecordEventEmission(nil rec) = (%v, %v), want (ctx, nil)", got, err)
 		}
 		var nilCtx context.Context
-		if gotNil := trace.RecordEventEmission(nilCtx, nil, "ordering", "OrderSkipped", nil); gotNil != nil {
-			t.Fatalf("expected nil ctx returned unchanged, got %v", gotNil)
+		if gotNil, err := trace.RecordEventEmission(nilCtx, nil, "ordering", "OrderSkipped", nil); err != nil || gotNil != nil {
+			t.Fatalf("RecordEventEmission(nil, nil) = (%v, %v), want (nil, nil)", gotNil, err)
 		}
 	})
 }
@@ -1319,7 +1469,10 @@ func TestRecordEventEmission_OptionsAndEdgeCases(t *testing.T) {
 func TestTxBuffer_HappyPath_DeferUntilCommit(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	buf := trace.NewTxBuffer(rec, "ordering")
 
 	cmdCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
@@ -1329,7 +1482,10 @@ func TestTxBuffer_HappyPath_DeferUntilCommit(t *testing.T) {
 	})
 
 	evt1Meta := map[string]any{"kind": "auto"}
-	evt1Ctx := buf.RecordEventEmission(cmdCtx, "OrderPlaced", evt1Meta)
+	evt1Ctx, err := buf.RecordEventEmission(cmdCtx, "OrderPlaced", evt1Meta)
+	if err != nil {
+		t.Fatalf("RecordEventEmission evt1: %v", err)
+	}
 	evt1Meta["kind"] = "mutated-1"
 
 	evt1State, ok := choreo.TraceStateFromContext(evt1Ctx)
@@ -1345,7 +1501,10 @@ func TestTxBuffer_HappyPath_DeferUntilCommit(t *testing.T) {
 	}
 
 	evt2Meta := map[string]any{"kind": "custom"}
-	evt2Ctx := buf.RecordEventEmission(cmdCtx, "OrderConfirmed", evt2Meta, trace.WithEventStepID("  evt-tx-custom  "))
+	evt2Ctx, err := buf.RecordEventEmission(cmdCtx, "OrderConfirmed", evt2Meta, trace.WithEventStepID("  evt-tx-custom  "))
+	if err != nil {
+		t.Fatalf("RecordEventEmission evt2: %v", err)
+	}
 	evt2Meta["kind"] = "mutated-2"
 
 	evt2State, ok := choreo.TraceStateFromContext(evt2Ctx)
@@ -1434,10 +1593,16 @@ func TestTxBuffer_DiscardAndRetryLoop(t *testing.T) {
 	t.Run("Discard prevents subsequent Commit from recording", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		buf := trace.NewTxBuffer(rec, "ordering")
 
-		evtCtx := buf.RecordEventEmission(context.Background(), "OrderRolledBack", nil, trace.WithEventStepID("evt-rb-1"))
+		evtCtx, err := buf.RecordEventEmission(context.Background(), "OrderRolledBack", nil, trace.WithEventStepID("evt-rb-1"))
+		if err != nil {
+			t.Fatalf("RecordEventEmission: %v", err)
+		}
 		buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{Name: "orders_view"})
 
 		buf.Discard()
@@ -1455,7 +1620,10 @@ func TestTxBuffer_DiscardAndRetryLoop(t *testing.T) {
 	t.Run("pgx.BeginFunc retry loop commits only final attempt", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		var lastBuf *trace.TxBuffer
 
 		for attempt := 1; attempt <= 2; attempt++ {
@@ -1464,12 +1632,15 @@ func TestTxBuffer_DiscardAndRetryLoop(t *testing.T) {
 			if attempt == 2 {
 				stepID = "evt-attempt-2"
 			}
-			evtCtx := buf.RecordEventEmission(
+			evtCtx, emitErr := buf.RecordEventEmission(
 				choreo.WithFlowKey(context.Background(), "retry-flow"),
 				"OrderRetried",
 				map[string]any{"attempt": attempt},
 				trace.WithEventStepID(stepID),
 			)
+			if emitErr != nil {
+				t.Fatalf("RecordEventEmission: %v", emitErr)
+			}
 			buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{
 				Name:      "orders_retry_view",
 				ReadModel: "ordering.orders_retry",
@@ -1512,16 +1683,16 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 		ctx := context.WithValue(context.Background(), markerKey{}, "keep")
 
 		var nilBuf *trace.TxBuffer
-		if got := nilBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e1")); got != ctx {
-			t.Fatalf("nil TxBuffer.RecordEventEmission changed ctx")
+		if got, err := nilBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e1")); err != nil || got != ctx {
+			t.Fatalf("nil TxBuffer.RecordEventEmission = (%v, %v), want (ctx, nil)", got, err)
 		}
 		nilBuf.RecordProjectionUpdate(ctx, trace.ProjectionStep{Name: "proj"})
 		nilBuf.Commit()
 		nilBuf.Discard()
 
 		emptyRecBuf := trace.NewTxBuffer(nil, "ordering")
-		if got := emptyRecBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e2")); got != ctx {
-			t.Fatalf("NewTxBuffer(nil).RecordEventEmission changed ctx")
+		if got, err := emptyRecBuf.RecordEventEmission(ctx, "Evt", nil, trace.WithEventStepID("e2")); err != nil || got != ctx {
+			t.Fatalf("NewTxBuffer(nil).RecordEventEmission = (%v, %v), want (ctx, nil)", got, err)
 		}
 		emptyRecBuf.RecordProjectionUpdate(ctx, trace.ProjectionStep{Name: "proj"})
 		emptyRecBuf.Commit()
@@ -1531,7 +1702,10 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 	t.Run("projection defaults operation to upsert and trims delivery", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		buf := trace.NewTxBuffer(rec, "ordering")
 		buf.RecordProjectionUpdate(context.Background(), trace.ProjectionStep{
 			Name:      "summary",
@@ -1553,7 +1727,10 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 	t.Run("concurrent buffering and commits are race-free", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		buf := trace.NewTxBuffer(rec, "ordering")
 
 		const writers = 8
@@ -1562,7 +1739,11 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 		for i := range writers {
 			go func(idx int) {
 				defer wg.Done()
-				evtCtx := buf.RecordEventEmission(context.Background(), "ConcurrentEvt", map[string]any{"idx": idx})
+				evtCtx, emitErr := buf.RecordEventEmission(context.Background(), "ConcurrentEvt", map[string]any{"idx": idx})
+				if emitErr != nil {
+					t.Errorf("RecordEventEmission: %v", emitErr)
+					return
+				}
 				buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{Name: "concurrent_proj"})
 			}(i)
 		}
@@ -1590,7 +1771,10 @@ func TestWrapInlineProjection_StrictParentID(t *testing.T) {
 	t.Run("records EventID directly as ParentID when EventID is absent from recorder", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		cmdID := "cmd-parent-inline"
 		rec.BoundedContext("ordering").RecordStep(choreo.WithTraceState(context.Background(), choreo.TraceState{
 			TraceID: "tr-inline-missing-event",
@@ -1610,12 +1794,18 @@ func TestWrapInlineProjection_StrictParentID(t *testing.T) {
 			CausationID: store.NullString{String: cmdID, Valid: true},
 		}
 
-		p := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		p, err := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		if err != nil {
+			t.Fatalf("WrapInlineProjection: %v", err)
+		}
 		if err := p.Handle(context.Background(), nil, ev); err != nil {
 			t.Fatalf("WrapInlineProjection.Handle: %v", err)
 		}
 
-		bp := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		bp, err := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		if err != nil {
+			t.Fatalf("WrapInlineBatchProjection: %v", err)
+		}
 		if err := bp.Handle(context.Background(), nil, []store.PersistedEvent{ev}); err != nil {
 			t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
 		}
@@ -1635,7 +1825,10 @@ func TestWrapInlineProjection_StrictParentID(t *testing.T) {
 	t.Run("links directly to recorded EventID parent", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		cmdID := "cmd-parent-present"
 		evID := uuid.New()
 		baseCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
@@ -1662,12 +1855,18 @@ func TestWrapInlineProjection_StrictParentID(t *testing.T) {
 			CausationID: store.NullString{String: cmdID, Valid: true},
 		}
 
-		p := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		p, err := trace.WrapInlineProjection(rec, "ordering", "order_summaries", &fakeInlineProj{}, trace.WithProjectionName("inline_single"))
+		if err != nil {
+			t.Fatalf("WrapInlineProjection: %v", err)
+		}
 		if err := p.Handle(context.Background(), nil, ev); err != nil {
 			t.Fatalf("WrapInlineProjection.Handle: %v", err)
 		}
 
-		bp := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		bp, err := trace.WrapInlineBatchProjection(rec, "ordering", "order_summaries_batch", &fakeInlineBatchProj{}, trace.WithProjectionName("inline_batch"))
+		if err != nil {
+			t.Fatalf("WrapInlineBatchProjection: %v", err)
+		}
 		if err := bp.Handle(context.Background(), nil, []store.PersistedEvent{ev}); err != nil {
 			t.Fatalf("WrapInlineBatchProjection.Handle: %v", err)
 		}
@@ -1695,13 +1894,19 @@ func TestTxBuffer_UsesRecorderClock(t *testing.T) {
 
 	base := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
 	var ticks int
-	rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time {
+	rec, err := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time {
 		ticks++
 		return base.Add(time.Duration(ticks) * time.Second)
 	}))
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	buf := trace.NewTxBuffer(rec, "ordering")
 
-	evtCtx := buf.RecordEventEmission(context.Background(), "OrderPlaced", nil, trace.WithEventStepID("evt-clock-1"))
+	evtCtx, err := buf.RecordEventEmission(context.Background(), "OrderPlaced", nil, trace.WithEventStepID("evt-clock-1"))
+	if err != nil {
+		t.Fatalf("RecordEventEmission: %v", err)
+	}
 	buf.RecordProjectionUpdate(evtCtx, trace.ProjectionStep{
 		Name:      "orders_view",
 		ReadModel: "ordering.orders",
@@ -1728,10 +1933,17 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 	t.Run("missing ObservabilityMiddleware passes ctx unchanged without synthesizing TraceID", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		traceMW, err := trace.CommandMiddleware(rec, "ordering")
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "ordering"),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -1757,10 +1969,17 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 	t.Run("empty obs.TraceID with CommandID does not bind fabricated TraceID to cmdKey", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		traceMW, err := trace.CommandMiddleware(rec, "ordering")
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "ordering"),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -1789,15 +2008,22 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 	t.Run("prefers obs.TraceID over policy state.TraceID when ContextWithEventCausation is omitted", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 		obsMW, err := command.ObservabilityMiddleware()
 		if err != nil {
 			t.Fatalf("ObservabilityMiddleware: %v", err)
 		}
+		traceMW, err := trace.CommandMiddleware(rec, "payments")
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
 				obsMW,
-				trace.CommandMiddleware(rec, "payments"),
+				traceMW,
 			),
 		)
 		if err != nil {
@@ -1851,10 +2077,17 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 	t.Run("inbound external without obs.TraceID keeps ACL root TraceID", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
+		traceMW, err := trace.CommandMiddleware(rec, "payments")
+		if err != nil {
+			t.Fatalf("CommandMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				trace.CommandMiddleware(rec, "payments"),
+				traceMW,
 			),
 		)
 		if err != nil {

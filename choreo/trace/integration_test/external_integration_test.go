@@ -110,7 +110,10 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 	}))
 	defer pspServer.Close()
 
-	rec := choreo.NewRecorder()
+	rec, err := choreo.NewRecorder()
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
 	rawStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
 	tracedStore := trace.WrapEventStore(rec, "payments", rawStore)
 
@@ -167,13 +170,17 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "payments",
+		trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
+	)
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
-			trace.CommandMiddleware(rec, "payments",
-				trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
-			),
+			traceMW,
 		),
 	)
 	if err != nil {
@@ -209,9 +216,12 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		next:     prodGateway,
 	}
 	reg := consumer.NewRegistry()
-	chargePolicy := trace.WrapReactor(rec, "payments", &extChargeReactor{
+	chargePolicy, err := trace.WrapReactor(rec, "payments", &extChargeReactor{
 		gateway: tracedGateway,
 	}, trace.WithPolicyName("ChargePolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor: %v", err)
+	}
 	if addErr := reg.Add(chargePolicy, consumer.OnEventTypes("ChargeRequested"), consumer.WithMaxRetries(2)); addErr != nil {
 		t.Fatalf("Registry.Add policy reactor: %v", addErr)
 	}

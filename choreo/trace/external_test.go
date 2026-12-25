@@ -82,7 +82,13 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 	}))
 	t.Cleanup(gatewaySrv.Close)
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	prodGateway := &httpChargeGateway{
 		baseURL: gatewaySrv.URL,
 		client:  gatewaySrv.Client(),
@@ -127,7 +133,7 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 
 	// 1. Happy outbound HTTP call with custom ACL/mapping + default options with padded externalName.
 	chargePE := appendChargeRequested("charge-flow", "pay-1")
-	chargeReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	chargeReactor, err := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "charge_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
 			if err := tracedGateway.Charge(rCtx, "/charges"); err != nil {
@@ -138,6 +144,9 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 			})
 		},
 	}, trace.WithPolicyName("ChargePolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor charge: %v", err)
+	}
 	if rErr := chargeReactor.React(trace.ForEvent(context.Background(), rec, chargePE), chargePE); rErr != nil {
 		t.Fatalf("React ok: %v", rErr)
 	}
@@ -145,7 +154,7 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 	// 2. Non-HTTP RunExternalCall error propagates and records rejection with default ACL/mapping.
 	extErr := errors.New("smtp unavailable")
 	errPE := appendChargeRequested("mailgun-failed", "pay-err")
-	errReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	errReactor, err := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "err_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
 			return trace.RunExternalCall(rCtx, rec, "payments", "  Mailgun  ", func(context.Context) error {
@@ -153,6 +162,9 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 			})
 		},
 	}, trace.WithPolicyName("MailgunPolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor mailgun: %v", err)
+	}
 	if rErr := errReactor.React(trace.ForEvent(context.Background(), rec, errPE), errPE); !errors.Is(rErr, extErr) {
 		t.Fatalf("React mailgun error = %v, want %v", rErr, extErr)
 	}
@@ -168,12 +180,15 @@ func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 		{flowKey: "charge-502", paymentID: "pay-502", path: "/fail-502", wantErr: "gateway HTTP status 502"},
 	} {
 		pe := appendChargeRequested(tc.flowKey, tc.paymentID)
-		failReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+		failReactor, err := trace.WrapReactor(rec, "payments", &namedStubReactor{
 			name: "fail_reactor",
 			fn: func(rCtx context.Context, _ store.PersistedEvent) error {
 				return tracedGateway.Charge(rCtx, tc.path)
 			},
 		}, trace.WithPolicyName("ChargePolicy"))
+		if err != nil {
+			t.Fatalf("WrapReactor fail: %v", err)
+		}
 		rErr := failReactor.React(trace.ForEvent(context.Background(), rec, pe), pe)
 		if rErr == nil || rErr.Error() != tc.wantErr {
 			t.Fatalf("React %s error = %v, want %q", tc.path, rErr, tc.wantErr)
@@ -243,7 +258,13 @@ func assertRunExternalCallGuards(t *testing.T, rec *choreo.Recorder) {
 func TestRunExternalCall_PanicPropagationAndRejection(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	ctx := choreo.WithFlowKey(context.Background(), "outbound-panic-flow")
 	const wantPanic = "outbound gateway panic"
 
@@ -269,7 +290,13 @@ func TestRunExternalCall_PanicPropagationAndRejection(t *testing.T) {
 func TestRunInboundExternal_GuardsDefaultsOverridesAndNilCtx(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	if err := trace.RunInboundExternal(context.Background(), rec, "payments", "Stripe", nil); err == nil {
 		t.Fatal("RunInboundExternal(nil fn) = nil, want error")
 	}
@@ -339,7 +366,13 @@ func TestRunInboundExternal_GuardsDefaultsOverridesAndNilCtx(t *testing.T) {
 func TestRunInboundExternal_PanicPropagationAndRejection(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	ctx := choreo.WithFlowKey(context.Background(), "inbound-panic-flow")
 	const wantPanic = "inbound adapter panic"
 
@@ -365,7 +398,13 @@ func TestRunInboundExternal_PanicPropagationAndRejection(t *testing.T) {
 func TestRunInboundExternal_DomainCommandRejectionVerifiesSpec(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	rejectErr := errors.New("duplicate payment")
 	bus, _ := newPaymentsCommandHarness(t, rec, func(context.Context, handleInboundCmd) error {
 		return command.Reject(rejectErr)
@@ -440,7 +479,13 @@ func TestRunInboundExternal_BoundaryStopsBeforeDispatch(t *testing.T) {
 	t.Run("error return stops before dispatch", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		sigErr := errors.New("invalid signature")
 		ctx := choreo.WithFlowKey(context.Background(), "inbound-stop-err")
 		err := trace.RunInboundExternal(ctx, rec, "payments", "Stripe", func(context.Context) error {
@@ -462,7 +507,13 @@ func TestRunInboundExternal_BoundaryStopsBeforeDispatch(t *testing.T) {
 	t.Run("clean drop returns nil without dispatch", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		ctx := choreo.WithFlowKey(context.Background(), "inbound-stop-drop")
 		if err := trace.RunInboundExternal(ctx, rec, "payments", "Stripe", func(context.Context) error {
 			return nil
@@ -483,7 +534,13 @@ func TestRunInboundExternal_BoundaryStopsBeforeDispatch(t *testing.T) {
 func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	bus, rawStore := newPaymentsCommandHarness(t, rec, nil)
 
 	gatewaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -513,12 +570,15 @@ func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) 
 		EventType:    "ChargeRequested",
 		EventVersion: 1,
 	}
-	chargeReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	chargeReactor, err := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "charge_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
 			return extGateway.Charge(rCtx, "/v1/charges")
 		},
 	}, trace.WithPolicyName("ChargePolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor charge: %v", err)
+	}
 	if rErr := chargeReactor.React(trace.ForEvent(context.Background(), rec, pe), pe); rErr != nil {
 		t.Fatalf("React charge: %v", rErr)
 	}
@@ -538,7 +598,7 @@ func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) 
 		EventType:    "PaymentCaptured",
 		EventVersion: 1,
 	}
-	receiptReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	receiptReactor, err := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "receipt_reactor",
 		fn: func(rCtx context.Context, ev store.PersistedEvent) error {
 			causeCtx, cErr := cqrspostgres.ContextWithEventCausation(rCtx, ev)
@@ -548,6 +608,9 @@ func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) 
 			return bus.Dispatch(causeCtx, issueReceiptCmd{PaymentID: ev.StreamID})
 		},
 	}, trace.WithPolicyName("ReceiptPolicy"))
+	if err != nil {
+		t.Fatalf("WrapReactor receipt: %v", err)
+	}
 	if rErr := receiptReactor.React(trace.ForEvent(context.Background(), rec, capturedPE), capturedPE); rErr != nil {
 		t.Fatalf("React receipt: %v", rErr)
 	}
@@ -657,12 +720,16 @@ func newPaymentsCommandHarness(
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	traceMW, err := trace.CommandMiddleware(rec, "payments",
+		trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
+	)
+	if err != nil {
+		t.Fatalf("CommandMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
-			trace.CommandMiddleware(rec, "payments",
-				trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
-			),
+			traceMW,
 		),
 	)
 	if err != nil {

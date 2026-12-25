@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,19 @@ import (
 	"eventsalsa.dev/store"
 )
 
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 type consumerConfig struct {
 	projName     string
 	readModel    string
@@ -21,73 +35,144 @@ type consumerConfig struct {
 	relayReactor bool
 }
 
-// ConsumerOption configures choreo/trace wrappers around consumer handlers.
-type ConsumerOption func(*consumerConfig)
+// ConsumerOption configures choreo/trace wrappers around consumer and inline projection handlers.
+type ConsumerOption func(*consumerConfig) error
 
 // WithProjectionName overrides the KindProjection step name recorded by wrapped projections
 // (defaults to the inner handler's Name()).
 func WithProjectionName(name string) ConsumerOption {
-	return func(cfg *consumerConfig) {
-		cfg.projName = strings.TrimSpace(name)
+	return func(cfg *consumerConfig) error {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return errors.New("choreo/trace: projection name cannot be empty")
+		}
+		cfg.projName = trimmed
+		return nil
 	}
 }
 
 // WithReadModel sets the target read-model table/view name recorded on KindProjection nodes.
 func WithReadModel(name string) ConsumerOption {
-	return func(cfg *consumerConfig) {
-		cfg.readModel = strings.TrimSpace(name)
+	return func(cfg *consumerConfig) error {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return errors.New("choreo/trace: readModel cannot be empty")
+		}
+		cfg.readModel = trimmed
+		return nil
 	}
 }
 
 // WithOperation sets the write operation (for example "upsert" or "delete") recorded on
 // KindProjection nodes.
 func WithOperation(op string) ConsumerOption {
-	return func(cfg *consumerConfig) {
-		cfg.operation = strings.TrimSpace(op)
+	return func(cfg *consumerConfig) error {
+		trimmed := strings.TrimSpace(op)
+		if trimmed == "" {
+			return errors.New("choreo/trace: operation cannot be empty")
+		}
+		cfg.operation = trimmed
+		return nil
 	}
 }
 
-// WithPolicyName overrides the KindPolicy step name recorded by WrapReactor (defaults to r.Name()).
+// WithPolicyName overrides the KindPolicy step name recorded by WrapReactor and WrapTxReactor
+// (defaults to r.Name()).
 func WithPolicyName(name string) ConsumerOption {
-	return func(cfg *consumerConfig) {
-		cfg.policyName = strings.TrimSpace(name)
+	return func(cfg *consumerConfig) error {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return errors.New("choreo/trace: policy name cannot be empty")
+		}
+		cfg.policyName = trimmed
+		return nil
 	}
 }
 
-// WithReactorAsRelay treats a wrapped consumer.Reactor as an outbox-free bridge relay rather
-// than a KindPolicy step, passing event causation straight to downstream publishers.
+// WithReactorAsRelay treats a wrapped consumer.Reactor or consumer.TxReactor as an outbox-free
+// bridge relay rather than a KindPolicy step, passing event causation straight to downstream
+// publishers.
 func WithReactorAsRelay() ConsumerOption {
-	return func(cfg *consumerConfig) {
+	return func(cfg *consumerConfig) error {
 		cfg.relayReactor = true
+		return nil
 	}
 }
 
-func buildConsumerConfig(opts []ConsumerOption) consumerConfig {
+func buildConsumerConfig(opts []ConsumerOption) (consumerConfig, error) {
 	cfg := consumerConfig{operation: "upsert"}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return consumerConfig{}, fmt.Errorf("choreo/trace: consumer option at index %d cannot be nil", i)
+		}
+		if err := opt(&cfg); err != nil {
+			return consumerConfig{}, err
 		}
 	}
-	return cfg
+	return cfg, nil
+}
+
+func resolveAsyncProjectionConfig(h any, nameFn func() string, opts []ConsumerOption) (consumerConfig, error) {
+	cfg, err := buildConsumerConfig(opts)
+	if err != nil {
+		return consumerConfig{}, err
+	}
+	if isNilValue(h) {
+		return consumerConfig{}, errors.New("choreo/trace: projection handler cannot be nil")
+	}
+	if cfg.projName == "" {
+		trimmed := strings.TrimSpace(nameFn())
+		if trimmed == "" {
+			return consumerConfig{}, errors.New("choreo/trace: projection name cannot be empty")
+		}
+		cfg.projName = trimmed
+	}
+	if cfg.readModel == "" {
+		return consumerConfig{}, errors.New("choreo/trace: projection readModel is required (pass WithReadModel)")
+	}
+	return cfg, nil
+}
+
+func resolveReactorConfig(r any, nameFn func() string, opts []ConsumerOption) (consumerConfig, error) {
+	cfg, err := buildConsumerConfig(opts)
+	if err != nil {
+		return consumerConfig{}, err
+	}
+	if isNilValue(r) {
+		return consumerConfig{}, errors.New("choreo/trace: reactor cannot be nil")
+	}
+	if !cfg.relayReactor && cfg.policyName == "" {
+		trimmed := strings.TrimSpace(nameFn())
+		if trimmed == "" {
+			return consumerConfig{}, errors.New("choreo/trace: policy name cannot be empty")
+		}
+		cfg.policyName = trimmed
+	}
+	return cfg, nil
 }
 
 // WrapTxProjection wraps h preserving the consumer.TxProjection handler shape.
+// Inputs and options (non-nil h, explicit projection name, explicit WithReadModel) are validated
+// even when rec is nil.
 func WrapTxProjection(
 	rec *choreo.Recorder,
 	bc string,
 	h consumer.TxProjection,
 	opts ...ConsumerOption,
-) consumer.TxProjection {
-	if rec == nil || h == nil {
-		return h
+) (consumer.TxProjection, error) {
+	cfg, err := resolveAsyncProjectionConfig(h, func() string { return h.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return h, nil
 	}
 	return &txProjectionWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: h,
-	}
+	}, nil
 }
 
 // WrapTxBatchProjection wraps h preserving the consumer.TxBatchProjection handler shape.
@@ -95,40 +180,50 @@ func WrapTxProjection(
 // multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as rejected
 // KindProjection spans for every event in the batch (re-panicking panics intact). Each span
 // includes streamType, streamID, and eventType metadata, and batch errors apply to every event
-// in the batch.
+// in the batch. Inputs and options are validated even when rec is nil.
 func WrapTxBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
 	h consumer.TxBatchProjection,
 	opts ...ConsumerOption,
-) consumer.TxBatchProjection {
-	if rec == nil || h == nil {
-		return h
+) (consumer.TxBatchProjection, error) {
+	cfg, err := resolveAsyncProjectionConfig(h, func() string { return h.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return h, nil
 	}
 	return &txBatchProjectionWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: h,
-	}
+	}, nil
 }
 
 // WrapDetachedProjection wraps h preserving the consumer.DetachedProjection handler shape.
+// Inputs and options (non-nil h, explicit projection name, explicit WithReadModel) are validated
+// even when rec is nil.
 func WrapDetachedProjection(
 	rec *choreo.Recorder,
 	bc string,
 	h consumer.DetachedProjection,
 	opts ...ConsumerOption,
-) consumer.DetachedProjection {
-	if rec == nil || h == nil {
-		return h
+) (consumer.DetachedProjection, error) {
+	cfg, err := resolveAsyncProjectionConfig(h, func() string { return h.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return h, nil
 	}
 	return &detachedProjectionWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: h,
-	}
+	}, nil
 }
 
 // WrapDetachedBatchProjection wraps h preserving the consumer.DetachedBatchProjection shape.
@@ -136,22 +231,26 @@ func WrapDetachedProjection(
 // multi-event batches pass ctx unchanged. Panics and runtime.Goexit are recorded as rejected
 // KindProjection spans for every event in the batch (re-panicking panics intact). Each span
 // includes streamType, streamID, and eventType metadata, and batch errors apply to every event
-// in the batch.
+// in the batch. Inputs and options are validated even when rec is nil.
 func WrapDetachedBatchProjection(
 	rec *choreo.Recorder,
 	bc string,
 	h consumer.DetachedBatchProjection,
 	opts ...ConsumerOption,
-) consumer.DetachedBatchProjection {
-	if rec == nil || h == nil {
-		return h
+) (consumer.DetachedBatchProjection, error) {
+	cfg, err := resolveAsyncProjectionConfig(h, func() string { return h.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return h, nil
 	}
 	return &detachedBatchProjectionWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: h,
-	}
+	}, nil
 }
 
 // WrapReactor wraps r preserving the consumer.Reactor handler shape and partial-commit contract.
@@ -159,21 +258,26 @@ func WrapDetachedBatchProjection(
 // WithReactorAsRelay() when r acts solely as a transparent outbox-free integration bridge.
 // policyKey is bound upon successful completion so async downstream lookups resolve post-commit,
 // and duplicate successful redeliveries preserve the first succeeded binding.
+// Inputs and options are validated even when rec is nil.
 func WrapReactor(
 	rec *choreo.Recorder,
 	bc string,
 	r consumer.Reactor,
 	opts ...ConsumerOption,
-) consumer.Reactor {
-	if rec == nil || r == nil {
-		return r
+) (consumer.Reactor, error) {
+	cfg, err := resolveReactorConfig(r, func() string { return r.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return r, nil
 	}
 	return &reactorWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: r,
-	}
+	}, nil
 }
 
 // WrapTxReactor wraps r preserving the consumer.TxReactor handler shape and atomic
@@ -182,22 +286,26 @@ func WrapReactor(
 // as a transparent bridge.
 // policyKey is bound upon successful completion (deferred until commit when tx is buffered) so
 // async downstream lookups resolve post-commit, and duplicate successful redeliveries preserve
-// the first succeeded binding.
+// the first succeeded binding. Inputs and options are validated even when rec is nil.
 func WrapTxReactor(
 	rec *choreo.Recorder,
 	bc string,
 	r consumer.TxReactor,
 	opts ...ConsumerOption,
-) consumer.TxReactor {
-	if rec == nil || r == nil {
-		return r
+) (consumer.TxReactor, error) {
+	cfg, err := resolveReactorConfig(r, func() string { return r.Name() }, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return r, nil
 	}
 	return &txReactorWrapper{
 		rec:   rec,
 		bc:    bc,
-		cfg:   buildConsumerConfig(opts),
+		cfg:   cfg,
 		inner: r,
-	}
+	}, nil
 }
 
 type txProjectionWrapper struct {
@@ -214,7 +322,7 @@ func (w *txProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event store
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxProjection cannot be nil")
 	}
-	return runProjectionEvent(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runProjectionEvent(ctx, tx, w.rec, w.bc, &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.Handle(stepCtx, tx, event)
 	})
 }
@@ -233,7 +341,7 @@ func (w *detachedProjectionWrapper) Handle(ctx context.Context, event store.Pers
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped DetachedProjection cannot be nil")
 	}
-	return runProjectionEvent(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runProjectionEvent(ctx, nil, w.rec, w.bc, &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.Handle(stepCtx, event)
 	})
 }
@@ -251,7 +359,7 @@ func (w *txBatchProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, events
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func(callCtx context.Context) error {
+	return runProjectionBatch(ctx, tx, w.rec, w.bc, &w.cfg, events, func(callCtx context.Context) error {
 		return w.inner.Handle(callCtx, tx, events)
 	})
 }
@@ -269,7 +377,7 @@ func (w *detachedBatchProjectionWrapper) Handle(ctx context.Context, events []st
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped DetachedBatchProjection cannot be nil")
 	}
-	return runProjectionBatch(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, events, func(callCtx context.Context) error {
+	return runProjectionBatch(ctx, nil, w.rec, w.bc, &w.cfg, events, func(callCtx context.Context) error {
 		return w.inner.Handle(callCtx, events)
 	})
 }
@@ -288,7 +396,7 @@ func (w *reactorWrapper) React(ctx context.Context, event store.PersistedEvent) 
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped Reactor cannot be nil")
 	}
-	return runReactorEvent(ctx, nil, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runReactorEvent(ctx, nil, w.rec, w.bc, &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.React(stepCtx, event)
 	})
 }
@@ -307,7 +415,7 @@ func (w *txReactorWrapper) React(ctx context.Context, tx pgx.Tx, event store.Per
 	if w.inner == nil {
 		return errors.New("choreo/trace: wrapped TxReactor cannot be nil")
 	}
-	return runReactorEvent(ctx, tx, w.rec, w.bc, w.inner.Name(), &w.cfg, event, func(stepCtx context.Context) error {
+	return runReactorEvent(ctx, tx, w.rec, w.bc, &w.cfg, event, func(stepCtx context.Context) error {
 		return w.inner.React(stepCtx, tx, event)
 	})
 }
@@ -318,7 +426,6 @@ func runReactorEvent(
 	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
-	name string,
 	cfg *consumerConfig,
 	event store.PersistedEvent,
 	fn func(context.Context) error,
@@ -327,9 +434,7 @@ func runReactorEvent(
 	if cfg.relayReactor {
 		return fn(evCtx)
 	}
-	if cfg.policyName != "" {
-		name = cfg.policyName
-	}
+	name := cfg.policyName
 	step := &choreo.Step{
 		ParentID: event.EventID.String(),
 		Kind:     choreo.KindPolicy,
@@ -366,24 +471,16 @@ func runProjectionEvent(
 	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
-	name string,
 	cfg *consumerConfig,
 	event store.PersistedEvent,
 	fn func(context.Context) error,
 ) error {
 	evCtx := forEventWithTx(ctx, tx, rec, event)
-	if cfg.projName != "" {
-		name = cfg.projName
-	}
-	rm := cfg.readModel
-	if rm == "" {
-		rm = name
-	}
 	step := &choreo.Step{
 		ParentID:  event.EventID.String(),
 		Kind:      choreo.KindProjection,
-		Name:      name,
-		ReadModel: rm,
+		Name:      cfg.projName,
+		ReadModel: cfg.readModel,
 		Operation: cfg.operation,
 		Delivery:  choreo.DeliveryAsync,
 		Metadata: map[string]any{
@@ -411,22 +508,14 @@ func runProjectionBatch(
 	tx pgx.Tx,
 	rec *choreo.Recorder,
 	bc string,
-	name string,
 	cfg *consumerConfig,
 	events []store.PersistedEvent,
 	fn func(context.Context) error,
 ) error {
-	if cfg.projName != "" {
-		name = cfg.projName
-	}
-	rm := cfg.readModel
-	if rm == "" {
-		rm = name
-	}
 	return execProjectionBatch(ctx, tx, rec, &batchProjectionMeta{
 		bc:        bc,
-		name:      name,
-		readModel: rm,
+		name:      cfg.projName,
+		readModel: cfg.readModel,
 		operation: cfg.operation,
 		delivery:  choreo.DeliveryAsync,
 	}, events, fn)

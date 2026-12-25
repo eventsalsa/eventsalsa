@@ -171,32 +171,43 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 `eventsalsa.dev/choreo` and `choreo/trace` belong strictly in `*_test.go`—never inside your domain, infrastructure, delivery (`http/`), or production bootstrap packages. Choreography flows always start from entry commands rather than HTTP endpoints, keeping transport delivery separate, and entry vs. policy-dispatched commands derive strictly from causal topology (no domain ancestor vs. underneath an event or policy). When wrapping inline projections with `trace.WrapInlineProjection`, pass `readModel` as `<bc>.<projection_name>` (matching the spec compiler default; bare `<projection_name>` produces `~readModel` diffs). When your application wires persistence adapters, command buses, inline projections, consumer relays, and broker routers through clean constructors or DI, your integration test can wrap those dependencies around a `choreo.NewRecorder()` before dispatching commands:
 
 ```go
-rec := choreo.NewRecorder()
+rec, err := choreo.NewRecorder()
+if err != nil {
+	return err
+}
 
 // Wrap persistence stores, inline projections, command buses, and consumer relays in your test setup:
 orderStore := trace.WrapEventStore(rec, "ordering", rawOrderStore)
-orderSummaryProj := trace.WrapInlineProjection(
+orderSummaryProj, err := trace.WrapInlineProjection(
 	rec,
 	"ordering",
 	"ordering.order_summaries",
 	&orderingprojections.OrderSummaryProjection{},
 )
+if err != nil {
+	return err
+}
 
-cmdBus, err := bootstrap.NewOrderingCommandBus(
-	orderAdapter,
-	trace.CommandMiddleware(
-		rec,
-		"ordering",
-		trace.WithActorExtractor(apphttp.ActorFromContext),
-	), // mounted between ObservabilityMiddleware and RetryMiddleware (or trace.RoutedCommandMiddleware on shared multi-BC buses)
-)
+traceMW, err := trace.CommandMiddleware(
+	rec,
+	"ordering",
+	trace.WithActorExtractor(apphttp.ActorFromContext),
+) // mounted between ObservabilityMiddleware and RetryMiddleware (or trace.RoutedCommandMiddleware on shared multi-BC buses)
+if err != nil {
+	return err
+}
+
+cmdBus, err := bootstrap.NewOrderingCommandBus(orderAdapter, traceMW)
 if err != nil {
 	return err
 }
 
 // WrapReactor records a lilac Policy sticky (`KindPolicy`, overridable via trace.WithPolicyName);
 // pass trace.WithReactorAsRelay() when an outbox-free relay should forward causation invisibly:
-relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactorAsRelay())
+relayReactor, err := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactorAsRelay())
+if err != nil {
+	return err
+}
 ```
 
 > [!TIP]

@@ -2,6 +2,8 @@ package trace
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"uuid"
@@ -16,15 +18,17 @@ type commandConfig struct {
 	actorExtractor func(context.Context) string
 }
 
-// CommandOption configures CommandMiddleware.
-type CommandOption func(*commandConfig)
+// CommandOption configures CommandMiddleware and RoutedCommandMiddleware.
+type CommandOption func(*commandConfig) error
 
 // WithCommandNamer overrides the default struct-name extractor for command steps.
 func WithCommandNamer(fn func(cmd any) string) CommandOption {
-	return func(cfg *commandConfig) {
-		if fn != nil {
-			cfg.namer = fn
+	return func(cfg *commandConfig) error {
+		if fn == nil {
+			return errors.New("choreo/trace: command namer cannot be nil")
 		}
+		cfg.namer = fn
+		return nil
 	}
 }
 
@@ -32,17 +36,20 @@ func WithCommandNamer(fn func(cmd any) string) CommandOption {
 // root entry commands (where active causal state has no parent step). Automated downstream
 // policy commands and commands dispatched inside RunInboundExternal remain actor-less.
 func WithActorExtractor(fn func(context.Context) string) CommandOption {
-	return func(cfg *commandConfig) {
-		if fn != nil {
-			cfg.actorExtractor = fn
+	return func(cfg *commandConfig) error {
+		if fn == nil {
+			return errors.New("choreo/trace: actor extractor cannot be nil")
 		}
+		cfg.actorExtractor = fn
+		return nil
 	}
 }
 
 // CommandMiddleware returns a command.Middleware recording each command execution into rec
 // under bounded context bc. It must be mounted inside command.ObservabilityMiddleware and
 // outside RetryMiddleware so each obs.CommandID binds once and links cleanly to appended events.
-func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) command.Middleware {
+// Options are validated even when rec is nil.
+func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) (command.Middleware, error) {
 	return RoutedCommandMiddleware(rec, func(any) string { return bc }, opts...)
 }
 
@@ -50,30 +57,33 @@ func CommandMiddleware(rec *choreo.Recorder, bc string, opts ...CommandOption) c
 // bounded context via resolveBC before recording execution into rec. Use it when multiple
 // bounded contexts share a single *command.Bus. It must be mounted inside
 // command.ObservabilityMiddleware and outside RetryMiddleware so each obs.CommandID binds once
-// and links cleanly to appended events.
+// and links cleanly to appended events. resolveBC and opts are validated even when rec is nil.
 func RoutedCommandMiddleware(
 	rec *choreo.Recorder,
 	resolveBC func(cmd any) string,
 	opts ...CommandOption,
-) command.Middleware {
-	if rec == nil {
-		return func(next command.UntypedFunc) command.UntypedFunc { return next }
+) (command.Middleware, error) {
+	if resolveBC == nil {
+		return nil, errors.New("choreo/trace: resolveBC callback cannot be nil")
 	}
 	cfg := commandConfig{
 		namer: defaultCommandName,
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("choreo/trace: command option at index %d cannot be nil", i)
 		}
+		if err := opt(&cfg); err != nil {
+			return nil, err
+		}
+	}
+	if rec == nil {
+		return func(next command.UntypedFunc) command.UntypedFunc { return next }, nil
 	}
 
 	return func(next command.UntypedFunc) command.UntypedFunc {
 		return func(ctx context.Context, cmd any) error {
-			bc := ""
-			if resolveBC != nil {
-				bc = resolveBC(cmd)
-			}
+			bc := resolveBC(cmd)
 			resolvedCtx, step, passOrigCtx := buildCommandStep(ctx, rec, cfg, cmd)
 			return rec.BoundedContext(bc).RunInStep(resolvedCtx, step, func(stepCtx context.Context) error {
 				nextCtx := stepCtx
@@ -83,7 +93,7 @@ func RoutedCommandMiddleware(
 				return next(nextCtx, cmd)
 			})
 		}
-	}
+	}, nil
 }
 
 func resolveCommandExternal(

@@ -35,7 +35,13 @@ func (s *stubTxReactor) React(ctx context.Context, tx pgx.Tx, ev store.Persisted
 func TestWrapTxReactor_HappyPathAndPolicyName(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	eventID := uuid.New()
 	traceID := uuid.New().String()
 
@@ -63,7 +69,7 @@ func TestWrapTxReactor_HappyPathAndPolicyName(t *testing.T) {
 
 	var gotState choreo.TraceState
 	var gotOK bool
-	wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+	wrapped, err := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
 		fn: func(ctx context.Context, _ pgx.Tx, ev store.PersistedEvent) error {
 			gotState, gotOK = choreo.TraceStateFromContext(ctx)
 			if ev.StreamID != "ord-101" {
@@ -72,6 +78,9 @@ func TestWrapTxReactor_HappyPathAndPolicyName(t *testing.T) {
 			return nil
 		},
 	}, trace.WithPolicyName("DispatchOrderFollowUps"))
+	if err != nil {
+		t.Fatalf("WrapTxReactor: %v", err)
+	}
 
 	reg := consumer.NewRegistry()
 	if err := reg.Add(wrapped); err != nil {
@@ -119,7 +128,13 @@ func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
 	t.Run("error propagates without losing policy trace", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		traceID := uuid.New().String()
 		boom := errors.New("outbox insert failed")
@@ -139,16 +154,21 @@ func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
 			TraceID:    store.NullString{String: traceID, Valid: true},
 		}
 
-		wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+		wrapped, err := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				buf := trace.NewTxBuffer(rec, "ordering")
-				buf.RecordEventEmission(ctx, "CmdQueued", nil, trace.WithEventStepID("evt-discarded"))
+				if _, emitErr := buf.RecordEventEmission(ctx, "CmdQueued", nil, trace.WithEventStepID("evt-discarded")); emitErr != nil {
+					return emitErr
+				}
 				buf.Discard()
 				return boom
 			},
 		})
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
-		err := wrapped.React(context.Background(), nil, pe)
+		err = wrapped.React(context.Background(), nil, pe)
 		if !errors.Is(err, boom) {
 			t.Fatalf("got err %v, want %v", err, boom)
 		}
@@ -190,7 +210,13 @@ func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
 	t.Run("TxBuffer commit records deferred event under policy step", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		rec.BoundedContext("ordering").RecordStep(choreo.WithFlowKey(context.Background(), "tx-buffer-ok"), &choreo.Step{
 			StepID:  eventID.String(),
@@ -205,14 +231,19 @@ func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
 			EventType:  "OrderPlaced",
 		}
 
-		wrapped := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
+		wrapped, err := trace.WrapTxReactor(rec, "ordering", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				buf := trace.NewTxBuffer(rec, "ordering")
-				buf.RecordEventEmission(ctx, "OutboxCommandQueued", nil, trace.WithEventStepID("evt-committed-1"))
+				if _, emitErr := buf.RecordEventEmission(ctx, "OutboxCommandQueued", nil, trace.WithEventStepID("evt-committed-1")); emitErr != nil {
+					return emitErr
+				}
 				buf.Commit()
 				return nil
 			},
 		})
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		if err := wrapped.React(context.Background(), nil, pe); err != nil {
 			t.Fatalf("wrapped.React failed: %v", err)
@@ -246,7 +277,13 @@ func TestWrapTxReactor_ErrorPropagationAndTxBuffer(t *testing.T) {
 func TestWrapTxReactor_RelayAndNilSafety(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	inner := &stubTxReactor{
 		fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 			if _, ok := choreo.TraceStateFromContext(ctx); !ok {
@@ -256,16 +293,19 @@ func TestWrapTxReactor_RelayAndNilSafety(t *testing.T) {
 		},
 	}
 
-	if got := trace.WrapTxReactor(nil, "ordering", inner); got != inner {
-		t.Fatalf("expected inner returned unchanged when rec is nil")
+	if got, err := trace.WrapTxReactor(nil, "ordering", inner); err != nil || got != inner {
+		t.Fatalf("WrapTxReactor(nil, inner) = (%v, %v), want (inner, nil)", got, err)
 	}
-	if got := trace.WrapTxReactor(rec, "ordering", nil); got != nil {
-		t.Fatalf("expected nil returned when inner is nil")
+	if got, err := trace.WrapTxReactor(rec, "ordering", nil); err == nil || got != nil {
+		t.Fatalf("WrapTxReactor(rec, nil) = (%v, %v), want (nil, error)", got, err)
 	}
 
 	eventID := uuid.New()
 	traceID := uuid.New().String()
-	relay := trace.WrapTxReactor(rec, "ordering", inner, trace.WithReactorAsRelay())
+	relay, err := trace.WrapTxReactor(rec, "ordering", inner, trace.WithReactorAsRelay())
+	if err != nil {
+		t.Fatalf("WrapTxReactor relay: %v", err)
+	}
 	pe := store.PersistedEvent{
 		StreamType: "Order",
 		StreamID:   "ord-relay",
@@ -303,7 +343,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("rehydrates saved event trace state from messaging headers", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New().String()
 		traceID := uuid.New().String()
 		rec.BindTraceState("evt:"+eventID, choreo.TraceState{
@@ -338,7 +384,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("resolves causation id without rescuing missing wire trace id", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		cmdID := uuid.New().String()
 		rec.BindTraceState("cmd:"+cmdID, choreo.TraceState{
 			TraceID:       "trace-from-cmd",
@@ -376,7 +428,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("WithPolicy rehydrates distinct policy steps without colliding on shared event", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		traceID := uuid.New().String()
 
@@ -402,20 +460,26 @@ func TestForMessageMetadata(t *testing.T) {
 		}
 
 		var policyAStep, policyBStep string
-		wA := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		wA, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
 				policyAStep = st.CurrentStepID
 				return nil
 			},
 		}, trace.WithPolicyName("PayoutDispatchPolicy"))
-		wB := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		if err != nil {
+			t.Fatalf("WrapTxReactor wA: %v", err)
+		}
+		wB, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
 				policyBStep = st.CurrentStepID
 				return nil
 			},
 		}, trace.WithPolicyName("PayoutAuditPolicy"))
+		if err != nil {
+			t.Fatalf("WrapTxReactor wB: %v", err)
+		}
 
 		if err := wA.React(context.Background(), nil, pe); err != nil {
 			t.Fatalf("wA.React: %v", err)
@@ -499,7 +563,10 @@ func TestForMessageMetadata(t *testing.T) {
 		relayEvID := uuid.New()
 		relayPE := store.PersistedEvent{StreamType: "Payout", StreamID: "pay-2", EventID: relayEvID, EventType: "PayoutQueued", TraceID: store.NullString{String: traceID, Valid: true}}
 		rec.BindTraceState("evt:"+relayEvID.String(), choreo.TraceState{TraceID: traceID, CurrentStepID: relayEvID.String(), FlowKey: "relay-flow"})
-		relay := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{fn: func(context.Context, pgx.Tx, store.PersistedEvent) error { return nil }}, trace.WithPolicyName("RelayPolicy"), trace.WithReactorAsRelay())
+		relay, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{fn: func(context.Context, pgx.Tx, store.PersistedEvent) error { return nil }}, trace.WithPolicyName("RelayPolicy"), trace.WithReactorAsRelay())
+		if err != nil {
+			t.Fatalf("WrapTxReactor relay: %v", err)
+		}
 		if err := relay.React(context.Background(), nil, relayPE); err != nil {
 			t.Fatalf("relay.React: %v", err)
 		}
@@ -511,7 +578,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("WithPolicy preserves succeeded binding and child subtree across failed redelivery", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		traceID := uuid.New().String()
 		flowKey := "policy-redelivery-flow"
@@ -539,7 +612,7 @@ func TestForMessageMetadata(t *testing.T) {
 		redeliveryErr := errors.New("transient broker failure")
 		var attempt int
 		var succeededStepID, failedStepID string
-		wrapped := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
+		wrapped, err := trace.WrapTxReactor(rec, "payouts", &stubTxReactor{
 			fn: func(ctx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				attempt++
 				st, _ := choreo.TraceStateFromContext(ctx)
@@ -551,6 +624,9 @@ func TestForMessageMetadata(t *testing.T) {
 				return redeliveryErr
 			},
 		}, trace.WithPolicyName("PayoutDispatchPolicy"))
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		if err := wrapped.React(context.Background(), nil, pe); err != nil {
 			t.Fatalf("delivery 1 React: %v", err)
@@ -627,7 +703,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("WithPolicy preserves first succeeded binding and child subtree across duplicate successful redelivery", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		traceID := uuid.New().String()
 		flowKey := "policy-dup-success-flow"
@@ -653,7 +735,7 @@ func TestForMessageMetadata(t *testing.T) {
 		}
 
 		var stepIDs []string
-		wrapped := trace.WrapReactor(rec, "payouts", &namedStubReactor{
+		wrapped, err := trace.WrapReactor(rec, "payouts", &namedStubReactor{
 			name: "PayoutDispatchPolicy",
 			fn: func(ctx context.Context, _ store.PersistedEvent) error {
 				st, _ := choreo.TraceStateFromContext(ctx)
@@ -661,6 +743,9 @@ func TestForMessageMetadata(t *testing.T) {
 				return nil
 			},
 		})
+		if err != nil {
+			t.Fatalf("WrapReactor: %v", err)
+		}
 
 		if err := wrapped.React(context.Background(), pe); err != nil {
 			t.Fatalf("delivery 1 React: %v", err)
@@ -725,7 +810,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("WithPolicy skips binding on failed initial delivery and binds subsequent success", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New()
 		traceID := uuid.New().String()
 		rec.BindTraceState("evt:"+eventID.String(), choreo.TraceState{
@@ -745,7 +836,7 @@ func TestForMessageMetadata(t *testing.T) {
 		boom := errors.New("initial failure")
 		var attempt int
 		var succeededStepID string
-		wrapped := trace.WrapReactor(rec, "payouts", &namedStubReactor{
+		wrapped, err := trace.WrapReactor(rec, "payouts", &namedStubReactor{
 			name: "PayoutDispatchPolicy",
 			fn: func(ctx context.Context, _ store.PersistedEvent) error {
 				attempt++
@@ -757,6 +848,9 @@ func TestForMessageMetadata(t *testing.T) {
 				return nil
 			},
 		})
+		if err != nil {
+			t.Fatalf("WrapReactor: %v", err)
+		}
 
 		meta := map[string]string{
 			messaging.MetaEventID: eventID.String(),
@@ -792,7 +886,10 @@ func TestForMessageMetadata(t *testing.T) {
 			FlowKey:       "flowA",
 		})
 		flowOnlyCtx := choreo.WithFlowKey(context.Background(), "flowA")
-		emptyRec := choreo.NewRecorder()
+		emptyRec, err := choreo.NewRecorder()
+		if err != nil {
+			t.Fatalf("NewRecorder: %v", err)
+		}
 
 		cases := []struct {
 			name string
@@ -885,7 +982,13 @@ func TestForMessageMetadata(t *testing.T) {
 	t.Run("event cache hit never rescues missing wire trace id", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		eventID := uuid.New().String()
 		rec.BindTraceState("evt:"+eventID, choreo.TraceState{
 			TraceID:       "cached-trace",
@@ -916,7 +1019,13 @@ func TestForEvent_StrictWireTraceID(t *testing.T) {
 	t.Run("evtKey hit trims wire TraceID, prefers it over existing, and never rescues missing wire TraceID", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		evID := uuid.New()
 		rec.BindTraceState("evt:"+evID.String(), choreo.TraceState{
 			TraceID:       "cached-evt-trace",
@@ -948,7 +1057,13 @@ func TestForEvent_StrictWireTraceID(t *testing.T) {
 	t.Run("cmdKey lookup borrows only FlowKey and never rescues missing wire TraceID", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		evID := uuid.New()
 		cmdID := uuid.New().String()
 		rec.BindTraceState("cmd:"+cmdID, choreo.TraceState{
@@ -969,7 +1084,13 @@ func TestForEvent_StrictWireTraceID(t *testing.T) {
 	t.Run("forEventWithTx does not rescue missing wire TraceID from buffered tx state", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
 		beginner := trace.WrapTxBeginner(rec, &fakeTxBeginner{})
 		tx, err := beginner.BeginTx(context.Background(), pgx.TxOptions{})
@@ -1000,12 +1121,15 @@ func TestForEvent_StrictWireTraceID(t *testing.T) {
 		}
 
 		var gotState choreo.TraceState
-		reactor := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
+		reactor, err := trace.WrapTxReactor(rec, "payments", &stubTxReactor{
 			fn: func(rCtx context.Context, _ pgx.Tx, _ store.PersistedEvent) error {
 				gotState, _ = choreo.TraceStateFromContext(rCtx)
 				return nil
 			},
 		}, trace.WithReactorAsRelay())
+		if err != nil {
+			t.Fatalf("WrapTxReactor: %v", err)
+		}
 
 		peMissing := store.PersistedEvent{
 			EventID:    evID,

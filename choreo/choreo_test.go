@@ -22,7 +22,10 @@ func TestRecorder_PublicCommandDeterminismAndScrubbing(t *testing.T) {
 	fixed := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 	buildTrace := func(extraMeta map[string]any, stepTS string) *choreo.Snapshot {
-		rec := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time { return fixed }))
+		rec, recErr := choreo.NewRecorder(choreo.WithRecorderClock(func() time.Time { return fixed }))
+		if recErr != nil {
+			t.Fatalf("NewRecorder: %v", recErr)
+		}
 		ctx := choreo.WithFlowKey(context.Background(), "happy-place")
 		meta := map[string]any{"sku": "SKU-1"}
 		for k, v := range extraMeta {
@@ -93,7 +96,10 @@ func TestCanonicalize_DeterministicAcrossConcurrentExecution(t *testing.T) {
 	t.Parallel()
 
 	runScenario := func(reverseOrder bool) []byte {
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+		if recErr != nil {
+			t.Fatalf("NewRecorder: %v", recErr)
+		}
 		var wg sync.WaitGroup
 
 		items := []string{"ItemB", "ItemA"}
@@ -339,7 +345,13 @@ func TestRecorder_MultiProcessRawDirRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(choreo.EnvRawDir, dir)
 
-	rec1 := choreo.NewRecorder()
+	rec1, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	ctx1 := choreo.WithFlowKey(context.Background(), "split")
 	if err := rec1.BoundedContext("ordering").RunInStep(ctx1, &choreo.Step{
 		StepID: "evt-root",
@@ -354,7 +366,13 @@ func TestRecorder_MultiProcessRawDirRoundTrip(t *testing.T) {
 		t.Fatalf("WriteSnapshotOrRaw rec1: %v", err)
 	}
 
-	rec2 := choreo.NewRecorder()
+	rec2, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	errRun := rec2.BoundedContext("payments").RunInStep(context.Background(), &choreo.Step{
 		ParentID: "evt-root",
 		FlowKey:  "split",
@@ -445,7 +463,13 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 func TestCanonicalize_KindPolicyDomainBoundaryAndDelivery(t *testing.T) {
 	t.Parallel()
 
-	rec := choreo.NewRecorder()
+	rec, recErr := choreo.NewRecorder()
+
+	if recErr != nil {
+
+		t.Fatalf("NewRecorder: %v", recErr)
+
+	}
 	bc := rec.BoundedContext("ordering")
 	err := bc.RunInStep(t.Context(), &choreo.Step{
 		FlowKey: "order",
@@ -555,7 +579,13 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 	t.Run("records rejected outcome and panic message before re-panicking", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("payments")
 		ctx := choreo.WithFlowKey(context.Background(), "charge-panic")
 
@@ -642,7 +672,13 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 	t.Run("records rejected outcome on panic(nil) before re-panicking", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("payments")
 
 		var recovered any
@@ -679,7 +715,13 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 	t.Run("records runtime.Goexit cleanly without panicking", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("payments")
 
 		done := make(chan struct{})
@@ -713,7 +755,13 @@ func TestRecorder_RunInStepPanicSettledAsRejected(t *testing.T) {
 	t.Run("propagates non-string panic value intact", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("payments")
 		sentinel := errors.New("boom sentinel")
 
@@ -790,7 +838,13 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 	t.Run("RunInStep rejects nil step without invoking callback", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("ordering")
 		called := false
 		err := bc.RunInStep(context.Background(), nil, func(_ context.Context) error {
@@ -808,7 +862,13 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 	t.Run("RecordStepCtx records error on nil step", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("ordering")
 		if id := bc.RecordStep(context.Background(), nil); id != "" {
 			t.Fatalf("RecordStep(nil) = %q, want empty", id)
@@ -821,7 +881,13 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 	t.Run("RecordStepCtx records error for OutcomeSucceeded with non-empty error", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		bc := rec.BoundedContext("ordering")
 		bc.RecordStep(context.Background(), &choreo.Step{
 			StepID:  "bad-succeeded",
@@ -840,7 +906,10 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 
 		t.Run("callback error", func(t *testing.T) {
 			t.Parallel()
-			rec := choreo.NewRecorder()
+			rec, recErr := choreo.NewRecorder()
+			if recErr != nil {
+				t.Fatalf("NewRecorder: %v", recErr)
+			}
 			bc := rec.BoundedContext("ordering")
 			wantErr := errors.New("rejected by domain")
 			err := bc.RunInStep(context.Background(), &choreo.Step{
@@ -862,7 +931,10 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 
 		t.Run("panic", func(t *testing.T) {
 			t.Parallel()
-			rec := choreo.NewRecorder()
+			rec, recErr := choreo.NewRecorder()
+			if recErr != nil {
+				t.Fatalf("NewRecorder: %v", recErr)
+			}
 			bc := rec.BoundedContext("ordering")
 			var recovered any
 			func() {
@@ -889,7 +961,10 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 
 		t.Run("runtime.Goexit", func(t *testing.T) {
 			t.Parallel()
-			rec := choreo.NewRecorder()
+			rec, recErr := choreo.NewRecorder()
+			if recErr != nil {
+				t.Fatalf("NewRecorder: %v", recErr)
+			}
 			bc := rec.BoundedContext("ordering")
 			done := make(chan struct{})
 			go func() {
@@ -919,7 +994,10 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 
 		t.Run("nested RunInStep", func(t *testing.T) {
 			t.Parallel()
-			rec := choreo.NewRecorder()
+			rec, recErr := choreo.NewRecorder()
+			if recErr != nil {
+				t.Fatalf("NewRecorder: %v", recErr)
+			}
 			bc := rec.BoundedContext("ordering")
 			err := bc.RunInStep(context.Background(), &choreo.Step{
 				StepID: "dup-id",
@@ -947,7 +1025,10 @@ func TestRecorder_StrictStepValidationAndOutcomeOverride(t *testing.T) {
 
 		t.Run("repeated RecordStep", func(t *testing.T) {
 			t.Parallel()
-			rec := choreo.NewRecorder()
+			rec, recErr := choreo.NewRecorder()
+			if recErr != nil {
+				t.Fatalf("NewRecorder: %v", recErr)
+			}
 			bc := rec.BoundedContext("ordering")
 			bc.RecordStep(context.Background(), &choreo.Step{
 				StepID: "dup-leaf",
@@ -989,7 +1070,13 @@ func TestRecorder_BindingsStrictnessAndTrimming(t *testing.T) {
 	t.Run("correlation trims keys, allows idempotent rebind, rejects conflict", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		rec.BindCorrelation("  cmd:1  ", "  step-1  ")
 		rec.BindCorrelation("cmd:1", "step-1")
 		got, ok := rec.LookupCorrelation(" cmd:1 ")
@@ -1012,7 +1099,13 @@ func TestRecorder_BindingsStrictnessAndTrimming(t *testing.T) {
 	t.Run("trace state trims keys, allows idempotent rebind, rejects conflict", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		st1 := choreo.TraceState{TraceID: "t1", CurrentStepID: "s1", FlowKey: "f1"}
 		st2 := choreo.TraceState{TraceID: "t1", CurrentStepID: "s2", FlowKey: "f1"}
 		rec.BindTraceState("  evt:1  ", st1)
@@ -1037,7 +1130,13 @@ func TestRecorder_BindingsStrictnessAndTrimming(t *testing.T) {
 	t.Run("empty bindings record errors joined by Compile", func(t *testing.T) {
 		t.Parallel()
 
-		rec := choreo.NewRecorder()
+		rec, recErr := choreo.NewRecorder()
+
+		if recErr != nil {
+
+			t.Fatalf("NewRecorder: %v", recErr)
+
+		}
 		rec.BindCorrelation("   ", "step-1")
 		rec.BindCorrelation("cmd:1", "   ")
 		rec.BindTraceState("   ", choreo.TraceState{TraceID: "t1"})

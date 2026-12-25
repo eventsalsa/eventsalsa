@@ -76,24 +76,32 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 	if err != nil {
 		return nil, fmt.Errorf("new ordering snapshot store: %w", err)
 	}
+	inlineProj, err := trace.WrapInlineProjection(
+		rec,
+		"ordering",
+		"ordering.order_summaries",
+		&orderingprojections.OrderSummaryProjection{},
+		trace.WithProjectionName("order_summaries"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("wrap inline projection: %w", err)
+	}
 	orderAdapter, err := orderingpersistence.NewOrderAdapter(
 		pool,
 		orderingStore,
 		orderingSnaps,
-		trace.WrapInlineProjection(
-			rec,
-			"ordering",
-			"ordering.order_summaries",
-			&orderingprojections.OrderSummaryProjection{},
-			trace.WithProjectionName("order_summaries"),
-		),
+		inlineProj,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new order adapter: %w", err)
 	}
+	orderingTraceMW, err := trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(apphttp.ActorFromContext))
+	if err != nil {
+		return nil, fmt.Errorf("ordering trace middleware: %w", err)
+	}
 	orderingCmds, err := bootstrap.NewOrderingCommandBus(
 		orderAdapter,
-		trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(apphttp.ActorFromContext)),
+		orderingTraceMW,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new ordering command bus: %w", err)
@@ -109,7 +117,11 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 	if err != nil {
 		return nil, fmt.Errorf("new payment adapter: %w", err)
 	}
-	paymentsCmds, err := bootstrap.NewPaymentsCommandBus(paymentAdapter, trace.CommandMiddleware(rec, "payments"))
+	paymentsTraceMW, err := trace.CommandMiddleware(rec, "payments")
+	if err != nil {
+		return nil, fmt.Errorf("payments trace middleware: %w", err)
+	}
+	paymentsCmds, err := bootstrap.NewPaymentsCommandBus(paymentAdapter, paymentsTraceMW)
 	if err != nil {
 		return nil, fmt.Errorf("new payments command bus: %w", err)
 	}
@@ -200,10 +212,14 @@ func newOrderingRelayDaemon(
 	if err != nil {
 		return nil, fmt.Errorf("ordering event relay: %w", err)
 	}
+	wrappedRelay, err := trace.WrapReactor(rec, "ordering", relay, trace.WithReactorAsRelay())
+	if err != nil {
+		return nil, fmt.Errorf("wrap ordering relay: %w", err)
+	}
 	return bootstrap.NewOrderingConsumerDaemon(
 		pool,
 		rawStore,
-		trace.WrapReactor(rec, "ordering", relay, trace.WithReactorAsRelay()),
+		wrappedRelay,
 		orderingreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
 	)
 }
@@ -219,10 +235,14 @@ func newPaymentsRelayDaemon(
 	if err != nil {
 		return nil, fmt.Errorf("payments event relay: %w", err)
 	}
+	wrappedRelay, err := trace.WrapReactor(rec, "payments", relay, trace.WithReactorAsRelay())
+	if err != nil {
+		return nil, fmt.Errorf("wrap payments relay: %w", err)
+	}
 	return bootstrap.NewPaymentsConsumerDaemon(
 		pool,
 		rawStore,
-		trace.WrapReactor(rec, "payments", relay, trace.WithReactorAsRelay()),
+		wrappedRelay,
 		paymentsreactors.NewPoisonHandler(pub, bootstrap.TopicPoison),
 	)
 }
