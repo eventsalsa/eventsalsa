@@ -234,3 +234,49 @@ func TestCRC32CIntegrityVerification(t *testing.T) {
 		}
 	})
 }
+
+type emptyCiphertextClient struct {
+	ciphertext []byte
+}
+
+func (c emptyCiphertextClient) Encrypt(_ context.Context, req *kmspb.EncryptRequest, _ ...gax.CallOption) (*kmspb.EncryptResponse, error) {
+	return &kmspb.EncryptResponse{
+		Name:                    req.GetName(),
+		Ciphertext:              c.ciphertext,
+		CiphertextCrc32C:        wrapperspb.Int64(crcSum(c.ciphertext)),
+		VerifiedPlaintextCrc32C: true,
+		VerifiedAdditionalAuthenticatedDataCrc32C: len(req.GetAdditionalAuthenticatedData()) > 0,
+	}, nil
+}
+
+func (c emptyCiphertextClient) Decrypt(context.Context, *kmspb.DecryptRequest, ...gax.CallOption) (*kmspb.DecryptResponse, error) {
+	return nil, errors.New("unexpected Decrypt call")
+}
+
+func TestWrapRejectsEmptyCiphertext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	keyName := "projects/p/locations/l/keyRings/r/cryptoKeys/k1"
+	dek := []byte("0123456789abcdef0123456789abcdef")
+	aad := []byte("scope-aad")
+
+	for _, tc := range []struct {
+		name       string
+		ciphertext []byte
+	}{
+		{name: "nil ciphertext", ciphertext: nil},
+		{name: "empty slice ciphertext", ciphertext: []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, err := gcpkms.NewWrapper(emptyCiphertextClient{ciphertext: tc.ciphertext}, keyName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Wrap(ctx, dek, aad); !errors.Is(err, encryption.ErrEncryption) {
+				t.Fatalf("err = %v, want ErrEncryption", err)
+			}
+		})
+	}
+}

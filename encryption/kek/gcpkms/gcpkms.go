@@ -74,8 +74,8 @@ func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gcpkms wrap with %q: %w: %w", w.keyName, err, encryption.ErrEncryption)
 	}
-	if resp == nil {
-		return nil, fmt.Errorf("gcpkms wrap with %q: nil response: %w", w.keyName, encryption.ErrEncryption)
+	if resp == nil || len(resp.GetCiphertext()) == 0 {
+		return nil, fmt.Errorf("gcpkms wrap with %q: empty ciphertext response: %w", w.keyName, encryption.ErrEncryption)
 	}
 	if !resp.GetVerifiedPlaintextCrc32C() {
 		return nil, fmt.Errorf("gcpkms wrap with %q: plaintext CRC32C not verified by server: %w", w.keyName, encryption.ErrEncryption)
