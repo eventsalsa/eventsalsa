@@ -29,9 +29,10 @@ type UntypedFunc func(ctx context.Context, query any) (any, error)
 // Middleware wraps query execution with read-side concerns (timeouts, metrics, read-tx, tracing).
 type Middleware func(next UntypedFunc) UntypedFunc
 
-// Chain composes non-nil query middlewares in outermost-first execution order.
-func Chain(mws ...Middleware) Middleware {
-	return cqrsutil.Chain(mws...)
+// Chain composes query middlewares in outermost-first execution order, returning
+// cqrs.ErrNilMiddleware if any entry is nil.
+func Chain(mws ...Middleware) (Middleware, error) {
+	return cqrsutil.Chain(cqrs.ErrNilMiddleware, mws...)
 }
 
 // Wrap decorates typed handler h with non-generic middlewares while preserving its
@@ -40,7 +41,10 @@ func Wrap[Q any, R any](h Handler[Q, R], mws ...Middleware) (Handler[Q, R], erro
 	if cqrsutil.IsNilValue(h) {
 		return nil, cqrs.ErrNilHandler
 	}
-	chain := Chain(mws...)
+	chain, err := Chain(mws...)
+	if err != nil {
+		return nil, err
+	}
 	wrapped := chain(func(ctx context.Context, raw any) (any, error) {
 		q, ok := raw.(Q)
 		if !ok {
@@ -63,13 +67,20 @@ type busConfig struct {
 }
 
 // BusOption configures a Bus.
-type BusOption func(*busConfig)
+type BusOption func(*busConfig) error
 
 // WithMiddleware attaches middlewares applied to every query executed via Bus,
-// executing outermost-first around per-query middlewares.
+// executing outermost-first around per-query middlewares. Any nil entry returns
+// cqrs.ErrNilMiddleware.
 func WithMiddleware(mws ...Middleware) BusOption {
-	return func(c *busConfig) {
+	return func(c *busConfig) error {
+		for i, mw := range mws {
+			if mw == nil {
+				return fmt.Errorf("%w: index %d", cqrs.ErrNilMiddleware, i)
+			}
+		}
 		c.middlewares = append(c.middlewares, mws...)
+		return nil
 	}
 }
 
@@ -88,14 +99,21 @@ type Bus struct {
 // NewBus constructs a Bus configured with opts.
 func NewBus(opts ...BusOption) (*Bus, error) {
 	var cfg busConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("%w: index %d", cqrs.ErrNilOption, i)
 		}
+		if err := opt(&cfg); err != nil {
+			return nil, err
+		}
+	}
+	chain, err := Chain(cfg.middlewares...)
+	if err != nil {
+		return nil, err
 	}
 	return &Bus{
 		handlers: make(map[reflect.Type]queryEntry),
-		chain:    Chain(cfg.middlewares...),
+		chain:    chain,
 	}, nil
 }
 
@@ -114,7 +132,10 @@ func Register[Q any, R any](bus *Bus, h Handler[Q, R], mws ...Middleware) error 
 		return err
 	}
 
-	routeChain := Chain(mws...)
+	routeChain, err := Chain(mws...)
+	if err != nil {
+		return err
+	}
 	fn := bus.chain(routeChain(func(ctx context.Context, raw any) (any, error) {
 		q, ok := raw.(Q)
 		if !ok {

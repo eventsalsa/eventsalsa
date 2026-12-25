@@ -157,9 +157,9 @@ Middlewares wrap command execution to add cross-cutting behavior such as databas
 - Globally across a bus via `command.WithMiddleware(mw1, mw2)`
 - Per command route via `command.Register(bus, handler, routeMW...)`
 - Around a standalone handler via `command.Wrap(handler, mw...)`
-- Combined into a reusable middleware via `command.Chain(mw1, mw2)`
+- Combined into a reusable middleware via `command.Chain(mw1, mw2)` (returning `(command.Middleware, error)`)
 
-Middlewares execute **outermost-first** in the order listed (`nil` entries are skipped): the first middleware listed runs first before the handler and inspects returned errors last.
+Middlewares execute **outermost-first** in the order listed (`nil` entries fail with `cqrs.ErrNilMiddleware`): the first middleware listed runs first before the handler and inspects returned errors last.
 
 Custom middlewares implement `command.Middleware` (`func(next command.UntypedFunc) command.UntypedFunc`). For example, here is a middleware wrapping every command inside a SQL transaction:
 
@@ -253,8 +253,6 @@ Configure post-lookup failure behavior via `command.NewBus` options:
 | --- | --- | --- |
 | *(default)* Passthrough | Runs `WithErrorClassifier`, invokes `WithOnRejected` when `IsRejected`, and returns the classified error | HTTP controllers mapping `command.IsRejected(err)`, Watermill DLQ filters, and tests |
 | `command.WithStrictOpaqueDispatch(onError)` | Runs `WithErrorClassifier`, forwards every post-lookup failure to `onError`, and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
-
-*(Note: `command.WithPassthroughErrors()` remains exported as a deprecated alias for backward compatibility since passthrough is now the default.)*
 
 :::tip
 **Why passthrough is the default**
@@ -449,7 +447,7 @@ Keeping each read handler thin, focused, and easy to rewrite or discard lets you
 
 ### Query bus middlewares
 
-Query middlewares wrap query execution to enforce read timeouts, collect metrics, or manage read-only database transactions. Attach them globally via `query.WithMiddleware(...)`, per query type in `query.Register(qBus, handler, routeMW...)`, around a standalone handler via `query.Wrap(handler, mw...)`, or combined via `query.Chain(mw1, mw2)`. Middlewares execute **outermost-first** (`nil` entries are skipped).
+Query middlewares wrap query execution to enforce read timeouts, collect metrics, or manage read-only database transactions. Attach them globally via `query.WithMiddleware(...)`, per query type in `query.Register(qBus, handler, routeMW...)`, around a standalone handler via `query.Wrap(handler, mw...)`, or combined via `query.Chain(mw1, mw2)` (returning `(query.Middleware, error)`). Middlewares execute **outermost-first** (`nil` entries fail with `cqrs.ErrNilMiddleware`).
 
 Custom query middlewares implement `query.Middleware` (`func(next query.UntypedFunc) query.UntypedFunc`). For example, here is a middleware applying a default timeout when a caller context has no deadline:
 

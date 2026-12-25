@@ -9,21 +9,23 @@ import (
 	"strings"
 )
 
-// Chain composes non-nil middlewares in outermost-first execution order.
-func Chain[M ~func(F) F, F any](mws ...M) M {
-	filtered := make([]M, 0, len(mws))
-	for _, mw := range mws {
-		if mw != nil {
-			filtered = append(filtered, mw)
+// Chain composes middlewares in outermost-first execution order, returning nilErr
+// if any entry is nil.
+func Chain[M ~func(F) F, F any](nilErr error, mws ...M) (M, error) {
+	for i, mw := range mws {
+		if mw == nil {
+			return nil, fmt.Errorf("%w: index %d", nilErr, i)
 		}
 	}
+	copied := make([]M, len(mws))
+	copy(copied, mws)
 	return func(next F) F {
 		wrapped := next
-		for i := len(filtered) - 1; i >= 0; i-- {
-			wrapped = filtered[i](wrapped)
+		for i := len(copied) - 1; i >= 0; i-- {
+			wrapped = copied[i](wrapped)
 		}
 		return wrapped
-	}
+	}, nil
 }
 
 // ConcreteMessageType validates that T is not an interface type, returning invalidErr otherwise.
@@ -103,11 +105,8 @@ type commandScope struct {
 }
 
 // EnterCommandScope marks ctx as executing inside a command boundary while recording whether
-// ctx was already inside an enclosing command scope.
+// ctx was already inside an enclosing command scope. Callers must pass a non-nil ctx.
 func EnterCommandScope(ctx context.Context) context.Context {
-	if ctx == nil {
-		return nil
-	}
 	return context.WithValue(ctx, commandScopeKey{}, commandScope{
 		nested: InCommandScope(ctx),
 	})

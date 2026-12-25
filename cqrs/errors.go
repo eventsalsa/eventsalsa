@@ -21,6 +21,9 @@ var (
 	// ErrNilOption indicates a nil option function was supplied.
 	ErrNilOption = errors.New("cqrs: option cannot be nil")
 
+	// ErrNilMiddleware indicates a nil middleware function was supplied.
+	ErrNilMiddleware = errors.New("cqrs: middleware cannot be nil")
+
 	// ErrNilIDGenerator indicates a nil ID generator function was supplied.
 	ErrNilIDGenerator = errors.New("cqrs: ID generator cannot be nil")
 

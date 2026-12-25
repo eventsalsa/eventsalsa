@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,44 +29,59 @@ type TxBeginner interface {
 type txConfig struct {
 	txOptions       pgx.TxOptions
 	rollbackTimeout time.Duration
+	readOnly        bool
 }
 
 // TxOption configures PostgreSQL transaction acquisition and rollback behavior.
-type TxOption func(*txConfig)
+type TxOption func(*txConfig) error
 
 // WithTxOptions sets the pgx.TxOptions used when opening a transaction.
-// Note that InReadTx always enforces the pgx.ReadOnly access mode.
+// A non-empty AccessMode conflicting with InTx (pgx.ReadWrite) or InReadTx (pgx.ReadOnly)
+// returns ErrConflictingAccessMode.
 //
 //nolint:gocritic // hugeParam: matches pgx.TxOptions value API
 func WithTxOptions(opts pgx.TxOptions) TxOption {
-	return func(c *txConfig) {
+	return func(c *txConfig) error {
+		if c.readOnly && opts.AccessMode != "" && opts.AccessMode != pgx.ReadOnly {
+			return fmt.Errorf("%w: got %q, want %q for InReadTx", ErrConflictingAccessMode, opts.AccessMode, pgx.ReadOnly)
+		}
+		if !c.readOnly && opts.AccessMode != "" && opts.AccessMode != pgx.ReadWrite {
+			return fmt.Errorf("%w: got %q, want %q for InTx", ErrConflictingAccessMode, opts.AccessMode, pgx.ReadWrite)
+		}
 		c.txOptions = opts
+		return nil
 	}
 }
 
 // WithRollbackTimeout sets the deadline used when rolling back failed or panicked
-// transactions over a detached context. Non-positive values are ignored.
+// transactions over a detached context. Non-positive values return ErrInvalidRollbackTimeout.
 func WithRollbackTimeout(d time.Duration) TxOption {
-	return func(c *txConfig) {
-		if d > 0 {
-			c.rollbackTimeout = d
+	return func(c *txConfig) error {
+		if d <= 0 {
+			return fmt.Errorf("%w: %v", ErrInvalidRollbackTimeout, d)
 		}
+		c.rollbackTimeout = d
+		return nil
 	}
 }
 
-func buildTxConfig(readOnly bool, opts []TxOption) txConfig {
+func buildTxConfig(readOnly bool, opts []TxOption) (txConfig, error) {
 	cfg := txConfig{
 		rollbackTimeout: defaultRollbackTimeout,
+		readOnly:        readOnly,
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for i, opt := range opts {
+		if opt == nil {
+			return txConfig{}, fmt.Errorf("%w: index %d", ErrNilTxOption, i)
+		}
+		if err := opt(&cfg); err != nil {
+			return txConfig{}, err
 		}
 	}
 	if readOnly {
 		cfg.txOptions.AccessMode = pgx.ReadOnly
 	}
-	return cfg
+	return cfg, nil
 }
 
 // InTx starts and manages a new read-write transaction on db for the duration of fn.
@@ -104,7 +120,10 @@ func runScopedTx(
 	if isNilValue(db) {
 		return ErrNilDB
 	}
-	cfg := buildTxConfig(readOnly, opts)
+	cfg, err := buildTxConfig(readOnly, opts)
+	if err != nil {
+		return err
+	}
 	return beginAndRunTx(ctx, db, cfg.txOptions, cfg.rollbackTimeout, fn)
 }
 

@@ -61,6 +61,15 @@ var (
 
 	// ErrBestEffortSnapshotRequiresSink indicates BestEffortSnapshotSave was enabled without Logger or OnSnapshotSaveError.
 	ErrBestEffortSnapshotRequiresSink = errors.New("postgres: best-effort snapshot save requires Logger or OnSnapshotSaveError")
+
+	// ErrNilTxOption indicates a nil TxOption was supplied.
+	ErrNilTxOption = errors.New("postgres: tx option cannot be nil")
+
+	// ErrInvalidRollbackTimeout indicates WithRollbackTimeout received a non-positive duration.
+	ErrInvalidRollbackTimeout = errors.New("postgres: rollback timeout must be positive")
+
+	// ErrConflictingAccessMode indicates WithTxOptions specified an AccessMode incompatible with InTx or InReadTx.
+	ErrConflictingAccessMode = errors.New("postgres: tx access mode conflicts with transaction helper")
 )
 
 type concurrencyConflictError struct {
