@@ -43,7 +43,9 @@ func policyKey(bc, policyName, eventID string) string {
 
 // ForEvent rehydrates choreo.TraceState onto ctx from a settled store.PersistedEvent and any
 // matching trace correlation saved in rec, enabling async projections, batch handlers, and
-// reactors to preserve causal parents and scenario flow keys.
+// reactors to preserve causal parents and scenario flow keys. TraceID comes from pe.TraceID
+// (or an existing context TraceID when pe.TraceID is absent) and is never recovered from the
+// recorder cache.
 //
 //nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
 func ForEvent(ctx context.Context, rec *choreo.Recorder, pe store.PersistedEvent) context.Context {
@@ -55,29 +57,18 @@ func ForEvent(ctx context.Context, rec *choreo.Recorder, pe store.PersistedEvent
 	}
 
 	evID := pe.EventID.String()
+	wireTraceID := persistedEventTraceID(pe)
+	existing, hasExisting := choreo.TraceStateFromContext(ctx)
+	traceID, flowKey := resolveEventBaseState(existing, wireTraceID)
+
 	if saved, ok := rec.LookupTraceState(evtKey(evID)); ok {
-		if saved.TraceID == "" && pe.TraceID.Valid {
-			saved.TraceID = pe.TraceID.String
-		}
-		if saved.CurrentStepID == "" {
-			saved.CurrentStepID = evID
-		}
-		return choreo.WithTraceState(ctx, saved)
+		return choreo.WithTraceState(ctx, resolveCachedEventTraceState(traceID, evID, flowKey, saved))
 	}
 
-	existing, hasExisting := choreo.TraceStateFromContext(ctx)
-	traceID := existing.TraceID
-	if pe.TraceID.Valid && strings.TrimSpace(pe.TraceID.String) != "" {
-		traceID = pe.TraceID.String
-	}
-	flowKey := existing.FlowKey
 	if !hasExisting && pe.CausationID.Valid {
 		if parentState, ok := rec.LookupTraceState(cmdKey(pe.CausationID.String)); ok {
 			if flowKey == "" {
 				flowKey = parentState.FlowKey
-			}
-			if traceID == "" {
-				traceID = parentState.TraceID
 			}
 		}
 	}
@@ -87,6 +78,37 @@ func ForEvent(ctx context.Context, rec *choreo.Recorder, pe store.PersistedEvent
 		CurrentStepID: evID,
 		FlowKey:       flowKey,
 	})
+}
+
+//nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
+func persistedEventTraceID(pe store.PersistedEvent) string {
+	if !pe.TraceID.Valid {
+		return ""
+	}
+	return strings.TrimSpace(pe.TraceID.String)
+}
+
+func resolveEventBaseState(existing choreo.TraceState, wireTraceID string) (traceID, flowKey string) {
+	traceID = wireTraceID
+	if traceID == "" {
+		traceID = existing.TraceID
+	}
+	flowKey = existing.FlowKey
+	if wireTraceID != "" && existing.TraceID != "" && wireTraceID != existing.TraceID {
+		flowKey = ""
+	}
+	return traceID, flowKey
+}
+
+func resolveCachedEventTraceState(traceID, evID, flowKey string, saved choreo.TraceState) choreo.TraceState {
+	if saved.FlowKey != "" {
+		flowKey = saved.FlowKey
+	}
+	return choreo.TraceState{
+		TraceID:       traceID,
+		CurrentStepID: evID,
+		FlowKey:       flowKey,
+	}
 }
 
 func resolveContextForCommand(ctx context.Context, rec *choreo.Recorder) context.Context {

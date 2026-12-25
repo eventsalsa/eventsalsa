@@ -186,17 +186,14 @@ func traceBufferFromTx(tx pgx.Tx) *txTraceBuffer {
 //nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
 func forEventWithTx(ctx context.Context, tx pgx.Tx, rec *choreo.Recorder, pe store.PersistedEvent) context.Context {
 	if buf := traceBufferFromTx(tx); buf != nil && pe.EventID != uuid.Nil() {
-		if saved, ok := buf.lookupTraceState(evtKey(pe.EventID.String())); ok {
+		evID := pe.EventID.String()
+		if saved, ok := buf.lookupTraceState(evtKey(evID)); ok {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			if saved.TraceID == "" && pe.TraceID.Valid {
-				saved.TraceID = pe.TraceID.String
-			}
-			if saved.CurrentStepID == "" {
-				saved.CurrentStepID = pe.EventID.String()
-			}
-			return choreo.WithTraceState(ctx, saved)
+			existing, _ := choreo.TraceStateFromContext(ctx)
+			traceID, flowKey := resolveEventBaseState(existing, persistedEventTraceID(pe))
+			return choreo.WithTraceState(ctx, resolveCachedEventTraceState(traceID, evID, flowKey, saved))
 		}
 	}
 	return ForEvent(ctx, rec, pe)
