@@ -205,6 +205,6 @@ In one glance you see:
 
 - **Spec-Driven Development:** [AI Kit](../components/kit/) and [Choreography](../components/choreo/)
 - **CQRS:** [Core](../components/cqrs/) and [Persistence](../components/cqrs/persistence/) (Event-Sourced and State-Based)
-- **Event Sourcing:** start with [Understanding event sourcing](../event-sourcing/understanding-event-sourcing/) for a plain-English, example-driven guide, then explore [Store](../components/store/), [Snapshot](../components/snapshot/), and [Consumer](../components/consumer/)
+- **Event Sourcing:** start with [Understanding event sourcing](../event-sourcing/understanding-event-sourcing/) for a direct guide contrasting state-based CRUD with event sourcing, then explore [Store](../components/store/), [Snapshot](../components/snapshot/), and [Consumer](../components/consumer/)
 - **Security:** [Encryption](../components/encryption/) for envelope encryption, crypto-shredding, and blind indexing
 - **Testing:** [Spectest](../components/spectest/) for zero-dependency in-memory `Given / When / Then` domain tests

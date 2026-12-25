@@ -1,204 +1,167 @@
 ---
 title: Understanding event sourcing
-description: A plain-English, example-driven guide to event sourcing—follow one order from placement to refund and learn how every piece fits together.
+description: Compare state-based CRUD with event sourcing through a single order lifecycle—covering replay, optimistic concurrency, projections, reactions, snapshots, schema evolution, and crypto-shredding.
 ---
 
-Imagine tracking a bank account on a whiteboard. Every time money comes in or goes out, you erase the old balance and write the new one. You always know what is in the account right now, but the moment you wipe the board, the story of how you got there is gone.
+## What state-based CRUD leaves out
 
-A bank statement works differently. Nothing gets erased—every deposit, purchase, fee, and refund is added as a new line in order, and your current balance is simply the result of adding them up.
+In a standard relational application, each entity maps to a row in a table. Every state change runs an `UPDATE` that overwrites the previous column values with the latest state.
 
-**Event sourcing** brings that bank-statement idea to your software. Instead of overwriting a database row every time something changes, you save each meaningful thing that happened, in order, as an event.
+After customer `cust_42` places an order, edits the cart, hits a declined card, pays, and receives a refund, the `orders` table holds one row:
 
-## One order, two ways to remember it
+| id | customer | status | total | updated_at |
+| --- | --- | --- | --- | --- |
+| `ord_123` | `cust_42` | `refunded` | `€129.00` | `2026-10-14 14:22` |
 
-Suppose customer `cust_42` buys a coffee grinder from your online store. A few days later, the order ends up refunded.
+The structural flaw is simple: **time is not modeled as a dimension**. Each `UPDATE` collapses the entity's lifecycle into a single snapshot, discarding *what* changed, *in what order*, and *why*.
 
-In a typical CRUD database, your `orders` table keeps a single row and overwrites it along the way:
+That row can no longer answer basic operational questions:
 
-| id | customer | status | total |
-| --- | --- | --- | --- |
-| `ord_123` | `cust_42` | `refunded` | `€129.00` |
+- Why was the order refunded?
+- Were items added and removed before checkout?
+- Did an earlier payment attempt fail?
+- What state did the order hold yesterday?
 
-That row answers *"what is the status right now?"*—and nothing else. The first time a teammate or support agent opens the ticket, they hit dead ends:
+Teams often bolt on audit tables or application logs to patch this gap, but secondary records written outside the primary state transition tend to drift out of sync—missing writes on partial failures, recording different values than what committed, or omitting business intent altogether.
 
-- Why was it refunded?
-- Did the customer originally order anything else and remove it before paying?
-- Did their card fail first?
-- Was a discount applied?
+**Event sourcing** solves this by storing each state transition as an ordered, immutable event belonging to a stream—here, the stream for `ord_123`. Nothing is overwritten; each event carries a sequential stream version (`v1` through `v8`):
 
-Every answer was erased the moment the row was updated.
-
-Now look at the exact same order, `ord_123`, stored as an ordered timeline of what actually happened:
-
-| # | Event | Details |
+| Version | Event | Details |
 | --- | --- | --- |
-| 1 | `OrderPlaced` | customer `cust_42`, currency EUR |
-| 2 | `ItemAdded` | coffee grinder, 1 × €129 |
-| 3 | `ItemAdded` | espresso cups, 2 × €34 |
-| 4 | `ItemRemoved` | espresso cups |
-| 5 | `OrderConfirmed` | total €129 |
-| 6 | `PaymentDeclined` | insufficient funds |
-| 7 | `PaymentCaptured` | €129 |
-| 8 | `OrderRefunded` | €129, damaged in transit |
+| `v1` | `OrderPlaced` | customer `cust_42`, currency `EUR` |
+| `v2` | `ItemAdded` | coffee grinder, `1 × €129.00` |
+| `v3` | `ItemAdded` | espresso cups, `2 × €34.00` |
+| `v4` | `ItemRemoved` | espresso cups |
+| `v5` | `OrderConfirmed` | total `€129.00` |
+| `v6` | `PaymentDeclined` | insufficient funds |
+| `v7` | `PaymentCaptured` | `€129.00` |
+| `v8` | `OrderRefunded` | `€129.00`, damaged in transit |
 
-Nothing was overwritten. Each event is a short, past-tense record of something that already happened, and every question support asked now has a direct answer right in the order's history.
+Every transition in the order's lifecycle stays intact as the source of truth.
 
-This ordered history for a single object—here, everything belonging to `ord_123`—is called a **stream**. The number beside each event (`1` through `8`) is its version inside that stream.
+<div class="diagram-light">
 
-## How do we know the order's current state?
+![State-based CRUD overwriting time compared to event sourcing preserving every transition](../../../../assets/diagrams/es-state-vs-time.jpg)
 
-If the database stores a list of events instead of a single row, how does the app know what `ord_123` looks like right now?
+</div>
 
-It walks through the events in order and updates a tiny in-memory summary at each step—just like tallying a bank statement from top to bottom. Replaying events `1 → 7` for `ord_123` gives:
+<div class="diagram-dark">
 
-```text
-1. OrderPlaced       → status: draft,     items: [],                           total: €0
-2. ItemAdded         → status: draft,     items: [coffee grinder],             total: €129
-3. ItemAdded         → status: draft,     items: [coffee grinder, cups ×2],    total: €197
-4. ItemRemoved       → status: draft,     items: [coffee grinder],             total: €129
-5. OrderConfirmed    → status: confirmed, items: [coffee grinder],             total: €129
-6. PaymentDeclined   → status: confirmed, items: [coffee grinder],             total: €129
-7. PaymentCaptured   → status: paid,      items: [coffee grinder],             total: €129
-```
+![State-based CRUD overwriting time compared to event sourcing preserving every transition](../../../../assets/diagrams/es-state-vs-time-dark.jpg)
 
-At event 7, `ord_123` is **paid**, contains **one coffee grinder**, and totals **€129**.
+</div>
 
-Now suppose a support agent clicks **Refund `ord_123`** because the box arrived damaged. The app handles that request in three steps:
+## How writes work: replay, decide, append
 
-1. Replay events `1 → 7` to see the current state (`status: paid`, not yet refunded).
-2. Check the business rule: *"Can this order be refunded?"* Yes—it is paid and has not been refunded yet.
-3. Save a new event, **#8 `OrderRefunded`** (€129, damaged in transit), to the end of the stream.
+Suppose `ord_123` currently sits at `v7` (`paid`) and a `RefundOrder` command arrives. Handling the command follows three steps:
 
-If someone accidentally clicks **Refund `ord_123`** a second time, the exact same steps run again—except now replaying events `1 → 8` produces `status: refunded`. The rule says no, the request is rejected, and no duplicate refund is saved.
+1. **Load and replay:** Read `v1` through `v7` in order and apply each event to derive the current state in memory (`paid`, coffee grinder, `€129.00`, version `7`).
+2. **Decide:** Evaluate business rules against that derived state. Because the order is paid and has not yet been refunded, emit `OrderRefunded`. If a duplicate `RefundOrder` arrives later, replaying `v1` through `v8` yields `refunded` and rejects the command cleanly.
+3. **Append with expected version (optimistic concurrency):** Write `OrderRefunded` as `v8` only if `ord_123` is still at version `7`. When two concurrent requests—for example, `RefundOrder` and `ShipOrder`, or a double-clicked refund—both read `v7` and race to append `v8`, the first commits and the second is rejected with a concurrency conflict instead of silently overwriting the earlier decision.
 
-That entire write loop fits on two lines:
+<div class="diagram-light">
 
-```text
-Replay events (1 → n)  →  current state
-Command + current state → check rules → append new event(s) (or reject)
-```
+![Event-sourced write flow showing load and replay, rule decision, optimistic concurrency check, and append or conflict](../../../../assets/diagrams/es-command-and-replay.jpg)
 
-Notice how clean that is to test: given a short list of past events and a command, your business rules return either the new events or an error—no database needed.
+</div>
 
-## What if two requests hit the same order at the same time?
+<div class="diagram-dark">
 
-Picture `ord_123` sitting at **version 7** (`status: paid`). Two people act at the exact same moment—one clicks **Refund**, the other clicks **Ship** (or two browser tabs click **Refund** twice):
+![Event-sourced write flow showing load and replay, rule decision, optimistic concurrency check, and append or conflict](../../../../assets/diagrams/es-command-and-replay-dark.jpg)
 
-- Both requests read events `1 → 7` and see a paid order at version 7.
-- Both decide their action is valid.
-- Both try to save their new event as **version 8**.
+</div>
 
-When saving, the event store checks one simple question: *"Is `ord_123` still at version 7?"*
+Because replay and decision logic are pure functions from events and a command to new events or a rejection, domain rules are fast and deterministic to test in memory without a database.
 
-- The **first** request arrives, sees version 7, and saves version 8 (`OrderRefunded`).
-- A millisecond later, the **second** request arrives expecting version 7, sees version 8 instead, and is rejected cleanly.
+## Reading data: projections and read models
 
-Instead of silently overwriting the first decision, the second request can reload the fresh state (`status: refunded`) and respond accurately. This check is called **optimistic concurrency**: you assume collisions are rare, proceed without locking the whole database, and let the version number catch the rare tie.
+Event streams are optimized for loading one entity's history and appending safely—not for list screens, filters, sorting, or search across thousands of orders.
 
-## How do I list all orders or search by customer?
-
-You do **not** replay every order stream in the database just to render an orders page. That would be far too slow.
-
-Instead, a **projection** listens to events as they are written and keeps a normal, query-friendly table up to date—for example, an `order_summaries` table with one row per order:
+To serve queries, **projections** consume events and maintain query-friendly **read models**. For example, an `order_summaries` table keeps one indexed row per order:
 
 | order_id | customer | status | total |
 | --- | --- | --- | --- |
 | `ord_123` | `cust_42` | `refunded` | `€129.00` |
 
-Your UI queries that table the same way it would in any web app—fast indexes, filters, sorting, and pagination. The difference is that `order_summaries` is a **read model**, not the source of truth: the event stream is.
+Read models are derived views, not the source of truth. Preserving time yields two direct benefits:
 
-### The payoff six months later
+- **Multiple independent views:** The same stream can feed a customer-facing order list, a refund report, and an operational dashboard without coupling their schemas.
+- **Retroactive views:** If you later need to measure how often shoppers remove items before checkout, the `ItemRemoved` events are already recorded. You write a new projection, replay from `v1`, and populate the analytics view after the fact.
 
-Imagine Product walks over half a year after launch and asks: *"How often do shoppers remove items from their cart before checking out?"*
+Projections run in one of two modes:
 
-With CRUD, that data vanished the moment `espresso cups` was deleted from the row. With event sourcing, `ItemRemoved` (event 4 on `ord_123`) is still sitting in the log. You write a brand-new projection, replay past events through it, and answer the question retroactively—without having predicted it on day one.
+- **Inline projections** update inside the same database transaction as the event append. They provide immediate read-after-write consistency and suit lightweight lookup tables.
+- **Asynchronous projections** run in background consumers that track durable checkpoints. They keep write latency decoupled from read-model work and isolate projection failures from the write path, with brief eventual-consistency lag.
 
-Because read models are independent, the exact same stream of events can feed as many views as you need:
+<div class="diagram-light">
 
-- a customer-facing order list
-- a finance refund report
-- a cart-drop analytics dashboard
+![Event stream feeding inline projections, asynchronous projections, retroactive replay views, and downstream reactions](../../../../assets/diagrams/es-projections-and-reactions.jpg)
 
-### Inline vs. async projections
+</div>
 
-You generally update a read model in one of two ways:
+<div class="diagram-dark">
 
-- **Inline:** updated inside the same database transaction as the new event. The moment a write succeeds, the table already reflects it. Great for a small lookup table that a user reads immediately after saving.
-- **Async:** updated in the background by a separate worker catching up on new events. It stays out of the way of writes and scales cleanly across many read models, at the cost of a brief delay (usually milliseconds) before the view catches up.
+![Event stream feeding inline projections, asynchronous projections, retroactive replay views, and downstream reactions](../../../../assets/diagrams/es-projections-and-reactions-dark.jpg)
 
-## What about things that happen *because* of an event?
+</div>
 
-Events do more than build tables—they also connect steps of a workflow.
+## Driving workflows with reactions and policies
 
-Look back at `ord_123`:
+Committed events also coordinate multi-step workflows without packing unrelated network calls and side effects into a single transaction:
 
-- When **`OrderConfirmed`** happens, the billing service charges the customer's card.
-- When **`PaymentCaptured`** happens, fulfillment schedules shipping and emails a receipt.
-- When **`OrderRefunded`** happens, finance updates its ledger and notifies the customer.
+- `OrderConfirmed` → request payment capture
+- `PaymentCaptured` → schedule fulfillment
+- `OrderRefunded` → notify customer
 
-Handlers that listen for an event and trigger the next step are called **reactions** (or **policies**). They keep each part of your system focused on one job instead of cramming cart validation, billing, shipping, and email into one giant checkout function.
+Each **reaction** (or **policy**) listens for a committed event and triggers the next command or integration step independently. Failures are retried and observed per step rather than rolling back an already-valid state transition.
 
-## The three real-world worries
+## Practical realities at scale
 
-Every developer encountering event sourcing asks the same three practical questions. Here are the straightforward answers.
+Three operational concerns come up in every production event-sourced system.
 
-### 1. Won't replaying long histories get slow?
+### Snapshots
 
-Most streams—like an order—only ever have a handful of events. Replaying eight events takes practically zero time.
+Most entity streams stay short—an order rarely exceeds a dozen events. For long-lived streams such as high-frequency inventory records or multi-year subscriptions, **snapshots** store periodic folded-state checkpoints. Writes load the latest snapshot and replay only newer events. Because the event stream remains the source of truth, snapshots are completely disposable and can be deleted or rebuilt at any time without losing data.
 
-For the few streams that grow huge (say, a busy ledger account with 50,000 entries), you use a **snapshot**. Think of it as a bookmark: you save the folded state at event 5,000. Next time you load that stream, you start from the bookmark and replay only events `5,001+`. Because the events remain the real source of truth, a snapshot is completely disposable—if you delete it, you simply rebuild the state from the beginning.
+### Schema evolution
 
-### 2. What if event fields change over time?
+Historical events are never edited in place. When an event's shape changes—for example, adding a structured reason code to `OrderRefunded`—keep `v1` untouched, write new events as `v2`, and translate older shapes to the latest structure on read (upcasting). Domain logic handles one current representation while historical streams remain valid.
 
-You never go back and edit old events in place. History stays untouched.
+### Personal data and erasure (crypto-shredding)
 
-Instead, you keep the `v1` shape as-is, start writing new events as `v2`, and translate `v1 → v2` in memory whenever you read an older stream. Your business rules only ever have to think about the latest shape, while old histories remain valid forever.
+When you cannot delete historical events, satisfy erasure requests with **crypto-shredding**: encrypt personal fields (such as email or shipping address) using a per-customer key stored outside the event stream. On erasure, destroy that customer's key. Historical order records and totals stay intact, while the encrypted personal fields become permanently unreadable.
 
-### 3. What about GDPR and the "right to be forgotten"?
-
-If you cannot delete historical events, how do you erase someone's personal data?
-
-A common pattern is **crypto-shredding**. You encrypt personal fields (like an email address or shipping address) using an encryption key dedicated to that customer. When they ask to be forgotten, you delete their key. The order events stay intact so accounting totals still add up, while the personal details inside them become permanently unreadable.
-
-:::tip[Plan personal data up front]
-Decide which fields hold personal data before your first production release. It is much easier to encrypt them from event one than to scrub plaintext out of an existing history later.
+:::tip[Classify personal fields early]
+Identify which event fields carry personal data before your first production release. Encrypting personal fields from day one is far simpler than retrofitting an immutable event stream later.
 :::
 
 ## When to use event sourcing—and when not to
 
-Event sourcing is a tool, not a rule for every table in your database.
+Event sourcing adds conceptual and operational structure, so apply it where history delivers concrete value:
 
-**Reach for it when history matters:**
+- **Strong fit:** orders, fulfillment, inventory movements, reservations, approvals, and subscriptions—domains where transitions, causality, auditability, or multiple derived views matter.
+- **Plain state-based CRUD:** application settings, user preferences, and simple reference tables where only the latest value is relevant.
 
-- orders, payments, refunds, and financial ledgers
-- inventory movements and multi-step approval workflows
-- domains where audit trails, explaining *"why did this happen?"*, or building new views later provide real value
+Both models coexist cleanly in the same application. Use event sourcing for high-value lifecycles and standard relational tables for everything else.
 
-**Stick with a plain CRUD table when it does not:**
+## How eventsalsa maps to these concepts
 
-- app settings, user preferences, and simple profile fields
-- reference lists and lookup catalogs where only the latest value matters
+Each module in `eventsalsa` owns one part of the architecture:
 
-You can happily mix both in the same application—use events for the core lifecycle of an order, and a plain relational table for your store's settings.
-
-## How `eventsalsa` maps to these ideas
-
-Each module in `eventsalsa` handles one piece of the picture so you can adopt only what you need:
-
-| Concept from this guide | Module | What it does |
+| Concept | Module | Role |
 | --- | --- | --- |
-| Event streams & version checks | [Store](../../components/store/) | Stores ordered event streams in PostgreSQL and enforces optimistic concurrency |
-| Rebuilding state & handling commands | [CQRS](../../components/cqrs/) & [Persistence](../../components/cqrs/persistence/) | Runs commands and wires both event-sourced and plain table repositories |
-| Testing rules without a database | [Spectest](../../components/spectest/) | Checks `given events + command → new events` rules in memory |
-| Async read models & reactions | [Consumer](../../components/consumer/) | Runs background projections and event-driven reactions with safe checkpoints |
-| Bookmarks for long streams | [Snapshot](../../components/snapshot/) | Saves disposable checkpoints so long streams load fast |
-| Crypto-shredding & sensitive fields | [Encryption](../../components/encryption/) | Encrypts personal fields with per-customer keys you can destroy on erasure |
-| Mapping flows & reactions | [Choreography](../../components/choreo/) | Lets you sketch and verify how commands, events, and reactions connect |
-| Schema safety checks | [AI Kit](../../components/kit/) | Guards event schemas and shares architecture rules with coding agents |
+| Event streams & optimistic concurrency | [Store](../../components/store/) | Appends and reads ordered event streams with expected-version checks |
+| Command handling, repositories & inline projections | [CQRS](../../components/cqrs/) & [Persistence](../../components/cqrs/persistence/) | Runs commands, wires event-sourced and state-based repositories, and updates inline read models transactionally |
+| In-memory rule tests | [Spectest](../../components/spectest/) | Tests pure replay and decision functions with given events, a command, and expected outcomes |
+| Async projections & reactions | [Consumer](../../components/consumer/) | Runs background read models and workflow policies with durable checkpoints |
+| Disposable checkpoints | [Snapshot](../../components/snapshot/) | Accelerates long-lived stream loads without turning checkpoints into the source of truth |
+| Crypto-shredding & field protection | [Encryption](../../components/encryption/) | Encrypts sensitive event payloads with per-subject keys that can be destroyed on erasure |
+| Flow modeling & trace verification | [Choreography](../../components/choreo/) | Sketches commands, events, policies, and read models and verifies runtime traces against specs |
+| Schema & architecture guardrails | [AI Kit](../../components/kit/) | Verifies event schemas and distributes architecture rules to coding agents |
 
 ## Where to go next
 
-- [Take a tour](../../../tour/) — see the full workflow on a realistic project from start to finish.
-- [Getting started](../../getting-started/) — set up your first `eventsalsa` service.
-- [Store](../../components/store/) — dive into appending, reading, and versioning event streams.
-- [CQRS Persistence](../../components/cqrs/persistence/) — connect your domain rules to event-sourced or state-based storage.
+- [Take a tour](../../../tour/) — walk through the full spec-to-verified-service workflow.
+- [Getting started](../../getting-started/) — install the CLIs and build your first `eventsalsa` slice.
+- [Store](../../components/store/) — configure streams, optimistic concurrency, and event reading.
+- [CQRS Persistence](../../components/cqrs/persistence/) — connect command handlers to event-sourced and state-based repositories.
