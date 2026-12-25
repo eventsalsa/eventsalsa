@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"eventsalsa.dev/cqrs"
+	"eventsalsa.dev/cqrs/command"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-1/commands"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-1/queries"
 	"eventsalsa.dev/cqrs/query"
@@ -35,7 +36,7 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("Read DTO after PlaceOrder:  %+v\n", summary)
 
-	// Cancel once succeeds; canceling again is masked as a domain rejection via WithMaskRejections and logged by WithOnRejected.
+	// Cancel once succeeds; canceling again returns a classified rejection and triggers WithOnRejected.
 	if dispatchErr := app.commands.Dispatch(reqCtx, commands.CancelOrder{
 		OrderID: "ord-100",
 		Reason:  "customer request",
@@ -45,7 +46,7 @@ func run(ctx context.Context) error {
 	if dispatchErr := app.commands.Dispatch(reqCtx, commands.CancelOrder{
 		OrderID: "ord-100",
 		Reason:  "duplicate click",
-	}); dispatchErr != nil {
+	}); dispatchErr != nil && !command.IsRejected(dispatchErr) {
 		return dispatchErr
 	}
 

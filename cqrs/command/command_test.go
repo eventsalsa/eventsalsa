@@ -258,59 +258,6 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("MaskRejections masks Reject/classified rejections and surfaces infra faults", func(t *testing.T) {
-		t.Parallel()
-
-		var rejectedSeen []error
-		bus, err := command.NewBus(
-			command.WithStrictOpaqueDispatch(nil),
-			command.WithMaskRejections(),
-			command.WithErrorClassifier(func(e error) error {
-				if errors.Is(e, errDomain) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithOnRejected(func(_ context.Context, _ any, e error) {
-				rejectedSeen = append(rejectedSeen, e)
-			}),
-		)
-		if err != nil {
-			t.Fatalf("NewBus: %v", err)
-		}
-
-		command.MustRegister(bus, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
-			switch c.Fail {
-			case "classified":
-				return errDomain
-			case "marked":
-				return command.Reject(errors.New("explicit rejection"))
-			case "infra":
-				return errInfra
-			default:
-				return nil
-			}
-		}))
-
-		if dErr := bus.Dispatch(context.Background(), domainCmd{Fail: "classified"}); dErr != nil {
-			t.Fatalf("classified domain rejection must return nil, got %v", dErr)
-		}
-		if dErr := bus.Dispatch(context.Background(), domainCmd{Fail: "marked"}); dErr != nil {
-			t.Fatalf("explicit Reject error must return nil, got %v", dErr)
-		}
-		if len(rejectedSeen) != 2 || !errors.Is(rejectedSeen[0], errDomain) || !command.IsRejected(rejectedSeen[1]) {
-			t.Fatalf("expected 2 rejections in hook, got %v", rejectedSeen)
-		}
-
-		infraErr := bus.Dispatch(context.Background(), domainCmd{Fail: "infra"})
-		if !errors.Is(infraErr, errInfra) {
-			t.Fatalf("infra fault must surface, got %v", infraErr)
-		}
-		if len(rejectedSeen) != 2 {
-			t.Fatalf("infra fault must not invoke onRejected, got %d", len(rejectedSeen))
-		}
-	})
-
 	t.Run("StrictOpaque requires non-nil sink, classifies errors, and masks all post-lookup errors", func(t *testing.T) {
 		t.Parallel()
 
@@ -374,7 +321,7 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 
 		var rejectedSeen []error
 		bus, err := command.NewBus(
-			command.WithMaskRejections(),
+			command.WithStrictOpaqueDispatch(nil),
 			//nolint:staticcheck // SA1019: verifying backward-compatible deprecated option
 			command.WithPassthroughErrors(),
 			command.WithErrorClassifier(func(e error) error {
@@ -436,45 +383,30 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewBus default: %v", err)
 		}
-		maskedBus, err := command.NewBus(command.WithMaskRejections(), classifier)
-		if err != nil {
-			t.Fatalf("NewBus masked: %v", err)
-		}
-		for _, b := range []*command.Bus{defaultBus, maskedBus} {
-			command.MustRegister(b, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
-				switch c.Fail {
-				case "rejected-no-hook":
-					return command.Reject(errDomain)
-				case "infra":
-					return errInfra
-				case "transform":
-					return errors.New("transform")
-				default:
-					return nil
-				}
-			}))
-		}
+		command.MustRegister(defaultBus, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
+			switch c.Fail {
+			case "rejected-no-hook":
+				return command.Reject(errDomain)
+			case "infra":
+				return errInfra
+			case "transform":
+				return errors.New("transform")
+			default:
+				return nil
+			}
+		}))
 
-		// Rejection with nil onRejected returns rejected error on default bus and masks to nil on masked bus.
+		// Rejection with nil onRejected returns rejected error on default bus.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "rejected-no-hook"}); !errors.Is(dErr, errDomain) || !command.IsRejected(dErr) {
 			t.Fatalf("expected rejected error without onRejected hook on default bus, got %v", dErr)
 		}
-		if dErr := maskedBus.Dispatch(context.Background(), domainCmd{Fail: "rejected-no-hook"}); dErr != nil {
-			t.Fatalf("expected nil return without onRejected hook on masked bus, got %v", dErr)
-		}
-		// Classifier returning nil preserves original err across policies.
+		// Classifier returning nil preserves original err.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "infra"}); !errors.Is(dErr, errInfra) {
 			t.Fatalf("expected original errInfra when classifier returns nil on default bus, got %v", dErr)
 		}
-		if dErr := maskedBus.Dispatch(context.Background(), domainCmd{Fail: "infra"}); !errors.Is(dErr, errInfra) {
-			t.Fatalf("expected original errInfra when classifier returns nil on masked bus, got %v", dErr)
-		}
-		// Classifier transforming a non-rejected error preserves the classified error across policies.
+		// Classifier transforming a non-rejected error preserves the classified error.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "transform"}); !errors.Is(dErr, errMapped) {
 			t.Fatalf("expected mapped error on default bus, got %v", dErr)
-		}
-		if dErr := maskedBus.Dispatch(context.Background(), domainCmd{Fail: "transform"}); !errors.Is(dErr, errMapped) {
-			t.Fatalf("expected mapped error on masked bus, got %v", dErr)
 		}
 		// Bus middleware replacing cmd type fails Register handler type assertion.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "corrupt-type"}); dErr == nil {

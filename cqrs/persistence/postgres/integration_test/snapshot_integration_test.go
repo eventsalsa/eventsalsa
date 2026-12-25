@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/cqrs/command"
@@ -258,47 +260,16 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 		t.Fatalf("corrupt recovery observedBefore=%d rejectedCount=%d, want 125/1", observedBefore, rejectedCount.Load())
 	}
 
-	// Savepoint isolation against real PostgreSQL SQLSTATE 42P01 (missing snapshots table).
-	// Best-effort mode must isolate the failed sub-tx cleanly so both event + projection commit!
+	// 1. Default zero-value SnapshotConfig fails loudly and rolls back both event and projection.
 	brokenStore := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 		snapshotpostgres.WithSnapshotsTable("nonexistent_snapshots_table"),
 	))
-	var saveErrHits atomic.Int32
-	bestEffortID := "sp-ok-" + uuid.New().String()
-	bestEffortAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
-		Decider: versionedDecider(),
-		EventRepository: postgres.EventRepositoryConfig[any]{
-			DB:          pool,
-			EventStore:  es,
-			StreamType:  "BrokenSnap",
-			Codec:       codec,
-			Projections: []postgres.Projection{accountBalanceProjection(codec)},
-		},
-		Snapshot: postgres.SnapshotConfig[versionedAccount]{
-			Store:         brokenStore,
-			Codec:         snapshot.JSON[versionedAccount](),
-			SchemaVersion: 1,
-			Policy:        snapshot.EveryNEvents(1),
-			OnSnapshotSaveError: func(_ context.Context, _ string, _ int64, _ error) {
-				saveErrHits.Add(1)
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Trigger best-effort save after seeding 1 event (first read also fails on Get unless table exists -> seed or Expect Get fail!).
-	// Wait: snapshot Store.Get fails if table missing, so use a store with working Get table + FailOnSave error via bad Codec/Version!
-	_ = bestEffortAdapter
-	_ = bestEffortID
-
-	// Verify real PostgreSQL 42P01 savepoint recovery by using a custom snapshot.Store wrapper
-	// whose Get succeeds against snapshots table and Put fails against nonexistent_snapshots_table inside pgx subTx!
 	hybridStore := splitSnapshotStore{
 		getStore: snapStore,
 		putStore: brokenStore,
 	}
-	bestEffortAdapter, err = postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
+	atomicID := "sp-fail-" + uuid.New().String()
+	atomicAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
 		Decider: versionedDecider(),
 		EventRepository: postgres.EventRepositoryConfig[any]{
 			DB:          pool,
@@ -312,6 +283,63 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Codec:         snapshot.JSON[versionedAccount](),
 			SchemaVersion: 1,
 			Policy:        snapshot.EveryNEvents(1),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := persistence.MustNewCommandHandler(atomicAdapter, func(c snapCreditCmd) string { return c.id }, func(_ versionedAccount, c snapCreditCmd) ([]any, error) {
+		return []any{accountCredited{Amount: c.amount}}, nil
+	}).Handle(ctx, snapCreditCmd{id: atomicID, amount: 88}); err == nil {
+		t.Fatal("expected default fail-loud mode error on SQL 42P01 snapshot Put")
+	}
+	var atomicCnt int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM order_overview_v1 WHERE order_id = $1`, atomicID).Scan(&atomicCnt); err != nil {
+		t.Fatal(err)
+	}
+	if atomicCnt != 0 {
+		t.Fatalf("expected atomic rollback to commit 0 projection rows, got %d", atomicCnt)
+	}
+
+	// 2. BestEffortSnapshotSave: true without Logger or OnSnapshotSaveError fails at construction.
+	if _, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
+		Decider: versionedDecider(),
+		EventRepository: postgres.EventRepositoryConfig[any]{
+			DB:         pool,
+			EventStore: es,
+			StreamType: "HybridSnap",
+			Codec:      codec,
+		},
+		Snapshot: postgres.SnapshotConfig[versionedAccount]{
+			Store:                  snapStore,
+			Codec:                  snapshot.JSON[versionedAccount](),
+			SchemaVersion:          1,
+			Policy:                 snapshot.EveryNEvents(1),
+			BestEffortSnapshotSave: true,
+		},
+	}); !errors.Is(err, postgres.ErrBestEffortSnapshotRequiresSink) {
+		t.Fatalf("best-effort without sink err = %v, want %v", err, postgres.ErrBestEffortSnapshotRequiresSink)
+	}
+
+	// 3. BestEffortSnapshotSave: true with sink isolates non-fatal codec errors inside a savepoint.
+	codecErr := errors.New("non-fatal snapshot encode failure")
+	var saveErrHits atomic.Int32
+	bestEffortID := "sp-ok-" + uuid.New().String()
+	bestEffortAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
+		Decider: versionedDecider(),
+		EventRepository: postgres.EventRepositoryConfig[any]{
+			DB:          pool,
+			EventStore:  es,
+			StreamType:  "HybridSnap",
+			Codec:       codec,
+			Projections: []postgres.Projection{accountBalanceProjection(codec)},
+		},
+		Snapshot: postgres.SnapshotConfig[versionedAccount]{
+			Store:                  snapStore,
+			Codec:                  encodeErrCodec{base: snapshot.JSON[versionedAccount](), err: codecErr},
+			SchemaVersion:          1,
+			Policy:                 snapshot.EveryNEvents(1),
+			BestEffortSnapshotSave: true,
 			OnSnapshotSaveError: func(_ context.Context, _ string, _ int64, _ error) {
 				saveErrHits.Add(1)
 			},
@@ -324,22 +352,23 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 		return []any{accountCredited{Amount: c.amount}}, nil
 	})
 	if err := hBE.Handle(ctx, snapCreditCmd{id: bestEffortID, amount: 77}); err != nil {
-		t.Fatalf("best-effort savepoint Handle failed: %v", err)
+		t.Fatalf("best-effort non-fatal codec error Handle failed: %v", err)
 	}
 	if saveErrHits.Load() != 1 {
 		t.Fatalf("saveErrHits = %d, want 1", saveErrHits.Load())
 	}
 	var committedBal int
 	if err := pool.QueryRow(ctx, `SELECT balance FROM order_overview_v1 WHERE order_id = $1`, bestEffortID).Scan(&committedBal); err != nil {
-		t.Fatalf("expected projection committed despite snapshot 42P01 error: %v", err)
+		t.Fatalf("expected projection committed despite non-fatal codec error: %v", err)
 	}
 	if committedBal != 77 {
 		t.Fatalf("projection balance = %d, want 77", committedBal)
 	}
 
-	// Atomic mode (FailOnSnapshotSaveError: true) rolls back both event and projection.
-	atomicID := "sp-fail-" + uuid.New().String()
-	atomicAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
+	// 4. BestEffortSnapshotSave: true STILL propagates real PostgreSQL *pgconn.PgError (42P01) and rolls back.
+	pgErrID := "sp-pgerr-" + uuid.New().String()
+	var pgErrSinkHits atomic.Int32
+	bePgErrAdapter, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[versionedAccount, any]{
 		Decider: versionedDecider(),
 		EventRepository: postgres.EventRepositoryConfig[any]{
 			DB:          pool,
@@ -349,27 +378,35 @@ func TestSnapshotAdapter_PostgresUpcasterCorruptFallbackAndSavepointIsolation(t 
 			Projections: []postgres.Projection{accountBalanceProjection(codec)},
 		},
 		Snapshot: postgres.SnapshotConfig[versionedAccount]{
-			Store:                   hybridStore,
-			Codec:                   snapshot.JSON[versionedAccount](),
-			SchemaVersion:           1,
-			Policy:                  snapshot.EveryNEvents(1),
-			FailOnSnapshotSaveError: true,
+			Store:                  hybridStore,
+			Codec:                  snapshot.JSON[versionedAccount](),
+			SchemaVersion:          1,
+			Policy:                 snapshot.EveryNEvents(1),
+			BestEffortSnapshotSave: true,
+			OnSnapshotSaveError: func(_ context.Context, _ string, _ int64, _ error) {
+				pgErrSinkHits.Add(1)
+			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := persistence.MustNewCommandHandler(atomicAdapter, func(c snapCreditCmd) string { return c.id }, func(_ versionedAccount, c snapCreditCmd) ([]any, error) {
+	pgSaveErr := persistence.MustNewCommandHandler(bePgErrAdapter, func(c snapCreditCmd) string { return c.id }, func(_ versionedAccount, c snapCreditCmd) ([]any, error) {
 		return []any{accountCredited{Amount: c.amount}}, nil
-	}).Handle(ctx, snapCreditCmd{id: atomicID, amount: 88}); err == nil {
-		t.Fatal("expected atomic mode error on SQL 42P01 snapshot Put")
+	}).Handle(ctx, snapCreditCmd{id: pgErrID, amount: 99})
+	var pgErr *pgconn.PgError
+	if !errors.As(pgSaveErr, &pgErr) || pgErr.Code != "42P01" {
+		t.Fatalf("expected *pgconn.PgError 42P01 to propagate in best-effort mode, got %v", pgSaveErr)
 	}
-	var atomicCnt int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM order_overview_v1 WHERE order_id = $1`, atomicID).Scan(&atomicCnt); err != nil {
+	if pgErrSinkHits.Load() != 0 {
+		t.Fatalf("best-effort sink must not fire on *pgconn.PgError, got %d", pgErrSinkHits.Load())
+	}
+	var pgErrCnt int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM order_overview_v1 WHERE order_id = $1`, pgErrID).Scan(&pgErrCnt); err != nil {
 		t.Fatal(err)
 	}
-	if atomicCnt != 0 {
-		t.Fatalf("expected atomic rollback to commit 0 projection rows, got %d", atomicCnt)
+	if pgErrCnt != 0 {
+		t.Fatalf("expected rollback on *pgconn.PgError to commit 0 projection rows, got %d", pgErrCnt)
 	}
 }
 
@@ -523,4 +560,17 @@ func (s splitSnapshotStore) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.S
 
 func (s splitSnapshotStore) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
 	return s.getStore.Delete(ctx, tx, streamType, streamID)
+}
+
+type encodeErrCodec struct {
+	base snapshot.Codec[versionedAccount]
+	err  error
+}
+
+func (c encodeErrCodec) Encode(context.Context, pgx.Tx, snapshot.PayloadMeta, versionedAccount) ([]byte, error) {
+	return nil, c.err
+}
+
+func (c encodeErrCodec) Decode(ctx context.Context, tx pgx.Tx, meta snapshot.PayloadMeta, data []byte) (versionedAccount, error) {
+	return c.base.Decode(ctx, tx, meta, data)
 }

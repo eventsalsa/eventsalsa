@@ -40,8 +40,8 @@ func TestIteration2Example(t *testing.T) {
 		OrderId:    "ord-invalid",
 		CustomerId: "cust-42",
 		TotalCents: -10,
-	}); err != nil {
-		t.Fatalf("invalid PlaceOrder should be masked rejection, got: %v", err)
+	}); !errors.Is(err, domain.ErrInvalidOrderTotal) || !command.IsRejected(err) {
+		t.Fatalf("invalid PlaceOrder err = %v, want rejected %v", err, domain.ErrInvalidOrderTotal)
 	}
 	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{
 		OrderId: "missing",
@@ -74,8 +74,10 @@ func TestIteration2Example(t *testing.T) {
 	}
 
 	// Blank reason is classified as a rejection, leaving the order pending.
-	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "   "}); err != nil {
-		t.Fatalf("blank-reason CancelOrder should be masked rejection, got: %v", err)
+	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "   "}); !errors.Is(
+		err, domain.ErrCancellationReasonRequired,
+	) || !command.IsRejected(err) {
+		t.Fatalf("blank-reason CancelOrder err = %v, want rejected %v", err, domain.ErrCancellationReasonRequired)
 	}
 	stillPending, err := query.Execute[*queries.OrderSummary](ctx, qBus, &queries.GetOrderSummary{OrderId: "ord-1"})
 	if err != nil {
@@ -88,8 +90,10 @@ func TestIteration2Example(t *testing.T) {
 	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "test"}); err != nil {
 		t.Fatalf("first CancelOrder: %v", err)
 	}
-	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "duplicate"}); err != nil {
-		t.Fatalf("duplicate CancelOrder should be masked rejection, got: %v", err)
+	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "duplicate"}); !errors.Is(
+		err, domain.ErrAlreadyCanceled,
+	) || !command.IsRejected(err) {
+		t.Fatalf("duplicate CancelOrder err = %v, want rejected %v", err, domain.ErrAlreadyCanceled)
 	}
 	if len(rejected) != 3 ||
 		!errors.Is(rejected[0], domain.ErrInvalidOrderTotal) ||

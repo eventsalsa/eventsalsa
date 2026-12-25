@@ -42,19 +42,19 @@ func TestIteration3Example(t *testing.T) {
 		t.Fatalf("missing GetOrderSummary err = %v, want %v", err, persistence.ErrNotFound)
 	}
 
-	// Canceling before placement and invalid order totals are rejected cleanly.
+	// Canceling before placement and invalid order totals return classified rejections.
 	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{
 		OrderId: "ord-1",
 		Reason:  "before place",
-	}); err != nil {
-		t.Fatalf("CancelOrder before place should be masked rejection, got: %v", err)
+	}); !errors.Is(err, domain.ErrNotPlaced) || !command.IsRejected(err) {
+		t.Fatalf("CancelOrder before place err = %v, want rejected %v", err, domain.ErrNotPlaced)
 	}
 	if err := cmdBus.Dispatch(ctx, &commands.PlaceOrder{
 		OrderId:    "ord-invalid",
 		CustomerId: "cust-42",
 		TotalCents: 0,
-	}); err != nil {
-		t.Fatalf("invalid PlaceOrder should be masked rejection, got: %v", err)
+	}); !errors.Is(err, domain.ErrInvalidOrderTotal) || !command.IsRejected(err) {
+		t.Fatalf("invalid PlaceOrder err = %v, want rejected %v", err, domain.ErrInvalidOrderTotal)
 	}
 
 	if err := cmdBus.Dispatch(ctx, &commands.PlaceOrder{
@@ -65,13 +65,13 @@ func TestIteration3Example(t *testing.T) {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
 
-	// Duplicate placement is masked as a domain rejection (ErrAlreadyPlaced).
+	// Duplicate placement returns a classified domain rejection (ErrAlreadyPlaced).
 	if err := cmdBus.Dispatch(ctx, &commands.PlaceOrder{
 		OrderId:    "ord-1",
 		CustomerId: "cust-42",
 		TotalCents: 2500,
-	}); err != nil {
-		t.Fatalf("duplicate PlaceOrder should be masked rejection, got: %v", err)
+	}); !errors.Is(err, domain.ErrAlreadyPlaced) || !command.IsRejected(err) {
+		t.Fatalf("duplicate PlaceOrder err = %v, want rejected %v", err, domain.ErrAlreadyPlaced)
 	}
 
 	view, err := query.Execute[*queries.OrderSummary](ctx, qBus, &queries.GetOrderSummary{OrderId: "ord-1"})
@@ -84,9 +84,11 @@ func TestIteration3Example(t *testing.T) {
 		t.Fatalf("unexpected view: %+v", view)
 	}
 
-	// Blank cancellation reason is masked as a domain rejection, keeping the order pending.
-	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "   "}); err != nil {
-		t.Fatalf("blank-reason CancelOrder should be masked rejection, got: %v", err)
+	// Blank cancellation reason returns a classified domain rejection, keeping the order pending.
+	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "   "}); !errors.Is(
+		err, domain.ErrCancellationReasonRequired,
+	) || !command.IsRejected(err) {
+		t.Fatalf("blank-reason CancelOrder err = %v, want rejected %v", err, domain.ErrCancellationReasonRequired)
 	}
 	stillPending, err := query.Execute[*queries.OrderSummary](ctx, qBus, &queries.GetOrderSummary{OrderId: "ord-1"})
 	if err != nil {
@@ -99,8 +101,10 @@ func TestIteration3Example(t *testing.T) {
 	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "test"}); err != nil {
 		t.Fatalf("first CancelOrder: %v", err)
 	}
-	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "duplicate"}); err != nil {
-		t.Fatalf("duplicate CancelOrder should be masked rejection, got: %v", err)
+	if err := cmdBus.Dispatch(ctx, &commands.CancelOrder{OrderId: "ord-1", Reason: "duplicate"}); !errors.Is(
+		err, domain.ErrAlreadyCanceled,
+	) || !command.IsRejected(err) {
+		t.Fatalf("duplicate CancelOrder err = %v, want rejected %v", err, domain.ErrAlreadyCanceled)
 	}
 
 	if len(rejected) != 5 ||
