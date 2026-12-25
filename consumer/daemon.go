@@ -40,6 +40,18 @@ var (
 	// ErrNilDispatcher indicates that a daemon was created without a dispatcher.
 	ErrNilDispatcher = errors.New("daemon requires a dispatcher")
 
+	// ErrNilOption indicates that a nil Option was passed to New.
+	ErrNilOption = errors.New("daemon option cannot be nil")
+
+	// ErrInvalidConfig indicates that one or more daemon configuration values are invalid.
+	ErrInvalidConfig = errors.New("invalid daemon config")
+
+	// ErrInvalidLeaderStrategy indicates an unknown or empty LeaderStrategy value.
+	ErrInvalidLeaderStrategy = errors.New("invalid leader strategy")
+
+	// ErrInvalidDispatcherStrategy indicates an unknown or empty DispatcherStrategy value.
+	ErrInvalidDispatcherStrategy = errors.New("invalid dispatcher strategy")
+
 	// ErrAlreadyStarted indicates that Start was called while the daemon is already running.
 	ErrAlreadyStarted = errors.New("daemon already started")
 
@@ -151,9 +163,18 @@ type batchPlan struct {
 
 // New constructs a Daemon with the provided database handle, event store, and
 // handler registry. The registry selects the processing path for each handler
-// from its shape.
-func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Option) *Daemon {
-	config := applyOptions(opts...)
+// from its shape. New validates options, strategies, required dependencies, and
+// registry entries before returning the daemon.
+func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Option) (*Daemon, error) {
+	config, err := applyOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	disp, err := newDispatcher(db, eventStore, &config)
+	if err != nil {
+		return nil, err
+	}
 
 	daemon := &Daemon{
 		id:               uuid.New(),
@@ -161,7 +182,7 @@ func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Optio
 		store:            eventStore,
 		registry:         registry,
 		config:           config,
-		dispatcher:       newDispatcher(db, eventStore, &config),
+		dispatcher:       disp,
 		runningHandlers:  make(map[string]context.CancelFunc),
 		failedHandlers:   make(map[string]error),
 		handlerDone:      make(map[string]chan struct{}),
@@ -177,7 +198,11 @@ func New(db PgxPool, eventStore consumerStore, registry *Registry, opts ...Optio
 		}
 	}
 
-	return daemon
+	if err := daemon.validate(); err != nil {
+		return nil, err
+	}
+
+	return daemon, nil
 }
 
 // ID returns the unique identifier of this consumer instance.
@@ -485,19 +510,8 @@ func (d *Daemon) validate() error {
 	if d.dispatcher == nil {
 		return ErrNilDispatcher
 	}
-	if d.config.DispatcherStrategy == DispatcherStrategyNotify {
-		if strings.TrimSpace(d.config.NotifyConnectionString) == "" {
-			return ErrMissingNotifyConnectionString
-		}
-		if strings.TrimSpace(d.config.NotifyChannel) == "" {
-			return ErrMissingNotifyChannel
-		}
-	}
-	if d.config.LeaderStrategy == LeaderStrategyLease &&
-		d.config.HeartbeatTimeout > 0 &&
-		d.config.RebalanceInterval >= d.config.HeartbeatTimeout {
-		return fmt.Errorf("%w: rebalance=%s heartbeat_timeout=%s",
-			ErrInvalidRebalanceInterval, d.config.RebalanceInterval, d.config.HeartbeatTimeout)
+	if err := validateConfig(&d.config); err != nil {
+		return err
 	}
 
 	if d.registry == nil {
@@ -730,10 +744,17 @@ func (d *Daemon) runLeaderLoop(ctx context.Context) {
 }
 
 func (d *Daemon) leaderCycle(ctx context.Context) error {
-	if d.config.LeaderStrategy == LeaderStrategyLease {
+	switch d.config.LeaderStrategy {
+	case LeaderStrategyLease:
 		return d.leaderCycleLease(ctx)
+	case LeaderStrategyAdvisory:
+		return d.leaderCycleAdvisory(ctx)
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidLeaderStrategy, d.config.LeaderStrategy)
 	}
+}
 
+func (d *Daemon) leaderCycleAdvisory(ctx context.Context) error {
 	conn, err := d.ensureLeaderConn(ctx)
 	if err != nil {
 		return err
@@ -822,6 +843,10 @@ func (d *Daemon) leaderCycleLease(ctx context.Context) error {
 }
 
 func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
+	if err := d.validateLeaderStrategy(); err != nil {
+		return err
+	}
+
 	liveInstances, err := postgres.ListLiveInstances(ctx, conn, d.instancesTable(), d.config.HeartbeatTimeout)
 	if err != nil {
 		return fmt.Errorf("list live instances: %w", err)
@@ -860,13 +885,8 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 		}
 	}()
 
-	if d.config.LeaderStrategy == LeaderStrategyLease {
-		if err := postgres.AssertLeaseHeld(ctx, tx, d.config.LeaderLeasesTable, d.id); err != nil {
-			if errors.Is(err, postgres.ErrLeaseNotHeld) {
-				d.clearLeaderLease()
-			}
-			return fmt.Errorf("assert leader lease: %w", err)
-		}
+	if err := d.assertLeadershipForRebalance(ctx, tx); err != nil {
+		return err
 	}
 
 	if err := applyAssignments(ctx, tx, d.assignmentsTable(), nextAssignments); err != nil {
@@ -884,6 +904,32 @@ func (d *Daemon) rebalance(ctx context.Context, conn *pgxpool.Conn) error {
 		d.config.Observer.OnRebalance(ctx, nextAssignments)
 	}
 	return nil
+}
+
+func (d *Daemon) validateLeaderStrategy() error {
+	switch d.config.LeaderStrategy {
+	case LeaderStrategyAdvisory, LeaderStrategyLease:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidLeaderStrategy, d.config.LeaderStrategy)
+	}
+}
+
+func (d *Daemon) assertLeadershipForRebalance(ctx context.Context, tx pgx.Tx) error {
+	switch d.config.LeaderStrategy {
+	case LeaderStrategyLease:
+		if err := postgres.AssertLeaseHeld(ctx, tx, d.config.LeaderLeasesTable, d.id); err != nil {
+			if errors.Is(err, postgres.ErrLeaseNotHeld) {
+				d.clearLeaderLease()
+			}
+			return fmt.Errorf("assert leader lease: %w", err)
+		}
+		return nil
+	case LeaderStrategyAdvisory:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidLeaderStrategy, d.config.LeaderStrategy)
+	}
 }
 
 func (d *Daemon) notifyAssignmentLoop() {
@@ -1903,7 +1949,8 @@ func (d *Daemon) releaseLeaderConnection(ctx context.Context) error {
 	d.lastLeaderSuccess = time.Time{}
 	d.mu.Unlock()
 
-	if d.config.LeaderStrategy == LeaderStrategyLease {
+	switch d.config.LeaderStrategy {
+	case LeaderStrategyLease:
 		if wasLeader {
 			if err := postgres.ReleaseLease(ctx, d.db, d.config.LeaderLeasesTable, d.id); err != nil {
 				return fmt.Errorf("release leader lease: %w", err)
@@ -1911,33 +1958,38 @@ func (d *Daemon) releaseLeaderConnection(ctx context.Context) error {
 			d.logger().Info(ctx, "instance released leadership (lease released)", "instance_id", d.id)
 		}
 		return nil
-	}
-
-	if conn == nil {
-		return nil
-	}
-	if !wasLeader {
-		conn.Release()
-		return nil
-	}
-
-	unlocked := false
-	defer func() {
-		if !unlocked {
-			// Close the physical session before returning the wrapper so the pool
-			// never hands out a connection that may still hold the advisory lock.
-			_ = conn.Conn().Close(context.Background())
+	case LeaderStrategyAdvisory:
+		if conn == nil {
+			return nil
 		}
-		conn.Release()
-	}()
+		if !wasLeader {
+			conn.Release()
+			return nil
+		}
 
-	if err := postgres.ReleaseLeaderLockWithKey(ctx, conn, d.leaderLockKey()); err != nil {
-		return err
+		unlocked := false
+		defer func() {
+			if !unlocked {
+				// Close the physical session before returning the wrapper so the pool
+				// never hands out a connection that may still hold the advisory lock.
+				_ = conn.Conn().Close(context.Background())
+			}
+			conn.Release()
+		}()
+
+		if err := postgres.ReleaseLeaderLockWithKey(ctx, conn, d.leaderLockKey()); err != nil {
+			return err
+		}
+		unlocked = true
+
+		d.logger().Info(ctx, "instance released leadership", "instance_id", d.id)
+		return nil
+	default:
+		if conn != nil {
+			conn.Release()
+		}
+		return fmt.Errorf("%w: %q", ErrInvalidLeaderStrategy, d.config.LeaderStrategy)
 	}
-	unlocked = true
-
-	d.logger().Info(ctx, "instance released leadership", "instance_id", d.id)
-	return nil
 }
 
 func (d *Daemon) dropLeaderConnection(ctx context.Context) {
@@ -2081,100 +2133,127 @@ func (d *Daemon) getProcessingCancel() context.CancelFunc {
 	return d.processingCancel
 }
 
-func applyOptions(opts ...Option) Config { //nolint:gocyclo // sequential validation of independent config fields
+func applyOptions(opts ...Option) (Config, error) {
 	config := DefaultConfig()
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&config)
+	for idx, opt := range opts {
+		if opt == nil {
+			return Config{}, fmt.Errorf("option at index %d: %w", idx, ErrNilOption)
 		}
+		opt(&config)
 	}
 
-	defaults := DefaultConfig()
-	if config.BatchSize <= 0 {
-		config.BatchSize = defaults.BatchSize
-	}
-	if config.PollInterval <= 0 {
-		config.PollInterval = defaults.PollInterval
-	}
-	if config.MaxPollInterval < config.PollInterval {
-		config.MaxPollInterval = defaults.MaxPollInterval
-		if config.MaxPollInterval < config.PollInterval {
-			config.MaxPollInterval = config.PollInterval
-		}
-	}
-	if config.DispatcherInterval <= 0 {
-		config.DispatcherInterval = defaults.DispatcherInterval
-	}
-	if config.HeartbeatInterval <= 0 {
-		config.HeartbeatInterval = defaults.HeartbeatInterval
-	}
-	if config.HeartbeatTimeout <= 0 {
-		config.HeartbeatTimeout = defaults.HeartbeatTimeout
-	}
-	if config.RebalanceInterval <= 0 {
-		config.RebalanceInterval = defaults.RebalanceInterval
-	}
-	if config.BatchPause < 0 {
-		config.BatchPause = defaults.BatchPause
-	}
-	if config.BatchTimeout <= 0 {
-		config.BatchTimeout = defaults.BatchTimeout
-	}
-	if config.DetachedApplyTimeout <= 0 {
-		// The effective apply budget is min(BatchTimeout, DetachedApplyTimeout),
-		// so the default only has to be generous; BatchTimeout still caps it.
-		config.DetachedApplyTimeout = defaults.DetachedApplyTimeout
-	}
-	if config.CheckpointTimeout <= 0 {
-		config.CheckpointTimeout = defaults.CheckpointTimeout
-	}
-	if config.ShutdownTimeout <= 0 {
-		config.ShutdownTimeout = defaults.ShutdownTimeout
-	}
-	if config.MaxConsecutiveFailures <= 0 && !config.maxConsecutiveFailuresSet {
-		config.MaxConsecutiveFailures = defaults.MaxConsecutiveFailures
-	}
-	if config.Logger == nil {
-		config.Logger = defaults.Logger
-	}
-	if config.InstancesTable == "" {
-		config.InstancesTable = defaults.InstancesTable
-	}
-	if config.AssignmentsTable == "" {
-		config.AssignmentsTable = defaults.AssignmentsTable
-	}
-	if config.CheckpointsTable == "" {
-		config.CheckpointsTable = defaults.CheckpointsTable
-	}
-	if config.LeaderLeasesTable == "" {
-		config.LeaderLeasesTable = defaults.LeaderLeasesTable
-	}
-	if config.LeaderStrategy == "" {
-		config.LeaderStrategy = defaults.LeaderStrategy
-	}
-	if config.DispatcherStrategy == "" {
-		config.DispatcherStrategy = defaults.DispatcherStrategy
-	}
 	if config.LeaderLockKey != nil {
 		k := *config.LeaderLockKey
 		config.LeaderLockKey = &k
 	}
 
-	return config
+	if err := validateConfig(&config); err != nil {
+		return Config{}, err
+	}
+
+	return config, nil
 }
 
-func newDispatcher(db PgxPool, eventStore consumerStore, config *Config) dispatcher.Dispatcher {
-	if config.DispatcherStrategy == DispatcherStrategyNotify {
+func validateConfig(config *Config) error { //nolint:gocyclo // sequential validation of independent config fields
+	if config.BatchSize <= 0 {
+		return fmt.Errorf("%w: batch size must be positive (got %d)", ErrInvalidConfig, config.BatchSize)
+	}
+	if config.PollInterval <= 0 {
+		return fmt.Errorf("%w: poll interval must be positive (got %s)", ErrInvalidConfig, config.PollInterval)
+	}
+	if config.MaxPollInterval < config.PollInterval {
+		return fmt.Errorf("%w: max poll interval (%s) must be >= poll interval (%s)",
+			ErrInvalidConfig, config.MaxPollInterval, config.PollInterval)
+	}
+	if config.DispatcherInterval <= 0 {
+		return fmt.Errorf("%w: dispatcher interval must be positive (got %s)", ErrInvalidConfig, config.DispatcherInterval)
+	}
+	if config.HeartbeatInterval <= 0 {
+		return fmt.Errorf("%w: heartbeat interval must be positive (got %s)", ErrInvalidConfig, config.HeartbeatInterval)
+	}
+	if config.HeartbeatTimeout <= 0 {
+		return fmt.Errorf("%w: heartbeat timeout must be positive (got %s)", ErrInvalidConfig, config.HeartbeatTimeout)
+	}
+	if config.RebalanceInterval <= 0 {
+		return fmt.Errorf("%w: rebalance interval must be positive (got %s)", ErrInvalidConfig, config.RebalanceInterval)
+	}
+	if config.BatchPause < 0 {
+		return fmt.Errorf("%w: batch pause must be non-negative (got %s)", ErrInvalidConfig, config.BatchPause)
+	}
+	if config.BatchTimeout <= 0 {
+		return fmt.Errorf("%w: batch timeout must be positive (got %s)", ErrInvalidConfig, config.BatchTimeout)
+	}
+	if config.DetachedApplyTimeout <= 0 {
+		return fmt.Errorf("%w: detached apply timeout must be positive (got %s)", ErrInvalidConfig, config.DetachedApplyTimeout)
+	}
+	if config.CheckpointTimeout <= 0 {
+		return fmt.Errorf("%w: checkpoint timeout must be positive (got %s)", ErrInvalidConfig, config.CheckpointTimeout)
+	}
+	if config.ShutdownTimeout <= 0 {
+		return fmt.Errorf("%w: shutdown timeout must be positive (got %s)", ErrInvalidConfig, config.ShutdownTimeout)
+	}
+	if config.MaxConsecutiveFailures <= 0 && !config.maxConsecutiveFailuresSet {
+		return fmt.Errorf("%w: max consecutive failures must be positive unless explicitly disabled (got %d)",
+			ErrInvalidConfig, config.MaxConsecutiveFailures)
+	}
+	if config.Logger == nil {
+		return fmt.Errorf("%w: logger cannot be nil", ErrInvalidConfig)
+	}
+	if strings.TrimSpace(config.InstancesTable) == "" {
+		return fmt.Errorf("%w: instances table cannot be empty", ErrInvalidConfig)
+	}
+	if strings.TrimSpace(config.AssignmentsTable) == "" {
+		return fmt.Errorf("%w: assignments table cannot be empty", ErrInvalidConfig)
+	}
+	if strings.TrimSpace(config.CheckpointsTable) == "" {
+		return fmt.Errorf("%w: checkpoints table cannot be empty", ErrInvalidConfig)
+	}
+	if strings.TrimSpace(config.LeaderLeasesTable) == "" {
+		return fmt.Errorf("%w: leader leases table cannot be empty", ErrInvalidConfig)
+	}
+
+	switch config.LeaderStrategy {
+	case LeaderStrategyAdvisory:
+	case LeaderStrategyLease:
+		if config.RebalanceInterval >= config.HeartbeatTimeout {
+			return fmt.Errorf("%w: rebalance=%s heartbeat_timeout=%s",
+				ErrInvalidRebalanceInterval, config.RebalanceInterval, config.HeartbeatTimeout)
+		}
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidLeaderStrategy, config.LeaderStrategy)
+	}
+
+	switch config.DispatcherStrategy {
+	case DispatcherStrategyPoll:
+	case DispatcherStrategyNotify:
+		if strings.TrimSpace(config.NotifyConnectionString) == "" {
+			return ErrMissingNotifyConnectionString
+		}
+		if strings.TrimSpace(config.NotifyChannel) == "" {
+			return ErrMissingNotifyChannel
+		}
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidDispatcherStrategy, config.DispatcherStrategy)
+	}
+
+	return nil
+}
+
+func newDispatcher(db PgxPool, eventStore consumerStore, config *Config) (dispatcher.Dispatcher, error) {
+	switch config.DispatcherStrategy {
+	case DispatcherStrategyNotify:
 		return dispatcher.NewNotifyDispatcher(
 			config.NotifyConnectionString,
 			config.NotifyChannel,
 			db,
 			eventStore,
 			config.Logger,
-		)
+		), nil
+	case DispatcherStrategyPoll:
+		return dispatcher.NewPollDispatcher(db, eventStore, config.DispatcherInterval, config.Logger), nil
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrInvalidDispatcherStrategy, config.DispatcherStrategy)
 	}
-
-	return dispatcher.NewPollDispatcher(db, eventStore, config.DispatcherInterval, config.Logger)
 }
 
 func applyAssignments(ctx context.Context, tx pgx.Tx, assignmentsTable string, assignments map[string]uuid.UUID) error {

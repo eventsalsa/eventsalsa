@@ -12,8 +12,11 @@ import (
 	"eventsalsa.dev/store"
 )
 
+// ErrCheckpointNotFound indicates that no checkpoint row exists for the requested handler.
+var ErrCheckpointNotFound = errors.New("checkpoint not found")
+
 // GetCheckpoint returns the last processed event cursor for a handler.
-// It returns a zero store.Cursor if no checkpoint exists.
+// It returns ErrCheckpointNotFound if no checkpoint row exists.
 func GetCheckpoint(ctx context.Context, db DB, table, handlerName string) (store.Cursor, error) {
 	table = resolveTableName(table, DefaultCheckpointsTable)
 
@@ -28,7 +31,7 @@ func GetCheckpoint(ctx context.Context, db DB, table, handlerName string) (store
 	err := db.QueryRow(ctx, query, handlerName).Scan(&cursor.TransactionID, &cursor.GlobalPosition)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return store.Cursor{}, nil
+			return store.Cursor{}, fmt.Errorf("get checkpoint for handler %s: %w", handlerName, ErrCheckpointNotFound)
 		}
 		return store.Cursor{}, fmt.Errorf("get checkpoint for handler %s: %w", handlerName, err)
 	}
@@ -38,6 +41,7 @@ func GetCheckpoint(ctx context.Context, db DB, table, handlerName string) (store
 
 // GetCheckpointForUpdate returns the last processed event cursor for a
 // handler while locking the checkpoint row for update.
+// It returns ErrCheckpointNotFound if no checkpoint row exists.
 func GetCheckpointForUpdate(ctx context.Context, tx pgx.Tx, table, handlerName string) (store.Cursor, error) {
 	table = resolveTableName(table, DefaultCheckpointsTable)
 
@@ -53,7 +57,7 @@ func GetCheckpointForUpdate(ctx context.Context, tx pgx.Tx, table, handlerName s
 	err := tx.QueryRow(ctx, query, handlerName).Scan(&cursor.TransactionID, &cursor.GlobalPosition)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return store.Cursor{}, nil
+			return store.Cursor{}, fmt.Errorf("lock checkpoint for handler %s: %w", handlerName, ErrCheckpointNotFound)
 		}
 		return store.Cursor{}, fmt.Errorf("lock checkpoint for handler %s: %w", handlerName, err)
 	}

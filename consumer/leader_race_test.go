@@ -22,6 +22,12 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 	validDispatcher := &testDispatcher{ch: make(chan struct{})}
 	validRegistry := FromHandlers(&recordingProjection{name: "alpha"})
 
+	withConfig := func(mutate func(*Config)) Config {
+		cfg := DefaultConfig()
+		mutate(&cfg)
+		return cfg
+	}
+
 	tests := []struct {
 		name    string
 		config  Config
@@ -29,44 +35,46 @@ func TestValidate_LeaseStrategyRebalanceInterval(t *testing.T) {
 	}{
 		{
 			name: "lease strategy rejects rebalance equal to heartbeat timeout",
-			config: Config{
-				LeaderStrategy:    LeaderStrategyLease,
-				RebalanceInterval: 5 * time.Second,
-				HeartbeatTimeout:  5 * time.Second,
-			},
+			config: withConfig(func(c *Config) {
+				c.LeaderStrategy = LeaderStrategyLease
+				c.RebalanceInterval = 5 * time.Second
+				c.HeartbeatTimeout = 5 * time.Second
+			}),
 			wantErr: ErrInvalidRebalanceInterval,
 		},
 		{
 			name: "lease strategy rejects rebalance greater than heartbeat timeout",
-			config: Config{
-				LeaderStrategy:    LeaderStrategyLease,
-				RebalanceInterval: 10 * time.Second,
-				HeartbeatTimeout:  5 * time.Second,
-			},
+			config: withConfig(func(c *Config) {
+				c.LeaderStrategy = LeaderStrategyLease
+				c.RebalanceInterval = 10 * time.Second
+				c.HeartbeatTimeout = 5 * time.Second
+			}),
 			wantErr: ErrInvalidRebalanceInterval,
 		},
 		{
 			name: "lease strategy accepts rebalance strictly less than heartbeat timeout",
-			config: Config{
-				LeaderStrategy:    LeaderStrategyLease,
-				RebalanceInterval: 4 * time.Second,
-				HeartbeatTimeout:  5 * time.Second,
-			},
+			config: withConfig(func(c *Config) {
+				c.LeaderStrategy = LeaderStrategyLease
+				c.RebalanceInterval = 4 * time.Second
+				c.HeartbeatTimeout = 5 * time.Second
+			}),
 		},
 		{
-			name: "lease strategy skips check when heartbeat timeout is unset",
-			config: Config{
-				LeaderStrategy:    LeaderStrategyLease,
-				RebalanceInterval: 5 * time.Second,
-			},
+			name: "lease strategy rejects unset heartbeat timeout",
+			config: withConfig(func(c *Config) {
+				c.LeaderStrategy = LeaderStrategyLease
+				c.RebalanceInterval = 5 * time.Second
+				c.HeartbeatTimeout = 0
+			}),
+			wantErr: ErrInvalidConfig,
 		},
 		{
 			name: "advisory strategy allows rebalance greater than heartbeat timeout",
-			config: Config{
-				LeaderStrategy:    LeaderStrategyAdvisory,
-				RebalanceInterval: time.Hour,
-				HeartbeatTimeout:  500 * time.Millisecond,
-			},
+			config: withConfig(func(c *Config) {
+				c.LeaderStrategy = LeaderStrategyAdvisory
+				c.RebalanceInterval = time.Hour
+				c.HeartbeatTimeout = 500 * time.Millisecond
+			}),
 		},
 	}
 
@@ -220,7 +228,7 @@ func TestStart_ForcedShutdownRestartRejectedUntilWorkersExit(t *testing.T) {
 		head: store.Cursor{TransactionID: 1, GlobalPosition: 1},
 	}
 
-	d := New(
+	d, err := New(
 		db,
 		storeStub,
 		reg,
@@ -234,6 +242,9 @@ func TestStart_ForcedShutdownRestartRejectedUntilWorkersExit(t *testing.T) {
 		WithMaxPollInterval(20*time.Millisecond),
 		WithShutdownTimeout(40*time.Millisecond),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 	db.ownerID = d.ID()
 
 	parentCtx1, cancel1 := context.WithCancel(context.Background())
@@ -267,7 +278,7 @@ func TestStart_ForcedShutdownRestartRejectedUntilWorkersExit(t *testing.T) {
 	leaderDone1 := d.leaderDone
 	d.mu.Unlock()
 
-	err := d.Start(context.Background())
+	err = d.Start(context.Background())
 	if !errors.Is(err, ErrAlreadyStarted) {
 		t.Fatalf("Start #2 during draining error = %v, want ErrAlreadyStarted", err)
 	}
@@ -340,7 +351,7 @@ func TestReportFatal_ConcurrentWithStartAndRestart(t *testing.T) {
 	}
 
 	db := &restartStubDB{assignActive: false}
-	d := New(
+	d, err := New(
 		db,
 		&threadSafeConsumerStore{},
 		reg,
@@ -352,6 +363,9 @@ func TestReportFatal_ConcurrentWithStartAndRestart(t *testing.T) {
 		WithDispatcherInterval(time.Hour),
 		WithShutdownTimeout(time.Second),
 	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
 	fatalErr := errors.New("concurrent fatal")
 	var wg sync.WaitGroup

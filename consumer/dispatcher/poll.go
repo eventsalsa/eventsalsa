@@ -101,7 +101,7 @@ func (d *PollDispatcher) WakeupChan() <-chan struct{} {
 func (d *PollDispatcher) currentHead(ctx context.Context) (store.Cursor, error) {
 	tx, err := d.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return store.Cursor{}, ctx.Err()
 		}
 		return store.Cursor{}, err

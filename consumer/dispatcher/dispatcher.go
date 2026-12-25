@@ -25,6 +25,9 @@ var (
 	// ErrNilQuerier indicates that a dispatcher was created without a head querier.
 	ErrNilQuerier = errors.New("dispatcher requires a head querier")
 
+	// ErrEmptyConnectionString indicates that a notify dispatcher was created without a connection string.
+	ErrEmptyConnectionString = errors.New("dispatcher requires a connection string")
+
 	// ErrEmptyChannel indicates that a notify dispatcher was created without a channel name.
 	ErrEmptyChannel = errors.New("dispatcher requires a notification channel")
 

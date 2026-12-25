@@ -4,12 +4,12 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"eventsalsa.dev/store"
 	storepostgres "eventsalsa.dev/store/postgres"
 
 	consumerpkg "eventsalsa.dev/consumer"
@@ -102,11 +102,55 @@ func TestSchemaQualifiedConsumerTables(t *testing.T) {
 		return nil
 	})
 
-	if checkpoint, err := consumerpostgres.GetCheckpoint(ctx, controlDB, consumerpostgres.DefaultCheckpointsTable, projection.Name()); err != nil || checkpoint != (store.Cursor{}) {
-		t.Fatalf("default public checkpoint=%+v (err=%v), want zero cursor", checkpoint, err)
+	if checkpoint, err := consumerpostgres.GetCheckpoint(ctx, controlDB, consumerpostgres.DefaultCheckpointsTable, projection.Name()); !errors.Is(err, consumerpostgres.ErrCheckpointNotFound) {
+		t.Fatalf("default public checkpoint=%+v (err=%v), want ErrCheckpointNotFound", checkpoint, err)
 	}
 
 	harness.stop(t)
+}
+
+func TestMissingCheckpointHaltsInsteadOfReplaying(t *testing.T) {
+	controlDB := openTestDB(t)
+	defer controlDB.Close()
+	setupSchema(t, controlDB)
+	defer cleanupTables(t, controlDB)
+
+	ctx := context.Background()
+	eventStore := storepostgres.NewStore(storepostgres.DefaultStoreConfig())
+	projection := newTestProjection("missing-cp-proj", "consumer-1", nil)
+
+	options := append(defaultConsumerOptions(), consumerpkg.WithMaxConsecutiveFailures(1))
+	harness := startTestConsumerWithProjections(t, "consumer-1",
+		[]consumerpkg.TxProjection{projection},
+		options...,
+	)
+
+	first := appendTestEvents(t, controlDB, eventStore, 1, "Order")
+	firstCursor := cursorOf(first)
+	waitForErr(t, defaultWaitTimeout, func() error {
+		cp, err := consumerpostgres.GetCheckpoint(ctx, controlDB, consumerpostgres.DefaultCheckpointsTable, projection.Name())
+		if err != nil {
+			return err
+		}
+		if cp != firstCursor {
+			return fmt.Errorf("checkpoint = %+v, want %+v", cp, firstCursor)
+		}
+		return nil
+	})
+
+	if _, err := controlDB.Exec(ctx, `DELETE FROM consumer_checkpoints WHERE handler_name = $1`, projection.Name()); err != nil {
+		t.Fatalf("delete checkpoint row: %v", err)
+	}
+
+	appendTestEvents(t, controlDB, eventStore, 1, "Order")
+
+	exitErr := harness.awaitExit(t, defaultWaitTimeout)
+	if !errors.Is(exitErr, consumerpkg.ErrConsecutiveFailures) || !errors.Is(exitErr, consumerpostgres.ErrCheckpointNotFound) {
+		t.Fatalf("daemon exit error = %v, want ErrConsecutiveFailures wrapping ErrCheckpointNotFound", exitErr)
+	}
+	if rows := getHandledRows(t, controlDB, projection.Name()); len(rows) != 1 {
+		t.Fatalf("handled rows after checkpoint deletion = %d, want 1 (no replay from 0)", len(rows))
+	}
 }
 
 func TestMultiSchemaAdvisoryLeaderIsolation(t *testing.T) {

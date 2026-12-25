@@ -12,9 +12,10 @@ func TestApplyOptionsMaxConsecutiveFailures(t *testing.T) {
 	defaults := DefaultConfig()
 
 	tests := []struct {
-		name string
-		opts []Option
-		want int
+		name    string
+		opts    []Option
+		want    int
+		wantErr error
 	}{
 		{
 			name: "omitted keeps default",
@@ -47,15 +48,24 @@ func TestApplyOptionsMaxConsecutiveFailures(t *testing.T) {
 			want: 3,
 		},
 		{
-			name: "nil option does not reset explicit zero",
-			opts: []Option{WithMaxConsecutiveFailures(0), nil},
-			want: 0,
+			name:    "nil option is rejected",
+			opts:    []Option{WithMaxConsecutiveFailures(0), nil},
+			wantErr: ErrNilOption,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := applyOptions(tc.opts...)
+			got, err := applyOptions(tc.opts...)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("applyOptions() error = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("applyOptions() error = %v", err)
+			}
 			if got.MaxConsecutiveFailures != tc.want {
 				t.Fatalf("MaxConsecutiveFailures = %d, want %d", got.MaxConsecutiveFailures, tc.want)
 			}
@@ -71,7 +81,10 @@ func TestRunHandlerMaxConsecutiveFailures(t *testing.T) {
 	}
 
 	t.Run("default triggers fatal shutdown after five failures", func(t *testing.T) {
-		cfg := applyOptions(baseOpts...)
+		cfg, err := applyOptions(baseOpts...)
+		if err != nil {
+			t.Fatalf("applyOptions() error = %v", err)
+		}
 		d, eventStore := newFailureThresholdTestDaemon(t, &cfg, 0)
 
 		done := make(chan struct{})
@@ -103,7 +116,10 @@ func TestRunHandlerMaxConsecutiveFailures(t *testing.T) {
 	t.Run("positive threshold triggers fatal shutdown at configured count", func(t *testing.T) {
 		opts := append([]Option(nil), baseOpts...)
 		opts = append(opts, WithMaxConsecutiveFailures(2))
-		cfg := applyOptions(opts...)
+		cfg, err := applyOptions(opts...)
+		if err != nil {
+			t.Fatalf("applyOptions() error = %v", err)
+		}
 		d, eventStore := newFailureThresholdTestDaemon(t, &cfg, 0)
 
 		done := make(chan struct{})
@@ -142,7 +158,10 @@ func TestRunHandlerMaxConsecutiveFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := append([]Option(nil), baseOpts...)
 			opts = append(opts, WithMaxConsecutiveFailures(tc.limit))
-			cfg := applyOptions(opts...)
+			cfg, err := applyOptions(opts...)
+			if err != nil {
+				t.Fatalf("applyOptions() error = %v", err)
+			}
 			d, eventStore := newFailureThresholdTestDaemon(t, &cfg, 8)
 
 			controlCtx, cancel := context.WithCancel(context.Background())

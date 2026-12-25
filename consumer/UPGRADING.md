@@ -1,5 +1,44 @@
 # Upgrading `eventsalsa/consumer`
 
+## Upgrading to the next `0.x` release (strict validation & missing checkpoint errors)
+
+The next `0.x` release introduces strict fail-loud contracts at daemon construction, dispatcher startup, and checkpoint reads:
+
+### 1. `consumer.New` now returns `(*Daemon, error)`
+
+Update every call site to handle the returned error:
+
+```go
+daemon, err := consumer.New(db, eventStore, registry, opts...)
+if err != nil {
+    return err
+}
+```
+
+### 2. Strict configuration, option, and strategy validation
+
+`consumer.New` and `Daemon.validate()` now reject invalid configuration immediately instead of skipping `nil` options, overwriting invalid fields with defaults, or falling through to default strategies:
+
+- `nil` options return `consumer.ErrNilOption`.
+- Non-positive sizes/durations (`BatchSize`, `PollInterval`, `DispatcherInterval`, `HeartbeatInterval`, `HeartbeatTimeout`, `RebalanceInterval`, `BatchTimeout`, `DetachedApplyTimeout`, `CheckpointTimeout`, `ShutdownTimeout`), `MaxPollInterval < PollInterval`, `BatchPause < 0`, `Logger == nil`, empty/whitespace table names, and non-positive `MaxConsecutiveFailures` when not explicitly set via `WithMaxConsecutiveFailures` return `consumer.ErrInvalidConfig`. (`BatchPause == 0` and `WithMaxConsecutiveFailures(0)` or negative values remain valid.)
+- Empty, whitespace, or unknown `LeaderStrategy` values return `consumer.ErrInvalidLeaderStrategy`.
+- Empty, whitespace, or unknown `DispatcherStrategy` values return `consumer.ErrInvalidDispatcherStrategy`.
+- `consumer.New` also validates required dependencies (`ErrNilDB`, `ErrNilStore`, `ErrNilRegistry`, registry validation errors), notify dispatcher parameters (`ErrMissingNotifyConnectionString`, `ErrMissingNotifyChannel`), and `RebalanceInterval < HeartbeatTimeout` for `LeaderStrategyLease` (`ErrInvalidRebalanceInterval`).
+
+### 3. `dispatcher.NotifyDispatcher` requires connection string and channel
+
+`dispatcher.NotifyDispatcher.Start` now returns `dispatcher.ErrEmptyConnectionString` when `connStr` is empty/whitespace and `dispatcher.ErrEmptyChannel` when `channel` is empty/whitespace, rather than falling back to poll-only mode. Reconciliation polling continues to run alongside the active `LISTEN/NOTIFY` listener.
+
+### 4. `postgres.GetCheckpoint` and `postgres.GetCheckpointForUpdate` return `ErrCheckpointNotFound`
+
+When no row exists in `consumer_checkpoints` (`pgx.ErrNoRows`), both `postgres.GetCheckpoint` and `postgres.GetCheckpointForUpdate` now return an error wrapping `postgres.ErrCheckpointNotFound` instead of `(store.Cursor{}, nil)`. Callers that check for an absent checkpoint row should check `errors.Is(err, postgres.ErrCheckpointNotFound)`.
+
+### 5. `dispatcher.PollDispatcher` preserves `BeginTx` context errors
+
+When `BeginTx` returns `context.Canceled` or `context.DeadlineExceeded` while the caller context is still active (`ctx.Err() == nil`), `PollDispatcher.currentHead` returns that underlying error instead of masking it with `nil`.
+
+---
+
 ## Upgrading to `v0.8.0` (from `eventsalsa.dev/projector` `v0.7.0` or `github.com/eventsalsa/projector`)
 
 `v0.8.0` retires `eventsalsa.dev/projector` in favor of **`eventsalsa.dev/consumer`** (`package consumer`), aligns handler interface and registry names across transactional and detached shapes, drops the previously deprecated filter decorator wrappers, and renames default PostgreSQL coordination tables and telemetry fields to match.
@@ -108,7 +147,7 @@ ALTER TABLE projection_checkpoints RENAME COLUMN projection_name TO handler_name
 ```
 
 ```go
-daemon := consumer.New(
+daemon, err := consumer.New(
     db,
     eventStore,
     registry,
@@ -117,6 +156,9 @@ daemon := consumer.New(
     consumer.WithCheckpointsTable("projection_checkpoints"),
     consumer.WithLeaderLeasesTable("projector_leader_leases"),
 )
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
 *(Note: when upgrading from `<= v0.6.0` under Path B, you must also add and backfill `last_transaction_id xid8` on `projection_checkpoints` as shown above.)*

@@ -149,13 +149,16 @@ func main() {
 		log.Fatal(err)
 	}
 
-	daemon := consumer.New(
+	daemon, err := consumer.New(
 		db,
 		eventStore,
 		registry,
 		consumer.WithBatchSize(100),
 		consumer.WithPollInterval(500*time.Millisecond),
 	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	if err := daemon.Start(ctx); err != nil {
 		log.Fatal(err)
@@ -172,7 +175,7 @@ If your projections do not need registration options, you can also build the reg
 The consumer daemon uses functional options. Most systems run well with the default configuration, but the runtime exposes full control over batching, polling intervals, timeouts, and table names:
 
 ```go
-daemon := consumer.New(
+daemon, err := consumer.New(
 	db,
 	eventStore,
 	registry,
@@ -195,6 +198,9 @@ daemon := consumer.New(
 	consumer.WithObserver(observer),
 	consumer.WithLogger(logger),
 )
+if err != nil {
+	log.Fatal(err)
+}
 ```
 
 | Option | Default | Description |
@@ -922,7 +928,7 @@ This is recommended for:
 `consumer.DispatcherStrategyNotify` pairs PostgreSQL `LISTEN`/`NOTIFY` with background reconciliation polling. Appends emitting `NOTIFY` wake up the dispatcher with sub-millisecond latency.
 
 ```go
-daemon := consumer.New(
+daemon, err := consumer.New(
 	db,
 	eventStore,
 	registry,
@@ -930,6 +936,9 @@ daemon := consumer.New(
 	consumer.WithNotifyConnectionString(connStr),
 	consumer.WithNotifyChannel("consumer_events"),
 )
+if err != nil {
+	log.Fatal(err)
+}
 ```
 
 :::caution
@@ -955,12 +964,15 @@ When running multiple consumer daemon processes, a leader coordinates handler as
 - **Cons**: Periodic lightweight write transactions for lease renewal.
 
 ```go
-daemon := consumer.New(
+daemon, err := consumer.New(
 	db,
 	eventStore,
 	registry,
 	consumer.WithLeaderStrategy(consumer.LeaderStrategyLease),
 )
+if err != nil {
+	log.Fatal(err)
+}
 ```
 
 ## PgBouncer and Transaction Pooling
@@ -1039,7 +1051,7 @@ func main() {
 
 	// 1. Initialize domain daemons with lease-based leader election.
 	// FromHandlers accepts any of the six consumer handler shapes.
-	ledgerDaemon := consumer.New(
+	ledgerDaemon, err := consumer.New(
 		db,
 		ledgerStore,
 		consumer.FromHandlers(ledgerHandlers...),
@@ -1050,8 +1062,11 @@ func main() {
 		consumer.WithCheckpointsTable("ledger.consumer_checkpoints"),
 		consumer.WithShutdownTimeout(15*time.Second),
 	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	billingDaemon := consumer.New(
+	billingDaemon, err := consumer.New(
 		db,
 		billingStore,
 		consumer.FromHandlers(billingHandlers...),
@@ -1062,6 +1077,9 @@ func main() {
 		consumer.WithCheckpointsTable("billing.consumer_checkpoints"),
 		consumer.WithShutdownTimeout(15*time.Second),
 	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	daemons := []*consumer.Daemon{ledgerDaemon, billingDaemon}
 

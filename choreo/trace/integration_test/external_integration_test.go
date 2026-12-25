@@ -212,7 +212,7 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		t.Fatalf("Registry.Add policy reactor: %v", addErr)
 	}
 
-	daemon := consumer.New(
+	daemon, err := consumer.New(
 		pool,
 		rawStore,
 		reg,
@@ -220,6 +220,9 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		consumer.WithDispatcherInterval(25*time.Millisecond),
 		consumer.WithRebalanceInterval(50*time.Millisecond),
 	)
+	if err != nil {
+		t.Fatalf("consumer.New: %v", err)
+	}
 	daemonCtx, stopDaemon := context.WithCancel(ctx)
 	defer stopDaemon()
 	go func() {

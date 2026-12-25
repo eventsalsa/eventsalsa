@@ -494,10 +494,16 @@ func TestErrgroupPropagatesFatalToSibling(t *testing.T) {
 	projection1 := newTestProjection("errgroup-1", "daemon-1", nil)
 	projection2 := newTestProjection("errgroup-2", "daemon-2", nil)
 
-	daemon1 := consumerpkg.New(sharedDB, eventStore,
+	daemon1, err := consumerpkg.New(sharedDB, eventStore,
 		consumerpkg.FromHandlers(projection1), defaultConsumerOptions()...)
-	daemon2 := consumerpkg.New(sharedDB, eventStore,
+	if err != nil {
+		t.Fatalf("create daemon1: %v", err)
+	}
+	daemon2, err := consumerpkg.New(sharedDB, eventStore,
 		consumerpkg.FromHandlers(projection2), defaultConsumerOptions()...)
+	if err != nil {
+		t.Fatalf("create daemon2: %v", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

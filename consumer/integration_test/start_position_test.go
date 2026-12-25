@@ -542,8 +542,14 @@ func TestStartPosition_ConcurrentTwoDaemonsColdBoot(t *testing.T) {
 	poolA := openTestDBWithMaxConns(t, 8)
 	poolB := openTestDBWithMaxConns(t, 8)
 
-	daemonA := consumerpkg.New(poolA, eventStore, makeRegistry("daemon-A"), defaultConsumerOptions()...)
-	daemonB := consumerpkg.New(poolB, eventStore, makeRegistry("daemon-B"), defaultConsumerOptions()...)
+	daemonA, err := consumerpkg.New(poolA, eventStore, makeRegistry("daemon-A"), defaultConsumerOptions()...)
+	if err != nil {
+		t.Fatalf("new daemon-A: %v", err)
+	}
+	daemonB, err := consumerpkg.New(poolB, eventStore, makeRegistry("daemon-B"), defaultConsumerOptions()...)
+	if err != nil {
+		t.Fatalf("new daemon-B: %v", err)
+	}
 
 	ctxA, cancelA := context.WithCancel(context.Background())
 	ctxB, cancelB := context.WithCancel(context.Background())
@@ -652,13 +658,12 @@ func TestStartPosition_LeaseSchemaAndInvalidRegistryStartup(t *testing.T) {
 	if regErr := badRegistry.AddReactor(&scriptedReactor{core: &scriptedDetachedProjection{name: "bad"}}, consumerpkg.WithStartFromCursor(store.Cursor{})); !errors.Is(regErr, consumerpkg.ErrInvalidStartCursor) {
 		t.Fatalf("AddReactor invalid cursor error = %v, want ErrInvalidStartCursor", regErr)
 	}
-	invalidDaemon := consumerpkg.New(controlDB, eventStore, badRegistry,
+	if _, err := consumerpkg.New(controlDB, eventStore, badRegistry,
 		consumerpkg.WithInstancesTable(customSchema+".consumer_instances"),
 		consumerpkg.WithAssignmentsTable(customSchema+".consumer_assignments"),
 		consumerpkg.WithCheckpointsTable(customSchema+".consumer_checkpoints"),
-	)
-	if err := invalidDaemon.Start(ctx); !errors.Is(err, consumerpkg.ErrInvalidStartCursor) {
-		t.Fatalf("invalid Start() error = %v, want ErrInvalidStartCursor", err)
+	); !errors.Is(err, consumerpkg.ErrInvalidStartCursor) {
+		t.Fatalf("invalid New() error = %v, want ErrInvalidStartCursor", err)
 	}
 
 	var cpRows int
