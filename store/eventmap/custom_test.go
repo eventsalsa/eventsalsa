@@ -550,3 +550,127 @@ func TestCodecEncodeMetadataNormalizationAndCloning(t *testing.T) {
 		runGeneratedGoTest(t, modRoot)
 	})
 }
+
+func TestGenerate_AmbiguousImports(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects ambiguous dot-suffixed imports on custom event field", func(t *testing.T) {
+		t.Parallel()
+
+		eventsDir := t.TempDir()
+		writeFile(t, filepath.Join(eventsDir, "events.go"), `package events
+
+import (
+	"gopkg.in/yaml.v2"
+	"gopkg.in/yaml.v3"
+)
+
+type Created struct {
+	Email string `+"`json:\"email\"`"+`
+	Node  yaml.Node `+"`json:\"node\"`"+`
+}
+`)
+		gen := eventmap.NewGenerator(&eventmap.Config{
+			InputDir:     eventsDir,
+			OutputDir:    t.TempDir(),
+			OutputFile:   "event_mapping.gen.go",
+			PackageName:  "generated",
+			ModulePath:   "example.com/ambig/events",
+			CustomFields: []eventmap.CustomFieldSpec{{Event: "Created", Field: "Email"}},
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		err := gen.Generate()
+		if err == nil {
+			t.Fatal("expected ambiguity error from Generate()")
+		}
+		for _, want := range []string{"ambiguous package identifier \"yaml\"", "gopkg.in/yaml.v2", "gopkg.in/yaml.v3"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("Generate() err = %q, want substring %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("rejects ambiguous imports when checking embedded struct owner", func(t *testing.T) {
+		t.Parallel()
+
+		eventsDir := t.TempDir()
+		writeFile(t, filepath.Join(eventsDir, "events.go"), `package events
+
+import (
+	"example.com/a/shared/v2"
+	"example.com/b/shared/v3"
+)
+
+type Created struct {
+	shared.Base
+	Email string `+"`json:\"email\"`"+`
+}
+`)
+		gen := eventmap.NewGenerator(&eventmap.Config{
+			InputDir:     eventsDir,
+			OutputDir:    t.TempDir(),
+			OutputFile:   "event_mapping.gen.go",
+			PackageName:  "generated",
+			ModulePath:   "example.com/ambigemb/events",
+			CustomFields: []eventmap.CustomFieldSpec{{Event: "Created", Field: "Missing"}},
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		err := gen.Generate()
+		if err == nil {
+			t.Fatal("expected ambiguity error from Generate()")
+		}
+		for _, want := range []string{"ambiguous package identifier \"shared\"", "example.com/a/shared/v2", "example.com/b/shared/v3"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("Generate() err = %q, want substring %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("succeeds when explicit alias disambiguates colliding imports", func(t *testing.T) {
+		t.Parallel()
+
+		eventsDir := t.TempDir()
+		outDir := t.TempDir()
+		writeFile(t, filepath.Join(eventsDir, "events.go"), `package events
+
+import (
+	"gopkg.in/yaml.v2"
+	yaml "gopkg.in/yaml.v3"
+)
+
+type Created struct {
+	Email string `+"`json:\"email\"`"+`
+	Node  yaml.Node `+"`json:\"node\"`"+`
+}
+`)
+		gen := eventmap.NewGenerator(&eventmap.Config{
+			InputDir:     eventsDir,
+			OutputDir:    outDir,
+			OutputFile:   "event_mapping.gen.go",
+			PackageName:  "generated",
+			ModulePath:   "example.com/aliasok/events",
+			CustomFields: []eventmap.CustomFieldSpec{{Event: "Created", Field: "Email"}},
+		})
+		if err := gen.Discover(); err != nil {
+			t.Fatalf("Discover: %v", err)
+		}
+		if err := gen.Generate(); err != nil {
+			t.Fatalf("Generate() unexpected error: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(outDir, "event_mapping.gen.go"))
+		if err != nil {
+			t.Fatalf("read generated file: %v", err)
+		}
+		code := string(data)
+		if !strings.Contains(code, `yaml "gopkg.in/yaml.v3"`) {
+			t.Fatalf("generated file missing disambiguated yaml.v3 import:\n%s", code)
+		}
+		if strings.Contains(code, `"gopkg.in/yaml.v2"`) {
+			t.Fatalf("generated file unexpectedly imported yaml.v2:\n%s", code)
+		}
+	})
+}

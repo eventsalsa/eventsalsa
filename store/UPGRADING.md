@@ -1,5 +1,23 @@
 # Upgrading Guide
 
+## Upgrading from `v0.8.x` to `v0.9.0` *(unreleased)*
+
+`v0.9.0` tightens contract enforcement across `postgres.Store.ReadEvents`, `cmd/eventmap-gen`, and `eventmap` so misconfiguration and ambiguous imports fail explicitly instead of succeeding silently.
+
+### Breaking API & CLI Changes
+
+1. **`ReadEvents` rejects non-positive `limit`:**
+   - `postgres.Store.ReadEvents` returns an explicit error (`read events limit must be > 0, got %d`) when `limit <= 0` instead of returning `nil, nil`.
+   - Ensure all callers pass a positive batch size (`limit > 0`).
+2. **`eventmap-gen` fails when module path auto-detection fails:**
+   - When `-module` is omitted and `detectModulePath` fails (missing or malformed `go.mod`, or directory read error), `eventmap-gen` exits with an error (`could not auto-detect module path (pass -module explicitly): ...`) instead of printing a warning and emitting relative imports.
+   - Run `eventmap-gen` inside a valid Go module or pass `-module` explicitly.
+3. **`eventmap` rejects ambiguous import resolution:**
+   - When resolving package selectors for custom-coded event types, `eventmap` collects all matching candidates in each resolution pass (explicit alias, exact base path, versioned parent path, dot-suffixed or hyphenated path) and returns an explicit ambiguity error listing all matching import paths when more than one matches.
+   - Add an explicit import alias in the domain event file to disambiguate colliding imports.
+
+---
+
 ## Upgrading from `v0.4.0` to `v0.5.0` *(unreleased)*
 
 `v0.5.0` simplifies infrastructure causal metadata to **`TraceID`** and **`CausationID`** (removing `CorrelationID`), adds a partial `trace_id` index (`idx_events_trace`) across all migration strategies, and introduces helper APIs (`ExpectedVersion.Matches`, plus `MarshalEvent` and `FromESEventAs[T]` in `eventmap-gen`) for higher-level command handling.

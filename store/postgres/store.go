@@ -463,10 +463,7 @@ func (s *Store) readEvents(ctx context.Context, tx pgx.Tx, after store.Cursor, l
 	}
 
 	if limit <= 0 {
-		if s.config.Logger != nil {
-			s.config.Logger.Debug(ctx, "events read", "count", 0)
-		}
-		return nil, nil
+		return nil, fmt.Errorf("read events limit must be > 0, got %d", limit)
 	}
 
 	query, args := buildReadEventsQuery(s.config.EventsTable, after, limit)
