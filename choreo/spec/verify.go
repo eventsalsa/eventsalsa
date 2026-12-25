@@ -722,14 +722,15 @@ func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
 		return k, true
 	}
 	if n.ReadModel != "" {
-		if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.ReadModel }); ok {
-			return k, true
+		if k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.ReadModel }); count > 0 {
+			return k, count == 1
 		}
-		if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Table == n.ReadModel }); ok {
-			return k, true
+		if k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Table == n.ReadModel }); count > 0 {
+			return k, count == 1
 		}
 	}
-	return m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return strings.ReplaceAll(pr.Table, ".", "_") == n.Name })
+	k, count := m.matchUniqueProjection(n.BC, func(pr *ProjectionDecl) bool { return strings.ReplaceAll(pr.Table, ".", "_") == n.Name })
+	return k, count == 1
 }
 
 func (m *verifyModel) findProjection(bc string, match func(*ProjectionDecl) bool) (string, bool) {
@@ -740,6 +741,20 @@ func (m *verifyModel) findProjection(bc string, match func(*ProjectionDecl) bool
 		}
 	}
 	return "", false
+}
+
+func (m *verifyModel) matchUniqueProjection(bc string, match func(*ProjectionDecl) bool) (matchedKey string, count int) {
+	for _, k := range m.projKeys {
+		pr := m.projs[k]
+		if pr.Context == bc && match(pr) {
+			matchedKey = k
+			count++
+		}
+	}
+	if count != 1 {
+		return "", count
+	}
+	return matchedKey, 1
 }
 
 func (m *verifyModel) matchBoundaryNode(n *choreo.Node) (string, bool) {

@@ -1112,3 +1112,51 @@ scenario "place" {
 		}
 	})
 }
+
+func TestVerify_AmbiguousNormalizedTableFallbackRejected(t *testing.T) {
+	t.Parallel()
+
+	src := `context orders {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+  projection P1 {
+    on OrderPlaced
+    table "orders.shared"
+  }
+  projection P2 {
+    on OrderPlaced
+    table "orders.shared"
+  }
+}
+
+scenario "place" {
+  flow orders.PlaceOrder by Customer -> succeeded {
+    reaches orders.OrderPlaced
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "ambiguous_norm_table.choreo", src)
+
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindProjection, Name: "orders_shared", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if rep.OK {
+		t.Fatal("expected ambiguous normalized table fallback to fail")
+	}
+	if !hasVerifyMismatch(rep, "undeclared-node", "orders:projection:orders_shared", "") {
+		t.Fatalf("expected undeclared-node for orders_shared, got %+v", rep.Mismatches)
+	}
+	if !hasVerifyMismatch(rep, "missing-node", "projection P1", "") || !hasVerifyMismatch(rep, "missing-node", "projection P2", "") {
+		t.Fatalf("expected missing-node for both P1 and P2, got %+v", rep.Mismatches)
+	}
+}
