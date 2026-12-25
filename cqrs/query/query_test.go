@@ -279,6 +279,112 @@ func TestBus_PointerQueryAndNilReturnSafety(t *testing.T) {
 	}
 }
 
+func nilResultMiddleware(_ query.UntypedFunc) query.UntypedFunc {
+	return func(context.Context, any) (any, error) {
+		return nil, nil
+	}
+}
+
+func assertNilMiddlewareRejected[R any](t *testing.T) {
+	t.Helper()
+
+	var zero R
+	handler := query.Func[testProfileQuery, R](func(context.Context, testProfileQuery) (R, error) {
+		return zero, nil
+	})
+
+	wrapped, err := query.Wrap(handler, nilResultMiddleware)
+	if err != nil {
+		t.Fatalf("Wrap: %v", err)
+	}
+	if _, hErr := wrapped.Handle(context.Background(), testProfileQuery{}); !errors.Is(
+		hErr, query.ErrInvalidResultType,
+	) {
+		t.Fatalf("Wrap[%T] nil middleware got %v, want ErrInvalidResultType", zero, hErr)
+	}
+
+	bus, err := query.NewBus(query.WithMiddleware(nilResultMiddleware))
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	query.MustRegister(bus, handler)
+	if _, qErr := query.Execute[R](context.Background(), bus, testProfileQuery{}); !errors.Is(
+		qErr, query.ErrInvalidResultType,
+	) {
+		t.Fatalf("Execute[%T] nil middleware got %v, want ErrInvalidResultType", zero, qErr)
+	}
+}
+
+func assertNilMiddlewareAccepted[R any](t *testing.T, isNil func(R) bool) {
+	t.Helper()
+
+	var zero R
+	handler := query.Func[testProfileQuery, R](func(context.Context, testProfileQuery) (R, error) {
+		return zero, nil
+	})
+
+	wrapped, err := query.Wrap(handler, nilResultMiddleware)
+	if err != nil {
+		t.Fatalf("Wrap: %v", err)
+	}
+	gotWrap, hErr := wrapped.Handle(context.Background(), testProfileQuery{})
+	if hErr != nil || !isNil(gotWrap) {
+		t.Fatalf("Wrap[%T] nil middleware got (%#v, %v), want (nil, nil)", zero, gotWrap, hErr)
+	}
+
+	bus, err := query.NewBus(query.WithMiddleware(nilResultMiddleware))
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
+	}
+	query.MustRegister(bus, handler)
+	gotExec, qErr := query.Execute[R](context.Background(), bus, testProfileQuery{})
+	if qErr != nil || !isNil(gotExec) {
+		t.Fatalf("Execute[%T] nil middleware got (%#v, %v), want (nil, nil)", zero, gotExec, qErr)
+	}
+}
+
+func TestNilMiddlewareResult(t *testing.T) {
+	t.Parallel()
+
+	t.Run("non-nillable int", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareRejected[int](t)
+	})
+	t.Run("non-nillable string", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareRejected[string](t)
+	})
+	t.Run("non-nillable struct", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareRejected[testProfileResult](t)
+	})
+
+	t.Run("nillable pointer", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[*testProfileResult](t, func(v *testProfileResult) bool { return v == nil })
+	})
+	t.Run("nillable slice", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[[]string](t, func(v []string) bool { return v == nil })
+	})
+	t.Run("nillable map", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[map[string]int](t, func(v map[string]int) bool { return v == nil })
+	})
+	t.Run("nillable func", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[func()](t, func(v func()) bool { return v == nil })
+	})
+	t.Run("nillable chan", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[chan int](t, func(v chan int) bool { return v == nil })
+	})
+	t.Run("nillable any", func(t *testing.T) {
+		t.Parallel()
+		assertNilMiddlewareAccepted[any](t, func(v any) bool { return v == nil })
+	})
+}
+
 func TestBus_MustRegisterPanics(t *testing.T) {
 	t.Parallel()
 
