@@ -416,17 +416,17 @@ scenario "return-damaged" {
 
 	// Live trace snapshot omits metadata["when"] completely.
 	traceSnap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "return-good", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnLoan"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindEvent, Name: "LoanReturned"},
-		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindPolicy, Name: "RestockPolicy"},
-		{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindCommand, Name: "RestockCopy"},
-		{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindEvent, Name: "CopyRestocked"},
+		{ID: "c1", TraceID: "t1", FlowKey: "return-good", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnLoan", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindEvent, Name: "LoanReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindPolicy, Name: "RestockPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindCommand, Name: "RestockCopy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "return-good", BC: "loans", Kind: choreo.KindEvent, Name: "CopyRestocked", Outcome: choreo.OutcomeSucceeded},
 
-		{ID: "c3", TraceID: "t2", FlowKey: "return-damaged", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnLoan"},
-		{ID: "e3", ParentID: "c3", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindEvent, Name: "LoanReturned"},
-		{ID: "p2", ParentID: "e3", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindPolicy, Name: "DamagePolicy"},
-		{ID: "c4", ParentID: "p2", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindCommand, Name: "QuarantineCopy"},
-		{ID: "e4", ParentID: "c4", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindEvent, Name: "CopyQuarantined"},
+		{ID: "c3", TraceID: "t2", FlowKey: "return-damaged", Actor: "Clerk", BC: "loans", Kind: choreo.KindCommand, Name: "ReturnLoan", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e3", ParentID: "c3", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindEvent, Name: "LoanReturned", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p2", ParentID: "e3", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindPolicy, Name: "DamagePolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c4", ParentID: "p2", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindCommand, Name: "QuarantineCopy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e4", ParentID: "c4", TraceID: "t2", FlowKey: "return-damaged", BC: "loans", Kind: choreo.KindEvent, Name: "CopyQuarantined", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize trace: %v", err)

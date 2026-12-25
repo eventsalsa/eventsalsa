@@ -19,6 +19,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 			BC:      "ordering",
 			Kind:    choreo.KindCommand,
 			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID:       "evt-1",
@@ -28,6 +29,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 			BC:       "ordering",
 			Kind:     choreo.KindEvent,
 			Name:     "OrderPlaced",
+			Outcome:  choreo.OutcomeSucceeded,
 		},
 	}
 	if includeProjection {
@@ -41,6 +43,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 			Name:      "OrderSummaryProjection",
 			ReadModel: "ordering.order_summaries",
 			Operation: "upsert",
+			Outcome:   choreo.OutcomeSucceeded,
 		})
 	}
 	if includeRemovedContract {
@@ -54,6 +57,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 			BoundaryRole: choreo.BoundaryIntegrationEvent,
 			Contract:     "ordering.legacy.v0",
 			Name:         "LegacyOrderPlaced",
+			Outcome:      choreo.OutcomeSucceeded,
 		})
 	}
 	mapping := "OrderPlaced -> CollectPayment"
@@ -71,6 +75,7 @@ func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alt
 		Contract:     "ordering.integration.order_placed.v1",
 		Mapping:      mapping,
 		Name:         "PaymentOrderPlaced",
+		Outcome:      choreo.OutcomeSucceeded,
 	})
 
 	snap, err := choreo.Canonicalize(raw)
@@ -164,6 +169,7 @@ func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
 				BC:      "ordering",
 				Kind:    choreo.KindCommand,
 				Name:    "CancelOrder",
+				Outcome: choreo.OutcomeSucceeded,
 			},
 			{
 				ID:       "evt-1",
@@ -173,6 +179,7 @@ func TestCompare_DetectsSurgicalActorChanges(t *testing.T) {
 				BC:       "ordering",
 				Kind:     choreo.KindEvent,
 				Name:     "OrderCanceled",
+				Outcome:  choreo.OutcomeSucceeded,
 			},
 		})
 		if err != nil {
@@ -253,6 +260,7 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 				Kind:     choreo.KindCommand,
 				Name:     "ApproveExpense",
 				Metadata: map[string]any{"commandId": cmdID},
+				Outcome:  choreo.OutcomeSucceeded,
 			},
 			{
 				ID:       "evt-1",
@@ -263,6 +271,7 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 				Kind:     choreo.KindEvent,
 				Name:     "ExpenseApproved",
 				Metadata: map[string]any{"streamID": streamID, "eventVersion": ver},
+				Outcome:  choreo.OutcomeSucceeded,
 			},
 			{
 				ID:           "bnd-1",
@@ -274,6 +283,7 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 				BoundaryRole: choreo.BoundaryIntegrationEvent,
 				Contract:     v1FlowContract,
 				Name:         "ExpenseApprovedContract",
+				Outcome:      choreo.OutcomeSucceeded,
 			},
 		}
 		if extraLegacyFlowContract != "" {
@@ -286,6 +296,7 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 					Kind:     choreo.KindCommand,
 					Name:     "ApproveExpense",
 					Metadata: map[string]any{"commandId": "legacy-" + cmdID},
+					Outcome:  choreo.OutcomeSucceeded,
 				},
 				choreo.RawNode{
 					ID:           "bnd-legacy",
@@ -297,6 +308,7 @@ func TestCompare_IgnoresVolatileMetadataAndRetainsMigratedContracts(t *testing.T
 					BoundaryRole: choreo.BoundaryIntegrationEvent,
 					Contract:     extraLegacyFlowContract,
 					Name:         "ExpenseApprovedContract",
+					Outcome:      choreo.OutcomeSucceeded,
 				},
 			)
 		}
@@ -346,22 +358,22 @@ func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
 	t.Parallel()
 
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
-		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
-		{ID: "a1", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid ACL", External: "SendGrid"},
-		{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "SendGrid"},
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a1", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid ACL", External: "SendGrid", Outcome: choreo.OutcomeSucceeded},
+		{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "SendGrid", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize base: %v", err)
 	}
 
 	head, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized"},
-		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy"},
-		{ID: "a2", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Postmark ACL", External: "Postmark"},
-		{ID: "x2", ParentID: "a2", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Postmark"},
+		{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Authorize", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Authorized", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindPolicy, Name: "GatewayPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a2", ParentID: "p1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Postmark ACL", External: "Postmark", Outcome: choreo.OutcomeSucceeded},
+		{ID: "x2", ParentID: "a2", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Postmark", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize head: %v", err)
@@ -390,11 +402,11 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 	t.Parallel()
 
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
-		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize base: %v", err)
@@ -402,16 +414,16 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 
 	// Adding a second flow that references the exact same unchanged contract must report 0 changed contracts.
 	headAddedFlow, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
-		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
-		{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace"},
-		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-		{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-		{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
-		{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+		{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize headAddedFlow: %v", err)
@@ -427,8 +439,8 @@ func TestCompare_ContractCountsDeduplicatedAndDeprecatedAllowed(t *testing.T) {
 	// Removing one contract across all 3 boundary roles counts as 1 changed / 1 removed,
 	// and Check skips it when explicitly listed in DeprecatedContracts.
 	headRemoved, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize headRemoved: %v", err)
@@ -461,11 +473,11 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Parallel()
 
 	placedNodes := []choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
-		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 	}
 
 	t.Run("brand new contract across 3 roles counts as 1 changed", func(t *testing.T) {
@@ -491,11 +503,11 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		t.Parallel()
 		bothFlows := append([]choreo.RawNode(nil), placedNodes...)
 		bothFlows = append(bothFlows,
-			choreo.RawNode{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace"},
-			choreo.RawNode{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-			choreo.RawNode{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1"},
-			choreo.RawNode{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1"},
+			choreo.RawNode{ID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindCommand, Name: "RetryPlace", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "e2", ParentID: "c2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "o2", ParentID: "e2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t2", FlowKey: "f2", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed v1", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "a2", ParentID: "i2", TraceID: "t2", FlowKey: "f2", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 		)
 		base, err := choreo.Canonicalize(bothFlows)
 		if err != nil {
@@ -537,8 +549,8 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		t.Parallel()
 		baseNodes := append([]choreo.RawNode(nil), placedNodes...)
 		baseNodes = append(baseNodes,
-			choreo.RawNode{ID: "o2", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out2", Contract: "ordering.integration.second.v1"},
-			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Second v1", Contract: "ordering.integration.second.v1"},
+			choreo.RawNode{ID: "o2", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out2", Contract: "ordering.integration.second.v1", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "i2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Second v1", Contract: "ordering.integration.second.v1", Outcome: choreo.OutcomeSucceeded},
 		)
 		base, err := choreo.Canonicalize(baseNodes)
 		if err != nil {
@@ -571,14 +583,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("blank contract ID is not suppressed by empty key in DeprecatedContracts", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Nameless", Contract: ""},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Nameless", Contract: "", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -598,14 +610,14 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("whitespace-padded removed contract matches trimmed DeprecatedContracts entry", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Padded", Contract: "  ordering.integration.legacy.v1  "},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Padded", Contract: "  ordering.integration.legacy.v1  ", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -625,16 +637,16 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("contract version bump plus second added role counts as 2 changed and 1 removed", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v2"},
-			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v2", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -652,16 +664,16 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 	t.Run("in-place mapping change plus duplicate existing contract node counts as 1 changed", func(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v1-map"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v1-map", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v2-map"},
-			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Placed", Contract: "ordering.integration.placed.v1", Mapping: "v2-map", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -700,18 +712,18 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 		t.Parallel()
 		base, err := choreo.Canonicalize([]choreo.RawNode{
 			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected, Error: ""},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize base: %v", err)
 		}
 		head, err := choreo.Canonicalize([]choreo.RawNode{
 			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected, Error: "ordering: empty order"},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Metadata: map[string]any{"eventVersion": 1, "streamVersion": 3}},
-			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1 (Protobuf)"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Metadata: map[string]any{"eventVersion": 1, "streamVersion": 3}, Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Mapping: "domain.Placed -> placed.v1 (Protobuf)", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize head: %v", err)
@@ -805,9 +817,9 @@ func TestCompare_ContractDedupAndCheckMatrix(t *testing.T) {
 				t.Parallel()
 				nodes := []choreo.RawNode{
 					{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeRejected},
-					{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed"},
-					{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-					{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline},
+					{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindEvent, Name: "Placed", Outcome: choreo.OutcomeSucceeded},
+					{ID: "b1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+					{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindProjection, Name: "order_summaries", ReadModel: "ordering.order_summaries", Operation: "upsert", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 				}
 				nodes = tc.mutate(nodes)
 				mutated, mErr := choreo.Canonicalize(nodes)
@@ -897,17 +909,17 @@ func TestCompare_SiblingReturnCopyRootsWithVolatileCommandID(t *testing.T) {
 func multiHopContractRawNodes(traceID, flowKey, contract string) []choreo.RawNode {
 	prefix := flowKey + "-"
 	return []choreo.RawNode{
-		{ID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
-		{ID: prefix + "e1", ParentID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
-		{ID: prefix + "o1", ParentID: prefix + "e1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract},
-		{ID: prefix + "i1", ParentID: prefix + "o1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlacedIntegration", Contract: contract},
-		{ID: prefix + "a1", ParentID: prefix + "i1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: contract},
-		{ID: prefix + "pol1", ParentID: prefix + "a1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindPolicy, Name: "PostInvoicePolicy"},
-		{ID: prefix + "c2", ParentID: prefix + "pol1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindCommand, Name: "PostInvoice"},
-		{ID: prefix + "e2", ParentID: prefix + "c2", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindEvent, Name: "InvoicePosted"},
-		{ID: prefix + "proj1", ParentID: prefix + "e2", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindProjection, Name: "InvoiceLedger", ReadModel: "billing.invoice_ledger", Operation: "insert"},
-		{ID: prefix + "ext1", ParentID: prefix + "proj1", TraceID: traceID, FlowKey: flowKey, BC: "", Kind: choreo.KindExternal, Name: "LedgerWebhook", External: "LedgerWebhook"},
-		{ID: prefix + "down1", ParentID: prefix + "ext1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "InvoicePostedIntegration", Contract: "billing.integration.posted.v1"},
+		{ID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "e1", ParentID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "o1", ParentID: prefix + "e1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "i1", ParentID: prefix + "o1", TraceID: traceID, FlowKey: flowKey, BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlacedIntegration", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "a1", ParentID: prefix + "i1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "In", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "pol1", ParentID: prefix + "a1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindPolicy, Name: "PostInvoicePolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "c2", ParentID: prefix + "pol1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindCommand, Name: "PostInvoice", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "e2", ParentID: prefix + "c2", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindEvent, Name: "InvoicePosted", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "proj1", ParentID: prefix + "e2", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindProjection, Name: "InvoiceLedger", ReadModel: "billing.invoice_ledger", Operation: "insert", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "ext1", ParentID: prefix + "proj1", TraceID: traceID, FlowKey: flowKey, BC: "", Kind: choreo.KindExternal, Name: "LedgerWebhook", External: "LedgerWebhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "down1", ParentID: prefix + "ext1", TraceID: traceID, FlowKey: flowKey, BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "InvoicePostedIntegration", Contract: "billing.integration.posted.v1", Outcome: choreo.OutcomeSucceeded},
 	}
 }
 
@@ -1079,6 +1091,7 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		baseRaw := append(multiHopContractRawNodes("t1", "primary", v1), choreo.RawNode{
 			ID: "primary-del1", ParentID: "primary-e2", TraceID: "t1", FlowKey: "primary",
 			BC: "billing", Kind: choreo.KindProjection, Name: "DeprecatedAuditView",
+			Outcome: choreo.OutcomeSucceeded,
 		})
 		base := mustCanon(t, baseRaw)
 		head := mustCanon(t, multiHopContractRawNodes("t1", "primary", v2))
@@ -1115,6 +1128,7 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		headRaw := append(multiHopContractRawNodes("t1", "primary", v2), choreo.RawNode{
 			ID: "primary-add1", ParentID: "primary-e2", TraceID: "t1", FlowKey: "primary",
 			BC: "billing", Kind: choreo.KindProjection, Name: "RealtimeAnalytics",
+			Outcome: choreo.OutcomeSucceeded,
 		})
 		head := mustCanon(t, headRaw)
 
@@ -1175,18 +1189,18 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 	t.Run("ambiguous duplicate unmatched downstream nodes are not mis-paired", func(t *testing.T) {
 		t.Parallel()
 		base := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1"},
-			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
-			{ID: "o2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2"},
-			{ID: "p2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v2", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		head := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-			{ID: "o3", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v3"},
-			{ID: "p3", ParentID: "o3", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
-			{ID: "o4", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v4"},
-			{ID: "p4", ParentID: "o4", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o3", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v3", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p3", ParentID: "o3", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o4", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: "ordering.integration.placed.v4", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p4", ParentID: "o4", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		d, err := diff.Compare(base, head)
 		if err != nil {
@@ -1201,10 +1215,10 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		t.Parallel()
 		makeExtSnap := func(ext string) *choreo.Snapshot {
 			return mustCanon(t, []choreo.RawNode{
-				{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Charge"},
-				{ID: "a1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "GatewayACL", External: ext},
-				{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Gateway", External: ext},
-				{ID: "ch1", ParentID: "x1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "GatewayCalled"},
+				{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Charge", Outcome: choreo.OutcomeSucceeded},
+				{ID: "a1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "GatewayACL", External: ext, Outcome: choreo.OutcomeSucceeded},
+				{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Gateway", External: ext, Outcome: choreo.OutcomeSucceeded},
+				{ID: "ch1", ParentID: "x1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "GatewayCalled", Outcome: choreo.OutcomeSucceeded},
 			})
 		}
 		d, err := diff.Compare(makeExtSnap("Stripe"), makeExtSnap("Adyen"))
@@ -1220,10 +1234,10 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		t.Parallel()
 		makeExtSnap := func(ext string) *choreo.Snapshot {
 			return mustCanon(t, []choreo.RawNode{
-				{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Charge"},
-				{ID: "a1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "GatewayACL", External: ext},
-				{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Gateway", External: ext},
-				{ID: "ch1", ParentID: "x1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "GatewayCalled"},
+				{ID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindCommand, Name: "Charge", Outcome: choreo.OutcomeSucceeded},
+				{ID: "a1", ParentID: "c1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "GatewayACL", External: ext, Outcome: choreo.OutcomeSucceeded},
+				{ID: "x1", ParentID: "a1", TraceID: "t1", FlowKey: "pay", BC: "", Kind: choreo.KindExternal, Name: "Gateway", External: ext, Outcome: choreo.OutcomeSucceeded},
+				{ID: "ch1", ParentID: "x1", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "GatewayCalled", Outcome: choreo.OutcomeSucceeded},
 			})
 		}
 		d, err := diff.Compare(makeExtSnap("api.v1"), makeExtSnap("api.v2"))
@@ -1305,11 +1319,11 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		t.Parallel()
 		makeDupAncestor := func(contract string) *choreo.Snapshot {
 			return mustCanon(t, []choreo.RawNode{
-				{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-				{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract},
-				{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "HandleA"},
-				{ID: "o2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract},
-				{ID: "p2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "HandleB"},
+				{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+				{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+				{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "HandleA", Outcome: choreo.OutcomeSucceeded},
+				{ID: "o2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+				{ID: "p2", ParentID: "o2", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "HandleB", Outcome: choreo.OutcomeSucceeded},
 			})
 		}
 		d, err := diff.Compare(makeDupAncestor(v1), makeDupAncestor(v2))
@@ -1344,18 +1358,18 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 func treasuryBoundaryRawNodes(traceID, flowKey, ieName, contract string) []choreo.RawNode {
 	prefix := flowKey + "-"
 	return []choreo.RawNode{
-		{ID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindCommand, Name: "ApproveExpense"},
-		{ID: prefix + "e1", ParentID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindEvent, Name: "ExpenseApproved"},
-		{ID: prefix + "o1", ParentID: prefix + "e1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "ExpenseApproved Outbound ACL", Contract: contract},
-		{ID: prefix + "i1", ParentID: prefix + "o1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: ieName, Contract: contract},
-		{ID: prefix + "a1", ParentID: prefix + "i1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Expense Approved Inbound ACL", Contract: contract},
-		{ID: prefix + "pol1", ParentID: prefix + "a1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "ExpenseApprovedPolicy"},
-		{ID: prefix + "c2", ParentID: prefix + "pol1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindCommand, Name: "QueuePayout"},
-		{ID: prefix + "e2", ParentID: prefix + "c2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindEvent, Name: "PayoutQueued"},
-		{ID: prefix + "pol2", ParentID: prefix + "e2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "BankPayoutPolicy"},
-		{ID: prefix + "acl2", ParentID: prefix + "pol2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Bank Payout ACL", External: "BankAPI"},
-		{ID: prefix + "gw1", ParentID: prefix + "acl2", TraceID: traceID, FlowKey: flowKey, BC: "", Kind: choreo.KindExternal, Name: "BankPayoutGateway", External: "BankAPI"},
-		{ID: prefix + "proj1", ParentID: prefix + "gw1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindProjection, Name: "payout_ledger", ReadModel: "treasury.payout_ledger", Operation: "insert"},
+		{ID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindCommand, Name: "ApproveExpense", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "e1", ParentID: prefix + "c1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindEvent, Name: "ExpenseApproved", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "o1", ParentID: prefix + "e1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "ExpenseApproved Outbound ACL", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "i1", ParentID: prefix + "o1", TraceID: traceID, FlowKey: flowKey, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: ieName, Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "a1", ParentID: prefix + "i1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Expense Approved Inbound ACL", Contract: contract, Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "pol1", ParentID: prefix + "a1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "ExpenseApprovedPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "c2", ParentID: prefix + "pol1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindCommand, Name: "QueuePayout", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "e2", ParentID: prefix + "c2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindEvent, Name: "PayoutQueued", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "pol2", ParentID: prefix + "e2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindPolicy, Name: "BankPayoutPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "acl2", ParentID: prefix + "pol2", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Bank Payout ACL", External: "BankAPI", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "gw1", ParentID: prefix + "acl2", TraceID: traceID, FlowKey: flowKey, BC: "", Kind: choreo.KindExternal, Name: "BankPayoutGateway", External: "BankAPI", Outcome: choreo.OutcomeSucceeded},
+		{ID: prefix + "proj1", ParentID: prefix + "gw1", TraceID: traceID, FlowKey: flowKey, BC: "treasury", Kind: choreo.KindProjection, Name: "payout_ledger", ReadModel: "treasury.payout_ledger", Operation: "insert", Outcome: choreo.OutcomeSucceeded},
 	}
 }
 
@@ -1521,12 +1535,12 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 		t.Parallel()
 		// Non-boundary (command) ancestor with versioned contract and versioned name.
 		cmdBase := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v1", Contract: v1},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v1", Contract: v1, Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved", Outcome: choreo.OutcomeSucceeded},
 		})
 		cmdHead := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v2", Contract: v2},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve v2", Contract: v2, Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Approved", Outcome: choreo.OutcomeSucceeded},
 		})
 		cmdDiff, err := diff.Compare(cmdBase, cmdHead)
 		if err != nil {
@@ -1538,14 +1552,14 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 
 		// BoundaryOutboundACL (not BoundaryIntegrationEvent) with versioned name.
 		aclBase := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
-			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v1", Contract: v1},
-			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v1", Contract: v1, Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		aclHead := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
-			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v2", Contract: v2},
-			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve", Outcome: choreo.OutcomeSucceeded},
+			{ID: "o1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Out v2", Contract: v2, Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "o1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		aclDiff, err := diff.Compare(aclBase, aclHead)
 		if err != nil {
@@ -1557,14 +1571,14 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 
 		// External target (no contract) ending in .v1 with versioned name.
 		extBase := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v1", External: "api.v1"},
-			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v1", External: "api.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called", Outcome: choreo.OutcomeSucceeded},
 		})
 		extHead := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v2", External: "api.v2"},
-			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Charge", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Gateway v2", External: "api.v2", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindEvent, Name: "Called", Outcome: choreo.OutcomeSucceeded},
 		})
 		extDiff, err := diff.Compare(extBase, extHead)
 		if err != nil {
@@ -1576,14 +1590,14 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 
 		// Non-versioned contract with versioned IntegrationEvent name.
 		nvBase := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: "expense.approved"},
-			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: "expense.approved", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		nvHead := mustCanon(t, []choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve"},
-			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: "expense.approved"},
-			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindCommand, Name: "Approve", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: "expense.approved", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "b1", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle", Outcome: choreo.OutcomeSucceeded},
 		})
 		nvDiff, err := diff.Compare(nvBase, nvHead)
 		if err != nil {

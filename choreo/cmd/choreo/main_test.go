@@ -328,14 +328,14 @@ func TestCLI_CheckAllowsDeprecatedContractsWithSpec(t *testing.T) {
 
 	tmp := t.TempDir()
 	base, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize base: %v", err)
 	}
 	head, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize head: %v", err)
@@ -399,9 +399,9 @@ context billing {
 	}
 
 	baseActive, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place"},
-		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1"},
-		{ID: "b2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Active", Contract: "ordering.integration.active.v1"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "Place", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b1", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Legacy", Contract: "ordering.integration.legacy.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b2", ParentID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Active", Contract: "ordering.integration.active.v1", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize baseActive: %v", err)
@@ -1078,8 +1078,8 @@ scenario "place" {
 	}
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
+		{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
@@ -1145,7 +1145,7 @@ func TestCLI_RejectsUnexpectedPositionalArgs(t *testing.T) {
 	}
 	tracePath := filepath.Join(tmp, "trace.json")
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)

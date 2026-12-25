@@ -751,9 +751,9 @@ func TestCanonicalize_RetryPruningOptInAndGroupRules(t *testing.T) {
 
 		raw := []choreo.RawNode{
 			{ID: "rej-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ"},
-			{ID: "rej-1-child", ParentID: "rej-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptOneFailed"},
+			{ID: "rej-1-child", ParentID: "rej-1", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptOneFailed", Outcome: choreo.OutcomeSucceeded},
 			{ID: "rej-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindCommand, Name: "ChargeCard", Outcome: choreo.OutcomeRejected, Error: "occ"},
-			{ID: "rej-2-child", ParentID: "rej-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptTwoFailed"},
+			{ID: "rej-2-child", ParentID: "rej-2", TraceID: "t1", FlowKey: "f", BC: "payments", Kind: choreo.KindEvent, Name: "AttemptTwoFailed", Outcome: choreo.OutcomeSucceeded},
 		}
 
 		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
@@ -915,6 +915,58 @@ func TestCanonicalize_DuplicateAndAnonymousIDs(t *testing.T) {
 			if !gotNames[want] {
 				t.Fatalf("missing node %q in snapshot %+v", want, snap.Nodes)
 			}
+		}
+	})
+}
+
+func TestCanonicalize_StrictOutcomeResolution(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects unsettled empty outcome with empty error", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "unsettled", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+		}
+		if _, err := choreo.Canonicalize(raw); err == nil {
+			t.Fatal("expected error for unsettled empty outcome")
+		}
+	})
+
+	t.Run("rejects unsettled empty outcome with whitespace-only error", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "ws-err", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Error: "  \t\n "},
+		}
+		if _, err := choreo.Canonicalize(raw); err == nil {
+			t.Fatal("expected error for unsettled node with whitespace-only error")
+		}
+	})
+
+	t.Run("rejects unknown outcome string", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "bad-outcome", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.Outcome("failed")},
+		}
+		if _, err := choreo.Canonicalize(raw); err == nil {
+			t.Fatal("expected error for unknown outcome string")
+		}
+	})
+
+	t.Run("resolves empty outcome with non-empty trimmed error as rejected", func(t *testing.T) {
+		t.Parallel()
+
+		raw := []choreo.RawNode{
+			{ID: "implicit-rej", TraceID: "t1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Error: "boom"},
+		}
+		snap, err := choreo.Canonicalize(raw)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeRejected {
+			t.Fatalf("got nodes %+v, want single rejected node", snap.Nodes)
 		}
 	})
 }

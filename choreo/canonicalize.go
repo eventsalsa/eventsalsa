@@ -103,9 +103,14 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 		}, nil
 	}
 
+	outcomes, err := resolveNodeOutcomes(normalized)
+	if err != nil {
+		return nil, err
+	}
+
 	filtered := normalized
 	if cfg.pruneSupersededRetries {
-		filtered = pruneSupersededRetries(normalized)
+		filtered = pruneSupersededRetries(normalized, outcomes)
 	}
 	groups, err := buildTraceForests(filtered, &cfg)
 	if err != nil {
@@ -123,7 +128,7 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 
 	for idx, g := range groups {
 		traceAlias := fmt.Sprintf("trace-%d", idx+1)
-		gNodes, gEdges, gFlow := materializeTraceGroup(g, traceAlias, usedIDs, &cfg)
+		gNodes, gEdges, gFlow := materializeTraceGroup(g, traceAlias, usedIDs, outcomes, &cfg)
 		nodes = append(nodes, gNodes...)
 		edges = append(edges, gEdges...)
 		flows = append(flows, gFlow)
@@ -265,7 +270,7 @@ type retryGroupKey struct {
 	delivery     string
 }
 
-func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
+func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) []*RawNode {
 	byID := make(map[string]*RawNode, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
@@ -307,7 +312,7 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 		if len(group) < 2 {
 			continue
 		}
-		markSupersededInGroup(group, childCount, superseded)
+		markSupersededInGroup(group, childCount, outcomes, superseded)
 	}
 
 	if len(superseded) == 0 {
@@ -324,10 +329,15 @@ func pruneSupersededRetries(nodes []*RawNode) []*RawNode {
 	return out
 }
 
-func markSupersededInGroup(group []*RawNode, childCount map[string]int, superseded map[string]bool) {
-	if hasSucceededAttempt(group) {
+func markSupersededInGroup(
+	group []*RawNode,
+	childCount map[string]int,
+	outcomes map[string]Outcome,
+	superseded map[string]bool,
+) {
+	if hasSucceededAttempt(group, outcomes) {
 		for _, candidate := range group {
-			if resolveNodeOutcome(candidate) == OutcomeRejected && childCount[candidate.ID] == 0 {
+			if outcomes[candidate.ID] == OutcomeRejected && childCount[candidate.ID] == 0 {
 				superseded[candidate.ID] = true
 			}
 		}
@@ -357,9 +367,9 @@ func markSupersededInGroup(group []*RawNode, childCount map[string]int, supersed
 	}
 }
 
-func hasSucceededAttempt(group []*RawNode) bool {
+func hasSucceededAttempt(group []*RawNode, outcomes map[string]Outcome) bool {
 	for _, n := range group {
-		if resolveNodeOutcome(n) != OutcomeRejected {
+		if outcomes[n.ID] != OutcomeRejected {
 			return true
 		}
 	}
@@ -586,6 +596,7 @@ func materializeTraceGroup(
 	g traceGroup,
 	traceAlias string,
 	usedIDs map[string]int,
+	outcomes map[string]Outcome,
 	cfg *compileConfig,
 ) ([]Node, []Edge, Flow) {
 	walkedRoots := make([]walkedNode, 0, len(g.roots))
@@ -593,7 +604,7 @@ func materializeTraceGroup(
 	var edges []Edge
 
 	for _, r := range g.roots {
-		w := walkForestNode(r, "", "", traceAlias, false, usedIDs, cfg)
+		w := walkForestNode(r, "", "", traceAlias, false, usedIDs, outcomes, cfg)
 		walkedRoots = append(walkedRoots, w)
 		collectWalked(&w, &nodes, &edges)
 	}
@@ -609,6 +620,7 @@ func walkForestNode(
 	traceAlias string,
 	hasDomainAncestor bool,
 	usedIDs map[string]int,
+	outcomes map[string]Outcome,
 	cfg *compileConfig,
 ) walkedNode {
 	raw := fn.raw
@@ -622,7 +634,7 @@ func walkForestNode(
 	}
 
 	finalID := allocateCanonicalID(raw, effectiveBase, usedIDs)
-	node := materializeNode(raw, finalID, actualParentID, traceAlias, cfg)
+	node := materializeNode(raw, finalID, actualParentID, traceAlias, outcomes[raw.ID], cfg)
 
 	nextHasDomain := hasDomainAncestor || isDomainStepKind(raw.Kind)
 
@@ -635,6 +647,7 @@ func walkForestNode(
 			traceAlias,
 			nextHasDomain,
 			usedIDs,
+			outcomes,
 			cfg,
 		))
 	}
@@ -660,6 +673,7 @@ func materializeNode(
 	id string,
 	parentID string,
 	traceAlias string,
+	outcome Outcome,
 	cfg *compileConfig,
 ) Node {
 	return Node{
@@ -680,7 +694,7 @@ func materializeNode(
 		ReadModel:    raw.ReadModel,
 		Operation:    raw.Operation,
 		Delivery:     raw.Delivery,
-		Outcome:      resolveNodeOutcome(raw),
+		Outcome:      outcome,
 		Error:        raw.Error,
 		Actors:       NormalizeActors(raw.Actors...),
 		Externals:    NormalizeExternals(raw.Externals...),
@@ -694,14 +708,30 @@ func resolveCanonicalTimestamp(rawTS string, cfg *compileConfig) string {
 	return cfg.canonicalTimestamp
 }
 
-func resolveNodeOutcome(raw *RawNode) Outcome {
-	if raw.Outcome != "" {
-		return raw.Outcome
+func resolveNodeOutcomes(nodes []*RawNode) (map[string]Outcome, error) {
+	outcomes := make(map[string]Outcome, len(nodes))
+	for _, n := range nodes {
+		outcome, err := resolveNodeOutcome(n)
+		if err != nil {
+			return nil, err
+		}
+		outcomes[n.ID] = outcome
 	}
-	if raw.Error != "" {
-		return OutcomeRejected
+	return outcomes, nil
+}
+
+func resolveNodeOutcome(raw *RawNode) (Outcome, error) {
+	switch raw.Outcome {
+	case OutcomeSucceeded, OutcomeRejected:
+		return raw.Outcome, nil
+	case "":
+		if strings.TrimSpace(raw.Error) != "" {
+			return OutcomeRejected, nil
+		}
+		return "", fmt.Errorf("choreo: unsettled node %q (%s/%s/%s) has empty outcome and error", raw.ID, raw.BC, raw.Kind, raw.Name)
+	default:
+		return "", fmt.Errorf("choreo: node %q (%s/%s/%s) has unknown outcome %q", raw.ID, raw.BC, raw.Kind, raw.Name, raw.Outcome)
 	}
-	return OutcomeSucceeded
 }
 
 func isDomainStepKind(kind NodeKind) bool {
