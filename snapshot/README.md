@@ -16,7 +16,7 @@ It is designed to be used alongside [`eventsalsa.dev/store`](https://github.com/
 - **Resilient Fallback**: Discards corrupt or unparseable snapshot payloads and recovers automatically via event log replay.
 - **Version Parity Guard**: Optional `Version` callback verifies aggregate state version against the snapshot version to prevent state desynchronization.
 - **Low-Level and High-Level APIs**: Exposes a raw byte `Store` interface (`Get`, `Put`, `Delete`) alongside a high-level `Repository[T]` with batch event folding (`ApplyBatch`).
-- **Pluggable Transactional Codecs & Transport Transformers**: Decouple serialization format (`Codec[T]`, e.g., `snapshot.JSON[T]()`, `FuncCodec[T]`, `PureCodec[T]`) from transport-level concerns (`PayloadTransformer` chain, such as `Gzip()`, `FuncTransformer`, `PureTransformer`), passing `(ctx, tx, PayloadMeta)` to both seams.
+- **Pluggable Transactional Codecs & Transport Transformers**: Decouple serialization format (`Codec[T]`, e.g., `snapshot.JSON[T]()`, `FuncCodec[T]`, `PureCodec[T]`) from transport-level concerns (`PayloadTransformer` chain, such as `Gzip` (returning `(PayloadTransformer, error)` with strict arity and upfront level validation), `FuncTransformer`, `PureTransformer`), passing `(ctx, tx, PayloadMeta)` to both seams.
 - **Hardened Fallback & Sentinel Errors**: Non-fatal payload corruption falls back to replay (or wraps `ErrCorruptSnapshot` when `FailOnCorruptSnapshot` is enabled), while context errors, pgx/pgconn transaction and connection errors, `net.Error` values, and errors matched by `IsFatalError` always propagate immediately without poisoning transactions.
 - **Optional Same-Transaction Save Fast Path**: Set `SkipStreamVerification: true` when `Save` runs immediately after `Append` in the same transaction to skip the redundant existence query.
 - **Migration Generation**: Comes with a built-in SQL migration generator and CLI tool to generate PostgreSQL tables.
@@ -225,7 +225,7 @@ In eventsalsa, sensitive fields (PII or secrets) can be protected at the **field
 
 Because of this design:
 - Standard serialization (via `Codec[T]`) automatically preserves field-level encryption inside the snapshot payload.
-- If full-payload compression or envelope encryption is desired, implement it as a `PayloadTransformer` in the repository's `Transformers` chain (e.g. `snapshot.Gzip()`, envelope encryption). Transformers run outside the schema boundary, ensuring upcasters always operate on decoded plaintext.
+- If full-payload compression or envelope encryption is desired, implement it as a `PayloadTransformer` in the repository's `Transformers` chain (e.g. `gz, err := snapshot.Gzip()`, envelope encryption). Transformers run outside the schema boundary, ensuring upcasters always operate on decoded plaintext.
 
 ### Table Disposability, Error Boundaries & Cache Semantics
 

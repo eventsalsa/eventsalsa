@@ -3,6 +3,7 @@ package snapshot_test
 import (
 	"context"
 	"encoding/json"
+	"testing"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,6 +11,15 @@ import (
 
 	"eventsalsa.dev/snapshot"
 )
+
+func mustGzip(t *testing.T, level ...int) snapshot.PayloadTransformer {
+	t.Helper()
+	gt, err := snapshot.Gzip(level...)
+	if err != nil {
+		t.Fatalf("snapshot.Gzip(%v) failed: %v", level, err)
+	}
+	return gt
+}
 
 type userState struct {
 	ID    string `json:"id"`

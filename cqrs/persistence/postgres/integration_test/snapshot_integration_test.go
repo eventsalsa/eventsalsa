@@ -61,6 +61,15 @@ func mustEveryNEvents(t *testing.T, n int64) snapshot.Policy {
 	return policy
 }
 
+func mustGzip(t *testing.T, level ...int) snapshot.PayloadTransformer {
+	t.Helper()
+	gt, err := snapshot.Gzip(level...)
+	if err != nil {
+		t.Fatalf("Gzip(%v): %v", level, err)
+	}
+	return gt
+}
+
 func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T) {
 	pool := setupPool(t)
 	ctx := context.Background()
@@ -91,7 +100,7 @@ func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T
 			SchemaVersion: 1,
 			Policy:        mustEveryNEvents(t, 3),
 			Version:       func(st versionedAccount) int64 { return st.Version },
-			Transformers:  []snapshot.PayloadTransformer{snapshot.Gzip()},
+			Transformers:  []snapshot.PayloadTransformer{mustGzip(t)},
 		},
 	})
 	if err != nil {
@@ -136,7 +145,7 @@ func TestSnapshotAdapter_PostgresLifecycleCompressionAndDeltaReplay(t *testing.T
 			return st, nil
 		},
 		Codec:        snapshot.JSON[versionedAccount](),
-		Transformers: []snapshot.PayloadTransformer{snapshot.Gzip()},
+		Transformers: []snapshot.PayloadTransformer{mustGzip(t)},
 	})
 	if err != nil {
 		t.Fatalf("snapshot.NewRepository: %v", err)

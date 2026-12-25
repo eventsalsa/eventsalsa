@@ -66,7 +66,7 @@ func TestRepository_Load_ValidatesMetadataBeforeRestore(t *testing.T) {
 		cfg.Logger = logger
 		cfg.FailOnCorruptSnapshot = true
 		cfg.Transformers = []snapshot.PayloadTransformer{
-			snapshot.Gzip(),
+			mustGzip(t),
 			spyTransformer(&restoreCalls),
 		}
 		cfg.OnSnapshotRejected = func(_ context.Context, _, reason string, err error) {

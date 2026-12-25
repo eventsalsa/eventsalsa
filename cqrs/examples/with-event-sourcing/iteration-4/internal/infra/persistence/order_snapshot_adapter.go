@@ -87,7 +87,11 @@ func NewOrderSnapshotAdapter(
 
 	var transformers []snapshot.PayloadTransformer
 	if cfg.compress {
-		transformers = []snapshot.PayloadTransformer{snapshot.Gzip()}
+		gzipTransformer, err := snapshot.Gzip()
+		if err != nil {
+			return persistence.Adapter[domain.Order, any]{}, err
+		}
+		transformers = []snapshot.PayloadTransformer{gzipTransformer}
 	}
 
 	return postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain.Order, any]{

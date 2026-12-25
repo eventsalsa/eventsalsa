@@ -248,7 +248,11 @@ func TestNewSnapshotAdapter_ValidationAndDefensiveCopies(t *testing.T) {
 	upcasters := map[int]snapshot.Upcaster{
 		1: func(_ int, b []byte) ([]byte, error) { return b, nil },
 	}
-	transformers := []snapshot.PayloadTransformer{snapshot.Gzip()}
+	gzipTransformer, err := snapshot.Gzip()
+	if err != nil {
+		t.Fatalf("snapshot.Gzip: %v", err)
+	}
+	transformers := []snapshot.PayloadTransformer{gzipTransformer}
 	cfg := baseSnapAdapterCfg(t, db, s, snapStore)
 	cfg.Snapshot.SchemaVersion = 2
 	cfg.Snapshot.Upcasters = upcasters
@@ -430,7 +434,10 @@ func TestSnapshotAdapter_UpcasterAndFallbackTransformers(t *testing.T) {
 		t.Fatalf("seed events: %v", err)
 	}
 
-	gzip := snapshot.Gzip()
+	gzip, err := snapshot.Gzip()
+	if err != nil {
+		t.Fatalf("snapshot.Gzip: %v", err)
+	}
 	v1Compressed, err := gzip.Transform(ctx, nil, snapshot.PayloadMeta{
 		StreamType:    "Account",
 		StreamID:      "acc-up",

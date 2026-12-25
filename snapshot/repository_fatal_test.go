@@ -366,7 +366,7 @@ func TestRepository_FatalErrorClassification(t *testing.T) {
 	})
 
 	t.Run("genuine payload corruption including io.ErrUnexpectedEOF still falls back in resilient mode", func(t *testing.T) {
-		validGzip, err := snapshot.Gzip().Transform(
+		validGzip, err := mustGzip(t).Transform(
 			context.Background(),
 			nil,
 			snapshot.PayloadMeta{StreamType: "User", StreamID: "u-1", StreamVersion: 10, SchemaVersion: 1},
@@ -391,12 +391,12 @@ func TestRepository_FatalErrorClassification(t *testing.T) {
 			{
 				name:         "invalid gzip header",
 				payload:      []byte("not-a-gzip-stream"),
-				transformers: []snapshot.PayloadTransformer{snapshot.Gzip()},
+				transformers: []snapshot.PayloadTransformer{mustGzip(t)},
 			},
 			{
 				name:         "truncated gzip payload",
 				payload:      truncatedGzip,
-				transformers: []snapshot.PayloadTransformer{snapshot.Gzip()},
+				transformers: []snapshot.PayloadTransformer{mustGzip(t)},
 			},
 			{
 				name:    "transformer io.ErrUnexpectedEOF",
