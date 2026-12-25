@@ -579,3 +579,262 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		}
 	})
 }
+
+type uncomparableErr struct {
+	tags []string
+}
+
+func (e uncomparableErr) Error() string {
+	return "uncomparable error"
+}
+
+type anyFieldErr struct {
+	detail any
+}
+
+func (e anyFieldErr) Error() string {
+	return "any-field error"
+}
+
+func TestBus_ErrorClassifierReplacedError(t *testing.T) {
+	t.Parallel()
+
+	type cmd struct{}
+
+	t.Run("custom middleware replacing handler error is classified", func(t *testing.T) {
+		t.Parallel()
+
+		errHandler := errors.New("handler failure")
+		errReplaced := errors.New("replaced failure")
+		var seen []error
+		var rejectedSeen []error
+
+		bus, err := command.NewBus(
+			command.WithErrorClassifier(func(e error) error {
+				seen = append(seen, e)
+				if errors.Is(e, errReplaced) {
+					return command.Reject(e)
+				}
+				return e
+			}),
+			command.WithOnRejected(func(_ context.Context, _ any, e error) {
+				rejectedSeen = append(rejectedSeen, e)
+			}),
+			command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
+				return func(ctx context.Context, c any) error {
+					if nextErr := next(ctx, c); nextErr != nil {
+						return errReplaced
+					}
+					return nil
+				}
+			}),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+		command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
+			return errHandler
+		}))
+
+		got := bus.Dispatch(context.Background(), cmd{})
+		if !errors.Is(got, errReplaced) || !command.IsRejected(got) {
+			t.Fatalf("got %v, want rejected errReplaced", got)
+		}
+		if len(seen) != 2 || !errors.Is(seen[0], errHandler) || !errors.Is(seen[1], errReplaced) {
+			t.Fatalf("classifier saw %v, want [errHandler errReplaced]", seen)
+		}
+		if len(rejectedSeen) != 1 || !errors.Is(rejectedSeen[0], errReplaced) || !command.IsRejected(rejectedSeen[0]) {
+			t.Fatalf("onRejected saw %v, want [rejected errReplaced]", rejectedSeen)
+		}
+	})
+
+	t.Run("RetryMiddleware canceling context during backoff wait is classified", func(t *testing.T) {
+		t.Parallel()
+
+		errRetryable := errors.New("retryable failure")
+		var seen []error
+		var rejectedSeen []error
+		attempts := 0
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		bus, err := command.NewBus(
+			command.WithErrorClassifier(func(e error) error {
+				seen = append(seen, e)
+				if errors.Is(e, context.Canceled) {
+					return command.Reject(e)
+				}
+				return e
+			}),
+			command.WithOnRejected(func(_ context.Context, _ any, e error) {
+				rejectedSeen = append(rejectedSeen, e)
+			}),
+			command.WithMiddleware(command.RetryMiddleware(command.RetryConfig{
+				MaxAttempts: 3,
+				BaseBackoff: 500 * time.Millisecond,
+				MaxBackoff:  time.Second,
+				RetryIf: func(e error) bool {
+					return errors.Is(e, errRetryable)
+				},
+			})),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+		command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
+			attempts++
+			cancel()
+			return errRetryable
+		}))
+
+		start := time.Now()
+		got := bus.Dispatch(ctx, cmd{})
+		elapsed := time.Since(start)
+		if !errors.Is(got, context.Canceled) || !command.IsRejected(got) {
+			t.Fatalf("got %v, want rejected context.Canceled", got)
+		}
+		if attempts != 1 || elapsed > 200*time.Millisecond {
+			t.Fatalf("expected immediate cancellation exit, got attempts=%d elapsed=%v", attempts, elapsed)
+		}
+		if len(seen) != 2 || !errors.Is(seen[0], errRetryable) || !errors.Is(seen[1], context.Canceled) {
+			t.Fatalf("classifier saw %v, want [errRetryable context.Canceled]", seen)
+		}
+		if len(rejectedSeen) != 1 || !errors.Is(rejectedSeen[0], context.Canceled) || !command.IsRejected(rejectedSeen[0]) {
+			t.Fatalf("onRejected saw %v, want [rejected context.Canceled]", rejectedSeen)
+		}
+	})
+
+	t.Run("unmodified handler error is classified once", func(t *testing.T) {
+		t.Parallel()
+
+		errHandler := errors.New("handler failure")
+
+		for _, tc := range []struct {
+			name     string
+			classify func(error) error
+			wantRej  bool
+		}{
+			{
+				name:     "classifier wraps error",
+				classify: command.Reject,
+				wantRej:  true,
+			},
+			{
+				name: "classifier returns nil",
+				classify: func(error) error {
+					return nil
+				},
+				wantRej: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var seen []error
+				bus, err := command.NewBus(
+					command.WithErrorClassifier(func(e error) error {
+						seen = append(seen, e)
+						return tc.classify(e)
+					}),
+					command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
+						return func(ctx context.Context, c any) error {
+							return next(ctx, c)
+						}
+					}),
+				)
+				if err != nil {
+					t.Fatalf("NewBus: %v", err)
+				}
+				command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
+					return errHandler
+				}))
+
+				got := bus.Dispatch(context.Background(), cmd{})
+				if !errors.Is(got, errHandler) {
+					t.Fatalf("got %v, want errHandler", got)
+				}
+				if command.IsRejected(got) != tc.wantRej {
+					t.Fatalf("IsRejected(got) = %v, want %v", command.IsRejected(got), tc.wantRej)
+				}
+				if len(seen) != 1 || !errors.Is(seen[0], errHandler) {
+					t.Fatalf("classifier saw %v, want single errHandler", seen)
+				}
+			})
+		}
+	})
+
+	t.Run("uncomparable errors compare safely without panicking", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name        string
+			handlerErr  error
+			replaceErr  error
+			wantClasses int
+		}{
+			{
+				name:        "struct with slice field returned unmodified",
+				handlerErr:  uncomparableErr{tags: []string{"a"}},
+				wantClasses: 1,
+			},
+			{
+				name:        "struct with slice field replaced by distinct value",
+				handlerErr:  uncomparableErr{tags: []string{"a"}},
+				replaceErr:  uncomparableErr{tags: []string{"b"}},
+				wantClasses: 2,
+			},
+			{
+				name:        "struct with uncomparable interface field returned unmodified",
+				handlerErr:  anyFieldErr{detail: []string{"a"}},
+				wantClasses: 1,
+			},
+			{
+				name:        "struct with uncomparable interface field replaced by distinct value",
+				handlerErr:  anyFieldErr{detail: []string{"a"}},
+				replaceErr:  anyFieldErr{detail: []string{"b"}},
+				wantClasses: 2,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var seen []error
+				opts := []command.BusOption{
+					command.WithErrorClassifier(func(e error) error {
+						seen = append(seen, e)
+						return nil
+					}),
+				}
+				if tc.replaceErr != nil {
+					opts = append(opts, command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
+						return func(ctx context.Context, c any) error {
+							if nextErr := next(ctx, c); nextErr != nil {
+								return tc.replaceErr
+							}
+							return nil
+						}
+					}))
+				}
+
+				bus, err := command.NewBus(opts...)
+				if err != nil {
+					t.Fatalf("NewBus: %v", err)
+				}
+				command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
+					return tc.handlerErr
+				}))
+
+				got := bus.Dispatch(context.Background(), cmd{})
+				if got == nil {
+					t.Fatal("expected non-nil error")
+				}
+				if len(seen) != tc.wantClasses {
+					t.Fatalf("classifier saw %d errors (%v), want %d", len(seen), seen, tc.wantClasses)
+				}
+			})
+		}
+	})
+}
