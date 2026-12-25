@@ -166,23 +166,18 @@ func runLint(args []string, stdout io.Writer) error {
 	} else if help {
 		return nil
 	}
+	if fs.NArg() > 1 {
+		return fmt.Errorf("choreo lint: unexpected arguments %v (accepts at most one path)", fs.Args()[1:])
+	}
 
 	target := "."
 	if fs.NArg() > 0 {
 		target = fs.Arg(0)
 	}
 
-	var baseWS *spec.Workspace
-	if strings.TrimSpace(*basePath) != "" {
-		var baseDiags []spec.Diagnostic
-		var bErr error
-		baseWS, baseDiags, bErr = spec.LoadPath(*basePath)
-		if bErr != nil {
-			return bErr
-		}
-		if hasDiagSeverity(baseDiags, true) {
-			return fmt.Errorf("choreo lint: baseline spec has parse errors: %s", baseDiags[0].String())
-		}
+	baseWS, err := loadLintBase(*basePath)
+	if err != nil {
+		return err
 	}
 
 	ws, parseDiags, err := spec.LoadPath(target)
@@ -217,6 +212,20 @@ func runLint(args []string, stdout io.Writer) error {
 	return nil
 }
 
+func loadLintBase(basePath string) (*spec.Workspace, error) {
+	if strings.TrimSpace(basePath) == "" {
+		return nil, nil
+	}
+	baseWS, baseDiags, err := spec.LoadPath(basePath)
+	if err != nil {
+		return nil, err
+	}
+	if hasDiagSeverity(baseDiags, true) {
+		return nil, fmt.Errorf("choreo lint: baseline spec has parse errors: %s", baseDiags[0].String())
+	}
+	return baseWS, nil
+}
+
 func hasDiagSeverity(diags []spec.Diagnostic, strict bool) bool {
 	for i := range diags {
 		if diags[i].Severity == spec.SeverityError || (strict && diags[i].Severity == spec.SeverityWarning) {
@@ -238,19 +247,14 @@ func runVerify(args []string, stdout io.Writer) error {
 	} else if help {
 		return nil
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo verify: unexpected arguments %v", fs.Args())
+	}
 	if strings.TrimSpace(*specPath) == "" || strings.TrimSpace(*tracePath) == "" {
 		return errors.New("choreo verify: both -spec and -trace are required")
 	}
 
-	var baseWS *spec.Workspace
-	if strings.TrimSpace(*baseSpec) != "" {
-		var err error
-		baseWS, err = loadAndValidateSpec(*baseSpec, nil)
-		if err != nil {
-			return err
-		}
-	}
-	ws, err := loadAndValidateSpec(*specPath, baseWS)
+	ws, err := loadVerifySpec(*specPath, *baseSpec)
 	if err != nil {
 		return err
 	}
@@ -282,6 +286,18 @@ func runVerify(args []string, stdout io.Writer) error {
 			len(ws.Contexts), len(live.Nodes))
 	}
 	return nil
+}
+
+func loadVerifySpec(specPath, baseSpec string) (*spec.Workspace, error) {
+	var baseWS *spec.Workspace
+	if strings.TrimSpace(baseSpec) != "" {
+		var err error
+		baseWS, err = loadAndValidateSpec(baseSpec, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return loadAndValidateSpec(specPath, baseWS)
 }
 
 func writeVerifyReport(stdout io.Writer, report *spec.VerifyReport, jsonOut bool) error {

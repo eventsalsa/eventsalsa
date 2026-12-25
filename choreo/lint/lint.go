@@ -736,7 +736,7 @@ func (a *analyzer) checkFrozenAndContractCompatibility() {
 				continue
 			}
 			if headEv == nil {
-				a.addDiag("CHOREO006", spec.SeverityError, spec.Span{File: mc.Name},
+				a.addDiag("CHOREO006", spec.SeverityError, baseEv.NameSpan,
 					"frozen event %s v%d in context %q was removed", baseEv.Name, baseEv.Version, bc)
 				continue
 			}
@@ -753,7 +753,7 @@ func (a *analyzer) checkFrozenAndContractCompatibility() {
 			continue
 		}
 		if a.idx.contracts[id] == nil {
-			a.addDiag("CHOREO006", spec.SeverityError, spec.Span{},
+			a.addDiag("CHOREO006", spec.SeverityError, baseCt.NameSpan,
 				"published contract %q from baseline was removed without deprecation", id)
 		}
 	}
@@ -823,7 +823,20 @@ func (a *analyzer) checkCausalCycles() {
 func (a *analyzer) buildCausalGraph() (adj map[string][]string, spanOf map[string]spec.Span) {
 	adj = make(map[string][]string)
 	spanOf = make(map[string]spec.Span)
-	for bc, mc := range a.ws.Contexts {
+	bcs := make([]string, 0, len(a.ws.Contexts))
+	for bc := range a.ws.Contexts {
+		bcs = append(bcs, bc)
+	}
+	sort.Strings(bcs)
+
+	for _, bc := range bcs {
+		mc := a.ws.Contexts[bc]
+		for _, ct := range mc.Contracts {
+			ck := "ct:" + ct.ID
+			if _, exists := spanOf[ck]; !exists {
+				spanOf[ck] = ct.NameSpan
+			}
+		}
 		for _, cmd := range mc.Commands {
 			ck := "cmd:" + bc + "." + cmd.Name
 			spanOf[ck] = cmd.NameSpan
@@ -838,12 +851,19 @@ func (a *analyzer) buildCausalGraph() (adj map[string][]string, spanOf map[strin
 				adj[ek] = append(adj[ek], "pol:"+bc+"."+trig.Name)
 			}
 			for i := range rx.Publishes {
-				adj[ek] = append(adj[ek], "ct:"+rx.Publishes[i].Contract.ID)
+				ck := "ct:" + rx.Publishes[i].Contract.ID
+				if _, exists := spanOf[ck]; !exists {
+					spanOf[ck] = rx.Publishes[i].Contract.Span
+				}
+				adj[ek] = append(adj[ek], ck)
 			}
 		}
 		for _, pol := range mc.Policies {
 			addPolicyCausalEdges(bc, pol, adj, spanOf)
 		}
+	}
+	for k := range adj {
+		sort.Strings(adj[k])
 	}
 	return adj, spanOf
 }
@@ -875,6 +895,9 @@ func addPolicyCausalEdges(bc string, pol *spec.PolicyDecl, adj map[string][]stri
 		rk := fmt.Sprintf("pol:%s.%s#ct:%s#%d", bc, pol.Name, cr.Contract.ID, i)
 		spanOf[rk] = pol.NameSpan
 		ck := "ct:" + cr.Contract.ID
+		if _, exists := spanOf[ck]; !exists {
+			spanOf[ck] = cr.Contract.Span
+		}
 		adj[ck] = append(adj[ck], rk)
 		for _, d := range cr.Dispatches {
 			adj[rk] = append(adj[rk], "cmd:"+bc+"."+d.Name)

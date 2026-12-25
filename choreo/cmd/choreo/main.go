@@ -176,6 +176,9 @@ func runCompile(args []string, stdout io.Writer) error {
 	} else if help {
 		return nil
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo compile: unexpected arguments %v", fs.Args())
+	}
 	if strings.TrimSpace(*rawDir) == "" {
 		return errors.New("choreo compile: -raw-dir is required")
 	}
@@ -212,6 +215,9 @@ func runRender(args []string, stdout io.Writer) error {
 	} else if help {
 		return nil
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo render: unexpected arguments %v", fs.Args())
+	}
 
 	snap, agg, err := loadSnapshotAndAggregates(*input, *specPath)
 	if err != nil {
@@ -244,6 +250,9 @@ func runDiff(args []string, stdout io.Writer) error {
 		return err
 	} else if help {
 		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo diff: unexpected arguments %v", fs.Args())
 	}
 	if strings.TrimSpace(*headPath) == "" {
 		return errors.New("choreo diff: -head is required")
@@ -328,6 +337,9 @@ func runCheck(args []string, stdout io.Writer) error {
 		return err
 	} else if help {
 		return nil
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("choreo check: unexpected arguments %v (use -diff <path>)", fs.Args())
 	}
 
 	d, err := diff.ReadDiffFile(*diffPath)
