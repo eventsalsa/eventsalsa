@@ -10,6 +10,7 @@ import (
 	"reflect"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	kmstypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
 
 	"eventsalsa.dev/encryption"
 	"eventsalsa.dev/encryption/kek"
@@ -86,6 +87,9 @@ func (w *Wrapper) ID() string {
 }
 
 // Wrap encrypts a plaintext DEK using AWS KMS Encrypt and binds aad via EncryptionContext.
+// AWS KMS ValidationException errors and empty ciphertext responses wrap encryption.ErrEncryption.
+// Context errors, throttling, server/transient errors, and other KMS exceptions preserve the
+// underlying error without wrapping encryption.ErrEncryption.
 func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 	if len(dek) == 0 {
 		return nil, fmt.Errorf("awskms wrap: DEK must not be empty: %w", encryption.ErrInvalidKeySize)
@@ -97,7 +101,10 @@ func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 		EncryptionContext: buildEncryptionContext(w.contextKey, aad),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("awskms wrap with %q: %w: %w", w.keyID, err, encryption.ErrEncryption)
+		if isEncryptionError(err) {
+			return nil, fmt.Errorf("awskms wrap with %q: %w: %w", w.keyID, err, encryption.ErrEncryption)
+		}
+		return nil, fmt.Errorf("awskms wrap with %q: %w", w.keyID, err)
 	}
 	if out == nil || len(out.CiphertextBlob) == 0 {
 		return nil, fmt.Errorf("awskms wrap with %q: empty ciphertext response: %w", w.keyID, encryption.ErrEncryption)
@@ -108,6 +115,10 @@ func (w *Wrapper) Wrap(ctx context.Context, dek, aad []byte) ([]byte, error) {
 
 // Unwrap decrypts an encrypted DEK using AWS KMS Decrypt, explicitly pinning
 // KeyId and verifying aad via EncryptionContext.
+// AWS KMS InvalidCiphertextException and IncorrectKeyException errors, empty
+// ciphertext inputs, and empty plaintext responses wrap encryption.ErrDecryption.
+// Context errors, throttling, server/transient errors, and other KMS exceptions
+// preserve the underlying error without wrapping encryption.ErrDecryption.
 func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte, error) {
 	if len(encryptedDEK) == 0 {
 		return nil, fmt.Errorf("awskms unwrap: ciphertext is empty: %w", encryption.ErrDecryption)
@@ -119,7 +130,10 @@ func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte,
 		EncryptionContext: buildEncryptionContext(w.contextKey, aad),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("awskms unwrap with %q: %w: %w", w.keyID, err, encryption.ErrDecryption)
+		if isDecryptionError(err) {
+			return nil, fmt.Errorf("awskms unwrap with %q: %w: %w", w.keyID, err, encryption.ErrDecryption)
+		}
+		return nil, fmt.Errorf("awskms unwrap with %q: %w", w.keyID, err)
 	}
 	if out == nil || len(out.Plaintext) == 0 {
 		return nil, fmt.Errorf("awskms unwrap with %q: empty plaintext response: %w", w.keyID, encryption.ErrDecryption)
@@ -135,6 +149,11 @@ func (w *Wrapper) Unwrap(ctx context.Context, encryptedDEK, aad []byte) ([]byte,
 // target is also a non-nil *awskms.Wrapper with an equal, comparable Client.
 // Otherwise, it returns errors.ErrUnsupported so kek.Keyring falls back to
 // Unwrap + Wrap.
+// AWS KMS InvalidCiphertextException and IncorrectKeyException errors and empty
+// ciphertext inputs wrap encryption.ErrDecryption, and empty ciphertext responses
+// wrap encryption.ErrEncryption. Context errors, throttling, server/transient
+// errors, and other KMS exceptions preserve the underlying error without wrapping
+// encryption.ErrDecryption or encryption.ErrEncryption.
 func (w *Wrapper) Rewrap(ctx context.Context, target kek.Wrapper, encryptedDEK, sourceAAD, targetAAD []byte) ([]byte, error) {
 	targetAWS, ok := target.(*Wrapper)
 	if !ok || targetAWS == nil || !sameClient(targetAWS.client, w.client) {
@@ -152,13 +171,53 @@ func (w *Wrapper) Rewrap(ctx context.Context, target kek.Wrapper, encryptedDEK, 
 		DestinationEncryptionContext: buildEncryptionContext(targetAWS.contextKey, targetAAD),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("awskms rewrap from %q to %q: %w: %w", w.keyID, targetAWS.keyID, err, encryption.ErrDecryption)
+		if isDecryptionError(err) {
+			return nil, fmt.Errorf("awskms rewrap from %q to %q: %w: %w", w.keyID, targetAWS.keyID, err, encryption.ErrDecryption)
+		}
+		return nil, fmt.Errorf("awskms rewrap from %q to %q: %w", w.keyID, targetAWS.keyID, err)
 	}
 	if out == nil || len(out.CiphertextBlob) == 0 {
 		return nil, fmt.Errorf("awskms rewrap from %q to %q: empty ciphertext response: %w", w.keyID, targetAWS.keyID, encryption.ErrEncryption)
 	}
 
 	return out.CiphertextBlob, nil
+}
+
+type apiError interface {
+	ErrorCode() string
+}
+
+func hasContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isEncryptionError(err error) bool {
+	if hasContextError(err) {
+		return false
+	}
+	var apiErr apiError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "ValidationException"
+}
+
+func isDecryptionError(err error) bool {
+	if hasContextError(err) {
+		return false
+	}
+	var invalidCiphertext *kmstypes.InvalidCiphertextException
+	var incorrectKey *kmstypes.IncorrectKeyException
+	if errors.As(err, &invalidCiphertext) || errors.As(err, &incorrectKey) {
+		return true
+	}
+	var apiErr apiError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.ErrorCode() {
+	case "InvalidCiphertextException", "IncorrectKeyException":
+		return true
+	default:
+		return false
+	}
 }
 
 func sameClient(a, b Client) (same bool) {
