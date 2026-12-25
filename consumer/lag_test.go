@@ -26,10 +26,10 @@ func TestBuildBatchStats_Lag(t *testing.T) {
 			wantLag:  0,
 		},
 		{
-			name:     "head behind last clamps head and reports zero lag",
+			name:     "head behind last preserves unclamped head and reports zero lag",
 			last:     store.Cursor{TransactionID: 10, GlobalPosition: 7},
 			head:     store.Cursor{TransactionID: 9, GlobalPosition: 12},
-			wantHead: store.Cursor{TransactionID: 10, GlobalPosition: 7},
+			wantHead: store.Cursor{TransactionID: 9, GlobalPosition: 12},
 			wantLag:  0,
 		},
 		{

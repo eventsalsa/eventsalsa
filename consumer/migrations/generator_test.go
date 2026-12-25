@@ -190,12 +190,11 @@ func TestGeneratePostgres_WritesFile(t *testing.T) {
 
 func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 	t.Run("schema-qualified quoted table names containing dots", func(t *testing.T) {
-		config := Config{
-			InstancesTable:    `"my.schema"."consumer.instances"`,
-			AssignmentsTable:  `"my.schema"."consumer.assignments"`,
-			CheckpointsTable:  `"my.schema"."consumer.checkpoints"`,
-			LeaderLeasesTable: `"my.schema"."consumer.leader_leases"`,
-		}
+		config := DefaultConfig()
+		config.InstancesTable = `"my.schema"."consumer.instances"`
+		config.AssignmentsTable = `"my.schema"."consumer.assignments"`
+		config.CheckpointsTable = `"my.schema"."consumer.checkpoints"`
+		config.LeaderLeasesTable = `"my.schema"."consumer.leader_leases"`
 
 		sql, err := generatePostgresSQL(&config)
 		if err != nil {
@@ -229,12 +228,11 @@ func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 	})
 
 	t.Run("unqualified quoted table name containing dots", func(t *testing.T) {
-		config := Config{
-			InstancesTable:    `"consumer.instances"`,
-			AssignmentsTable:  `"consumer.assignments"`,
-			CheckpointsTable:  `"consumer.checkpoints"`,
-			LeaderLeasesTable: `"consumer.leader_leases"`,
-		}
+		config := DefaultConfig()
+		config.InstancesTable = `"consumer.instances"`
+		config.AssignmentsTable = `"consumer.assignments"`
+		config.CheckpointsTable = `"consumer.checkpoints"`
+		config.LeaderLeasesTable = `"consumer.leader_leases"`
 
 		sql, err := generatePostgresSQL(&config)
 		if err != nil {
@@ -258,12 +256,11 @@ func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 	})
 
 	t.Run("escaped double quotes and sanitized index names", func(t *testing.T) {
-		config := Config{
-			InstancesTable:    `"my.""schema"""."consumer.""inst""."`,
-			AssignmentsTable:  `"my.""schema"""."assign-v1.0"`,
-			CheckpointsTable:  `"my.""schema"""."checkpoints"`,
-			LeaderLeasesTable: `"my.""schema"""."leader leases"`,
-		}
+		config := DefaultConfig()
+		config.InstancesTable = `"my.""schema"""."consumer.""inst""."`
+		config.AssignmentsTable = `"my.""schema"""."assign-v1.0"`
+		config.CheckpointsTable = `"my.""schema"""."checkpoints"`
+		config.LeaderLeasesTable = `"my.""schema"""."leader leases"`
 
 		sql, err := generatePostgresSQL(&config)
 		if err != nil {
@@ -288,10 +285,9 @@ func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 	})
 
 	t.Run("unquoted uppercase table name folds in index name", func(t *testing.T) {
-		config := Config{
-			InstancesTable:   "Infra.Consumer_Instances",
-			AssignmentsTable: "Infra.Consumer_Assignments",
-		}
+		config := DefaultConfig()
+		config.InstancesTable = "Infra.Consumer_Instances"
+		config.AssignmentsTable = "Infra.Consumer_Assignments"
 
 		sql, err := generatePostgresSQL(&config)
 		if err != nil {
@@ -313,17 +309,27 @@ func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 		longA := strings.Repeat("a", 56)
 		longB := strings.Repeat("a", 55) + "b"
 
-		sqlA, err := generatePostgresSQL(&Config{InstancesTable: longA})
+		cfgA := DefaultConfig()
+		cfgA.InstancesTable = longA
+		sqlA, err := generatePostgresSQL(&cfgA)
 		if err != nil {
 			t.Fatalf("generatePostgresSQL(longA) failed: %v", err)
 		}
-		sqlB, err := generatePostgresSQL(&Config{InstancesTable: longB})
+		cfgB := DefaultConfig()
+		cfgB.InstancesTable = longB
+		sqlB, err := generatePostgresSQL(&cfgB)
 		if err != nil {
 			t.Fatalf("generatePostgresSQL(longB) failed: %v", err)
 		}
 
-		idxA := fitPGIdentifier("idx_", longA, "_heartbeat")
-		idxB := fitPGIdentifier("idx_", longB, "_heartbeat")
+		idxA, err := fitPGIdentifier("idx_", longA, "_heartbeat")
+		if err != nil {
+			t.Fatalf("fitPGIdentifier(longA) failed: %v", err)
+		}
+		idxB, err := fitPGIdentifier("idx_", longB, "_heartbeat")
+		if err != nil {
+			t.Fatalf("fitPGIdentifier(longB) failed: %v", err)
+		}
 
 		if len(idxA) > maxPGIdentifierBytes {
 			t.Fatalf("idxA %q exceeds %d bytes (%d)", idxA, maxPGIdentifierBytes, len(idxA))
@@ -352,17 +358,94 @@ func TestGeneratePostgresSQL_QuotedIdentifiersAndDots(t *testing.T) {
 			`foo"bar`,
 		} {
 			outDir := filepath.Join(t.TempDir(), "nested")
-			err := GeneratePostgres(&Config{
-				OutputFolder:   outDir,
-				OutputFilename: "bad.sql",
-				InstancesTable: bad,
-			})
+			cfg := DefaultConfig()
+			cfg.OutputFolder = outDir
+			cfg.OutputFilename = "bad.sql"
+			cfg.InstancesTable = bad
+			err := GeneratePostgres(&cfg)
 			if err == nil {
 				t.Errorf("expected error for invalid InstancesTable %q, got nil", bad)
 			}
 			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
 				t.Errorf("output directory %q was created for invalid InstancesTable %q", outDir, bad)
 			}
+		}
+	})
+}
+
+func TestGeneratePostgres_RejectsInvalidConfig(t *testing.T) {
+	t.Run("nil config", func(t *testing.T) {
+		if err := GeneratePostgres(nil); err == nil {
+			t.Fatal("GeneratePostgres(nil) = nil, want error")
+		}
+		if _, err := generatePostgresSQL(nil); err == nil {
+			t.Fatal("generatePostgresSQL(nil) = nil, want error")
+		}
+	})
+
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{name: "empty output folder", mutate: func(c *Config) { c.OutputFolder = "" }},
+		{name: "whitespace output folder", mutate: func(c *Config) { c.OutputFolder = "   " }},
+		{name: "empty output filename", mutate: func(c *Config) { c.OutputFilename = "" }},
+		{name: "whitespace output filename", mutate: func(c *Config) { c.OutputFilename = " \t " }},
+		{name: "dot output filename", mutate: func(c *Config) { c.OutputFilename = "." }},
+		{name: "dotdot output filename", mutate: func(c *Config) { c.OutputFilename = ".." }},
+		{name: "trailing slash output filename", mutate: func(c *Config) { c.OutputFilename = "dir/" }},
+		{name: "trailing backslash output filename", mutate: func(c *Config) { c.OutputFilename = `dir\` }},
+		{name: "nested dot output filename", mutate: func(c *Config) { c.OutputFilename = "sub/." }},
+		{name: "nested dotdot output filename", mutate: func(c *Config) { c.OutputFilename = "sub/.." }},
+		{name: "empty instances table", mutate: func(c *Config) { c.InstancesTable = "" }},
+		{name: "whitespace instances table", mutate: func(c *Config) { c.InstancesTable = "  " }},
+		{name: "empty assignments table", mutate: func(c *Config) { c.AssignmentsTable = "" }},
+		{name: "whitespace assignments table", mutate: func(c *Config) { c.AssignmentsTable = "\t" }},
+		{name: "empty checkpoints table", mutate: func(c *Config) { c.CheckpointsTable = "" }},
+		{name: "whitespace checkpoints table", mutate: func(c *Config) { c.CheckpointsTable = "  " }},
+		{name: "empty leader leases table", mutate: func(c *Config) { c.LeaderLeasesTable = "" }},
+		{name: "whitespace leader leases table", mutate: func(c *Config) { c.LeaderLeasesTable = "\n" }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "should_not_exist")
+			cfg := DefaultConfig()
+			cfg.OutputFolder = outDir
+			tc.mutate(&cfg)
+
+			if err := GeneratePostgres(&cfg); err == nil {
+				t.Fatalf("GeneratePostgres() = nil, want error for %s", tc.name)
+			}
+			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+				t.Fatalf("output directory %q was created for invalid config %s", outDir, tc.name)
+			}
+		})
+	}
+}
+
+func TestFitPGIdentifier_MaxBaseBoundaries(t *testing.T) {
+	t.Run("maxBase zero succeeds with separator and hash", func(t *testing.T) {
+		prefix := "idx_"
+		// Leave zero bytes for base after prefix (4), separator (1), and hex hash (8).
+		suffix := strings.Repeat("s", 50)
+		got, err := fitPGIdentifier(prefix, "base_value", suffix)
+		if err != nil {
+			t.Fatalf("fitPGIdentifier(maxBase=0) error = %v, want nil", err)
+		}
+		if len(got) != maxPGIdentifierBytes {
+			t.Fatalf("len(got) = %d, want %d (%q)", len(got), maxPGIdentifierBytes, got)
+		}
+		if !strings.HasPrefix(got, prefix+"_") || !strings.HasSuffix(got, suffix) {
+			t.Fatalf("got = %q, want prefix %q and suffix %q", got, prefix+"_", suffix)
+		}
+	})
+
+	t.Run("maxBase negative returns error", func(t *testing.T) {
+		prefix := "idx_"
+		suffix := strings.Repeat("s", 51)
+		if _, err := fitPGIdentifier(prefix, "base_value", suffix); err == nil {
+			t.Fatal("fitPGIdentifier(maxBase=-1) = nil, want error")
 		}
 	})
 }

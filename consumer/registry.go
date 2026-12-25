@@ -324,9 +324,10 @@ func resolveStartPosition(cfg *registrationConfig, isReactor bool) startPosition
 }
 
 func (r *Registry) record(err error) error {
-	if r.err == nil {
-		r.err = err
+	if err == nil {
+		return nil
 	}
+	r.err = errors.Join(r.err, err)
 
 	return err
 }
@@ -360,9 +361,10 @@ type registrationConfig struct { //nolint:govet // fieldalignment: readability o
 }
 
 func (c *registrationConfig) recordErr(err error) {
-	if c.err == nil {
-		c.err = err
+	if err == nil {
+		return
 	}
+	c.err = errors.Join(c.err, err)
 }
 
 func (c *registrationConfig) setStartPosition(pos startPosition, cursor store.Cursor) {

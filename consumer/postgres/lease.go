@@ -97,8 +97,12 @@ func ReleaseLease(ctx context.Context, db DB, table string, instanceID uuid.UUID
 		WHERE lease_key = 'leader' AND leader_id = $1
 	`, table)
 
-	if _, err := db.Exec(ctx, query, pgUUID(instanceID)); err != nil {
+	cmdTag, err := db.Exec(ctx, query, pgUUID(instanceID))
+	if err != nil {
 		return fmt.Errorf("release lease for %s: %w", instanceID, err)
+	}
+	if cmdTag.RowsAffected() == 0 {
+		return fmt.Errorf("release lease for %s: %w", instanceID, ErrLeaseNotHeld)
 	}
 
 	return nil

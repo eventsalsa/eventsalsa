@@ -837,7 +837,7 @@ type Observer interface {
 ### Convenience utilities
 
 - **`NoopObserver`**: empty struct implementing all `Observer` methods. Embed it into your struct to implement only the callbacks you need.
-- **`MultiObserver(observers ...Observer) Observer`**: combines multiple observers (e.g. Prometheus + OpenTelemetry + structured logger) into a single composite listener, automatically stripping `nil` entries and flattening nested multi-observers.
+- **`MultiObserver(observers ...Observer) (Observer, error)`**: combines multiple observers (e.g. Prometheus + OpenTelemetry + structured logger) into a single composite listener, flattening nested multi-observers and returning `ErrEmptyObservers` or `ErrNilObserver` if empty or given a nil/typed-nil observer.
 
 ### Prometheus metrics recipe
 

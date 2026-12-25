@@ -1453,14 +1453,15 @@ func (d *Daemon) processBatch(
 	result, err := d.processProbedBatch(parentCtx, ctx, entry, &probe)
 	duration := timeNow().Sub(start)
 	if err != nil {
+		lastCursor := probe.checkpoint
+		handledCount := 0
+		var failedBatch *batchError
+		if errors.As(err, &failedBatch) && failedBatch.hasCommitted {
+			lastCursor = failedBatch.committed
+			handledCount = failedBatch.handledBefore
+		}
+		d.logHeadRegression(ctx, entry.name, lastCursor, probe.head)
 		if d.config.Observer != nil {
-			lastCursor := probe.checkpoint
-			handledCount := 0
-			var failedBatch *batchError
-			if errors.As(err, &failedBatch) && failedBatch.hasCommitted {
-				lastCursor = failedBatch.committed
-				handledCount = failedBatch.handledBefore
-			}
 			stats := buildBatchStats(
 				entry,
 				probe.checkpoint,
@@ -1476,6 +1477,7 @@ func (d *Daemon) processBatch(
 		return processedBatch{}, err
 	}
 
+	d.logHeadRegression(ctx, entry.name, result.checkpoint, probe.head)
 	if d.config.Observer != nil {
 		stats := buildBatchStats(
 			entry,
@@ -1493,6 +1495,21 @@ func (d *Daemon) processBatch(
 	return result, nil
 }
 
+func (d *Daemon) logHeadRegression(ctx context.Context, handlerName string, lastCursor, headCursor store.Cursor) {
+	if !headCursor.Before(lastCursor) {
+		return
+	}
+	d.logger().Error(ctx,
+		"settled head cursor regressed behind checkpoint",
+		"instance_id", d.id,
+		"handler", handlerName,
+		"last_transaction_id", lastCursor.TransactionID,
+		"last_position", lastCursor.GlobalPosition,
+		"head_transaction_id", headCursor.TransactionID,
+		"head_position", headCursor.GlobalPosition,
+	)
+}
+
 func buildBatchStats(
 	entry registration,
 	startCursor, lastCursor, headCursor store.Cursor,
@@ -1500,9 +1517,6 @@ func buildBatchStats(
 	duration time.Duration,
 	err error,
 ) BatchStats {
-	if headCursor.Before(lastCursor) {
-		headCursor = lastCursor
-	}
 	var lag int64
 	if lastCursor.Before(headCursor) {
 		if headCursor.GlobalPosition > lastCursor.GlobalPosition {
@@ -2210,6 +2224,10 @@ func validateConfig(config *Config) error { //nolint:gocyclo // sequential valid
 	}
 	if config.HeartbeatTimeout > time.Duration(math.MaxInt64/startupCleanupMultiplier) {
 		return fmt.Errorf("%w: heartbeat timeout (%s) overflows startup cleanup threshold", ErrInvalidConfig, config.HeartbeatTimeout)
+	}
+	if config.HeartbeatInterval >= config.HeartbeatTimeout {
+		return fmt.Errorf("%w: heartbeat interval (%s) must be less than heartbeat timeout (%s)",
+			ErrInvalidConfig, config.HeartbeatInterval, config.HeartbeatTimeout)
 	}
 	if config.RebalanceInterval <= 0 {
 		return fmt.Errorf("%w: rebalance interval must be positive (got %s)", ErrInvalidConfig, config.RebalanceInterval)

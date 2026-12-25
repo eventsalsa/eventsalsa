@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+// ErrHandlerAssignmentNotFound indicates that a handler assignment row does not exist.
+var ErrHandlerAssignmentNotFound = errors.New("handler assignment not found")
 
 // HandlerAssignment represents a row in the consumer_assignments table.
 type HandlerAssignment struct {
@@ -122,8 +126,12 @@ func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments ma
 
 	for _, handlerName := range handlerNames {
 		instanceID := assignments[handlerName]
-		if _, err := tx.Exec(ctx, query, pgUUID(instanceID), handlerName); err != nil {
+		cmdTag, err := tx.Exec(ctx, query, pgUUID(instanceID), handlerName)
+		if err != nil {
 			return fmt.Errorf("set assignment for handler %s: %w", handlerName, err)
+		}
+		if cmdTag.RowsAffected() == 0 {
+			return fmt.Errorf("set assignment for handler %s: %w", handlerName, ErrHandlerAssignmentNotFound)
 		}
 	}
 

@@ -2,8 +2,20 @@ package consumer
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 	"uuid"
+)
+
+var (
+	// ErrEmptyObservers indicates that MultiObserver was called without any observers
+	// or received an empty nested multi-observer.
+	ErrEmptyObservers = errors.New("multi observer requires at least one observer")
+
+	// ErrNilObserver indicates that a nil observer (including a typed-nil) was passed
+	// to MultiObserver.
+	ErrNilObserver = errors.New("observer is nil")
 )
 
 // BatchStats contains execution telemetry for a single handler batch.
@@ -111,29 +123,45 @@ func (NoopObserver) OnRebalance(context.Context, map[string]uuid.UUID) {}
 func (NoopObserver) OnUnregisteredHandlerAssigned(context.Context, UnregisteredHandlerStats) {}
 
 // MultiObserver combines multiple Observer implementations so every callback is forwarded
-// to all non-nil observers in order.
-// Returns NoopObserver when no non-nil observers are provided.
-func MultiObserver(observers ...Observer) Observer {
-	filtered := make([]Observer, 0, len(observers))
-	for _, o := range observers {
-		if o == nil {
-			continue
-		}
-		if m, ok := o.(multiObserver); ok {
-			filtered = append(filtered, m...)
-		} else {
-			filtered = append(filtered, o)
-		}
+// to all observers in order, flattening nested multi-observers.
+// Returns ErrEmptyObservers when no observers are provided or a nested multi-observer is
+// empty, and ErrNilObserver when any observer (including a typed-nil or nested element)
+// is nil.
+func MultiObserver(observers ...Observer) (Observer, error) {
+	if len(observers) == 0 {
+		return nil, ErrEmptyObservers
 	}
 
-	switch len(filtered) {
-	case 0:
-		return NoopObserver{}
-	case 1:
-		return filtered[0]
-	default:
-		return multiObserver(filtered)
+	filtered, err := flattenObservers(make([]Observer, 0, len(observers)), observers)
+	if err != nil {
+		return nil, err
 	}
+
+	if len(filtered) == 1 {
+		return filtered[0], nil
+	}
+	return multiObserver(filtered), nil
+}
+
+func flattenObservers(dst, observers []Observer) ([]Observer, error) {
+	for i, o := range observers {
+		if isNilValue(o) {
+			return nil, fmt.Errorf("observer at index %d: %w", i, ErrNilObserver)
+		}
+		if m, ok := o.(multiObserver); ok {
+			if len(m) == 0 {
+				return nil, fmt.Errorf("observer at index %d: %w", i, ErrEmptyObservers)
+			}
+			var err error
+			dst, err = flattenObservers(dst, m)
+			if err != nil {
+				return nil, fmt.Errorf("observer at index %d: %w", i, err)
+			}
+			continue
+		}
+		dst = append(dst, o)
+	}
+	return dst, nil
 }
 
 type multiObserver []Observer
