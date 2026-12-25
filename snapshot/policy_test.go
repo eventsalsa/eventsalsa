@@ -1,6 +1,7 @@
 package snapshot_test
 
 import (
+	"math"
 	"testing"
 
 	"eventsalsa.dev/snapshot"
@@ -54,6 +55,132 @@ func TestSnapshotPolicy(t *testing.T) {
 		// 7. Nil policy returns false
 		if res.ShouldSnapshot(nil, 1000) {
 			t.Errorf("expected nil policy to return false")
+		}
+	})
+
+	t.Run("EveryNEvents overflow and boundary cases", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			n               int64
+			streamVersion   int64
+			snapshotVersion int64
+			appendedCount   int64
+			want            bool
+		}{
+			{
+				name:            "addition overflow triggers snapshot",
+				n:               10,
+				streamVersion:   math.MaxInt64,
+				snapshotVersion: 0,
+				appendedCount:   1,
+				want:            true,
+			},
+			{
+				name:            "subtraction overflow with negative snapshot version triggers snapshot",
+				n:               10,
+				streamVersion:   math.MaxInt64,
+				snapshotVersion: -1,
+				appendedCount:   0,
+				want:            true,
+			},
+			{
+				name:            "subtraction overflow with MinInt64 snapshot version triggers snapshot",
+				n:               10,
+				streamVersion:   0,
+				snapshotVersion: math.MinInt64,
+				appendedCount:   0,
+				want:            true,
+			},
+			{
+				name:            "negative underflow does not trigger snapshot",
+				n:               1,
+				streamVersion:   math.MinInt64,
+				snapshotVersion: math.MaxInt64,
+				appendedCount:   1,
+				want:            false,
+			},
+			{
+				name:            "MaxInt64 stream version offset by MinInt64 appended does not trigger",
+				n:               1,
+				streamVersion:   math.MaxInt64,
+				snapshotVersion: 0,
+				appendedCount:   math.MinInt64,
+				want:            false,
+			},
+			{
+				name:            "exact threshold at MaxInt64 triggers snapshot",
+				n:               math.MaxInt64,
+				streamVersion:   math.MaxInt64,
+				snapshotVersion: math.MinInt64,
+				appendedCount:   math.MinInt64,
+				want:            true,
+			},
+			{
+				name:            "inverted versions offset past threshold trigger snapshot",
+				n:               10,
+				streamVersion:   5,
+				snapshotVersion: 10,
+				appendedCount:   20,
+				want:            true,
+			},
+			{
+				name:            "inverted versions reaching exact threshold trigger snapshot",
+				n:               10,
+				streamVersion:   5,
+				snapshotVersion: 10,
+				appendedCount:   15,
+				want:            true,
+			},
+			{
+				name:            "inverted versions below threshold do not trigger snapshot",
+				n:               10,
+				streamVersion:   5,
+				snapshotVersion: 10,
+				appendedCount:   10,
+				want:            false,
+			},
+			{
+				name:            "negative appended count below threshold does not trigger snapshot",
+				n:               10,
+				streamVersion:   100,
+				snapshotVersion: 0,
+				appendedCount:   -95,
+				want:            false,
+			},
+			{
+				name:            "existing delta meeting threshold with zero appended triggers snapshot",
+				n:               10,
+				streamVersion:   15,
+				snapshotVersion: 0,
+				appendedCount:   0,
+				want:            true,
+			},
+			{
+				name:            "zero delta does not trigger snapshot",
+				n:               1,
+				streamVersion:   0,
+				snapshotVersion: 0,
+				appendedCount:   0,
+				want:            false,
+			},
+			{
+				name:            "negative threshold does not trigger snapshot",
+				n:               -5,
+				streamVersion:   100,
+				snapshotVersion: 0,
+				appendedCount:   100,
+				want:            false,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				got := snapshot.EveryNEvents(tc.n)(tc.streamVersion, tc.snapshotVersion, tc.appendedCount)
+				if got != tc.want {
+					t.Errorf("EveryNEvents(%d)(%d, %d, %d) = %v, want %v",
+						tc.n, tc.streamVersion, tc.snapshotVersion, tc.appendedCount, got, tc.want)
+				}
+			})
 		}
 	})
 

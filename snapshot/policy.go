@@ -1,5 +1,7 @@
 package snapshot
 
+import "math"
+
 // Policy evaluates whether a snapshot should be persisted following an append operation.
 // It receives the stream version at load time, the snapshot version at load time (0 if miss),
 // and the number of events appended to the stream.
@@ -12,8 +14,30 @@ func EveryNEvents(n int64) Policy {
 		if n <= 0 {
 			return false
 		}
-		return (streamVersionAtLoad-snapshotVersionAtLoad)+appendedCount >= n
+		// Compare (streamVersionAtLoad + appendedCount) >= (snapshotVersionAtLoad + n)
+		// in exact radix-2^63 signed pairs to avoid int64 overflow or underflow.
+		lhsHi, lhsLo := addInt64Pair(streamVersionAtLoad, appendedCount)
+		rhsHi, rhsLo := addInt64Pair(snapshotVersionAtLoad, n)
+		return lhsHi > rhsHi || (lhsHi == rhsHi && lhsLo >= rhsLo)
 	}
+}
+
+// addInt64Pair returns (hi, lo) such that a+b == hi*2^63 + lo with 0 <= lo <= math.MaxInt64.
+func addInt64Pair(a, b int64) (hi, lo int64) {
+	ha, la := splitInt64(a)
+	hb, lb := splitInt64(b)
+	hi = ha + hb
+	if la > math.MaxInt64-lb {
+		return hi + 1, la - (math.MaxInt64 - lb) - 1
+	}
+	return hi, la + lb
+}
+
+func splitInt64(v int64) (hi, lo int64) {
+	if v < 0 {
+		return -1, v - math.MinInt64
+	}
+	return 0, v
 }
 
 // Never returns a policy that never triggers a snapshot.
