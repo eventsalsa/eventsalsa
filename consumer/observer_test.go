@@ -10,12 +10,13 @@ import (
 )
 
 type recordingObserver struct {
-	mu         sync.Mutex
-	batches    []BatchStats
-	heartbeats []DaemonStats
-	degraded   []DegradedStats
-	poison     []PoisonBatchStats
-	rebalances []map[string]uuid.UUID
+	mu           sync.Mutex
+	batches      []BatchStats
+	heartbeats   []DaemonStats
+	degraded     []DegradedStats
+	poison       []PoisonBatchStats
+	rebalances   []map[string]uuid.UUID
+	unregistered []UnregisteredHandlerStats
 }
 
 //nolint:gocritic // hugeParam: test mock implementation
@@ -51,6 +52,18 @@ func (r *recordingObserver) OnRebalance(_ context.Context, assignments map[strin
 		copied[k] = v
 	}
 	r.rebalances = append(r.rebalances, copied)
+}
+
+func (r *recordingObserver) OnUnregisteredHandlerAssigned(_ context.Context, stats UnregisteredHandlerStats) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unregistered = append(r.unregistered, stats)
+}
+
+func (r *recordingObserver) Unregistered() []UnregisteredHandlerStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]UnregisteredHandlerStats(nil), r.unregistered...)
 }
 
 func (r *recordingObserver) Batches() []BatchStats {
@@ -138,6 +151,7 @@ func TestNoopObserver(_ *testing.T) {
 		Cause:               errors.New("poison"),
 	})
 	noop.OnRebalance(ctx, map[string]uuid.UUID{"test": uuid.New()})
+	noop.OnUnregisteredHandlerAssigned(ctx, UnregisteredHandlerStats{InstanceID: uuid.New(), HandlerName: "missing"})
 }
 
 func TestEmbeddedNoopObserver(t *testing.T) {
@@ -152,6 +166,7 @@ func TestEmbeddedNoopObserver(t *testing.T) {
 	observer.OnHandlerDegraded(ctx, DegradedStats{HandlerName: "p1"})
 	observer.OnPoisonBatchSkipped(ctx, PoisonBatchStats{HandlerName: "p1", TargetTransactionID: 5, TargetPosition: 2})
 	observer.OnRebalance(ctx, map[string]uuid.UUID{"p1": uuid.New()})
+	observer.OnUnregisteredHandlerAssigned(ctx, UnregisteredHandlerStats{InstanceID: uuid.New(), HandlerName: "missing"})
 
 	if len(custom.batches) != 1 {
 		t.Fatalf("batches len = %d, want 1", len(custom.batches))
@@ -269,12 +284,17 @@ func TestMultiObserver_Fanout(t *testing.T) {
 	assignments := map[string]uuid.UUID{
 		"proj_test": instanceID,
 	}
+	unregistered := UnregisteredHandlerStats{
+		InstanceID:  instanceID,
+		HandlerName: "missing_handler",
+	}
 
 	mo.OnBatchProcessed(ctx, batch)
 	mo.OnHeartbeat(ctx, daemonStats)
 	mo.OnHandlerDegraded(ctx, degraded)
 	mo.OnPoisonBatchSkipped(ctx, poison)
 	mo.OnRebalance(ctx, assignments)
+	mo.OnUnregisteredHandlerAssigned(ctx, unregistered)
 
 	for idx, rec := range []*recordingObserver{rec1, rec2} {
 		if len(rec.batches) != 1 || rec.batches[0] != batch {
@@ -291,6 +311,9 @@ func TestMultiObserver_Fanout(t *testing.T) {
 		}
 		if len(rec.rebalances) != 1 || rec.rebalances[0]["proj_test"] != instanceID {
 			t.Fatalf("rec[%d] rebalance = %+v, want %+v", idx, rec.rebalances, assignments)
+		}
+		if len(rec.unregistered) != 1 || rec.unregistered[0] != unregistered {
+			t.Fatalf("rec[%d] unregistered = %+v, want %+v", idx, rec.unregistered, unregistered)
 		}
 	}
 }

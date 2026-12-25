@@ -16,12 +16,13 @@ import (
 )
 
 type testIntegrationObserver struct {
-	mu         sync.Mutex
-	batches    []consumerpkg.BatchStats
-	heartbeats []consumerpkg.DaemonStats
-	degraded   []consumerpkg.DegradedStats
-	poison     []consumerpkg.PoisonBatchStats
-	rebalances []map[string]uuid.UUID
+	mu           sync.Mutex
+	batches      []consumerpkg.BatchStats
+	heartbeats   []consumerpkg.DaemonStats
+	degraded     []consumerpkg.DegradedStats
+	poison       []consumerpkg.PoisonBatchStats
+	rebalances   []map[string]uuid.UUID
+	unregistered []consumerpkg.UnregisteredHandlerStats
 }
 
 //nolint:gocritic // hugeParam: test mock
@@ -57,6 +58,12 @@ func (o *testIntegrationObserver) OnRebalance(_ context.Context, assignments map
 		copied[k] = v
 	}
 	o.rebalances = append(o.rebalances, copied)
+}
+
+func (o *testIntegrationObserver) OnUnregisteredHandlerAssigned(_ context.Context, stats consumerpkg.UnregisteredHandlerStats) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.unregistered = append(o.unregistered, stats)
 }
 
 func (o *testIntegrationObserver) Batches() []consumerpkg.BatchStats {

@@ -18,7 +18,10 @@ var ErrLeaseNotHeld = errors.New("leader lease not held")
 // leadership lease and locks the lease row for the remainder of the transaction so
 // another instance cannot take over until tx finishes.
 func AssertLeaseHeld(ctx context.Context, tx pgx.Tx, table string, instanceID uuid.UUID) error {
-	table = resolveTableName(table, DefaultLeaderLeasesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("verify leader lease for %s: %w", instanceID, err)
+	}
 
 	// clock_timestamp() observes elapsed wall-clock time even if tx began before expiry.
 	//nolint:gosec // G201: table name comes from trusted configuration.
@@ -45,7 +48,13 @@ func AssertLeaseHeld(ctx context.Context, tx pgx.Tx, table string, instanceID uu
 // TryAcquireLease attempts to acquire or renew the leadership lease for the instance.
 // It returns true if the lease was successfully acquired or renewed.
 func TryAcquireLease(ctx context.Context, db DB, table string, instanceID uuid.UUID, leaseDuration time.Duration) (bool, error) {
-	table = resolveTableName(table, DefaultLeaderLeasesTable)
+	if leaseDuration < time.Microsecond {
+		return false, fmt.Errorf("acquire lease for %s: leaseDuration must be at least 1µs (got %s)", instanceID, leaseDuration)
+	}
+	table, err := validateTableName(table)
+	if err != nil {
+		return false, fmt.Errorf("acquire lease for %s: %w", instanceID, err)
+	}
 
 	// We use INSERT ... ON CONFLICT DO UPDATE with an alias 'target' to ensure safety
 	// and compatibility with schema-qualified names.
@@ -74,7 +83,10 @@ func TryAcquireLease(ctx context.Context, db DB, table string, instanceID uuid.U
 // ReleaseLease voluntarily releases the leadership lease by expiring it and setting
 // the leader ID to NULL.
 func ReleaseLease(ctx context.Context, db DB, table string, instanceID uuid.UUID) error {
-	table = resolveTableName(table, DefaultLeaderLeasesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("release lease for %s: %w", instanceID, err)
+	}
 
 	//nolint:gosec // Table name is resolved from configuration.
 	query := fmt.Sprintf(`
@@ -94,7 +106,10 @@ func ReleaseLease(ctx context.Context, db DB, table string, instanceID uuid.UUID
 
 // GetLease retrieves the current leader ID and expiration time from the lease table.
 func GetLease(ctx context.Context, db DB, table string) (uuid.UUID, time.Time, error) {
-	table = resolveTableName(table, DefaultLeaderLeasesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return uuid.Nil(), time.Time{}, fmt.Errorf("get lease: %w", err)
+	}
 
 	//nolint:gosec // Table name is resolved from configuration.
 	query := fmt.Sprintf(`
@@ -105,7 +120,7 @@ func GetLease(ctx context.Context, db DB, table string) (uuid.UUID, time.Time, e
 
 	var leaderID pgtype.UUID
 	var expiresAt time.Time
-	err := db.QueryRow(ctx, query).Scan(&leaderID, &expiresAt)
+	err = db.QueryRow(ctx, query).Scan(&leaderID, &expiresAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil(), time.Time{}, nil

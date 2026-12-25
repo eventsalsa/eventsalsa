@@ -13,8 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"eventsalsa.dev/store"
-
 	consumerpostgres "eventsalsa.dev/consumer/postgres"
 )
 
@@ -63,14 +61,13 @@ func TestEnsureLeaderConn_ConcurrentCallsNoLeakOrPanic(t *testing.T) {
 	pool := setupLeaderRacePool(t, 10)
 
 	lockKey := int64(7237492748123999)
+	cfg := DefaultConfig()
+	cfg.LeaderStrategy = LeaderStrategyAdvisory
+	cfg.LeaderLockKey = &lockKey
 	d := &Daemon{
-		id: uuid.New(),
-		db: pool,
-		config: Config{
-			LeaderStrategy: LeaderStrategyAdvisory,
-			LeaderLockKey:  &lockKey,
-			Logger:         store.NoOpLogger{},
-		},
+		id:     uuid.New(),
+		db:     pool,
+		config: cfg,
 	}
 
 	const callers = 8
@@ -194,20 +191,16 @@ func TestDaemonRebalance_LeaseFencedAgainstStaleLeader(t *testing.T) {
 		t.Fatalf("commit txB: %v", err)
 	}
 
+	cfgA := DefaultConfig()
+	cfgA.LeaderStrategy = LeaderStrategyLease
+	cfgA.HeartbeatTimeout = 5 * time.Second
+	cfgA.RebalanceInterval = time.Second
 	daemonA := &Daemon{
 		id:                leaderA,
 		db:                pool,
 		isLeader:          true,
 		lastLeaderSuccess: time.Now(),
-		config: Config{
-			LeaderStrategy:    LeaderStrategyLease,
-			LeaderLeasesTable: consumerpostgres.DefaultLeaderLeasesTable,
-			InstancesTable:    consumerpostgres.DefaultInstancesTable,
-			AssignmentsTable:  consumerpostgres.DefaultAssignmentsTable,
-			HeartbeatTimeout:  5 * time.Second,
-			RebalanceInterval: time.Second,
-			Logger:            store.NoOpLogger{},
-		},
+		config:            cfgA,
 	}
 
 	connA, err := pool.Acquire(ctx)

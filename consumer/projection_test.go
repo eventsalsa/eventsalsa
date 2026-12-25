@@ -2,6 +2,7 @@ package consumer
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"uuid"
 
@@ -43,20 +44,10 @@ func TestOnStreamTypes(t *testing.T) {
 	}
 }
 
-func TestOnStreamTypesEmptyAllowsAll(t *testing.T) {
-	mockProj := &recordingProjection{name: "test-proj"}
-	entry := registrationForTest(t, mockProj, OnStreamTypes())
-
-	ctx := context.Background()
-	event := store.PersistedEvent{
-		EventID:    uuid.New(),
-		StreamType: "anything",
-	}
-	if _, err := entry.applier.apply(ctx, nil, []store.PersistedEvent{event}); err != nil {
-		t.Fatalf("apply() error = %v", err)
-	}
-	if len(mockProj.handled) != 1 {
-		t.Fatalf("expected 1 handled event, got %d", len(mockProj.handled))
+func TestOnStreamTypesRejectsEmpty(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Add(&recordingProjection{name: "test-proj"}, OnStreamTypes()); !errors.Is(err, ErrInvalidFilter) {
+		t.Fatalf("Add(OnStreamTypes()) error = %v, want ErrInvalidFilter", err)
 	}
 }
 

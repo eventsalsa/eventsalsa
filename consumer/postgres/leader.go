@@ -16,17 +16,27 @@ const LeaderLockKey int64 = 7237492748123847
 
 // DeriveLeaderLockKey returns a deterministic PostgreSQL advisory lock key scoped
 // to the configured consumer metadata tables. Unqualified and "public."-qualified
-// default table names preserve LeaderLockKey for backward compatibility; custom
-// or non-public schema-qualified tables receive a distinct FNV-1a derived key.
-func DeriveLeaderLockKey(instancesTable, assignmentsTable, checkpointsTable string) int64 {
-	instances := normalizeLeaderTableName(instancesTable, DefaultInstancesTable)
-	assignments := normalizeLeaderTableName(assignmentsTable, DefaultAssignmentsTable)
-	checkpoints := normalizeLeaderTableName(checkpointsTable, DefaultCheckpointsTable)
+// default table names preserve LeaderLockKey; custom or non-public schema-qualified
+// tables receive a distinct FNV-1a derived key. Blank or whitespace table names
+// return ErrEmptyTableName.
+func DeriveLeaderLockKey(instancesTable, assignmentsTable, checkpointsTable string) (int64, error) {
+	instances, err := normalizeLeaderTableName(instancesTable)
+	if err != nil {
+		return 0, fmt.Errorf("derive leader lock key: instances table: %w", err)
+	}
+	assignments, err := normalizeLeaderTableName(assignmentsTable)
+	if err != nil {
+		return 0, fmt.Errorf("derive leader lock key: assignments table: %w", err)
+	}
+	checkpoints, err := normalizeLeaderTableName(checkpointsTable)
+	if err != nil {
+		return 0, fmt.Errorf("derive leader lock key: checkpoints table: %w", err)
+	}
 
 	if instances == "public."+DefaultInstancesTable &&
 		assignments == "public."+DefaultAssignmentsTable &&
 		checkpoints == "public."+DefaultCheckpointsTable {
-		return LeaderLockKey
+		return LeaderLockKey, nil
 	}
 
 	h := fnv.New64a()
@@ -41,16 +51,19 @@ func DeriveLeaderLockKey(instancesTable, assignmentsTable, checkpointsTable stri
 		masked ^= 1
 	}
 
-	return int64(masked)
+	return int64(masked), nil
 }
 
-func normalizeLeaderTableName(tableName, defaultTableName string) string {
-	resolved := strings.TrimSpace(resolveTableName(tableName, defaultTableName))
+func normalizeLeaderTableName(tableName string) (string, error) {
+	resolved, err := validateTableName(tableName)
+	if err != nil {
+		return "", err
+	}
 	if !strings.Contains(resolved, ".") {
-		return "public." + resolved
+		return "public." + resolved, nil
 	}
 
-	return resolved
+	return resolved, nil
 }
 
 // TryAcquireLeaderLock attempts to acquire the default leader advisory lock

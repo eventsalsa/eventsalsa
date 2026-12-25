@@ -20,11 +20,14 @@ type HandlerAssignment struct {
 // EnsureHandlersRegistered upserts handler names into the assignment table.
 // New handlers get NULL instance_id. Existing assignments are not modified.
 func EnsureHandlersRegistered(ctx context.Context, db DB, table string, handlerNames []string) error {
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("ensure handlers registered: %w", err)
+	}
+
 	if len(handlerNames) == 0 {
 		return nil
 	}
-
-	table = resolveTableName(table, DefaultAssignmentsTable)
 
 	args := make([]any, 0, len(handlerNames))
 	values := make([]string, 0, len(handlerNames))
@@ -49,7 +52,10 @@ func EnsureHandlersRegistered(ctx context.Context, db DB, table string, handlerN
 
 // GetAssignments returns all handler assignments.
 func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignment, error) {
-	table = resolveTableName(table, DefaultAssignmentsTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return nil, fmt.Errorf("get assignments: %w", err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
@@ -92,11 +98,14 @@ func GetAssignments(ctx context.Context, db DB, table string) ([]HandlerAssignme
 // in deterministic handler_name order.
 // This should be called within a transaction by the leader during rebalancing.
 func SetAssignments(ctx context.Context, tx pgx.Tx, table string, assignments map[string]uuid.UUID) error {
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("set assignments: %w", err)
+	}
+
 	if len(assignments) == 0 {
 		return nil
 	}
-
-	table = resolveTableName(table, DefaultAssignmentsTable)
 
 	handlerNames := make([]string, 0, len(assignments))
 	for handlerName := range assignments {

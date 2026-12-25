@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -912,32 +913,37 @@ func TestDaemonStopInvokesCancel(t *testing.T) {
 	}
 }
 
+func testDaemonConfig(opts ...func(*Config)) Config {
+	cfg := DefaultConfig()
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	return cfg
+}
+
 func TestAssignmentPollInterval(t *testing.T) {
 	tests := []struct {
-		name   string
-		config Config
-		want   time.Duration
+		name     string
+		interval time.Duration
+		want     time.Duration
 	}{
 		{
-			name:   "uses default when non-positive",
-			config: Config{},
-			want:   defaultAssignmentPollInterval,
+			name:     "preserves sub-second interval",
+			interval: 500 * time.Millisecond,
+			want:     500 * time.Millisecond,
 		},
 		{
-			name:   "clamps sub-second interval",
-			config: Config{RebalanceInterval: 500 * time.Millisecond},
-			want:   time.Second,
-		},
-		{
-			name:   "uses configured interval",
-			config: Config{RebalanceInterval: 3 * time.Second},
-			want:   3 * time.Second,
+			name:     "uses configured interval",
+			interval: 3 * time.Second,
+			want:     3 * time.Second,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			daemon := &Daemon{config: tc.config}
+			daemon := &Daemon{config: testDaemonConfig(func(c *Config) {
+				c.RebalanceInterval = tc.interval
+			})}
 			if got := daemon.assignmentPollInterval(); got != tc.want {
 				t.Fatalf("assignmentPollInterval() = %v, want %v", got, tc.want)
 			}
@@ -967,7 +973,7 @@ func TestProcessBatchScopedReads(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "global"}), store.Cursor{})
@@ -994,7 +1000,7 @@ func TestProcessBatchScopedReads(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
 		}
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, inner, OnStreamTypes("order")), store.Cursor{})
 		if err != nil {
@@ -1012,26 +1018,10 @@ func TestProcessBatchScopedReads(t *testing.T) {
 		}
 	})
 
-	t.Run("filtered projection with empty types still processes all events", func(t *testing.T) {
-		instanceID := uuid.New()
-		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true, checkpoint: store.Cursor{TransactionID: 10, GlobalPosition: 3}}
-		storeStub := &stubConsumerStore{
-			events: []store.PersistedEvent{makeEvent(10, 1, "order")},
-		}
-		inner := &recordingProjection{name: "all"}
-		daemon := &Daemon{
-			id:     instanceID,
-			db:     openStubDB(t, state),
-			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
-		}
-
-		_, err := daemon.processBatch(context.Background(), registrationForTest(t, inner, OnStreamTypes()), store.Cursor{})
-		if err != nil {
-			t.Fatalf("processBatch() error = %v", err)
-		}
-		if storeStub.readCalls == 0 {
-			t.Fatal("ReadEvents() was not called")
+	t.Run("filtered projection rejects empty types", func(t *testing.T) {
+		reg := NewRegistry()
+		if err := reg.Add(&recordingProjection{name: "all"}, OnStreamTypes()); !errors.Is(err, ErrInvalidFilter) {
+			t.Fatalf("Add(OnStreamTypes()) error = %v, want ErrInvalidFilter", err)
 		}
 	})
 
@@ -1049,7 +1039,7 @@ func TestProcessBatchScopedReads(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
 		}
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, inner, OnStreamTypes("order")), store.Cursor{})
 		if err != nil {
@@ -1142,7 +1132,7 @@ func TestInitializeCleansStaleInstancesBeforeRegistering(t *testing.T) {
 	daemon := &Daemon{
 		id:            instanceID,
 		db:            openStubDB(t, state),
-		config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+		config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 		registry:      registry,
 		registrations: registry.registrations,
 	}
@@ -1176,7 +1166,7 @@ func TestRunHeartbeatLoopReportsFatalWhenRegistrationRowIsMissing(t *testing.T) 
 	daemon := &Daemon{
 		id:         uuid.New(),
 		db:         openStubDB(t, state),
-		config:     Config{HeartbeatInterval: time.Millisecond, Logger: store.NoOpLogger{}},
+		config:     testDaemonConfig(func(c *Config) { c.HeartbeatInterval = time.Millisecond }),
 		fatalErrCh: make(chan error, 1),
 	}
 
@@ -1301,7 +1291,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 2, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 2 }),
 		}
 
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, registeredProjection), startCursor)
@@ -1372,7 +1362,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  &stubConsumerStore{},
-			config: Config{BatchSize: 3, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 3 }),
 		}
 
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "empty"}), store.Cursor{})
@@ -1407,13 +1397,10 @@ func TestProcessBatch(t *testing.T) {
 		}
 		registeredProjection := &recordingProjection{name: "orders"}
 		daemon := &Daemon{
-			id:    instanceID,
-			db:    openStubDB(t, state),
-			store: &stubConsumerStore{events: []store.PersistedEvent{makeEvent(10, 4, "order"), makeEvent(10, 5, "order")}},
-			config: Config{
-				BatchSize: 2,
-				Logger:    store.NoOpLogger{},
-			},
+			id:     instanceID,
+			db:     openStubDB(t, state),
+			store:  &stubConsumerStore{events: []store.PersistedEvent{makeEvent(10, 4, "order"), makeEvent(10, 5, "order")}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 2 }),
 		}
 
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, registeredProjection), store.Cursor{TransactionID: 10, GlobalPosition: 3})
@@ -1459,7 +1446,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
 		}
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, inner, OnStreamTypes("order")), start)
 		if err != nil {
@@ -1487,7 +1474,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  &stubConsumerStore{readErr: readErr},
-			config: Config{BatchSize: 3, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 3 }),
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "reader"}), store.Cursor{})
@@ -1511,13 +1498,10 @@ func TestProcessBatch(t *testing.T) {
 		state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
 		registeredProjection := &recordingProjection{name: "handler", failAt: 1, handleErr: handleErr}
 		daemon := &Daemon{
-			id:    instanceID,
-			db:    openStubDB(t, state),
-			store: &stubConsumerStore{events: []store.PersistedEvent{makeEvent(10, 1, "order")}},
-			config: Config{
-				BatchSize: 1,
-				Logger:    store.NoOpLogger{},
-			},
+			id:     instanceID,
+			db:     openStubDB(t, state),
+			store:  &stubConsumerStore{events: []store.PersistedEvent{makeEvent(10, 1, "order")}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 1 }),
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, registeredProjection), store.Cursor{})
@@ -1549,7 +1533,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  &stubConsumerStore{events: []store.PersistedEvent{makeEvent(10, 1, "order")}},
-			config: Config{BatchSize: 1, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 1 }),
 		}
 
 		_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "checkpoint"}), store.Cursor{})
@@ -1580,7 +1564,7 @@ func TestProcessBatch(t *testing.T) {
 			id:     instanceID,
 			db:     openStubDB(t, state),
 			store:  storeStub,
-			config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+			config: testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
 		}
 
 		result, err := daemon.processBatch(context.Background(), registrationForTest(t, proj), start)
@@ -1613,7 +1597,7 @@ func TestSaveCheckpointSQL(t *testing.T) {
 	tx := &stubPgxTx{state: state}
 	cursor := store.Cursor{TransactionID: 400, GlobalPosition: 41}
 
-	if err := consumerpostgres.SaveCheckpoint(context.Background(), tx, "", "orders", cursor); err != nil {
+	if err := consumerpostgres.SaveCheckpoint(context.Background(), tx, consumerpostgres.DefaultCheckpointsTable, "orders", cursor); err != nil {
 		t.Fatalf("SaveCheckpoint() error = %v", err)
 	}
 
@@ -1624,8 +1608,8 @@ func TestSaveCheckpointSQL(t *testing.T) {
 	for _, want := range []string{
 		"INSERT INTO consumer_checkpoints (handler_name, last_transaction_id, last_position",
 		"VALUES ($1, $2::xid8, $3::bigint, NOW(), NOW())",
-		"ON CONFLICT (handler_name)",
-		"WHEN (EXCLUDED.last_transaction_id, EXCLUDED.last_position) > (consumer_checkpoints.last_transaction_id, consumer_checkpoints.last_position)",
+		"ON CONFLICT (handler_name) DO UPDATE SET last_transaction_id = EXCLUDED.last_transaction_id, last_position = EXCLUDED.last_position, updated_at = NOW()",
+		"WHERE (EXCLUDED.last_transaction_id, EXCLUDED.last_position) > (consumer_checkpoints.last_transaction_id, consumer_checkpoints.last_position)",
 	} {
 		if !strings.Contains(normalized, want) {
 			t.Fatalf("SQL %q missing %q", normalized, want)
@@ -1710,7 +1694,7 @@ func TestDaemonObserver_BatchProcessed_Success(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 
 	result, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "orders"}), store.Cursor{})
@@ -1770,7 +1754,7 @@ func TestDaemonObserver_BatchProcessed_BacklogHeadLag(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 2, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 2; c.Observer = observer }),
 	}
 
 	result, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "orders"}), start)
@@ -1809,7 +1793,7 @@ func TestDaemonObserver_BatchProcessed_FilteredProjections(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 	result, err := daemon.processBatch(context.Background(), registrationForTest(t, inner, OnStreamTypes("order")), store.Cursor{})
 	if err != nil {
@@ -1853,7 +1837,7 @@ func TestDaemonObserver_BatchProcessed_HandlerError(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 
 	_, err := daemon.processBatch(context.Background(), registrationForTest(t, proj), store.Cursor{})
@@ -1890,7 +1874,7 @@ func TestDaemonObserver_BatchProcessed_ProbeError(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 
 	_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "orders"}), store.Cursor{})
@@ -1927,7 +1911,7 @@ func TestDaemonObserver_BatchProcessed_CommitError(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 
 	_, err := daemon.processBatch(context.Background(), registrationForTest(t, &recordingProjection{name: "orders"}), store.Cursor{})
@@ -1954,11 +1938,10 @@ func TestDaemonObserver_Heartbeat(t *testing.T) {
 	daemon := &Daemon{
 		id: instanceID,
 		db: openStubDB(t, state),
-		config: Config{
-			HeartbeatInterval: 10 * time.Millisecond,
-			Logger:            store.NoOpLogger{},
-			Observer:          observer,
-		},
+		config: testDaemonConfig(func(c *Config) {
+			c.HeartbeatInterval = 10 * time.Millisecond
+			c.Observer = observer
+		}),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2006,10 +1989,9 @@ func TestDaemonObserver_Rebalance(t *testing.T) {
 	daemon := &Daemon{
 		id: instanceID,
 		db: openStubDB(t, state),
-		config: Config{
-			Logger:   store.NoOpLogger{},
-			Observer: observer,
-		},
+		config: testDaemonConfig(func(c *Config) {
+			c.Observer = observer
+		}),
 	}
 
 	tx, err := daemon.db.BeginTx(context.Background(), pgx.TxOptions{})
@@ -2045,7 +2027,7 @@ func TestDaemonObserver_NilObserver_Safety(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: nil},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = nil }),
 	}
 
 	// Should not panic on batch processing
@@ -2108,12 +2090,12 @@ func TestDaemon_IsLeader(t *testing.T) {
 }
 
 func TestDaemon_ShutdownTimeout(t *testing.T) {
-	dDefault := &Daemon{config: Config{}}
-	if got := dDefault.shutdownTimeout(); got != defaultShutdownTimeout {
-		t.Fatalf("shutdownTimeout() = %v, want default %v", got, defaultShutdownTimeout)
+	dDefault := &Daemon{config: DefaultConfig()}
+	if got := dDefault.shutdownTimeout(); got != DefaultConfig().ShutdownTimeout {
+		t.Fatalf("shutdownTimeout() = %v, want default %v", got, DefaultConfig().ShutdownTimeout)
 	}
 
-	dCustom := &Daemon{config: Config{ShutdownTimeout: 15 * time.Second}}
+	dCustom := &Daemon{config: testDaemonConfig(func(c *Config) { c.ShutdownTimeout = 15 * time.Second })}
 	if got := dCustom.shutdownTimeout(); got != 15*time.Second {
 		t.Fatalf("shutdownTimeout() = %v, want %v", got, 15*time.Second)
 	}
@@ -2167,7 +2149,7 @@ func TestDaemonObserver_BatchProcessed_PartialCommitAndReactor(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}, Observer: observer},
+		config: testDaemonConfig(func(c *Config) { c.BatchSize = 10; c.Observer = observer }),
 	}
 
 	entry := registrationForTest(t, reactor)
@@ -2228,14 +2210,13 @@ func TestDaemonObserver_TxReactorStats(t *testing.T) {
 		dispatcher:     &testDispatcher{},
 		fatalErrCh:     make(chan error, 1),
 		failedHandlers: make(map[string]error),
-		config: Config{
-			BatchSize:       10,
-			PollInterval:    2 * time.Millisecond,
-			MaxPollInterval: 5 * time.Millisecond,
-			BatchPause:      time.Millisecond,
-			Logger:          store.NoOpLogger{},
-			Observer:        observer,
-		},
+		config: testDaemonConfig(func(c *Config) {
+			c.BatchSize = 10
+			c.PollInterval = 2 * time.Millisecond
+			c.MaxPollInterval = 5 * time.Millisecond
+			c.BatchPause = time.Millisecond
+			c.Observer = observer
+		}),
 	}
 
 	entry := registrationForTest(t, txReactor)
@@ -2290,14 +2271,13 @@ func TestDaemonObserver_TxReactorStats(t *testing.T) {
 		dispatcher:     &testDispatcher{},
 		fatalErrCh:     make(chan error, 1),
 		failedHandlers: make(map[string]error),
-		config: Config{
-			BatchSize:       10,
-			PollInterval:    2 * time.Millisecond,
-			MaxPollInterval: 5 * time.Millisecond,
-			BatchPause:      time.Millisecond,
-			Logger:          store.NoOpLogger{},
-			Observer:        poisonObs,
-		},
+		config: testDaemonConfig(func(c *Config) {
+			c.BatchSize = 10
+			c.PollInterval = 2 * time.Millisecond
+			c.MaxPollInterval = 5 * time.Millisecond
+			c.BatchPause = time.Millisecond
+			c.Observer = poisonObs
+		}),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2348,10 +2328,9 @@ func TestDaemonTxReactor_CheckpointMovedAbortsCleanly(t *testing.T) {
 			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 4, StreamType: "order"},
 			{EventID: uuid.New(), TransactionID: 10, GlobalPosition: 5, StreamType: "order"},
 		}},
-		config: Config{
-			BatchSize: 2,
-			Logger:    store.NoOpLogger{},
-		},
+		config: testDaemonConfig(func(c *Config) {
+			c.BatchSize = 2
+		}),
 	}
 
 	result, err := daemon.processBatch(context.Background(), registrationForTest(t, reactor), store.Cursor{TransactionID: 10, GlobalPosition: 3})
@@ -2404,7 +2383,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         storeStub,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2436,7 +2415,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         nil,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2481,7 +2460,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         storeStub,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2528,7 +2507,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         storeStub,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2573,7 +2552,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         storeStub,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2598,7 +2577,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         nil,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2618,7 +2597,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, defaultState),
 			store:         nil,
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      defaultReg,
 			registrations: defaultReg.registrations,
 		}
@@ -2640,7 +2619,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         &stubConsumerStore{},
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2664,7 +2643,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         &stubConsumerStore{headErr: headErr},
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2688,7 +2667,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 7, GlobalPosition: 8}},
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: logger},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second; c.Logger = logger }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2705,7 +2684,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, &stubDBState{rollbackErr: pgx.ErrTxClosed}),
 			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 7, GlobalPosition: 8}},
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: closedLogger},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second; c.Logger = closedLogger }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2735,7 +2714,7 @@ func TestInitializeStartPositions(t *testing.T) {
 			id:            uuid.New(),
 			db:            openStubDB(t, state),
 			store:         &stubConsumerStore{head: store.Cursor{TransactionID: 12, GlobalPosition: 34}},
-			config:        Config{HeartbeatTimeout: 5 * time.Second, Logger: store.NoOpLogger{}},
+			config:        testDaemonConfig(func(c *Config) { c.HeartbeatTimeout = 5 * time.Second }),
 			registry:      registry,
 			registrations: registry.registrations,
 		}
@@ -2783,6 +2762,15 @@ func TestInitializeStartPositions(t *testing.T) {
 }
 
 func TestDaemon_LeaderLockKey(t *testing.T) {
+	mustKey := func(t *testing.T, d *Daemon) int64 {
+		t.Helper()
+		key, err := d.leaderLockKey()
+		if err != nil {
+			t.Fatalf("leaderLockKey() error = %v", err)
+		}
+		return key
+	}
+
 	defaultDaemon, err := New(
 		openStubDB(t, &stubDBState{}),
 		&stubConsumerStore{},
@@ -2791,7 +2779,7 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New(defaultDaemon) error = %v", err)
 	}
-	if got := defaultDaemon.leaderLockKey(); got != consumerpostgres.LeaderLockKey {
+	if got := mustKey(t, defaultDaemon); got != consumerpostgres.LeaderLockKey {
 		t.Fatalf("default daemon leaderLockKey = %d, want %d", got, consumerpostgres.LeaderLockKey)
 	}
 
@@ -2828,14 +2816,14 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New(paymentsDaemon) error = %v", err)
 	}
-	if orderingDaemon.leaderLockKey() == consumerpostgres.LeaderLockKey {
+	if mustKey(t, orderingDaemon) == consumerpostgres.LeaderLockKey {
 		t.Fatalf("ordering daemon reused default LeaderLockKey %d", consumerpostgres.LeaderLockKey)
 	}
-	if orderingDaemon.leaderLockKey() != orderingReplica.leaderLockKey() {
-		t.Fatalf("ordering replicas got different leader lock keys: %d vs %d", orderingDaemon.leaderLockKey(), orderingReplica.leaderLockKey())
+	if mustKey(t, orderingDaemon) != mustKey(t, orderingReplica) {
+		t.Fatalf("ordering replicas got different leader lock keys: %d vs %d", mustKey(t, orderingDaemon), mustKey(t, orderingReplica))
 	}
-	if orderingDaemon.leaderLockKey() == paymentsDaemon.leaderLockKey() {
-		t.Fatalf("ordering and payments daemons collided on leader lock key %d", orderingDaemon.leaderLockKey())
+	if mustKey(t, orderingDaemon) == mustKey(t, paymentsDaemon) {
+		t.Fatalf("ordering and payments daemons collided on leader lock key %d", mustKey(t, orderingDaemon))
 	}
 
 	overrideKey := int64(9876543210987654)
@@ -2849,7 +2837,7 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New(overrideDaemon) error = %v", err)
 	}
-	if got := overrideDaemon.leaderLockKey(); got != overrideKey {
+	if got := mustKey(t, overrideDaemon); got != overrideKey {
 		t.Fatalf("override daemon leaderLockKey = %d, want %d", got, overrideKey)
 	}
 
@@ -2862,7 +2850,7 @@ func TestDaemon_LeaderLockKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New(zeroOverrideDaemon) error = %v", err)
 	}
-	if got := zeroOverrideDaemon.leaderLockKey(); got != 0 {
+	if got := mustKey(t, zeroOverrideDaemon); got != 0 {
 		t.Fatalf("zero override daemon leaderLockKey = %d, want 0", got)
 	}
 }
@@ -3093,5 +3081,343 @@ func TestDaemon_RebalanceWakesAssignmentLoop(t *testing.T) {
 	case <-d.assignmentWakeup:
 	default:
 		t.Fatal("expected buffered assignmentWakeup signal")
+	}
+}
+
+func TestValidateConfig_HeartbeatTimeoutOverflowAndSubSecondRebalance(t *testing.T) {
+	t.Run("rejects heartbeat timeout overflowing startup cleanup threshold", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.HeartbeatTimeout = time.Duration(math.MaxInt64/startupCleanupMultiplier) + 1
+		if err := validateConfig(&cfg); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("validateConfig() error = %v, want ErrInvalidConfig", err)
+		}
+	})
+
+	t.Run("accepts heartbeat timeout at exact safe boundary", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.HeartbeatTimeout = time.Duration(math.MaxInt64 / startupCleanupMultiplier)
+		if err := validateConfig(&cfg); err != nil {
+			t.Fatalf("validateConfig() error = %v, want nil", err)
+		}
+	})
+
+	t.Run("accepts sub-second rebalance interval", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.RebalanceInterval = 40 * time.Millisecond
+		if err := validateConfig(&cfg); err != nil {
+			t.Fatalf("validateConfig() error = %v, want nil", err)
+		}
+	})
+}
+
+func TestInitializeFailsOnCleanupStaleInstancesError(t *testing.T) {
+	cleanupErr := errors.New("cleanup boom")
+	state := &stubDBState{execErrors: []error{cleanupErr}}
+	reg := FromHandlers(&recordingProjection{name: "alpha"})
+	d, err := New(openStubDB(t, state), &stubConsumerStore{}, reg)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	registered := false
+	initErr := d.initialize(context.Background(), &registered)
+	if !errors.Is(initErr, cleanupErr) {
+		t.Fatalf("initialize() error = %v, want wrapped %v", initErr, cleanupErr)
+	}
+	if !strings.Contains(initErr.Error(), "cleanup stale instances") {
+		t.Fatalf("initialize() error = %q, want cleanup stale instances context", initErr.Error())
+	}
+	if registered {
+		t.Fatal("registered = true after cleanup failure, want false")
+	}
+	if state.execCalls != 1 {
+		t.Fatalf("execCalls = %d, want 1 (must fail before RegisterInstance)", state.execCalls)
+	}
+
+	// Verify Start settles WaitReady with the cleanup error.
+	state2 := &stubDBState{execErrors: []error{cleanupErr}}
+	d2, err := New(openStubDB(t, state2), &stubConsumerStore{}, FromHandlers(&recordingProjection{name: "alpha"}))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	startErrCh := make(chan error, 1)
+	go func() {
+		startErrCh <- d2.Start(context.Background())
+	}()
+	waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if waitErr := d2.WaitReady(waitCtx); !errors.Is(waitErr, cleanupErr) {
+		t.Fatalf("WaitReady() error = %v, want %v", waitErr, cleanupErr)
+	}
+	if startErr := <-startErrCh; !errors.Is(startErr, cleanupErr) {
+		t.Fatalf("Start() error = %v, want %v", startErr, cleanupErr)
+	}
+}
+
+func TestStartPositionValidationAndEarlyFailure(t *testing.T) {
+	cases := []struct {
+		name  string
+		entry registration
+	}{
+		{
+			name:  "nil startCursor",
+			entry: registration{name: "h", startPosition: startFromCursor, startCursor: nil},
+		},
+		{
+			name:  "zero tx id startCursor",
+			entry: registration{name: "h", startPosition: startFromCursor, startCursor: &store.Cursor{TransactionID: 0, GlobalPosition: 1}},
+		},
+		{
+			name:  "negative pos startCursor",
+			entry: registration{name: "h", startPosition: startFromCursor, startCursor: &store.Cursor{TransactionID: 1, GlobalPosition: -1}},
+		},
+		{
+			name:  "unknown startPosition",
+			entry: registration{name: "h", startPosition: startPosition(99)},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &stubDBState{}
+			storeStub := &stubConsumerStore{}
+			d := &Daemon{
+				id:            uuid.New(),
+				db:            openStubDB(t, state),
+				store:         storeStub,
+				dispatcher:    &testDispatcher{ch: make(chan struct{})},
+				registry:      NewRegistry(),
+				registrations: []registration{tc.entry},
+				config:        DefaultConfig(),
+			}
+
+			if err := d.validate(); err == nil {
+				t.Fatal("validate() error = nil, want error")
+			}
+
+			// Even if another entry requests startFromHead, ensureInitialCheckpoints fails before BeginTx.
+			d.registrations = []registration{
+				{name: "head", startPosition: startFromHead},
+				tc.entry,
+			}
+			if err := d.ensureInitialCheckpoints(context.Background()); err == nil {
+				t.Fatal("ensureInitialCheckpoints() error = nil, want error")
+			}
+			if state.beginCalls != 0 {
+				t.Fatalf("beginCalls = %d, want 0 (must fail before opening DB read tx)", state.beginCalls)
+			}
+		})
+	}
+}
+
+func TestRunHandlerFailsLoudlyOnUnknownFailurePolicy(t *testing.T) {
+	instanceID := uuid.New()
+	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
+	storeStub := &stubConsumerStore{
+		events: []store.PersistedEvent{unitTestEvent(1, "Order")},
+	}
+	entry := registration{
+		name:    "bad-policy",
+		applier: newTxEventApplier(&stubTxProjection{name: "bad-policy", err: errors.New("boom")}),
+		policy:  FailurePolicy(99),
+	}
+	d := &Daemon{
+		id:             instanceID,
+		db:             openStubDB(t, state),
+		store:          storeStub,
+		dispatcher:     &testDispatcher{},
+		fatalErrCh:     make(chan error, 1),
+		failedHandlers: make(map[string]error),
+		registry:       NewRegistry(),
+		registrations:  []registration{entry},
+		config:         testDaemonConfig(func(c *Config) { c.BatchSize = 10 }),
+	}
+
+	if err := d.validate(); !errors.Is(err, ErrInvalidFailurePolicy) {
+		t.Fatalf("validate() error = %v, want ErrInvalidFailurePolicy", err)
+	}
+
+	d.runHandler(context.Background(), context.Background(), context.Background(), entry)
+
+	select {
+	case fatalErr := <-d.fatalErrCh:
+		if !errors.Is(fatalErr, ErrInvalidFailurePolicy) {
+			t.Fatalf("fatal error = %v, want ErrInvalidFailurePolicy", fatalErr)
+		}
+	default:
+		t.Fatal("expected fatal ErrInvalidFailurePolicy on unknown FailurePolicy")
+	}
+}
+
+type recordingStructuredLogger struct {
+	mu      sync.Mutex
+	infoMsg []string
+	kvs     [][]any
+}
+
+func (l *recordingStructuredLogger) Debug(context.Context, string, ...any) {}
+func (l *recordingStructuredLogger) Error(context.Context, string, ...any) {}
+func (l *recordingStructuredLogger) Info(_ context.Context, msg string, kv ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infoMsg = append(l.infoMsg, msg)
+	l.kvs = append(l.kvs, kv)
+}
+
+type stubAssignmentsRows struct {
+	pgx.Rows
+	idx  int
+	rows []struct {
+		handler string
+		inst    uuid.UUID
+	}
+}
+
+func (r *stubAssignmentsRows) Close()                                       {}
+func (r *stubAssignmentsRows) Err() error                                   { return nil }
+func (r *stubAssignmentsRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *stubAssignmentsRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *stubAssignmentsRows) RawValues() [][]byte                          { return nil }
+func (r *stubAssignmentsRows) Conn() *pgx.Conn                              { return nil }
+func (r *stubAssignmentsRows) Values() ([]any, error)                       { return nil, nil }
+func (r *stubAssignmentsRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+func (r *stubAssignmentsRows) Scan(dest ...any) error {
+	row := r.rows[r.idx-1]
+	nameDest, ok := dest[0].(*string)
+	if !ok {
+		return fmt.Errorf("unexpected dest[0] type %T", dest[0])
+	}
+	*nameDest = row.handler
+	idDest, ok := dest[1].(**uuid.UUID)
+	if !ok {
+		return fmt.Errorf("unexpected dest[1] type %T", dest[1])
+	}
+	id := row.inst
+	*idDest = &id
+	return nil
+}
+
+type stubAssignmentsPool struct {
+	stubPgxPool
+	rows *stubAssignmentsRows
+}
+
+func (p *stubAssignmentsPool) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return p.rows, nil
+}
+
+func TestSyncAssignmentsWarnsAndObservesUnregisteredHandler(t *testing.T) {
+	instanceID := uuid.New()
+	logger := &recordingStructuredLogger{}
+	obs := &recordingObserver{}
+	pool := &stubAssignmentsPool{
+		rows: &stubAssignmentsRows{
+			rows: []struct {
+				handler string
+				inst    uuid.UUID
+			}{
+				{handler: "missing-handler", inst: instanceID},
+			},
+		},
+	}
+
+	d := &Daemon{
+		id:                 instanceID,
+		db:                 pool,
+		registrationByName: make(map[string]registration),
+		runningHandlers:    make(map[string]context.CancelFunc),
+		handlerDone:        make(map[string]chan struct{}),
+		failedHandlers:     make(map[string]error),
+		config: testDaemonConfig(func(c *Config) {
+			c.Logger = logger
+			c.Observer = obs
+		}),
+	}
+
+	if err := d.syncAssignments(context.Background(), context.Background()); err != nil {
+		t.Fatalf("syncAssignments() error = %v", err)
+	}
+
+	unreg := obs.Unregistered()
+	if len(unreg) != 1 || unreg[0].InstanceID != instanceID || unreg[0].HandlerName != "missing-handler" {
+		t.Fatalf("unregistered stats = %+v, want [{InstanceID:%v HandlerName:missing-handler}]", unreg, instanceID)
+	}
+
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	if len(logger.infoMsg) != 1 || !strings.Contains(logger.infoMsg[0], "not registered") {
+		t.Fatalf("info logs = %v, want unregistered handler warning", logger.infoMsg)
+	}
+	foundWarn := false
+	for i := 0; i+1 < len(logger.kvs[0]); i += 2 {
+		if logger.kvs[0][i] == "severity" && logger.kvs[0][i+1] == "warn" {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("log kvs = %v, want severity=warn", logger.kvs[0])
+	}
+}
+
+type corruptPartialApplier struct {
+	pf *partialApplyFailure
+}
+
+func (a corruptPartialApplier) apply(context.Context, pgx.Tx, []store.PersistedEvent) (int, error) {
+	return 0, a.pf
+}
+func (corruptPartialApplier) transactional() bool         { return false }
+func (corruptPartialApplier) supportsPartialCommit() bool { return true }
+
+func TestInvalidPartialApplyStateFailsLoudly(t *testing.T) {
+	cases := []struct {
+		name string
+		pf   *partialApplyFailure
+	}{
+		{name: "negative lastHandledIdx", pf: &partialApplyFailure{cause: errors.New("boom"), lastHandledIdx: -1, handledCount: 0}},
+		{name: "out of bounds lastHandledIdx", pf: &partialApplyFailure{cause: errors.New("boom"), lastHandledIdx: 5, handledCount: 0}},
+		{name: "negative handledCount", pf: &partialApplyFailure{cause: errors.New("boom"), lastHandledIdx: 0, handledCount: -1}},
+		{name: "handledCount exceeds lastHandledIdx", pf: &partialApplyFailure{cause: errors.New("boom"), lastHandledIdx: 0, handledCount: 2}},
+	}
+
+	events := []store.PersistedEvent{unitTestEvent(1, "Order"), unitTestEvent(2, "Order")}
+	probe := &batchPlan{
+		rows:       events,
+		checkpoint: store.Cursor{},
+		target:     store.Cursor{TransactionID: 10, GlobalPosition: 2},
+	}
+	d := &Daemon{config: DefaultConfig()}
+
+	for _, tc := range cases {
+		t.Run("filteredApplier/"+tc.name, func(t *testing.T) {
+			pfCopy := *tc.pf
+			fa := filteredApplier{
+				inner: corruptPartialApplier{pf: &pfCopy},
+				spec:  filterSpec{streamTypes: map[string]struct{}{"Order": {}}},
+			}
+			_, err := fa.apply(context.Background(), nil, events)
+			if !errors.Is(err, ErrInvalidPartialApplyState) {
+				t.Fatalf("filteredApplier.apply() error = %v, want ErrInvalidPartialApplyState", err)
+			}
+		})
+
+		t.Run("handleDetachedApplyError/"+tc.name, func(t *testing.T) {
+			pfCopy := *tc.pf
+			entry := registration{name: "detached", partialCommit: true}
+			_, err := d.handleDetachedApplyError(context.Background(), entry, probe, &pfCopy)
+			if !errors.Is(err, ErrInvalidPartialApplyState) {
+				t.Fatalf("handleDetachedApplyError() error = %v, want ErrInvalidPartialApplyState", err)
+			}
+			var be *batchError
+			if errors.As(err, &be) {
+				t.Fatalf("handleDetachedApplyError() returned *batchError %v, want non-batchError", be)
+			}
+		})
 	}
 }

@@ -15,11 +15,13 @@ import (
 func newDetachedTestDaemon(t *testing.T, state *stubDBState, storeStub *stubConsumerStore) *Daemon {
 	t.Helper()
 
+	cfg := DefaultConfig()
+	cfg.BatchSize = 10
 	return &Daemon{
 		id:     uuid.MustParse(state.ownerID),
 		db:     openStubDB(t, state),
 		store:  storeStub,
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+		config: cfg,
 	}
 }
 
@@ -123,7 +125,9 @@ func TestProcessDetachedBatchCheckpointMoved(t *testing.T) {
 // TestDetachedApplyContextIsCappedByBatchDeadline pins the min() rule: a
 // generous apply timeout still cannot outlive the batch deadline.
 func TestDetachedApplyContextIsCappedByBatchDeadline(t *testing.T) {
-	daemon := &Daemon{config: Config{DetachedApplyTimeout: time.Hour}}
+	cfg := DefaultConfig()
+	cfg.DetachedApplyTimeout = time.Hour
+	daemon := &Daemon{config: cfg}
 
 	base, cancelBase := context.WithTimeout(context.Background(), time.Second)
 	defer cancelBase()
@@ -145,7 +149,10 @@ func TestDetachedApplyContextIsCappedByBatchDeadline(t *testing.T) {
 }
 
 func TestPhaseContextsReturnBaseWithoutTimeout(t *testing.T) {
-	daemon := &Daemon{config: Config{}}
+	cfg := DefaultConfig()
+	cfg.DetachedApplyTimeout = 0
+	cfg.CheckpointTimeout = 0
+	daemon := &Daemon{config: cfg}
 	base := context.Background()
 
 	applyCtx, cancelApply := daemon.detachedApplyContext(base)

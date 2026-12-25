@@ -31,7 +31,7 @@ It builds on [`eventsalsa.dev/store`](https://github.com/eventsalsa/eventsalsa/t
 
 At runtime, each consumer daemon instance:
 
-1. Performs a best-effort cleanup of very stale instance registrations, then registers itself in PostgreSQL and updates its heartbeat periodically.
+1. Cleans up stale instance registrations older than twice the configured heartbeat timeout (failing startup on error), then registers itself in PostgreSQL and updates its heartbeat periodically.
 2. Starts a dispatcher that detects newly committed events at PostgreSQL's MVCC visibility horizon.
 3. Participates in leader election (using advisory locks or database-backed leases).
 4. Lets the elected leader rebalance handler assignments across live consumer instances.
@@ -47,7 +47,7 @@ The module intentionally favors simple, database-native coordination:
 
 - **Single leader, many instances**: only the elected leader recalculates assignments; every consumer instance still heartbeats and processes its own assigned handlers.
 - **Advisory-lock or lease-based leadership**: choose between zero-overhead session advisory locks or PgBouncer transaction pooling-safe database leases.
-- **Conservative instance cleanup**: startup may prune `consumer_instances` rows only when they are much older than the live-instance timeout, so housekeeping stays less aggressive than rebalance liveness checks.
+- **Conservative instance cleanup**: startup strictly prunes `consumer_instances` rows older than twice the live-instance timeout and fails startup if cleanup fails, keeping housekeeping less aggressive than rebalance liveness checks.
 - **Unscoped visibility-horizon checkpoints**: handlers registered with stream or event filters receive only matching events, while their composite checkpoint advances to the unscoped batch cursor so filtered windows never stall.
 - **Broadcast wakeups via close-and-replace channels**: dispatchers notify all waiting handler loops by closing the current wakeup channel and replacing it with a new one.
 - **Adaptive polling**: handler loops start at a base poll interval, back off exponentially when idle, and reset immediately when new events are found or a wakeup arrives.
@@ -604,7 +604,7 @@ Each instance will:
 
 This makes scaling operationally simple: add more consumer daemon processes and let PostgreSQL-backed assignment rebalancing distribute the handlers.
 
-On startup, an instance may also prune `consumer_instances` rows whose heartbeats are older than twice the configured heartbeat timeout. That cleanup is best-effort and intentionally more conservative than rebalance liveness detection. If an instance ever loses its own registration row later, it shuts down instead of continuing to run invisibly.
+On startup, an instance prunes `consumer_instances` rows whose heartbeats are older than twice the configured heartbeat timeout and fails startup if that cleanup fails. That cleanup is intentionally more conservative than rebalance liveness detection. If an instance ever loses its own registration row later, it shuts down instead of continuing to run invisibly.
 
 ### Running multiple domain daemons in a single process (`errgroup`)
 
@@ -710,6 +710,7 @@ type Observer interface {
     OnHandlerDegraded(ctx context.Context, stats DegradedStats)
     OnPoisonBatchSkipped(ctx context.Context, stats PoisonBatchStats)
     OnRebalance(ctx context.Context, assignments map[string]uuid.UUID)
+    OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats)
 }
 ```
 

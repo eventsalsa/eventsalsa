@@ -821,6 +821,7 @@ type Observer interface {
 	OnHandlerDegraded(ctx context.Context, stats DegradedStats)
 	OnPoisonBatchSkipped(ctx context.Context, stats PoisonBatchStats)
 	OnRebalance(ctx context.Context, assignments map[string]uuid.UUID)
+	OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats)
 }
 ```
 

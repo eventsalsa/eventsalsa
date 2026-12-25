@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"eventsalsa.dev/store"
-
 	consumerpostgres "eventsalsa.dev/consumer/postgres"
 )
 
@@ -54,14 +52,13 @@ func TestDropLeaderConnection_CanceledPingReleasesAdvisoryLock(t *testing.T) {
 	t.Cleanup(pool2.Close)
 
 	lockKey := int64(7237492748123847)
+	cfg := DefaultConfig()
+	cfg.LeaderStrategy = LeaderStrategyAdvisory
+	cfg.LeaderLockKey = &lockKey
 	d := &Daemon{
-		id: uuid.New(),
-		db: pool1,
-		config: Config{
-			LeaderStrategy: LeaderStrategyAdvisory,
-			LeaderLockKey:  &lockKey,
-			Logger:         store.NoOpLogger{},
-		},
+		id:     uuid.New(),
+		db:     pool1,
+		config: cfg,
 	}
 
 	conn1, err := d.ensureLeaderConn(ctx)

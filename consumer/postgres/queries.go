@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"uuid"
 
@@ -9,6 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// ErrEmptyTableName indicates that a table name argument is empty or whitespace.
+var ErrEmptyTableName = errors.New("table name is empty")
 
 // DB abstracts pgxpool.Pool and pgxpool.Conn for executing queries.
 type DB interface {
@@ -25,12 +29,13 @@ const (
 	DefaultLeaderLeasesTable = "consumer_leader_leases"
 )
 
-func resolveTableName(tableName, defaultTableName string) string {
-	if strings.TrimSpace(tableName) == "" {
-		return defaultTableName
+func validateTableName(tableName string) (string, error) {
+	trimmed := strings.TrimSpace(tableName)
+	if trimmed == "" {
+		return "", ErrEmptyTableName
 	}
 
-	return tableName
+	return trimmed, nil
 }
 
 func pgUUID(id uuid.UUID) pgtype.UUID {

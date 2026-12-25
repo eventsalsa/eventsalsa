@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -11,12 +12,7 @@ import (
 	"eventsalsa.dev/store"
 )
 
-const (
-	defaultPollInterval        = 200 * time.Millisecond
-	defaultNotifyPollFallback  = time.Second
-	defaultListenerMinInterval = 10 * time.Second
-	defaultListenerMaxInterval = time.Minute
-)
+const defaultNotifyPollFallback = time.Second
 
 var (
 	// ErrNilDB indicates that a dispatcher was created without a database handle.
@@ -24,6 +20,12 @@ var (
 
 	// ErrNilQuerier indicates that a dispatcher was created without a head querier.
 	ErrNilQuerier = errors.New("dispatcher requires a head querier")
+
+	// ErrInvalidPollInterval indicates that a poll dispatcher was configured with a non-positive interval.
+	ErrInvalidPollInterval = errors.New("dispatcher poll interval must be positive")
+
+	// ErrNilLogger indicates that a dispatcher was created without a logger.
+	ErrNilLogger = errors.New("dispatcher requires a logger")
 
 	// ErrEmptyConnectionString indicates that a notify dispatcher was created without a connection string.
 	ErrEmptyConnectionString = errors.New("dispatcher requires a connection string")
@@ -62,20 +64,18 @@ type HeadQuerier interface {
 	GetHead(ctx context.Context, tx pgx.Tx) (store.Cursor, error)
 }
 
-func normalizedPollInterval(interval time.Duration) time.Duration {
-	if interval <= 0 {
-		return defaultPollInterval
-	}
-
-	return interval
-}
-
-func normalizedLogger(logger store.Logger) store.Logger {
+func isNilLogger(logger store.Logger) bool {
 	if logger == nil {
-		return store.NoOpLogger{}
+		return true
 	}
 
-	return logger
+	v := reflect.ValueOf(logger)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 type wakeupBroadcaster struct {

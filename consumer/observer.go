@@ -52,6 +52,13 @@ type PoisonBatchStats struct { //nolint:govet // fieldalignment: readability ove
 	Cause               error
 }
 
+// UnregisteredHandlerStats reports an assigned handler row that is not
+// registered on the current daemon instance.
+type UnregisteredHandlerStats struct {
+	HandlerName string
+	InstanceID  uuid.UUID
+}
+
 // Observer receives runtime telemetry and lifecycle callbacks from a consumer Daemon.
 // All callbacks are executed synchronously on the emitting goroutine; implementations must be
 // thread-safe and return promptly so they do not stall handler progress.
@@ -73,6 +80,10 @@ type Observer interface {
 
 	// OnRebalance is called when handler partition assignments are updated.
 	OnRebalance(ctx context.Context, assignments map[string]uuid.UUID)
+
+	// OnUnregisteredHandlerAssigned is called when an assignment references a
+	// handler that is not registered on this daemon instance.
+	OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats)
 }
 
 // NoopObserver is an embeddable Observer implementation whose methods do nothing.
@@ -95,6 +106,9 @@ func (NoopObserver) OnPoisonBatchSkipped(context.Context, PoisonBatchStats) {}
 
 // OnRebalance is a no-op implementation.
 func (NoopObserver) OnRebalance(context.Context, map[string]uuid.UUID) {}
+
+// OnUnregisteredHandlerAssigned is a no-op implementation.
+func (NoopObserver) OnUnregisteredHandlerAssigned(context.Context, UnregisteredHandlerStats) {}
 
 // MultiObserver combines multiple Observer implementations so every callback is forwarded
 // to all non-nil observers in order.
@@ -152,5 +166,11 @@ func (mo multiObserver) OnPoisonBatchSkipped(ctx context.Context, stats PoisonBa
 func (mo multiObserver) OnRebalance(ctx context.Context, assignments map[string]uuid.UUID) {
 	for _, o := range mo {
 		o.OnRebalance(ctx, assignments)
+	}
+}
+
+func (mo multiObserver) OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats) {
+	for _, o := range mo {
+		o.OnUnregisteredHandlerAssigned(ctx, stats)
 	}
 }

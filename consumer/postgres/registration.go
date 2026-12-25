@@ -14,7 +14,10 @@ var ErrInstanceRegistrationMissing = errors.New("instance registration missing")
 
 // RegisterInstance inserts a new consumer instance with the given UUID.
 func RegisterInstance(ctx context.Context, db DB, table string, instanceID uuid.UUID) error {
-	table = resolveTableName(table, DefaultInstancesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("register instance %s: %w", instanceID, err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
@@ -31,11 +34,14 @@ func RegisterInstance(ctx context.Context, db DB, table string, instanceID uuid.
 
 // CleanupStaleInstances deletes instance rows older than the given threshold.
 func CleanupStaleInstances(ctx context.Context, db DB, table string, olderThan time.Duration) (int64, error) {
-	if olderThan <= 0 {
-		return 0, fmt.Errorf("cleanup stale instances: olderThan must be positive")
+	if olderThan < time.Microsecond {
+		return 0, fmt.Errorf("cleanup stale instances: olderThan must be at least 1µs (got %s)", olderThan)
 	}
 
-	table = resolveTableName(table, DefaultInstancesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return 0, fmt.Errorf("cleanup stale instances: %w", err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
@@ -54,7 +60,10 @@ func CleanupStaleInstances(ctx context.Context, db DB, table string, olderThan t
 
 // UpdateHeartbeat updates the heartbeat timestamp for an instance.
 func UpdateHeartbeat(ctx context.Context, db DB, table string, instanceID uuid.UUID) error {
-	table = resolveTableName(table, DefaultInstancesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("update heartbeat for instance %s: %w", instanceID, err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
@@ -78,7 +87,14 @@ func UpdateHeartbeat(ctx context.Context, db DB, table string, instanceID uuid.U
 
 // ListLiveInstances returns instance IDs whose heartbeat is within the timeout threshold.
 func ListLiveInstances(ctx context.Context, db DB, table string, timeout time.Duration) ([]uuid.UUID, error) {
-	table = resolveTableName(table, DefaultInstancesTable)
+	if timeout < time.Microsecond {
+		return nil, fmt.Errorf("list live instances: timeout must be at least 1µs (got %s)", timeout)
+	}
+
+	table, err := validateTableName(table)
+	if err != nil {
+		return nil, fmt.Errorf("list live instances: %w", err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
@@ -112,7 +128,10 @@ func ListLiveInstances(ctx context.Context, db DB, table string, timeout time.Du
 
 // RemoveInstance deletes an instance row.
 func RemoveInstance(ctx context.Context, db DB, table string, instanceID uuid.UUID) error {
-	table = resolveTableName(table, DefaultInstancesTable)
+	table, err := validateTableName(table)
+	if err != nil {
+		return fmt.Errorf("remove instance %s: %w", instanceID, err)
+	}
 
 	//nolint:gosec // G201: table name comes from trusted configuration.
 	query := fmt.Sprintf(`
