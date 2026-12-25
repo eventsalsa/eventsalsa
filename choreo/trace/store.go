@@ -67,8 +67,8 @@ func WrapEventStore(
 	}
 }
 
-// Append delegates to the inner EventStore and, on success, records each persisted event as a
-// KindEvent node parented under the invoking command step.
+// Append forwards events verbatim to the inner EventStore and, on success, records each
+// persisted event as a KindEvent node parented under the invoking command step.
 func (w *EventStoreWrapper) Append(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -79,14 +79,13 @@ func (w *EventStoreWrapper) Append(
 		return store.AppendResult{}, errors.New("choreo/trace: wrapped EventStore cannot be nil")
 	}
 
-	state, _ := choreo.TraceStateFromContext(ctx)
-	obs, _ := cqrs.ObservabilityFromContext(ctx)
-	toAppend := fillMissingCausalFields(events, state, obs)
-
-	res, err := w.inner.Append(ctx, tx, expectedVersion, toAppend)
+	res, err := w.inner.Append(ctx, tx, expectedVersion, events)
 	if err != nil || w.rec == nil {
 		return res, err
 	}
+
+	state, _ := choreo.TraceStateFromContext(ctx)
+	obs, _ := cqrs.ObservabilityFromContext(ctx)
 
 	bcHandle := w.rec.BoundedContext(w.bc)
 	for i := range res.Events {
@@ -169,36 +168,6 @@ func resolveEventTraceID(state choreo.TraceState, obs cqrs.Observability, pe *st
 		return pe.TraceID.String
 	}
 	return obs.TraceID
-}
-
-func fillMissingCausalFields(events []store.Event, state choreo.TraceState, obs cqrs.Observability) []store.Event {
-	var copied []store.Event
-	traceID := firstNonEmpty(state.TraceID, obs.TraceID)
-	causationID := firstNonEmpty(obs.CommandID, state.CurrentStepID, obs.CausationID)
-	if traceID == "" && causationID == "" {
-		return events
-	}
-	for i := range events {
-		needTrace := !events[i].TraceID.Valid && traceID != ""
-		needCausation := !events[i].CausationID.Valid && causationID != ""
-		if !needTrace && !needCausation {
-			continue
-		}
-		if copied == nil {
-			copied = make([]store.Event, len(events))
-			copy(copied, events)
-		}
-		if needTrace {
-			copied[i].TraceID = store.NullString{String: traceID, Valid: true}
-		}
-		if needCausation {
-			copied[i].CausationID = store.NullString{String: causationID, Valid: true}
-		}
-	}
-	if copied != nil {
-		return copied
-	}
-	return events
 }
 
 type eventEmissionConfig struct {
