@@ -757,36 +757,49 @@ func (m *verifyModel) matchBoundaryNode(n *choreo.Node) (string, bool) {
 }
 
 func checkEventVersion(ws *Workspace, n *choreo.Node) *Mismatch {
-	if n.Metadata == nil {
-		return nil
-	}
-	rawVer, exists := n.Metadata["eventVersion"]
-	if !exists {
-		return nil
-	}
 	mc, exists := ws.Contexts[n.BC]
 	if !exists {
 		return nil
 	}
-	ver, ok := toInt(rawVer)
 	var declaredAny bool
 	for _, ev := range mc.Events {
 		if ev.Name == n.Name {
 			declaredAny = true
-			if ok && ev.Version == ver {
-				return nil
-			}
+			break
 		}
 	}
 	if !declaredAny {
 		return nil
 	}
+	if n.Metadata == nil {
+		return &Mismatch{
+			Kind:    "version-mismatch",
+			BC:      n.BC,
+			Element: "event " + n.Name,
+			Detail:  fmt.Sprintf("live trace omitted eventVersion metadata for declared event %q in context %q", n.Name, n.BC),
+		}
+	}
+	rawVer, exists := n.Metadata["eventVersion"]
+	if !exists {
+		return &Mismatch{
+			Kind:    "version-mismatch",
+			BC:      n.BC,
+			Element: "event " + n.Name,
+			Detail:  fmt.Sprintf("live trace omitted eventVersion metadata for declared event %q in context %q", n.Name, n.BC),
+		}
+	}
+	ver, ok := toInt(rawVer)
 	if !ok {
 		return &Mismatch{
 			Kind:    "version-mismatch",
 			BC:      n.BC,
 			Element: fmt.Sprintf("event %s (%v)", n.Name, rawVer),
 			Detail:  fmt.Sprintf("live trace emitted invalid eventVersion %v which is not an integer declared in context %q", rawVer, n.BC),
+		}
+	}
+	for _, ev := range mc.Events {
+		if ev.Name == n.Name && ev.Version == ver {
+			return nil
 		}
 	}
 	return &Mismatch{
@@ -798,8 +811,16 @@ func checkEventVersion(ws *Workspace, n *choreo.Node) *Mismatch {
 }
 
 func checkProjectionDelivery(pr *ProjectionDecl, n *choreo.Node) *Mismatch {
-	if pr == nil || pr.Delivery == "" || n.Delivery == "" || pr.Delivery == n.Delivery {
+	if pr == nil || pr.Delivery == "" || pr.Delivery == n.Delivery {
 		return nil
+	}
+	if n.Delivery == "" {
+		return &Mismatch{
+			Kind:    "delivery-mismatch",
+			BC:      n.BC,
+			Element: "projection " + pr.Name,
+			Detail:  fmt.Sprintf("spec declares delivery %q, but live trace omitted delivery", pr.Delivery),
+		}
 	}
 	return &Mismatch{
 		Kind:    "delivery-mismatch",
@@ -813,28 +834,55 @@ func toInt(v any) (int, bool) {
 	switch x := v.(type) {
 	case int:
 		return x, true
+	case int8:
+		return int(x), true
+	case int16:
+		return int(x), true
+	case int32:
+		return int(x), true
 	case int64:
-		if int64(int(x)) != x {
+		if x < math.MinInt || x > math.MaxInt {
 			return 0, false
 		}
 		return int(x), true
+	case uint:
+		return uintToInt(uint64(x))
+	case uint8:
+		return int(x), true
+	case uint16:
+		return int(x), true
+	case uint32:
+		return uintToInt(uint64(x))
+	case uint64:
+		return uintToInt(x)
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x {
-			return 0, false
-		}
-		// math.MinInt is an exact power of two (-2^(IntSize-1)), so both bounds
-		// are represented exactly in float64 without rounding up past math.MaxInt.
-		minF := float64(math.MinInt)
-		if x < minF || x >= -minF {
-			return 0, false
-		}
-		return int(x), true
+		return floatToInt(x)
 	case string:
 		n, err := strconv.Atoi(x)
 		return n, err == nil
 	default:
 		return 0, false
 	}
+}
+
+func uintToInt(x uint64) (int, bool) {
+	if x > math.MaxInt {
+		return 0, false
+	}
+	return int(x), true
+}
+
+func floatToInt(x float64) (int, bool) {
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x {
+		return 0, false
+	}
+	// math.MinInt is an exact power of two (-2^(IntSize-1)), so both bounds
+	// are represented exactly in float64 without rounding up past math.MaxInt.
+	minF := float64(math.MinInt)
+	if x < minF || x >= -minF {
+		return 0, false
+	}
+	return int(x), true
 }
 
 func checkMissingDeclared(

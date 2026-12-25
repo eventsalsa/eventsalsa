@@ -128,17 +128,17 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 		Name:  "CreateOrder",
 		Actor: "Operator",
 	}, func(cmdCtx context.Context) error {
-		evCtx, _ := bc.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCreated"})
+		evCtx, _ := bc.RecordStepCtx(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCreated", Metadata: map[string]any{"eventVersion": 1}})
 
 		// Policy subscribing directly to OrderCreated dispatching dual-mode public command CancelOrder internally.
 		polCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "EscalationPolicy"})
 		cancelCtx, _ := bc.RecordStepCtx(polCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "CancelOrder"})
-		bc.RecordStep(cancelCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCanceled"})
+		bc.RecordStep(cancelCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCanceled", Metadata: map[string]any{"eventVersion": 1}})
 
 		// Policy subscribing directly to OrderCreated dispatching dual-mode public command ReconcileOrder internally.
 		recPolCtx, _ := bc.RecordStepCtx(evCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "ReconcilePolicy"})
 		recCtx, _ := bc.RecordStepCtx(recPolCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "ReconcileOrder"})
-		bc.RecordStep(recCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderReconciled"})
+		bc.RecordStep(recCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderReconciled", Metadata: map[string]any{"eventVersion": 1}})
 
 		// Outbound relay (WithReactorAsRelay pass-through) publishing contract directly from event
 		// -> inbound ACL -> EscalationPolicy dispatching internal command.
@@ -162,7 +162,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 		})
 		inPolCtx, _ := bc.RecordStepCtx(inCtx, &choreo.Step{Kind: choreo.KindPolicy, Name: "EscalationPolicy"})
 		cleanCtx, _ := bc.RecordStepCtx(inPolCtx, &choreo.Step{Kind: choreo.KindCommand, Name: "InternalCleanup"})
-		bc.RecordStep(cleanCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCanceled"})
+		bc.RecordStep(cleanCtx, &choreo.Step{Kind: choreo.KindEvent, Name: "OrderCanceled", Metadata: map[string]any{"eventVersion": 1}})
 		return nil
 	}); err != nil {
 		t.Fatalf("auto-escalation RunInStep: %v", err)
@@ -184,7 +184,7 @@ func recordDualCommandLiveSnapshot(t *testing.T) *choreo.Snapshot {
 			Name:  flow.cmd,
 			Actor: "Operator",
 		}, func(cmdCtx context.Context) error {
-			bc.RecordStep(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: flow.evt})
+			bc.RecordStep(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: flow.evt, Metadata: map[string]any{"eventVersion": 1}})
 			return nil
 		}); err != nil {
 			t.Fatalf("%s RunInStep: %v", flow.key, err)
@@ -546,7 +546,7 @@ scenario "from-policy" {
 				Name:  flow.cmd,
 				Actor: "Operator",
 			}, func(cmdCtx context.Context) error {
-				bc.RecordStep(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: flow.evt})
+				bc.RecordStep(cmdCtx, &choreo.Step{Kind: choreo.KindEvent, Name: flow.evt, Metadata: map[string]any{"eventVersion": 1}})
 				return nil
 			}); err != nil {
 				t.Fatalf("%s RunInStep: %v", flow.key, err)

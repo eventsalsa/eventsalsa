@@ -699,6 +699,28 @@ func (c *compiler) dispatchesReachTarget(
 	return false, nil
 }
 
+func (c *compiler) eventMetadata(bc, evName string) map[string]any {
+	mc, ok := c.ws.Contexts[bc]
+	if !ok {
+		return nil
+	}
+	found := false
+	ver := 0
+	for _, ev := range mc.Events {
+		if ev.Name != evName {
+			continue
+		}
+		if !found || ev.Version > ver {
+			ver = ev.Version
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return map[string]any{"eventVersion": ver}
+}
+
 func (c *compiler) expandEvent(
 	traceID, flowKey, cmdID, bc, evName string,
 	targets map[string]bool,
@@ -713,6 +735,7 @@ func (c *compiler) expandEvent(
 		Kind:     choreo.KindEvent,
 		Name:     evName,
 		Outcome:  choreo.OutcomeSucceeded,
+		Metadata: c.eventMetadata(bc, evName),
 	})
 
 	emittedProjs := make(map[string]bool)

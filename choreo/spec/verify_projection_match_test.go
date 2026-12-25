@@ -52,10 +52,10 @@ scenario "place-order" {
 	// Exact name matching beats shared ReadModel table and normalized table fallback across repeated runs.
 	exactSnap, err := choreo.Canonicalize([]choreo.RawNode{
 		{ID: "c1", TraceID: "t1", FlowKey: "place-order", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
-		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
-		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "P1", ReadModel: "orders.shared", Outcome: choreo.OutcomeSucceeded},
-		{ID: "p2", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "P2", ReadModel: "orders.shared", Outcome: choreo.OutcomeSucceeded},
-		{ID: "p3", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "orders_shared", ReadModel: "orders.other", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+		{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "P1", ReadModel: "orders.shared", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		{ID: "p2", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "P2", ReadModel: "orders.shared", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		{ID: "p3", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "orders", Kind: choreo.KindProjection, Name: "orders_shared", ReadModel: "orders.other", Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize exactSnap: %v", err)
