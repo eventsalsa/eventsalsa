@@ -1109,3 +1109,117 @@ scenario "place" {
 		t.Fatalf("expected enriched trace render to embed aggregates lookup, err=%v", rErr)
 	}
 }
+
+func TestCLI_RejectsUnexpectedPositionalArgs(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	validSpec := filepath.Join(tmp, "valid.choreo")
+	brokenSpec := filepath.Join(tmp, "broken.choreo")
+	if err := os.WriteFile(validSpec, []byte(`context ordering {
+  event OrderPlaced v1
+  command PlaceOrder {
+    rejects "empty"
+    emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+}
+`), 0o600); err != nil {
+		t.Fatalf("write validSpec: %v", err)
+	}
+	if err := os.WriteFile(brokenSpec, []byte("context {"), 0o600); err != nil {
+		t.Fatalf("write brokenSpec: %v", err)
+	}
+
+	rawDir := filepath.Join(tmp, "raw")
+	rec := choreo.NewRecorder()
+	rec.BoundedContext("ordering").RecordStep(t.Context(), &choreo.Step{
+		StepID: "s1",
+		Kind:   choreo.KindCommand,
+		Name:   "PlaceOrder",
+	})
+	if err := rec.FlushRaw(rawDir); err != nil {
+		t.Fatalf("FlushRaw: %v", err)
+	}
+	tracePath := filepath.Join(tmp, "trace.json")
+	snap, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	if err := choreo.WriteSnapshotFile(tracePath, snap); err != nil {
+		t.Fatalf("WriteSnapshotFile: %v", err)
+	}
+	diffPath := filepath.Join(tmp, "diff.json")
+	d, err := diff.Compare(snap, snap)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if err := diff.WriteDiffFile(diffPath, d); err != nil {
+		t.Fatalf("WriteDiffFile: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		args    []string
+		wantSub string
+	}{
+		{
+			name:    "compile_extra_arg",
+			args:    []string{"compile", "-raw-dir", rawDir, "-output", filepath.Join(tmp, "out.json"), "extra.json"},
+			wantSub: "choreo compile: unexpected arguments [extra.json]",
+		},
+		{
+			name:    "render_extra_arg",
+			args:    []string{"render", "-input", tracePath, "-output", filepath.Join(tmp, "out.html"), "extra.json"},
+			wantSub: "choreo render: unexpected arguments [extra.json]",
+		},
+		{
+			name:    "diff_extra_arg",
+			args:    []string{"diff", "-base", tracePath, "-head", tracePath, "extra.json"},
+			wantSub: "choreo diff: unexpected arguments [extra.json]",
+		},
+		{
+			name:    "check_positional_path",
+			args:    []string{"check", "nonexistent.json"},
+			wantSub: "choreo check: unexpected arguments [nonexistent.json] (use -diff <path>)",
+		},
+		{
+			name:    "check_extra_arg_with_flag",
+			args:    []string{"check", "-diff", diffPath, "extra.json"},
+			wantSub: "choreo check: unexpected arguments [extra.json] (use -diff <path>)",
+		},
+		{
+			name:    "lint_two_paths",
+			args:    []string{"lint", validSpec, brokenSpec},
+			wantSub: "choreo lint: unexpected arguments [" + brokenSpec + "]",
+		},
+		{
+			name:    "lint_flag_after_path",
+			args:    []string{"lint", validSpec, "-strict"},
+			wantSub: "choreo lint: unexpected arguments [-strict]",
+		},
+		{
+			name:    "verify_extra_arg",
+			args:    []string{"verify", "-spec", validSpec, "-trace", tracePath, "extra.json"},
+			wantSub: "choreo verify: unexpected arguments [extra.json]",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := run(tc.args, &out)
+			if err == nil {
+				t.Fatalf("run(%v) succeeded, want error containing %q", tc.args, tc.wantSub)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("run(%v) error = %q, want substring %q", tc.args, err.Error(), tc.wantSub)
+			}
+		})
+	}
+}

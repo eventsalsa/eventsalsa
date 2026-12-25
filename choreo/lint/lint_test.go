@@ -1338,3 +1338,180 @@ context loans {
 		}
 	})
 }
+
+func TestAnalyze_RemovedBaselineSpansCHOREO006(t *testing.T) {
+	t.Parallel()
+
+	base := parseWorkspace(t, map[string]string{
+		"specs/ordering_events.choreo": `context ordering {
+  contract ordering.integration.order_placed.v1
+  event OrderPlaced v1 frozen {
+    fields {
+      order_id: string
+    }
+  }
+}
+`,
+	})
+	head := parseWorkspace(t, map[string]string{
+		"specs/ordering_events.choreo": `context ordering {
+  command PlaceOrder
+}
+`,
+	})
+
+	diags := lint.Analyze(head, lint.Config{BaseWorkspace: base})
+	var sawEvent, sawContract bool
+	for _, d := range diags {
+		if d.Code != "CHOREO006" {
+			continue
+		}
+		if d.Span.File != "specs/ordering_events.choreo" || d.Span.Start.Line == 0 || d.Span.Start.Column == 0 {
+			t.Fatalf("expected CHOREO006 span with baseline file and position, got %+v", d)
+		}
+		if strings.Contains(d.Message, "frozen event OrderPlaced v1") {
+			sawEvent = true
+			if d.Span.Start.Line != 3 {
+				t.Fatalf("expected removed frozen event span on line 3, got %+v", d.Span)
+			}
+		}
+		if strings.Contains(d.Message, `published contract "ordering.integration.order_placed.v1"`) {
+			sawContract = true
+			if d.Span.Start.Line != 2 {
+				t.Fatalf("expected removed contract span on line 2, got %+v", d.Span)
+			}
+		}
+	}
+	if !sawEvent || !sawContract {
+		t.Fatalf("expected both removed frozen event (%t) and contract (%t) CHOREO006 diagnostics, got %+v",
+			sawEvent, sawContract, diags)
+	}
+}
+
+func TestAnalyze_ContractCycleSpanAndDeterminismCHOREO007(t *testing.T) {
+	t.Parallel()
+
+	t.Run("contract_back_edge_has_declaration_span", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"specs/orders.choreo": `context orders {
+  contract orders.integration.loop.v1
+  event Started v1
+  event Repeated v1
+  command AStart {
+    emits Started
+  }
+  command ZLoop {
+    emits Repeated
+  }
+  actor User {
+    dispatches AStart
+  }
+  on Started {
+    publishes orders.integration.loop.v1
+  }
+  on Repeated {
+    publishes orders.integration.loop.v1
+  }
+  policy LoopPolicy {
+    on contract orders.integration.loop.v1 {
+      dispatches ZLoop
+    }
+  }
+}
+`,
+		})
+
+		diags := lint.Analyze(ws, lint.Config{})
+		var found bool
+		for _, d := range diags {
+			if d.Code == "CHOREO007" && strings.Contains(d.Message, "ct:orders.integration.loop.v1") {
+				found = true
+				if d.Span.File != "specs/orders.choreo" || d.Span.Start.Line != 2 || d.Span.Start.Column == 0 {
+					t.Fatalf("expected CHOREO007 span at contract declaration specs/orders.choreo:2, got %+v", d)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected CHOREO007 involving ct:orders.integration.loop.v1, got %+v", diags)
+		}
+	})
+
+	t.Run("multi_context_cycle_order_is_deterministic", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{
+			"specs/alpha.choreo": `context alpha {
+  contract alpha.integration.ping.v1
+  event Pinged v1
+  command EmitPing {
+    emits Pinged
+  }
+  on Pinged {
+    publishes alpha.integration.ping.v1
+  }
+  policy OnPong {
+    on contract beta.integration.pong.v1 {
+      dispatches EmitPing
+    }
+  }
+}
+`,
+			"specs/beta.choreo": `context beta {
+  contract beta.integration.pong.v1
+  event Ponged v1
+  command EmitPong {
+    emits Ponged
+  }
+  on Ponged {
+    publishes beta.integration.pong.v1
+  }
+  policy OnPing {
+    on contract alpha.integration.ping.v1 {
+      dispatches EmitPong
+    }
+  }
+}
+`,
+			"specs/gamma.choreo": `context gamma {
+  event Replied v1
+  command Reply {
+    emits Replied
+  }
+  on Replied {
+    triggers GammaLoop
+  }
+  policy GammaLoop {
+    on contract alpha.integration.ping.v1 {
+      dispatches Reply
+    }
+  }
+}
+`,
+		}
+
+		ws := parseWorkspace(t, files)
+		var baseline []string
+		for i := range 25 {
+			diags := lint.Analyze(ws, lint.Config{})
+			var cycleLines []string
+			for _, d := range diags {
+				if d.Code == "CHOREO007" {
+					if d.Span.File == "" || d.Span.Start.Line == 0 || d.Span.Start.Column == 0 {
+						t.Fatalf("iteration %d: CHOREO007 missing span: %+v", i, d)
+					}
+					cycleLines = append(cycleLines, d.String())
+				}
+			}
+			if len(cycleLines) == 0 {
+				t.Fatalf("iteration %d: expected CHOREO007 diagnostics, got %+v", i, diags)
+			}
+			if i == 0 {
+				baseline = cycleLines
+				continue
+			}
+			if strings.Join(cycleLines, "\n") != strings.Join(baseline, "\n") {
+				t.Fatalf("iteration %d: non-deterministic CHOREO007 diagnostics:\ngot:  %v\nwant: %v", i, cycleLines, baseline)
+			}
+		}
+	})
+}
