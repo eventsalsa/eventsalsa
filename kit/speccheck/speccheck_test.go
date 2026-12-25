@@ -485,3 +485,293 @@ func TestCheck_MultilineRefLinksAndNestedImageLinks(t *testing.T) {
 		t.Fatalf("expected 0 violations after blank line ends ref def, got: %v", blankVs)
 	}
 }
+
+func TestCheck_RelativeLinkTraversalRejectedAndInternalLinksAllowed(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	outsideFile := filepath.Join(base, "outside.md")
+	if err := os.WriteFile(outsideFile, []byte("# Outside\n"), 0o600); err != nil {
+		t.Fatalf("write outside.md: %v", err)
+	}
+	outsideDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.md"), []byte("# Secret\n"), 0o600); err != nil {
+		t.Fatalf("write secret.md: %v", err)
+	}
+
+	root := filepath.Join(base, "repo")
+	writeSpecFile(t, root, "specs/ui/ui.choreo", "context ui {\n  aggregate Preference\n  actor User { dispatches UpdatePreference }\n}\n")
+	writeSpecFile(t, root, "specs/ui/details.md", "# Details\n")
+	writeSpecFile(t, root, "specs/_ux/ux.md", "# UX\n")
+	writeSpecFile(t, root, "specs/ui/domain.md", strings.Join([]string{
+		"# UI Domain",
+		"- [UX](../_ux/ux.md)",
+		"- [Self](./details.md)",
+		"- [Same](../ui/details.md)",
+		"- [Hosts](../../../../etc/hosts)",
+		"- [Abs](/etc/hosts)",
+		"- [Parent](../../outside.md)",
+		"- [Encoded](..%2f..%2foutside.md)",
+		"- [RootParent](../..)",
+		"- [SymlinkDirTraverse](escdir/../_ux/ux.md)",
+	}, "\n")+"\n")
+
+	if err := os.Symlink(outsideDir, filepath.Join(root, "specs", "ui", "escdir")); err != nil {
+		t.Fatalf("symlink escdir: %v", err)
+	}
+
+	for _, lvl := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+		vs, err := speccheck.Check(speccheck.Options{Dir: root, Level: lvl})
+		if err != nil {
+			t.Fatalf("Check(%s): %v", lvl, err)
+		}
+		wantLines := map[int]string{
+			5:  "escapes specs root",
+			6:  "escapes specs root",
+			7:  "escapes specs root",
+			8:  "escapes specs root",
+			9:  "escapes specs root",
+			10: "escdir/../_ux/ux.md",
+		}
+		if len(vs) != len(wantLines) {
+			t.Fatalf("Check(%s): expected %d violations, got %d: %v", lvl, len(wantLines), len(vs), vs)
+		}
+		for _, v := range vs {
+			wantSubstr, ok := wantLines[v.Line]
+			if !ok || v.Code != speccheck.CodeBrokenOrOrphan || !strings.Contains(v.Message, wantSubstr) {
+				t.Fatalf("Check(%s): unexpected violation: %v", lvl, v)
+			}
+			delete(wantLines, v.Line)
+		}
+	}
+}
+
+func TestCheck_SymlinkEscapesRejected(t *testing.T) {
+	t.Parallel()
+
+	outside := t.TempDir()
+	outsideMD := filepath.Join(outside, "outside.md")
+	outsideChoreo := filepath.Join(outside, "outside.choreo")
+	outsideAsset := filepath.Join(outside, "secret.svg")
+	for path, content := range map[string]string{
+		outsideMD:     "# Outside\n## Open Decisions\nTBD\n",
+		outsideChoreo: "context outside { aggregate Secret }\n",
+		outsideAsset:  "<svg/>",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	t.Run("escaping markdown symlink", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name   string
+			target string
+		}{
+			{name: "absolute", target: outsideMD},
+			{name: "relative", target: ""}, // filled below relative to specs/ordering
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+				linkPath := filepath.Join(dir, "specs", "ordering", "domain.md")
+				target := tc.target
+				if target == "" {
+					rel, err := filepath.Rel(filepath.Dir(linkPath), outsideMD)
+					if err != nil {
+						t.Fatalf("rel: %v", err)
+					}
+					target = rel
+				}
+				if err := os.Symlink(target, linkPath); err != nil {
+					t.Fatalf("symlink domain.md: %v", err)
+				}
+
+				for _, lvl := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+					_, err := speccheck.Check(speccheck.Options{Dir: dir, Level: lvl})
+					if err == nil {
+						t.Fatalf("Check(%s): expected error for escaping markdown symlink", lvl)
+					}
+					if !strings.Contains(err.Error(), "specs/ordering/domain.md") {
+						t.Fatalf("Check(%s): expected error to reference specs/ordering/domain.md, got: %v", lvl, err)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("escaping choreo symlink", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		linkPath := filepath.Join(dir, "specs", "ordering", "ordering.choreo")
+		if err := os.Symlink(outsideChoreo, linkPath); err != nil {
+			t.Fatalf("symlink ordering.choreo: %v", err)
+		}
+
+		_, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err == nil {
+			t.Fatal("expected error for escaping .choreo symlink in strict mode")
+		}
+		if !strings.Contains(err.Error(), "specs/ordering/ordering.choreo") {
+			t.Fatalf("expected error to reference specs/ordering/ordering.choreo, got: %v", err)
+		}
+	})
+
+	t.Run("escaping symlink targets of relative links", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", strings.Join([]string{
+			"# Ordering",
+			"- [Asset](secret.svg)",
+			"- [DirFile](extdir/outside.md)",
+			"- [UX](../_ux/ux.md)",
+		}, "\n")+"\n")
+		if err := os.MkdirAll(filepath.Join(dir, "specs", "_ux"), 0o750); err != nil {
+			t.Fatalf("mkdir _ux: %v", err)
+		}
+		if err := os.Symlink(outsideAsset, filepath.Join(dir, "specs", "ordering", "secret.svg")); err != nil {
+			t.Fatalf("symlink secret.svg: %v", err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "specs", "ordering", "extdir")); err != nil {
+			t.Fatalf("symlink extdir: %v", err)
+		}
+		if err := os.Symlink(outsideMD, filepath.Join(dir, "specs", "_ux", "ux.md")); err != nil {
+			t.Fatalf("symlink _ux/ux.md: %v", err)
+		}
+
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		wantLines := map[int]string{
+			2: "secret.svg",
+			3: "extdir/outside.md",
+			4: "../_ux/ux.md",
+		}
+		if len(vs) != len(wantLines) {
+			t.Fatalf("expected %d violations, got %d: %v", len(wantLines), len(vs), vs)
+		}
+		for _, v := range vs {
+			wantSubstr, ok := wantLines[v.Line]
+			if !ok || v.Code != speccheck.CodeBrokenOrOrphan || !strings.Contains(v.Message, wantSubstr) {
+				t.Fatalf("unexpected violation: %v", v)
+			}
+			delete(wantLines, v.Line)
+		}
+	})
+
+	t.Run("symlinked specs dir ignored during auto discovery", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dir, "specs")); err != nil {
+			t.Fatalf("symlink specs: %v", err)
+		}
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check auto discovery: %v", err)
+		}
+		if len(vs) != 0 {
+			t.Fatalf("expected 0 violations when specs/ is a symlink, got: %v", vs)
+		}
+	})
+}
+
+func TestCheck_InternalAndBrokenSymlinks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("internal relative symlinks pass", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/refunds.md", "# Refunds\n")
+		writeSpecFile(t, dir, "specs/_ux/ux.md", "# UX\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", strings.Join([]string{
+			"# Ordering",
+			"- [Refunds](refunds.md)",
+			"- [Alias](alias.md)",
+			"- [UX](ux-link.svg)",
+		}, "\n")+"\n")
+		if err := os.Symlink("refunds.md", filepath.Join(dir, "specs", "ordering", "alias.md")); err != nil {
+			t.Fatalf("symlink alias.md: %v", err)
+		}
+		if err := os.Symlink("../_ux/ux.md", filepath.Join(dir, "specs", "ordering", "ux-link.svg")); err != nil {
+			t.Fatalf("symlink ux-link.svg: %v", err)
+		}
+
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		if len(vs) != 0 {
+			t.Fatalf("expected 0 violations with internal relative symlinks, got: %v", vs)
+		}
+	})
+
+	t.Run("broken symlink spec file returns error", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		if err := os.Symlink("nonexistent.md", filepath.Join(dir, "specs", "ordering", "domain.md")); err != nil {
+			t.Fatalf("symlink dangling domain.md: %v", err)
+		}
+
+		_, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err == nil {
+			t.Fatal("expected error for broken symlink spec file")
+		}
+		if !strings.Contains(err.Error(), "specs/ordering/domain.md") {
+			t.Fatalf("expected error to reference specs/ordering/domain.md, got: %v", err)
+		}
+	})
+
+	t.Run("broken symlink link target reports SPEC003", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n- [Diagram](dangling.svg)\n")
+		if err := os.Symlink("missing.svg", filepath.Join(dir, "specs", "ordering", "dangling.svg")); err != nil {
+			t.Fatalf("symlink dangling.svg: %v", err)
+		}
+
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		if len(vs) != 1 || vs[0].Code != speccheck.CodeBrokenOrOrphan || !strings.Contains(vs[0].Message, "dangling.svg") {
+			t.Fatalf("expected single SPEC003 for dangling.svg, got: %v", vs)
+		}
+	})
+
+	t.Run("symlinked markdown file pointing to internal directory returns error", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		if err := os.MkdirAll(filepath.Join(dir, "specs", "_ux"), 0o750); err != nil {
+			t.Fatalf("mkdir _ux: %v", err)
+		}
+		if err := os.Symlink("../_ux", filepath.Join(dir, "specs", "ordering", "domain.md")); err != nil {
+			t.Fatalf("symlink dir domain.md: %v", err)
+		}
+
+		_, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err == nil {
+			t.Fatal("expected error for symlinked markdown file pointing to directory")
+		}
+		if !strings.Contains(err.Error(), "is a directory") {
+			t.Fatalf("expected directory error, got: %v", err)
+		}
+	})
+}
