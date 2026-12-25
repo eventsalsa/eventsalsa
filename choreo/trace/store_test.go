@@ -2,6 +2,7 @@ package trace_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"uuid"
@@ -298,4 +299,100 @@ func TestWrapEventStore_NilGuardsAndInterfaceParity(t *testing.T) {
 	} else if st, err := sr.ReadStream(context.Background(), nil, "Order", "ord-exp", nil, nil); err != nil || st.StreamID != "ord-exp" {
 		t.Fatalf("explicit ReadStream = (%+v, %v), want StreamID=ord-exp", st, err)
 	}
+}
+
+func TestRunEventEmission(t *testing.T) {
+	t.Parallel()
+
+	t.Run("success binds evtKey, honors WithEventStepID, and clones metadata", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		parentCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+			TraceID:       "tr-run-evt",
+			CurrentStepID: "cmd-run-evt",
+			FlowKey:       "run-evt-flow",
+		})
+		meta := map[string]any{"orderId": "ord-1"}
+		var insideState choreo.TraceState
+		err := trace.RunEventEmission(
+			parentCtx,
+			rec,
+			"ordering",
+			"OrderPlaced",
+			meta,
+			func(stepCtx context.Context) error {
+				insideState, _ = choreo.TraceStateFromContext(stepCtx)
+				meta["orderId"] = "mutated"
+				return nil
+			},
+			trace.WithEventStepID("  evt-custom-1  "),
+		)
+		if err != nil {
+			t.Fatalf("RunEventEmission: %v", err)
+		}
+
+		wantState := choreo.TraceState{
+			TraceID:       "tr-run-evt",
+			CurrentStepID: "evt-custom-1",
+			FlowKey:       "run-evt-flow",
+		}
+		if insideState != wantState {
+			t.Fatalf("insideState = %+v, want %+v", insideState, wantState)
+		}
+		bound, ok := rec.LookupTraceState("evt:evt-custom-1")
+		if !ok || bound != wantState {
+			t.Fatalf("evtKey binding = (%+v, %v), want (%+v, true)", bound, ok, wantState)
+		}
+		nodes := rec.RawNodes()
+		if len(nodes) != 1 || nodes[0].ID != "evt-custom-1" || nodes[0].ParentID != "cmd-run-evt" || nodes[0].Outcome != choreo.OutcomeSucceeded {
+			t.Fatalf("unexpected raw nodes: %+v", nodes)
+		}
+		if nodes[0].Metadata["orderId"] != "ord-1" {
+			t.Fatalf("expected cloned metadata orderId=ord-1, got %v", nodes[0].Metadata["orderId"])
+		}
+	})
+
+	t.Run("error does not bind evtKey and records rejected outcome", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		boom := errors.New("publish failed")
+		err := trace.RunEventEmission(
+			context.Background(),
+			rec,
+			"ordering",
+			"OrderPlaced",
+			nil,
+			func(context.Context) error { return boom },
+			trace.WithEventStepID("evt-failed-1"),
+		)
+		if !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want %v", err, boom)
+		}
+		if _, ok := rec.LookupTraceState("evt:evt-failed-1"); ok {
+			t.Fatal("evtKey must not be bound when RunEventEmission returns an error")
+		}
+		nodes := rec.RawNodes()
+		if len(nodes) != 1 || nodes[0].Outcome != choreo.OutcomeRejected || nodes[0].Error != boom.Error() {
+			t.Fatalf("unexpected raw nodes on error: %+v", nodes)
+		}
+	})
+
+	t.Run("nil recorder invokes callback directly", func(t *testing.T) {
+		t.Parallel()
+
+		called := false
+		base := choreo.WithFlowKey(context.Background(), "nil-rec")
+		err := trace.RunEventEmission(base, nil, "ordering", "OrderPlaced", nil, func(ctx context.Context) error {
+			called = true
+			if ctx != base {
+				t.Fatal("expected original context passed through when rec is nil")
+			}
+			return nil
+		})
+		if err != nil || !called {
+			t.Fatalf("err=%v called=%v", err, called)
+		}
+	})
 }
