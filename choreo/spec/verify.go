@@ -951,28 +951,94 @@ func checkScenarioFlow(
 		return []Mismatch{*extMM}
 	}
 
-	return checkScenarioFlowExpectations(sc, fl, matchingTraces, nodesByTrace)
+	out := checkUnexpectedFlowOutcomes(sc, fl, matchedFlows, liveByID)
+	return append(out, checkScenarioFlowExpectations(sc, fl, matchingTraces, liveByID, nodesByTrace)...)
+}
+
+func checkUnexpectedFlowOutcomes(
+	sc *ScenarioDecl,
+	fl *ScenarioFlow,
+	matchedFlows []choreo.Flow,
+	liveByID map[string]*choreo.Node,
+) []Mismatch {
+	var out []Mismatch
+	for i := range matchedFlows {
+		tr := &matchedFlows[i]
+		if tr.Outcome == fl.Outcome {
+			continue
+		}
+		if !traceMatchesScenarioInitiator(tr, fl, liveByID) {
+			continue
+		}
+		if scenarioDeclaresFlowOutcome(sc, fl.Context, fl.Command.Name, tr, liveByID) {
+			continue
+		}
+		out = append(out, Mismatch{
+			Kind:    "scenario-mismatch",
+			BC:      fl.Context,
+			Element: fmt.Sprintf("scenario %q flow %s.%s", sc.FlowKey, fl.Context, fl.Command.Name),
+			Detail:  fmt.Sprintf("unexpected trace %q with outcome %q not declared in scenario", tr.TraceID, tr.Outcome),
+		})
+	}
+	return out
+}
+
+func scenarioDeclaresFlowOutcome(
+	sc *ScenarioDecl,
+	bc, cmdName string,
+	tr *choreo.Flow,
+	liveByID map[string]*choreo.Node,
+) bool {
+	if sc == nil {
+		return false
+	}
+	for _, other := range sc.Flows {
+		if other.Context != bc || other.Command.Name != cmdName || other.Outcome != tr.Outcome {
+			continue
+		}
+		if traceMatchesScenarioInitiator(tr, other, liveByID) {
+			return true
+		}
+	}
+	return false
+}
+
+func traceMatchesScenarioInitiator(tr *choreo.Flow, fl *ScenarioFlow, liveByID map[string]*choreo.Node) bool {
+	if fl.Actor.Name != "" && !traceFlowHasActor(tr, liveByID, fl.Actor.Name) {
+		return false
+	}
+	if fl.External.Name != "" && !traceFlowHasExternal(tr, liveByID, fl.External.Name) {
+		return false
+	}
+	return true
 }
 
 func checkScenarioFlowExpectations(
 	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
+	liveByID map[string]*choreo.Node,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
 	flowKey := sc.FlowKey
 	if fl.Noop {
-		return checkNoopFlowTraces(sc, fl, matchingTraces, nodesByTrace)
+		return checkNoopFlowTraces(sc, fl, matchingTraces, liveByID, nodesByTrace)
 	}
 	if fl.Outcome == choreo.OutcomeRejected {
 		return checkRejectedFlowTraces(sc, fl, matchingTraces, nodesByTrace)
 	}
 	var out []Mismatch
 	out = append(out, checkSucceededFlowRejections(sc, fl, matchingTraces, nodesByTrace)...)
+	for i := range matchingTraces {
+		if traceSatisfiesFlowExpectations(&matchingTraces[i], fl, nodesByTrace) {
+			return out
+		}
+	}
+	var missing []Mismatch
 	for i := range fl.Reaches {
 		reqEv := &fl.Reaches[i]
 		if !traceGroupHasEvent(matchingTraces, nodesByTrace, reqEv.Context, reqEv.Name) {
-			out = append(out, Mismatch{
+			missing = append(missing, Mismatch{
 				Kind:    "scenario-mismatch",
 				BC:      reqEv.Context,
 				Element: fmt.Sprintf("scenario %q reaches %s.%s", flowKey, reqEv.Context, reqEv.Name),
@@ -982,7 +1048,7 @@ func checkScenarioFlowExpectations(
 	}
 	for _, reqPub := range fl.Publishes {
 		if !traceGroupHasContract(matchingTraces, nodesByTrace, reqPub.ID) {
-			out = append(out, Mismatch{
+			missing = append(missing, Mismatch{
 				Kind:    "scenario-mismatch",
 				Element: fmt.Sprintf("scenario %q publishes %s", flowKey, reqPub.ID),
 				Detail:  "required published integration contract missing from scenario trace",
@@ -991,19 +1057,53 @@ func checkScenarioFlowExpectations(
 	}
 	for _, reqExt := range fl.Calls {
 		if !traceGroupHasExternal(matchingTraces, nodesByTrace, reqExt.Name) {
-			out = append(out, Mismatch{
+			missing = append(missing, Mismatch{
 				Kind:    "scenario-mismatch",
 				Element: fmt.Sprintf("scenario %q calls %s", flowKey, reqExt.Name),
 				Detail:  "required external system call missing from scenario trace",
 			})
 		}
 	}
+	if len(missing) > 0 {
+		return append(out, missing...)
+	}
+	out = append(out, Mismatch{
+		Kind:    "scenario-mismatch",
+		BC:      fl.Context,
+		Element: fmt.Sprintf("scenario %q flow %s.%s", flowKey, fl.Context, fl.Command.Name),
+		Detail:  "no single scenario trace satisfied all declared reaches, publishes, and calls expectations",
+	})
 	return out
 }
 
-func countScenarioSiblingFlows(sc *ScenarioDecl, fl *ScenarioFlow) (declaredNoop int, hasSucceeded bool) {
+func traceSatisfiesFlowExpectations(
+	tr *choreo.Flow,
+	fl *ScenarioFlow,
+	nodesByTrace map[string][]*choreo.Node,
+) bool {
+	single := []choreo.Flow{*tr}
+	for i := range fl.Reaches {
+		reqEv := &fl.Reaches[i]
+		if !traceGroupHasEvent(single, nodesByTrace, reqEv.Context, reqEv.Name) {
+			return false
+		}
+	}
+	for _, reqPub := range fl.Publishes {
+		if !traceGroupHasContract(single, nodesByTrace, reqPub.ID) {
+			return false
+		}
+	}
+	for _, reqExt := range fl.Calls {
+		if !traceGroupHasExternal(single, nodesByTrace, reqExt.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+func scenarioSucceededSiblings(sc *ScenarioDecl, fl *ScenarioFlow) (declaredNoop int, succeededSiblings []*ScenarioFlow) {
 	if sc == nil {
-		return 1, false
+		return 1, nil
 	}
 	for _, other := range sc.Flows {
 		if other.Context != fl.Context || other.Command.Name != fl.Command.Name {
@@ -1014,10 +1114,19 @@ func countScenarioSiblingFlows(sc *ScenarioDecl, fl *ScenarioFlow) (declaredNoop
 				declaredNoop++
 			}
 		} else if other.Outcome == choreo.OutcomeSucceeded && scenarioInitiatorsMatch(fl, other) {
-			hasSucceeded = true
+			succeededSiblings = append(succeededSiblings, other)
 		}
 	}
-	return declaredNoop, hasSucceeded
+	return declaredNoop, succeededSiblings
+}
+
+func traceCoveredBySucceededSibling(tr *choreo.Flow, siblings []*ScenarioFlow, liveByID map[string]*choreo.Node) bool {
+	for _, sib := range siblings {
+		if traceMatchesScenarioInitiator(tr, sib, liveByID) {
+			return true
+		}
+	}
+	return false
 }
 
 func scenarioInitiatorsMatch(a, b *ScenarioFlow) bool {
@@ -1065,39 +1174,34 @@ func checkNoopFlowTraces(
 	sc *ScenarioDecl,
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
+	liveByID map[string]*choreo.Node,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
 	flowKey := sc.FlowKey
-	declaredNoop, hasSucceededSibling := countScenarioSiblingFlows(sc, fl)
+	declaredNoop, succeededSiblings := scenarioSucceededSiblings(sc, fl)
 	cleanCount := 0
-	var firstViolation *Mismatch
+	var firstUnexcused *Mismatch
 	for i := range matchingTraces {
-		if n := findDownstreamViolation(&matchingTraces[i], nodesByTrace); n != nil {
-			if firstViolation == nil {
-				firstViolation = &Mismatch{
-					Kind:    "scenario-mismatch",
-					BC:      n.BC,
-					Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
-					Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
-				}
-			}
+		tr := &matchingTraces[i]
+		n := findDownstreamViolation(tr, nodesByTrace)
+		if n == nil {
+			cleanCount++
 			continue
 		}
-		cleanCount++
-	}
-	if hasSucceededSibling {
-		if cleanCount >= declaredNoop {
-			return nil
+		if traceCoveredBySucceededSibling(tr, succeededSiblings, liveByID) {
+			continue
 		}
-		return []Mismatch{{
-			Kind:    "scenario-mismatch",
-			BC:      fl.Context,
-			Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
-			Detail:  fmt.Sprintf("expected %d clean noop trace(s), found %d", declaredNoop, cleanCount),
-		}}
+		if firstUnexcused == nil {
+			firstUnexcused = &Mismatch{
+				Kind:    "scenario-mismatch",
+				BC:      n.BC,
+				Element: fmt.Sprintf("scenario %q noop %s.%s", flowKey, fl.Context, fl.Command.Name),
+				Detail:  fmt.Sprintf("noop flow emitted %s %q", n.Kind, n.Name),
+			}
+		}
 	}
-	if firstViolation != nil {
-		return []Mismatch{*firstViolation}
+	if firstUnexcused != nil {
+		return []Mismatch{*firstUnexcused}
 	}
 	if cleanCount < declaredNoop {
 		return []Mismatch{{
@@ -1117,10 +1221,40 @@ func isNoopViolatingNode(n *choreo.Node, anchorID string, byID map[string]*chore
 	if n.Kind == choreo.KindEvent || n.Kind == choreo.KindProjection || n.Kind == choreo.KindPolicy {
 		return true
 	}
+	if n.Kind == choreo.KindExternal && !isInboundExternalRoot(n, anchorID, byID) {
+		return true
+	}
 	if n.BoundaryRole == choreo.BoundaryOutboundACL || n.BoundaryRole == choreo.BoundaryIntegrationEvent {
 		return true
 	}
 	return n.Kind == choreo.KindCommand && n.ID != anchorID
+}
+
+func isInboundExternalRoot(n *choreo.Node, anchorID string, byID map[string]*choreo.Node) bool {
+	if anchorID == "" || n.Kind != choreo.KindExternal || n.ParentID != "" {
+		return false
+	}
+	anchor, ok := byID[anchorID]
+	if !ok {
+		return false
+	}
+	seen := map[string]bool{anchor.ID: true}
+	currID := anchor.ParentID
+	for currID != "" {
+		if currID == n.ID {
+			return true
+		}
+		if seen[currID] {
+			return false
+		}
+		seen[currID] = true
+		parent, exists := byID[currID]
+		if !exists || !isExternalInboundACL(parent) {
+			return false
+		}
+		currID = parent.ParentID
+	}
+	return false
 }
 
 func isDescendantOf(n *choreo.Node, anchorID string, byID map[string]*choreo.Node) bool {
@@ -1179,7 +1313,8 @@ func traceGroupHasExternal(
 	extName string,
 ) bool {
 	for i := range flows {
-		nodes := nodesByTrace[flows[i].TraceID]
+		fl := &flows[i]
+		nodes := nodesByTrace[fl.TraceID]
 		byID := make(map[string]*choreo.Node, len(nodes))
 		for _, n := range nodes {
 			byID[n.ID] = n
@@ -1188,7 +1323,7 @@ func traceGroupHasExternal(
 			if n.Kind != choreo.KindExternal || n.Name != extName || n.Outcome == choreo.OutcomeRejected {
 				continue
 			}
-			if !isDescendantOf(n, flows[i].AnchorNodeID, byID) {
+			if !isDescendantOf(n, fl.AnchorNodeID, byID) {
 				continue
 			}
 			parent, ok := byID[n.ParentID]
