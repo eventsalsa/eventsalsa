@@ -19,7 +19,7 @@ Maps tactical domain modeling concepts into pure, deterministic Go domain packag
 - **External System & ACLs:** Third-party system outside our ownership and control. Every crossing passes through an ACL:
   - **Outbound ACL** (called from a policy): translates domain intent into the external contract and external failures into domain meaning.
   - **Inbound ACL** (at an ingress adapter): translates an external signal into a bounded-context command, or rejects or drops it before any command executes.
-  - Transport protocols, authentication, signature verification, status codes, retry schedules, polling intervals, and wire formats live in delivery and infrastructure adapters (and optionally `infra.md`).
+  - Production code (`<ctx>/infra/gateways/` for outbound gateways, ingress adapters in `delivery/` or `<ctx>/infra/`, wired through `bootstrap/`) owns all external transport clients, authentication, signature verification, status and error interpretation, retries, polling schedules, wire formats, and ACL translation (optionally documented in `infra.md`). Test suites wire real production adapters against local protocol stubs and never own external infrastructure or ACL logic.
 
 ## 2. Functional `Decider[S, E]` & Pure Domain Code
 

@@ -161,7 +161,7 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 | `eventsalsa.dev/choreo/spec` | `.choreo` Event Storming DSL (`external`, `projection ... { on ... }`, `policy ... { on ... }`, `on <Event> { publishes ... }`, `@encrypt(erasable\|rotatable [, by: <field>])`), formatter, compiler, and live trace verifier |
 | `eventsalsa.dev/choreo/lint` | Static DDD, projector/policy isolation (`CHOREO004`/`CHOREO104`), field-encryption & erasure hygiene (`CHOREO003`/`CHOREO006`/`CHOREO105`), version-chain, and cycle linter (`CHOREO002`–`CHOREO105`) |
 | `eventsalsa.dev/choreo/lsp` | Pure-stdlib JSON-RPC 2.0 Language Server powering `choreo lsp` |
-| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, `RunExternalCall`, `RunInboundExternal`, optional `WrapHTTPClient` / `WrapHTTPTransport`, and `ForEvent` |
+| `eventsalsa.dev/choreo/trace` | Non-intrusive decorators: `CommandMiddleware`, `RoutedCommandMiddleware`, `WrapEventStore`, inline & async projection wrappers, `WrapReactor`, `RunExternalCall`, `RunInboundExternal`, and `ForEvent` |
 | `eventsalsa.dev/choreo/diff` | Structural `Compare`, Markdown PR summary generator (`RenderMarkdown`), and CI policy gate (`Check`) |
 | `eventsalsa.dev/choreo/viewer` | Standalone offline HTML map & diff renderer (`RenderSnapshot`, `RenderDiff`, `BundleAssets`) with green Projector, lilac Policy, and pink External System stickies |
 | `eventsalsa.dev/choreo/cmd/choreo` | CLI (`compile`, `render`, `diff`, `check`, `fmt`, `lint`, `verify`, `lsp`, `version`) for local workflows and CI |
@@ -207,32 +207,41 @@ relayReactor := trace.WrapReactor(rec, "ordering", eventRelay, trace.WithReactor
 
 ### Tracing external system boundaries in tests
 
-Keep third-party gateway clients in `<context>/infra` (Outbound ACLs) and external ingress adapters (Inbound ACLs) completely free of `choreo` imports. Inside `*_test.go`, wrap outbound crossings with `trace.RunExternalCall` and wrap the real ingress adapter at the test seam with `trace.RunInboundExternal`. For outbound HTTP gateways that accept an injected `*http.Client` or transport, `trace.WrapHTTPClient` and `trace.WrapHTTPTransport` record transport errors and HTTP status `>= 400` as rejected while preserving the response and error returned to application code.
+Production code (`<context>/infra/gateways/` for outbound gateways, ingress adapters in `delivery/` or `<context>/infra/`, wired through `bootstrap/`) owns all external transport clients, authentication, signature verification, status and error interpretation, retries, polling schedules, wire formats, and ACL translation (optionally documented in `infra.md`), and remains completely free of `choreo` imports. Inside `*_test.go`, point the real production adapters at local protocol stubs (for example, `httptest.Server`) and wrap them with thin decorators calling `trace.RunExternalCall` (outbound gateway port interface) and `trace.RunInboundExternal` (ingress adapter seam). Never implement gateway logic, ingress parsing, auth checks, or ACL translation in `*_test.go`, and never emit synthesized `RunExternalCall` or `RunInboundExternal` spans without running the real production adapter.
 
 ```go
-// Outbound call from a policy reactor -> BoundaryOutboundACL -> KindExternal (PaymentGateway)
-err := trace.RunExternalCall(ctx, rec, "payments", "PaymentGateway",
-	func(extCtx context.Context) error {
-		return gateway.SubmitCharge(extCtx, req)
-	},
-	trace.WithOutboundACL("PaymentGateway Outbound ACL"),
-)
+// Outbound port decorator: policy reactor -> BoundaryOutboundACL -> KindExternal (PaymentGateway)
+type tracedPaymentGateway struct {
+	rec  *choreo.Recorder
+	next payments.PaymentGateway // real production <ctx>/infra/gateways adapter
+}
 
-// Optional HTTP client wrapper when injecting *http.Client into an outbound HTTP gateway
-extClient := trace.WrapHTTPClient(rec, "payments", "PaymentGateway", prodGatewayClient,
-	trace.WithOutboundACL("PaymentGateway Outbound ACL"),
-)
+func (g *tracedPaymentGateway) SubmitCharge(ctx context.Context, req payments.ChargeRequest) error {
+	return trace.RunExternalCall(ctx, g.rec, "payments", "PaymentGateway",
+		func(extCtx context.Context) error {
+			return g.next.SubmitCharge(extCtx, req)
+		},
+		trace.WithOutboundACL("PaymentGateway Outbound ACL"),
+	)
+}
 
-// Inbound external signal -> KindExternal (PaymentGateway) -> BoundaryInboundACL -> RecordPaymentNotification
-err = trace.RunInboundExternal(ctx, rec, "payments", "PaymentGateway",
-	func(aclCtx context.Context) error {
-		return ingressAdapter.HandleNotice(aclCtx, rawNotice)
-	},
-	trace.WithInboundACL("PaymentGateway Inbound ACL"),
-)
+// Ingress seam decorator: KindExternal (PaymentGateway) -> BoundaryInboundACL -> RecordPaymentNotification
+type tracedPaymentIngress struct {
+	rec  *choreo.Recorder
+	next payments.PaymentIngress // real production ingress adapter
+}
+
+func (i *tracedPaymentIngress) HandleNotice(ctx context.Context, raw []byte) error {
+	return trace.RunInboundExternal(ctx, i.rec, "payments", "PaymentGateway",
+		func(aclCtx context.Context) error {
+			return i.next.HandleNotice(aclCtx, raw)
+		},
+		trace.WithInboundACL("PaymentGateway Inbound ACL"),
+	)
+}
 ```
 
-Commands dispatched inside `trace.RunInboundExternal` inherit `Step.External` automatically from the enclosing `BoundaryInboundACL` step. Keep unauthenticated or malformed edge failures outside `RunInboundExternal`, or stop at the boundary without dispatching a child command. Transport protocols, authentication, signature verification, status codes, retry schedules, polling intervals, and wire formats live in delivery and infrastructure adapters (and optionally `infra.md`).
+Commands dispatched inside `trace.RunInboundExternal` inherit `Step.External` automatically from the enclosing `BoundaryInboundACL` step. Keep unauthenticated or malformed edge failures outside `RunInboundExternal`, or stop at the boundary without dispatching a child command.
 
 ### Labeling test scenarios cleanly
 

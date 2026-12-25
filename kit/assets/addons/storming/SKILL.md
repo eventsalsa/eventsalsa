@@ -41,7 +41,7 @@ During active discovery, keep warning-level validation non-blocking so unfinishe
 
 ## Progressive Depth Levels (Default: Level 1)
 1. **Level 1 *(default)*:** `context`, `command <Cmd> { emits <Ev> }`, `actor <Actor> { dispatches <Cmd> }` (inside `context { ... }`), `event <Ev> v1 { fields { ... } }` (flat types: `string`, `uuid`, `int64`, `float64`, `bool`, `timestamp`, `[]T`, `T?` / `optional<T>`), and direct `policy <Policy> { on <Ev> { dispatches <Cmd> } }`. Offer advancing when ready.
-2. **Level 2:** Split Bounded Contexts (`context <name>`), declare context-scoped external systems (`external <Name>` bare for outbound-only, or `external <Name> { dispatches <Cmd> via "<Inbound ACL>" }` for inbound webhooks), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded { reaches <ctx>.<Ev> } | noop | rejected }` (plus `publishes <contract>` and `calls <External>` on `succeeded`).
+2. **Level 2:** Split Bounded Contexts (`context <name>`), declare context-scoped external systems (`external <Name>` bare for outbound-only, or `external <Name> { dispatches <Cmd> via "<Inbound ACL>" }` for inbound signals), bind every command/event to one `aggregate <Name>`, add `rejects "..."`, mark sensitive event fields with `@encrypt(erasable [, by: <field>])` or `@encrypt(rotatable [, by: <field>])` (keeping blind indexes out of `.choreo`—blind indexes belong in `infra.md`), read-only `projection <view> { on EvA, EvB }`, `contract <ctx>.integration.<name>.v1` (`on <Ev> { publishes <contract> via "<Ev> Outbound ACL" }` + `policy <Name> { on contract <contract> via "<Ev> Inbound ACL" { dispatches <Cmd> } }`), outbound gateway calls (`policy <Name> { on <Ev> { calls <External> via "<Outbound ACL>" } }`), and `scenario "<slug>" { flow <ctx>.<Cmd> [by <Actor>|from <External>] -> succeeded { reaches <ctx>.<Ev> } | noop | rejected }` (plus `publishes <contract>` and `calls <External>` on `succeeded`).
 3. **Level 3:** Mark stable events `frozen` (`v2 upcasts v1`), finalize `@encrypt(erasable|rotatable [, by: <field>])` field annotations (keeping blind indexes in `infra.md` rather than `.choreo`), split files cleanly within `event_storming/YYYY-MM-DD-<topic-slug>/`, and document sensitive-data or retention boundaries in `<ctx>/domain.md`.
 
 ## Hard Choreography Laws
@@ -87,7 +87,7 @@ context booking {
     emits BookingRequested
   }
 
-  command HandleGatewayWebhook {
+  command RecordPaymentNotification {
     aggregate Booking
     emits BookingVerified
   }
@@ -102,7 +102,7 @@ context booking {
   }
 
   external PaymentGateway {
-    dispatches HandleGatewayWebhook via "PaymentGateway Webhook ACL"
+    dispatches RecordPaymentNotification via "PaymentGateway Inbound ACL"
   }
 
   on BookingRequested {
@@ -111,7 +111,7 @@ context booking {
 
   policy PaymentPolicy {
     on BookingRequested {
-      calls PaymentGateway via "PaymentGateway Charge ACL"
+      calls PaymentGateway via "PaymentGateway Outbound ACL"
     }
   }
 
@@ -128,7 +128,7 @@ scenario "happy-booking" {
     publishes booking.integration.booking_requested.v1
     calls PaymentGateway
   }
-  flow booking.HandleGatewayWebhook from PaymentGateway -> succeeded {
+  flow booking.RecordPaymentNotification from PaymentGateway -> succeeded {
     reaches booking.BookingVerified, booking.BookingConfirmed
   }
 }
