@@ -438,14 +438,15 @@ func (s *Server) currentIndexAndSrc(rawURI string) (docContext, error) {
 		idx:     s.lastIdx,
 		fileAST: s.lastFiles[normPath],
 	}
-	if doc, ok := s.openDocs[normPath]; ok {
+	doc, isOpen := s.openDocs[normPath]
+	if isOpen {
 		dc.src = doc
-	} else if doc, ok := s.diskDocs[normPath]; ok {
-		dc.src = doc
+	} else if diskDoc, ok := s.diskDocs[normPath]; ok {
+		dc.src = diskDoc
 	}
 	s.mu.Unlock()
 
-	if len(dc.src) == 0 {
+	if !isOpen && len(dc.src) == 0 {
 		dc.src = readDocSafe(normPath)
 	}
 	if (dc.ws == nil || (dc.fileAST == nil && len(dc.src) > 0)) && normPath != "" {
