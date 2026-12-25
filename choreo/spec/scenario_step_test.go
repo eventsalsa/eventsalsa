@@ -222,7 +222,10 @@ func TestScenarioStep_SemanticValidationLintAndCompile(t *testing.T) {
 			t.Parallel()
 			ws := loadWorkspaceFromSource(t, tc.name+".choreo", baseCtx+tc.scen+"\n")
 			if tc.wantCode != "" {
-				diags := lint.Analyze(ws, lint.Config{})
+				diags, lintErr := lint.Analyze(ws, lint.Config{})
+				if lintErr != nil {
+					t.Fatalf("lint.Analyze: %v", lintErr)
+				}
 				var found bool
 				for _, d := range diags {
 					if d.Code == tc.wantCode && d.Severity == spec.SeverityError {

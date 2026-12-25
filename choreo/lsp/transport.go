@@ -36,12 +36,10 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		if trimmed == "" {
 			break
 		}
-		colon := strings.IndexByte(trimmed, ':')
-		if colon <= 0 {
-			continue
+		key, val, parseErr := parseHeaderLine(trimmed)
+		if parseErr != nil {
+			return nil, parseErr
 		}
-		key := strings.TrimSpace(trimmed[:colon])
-		val := strings.TrimSpace(trimmed[colon+1:])
 		if strings.EqualFold(key, "Content-Length") {
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n < 0 || n > maxPayloadBytes {
@@ -60,6 +58,18 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("read lsp body (%d bytes): %w", contentLength, err)
 	}
 	return payload, nil
+}
+
+func parseHeaderLine(trimmed string) (key, val string, err error) {
+	colon := strings.IndexByte(trimmed, ':')
+	if colon < 0 {
+		return "", "", fmt.Errorf("malformed lsp header line %q: missing colon", trimmed)
+	}
+	key = strings.TrimSpace(trimmed[:colon])
+	if key == "" {
+		return "", "", fmt.Errorf("malformed lsp header line %q: empty header name", trimmed)
+	}
+	return key, strings.TrimSpace(trimmed[colon+1:]), nil
 }
 
 // WriteMessage writes a single Content-Length framed JSON-RPC 2.0 payload to w.

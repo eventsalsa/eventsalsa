@@ -2,6 +2,7 @@
 package lint
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -15,9 +16,9 @@ type Config struct {
 }
 
 // Analyze inspects ws and returns sorted semantic diagnostics (CHOREO002–CHOREO106).
-func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
+func Analyze(ws *spec.Workspace, cfg Config) ([]spec.Diagnostic, error) {
 	if ws == nil {
-		return nil
+		return nil, errors.New("choreo/lint: workspace cannot be nil")
 	}
 	a := &analyzer{
 		ws:     ws,
@@ -45,9 +46,12 @@ func Analyze(ws *spec.Workspace, cfg Config) []spec.Diagnostic {
 		if diags[i].Span.Start.Column != diags[j].Span.Start.Column {
 			return diags[i].Span.Start.Column < diags[j].Span.Start.Column
 		}
-		return diags[i].Code < diags[j].Code
+		if diags[i].Code != diags[j].Code {
+			return diags[i].Code < diags[j].Code
+		}
+		return diags[i].Message < diags[j].Message
 	})
-	return diags
+	return diags, nil
 }
 
 type wsIndex struct {

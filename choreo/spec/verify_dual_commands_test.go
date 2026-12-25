@@ -104,7 +104,11 @@ func parseDualCommandWorkspace(t *testing.T, src string) *spec.Workspace {
 		t.Fatalf("unexpected parse diagnostics: %+v", diags)
 	}
 	ws := spec.MergeFiles("", f)
-	if lintDiags := lint.Analyze(ws, lint.Config{}); len(lintDiags) > 0 {
+	lintDiags, err := lint.Analyze(ws, lint.Config{})
+	if err != nil {
+		t.Fatalf("lint.Analyze: %v", err)
+	}
+	if len(lintDiags) > 0 {
 		t.Fatalf("unexpected lint diagnostics: %+v", lintDiags)
 	}
 	return ws

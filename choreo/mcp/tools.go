@@ -311,7 +311,10 @@ func (s *Server) handleLint(rawArgs json.RawMessage) (ToolCallResult, *ResponseE
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
 	}
-	ws, diags := parseAndLint(files, baseWS)
+	ws, diags, err := parseAndLint(files, baseWS)
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
+	}
 	res := buildLintResult(ws, diags, args.Strict)
 	summary := fmt.Sprintf(
 		"choreo lint %s: %d error(s), %d warning(s) across %d context(s), %d scenario(s).",
@@ -379,7 +382,10 @@ func (s *Server) handleRender(rawArgs json.RawMessage) (ToolCallResult, *Respons
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
 	}
-	ws, diags := parseAndLint(files, nil)
+	ws, diags, err := parseAndLint(files, nil)
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
+	}
 	if hasErrors(diags, false) {
 		res := buildLintResult(ws, diags, false)
 		return ToolCallResult{
@@ -602,12 +608,16 @@ func parseWorkspace(files []InlineFile) (*spec.Workspace, []spec.Diagnostic) {
 	return spec.MergeFiles("", parsed...), diags
 }
 
-func parseAndLint(files []InlineFile, baseWS *spec.Workspace) (*spec.Workspace, []spec.Diagnostic) {
+func parseAndLint(files []InlineFile, baseWS *spec.Workspace) (*spec.Workspace, []spec.Diagnostic, error) {
 	ws, parseDiags := parseWorkspace(files)
 	all := make([]spec.Diagnostic, 0, len(parseDiags))
 	all = append(all, parseDiags...)
-	all = append(all, lint.Analyze(ws, lint.Config{BaseWorkspace: baseWS})...)
-	return ws, all
+	lintDiags, err := lint.Analyze(ws, lint.Config{BaseWorkspace: baseWS})
+	if err != nil {
+		return nil, nil, err
+	}
+	all = append(all, lintDiags...)
+	return ws, all, nil
 }
 
 func buildLintResult(ws *spec.Workspace, diags []spec.Diagnostic, strict bool) lintResult {

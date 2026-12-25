@@ -326,6 +326,12 @@ func writeSecureFile(path string, data []byte) error {
 	return os.WriteFile(clean, data, 0o600)
 }
 
+// RecordError records a tracing invariant violation to be returned by Compile.
+// Calling RecordError on a nil Recorder or with a nil error is a no-op.
+func (r *Recorder) RecordError(err error) {
+	r.recordError(err)
+}
+
 func (r *Recorder) recordError(err error) {
 	if r == nil || err == nil {
 		return

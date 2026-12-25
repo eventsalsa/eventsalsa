@@ -22,7 +22,10 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 		t.Fatalf("unexpected parse diagnostics: %+v", parseDiags)
 	}
 
-	lintDiags := lint.Analyze(ws, lint.Config{})
+	lintDiags, err := lint.Analyze(ws, lint.Config{})
+	if err != nil {
+		t.Fatalf("lint.Analyze: %v", err)
+	}
 	if len(lintDiags) > 0 {
 		t.Fatalf("unexpected lint diagnostics: %+v", lintDiags)
 	}

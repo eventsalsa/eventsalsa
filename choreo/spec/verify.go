@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"eventsalsa.dev/choreo"
@@ -936,9 +935,6 @@ func toInt(v any) (int, bool) {
 		return uintToInt(x)
 	case float64:
 		return floatToInt(x)
-	case string:
-		n, err := strconv.Atoi(x)
-		return n, err == nil
 	default:
 		return 0, false
 	}
@@ -1289,7 +1285,7 @@ func compareStepAndTrace(
 		return false, score, fmt.Sprintf("expected initiating external system %q", st.External.Name)
 	}
 	score = 2
-	if tr.Outcome != "" && tr.Outcome != st.Outcome {
+	if tr.Outcome != st.Outcome {
 		return false, score, fmt.Sprintf("expected outcome %q, got %q", st.Outcome, tr.Outcome)
 	}
 	liveTree := buildTraceTree(liveNodes)
@@ -1405,15 +1401,31 @@ func describeNodeListDiff(
 		k, _ := model.matchLiveNode(ln, liveTree.byID, liveTree.hasIncoming)
 		liveCounts[nodeSig{key: k, outcome: ln.Outcome}]++
 	}
+	compareNodeSig := func(a, b nodeSig) int {
+		if a.key != b.key {
+			return strings.Compare(a.key, b.key)
+		}
+		return strings.Compare(string(a.outcome), string(b.outcome))
+	}
+	var missing []nodeSig
 	for sig, ec := range expCounts {
 		if liveCounts[sig] < ec {
-			return fmt.Sprintf("missing expected child %s (outcome=%s)", sig.key, sig.outcome)
+			missing = append(missing, sig)
 		}
 	}
+	if len(missing) > 0 {
+		slices.SortFunc(missing, compareNodeSig)
+		return fmt.Sprintf("missing expected child %s (outcome=%s)", missing[0].key, missing[0].outcome)
+	}
+	var extra []nodeSig
 	for sig, lc := range liveCounts {
 		if expCounts[sig] < lc {
-			return fmt.Sprintf("unexpected extra child %s (outcome=%s)", sig.key, sig.outcome)
+			extra = append(extra, sig)
 		}
+	}
+	if len(extra) > 0 {
+		slices.SortFunc(extra, compareNodeSig)
+		return fmt.Sprintf("unexpected extra child %s (outcome=%s)", extra[0].key, extra[0].outcome)
 	}
 	return fmt.Sprintf("expected %d child node(s), got %d", len(expNodes), len(liveNodes))
 }
@@ -1649,6 +1661,9 @@ func sortMismatches(items []Mismatch) {
 		if items[i].BC != items[j].BC {
 			return items[i].BC < items[j].BC
 		}
-		return items[i].Element < items[j].Element
+		if items[i].Element != items[j].Element {
+			return items[i].Element < items[j].Element
+		}
+		return items[i].Detail < items[j].Detail
 	})
 }

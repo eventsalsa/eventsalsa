@@ -74,8 +74,26 @@ func TestCanonicalize_StrictCompileOptions(t *testing.T) {
 
 	t.Run("accept live timestamps", func(t *testing.T) {
 		t.Parallel()
-		if _, err := choreo.Canonicalize(raw, choreo.WithLiveTimestamps()); err != nil {
+		const liveTS = "2026-06-01T12:00:00Z"
+		liveRaw := []choreo.RawNode{raw[0]}
+		liveRaw[0].Timestamp = liveTS
+		snap, err := choreo.Canonicalize(liveRaw, choreo.WithLiveTimestamps())
+		if err != nil {
 			t.Fatalf("Canonicalize(WithLiveTimestamps): %v", err)
+		}
+		if snap.GeneratedAt != liveTS || snap.Nodes[0].Timestamp != liveTS {
+			t.Fatalf("timestamps = (generated=%q node=%q), want %q", snap.GeneratedAt, snap.Nodes[0].Timestamp, liveTS)
+		}
+	})
+
+	t.Run("reject blank timestamp with live timestamps", func(t *testing.T) {
+		t.Parallel()
+		for _, ts := range []string{"", "   \t "} {
+			blankRaw := []choreo.RawNode{raw[0]}
+			blankRaw[0].Timestamp = ts
+			if _, err := choreo.Canonicalize(blankRaw, choreo.WithLiveTimestamps()); err == nil {
+				t.Fatalf("expected error for blank timestamp %q with WithLiveTimestamps", ts)
+			}
 		}
 	})
 }

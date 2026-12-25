@@ -133,7 +133,10 @@ func TestCompare_RetainsProjectionsAndComputesFieldDiffs(t *testing.T) {
 		t.Fatalf("expected removed (%v) and changed (%v) boundaries", sawRemoved, sawChanged)
 	}
 
-	md := diff.RenderMarkdown(d)
+	md, err := diff.RenderMarkdown(d)
+	if err != nil {
+		t.Fatalf("RenderMarkdown: %v", err)
+	}
 	for _, want := range []string{"## Choreography Diff Summary", "feat/choreo", "ordering.legacy.v0", "PriorityTier", "flowchart LR"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown missing %q:\n%s", want, md)
@@ -224,6 +227,9 @@ func TestCompare_DetectsDeliveryChangesWithPolicyNodes(t *testing.T) {
 				{From: "cmd-1", To: "evt-1"},
 				{From: "evt-1", To: "proj-1"},
 				{From: "evt-1", To: "pol-1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "cmd-1", FlowKey: "f", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
 			},
 		}
 	}
@@ -393,7 +399,10 @@ func TestCompare_ExternalSystemsDoNotTriggerRemovedContracts(t *testing.T) {
 	if err := diff.Check(d, diff.CheckConfig{FailOnRemovedContracts: true}); err != nil {
 		t.Fatalf("FailOnRemovedContracts failed unexpectedly on external gateway swap: %v", err)
 	}
-	md := diff.RenderMarkdown(d)
+	md, err := diff.RenderMarkdown(d)
+	if err != nil {
+		t.Fatalf("RenderMarkdown: %v", err)
+	}
 	if !strings.Contains(md, "SendGrid") || !strings.Contains(md, "Postmark") {
 		t.Fatalf("markdown diff missing external gateway details:\n%s", md)
 	}
@@ -940,7 +949,10 @@ func assertEdgesAndMermaidValid(t *testing.T, d *diff.ChoreographyDiff) {
 		}
 	}
 
-	md := diff.RenderMarkdown(d)
+	md, err := diff.RenderMarkdown(d)
+	if err != nil {
+		t.Fatalf("RenderMarkdown: %v", err)
+	}
 	if !strings.Contains(md, "flowchart LR") {
 		t.Fatalf("expected Mermaid preview in markdown:\n%s", md)
 	}
@@ -1255,12 +1267,18 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		// Also guard synthetic unescaped ext:api.v1 / ext:api.v2 ancestor segments.
 		synthBase := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "payments:boundary:GatewayACL:pay:ext:api.v1/payments:event:Called:pay:", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
+				{ID: "payments:boundary:GatewayACL:pay:ext:api.v1/payments:event:Called:pay:", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "payments:boundary:GatewayACL:pay:ext:api.v1/payments:event:Called:pay:", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
 			},
 		}
 		synthHead := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "payments:boundary:GatewayACL:pay:ext:api.v2/payments:event:Called:pay:", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
+				{ID: "payments:boundary:GatewayACL:pay:ext:api.v2/payments:event:Called:pay:", TraceID: "t1", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "payments:boundary:GatewayACL:pay:ext:api.v2/payments:event:Called:pay:", FlowKey: "pay", BC: "payments", Kind: choreo.KindEvent, Name: "Called"},
 			},
 		}
 		synthDiff, err := diff.Compare(synthBase, synthHead)
@@ -1338,12 +1356,18 @@ func TestCompare_ContractVersionBumpPreservesDownstreamSubgraph(t *testing.T) {
 		// Mismatched # suffix must not pair.
 		mismatchBase := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "ordering:boundary:Out:f1:" + v1 + "/billing:policy:Handle:f1:", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "ordering:boundary:Out:f1:" + v1 + "/billing:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "ordering:boundary:Out:f1:" + v1 + "/billing:policy:Handle:f1:", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
 			},
 		}
 		mismatchHead := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "ordering:boundary:Out:f1:" + v2 + "#2/billing:policy:Handle:f1:", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "ordering:boundary:Out:f1:" + v2 + "#2/billing:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "ordering:boundary:Out:f1:" + v2 + "#2/billing:policy:Handle:f1:", FlowKey: "f1", BC: "billing", Kind: choreo.KindPolicy, Name: "Handle"},
 			},
 		}
 		mismatchDiff, err := diff.Compare(mismatchBase, mismatchHead)
@@ -1464,14 +1488,20 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 		t.Parallel()
 		synthBase := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: v1},
-				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1, TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v1", Contract: v1},
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "expenses:boundary:Expense Approved v1:f1:" + v1, FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, Name: "Expense Approved v1"},
 			},
 		}
 		synthHead := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2, BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: v2},
-				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2, TraceID: "t1", FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Expense Approved v2", Contract: v2},
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "expenses:boundary:Expense Approved v2:f1:" + v2, FlowKey: "f1", BC: "expenses", Kind: choreo.KindBoundary, Name: "Expense Approved v2"},
 			},
 		}
 		d, err := diff.Compare(synthBase, synthHead)
@@ -1487,12 +1517,18 @@ func TestCompare_VersionedBoundaryNameLineageAndEdges(t *testing.T) {
 		t.Parallel()
 		synthBase := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "expenses:boundary:Expense Approved v1:f1:" + v1 + "/treasury:policy:Handle:f1:", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
 			},
 		}
 		synthHead := &choreo.Snapshot{
 			Nodes: []choreo.Node{
-				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+				{ID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", TraceID: "t1", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "expenses:boundary:Expense Approved v2:f1:" + v2 + "/treasury:policy:Handle:f1:", FlowKey: "f1", BC: "treasury", Kind: choreo.KindPolicy, Name: "Handle"},
 			},
 		}
 		d, err := diff.Compare(synthBase, synthHead)
@@ -1676,7 +1712,11 @@ func TestRenderMarkdown_DeduplicatesContractChangeBullets(t *testing.T) {
 		if d.Summary.AddedNodes != 12 || d.Summary.RemovedNodes != 12 || d.Summary.UnchangedNodes != 36 {
 			t.Fatalf("unexpected 4-flow summary: %+v, want +12/-12/36 unchanged", d.Summary)
 		}
-		bullets := extractBullets(t, diff.RenderMarkdown(d))
+		md, mdErr := diff.RenderMarkdown(d)
+		if mdErr != nil {
+			t.Fatalf("RenderMarkdown: %v", mdErr)
+		}
+		bullets := extractBullets(t, md)
 		if len(bullets) != 6 {
 			t.Fatalf("got %d bullets, want 6 deduplicated:\n%s", len(bullets), strings.Join(bullets, "\n"))
 		}
@@ -1723,7 +1763,11 @@ func TestRenderMarkdown_DeduplicatesContractChangeBullets(t *testing.T) {
 				},
 			},
 		}
-		bullets := extractBullets(t, diff.RenderMarkdown(d))
+		md, mdErr := diff.RenderMarkdown(d)
+		if mdErr != nil {
+			t.Fatalf("RenderMarkdown: %v", mdErr)
+		}
+		bullets := extractBullets(t, md)
 		if len(bullets) != 6 {
 			t.Fatalf("got %d bullets, want 6:\n%s", len(bullets), strings.Join(bullets, "\n"))
 		}
@@ -1769,9 +1813,18 @@ func TestCompare_DeduplicatesDuplicateNodeIDs(t *testing.T) {
 		Name:         "Placed",
 	}
 
+	dupFlow := choreo.Flow{
+		TraceID:      "t1",
+		AnchorNodeID: "dup",
+		FlowKey:      "f1",
+		BC:           "ordering",
+		Kind:         choreo.KindEvent,
+		Name:         "OrderPlaced",
+	}
+
 	t.Run("duplicate IDs in head are counted once", func(t *testing.T) {
 		t.Parallel()
-		head := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}}
+		head := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}, Flows: []choreo.Flow{dupFlow}}
 		d, err := diff.Compare(nil, head)
 		if err != nil {
 			t.Fatalf("Compare: %v", err)
@@ -1783,7 +1836,10 @@ func TestCompare_DeduplicatesDuplicateNodeIDs(t *testing.T) {
 
 	t.Run("duplicate IDs in base are counted once", func(t *testing.T) {
 		t.Parallel()
-		base := &choreo.Snapshot{Nodes: []choreo.Node{dupBoundary, dupBoundary}}
+		base := &choreo.Snapshot{
+			Nodes: []choreo.Node{dupBoundary, dupBoundary},
+			Flows: []choreo.Flow{{TraceID: "t1", AnchorNodeID: "dup-boundary", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, Name: "Placed"}},
+		}
 		head := &choreo.Snapshot{}
 		d, err := diff.Compare(base, head)
 		if err != nil {
@@ -1798,7 +1854,7 @@ func TestCompare_DeduplicatesDuplicateNodeIDs(t *testing.T) {
 
 	t.Run("duplicate IDs in both base and head are matched once", func(t *testing.T) {
 		t.Parallel()
-		snap := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}}
+		snap := &choreo.Snapshot{Nodes: []choreo.Node{dupEvent, dupEvent}, Flows: []choreo.Flow{dupFlow}}
 		d, err := diff.Compare(snap, snap)
 		if err != nil {
 			t.Fatalf("Compare: %v", err)
@@ -1819,6 +1875,8 @@ func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
 		Nodes: []choreo.Node{
 			{
 				ID:           "i1",
+				TraceID:      "t1",
+				FlowKey:      "f1",
 				BC:           "ordering",
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryIntegrationEvent,
@@ -1826,12 +1884,17 @@ func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
 				Name:         "Placed",
 			},
 		},
+		Flows: []choreo.Flow{
+			{TraceID: "t1", AnchorNodeID: "i1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindBoundary, Name: "Placed"},
+		},
 	}
 	headWithOutbound := &choreo.Snapshot{
 		Nodes: []choreo.Node{
 			base.Nodes[0],
 			{
 				ID:           "o1",
+				TraceID:      "t1",
+				FlowKey:      "f1",
 				BC:           "ordering",
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryOutboundACL,
@@ -1839,6 +1902,7 @@ func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
 				Name:         "Placed Outbound",
 			},
 		},
+		Flows: base.Flows,
 	}
 
 	t.Run("adding a boundary role for an existing contract increments ChangedContracts", func(t *testing.T) {
@@ -1872,6 +1936,8 @@ func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
 				append([]choreo.Node(nil), headWithOutbound.Nodes...),
 				choreo.Node{
 					ID:           "a1",
+					TraceID:      "t1",
+					FlowKey:      "f1",
 					BC:           "billing",
 					Kind:         choreo.KindBoundary,
 					BoundaryRole: choreo.BoundaryInboundACL,
@@ -1879,6 +1945,7 @@ func TestCompare_ContractRoleCounterSymmetry(t *testing.T) {
 					Name:         "Placed Inbound",
 				},
 			),
+			Flows: base.Flows,
 		}
 		d, err := diff.Compare(base, headWithTwoRoles)
 		if err != nil {
@@ -1901,7 +1968,7 @@ func TestRenderMarkdown_EscapesRefsCellsBulletsAndMermaid(t *testing.T) {
 				Name:    "Place|Order`x\n```",
 				FlowKey: "f1|k\r\n`",
 				BC:      "ord|bc\n`",
-				Status:  diff.Status("changed|st\n```"),
+				Status:  diff.StatusChanged,
 				Outcome: choreo.Outcome("ok|out\r`"),
 				Added:   1,
 			},
@@ -1952,7 +2019,10 @@ func TestRenderMarkdown_EscapesRefsCellsBulletsAndMermaid(t *testing.T) {
 		},
 	}
 
-	md := diff.RenderMarkdown(d)
+	md, err := diff.RenderMarkdown(d)
+	if err != nil {
+		t.Fatalf("RenderMarkdown: %v", err)
+	}
 
 	// Comparison line must stay on a single line with no raw backticks inside ref spans.
 	const compPrefix = "**Comparison:** "
@@ -2051,22 +2121,32 @@ func TestCompare_UnmarshalableMetadata(t *testing.T) {
 			base := &choreo.Snapshot{
 				Nodes: []choreo.Node{{
 					ID:       "orders:command:PlaceOrder:f1:",
+					TraceID:  "t1",
+					FlowKey:  "f1",
 					BC:       "orders",
 					Kind:     choreo.KindCommand,
 					Name:     "PlaceOrder",
 					Outcome:  choreo.OutcomeSucceeded,
 					Metadata: map[string]any{"bad": tc.val},
 				}},
+				Flows: []choreo.Flow{
+					{TraceID: "t1", AnchorNodeID: "orders:command:PlaceOrder:f1:", FlowKey: "f1", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+				},
 			}
 			head := &choreo.Snapshot{
 				Nodes: []choreo.Node{{
 					ID:       "orders:command:PlaceOrder:f1:",
+					TraceID:  "t1",
+					FlowKey:  "f1",
 					BC:       "orders",
 					Kind:     choreo.KindCommand,
 					Name:     "PlaceOrder",
 					Outcome:  choreo.OutcomeSucceeded,
 					Metadata: map[string]any{"ok": "value"},
 				}},
+				Flows: []choreo.Flow{
+					{TraceID: "t1", AnchorNodeID: "orders:command:PlaceOrder:f1:", FlowKey: "f1", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+				},
 			}
 			if _, err := diff.Compare(base, head); err == nil {
 				t.Fatalf("expected Compare error for unmarshalable %s base metadata", tc.name)

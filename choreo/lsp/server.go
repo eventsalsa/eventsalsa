@@ -185,7 +185,15 @@ func (s *Server) reloadAndPublish() error {
 
 	allDiags := make([]spec.Diagnostic, 0, len(parseDiags))
 	allDiags = append(allDiags, parseDiags...)
-	allDiags = append(allDiags, lint.Analyze(ws, lint.Config{})...)
+	lintDiags, lintErr := lint.Analyze(ws, lint.Config{})
+	if lintErr != nil {
+		prevPublished := s.commitWorkspaceState(nil, make(map[string]*spec.File), nil, make(map[string][]byte), nil)
+		if pubErr := s.publishDiagnostics(buildPublishList(nil, prevPublished)); pubErr != nil {
+			return pubErr
+		}
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: lint failed: %v", lintErr))
+	}
+	allDiags = append(allDiags, lintDiags...)
 
 	filesByPath, docSrc, grouped, fileless, readErrs := groupDiagnosticsByFile(ws, overlays, allDiags)
 	idx := buildSymbolIndex(ws)

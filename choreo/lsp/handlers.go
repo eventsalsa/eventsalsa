@@ -68,32 +68,46 @@ func (s *Server) handleNotification(method string, params json.RawMessage) error
 
 func (s *Server) onDidOpen(params json.RawMessage) error {
 	var p DidOpenTextDocumentParams
-	if json.Unmarshal(params, &p) != nil {
-		return nil
+	if err := json.Unmarshal(params, &p); err != nil {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didOpen params: %v", err))
 	}
 	path, err := PathFromURI(p.TextDocument.URI)
 	if err != nil || path == "" {
-		return nil
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didOpen URI %q: %v", p.TextDocument.URI, err))
 	}
 	norm := normalizeLSPPath(path)
 	s.mu.Lock()
 	s.openDocs[norm] = []byte(p.TextDocument.Text)
 	s.activePath = norm
-	if s.rootDir == "" && spec.IsSpecPath(filepath.Dir(norm)) {
-		s.rootDir = resolveScopeRoot("", norm)
-		s.autoPinnedRoot = true
-	}
+	needSpecCheck := s.rootDir == ""
 	s.mu.Unlock()
+	if needSpecCheck {
+		isSpec, spErr := spec.IsSpecPath(filepath.Dir(norm))
+		if spErr != nil {
+			return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: check spec path %q: %v", filepath.Dir(norm), spErr))
+		}
+		if isSpec {
+			s.mu.Lock()
+			if s.rootDir == "" {
+				s.rootDir = resolveScopeRoot("", norm)
+				s.autoPinnedRoot = true
+			}
+			s.mu.Unlock()
+		}
+	}
 	return s.reloadAndPublish()
 }
 
 func (s *Server) onDidChange(params json.RawMessage) error {
 	var p DidChangeTextDocumentParams
-	if json.Unmarshal(params, &p) != nil || len(p.ContentChanges) == 0 {
-		return nil
+	if err := json.Unmarshal(params, &p); err != nil {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didChange params: %v", err))
 	}
 	path, err := PathFromURI(p.TextDocument.URI)
 	if err != nil || path == "" {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didChange URI %q: %v", p.TextDocument.URI, err))
+	}
+	if len(p.ContentChanges) == 0 {
 		return nil
 	}
 	latest := p.ContentChanges[len(p.ContentChanges)-1].Text
@@ -107,39 +121,43 @@ func (s *Server) onDidChange(params json.RawMessage) error {
 
 func (s *Server) onDidSave(params json.RawMessage) error {
 	var p DidSaveTextDocumentParams
-	if json.Unmarshal(params, &p) != nil {
-		return nil
+	if err := json.Unmarshal(params, &p); err != nil {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didSave params: %v", err))
 	}
-	if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
-		norm := normalizeLSPPath(path)
-		s.mu.Lock()
-		if p.Text != "" {
-			s.openDocs[norm] = []byte(p.Text)
-		}
-		s.activePath = norm
-		s.mu.Unlock()
+	path, err := PathFromURI(p.TextDocument.URI)
+	if err != nil || path == "" {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didSave URI %q: %v", p.TextDocument.URI, err))
 	}
+	norm := normalizeLSPPath(path)
+	s.mu.Lock()
+	if p.Text != "" {
+		s.openDocs[norm] = []byte(p.Text)
+	}
+	s.activePath = norm
+	s.mu.Unlock()
 	return s.reloadAndPublish()
 }
 
 func (s *Server) onDidClose(params json.RawMessage) error {
 	var p DidCloseTextDocumentParams
-	if json.Unmarshal(params, &p) != nil {
-		return nil
+	if err := json.Unmarshal(params, &p); err != nil {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didClose params: %v", err))
 	}
-	if path, err := PathFromURI(p.TextDocument.URI); err == nil && path != "" {
-		norm := normalizeLSPPath(path)
-		s.mu.Lock()
-		delete(s.openDocs, norm)
-		if s.activePath == norm || len(s.openDocs) == 0 {
-			s.activePath = nextOpenDocPath(s.openDocs)
-		}
-		if len(s.openDocs) == 0 && s.autoPinnedRoot {
-			s.rootDir = ""
-			s.autoPinnedRoot = false
-		}
-		s.mu.Unlock()
+	path, err := PathFromURI(p.TextDocument.URI)
+	if err != nil || path == "" {
+		return s.showMessage(MessageTypeError, fmt.Sprintf("choreo lsp: invalid didClose URI %q: %v", p.TextDocument.URI, err))
 	}
+	norm := normalizeLSPPath(path)
+	s.mu.Lock()
+	delete(s.openDocs, norm)
+	if s.activePath == norm || len(s.openDocs) == 0 {
+		s.activePath = nextOpenDocPath(s.openDocs)
+	}
+	if len(s.openDocs) == 0 && s.autoPinnedRoot {
+		s.rootDir = ""
+		s.autoPinnedRoot = false
+	}
+	s.mu.Unlock()
 	return s.reloadAndPublish()
 }
 
@@ -164,9 +182,11 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *ResponseError) 
 	}
 	root := ""
 	if p.RootURI != "" {
-		if parsed, err := PathFromURI(p.RootURI); err == nil {
-			root = parsed
+		parsed, err := PathFromURI(p.RootURI)
+		if err != nil {
+			return nil, &ResponseError{Code: -32602, Message: fmt.Sprintf("invalid rootUri %q: %v", p.RootURI, err)}
 		}
+		root = parsed
 	}
 	if root == "" && strings.TrimSpace(p.RootPath) != "" {
 		root = normalizeLSPPath(p.RootPath)
