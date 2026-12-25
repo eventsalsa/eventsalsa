@@ -1277,6 +1277,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 
 	"eventsalsa.dev/encryption/hash"
 )
@@ -1284,7 +1285,10 @@ import (
 func main() {
 	// Secret key dedicated to HMAC blind indexing (separate from KEKs)
 	hmacKey := []byte("secret-hmac-key-min-32-bytes-long")
-	hasher := hash.NewHMACHasher(hmacKey)
+	hasher, err := hash.NewHMACHasher(hmacKey)
+	if err != nil {
+		log.Fatalf("create HMAC hasher: %v", err)
+	}
 
 	// Hash plaintext to a deterministic hex digest
 	digest1 := hasher.Hash("alice@example.com")

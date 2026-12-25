@@ -1,9 +1,13 @@
 package hash //nolint:revive // intentional name matching domain concept
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+
+	"eventsalsa.dev/encryption"
 )
 
 // Hasher defines the interface for hashing plaintext strings.
@@ -16,9 +20,13 @@ type HMACHasher struct {
 	key []byte
 }
 
-// NewHMACHasher returns an HMACHasher keyed with the given secret.
-func NewHMACHasher(key []byte) *HMACHasher {
-	return &HMACHasher{key: key}
+// NewHMACHasher returns an HMACHasher initialized with a defensive copy of key.
+// It returns an error wrapping encryption.ErrInvalidConfig if key is empty.
+func NewHMACHasher(key []byte) (*HMACHasher, error) {
+	if len(key) == 0 {
+		return nil, fmt.Errorf("hash: key is required: %w", encryption.ErrInvalidConfig)
+	}
+	return &HMACHasher{key: bytes.Clone(key)}, nil
 }
 
 // Hash returns the HMAC-SHA256 hex digest of plaintext.

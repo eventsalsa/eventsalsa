@@ -56,7 +56,7 @@ Applies when domain events, aggregate state, snapshots, outbox payloads, or read
 ## 6. Read Models, Blind Indexes & `query.Bus`
 
 - **Exact-match blind indexes (`eventsalsa.dev/encryption/hash`):**
-  - When encrypted read models or state tables require exact-match equality lookup, store a deterministic digest in a `*_bidx` column computed via `hash.NewHMACHasher(hmacKey)` (`hash.HMACHasher`).
+  - When encrypted read models or state tables require exact-match equality lookup, store a deterministic digest in a `*_bidx` column computed via `hash.NewHMACHasher(hmacKey)` (returns `(*hash.HMACHasher, error)`).
   - Key `HMACHasher` with a **dedicated HMAC secret** distinct from DEKs and KEKs (configured and documented in `infra.md`).
   - **Canonicalize inputs before hashing** (for example `strings.TrimSpace` + `strings.ToLower` for emails) so equivalent lookup inputs produce identical digests.
   - Define `*_bidx` as a **nullable `UNIQUE`** column (or `UNIQUE` partial index `WHERE *_bidx IS NOT NULL`) and **write SQL `NULL` (never `HMAC("")`) on empty or redacted values** so absent or erased values never collide on `HMAC("")`.

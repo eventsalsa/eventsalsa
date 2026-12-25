@@ -1,5 +1,22 @@
 # Upgrading Guide
 
+## Upgrading from `v0.5.0` to `v0.6.0`
+
+`hash.NewHMACHasher` now returns `(*hash.HMACHasher, error)` instead of `*hash.HMACHasher`, rejects empty keys with an error wrapping `encryption.ErrInvalidConfig`, and clones the input `key` slice so subsequent caller mutation or `encryption.ZeroBytes(key)` does not alter computed digests.
+
+```go
+// v0.5.0
+hasher := hash.NewHMACHasher(hmacKey)
+
+// v0.6.0
+hasher, err := hash.NewHMACHasher(hmacKey)
+if err != nil {
+	return err // wraps encryption.ErrInvalidConfig when len(hmacKey) == 0
+}
+```
+
+---
+
 ## Upgrading from `v0.2.0` to `v0.3.0`
 
 This release adds **native erasure tombstones** to `eventsalsa.dev/encryption/postgres` so that calling `DestroyKeys` permanently blocks DEK resurrection for a destroyed `(scope, scope_id)` pair.
