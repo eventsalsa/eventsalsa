@@ -3,7 +3,7 @@ module eventsalsa.dev/cqrs/persistence/postgres
 go 1.27.4
 
 require (
-	eventsalsa.dev/cqrs v0.0.3
+	eventsalsa.dev/cqrs v0.0.4
 	eventsalsa.dev/cqrs/persistence v0.0.3
 	eventsalsa.dev/snapshot v0.0.4
 	eventsalsa.dev/store v0.7.0
