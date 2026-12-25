@@ -309,3 +309,94 @@ func TestVerify_PolicyRequiresValidCausalSource(t *testing.T) {
 		}
 	})
 }
+
+func TestVerify_InboundWebhookRootDoesNotSatisfyCalls(t *testing.T) {
+	t.Parallel()
+
+	src := `context payments {
+  event PaymentCaptured v1
+
+  command HandleWebhook {
+    emits PaymentCaptured
+  }
+
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+
+  policy ReconcilePolicy {
+    on PaymentCaptured {
+      calls Stripe via "Stripe Confirm ACL"
+    }
+  }
+}
+
+scenario "webhook-roundtrip" {
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+    calls Stripe
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "inbound_webhook_calls.choreo", src)
+
+	base := []choreo.RawNode{
+		{ID: "ext-in", TraceID: "t1", FlowKey: "webhook-roundtrip", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "in1", ParentID: "ext-in", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "c1", ParentID: "in1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+	}
+
+	t.Run("inbound_root_only_fails_calls_expectation", func(t *testing.T) {
+		t.Parallel()
+		snap, err := choreo.Canonicalize(base)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "calls Stripe", "") {
+			t.Fatalf("expected scenario-mismatch for missing outbound calls Stripe, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("outbound_call_via_acl_downstream_of_anchor_passes", func(t *testing.T) {
+		t.Parallel()
+		nodes := append(append([]choreo.RawNode{}, base...),
+			choreo.RawNode{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindPolicy, Name: "ReconcilePolicy", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "out1", ParentID: "p1", TraceID: "t1", FlowKey: "webhook-roundtrip", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Confirm ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+			choreo.RawNode{ID: "ext-out", ParentID: "out1", TraceID: "t1", FlowKey: "webhook-roundtrip", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		)
+		snap, err := choreo.Canonicalize(nodes)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !rep.OK {
+			t.Fatalf("expected outbound Stripe call via ACL to pass, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("direct_external_child_without_outbound_acl_fails_calls_expectation", func(t *testing.T) {
+		t.Parallel()
+		nodes := append(append([]choreo.RawNode{}, base...),
+			choreo.RawNode{ID: "ext-out", ParentID: "c1", TraceID: "t1", FlowKey: "webhook-roundtrip", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		)
+		snap, err := choreo.Canonicalize(nodes)
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "calls Stripe", "") {
+			t.Fatalf("expected scenario-mismatch when outbound call bypasses outbound ACL, got %+v", rep.Mismatches)
+		}
+	})
+}

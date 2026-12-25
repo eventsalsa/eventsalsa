@@ -1079,10 +1079,23 @@ func traceGroupHasExternal(
 	extName string,
 ) bool {
 	for i := range flows {
-		for _, n := range nodesByTrace[flows[i].TraceID] {
-			if n.Kind == choreo.KindExternal && n.Name == extName && n.Outcome != choreo.OutcomeRejected {
-				return true
+		nodes := nodesByTrace[flows[i].TraceID]
+		byID := make(map[string]*choreo.Node, len(nodes))
+		for _, n := range nodes {
+			byID[n.ID] = n
+		}
+		for _, n := range nodes {
+			if n.Kind != choreo.KindExternal || n.Name != extName || n.Outcome == choreo.OutcomeRejected {
+				continue
 			}
+			if !isDescendantOf(n, flows[i].AnchorNodeID, byID) {
+				continue
+			}
+			parent, ok := byID[n.ParentID]
+			if !ok || parent.Kind != choreo.KindBoundary || parent.BoundaryRole != choreo.BoundaryOutboundACL || parent.Outcome == choreo.OutcomeRejected {
+				continue
+			}
+			return true
 		}
 	}
 	return false
