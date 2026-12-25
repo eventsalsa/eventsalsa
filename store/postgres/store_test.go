@@ -1,8 +1,15 @@
 package postgres
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/store"
 )
@@ -98,5 +105,193 @@ func TestReadEvents_NonPositiveLimitReturnsNilWithoutQuery(t *testing.T) {
 		if events != nil {
 			t.Fatalf("ReadEvents(limit=%d) events = %v, want nil", limit, events)
 		}
+	}
+}
+
+func TestBuildPersistedEvent_NormalizesNullStringsAndMetadata(t *testing.T) {
+	t.Parallel()
+
+	eventID := uuid.New()
+	createdAt := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		traceID   store.NullString
+		causation store.NullString
+		metadata  []byte
+		wantTrace store.NullString
+		wantCaus  store.NullString
+		wantMeta  []byte
+	}{
+		{
+			name:      "empty valid null strings normalize to invalid",
+			traceID:   store.NullString{String: "", Valid: true},
+			causation: store.NullString{String: "", Valid: true},
+			metadata:  []byte{},
+			wantTrace: store.NullString{},
+			wantCaus:  store.NullString{},
+			wantMeta:  nil,
+		},
+		{
+			name:      "invalid null strings clear stale string value",
+			traceID:   store.NullString{String: "stale-trace", Valid: false},
+			causation: store.NullString{String: "stale-cause", Valid: false},
+			metadata:  nil,
+			wantTrace: store.NullString{},
+			wantCaus:  store.NullString{},
+			wantMeta:  nil,
+		},
+		{
+			name:      "non-empty valid null strings and metadata are preserved",
+			traceID:   store.NullString{String: "trace-1", Valid: true},
+			causation: store.NullString{String: "cause-1", Valid: true},
+			metadata:  []byte(`{"k":"v"}`),
+			wantTrace: store.NullString{String: "trace-1", Valid: true},
+			wantCaus:  store.NullString{String: "cause-1", Valid: true},
+			wantMeta:  []byte(`{"k":"v"}`),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ev := &store.Event{
+				StreamType:   "Order",
+				StreamID:     "order-1",
+				EventID:      eventID,
+				EventType:    "OrderCreated",
+				EventVersion: 2,
+				Payload:      []byte(`{"ok":true}`),
+				TraceID:      tt.traceID,
+				CausationID:  tt.causation,
+				Metadata:     tt.metadata,
+				CreatedAt:    createdAt,
+			}
+
+			got := buildPersistedEvent(ev, 42, 99, 3)
+
+			if got.GlobalPosition != 42 || got.TransactionID != 99 || got.StreamVersion != 3 {
+				t.Fatalf("positions = (%d, %d, %d), want (42, 99, 3)",
+					got.GlobalPosition, got.TransactionID, got.StreamVersion)
+			}
+			if got.StreamType != ev.StreamType || got.StreamID != ev.StreamID ||
+				got.EventID != ev.EventID || got.EventType != ev.EventType ||
+				got.EventVersion != ev.EventVersion || !bytes.Equal(got.Payload, ev.Payload) ||
+				!got.CreatedAt.Equal(ev.CreatedAt) {
+				t.Fatalf("unexpected persisted event fields: %+v", got)
+			}
+			if got.TraceID != tt.wantTrace {
+				t.Errorf("TraceID = %+v, want %+v", got.TraceID, tt.wantTrace)
+			}
+			if got.CausationID != tt.wantCaus {
+				t.Errorf("CausationID = %+v, want %+v", got.CausationID, tt.wantCaus)
+			}
+			if (got.Metadata == nil) != (tt.wantMeta == nil) || !bytes.Equal(got.Metadata, tt.wantMeta) {
+				t.Errorf("Metadata = %#v, want %#v", got.Metadata, tt.wantMeta)
+			}
+		})
+	}
+}
+
+func TestIsEventIDUniqueViolation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "nil error",
+			err:  nil,
+			want: false,
+		},
+		{
+			name: "non-pg error",
+			err:  errors.New("boom"),
+			want: false,
+		},
+		{
+			name: "non-unique sqlstate with event_id constraint",
+			err:  &pgconn.PgError{Code: "23503", ConstraintName: "events_event_id_key"},
+			want: false,
+		},
+		{
+			name: "default events table constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"},
+			want: true,
+		},
+		{
+			name: "custom event_id_log table event_id constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_event_id_key"},
+			want: true,
+		},
+		{
+			name: "quoted hyphenated table constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events-v1_event_id_key"},
+			want: true,
+		},
+		{
+			name: "quoted dotted table constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "my.events_event_id_key"},
+			want: true,
+		},
+		{
+			name: "postgres-truncated long table constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: strings.Repeat("a", 50) + "_event_id_key"},
+			want: true,
+		},
+		{
+			name: "exact event_id_key constraint",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_key"},
+			want: true,
+		},
+		{
+			name: "wrapped pg error",
+			err:  fmt.Errorf("insert: %w", &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key"}),
+			want: true,
+		},
+		{
+			name: "event_id_log occ constraint does not match",
+			err: &pgconn.PgError{
+				Code:           uniqueViolationSQLState,
+				ConstraintName: "event_id_log_stream_type_stream_id_stream_version_key",
+			},
+			want: false,
+		},
+		{
+			name: "default occ constraint does not match",
+			err: &pgconn.PgError{
+				Code:           uniqueViolationSQLState,
+				ConstraintName: "events_stream_type_stream_id_stream_version_key",
+			},
+			want: false,
+		},
+		{
+			name: "event_id_log primary key constraint does not match",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "event_id_log_pkey"},
+			want: false,
+		},
+		{
+			name: "constraint with suffix after event_id_key does not match",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_key_extra"},
+			want: false,
+		},
+		{
+			name: "unrelated event_id constraint name does not match",
+			err:  &pgconn.PgError{Code: uniqueViolationSQLState, ConstraintName: "events_event_id_other_key"},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := isEventIDUniqueViolation(tt.err); got != tt.want {
+				t.Errorf("isEventIDUniqueViolation(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
 	}
 }

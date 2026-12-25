@@ -243,20 +243,19 @@ func (s *Store) classifyInsertError(
 	return fmt.Errorf("failed to insert event %d: %w", idx, err)
 }
 
+func normalizeNullString(ns store.NullString) store.NullString {
+	if !ns.Valid || ns.String == "" {
+		return store.NullString{}
+	}
+	return ns
+}
+
 func buildPersistedEvent(
 	event *store.Event,
 	globalPos int64,
 	txID uint64,
 	streamVersion int64,
 ) store.PersistedEvent {
-	traceNS := event.TraceID
-	if !traceNS.Valid {
-		traceNS.String = ""
-	}
-	causNS := event.CausationID
-	if !causNS.Valid {
-		causNS.String = ""
-	}
 	var storedMeta []byte
 	if len(event.Metadata) > 0 {
 		storedMeta = event.Metadata
@@ -272,8 +271,8 @@ func buildPersistedEvent(
 		EventType:      event.EventType,
 		EventVersion:   event.EventVersion,
 		Payload:        event.Payload,
-		TraceID:        traceNS,
-		CausationID:    causNS,
+		TraceID:        normalizeNullString(event.TraceID),
+		CausationID:    normalizeNullString(event.CausationID),
 		Metadata:       storedMeta,
 		CreatedAt:      event.CreatedAt,
 	}
@@ -400,7 +399,11 @@ func (s *Store) sendNotification(ctx context.Context, tx pgx.Tx, lastPos int64) 
 	return nil
 }
 
-const uniqueViolationSQLState = "23505"
+const (
+	uniqueViolationSQLState = "23505"
+	eventIDConstraintName   = "event_id_key"
+	eventIDConstraintSuffix = "_event_id_key"
+)
 
 // IsUniqueViolation checks if an error is a PostgreSQL unique constraint violation.
 // This is exported for testing purposes.
@@ -414,10 +417,11 @@ func IsUniqueViolation(err error) bool {
 
 func isEventIDUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == uniqueViolationSQLState && strings.Contains(pgErr.ConstraintName, "event_id")
+	if !errors.As(err, &pgErr) || pgErr.Code != uniqueViolationSQLState {
+		return false
 	}
-	return false
+	return pgErr.ConstraintName == eventIDConstraintName ||
+		strings.HasSuffix(pgErr.ConstraintName, eventIDConstraintSuffix)
 }
 
 // ReadEvents implements store.EventReader.

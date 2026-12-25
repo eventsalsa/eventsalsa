@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/store"
+	"eventsalsa.dev/store/migrations"
 	"eventsalsa.dev/store/postgres"
 )
 
@@ -1380,50 +1381,183 @@ func TestAppend_ResultNormalizesNullStringsAndEmptyMetadata(t *testing.T) {
 	db := openSimpleProtocolTestDB(t)
 	ctx := context.Background()
 	es := postgres.NewStore(postgres.DefaultStoreConfig())
-	streamID := "norm-" + uuid.New().String()
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
+	cases := []struct {
+		name      string
+		traceID   store.NullString
+		causation store.NullString
+	}{
+		{
+			name:      "invalid null strings with stale text",
+			traceID:   store.NullString{String: "stale-unvalid", Valid: false},
+			causation: store.NullString{String: "stale-cause", Valid: false},
+		},
+		{
+			name:      "valid null strings with empty text",
+			traceID:   store.NullString{String: "", Valid: true},
+			causation: store.NullString{String: "", Valid: true},
+		},
 	}
-	defer func() {
-		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-			t.Errorf("rollback: %v", rbErr)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			streamID := "norm-" + uuid.New().String()
+
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatalf("begin tx: %v", err)
+			}
+			defer func() {
+				if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+					t.Errorf("rollback: %v", rbErr)
+				}
+			}()
+
+			ev := store.Event{
+				StreamType:   "TestOrder",
+				StreamID:     streamID,
+				EventID:      uuid.New(),
+				EventType:    "Normalized",
+				EventVersion: 1,
+				Payload:      []byte(`{"k":1}`),
+				Metadata:     []byte{},
+				TraceID:      tc.traceID,
+				CausationID:  tc.causation,
+				CreatedAt:    time.Now().UTC(),
+			}
+			res, err := es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
+			if err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+			readBack, err := es.ReadStream(ctx, tx, "TestOrder", streamID, nil, nil)
+			if err != nil {
+				t.Fatalf("ReadStream: %v", err)
+			}
+			if len(res.Events) != 1 || len(readBack.Events) != 1 {
+				t.Fatalf("unexpected event counts append=%d read=%d", len(res.Events), len(readBack.Events))
+			}
+
+			gotA, gotR := res.Events[0], readBack.Events[0]
+			if gotA.TraceID != gotR.TraceID || gotA.TraceID.String != "" || gotA.TraceID.Valid {
+				t.Fatalf("TraceID mismatch append=%+v read=%+v", gotA.TraceID, gotR.TraceID)
+			}
+			if gotA.CausationID != gotR.CausationID || gotA.CausationID.String != "" || gotA.CausationID.Valid {
+				t.Fatalf("CausationID mismatch append=%+v read=%+v", gotA.CausationID, gotR.CausationID)
+			}
+			if len(gotA.Metadata) != 0 || len(gotR.Metadata) != 0 {
+				t.Fatalf("Metadata mismatch append=%v read=%v", gotA.Metadata, gotR.Metadata)
+			}
+		})
+	}
+}
+
+func TestAppend_EventIDLogTableClassifiesUniqueViolations(t *testing.T) {
+	db := getTestDB(t)
+	t.Cleanup(db.Close)
+
+	ctx := context.Background()
+	const (
+		eventsTable = "event_id_log"
+		headsTable  = "event_id_log_heads"
+	)
+
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+		DROP TABLE IF EXISTS %s CASCADE;
+		DROP TABLE IF EXISTS %s CASCADE;
+	`, headsTable, eventsTable)); err != nil {
+		t.Fatalf("drop tables: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec(ctx, fmt.Sprintf(`
+			DROP TABLE IF EXISTS %s CASCADE;
+			DROP TABLE IF EXISTS %s CASCADE;
+		`, headsTable, eventsTable)); err != nil {
+			t.Errorf("cleanup drop tables: %v", err)
 		}
-	}()
+	})
 
-	ev := store.Event{
-		StreamType:   "TestOrder",
-		StreamID:     streamID,
-		EventID:      uuid.New(),
-		EventType:    "Normalized",
-		EventVersion: 1,
-		Payload:      []byte(`{"k":1}`),
-		Metadata:     []byte{},
-		TraceID:      store.NullString{String: "stale-unvalid", Valid: false},
-		CausationID:  store.NullString{String: "stale-cause", Valid: false},
-		CreatedAt:    time.Now().UTC(),
-	}
-	res, err := es.Append(ctx, tx, store.NoStream(), []store.Event{ev})
+	ddl, err := migrations.SQL(&migrations.Config{
+		EventsTable:      eventsTable,
+		StreamHeadsTable: headsTable,
+	})
 	if err != nil {
-		t.Fatalf("Append: %v", err)
+		t.Fatalf("migrations.SQL: %v", err)
 	}
-	readBack, err := es.ReadStream(ctx, tx, "TestOrder", streamID, nil, nil)
-	if err != nil {
-		t.Fatalf("ReadStream: %v", err)
-	}
-	if len(res.Events) != 1 || len(readBack.Events) != 1 {
-		t.Fatalf("unexpected event counts append=%d read=%d", len(res.Events), len(readBack.Events))
+	if _, err := db.Exec(ctx, ddl); err != nil {
+		t.Fatalf("apply DDL: %v", err)
 	}
 
-	gotA, gotR := res.Events[0], readBack.Events[0]
-	if gotA.TraceID != gotR.TraceID || gotA.TraceID.String != "" || gotA.TraceID.Valid {
-		t.Fatalf("TraceID mismatch append=%+v read=%+v", gotA.TraceID, gotR.TraceID)
+	var occConstraint string
+	if err := db.QueryRow(ctx, `
+		SELECT conname FROM pg_constraint
+		WHERE conrelid = $1::regclass AND contype = 'u' AND array_length(conkey, 1) = 3
+	`, eventsTable).Scan(&occConstraint); err != nil {
+		t.Fatalf("query occ constraint: %v", err)
 	}
-	if gotA.CausationID != gotR.CausationID || gotA.CausationID.String != "" || gotA.CausationID.Valid {
-		t.Fatalf("CausationID mismatch append=%+v read=%+v", gotA.CausationID, gotR.CausationID)
+	if occConstraint != "event_id_log_stream_type_stream_id_stream_version_key" {
+		t.Fatalf("occ constraint = %q, want %q", occConstraint, "event_id_log_stream_type_stream_id_stream_version_key")
 	}
-	if len(gotA.Metadata) != 0 || len(gotR.Metadata) != 0 {
-		t.Fatalf("Metadata mismatch append=%v read=%v", gotA.Metadata, gotR.Metadata)
+
+	es := postgres.NewStore(postgres.NewStoreConfig(
+		postgres.WithEventsTable(eventsTable),
+		postgres.WithStreamHeadsTable(headsTable),
+	))
+
+	seedID := uuid.New()
+	tx1, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx1: %v", err)
 	}
+	if _, appendErr := es.Append(ctx, tx1, store.NoStream(), []store.Event{
+		makeSimpleEvent("occ-stream", "Created", seedID),
+	}); appendErr != nil {
+		t.Fatalf("seed event: %v", appendErr)
+	}
+	if commitErr := tx1.Commit(ctx); commitErr != nil {
+		t.Fatalf("commit tx1: %v", commitErr)
+	}
+
+	t.Run("duplicate event_id returns ErrDuplicateEventID", func(t *testing.T) {
+		tx2, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin tx2: %v", err)
+		}
+		defer func() {
+			if rbErr := tx2.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+				t.Errorf("rollback tx2: %v", rbErr)
+			}
+		}()
+
+		_, err = es.Append(ctx, tx2, store.NoStream(), []store.Event{
+			makeSimpleEvent("other-stream", "ReusedID", seedID),
+		})
+		if !errors.Is(err, store.ErrDuplicateEventID) || errors.Is(err, store.ErrOptimisticConcurrency) {
+			t.Fatalf("duplicate event_id err = %v, want ErrDuplicateEventID only", err)
+		}
+	})
+
+	t.Run("occ unique constraint returns ErrOptimisticConcurrency", func(t *testing.T) {
+		// Remove the stream head so Append reaches INSERT INTO event_id_log
+		// and hits event_id_log_stream_type_stream_id_stream_version_key.
+		tx2, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin tx2: %v", err)
+		}
+		defer func() {
+			if rbErr := tx2.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+				t.Errorf("rollback tx2: %v", rbErr)
+			}
+		}()
+
+		if _, err := tx2.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE stream_type = $1 AND stream_id = $2`, headsTable), "TestOrder", "occ-stream"); err != nil {
+			t.Fatalf("delete stream head: %v", err)
+		}
+
+		_, err = es.Append(ctx, tx2, store.NoStream(), []store.Event{
+			makeSimpleEvent("occ-stream", "VersionConflict", uuid.New()),
+		})
+		if !errors.Is(err, store.ErrOptimisticConcurrency) || errors.Is(err, store.ErrDuplicateEventID) {
+			t.Fatalf("occ violation err = %v, want ErrOptimisticConcurrency only", err)
+		}
+	})
 }
