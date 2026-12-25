@@ -94,9 +94,124 @@ func TestEventStoreWrapper_ForwardsEventsVerbatim(t *testing.T) {
 		t.Fatalf("recorded %d raw nodes, want %d", len(rawNodes), len(want))
 	}
 	for i, n := range rawNodes {
-		if n.Kind != choreo.KindEvent || n.TraceID != stateTraceID || n.ParentID != stateStepID {
-			t.Fatalf("rawNodes[%d] = %+v, want KindEvent with TraceID=%q ParentID=%q",
-				i, n, stateTraceID, stateStepID)
+		if n.Kind != choreo.KindEvent || n.FlowKey != "verbatim-flow" {
+			t.Fatalf("rawNodes[%d] = %+v, want KindEvent with FlowKey=%q", i, n, "verbatim-flow")
+		}
+		if want[i].TraceID.Valid && want[i].TraceID.String != "" {
+			if n.TraceID != want[i].TraceID.String {
+				t.Fatalf("rawNodes[%d].TraceID = %q, want %q", i, n.TraceID, want[i].TraceID.String)
+			}
+		} else if n.TraceID == "" || n.TraceID == stateTraceID || n.TraceID == obsTraceID {
+			t.Fatalf("rawNodes[%d].TraceID = %q, want freshly minted trace ID distinct from ambient %q and obs %q",
+				i, n.TraceID, stateTraceID, obsTraceID)
+		}
+		wantParent := ""
+		if want[i].CausationID.Valid {
+			wantParent = want[i].CausationID.String
+		}
+		if n.ParentID != wantParent {
+			t.Fatalf("rawNodes[%d].ParentID = %q, want %q", i, n.ParentID, wantParent)
+		}
+	}
+}
+
+func TestEventStoreWrapper_StrictPersistedTraceAndParent(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	wrappedStore := trace.WrapEventStore(rec, "ordering", &fakeEventStore{})
+
+	cmdID := uuid.New().String()
+	cmdStepID := "step-cmd-1"
+	rec.BindCorrelation("cmd:"+cmdID, cmdStepID)
+
+	ambientCtx := choreo.WithTraceState(context.Background(), choreo.TraceState{
+		TraceID:       "ambient-trace",
+		CurrentStepID: "ambient-step",
+		FlowKey:       "flow-strict",
+	})
+	ambientCtx = cqrs.WithObservability(ambientCtx, cqrs.Observability{
+		TraceID:     "obs-trace",
+		CommandID:   cmdID,
+		CausationID: "obs-cause",
+	})
+
+	evMissing := uuid.New()
+	evBlank := uuid.New()
+	evMapped := uuid.New()
+	evRaw := uuid.New()
+
+	if _, err := wrappedStore.Append(ambientCtx, nil, store.NoStream(), []store.Event{
+		{
+			EventID:      evMissing,
+			StreamType:   "Order",
+			StreamID:     "ord-1",
+			EventType:    "MissingFields",
+			EventVersion: 1,
+		},
+		{
+			EventID:      evBlank,
+			StreamType:   "Order",
+			StreamID:     "ord-2",
+			EventType:    "BlankFields",
+			EventVersion: 1,
+			TraceID:      store.NullString{String: "   ", Valid: true},
+			CausationID:  store.NullString{String: "   ", Valid: true},
+		},
+		{
+			EventID:      evMapped,
+			StreamType:   "Order",
+			StreamID:     "ord-3",
+			EventType:    "MappedCausation",
+			EventVersion: 1,
+			TraceID:      store.NullString{String: "  persisted-trace  ", Valid: true},
+			CausationID:  store.NullString{String: "  " + cmdID + "  ", Valid: true},
+		},
+		{
+			EventID:      evRaw,
+			StreamType:   "Order",
+			StreamID:     "ord-4",
+			EventType:    "RawCausation",
+			EventVersion: 1,
+			TraceID:      store.NullString{String: "persisted-trace-2", Valid: true},
+			CausationID:  store.NullString{String: "unmapped-cause", Valid: true},
+		},
+	}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	rawNodes := rec.RawNodes()
+	if len(rawNodes) != 4 {
+		t.Fatalf("recorded %d nodes, want 4", len(rawNodes))
+	}
+
+	cases := []struct {
+		id         string
+		wantTrace  string
+		wantParent string
+	}{
+		{id: evMissing.String(), wantTrace: "", wantParent: ""},
+		{id: evBlank.String(), wantTrace: "", wantParent: ""},
+		{id: evMapped.String(), wantTrace: "persisted-trace", wantParent: cmdStepID},
+		{id: evRaw.String(), wantTrace: "persisted-trace-2", wantParent: "unmapped-cause"},
+	}
+	for i, tc := range cases {
+		n := rawNodes[i]
+		if n.ID != tc.id || n.ParentID != tc.wantParent || n.FlowKey != "flow-strict" {
+			t.Fatalf("node[%d] = %+v, want id=%q parent=%q flow=flow-strict",
+				i, n, tc.id, tc.wantParent)
+		}
+		if tc.wantTrace != "" {
+			if n.TraceID != tc.wantTrace {
+				t.Fatalf("node[%d].TraceID = %q, want %q", i, n.TraceID, tc.wantTrace)
+			}
+		} else if n.TraceID == "" || n.TraceID == "ambient-trace" || n.TraceID == "obs-trace" {
+			t.Fatalf("node[%d].TraceID = %q, want freshly minted trace ID distinct from ambient/obs", i, n.TraceID)
+		}
+		st, ok := rec.LookupTraceState("evt:" + tc.id)
+		if !ok || st.TraceID != tc.wantTrace || st.CurrentStepID != tc.id || st.FlowKey != "flow-strict" {
+			t.Fatalf("evtKey[%d] = (%+v, %v), want trace=%q step=%q flow=flow-strict",
+				i, st, ok, tc.wantTrace, tc.id)
 		}
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/choreo"
-	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/store"
 )
 
@@ -87,15 +86,14 @@ func (w *EventStoreWrapper) Append(
 	}
 
 	state, _ := choreo.TraceStateFromContext(ctx)
-	obs, _ := cqrs.ObservabilityFromContext(ctx)
 
 	buf := traceBufferFromTx(tx)
 	bcHandle := w.rec.BoundedContext(w.bc)
 	for i := range res.Events {
 		pe := &res.Events[i]
 		evID := pe.EventID.String()
-		parentID := w.resolveEventParent(state, obs, pe)
-		traceID := resolveEventTraceID(state, obs, pe)
+		parentID := w.resolveEventParent(pe)
+		traceID := resolveEventTraceID(pe)
 
 		evState := choreo.TraceState{
 			TraceID:       traceID,
@@ -146,39 +144,25 @@ func (w *EventStoreWrapper) ReadStream(
 	return w.reader.ReadStream(ctx, tx, streamType, streamID, fromVersion, toVersion)
 }
 
-func (w *EventStoreWrapper) resolveEventParent(
-	state choreo.TraceState,
-	obs cqrs.Observability,
-	pe *store.PersistedEvent,
-) string {
-	causationID := ""
-	if pe.CausationID.Valid {
-		causationID = pe.CausationID.String
+func (w *EventStoreWrapper) resolveEventParent(pe *store.PersistedEvent) string {
+	if !pe.CausationID.Valid {
+		return ""
 	}
-	if state.CurrentStepID != "" {
-		return state.CurrentStepID
+	causationID := strings.TrimSpace(pe.CausationID.String)
+	if causationID == "" {
+		return ""
 	}
-	if obs.CommandID != "" {
-		if stepID, ok := w.rec.LookupCorrelation(cmdKey(obs.CommandID)); ok {
-			return stepID
-		}
-	}
-	if causationID != "" {
-		if stepID, ok := w.rec.LookupCorrelation(cmdKey(causationID)); ok {
-			return stepID
-		}
+	if stepID, ok := w.rec.LookupCorrelation(cmdKey(causationID)); ok {
+		return stepID
 	}
 	return causationID
 }
 
-func resolveEventTraceID(state choreo.TraceState, obs cqrs.Observability, pe *store.PersistedEvent) string {
-	if state.TraceID != "" {
-		return state.TraceID
+func resolveEventTraceID(pe *store.PersistedEvent) string {
+	if !pe.TraceID.Valid {
+		return ""
 	}
-	if pe.TraceID.Valid && strings.TrimSpace(pe.TraceID.String) != "" {
-		return pe.TraceID.String
-	}
-	return obs.TraceID
+	return strings.TrimSpace(pe.TraceID.String)
 }
 
 type eventEmissionConfig struct {
