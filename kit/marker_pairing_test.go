@@ -104,11 +104,19 @@ func TestReadAddonsMarker_ScopedToActiveManagedBlock(t *testing.T) {
 			t.Fatalf("write AGENTS.md: %v", err)
 		}
 
-		if got := readAddonsMarker(agentsPath); len(got) != 0 {
+		got, err := readAddonsMarker(agentsPath)
+		if err != nil {
+			t.Fatalf("readAddonsMarker: %v", err)
+		}
+		if len(got) != 0 {
 			t.Fatalf("readAddonsMarker = %v, want empty", got)
 		}
-		if got := DetectInstalledAddons(dir); len(got) != 0 {
-			t.Fatalf("DetectInstalledAddons = %v, want empty", got)
+		detected, err := DetectInstalledAddons(dir)
+		if err != nil {
+			t.Fatalf("DetectInstalledAddons: %v", err)
+		}
+		if len(detected) != 0 {
+			t.Fatalf("DetectInstalledAddons = %v, want empty", detected)
 		}
 	})
 
@@ -122,12 +130,16 @@ func TestReadAddonsMarker_ScopedToActiveManagedBlock(t *testing.T) {
 			t.Fatalf("write AGENTS.md: %v", err)
 		}
 
-		if got := readAddonsMarker(agentsPath); len(got) != 0 {
+		got, err := readAddonsMarker(agentsPath)
+		if err != nil {
+			t.Fatalf("readAddonsMarker: %v", err)
+		}
+		if len(got) != 0 {
 			t.Fatalf("readAddonsMarker = %v, want empty", got)
 		}
 	})
 
-	t.Run("ignores marker when managed block is malformed", func(t *testing.T) {
+	t.Run("errors when managed block is malformed", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -137,26 +149,82 @@ func TestReadAddonsMarker_ScopedToActiveManagedBlock(t *testing.T) {
 			t.Fatalf("write AGENTS.md: %v", err)
 		}
 
-		if got := readAddonsMarker(agentsPath); len(got) != 0 {
-			t.Fatalf("readAddonsMarker = %v, want empty", got)
+		if _, err := readAddonsMarker(agentsPath); err == nil {
+			t.Fatal("expected error for malformed managed block")
+		}
+		if _, err := DetectInstalledAddons(dir); err == nil {
+			t.Fatal("expected DetectInstalledAddons error for malformed managed block")
 		}
 	})
 
-	t.Run("ignores multiline unclosed addons prefix inside managed block", func(t *testing.T) {
+	t.Run("errors on multiline unclosed duplicate empty and unknown addons markers", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name    string
+			block   string
+			wantErr string
+		}{
+			{
+				name:    "multiline",
+				block:   "<!-- eventsalsa-kit-addons: fx\nother comment -->",
+				wantErr: "multiline add-ons marker",
+			},
+			{
+				name:    "unclosed",
+				block:   "<!-- eventsalsa-kit-addons: fx",
+				wantErr: "unclosed add-ons marker",
+			},
+			{
+				name:    "duplicate",
+				block:   "<!-- eventsalsa-kit-addons: fx -->\n<!-- eventsalsa-kit-addons: proto-buf -->",
+				wantErr: "duplicate add-ons marker",
+			},
+			{
+				name:    "empty token",
+				block:   "<!-- eventsalsa-kit-addons: fx,,proto-buf -->",
+				wantErr: "empty add-on name",
+			},
+			{
+				name:    "unknown addon",
+				block:   "<!-- eventsalsa-kit-addons: fx,typo-addon -->",
+				wantErr: `unknown add-on "typo-addon"`,
+			},
+			{
+				name:    "whitespace only",
+				block:   "<!-- eventsalsa-kit-addons:   -->",
+				wantErr: "empty add-on name",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				agentsPath := filepath.Join(dir, "AGENTS.md")
+				content := beginMarker + "\n" + tc.block + "\n" + endMarker + "\n"
+				if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
+					t.Fatalf("write AGENTS.md: %v", err)
+				}
+				_, err := readAddonsMarker(agentsPath)
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("readAddonsMarker err = %v, want substring %q", err, tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("errors on real IO error reading rule file", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		agentsPath := filepath.Join(dir, "AGENTS.md")
-		content := beginMarker + "\n" +
-			"<!-- eventsalsa-kit-addons: fx\n" +
-			"other comment -->\n" +
-			endMarker + "\n"
-		if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
-			t.Fatalf("write AGENTS.md: %v", err)
+		agentsDir := filepath.Join(dir, "AGENTS.md")
+		if err := os.Mkdir(agentsDir, 0o750); err != nil {
+			t.Fatalf("mkdir AGENTS.md: %v", err)
 		}
-
-		if got := readAddonsMarker(agentsPath); len(got) != 0 {
-			t.Fatalf("readAddonsMarker = %v, want empty", got)
+		if _, err := readAddonsMarker(agentsDir); err == nil {
+			t.Fatal("expected IO error reading directory as rule file")
 		}
 	})
 
@@ -184,7 +252,10 @@ func TestReadAddonsMarker_ScopedToActiveManagedBlock(t *testing.T) {
 			t.Fatalf("remove fx: %v", err)
 		}
 
-		detected := DetectInstalledAddons(dir)
+		detected, err := DetectInstalledAddons(dir)
+		if err != nil {
+			t.Fatalf("DetectInstalledAddons after removing fx: %v", err)
+		}
 		if len(detected) != 1 || detected[0] != AddonProtoBuf {
 			t.Fatalf("DetectInstalledAddons after removing fx = %v, want [proto-buf]", detected)
 		}

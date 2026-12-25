@@ -117,7 +117,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		t.Fatalf("eventsalsa init -addons watermill must use default error without custom hint, got: %v", wmErr)
 	}
 
-	// Legacy repo with proto-buf,watermill marker syncs cleanly, preserves proto-buf, keeps baseline watermill, drops watermill from marker.
+	// Legacy repo with proto-buf,watermill marker fails loudly on unknown add-on during sync.
 	legacySyncDir := t.TempDir()
 	var legacySeedOut bytes.Buffer
 	if err := run([]string{"init", "-dir", legacySyncDir, "-addons", "proto-buf"}, &legacySeedOut); err != nil {
@@ -138,18 +138,12 @@ func TestCLI_InitSyncList(t *testing.T) {
 		t.Fatalf("write legacy AGENTS.md: %v", wErr)
 	}
 	var legacySyncOut bytes.Buffer
-	if err := run([]string{"sync", "-dir", legacySyncDir}, &legacySyncOut); err != nil {
-		t.Fatalf("eventsalsa sync on legacy proto-buf,watermill marker: %v", err)
-	}
-	updatedLegacy, rErr := os.ReadFile(legacyAgentsPath)
-	if rErr != nil {
-		t.Fatalf("read updated legacy AGENTS.md: %v", rErr)
-	}
-	if !strings.Contains(string(updatedLegacy), "<!-- eventsalsa-kit-addons: proto-buf -->") {
-		t.Fatalf("expected legacy marker rewritten to proto-buf only:\n%s", string(updatedLegacy))
+	legacyErr := run([]string{"sync", "-dir", legacySyncDir}, &legacySyncOut)
+	if legacyErr == nil || !strings.Contains(legacyErr.Error(), `unknown add-on "watermill"`) {
+		t.Fatalf("eventsalsa sync on legacy proto-buf,watermill marker err = %v, want unknown add-on \"watermill\"", legacyErr)
 	}
 	if _, sErr := os.Stat(filepath.Join(legacySyncDir, ".agents", "skills", "eventsalsa-watermill", "SKILL.md")); sErr != nil {
-		t.Fatalf("expected eventsalsa-watermill kept installed after legacy sync: %v", sErr)
+		t.Fatalf("expected eventsalsa-watermill kept installed after failed sync: %v", sErr)
 	}
 
 	var addonSyncOut bytes.Buffer

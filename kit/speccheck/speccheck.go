@@ -304,6 +304,16 @@ func validateMarkdownFiles(rootFS *os.Root, mdFiles []specFile, level Level) (ma
 			}
 		}
 		for _, lnk := range scan.links {
+			if lnk.invalidReason != "" {
+				violations = append(violations, Violation{
+					Code:    CodeBrokenOrOrphan,
+					Rule:    "broken-or-orphan-markdown",
+					File:    f.disp,
+					Line:    lnk.line,
+					Message: lnk.invalidReason,
+				})
+				continue
+			}
 			if _, diag := resolveRelativeLink(rootFS, f.rel, lnk.target); diag != "" {
 				violations = append(violations, Violation{
 					Code:    CodeBrokenOrOrphan,
@@ -447,6 +457,9 @@ func collectDomainMarkdownLinks(rootFS *os.Root, mdDocs map[string]mdDoc) map[st
 		}
 		linked := make(map[string]bool)
 		for _, lnk := range doc.scan.links {
+			if lnk.invalidReason != "" {
+				continue
+			}
 			targetRel, diag := resolveRelativeLink(rootFS, doc.file.rel, lnk.target)
 			if diag != "" {
 				continue

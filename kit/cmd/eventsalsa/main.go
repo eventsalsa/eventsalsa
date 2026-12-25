@@ -203,7 +203,11 @@ func resolveRequestedPacksAndAddons(
 	trimmedPacks := strings.TrimSpace(packsFlag)
 	trimmedAddons := strings.TrimSpace(addonsFlag)
 	if syncMode && trimmedPacks == "" && trimmedAddons == "" {
-		return nil, kit.DetectInstalledAddons(dir), nil
+		addons, err := kit.DetectInstalledAddons(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, addons, nil
 	}
 	packs, err := kit.ParsePacks(packsFlag)
 	if err != nil {

@@ -24,8 +24,9 @@ type mdScanResult struct {
 }
 
 type mdLink struct {
-	target string
-	line   int
+	target        string
+	invalidReason string
+	line          int
 }
 
 func scanMarkdown(src []byte) mdScanResult {
@@ -81,8 +82,8 @@ func scanMarkdownLine(rawLine string, lineNum int, pendingRefDef *bool, res *mdS
 			res.openDecisionLines = append(res.openDecisionLines, lineNum)
 		}
 		if m := refLinkRe.FindStringSubmatch(trimmed); len(m) == 3 {
-			if target, ok := normalizeLocalLinkTarget(m[2]); ok {
-				res.links = append(res.links, mdLink{target: target, line: lineNum})
+			if target, invalidReason, ok := normalizeLocalLinkTarget(m[2]); ok {
+				res.links = append(res.links, mdLink{target: target, invalidReason: invalidReason, line: lineNum})
 			}
 			return
 		}
@@ -94,8 +95,8 @@ func scanMarkdownLine(rawLine string, lineNum int, pendingRefDef *bool, res *mdS
 
 	stripped := stripInlineCodeSpans(rawLine)
 	for _, rawTarget := range extractInlineLinks(stripped) {
-		if target, ok := normalizeLocalLinkTarget(rawTarget); ok {
-			res.links = append(res.links, mdLink{target: target, line: lineNum})
+		if target, invalidReason, ok := normalizeLocalLinkTarget(rawTarget); ok {
+			res.links = append(res.links, mdLink{target: target, invalidReason: invalidReason, line: lineNum})
 		}
 	}
 }
@@ -111,8 +112,8 @@ func consumePendingRefDef(rawLine string, lineNum int, res *mdScanResult) bool {
 			return false
 		}
 	}
-	if target, ok := normalizeLocalLinkTarget(dest); ok {
-		res.links = append(res.links, mdLink{target: target, line: lineNum})
+	if target, invalidReason, ok := normalizeLocalLinkTarget(dest); ok {
+		res.links = append(res.links, mdLink{target: target, invalidReason: invalidReason, line: lineNum})
 	}
 	return true
 }
@@ -230,15 +231,15 @@ func findClosingTicks(s string, start, tickLen int) int {
 	return -1
 }
 
-func normalizeLocalLinkTarget(raw string) (string, bool) {
+func normalizeLocalLinkTarget(raw string) (target, invalidReason string, ok bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-		return "", false
+		return "", "", false
 	}
 	if strings.HasPrefix(trimmed, "<") {
 		end := strings.IndexByte(trimmed, '>')
 		if end <= 1 {
-			return "", false
+			return "", "", false
 		}
 		trimmed = strings.TrimSpace(trimmed[1:end])
 	} else if ws := strings.IndexAny(trimmed, " \t"); ws >= 0 {
@@ -250,15 +251,16 @@ func normalizeLocalLinkTarget(raw string) (string, bool) {
 	}
 	trimmed = strings.TrimSpace(trimmed)
 	if trimmed == "" {
-		return "", false
+		return "", "", false
 	}
 	if strings.HasPrefix(trimmed, "//") || hasURIScheme(trimmed) {
-		return "", false
+		return "", "", false
 	}
-	if unescaped, err := url.PathUnescape(trimmed); err == nil {
-		trimmed = unescaped
+	unescaped, err := url.PathUnescape(trimmed)
+	if err != nil {
+		return trimmed, fmt.Sprintf("invalid percent-encoding in local link %q: %v", trimmed, err), true
 	}
-	return trimmed, true
+	return unescaped, "", true
 }
 
 func hasURIScheme(s string) bool {

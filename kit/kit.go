@@ -323,7 +323,7 @@ func isManagedClaudeSkillEntry(entryPath, name string) bool {
 }
 
 // DetectInstalledAddons inspects projectDir for previously enabled optional add-on packs.
-func DetectInstalledAddons(projectDir string) []Addon {
+func DetectInstalledAddons(projectDir string) ([]Addon, error) {
 	root := cleanProjectDir(projectDir)
 	ruleFiles := []string{
 		filepath.Join(root, "AGENTS.md"),
@@ -334,18 +334,24 @@ func DetectInstalledAddons(projectDir string) []Addon {
 	}
 	var detected []Addon
 	for _, rf := range ruleFiles {
-		detected = append(detected, readAddonsMarker(rf)...)
+		addons, err := readAddonsMarker(rf)
+		if err != nil {
+			return nil, err
+		}
+		detected = append(detected, addons...)
 	}
 
-	if addons, err := Addons(); err == nil {
-		for i := range addons {
-			if hasAddonSkillDir(root, &addons[i]) {
-				detected = append(detected, addons[i].ID)
-			}
+	addons, err := Addons()
+	if err != nil {
+		return nil, err
+	}
+	for i := range addons {
+		if hasAddonSkillDir(root, &addons[i]) {
+			detected = append(detected, addons[i].ID)
 		}
 	}
 
-	return MergeAddons(detected)
+	return MergeAddons(detected), nil
 }
 
 func hasAddonSkillDir(root string, addon *AddonPack) bool {
@@ -361,37 +367,56 @@ func hasAddonSkillDir(root string, addon *AddonPack) bool {
 	return false
 }
 
-func readAddonsMarker(path string) []Addon {
+func readAddonsMarker(path string) ([]Addon, error) {
 	clean := filepath.Clean(path)
 	// #nosec G304 -- target path derived from caller ProjectDir
 	//nolint:gosec // G304: target path derived from caller ProjectDir
 	data, err := os.ReadFile(clean)
 	if err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("kit: read %s: %w", clean, err)
 	}
 	content := string(data)
 	startIdx, endIdx, found, err := findManagedBlock(content)
-	if err != nil || !found {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("kit: parse managed block in %s: %w", clean, err)
+	}
+	if !found {
+		return nil, nil
 	}
 	block := content[startIdx+len(beginMarker) : endIdx]
 	start := strings.Index(block, addonsBeginPrefix)
 	if start < 0 {
-		return nil
+		return nil, nil
 	}
 	rest := block[start+len(addonsBeginPrefix):]
 	end := strings.Index(rest, addonsEndSuffix)
-	if end < 0 || strings.Contains(rest[:end], "\n") {
-		return nil
+	if end < 0 {
+		return nil, fmt.Errorf("kit: unclosed add-ons marker in %s", clean)
 	}
-	var out []Addon
-	for _, raw := range strings.Split(rest[:end], ",") {
-		a := Addon(strings.ToLower(strings.TrimSpace(raw)))
-		if isValidAddon(a) {
-			out = append(out, a)
+	rawList := rest[:end]
+	if strings.Contains(rawList, "\n") {
+		return nil, fmt.Errorf("kit: multiline add-ons marker in %s", clean)
+	}
+	if strings.Contains(rest[end+len(addonsEndSuffix):], addonsBeginPrefix) {
+		return nil, fmt.Errorf("kit: duplicate add-ons marker in %s", clean)
+	}
+	parts := strings.Split(rawList, ",")
+	out := make([]Addon, 0, len(parts))
+	for _, raw := range parts {
+		token := strings.ToLower(strings.TrimSpace(raw))
+		if token == "" {
+			return nil, fmt.Errorf("kit: empty add-on name in marker %q in %s", rawList, clean)
 		}
+		a := Addon(token)
+		if !isValidAddon(a) {
+			return nil, fmt.Errorf("kit: unknown add-on %q in %s (want %s)", strings.TrimSpace(raw), clean, validAddonNames())
+		}
+		out = append(out, a)
 	}
-	return MergeAddons(out)
+	return MergeAddons(out), nil
 }
 
 // RulesContent returns the embedded authoritative Eventsalsa rules markdown document.
