@@ -407,7 +407,7 @@ func (b *BoundedContext) buildStepRawNode(parent TraceState, hasParent bool, ste
 	}
 
 	outcome := step.Outcome
-	if outcome == "" && step.Error != "" {
+	if outcome == "" && strings.TrimSpace(step.Error) != "" {
 		outcome = OutcomeRejected
 	}
 

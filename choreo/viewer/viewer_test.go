@@ -16,8 +16,8 @@ import (
 func buildTestSnapshot(t *testing.T) *choreo.Snapshot {
 	t.Helper()
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "cmd-1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
-		{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced"},
+		{ID: "cmd-1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
@@ -71,15 +71,18 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		{
 			ID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
 			Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand,
-			Name: "PlaceOrder",
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
 			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "cmd-2", TraceID: "t2", FlowKey: "cancel",
 			BC: "ordering", Kind: choreo.KindCommand, Name: "CancelOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 	})
 	if err != nil {
@@ -118,25 +121,30 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		{
 			ID: "cmd-1", TraceID: "t1", FlowKey: "run-customer",
 			Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand,
-			Name: "PlaceOrder",
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "run-customer",
 			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "cmd-2", TraceID: "t2", FlowKey: "run-support",
 			Actor: "SupportAgent", BC: "ordering", Kind: choreo.KindCommand,
-			Name: "PlaceOrder",
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "evt-2", ParentID: "cmd-2", TraceID: "t2", FlowKey: "run-support",
 			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "cmd-3", TraceID: "t3", FlowKey: "audit-multi",
 			Actors: []string{"Admin", "Partner"}, BC: "audit", Kind: choreo.KindCommand,
-			Name: "ExportAudit",
+			Name:    "ExportAudit",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 	})
 	if err != nil {
@@ -164,16 +172,19 @@ func TestRenderActors_SnapshotAndDiff(t *testing.T) {
 		{
 			ID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
 			Actors: []string{"Admin", "Customer"}, BC: "ordering", Kind: choreo.KindCommand,
-			Name: "PlaceOrder",
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "place-customer",
 			BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "cmd-2", TraceID: "t2", FlowKey: "cancel",
 			Actor: "SupportAgent", BC: "ordering", Kind: choreo.KindCommand,
-			Name: "CancelOrder",
+			Name:    "CancelOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 	})
 	if err != nil {
@@ -293,24 +304,29 @@ func TestRenderProjectorsAndPolicies_SnapshotAndInspectorBadges(t *testing.T) {
 		{
 			ID: "cmd-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
 			Kind: choreo.KindCommand, Name: "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
 			Kind: choreo.KindEvent, Name: "OrderPlaced",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "proj-inline", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
 			Kind: choreo.KindProjection, Name: "OrderSummary", ReadModel: "ordering.order_summaries",
 			Operation: "upsert", Delivery: choreo.DeliveryInline,
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "proj-async", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
 			Kind: choreo.KindProjection, Name: "OrderAnalytics", ReadModel: "ordering.order_analytics",
 			Operation: "upsert", Delivery: choreo.DeliveryAsync,
+			Outcome: choreo.OutcomeSucceeded,
 		},
 		{
 			ID: "pol-email", ParentID: "evt-1", TraceID: "t1", FlowKey: "order", BC: "ordering",
 			Kind: choreo.KindPolicy, Name: "EmailNotificationPolicy",
+			Outcome: choreo.OutcomeSucceeded,
 		},
 	})
 	if err != nil {
@@ -357,13 +373,13 @@ func TestRenderExternalSystems_PinkStickiesAndFlowPills(t *testing.T) {
 	t.Parallel()
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "ext-in", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "Stripe"},
-		{ID: "acl-in", ParentID: "ext-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe"},
-		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t1", FlowKey: "webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook"},
-		{ID: "evt-in", ParentID: "cmd-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured"},
-		{ID: "pol-in", ParentID: "evt-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindPolicy, Name: "NotifyPolicy"},
-		{ID: "acl-out", ParentID: "pol-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid Email ACL", External: "SendGrid"},
-		{ID: "ext-out", ParentID: "acl-out", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "SendGrid"},
+		{ID: "ext-in", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "acl-in", ParentID: "ext-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t1", FlowKey: "webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "evt-in", ParentID: "cmd-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+		{ID: "pol-in", ParentID: "evt-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindPolicy, Name: "NotifyPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "acl-out", ParentID: "pol-in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "SendGrid Email ACL", External: "SendGrid", Outcome: choreo.OutcomeSucceeded},
+		{ID: "ext-out", ParentID: "acl-out", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "SendGrid", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
@@ -435,7 +451,7 @@ func TestRenderAppShell_BundledAndCDN(t *testing.T) {
 	}
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "cmd1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder"},
+		{ID: "cmd1", TraceID: "t1", FlowKey: "f1", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)

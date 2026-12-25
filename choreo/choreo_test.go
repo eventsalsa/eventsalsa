@@ -185,6 +185,7 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 			BC:       "payments",
 			Kind:     choreo.KindEvent,
 			Name:     "PaymentDeclined",
+			Outcome:  choreo.OutcomeSucceeded,
 		},
 		{
 			ID:       "pol-1",
@@ -194,6 +195,7 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 			BC:       "ordering",
 			Kind:     choreo.KindPolicy,
 			Name:     "PaymentPolicy",
+			Outcome:  choreo.OutcomeSucceeded,
 		},
 		{
 			ID:       "cmd-2",
@@ -244,9 +246,9 @@ func TestCanonicalize_RetryPruningVsValidMultiStepsAndCycles(t *testing.T) {
 	raw := []choreo.RawNode{
 		{ID: "r-fail-childless", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
 		{ID: "r-fail-with-child", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeRejected, Error: "occ"},
-		{ID: "r-fail-child", ParentID: "r-fail-with-child", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "Aborted"},
+		{ID: "r-fail-child", ParentID: "r-fail-with-child", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "Aborted", Outcome: choreo.OutcomeSucceeded},
 		{ID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeSucceeded},
-		{ID: "r-ok-child", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderConfirmed"},
+		{ID: "r-ok-child", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded},
 		{ID: "item-1", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "AddItem", Outcome: choreo.OutcomeSucceeded},
 		{ID: "item-2", ParentID: "r-ok", TraceID: "t1", FlowKey: "retry", BC: "ordering", Kind: choreo.KindCommand, Name: "AddItem", Outcome: choreo.OutcomeSucceeded},
 	}
@@ -280,8 +282,8 @@ func TestCanonicalize_RetryPruningVsValidMultiStepsAndCycles(t *testing.T) {
 	}
 
 	cycleNodes := []choreo.RawNode{
-		{ID: "a", ParentID: "b", TraceID: "c1", BC: "x", Kind: choreo.KindPolicy, Name: "P1"},
-		{ID: "b", ParentID: "a", TraceID: "c1", BC: "x", Kind: choreo.KindCommand, Name: "C1"},
+		{ID: "a", ParentID: "b", TraceID: "c1", BC: "x", Kind: choreo.KindPolicy, Name: "P1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b", ParentID: "a", TraceID: "c1", BC: "x", Kind: choreo.KindCommand, Name: "C1", Outcome: choreo.OutcomeSucceeded},
 	}
 	if _, cycleErr := choreo.Canonicalize(cycleNodes); cycleErr == nil {
 		t.Fatal("expected cycle detection error")
@@ -361,6 +363,7 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 				BC:      "ordering",
 				Kind:    choreo.KindCommand,
 				Name:    "CancelOrder",
+				Outcome: choreo.OutcomeSucceeded,
 			},
 			{
 				ID:       "evt-1",
@@ -370,6 +373,7 @@ func TestCanonicalize_ActorDoesNotChurnDownstreamIDs(t *testing.T) {
 				BC:       "ordering",
 				Kind:     choreo.KindEvent,
 				Name:     "OrderCanceled",
+				Outcome:  choreo.OutcomeSucceeded,
 			},
 		})
 		if err != nil {
@@ -452,17 +456,17 @@ func TestCanonicalize_ExternalSystemsOutboundAndWebhookRoots(t *testing.T) {
 
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
 		// Outbound flow: AuthorizePayment -> PaymentAuthorized -> ChargePolicy -> OutboundACL -> Stripe
-		{ID: "c1", TraceID: "t-out", FlowKey: "card-auth", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "AuthorizePayment"},
-		{ID: "e1", ParentID: "c1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentAuthorized"},
-		{ID: "p1", ParentID: "e1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy"},
-		{ID: "acl-out", ParentID: "p1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe"},
-		{ID: "ext-out", ParentID: "acl-out", TraceID: "t-out", FlowKey: "card-auth", BC: "", Kind: choreo.KindExternal, Name: "Stripe"},
+		{ID: "c1", TraceID: "t-out", FlowKey: "card-auth", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "AuthorizePayment", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentAuthorized", Outcome: choreo.OutcomeSucceeded},
+		{ID: "p1", ParentID: "e1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindPolicy, Name: "ChargePolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "acl-out", ParentID: "p1", TraceID: "t-out", FlowKey: "card-auth", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Stripe Charge ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "ext-out", ParentID: "acl-out", TraceID: "t-out", FlowKey: "card-auth", BC: "", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
 
 		// Inbound webhook flow: Stripe -> InboundACL -> HandleStripeWebhook (anchor) -> PaymentCaptured
-		{ID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe"},
-		{ID: "acl-in", ParentID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe"},
-		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t-in", FlowKey: "stripe-webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook"},
-		{ID: "ev-in", ParentID: "cmd-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured"},
+		{ID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "acl-in", ParentID: "ext-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+		{ID: "cmd-in", ParentID: "acl-in", TraceID: "t-in", FlowKey: "stripe-webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleStripeWebhook", Outcome: choreo.OutcomeSucceeded},
+		{ID: "ev-in", ParentID: "cmd-in", TraceID: "t-in", FlowKey: "stripe-webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)

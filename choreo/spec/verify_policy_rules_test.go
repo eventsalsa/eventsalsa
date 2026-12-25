@@ -194,10 +194,10 @@ scenario "flow-b" {
 	t.Run("cross_rule_event_to_other_command_fails", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy"},
-			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdB"},
+			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdB", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -214,11 +214,11 @@ scenario "flow-b" {
 	t.Run("cross_rule_event_to_other_external_acl_fails", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy"},
-			{ID: "acl", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "ExtB ACL", External: "ExtB"},
-			{ID: "ext", ParentID: "acl", TraceID: "t1", FlowKey: "flow-a", BC: "", Kind: choreo.KindExternal, Name: "ExtB"},
+			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "acl", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "ExtB ACL", External: "ExtB", Outcome: choreo.OutcomeSucceeded},
+			{ID: "ext", ParentID: "acl", TraceID: "t1", FlowKey: "flow-a", BC: "", Kind: choreo.KindExternal, Name: "ExtB", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -235,13 +235,13 @@ scenario "flow-b" {
 	t.Run("cross_rule_contract_to_event_command_fails", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "out", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: "ordering.integration.order_placed.v1"},
-			{ID: "ie", ParentID: "out", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced v1", Contract: "ordering.integration.order_placed.v1"},
-			{ID: "in", ParentID: "ie", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "OrderPlaced Inbound ACL", Contract: "ordering.integration.order_placed.v1"},
-			{ID: "p1", ParentID: "in", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy"},
-			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdA"},
+			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "out", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "ie", ParentID: "out", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced v1", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "in", ParentID: "ie", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "OrderPlaced Inbound ACL", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "in", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdA", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -258,10 +258,10 @@ scenario "flow-b" {
 	t.Run("cross_rule_event_to_contract_command_fails", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy"},
-			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdC"},
+			{ID: "c1", TraceID: "t1", FlowKey: "flow-a", Actor: "Operator", BC: "ordering", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "p1", ParentID: "e1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindPolicy, Name: "MultiRulePolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "p1", TraceID: "t1", FlowKey: "flow-a", BC: "ordering", Kind: choreo.KindCommand, Name: "CmdC", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -359,26 +359,26 @@ scenario "b" {
 	t.Run("same_event_when_guards_allowed_without_metadata", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "t-c1", TraceID: "t1", FlowKey: "top", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartTop"},
-			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop"},
-			{ID: "t-p1", ParentID: "t-e1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "t-c2", ParentID: "t-p1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindCommand, Name: "CmdTop"},
-			{ID: "t-e2", ParentID: "t-c2", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "Done"},
+			{ID: "t-c1", TraceID: "t1", FlowKey: "top", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-p1", ParentID: "t-e1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-c2", ParentID: "t-p1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindCommand, Name: "CmdTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-e2", ParentID: "t-c2", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
 
-			{ID: "a-c1", TraceID: "t2", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "a-e1", ParentID: "a-c1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "a-p1", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "a-c2", ParentID: "a-p1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA1"},
-			{ID: "a-e2", ParentID: "a-c2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done"},
-			{ID: "a-p2", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "a-c3", ParentID: "a-p2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA2"},
-			{ID: "a-e3", ParentID: "a-c3", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done"},
+			{ID: "a-c1", TraceID: "t2", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e1", ParentID: "a-c1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-p1", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-c2", ParentID: "a-p1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA1", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e2", ParentID: "a-c2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-p2", ParentID: "a-e1", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-c3", ParentID: "a-p2", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA2", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e3", ParentID: "a-c3", TraceID: "t2", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
 
-			{ID: "b-c1", TraceID: "t3", FlowKey: "b", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartB"},
-			{ID: "b-e1", ParentID: "b-c1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB"},
-			{ID: "b-p1", ParentID: "b-e1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "b-c2", ParentID: "b-p1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindCommand, Name: "CmdB"},
-			{ID: "b-e2", ParentID: "b-c2", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "Done"},
+			{ID: "b-c1", TraceID: "t3", FlowKey: "b", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartB", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-e1", ParentID: "b-c1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-p1", ParentID: "b-e1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-c2", ParentID: "b-p1", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindCommand, Name: "CmdB", Outcome: choreo.OutcomeSucceeded},
+			{ID: "b-e2", ParentID: "b-c2", TraceID: "t3", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -395,10 +395,10 @@ scenario "b" {
 	t.Run("top_level_trigger_cannot_dispatch_event_rule_command", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "t-c1", TraceID: "t1", FlowKey: "top", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartTop"},
-			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop"},
-			{ID: "t-p1", ParentID: "t-e1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "t-c2", ParentID: "t-p1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA1"},
+			{ID: "t-c1", TraceID: "t1", FlowKey: "top", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-e1", ParentID: "t-c1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindEvent, Name: "EventTop", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-p1", ParentID: "t-e1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "t-c2", ParentID: "t-p1", TraceID: "t1", FlowKey: "top", BC: "orders", Kind: choreo.KindCommand, Name: "CmdA1", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -421,10 +421,10 @@ scenario "b" {
 	t.Run("event_rule_cannot_dispatch_top_level_command", func(t *testing.T) {
 		t.Parallel()
 		snap, err := choreo.Canonicalize([]choreo.RawNode{
-			{ID: "a-c1", TraceID: "t1", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA"},
-			{ID: "a-e1", ParentID: "a-c1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA"},
-			{ID: "a-p1", ParentID: "a-e1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy"},
-			{ID: "a-c2", ParentID: "a-p1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdTop"},
+			{ID: "a-c1", TraceID: "t1", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-e1", ParentID: "a-c1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-p1", ParentID: "a-e1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "MixedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "a-c2", ParentID: "a-p1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdTop", Outcome: choreo.OutcomeSucceeded},
 		})
 		if err != nil {
 			t.Fatalf("Canonicalize: %v", err)
@@ -483,15 +483,15 @@ scenario "b" {
 `
 	ws := loadWorkspaceFromSource(t, "shared_target.choreo", src)
 	snap, err := choreo.Canonicalize([]choreo.RawNode{
-		{ID: "a-c1", TraceID: "t1", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA"},
-		{ID: "a-e1", ParentID: "a-c1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA"},
-		{ID: "a-p1", ParentID: "a-e1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "SharedTargetPolicy"},
-		{ID: "a-c2", ParentID: "a-p1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdShared"},
-		{ID: "a-e2", ParentID: "a-c2", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done"},
+		{ID: "a-c1", TraceID: "t1", FlowKey: "a", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartA", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a-e1", ParentID: "a-c1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "EventA", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a-p1", ParentID: "a-e1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindPolicy, Name: "SharedTargetPolicy", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a-c2", ParentID: "a-p1", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindCommand, Name: "CmdShared", Outcome: choreo.OutcomeSucceeded},
+		{ID: "a-e2", ParentID: "a-c2", TraceID: "t1", FlowKey: "a", BC: "orders", Kind: choreo.KindEvent, Name: "Done", Outcome: choreo.OutcomeSucceeded},
 
-		{ID: "b-c1", TraceID: "t2", FlowKey: "b", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartB"},
-		{ID: "b-e1", ParentID: "b-c1", TraceID: "t2", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB"},
-		{ID: "b-p1", ParentID: "b-e1", TraceID: "t2", FlowKey: "b", BC: "orders", Kind: choreo.KindPolicy, Name: "SharedTargetPolicy"},
+		{ID: "b-c1", TraceID: "t2", FlowKey: "b", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "StartB", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b-e1", ParentID: "b-c1", TraceID: "t2", FlowKey: "b", BC: "orders", Kind: choreo.KindEvent, Name: "EventB", Outcome: choreo.OutcomeSucceeded},
+		{ID: "b-p1", ParentID: "b-e1", TraceID: "t2", FlowKey: "b", BC: "orders", Kind: choreo.KindPolicy, Name: "SharedTargetPolicy", Outcome: choreo.OutcomeSucceeded},
 	})
 	if err != nil {
 		t.Fatalf("Canonicalize: %v", err)
