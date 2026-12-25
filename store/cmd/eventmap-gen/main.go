@@ -48,6 +48,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"eventsalsa.dev/store/eventmap"
 )
@@ -150,35 +152,24 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// detectModulePath attempts to detect the Go module path from go.mod file.
+// detectModulePath attempts to detect the Go module path from a go.mod file.
 func detectModulePath(startDir string) (string, error) {
 	dir := startDir
 	for {
 		content, err := readGoModInDir(dir)
 		if err == nil {
-			// Extract module path from first line
-			lines := string(content)
-			if len(lines) > 7 && lines[:7] == "module " {
-				endIdx := 7
-				for endIdx < len(lines) && lines[endIdx] != '\n' && lines[endIdx] != '\r' {
-					endIdx++
-				}
-				modulePath := lines[7:endIdx]
-
-				// Build import path relative to module root
-				relPath, relErr := filepath.Rel(dir, startDir)
-				if relErr != nil {
-					return modulePath, nil
-				}
-
-				if relPath == "." {
-					return modulePath, nil
-				}
-
-				return filepath.Join(modulePath, filepath.ToSlash(relPath)), nil
+			modulePath, parseErr := parseModulePath(content)
+			if parseErr != nil {
+				return "", parseErr
 			}
 
-			return "", fmt.Errorf("invalid go.mod format")
+			// Build import path relative to module root
+			relPath, relErr := filepath.Rel(dir, startDir)
+			if relErr != nil || relPath == "." {
+				return modulePath, nil
+			}
+
+			return filepath.Join(modulePath, filepath.ToSlash(relPath)), nil
 		}
 
 		// Move up one directory
@@ -191,6 +182,108 @@ func detectModulePath(startDir string) (string, error) {
 	}
 
 	return "", fmt.Errorf("go.mod not found")
+}
+
+func parseModulePath(content []byte) (string, error) {
+	blockDepth := 0
+	for line := range strings.SplitSeq(string(content), "\n") {
+		code, depthDelta := scanGoModLine(line)
+		trimmed := strings.Trim(code, " \t\r")
+		if trimmed == "" {
+			continue
+		}
+
+		if blockDepth == 0 {
+			if modPath, matched, err := parseModuleDirective(trimmed); matched {
+				return modPath, err
+			}
+		}
+
+		blockDepth += depthDelta
+		if blockDepth < 0 {
+			blockDepth = 0
+		}
+	}
+
+	return "", fmt.Errorf("invalid go.mod format: missing module directive")
+}
+
+// scanGoModLine strips any // comment outside quoted strings and reports the
+// net parenthesis depth change outside quoted strings.
+func scanGoModLine(line string) (code string, depthDelta int) {
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '"', '`':
+			i = skipQuoted(line, i)
+		case '(':
+			depthDelta++
+		case ')':
+			depthDelta--
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return line[:i], depthDelta
+			}
+		}
+	}
+	return line, depthDelta
+}
+
+// skipQuoted advances from an opening quote index to the matching closing quote,
+// or to len(s)-1 if the string is unterminated.
+func skipQuoted(s string, start int) int {
+	quote := s[start]
+	for i := start + 1; i < len(s); i++ {
+		if quote == '"' && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			return i
+		}
+	}
+	return len(s) - 1
+}
+
+func parseModuleDirective(line string) (modPath string, matched bool, err error) {
+	if line == "module" {
+		return "", true, fmt.Errorf("invalid go.mod format: missing module path")
+	}
+	if !strings.HasPrefix(line, "module") {
+		return "", false, nil
+	}
+	if line[len("module")] != ' ' && line[len("module")] != '\t' {
+		return "", false, nil
+	}
+
+	rawPath := strings.TrimLeft(line[len("module"):], " \t")
+	modPath, err = parseModulePathToken(rawPath)
+	if err != nil {
+		return "", true, fmt.Errorf("invalid go.mod format: %w", err)
+	}
+	return modPath, true, nil
+}
+
+func parseModulePathToken(raw string) (string, error) {
+	var (
+		modPath string
+		err     error
+	)
+	if raw[0] == '"' || raw[0] == '`' {
+		modPath, err = strconv.Unquote(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid quoted module path: %w", err)
+		}
+	} else {
+		if strings.ContainsAny(raw, " \t\"'`()") {
+			return "", fmt.Errorf("invalid module path %q", raw)
+		}
+		modPath = raw
+	}
+
+	if modPath == "" || strings.ContainsAny(modPath, " \t\r\n") {
+		return "", fmt.Errorf("invalid module path %q", modPath)
+	}
+	return modPath, nil
 }
 
 func readGoModInDir(dir string) ([]byte, error) {
