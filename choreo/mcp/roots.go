@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -188,10 +189,37 @@ func readRootFileBounded(r *os.Root, slashPath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("stat %q: %w", slashPath, err)
 	}
-	if info.Size() > maxSpecFileBytes {
-		return nil, fmt.Errorf("file %q exceeds maximum allowed size (%d bytes)", slashPath, maxSpecFileBytes)
+	if vErr := validateRegularSpecInfo(slashPath, info); vErr != nil {
+		return nil, vErr
 	}
-	data, err := r.ReadFile(osPath)
+	f, err := r.OpenFile(osPath, os.O_RDONLY|rootOpenNonBlockFlag, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open %q: %w", slashPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	fInfo, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat %q: %w", slashPath, err)
+	}
+	if vErr := validateRegularSpecInfo(slashPath, fInfo); vErr != nil {
+		return nil, vErr
+	}
+	return readBounded(f, slashPath)
+}
+
+func validateRegularSpecInfo(slashPath string, info fs.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("file %q is not a regular file", slashPath)
+	}
+	if info.Size() > maxSpecFileBytes {
+		return fmt.Errorf("file %q exceeds maximum allowed size (%d bytes)", slashPath, maxSpecFileBytes)
+	}
+	return nil
+}
+
+func readBounded(r io.Reader, slashPath string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxSpecFileBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %q: %w", slashPath, err)
 	}
