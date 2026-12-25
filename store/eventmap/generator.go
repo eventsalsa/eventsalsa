@@ -424,7 +424,7 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) str
 	sb.WriteString("\n\n")
 
 	// EventTypeOf function
-	sb.WriteString(g.generateEventTypeOf())
+	sb.WriteString(g.generateEventTypeOfWithAliases(plan.eventAliases))
 	sb.WriteString("\n\n")
 
 	// MarshalEvent function (fail closed on custom events)
@@ -432,15 +432,15 @@ func (g *Generator) generateCodeWithCustom(plan *customPlan, up *upcastPlan) str
 	sb.WriteString("\n\n")
 
 	// ToESEvents function (fail closed on custom events)
-	sb.WriteString(g.generateToESEventsWithCustom())
+	sb.WriteString(g.generateToESEventsWithPlan(true, plan.eventAliases))
 	sb.WriteString("\n\n")
 
 	// FromESEvents function (fail closed on custom/upcasted events)
-	sb.WriteString(g.generateFromESEventsWithPlans(plan, up))
+	sb.WriteString(g.generateFromESEventsWithPlans(plan, up, plan.eventAliases))
 	sb.WriteString("\n\n")
 
 	// Type-safe helpers (fail closed on custom events)
-	sb.WriteString(g.generateTypeHelpersWithCustom(plan))
+	sb.WriteString(g.generateTypeHelpersWithCustom(plan, plan.eventAliases))
 
 	return sb.String()
 }
@@ -577,8 +577,12 @@ func WithMetadata(metadata []byte) Option {
 
 // generateEventTypeOf generates the EventTypeOf function.
 func (g *Generator) generateEventTypeOf() string {
-	var sb strings.Builder
 	aliases, _ := g.resolveImportAliases()
+	return g.generateEventTypeOfWithAliases(aliases)
+}
+
+func (g *Generator) generateEventTypeOfWithAliases(aliases map[string]string) string {
+	var sb strings.Builder
 
 	sb.WriteString(`// EventTypeOf returns the event type string for a given domain event.
 // The event type is the struct name without version information.
@@ -647,16 +651,12 @@ func MarshalEvent(e any) (eventType string, version int, payload []byte, err err
 
 // generateToESEvents generates the ToESEvents function.
 func (g *Generator) generateToESEvents() string {
-	return g.generateToESEventsWithPlan(false)
-}
-
-func (g *Generator) generateToESEventsWithCustom() string {
-	return g.generateToESEventsWithPlan(true)
-}
-
-func (g *Generator) generateToESEventsWithPlan(failOnCustom bool) string {
-	var sb strings.Builder
 	aliases, _ := g.resolveImportAliases()
+	return g.generateToESEventsWithPlan(false, aliases)
+}
+
+func (g *Generator) generateToESEventsWithPlan(failOnCustom bool, aliases map[string]string) string {
+	var sb strings.Builder
 
 	var payloadAndVersionBlock string
 	if failOnCustom {
@@ -754,10 +754,11 @@ func getEventVersion(e any) int {
 
 // generateFromESEvents generates the FromESEvents function with generics.
 func (g *Generator) generateFromESEvents() string {
-	return g.generateFromESEventsWithPlans(nil, nil)
+	aliases, _ := g.resolveImportAliases()
+	return g.generateFromESEventsWithPlans(nil, nil, aliases)
 }
 
-func (g *Generator) generateFromESEventsWithPlans(plan *customPlan, up *upcastPlan) string {
+func (g *Generator) generateFromESEventsWithPlans(plan *customPlan, up *upcastPlan, aliases map[string]string) string {
 	var sb strings.Builder
 
 	sb.WriteString(`// FromESEvents converts persisted events back to domain events.
@@ -803,8 +804,6 @@ func FromESEvent(pe store.PersistedEvent) (any, error) {
 		eventTypes = append(eventTypes, eventType)
 	}
 	sort.Strings(eventTypes)
-
-	aliases, _ := g.resolveImportAliases()
 
 	// Generate switch cases for each event type
 	for _, eventType := range eventTypes {
@@ -876,12 +875,12 @@ func FromESEventAs[T any](pe store.PersistedEvent) (T, error) {
 
 // generateTypeHelpers generates type-safe per-event helper functions.
 func (g *Generator) generateTypeHelpers() string {
-	return g.generateTypeHelpersWithCustom(nil)
+	aliases, _ := g.resolveImportAliases()
+	return g.generateTypeHelpersWithCustom(nil, aliases)
 }
 
-func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan) string {
+func (g *Generator) generateTypeHelpersWithCustom(plan *customPlan, aliases map[string]string) string {
 	var sb strings.Builder
-	aliases, _ := g.resolveImportAliases()
 
 	for i := range g.events {
 		event := &g.events[i]
@@ -1055,8 +1054,12 @@ import (
 
 // generateTestEventTypeOf generates tests for EventTypeOf function.
 func (g *Generator) generateTestEventTypeOf() string {
-	var sb strings.Builder
 	aliases, _ := g.resolveImportAliases()
+	return g.generateTestEventTypeOfWithAliases(aliases)
+}
+
+func (g *Generator) generateTestEventTypeOfWithAliases(aliases map[string]string) string {
+	var sb strings.Builder
 
 	sb.WriteString(`// TestEventTypeOf tests the EventTypeOf function.
 func TestEventTypeOf(t *testing.T) {
