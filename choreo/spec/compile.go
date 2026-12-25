@@ -22,6 +22,7 @@ type policyEventRuleRef struct {
 type compiler struct {
 	ws       *Workspace
 	idx      *specIndex
+	visiting map[string]bool
 	raw      []choreo.RawNode
 	traceSeq int
 	stepSeq  int
@@ -212,16 +213,18 @@ func (c *compiler) synthesizeUncoveredEntries(
 	actors []string,
 	exts []cmdExternalSource,
 	covered map[entryKey]bool,
-) {
+) error {
 	if len(actors) == 0 && len(exts) == 0 {
-		return
+		return nil
 	}
 	unspecifiedCovered := covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorUnspecified}]
 	if len(actors) > 0 && !unspecifiedCovered {
-		c.synthesizeUncoveredActors(bc, cmdName, actors, covered)
+		if err := c.synthesizeUncoveredActors(bc, cmdName, actors, covered); err != nil {
+			return err
+		}
 	}
 	if len(actors) == 0 && unspecifiedCovered {
-		return
+		return nil
 	}
 	for i := range exts {
 		if covered[entryKey{bc: bc, cmd: cmdName, kind: initiatorExternal, name: exts[i].name}] {
@@ -233,15 +236,18 @@ func (c *compiler) synthesizeUncoveredEntries(
 			External: IdentRef{Name: exts[i].name},
 			Outcome:  choreo.OutcomeSucceeded,
 		}
-		c.emitScenarioFlow("", fl, true)
+		if err := c.emitScenarioFlow("", fl, true); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (c *compiler) synthesizeUncoveredActors(
 	bc, cmdName string,
 	actors []string,
 	covered map[entryKey]bool,
-) {
+) error {
 	anyCovered := false
 	var uncovered []string
 	for _, actor := range actors {
@@ -257,8 +263,7 @@ func (c *compiler) synthesizeUncoveredActors(
 			Command: QualifiedRef{Context: bc, Name: cmdName},
 			Outcome: choreo.OutcomeSucceeded,
 		}
-		c.emitScenarioFlow("", fl, true)
-		return
+		return c.emitScenarioFlow("", fl, true)
 	}
 	for _, actor := range uncovered {
 		fl := &ScenarioFlow{
@@ -267,8 +272,11 @@ func (c *compiler) synthesizeUncoveredActors(
 			Actor:   IdentRef{Name: actor},
 			Outcome: choreo.OutcomeSucceeded,
 		}
-		c.emitScenarioFlow("", fl, true)
+		if err := c.emitScenarioFlow("", fl, true); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // CompileSnapshot compiles a parsed Workspace into a canonical deterministic choreo.Snapshot.
@@ -278,15 +286,18 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 	}
 	idx := buildIndex(ws)
 	c := &compiler{
-		ws:  ws,
-		idx: idx,
+		ws:       ws,
+		idx:      idx,
+		visiting: make(map[string]bool),
 	}
 
 	coveredEntry := make(map[entryKey]bool)
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
 			markCoveredEntry(coveredEntry, fl)
-			c.emitScenarioFlow(sc.FlowKey, fl, false)
+			if err := c.emitScenarioFlow(sc.FlowKey, fl, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -297,7 +308,9 @@ func CompileSnapshot(ws *Workspace, opts ...choreo.CompileOption) (*choreo.Snaps
 		sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 		for _, cmd := range cmds {
 			key := bc + "." + cmd.Name
-			c.synthesizeUncoveredEntries(bc, cmd.Name, idx.cmdActors[key], idx.cmdExternals[key], coveredEntry)
+			if err := c.synthesizeUncoveredEntries(bc, cmd.Name, idx.cmdActors[key], idx.cmdExternals[key], coveredEntry); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -309,7 +322,7 @@ func (c *compiler) nextStepID() string {
 	return fmt.Sprintf("spec-step-%d", c.stepSeq)
 }
 
-func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesized bool) {
+func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesized bool) error {
 	c.traceSeq++
 	traceID := fmt.Sprintf("spec-trace-%d", c.traceSeq)
 
@@ -325,7 +338,7 @@ func (c *compiler) emitScenarioFlow(flowKey string, fl *ScenarioFlow, synthesize
 	}
 
 	noDownstream := fl.Noop || (!synthesized && len(targets) == 0)
-	c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, noDownstream, targets, 0)
+	return c.expandCommand(traceID, flowKey, "", fl.Context, fl.Command.Name, fl.Actor.Name, fl.External.Name, true, fl.Outcome, noDownstream, targets)
 }
 
 type commandInitiation struct {
@@ -354,7 +367,7 @@ func resolveEntryActorMeta(actors []string, flowActor, flowExternal string) (sin
 func (c *compiler) resolveEntryInitiation(
 	traceID, flowKey, parentID, bc, flowActor, flowExternal string,
 	cmd *CommandDecl,
-) commandInitiation {
+) (commandInitiation, error) {
 	key := bc + "." + cmd.Name
 	actors := c.idx.cmdActors[key]
 	exts := c.idx.cmdExternals[key]
@@ -362,7 +375,10 @@ func (c *compiler) resolveEntryInitiation(
 	init := commandInitiation{parentID: parentID}
 	init.singleActor, init.multiActors = resolveEntryActorMeta(actors, flowActor, flowExternal)
 
-	extName, extACL := resolveCommandExternalOrigin(actors, exts, flowExternal)
+	extName, extACL, err := resolveCommandExternalOrigin(bc, cmd.Name, actors, exts, flowExternal)
+	if err != nil {
+		return commandInitiation{}, err
+	}
 	if extName != "" && init.parentID == "" {
 		init.singleExternal = extName
 		extNodeID := c.nextStepID()
@@ -403,7 +419,31 @@ func (c *compiler) resolveEntryInitiation(
 		}
 		init.multiExternals = choreo.NormalizeExternals(names...)
 	}
-	return init
+	return init, nil
+}
+
+func (c *compiler) lookupCommand(bc, cmdName string) (*CommandDecl, error) {
+	ctxCmds, ok := c.idx.cmds[bc]
+	if !ok {
+		return nil, fmt.Errorf("choreo spec: undeclared context %q", bc)
+	}
+	cmd, ok := ctxCmds[cmdName]
+	if !ok {
+		return nil, fmt.Errorf("choreo spec: undeclared command %s.%s", bc, cmdName)
+	}
+	return cmd, nil
+}
+
+func (c *compiler) lookupPolicy(bc, polName string) (*PolicyDecl, error) {
+	ctxPolicies, ok := c.idx.policies[bc]
+	if !ok {
+		return nil, fmt.Errorf("choreo spec: undeclared context %q", bc)
+	}
+	pol, ok := ctxPolicies[polName]
+	if !ok {
+		return nil, fmt.Errorf("choreo spec: undeclared policy %s.%s", bc, polName)
+	}
+	return pol, nil
 }
 
 func (c *compiler) expandCommand(
@@ -412,23 +452,28 @@ func (c *compiler) expandCommand(
 	outcome choreo.Outcome,
 	noop bool,
 	targets map[string]bool,
-	depth int,
-) {
-	if depth > choreo.DefaultMaxCausalDepth {
-		return
+) error {
+	cmd, err := c.lookupCommand(bc, cmdName)
+	if err != nil {
+		return err
 	}
-	cmd, ok := c.idx.cmds[bc][cmdName]
-	if !ok {
-		return
+	visitKey := bc + "." + cmdName
+	if c.visiting[visitKey] {
+		return fmt.Errorf("choreo spec: causal cycle detected at command %s", visitKey)
 	}
+	c.visiting[visitKey] = true
+	defer delete(c.visiting, visitKey)
 
 	init := commandInitiation{parentID: parentID}
 	if isEntry {
-		init = c.resolveEntryInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
+		init, err = c.resolveEntryInitiation(traceID, flowKey, parentID, bc, flowActor, flowExternal, cmd)
+		if err != nil {
+			return err
+		}
 	}
 
 	cmdID := c.nextStepID()
-	node := choreo.RawNode{
+	c.raw = append(c.raw, choreo.RawNode{
 		ID:        cmdID,
 		ParentID:  init.parentID,
 		TraceID:   traceID,
@@ -441,135 +486,155 @@ func (c *compiler) expandCommand(
 		Outcome:   outcome,
 		Actors:    init.multiActors,
 		Externals: init.multiExternals,
-	}
-	c.raw = append(c.raw, node)
+	})
 	if noop || outcome == choreo.OutcomeRejected {
-		return
+		return nil
 	}
 
-	selectedEmits := c.selectEmittedEvents(bc, cmd.Emits, targets)
-	for _, evRef := range selectedEmits {
-		c.expandEvent(traceID, flowKey, cmdID, bc, evRef.Name, targets, depth+1)
+	selectedEmits, err := c.selectEmittedEvents(bc, cmd.Emits, targets)
+	if err != nil {
+		return err
 	}
+	for _, evRef := range selectedEmits {
+		if err := c.expandEvent(traceID, flowKey, cmdID, bc, evRef.Name, targets); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func resolveCommandExternalOrigin(actors []string, exts []cmdExternalSource, flowExternal string) (name, viaACL string) {
-	if len(exts) == 0 {
-		return flowExternal, ""
-	}
+func resolveCommandExternalOrigin(bc, cmdName string, actors []string, exts []cmdExternalSource, flowExternal string) (name, viaACL string, err error) {
 	if flowExternal != "" {
 		for i := range exts {
 			if exts[i].name == flowExternal {
-				return flowExternal, exts[i].viaACL
+				return flowExternal, exts[i].viaACL, nil
 			}
 		}
-		return flowExternal, ""
+		return "", "", fmt.Errorf("choreo spec: undeclared external %q for command %s.%s", flowExternal, bc, cmdName)
 	}
 	if len(exts) == 1 && len(actors) == 0 {
-		return exts[0].name, exts[0].viaACL
+		return exts[0].name, exts[0].viaACL, nil
 	}
-	return "", ""
+	return "", "", nil
 }
 
-func (c *compiler) selectEmittedEvents(bc string, emits []IdentRef, targets map[string]bool) []IdentRef {
+func (c *compiler) selectEmittedEvents(bc string, emits []IdentRef, targets map[string]bool) ([]IdentRef, error) {
 	if len(emits) <= 1 || len(targets) == 0 {
-		return emits
+		return emits, nil
 	}
 	var matched []IdentRef
 	for _, evRef := range emits {
-		if c.eventReachesAnyTarget(bc, evRef.Name, targets) {
+		ok, err := c.eventReachesAnyTarget(bc, evRef.Name, targets)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			matched = append(matched, evRef)
 		}
 	}
 	if len(matched) > 0 {
-		return matched
+		return matched, nil
 	}
-	return emits
+	return emits, nil
 }
 
-func (c *compiler) eventReachesAnyTarget(bc, evName string, targets map[string]bool) bool {
-	return c.walkEventTargets(bc, evName, targets, make(map[string]bool), 0)
+func (c *compiler) eventReachesAnyTarget(bc, evName string, targets map[string]bool) (bool, error) {
+	return c.walkEventTargets(bc, evName, targets, make(map[string]bool), make(map[string]bool))
 }
 
 func (c *compiler) walkEventTargets(
 	curBC, curEvent string,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
-	if depth > choreo.DefaultMaxCausalDepth {
-		return false
-	}
+	targets, visiting, done map[string]bool,
+) (bool, error) {
 	key := curBC + "." + curEvent
 	if targets["event:"+key] {
-		return true
+		return true, nil
 	}
-	if visited[key] {
-		return false
+	if visiting[key] {
+		return false, fmt.Errorf("choreo spec: causal cycle detected at event %s", key)
 	}
-	visited[key] = true
+	if done[key] {
+		return false, nil
+	}
+	visiting[key] = true
+	defer func() {
+		delete(visiting, key)
+		done[key] = true
+	}()
+
 	for _, rx := range c.idx.reactions[curBC][curEvent] {
-		if c.reactionReachesTarget(curBC, rx, targets, visited, depth) {
-			return true
+		ok, err := c.reactionReachesTarget(curBC, rx, targets, visiting, done)
+		if err != nil || ok {
+			return ok, err
 		}
 	}
 	for i := range c.idx.policyEvents[curBC][curEvent] {
 		pr := &c.idx.policyEvents[curBC][curEvent][i]
-		if c.callsReachTarget(pr.rule.Calls, targets) ||
-			c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visited, depth) {
-			return true
+		if c.callsReachTarget(pr.rule.Calls, targets) {
+			return true, nil
+		}
+		ok, err := c.dispatchesReachTarget(curBC, pr.rule.Dispatches, targets, visiting, done)
+		if err != nil || ok {
+			return ok, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (c *compiler) reactionReachesTarget(
 	curBC string,
 	rx *ReactionDecl,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
-	if c.publishTargetsReach(rx.Publishes, targets, visited, depth) {
-		return true
+	targets, visiting, done map[string]bool,
+) (bool, error) {
+	ok, err := c.publishTargetsReach(rx.Publishes, targets, visiting, done)
+	if err != nil || ok {
+		return ok, err
 	}
-	return c.triggerTargetsReach(curBC, rx.Triggers, targets, visited, depth)
+	return c.triggerTargetsReach(curBC, rx.Triggers, targets, visiting, done)
 }
 
 func (c *compiler) publishTargetsReach(
 	publishes []PublishRule,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
+	targets, visiting, done map[string]bool,
+) (bool, error) {
 	for i := range publishes {
 		pub := &publishes[i]
 		if targets["contract:"+pub.Contract.ID] {
-			return true
+			return true, nil
 		}
 		subs := c.idx.subscribers[pub.Contract.ID]
 		for si := range subs {
-			if c.callsReachTarget(subs[si].rule.Calls, targets) ||
-				c.dispatchesReachTarget(subs[si].bc, subs[si].rule.Dispatches, targets, visited, depth) {
-				return true
+			if c.callsReachTarget(subs[si].rule.Calls, targets) {
+				return true, nil
+			}
+			ok, err := c.dispatchesReachTarget(subs[si].bc, subs[si].rule.Dispatches, targets, visiting, done)
+			if err != nil || ok {
+				return ok, err
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (c *compiler) triggerTargetsReach(
 	curBC string,
 	triggers []IdentRef,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
+	targets, visiting, done map[string]bool,
+) (bool, error) {
 	for _, trig := range triggers {
-		if pol, ok := c.idx.policies[curBC][trig.Name]; ok {
-			if c.callsReachTarget(pol.Calls, targets) ||
-				c.dispatchesReachTarget(curBC, pol.Dispatches, targets, visited, depth) {
-				return true
-			}
+		pol, err := c.lookupPolicy(curBC, trig.Name)
+		if err != nil {
+			return false, err
+		}
+		if c.callsReachTarget(pol.Calls, targets) {
+			return true, nil
+		}
+		ok, err := c.dispatchesReachTarget(curBC, pol.Dispatches, targets, visiting, done)
+		if err != nil || ok {
+			return ok, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (c *compiler) callsReachTarget(calls []CallRule, targets map[string]bool) bool {
@@ -584,31 +649,27 @@ func (c *compiler) callsReachTarget(calls []CallRule, targets map[string]bool) b
 func (c *compiler) dispatchesReachTarget(
 	bc string,
 	dispatches []IdentRef,
-	targets, visited map[string]bool,
-	depth int,
-) bool {
+	targets, visiting, done map[string]bool,
+) (bool, error) {
 	for _, disp := range dispatches {
-		cmd, ok := c.idx.cmds[bc][disp.Name]
-		if !ok {
-			continue
+		cmd, err := c.lookupCommand(bc, disp.Name)
+		if err != nil {
+			return false, err
 		}
 		for _, nextEv := range cmd.Emits {
-			if c.walkEventTargets(bc, nextEv.Name, targets, visited, depth+1) {
-				return true
+			ok, err := c.walkEventTargets(bc, nextEv.Name, targets, visiting, done)
+			if err != nil || ok {
+				return ok, err
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (c *compiler) expandEvent(
 	traceID, flowKey, cmdID, bc, evName string,
 	targets map[string]bool,
-	depth int,
-) {
-	if depth > choreo.DefaultMaxCausalDepth {
-		return
-	}
+) error {
 	evID := c.nextStepID()
 	c.raw = append(c.raw, choreo.RawNode{
 		ID:       evID,
@@ -627,34 +688,47 @@ func (c *compiler) expandEvent(
 			continue
 		}
 		emittedProjs[proj.Name] = true
-		c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj)
+		if err := c.emitProjectionNode(traceID, flowKey, evID, bc, proj.Name, proj); err != nil {
+			return err
+		}
 	}
 	for _, rx := range c.idx.reactions[bc][evName] {
-		c.emitReactionProjections(traceID, flowKey, evID, bc, rx, emittedProjs)
+		if err := c.emitReactionProjections(traceID, flowKey, evID, bc, rx, emittedProjs); err != nil {
+			return err
+		}
 	}
-	for _, rx := range c.selectReactions(bc, c.idx.reactions[bc][evName], targets) {
-		c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets, depth)
+	rxs, err := c.selectReactions(bc, c.idx.reactions[bc][evName], targets)
+	if err != nil {
+		return err
 	}
-	policyEvents := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
+	for _, rx := range rxs {
+		if expErr := c.expandReaction(traceID, flowKey, evID, bc, evName, rx, targets); expErr != nil {
+			return expErr
+		}
+	}
+	policyEvents, err := c.selectPolicyEvents(bc, c.idx.policyEvents[bc][evName], targets)
+	if err != nil {
+		return err
+	}
 	for i := range policyEvents {
 		pr := &policyEvents[i]
-		c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.When, pr.rule.Dispatches, pr.rule.Calls, targets, depth)
+		if polErr := c.expandPolicyNode(traceID, flowKey, evID, bc, pr.policy, pr.rule.When, pr.rule.Dispatches, pr.rule.Calls, targets); polErr != nil {
+			return polErr
+		}
 	}
+	return nil
 }
 
 func (c *compiler) emitProjectionNode(
 	traceID, flowKey, evID, bc, name string,
 	proj *ProjectionDecl,
-) {
-	table := bc + "." + name
-	op := "upsert"
-	delivery := choreo.DeliveryInline
-	if proj != nil {
-		table = proj.Table
-		op = proj.Operation
-		if proj.Delivery != "" {
-			delivery = proj.Delivery
-		}
+) error {
+	if proj == nil {
+		return fmt.Errorf("choreo spec: undeclared projection %s.%s", bc, name)
+	}
+	delivery := proj.Delivery
+	if delivery == "" {
+		delivery = choreo.DeliveryInline
 	}
 	c.raw = append(c.raw, choreo.RawNode{
 		ID:        c.nextStepID(),
@@ -664,11 +738,12 @@ func (c *compiler) emitProjectionNode(
 		BC:        bc,
 		Kind:      choreo.KindProjection,
 		Name:      name,
-		ReadModel: table,
-		Operation: op,
+		ReadModel: proj.Table,
+		Operation: proj.Operation,
 		Delivery:  delivery,
 		Outcome:   choreo.OutcomeSucceeded,
 	})
+	return nil
 }
 
 // emitReactionProjections emits reaction-declared projections unconditionally, matching
@@ -677,43 +752,56 @@ func (c *compiler) emitReactionProjections(
 	traceID, flowKey, evID, bc string,
 	rx *ReactionDecl,
 	emittedProjs map[string]bool,
-) {
+) error {
 	for _, projRef := range rx.Projects {
 		if emittedProjs[projRef.Name] {
 			continue
 		}
 		emittedProjs[projRef.Name] = true
-		c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name])
+		if err := c.emitProjectionNode(traceID, flowKey, evID, bc, projRef.Name, c.idx.projs[bc][projRef.Name]); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (c *compiler) expandReaction(
 	traceID, flowKey, evID, bc, evName string,
 	rx *ReactionDecl,
 	targets map[string]bool,
-	depth int,
-) {
-	pubs := c.selectPublishes(rx.Publishes, targets)
+) error {
+	pubs, err := c.selectPublishes(rx.Publishes, targets)
+	if err != nil {
+		return err
+	}
 	for i := range pubs {
-		c.expandPublish(traceID, flowKey, evID, bc, evName, &pubs[i], targets, depth)
+		if pubErr := c.expandPublish(traceID, flowKey, evID, bc, evName, &pubs[i], targets); pubErr != nil {
+			return pubErr
+		}
 	}
 
-	c.expandTriggers(traceID, flowKey, evID, bc, c.selectTriggers(bc, rx.Triggers, targets), targets, depth)
+	trigs, err := c.selectTriggers(bc, rx.Triggers, targets)
+	if err != nil {
+		return err
+	}
+	return c.expandTriggers(traceID, flowKey, evID, bc, trigs, targets)
 }
 
 func (c *compiler) expandTriggers(
 	traceID, flowKey, parentID, bc string,
 	triggers []IdentRef,
 	targets map[string]bool,
-	depth int,
-) {
+) error {
 	for _, trigRef := range triggers {
-		pol, ok := c.idx.policies[bc][trigRef.Name]
-		if !ok {
-			continue
+		pol, err := c.lookupPolicy(bc, trigRef.Name)
+		if err != nil {
+			return err
 		}
-		c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, "", pol.Dispatches, pol.Calls, targets, depth)
+		if err := c.expandPolicyNode(traceID, flowKey, parentID, bc, pol, "", pol.Dispatches, pol.Calls, targets); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (c *compiler) expandPolicyNode(
@@ -723,8 +811,7 @@ func (c *compiler) expandPolicyNode(
 	dispatches []IdentRef,
 	calls []CallRule,
 	targets map[string]bool,
-	depth int,
-) {
+) error {
 	var metadata map[string]any
 	if when != "" {
 		metadata = map[string]any{"when": when}
@@ -745,27 +832,34 @@ func (c *compiler) expandPolicyNode(
 		c.emitCall(traceID, flowKey, polID, bc, pol.Name, &calls[i])
 	}
 	for _, disp := range dispatches {
-		c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, false, targets, depth+1)
+		if err := c.expandCommand(traceID, flowKey, polID, bc, disp.Name, "", "", false, choreo.OutcomeSucceeded, false, targets); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func (c *compiler) selectReactions(bc string, rxs []*ReactionDecl, targets map[string]bool) []*ReactionDecl {
+func (c *compiler) selectReactions(bc string, rxs []*ReactionDecl, targets map[string]bool) ([]*ReactionDecl, error) {
 	if len(rxs) <= 1 || len(targets) == 0 {
-		return rxs
+		return rxs, nil
 	}
 	var matched []*ReactionDecl
 	for _, rx := range rxs {
-		if c.reactionReachesTarget(bc, rx, targets, make(map[string]bool), 0) {
+		ok, err := c.reactionReachesTarget(bc, rx, targets, make(map[string]bool), make(map[string]bool))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			matched = append(matched, rx)
 		}
 	}
 	if len(matched) > 0 {
-		return matched
+		return matched, nil
 	}
-	return rxs
+	return rxs, nil
 }
 
-func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(*T) bool) []T {
+func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(*T) (bool, error)) ([]T, error) {
 	hasGuarded := false
 	matched := make([]bool, len(rules))
 	matchCount := 0
@@ -774,13 +868,17 @@ func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(
 			continue
 		}
 		hasGuarded = true
-		if matches(&rules[i]) {
+		ok, err := matches(&rules[i])
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			matched[i] = true
 			matchCount++
 		}
 	}
 	if !hasGuarded || matchCount == 0 {
-		return rules
+		return rules, nil
 	}
 	out := make([]T, 0, len(rules)-1)
 	for i := range rules {
@@ -788,62 +886,74 @@ func filterGuardedRules[T any](rules []T, guardOf func(*T) string, matches func(
 			out = append(out, rules[i])
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (c *compiler) selectPolicyEvents(bc string, prs []policyEventRuleRef, targets map[string]bool) []policyEventRuleRef {
+func (c *compiler) selectPolicyEvents(bc string, prs []policyEventRuleRef, targets map[string]bool) ([]policyEventRuleRef, error) {
 	if len(prs) <= 1 || len(targets) == 0 {
-		return prs
+		return prs, nil
 	}
 	return filterGuardedRules(prs, func(pr *policyEventRuleRef) string {
 		return pr.rule.When
-	}, func(pr *policyEventRuleRef) bool {
-		return c.callsReachTarget(pr.rule.Calls, targets) ||
-			c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), 0)
+	}, func(pr *policyEventRuleRef) (bool, error) {
+		if c.callsReachTarget(pr.rule.Calls, targets) {
+			return true, nil
+		}
+		return c.dispatchesReachTarget(bc, pr.rule.Dispatches, targets, make(map[string]bool), make(map[string]bool))
 	})
 }
 
-func (c *compiler) selectPublishes(pubs []PublishRule, targets map[string]bool) []PublishRule {
+func (c *compiler) selectPublishes(pubs []PublishRule, targets map[string]bool) ([]PublishRule, error) {
 	if len(pubs) <= 1 || len(targets) == 0 {
-		return pubs
+		return pubs, nil
 	}
 	var matched []PublishRule
 	for i := range pubs {
-		if c.publishTargetsReach(pubs[i:i+1], targets, make(map[string]bool), 0) {
+		ok, err := c.publishTargetsReach(pubs[i:i+1], targets, make(map[string]bool), make(map[string]bool))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			matched = append(matched, pubs[i])
 		}
 	}
 	if len(matched) > 0 {
-		return matched
+		return matched, nil
 	}
-	return pubs
+	return pubs, nil
 }
 
-func (c *compiler) selectTriggers(bc string, triggers []IdentRef, targets map[string]bool) []IdentRef {
+func (c *compiler) selectTriggers(bc string, triggers []IdentRef, targets map[string]bool) ([]IdentRef, error) {
 	if len(triggers) <= 1 || len(targets) == 0 {
-		return triggers
+		return triggers, nil
 	}
 	var matched []IdentRef
 	for _, trig := range triggers {
-		if c.triggerTargetsReach(bc, []IdentRef{trig}, targets, make(map[string]bool), 0) {
+		ok, err := c.triggerTargetsReach(bc, []IdentRef{trig}, targets, make(map[string]bool), make(map[string]bool))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			matched = append(matched, trig)
 		}
 	}
 	if len(matched) > 0 {
-		return matched
+		return matched, nil
 	}
-	return triggers
+	return triggers, nil
 }
 
-func (c *compiler) selectSubscribers(subs []subscriberRef, targets map[string]bool) []subscriberRef {
+func (c *compiler) selectSubscribers(subs []subscriberRef, targets map[string]bool) ([]subscriberRef, error) {
 	if len(subs) <= 1 || len(targets) == 0 {
-		return subs
+		return subs, nil
 	}
 	return filterGuardedRules(subs, func(sub *subscriberRef) string {
 		return sub.rule.When
-	}, func(sub *subscriberRef) bool {
-		return c.callsReachTarget(sub.rule.Calls, targets) ||
-			c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), 0)
+	}, func(sub *subscriberRef) (bool, error) {
+		if c.callsReachTarget(sub.rule.Calls, targets) {
+			return true, nil
+		}
+		return c.dispatchesReachTarget(sub.bc, sub.rule.Dispatches, targets, make(map[string]bool), make(map[string]bool))
 	})
 }
 
@@ -851,8 +961,7 @@ func (c *compiler) expandPublish(
 	traceID, flowKey, evID, bc, evName string,
 	pub *PublishRule,
 	targets map[string]bool,
-	depth int,
-) {
+) error {
 	ct := c.idx.contracts[pub.Contract.ID]
 	aclName := pub.ViaACL
 	if aclName == "" {
@@ -893,7 +1002,10 @@ func (c *compiler) expandPublish(
 		Outcome:      choreo.OutcomeSucceeded,
 	})
 
-	subs := c.selectSubscribers(c.idx.subscribers[pub.Contract.ID], targets)
+	subs, err := c.selectSubscribers(c.idx.subscribers[pub.Contract.ID], targets)
+	if err != nil {
+		return err
+	}
 	for si := range subs {
 		sub := &subs[si]
 		inACL := sub.rule.ViaACL
@@ -914,8 +1026,11 @@ func (c *compiler) expandPublish(
 			Outcome:      choreo.OutcomeSucceeded,
 		})
 
-		c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls, targets, depth)
+		if err := c.expandPolicyNode(traceID, flowKey, inID, sub.bc, sub.policy, sub.rule.When, sub.rule.Dispatches, sub.rule.Calls, targets); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func stripVersionSuffix(display string) string {
