@@ -210,11 +210,13 @@ if err != nil {
 }
 ```
 
-> [!TIP]
-> Ensure your command bus constructs `command.ObservabilityMiddleware()` outside `trace.CommandMiddleware` (so `obs.CommandID` already exists on `ctx`) and `command.RetryMiddleware` inside it (so retries stay nested under one command step).
+:::tip
+Ensure your command bus constructs `command.ObservabilityMiddleware()` outside `trace.CommandMiddleware` (so `obs.CommandID` already exists on `ctx`) and `command.RetryMiddleware` inside it (so retries stay nested under one command step).
+:::
 
-> [!NOTE]
-> **Actors stay at the edge (`http/` + `choreo`):** Authenticate callers and enforce authorization (`401`/`403`) at the transport edge before invoking `command.Bus`, never via test-only bypass headers such as `X-Test-Actor`. `trace.WithActorExtractor` reads that verified role from `ctx` for choreography traces, while domain aggregates stay unaware of infrastructure actors and any persistence audit trail reads context inside `EventCodec.Encode(ctx, ...)`.
+:::note[Actors stay at the edge (`http/` + `choreo`)]
+Authenticate callers and enforce authorization (`401`/`403`) at the transport edge before invoking `command.Bus`, never via test-only bypass headers such as `X-Test-Actor`. `trace.WithActorExtractor` reads that verified role from `ctx` for choreography traces, while domain aggregates stay unaware of infrastructure actors and any persistence audit trail reads context inside `EventCodec.Encode(ctx, ...)`.
+:::
 
 ### Tracing external system boundaries in tests
 
@@ -342,8 +344,9 @@ choreo check -diff diff.json -fail-on-removed-contracts
 
 Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` lets you sketch and review business flows up front in plain `.choreo` files—using one file, a `specs/` directory, or files colocated inside each module.
 
-> [!NOTE]
-> **Specification & conformance oracle—never codegen:** Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits executable runtime boolean expressions, nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events, declarative policy `when "<label>"` guard labels, and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+:::note[Specification & conformance oracle—never codegen]
+Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**—it never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits executable runtime boolean expressions, nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics—express branching via distinct domain events, declarative policy `when "<label>"` guard labels, and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+:::
 
 Declare human roles or partner system actors **inside** the bounded context with forward `dispatches`, symmetric with `policy` (`actor Customer { dispatches PlaceOrder }`, `actor SupportAgent { dispatches PlaceOrder }`). A `command` declaration specifies only `aggregate`, `rejects`, and `emits`—never `public`, `by`, or `from`. Repeated `actor <Name>` / `external <Name>` blocks merge across capability slices in the same context (`CHOREO002` fires only on duplicate `dispatches <Cmd>` inside the same `(bc, actor)` or `(bc, external)`). The same command may be triggered by any combination of `actor`, `external`, and `policy`, while transport/edge exposure (HTTP/CLI/gRPC routes and auth termination) lives in `infra.md` and delivery adapters. Only allow multiple actors to dispatch a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) or external system (`from Stripe`) on each `scenario` `step` (`CHOREO004` verifies it matches a declared `dispatches` in that context, protecting policy-only commands from accidental edge exposure).
 
