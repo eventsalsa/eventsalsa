@@ -59,7 +59,7 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 		mismatches = append(mismatches, checkMissingDeclared(model, seenNodes, seenContracts, seenEdges, seenRuleEdges)...)
 	}
 
-	mismatches = append(mismatches, checkScenarios(ws, live, hasIncoming)...)
+	mismatches = append(mismatches, checkScenarios(ws, live)...)
 
 	sortMismatches(mismatches)
 	return &VerifyReport{
@@ -885,7 +885,7 @@ func checkMissingDeclared(
 	return out
 }
 
-func checkScenarios(ws *Workspace, live *choreo.Snapshot, hasIncoming map[string]bool) []Mismatch {
+func checkScenarios(ws *Workspace, live *choreo.Snapshot) []Mismatch {
 	var out []Mismatch
 	nodesByTrace := make(map[string][]*choreo.Node)
 	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
@@ -897,7 +897,7 @@ func checkScenarios(ws *Workspace, live *choreo.Snapshot, hasIncoming map[string
 
 	for _, sc := range ws.Scenarios {
 		for _, fl := range sc.Flows {
-			out = append(out, checkScenarioFlow(sc, fl, live, liveByID, hasIncoming, nodesByTrace)...)
+			out = append(out, checkScenarioFlow(sc, fl, live, liveByID, nodesByTrace)...)
 		}
 	}
 	return out
@@ -908,7 +908,6 @@ func checkScenarioFlow(
 	fl *ScenarioFlow,
 	live *choreo.Snapshot,
 	liveByID map[string]*choreo.Node,
-	hasIncoming map[string]bool,
 	nodesByTrace map[string][]*choreo.Node,
 ) []Mismatch {
 	flowKey := sc.FlowKey
@@ -943,7 +942,7 @@ func checkScenarioFlow(
 		}}
 	}
 
-	matchingTraces, actorMM := filterScenarioActorTraces(flowKey, fl, matchingTraces, liveByID, hasIncoming, nodesByTrace)
+	matchingTraces, actorMM := filterScenarioActorTraces(flowKey, fl, matchingTraces, liveByID)
 	if actorMM != nil {
 		return []Mismatch{*actorMM}
 	}
@@ -1352,15 +1351,13 @@ func filterScenarioActorTraces(
 	fl *ScenarioFlow,
 	matchingTraces []choreo.Flow,
 	liveByID map[string]*choreo.Node,
-	hasIncoming map[string]bool,
-	nodesByTrace map[string][]*choreo.Node,
 ) ([]choreo.Flow, *Mismatch) {
 	if fl.Actor.Name == "" {
 		return matchingTraces, nil
 	}
 	var actorTraces []choreo.Flow
 	for i := range matchingTraces {
-		if traceFlowHasActor(&matchingTraces[i], liveByID, hasIncoming, nodesByTrace, fl.Actor.Name) {
+		if traceFlowHasActor(&matchingTraces[i], liveByID, fl.Actor.Name) {
 			actorTraces = append(actorTraces, matchingTraces[i])
 		}
 	}
@@ -1378,20 +1375,18 @@ func filterScenarioActorTraces(
 func traceFlowHasActor(
 	fl *choreo.Flow,
 	liveByID map[string]*choreo.Node,
-	hasIncoming map[string]bool,
-	nodesByTrace map[string][]*choreo.Node,
 	actor string,
 ) bool {
-	if fl.Actor == actor {
-		return true
+	anchor, ok := liveByID[fl.AnchorNodeID]
+	if !ok {
+		return false
 	}
-	for _, n := range nodesByTrace[fl.TraceID] {
-		if n.ID == fl.AnchorNodeID || isEntryCommand(n, liveByID, hasIncoming) {
-			for _, a := range n.EffectiveActors() {
-				if a == actor {
-					return true
-				}
-			}
+	if fl.Actor != "" && fl.Actor != actor {
+		return false
+	}
+	for _, a := range anchor.EffectiveActors() {
+		if a == actor {
+			return true
 		}
 	}
 	return false
@@ -1428,11 +1423,11 @@ func traceFlowHasExternal(
 	liveByID map[string]*choreo.Node,
 	extName string,
 ) bool {
-	if fl.External == extName {
-		return true
-	}
 	anchor, ok := liveByID[fl.AnchorNodeID]
 	if !ok {
+		return false
+	}
+	if fl.External != "" && fl.External != extName {
 		return false
 	}
 	for _, ext := range effectiveCommandExternals(anchor, liveByID) {

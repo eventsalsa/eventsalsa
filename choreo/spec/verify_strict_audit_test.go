@@ -570,3 +570,204 @@ func TestVerify_SnapshotEdgeAndParentIDIntegrity(t *testing.T) {
 		}
 	})
 }
+
+func TestVerify_AnchorInitiatorCrossCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("secondary_entry_command_actor_does_not_satisfy_anchor_actor", func(t *testing.T) {
+		t.Parallel()
+		src := `context payments {
+  event PaymentCaptured v1
+  event OtherEvent v1
+
+  command HandleWebhook { emits PaymentCaptured }
+  command OtherCmd { emits OtherEvent }
+
+  external Stripe {
+    dispatches HandleWebhook via "Stripe Webhook ACL"
+  }
+  actor Customer {
+    dispatches HandleWebhook, OtherCmd
+  }
+}
+
+scenario "webhook-by-customer" {
+  flow payments.HandleWebhook by Customer -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "secondary_entry_actor.choreo", src)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "ext", TraceID: "t1", FlowKey: "webhook-by-customer", Kind: choreo.KindExternal, Name: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in", ParentID: "ext", TraceID: "t1", FlowKey: "webhook-by-customer", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "Stripe Webhook ACL", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c1", ParentID: "in", TraceID: "t1", FlowKey: "webhook-by-customer", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", External: "Stripe", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "webhook-by-customer", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c2", TraceID: "t1", FlowKey: "webhook-by-customer", Actor: "Customer", BC: "payments", Kind: choreo.KindCommand, Name: "OtherCmd", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "webhook-by-customer", BC: "payments", Kind: choreo.KindEvent, Name: "OtherEvent", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "ext", To: "in", TraceID: "t1"},
+				{From: "in", To: "c1", TraceID: "t1"},
+				{From: "c1", To: "e1", TraceID: "t1"},
+				{From: "c2", To: "e2", TraceID: "t1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "webhook-by-customer", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "payments.HandleWebhook by Customer", "") {
+			t.Fatalf("expected scenario-mismatch when only secondary entry command carries Customer, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("missing_anchor_node_rejects_flow_actor_summary", func(t *testing.T) {
+		t.Parallel()
+		src := `context orders {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+}
+
+scenario "place" {
+  flow orders.PlaceOrder by Customer -> succeeded {
+    reaches orders.OrderPlaced
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "missing_anchor_actor.choreo", src)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "e1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "missing-anchor", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "orders.PlaceOrder by Customer", "") {
+			t.Fatalf("expected scenario-mismatch when anchor node is missing, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("disagreeing_flow_actor_summary_rejected", func(t *testing.T) {
+		t.Parallel()
+		src := `context orders {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+  actor Admin { dispatches PlaceOrder }
+}
+
+scenario "place" {
+  flow orders.PlaceOrder by Customer -> succeeded {
+    reaches orders.OrderPlaced
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "disagreeing_anchor_actor.choreo", src)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", FlowKey: "place", Actor: "Admin", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place", BC: "orders", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{{From: "c1", To: "e1", TraceID: "t1"}},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "place", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "orders.PlaceOrder by Customer", "") {
+			t.Fatalf("expected scenario-mismatch when anchor actor disagrees with flow summary, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("missing_anchor_node_rejects_flow_external_summary", func(t *testing.T) {
+		t.Parallel()
+		src := `context payments {
+  event PaymentCaptured v1
+  command HandleWebhook { emits PaymentCaptured }
+  external Stripe { dispatches HandleWebhook via "Stripe ACL" }
+}
+
+scenario "webhook" {
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "missing_anchor_external.choreo", src)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "e1", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "missing-anchor", FlowKey: "webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "payments.HandleWebhook from Stripe", "") {
+			t.Fatalf("expected scenario-mismatch when external anchor node is missing, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("disagreeing_flow_external_summary_rejected", func(t *testing.T) {
+		t.Parallel()
+		src := `context payments {
+  event PaymentCaptured v1
+  command HandleWebhook { emits PaymentCaptured }
+  external Stripe { dispatches HandleWebhook via "Stripe ACL" }
+  external PayPal { dispatches HandleWebhook via "PayPal ACL" }
+}
+
+scenario "webhook" {
+  flow payments.HandleWebhook from Stripe -> succeeded {
+    reaches payments.PaymentCaptured
+  }
+}
+`
+		ws := loadWorkspaceFromSource(t, "disagreeing_anchor_external.choreo", src)
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "ext", TraceID: "t1", FlowKey: "webhook", Kind: choreo.KindExternal, Name: "PayPal", Outcome: choreo.OutcomeSucceeded},
+				{ID: "in", ParentID: "ext", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "PayPal ACL", External: "PayPal", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c1", ParentID: "in", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", External: "PayPal", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "webhook", BC: "payments", Kind: choreo.KindEvent, Name: "PaymentCaptured", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "ext", To: "in", TraceID: "t1"},
+				{From: "in", To: "c1", TraceID: "t1"},
+				{From: "c1", To: "e1", TraceID: "t1"},
+			},
+			Flows: []choreo.Flow{
+				{TraceID: "t1", AnchorNodeID: "c1", FlowKey: "webhook", External: "Stripe", BC: "payments", Kind: choreo.KindCommand, Name: "HandleWebhook", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "scenario-mismatch", "payments.HandleWebhook from Stripe", "") {
+			t.Fatalf("expected scenario-mismatch when anchor external disagrees with flow summary, got %+v", rep.Mismatches)
+		}
+	})
+}
