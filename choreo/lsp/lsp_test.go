@@ -1529,3 +1529,339 @@ func TestLSP_FormattingEmptiedOpenBuffer(t *testing.T) {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func startTestLSPServer(t *testing.T) (*lspClient, io.Writer, <-chan error) {
+	t.Helper()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(ctx)
+	}()
+
+	return newLSPClient(t, bufio.NewReader(outR), inW), inW, done
+}
+
+func waitForDiag(t *testing.T, client *lspClient, uri string, match func([]lsp.Diagnostic) bool) lsp.PublishDiagnosticsParams {
+	t.Helper()
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case pub := <-client.diagCh:
+			if pub.URI == uri && match(pub.Diagnostics) {
+				return pub
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for publishDiagnostics for %s", uri)
+		}
+	}
+}
+
+func TestLSP_MalformedJSONReturnsParseErrorAndUnknownNotificationIgnored(t *testing.T) {
+	t.Parallel()
+
+	client, inW, done := startTestLSPServer(t)
+
+	// Send malformed JSON frame and verify JSON-RPC -32700 with id: null.
+	if err := lsp.WriteMessage(inW, []byte("{bad")); err != nil {
+		t.Fatalf("write malformed payload: %v", err)
+	}
+	var badEnv rpcEnvelope
+	select {
+	case badEnv = <-client.respCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for -32700 parse error on malformed JSON")
+	}
+	if badEnv.JSONRPC != "2.0" || string(badEnv.ID) != "null" || badEnv.Error == nil || badEnv.Error.Code != -32700 {
+		t.Fatalf("expected JSON-RPC -32700 error with id: null, got %+v (id=%q)", badEnv, string(badEnv.ID))
+	}
+
+	// Valid JSON with wrong field type fails RequestMessage unmarshaling and also emits -32700 with id: null.
+	if err := lsp.WriteMessage(inW, []byte(`{"jsonrpc":"2.0","id":7,"method":123}`)); err != nil {
+		t.Fatalf("write invalid-type payload: %v", err)
+	}
+	var typeErrEnv rpcEnvelope
+	select {
+	case typeErrEnv = <-client.respCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for -32700 parse error on invalid method type")
+	}
+	if typeErrEnv.JSONRPC != "2.0" || string(typeErrEnv.ID) != "null" || typeErrEnv.Error == nil || typeErrEnv.Error.Code != -32700 {
+		t.Fatalf("expected JSON-RPC -32700 error with id: null, got %+v (id=%q)", typeErrEnv, string(typeErrEnv.ID))
+	}
+
+	// Unknown notifications emit no response.
+	client.notify("$/unknownNotification", map[string]any{"x": 1})
+	shutResp := client.call(1, "shutdown", nil)
+	if shutResp.Error != nil {
+		t.Fatalf("shutdown error: %+v", shutResp.Error)
+	}
+	select {
+	case extra := <-client.respCh:
+		t.Fatalf("unexpected response message %+v", extra)
+	default:
+	}
+
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
+
+func TestLSP_DidCloseLastDocWithoutRootURIClearsDiagnosticsAndState(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unsaved", func(t *testing.T) {
+		t.Parallel()
+
+		client, _, done := startTestLSPServer(t)
+		initResp := client.call(1, "initialize", lsp.InitializeParams{})
+		if initResp.Error != nil {
+			t.Fatalf("initialize error: %+v", initResp.Error)
+		}
+		client.notify("initialized", map[string]any{})
+
+		uri := lsp.URIForPath(filepath.Join(t.TempDir(), "unsaved.choreo"))
+		brokenSrc := "context ordering {\n  command PlaceOrder {\n    emits MissingEvent\n  }\n}\n"
+		client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+			TextDocument: lsp.TextDocumentItem{
+				URI:        uri,
+				LanguageID: "choreo",
+				Version:    1,
+				Text:       brokenSrc,
+			},
+		})
+		waitForDiag(t, client, uri, func(diags []lsp.Diagnostic) bool {
+			return len(diags) > 0
+		})
+
+		client.notify("textDocument/didClose", lsp.DidCloseTextDocumentParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		})
+		cleared := waitForDiag(t, client, uri, func(diags []lsp.Diagnostic) bool {
+			return diags != nil && len(diags) == 0
+		})
+		if len(cleared.Diagnostics) != 0 {
+			t.Fatalf("expected empty diagnostics on close, got %+v", cleared)
+		}
+
+		symResp := client.call(2, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		})
+		if symResp.Error != nil {
+			t.Fatalf("documentSymbol error after close: %+v", symResp.Error)
+		}
+		var syms []lsp.DocumentSymbol
+		if err := json.Unmarshal(symResp.Result, &syms); err != nil {
+			t.Fatalf("unmarshal documentSymbol result: %v", err)
+		}
+		if len(syms) != 0 {
+			t.Fatalf("expected cleared symbol state after close, got %+v", syms)
+		}
+
+		_ = client.call(3, "shutdown", nil)
+		for _, pub := range client.drainDiags() {
+			if len(pub.Diagnostics) > 0 {
+				t.Fatalf("unexpected non-empty diagnostics after close: %+v", pub)
+			}
+		}
+		client.notify("exit", nil)
+		if err := <-done; err != nil {
+			t.Fatalf("Server.Run exit: %v", err)
+		}
+	})
+
+	t.Run("on-disk", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		brokenPath := filepath.Join(dir, "ordering.choreo")
+		brokenSrc := "context ordering {\n  command PlaceOrder {\n    emits MissingEvent\n  }\n}\n"
+		if err := os.WriteFile(brokenPath, []byte(brokenSrc), 0o600); err != nil {
+			t.Fatalf("write ordering.choreo: %v", err)
+		}
+		siblingPath := filepath.Join(dir, "payments.choreo")
+		siblingSrc := "context payments {\n  command CollectPayment {\n    emits MissingPaymentEvent\n  }\n}\n"
+		if err := os.WriteFile(siblingPath, []byte(siblingSrc), 0o600); err != nil {
+			t.Fatalf("write payments.choreo: %v", err)
+		}
+
+		client, _, done := startTestLSPServer(t)
+		initResp := client.call(1, "initialize", lsp.InitializeParams{})
+		if initResp.Error != nil {
+			t.Fatalf("initialize error: %+v", initResp.Error)
+		}
+		client.notify("initialized", map[string]any{})
+
+		brokenURI := lsp.URIForPath(brokenPath)
+		siblingURI := lsp.URIForPath(siblingPath)
+		client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+			TextDocument: lsp.TextDocumentItem{
+				URI:        brokenURI,
+				LanguageID: "choreo",
+				Version:    1,
+				Text:       brokenSrc,
+			},
+		})
+		waitForDiag(t, client, brokenURI, func(diags []lsp.Diagnostic) bool {
+			return len(diags) > 0
+		})
+		waitForDiag(t, client, siblingURI, func(diags []lsp.Diagnostic) bool {
+			return len(diags) > 0
+		})
+
+		client.notify("textDocument/didClose", lsp.DidCloseTextDocumentParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: brokenURI},
+		})
+		_ = client.call(2, "shutdown", nil)
+
+		cleared := make(map[string]bool)
+		for _, pub := range client.drainDiags() {
+			if len(pub.Diagnostics) > 0 {
+				t.Fatalf("unexpected non-empty diagnostics after closing last on-disk doc: %+v", pub)
+			}
+			if pub.Diagnostics != nil {
+				cleared[pub.URI] = true
+			}
+		}
+		if !cleared[brokenURI] || !cleared[siblingURI] {
+			t.Fatalf("expected clearing publishDiagnostics for %s and %s, got %+v", brokenURI, siblingURI, cleared)
+		}
+
+		client.notify("exit", nil)
+		if err := <-done; err != nil {
+			t.Fatalf("Server.Run exit: %v", err)
+		}
+	})
+
+	t.Run("multiple-on-disk-keeps-root-until-last-closed", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		orderingPath := filepath.Join(dir, "ordering.choreo")
+		orderingSrc := "context ordering {\n  contract ordering.integration.order_placed.v1\n}\n"
+		paymentsPath := filepath.Join(dir, "payments.choreo")
+		paymentsSrc := `context payments {
+  event PaymentCaptured v1
+  command CollectPayment {
+    emits PaymentCaptured
+  }
+  policy CollectionPolicy {
+    on contract ordering.integration.order_placed.v1 {
+      dispatches CollectPayment
+    }
+  }
+}
+`
+		if err := os.WriteFile(orderingPath, []byte(orderingSrc), 0o600); err != nil {
+			t.Fatalf("write ordering.choreo: %v", err)
+		}
+		if err := os.WriteFile(paymentsPath, []byte(paymentsSrc), 0o600); err != nil {
+			t.Fatalf("write payments.choreo: %v", err)
+		}
+
+		client, _, done := startTestLSPServer(t)
+		_ = client.call(1, "initialize", lsp.InitializeParams{})
+		client.notify("initialized", map[string]any{})
+
+		orderingURI := lsp.URIForPath(orderingPath)
+		paymentsURI := lsp.URIForPath(paymentsPath)
+		client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+			TextDocument: lsp.TextDocumentItem{URI: orderingURI, LanguageID: "choreo", Version: 1, Text: orderingSrc},
+		})
+		client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+			TextDocument: lsp.TextDocumentItem{URI: paymentsURI, LanguageID: "choreo", Version: 1, Text: paymentsSrc},
+		})
+
+		// Closing the first document keeps the auto-pinned workspace active for the remaining open document.
+		client.notify("textDocument/didClose", lsp.DidCloseTextDocumentParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: orderingURI},
+		})
+		defResp := client.call(2, "textDocument/definition", lsp.TextDocumentPositionParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: paymentsURI},
+			Position:     lsp.Position{Line: 6, Character: 20},
+		})
+		var defs []lsp.Location
+		if err := json.Unmarshal(defResp.Result, &defs); err != nil {
+			t.Fatalf("unmarshal definition: %v", err)
+		}
+		if len(defs) != 1 || defs[0].URI != orderingURI {
+			t.Fatalf("expected cross-file definition in %s while sibling remains open, got %+v", orderingURI, defs)
+		}
+		_ = client.drainDiags()
+
+		// Closing the last document clears all published diagnostics.
+		client.notify("textDocument/didClose", lsp.DidCloseTextDocumentParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: paymentsURI},
+		})
+		_ = client.call(3, "shutdown", nil)
+
+		cleared := make(map[string]bool)
+		for _, pub := range client.drainDiags() {
+			if len(pub.Diagnostics) > 0 {
+				t.Fatalf("unexpected non-empty diagnostics after closing last doc: %+v", pub)
+			}
+			if pub.Diagnostics != nil {
+				cleared[pub.URI] = true
+			}
+		}
+		if !cleared[orderingURI] || !cleared[paymentsURI] {
+			t.Fatalf("expected clearing publishDiagnostics for %s and %s, got %+v", orderingURI, paymentsURI, cleared)
+		}
+
+		client.notify("exit", nil)
+		if err := <-done; err != nil {
+			t.Fatalf("Server.Run exit: %v", err)
+		}
+	})
+}
+
+func TestPositionToSpec_UTF16SurrogatePairs(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		src        string
+		pos        lsp.Position
+		wantLine   int
+		wantCol    int
+		wantOffset int
+	}{
+		{name: "emoji start", src: "😀x", pos: lsp.Position{Line: 0, Character: 0}, wantLine: 1, wantCol: 1, wantOffset: 0},
+		{name: "emoji mid-surrogate clamps to start", src: "😀x", pos: lsp.Position{Line: 0, Character: 1}, wantLine: 1, wantCol: 1, wantOffset: 0},
+		{name: "after emoji", src: "😀x", pos: lsp.Position{Line: 0, Character: 2}, wantLine: 1, wantCol: 2, wantOffset: 4},
+		{name: "after ascii following emoji", src: "😀x", pos: lsp.Position{Line: 0, Character: 3}, wantLine: 1, wantCol: 3, wantOffset: 5},
+		{name: "past end of line", src: "😀x", pos: lsp.Position{Line: 0, Character: 10}, wantLine: 1, wantCol: 3, wantOffset: 5},
+		{name: "prefix ascii then emoji start", src: "a😀b", pos: lsp.Position{Line: 0, Character: 1}, wantLine: 1, wantCol: 2, wantOffset: 1},
+		{name: "prefix ascii then emoji mid-surrogate", src: "a😀b", pos: lsp.Position{Line: 0, Character: 2}, wantLine: 1, wantCol: 2, wantOffset: 1},
+		{name: "prefix ascii then after emoji", src: "a😀b", pos: lsp.Position{Line: 0, Character: 3}, wantLine: 1, wantCol: 3, wantOffset: 5},
+		{name: "consecutive emojis mid second", src: "😀😀", pos: lsp.Position{Line: 0, Character: 3}, wantLine: 1, wantCol: 2, wantOffset: 4},
+		{name: "second line mid-surrogate", src: "line0\n😀x", pos: lsp.Position{Line: 1, Character: 1}, wantLine: 2, wantCol: 1, wantOffset: 6},
+		{name: "second line after emoji", src: "line0\n😀x", pos: lsp.Position{Line: 1, Character: 2}, wantLine: 2, wantCol: 2, wantOffset: 10},
+		{name: "empty source", src: "", pos: lsp.Position{Line: 2, Character: 4}, wantLine: 3, wantCol: 5, wantOffset: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			line, col, off := lsp.PositionToSpec([]byte(tc.src), tc.pos)
+			if line != tc.wantLine || col != tc.wantCol || off != tc.wantOffset {
+				t.Fatalf("PositionToSpec(%q, %+v) = (%d, %d, %d), want (%d, %d, %d)",
+					tc.src, tc.pos, line, col, off, tc.wantLine, tc.wantCol, tc.wantOffset)
+			}
+		})
+	}
+}
