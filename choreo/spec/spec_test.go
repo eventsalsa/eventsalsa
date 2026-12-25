@@ -476,6 +476,36 @@ func TestDiscoverFiles_SkipsZedGrammarsAndNestedGitRepos(t *testing.T) {
 	}
 }
 
+func TestLoader_RejectsEmptyPaths(t *testing.T) {
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "sample.choreo")
+	if err := os.WriteFile(specPath, []byte("context ordering {}\n"), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+	t.Chdir(dir)
+
+	if !spec.IsSpecPath(".") {
+		t.Fatal("IsSpecPath(\".\") = false, want true when current directory contains a .choreo file")
+	}
+	paths, rootDir, err := spec.DiscoverFiles(".")
+	if err != nil || len(paths) != 1 || rootDir != "." {
+		t.Fatalf("DiscoverFiles(\".\") = (%v, %q, %v), want 1 file rooted at \".\"", paths, rootDir, err)
+	}
+
+	for _, target := range []string{"", " ", "\t\n"} {
+		if spec.IsSpecPath(target) {
+			t.Fatalf("IsSpecPath(%q) = true, want false", target)
+		}
+		gotPaths, gotRoot, discErr := spec.DiscoverFiles(target)
+		if discErr == nil || !strings.Contains(discErr.Error(), "empty target path") || len(gotPaths) != 0 || gotRoot != "" {
+			t.Fatalf("DiscoverFiles(%q) = (%v, %q, %v), want empty target path error", target, gotPaths, gotRoot, discErr)
+		}
+		if _, _, loadErr := spec.LoadPath(target); loadErr == nil {
+			t.Fatalf("LoadPath(%q) error = nil, want error", target)
+		}
+	}
+}
+
 func TestFields_CollectionOptionalTypesBlockCommentsAndFormat(t *testing.T) {
 	t.Parallel()
 

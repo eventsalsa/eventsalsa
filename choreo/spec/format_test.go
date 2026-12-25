@@ -2,6 +2,7 @@ package spec_test
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -514,6 +515,134 @@ context blocks_with_comments {
 			if !strings.Contains(got, wantSub) {
 				t.Fatalf("missing expected formatted block %q in:\n%s", wantSub, got)
 			}
+		}
+	})
+}
+
+func TestFormatSource_QuotesNonIdentifierContractIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("all_contract_id_positions_and_canonical_dotted_ident", func(t *testing.T) {
+		t.Parallel()
+		src := `context ordering {
+  event OrderPlaced v1
+
+  command PlaceOrder {
+    emits OrderPlaced
+  }
+
+  command HandleOrder
+
+  actor Customer {
+    dispatches PlaceOrder
+  }
+
+  contract "o.2026" {
+    fields {
+      order_id: uuid
+    }
+  }
+
+  contract "ordering.integration.order_placed.v1"
+
+  projection p {
+    on OrderPlaced {
+      publishes "o.2026"
+    }
+  }
+
+  on OrderPlaced {
+    publishes "o.2026" via "Order Outbound ACL"
+  }
+
+  policy OrderPolicy {
+    on contract "o.2026" via "Order Inbound ACL" when "active" {
+      dispatches HandleOrder
+    }
+  }
+}
+
+scenario "quoted-contract" {
+  flow ordering.PlaceOrder by Customer -> succeeded {
+    publishes "o.2026", "ordering.integration.order_placed.v1"
+  }
+}
+`
+		got := assertFormatIdempotent(t, "quoted_contracts.choreo", src)
+		for _, want := range []string{
+			`  contract "o.2026" {`,
+			`  contract ordering.integration.order_placed.v1`,
+			`      publishes "o.2026"`,
+			`    publishes "o.2026" via "Order Outbound ACL"`,
+			`    on contract "o.2026" via "Order Inbound ACL" when "active" {`,
+			`    publishes "o.2026", ordering.integration.order_placed.v1`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("formatted output missing %q:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("edge_case_ids_round_trip", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name       string
+			id         string
+			wantQuoted bool
+		}{
+			{name: "empty", id: "", wantQuoted: true},
+			{name: "digit_segment", id: "o.2026", wantQuoted: true},
+			{name: "leading_digit", id: "2026.o", wantQuoted: true},
+			{name: "leading_dot", id: ".a", wantQuoted: true},
+			{name: "trailing_dot", id: "a.", wantQuoted: true},
+			{name: "double_dot", id: "a..b", wantQuoted: true},
+			{name: "arrow_in_segment", id: "a->b", wantQuoted: true},
+			{name: "slash", id: "a/b", wantQuoted: true},
+			{name: "space", id: "a b", wantQuoted: true},
+			{name: "quote", id: `a"b`, wantQuoted: true},
+			{name: "newline", id: "a\nb", wantQuoted: true},
+			{name: "non_ascii", id: "o.é", wantQuoted: true},
+			{name: "hyphenated_dotted_ident", id: "a-b.v1", wantQuoted: false},
+		}
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				quoted := strconv.Quote(tc.id)
+				src := "context c {\n" +
+					"  event E v1\n" +
+					"  command Cmd {\n    emits E\n  }\n" +
+					"  contract " + quoted + "\n" +
+					"  on E {\n    publishes " + quoted + "\n  }\n" +
+					"  policy P {\n    on contract " + quoted + " {\n      dispatches Cmd\n    }\n  }\n" +
+					"}\n" +
+					"scenario \"s\" {\n  flow c.Cmd -> succeeded {\n    publishes " + quoted + "\n  }\n}\n"
+				got := assertFormatIdempotent(t, tc.name+".choreo", src)
+				wantToken := tc.id
+				if tc.wantQuoted {
+					wantToken = quoted
+				}
+				for _, wantLine := range []string{
+					"  contract " + wantToken + "\n",
+					"    publishes " + wantToken + "\n",
+					"    on contract " + wantToken + " {\n",
+				} {
+					if !strings.Contains(got, wantLine) {
+						t.Fatalf("expected %q in formatted output:\n%s", wantLine, got)
+					}
+				}
+				f, diags := spec.ParseFile(tc.name+".choreo", []byte(got))
+				if len(diags) > 0 {
+					t.Fatalf("unexpected parse diagnostics: %+v", diags)
+				}
+				ctx := f.Contexts[0]
+				if ctx.Contracts[0].ID != tc.id ||
+					ctx.Reactions[0].Publishes[0].Contract.ID != tc.id ||
+					ctx.Policies[0].ContractRules[0].Contract.ID != tc.id ||
+					f.Scenarios[0].Flows[0].Publishes[0].ID != tc.id {
+					t.Fatalf("round-tripped contract ID mismatch for %q", tc.id)
+				}
+			})
 		}
 	})
 }
