@@ -192,15 +192,21 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 		},
 	))
 
-	// Wrap only the outbound HTTP client in tests while reactor stays completely choreo-free.
-	prodGatewayClient := &http.Client{Timeout: 5 * time.Second}
-	tracedGatewayClient := trace.WrapHTTPClient(rec, "payments", "Stripe", prodGatewayClient,
-		trace.WithOutboundACL("Stripe Charge ACL"),
-	)
+	// Decorate the outbound gateway port strictly in test wiring while reactor stays choreo-free.
+	prodGateway := &httpChargeGateway{
+		gatewayURL: pspServer.URL + "/v1/charges",
+		client:     &http.Client{Timeout: 5 * time.Second},
+	}
+	tracedGateway := &tracedChargeGateway{
+		rec:      rec,
+		bc:       "payments",
+		external: "Stripe",
+		opts:     []trace.ExternalOption{trace.WithOutboundACL("Stripe Charge ACL")},
+		next:     prodGateway,
+	}
 	reg := consumer.NewRegistry()
 	chargePolicy := trace.WrapReactor(rec, "payments", &extChargeReactor{
-		gatewayURL: pspServer.URL + "/v1/charges",
-		client:     tracedGatewayClient,
+		gateway: tracedGateway,
 	}, trace.WithPolicyName("ChargePolicy"))
 	if addErr := reg.Add(chargePolicy, consumer.OnEventTypes("ChargeRequested"), consumer.WithMaxRetries(2)); addErr != nil {
 		t.Fatalf("Registry.Add policy reactor: %v", addErr)
@@ -242,15 +248,18 @@ func TestPostgresEndToEnd_ExternalHTTPGatewayAndSignedWebhookVerification(t *tes
 	})
 
 	wrappedServerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fk := strings.TrimSpace(r.Header.Get("X-Flow")); fk != "" {
-			r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+		fk := strings.TrimSpace(r.Header.Get("X-Flow"))
+		if fk == "" {
+			mux.ServeHTTP(w, r)
+			return
 		}
-		trace.ExternalWebhookMiddleware(rec, "payments", "Stripe",
-			trace.WithInboundACL("Stripe Webhook ACL"),
-			trace.WithWebhookMatcher(func(req *http.Request) bool {
-				return strings.TrimSpace(req.Header.Get("X-Flow")) != ""
-			}),
-		)(mux).ServeHTTP(w, r)
+		r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+		if err := trace.RunInboundExternal(r.Context(), rec, "payments", "Stripe", func(aclCtx context.Context) error {
+			mux.ServeHTTP(w, r.WithContext(aclCtx))
+			return nil
+		}, trace.WithInboundACL("Stripe Webhook ACL")); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	})
 	webhookSrv := httptest.NewServer(wrappedServerHandler)
 	defer webhookSrv.Close()
@@ -359,24 +368,54 @@ scenario "card-flow" {
 	}
 }
 
-type extChargeReactor struct {
+type chargeGateway interface {
+	Charge(ctx context.Context, paymentID string) error
+}
+
+type httpChargeGateway struct {
 	gatewayURL string
 	client     *http.Client
+}
+
+func (g *httpChargeGateway) Charge(ctx context.Context, paymentID string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.gatewayURL, bytes.NewBufferString(paymentID))
+	if err != nil {
+		return err
+	}
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return fmt.Errorf("gateway HTTP status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+type tracedChargeGateway struct {
+	rec      *choreo.Recorder
+	next     chargeGateway
+	bc       string
+	external string
+	opts     []trace.ExternalOption
+}
+
+func (g *tracedChargeGateway) Charge(ctx context.Context, paymentID string) error {
+	return trace.RunExternalCall(ctx, g.rec, g.bc, g.external, func(extCtx context.Context) error {
+		return g.next.Charge(extCtx, paymentID)
+	}, g.opts...)
+}
+
+type extChargeReactor struct {
+	gateway chargeGateway
 }
 
 func (*extChargeReactor) Name() string { return "ChargeReactor" }
 
 //nolint:gocritic // interface method signature requires value store.PersistedEvent
 func (r *extChargeReactor) React(ctx context.Context, pe store.PersistedEvent) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.gatewayURL, bytes.NewBufferString(pe.StreamID))
-	if err != nil {
-		return err
-	}
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
+	return r.gateway.Charge(ctx, pe.StreamID)
 }
 
 func signHMAC(secret, body []byte) string {

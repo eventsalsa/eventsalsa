@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"uuid"
 
@@ -15,285 +14,498 @@ import (
 	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
+	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
 	"eventsalsa.dev/store"
 )
 
-type requestChargeCmd struct{ PaymentID string }
-type handleWebhookCmd struct{ PaymentID string }
+type (
+	requestChargeCmd struct{ PaymentID string }
+	handleInboundCmd struct{ PaymentID string }
+	issueReceiptCmd  struct{ PaymentID string }
+)
 
-func TestWrapHTTPClientAndRunExternalCall(t *testing.T) {
+// chargeGateway models a production outbound port whose HTTP implementation owns
+// transport details and HTTP status-to-error translation.
+type chargeGateway interface {
+	Charge(ctx context.Context, path string) error
+}
+
+type httpChargeGateway struct {
+	baseURL string
+	client  *http.Client
+}
+
+func (g *httpChargeGateway) Charge(ctx context.Context, path string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.baseURL+path, http.NoBody)
+	if err != nil {
+		return err
+	}
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return fmt.Errorf("gateway HTTP status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+type tracedChargeGateway struct {
+	rec      *choreo.Recorder
+	next     chargeGateway
+	bc       string
+	external string
+	opts     []trace.ExternalOption
+}
+
+func (g *tracedChargeGateway) Charge(ctx context.Context, path string) error {
+	return trace.RunExternalCall(ctx, g.rec, g.bc, g.external, func(extCtx context.Context) error {
+		return g.next.Charge(extCtx, path)
+	}, g.opts...)
+}
+
+func TestRunExternalCall_GatewayDecoratorAndGuards(t *testing.T) {
 	t.Parallel()
 
 	var attempts int
 	gatewaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts++
-		if r.URL.Path == "/fail" {
+		switch r.URL.Path {
+		case "/fail-422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		case "/fail-502":
 			w.WriteHeader(http.StatusBadGateway)
-			return
+		default:
+			w.WriteHeader(http.StatusOK)
 		}
-		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(gatewaySrv.Close)
 
 	rec := choreo.NewRecorder()
-	baseClient := &http.Client{}
-	tracedClient := trace.WrapHTTPClient(rec, "payments", "Stripe", baseClient,
-		trace.WithOutboundACL("Stripe Charge ACL"),
-		trace.WithExternalMapping("payments.ChargePolicy -> Stripe Charges API"),
-	)
-	if tracedClient == baseClient || baseClient.Transport != nil {
-		t.Fatal("WrapHTTPClient mutated caller client instead of cloning")
+	prodGateway := &httpChargeGateway{
+		baseURL: gatewaySrv.URL,
+		client:  gatewaySrv.Client(),
+	}
+	tracedGateway := &tracedChargeGateway{
+		rec:      rec,
+		bc:       "payments",
+		external: "Stripe",
+		opts: []trace.ExternalOption{
+			trace.WithOutboundACL("Stripe Charge ACL"),
+			trace.WithExternalMapping("payments.ChargePolicy -> Stripe Charges API"),
+		},
+		next: prodGateway,
 	}
 
-	// Untraced background call outside any active flow must not emit orphan spans.
-	bgReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gatewaySrv.URL+"/health", http.NoBody)
-	if err != nil {
-		t.Fatalf("NewRequestWithContext: %v", err)
+	// Untraced background call outside any active flow emits zero spans.
+	if err := tracedGateway.Charge(context.Background(), "/health"); err != nil {
+		t.Fatalf("untraced Charge: %v", err)
 	}
-	bgResp, bgErr := tracedClient.Do(bgReq)
-	if bgErr != nil {
-		t.Fatalf("untraced Do: %v", bgErr)
-	}
-	_ = bgResp.Body.Close()
 	if got := len(rec.RawNodes()); got != 0 {
-		t.Fatalf("expected 0 raw nodes for untraced background HTTP call, got %d", got)
+		t.Fatalf("expected 0 raw nodes for untraced background call, got %d", got)
 	}
 
-	bus, err := command.NewBus(
-		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			trace.CommandMiddleware(rec, "payments"),
-		),
-	)
-	if err != nil {
-		t.Fatalf("NewBus: %v", err)
-	}
-	rawStore := &fakeEventStore{}
-	wrappedStore := trace.WrapEventStore(rec, "payments", rawStore)
-	command.MustRegister(bus, command.Func[requestChargeCmd](func(ctx context.Context, cmd requestChargeCmd) error {
-		obs, _ := cqrs.ObservabilityFromContext(ctx)
-		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
-			EventID:      uuid.New(),
+	assertRunExternalCallGuards(t, rec)
+
+	bus, rawStore := newPaymentsCommandHarness(t, rec, nil)
+	appendChargeRequested := func(flowKey, paymentID string) store.PersistedEvent {
+		t.Helper()
+		ctx := choreo.WithFlowKey(context.Background(), flowKey)
+		if dErr := bus.Dispatch(ctx, requestChargeCmd{PaymentID: paymentID}); dErr != nil {
+			t.Fatalf("Dispatch(%s): %v", flowKey, dErr)
+		}
+		ev := rawStore.appended[len(rawStore.appended)-1]
+		return store.PersistedEvent{
+			EventID:      ev.EventID,
 			StreamType:   "Payment",
-			StreamID:     cmd.PaymentID,
+			StreamID:     paymentID,
 			EventType:    "ChargeRequested",
 			EventVersion: 1,
-			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
-			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
-		}})
-		return aErr
-	}))
+		}
+	}
 
-	// 1. Happy HTTP outbound call inside wrapped policy reactor + non-HTTP RunExternalCall.
-	ctx := choreo.WithFlowKey(context.Background(), "charge-flow")
-	if dErr := bus.Dispatch(ctx, requestChargeCmd{PaymentID: "pay-1"}); dErr != nil {
-		t.Fatalf("Dispatch: %v", dErr)
-	}
-	pe := store.PersistedEvent{
-		EventID:      rawStore.appended[0].EventID,
-		StreamType:   "Payment",
-		StreamID:     "pay-1",
-		EventType:    "ChargeRequested",
-		EventVersion: 1,
-	}
-	reactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	// 1. Happy outbound HTTP call with custom ACL/mapping + default options with padded externalName.
+	chargePE := appendChargeRequested("charge-flow", "pay-1")
+	chargeReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "charge_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
-			req, rErr := http.NewRequestWithContext(rCtx, http.MethodPost, gatewaySrv.URL+"/charges", http.NoBody)
-			if rErr != nil {
-				return rErr
+			if err := tracedGateway.Charge(rCtx, "/charges"); err != nil {
+				return err
 			}
-			resp, doErr := tracedClient.Do(req)
-			if doErr != nil {
-				return doErr
-			}
-			_ = resp.Body.Close()
-			return trace.RunExternalCall(rCtx, rec, "payments", "SendGrid", func(context.Context) error {
+			return trace.RunExternalCall(rCtx, rec, "payments", "  SendGrid  ", func(context.Context) error {
 				return nil
-			}, trace.WithOutboundACL("SendGrid Email ACL"))
+			})
 		},
 	}, trace.WithPolicyName("ChargePolicy"))
-	if rErr := reactor.React(trace.ForEvent(context.Background(), rec, pe), pe); rErr != nil {
+	if rErr := chargeReactor.React(trace.ForEvent(context.Background(), rec, chargePE), chargePE); rErr != nil {
 		t.Fatalf("React ok: %v", rErr)
 	}
 
-	// 2. HTTP 502 status preserves caller (resp, nil) while marking KindExternal outcome rejected.
-	failReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
-		name: "fail_reactor",
+	// 2. Non-HTTP RunExternalCall error propagates and records rejection with default ACL/mapping.
+	extErr := errors.New("smtp unavailable")
+	errPE := appendChargeRequested("mailgun-failed", "pay-err")
+	errReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+		name: "err_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
-			req, rErr := http.NewRequestWithContext(rCtx, http.MethodPost, gatewaySrv.URL+"/fail", http.NoBody)
-			if rErr != nil {
-				return rErr
-			}
-			resp, doErr := tracedClient.Do(req)
-			if doErr != nil {
-				return doErr
-			}
-			defer func() { _ = resp.Body.Close() }()
-			if resp.StatusCode != http.StatusBadGateway {
-				t.Fatalf("status = %d, want 502 preserved", resp.StatusCode)
-			}
-			return nil
+			return trace.RunExternalCall(rCtx, rec, "payments", "  Mailgun  ", func(context.Context) error {
+				return extErr
+			})
 		},
-	}, trace.WithPolicyName("ChargePolicy"))
-	failCtx := choreo.WithFlowKey(context.Background(), "charge-failed")
-	if dErr := bus.Dispatch(failCtx, requestChargeCmd{PaymentID: "pay-2"}); dErr != nil {
-		t.Fatalf("Dispatch fail flow: %v", dErr)
+	}, trace.WithPolicyName("MailgunPolicy"))
+	if rErr := errReactor.React(trace.ForEvent(context.Background(), rec, errPE), errPE); !errors.Is(rErr, extErr) {
+		t.Fatalf("React mailgun error = %v, want %v", rErr, extErr)
 	}
-	failPE := store.PersistedEvent{
-		EventID:      rawStore.appended[1].EventID,
-		StreamType:   "Payment",
-		StreamID:     "pay-2",
-		EventType:    "ChargeRequested",
-		EventVersion: 1,
+
+	// 3. HTTP 422 and 502 are translated to errors by httpChargeGateway and recorded as rejected.
+	for _, tc := range []struct {
+		flowKey   string
+		paymentID string
+		path      string
+		wantErr   string
+	}{
+		{flowKey: "charge-422", paymentID: "pay-422", path: "/fail-422", wantErr: "gateway HTTP status 422"},
+		{flowKey: "charge-502", paymentID: "pay-502", path: "/fail-502", wantErr: "gateway HTTP status 502"},
+	} {
+		pe := appendChargeRequested(tc.flowKey, tc.paymentID)
+		failReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+			name: "fail_reactor",
+			fn: func(rCtx context.Context, _ store.PersistedEvent) error {
+				return tracedGateway.Charge(rCtx, tc.path)
+			},
+		}, trace.WithPolicyName("ChargePolicy"))
+		rErr := failReactor.React(trace.ForEvent(context.Background(), rec, pe), pe)
+		if rErr == nil || rErr.Error() != tc.wantErr {
+			t.Fatalf("React %s error = %v, want %q", tc.path, rErr, tc.wantErr)
+		}
 	}
-	if rErr := failReactor.React(trace.ForEvent(context.Background(), rec, failPE), failPE); rErr != nil {
-		t.Fatalf("React 502: %v", rErr)
-	}
-	if attempts != 3 {
-		t.Fatalf("gateway attempts = %d, want 3", attempts)
+
+	if attempts != 4 {
+		t.Fatalf("gateway attempts = %d, want 4", attempts)
 	}
 
 	snap, err := rec.Compile()
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
+	assertExternalFlowNodes(t, snap.Nodes, "charge-flow", "Stripe", "Stripe Charge ACL",
+		"payments.ChargePolicy -> Stripe Charges API", choreo.BoundaryOutboundACL, choreo.OutcomeSucceeded, "")
+	assertExternalFlowNodes(t, snap.Nodes, "charge-flow", "SendGrid", "SendGrid Outbound ACL",
+		"payments -> SendGrid", choreo.BoundaryOutboundACL, choreo.OutcomeSucceeded, "")
+	assertExternalFlowNodes(t, snap.Nodes, "mailgun-failed", "Mailgun", "Mailgun Outbound ACL",
+		"payments -> Mailgun", choreo.BoundaryOutboundACL, choreo.OutcomeRejected, extErr.Error())
+	assertExternalFlowNodes(t, snap.Nodes, "charge-422", "Stripe", "Stripe Charge ACL",
+		"payments.ChargePolicy -> Stripe Charges API", choreo.BoundaryOutboundACL, choreo.OutcomeRejected, "gateway HTTP status 422")
+	assertExternalFlowNodes(t, snap.Nodes, "charge-502", "Stripe", "Stripe Charge ACL",
+		"payments.ChargePolicy -> Stripe Charges API", choreo.BoundaryOutboundACL, choreo.OutcomeRejected, "gateway HTTP status 502")
+}
 
-	var sawStripeOK, sawSendGridOK, sawStripe502Rejected bool
-	for _, n := range snap.Nodes {
-		if n.Kind == choreo.KindExternal && n.BC != "" {
-			t.Fatalf("KindExternal %q must have empty BC, got %q", n.Name, n.BC)
-		}
-		if n.FlowKey == "charge-flow" && n.Kind == choreo.KindExternal && n.Name == "Stripe" && n.Outcome == choreo.OutcomeSucceeded {
-			sawStripeOK = true
-		}
-		if n.FlowKey == "charge-flow" && n.Kind == choreo.KindExternal && n.Name == "SendGrid" && n.Outcome == choreo.OutcomeSucceeded {
-			sawSendGridOK = true
-		}
-		if n.FlowKey == "charge-failed" && n.Kind == choreo.KindExternal && n.Name == "Stripe" && n.Outcome == choreo.OutcomeRejected {
-			sawStripe502Rejected = true
-		}
+func assertRunExternalCallGuards(t *testing.T, rec *choreo.Recorder) {
+	t.Helper()
+
+	if err := trace.RunExternalCall(context.Background(), rec, "payments", "SendGrid", nil); err == nil {
+		t.Fatal("RunExternalCall(nil fn) = nil, want error")
 	}
-	if !sawStripeOK || !sawSendGridOK || !sawStripe502Rejected {
-		t.Fatalf("missing expected external nodes (stripeOK=%v sendgridOK=%v stripe502=%v): %+v",
-			sawStripeOK, sawSendGridOK, sawStripe502Rejected, snap.Nodes)
+	var ran bool
+	if err := trace.RunExternalCall(context.Background(), nil, "payments", "SendGrid", func(context.Context) error {
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("RunExternalCall(nil rec): ran=%v err=%v, want true/nil", ran, err)
+	}
+	ran = false
+	if err := trace.RunExternalCall(context.Background(), rec, "payments", "   ", func(context.Context) error {
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("RunExternalCall(blank name): ran=%v err=%v, want true/nil", ran, err)
+	}
+	ran = false
+	if err := trace.RunExternalCall(context.Background(), rec, "payments", "SendGrid", func(context.Context) error {
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("RunExternalCall(untraced ctx): ran=%v err=%v, want true/nil", ran, err)
+	}
+	var gotCtx context.Context
+	//nolint:staticcheck // intentionally verifies nil context fallback
+	if err := trace.RunExternalCall(nil, rec, "payments", "SendGrid", func(ctx context.Context) error {
+		gotCtx = ctx
+		return nil
+	}); err != nil || gotCtx == nil {
+		t.Fatalf("RunExternalCall(nil ctx): ctx=%v err=%v, want non-nil ctx and nil err", gotCtx, err)
+	}
+	if got := len(rec.RawNodes()); got != 0 {
+		t.Fatalf("expected 0 raw nodes from guarded RunExternalCall invocations, got %d", got)
 	}
 }
 
-func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) {
+func TestRunExternalCall_PanicPropagationAndRejection(t *testing.T) {
 	t.Parallel()
 
-	type extCtxKey struct{}
-
 	rec := choreo.NewRecorder()
-	rawStore := &fakeEventStore{}
-	wrappedStore := trace.WrapEventStore(rec, "payments", rawStore)
+	ctx := choreo.WithFlowKey(context.Background(), "outbound-panic-flow")
+	const wantPanic = "outbound gateway panic"
 
-	bus, err := command.NewBus(
-		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			trace.CommandMiddleware(rec, "payments",
-				trace.WithActorExtractor(func(ctx context.Context) string {
-					if v, ok := ctx.Value(extCtxKey{}).(string); ok && v != "" {
-						return ""
-					}
-					return "Customer"
-				}),
-				trace.WithExternalExtractor(func(ctx context.Context) string {
-					if v, ok := ctx.Value(extCtxKey{}).(string); ok {
-						return v
-					}
-					return ""
-				}),
-			),
-		),
-	)
-	if err != nil {
-		t.Fatalf("NewBus: %v", err)
+	gotPanic := capturePanic(func() {
+		if err := trace.RunExternalCall(ctx, rec, "payments", "  Stripe  ", func(context.Context) error {
+			panic(wantPanic)
+		}); err != nil {
+			t.Errorf("unexpected error before panic: %v", err)
+		}
+	})
+	if gotPanic != wantPanic {
+		t.Fatalf("panic = %v, want %q", gotPanic, wantPanic)
 	}
 
-	command.MustRegister(bus, command.Func[requestChargeCmd](func(ctx context.Context, cmd requestChargeCmd) error {
-		obs, _ := cqrs.ObservabilityFromContext(ctx)
-		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
-			EventID:      uuid.New(),
-			StreamType:   "Payment",
-			StreamID:     cmd.PaymentID,
-			EventType:    "ChargeRequested",
-			EventVersion: 1,
-			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
-			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
-		}})
-		return aErr
-	}))
-	command.MustRegister(bus, command.Func[handleWebhookCmd](func(ctx context.Context, cmd handleWebhookCmd) error {
-		obs, _ := cqrs.ObservabilityFromContext(ctx)
-		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
-			EventID:      uuid.New(),
-			StreamType:   "Payment",
-			StreamID:     cmd.PaymentID,
-			EventType:    "PaymentCaptured",
-			EventVersion: 1,
-			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
-			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
-		}})
-		return aErr
-	}))
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	assertExternalFlowNodes(t, snap.Nodes, "outbound-panic-flow", "Stripe", "Stripe Outbound ACL",
+		"payments -> Stripe", choreo.BoundaryOutboundACL, choreo.OutcomeRejected, wantPanic)
+}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /charges", func(w http.ResponseWriter, r *http.Request) {
-		if dErr := bus.Dispatch(r.Context(), requestChargeCmd{PaymentID: "pay-42"}); dErr != nil {
-			http.Error(w, dErr.Error(), http.StatusInternalServerError)
-			return
+func TestRunInboundExternal_GuardsDefaultsOverridesAndNilCtx(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	if err := trace.RunInboundExternal(context.Background(), rec, "payments", "Stripe", nil); err == nil {
+		t.Fatal("RunInboundExternal(nil fn) = nil, want error")
+	}
+
+	var ran bool
+	if err := trace.RunInboundExternal(context.Background(), nil, "payments", "Stripe", func(context.Context) error {
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("RunInboundExternal(nil rec): ran=%v err=%v, want true/nil", ran, err)
+	}
+
+	ran = false
+	if err := trace.RunInboundExternal(context.Background(), rec, "payments", "  ", func(context.Context) error {
+		ran = true
+		return nil
+	}); err != nil || !ran {
+		t.Fatalf("RunInboundExternal(blank name): ran=%v err=%v, want true/nil", ran, err)
+	}
+	if got := len(rec.RawNodes()); got != 0 {
+		t.Fatalf("expected 0 raw nodes from guarded RunInboundExternal invocations, got %d", got)
+	}
+
+	// nil context falls back to context.Background() and records default ACL/mapping with trimmed external name.
+	var nilCtxChild context.Context
+	//nolint:staticcheck // intentionally verifies nil context fallback
+	if err := trace.RunInboundExternal(nil, rec, "payments", "  Stripe  ", func(aclCtx context.Context) error {
+		nilCtxChild = aclCtx
+		return nil
+	}); err != nil || nilCtxChild == nil {
+		t.Fatalf("RunInboundExternal(nil ctx): ctx=%v err=%v, want non-nil ctx and nil err", nilCtxChild, err)
+	}
+
+	// Default ACL name, default mapping, and whitespace trimming on externalName.
+	defaultCtx := choreo.WithFlowKey(context.Background(), "inbound-default-flow")
+	if err := trace.RunInboundExternal(defaultCtx, rec, "payments", "  Adyen  ", func(context.Context) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("RunInboundExternal default: %v", err)
+	}
+
+	// Custom ACL name, custom mapping, and error propagation.
+	boom := errors.New("inbound delivery rejected")
+	errCtx := choreo.WithFlowKey(context.Background(), "inbound-override-flow")
+	err := trace.RunInboundExternal(errCtx, rec, "payments", "  Stripe  ", func(context.Context) error {
+		return boom
+	},
+		trace.WithInboundACL("Custom Webhook ACL"),
+		trace.WithExternalMapping("Stripe webhook -> payments.handleInboundCmd"),
+	)
+	if !errors.Is(err, boom) {
+		t.Fatalf("RunInboundExternal error = %v, want %v", err, boom)
+	}
+
+	snap, compileErr := rec.Compile()
+	if compileErr != nil {
+		t.Fatalf("Compile: %v", compileErr)
+	}
+	assertExternalFlowNodes(t, snap.Nodes, "", "Stripe", "Stripe Inbound ACL",
+		"Stripe -> payments", choreo.BoundaryInboundACL, choreo.OutcomeSucceeded, "")
+	assertExternalFlowNodes(t, snap.Nodes, "inbound-default-flow", "Adyen", "Adyen Inbound ACL",
+		"Adyen -> payments", choreo.BoundaryInboundACL, choreo.OutcomeSucceeded, "")
+	assertExternalFlowNodes(t, snap.Nodes, "inbound-override-flow", "Stripe", "Custom Webhook ACL",
+		"Stripe webhook -> payments.handleInboundCmd", choreo.BoundaryInboundACL, choreo.OutcomeRejected, boom.Error())
+}
+
+func TestRunInboundExternal_PanicPropagationAndRejection(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	ctx := choreo.WithFlowKey(context.Background(), "inbound-panic-flow")
+	const wantPanic = "inbound adapter panic"
+
+	gotPanic := capturePanic(func() {
+		if err := trace.RunInboundExternal(ctx, rec, "payments", "  Stripe  ", func(context.Context) error {
+			panic(wantPanic)
+		}); err != nil {
+			t.Errorf("unexpected error before panic: %v", err)
 		}
-		w.WriteHeader(http.StatusAccepted)
 	})
-	mux.HandleFunc("POST /webhooks/stripe", func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), extCtxKey{}, "Stripe")
-		if dErr := bus.Dispatch(ctx, handleWebhookCmd{PaymentID: "pay-42"}); dErr != nil {
-			http.Error(w, dErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
+	if gotPanic != wantPanic {
+		t.Fatalf("panic = %v, want %q", gotPanic, wantPanic)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	assertExternalFlowNodes(t, snap.Nodes, "inbound-panic-flow", "Stripe", "Stripe Inbound ACL",
+		"Stripe -> payments", choreo.BoundaryInboundACL, choreo.OutcomeRejected, wantPanic)
+}
+
+func TestRunInboundExternal_DomainCommandRejectionVerifiesSpec(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	rejectErr := errors.New("duplicate payment")
+	bus, _ := newPaymentsCommandHarness(t, rec, func(context.Context, handleInboundCmd) error {
+		return command.Reject(rejectErr)
 	})
 
-	wrappedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fk := strings.TrimSpace(r.Header.Get("X-Flow")); fk != "" {
-			r = r.WithContext(choreo.WithFlowKey(r.Context(), fk))
+	flowCtx := choreo.WithFlowKey(context.Background(), "inbound-rejected-flow")
+	inErr := trace.RunInboundExternal(flowCtx, rec, "payments", "Stripe", func(aclCtx context.Context) error {
+		return bus.Dispatch(aclCtx, handleInboundCmd{PaymentID: "pay-dup"})
+	})
+	if !errors.Is(inErr, rejectErr) {
+		t.Fatalf("RunInboundExternal error = %v, want %v", inErr, rejectErr)
+	}
+
+	snap, err := rec.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(snap.Flows) != 1 || snap.Flows[0].Outcome != choreo.OutcomeRejected {
+		t.Fatalf("Flows = %+v, want single Flow with OutcomeRejected", snap.Flows)
+	}
+	assertExternalFlowNodes(t, snap.Nodes, "inbound-rejected-flow", "Stripe", "Stripe Inbound ACL",
+		"Stripe -> payments", choreo.BoundaryInboundACL, choreo.OutcomeRejected, rejectErr.Error())
+
+	var sawRejectedCmd bool
+	for i := range snap.Nodes {
+		n := &snap.Nodes[i]
+		if n.Kind == choreo.KindCommand && n.Name == "handleInboundCmd" {
+			sawRejectedCmd = true
+			if n.External != "Stripe" || n.Actor != "" || n.Outcome != choreo.OutcomeRejected || n.Error != rejectErr.Error() {
+				t.Fatalf("handleInboundCmd = %+v, want External=Stripe Actor=\"\" Outcome=rejected Error=%q",
+					*n, rejectErr.Error())
+			}
 		}
-		trace.ExternalWebhookMiddleware(rec, "payments", "",
-			trace.WithWebhookMatcher(func(req *http.Request) bool {
-				return strings.HasPrefix(req.URL.Path, "/webhooks/")
-			}),
-			trace.WithWebhookResolver(func(req *http.Request) (string, string) {
-				if req.URL.Path == "/webhooks/stripe" {
-					return "Stripe", "Stripe Webhook ACL"
-				}
-				return "", ""
-			}),
-		)(mux).ServeHTTP(w, r)
+	}
+	if !sawRejectedCmd {
+		t.Fatalf("missing rejected handleInboundCmd node: %+v", snap.Nodes)
+	}
+
+	specSrc := `context payments {
+  external Stripe {
+    dispatches handleInboundCmd via "Stripe Inbound ACL"
+  }
+
+  event PaymentCaptured v1
+
+  command handleInboundCmd {
+    emits PaymentCaptured
+  }
+}
+
+scenario "inbound-rejected-flow" {
+  flow payments.handleInboundCmd from Stripe -> rejected
+}
+`
+	f, diags := spec.ParseFile("payments.choreo", []byte(specSrc))
+	if len(diags) > 0 {
+		t.Fatalf("ParseFile: %+v", diags)
+	}
+	ws := spec.MergeFiles("", f)
+	report, vErr := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+	if vErr != nil {
+		t.Fatalf("spec.Verify: %v", vErr)
+	}
+	if !report.OK {
+		t.Fatalf("spec.Verify mismatches: %+v", report.Mismatches)
+	}
+}
+
+func TestRunInboundExternal_BoundaryStopsBeforeDispatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error return stops before dispatch", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		sigErr := errors.New("invalid signature")
+		ctx := choreo.WithFlowKey(context.Background(), "inbound-stop-err")
+		err := trace.RunInboundExternal(ctx, rec, "payments", "Stripe", func(context.Context) error {
+			return sigErr
+		})
+		if !errors.Is(err, sigErr) {
+			t.Fatalf("RunInboundExternal error = %v, want %v", err, sigErr)
+		}
+
+		snap, compileErr := rec.Compile()
+		if compileErr != nil {
+			t.Fatalf("Compile: %v", compileErr)
+		}
+		assertExternalFlowNodes(t, snap.Nodes, "inbound-stop-err", "Stripe", "Stripe Inbound ACL",
+			"Stripe -> payments", choreo.BoundaryInboundACL, choreo.OutcomeRejected, sigErr.Error())
+		assertNoChildCommandsUnderInboundACL(t, snap.Nodes)
 	})
 
-	appSrv := httptest.NewServer(wrappedHandler)
-	t.Cleanup(appSrv.Close)
+	t.Run("clean drop returns nil without dispatch", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		ctx := choreo.WithFlowKey(context.Background(), "inbound-stop-drop")
+		if err := trace.RunInboundExternal(ctx, rec, "payments", "Stripe", func(context.Context) error {
+			return nil
+		}); err != nil {
+			t.Fatalf("RunInboundExternal drop error = %v, want nil", err)
+		}
+
+		snap, compileErr := rec.Compile()
+		if compileErr != nil {
+			t.Fatalf("Compile: %v", compileErr)
+		}
+		assertExternalFlowNodes(t, snap.Nodes, "inbound-stop-drop", "Stripe", "Stripe Inbound ACL",
+			"Stripe -> payments", choreo.BoundaryInboundACL, choreo.OutcomeSucceeded, "")
+		assertNoChildCommandsUnderInboundACL(t, snap.Nodes)
+	})
+}
+
+func TestRunInboundExternal_LinksInboundACLCommandAndVerifiesSpec(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	bus, rawStore := newPaymentsCommandHarness(t, rec, nil)
 
 	gatewaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(gatewaySrv.Close)
-	extHTTP := trace.WrapHTTPClient(rec, "payments", "Stripe", nil, trace.WithOutboundACL("Stripe Charge ACL"))
-
-	// 1. Customer POST /charges + reactor outbound call to Stripe.
-	chargeReq, reqErr := http.NewRequestWithContext(context.Background(), http.MethodPost, appSrv.URL+"/charges", http.NoBody)
-	if reqErr != nil {
-		t.Fatalf("NewRequestWithContext /charges: %v", reqErr)
+	extGateway := &tracedChargeGateway{
+		rec:      rec,
+		bc:       "payments",
+		external: "Stripe",
+		opts:     []trace.ExternalOption{trace.WithOutboundACL("Stripe Charge ACL")},
+		next: &httpChargeGateway{
+			baseURL: gatewaySrv.URL,
+			client:  gatewaySrv.Client(),
+		},
 	}
-	chargeReq.Header.Set("X-Flow", "card-flow")
-	resp1, err := http.DefaultClient.Do(chargeReq)
-	if err != nil {
-		t.Fatalf("POST /charges: %v", err)
-	}
-	_ = resp1.Body.Close()
 
+	// 1. Customer dispatches requestChargeCmd + reactor sends outbound call via decorated gateway port.
+	flowCtx := choreo.WithFlowKey(context.Background(), "card-flow")
+	if dErr := bus.Dispatch(flowCtx, requestChargeCmd{PaymentID: "pay-42"}); dErr != nil {
+		t.Fatalf("Dispatch requestChargeCmd: %v", dErr)
+	}
 	pe := store.PersistedEvent{
 		EventID:      rawStore.appended[0].EventID,
 		StreamType:   "Payment",
@@ -301,36 +513,40 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 		EventType:    "ChargeRequested",
 		EventVersion: 1,
 	}
-	reactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+	chargeReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
 		name: "charge_reactor",
 		fn: func(rCtx context.Context, _ store.PersistedEvent) error {
-			req, rErr := http.NewRequestWithContext(rCtx, http.MethodPost, gatewaySrv.URL+"/v1/charges", http.NoBody)
-			if rErr != nil {
-				return rErr
-			}
-			res, doErr := extHTTP.Do(req)
-			if doErr != nil {
-				return doErr
-			}
-			_ = res.Body.Close()
-			return nil
+			return extGateway.Charge(rCtx, "/v1/charges")
 		},
 	}, trace.WithPolicyName("ChargePolicy"))
-	if rErr := reactor.React(trace.ForEvent(context.Background(), rec, pe), pe); rErr != nil {
-		t.Fatalf("React: %v", rErr)
+	if rErr := chargeReactor.React(trace.ForEvent(context.Background(), rec, pe), pe); rErr != nil {
+		t.Fatalf("React charge: %v", rErr)
 	}
 
-	// 2. Stripe sends async webhook POST /webhooks/stripe.
-	whReq, whReqErr := http.NewRequestWithContext(context.Background(), http.MethodPost, appSrv.URL+"/webhooks/stripe", http.NoBody)
-	if whReqErr != nil {
-		t.Fatalf("NewRequestWithContext /webhooks/stripe: %v", whReqErr)
+	// 2. Inbound external delivery invokes RunInboundExternal and dispatches handleInboundCmd.
+	if inErr := trace.RunInboundExternal(flowCtx, rec, "payments", "Stripe", func(aclCtx context.Context) error {
+		return bus.Dispatch(aclCtx, handleInboundCmd{PaymentID: "pay-42"})
+	}, trace.WithInboundACL("Stripe Inbound ACL")); inErr != nil {
+		t.Fatalf("RunInboundExternal: %v", inErr)
 	}
-	whReq.Header.Set("X-Flow", "card-flow")
-	resp2, err := http.DefaultClient.Do(whReq)
-	if err != nil {
-		t.Fatalf("POST /webhooks/stripe: %v", err)
+
+	// 3. Downstream policy reacts to PaymentCaptured and dispatches issueReceiptCmd.
+	capturedPE := store.PersistedEvent{
+		EventID:      rawStore.appended[1].EventID,
+		StreamType:   "Payment",
+		StreamID:     "pay-42",
+		EventType:    "PaymentCaptured",
+		EventVersion: 1,
 	}
-	_ = resp2.Body.Close()
+	receiptReactor := trace.WrapReactor(rec, "payments", &namedStubReactor{
+		name: "receipt_reactor",
+		fn: func(rCtx context.Context, ev store.PersistedEvent) error {
+			return bus.Dispatch(cqrspostgres.ContextWithEventCausation(rCtx, ev), issueReceiptCmd{PaymentID: ev.StreamID})
+		},
+	}, trace.WithPolicyName("ReceiptPolicy"))
+	if rErr := receiptReactor.React(trace.ForEvent(context.Background(), rec, capturedPE), capturedPE); rErr != nil {
+		t.Fatalf("React receipt: %v", rErr)
+	}
 
 	snap, err := rec.Compile()
 	if err != nil {
@@ -338,22 +554,33 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
 	}
 
 	nodesByID := make(map[string]choreo.Node, len(snap.Nodes))
-	for _, n := range snap.Nodes {
-		nodesByID[n.ID] = n
+	for i := range snap.Nodes {
+		nodesByID[snap.Nodes[i].ID] = snap.Nodes[i]
 	}
-	var sawWebhookCmd bool
-	for _, n := range snap.Nodes {
-		if n.Kind == choreo.KindCommand && n.Name == "handleWebhookCmd" {
-			sawWebhookCmd = true
+	var sawInboundCmd, sawReceiptCmd bool
+	for i := range snap.Nodes {
+		n := &snap.Nodes[i]
+		if n.Kind == choreo.KindCommand && n.Name == "handleInboundCmd" {
+			sawInboundCmd = true
 			parent, hasParent := nodesByID[n.ParentID]
 			if n.External != "Stripe" || n.Actor != "" || !hasParent || parent.BoundaryRole != choreo.BoundaryInboundACL {
-				t.Fatalf("handleWebhookCmd = %+v (parent=%+v), want External=Stripe Actor=\"\" under BoundaryInboundACL",
-					n, parent)
+				t.Fatalf("handleInboundCmd = %+v (parent=%+v), want External=Stripe Actor=\"\" under BoundaryInboundACL",
+					*n, parent)
+			}
+			grandParent, hasGP := nodesByID[parent.ParentID]
+			if !hasGP || grandParent.Kind != choreo.KindExternal || grandParent.Name != "Stripe" {
+				t.Fatalf("inbound ACL parent = %+v, want KindExternal Stripe", grandParent)
+			}
+		}
+		if n.Kind == choreo.KindCommand && n.Name == "issueReceiptCmd" {
+			sawReceiptCmd = true
+			if n.External != "" || n.Actor != "" {
+				t.Fatalf("downstream issueReceiptCmd = %+v, want External=\"\" Actor=\"\"", *n)
 			}
 		}
 	}
-	if !sawWebhookCmd {
-		t.Fatalf("missing handleWebhookCmd node in snapshot: %+v", snap.Nodes)
+	if !sawInboundCmd || !sawReceiptCmd {
+		t.Fatalf("missing expected command nodes (inbound=%v receipt=%v): %+v", sawInboundCmd, sawReceiptCmd, snap.Nodes)
 	}
 
 	specSrc := `context payments {
@@ -362,23 +589,34 @@ func TestExternalWebhookMiddleware_LinksInboundACLCommandAndVerifiesSpec(t *test
   }
 
   external Stripe {
-    dispatches handleWebhookCmd via "Stripe Webhook ACL"
+    dispatches handleInboundCmd via "Stripe Inbound ACL"
   }
 
   event ChargeRequested v1
   event PaymentCaptured v1
+  event ReceiptIssued v1
 
   command requestChargeCmd {
     emits ChargeRequested
   }
 
-  command handleWebhookCmd {
+  command handleInboundCmd {
     emits PaymentCaptured
+  }
+
+  command issueReceiptCmd {
+    emits ReceiptIssued
   }
 
   policy ChargePolicy {
     on ChargeRequested {
       calls Stripe via "Stripe Charge ACL"
+    }
+  }
+
+  policy ReceiptPolicy {
+    on PaymentCaptured {
+      dispatches issueReceiptCmd
     }
   }
 }
@@ -388,8 +626,9 @@ scenario "card-flow" {
     reaches payments.ChargeRequested
     calls Stripe
   }
-  flow payments.handleWebhookCmd from Stripe -> succeeded {
+  flow payments.handleInboundCmd from Stripe -> succeeded {
     reaches payments.PaymentCaptured
+    reaches payments.ReceiptIssued
   }
 }
 `
@@ -407,376 +646,58 @@ scenario "card-flow" {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
-func TestWrapHTTPTransport_CustomClassifierOnRoundTripError(t *testing.T) {
-	t.Parallel()
-
-	rawErr := errors.New("dial tcp: connection reset by peer")
-	normErr := errors.New("gateway_connection_reset")
-
-	cases := []struct {
-		name        string
-		classifyErr error
-		wantOutcome choreo.Outcome
-		wantErrText string
-	}{
-		{
-			name:        "classifier returns nil preserves transport error rejection",
-			classifyErr: nil,
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: rawErr.Error(),
-		},
-		{
-			name:        "classifier returns normalized error",
-			classifyErr: normErr,
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: normErr.Error(),
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			rec := choreo.NewRecorder()
-			var sawResp *http.Response
-			var sawErr error
-			transport := trace.WrapHTTPTransport(
-				rec,
-				"payments",
-				"Stripe",
-				roundTripFunc(func(*http.Request) (*http.Response, error) {
-					return nil, rawErr
-				}),
-				trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
-					sawResp = resp
-					sawErr = err
-					return tc.classifyErr
-				}),
-			)
-
-			ctx := choreo.WithFlowKey(context.Background(), "rt-err-flow")
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
-			if err != nil {
-				t.Fatalf("NewRequestWithContext: %v", err)
-			}
-
-			resp, rtErr := transport.RoundTrip(req)
-			if resp != nil {
-				_ = resp.Body.Close()
-				t.Fatalf("resp = %+v, want nil", resp)
-			}
-			if !errors.Is(rtErr, rawErr) {
-				t.Fatalf("RoundTrip error = %v, want raw error %v", rtErr, rawErr)
-			}
-			if sawResp != nil || !errors.Is(sawErr, rawErr) {
-				t.Fatalf("classifier saw (resp=%v, err=%v), want (nil, %v)", sawResp, sawErr, rawErr)
-			}
-
-			snap, err := rec.Compile()
-			if err != nil {
-				t.Fatalf("Compile: %v", err)
-			}
-			assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryOutboundACL, tc.wantOutcome, tc.wantErrText)
-		})
-	}
-}
-
-func TestWrapHTTPTransport_DefaultRejects4xxAndAllowsCustomOptIn(t *testing.T) {
-	t.Parallel()
-
-	t.Run("default rejects 4xx statuses while preserving response", func(t *testing.T) {
-		t.Parallel()
-
-		statuses := []int{
-			http.StatusBadRequest,
-			http.StatusUnauthorized,
-			http.StatusForbidden,
-			http.StatusNotFound,
-			http.StatusUnprocessableEntity,
-			http.StatusTooManyRequests,
-		}
-		for _, status := range statuses {
-			t.Run(http.StatusText(status), func(t *testing.T) {
-				t.Parallel()
-
-				rec := choreo.NewRecorder()
-				transport := trace.WrapHTTPTransport(
-					rec,
-					"payments",
-					"Stripe",
-					roundTripFunc(func(*http.Request) (*http.Response, error) {
-						return &http.Response{
-							StatusCode: status,
-							Header:     make(http.Header),
-							Body:       http.NoBody,
-						}, nil
-					}),
-				)
-				ctx := choreo.WithFlowKey(context.Background(), "rt-4xx-flow")
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
-				if err != nil {
-					t.Fatalf("NewRequestWithContext: %v", err)
-				}
-				resp, rtErr := transport.RoundTrip(req)
-				if rtErr != nil {
-					t.Fatalf("RoundTrip error = %v, want nil", rtErr)
-				}
-				defer func() { _ = resp.Body.Close() }()
-				if resp.StatusCode != status {
-					t.Fatalf("status = %d, want %d", resp.StatusCode, status)
-				}
-
-				snap, err := rec.Compile()
-				if err != nil {
-					t.Fatalf("Compile: %v", err)
-				}
-				assertExternalAndACLOutcome(
-					t,
-					snap.Nodes,
-					choreo.BoundaryOutboundACL,
-					choreo.OutcomeRejected,
-					fmt.Sprintf("external HTTP status %d", status),
-				)
-			})
-		}
-	})
-
-	t.Run("custom classifier may opt in expected 402 as succeeded", func(t *testing.T) {
-		t.Parallel()
-
-		rec := choreo.NewRecorder()
-		transport := trace.WrapHTTPTransport(
-			rec,
-			"payments",
-			"Stripe",
-			roundTripFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{
-					StatusCode: http.StatusPaymentRequired,
-					Header:     make(http.Header),
-					Body:       http.NoBody,
-				}, nil
-			}),
-			trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
-				if err != nil {
-					return err
-				}
-				if resp != nil && resp.StatusCode == http.StatusPaymentRequired {
-					return nil
-				}
-				if resp != nil && resp.StatusCode >= http.StatusBadRequest {
-					return errors.New("unexpected error status")
-				}
-				return nil
-			}),
-		)
-		ctx := choreo.WithFlowKey(context.Background(), "rt-402-flow")
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stripe.example/charges", http.NoBody)
-		if err != nil {
-			t.Fatalf("NewRequestWithContext: %v", err)
-		}
-		resp, rtErr := transport.RoundTrip(req)
-		if rtErr != nil {
-			t.Fatalf("RoundTrip error = %v, want nil", rtErr)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusPaymentRequired {
-			t.Fatalf("status = %d, want 402", resp.StatusCode)
-		}
-
-		snap, err := rec.Compile()
-		if err != nil {
-			t.Fatalf("Compile: %v", err)
-		}
-		assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryOutboundACL, choreo.OutcomeSucceeded, "")
-	})
-}
-
-func TestExternalWebhookMiddleware_HTTPStatusOutcomes(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name        string
-		handler     func(*testing.T, http.ResponseWriter, *http.Request)
-		classifier  func(*http.Response, error) error
-		wantStatus  int
-		wantBody    string
-		wantOutcome choreo.Outcome
-		wantErrText string
-		wantSawCode int
-		wantFlushed bool
-	}{
-		{
-			name: "HTTP 500 default classifier records rejection without overwriting response",
-			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeTestBody(t, w, "boom")
-			},
-			wantStatus:  http.StatusInternalServerError,
-			wantBody:    "boom",
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: "external HTTP status 500",
-		},
-		{
-			name: "HTTP 422 default classifier records success",
-			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				writeTestBody(t, w, "bad payload")
-			},
-			wantStatus:  http.StatusUnprocessableEntity,
-			wantBody:    "bad payload",
-			wantOutcome: choreo.OutcomeSucceeded,
-			wantErrText: "",
-		},
-		{
-			name: "HTTP 422 custom classifier rejects 4xx",
-			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("X-Webhook-Reason", "invalid_signature")
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				writeTestBody(t, w, "bad sig")
-			},
-			classifier: func(resp *http.Response, _ error) error {
-				if resp.StatusCode >= http.StatusBadRequest {
-					return errors.New(resp.Header.Get("X-Webhook-Reason"))
-				}
-				return nil
-			},
-			wantStatus:  http.StatusUnprocessableEntity,
-			wantBody:    "bad sig",
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: "invalid_signature",
-			wantSawCode: http.StatusUnprocessableEntity,
-		},
-		{
-			name: "HTTP 500 custom classifier suppresses rejection",
-			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				writeTestBody(t, w, "retryable")
-			},
-			classifier: func(*http.Response, error) error {
-				return nil
-			},
-			wantStatus:  http.StatusInternalServerError,
-			wantBody:    "retryable",
-			wantOutcome: choreo.OutcomeSucceeded,
-			wantErrText: "",
-			wantSawCode: http.StatusInternalServerError,
-		},
-		{
-			name: "explicit HTTP 200 records success",
-			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusOK)
-			},
-			wantStatus:  http.StatusOK,
-			wantOutcome: choreo.OutcomeSucceeded,
-		},
-		{
-			name: "implicit HTTP 200 via Write records success and preserves Flush via Unwrap",
-			handler: func(t *testing.T, w http.ResponseWriter, _ *http.Request) {
-				writeTestBody(t, w, "ok")
-				if err := http.NewResponseController(w).Flush(); err != nil {
-					t.Errorf("ResponseController.Flush: %v", err)
-				}
-			},
-			wantStatus:  http.StatusOK,
-			wantBody:    "ok",
-			wantOutcome: choreo.OutcomeSucceeded,
-			wantFlushed: true,
-		},
-		{
-			name:        "implicit HTTP 200 without writes records success",
-			handler:     func(*testing.T, http.ResponseWriter, *http.Request) {},
-			wantStatus:  http.StatusOK,
-			wantOutcome: choreo.OutcomeSucceeded,
-		},
-		{
-			name: "informational 103 followed by 500 records final rejection status",
-			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusEarlyHints)
-				w.WriteHeader(http.StatusInternalServerError)
-			},
-			wantStatus:  http.StatusEarlyHints,
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: "external HTTP status 500",
-		},
-		{
-			name: "duplicate WriteHeader keeps first final status",
-			handler: func(_ *testing.T, w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				w.WriteHeader(http.StatusOK)
-			},
-			wantStatus:  http.StatusInternalServerError,
-			wantOutcome: choreo.OutcomeRejected,
-			wantErrText: "external HTTP status 500",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			rec := choreo.NewRecorder()
-			var sawResp *http.Response
-			var opts []trace.ExternalOption
-			if tc.classifier != nil {
-				opts = append(opts, trace.WithHTTPOutcomeClassifier(func(resp *http.Response, err error) error {
-					sawResp = resp
-					return tc.classifier(resp, err)
-				}))
-			}
-
-			mw := trace.ExternalWebhookMiddleware(rec, "payments", "Stripe", opts...)
-			req := httptest.NewRequestWithContext(
-				choreo.WithFlowKey(context.Background(), "webhook-status-flow"),
-				http.MethodPost,
-				"/webhooks/stripe",
-				http.NoBody,
-			)
-			rr := httptest.NewRecorder()
-			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				tc.handler(t, w, r)
-			})
-			mw(next).ServeHTTP(rr, req)
-
-			if rr.Code != tc.wantStatus {
-				t.Fatalf("status = %d, want %d", rr.Code, tc.wantStatus)
-			}
-			if rr.Body.String() != tc.wantBody {
-				t.Fatalf("body = %q, want %q", rr.Body.String(), tc.wantBody)
-			}
-			if tc.wantFlushed && !rr.Flushed {
-				t.Fatal("expected underlying ResponseRecorder.Flushed to be true")
-			}
-			if tc.wantSawCode != 0 {
-				if sawResp == nil || sawResp.StatusCode != tc.wantSawCode || sawResp.Request == nil {
-					t.Fatalf("classifier response = %+v, want status %d with non-nil Request", sawResp, tc.wantSawCode)
-				}
-			}
-
-			snap, err := rec.Compile()
-			if err != nil {
-				t.Fatalf("Compile: %v", err)
-			}
-			assertExternalAndACLOutcome(t, snap.Nodes, choreo.BoundaryInboundACL, tc.wantOutcome, tc.wantErrText)
-		})
-	}
-}
-
-func writeTestBody(t *testing.T, w http.ResponseWriter, body string) {
+func newPaymentsCommandHarness(
+	t *testing.T,
+	rec *choreo.Recorder,
+	onInbound func(context.Context, handleInboundCmd) error,
+) (*command.Bus, *fakeEventStore) {
 	t.Helper()
-	if _, err := w.Write([]byte(body)); err != nil {
-		t.Errorf("w.Write(%q): %v", body, err)
+
+	rawStore := &fakeEventStore{}
+	wrappedStore := trace.WrapEventStore(rec, "payments", rawStore)
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			command.ObservabilityMiddleware(),
+			trace.CommandMiddleware(rec, "payments",
+				trace.WithActorExtractor(func(context.Context) string { return "Customer" }),
+			),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewBus: %v", err)
 	}
+	appendPaymentEvent := func(ctx context.Context, paymentID, eventType string) error {
+		obs, _ := cqrs.ObservabilityFromContext(ctx)
+		_, aErr := wrappedStore.Append(ctx, nil, store.NoStream(), []store.Event{{
+			EventID:      uuid.New(),
+			StreamType:   "Payment",
+			StreamID:     paymentID,
+			EventType:    eventType,
+			EventVersion: 1,
+			TraceID:      store.NullString{String: obs.TraceID, Valid: obs.TraceID != ""},
+			CausationID:  store.NullString{String: obs.CommandID, Valid: obs.CommandID != ""},
+		}})
+		return aErr
+	}
+	command.MustRegister(bus, command.Func[requestChargeCmd](func(ctx context.Context, cmd requestChargeCmd) error {
+		return appendPaymentEvent(ctx, cmd.PaymentID, "ChargeRequested")
+	}))
+	command.MustRegister(bus, command.Func[handleInboundCmd](func(ctx context.Context, cmd handleInboundCmd) error {
+		if onInbound != nil {
+			return onInbound(ctx, cmd)
+		}
+		return appendPaymentEvent(ctx, cmd.PaymentID, "PaymentCaptured")
+	}))
+	command.MustRegister(bus, command.Func[issueReceiptCmd](func(ctx context.Context, cmd issueReceiptCmd) error {
+		return appendPaymentEvent(ctx, cmd.PaymentID, "ReceiptIssued")
+	}))
+	return bus, rawStore
 }
 
-func assertExternalAndACLOutcome(
+func assertExternalFlowNodes(
 	t *testing.T,
 	nodes []choreo.Node,
+	flowKey, extName, aclName, mapping string,
 	aclRole choreo.BoundaryRole,
 	wantOutcome choreo.Outcome,
 	wantErrText string,
@@ -786,20 +707,48 @@ func assertExternalAndACLOutcome(
 	var sawExternal, sawACL bool
 	for i := range nodes {
 		n := &nodes[i]
-		switch {
-		case n.Kind == choreo.KindExternal && n.Name == "Stripe":
-			sawExternal = true
-		case n.Kind == choreo.KindBoundary && n.BoundaryRole == aclRole:
-			sawACL = true
-		default:
+		if n.FlowKey != flowKey {
 			continue
 		}
-		if n.Outcome != wantOutcome || n.Error != wantErrText {
-			t.Fatalf("node %s (%s) = (outcome=%q, err=%q), want (outcome=%q, err=%q)",
-				n.Kind, n.Name, n.Outcome, n.Error, wantOutcome, wantErrText)
+		switch {
+		case n.Kind == choreo.KindExternal && n.Name == extName:
+			sawExternal = true
+			if n.BC != "" {
+				t.Fatalf("KindExternal %q must have empty BC, got %q", n.Name, n.BC)
+			}
+			if n.Outcome != wantOutcome || n.Error != wantErrText {
+				t.Fatalf("external node %q (flow=%q) = (outcome=%q, err=%q), want (outcome=%q, err=%q)",
+					n.Name, flowKey, n.Outcome, n.Error, wantOutcome, wantErrText)
+			}
+		case n.Kind == choreo.KindBoundary && n.BoundaryRole == aclRole && n.External == extName && n.Name == aclName:
+			sawACL = true
+			if n.Mapping != mapping {
+				t.Fatalf("ACL node %q (flow=%q) mapping = %q, want %q", n.Name, flowKey, n.Mapping, mapping)
+			}
+			if n.Outcome != wantOutcome || n.Error != wantErrText {
+				t.Fatalf("ACL node %q (flow=%q) = (outcome=%q, err=%q), want (outcome=%q, err=%q)",
+					n.Name, flowKey, n.Outcome, n.Error, wantOutcome, wantErrText)
+			}
 		}
 	}
 	if !sawExternal || !sawACL {
-		t.Fatalf("missing expected nodes (external=%v acl=%v): %+v", sawExternal, sawACL, nodes)
+		t.Fatalf("missing expected nodes for flow=%q ext=%q acl=%q (external=%v acl=%v): %+v",
+			flowKey, extName, aclName, sawExternal, sawACL, nodes)
+	}
+}
+
+func assertNoChildCommandsUnderInboundACL(t *testing.T, nodes []choreo.Node) {
+	t.Helper()
+
+	aclIDs := make(map[string]struct{})
+	for i := range nodes {
+		if nodes[i].Kind == choreo.KindBoundary && nodes[i].BoundaryRole == choreo.BoundaryInboundACL {
+			aclIDs[nodes[i].ID] = struct{}{}
+		}
+	}
+	for i := range nodes {
+		if _, underACL := aclIDs[nodes[i].ParentID]; underACL && nodes[i].Kind == choreo.KindCommand {
+			t.Fatalf("unexpected child command under BoundaryInboundACL: %+v", nodes[i])
+		}
 	}
 }

@@ -12,9 +12,8 @@ import (
 )
 
 type commandConfig struct {
-	namer             func(any) string
-	actorExtractor    func(context.Context) string
-	externalExtractor func(context.Context) string
+	namer          func(any) string
+	actorExtractor func(context.Context) string
 }
 
 // CommandOption configures CommandMiddleware.
@@ -31,23 +30,11 @@ func WithCommandNamer(fn func(cmd any) string) CommandOption {
 
 // WithActorExtractor registers an edge-context extractor populating Step.Actor ONLY for
 // root entry commands (where active causal state has no parent step). Automated downstream
-// policy commands remain actor-less.
+// policy commands and commands dispatched inside RunInboundExternal remain actor-less.
 func WithActorExtractor(fn func(context.Context) string) CommandOption {
 	return func(cfg *commandConfig) {
 		if fn != nil {
 			cfg.actorExtractor = fn
-		}
-	}
-}
-
-// WithExternalExtractor registers an edge-context extractor populating Step.External when a
-// command is dispatched at a flow root or directly underneath a BoundaryInboundACL started by
-// RunExternalWebhook / ExternalWebhookMiddleware. Causal topology determines entry vs
-// policy-dispatched commands.
-func WithExternalExtractor(fn func(context.Context) string) CommandOption {
-	return func(cfg *commandConfig) {
-		if fn != nil {
-			cfg.externalExtractor = fn
 		}
 	}
 }
@@ -100,23 +87,16 @@ func RoutedCommandMiddleware(
 }
 
 func resolveCommandExternal(
-	ctx context.Context,
 	rec *choreo.Recorder,
-	cfg commandConfig,
 	state choreo.TraceState,
 ) (external string, isInboundACL bool) {
-	if state.CurrentStepID != "" {
-		if boundExt, ok := rec.LookupCorrelation(extACLKey(state.CurrentStepID)); ok && boundExt != "" {
-			external = boundExt
-			isInboundACL = true
-		}
+	if state.CurrentStepID == "" {
+		return "", false
 	}
-	if cfg.externalExtractor != nil && (state.CurrentStepID == "" || isInboundACL) {
-		if ext := strings.TrimSpace(cfg.externalExtractor(ctx)); ext != "" {
-			external = ext
-		}
+	if boundExt, ok := rec.LookupCorrelation(extACLKey(state.CurrentStepID)); ok && boundExt != "" {
+		return boundExt, true
 	}
-	return external, isInboundACL
+	return "", false
 }
 
 func buildCommandStep(
@@ -129,7 +109,7 @@ func buildCommandStep(
 	obs, _ := cqrs.ObservabilityFromContext(resolvedCtx)
 	state, hasState := choreo.TraceStateFromContext(resolvedCtx)
 
-	external, isInboundACL := resolveCommandExternal(resolvedCtx, rec, cfg, state)
+	external, isInboundACL := resolveCommandExternal(rec, state)
 	stepID := uuid.New().String()
 	flowKey := state.FlowKey
 	obsTraceID := strings.TrimSpace(obs.TraceID)
