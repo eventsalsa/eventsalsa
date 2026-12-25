@@ -2,6 +2,19 @@
 
 > **Monorepo Cutover (`v0.0.2`+):** After `0.0.1`, `snapshot` moved from `github.com/eventsalsa/snapshot` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/snapshot`. Historical entries below are preserved from the original repository.
 
+## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.7...snapshot/v0.0.8) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **snapshot:** GzipWithMaxBytes now returns (PayloadTransformer, error) and rejects maxBytes <= 0. FailOnCorruptSnapshot=true now returns ErrCorruptSnapshot on invalid snapshot metadata.
+
+### Bug Fixes
+
+* **snapshot:** enforce strict corrupt metadata checks and reject non-positive gzip cap ([#663](https://github.com/eventsalsa/eventsalsa/issues/663)) ([f4089c5](https://github.com/eventsalsa/eventsalsa/commit/f4089c579978226dc5b82d9f7d0975a67d7f4fe7)), refs [#563](https://github.com/eventsalsa/eventsalsa/issues/563) [#564](https://github.com/eventsalsa/eventsalsa/issues/564)
+* **snapshot:** enforce strict gzip arity and upfront level validation ([#686](https://github.com/eventsalsa/eventsalsa/issues/686)) ([302500f](https://github.com/eventsalsa/eventsalsa/commit/302500fa75d1709fa62ff1293c207ed430d97668)), refs [#629](https://github.com/eventsalsa/eventsalsa/issues/629)
+* **snapshot:** enforce strict policy, store, migrate-gen CLI, and pgident contracts ([#670](https://github.com/eventsalsa/eventsalsa/issues/670)) ([12960ac](https://github.com/eventsalsa/eventsalsa/commit/12960acf901c53c13a58e4db28f26cb091adc4a5))
+
 ## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/snapshot/v0.0.6...snapshot/v0.0.7) (2026-12-25)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.3...cqrs/persistence/v0.0.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cqrs:** enforce strict IDs, retry config, event versions, causation, and envelope encryption ([#676](https://github.com/eventsalsa/eventsalsa/issues/676)) ([3f68c76](https://github.com/eventsalsa/eventsalsa/commit/3f68c76ac919c2a6c55317b5a07c5ad634f4cba2))
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.2...cqrs/persistence/v0.0.3) (2026-12-14)
 
 

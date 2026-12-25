@@ -2,6 +2,23 @@
 
 > **Monorepo Cutover (`v0.1.0`+):** After `v0.0.6`, `encryption` moved from `github.com/eventsalsa/encryption` into [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa) under `eventsalsa.dev/encryption` (with `kek/awskms` and `kek/gcpkms` tagged starting at `v0.0.1`). Historical entries below are preserved from the original repository.
 
+## [0.7.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.6.0...encryption/v0.7.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** local.Option now returns error (func(*Wrapper) error) and local.NewWrapper/WithCipher reject nil inputs; postgres.Store validates non-empty scope and scopeID before querying; postgres/migrations.SQL and GeneratePostgres require explicit valid Schema/Table and paths; (*encryption.EncryptedKey).KeyScope() panics on a nil receiver. See encryption/UPGRADING.md for migration steps.
+
+### Bug Fixes
+
+* **encryption:** enforce strict config, cachectl, and store validation ([#671](https://github.com/eventsalsa/eventsalsa/issues/671)) ([f2e177f](https://github.com/eventsalsa/eventsalsa/commit/f2e177f4cd78ced5de8dd96e8ac16db9dd260f11))
+* **encryption:** enforce strict options, deterministic key loading, explicit migration config, typed LRU list, and nil-receiver panic ([#682](https://github.com/eventsalsa/eventsalsa/issues/682)) ([ad8a5ba](https://github.com/eventsalsa/eventsalsa/commit/ad8a5ba0edaa95d74fefffb6eed07e7b7af2775d))
+
+
+### Documentation
+
+* **encryption:** pin v0.7.0 in UPGRADING.md ([544fd36](https://github.com/eventsalsa/eventsalsa/commit/544fd3664dfa9acda18cb2793f28028ce64c83a7))
+
 ## [0.6.0](https://github.com/eventsalsa/eventsalsa/compare/encryption/v0.5.0...encryption/v0.6.0) (2026-12-25)
 
 
