@@ -1,585 +1,188 @@
 ---
 title: Understanding event sourcing
-description: Understand event sourcing and build a first flow with eventsalsa.dev/store.
+description: Learn the core concepts, trade-offs, and architecture of event sourcing with eventsalsa.
 ---
 
-# Why event sourcing feels different
+Event sourcing replaces in-place state updates with an append-only log of immutable domain facts. Instead of overwriting a single database row and losing how it changed, you record every meaningful decision that happened over time and derive current state from that history.
 
-If you come from a CRUD-first application, event sourcing can look upside down at first.
+This guide covers the mental model, trade-offs, and architectural building blocks behind event sourcing in `eventsalsa`. If you want to build a service right away, follow [Getting started](../../getting-started/) or walk through [Take a tour](../../../tour/); for SQL migrations and Go API signatures, go straight to the [component reference pages](#how-eventsalsa-components-fit-together).
 
-In a traditional relational model, the database row is the source of truth. An `orders` table holds the current state of each order, and every update overwrites that row:
+## Why event sourcing differs from CRUD
 
-- an order starts as `pending`
-- later it becomes `confirmed`
-- then it becomes `shipped`
-
-At any given moment you can see the latest state, but the path that got you there is usually scattered across audit tables, logs, and application code.
-
-Event sourcing turns that around. Instead of storing only the latest state, you store the sequence of facts that happened to an aggregate over time. You can think of it like a bank statement. A bank statement does not tell you only the balance on the account. It shows the deposits, withdrawals, fees, and transfers that explain how the balance came to be.
-
-That is the practical shift: state is derived from history rather than history being inferred from state.
-
-## A practical order example
-
-Imagine an order in a typical CRUD application.
-
-You might have a table like this:
+In a CRUD model, the database row is the source of truth. An `orders` table stores the latest snapshot of each order:
 
 | id | customer_id | status | total_cents |
 | --- | --- | --- | --- |
 | `ord_123` | `cust_42` | `confirmed` | `34800` |
 
-When something changes, you update the row:
+Adding a line item, updating an address, or confirming the order overwrites columns in place. The current state is easy to read, but the sequence of business decisions that produced it is gone unless you reconstruct it from separate audit tables or logs.
 
-- the customer adds a line item, so `total_cents` changes
-- the order is confirmed, so `status` changes
-- the address is updated, so one or more columns change
-
-That model is simple and works well for many systems. The trade-off is that the database row tells you what the order looks like now, not what happened to it.
-
-With event sourcing, the order is represented by a stream of events instead:
+Event sourcing flips that relationship. Think of a bank statement: it does not store only your current balance—it records the deposits, withdrawals, fees, and transfers that explain how the balance came to be. In the same way, an event-sourced `Order` is stored as an ordered stream of past-tense domain facts:
 
 - `OrderPlaced`
 - `OrderLineAdded`
 - `OrderLineAdded`
 - `OrderConfirmed`
 
-Each event says something that happened. It does not try to store the entire order snapshot every time. To know the current state of the order, you read the stream and apply those events in order.
+Current state is derived from history rather than history being inferred from overwritten state:
 
-That has a few consequences:
+| Dimension | CRUD (State-Based) | Event Sourcing |
+| --- | --- | --- |
+| **Source of truth** | Latest row values | Append-only stream of domain facts |
+| **Write operation** | Validate and overwrite columns | Validate and append new events |
+| **Audit & history** | Separate logs or audit tables | Built into the primary record |
+| **Read queries** | Direct queries against entity tables | Purpose-built read models (projections) |
 
-1. The write side becomes explicit. Commands produce facts.
-2. The history of the aggregate is first-class, not an afterthought.
-3. The current state is still available, but it is reconstructed from the stream or projected into a read model.
+## Event Sourcing vs. State-Based persistence
 
-This is why event sourcing often fits domains where business history matters: orders, payments, subscriptions, ledgers, approvals, inventory movement, and similar workflows where “what happened” is at least as important as “what is true now.”
+Event sourcing shines when business history matters as much as current state—orders, payments, ledgers, subscriptions, approvals, and inventory movement. It pays off when you need:
 
-## “How do I list orders?”
+- a trustworthy audit trail of who or what caused each state change
+- multiple independent read models, analytics views, or downstream integrations fed from the same stream of facts
+- temporal debugging or the ability to rebuild derived views from history
 
-This is usually the first practical question.
+For simpler domains—reference catalogs, user preferences, or CRUD-shaped settings where only the latest value matters—plain relational state storage carries far less conceptual and operational overhead.
 
-If orders are stored as appended events, how do you do something ordinary like:
+In `eventsalsa`, **you do not have to pick one model for your entire system**. [`eventsalsa.dev/cqrs/persistence`](../../components/cqrs/persistence/) defines one pure `Decider[S, E]` contract and one `Adapter[S, E]` abstraction backed by both:
 
-- list all orders
-- search orders by customer
-- show confirmed orders from last week
+- **Event-Sourced storage** via `EventRepository` on top of [`eventsalsa.dev/store`](../../components/store/)
+- **State-Based storage** via `StateRepository[S]` on plain PostgreSQL tables
 
-You generally do **not** answer those queries by scanning and rebuilding every order stream on demand. That would make simple reads unnecessarily expensive.
+Your domain rules and [`eventsalsa.dev/spectest`](../../components/spectest/) unit tests stay identical either way, so each bounded context or aggregate can adopt event sourcing only where it earns its keep.
 
-Instead, you maintain **read models**. For example, you might keep an `order_overview_v1` table with one row per order containing the fields needed for screens, reports, and search.
+## Core concepts
 
-To keep that read model up to date, you need a process that reads events and updates the query-friendly structure. That process is called a **projection**.
+### Streams, ordering, and causal metadata
 
-That gives you two distinct concerns:
+Every event belongs to a logical stream identified by `(StreamType, StreamID)`—for example, `("Order", "ord_123")`. Events are immutable once appended, and `eventsalsa.dev/store` tracks three distinct coordinates on every `store.PersistedEvent`:
 
-- the **event stream**, which is the source of truth for business history
-- the **read model**, which is optimized for queries
+- **`StreamVersion`**: local position inside a single stream, starting at `1` and incrementing by one per event.
+- **`GlobalPosition`**: store-wide sequence number across all streams.
+- **`TransactionID`**: the PostgreSQL transaction identifier (`xid8`) that committed the event, used for visibility-safe global reads.
 
-This guide focuses on the event store first. Later, it also shows an inline projection so you can see how the query side is maintained without introducing more moving parts than necessary.
+Each event also carries optional causal metadata so end-to-end execution flows stay traceable across commands, projections, and contexts:
 
-# Build a first flow with `eventsalsa.dev/store`
+- **`TraceID`**: correlates every hop triggered by one initiating flow (partially indexed for fast lookups).
+- **`CausationID`**: identifies the direct cause of the event, such as the command ID or upstream event ID that emitted it.
 
-For the rest of this guide, the running example is an `Order` aggregate. We will keep the code concrete, but the goal is understanding, not cleverness.
+### Optimistic concurrency and the Decider model
 
-## Install the packages
+When handling a command, you load the aggregate's stream, validate invariants against its current state, and append new events only if the stream has not moved in the meantime. `eventsalsa.dev/store` expresses that expectation explicitly via three modes:
 
-Start with the event store itself and a PostgreSQL driver:
+| Mode | Guarantee | Typical use |
+| --- | --- | --- |
+| `store.NoStream()` | Stream must not exist yet | Creating a new aggregate |
+| `store.Exact(n)` | Stream must currently be at version `n` | Updating an existing aggregate |
+| `store.Any()` | Skip version validation | Imports or specialized internal tooling |
 
-```bash
-go get eventsalsa.dev/store
-go get github.com/jackc/pgx/v5
-go get github.com/google/uuid
-```
+Internally, `store` reserves stream versions atomically on the `stream_heads` table inside the caller's PostgreSQL transaction. When two concurrent commands race on the same stream, one commits and the other fails cleanly with `store.ErrOptimisticConcurrency` instead of silently overwriting a decision.
 
-`eventsalsa.dev/store` is PostgreSQL-backed. The store API is transaction-first, so you stay in control of how database work is grouped and committed.
+To keep domain logic isolated from SQL and infrastructure glue, `eventsalsa.dev/cqrs/persistence` models write behavior with the pure functional **`Decider[S, E]`** pattern:
 
-## Generate the SQL migration
+- **`Initial(id string) S`**: constructs the empty starting state for a stream.
+- **`Evolve(state S, event E) S`**: folds a single historical or newly emitted event into state (stream rehydration).
+- **`Decide(state S, cmd C) ([]E, error)`**: checks business rules against `state` and returns newly emitted events, zero events for an idempotent no-op, or a domain error.
 
-Before you can append events, you need the event store tables.
+Because these functions are pure Go with zero database imports, [`eventsalsa.dev/spectest`](../../components/spectest/) exercises every business invariant in memory in microseconds using `Given / When / Then` assertions.
 
-`eventsalsa.dev/store` ships a small CLI that writes the SQL migration file for you:
+### Read models and projections
 
-```bash
-go run eventsalsa.dev/store/cmd/migrate-gen -output migrations
-```
+An append-only event log excels at loading one stream by ID and recording facts. It is a poor fit for questions like *"list confirmed orders for this customer from last week."* Replaying every stream on demand would be prohibitively slow.
 
-That command writes a timestamped SQL file into `migrations/`. If you want a stable filename, you can set it explicitly:
+Instead, event-sourced systems pair naturally with CQRS: commands write to the event stream, while **projections** turn those events into query-friendly **read models** (for example, an `order_overview_v1` SQL table or a search index).
 
-```bash
-go run eventsalsa.dev/store/cmd/migrate-gen \
-  -output migrations \
-  -filename 001_events.sql
-```
+`eventsalsa` supports two projection modes:
 
-The generated migration creates the append-only `events` table and the `stream_heads` table used for atomic version reservation during append. Apply that SQL with your normal migration process before moving on.
+| Mode | Execution | Consistency | Best fit |
+| --- | --- | --- | --- |
+| **Inline projections** (`cqrs/persistence/postgres`) | Run inside the same `pgx.Tx` as `eventStore.Append` | Strong (read-after-write) | `1–2` lightweight local PostgreSQL tables or uniqueness lookups that callers read immediately after writing |
+| **Async projections** (`consumer`) | Run in background daemons reading the global log | Eventual | Heavy rollups, many read models, search indexes, caches, or external stores where projection failures must not abort commands |
 
-## Open PostgreSQL and create the store
+[`eventsalsa.dev/consumer`](../../components/consumer/) offers single-event and batched handlers in both transaction-attached (`TxProjection`, `TxBatchProjection`) and transaction-detached (`DetachedProjection`, `DetachedBatchProjection`) shapes, scaling handlers across daemon instances with PostgreSQL-native coordination and checkpointing.
 
-Once the schema is in place, open a database connection and create the store object:
+#### MVCC visibility-horizon checkpointing
 
-```go
-package main
+In PostgreSQL, sequence values assigned to `GlobalPosition` guarantee uniqueness—not transaction commit order. A transaction assigned position `100` can commit before a concurrent transaction holding `99`, and rolled-back transactions leave permanent sequence holes. A consumer that tailed `GlobalPosition` alone would silently miss late-committing lower positions or stall on aborted writes.
 
-import (
-	"context"
+`eventsalsa.dev/consumer` avoids that trap by combining PostgreSQL's MVCC snapshot horizon with composite cursors:
 
-	"github.com/jackc/pgx/v5/pgxpool"
+1. Global reads filter strictly with `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, ordered ascending by `(transaction_id, global_position)`.
+2. Higher-XID commits wait automatically while any older concurrent write transaction is still in flight, then become visible in deterministic commit-horizon order as soon as older transactions finish.
+3. Each handler persists its checkpoint monotonically as a composite `(TransactionID, GlobalPosition)` cursor (`store.Cursor`)—atomically inside the same `pgx.Tx` for transactional projections.
 
-	"eventsalsa.dev/store/postgres"
-)
-
-func openStore(ctx context.Context) (*pgxpool.Pool, *postgres.Store, error) {
-	db, err := pgxpool.New(ctx, "postgres://postgres:postgres@localhost:5432/eventsalsa?sslmode=disable")
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if err := db.Ping(ctx); err != nil {
-		db.Close()
-		return nil, nil, err
-	}
-
-	storeConfig := postgres.DefaultStoreConfig()
-	eventStore := postgres.NewStore(storeConfig)
-
-	return db, eventStore, nil
-}
-```
-
-`DefaultStoreConfig()` is enough to get started. If you want to customize table names later, `postgres.NewStoreConfig(...)` accepts functional options for that.
-
-## Define the events for the aggregate
-
-The domain events in your application do not need to depend on `eventsalsa.dev/store`. Keep them as plain Go structs that describe what happened:
-
-```go
-package order
-
-import "time"
-
-type OrderPlaced struct {
-	CustomerID string `json:"customer_id"`
-	Currency   string `json:"currency"`
-}
-
-type OrderLineAdded struct {
-	SKU            string `json:"sku"`
-	Quantity       int    `json:"quantity"`
-	UnitPriceCents int64  `json:"unit_price_cents"`
-}
-
-type OrderConfirmed struct {
-	ConfirmedAt time.Time `json:"confirmed_at"`
-}
-```
-
-That separation matters. The domain event structs describe business facts. The store event envelope is the infrastructure representation used when those facts are persisted.
-
-## Create store events from those domain events
-
-For this walkthrough, we will build a short order history in one go so you can see several events together. In a real system, these events would often be emitted by separate commands over time.
-
-```go
-package main
-
-import (
-	"encoding/json"
-	"time"
-	"github.com/google/uuid"
-
-	"eventsalsa.dev/store"
-)
-
-func buildOrderEvents(orderID string) ([]store.Event, error) {
-	now := time.Now().UTC()
-
-	placed := OrderPlaced{
-		CustomerID: "cust_42",
-		Currency:   "EUR",
-	}
-	lineOne := OrderLineAdded{
-		SKU:            "sku-coffee-grinder",
-		Quantity:       1,
-		UnitPriceCents: 12900,
-	}
-	lineTwo := OrderLineAdded{
-		SKU:            "sku-espresso-cups",
-		Quantity:       2,
-		UnitPriceCents: 3400,
-	}
-	confirmed := OrderConfirmed{
-		ConfirmedAt: now.Add(2 * time.Minute),
-	}
-
-	placedPayload, err := json.Marshal(placed)
-	if err != nil {
-		return nil, err
-	}
-
-	lineOnePayload, err := json.Marshal(lineOne)
-	if err != nil {
-		return nil, err
-	}
-
-	lineTwoPayload, err := json.Marshal(lineTwo)
-	if err != nil {
-		return nil, err
-	}
-
-	confirmedPayload, err := json.Marshal(confirmed)
-	if err != nil {
-		return nil, err
-	}
-
-	events := []store.Event{
-		{
-			StreamType:   "Order",
-			StreamID:     orderID,
-			EventID:      uuid.New(),
-			EventType:    "OrderPlaced",
-			EventVersion: 1,
-			Payload:      placedPayload,
-			Metadata:     []byte(`{}`),
-			CreatedAt:    now,
-		},
-		{
-			StreamType:   "Order",
-			StreamID:     orderID,
-			EventID:      uuid.New(),
-			EventType:    "OrderLineAdded",
-			EventVersion: 1,
-			Payload:      lineOnePayload,
-			Metadata:     []byte(`{}`),
-			CreatedAt:    now.Add(10 * time.Second),
-		},
-		{
-			StreamType:   "Order",
-			StreamID:     orderID,
-			EventID:      uuid.New(),
-			EventType:    "OrderLineAdded",
-			EventVersion: 1,
-			Payload:      lineTwoPayload,
-			Metadata:     []byte(`{}`),
-			CreatedAt:    now.Add(20 * time.Second),
-		},
-		{
-			StreamType:   "Order",
-			StreamID:     orderID,
-			EventID:      uuid.New(),
-			EventType:    "OrderConfirmed",
-			EventVersion: 1,
-			Payload:      confirmedPayload,
-			Metadata:     []byte(`{}`),
-			CreatedAt:    now.Add(30 * time.Second),
-		},
-	}
-
-	return events, nil
-}
-```
-
-Notice what is and is not stored here:
-
-- `EventType` tells projections and readers how to interpret the payload
-- `EventVersion` versions the payload schema
-- `StreamType` and `StreamID` tell the store which stream this event belongs to
-
-The store will assign `StreamVersion` and `GlobalPosition` when you append.
-
-## Append the events
-
-Appending is always done inside a SQL transaction:
-
-```go
-package main
-
-import (
-	"context"
-	"github.com/google/uuid"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"eventsalsa.dev/store"
-)
-
-func createOrder(ctx context.Context, db *pgxpool.Pool, eventStore store.EventStore) error {
-	orderID := uuid.New().String()
-
-	events, err := buildOrderEvents(orderID)
-	if err != nil {
-		return err
-	}
-
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	_, err = eventStore.Append(ctx, tx, store.NoStream(), events)
-	if err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	return nil
-}
-```
-
-The important part here is `store.NoStream()`. It says: _this order must not exist yet_. That is how the first append for a new aggregate is protected.
-
-When you append later events to an existing order, you normally use `store.Exact(currentVersion)` instead. That turns version checking into an explicit part of your write model instead of an accidental race.
-
-## Read the stream back
-
-Reading a stream is straightforward. You ask for one aggregate by type and ID:
-
-```go
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	stream, err := eventStore.ReadStream(ctx, tx, "Order", orderID, nil, nil)
-	if err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-```
-
-That returns the complete ordered history for the order. You can also read only part of the stream by version range:
-
-```go
-fromVersion := int64(2)
-toVersion := int64(4)
-
-stream, err := eventStore.ReadStream(ctx, tx, "Order", orderID, &fromVersion, &toVersion)
-```
-
-That is useful when you want to inspect a slice of history, compare changes across versions, or replay only a known window.
-
-## Rebuild the aggregate from the stream
-
-A stream becomes useful when you apply it back into an aggregate.
-
-Here is a simple `Order` aggregate rebuilt from the event history:
-
-```go
-package main
-
-import (
-	"encoding/json"
-
-	"eventsalsa.dev/store"
-)
-
-type Order struct {
-	ID         string
-	CustomerID string
-	Currency   string
-	Status     string
-	TotalCents int64
-	Version    int64
-	LineCount  int
-}
-
-func LoadOrder(stream store.Stream) (*Order, error) {
-	order := &Order{}
-
-	for _, event := range stream.Events {
-		switch event.EventType {
-		case "OrderPlaced":
-			var data OrderPlaced
-			if err := json.Unmarshal(event.Payload, &data); err != nil {
-				return nil, err
-			}
-
-			order.ID = event.StreamID
-			order.CustomerID = data.CustomerID
-			order.Currency = data.Currency
-			order.Status = "pending"
-
-		case "OrderLineAdded":
-			var data OrderLineAdded
-			if err := json.Unmarshal(event.Payload, &data); err != nil {
-				return nil, err
-			}
-
-			order.LineCount += data.Quantity
-			order.TotalCents += int64(data.Quantity) * data.UnitPriceCents
-
-		case "OrderConfirmed":
-			order.Status = "confirmed"
-		}
-
-		order.Version = event.StreamVersion
-	}
-
-	return order, nil
-}
-```
-
-That is the core mental model of event sourcing in practice. The stream is the history. The aggregate is the result of applying that history.
-
-## Maintain a read model inline
-
-Earlier we looked at the question “how do I list orders?” This is where projections come in.
-
-For a simple query screen, you probably do not want to rebuild every order stream whenever someone opens the orders page. Instead, you maintain a read model shaped for that query.
-
-For this guide, the read model is a single table:
-
-```sql
-CREATE TABLE order_overview_v1 (
-    order_id      TEXT PRIMARY KEY,
-    customer_id   TEXT NOT NULL,
-    status        TEXT NOT NULL,
-    currency      TEXT NOT NULL,
-    total_cents   BIGINT NOT NULL,
-    line_count    INTEGER NOT NULL,
-    version       BIGINT NOT NULL
-);
-```
-
-This table is not the source of truth. It is a projection of the event stream, optimized for reads.
-
-### Define the projection
-
-A projection reads persisted events and maintains a read model table.
-
-```go
-package main
-
-import (
-	"context"
-	"encoding/json"
-
-	"github.com/jackc/pgx/v5"
-
-	"eventsalsa.dev/store"
-)
-
-type OrderOverviewProjection struct{}
-
-func (p *OrderOverviewProjection) Name() string {
-	return "order_overview_v1"
-}
-
-func (p *OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
-	switch event.EventType {
-	case "OrderPlaced":
-		var data OrderPlaced
-		if err := json.Unmarshal(event.Payload, &data); err != nil {
-			return err
-		}
-
-		_, err := tx.Exec(ctx, `
-			INSERT INTO order_overview_v1 (
-				order_id,
-				customer_id,
-				status,
-				currency,
-				total_cents,
-				line_count,
-				version
-			)
-			VALUES ($1, $2, 'pending', $3, 0, 0, $4)
-			ON CONFLICT (order_id) DO UPDATE
-			SET customer_id = EXCLUDED.customer_id,
-			    status = EXCLUDED.status,
-			    currency = EXCLUDED.currency,
-			    version = EXCLUDED.version
-			WHERE order_overview_v1.version < EXCLUDED.version
-		`, event.StreamID, data.CustomerID, data.Currency, event.StreamVersion)
-		return err
-
-	case "OrderLineAdded":
-		var data OrderLineAdded
-		if err := json.Unmarshal(event.Payload, &data); err != nil {
-			return err
-		}
-
-		_, err := tx.Exec(ctx, `
-			UPDATE order_overview_v1
-			SET total_cents = total_cents + $2,
-			    line_count = line_count + $3,
-			    version = $4
-			WHERE order_id = $1
-			  AND version < $4
-		`, event.StreamID, int64(data.Quantity)*data.UnitPriceCents, data.Quantity, event.StreamVersion)
-		return err
-
-	case "OrderConfirmed":
-		_, err := tx.Exec(ctx, `
-			UPDATE order_overview_v1
-			SET status = 'confirmed',
-			    version = $2
-			WHERE order_id = $1
-			  AND version < $2
-		`, event.StreamID, event.StreamVersion)
-		return err
-	}
-
-	return nil
-}
-```
-
-The `version` column is what makes this projection idempotent. If the same event is applied twice, the second run does not advance the row because the stored version is already equal to or higher than the incoming `StreamVersion`.
-
-### Run it inline with the append
-
-If you run that projection inside the same transaction as the append, the event write and the read model update succeed or fail together:
-
-```go
-projection := &OrderOverviewProjection{}
-
-tx, err := db.Begin(ctx)
-if err != nil {
-	return err
-}
-defer tx.Rollback(ctx) //nolint:errcheck
-
-result, err := eventStore.Append(ctx, tx, store.NoStream(), events)
-if err != nil {
-	return err
-}
-
-for _, event := range result.Events {
-	if err := projection.Handle(ctx, tx, event); err != nil {
-		return err
-	}
-}
-
-if err := tx.Commit(ctx); err != nil {
-	return err
-}
-```
-
-That pattern gives you strong consistency: once the transaction commits, both the event stream and the `order_overview_v1` row reflect the same change set.
-
-For a first system, that is often the simplest way to introduce projections. You keep the write model explicit, you get a query-friendly table, and you do not need extra infrastructure to understand the pattern.
-
-:::tip
-Designing your handlers with `Name() string` and `Handle(ctx, tx, event) error` ensures they can be dropped directly into [`eventsalsa.dev/consumer`](../../components/consumer/) if you later decide to run them asynchronously.
+:::note[Keep write transactions short]
+Because `pg_snapshot_xmin(pg_current_snapshot())` reflects the lowest active XID in the database, avoid holding open or `idle in transaction` write sessions with assigned XIDs. Configure `idle_in_transaction_session_timeout` in PostgreSQL so consumer visibility keeps advancing smoothly.
 :::
+
+### Reactive workflows and cross-context choreography
+
+Beyond maintaining read models, domain events drive downstream behavior: policies react to a fact by dispatching another command, calling an external API, or publishing an integration message to another bounded context.
+
+In [`eventsalsa.dev/consumer`](../../components/consumer/), reactive handlers come in two shapes:
+
+- **`Reactor`**: transaction-detached single-event handler (`React(ctx, event)`) with partial-batch prefix progress and single-event failure isolation—suited for side effects (webhooks, emails, broker publishes) and intra-service `cqrs/command` dispatches.
+- **`TxReactor`**: transaction-attached single-event handler (`React(ctx, tx, event)`) for fast local PostgreSQL writes—such as command outbox rows or policy state—that commit atomically with the checkpoint under whole-batch rollback.
+
+Both default to starting from the current log head (`WithStartFromHead()`) so deploying a new reactive workflow against an existing database does not replay historical side effects.
+
+Across bounded contexts, services communicate through **versioned integration contracts** translated by Outbound and Inbound **Anti-Corruption Layers (ACLs)** rather than leaking internal domain events directly. [`eventsalsa.dev/choreo`](../../components/choreo/) models these actors, commands, events, policies, projections, and ACL boundaries in `.choreo` specs, and `choreo/trace` verifies live integration-test traces against the spec and renders visual PR choreography diffs.
+
+### Snapshotting long streams
+
+Replaying a stream with dozens of events is trivial. Replaying a stream with tens of thousands of events on every command adds latency and database I/O.
+
+[`eventsalsa.dev/snapshot`](../../components/snapshot/) bounds load times by storing derived, **disposable checkpoints** keyed by `(stream_type, stream_id, schema_version)`. The event store remains the sole source of truth: on load, the repository fetches the latest valid snapshot at version `S`, replays only the delta events (`S + 1 .. head`), and falls back to full replay from version `1` whenever a snapshot is missing or rejected (while failing fast on context cancellations and PostgreSQL errors).
+
+Key building blocks include:
+
+- **Trigger policies**: control write frequency with `snapshot.EveryNEvents(n)` or `snapshot.Never()`.
+- **Serialization codecs**: `snapshot.JSON[T]()`, `snapshot.PureCodec[T]`, or transactional `snapshot.FuncCodec[T]`.
+- **Payload transformers**: `PayloadTransformer`s (`snapshot.Gzip`, `FuncTransformer`, `PureTransformer`) run strictly outside schema versioning—compressing and encrypting bytes on write and restoring plaintext before upcasting on read.
+- **Rolling schema upcasters**: sequential `Upcasters` (`map[int]snapshot.Upcaster`) migrate cached snapshot payloads in memory (`v -> v + 1`) so pods across versions coexist cleanly during deploys without invalidating the cache.
+
+### Schema evolution without rewriting history
+
+Because committed events are immutable, schemas evolve forward rather than by mutating historical rows.
+
+1. **Directory-versioned events**: organize domain event structs under versioned packages (`events/v1/`, `events/v2/`). Never edit a committed `v1` struct in place—introduce `v2` for breaking changes.
+2. **Generated codecs and typed upcaster chains**: `eventmap-gen` (in `eventsalsa.dev/store`) reads those directories to generate `MarshalEvent`, `FromESEvent`, and `FromESEventAs[T]` helpers, `-custom` `FieldCodec` hooks for encrypted fields, and `-upcast` typed upcaster chains (`Upcasters`, `NewDecoder`, `DecodeWith`) that normalize older events into the current domain shape at read time.
+3. **Static compatibility gates**: `eventsalsa check-events` (in [`eventsalsa.dev/kit`](../../components/kit/)) validates working-tree events against a baseline ref (such as `main`) to block deleted events, removed or renamed JSON keys, incompatible field types, direct edits to committed `vN` structs, `.choreo` spec drift (`EVENT005`), and `@encrypt` codec mismatches (`EVENT006`).
+
+### Privacy and sensitive data
+
+Immutability raises an immediate question: how do you comply with erasure requests (such as GDPR Article 17) when you cannot delete or rewrite historical events?
+
+[`eventsalsa.dev/encryption`](../../components/encryption/) addresses sensitive data using a standalone two-tier **envelope encryption** model:
+
+- **KEKs and DEKs**: long-lived Key Encryption Keys (`kek/awskms`, `kek/gcpkms`, or `kek/local`) wrap random 256-bit Data Encryption Keys generated per `(scope, scopeID)`. Each wrapped DEK is bound to its `(scope, scopeID, keyVersion)` tuple via canonical Additional Authenticated Data (`KeyScope.AAD()`).
+- **Per-subject crypto-shredding**: when an erasure event is appended, an inline projection calls `DestroyKeys` inside the same `pgx.Tx` to hard-delete the subject's DEK and record an erasure tombstone in `<schema>.<table>_tombstones` (so later `CreateKey` or `RotateKey` calls fail with `encryption.ErrKeyDestroyed`). Pair this with `snapshot.Store.Delete`, read-model scrubbing, and post-commit `CachingKeyring.Invalidate()`. Encrypted payload bytes stay intact in the log, but erased fields become permanently unreadable and are redacted during replay.
+- **Rotatable keys**: secrets that need key rotation without losing historical audit readability use versioned DEKs (retaining older keys for decrypting past events), complemented by batch KEK rewrapping via `postgres.RewrapKeys`.
+- **HMAC blind indexes**: because AES-256-GCM uses random nonces, encrypting the same value twice produces distinct ciphertexts. `hash.HMACHasher` computes deterministic HMAC-SHA256 digests so encrypted columns can still back equality lookups and unique constraints without storing plaintext.
+
+:::tip[Decide encryption boundaries early]
+Because event streams are immutable, classify which event fields require `erasable` or `rotatable` protection before deploying a schema to production. Retrofitting encryption after cleartext data is committed is far more expensive than designing it up front.
+:::
+
+## How eventsalsa components fit together
+
+Each module in `eventsalsa` stays small and focused so you adopt only the pieces your service needs:
+
+| Component | Role in an event-sourced system |
+| --- | --- |
+| [AI Kit](../../components/kit/) (`eventsalsa.dev/kit`) | DDD rules, coding-agent skills, `specs/` linting (`check-specs`), and event schema gates (`check-events`) |
+| [Choreography](../../components/choreo/) (`eventsalsa.dev/choreo`) | `.choreo` Event Storming specs, test-time trace capture (`choreo/trace`), live verification, and visual PR diffs |
+| [CQRS Core](../../components/cqrs/) (`eventsalsa.dev/cqrs`) | Transport-free `command.Bus`, `query` execution, observability propagation, retry middleware, and messaging envelopes |
+| [CQRS Persistence](../../components/cqrs/persistence/) (`eventsalsa.dev/cqrs/persistence`) | Pure `Decider[S, E]` wiring across both Event-Sourced (`store`) and State-Based PostgreSQL repositories, explicit transactions, and inline projections |
+| [Store](../../components/store/) (`eventsalsa.dev/store`) | PostgreSQL append-only event log, `stream_heads` optimistic concurrency, global log reader, migrations, and `eventmap-gen` |
+| [Snapshot](../../components/snapshot/) (`eventsalsa.dev/snapshot`) | Disposable PostgreSQL snapshots, trigger policies, payload transformers (compression/encryption), and rolling `Upcasters` |
+| [Consumer](../../components/consumer/) (`eventsalsa.dev/consumer`) | Distributed async projections (`Tx`/`Detached`) and reactors (`Reactor`/`TxReactor`) with MVCC visibility-horizon checkpointing |
+| [Encryption](../../components/encryption/) (`eventsalsa.dev/encryption`) | Standalone KMS-native envelope encryption, crypto-shredding with tombstones, key rotation, and HMAC blind indexing |
+| [Spectest](../../components/spectest/) (`eventsalsa.dev/spectest`) | Zero-dependency in-memory `Given / When / Then` test harness for pure `initial`, `evolve`, and `decide` functions |
+
+In a typical service lifecycle, teams discover and lock flows in `.choreo` specs, implement pure `Decider` rules verified by `spectest`, persist events through `cqrs/persistence` and `store` (with inline projections for immediate reads), scale async read models and reactive policies through `consumer`, bound replay costs with `snapshot`, protect PII with `encryption`, and verify live cross-context execution traces on every pull request with `choreo`.
 
 ## Where to go next
 
-Once the first flow makes sense, the next useful chapters are:
-
-- [Store](../../components/store/) for append semantics, event mapping generation, stream reads, projections, configuration, and operational guidance
-- [Consumer](../../components/consumer/) when you want to move projections into an eventually consistent async runtime
-- [Encryption](../../components/encryption/) before sensitive payload data starts becoming a liability
-- [CQRS](../../components/cqrs/) for write commands (`cqrs/command`), typed reads (`cqrs/query`), observability propagation, and persistence adapters
-- [Spectest](../../components/spectest/) for sub-millisecond in-memory `Given / When / Then` domain specification tests
-- [Choreography](../../components/choreo/) for visualizing multi-context event choreography and reviewing PR flow diffs from integration tests
-
-That sequence tends to match how real systems grow: first get the write model right, then scale the read side, then harden the event payload story before it becomes painful to change.
+- **Spec-first builders:** Walk through [Take a tour](../../../tour/), follow [Getting started](../../getting-started/) to bootstrap a repository with `.choreo` specs and [AI Kit](../../components/kit/), and explore [Choreography](../../components/choreo/) for trace verification and PR diffs.
+- **Hands-on implementers:** Read [CQRS Core](../../components/cqrs/) and [CQRS Persistence](../../components/cqrs/persistence/) to wire pure `Decider`s, write fast unit tests with [Spectest](../../components/spectest/), and dive into [Store](../../components/store/) for migrations, `eventmap-gen`, and low-level append/read semantics.
+- **Scaling and operations:** Add [Snapshot](../../components/snapshot/) for long streams, move background read models and reactive workflows to [Consumer](../../components/consumer/), and lock down sensitive payloads with [Encryption](../../components/encryption/).
