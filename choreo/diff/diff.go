@@ -135,7 +135,10 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 		}
 	}
 
-	diffNodes, summary, baseToHeadID := diffNodesMap(base.Nodes, head.Nodes, cfg.structural)
+	diffNodes, summary, baseToHeadID, err := diffNodesMap(base.Nodes, head.Nodes, cfg.structural)
+	if err != nil {
+		return nil, err
+	}
 	diffEdges, addedEdges, removedEdges := diffEdgesMap(base.Edges, head.Edges, baseToHeadID)
 	summary.AddedEdges = addedEdges
 	summary.RemovedEdges = removedEdges
@@ -230,8 +233,11 @@ func (t *contractDiffTracker) recordRemoved(bNode *choreo.Node, sum *Summary) Di
 	return DiffNode{Node: *bNode, Status: StatusRemoved}
 }
 
-func (t *contractDiffTracker) recordMatched(bNode, hNode *choreo.Node, structural bool, sum *Summary) DiffNode {
-	changes := compareNodeFields(bNode, hNode, structural)
+func (t *contractDiffTracker) recordMatched(bNode, hNode *choreo.Node, structural bool, sum *Summary) (DiffNode, error) {
+	changes, err := compareNodeFields(bNode, hNode, structural)
+	if err != nil {
+		return DiffNode{}, err
+	}
 	st := StatusUnchanged
 	if len(changes) > 0 {
 		st = StatusChanged
@@ -246,10 +252,10 @@ func (t *contractDiffTracker) recordMatched(bNode, hNode *choreo.Node, structura
 		Node:          *hNode,
 		Status:        st,
 		ChangedFields: changes,
-	}
+	}, nil
 }
 
-func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNode, Summary, map[string]string) {
+func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNode, Summary, map[string]string, error) {
 	baseByID := indexNodesByID(baseNodes)
 	headByID := indexNodesByID(headNodes)
 	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
@@ -269,11 +275,19 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNo
 
 		switch {
 		case inBase && inHead:
-			out = append(out, tracker.recordMatched(&bNode, &hNode, structural, &sum))
+			dn, err := tracker.recordMatched(&bNode, &hNode, structural, &sum)
+			if err != nil {
+				return nil, Summary{}, nil, err
+			}
+			out = append(out, dn)
 		case inHead:
 			if bID, paired := headToBase[id]; paired {
 				matchedBase := baseByID[bID]
-				out = append(out, tracker.recordMatched(&matchedBase, &hNode, structural, &sum))
+				dn, err := tracker.recordMatched(&matchedBase, &hNode, structural, &sum)
+				if err != nil {
+					return nil, Summary{}, nil, err
+				}
+				out = append(out, dn)
 				continue
 			}
 			out = append(out, tracker.recordAdded(&hNode, &sum))
@@ -281,7 +295,7 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNo
 			out = append(out, tracker.recordRemoved(&bNode, &sum))
 		}
 	}
-	return out, sum, baseToHead
+	return out, sum, baseToHead, nil
 }
 
 func collectUnmatchedNodeIDs(
@@ -348,10 +362,11 @@ func contractVersionLineageKey(id string, nodes map[string]choreo.Node) (string,
 	if slashIdx <= 0 {
 		return "", false
 	}
-	ancestors := strings.Split(id[:slashIdx], "/")
+	origAncestors := strings.Split(id[:slashIdx], "/")
+	ancestors := slices.Clone(origAncestors)
 	changed := false
-	for i, seg := range ancestors {
-		ancPath := strings.Join(ancestors[:i+1], "/")
+	for i, seg := range origAncestors {
+		ancPath := strings.Join(origAncestors[:i+1], "/")
 		if norm, ok := normalizeAncestorContractSegment(seg, ancPath, nodes); ok {
 			ancestors[i] = norm
 			changed = true
@@ -390,10 +405,11 @@ func allowNameVersionNorm(fields []string, ancPath string, nodes map[string]chor
 	if fields[1] != string(choreo.KindBoundary) {
 		return false
 	}
-	if ancNode, ok := nodes[ancPath]; ok {
-		return ancNode.Kind == choreo.KindBoundary && ancNode.BoundaryRole == choreo.BoundaryIntegrationEvent
+	ancNode, ok := nodes[ancPath]
+	if !ok {
+		return false
 	}
-	return true
+	return ancNode.Kind == choreo.KindBoundary && ancNode.BoundaryRole == choreo.BoundaryIntegrationEvent
 }
 
 // normalizeContractNameVersion normalizes a trailing version token ("v<digits>") in an
@@ -440,7 +456,7 @@ func isASCIIDigits(s string) bool {
 	return true
 }
 
-func compareNodeFields(b, h *choreo.Node, structural bool) []FieldChange {
+func compareNodeFields(b, h *choreo.Node, structural bool) ([]FieldChange, error) {
 	var changes []FieldChange
 	appendField := func(name, bv, hv string) {
 		if bv != hv {
@@ -461,7 +477,7 @@ func compareNodeFields(b, h *choreo.Node, structural bool) []FieldChange {
 	changes = appendNamedListDiff(changes, "external", "externals", len(b.Externals) > 0 || len(h.Externals) > 0, b.EffectiveExternals(), h.EffectiveExternals())
 
 	if structural {
-		return changes
+		return changes, nil
 	}
 
 	appendField("mapping", b.Mapping, h.Mapping)
@@ -470,13 +486,21 @@ func compareNodeFields(b, h *choreo.Node, structural bool) []FieldChange {
 	baseMeta := normalizedDiffMetadata(b.Metadata)
 	headMeta := normalizedDiffMetadata(h.Metadata)
 	if !reflect.DeepEqual(baseMeta, headMeta) {
+		before, err := marshalCompact(baseMeta)
+		if err != nil {
+			return nil, fmt.Errorf("choreo/diff: marshal base metadata for node %q: %w", b.ID, err)
+		}
+		after, err := marshalCompact(headMeta)
+		if err != nil {
+			return nil, fmt.Errorf("choreo/diff: marshal head metadata for node %q: %w", h.ID, err)
+		}
 		changes = append(changes, FieldChange{
 			Field:  "metadata",
-			Before: marshalCompact(baseMeta),
-			After:  marshalCompact(headMeta),
+			Before: before,
+			After:  after,
 		})
 	}
-	return changes
+	return changes, nil
 }
 
 func appendNamedListDiff(
@@ -537,15 +561,15 @@ func contractIdentity(n *choreo.Node) string {
 	return n.BC + "|" + string(n.BoundaryRole) + "|" + strings.TrimSpace(n.Contract)
 }
 
-func marshalCompact(v any) string {
+func marshalCompact(v any) (string, error) {
 	if v == nil {
-		return ""
+		return "", nil
 	}
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Sprintf("%v", v)
+		return "", err
 	}
-	return string(raw)
+	return string(raw), nil
 }
 
 func isContractNode(n *choreo.Node) bool {

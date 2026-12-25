@@ -184,6 +184,23 @@ scenario "bad-proj" {
 `,
 			wantErr: "undeclared projection orders.GhostView",
 		},
+		{
+			name: "undeclared contract in publish rule",
+			src: `
+context orders {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+  on OrderPlaced {
+    publishes orders.integration.undeclared.v1 via "Orders ACL"
+  }
+}
+scenario "bad-contract" {
+  step orders.PlaceOrder by Customer
+}
+`,
+			wantErr: `undeclared contract "orders.integration.undeclared.v1"`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -377,4 +394,29 @@ scenario "captured-explicit" {
 			t.Fatalf("expected does-not-emit error, got %v", err)
 		}
 	})
+}
+
+func TestParseProjectionOnBlock_RejectsProjects(t *testing.T) {
+	t.Parallel()
+
+	src := `context orders {
+  event OrderPlaced v1
+  projection OrderSummary {
+    on OrderPlaced {
+      projects OtherView, AnotherView
+    }
+  }
+}
+`
+	_, diags := spec.ParseFile("proj.choreo", []byte(src))
+	if len(diags) != 1 {
+		t.Fatalf("expected exactly 1 parse diagnostic without cascading errors, got %d: %+v", len(diags), diags)
+	}
+	if diags[0].Code != "CHOREO001" || !strings.Contains(diags[0].Message, "projects") {
+		t.Fatalf("unexpected diagnostic: %+v", diags[0])
+	}
+
+	if _, err := spec.FormatSource("proj.choreo", []byte(src)); err == nil || !strings.Contains(err.Error(), "CHOREO001") {
+		t.Fatalf("expected FormatSource to refuse formatting invalid projection on block, got %v", err)
+	}
 }

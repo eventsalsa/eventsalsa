@@ -720,6 +720,7 @@ func (p *parser) parseProjectionOnBlock(proj *ProjectionDecl) {
 		case tok.kind == tokIdent && (tok.lexeme == "publishes" || tok.lexeme == "triggers" || tok.lexeme == "dispatches"):
 			p.recordProjectionSideEffect(proj, &tok, true)
 		case tok.kind == tokIdent && tok.lexeme == "projects":
+			p.errorAt(tok.span, "unexpected statement %q inside projection %q on block", tok.lexeme, proj.Name)
 			p.advance()
 			_ = p.parseIdentList()
 		default:

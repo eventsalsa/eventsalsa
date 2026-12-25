@@ -1045,12 +1045,15 @@ func (c *compiler) emitCall(se *stepExec, polID, bc, polName string, cr *CallRul
 
 func (c *compiler) expandPublish(se *stepExec, evID, bc, evName string, pub *PublishRule) error {
 	ct := c.idx.contracts[pub.Contract.ID]
+	if ct == nil {
+		return fmt.Errorf("choreo spec: undeclared contract %q published from event %s.%s", pub.Contract.ID, bc, evName)
+	}
 	if strings.TrimSpace(pub.ViaACL) == "" {
 		return fmt.Errorf("choreo spec: publish of contract %q from event %s.%s requires explicit via ACL name", pub.Contract.ID, bc, evName)
 	}
-	display := defaultContractDisplayName(pub.Contract.ID)
-	if ct != nil && ct.DisplayName != "" {
-		display = ct.DisplayName
+	display := ct.DisplayName
+	if display == "" {
+		display = defaultContractDisplayName(pub.Contract.ID)
 	}
 
 	outID := c.nextStepID()

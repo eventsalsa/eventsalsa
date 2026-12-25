@@ -35,7 +35,8 @@ func OpenRootSet(dirs []string) (*RootSet, error) {
 	for _, raw := range dirs {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
-			continue
+			_ = rs.Close()
+			return nil, errors.New("root directory entry cannot be empty")
 		}
 		abs, err := filepath.Abs(trimmed)
 		if err != nil {
@@ -132,12 +133,33 @@ func (rs *RootSet) resolveReadTarget(rawPath string) (rootEntry, string, error) 
 		return rs.matchAbsolute(trimmed)
 	}
 	if rel, ok := cleanRelativeSlash(trimmed); ok {
+		osRel := filepath.FromSlash(rel)
+		var matches []rootEntry
 		for _, e := range rs.entries {
-			if _, err := e.root.Stat(filepath.FromSlash(rel)); err == nil {
-				return e, rel, nil
+			_, err := e.root.Stat(osRel)
+			if err == nil {
+				matches = append(matches, e)
+				continue
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return rootEntry{}, "", fmt.Errorf("stat %q under root %q: %w", rawPath, e.abs, err)
 			}
 		}
-		return rootEntry{}, "", fmt.Errorf("path %q not found under configured roots", rawPath)
+		switch len(matches) {
+		case 0:
+			return rootEntry{}, "", fmt.Errorf("path %q not found under configured roots", rawPath)
+		case 1:
+			return matches[0], rel, nil
+		default:
+			matchedRoots := make([]string, len(matches))
+			for i, m := range matches {
+				matchedRoots[i] = m.abs
+			}
+			return rootEntry{}, "", fmt.Errorf(
+				"relative path %q is ambiguous across configured roots: %s; pass an absolute path inside one root",
+				rawPath, strings.Join(matchedRoots, ", "),
+			)
+		}
 	}
 	return rootEntry{}, "", fmt.Errorf("path %q escapes configured roots", rawPath)
 }

@@ -1,6 +1,7 @@
 package choreo_test
 
 import (
+	"math"
 	"testing"
 
 	"eventsalsa.dev/choreo"
@@ -967,6 +968,58 @@ func TestCanonicalize_StrictOutcomeResolution(t *testing.T) {
 		}
 		if len(snap.Nodes) != 1 || snap.Nodes[0].Outcome != choreo.OutcomeRejected {
 			t.Fatalf("got nodes %+v, want single rejected node", snap.Nodes)
+		}
+	})
+}
+
+func TestCanonicalize_UnmarshalableMetadata(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fails on unmarshalable non-volatile metadata", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			val  any
+		}{
+			{name: "func", val: func() {}},
+			{name: "nan", val: math.NaN()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				raw := []choreo.RawNode{{
+					ID:       "n1",
+					TraceID:  "t1",
+					BC:       "ordering",
+					Kind:     choreo.KindCommand,
+					Name:     "PlaceOrder",
+					Outcome:  choreo.OutcomeSucceeded,
+					Metadata: map[string]any{"bad": tc.val},
+				}}
+				if _, err := choreo.Canonicalize(raw); err == nil {
+					t.Fatalf("expected Canonicalize error for unmarshalable %s metadata", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("skips unmarshalable scrubbed and volatile metadata keys", func(t *testing.T) {
+		t.Parallel()
+		raw := []choreo.RawNode{{
+			ID:      "n1",
+			TraceID: "t1",
+			BC:      "ordering",
+			Kind:    choreo.KindCommand,
+			Name:    "PlaceOrder",
+			Outcome: choreo.OutcomeSucceeded,
+			Metadata: map[string]any{
+				"messageId":     func() {},
+				"custom":        math.NaN(),
+				"correlationId": func() {},
+				"keep":          "ok",
+			},
+		}}
+		if _, err := choreo.Canonicalize(raw, choreo.WithScrubKeys("custom")); err != nil {
+			t.Fatalf("expected scrubbed/volatile unmarshalable metadata to be skipped, got %v", err)
 		}
 	})
 }

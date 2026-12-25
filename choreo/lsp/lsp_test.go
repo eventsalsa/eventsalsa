@@ -32,6 +32,7 @@ type lspClient struct {
 	w      io.Writer
 	respCh chan rpcEnvelope
 	diagCh chan lsp.PublishDiagnosticsParams
+	msgCh  chan lsp.ShowMessageParams
 }
 
 func newLSPClient(t *testing.T, r *bufio.Reader, w io.Writer) *lspClient {
@@ -41,6 +42,7 @@ func newLSPClient(t *testing.T, r *bufio.Reader, w io.Writer) *lspClient {
 		w:      w,
 		respCh: make(chan rpcEnvelope, 32),
 		diagCh: make(chan lsp.PublishDiagnosticsParams, 64),
+		msgCh:  make(chan lsp.ShowMessageParams, 64),
 	}
 	go func() {
 		for {
@@ -52,10 +54,17 @@ func newLSPClient(t *testing.T, r *bufio.Reader, w io.Writer) *lspClient {
 			if uErr := json.Unmarshal(raw, &env); uErr != nil {
 				continue
 			}
-			if env.Method == "textDocument/publishDiagnostics" {
+			switch env.Method {
+			case "textDocument/publishDiagnostics":
 				var dp lsp.PublishDiagnosticsParams
 				if json.Unmarshal(env.Params, &dp) == nil {
 					c.diagCh <- dp
+				}
+				continue
+			case "window/showMessage":
+				var mp lsp.ShowMessageParams
+				if json.Unmarshal(env.Params, &mp) == nil {
+					c.msgCh <- mp
 				}
 				continue
 			}
@@ -118,6 +127,18 @@ func (c *lspClient) drainDiags() []lsp.PublishDiagnosticsParams {
 		select {
 		case d := <-c.diagCh:
 			out = append(out, d)
+		default:
+			return out
+		}
+	}
+}
+
+func (c *lspClient) drainMessages() []lsp.ShowMessageParams {
+	var out []lsp.ShowMessageParams
+	for {
+		select {
+		case m := <-c.msgCh:
+			out = append(out, m)
 		default:
 			return out
 		}
@@ -1858,5 +1879,145 @@ func TestPositionToSpec_UTF16SurrogatePairs(t *testing.T) {
 					tc.src, tc.pos, line, col, off, tc.wantLine, tc.wantCol, tc.wantOffset)
 			}
 		})
+	}
+}
+
+func TestLSP_ShowMessageOnLoadError(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	goodPath := filepath.Join(tmp, "good.choreo")
+	badPath := filepath.Join(tmp, "huge.choreo")
+	goodSrc := `context orders {
+  event OrderPlaced v1
+  command PlaceOrder { emits OrderPlaced }
+  actor Customer { dispatches PlaceOrder }
+  on OrderPlaced {
+    publishes orders.integration.missing.v1 via "Orders ACL"
+  }
+}
+`
+	if err := os.WriteFile(goodPath, []byte(goodSrc), 0o600); err != nil {
+		t.Fatalf("write good.choreo: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	_ = client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	client.notify("initialized", map[string]any{})
+	client.notify("textDocument/didOpen", lsp.DidOpenTextDocumentParams{
+		TextDocument: lsp.TextDocumentItem{
+			URI:        lsp.URIForPath(goodPath),
+			LanguageID: "choreo",
+			Version:    1,
+			Text:       goodSrc,
+		},
+	})
+	_ = client.call(2, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(goodPath)},
+	})
+	_ = client.drainDiags()
+	_ = client.drainMessages()
+
+	// Introduce an oversized .choreo file so spec.LoadOverlay fails deterministically.
+	huge := make([]byte, (4<<20)+1)
+	for i := range huge {
+		huge[i] = ' '
+	}
+	if err := os.WriteFile(badPath, huge, 0o600); err != nil {
+		t.Fatalf("write huge.choreo: %v", err)
+	}
+
+	client.notify("textDocument/didSave", lsp.DidSaveTextDocumentParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(goodPath)},
+	})
+
+	// Server.Run must remain alive and clear stale diagnostics + emit window/showMessage error.
+	symResp := client.call(3, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(goodPath)},
+	})
+	if symResp.Error != nil {
+		t.Fatalf("expected server to stay alive after load error, got %+v", symResp.Error)
+	}
+
+	var cleared bool
+	for _, pub := range client.drainDiags() {
+		if pub.URI == lsp.URIForPath(goodPath) && len(pub.Diagnostics) == 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("expected load error to clear previously published diagnostics")
+	}
+
+	var gotErrMsg bool
+	for _, msg := range client.drainMessages() {
+		if msg.Type == lsp.MessageTypeError && strings.Contains(msg.Message, "failed to load workspace") {
+			gotErrMsg = true
+		}
+	}
+	if !gotErrMsg {
+		t.Fatal("expected window/showMessage error notification on LoadOverlay failure")
+	}
+
+	_ = client.call(4, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}
+
+func TestLSP_RequestSurfacesReadError(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	dirAsFile := filepath.Join(tmp, "dir.choreo")
+	if err := os.Mkdir(dirAsFile, 0o750); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	_ = client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+
+	resp := client.call(2, "textDocument/documentSymbol", lsp.DocumentSymbolParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(dirAsFile)},
+	})
+	if resp.Error == nil || !strings.Contains(resp.Error.Message, "directory") {
+		t.Fatalf("expected RPC error for unreadable directory document, got %+v", resp)
+	}
+
+	_ = client.call(3, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
