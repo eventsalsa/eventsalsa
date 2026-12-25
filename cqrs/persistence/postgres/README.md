@@ -115,7 +115,7 @@ orders, err := postgres.NewSnapshotAdapter(postgres.SnapshotAdapterConfig[domain
 })
 ```
 
-Snapshot writes run inside a PostgreSQL savepoint by default (`FailOnSnapshotSaveError: false`), so transient snapshot/KMS errors invoke `OnSnapshotSaveError` without rolling back valid domain events (set `FailOnSnapshotSaveError: true` for atomic all-or-nothing rollback).
+Snapshot writes fail loudly and roll back the write transaction atomically by default (`BestEffortSnapshotSave: false`). Opt into `BestEffortSnapshotSave: true` (requiring `Logger` or `OnSnapshotSaveError`; otherwise construction returns `ErrBestEffortSnapshotRequiresSink`) to isolate non-fatal codec/transformer errors inside a PostgreSQL savepoint; context, `pgx`/`pgconn`, `*pgconn.PgError`, `*pgconn.ConnectError`, `net.Error`, version-mismatch, and `IsFatalError`-classified errors always propagate.
 
 ## Development
 

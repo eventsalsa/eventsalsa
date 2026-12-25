@@ -204,7 +204,7 @@ func TestParity_CommandMiddleware(t *testing.T) {
 		hasObs   bool
 	}
 
-	run := func(t *testing.T, wrapped, withObs, maskRejections bool, handlerErr error, panicVal any) cmdOutcome {
+	run := func(t *testing.T, wrapped, withObs, strictOpaque bool, handlerErr error, panicVal any) cmdOutcome {
 		t.Helper()
 
 		var mws []command.Middleware
@@ -218,8 +218,8 @@ func TestParity_CommandMiddleware(t *testing.T) {
 		if len(mws) > 0 {
 			opts = append(opts, command.WithMiddleware(mws...))
 		}
-		if maskRejections {
-			opts = append(opts, command.WithMaskRejections())
+		if strictOpaque {
+			opts = append(opts, command.WithStrictOpaqueDispatch(func(context.Context, any, error) {}))
 		}
 		bus, err := command.NewBus(opts...)
 		if err != nil {
@@ -241,18 +241,18 @@ func TestParity_CommandMiddleware(t *testing.T) {
 
 	domainErr := errors.New("insufficient funds")
 	cases := []struct {
-		name           string
-		withObs        bool
-		maskRejections bool
-		handlerErr     error
-		panicVal       any
+		name         string
+		withObs      bool
+		strictOpaque bool
+		handlerErr   error
+		panicVal     any
 	}{
 		{name: "success with obs", withObs: true},
 		{name: "success without obs", withObs: false},
 		{name: "plain error", withObs: true, handlerErr: domainErr},
-		{name: "masked rejection", withObs: true, maskRejections: true, handlerErr: command.Reject(domainErr)},
-		{name: "unmasked rejection", withObs: true, maskRejections: false, handlerErr: command.Reject(domainErr)},
-		{name: "non-rejection error under maskRejections", withObs: true, maskRejections: true, handlerErr: domainErr},
+		{name: "passthrough rejection", withObs: true, handlerErr: command.Reject(domainErr)},
+		{name: "strict opaque rejection", withObs: true, strictOpaque: true, handlerErr: command.Reject(domainErr)},
+		{name: "strict opaque plain error", withObs: true, strictOpaque: true, handlerErr: domainErr},
 		{name: "panic propagation", withObs: true, panicVal: "handler boom"},
 	}
 
@@ -260,8 +260,8 @@ func TestParity_CommandMiddleware(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			unwrapped := run(t, false, tc.withObs, tc.maskRejections, tc.handlerErr, tc.panicVal)
-			wrapped := run(t, true, tc.withObs, tc.maskRejections, tc.handlerErr, tc.panicVal)
+			unwrapped := run(t, false, tc.withObs, tc.strictOpaque, tc.handlerErr, tc.panicVal)
+			wrapped := run(t, true, tc.withObs, tc.strictOpaque, tc.handlerErr, tc.panicVal)
 
 			if (unwrapped.err == nil) != (wrapped.err == nil) || (unwrapped.err != nil && unwrapped.err.Error() != wrapped.err.Error()) {
 				t.Fatalf("err mismatch: unwrapped=%v wrapped=%v", unwrapped.err, wrapped.err)

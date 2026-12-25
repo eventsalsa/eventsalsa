@@ -13,7 +13,7 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 - **Clean command/query split** — separate `command` (`error`) and `query` (`(R, error)`) packages with `Bus.Dispatch` and `query.Execute[R]` entrypoints
 - **Direct handlers or central buses** — decorate individual `command.Handler[C]` or `query.Handler[Q, R]` values via `Wrap`, or register handlers centrally on `command.Bus` and `query.Bus`
 - **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware`, `command.RetryMiddleware`, `command.DisallowNestedCommandMiddleware`, and `query.DisallowInCommandMiddleware`
-- **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `WithErrorClassifier`) from infrastructure faults across explicit dispatch policies (passthrough default, `WithMaskRejections`, `WithStrictOpaqueDispatch`)
+- **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `WithErrorClassifier`) from infrastructure faults across explicit dispatch policies (passthrough default, `WithStrictOpaqueDispatch`)
 - **Observability** — `cqrs.Observability` propagates `TraceID`, `CommandID`, and `CausationID` across nested commands and reads
 
 ## Package Overview
@@ -101,7 +101,7 @@ func runCommands(ctx context.Context) error {
 	}))
 
 	// Returns classified errors by default (inspect with command.IsRejected(err));
-	// pass command.WithMaskRejections() to mask rejections to nil after OnRejected runs.
+	// WithOnRejected observes rejections before they return to the caller.
 	return bus.Dispatch(ctx, PlaceOrder{OrderID: "ord-1", CustomerID: "cust-42"})
 }
 ```

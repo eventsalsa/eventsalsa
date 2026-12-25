@@ -52,6 +52,9 @@ var (
 
 	// ErrNilPayloadTransformer indicates a nil or typed-nil snapshot.PayloadTransformer was supplied.
 	ErrNilPayloadTransformer = errors.New("postgres: snapshot payload transformer cannot be nil")
+
+	// ErrBestEffortSnapshotRequiresSink indicates BestEffortSnapshotSave was enabled without Logger or OnSnapshotSaveError.
+	ErrBestEffortSnapshotRequiresSink = errors.New("postgres: best-effort snapshot save requires Logger or OnSnapshotSaveError")
 )
 
 type concurrencyConflictError struct {

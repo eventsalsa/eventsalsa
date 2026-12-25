@@ -84,7 +84,6 @@ type dispatchPolicy uint8
 
 const (
 	policyPassthrough dispatchPolicy = iota
-	policyMaskRejections
 	policyStrictOpaque
 )
 
@@ -118,21 +117,11 @@ func WithErrorClassifier(fn func(error) error) BusOption {
 }
 
 // WithOnRejected registers an observer invoked whenever a command fails with a rejected
-// error (IsRejected returns true after optional WithErrorClassifier mapping) under
-// default passthrough or WithMaskRejections dispatch policies.
+// error (IsRejected returns true after optional WithErrorClassifier mapping) under the
+// default passthrough dispatch policy.
 func WithOnRejected(fn func(ctx context.Context, cmd any, err error)) BusOption {
 	return func(c *busConfig) {
 		c.onRejected = fn
-	}
-}
-
-// WithMaskRejections configures Dispatch to mask rejected errors (those marked with
-// Reject or mapped by WithErrorClassifier) to nil after invoking any WithOnRejected
-// observer, while still returning unmarked errors to callers.
-func WithMaskRejections() BusOption {
-	return func(c *busConfig) {
-		c.policy = policyMaskRejections
-		c.strictInit = false
 	}
 }
 
@@ -174,8 +163,8 @@ type Bus struct {
 //
 // By default, Dispatch uses passthrough error semantics: post-lookup handler and middleware
 // errors run through any WithErrorClassifier, rejected errors notify any WithOnRejected
-// observer, and the resulting error is returned to the caller. Use WithMaskRejections or
-// WithStrictOpaqueDispatch to mask errors at the bus boundary.
+// observer, and the resulting error is returned to the caller. Use WithStrictOpaqueDispatch
+// to mask all post-lookup errors at the bus boundary.
 func NewBus(opts ...BusOption) (*Bus, error) {
 	cfg := busConfig{
 		policy: policyPassthrough,
@@ -298,7 +287,7 @@ func MustRegister[C any](bus *Bus, h Handler[C], mws ...Middleware) {
 
 // Dispatch invokes the registered handler for cmd's exact dynamic type and applies the
 // configured boundary error policy (passthrough by default, or masking via
-// WithMaskRejections / WithStrictOpaqueDispatch). Callers must pass a non-nil ctx.
+// WithStrictOpaqueDispatch). Callers must pass a non-nil ctx.
 func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 	if b == nil {
 		return cqrs.ErrNilBus
@@ -335,11 +324,6 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 	case policyPassthrough:
 		b.notifyRejected(ctx, cmd, classified)
 		return classified
-	case policyMaskRejections:
-		if b.notifyRejected(ctx, cmd, classified) {
-			return nil
-		}
-		return classified
 	case policyStrictOpaque:
 		if b.onError != nil {
 			b.onError(ctx, cmd, classified)
@@ -363,12 +347,11 @@ func (b *Bus) classifyError(err error) error {
 	return err
 }
 
-func (b *Bus) notifyRejected(ctx context.Context, cmd any, err error) bool {
+func (b *Bus) notifyRejected(ctx context.Context, cmd any, err error) {
 	if !IsRejected(err) {
-		return false
+		return
 	}
 	if b.onRejected != nil {
 		b.onRejected(ctx, cmd, err)
 	}
-	return true
 }

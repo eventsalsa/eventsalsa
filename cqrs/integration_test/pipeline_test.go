@@ -288,7 +288,6 @@ func TestIntegration_DoubleTxFailsDeterministicallyAndOpacityDistinguishesInfra(
 
 	var rejectedCount atomic.Int64
 	edgeBus, err := command.NewBus(
-		command.WithMaskRejections(),
 		command.WithMiddleware(store.txMiddleware()),
 		command.WithErrorClassifier(func(e error) error {
 			if errors.Is(e, errInsufficientFunds) {
@@ -326,9 +325,10 @@ func TestIntegration_DoubleTxFailsDeterministicallyAndOpacityDistinguishesInfra(
 			store.committedN.Load(), store.rolledBackN.Load())
 	}
 
-	// 2. Domain rejection rolls back tx AND masks rejection as nil at edge boundary.
-	if dErr := edgeBus.Dispatch(context.Background(), chargeCmd{Amount: 999}); dErr != nil {
-		t.Fatalf("expected domain rejection to be masked at edge bus, got %v", dErr)
+	// 2. Domain rejection rolls back tx, invokes OnRejected, and returns classified rejected error.
+	dErr := edgeBus.Dispatch(context.Background(), chargeCmd{Amount: 999})
+	if !errors.Is(dErr, errInsufficientFunds) || !command.IsRejected(dErr) {
+		t.Fatalf("expected classified rejected errInsufficientFunds, got %v", dErr)
 	}
 	if rejectedCount.Load() != 1 {
 		t.Fatalf("expected rejectedCount=1, got %d", rejectedCount.Load())
@@ -337,48 +337,14 @@ func TestIntegration_DoubleTxFailsDeterministicallyAndOpacityDistinguishesInfra(
 		t.Fatalf("partial write should have rolled back on rejection, got %v", readErr)
 	}
 
-	// 3. Simulated DB outage must NOT be masked by WithMaskRejections policy!
+	// 3. Simulated DB outage surfaces unmarked and does not trigger OnRejected.
 	store.dbDown.Store(true)
-	if outErr := edgeBus.Dispatch(context.Background(), chargeCmd{Amount: 1}); !errors.Is(outErr, errDBUnavailable) {
-		t.Fatalf("DB outage must surface untouched, got %v", outErr)
+	outErr := edgeBus.Dispatch(context.Background(), chargeCmd{Amount: 1})
+	if !errors.Is(outErr, errDBUnavailable) || command.IsRejected(outErr) {
+		t.Fatalf("DB outage must surface unmarked, got %v", outErr)
 	}
 	if rejectedCount.Load() != 1 {
 		t.Fatalf("DB outage must not trigger onRejected, count=%d", rejectedCount.Load())
-	}
-
-	// 4. Default passthrough bus classifies rejections, invokes OnRejected, rolls back tx, and returns classified error.
-	store.dbDown.Store(false)
-	var internalRejected atomic.Int64
-	internalBus, err := command.NewBus(
-		command.WithMiddleware(store.txMiddleware()),
-		command.WithErrorClassifier(func(e error) error {
-			if errors.Is(e, errInsufficientFunds) {
-				return command.Reject(e)
-			}
-			return e
-		}),
-		command.WithOnRejected(func(context.Context, any, error) {
-			internalRejected.Add(1)
-		}),
-	)
-	if err != nil {
-		t.Fatalf("NewBus internal: %v", err)
-	}
-	command.MustRegister(internalBus, command.Func[chargeCmd](func(ctx context.Context, c chargeCmd) error {
-		if wErr := store.upsertInTx(ctx, &orderRecord{OrderID: "partial-passthrough", Amount: c.Amount}); wErr != nil {
-			return wErr
-		}
-		return errInsufficientFunds
-	}))
-	passthroughErr := internalBus.Dispatch(context.Background(), chargeCmd{Amount: 50})
-	if !errors.Is(passthroughErr, errInsufficientFunds) || !command.IsRejected(passthroughErr) {
-		t.Fatalf("expected classified rejected errInsufficientFunds, got %v", passthroughErr)
-	}
-	if internalRejected.Load() != 1 {
-		t.Fatalf("expected internalRejected=1, got %d", internalRejected.Load())
-	}
-	if _, readErr := store.readCommitted("partial-passthrough"); !errors.Is(readErr, errOrderNotFound) {
-		t.Fatalf("partial write should have rolled back on passthrough rejection, got %v", readErr)
 	}
 }
 

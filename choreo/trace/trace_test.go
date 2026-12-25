@@ -165,13 +165,12 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	}
 }
 
-func TestCommandMiddleware_RecordsMaskedRejection(t *testing.T) {
+func TestCommandMiddleware_RecordsRejection(t *testing.T) {
 	t.Parallel()
 
 	rec := choreo.NewRecorder()
 	domainErr := errors.New("insufficient inventory")
 	bus, err := command.NewBus(
-		command.WithMaskRejections(),
 		command.WithMiddleware(
 			command.ObservabilityMiddleware(),
 			trace.CommandMiddleware(rec, "ordering"),
@@ -184,9 +183,9 @@ func TestCommandMiddleware_RecordsMaskedRejection(t *testing.T) {
 		return command.Reject(domainErr)
 	}))
 
-	// Configured masking policy returns nil to Dispatch caller, yet CommandMiddleware observes raw error.
-	if dispErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "masked-rej"), placeOrderCmd{OrderID: "ord-2"}); dispErr != nil {
-		t.Fatalf("expected masked nil error, got %v", dispErr)
+	dispErr := bus.Dispatch(choreo.WithFlowKey(context.Background(), "rej"), placeOrderCmd{OrderID: "ord-2"})
+	if !errors.Is(dispErr, domainErr) || !command.IsRejected(dispErr) {
+		t.Fatalf("expected classified rejected error, got %v", dispErr)
 	}
 
 	snap, err := rec.Compile()

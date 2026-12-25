@@ -32,13 +32,13 @@ func TestIteration1Example(t *testing.T) {
 		t.Fatalf("newQueryBus: %v", err)
 	}
 
-	// Non-positive total is classified as a business rejection.
+	// Non-positive total is classified as a domain rejection and returned to the caller.
 	if err := cmdBus.Dispatch(ctx, commands.PlaceOrder{
 		OrderID:    "ord-invalid",
 		CustomerID: "cust-42",
 		TotalCents: 0,
-	}); err != nil {
-		t.Fatalf("invalid PlaceOrder should be masked rejection, got: %v", err)
+	}); !errors.Is(err, domain.ErrInvalidOrderTotal) || !command.IsRejected(err) {
+		t.Fatalf("invalid PlaceOrder err = %v, want rejected %v", err, domain.ErrInvalidOrderTotal)
 	}
 
 	// Canceling a non-existent order surfaces ErrOrderNotFound directly (unmasked).
@@ -73,8 +73,10 @@ func TestIteration1Example(t *testing.T) {
 	if err := cmdBus.Dispatch(ctx, commands.CancelOrder{OrderID: "ord-1", Reason: "test"}); err != nil {
 		t.Fatalf("first CancelOrder: %v", err)
 	}
-	if err := cmdBus.Dispatch(ctx, commands.CancelOrder{OrderID: "ord-1", Reason: "duplicate"}); err != nil {
-		t.Fatalf("duplicate CancelOrder should be masked rejection, got: %v", err)
+	if err := cmdBus.Dispatch(ctx, commands.CancelOrder{OrderID: "ord-1", Reason: "duplicate"}); !errors.Is(
+		err, domain.ErrAlreadyCanceled,
+	) || !command.IsRejected(err) {
+		t.Fatalf("duplicate CancelOrder err = %v, want rejected %v", err, domain.ErrAlreadyCanceled)
 	}
 	if len(rejected) != 2 || !errors.Is(rejected[0], domain.ErrInvalidOrderTotal) || !errors.Is(rejected[1], domain.ErrAlreadyCanceled) {
 		t.Fatalf("rejected = %v, want [ErrInvalidOrderTotal, ErrAlreadyCanceled]", rejected)

@@ -19,7 +19,7 @@ Standardizes command/query pipelines, rejection handling, causation restoration,
 
 1. **Command bus ordering (outermost first):** `command.ObservabilityMiddleware` -> `command.DisallowNestedCommandMiddleware` (prevents `command.Handler` -> `command.Bus.Dispatch`) -> optional inner middlewares (including test-only tracing wrappers from `*_test.go`) -> `command.RetryMiddleware` (transient concurrency/transport faults only, never business rejections).
 2. **Query bus ordering (outermost first):** `query.ObservabilityMiddleware` -> `query.DisallowInCommandMiddleware` (blocks `query.Execute` inside active command execution scopes).
-3. **Rejection classification:** Classify expected domain and persistence refusals centrally via `command.Reject(err)` inside `command.WithErrorClassifier` so delivery edges and broker retry filters distinguish business refusals via `command.IsRejected(err)` (unless explicitly wrapped behind `WithMaskRejections` or `WithStrictOpaqueDispatch`).
+3. **Rejection classification:** Classify expected domain and persistence refusals centrally via `command.Reject(err)` inside `command.WithErrorClassifier` so delivery edges and broker retry filters distinguish business refusals via `command.IsRejected(err)` (unless explicitly wrapped behind `WithStrictOpaqueDispatch`).
 4. **Edge authentication:** Authenticate and authorize callers (including webhook signature/replay verification) at the delivery edge before `command.Bus.Dispatch`; never add test-only authentication bypasses to production handlers.
 
 ## 3. Causation Propagation

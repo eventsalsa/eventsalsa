@@ -240,17 +240,16 @@ Configure post-lookup failure behavior via `command.NewBus` options:
 | Option | Behavior on post-lookup errors | Typical fit |
 | --- | --- | --- |
 | *(default)* Passthrough | Runs `WithErrorClassifier`, invokes `WithOnRejected` when `IsRejected`, and returns the classified error | HTTP controllers mapping `command.IsRejected(err)`, Watermill DLQ filters, and tests |
-| `command.WithMaskRejections()` | Runs `WithErrorClassifier`; marked rejections invoke `WithOnRejected` and return `nil`, while unmarked errors return | Edge dispatchers logging rejections centrally via `WithOnRejected` and only surfacing infra faults |
 | `command.WithStrictOpaqueDispatch(onError)` | Runs `WithErrorClassifier`, forwards every post-lookup failure to `onError`, and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
 
 *(Note: `command.WithPassthroughErrors()` remains exported as a deprecated alias for backward compatibility since passthrough is now the default.)*
 
 :::tip
-**Why passthrough is the default (and when to opt into `WithMaskRejections`)**
+**Why passthrough is the default**
 
 Returning classified errors by default keeps callers safe from silent error loss when an endpoint forgets to wire `WithOnRejected` or expects failures to propagate—such as HTTP controllers mapping `command.IsRejected(err)` to `4xx` responses, Watermill consumers routing permanent rejections to a poison queue, and integration tests.
 
-When a thin edge dispatcher intentionally logs rejections centrally via `WithOnRejected` without branching on domain error values (for example to keep synchronous callers decoupled in preparation for async dispatch), opt in explicitly with `command.WithMaskRejections()`.
+When a boundary caller must never branch on downstream error values, opt into `command.WithStrictOpaqueDispatch(onError)` with a required error sink.
 :::
 
 ### Async transport boundaries (Watermill)

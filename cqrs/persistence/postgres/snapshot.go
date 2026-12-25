@@ -3,11 +3,14 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/snapshot"
@@ -40,9 +43,15 @@ type SnapshotConfig[S any] struct {
 	// the event log and full stream replay is used instead (when FailOnCorruptSnapshot is false).
 	OnSnapshotRejected func(ctx context.Context, streamID string, reason string, err error)
 
-	// OnSnapshotSaveError is notified when a snapshot Save fails in best-effort mode
-	// (when FailOnSnapshotSaveError is false).
+	// OnSnapshotSaveError is notified when a snapshot Save fails with a non-fatal error in
+	// best-effort mode (when BestEffortSnapshotSave is true).
 	OnSnapshotSaveError func(ctx context.Context, streamID string, version int64, err error)
+
+	// IsFatalError optionally classifies additional errors returned by a PayloadTransformer,
+	// Upcaster, or Codec as fatal. Fatal errors always propagate immediately without falling back
+	// to full replay on Load or isolating inside a savepoint on Save (even when
+	// BestEffortSnapshotSave is true). Forwarded to snapshot.RepositoryConfig.IsFatalError.
+	IsFatalError func(error) bool
 
 	// Transformers specifies optional outbound/inbound payload transformations (e.g., Gzip, encryption).
 	Transformers []snapshot.PayloadTransformer
@@ -54,9 +63,16 @@ type SnapshotConfig[S any] struct {
 	// instead of falling back to full stream replay.
 	FailOnCorruptSnapshot bool
 
-	// FailOnSnapshotSaveError causes snapshot save failures to abort and roll back the write
-	// transaction instead of isolating the failure in a savepoint so domain events commit.
-	FailOnSnapshotSaveError bool
+	// BestEffortSnapshotSave isolates non-fatal snapshot codec and transformer errors inside a
+	// PostgreSQL savepoint so valid domain events commit, notifying Logger and/or
+	// OnSnapshotSaveError. Requires at least one of Logger or OnSnapshotSaveError; otherwise
+	// construction fails with ErrBestEffortSnapshotRequiresSink.
+	//
+	// Context errors, snapshot.Store.Put errors, pgx/pgconn transaction and connection errors
+	// (pgx.ErrTxClosed, pgx.ErrTxCommitRollback, pgconn.ErrConnClosed, *pgconn.PgError,
+	// *pgconn.ConnectError), net.Error values, version mismatches, and errors matched by
+	// IsFatalError always propagate loudly regardless of this flag.
+	BestEffortSnapshotSave bool
 }
 
 // SnapshotAdapterConfig configures a snapshotted persistence.Adapter[S, E].
@@ -73,18 +89,19 @@ type SnapshotAdapterConfig[S any, E any] struct {
 }
 
 type validatedSnapshotConfig[S any] struct {
-	store                   snapshot.Store
-	codec                   snapshot.Codec[S]
-	logger                  store.Logger
-	upcasters               map[int]snapshot.Upcaster
-	policy                  snapshot.Policy
-	version                 func(state S) int64
-	onRejected              func(ctx context.Context, streamID string, reason string, err error)
-	onSaveError             func(ctx context.Context, streamID string, version int64, err error)
-	transformers            []snapshot.PayloadTransformer
-	schemaVersion           int
-	failOnCorruptSnapshot   bool
-	failOnSnapshotSaveError bool
+	store                  snapshot.Store
+	codec                  snapshot.Codec[S]
+	logger                 store.Logger
+	upcasters              map[int]snapshot.Upcaster
+	policy                 snapshot.Policy
+	version                func(state S) int64
+	onRejected             func(ctx context.Context, streamID string, reason string, err error)
+	onSaveError            func(ctx context.Context, streamID string, version int64, err error)
+	isFatalError           func(error) bool
+	transformers           []snapshot.PayloadTransformer
+	schemaVersion          int
+	failOnCorruptSnapshot  bool
+	bestEffortSnapshotSave bool
 }
 
 type snapshotCore[S any, E any] struct {
@@ -139,6 +156,9 @@ func newSnapshotCore[S any, E any](
 	if snapCfg.Policy == nil {
 		return nil, ErrNilSnapshotPolicy
 	}
+	if snapCfg.BestEffortSnapshotSave && isNilValue(snapCfg.Logger) && snapCfg.OnSnapshotSaveError == nil {
+		return nil, ErrBestEffortSnapshotRequiresSink
+	}
 
 	transformers := slices.Clone(snapCfg.Transformers)
 	for _, tr := range transformers {
@@ -148,21 +168,22 @@ func newSnapshotCore[S any, E any](
 	}
 
 	validatedSnap := validatedSnapshotConfig[S]{
-		transformers:            transformers,
-		store:                   snapCfg.Store,
-		codec:                   snapCfg.Codec,
-		logger:                  snapCfg.Logger,
-		upcasters:               maps.Clone(snapCfg.Upcasters),
-		policy:                  snapCfg.Policy,
-		version:                 snapCfg.Version,
-		onRejected:              snapCfg.OnSnapshotRejected,
-		onSaveError:             snapCfg.OnSnapshotSaveError,
-		schemaVersion:           snapCfg.SchemaVersion,
-		failOnCorruptSnapshot:   snapCfg.FailOnCorruptSnapshot,
-		failOnSnapshotSaveError: snapCfg.FailOnSnapshotSaveError,
+		transformers:           transformers,
+		store:                  snapCfg.Store,
+		codec:                  snapCfg.Codec,
+		logger:                 snapCfg.Logger,
+		upcasters:              maps.Clone(snapCfg.Upcasters),
+		policy:                 snapCfg.Policy,
+		version:                snapCfg.Version,
+		onRejected:             snapCfg.OnSnapshotRejected,
+		onSaveError:            snapCfg.OnSnapshotSaveError,
+		isFatalError:           snapCfg.IsFatalError,
+		schemaVersion:          snapCfg.SchemaVersion,
+		failOnCorruptSnapshot:  snapCfg.FailOnCorruptSnapshot,
+		bestEffortSnapshotSave: snapCfg.BestEffortSnapshotSave,
 	}
 
-	repo, err := snapshot.NewRepository(core.reader, validatedSnap.store, snapshot.RepositoryConfig[S]{
+	repo, err := snapshot.NewRepository(core.reader, storePutErrorWrapper{store: validatedSnap.store}, snapshot.RepositoryConfig[S]{
 		StreamType:    core.streamType,
 		SchemaVersion: validatedSnap.schemaVersion,
 		Initializer:   decider.Initial,
@@ -183,6 +204,7 @@ func newSnapshotCore[S any, E any](
 		Transformers:           validatedSnap.transformers,
 		Logger:                 validatedSnap.logger,
 		OnSnapshotRejected:     validatedSnap.onRejected,
+		IsFatalError:           validatedSnap.isFatalError,
 		FailOnCorruptSnapshot:  validatedSnap.failOnCorruptSnapshot,
 		SkipStreamVerification: true,
 	})
@@ -289,7 +311,15 @@ func (s *snapshotCore[S, E]) saveSnapshot(
 	version int64,
 	state S,
 ) error {
-	if s.snap.failOnSnapshotSaveError {
+	if version <= 0 {
+		return fmt.Errorf("invalid stream version: %d", version)
+	}
+	if s.snap.version != nil {
+		if stateVer := s.snap.version(state); stateVer != version {
+			return fmt.Errorf("state version %d does not match save version %d", stateVer, version)
+		}
+	}
+	if !s.snap.bestEffortSnapshotSave {
 		return s.repo.Save(txCtx, tx, id, version, state)
 	}
 
@@ -298,16 +328,19 @@ func (s *snapshotCore[S, E]) saveSnapshot(
 		return err
 	}
 	if saveErr := s.repo.Save(txCtx, subTx, id, version, state); saveErr != nil {
-		if txCtx.Err() != nil || errors.Is(saveErr, context.Canceled) || errors.Is(saveErr, context.DeadlineExceeded) {
-			return saveErr
-		}
 		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(txCtx), defaultRollbackTimeout)
 		rbErr := subTx.Rollback(rbCtx)
 		cancel()
+		if s.isFatalSnapshotSaveError(txCtx, saveErr) {
+			if rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+				return errors.Join(saveErr, rbErr)
+			}
+			return saveErr
+		}
 		if rbErr != nil {
 			return errors.Join(saveErr, rbErr)
 		}
-		if s.snap.logger != nil {
+		if !isNilValue(s.snap.logger) {
 			s.snap.logger.Error(txCtx, "snapshot save failed; continuing without snapshot",
 				"stream_type", s.core.streamType,
 				"stream_id", id,
@@ -321,4 +354,61 @@ func (s *snapshotCore[S, E]) saveSnapshot(
 		return nil
 	}
 	return subTx.Commit(txCtx)
+}
+
+func (s *snapshotCore[S, E]) isFatalSnapshotSaveError(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if errors.Is(err, pgx.ErrTxClosed) ||
+		errors.Is(err, pgx.ErrTxCommitRollback) ||
+		errors.Is(err, pgconn.ErrConnClosed) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return true
+	}
+	var connErr *pgconn.ConnectError
+	if errors.As(err, &connErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var storeErr snapshotStorePutError
+	if errors.As(err, &storeErr) {
+		return true
+	}
+	return s.snap.isFatalError != nil && s.snap.isFatalError(err)
+}
+
+type snapshotStorePutError struct {
+	err error
+}
+
+func (e snapshotStorePutError) Error() string { return e.err.Error() }
+func (e snapshotStorePutError) Unwrap() error { return e.err }
+
+type storePutErrorWrapper struct {
+	store snapshot.Store
+}
+
+func (w storePutErrorWrapper) Get(ctx context.Context, tx pgx.Tx, streamType, streamID string, maxSchemaVersion int) (snapshot.Snapshot, error) {
+	return w.store.Get(ctx, tx, streamType, streamID, maxSchemaVersion)
+}
+
+func (w storePutErrorWrapper) Put(ctx context.Context, tx pgx.Tx, snap *snapshot.Snapshot) error {
+	if err := w.store.Put(ctx, tx, snap); err != nil {
+		return snapshotStorePutError{err: err}
+	}
+	return nil
+}
+
+func (w storePutErrorWrapper) Delete(ctx context.Context, tx pgx.Tx, streamType, streamID string) error {
+	return w.store.Delete(ctx, tx, streamType, streamID)
 }
