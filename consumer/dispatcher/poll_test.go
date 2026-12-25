@@ -308,6 +308,33 @@ func TestPollDispatcherStartRejectsNilQuerier(t *testing.T) {
 	}
 }
 
+func TestPollDispatcherStartRejectsInvalidInterval(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Millisecond} {
+		dispatcher := NewPollDispatcher(newMockDB(), &mockHeadQuerier{heads: []store.Cursor{cur(1, 1)}}, interval, store.NoOpLogger{})
+		if err := dispatcher.Start(context.Background()); !errors.Is(err, ErrInvalidPollInterval) {
+			t.Fatalf("Start(interval=%s) error = %v, want %v", interval, err, ErrInvalidPollInterval)
+		}
+	}
+}
+
+func TestPollDispatcherStartRejectsNilLogger(t *testing.T) {
+	var typedNil *store.NoOpLogger
+	for _, tc := range []struct {
+		name   string
+		logger store.Logger
+	}{
+		{name: "untyped nil", logger: nil},
+		{name: "typed nil", logger: typedNil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher := NewPollDispatcher(newMockDB(), &mockHeadQuerier{heads: []store.Cursor{cur(1, 1)}}, time.Millisecond, tc.logger)
+			if err := dispatcher.Start(context.Background()); !errors.Is(err, ErrNilLogger) {
+				t.Fatalf("Start() error = %v, want %v", err, ErrNilLogger)
+			}
+		})
+	}
+}
+
 func TestPollDispatcherStartReturnsInitialQueryError(t *testing.T) {
 	dispatcher := NewPollDispatcher(
 		newMockDB(),

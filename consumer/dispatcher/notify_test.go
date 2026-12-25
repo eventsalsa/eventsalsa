@@ -106,6 +106,24 @@ func TestNotifyDispatcherStartRejectsEmptyChannel(t *testing.T) {
 	}
 }
 
+func TestNotifyDispatcherStartRejectsNilLogger(t *testing.T) {
+	var typedNil *store.NoOpLogger
+	for _, tc := range []struct {
+		name   string
+		logger store.Logger
+	}{
+		{name: "untyped nil", logger: nil},
+		{name: "typed nil", logger: typedNil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher := NewNotifyDispatcher("postgres://unused", "worker_events", newMockDB(), &mockHeadQuerier{heads: []store.Cursor{cur(1, 1)}}, tc.logger)
+			if err := dispatcher.Start(context.Background()); !errors.Is(err, ErrNilLogger) {
+				t.Fatalf("Start() error = %v, want %v", err, ErrNilLogger)
+			}
+		})
+	}
+}
+
 func TestNotifyDispatcherStartReturnsInitialQueryError(t *testing.T) {
 	dispatcher := NewNotifyDispatcher(
 		"postgres://unused",

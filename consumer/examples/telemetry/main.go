@@ -87,6 +87,13 @@ func (l *LoggingObserver) OnRebalance(ctx context.Context, assignments map[strin
 	)
 }
 
+func (l *LoggingObserver) OnUnregisteredHandlerAssigned(ctx context.Context, stats consumer.UnregisteredHandlerStats) {
+	l.logger.WarnContext(ctx, "assigned handler is not registered on this instance; skipping",
+		"instance_id", stats.InstanceID,
+		"handler", stats.HandlerName,
+	)
+}
+
 // MetricsObserver demonstrates an in-memory / Prometheus adapter embedding NoopObserver
 // to implement only the methods it cares about.
 type MetricsObserver struct {

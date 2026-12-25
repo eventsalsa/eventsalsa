@@ -47,7 +47,7 @@ func NewNotifyDispatcher(connStr, channel string, db txBeginner, querier HeadQue
 		querier: querier,
 		db:      db,
 		wakeup:  newWakeupBroadcaster(),
-		logger:  normalizedLogger(logger),
+		logger:  logger,
 	}
 }
 
@@ -117,6 +117,9 @@ func (d *NotifyDispatcher) validate() error {
 	}
 	if strings.TrimSpace(d.channel) == "" {
 		return ErrEmptyChannel
+	}
+	if isNilLogger(d.logger) {
+		return ErrNilLogger
 	}
 	return nil
 }

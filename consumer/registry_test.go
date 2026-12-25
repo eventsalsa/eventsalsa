@@ -314,12 +314,12 @@ func TestRegistryFiltersLimitAppliedEvents(t *testing.T) {
 }
 
 func TestFilteredApplierForwardsTransactional(t *testing.T) {
-	filtered := wrapFilters(newTxEventApplier(&stubTxProjection{name: "a"}), filterSpec{streamTypes: stringSet([]string{"x"})})
+	filtered := wrapFilters(newTxEventApplier(&stubTxProjection{name: "a"}), filterSpec{streamTypes: map[string]struct{}{"x": {}}})
 	if !filtered.transactional() {
 		t.Fatal("filtered transactional applier reports non-transactional")
 	}
 
-	detached := wrapFilters(newDetachedEventApplier(&stubDetachedProjection{name: "b"}), filterSpec{eventTypes: stringSet([]string{"y"})})
+	detached := wrapFilters(newDetachedEventApplier(&stubDetachedProjection{name: "b"}), filterSpec{eventTypes: map[string]struct{}{"y": {}}})
 	if detached.transactional() {
 		t.Fatal("filtered detached applier reports transactional")
 	}
@@ -436,7 +436,7 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 		}
 		for _, factory := range allHandlerShapeFactories() {
 			registry := NewRegistry()
-			if err := registry.Add(factory.make(factory.label), nil); err != nil {
+			if err := registry.Add(factory.make(factory.label)); err != nil {
 				t.Fatalf("%s Add() error = %v", factory.label, err)
 			}
 			reg := registry.registrations[0]
@@ -518,8 +518,8 @@ func TestRegistryStartPositionOptions(t *testing.T) {
 				}
 
 				rHead := NewRegistry()
-				if err := rHead.Add(factory.make("head"), nil, WithStartFromHead()); err != nil {
-					t.Fatalf("WithStartFromHead with nil opt error = %v", err)
+				if err := rHead.Add(factory.make("head"), WithStartFromHead()); err != nil {
+					t.Fatalf("WithStartFromHead error = %v", err)
 				}
 				if got := rHead.registrations[0]; got.startPosition != startFromHead || got.startCursor != nil {
 					t.Fatalf("got = (%v, %v), want (startFromHead, nil)", got.startPosition, got.startCursor)
@@ -922,6 +922,62 @@ func TestRegistryAddTxReactorAndApplier(t *testing.T) {
 		}
 		if !reg.registrations[0].applier.transactional() || reg.registrations[0].applier.supportsPartialCommit() {
 			t.Fatal("filtered TxReactor applier lost transactional/non-partial properties")
+		}
+	})
+}
+
+func TestRegistryStrictOptionValidation(t *testing.T) {
+	t.Run("rejects nil option", func(t *testing.T) {
+		r := NewRegistry()
+		if err := r.Add(&stubTxProjection{name: "p"}, nil); !errors.Is(err, ErrNilOption) {
+			t.Fatalf("Add(nil opt) error = %v, want ErrNilOption", err)
+		}
+	})
+
+	t.Run("rejects unknown failure policy", func(t *testing.T) {
+		r := NewRegistry()
+		if err := r.Add(&stubTxProjection{name: "p"}, WithFailurePolicy(FailurePolicy(99))); !errors.Is(err, ErrInvalidFailurePolicy) {
+			t.Fatalf("Add(invalid policy) error = %v, want ErrInvalidFailurePolicy", err)
+		}
+	})
+
+	t.Run("rejects empty blank and repeated OnStreamTypes", func(t *testing.T) {
+		cases := []struct {
+			name string
+			opts []RegistrationOption
+		}{
+			{name: "zero args", opts: []RegistrationOption{OnStreamTypes()}},
+			{name: "empty string", opts: []RegistrationOption{OnStreamTypes("")}},
+			{name: "whitespace string", opts: []RegistrationOption{OnStreamTypes("Order", "  \t ")}},
+			{name: "repeated call", opts: []RegistrationOption{OnStreamTypes("Order"), OnStreamTypes("Invoice")}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := NewRegistry()
+				if err := r.Add(&stubTxProjection{name: "p"}, tc.opts...); !errors.Is(err, ErrInvalidFilter) {
+					t.Fatalf("Add() error = %v, want ErrInvalidFilter", err)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects empty blank and repeated OnEventTypes", func(t *testing.T) {
+		cases := []struct {
+			name string
+			opts []RegistrationOption
+		}{
+			{name: "zero args", opts: []RegistrationOption{OnEventTypes()}},
+			{name: "empty string", opts: []RegistrationOption{OnEventTypes("")}},
+			{name: "whitespace string", opts: []RegistrationOption{OnEventTypes("Created", "\n")}},
+			{name: "repeated call", opts: []RegistrationOption{OnEventTypes("Created"), OnEventTypes("Updated")}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				r := NewRegistry()
+				if err := r.Add(&stubTxProjection{name: "p"}, tc.opts...); !errors.Is(err, ErrInvalidFilter) {
+					t.Fatalf("Add() error = %v, want ErrInvalidFilter", err)
+				}
+			})
 		}
 	})
 }

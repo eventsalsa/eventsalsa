@@ -10,6 +10,10 @@ import (
 	"eventsalsa.dev/store"
 )
 
+// ErrInvalidPartialApplyState indicates that a partialApplyFailure carried
+// out-of-bounds indices or inconsistent handled event counts.
+var ErrInvalidPartialApplyState = errors.New("invalid partial apply failure state")
+
 // applier is the daemon's normalized view of a consumer handler. The six
 // public handler shapes are adapted to this single interface so the batch
 // loop, the executors, and concern decorators never branch on the handler shape.
@@ -240,7 +244,11 @@ func (f filteredApplier) apply(ctx context.Context, tx pgx.Tx, events []store.Pe
 	handled, err := f.inner.apply(ctx, tx, filtered)
 	if err != nil {
 		var pf *partialApplyFailure
-		if errors.As(err, &pf) && pf.lastHandledIdx >= 0 && pf.lastHandledIdx < len(origIndices) {
+		if errors.As(err, &pf) {
+			if pf.lastHandledIdx < 0 || pf.lastHandledIdx >= len(origIndices) || pf.handledCount < 0 || pf.handledCount > pf.lastHandledIdx {
+				return handled, fmt.Errorf("%w: lastHandledIdx=%d handledCount=%d filteredLen=%d: %w",
+					ErrInvalidPartialApplyState, pf.lastHandledIdx, pf.handledCount, len(origIndices), err)
+			}
 			pf.lastHandledIdx = origIndices[pf.lastHandledIdx]
 		}
 	}

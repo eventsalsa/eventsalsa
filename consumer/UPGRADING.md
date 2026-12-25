@@ -37,6 +37,31 @@ When no row exists in `consumer_checkpoints` (`pgx.ErrNoRows`), both `postgres.G
 
 When `BeginTx` returns `context.Canceled` or `context.DeadlineExceeded` while the caller context is still active (`ctx.Err() == nil`), `PollDispatcher.currentHead` returns that underlying error instead of masking it with `nil`.
 
+### 6. `dispatcher` validates poll interval and logger
+
+`dispatcher.PollDispatcher.Start` now returns `dispatcher.ErrInvalidPollInterval` for non-positive intervals and `dispatcher.ErrNilLogger` when `logger` is nil (including typed-nil loggers). `dispatcher.NotifyDispatcher.Start` likewise returns `dispatcher.ErrNilLogger` for nil or typed-nil loggers. Pass explicit positive intervals and a non-nil `store.Logger` (such as `store.NoOpLogger{}`).
+
+### 7. Strict table names, durations, and `DeriveLeaderLockKey` in `consumer/postgres`
+
+- All `consumer/postgres` DAL functions now reject blank/whitespace table names with `postgres.ErrEmptyTableName` instead of substituting defaults. Pass explicit table names (e.g. `postgres.DefaultCheckpointsTable`).
+- `postgres.DeriveLeaderLockKey(instancesTable, assignmentsTable, checkpointsTable)` now returns `(int64, error)` and rejects blank/whitespace table names with `postgres.ErrEmptyTableName`.
+- `postgres.TryAcquireLease`, `postgres.ListLiveInstances`, and `postgres.CleanupStaleInstances` now reject durations shorter than `time.Microsecond` so sub-microsecond values cannot truncate to zero.
+- `postgres.SaveCheckpoint` now validates `tx != nil`, non-empty `handlerName`, valid `table`, and valid `store.Cursor`, and moves the monotonicity check to a `WHERE` clause so equal or regressed writes do not advance `updated_at`.
+
+### 8. Strict startup stale-instance cleanup
+
+`Daemon.Start` now returns an error from `postgres.CleanupStaleInstances` before registering the instance (leaving `WaitReady` settled with that error) instead of logging and continuing.
+
+### 9. Strict `RegistrationOption` validation
+
+- `nil` `RegistrationOption` values now return `consumer.ErrNilOption`.
+- Unknown `FailurePolicy` values passed to `WithFailurePolicy` now return `consumer.ErrInvalidFailurePolicy`.
+- `OnStreamTypes` and `OnEventTypes` now return `consumer.ErrInvalidFilter` when called with zero arguments, blank/whitespace values, or more than once on the same registration.
+
+### 10. `Observer.OnUnregisteredHandlerAssigned`
+
+The `Observer` interface adds `OnUnregisteredHandlerAssigned(ctx context.Context, stats UnregisteredHandlerStats)` (implemented as a no-op on `NoopObserver`). Update custom `Observer` implementations that do not embed `NoopObserver`. When an assigned handler is absent from the local registry, the daemon continues skipping it, emits a structured warning log (`severity="warn"`), and invokes `OnUnregisteredHandlerAssigned`.
+
 ---
 
 ## Upgrading to `v0.8.0` (from `eventsalsa.dev/projector` `v0.7.0` or `github.com/eventsalsa/projector`)

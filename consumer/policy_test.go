@@ -133,6 +133,15 @@ func TestRegistryStoresPoisonHandler(t *testing.T) {
 	}
 }
 
+func testPolicyConfig(opts ...func(*Config)) Config {
+	cfg := DefaultConfig()
+	cfg.BatchSize = 10
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	return cfg
+}
+
 func TestSkipPoisonBatchAdvancesCheckpoint(t *testing.T) {
 	instanceID := uuid.New()
 	state := &stubDBState{ownerID: instanceID.String(), ownerValid: true}
@@ -141,7 +150,7 @@ func TestSkipPoisonBatchAdvancesCheckpoint(t *testing.T) {
 		id:     instanceID,
 		db:     openStubDB(t, state),
 		store:  &stubConsumerStore{},
-		config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+		config: testPolicyConfig(),
 	}
 
 	target := store.Cursor{TransactionID: 12, GlobalPosition: 5}
@@ -198,7 +207,7 @@ func TestSkipPoisonBatchNoOpWhenCheckpointAlreadyAhead(t *testing.T) {
 				id:     instanceID,
 				db:     openStubDB(t, state),
 				store:  &stubConsumerStore{},
-				config: Config{BatchSize: 10, Logger: store.NoOpLogger{}},
+				config: testPolicyConfig(),
 			}
 
 			failed := &batchError{cause: failure.Permanent(errors.New("malformed")), target: tc.target}
@@ -402,14 +411,12 @@ func TestRunHandlerBoundedRetries_ReactorExhaustsToPoisonAndContinues(t *testing
 		dispatcher:     &testDispatcher{},
 		fatalErrCh:     make(chan error, 1),
 		failedHandlers: make(map[string]error),
-		config: Config{
-			BatchSize:       10,
-			PollInterval:    2 * time.Millisecond,
-			MaxPollInterval: 5 * time.Millisecond,
-			BatchPause:      time.Millisecond,
-			Logger:          store.NoOpLogger{},
-			Observer:        observer,
-		},
+		config: testPolicyConfig(func(c *Config) {
+			c.PollInterval = 2 * time.Millisecond
+			c.MaxPollInterval = 5 * time.Millisecond
+			c.BatchPause = time.Millisecond
+			c.Observer = observer
+		}),
 	}
 
 	controlCtx, cancel := context.WithCancel(context.Background())
@@ -519,14 +526,12 @@ func TestRunHandlerBoundedRetries_ExhaustsDeadlineAndUnclassifiedToStopWithoutPo
 				dispatcher:     &testDispatcher{},
 				fatalErrCh:     make(chan error, 1),
 				failedHandlers: make(map[string]error),
-				config: Config{
-					BatchSize:       10,
-					PollInterval:    2 * time.Millisecond,
-					MaxPollInterval: 5 * time.Millisecond,
-					BatchPause:      time.Millisecond,
-					Logger:          store.NoOpLogger{},
-					Observer:        observer,
-				},
+				config: testPolicyConfig(func(c *Config) {
+					c.PollInterval = 2 * time.Millisecond
+					c.MaxPollInterval = 5 * time.Millisecond
+					c.BatchPause = time.Millisecond
+					c.Observer = observer
+				}),
 			}
 
 			done := make(chan struct{})
@@ -606,13 +611,11 @@ func TestRunHandlerBoundedRetries_BudgetResetsAfterRecovery(t *testing.T) {
 		dispatcher:     &testDispatcher{},
 		fatalErrCh:     make(chan error, 1),
 		failedHandlers: make(map[string]error),
-		config: Config{
-			BatchSize:       10,
-			PollInterval:    2 * time.Millisecond,
-			MaxPollInterval: 5 * time.Millisecond,
-			BatchPause:      time.Millisecond,
-			Logger:          store.NoOpLogger{},
-		},
+		config: testPolicyConfig(func(c *Config) {
+			c.PollInterval = 2 * time.Millisecond
+			c.MaxPollInterval = 5 * time.Millisecond
+			c.BatchPause = time.Millisecond
+		}),
 	}
 
 	controlCtx, cancel := context.WithCancel(context.Background())
@@ -748,13 +751,11 @@ func TestRunHandlerBoundedRetries_NonBatchErrorsDoNotExhaustBudget(t *testing.T)
 			dispatcher:     &testDispatcher{},
 			fatalErrCh:     make(chan error, 1),
 			failedHandlers: make(map[string]error),
-			config: Config{
-				BatchSize:       10,
-				PollInterval:    2 * time.Millisecond,
-				MaxPollInterval: 5 * time.Millisecond,
-				BatchPause:      time.Millisecond,
-				Logger:          store.NoOpLogger{},
-			},
+			config: testPolicyConfig(func(c *Config) {
+				c.PollInterval = 2 * time.Millisecond
+				c.MaxPollInterval = 5 * time.Millisecond
+				c.BatchPause = time.Millisecond
+			}),
 		}
 
 		controlCtx, cancel := context.WithCancel(context.Background())
@@ -837,13 +838,11 @@ func TestRunHandlerBoundedRetries_NonBatchErrorsDoNotExhaustBudget(t *testing.T)
 			dispatcher:     &testDispatcher{},
 			fatalErrCh:     make(chan error, 1),
 			failedHandlers: make(map[string]error),
-			config: Config{
-				BatchSize:       10,
-				PollInterval:    2 * time.Millisecond,
-				MaxPollInterval: 5 * time.Millisecond,
-				BatchPause:      time.Millisecond,
-				Logger:          store.NoOpLogger{},
-			},
+			config: testPolicyConfig(func(c *Config) {
+				c.PollInterval = 2 * time.Millisecond
+				c.MaxPollInterval = 5 * time.Millisecond
+				c.BatchPause = time.Millisecond
+			}),
 		}
 
 		done := make(chan struct{})
@@ -928,13 +927,11 @@ func TestRunHandlerBoundedRetries_PreservesBackoffAcrossWakeups(t *testing.T) {
 		dispatcher:     &testDispatcher{ch: wakeupCh},
 		fatalErrCh:     make(chan error, 1),
 		failedHandlers: make(map[string]error),
-		config: Config{
-			BatchSize:       10,
-			PollInterval:    40 * time.Millisecond,
-			MaxPollInterval: time.Second,
-			BatchPause:      time.Millisecond,
-			Logger:          store.NoOpLogger{},
-		},
+		config: testPolicyConfig(func(c *Config) {
+			c.PollInterval = 40 * time.Millisecond
+			c.MaxPollInterval = time.Second
+			c.BatchPause = time.Millisecond
+		}),
 	}
 
 	done := make(chan struct{})

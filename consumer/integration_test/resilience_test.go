@@ -130,13 +130,37 @@ func TestCheckpointNeverRegresses(t *testing.T) {
 	table := consumerpostgres.DefaultCheckpointsTable
 	const name = "monotonic-projection"
 
+	getUpdatedAt := func() time.Time {
+		t.Helper()
+		var updatedAt time.Time
+		if err := controlDB.QueryRow(ctx, `SELECT updated_at FROM consumer_checkpoints WHERE handler_name = $1`, name).Scan(&updatedAt); err != nil {
+			t.Fatalf("query updated_at: %v", err)
+		}
+		return updatedAt
+	}
+
 	initial := store.Cursor{TransactionID: 10, GlobalPosition: 5}
 	saveCheckpointInTx(t, ctx, controlDB, table, name, initial)
+	initialUpdatedAt := getUpdatedAt()
+
+	// Ensure PostgreSQL NOW() would advance if a row update executed.
+	time.Sleep(10 * time.Millisecond)
+
+	saveCheckpointInTx(t, ctx, controlDB, table, name, initial)
+	if checkpoint := getCheckpoint(t, controlDB, name); checkpoint != initial {
+		t.Fatalf("checkpoint=%+v, want %+v on equal write", checkpoint, initial)
+	}
+	if got := getUpdatedAt(); !got.Equal(initialUpdatedAt) {
+		t.Fatalf("updated_at=%v, want %v: equal checkpoint write must not advance updated_at", got, initialUpdatedAt)
+	}
 
 	lowerTxHigherPos := store.Cursor{TransactionID: 9, GlobalPosition: 99}
 	saveCheckpointInTx(t, ctx, controlDB, table, name, lowerTxHigherPos)
 	if checkpoint := getCheckpoint(t, controlDB, name); checkpoint != initial {
 		t.Fatalf("checkpoint=%+v, want %+v: a lower transaction ID must not regress the checkpoint even with higher global_position", checkpoint, initial)
+	}
+	if got := getUpdatedAt(); !got.Equal(initialUpdatedAt) {
+		t.Fatalf("updated_at=%v, want %v: regressed transaction ID write must not advance updated_at", got, initialUpdatedAt)
 	}
 
 	sameTxLowerPos := store.Cursor{TransactionID: 10, GlobalPosition: 3}
@@ -144,11 +168,17 @@ func TestCheckpointNeverRegresses(t *testing.T) {
 	if checkpoint := getCheckpoint(t, controlDB, name); checkpoint != initial {
 		t.Fatalf("checkpoint=%+v, want %+v: a lower global_position at equal transaction ID must not regress the checkpoint", checkpoint, initial)
 	}
+	if got := getUpdatedAt(); !got.Equal(initialUpdatedAt) {
+		t.Fatalf("updated_at=%v, want %v: regressed global_position write must not advance updated_at", got, initialUpdatedAt)
+	}
 
 	higherTxLowerPos := store.Cursor{TransactionID: 11, GlobalPosition: 1}
 	saveCheckpointInTx(t, ctx, controlDB, table, name, higherTxLowerPos)
 	if checkpoint := getCheckpoint(t, controlDB, name); checkpoint != higherTxLowerPos {
 		t.Fatalf("checkpoint=%+v, want %+v: a higher transaction ID must advance the checkpoint even with lower global_position", checkpoint, higherTxLowerPos)
+	}
+	if got := getUpdatedAt(); !got.After(initialUpdatedAt) {
+		t.Fatalf("updated_at=%v, want after %v: advancing checkpoint must update updated_at", got, initialUpdatedAt)
 	}
 }
 

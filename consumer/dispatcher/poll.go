@@ -28,9 +28,9 @@ func NewPollDispatcher(db txBeginner, querier HeadQuerier, interval time.Duratio
 	return &PollDispatcher{
 		db:       db,
 		querier:  querier,
-		interval: normalizedPollInterval(interval),
+		interval: interval,
 		wakeup:   newWakeupBroadcaster(),
-		logger:   normalizedLogger(logger),
+		logger:   logger,
 	}
 }
 
@@ -46,6 +46,12 @@ func (d *PollDispatcher) Start(ctx context.Context) error {
 	}
 	if d.querier == nil {
 		return ErrNilQuerier
+	}
+	if d.interval <= 0 {
+		return ErrInvalidPollInterval
+	}
+	if isNilLogger(d.logger) {
+		return ErrNilLogger
 	}
 
 	head, err := d.currentHead(ctx)

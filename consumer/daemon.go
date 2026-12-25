@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +22,6 @@ import (
 )
 
 const (
-	defaultAssignmentPollInterval = 2 * time.Second
-	defaultShutdownTimeout        = 5 * time.Second
 	missingRegistrationRetryLimit = 2
 	startupCleanupMultiplier      = 2
 	detachedCheckpointRetryLimit  = 3
@@ -316,13 +315,9 @@ func (d *Daemon) initialize(ctx context.Context, registered *bool) error {
 	cleanupThreshold := d.startupInstanceCleanupThreshold()
 	removedRows, err := postgres.CleanupStaleInstances(ctx, d.db, d.instancesTable(), cleanupThreshold)
 	if err != nil {
-		d.logger().Error(ctx,
-			"failed to clean stale instance registrations",
-			"instance_id", d.id,
-			"threshold", cleanupThreshold,
-			"error", err,
-		)
-	} else if removedRows > 0 {
+		return fmt.Errorf("cleanup stale instances: %w", err)
+	}
+	if removedRows > 0 {
 		d.logger().Info(ctx,
 			"cleaned stale instance registrations",
 			"instance_id", d.id,
@@ -351,9 +346,11 @@ func (d *Daemon) initialize(ctx context.Context, registered *bool) error {
 func (d *Daemon) ensureInitialCheckpoints(ctx context.Context) error {
 	needsHead := false
 	for _, entry := range d.registrations {
+		if err := validateStartPosition(entry); err != nil {
+			return err
+		}
 		if entry.startPosition == startFromHead {
 			needsHead = true
-			break
 		}
 	}
 
@@ -374,9 +371,12 @@ func (d *Daemon) ensureInitialCheckpoints(ctx context.Context) error {
 		case startFromHead:
 			initial = head
 		case startFromCursor:
-			if entry.startCursor != nil {
-				initial = *entry.startCursor
+			if entry.startCursor == nil {
+				return fmt.Errorf("handler %q: %w: missing start cursor", entry.name, ErrInvalidStartCursor)
 			}
+			initial = *entry.startCursor
+		default:
+			return fmt.Errorf("handler %q: %w: unknown start position %d", entry.name, ErrInvalidStartCursor, entry.startPosition)
 		}
 
 		if err := postgres.EnsureCheckpointExistsAt(ctx, d.db, d.checkpointsTable(), entry.name, initial); err != nil {
@@ -521,6 +521,12 @@ func (d *Daemon) validate() error {
 		return err
 	}
 
+	if d.config.LeaderLockKey == nil {
+		if _, err := postgres.DeriveLeaderLockKey(d.instancesTable(), d.assignmentsTable(), d.checkpointsTable()); err != nil {
+			return err
+		}
+	}
+
 	seen := make(map[string]struct{}, len(d.registrations))
 	for idx, entry := range d.registrations {
 		if strings.TrimSpace(entry.name) == "" {
@@ -531,10 +537,35 @@ func (d *Daemon) validate() error {
 			return fmt.Errorf("%w: %q", ErrDuplicateHandlerName, entry.name)
 		}
 
+		if err := validateStartPosition(entry); err != nil {
+			return err
+		}
+
+		if entry.policy != FailurePolicyFailFast && entry.policy != FailurePolicyRetry {
+			return fmt.Errorf("handler %q: %w: %d", entry.name, ErrInvalidFailurePolicy, entry.policy)
+		}
+
 		seen[entry.name] = struct{}{}
 	}
 
 	return nil
+}
+
+func validateStartPosition(entry registration) error {
+	switch entry.startPosition {
+	case startFromBeginning, startFromHead:
+		return nil
+	case startFromCursor:
+		if entry.startCursor == nil {
+			return fmt.Errorf("handler %q: %w: missing start cursor", entry.name, ErrInvalidStartCursor)
+		}
+		if entry.startCursor.TransactionID == 0 || entry.startCursor.GlobalPosition < 0 {
+			return fmt.Errorf("handler %q: %w", entry.name, ErrInvalidStartCursor)
+		}
+		return nil
+	default:
+		return fmt.Errorf("handler %q: %w: unknown start position %d", entry.name, ErrInvalidStartCursor, entry.startPosition)
+	}
 }
 
 func (d *Daemon) ensureStartupLocked() *startupState {
@@ -770,7 +801,12 @@ func (d *Daemon) leaderCycleAdvisory(ctx context.Context) error {
 		return d.rebalance(ctx, conn)
 	}
 
-	acquired, err := postgres.TryAcquireLeaderLockWithKey(ctx, conn, d.leaderLockKey())
+	lockKey, err := d.leaderLockKey()
+	if err != nil {
+		return err
+	}
+
+	acquired, err := postgres.TryAcquireLeaderLockWithKey(ctx, conn, lockKey)
 	if err != nil {
 		d.logger().Error(ctx, "failed to acquire leader lock", "instance_id", d.id, "error", err)
 		d.dropLeaderConnection(ctx)
@@ -992,6 +1028,17 @@ func (d *Daemon) syncAssignments(ctx, processingCtx context.Context) error {
 
 		entry, ok := d.registrationFor(assignment.HandlerName)
 		if !ok {
+			d.logger().Info(ctx, "assigned handler is not registered on this instance; skipping",
+				"severity", "warn",
+				"instance_id", d.id,
+				"handler", assignment.HandlerName,
+			)
+			if d.config.Observer != nil {
+				d.config.Observer.OnUnregisteredHandlerAssigned(ctx, UnregisteredHandlerStats{
+					InstanceID:  d.id,
+					HandlerName: assignment.HandlerName,
+				})
+			}
 			continue
 		}
 
@@ -1162,7 +1209,7 @@ func (d *Daemon) runHandler(
 				currentPollInterval = nextPollInterval(currentPollInterval, d.config.MaxPollInterval, basePollInterval)
 				delay = currentPollInterval
 
-			default:
+			case entry.policy == FailurePolicyFailFast:
 				logger.Error(controlCtx, "handler batch failed",
 					"instance_id", d.id, "handler", handlerName,
 					"error", err, "consecutive_failures", consecutiveFailures)
@@ -1174,6 +1221,10 @@ func (d *Daemon) runHandler(
 				}
 
 				delay = currentPollInterval
+
+			default:
+				d.reportFatal(fmt.Errorf("handler %q: %w: %d", handlerName, ErrInvalidFailurePolicy, entry.policy))
+				return
 			}
 
 			continue
@@ -1675,12 +1726,16 @@ func (d *Daemon) handleDetachedApplyError(
 	err error,
 ) (processedBatch, error) {
 	var pf *partialApplyFailure
-	if !entry.partialCommit || !errors.As(err, &pf) || pf.lastHandledIdx < 0 || pf.lastHandledIdx >= len(probe.rows) {
+	if !entry.partialCommit || !errors.As(err, &pf) {
 		return processedBatch{}, &batchError{
 			cause:  unwrapApplyCause(err),
 			rows:   probe.rows,
 			target: probe.target,
 		}
+	}
+	if pf.lastHandledIdx < 0 || pf.lastHandledIdx >= len(probe.rows) || pf.handledCount < 0 || pf.handledCount > pf.lastHandledIdx {
+		return processedBatch{}, fmt.Errorf("%w: handler %s lastHandledIdx=%d handledCount=%d batchLen=%d: %w",
+			ErrInvalidPartialApplyState, entry.name, pf.lastHandledIdx, pf.handledCount, len(probe.rows), err)
 	}
 
 	failingEvent := probe.rows[pf.lastHandledIdx]
@@ -1977,7 +2032,12 @@ func (d *Daemon) releaseLeaderConnection(ctx context.Context) error {
 			conn.Release()
 		}()
 
-		if err := postgres.ReleaseLeaderLockWithKey(ctx, conn, d.leaderLockKey()); err != nil {
+		lockKey, err := d.leaderLockKey()
+		if err != nil {
+			return err
+		}
+
+		if err := postgres.ReleaseLeaderLockWithKey(ctx, conn, lockKey); err != nil {
 			return err
 		}
 		unlocked = true
@@ -2049,31 +2109,14 @@ func (d *Daemon) clearLeaderLease() {
 }
 
 func (d *Daemon) shutdownTimeout() time.Duration {
-	if d.config.ShutdownTimeout <= 0 {
-		return defaultShutdownTimeout
-	}
-
 	return d.config.ShutdownTimeout
 }
 
 func (d *Daemon) assignmentPollInterval() time.Duration {
-	interval := d.config.RebalanceInterval
-	if interval <= 0 {
-		return defaultAssignmentPollInterval
-	}
-
-	if interval < time.Second {
-		return time.Second
-	}
-
-	return interval
+	return d.config.RebalanceInterval
 }
 
 func (d *Daemon) logger() store.Logger {
-	if d.config.Logger == nil {
-		return store.NoOpLogger{}
-	}
-
 	return d.config.Logger
 }
 
@@ -2092,28 +2135,19 @@ func (d *Daemon) registrationFor(name string) (registration, bool) {
 }
 
 func (d *Daemon) instancesTable() string {
-	return resolvedTableName(d.config.InstancesTable, postgres.DefaultInstancesTable)
+	return d.config.InstancesTable
 }
 
 func (d *Daemon) assignmentsTable() string {
-	return resolvedTableName(d.config.AssignmentsTable, postgres.DefaultAssignmentsTable)
+	return d.config.AssignmentsTable
 }
 
 func (d *Daemon) checkpointsTable() string {
-	return resolvedTableName(d.config.CheckpointsTable, postgres.DefaultCheckpointsTable)
+	return d.config.CheckpointsTable
 }
 
 func (d *Daemon) startupInstanceCleanupThreshold() time.Duration {
-	timeout := d.config.HeartbeatTimeout
-	if timeout <= 0 {
-		timeout = DefaultConfig().HeartbeatTimeout
-	}
-
-	if timeout > time.Duration((1<<63-1)/startupCleanupMultiplier) {
-		return time.Duration(1<<63 - 1)
-	}
-
-	return timeout * startupCleanupMultiplier
+	return d.config.HeartbeatTimeout * startupCleanupMultiplier
 }
 
 func (d *Daemon) finishHandler(name string, done chan struct{}) {
@@ -2173,6 +2207,9 @@ func validateConfig(config *Config) error { //nolint:gocyclo // sequential valid
 	}
 	if config.HeartbeatTimeout <= 0 {
 		return fmt.Errorf("%w: heartbeat timeout must be positive (got %s)", ErrInvalidConfig, config.HeartbeatTimeout)
+	}
+	if config.HeartbeatTimeout > time.Duration(math.MaxInt64/startupCleanupMultiplier) {
+		return fmt.Errorf("%w: heartbeat timeout (%s) overflows startup cleanup threshold", ErrInvalidConfig, config.HeartbeatTimeout)
 	}
 	if config.RebalanceInterval <= 0 {
 		return fmt.Errorf("%w: rebalance interval must be positive (got %s)", ErrInvalidConfig, config.RebalanceInterval)
@@ -2303,29 +2340,16 @@ func nextPollInterval(current, maxInterval, base time.Duration) time.Duration {
 	if maxInterval <= 0 {
 		maxInterval = current
 	}
-
-	next := current * 2
-	if next < current {
-		return maxInterval
-	}
-	if next > maxInterval {
+	if current > maxInterval/2 {
 		return maxInterval
 	}
 
-	return next
+	return current * 2
 }
 
-func resolvedTableName(tableName, defaultTableName string) string {
-	if strings.TrimSpace(tableName) == "" {
-		return defaultTableName
-	}
-
-	return tableName
-}
-
-func (d *Daemon) leaderLockKey() int64 {
+func (d *Daemon) leaderLockKey() (int64, error) {
 	if d.config.LeaderLockKey != nil {
-		return *d.config.LeaderLockKey
+		return *d.config.LeaderLockKey, nil
 	}
 
 	return postgres.DeriveLeaderLockKey(d.instancesTable(), d.assignmentsTable(), d.checkpointsTable())

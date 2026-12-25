@@ -153,22 +153,13 @@ func TestEnsureCheckpointExistsAt(t *testing.T) {
 				wantPos:   math.MaxInt64,
 			},
 			{
-				name:      "empty table resolves default",
-				table:     "",
+				name:      "trimmed table name",
+				table:     "  " + DefaultCheckpointsTable + "  ",
 				wantTable: DefaultCheckpointsTable,
 				handler:   "epsilon",
 				cursor:    store.Cursor{TransactionID: 7, GlobalPosition: 9},
 				wantTxArg: "7",
 				wantPos:   9,
-			},
-			{
-				name:      "whitespace table resolves default",
-				table:     "   \t ",
-				wantTable: DefaultCheckpointsTable,
-				handler:   "zeta",
-				cursor:    store.Cursor{TransactionID: 8, GlobalPosition: 10},
-				wantTxArg: "8",
-				wantPos:   10,
 			},
 			{
 				name:      "schema-qualified table",
@@ -269,9 +260,41 @@ func TestEnsureCheckpointExistsAt(t *testing.T) {
 	t.Run("db exec error wrapped with handler name", func(t *testing.T) {
 		execErr := errors.New("connection reset")
 		db := &stubCheckpointDB{execErr: execErr}
-		err := EnsureCheckpointExistsAt(context.Background(), db, "", "orders_reactor", store.Cursor{TransactionID: 5, GlobalPosition: 8})
+		err := EnsureCheckpointExistsAt(context.Background(), db, DefaultCheckpointsTable, "orders_reactor", store.Cursor{TransactionID: 5, GlobalPosition: 8})
 		if !errors.Is(err, execErr) || !strings.Contains(err.Error(), "orders_reactor") {
 			t.Fatalf("error = %v, want wrapped %v mentioning orders_reactor", err, execErr)
 		}
 	})
+}
+
+func TestCheckpointTableAndSaveValidation(t *testing.T) {
+	ctx := context.Background()
+	db := &stubCheckpointDB{}
+	tx := &stubCheckpointTx{}
+
+	if _, err := GetCheckpoint(ctx, db, "", "h"); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("GetCheckpoint(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if _, err := GetCheckpointForUpdate(ctx, tx, " ", "h"); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("GetCheckpointForUpdate(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if err := EnsureCheckpointExistsAt(ctx, db, "  ", "h", store.Cursor{}); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("EnsureCheckpointExistsAt(blank) = %v, want ErrEmptyTableName", err)
+	}
+
+	if err := SaveCheckpoint(ctx, nil, DefaultCheckpointsTable, "h", store.Cursor{}); err == nil || !strings.Contains(err.Error(), "tx is nil") {
+		t.Fatalf("SaveCheckpoint(nil tx) = %v, want tx is nil", err)
+	}
+	if err := SaveCheckpoint(ctx, tx, DefaultCheckpointsTable, "  ", store.Cursor{}); err == nil || !strings.Contains(err.Error(), "handler name is empty") {
+		t.Fatalf("SaveCheckpoint(blank handler) = %v, want handler name is empty", err)
+	}
+	if err := SaveCheckpoint(ctx, tx, " ", "h", store.Cursor{}); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("SaveCheckpoint(blank table) = %v, want ErrEmptyTableName", err)
+	}
+	if err := SaveCheckpoint(ctx, tx, DefaultCheckpointsTable, "h", store.Cursor{TransactionID: 1, GlobalPosition: -1}); err == nil || !strings.Contains(err.Error(), "non-negative") {
+		t.Fatalf("SaveCheckpoint(negative pos) = %v, want non-negative error", err)
+	}
+	if err := SaveCheckpoint(ctx, tx, DefaultCheckpointsTable, "h", store.Cursor{TransactionID: 0, GlobalPosition: 1}); err == nil || !strings.Contains(err.Error(), "requires non-zero transaction ID") {
+		t.Fatalf("SaveCheckpoint(zero tx, pos>0) = %v, want requires non-zero transaction ID", err)
+	}
 }

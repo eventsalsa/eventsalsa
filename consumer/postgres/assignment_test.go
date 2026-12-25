@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -83,7 +84,7 @@ func TestAssertLeaseHeld(t *testing.T) {
 
 	t.Run("active lease succeeds and locks row", func(t *testing.T) {
 		tx := &stubAssignmentTx{queryRowVal: 1}
-		if err := AssertLeaseHeld(context.Background(), tx, "", leaderID); err != nil {
+		if err := AssertLeaseHeld(context.Background(), tx, DefaultLeaderLeasesTable, leaderID); err != nil {
 			t.Fatalf("AssertLeaseHeld() error = %v", err)
 		}
 		if !strings.Contains(tx.queryRowSQL, DefaultLeaderLeasesTable) {
@@ -96,6 +97,13 @@ func TestAssertLeaseHeld(t *testing.T) {
 		}
 		if len(tx.queryRowArgs) != 1 {
 			t.Fatalf("len(args) = %d, want 1", len(tx.queryRowArgs))
+		}
+	})
+
+	t.Run("empty table returns ErrEmptyTableName", func(t *testing.T) {
+		tx := &stubAssignmentTx{queryRowVal: 1}
+		if err := AssertLeaseHeld(context.Background(), tx, "  ", leaderID); !errors.Is(err, ErrEmptyTableName) {
+			t.Fatalf("AssertLeaseHeld(blank) error = %v, want ErrEmptyTableName", err)
 		}
 	})
 
@@ -121,4 +129,61 @@ func TestAssertLeaseHeld(t *testing.T) {
 			t.Fatalf("AssertLeaseHeld() error = %v, must not match ErrLeaseNotHeld", err)
 		}
 	})
+}
+
+func TestPostgresTableNameValidation(t *testing.T) {
+	ctx := context.Background()
+	id := uuid.New()
+	tx := &stubAssignmentTx{}
+
+	if err := EnsureHandlersRegistered(ctx, nil, " ", nil); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("EnsureHandlersRegistered(blank, empty) = %v, want ErrEmptyTableName", err)
+	}
+	if err := SetAssignments(ctx, tx, "", nil); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("SetAssignments(blank, empty) = %v, want ErrEmptyTableName", err)
+	}
+	if _, err := GetAssignments(ctx, nil, "  "); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("GetAssignments(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if err := RegisterInstance(ctx, nil, "", id); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("RegisterInstance(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if _, err := CleanupStaleInstances(ctx, nil, "", time.Second); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("CleanupStaleInstances(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if err := UpdateHeartbeat(ctx, nil, "", id); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("UpdateHeartbeat(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if _, err := ListLiveInstances(ctx, nil, "", time.Second); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("ListLiveInstances(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if err := RemoveInstance(ctx, nil, "", id); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("RemoveInstance(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if _, err := TryAcquireLease(ctx, nil, "", id, time.Second); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("TryAcquireLease(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if err := ReleaseLease(ctx, nil, "", id); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("ReleaseLease(blank) = %v, want ErrEmptyTableName", err)
+	}
+	if _, _, err := GetLease(ctx, nil, ""); !errors.Is(err, ErrEmptyTableName) {
+		t.Fatalf("GetLease(blank) = %v, want ErrEmptyTableName", err)
+	}
+}
+
+func TestPostgresDurationValidation(t *testing.T) {
+	ctx := context.Background()
+	id := uuid.New()
+
+	for _, d := range []time.Duration{-time.Second, 0, time.Nanosecond, 999 * time.Nanosecond} {
+		if _, err := TryAcquireLease(ctx, nil, DefaultLeaderLeasesTable, id, d); err == nil {
+			t.Fatalf("TryAcquireLease(%s) = nil, want error", d)
+		}
+		if _, err := ListLiveInstances(ctx, nil, DefaultInstancesTable, d); err == nil {
+			t.Fatalf("ListLiveInstances(%s) = nil, want error", d)
+		}
+		if _, err := CleanupStaleInstances(ctx, nil, DefaultInstancesTable, d); err == nil {
+			t.Fatalf("CleanupStaleInstances(%s) = nil, want error", d)
+		}
+	}
 }

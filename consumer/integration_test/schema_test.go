@@ -203,8 +203,14 @@ func TestMultiSchemaAdvisoryLeaderIsolation(t *testing.T) {
 		optsB...,
 	)
 
-	keyA := consumerpostgres.DeriveLeaderLockKey("ctx_a.consumer_instances", "ctx_a.consumer_assignments", "ctx_a.consumer_checkpoints")
-	keyB := consumerpostgres.DeriveLeaderLockKey("ctx_b.consumer_instances", "ctx_b.consumer_assignments", "ctx_b.consumer_checkpoints")
+	keyA, err := consumerpostgres.DeriveLeaderLockKey("ctx_a.consumer_instances", "ctx_a.consumer_assignments", "ctx_a.consumer_checkpoints")
+	if err != nil {
+		t.Fatalf("DeriveLeaderLockKey(ctx_a) error = %v", err)
+	}
+	keyB, err := consumerpostgres.DeriveLeaderLockKey("ctx_b.consumer_instances", "ctx_b.consumer_assignments", "ctx_b.consumer_checkpoints")
+	if err != nil {
+		t.Fatalf("DeriveLeaderLockKey(ctx_b) error = %v", err)
+	}
 	if keyA == keyB {
 		t.Fatalf("derived lock keys unexpectedly equal: %d", keyA)
 	}

@@ -46,6 +46,12 @@ var (
 	// ErrConflictingStartPosition indicates that distinct start-position options
 	// were combined on the same handler registration.
 	ErrConflictingStartPosition = errors.New("conflicting start position options")
+
+	// ErrInvalidFailurePolicy indicates an unknown FailurePolicy value.
+	ErrInvalidFailurePolicy = errors.New("invalid failure policy")
+
+	// ErrInvalidFilter indicates an empty, blank, or duplicate registration filter option.
+	ErrInvalidFilter = errors.New("invalid registration filter")
 )
 
 type startPosition uint8
@@ -226,10 +232,11 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 	}
 
 	var cfg registrationConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
+	for idx, opt := range opts {
+		if opt == nil {
+			return r.record(fmt.Errorf("option at index %d: %w", idx, ErrNilOption))
 		}
+		opt(&cfg)
 	}
 
 	if err := validateRegistrationConfig(&cfg, a); err != nil {
@@ -265,6 +272,9 @@ func (r *Registry) add(name string, a applier, isReactor bool, opts ...Registrat
 }
 
 func validateRegistrationConfig(cfg *registrationConfig, a applier) error {
+	if cfg.err != nil {
+		return cfg.err
+	}
 	if cfg.maxRetriesSet && cfg.maxRetries < 0 {
 		return ErrInvalidMaxRetries
 	}
@@ -332,8 +342,11 @@ func (r *Registry) validate() error {
 // registrationConfig is the mutable state the registration options act on.
 type registrationConfig struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	filterSpec
+	err                error
 	policy             FailurePolicy
 	policySet          bool
+	streamTypesSet     bool
+	eventTypesSet      bool
 	maxRetries         int
 	maxRetriesSet      bool
 	partialCommit      bool
@@ -344,6 +357,12 @@ type registrationConfig struct { //nolint:govet // fieldalignment: readability o
 	startPositionSet   bool
 	startConflict      bool
 	invalidStartCursor bool
+}
+
+func (c *registrationConfig) recordErr(err error) {
+	if c.err == nil {
+		c.err = err
+	}
 }
 
 func (c *registrationConfig) setStartPosition(pos startPosition, cursor store.Cursor) {
@@ -399,8 +418,13 @@ type PoisonHandler func(ctx context.Context, handlerName string, events []store.
 // FailurePolicyRetry for detached handlers and reactors.
 func WithFailurePolicy(policy FailurePolicy) RegistrationOption {
 	return func(cfg *registrationConfig) {
-		cfg.policy = policy
-		cfg.policySet = true
+		switch policy {
+		case FailurePolicyFailFast, FailurePolicyRetry:
+			cfg.policy = policy
+			cfg.policySet = true
+		default:
+			cfg.recordErr(fmt.Errorf("%w: %d", ErrInvalidFailurePolicy, policy))
+		}
 	}
 }
 
@@ -442,17 +466,41 @@ func WithPoisonHandler(handler PoisonHandler) RegistrationOption {
 
 // OnStreamTypes limits a handler to the given stream types. Events from other
 // stream types are skipped while checkpoints still advance across the read window.
+// Passing zero arguments, blank/whitespace values, or calling OnStreamTypes more
+// than once on the same registration returns ErrInvalidFilter.
 func OnStreamTypes(streamTypes ...string) RegistrationOption {
 	return func(cfg *registrationConfig) {
-		cfg.streamTypes = stringSet(streamTypes)
+		if cfg.streamTypesSet {
+			cfg.recordErr(fmt.Errorf("%w: OnStreamTypes specified more than once", ErrInvalidFilter))
+			return
+		}
+		set, err := parseFilterValues("OnStreamTypes", streamTypes)
+		if err != nil {
+			cfg.recordErr(err)
+			return
+		}
+		cfg.streamTypes = set
+		cfg.streamTypesSet = true
 	}
 }
 
 // OnEventTypes limits a handler to the given event types. Events with other
 // event types are skipped while checkpoints still advance across the read window.
+// Passing zero arguments, blank/whitespace values, or calling OnEventTypes more
+// than once on the same registration returns ErrInvalidFilter.
 func OnEventTypes(eventTypes ...string) RegistrationOption {
 	return func(cfg *registrationConfig) {
-		cfg.eventTypes = stringSet(eventTypes)
+		if cfg.eventTypesSet {
+			cfg.recordErr(fmt.Errorf("%w: OnEventTypes specified more than once", ErrInvalidFilter))
+			return
+		}
+		set, err := parseFilterValues("OnEventTypes", eventTypes)
+		if err != nil {
+			cfg.recordErr(err)
+			return
+		}
+		cfg.eventTypes = set
+		cfg.eventTypesSet = true
 	}
 }
 
@@ -506,17 +554,20 @@ func WithStartFromCursor(cursor store.Cursor) RegistrationOption {
 	}
 }
 
-func stringSet(values []string) map[string]struct{} {
+func parseFilterValues(optionName string, values []string) (map[string]struct{}, error) {
 	if len(values) == 0 {
-		return nil
+		return nil, fmt.Errorf("%w: %s requires at least one value", ErrInvalidFilter, optionName)
 	}
 
 	set := make(map[string]struct{}, len(values))
 	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("%w: %s contains an empty value", ErrInvalidFilter, optionName)
+		}
 		set[value] = struct{}{}
 	}
 
-	return set
+	return set, nil
 }
 
 func isNilValue(value any) bool {
