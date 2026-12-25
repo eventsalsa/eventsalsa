@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,7 +50,7 @@ func NewNotifyDispatcher(connStr, channel string, db txBeginner, querier HeadQue
 	}
 }
 
-// Start begins the LISTEN/NOTIFY loop and blocks until ctx is canceled.
+// Start begins the LISTEN/NOTIFY loop and blocks until ctx is canceled and the listener goroutine exits.
 func (d *NotifyDispatcher) Start(ctx context.Context) error {
 	if !d.start.tryStart() {
 		return ErrAlreadyRunning
@@ -75,8 +76,14 @@ func (d *NotifyDispatcher) Start(ctx context.Context) error {
 		"last_position", d.lastHead.GlobalPosition)
 
 	notifyCh := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	if d.connStr != "" {
-		go d.listenNotify(ctx, notifyCh)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.listenNotify(ctx, notifyCh)
+		}()
 	} else {
 		d.logger.Info(ctx, "notify dispatcher falling back to reconciliation polling", "reason", "empty connection string")
 	}

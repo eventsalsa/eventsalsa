@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -339,5 +340,84 @@ func TestSleepWithContext(t *testing.T) {
 	cancel()
 	if sleepWithContext(canceledCtx, time.Second) {
 		t.Fatal("sleepWithContext(canceled) = true, want false")
+	}
+}
+
+type blockingErrorLogger struct {
+	store.NoOpLogger
+	entered  chan struct{}
+	release  chan struct{}
+	once     sync.Once
+	returned atomic.Bool
+}
+
+func (l *blockingErrorLogger) Error(_ context.Context, _ string, _ ...any) {
+	l.once.Do(func() {
+		close(l.entered)
+	})
+	<-l.release
+	l.returned.Store(true)
+}
+
+func TestNotifyDispatcherStartWaitsForListenerExit(t *testing.T) {
+	var releaseOnce sync.Once
+	logger := &blockingErrorLogger{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	release := func() {
+		releaseOnce.Do(func() {
+			close(logger.release)
+		})
+	}
+	t.Cleanup(release)
+
+	dispatcher := NewNotifyDispatcher(
+		"://invalid",
+		"worker_events",
+		newMockDB(),
+		&mockHeadQuerier{heads: []store.Cursor{cur(10, 3)}},
+		logger,
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- dispatcher.Start(ctx)
+	}()
+
+	select {
+	case <-logger.entered:
+	case <-time.After(time.Second):
+		t.Fatal("listener did not reach logger.Error")
+	}
+
+	cancel()
+
+	select {
+	case err := <-errCh:
+		t.Fatalf("Start() returned %v before listener exited", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if logger.returned.Load() {
+		t.Fatal("listener exited before release")
+	}
+
+	release()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Start() did not return after listener exited")
+	}
+
+	if !logger.returned.Load() {
+		t.Fatal("Start() returned before logger.Error completed")
 	}
 }
