@@ -139,13 +139,12 @@ func (w *inlineProjectionWrapper) Handle(ctx context.Context, tx pgx.Tx, event s
 	}
 	evCtx := ForEvent(ctx, w.rec, event)
 	return w.rec.BoundedContext(w.bc).RunInStep(evCtx, &choreo.Step{
-		ParentID:         event.EventID.String(),
-		FallbackParentID: nullStringVal(event.CausationID),
-		Kind:             choreo.KindProjection,
-		Name:             w.name,
-		ReadModel:        w.readModel,
-		Operation:        w.op,
-		Delivery:         choreo.DeliveryInline,
+		ParentID:  event.EventID.String(),
+		Kind:      choreo.KindProjection,
+		Name:      w.name,
+		ReadModel: w.readModel,
+		Operation: w.op,
+		Delivery:  choreo.DeliveryInline,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
@@ -197,13 +196,12 @@ func (w *inlineBatchProjectionWrapper) Handle(
 		ev := events[i]
 		evCtx := ForEvent(ctx, w.rec, ev)
 		step := &choreo.Step{
-			ParentID:         ev.EventID.String(),
-			FallbackParentID: nullStringVal(ev.CausationID),
-			Kind:             choreo.KindProjection,
-			Name:             w.name,
-			ReadModel:        w.readModel,
-			Operation:        w.op,
-			Delivery:         choreo.DeliveryInline,
+			ParentID:  ev.EventID.String(),
+			Kind:      choreo.KindProjection,
+			Name:      w.name,
+			ReadModel: w.readModel,
+			Operation: w.op,
+			Delivery:  choreo.DeliveryInline,
 		}
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected

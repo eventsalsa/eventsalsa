@@ -606,6 +606,11 @@ func TestWrapInlineProjection_OptionOverrides(t *testing.T) {
 		TraceID: "tr-inline",
 		FlowKey: "inline-opts",
 	})
+	rec.BoundedContext("expense").RecordStep(ctx, &choreo.Step{
+		StepID: ev.EventID.String(),
+		Kind:   choreo.KindEvent,
+		Name:   ev.EventType,
+	})
 
 	// Named override replaces inner.Name() without breaking default 4-arg callers.
 	p := trace.WrapInlineProjection(
@@ -663,6 +668,11 @@ func TestWrapInlineProjection_DefaultsAndEdgeCases(t *testing.T) {
 	ctx := choreo.WithTraceState(context.Background(), choreo.TraceState{
 		TraceID: "tr-inline-edge",
 		FlowKey: "inline-edges",
+	})
+	rec.BoundedContext("expense").RecordStep(ctx, &choreo.Step{
+		StepID: ev.EventID.String(),
+		Kind:   choreo.KindEvent,
+		Name:   ev.EventType,
 	})
 
 	// Nil guards return inner unchanged (or nil when inner is nil).
@@ -857,6 +867,11 @@ func TestWrapInlineProjection_NormalizesReadModel(t *testing.T) {
 				TraceID: "tr-norm",
 				FlowKey: "norm-flow",
 			})
+			rec.BoundedContext(tc.bc).RecordStep(ctx, &choreo.Step{
+				StepID: ev.EventID.String(),
+				Kind:   choreo.KindEvent,
+				Name:   ev.EventType,
+			})
 
 			if tc.batch {
 				bp := trace.WrapInlineBatchProjection(rec, tc.bc, tc.readModel, &fakeInlineBatchProj{}, tc.opts...)
@@ -874,10 +889,16 @@ func TestWrapInlineProjection_NormalizesReadModel(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Compile: %v", err)
 			}
-			if len(snap.Nodes) != 1 {
-				t.Fatalf("got %d nodes, want 1: %+v", len(snap.Nodes), snap.Nodes)
+			var got *choreo.Node
+			for i := range snap.Nodes {
+				if snap.Nodes[i].Kind == choreo.KindProjection {
+					got = &snap.Nodes[i]
+					break
+				}
 			}
-			got := snap.Nodes[0]
+			if got == nil || len(snap.Nodes) != 2 {
+				t.Fatalf("got %d nodes, want event + projection: %+v", len(snap.Nodes), snap.Nodes)
+			}
 			if got.Name != tc.wantNodeName || got.ReadModel != tc.wantReadModel {
 				t.Fatalf("node Name=%q ReadModel=%q, want Name=%q ReadModel=%q",
 					got.Name, got.ReadModel, tc.wantNodeName, tc.wantReadModel)
@@ -1311,17 +1332,17 @@ func TestTxBuffer_NilSafetyAndProjectionDefaults(t *testing.T) {
 	})
 }
 
-func TestWrapInlineProjection_FallbackParentID(t *testing.T) {
+func TestWrapInlineProjection_StrictParentID(t *testing.T) {
 	t.Parallel()
 
-	t.Run("attaches to CausationID when EventID is absent from recorder", func(t *testing.T) {
+	t.Run("records EventID directly as ParentID when EventID is absent from recorder", func(t *testing.T) {
 		t.Parallel()
 
 		rec := choreo.NewRecorder()
 		cmdID := "cmd-parent-inline"
 		rec.BoundedContext("ordering").RecordStep(choreo.WithTraceState(context.Background(), choreo.TraceState{
-			TraceID: "tr-inline-fallback",
-			FlowKey: "inline-fallback",
+			TraceID: "tr-inline-missing-event",
+			FlowKey: "inline-missing-event",
 		}), &choreo.Step{
 			StepID: cmdID,
 			Kind:   choreo.KindCommand,
@@ -1333,7 +1354,7 @@ func TestWrapInlineProjection_FallbackParentID(t *testing.T) {
 			StreamType:  "Order",
 			StreamID:    "ord-fb-1",
 			EventType:   "OrderPlaced",
-			TraceID:     store.NullString{String: "tr-inline-fallback", Valid: true},
+			TraceID:     store.NullString{String: "tr-inline-missing-event", Valid: true},
 			CausationID: store.NullString{String: cmdID, Valid: true},
 		}
 
@@ -1353,30 +1374,13 @@ func TestWrapInlineProjection_FallbackParentID(t *testing.T) {
 		}
 		for _, name := range []string{"inline_single", "inline_batch"} {
 			raw := rawByName[name]
-			if raw.ParentID != ev.EventID.String() || raw.FallbackParentID != cmdID {
-				t.Fatalf("%s raw node ParentID=%q FallbackParentID=%q, want ParentID=%q FallbackParentID=%q",
-					name, raw.ParentID, raw.FallbackParentID, ev.EventID.String(), cmdID)
-			}
-		}
-
-		snap, err := rec.Compile()
-		if err != nil {
-			t.Fatalf("Compile: %v", err)
-		}
-		byName := make(map[string]choreo.Node, len(snap.Nodes))
-		for _, n := range snap.Nodes {
-			byName[n.Name] = n
-		}
-		cmdNode := byName["PlaceOrder"]
-		for _, name := range []string{"inline_single", "inline_batch"} {
-			got := byName[name]
-			if got.ParentID != cmdNode.ID {
-				t.Fatalf("%s compiled ParentID=%q, want command node %q", name, got.ParentID, cmdNode.ID)
+			if raw.ParentID != ev.EventID.String() {
+				t.Fatalf("%s raw node ParentID=%q, want EventID %q", name, raw.ParentID, ev.EventID.String())
 			}
 		}
 	})
 
-	t.Run("prefers EventID over CausationID when EventID is recorded", func(t *testing.T) {
+	t.Run("links directly to recorded EventID parent", func(t *testing.T) {
 		t.Parallel()
 
 		rec := choreo.NewRecorder()

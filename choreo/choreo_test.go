@@ -138,7 +138,7 @@ func TestCanonicalize_DeterministicAcrossConcurrentExecution(t *testing.T) {
 	}
 }
 
-func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
+func TestCanonicalize_StrictParentLinksAndDeliveryPrefixRejection(t *testing.T) {
 	t.Parallel()
 
 	raw := []choreo.RawNode{
@@ -154,17 +154,16 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 			Outcome:      choreo.OutcomeSucceeded,
 		},
 		{
-			ID:               "in-1",
-			ParentID:         "missing-outbox-node",
-			FallbackParentID: "edge-1",
-			TraceID:          "t-async",
-			FlowKey:          "async-reject",
-			BC:               "payments",
-			Kind:             choreo.KindBoundary,
-			BoundaryRole:     choreo.BoundaryInboundACL,
-			Contract:         "orders.integration.placed.v1",
-			Name:             "OrderPlacedInbound",
-			Outcome:          choreo.OutcomeSucceeded,
+			ID:           "in-1",
+			ParentID:     "edge-1",
+			TraceID:      "t-async",
+			FlowKey:      "async-reject",
+			BC:           "payments",
+			Kind:         choreo.KindBoundary,
+			BoundaryRole: choreo.BoundaryInboundACL,
+			Contract:     "orders.integration.placed.v1",
+			Name:         "OrderPlacedInbound",
+			Outcome:      choreo.OutcomeSucceeded,
 		},
 		{
 			ID:       "cmd-1",
@@ -229,7 +228,7 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 		byName[n.Name] = n
 	}
 	if byName["OrderPlacedInbound"].ParentID != byName["PaymentRequestedWebhook"].ID {
-		t.Fatalf("expected FallbackParentID attachment onto webhook boundary, got parent %q", byName["OrderPlacedInbound"].ParentID)
+		t.Fatalf("expected direct ParentID attachment onto webhook boundary, got parent %q", byName["OrderPlacedInbound"].ParentID)
 	}
 	// Ingress boundary invariance: CollectPayment sits directly under inbound boundary with no domain ancestor.
 	if byName["CollectPayment"].ID == "" || strings.Contains(byName["CollectPayment"].ID, "/") {
@@ -238,6 +237,50 @@ func TestCanonicalize_FallbackParentAndDeliveryPrefixRejection(t *testing.T) {
 	if !strings.Contains(byName["CancelOrder"].ID, "/") {
 		t.Fatalf("downstream reactive command ID must nest under causal parent, got %q", byName["CancelOrder"].ID)
 	}
+
+	t.Run("rejects missing parent ID", func(t *testing.T) {
+		t.Parallel()
+
+		missing := []choreo.RawNode{
+			{
+				ID:       "in-1",
+				ParentID: "missing-outbox-node",
+				TraceID:  "t-async",
+				BC:       "payments",
+				Kind:     choreo.KindBoundary,
+				Name:     "OrderPlacedInbound",
+				Outcome:  choreo.OutcomeSucceeded,
+			},
+		}
+		if _, err := choreo.Canonicalize(missing); err == nil {
+			t.Fatal("expected error for missing ParentID")
+		}
+		if _, err := choreo.Canonicalize(missing, choreo.WithPruneSupersededRetries()); err == nil {
+			t.Fatal("expected error for missing ParentID with retry pruning enabled")
+		}
+	})
+
+	t.Run("rejects self-referential parent ID", func(t *testing.T) {
+		t.Parallel()
+
+		self := []choreo.RawNode{
+			{
+				ID:       "self-1",
+				ParentID: "self-1",
+				TraceID:  "t-self",
+				BC:       "payments",
+				Kind:     choreo.KindCommand,
+				Name:     "CollectPayment",
+				Outcome:  choreo.OutcomeSucceeded,
+			},
+		}
+		if _, err := choreo.Canonicalize(self); err == nil {
+			t.Fatal("expected error for self-referential ParentID")
+		}
+		if _, err := choreo.Canonicalize(self, choreo.WithPruneSupersededRetries()); err == nil {
+			t.Fatal("expected error for self-referential ParentID with retry pruning enabled")
+		}
+	})
 }
 
 func TestCanonicalize_RetryPruningVsValidMultiStepsAndCycles(t *testing.T) {

@@ -91,7 +91,7 @@ func (w *EventStoreWrapper) Append(
 	for i := range res.Events {
 		pe := &res.Events[i]
 		evID := pe.EventID.String()
-		parentID, fallbackParentID := w.resolveEventParent(state, obs, pe)
+		parentID := w.resolveEventParent(state, obs, pe)
 		traceID := resolveEventTraceID(state, obs, pe)
 
 		evCtx := choreo.WithTraceState(ctx, choreo.TraceState{
@@ -100,12 +100,11 @@ func (w *EventStoreWrapper) Append(
 			FlowKey:       state.FlowKey,
 		})
 		bcHandle.RecordStep(evCtx, &choreo.Step{
-			StepID:           evID,
-			ParentID:         parentID,
-			FallbackParentID: fallbackParentID,
-			FlowKey:          state.FlowKey,
-			Kind:             choreo.KindEvent,
-			Name:             pe.EventType,
+			StepID:   evID,
+			ParentID: parentID,
+			FlowKey:  state.FlowKey,
+			Kind:     choreo.KindEvent,
+			Name:     pe.EventType,
 			Metadata: map[string]any{
 				"streamType":    pe.StreamType,
 				"streamID":      pe.StreamID,
@@ -140,24 +139,25 @@ func (w *EventStoreWrapper) resolveEventParent(
 	state choreo.TraceState,
 	obs cqrs.Observability,
 	pe *store.PersistedEvent,
-) (parentID, fallbackParentID string) {
+) string {
+	causationID := ""
 	if pe.CausationID.Valid {
-		fallbackParentID = pe.CausationID.String
+		causationID = pe.CausationID.String
 	}
 	if state.CurrentStepID != "" {
-		return state.CurrentStepID, fallbackParentID
+		return state.CurrentStepID
 	}
 	if obs.CommandID != "" {
 		if stepID, ok := w.rec.LookupCorrelation(cmdKey(obs.CommandID)); ok {
-			return stepID, fallbackParentID
+			return stepID
 		}
 	}
-	if fallbackParentID != "" {
-		if stepID, ok := w.rec.LookupCorrelation(cmdKey(fallbackParentID)); ok {
-			return stepID, fallbackParentID
+	if causationID != "" {
+		if stepID, ok := w.rec.LookupCorrelation(cmdKey(causationID)); ok {
+			return stepID
 		}
 	}
-	return fallbackParentID, ""
+	return causationID
 }
 
 func resolveEventTraceID(state choreo.TraceState, obs cqrs.Observability, pe *store.PersistedEvent) string {

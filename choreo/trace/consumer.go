@@ -316,10 +316,9 @@ func runReactorEvent(
 	var stepState choreo.TraceState
 	var hasStepState bool
 	err := rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
-		ParentID:         event.EventID.String(),
-		FallbackParentID: nullStringVal(event.CausationID),
-		Kind:             choreo.KindPolicy,
-		Name:             name,
+		ParentID: event.EventID.String(),
+		Kind:     choreo.KindPolicy,
+		Name:     name,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
@@ -356,13 +355,12 @@ func runProjectionEvent(
 		rm = name
 	}
 	return rec.BoundedContext(bc).RunInStep(evCtx, &choreo.Step{
-		ParentID:         event.EventID.String(),
-		FallbackParentID: nullStringVal(event.CausationID),
-		Kind:             choreo.KindProjection,
-		Name:             name,
-		ReadModel:        rm,
-		Operation:        cfg.operation,
-		Delivery:         choreo.DeliveryAsync,
+		ParentID:  event.EventID.String(),
+		Kind:      choreo.KindProjection,
+		Name:      name,
+		ReadModel: rm,
+		Operation: cfg.operation,
+		Delivery:  choreo.DeliveryAsync,
 		Metadata: map[string]any{
 			"streamType": event.StreamType,
 			"streamID":   event.StreamID,
@@ -392,13 +390,12 @@ func runProjectionBatch(
 		ev := events[i]
 		evCtx := ForEvent(ctx, rec, ev)
 		step := &choreo.Step{
-			ParentID:         ev.EventID.String(),
-			FallbackParentID: nullStringVal(ev.CausationID),
-			Kind:             choreo.KindProjection,
-			Name:             name,
-			ReadModel:        rm,
-			Operation:        cfg.operation,
-			Delivery:         choreo.DeliveryAsync,
+			ParentID:  ev.EventID.String(),
+			Kind:      choreo.KindProjection,
+			Name:      name,
+			ReadModel: rm,
+			Operation: cfg.operation,
+			Delivery:  choreo.DeliveryAsync,
 		}
 		if err != nil {
 			step.Outcome = choreo.OutcomeRejected
@@ -407,11 +404,4 @@ func runProjectionBatch(
 		rec.BoundedContext(bc).RecordStep(evCtx, step)
 	}
 	return err
-}
-
-func nullStringVal(ns store.NullString) string {
-	if ns.Valid {
-		return ns.String
-	}
-	return ""
 }

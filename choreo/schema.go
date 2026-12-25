@@ -64,50 +64,48 @@ const (
 
 // Step describes a single execution span supplied to BoundedContext.RunInStep or RecordStepCtx.
 type Step struct {
-	Metadata         map[string]any
-	Timestamp        string
-	StepID           string
-	ParentID         string
-	FallbackParentID string
-	FlowKey          string
-	Actor            string
-	External         string
-	Kind             NodeKind
-	Name             string
-	Contract         string
-	Mapping          string
-	BoundaryRole     BoundaryRole
-	ReadModel        string
-	Operation        string
-	Delivery         string
-	Outcome          Outcome
-	Error            string
+	Metadata     map[string]any
+	Timestamp    string
+	StepID       string
+	ParentID     string
+	FlowKey      string
+	Actor        string
+	External     string
+	Kind         NodeKind
+	Name         string
+	Contract     string
+	Mapping      string
+	BoundaryRole BoundaryRole
+	ReadModel    string
+	Operation    string
+	Delivery     string
+	Outcome      Outcome
+	Error        string
 }
 
 // RawNode stores an uncanonicalized execution span emitted at test runtime or loaded from JSONL.
 type RawNode struct {
-	Metadata         map[string]any `json:"metadata,omitempty"`
-	ID               string         `json:"id"`
-	ParentID         string         `json:"parentId,omitempty"`
-	FallbackParentID string         `json:"fallbackParentId,omitempty"`
-	TraceID          string         `json:"traceId"`
-	FlowKey          string         `json:"flowKey,omitempty"`
-	Actor            string         `json:"actor,omitempty"`
-	External         string         `json:"external,omitempty"`
-	BC               string         `json:"bc"`
-	Kind             NodeKind       `json:"kind"`
-	Name             string         `json:"name"`
-	Timestamp        string         `json:"timestamp,omitempty"`
-	Contract         string         `json:"contract,omitempty"`
-	Mapping          string         `json:"mapping,omitempty"`
-	BoundaryRole     BoundaryRole   `json:"boundaryRole,omitempty"`
-	ReadModel        string         `json:"readModel,omitempty"`
-	Operation        string         `json:"operation,omitempty"`
-	Delivery         string         `json:"delivery,omitempty"`
-	Outcome          Outcome        `json:"outcome,omitempty"`
-	Error            string         `json:"error,omitempty"`
-	Actors           []string       `json:"actors,omitempty"`
-	Externals        []string       `json:"externals,omitempty"`
+	Metadata     map[string]any `json:"metadata,omitempty"`
+	ID           string         `json:"id"`
+	ParentID     string         `json:"parentId,omitempty"`
+	TraceID      string         `json:"traceId"`
+	FlowKey      string         `json:"flowKey,omitempty"`
+	Actor        string         `json:"actor,omitempty"`
+	External     string         `json:"external,omitempty"`
+	BC           string         `json:"bc"`
+	Kind         NodeKind       `json:"kind"`
+	Name         string         `json:"name"`
+	Timestamp    string         `json:"timestamp,omitempty"`
+	Contract     string         `json:"contract,omitempty"`
+	Mapping      string         `json:"mapping,omitempty"`
+	BoundaryRole BoundaryRole   `json:"boundaryRole,omitempty"`
+	ReadModel    string         `json:"readModel,omitempty"`
+	Operation    string         `json:"operation,omitempty"`
+	Delivery     string         `json:"delivery,omitempty"`
+	Outcome      Outcome        `json:"outcome,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Actors       []string       `json:"actors,omitempty"`
+	Externals    []string       `json:"externals,omitempty"`
 }
 
 // Node represents a canonicalized Event Storming node inside a Snapshot.

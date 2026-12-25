@@ -110,7 +110,10 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 
 	filtered := normalized
 	if cfg.pruneSupersededRetries {
-		filtered = pruneSupersededRetries(normalized, outcomes)
+		filtered, err = pruneSupersededRetries(normalized, outcomes)
+		if err != nil {
+			return nil, err
+		}
 	}
 	groups, err := buildTraceForests(filtered, &cfg)
 	if err != nil {
@@ -225,18 +228,17 @@ func validateDuplicateRawNodeUpdate(existing, next *RawNode) error {
 	return nil
 }
 
-func resolveParentID(n *RawNode, byID map[string]*RawNode) string {
-	if n.ParentID != "" && n.ParentID != n.ID {
-		if _, ok := byID[n.ParentID]; ok {
-			return n.ParentID
-		}
+func resolveParentID(n *RawNode, byID map[string]*RawNode) (string, error) {
+	if n.ParentID == "" {
+		return "", nil
 	}
-	if n.FallbackParentID != "" && n.FallbackParentID != n.ID {
-		if _, ok := byID[n.FallbackParentID]; ok {
-			return n.FallbackParentID
-		}
+	if n.ParentID == n.ID {
+		return "", fmt.Errorf("choreo: node %q (%s/%s/%s) references itself as parent", n.ID, n.BC, n.Kind, n.Name)
 	}
-	return ""
+	if _, ok := byID[n.ParentID]; !ok {
+		return "", fmt.Errorf("choreo: node %q (%s/%s/%s) references missing parent %q", n.ID, n.BC, n.Kind, n.Name, n.ParentID)
+	}
+	return n.ParentID, nil
 }
 
 type traceKey struct {
@@ -270,7 +272,7 @@ type retryGroupKey struct {
 	delivery     string
 }
 
-func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) []*RawNode {
+func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) ([]*RawNode, error) {
 	byID := make(map[string]*RawNode, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
@@ -279,7 +281,10 @@ func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) []*Ra
 	parentOf := make(map[string]string, len(nodes))
 	childCount := make(map[string]int, len(nodes))
 	for _, n := range nodes {
-		p := resolveParentID(n, byID)
+		p, err := resolveParentID(n, byID)
+		if err != nil {
+			return nil, err
+		}
 		parentOf[n.ID] = p
 		if p != "" {
 			childCount[p]++
@@ -316,7 +321,7 @@ func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) []*Ra
 	}
 
 	if len(superseded) == 0 {
-		return nodes
+		return nodes, nil
 	}
 
 	out := make([]*RawNode, 0, len(nodes))
@@ -326,7 +331,7 @@ func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) []*Ra
 		}
 		out = append(out, n)
 	}
-	return out
+	return out, nil
 }
 
 func markSupersededInGroup(
@@ -470,7 +475,10 @@ func buildTraceForests(nodes []*RawNode, cfg *compileConfig) ([]traceGroup, erro
 	var rootList []*forestNode
 	for _, n := range nodes {
 		fn := fNodes[n.ID]
-		pid := resolveParentID(n, byID)
+		pid, err := resolveParentID(n, byID)
+		if err != nil {
+			return nil, err
+		}
 		parentIDs[n.ID] = pid
 		if pid == "" {
 			rootList = append(rootList, fn)
