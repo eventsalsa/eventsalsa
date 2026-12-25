@@ -798,3 +798,200 @@ func TestSQL_LongEventsTableIdentifiersWithinLimit(t *testing.T) {
 		t.Errorf("distinct long table names produced identical partition name %q", p1Ident)
 	}
 }
+
+func TestSQL_ValidPartitionDefaultsAndOptions(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   *Config
+		wantSub  []string
+		avoidSub []string
+	}{
+		{
+			name:     "nil config defaults to unpartitioned",
+			config:   nil,
+			wantSub:  []string{"CREATE TABLE IF NOT EXISTS events", "global_position BIGSERIAL PRIMARY KEY"},
+			avoidSub: []string{"PARTITION BY RANGE"},
+		},
+		{
+			name:     "zero config defaults to unpartitioned",
+			config:   &Config{},
+			wantSub:  []string{"CREATE TABLE IF NOT EXISTS events", "global_position BIGSERIAL PRIMARY KEY"},
+			avoidSub: []string{"PARTITION BY RANGE"},
+		},
+		{
+			name: "native strategy uses default size and initial partitions when zero",
+			config: &Config{
+				Partitioning: PartitionConfig{
+					Strategy: PartitionStrategyNative,
+				},
+			},
+			wantSub: []string{
+				"PARTITION BY RANGE (global_position)",
+				"events_p0000000001_p0010000000",
+				"events_p0030000001_p0040000000",
+			},
+			avoidSub: []string{"events_p0040000001_p0050000000"},
+		},
+		{
+			name: "partman strategy uses default size, premake, and manual maintenance when zero",
+			config: &Config{
+				Partitioning: PartitionConfig{
+					Strategy: PartitionStrategyPartman,
+				},
+			},
+			wantSub: []string{
+				"p_interval => '10000000'",
+				"p_premake => 4",
+				"CALL partman.run_maintenance_proc();",
+			},
+		},
+		{
+			name: "explicit none strategy and none maintenance succeed",
+			config: &Config{
+				Partitioning: PartitionConfig{
+					Strategy:           PartitionStrategyNone,
+					PartmanMaintenance: PartmanMaintenanceNone,
+					PartitionSize:      100,
+					InitialPartitions:  2,
+				},
+			},
+			wantSub:  []string{"global_position BIGSERIAL PRIMARY KEY"},
+			avoidSub: []string{"PARTITION BY RANGE"},
+		},
+		{
+			name: "partman strategy with bgw maintenance succeeds",
+			config: &Config{
+				Partitioning: PartitionConfig{
+					Strategy:           PartitionStrategyPartman,
+					PartmanMaintenance: PartmanMaintenanceBGW,
+				},
+			},
+			wantSub: []string{"shared_preload_libraries = 'pg_partman_bgw'"},
+		},
+		{
+			name: "partman strategy with pg_cron maintenance succeeds",
+			config: &Config{
+				Partitioning: PartitionConfig{
+					Strategy:           PartitionStrategyPartman,
+					PartmanMaintenance: PartmanMaintenancePgCron,
+				},
+			},
+			wantSub: []string{"CREATE EXTENSION IF NOT EXISTS pg_cron;"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sql, err := SQL(tc.config)
+			if err != nil {
+				t.Fatalf("SQL returned unexpected error: %v", err)
+			}
+			for _, want := range tc.wantSub {
+				if !strings.Contains(sql, want) {
+					t.Errorf("missing %q in SQL:\n%s", want, sql)
+				}
+			}
+			for _, avoid := range tc.avoidSub {
+				if strings.Contains(sql, avoid) {
+					t.Errorf("unexpected %q in SQL:\n%s", avoid, sql)
+				}
+			}
+		})
+	}
+}
+
+func TestSQLAndGeneratePostgres_RejectInvalidPartitionConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  PartitionConfig
+		wantErr string
+	}{
+		{
+			name:    "invalid strategy range",
+			config:  PartitionConfig{Strategy: "range"},
+			wantErr: `invalid partition strategy "range"`,
+		},
+		{
+			name:    "invalid strategy case sensitive",
+			config:  PartitionConfig{Strategy: "NONE"},
+			wantErr: `invalid partition strategy "NONE"`,
+		},
+		{
+			name:    "invalid maintenance with partman strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyPartman, PartmanMaintenance: "cron"},
+			wantErr: `invalid partman maintenance mode "cron"`,
+		},
+		{
+			name:    "invalid maintenance with none strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyNone, PartmanMaintenance: "cron"},
+			wantErr: `invalid partman maintenance mode "cron"`,
+		},
+		{
+			name:    "invalid maintenance case sensitive",
+			config:  PartitionConfig{Strategy: PartitionStrategyPartman, PartmanMaintenance: "PG_CRON"},
+			wantErr: `invalid partman maintenance mode "PG_CRON"`,
+		},
+		{
+			name:    "negative partition size with none strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyNone, PartitionSize: -1},
+			wantErr: "invalid partition size -1",
+		},
+		{
+			name:    "negative partition size with native strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyNative, PartitionSize: -100},
+			wantErr: "invalid partition size -100",
+		},
+		{
+			name:    "negative partition size with partman strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyPartman, PartitionSize: -100},
+			wantErr: "invalid partition size -100",
+		},
+		{
+			name:    "negative initial partitions with none strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyNone, InitialPartitions: -1},
+			wantErr: "invalid initial partitions -1",
+		},
+		{
+			name:    "negative initial partitions with native strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyNative, InitialPartitions: -2},
+			wantErr: "invalid initial partitions -2",
+		},
+		{
+			name:    "negative initial partitions with partman strategy",
+			config:  PartitionConfig{Strategy: PartitionStrategyPartman, InitialPartitions: -2},
+			wantErr: "invalid initial partitions -2",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "should-not-exist")
+			cfg := Config{
+				OutputFolder:     outDir,
+				OutputFilename:   "invalid.sql",
+				EventsTable:      "events",
+				StreamHeadsTable: "stream_heads",
+				Partitioning:     tc.config,
+			}
+
+			sql, err := SQL(&cfg)
+			if err == nil {
+				t.Fatalf("SQL returned nil error, want %q; sql:\n%s", tc.wantErr, sql)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("SQL error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+
+			err = GeneratePostgres(&cfg)
+			if err == nil {
+				t.Fatalf("GeneratePostgres returned nil error, want %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("GeneratePostgres error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+			if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+				t.Fatalf("expected output dir %q not to be created, statErr=%v", outDir, statErr)
+			}
+		})
+	}
+}
