@@ -324,16 +324,11 @@ func shouldSkipDiscoverDir(dirPath, name, root string) bool {
 	if dirPath == root {
 		return false
 	}
-	if strings.HasPrefix(name, ".") {
+	if isIgnoredGitTreeSegment(name) {
 		return true
 	}
-	switch name {
-	case "vendor", "node_modules", "dist", "target", "testdata":
+	if name == "grammars" && isFilePath(filepath.Join(filepath.Dir(dirPath), "extension.toml")) {
 		return true
-	case "grammars":
-		if isFilePath(filepath.Join(filepath.Dir(dirPath), "extension.toml")) {
-			return true
-		}
 	}
 	if _, err := os.Stat(filepath.Join(dirPath, ".git")); err == nil {
 		return true
