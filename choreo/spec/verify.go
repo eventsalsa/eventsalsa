@@ -40,16 +40,19 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 	}
 
 	model := buildVerifyModel(ws)
-	hasIncoming := make(map[string]bool, len(live.Edges))
-	for _, e := range live.Edges {
-		hasIncoming[e.To] = true
-	}
 	liveByID := make(map[string]*choreo.Node, len(live.Nodes))
+	for i := range live.Nodes {
+		n := &live.Nodes[i]
+		liveByID[n.ID] = n
+	}
+	hasIncoming, validEdges, integrityMismatches := validateSnapshotIntegrity(live, liveByID)
+
 	seenNodes := make(map[string]bool)
 	seenContracts := make(map[string]bool)
-	mismatches := verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts)
+	mismatches := integrityMismatches
+	mismatches = append(mismatches, verifyLiveNodes(ws, live, model, liveByID, hasIncoming, seenNodes, seenContracts)...)
 
-	seenEdges, seenRuleEdges, edgeMismatches := verifyLiveEdges(live, model, liveByID, hasIncoming)
+	seenEdges, seenRuleEdges, edgeMismatches := verifyLiveEdges(live, validEdges, model, liveByID, hasIncoming)
 	mismatches = append(mismatches, edgeMismatches...)
 
 	if !cfg.AllowUnexercised {
@@ -65,6 +68,109 @@ func Verify(ws *Workspace, live *choreo.Snapshot, cfg VerifyConfig) (*VerifyRepo
 	}, nil
 }
 
+type edgePair struct {
+	from string
+	to   string
+}
+
+func validateSnapshotIntegrity(
+	live *choreo.Snapshot,
+	liveByID map[string]*choreo.Node,
+) (hasIncoming map[string]bool, validEdges []choreo.Edge, mismatches []Mismatch) {
+	hasIncoming = make(map[string]bool, len(live.Edges))
+	edgePresent := make(map[edgePair]bool, len(live.Edges))
+	validEdges = make([]choreo.Edge, 0, len(live.Edges))
+
+	for _, e := range live.Edges {
+		u, uOK := liveByID[e.From]
+		v, vOK := liveByID[e.To]
+		if !uOK || !vOK {
+			bc := ""
+			if uOK {
+				bc = u.BC
+			} else if vOK {
+				bc = v.BC
+			}
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "dangling-edge",
+				BC:      bc,
+				Element: fmt.Sprintf("%s -> %s", e.From, e.To),
+				Detail:  fmt.Sprintf("edge endpoint missing from snapshot (from=%q exists=%t, to=%q exists=%t)", e.From, uOK, e.To, vOK),
+			})
+			continue
+		}
+		if u.TraceID != v.TraceID || (e.TraceID != "" && (e.TraceID != u.TraceID || e.TraceID != v.TraceID)) {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "cross-trace-edge",
+				BC:      u.BC,
+				Element: formatNodeElement(u) + " -> " + formatNodeElement(v),
+				Detail: fmt.Sprintf(
+					"edge trace mismatch (edge.traceID=%q, from.traceID=%q, to.traceID=%q)",
+					e.TraceID, u.TraceID, v.TraceID,
+				),
+			})
+			continue
+		}
+		hasIncoming[e.To] = true
+		edgePresent[edgePair{from: e.From, to: e.To}] = true
+		validEdges = append(validEdges, e)
+
+		if v.ParentID != u.ID {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "parent-edge-mismatch",
+				BC:      v.BC,
+				Element: formatNodeElement(v),
+				Detail:  fmt.Sprintf("incoming edge from %q disagrees with node parentID %q", u.ID, v.ParentID),
+			})
+		}
+	}
+
+	mismatches = append(mismatches, validateNodeParents(live.Nodes, liveByID, edgePresent)...)
+	return hasIncoming, validEdges, mismatches
+}
+
+func validateNodeParents(
+	nodes []choreo.Node,
+	liveByID map[string]*choreo.Node,
+	edgePresent map[edgePair]bool,
+) []Mismatch {
+	var mismatches []Mismatch
+	for i := range nodes {
+		n := &nodes[i]
+		if n.ParentID == "" {
+			continue
+		}
+		parent, ok := liveByID[n.ParentID]
+		if !ok {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "parent-edge-mismatch",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  fmt.Sprintf("node parentID %q does not exist in snapshot", n.ParentID),
+			})
+			continue
+		}
+		if parent.TraceID != n.TraceID {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "cross-trace-edge",
+				BC:      n.BC,
+				Element: formatNodeElement(parent) + " -> " + formatNodeElement(n),
+				Detail:  fmt.Sprintf("node parentID %q belongs to trace %q, node belongs to trace %q", n.ParentID, parent.TraceID, n.TraceID),
+			})
+			continue
+		}
+		if !edgePresent[edgePair{from: n.ParentID, to: n.ID}] {
+			mismatches = append(mismatches, Mismatch{
+				Kind:    "parent-edge-mismatch",
+				BC:      n.BC,
+				Element: formatNodeElement(n),
+				Detail:  fmt.Sprintf("node parentID %q has no matching edge in snapshot", n.ParentID),
+			})
+		}
+	}
+	return mismatches
+}
+
 func verifyLiveNodes(
 	ws *Workspace,
 	live *choreo.Snapshot,
@@ -72,10 +178,6 @@ func verifyLiveNodes(
 	liveByID map[string]*choreo.Node,
 	hasIncoming, seenNodes, seenContracts map[string]bool,
 ) []Mismatch {
-	for i := range live.Nodes {
-		n := &live.Nodes[i]
-		liveByID[n.ID] = n
-	}
 	var mismatches []Mismatch
 	for i := range live.Nodes {
 		n := &live.Nodes[i]
@@ -126,11 +228,12 @@ func verifyLiveNodes(
 
 func verifyLiveEdges(
 	live *choreo.Snapshot,
+	validEdges []choreo.Edge,
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
 	hasIncoming map[string]bool,
 ) (seenEdges map[string]bool, seenRuleEdges map[policyRuleEdge]bool, mismatches []Mismatch) {
-	policySources := collectPolicySources(live, model, liveByID, hasIncoming)
+	policySources := collectPolicySources(live, validEdges, model, liveByID, hasIncoming)
 	seenEdges = make(map[string]bool)
 	seenRuleEdges = make(map[policyRuleEdge]bool)
 	for i := range live.Nodes {
@@ -150,12 +253,9 @@ func verifyLiveEdges(
 			})
 		}
 	}
-	for _, e := range live.Edges {
-		u, uOK := liveByID[e.From]
-		v, vOK := liveByID[e.To]
-		if !uOK || !vOK {
-			continue
-		}
+	for _, e := range validEdges {
+		u := liveByID[e.From]
+		v := liveByID[e.To]
 		uKey, uKnown := model.matchLiveNode(u, liveByID, hasIncoming)
 		vKey, vKnown := model.matchLiveNode(v, liveByID, hasIncoming)
 		if !uKnown || !vKnown {
@@ -198,6 +298,7 @@ func verifyLiveEdges(
 
 func collectPolicySources(
 	live *choreo.Snapshot,
+	validEdges []choreo.Edge,
 	model *verifyModel,
 	liveByID map[string]*choreo.Node,
 	hasIncoming map[string]bool,
@@ -220,7 +321,7 @@ func collectPolicySources(
 			continue
 		}
 		parent, ok := liveByID[n.ParentID]
-		if !ok {
+		if !ok || parent.TraceID != n.TraceID {
 			continue
 		}
 		polKey := policyKey(n.BC, n.Name)
@@ -228,10 +329,10 @@ func collectPolicySources(
 			addSource(n.ID, srcKey)
 		}
 	}
-	for _, e := range live.Edges {
-		u, uOK := liveByID[e.From]
-		v, vOK := liveByID[e.To]
-		if !uOK || !vOK || v.Kind != choreo.KindPolicy {
+	for _, e := range validEdges {
+		u := liveByID[e.From]
+		v := liveByID[e.To]
+		if v.Kind != choreo.KindPolicy {
 			continue
 		}
 		polKey := policyKey(v.BC, v.Name)
