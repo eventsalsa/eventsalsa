@@ -1,7 +1,6 @@
 # eventsalsa/spectest
 
 [![CI](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml/badge.svg)](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/eventsalsa.dev/spectest)](https://goreportcard.com/report/eventsalsa.dev/spectest)
 [![GoDoc](https://pkg.go.dev/badge/eventsalsa.dev/spectest.svg)](https://pkg.go.dev/eventsalsa.dev/spectest)
 
 `eventsalsa.dev/spectest` provides a zero-database, sub-millisecond BDD `Given / When / Then` specification harness for testing pure Go decision (`decide`) and state-evolution (`initial`, `evolve`) functions in Go 1.27+.

@@ -1,7 +1,6 @@
 # eventsalsa/store
 
 [![CI](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml/badge.svg)](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/eventsalsa.dev/store)](https://goreportcard.com/report/eventsalsa.dev/store)
 [![GoDoc](https://pkg.go.dev/badge/eventsalsa.dev/store.svg)](https://pkg.go.dev/eventsalsa.dev/store)
 
 A minimal, production-ready event store for Go.

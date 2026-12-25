@@ -1,7 +1,6 @@
 # eventsalsa/cqrs
 
 [![CI](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml/badge.svg)](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/eventsalsa.dev/cqrs)](https://goreportcard.com/report/eventsalsa.dev/cqrs)
 [![GoDoc](https://pkg.go.dev/badge/eventsalsa.dev/cqrs.svg)](https://pkg.go.dev/eventsalsa.dev/cqrs)
 
 `eventsalsa.dev/cqrs` provides lightweight, transport- and database-free building blocks for Command and Query Responsibility Segregation (CQRS) in Go 1.27+.
