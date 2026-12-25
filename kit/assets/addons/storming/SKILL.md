@@ -20,7 +20,7 @@ Name every workshop session folder using ISO-8601 date + lowercase kebab-case to
 - Scope all formatting, linting, and rendering checks to **one session directory** (`event_storming/<session>/`), never `event_storming/` as a whole, so separate sessions do not trigger duplicate-declaration (`CHOREO002`) collisions.
 
 ## Tooling (`eventsalsa-choreo` MCP & CLI Fallback)
-During active discovery, keep validation non-blocking so unfinished declarations, top-level actor declarations inside draft context files, or unresolved questions never stall exploration:
+During active discovery, keep warning-level validation non-blocking so unfinished declarations or unresolved questions never stall exploration; always place `actor` and `external` declarations inside `context { ... }` blocks, because top-level `actor`/`external` declarations are always `CHOREO001` parse errors that fail `choreo_fmt`, `choreo_lint`, and `choreo_render` regardless of `strict`:
 
 - **If the `eventsalsa-choreo` MCP server is available**, prefer its tools:
   - `choreo_grammar` for `.choreo` syntax lookup instead of guessing grammar rules.
