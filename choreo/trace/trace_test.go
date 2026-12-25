@@ -418,6 +418,148 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	}
 }
 
+func TestCommandMiddleware_StrictCausalResolutionAndActorGuard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WithFlowKey context resolves registered obs.CausationID and trims fields", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		evID := uuid.New().String()
+		rec.BindTraceState("evt:"+evID, choreo.TraceState{
+			TraceID:       "cached-trace",
+			CurrentStepID: "step-ev-1",
+			FlowKey:       "ev-flow",
+		})
+
+		actorCalled := false
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
+					actorCalled = true
+					return "Customer"
+				})),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(context.Context, placeOrderCmd) error {
+			return nil
+		}))
+
+		ctx := choreo.WithFlowKey(context.Background(), "caller-flow")
+		ctx = cqrs.WithObservability(ctx, cqrs.Observability{
+			TraceID:     "  obs-trace-1  ",
+			CommandID:   "cmd-1",
+			CausationID: "  " + evID + "  ",
+		})
+		if err := bus.Dispatch(ctx, placeOrderCmd{OrderID: "ord-1"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		if actorCalled {
+			t.Fatal("actorExtractor must not be called when obs.CausationID is present")
+		}
+
+		nodes := rec.RawNodes()
+		if len(nodes) != 1 {
+			t.Fatalf("got %d raw nodes, want 1", len(nodes))
+		}
+		n := nodes[0]
+		if n.ParentID != "step-ev-1" || n.TraceID != "obs-trace-1" || n.FlowKey != "caller-flow" || n.Actor != "" {
+			t.Fatalf("unexpected node: %+v", n)
+		}
+	})
+
+	t.Run("unregistered obs.CausationID does not set raw ParentID and skips actorExtractor", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		actorCalled := false
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(func(context.Context) string {
+					actorCalled = true
+					return "Customer"
+				})),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(context.Context, placeOrderCmd) error {
+			return nil
+		}))
+
+		ctx := cqrs.WithObservability(context.Background(), cqrs.Observability{
+			TraceID:     "obs-trace-2",
+			CommandID:   "cmd-2",
+			CausationID: "unregistered-cause",
+		})
+		if err := bus.Dispatch(ctx, placeOrderCmd{OrderID: "ord-2"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		if actorCalled {
+			t.Fatal("actorExtractor must not be called for untraced downstream command with obs.CausationID")
+		}
+
+		nodes := rec.RawNodes()
+		if len(nodes) != 1 {
+			t.Fatalf("got %d raw nodes, want 1", len(nodes))
+		}
+		if nodes[0].ParentID != "" || nodes[0].Actor != "" || nodes[0].TraceID != "obs-trace-2" {
+			t.Fatalf("unexpected node: %+v", nodes[0])
+		}
+	})
+
+	t.Run("missing obs.TraceID is not rescued from cached cmdKey TraceID", func(t *testing.T) {
+		t.Parallel()
+
+		rec := choreo.NewRecorder()
+		parentCmdID := "parent-cmd-1"
+		rec.BindTraceState("cmd:"+parentCmdID, choreo.TraceState{
+			TraceID:       "cached-parent-trace",
+			CurrentStepID: "step-parent-cmd",
+			FlowKey:       "parent-flow",
+		})
+
+		var insideState choreo.TraceState
+		bus, err := command.NewBus(
+			command.WithMiddleware(
+				trace.CommandMiddleware(rec, "ordering"),
+			),
+		)
+		if err != nil {
+			t.Fatalf("NewBus: %v", err)
+		}
+		command.MustRegister(bus, command.Func[placeOrderCmd](func(ctx context.Context, _ placeOrderCmd) error {
+			insideState, _ = choreo.TraceStateFromContext(ctx)
+			return nil
+		}))
+
+		ctx := cqrs.WithObservability(context.Background(), cqrs.Observability{
+			CommandID:   "child-cmd-1",
+			CausationID: parentCmdID,
+		})
+		if err := bus.Dispatch(ctx, placeOrderCmd{OrderID: "ord-3"}); err != nil {
+			t.Fatalf("Dispatch: %v", err)
+		}
+		// Without obs.TraceID, middleware passes the original context (without cached TraceID) to the handler.
+		if insideState.TraceID == "cached-parent-trace" {
+			t.Fatalf("handler received rescued cached TraceID: %+v", insideState)
+		}
+
+		nodes := rec.RawNodes()
+		if len(nodes) != 1 {
+			t.Fatalf("got %d raw nodes, want 1", len(nodes))
+		}
+		n := nodes[0]
+		if n.ParentID != "step-parent-cmd" || n.FlowKey != "parent-flow" || n.TraceID == "cached-parent-trace" {
+			t.Fatalf("unexpected node: %+v", n)
+		}
+	})
+}
+
 type namedStubReactor struct {
 	name string
 	fn   func(context.Context, store.PersistedEvent) error

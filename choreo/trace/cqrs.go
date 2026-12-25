@@ -147,12 +147,13 @@ func buildCommandStep(
 	external, isInboundACL := resolveCommandExternal(resolvedCtx, rec, cfg, state)
 	stepID := uuid.New().String()
 	flowKey := state.FlowKey
+	obsTraceID := strings.TrimSpace(obs.TraceID)
 
 	var traceID string
 	var passOrigCtx bool
 	switch {
-	case obs.TraceID != "":
-		traceID = obs.TraceID
+	case obsTraceID != "":
+		traceID = obsTraceID
 	case isInboundACL:
 		traceID = state.TraceID
 	default:
@@ -173,7 +174,7 @@ func buildCommandStep(
 	}
 
 	var actor string
-	if cfg.actorExtractor != nil && state.CurrentStepID == "" {
+	if cfg.actorExtractor != nil && state.CurrentStepID == "" && strings.TrimSpace(obs.CausationID) == "" {
 		actor = strings.TrimSpace(cfg.actorExtractor(resolvedCtx))
 	}
 
