@@ -115,27 +115,27 @@ func resolveContextForCommand(ctx context.Context, rec *choreo.Recorder) context
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	state, hasState := choreo.TraceStateFromContext(ctx)
+	state, _ := choreo.TraceStateFromContext(ctx)
 	obs, hasObs := cqrs.ObservabilityFromContext(ctx)
 	if !hasObs {
 		return ctx
 	}
 
+	obsTraceID := strings.TrimSpace(obs.TraceID)
+	obsCausationID := strings.TrimSpace(obs.CausationID)
+
 	updated := state
 	changed := false
-	if updated.TraceID == "" && obs.TraceID != "" {
-		updated.TraceID = obs.TraceID
+	if updated.TraceID == "" && obsTraceID != "" {
+		updated.TraceID = obsTraceID
 		changed = true
 	}
-	if updated.CurrentStepID == "" && obs.CausationID != "" && rec != nil {
-		if evState, ok := rec.LookupTraceState(evtKey(obs.CausationID)); ok {
-			updated = mergeTraceState(updated, evState)
+	if updated.CurrentStepID == "" && obsCausationID != "" && rec != nil {
+		if evState, ok := rec.LookupTraceState(evtKey(obsCausationID)); ok {
+			updated = mergeCausalLink(updated, evState)
 			changed = true
-		} else if cmdState, ok := rec.LookupTraceState(cmdKey(obs.CausationID)); ok {
-			updated = mergeTraceState(updated, cmdState)
-			changed = true
-		} else if !hasState {
-			updated.CurrentStepID = obs.CausationID
+		} else if cmdState, ok := rec.LookupTraceState(cmdKey(obsCausationID)); ok {
+			updated = mergeCausalLink(updated, cmdState)
 			changed = true
 		}
 	}
@@ -145,10 +145,7 @@ func resolveContextForCommand(ctx context.Context, rec *choreo.Recorder) context
 	return ctx
 }
 
-func mergeTraceState(dst, src choreo.TraceState) choreo.TraceState {
-	if dst.TraceID == "" {
-		dst.TraceID = src.TraceID
-	}
+func mergeCausalLink(dst, src choreo.TraceState) choreo.TraceState {
 	if dst.FlowKey == "" {
 		dst.FlowKey = src.FlowKey
 	}
