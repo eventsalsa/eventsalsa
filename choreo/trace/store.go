@@ -40,14 +40,36 @@ type EventStoreWrapper struct {
 	bc     string
 }
 
+type eventStoreOnlyWrapper struct {
+	w *EventStoreWrapper
+}
+
+func (e *eventStoreOnlyWrapper) Append(
+	ctx context.Context,
+	tx pgx.Tx,
+	expectedVersion store.ExpectedVersion,
+	events []store.Event,
+) (store.AppendResult, error) {
+	return e.w.Append(ctx, tx, expectedVersion, events)
+}
+
 // WrapEventStore wraps inner to record appended domain facts into rec under bounded context bc
-// without mutating domain metadata JSON.
+// without mutating domain metadata JSON. When rec or inner is nil, inner is returned unchanged.
+//
+// When a store.StreamReader is available (via WithStreamReader or implemented by inner), the
+// returned value implements both store.EventStore and store.StreamReader. Otherwise it
+// implements only store.EventStore. Optional interfaces such as store.EventReader and
+// store.HeadReader are not forwarded by the wrapper; pass the raw *storepostgres.Store directly
+// to consumer.New when those interfaces are required.
 func WrapEventStore(
 	rec *choreo.Recorder,
 	bc string,
 	inner store.EventStore,
 	opts ...EventStoreOption,
-) *EventStoreWrapper {
+) store.EventStore {
+	if rec == nil || inner == nil {
+		return inner
+	}
 	var cfg eventStoreConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -60,12 +82,16 @@ func WrapEventStore(
 			reader = sr
 		}
 	}
-	return &EventStoreWrapper{
+	w := &EventStoreWrapper{
 		rec:    rec,
 		bc:     bc,
 		inner:  inner,
 		reader: reader,
 	}
+	if reader == nil {
+		return &eventStoreOnlyWrapper{w: w}
+	}
+	return w
 }
 
 // Append forwards events verbatim to the inner EventStore and, on success, records each

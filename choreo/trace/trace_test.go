@@ -140,7 +140,11 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	}
 
 	// Confirm WrapEventStore delegates store.StreamReader transparently.
-	st, srErr := wrappedStore.ReadStream(context.Background(), nil, "Order", "ord-1", nil, nil)
+	sr, ok := wrappedStore.(store.StreamReader)
+	if !ok {
+		t.Fatal("expected WrapEventStore to implement store.StreamReader when inner does")
+	}
+	st, srErr := sr.ReadStream(context.Background(), nil, "Order", "ord-1", nil, nil)
 	if srErr != nil || st.StreamID != "ord-1" {
 		t.Fatalf("ReadStream delegation failed: stream=%+v err=%v", st, srErr)
 	}

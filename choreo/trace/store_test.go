@@ -6,11 +6,40 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
+
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/trace"
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/store"
 )
+
+type appendOnlyEventStore struct {
+	appended int
+}
+
+func (a *appendOnlyEventStore) Append(
+	_ context.Context,
+	_ pgx.Tx,
+	_ store.ExpectedVersion,
+	events []store.Event,
+) (store.AppendResult, error) {
+	a.appended += len(events)
+	persisted := make([]store.PersistedEvent, len(events))
+	for i := range events {
+		ev := &events[i]
+		persisted[i] = store.PersistedEvent{
+			StreamType:   ev.StreamType,
+			StreamID:     ev.StreamID,
+			EventID:      ev.EventID,
+			EventType:    ev.EventType,
+			EventVersion: ev.EventVersion,
+			TraceID:      ev.TraceID,
+			CausationID:  ev.CausationID,
+		}
+	}
+	return store.AppendResult{Events: persisted}, nil
+}
 
 func TestEventStoreWrapper_ForwardsEventsVerbatim(t *testing.T) {
 	t.Parallel()
@@ -213,5 +242,60 @@ func TestEventStoreWrapper_StrictPersistedTraceAndParent(t *testing.T) {
 			t.Fatalf("evtKey[%d] = (%+v, %v), want trace=%q step=%q flow=flow-strict",
 				i, st, ok, tc.wantTrace, tc.id)
 		}
+	}
+}
+
+func TestWrapEventStore_NilGuardsAndInterfaceParity(t *testing.T) {
+	t.Parallel()
+
+	rec := choreo.NewRecorder()
+	rawWithReader := &fakeEventStore{}
+	rawAppendOnly := &appendOnlyEventStore{}
+
+	if got := trace.WrapEventStore(nil, "ordering", rawWithReader); got != rawWithReader {
+		t.Fatalf("WrapEventStore(nil, inner) = %T, want inner directly", got)
+	}
+	if got := trace.WrapEventStore(nil, "ordering", rawAppendOnly); got != rawAppendOnly {
+		t.Fatalf("WrapEventStore(nil, appendOnly) = %T, want inner directly", got)
+	}
+	if got := trace.WrapEventStore(rec, "ordering", nil); got != nil {
+		t.Fatalf("WrapEventStore(rec, nil) = %v, want nil", got)
+	}
+	if got := trace.WrapEventStore(nil, "ordering", nil); got != nil {
+		t.Fatalf("WrapEventStore(nil, nil) = %v, want nil", got)
+	}
+
+	wrappedWithReader := trace.WrapEventStore(rec, "ordering", rawWithReader)
+	if sr, ok := wrappedWithReader.(store.StreamReader); !ok {
+		t.Fatalf("expected wrapped store implementing StreamReader when inner does, got %T", wrappedWithReader)
+	} else if st, err := sr.ReadStream(context.Background(), nil, "Order", "ord-r", nil, nil); err != nil || st.StreamID != "ord-r" {
+		t.Fatalf("ReadStream = (%+v, %v), want StreamID=ord-r", st, err)
+	}
+
+	wrappedAppendOnly := trace.WrapEventStore(rec, "ordering", rawAppendOnly)
+	if _, ok := wrappedAppendOnly.(store.StreamReader); ok {
+		t.Fatalf("expected append-only wrapped store NOT to implement store.StreamReader, got %T", wrappedAppendOnly)
+	}
+	evID := uuid.New()
+	if _, err := wrappedAppendOnly.Append(context.Background(), nil, store.NoStream(), []store.Event{{
+		EventID:      evID,
+		StreamType:   "Order",
+		StreamID:     "ord-ao",
+		EventType:    "OrderPlaced",
+		EventVersion: 1,
+		TraceID:      store.NullString{String: "tr-ao", Valid: true},
+	}}); err != nil {
+		t.Fatalf("Append append-only: %v", err)
+	}
+	if rawAppendOnly.appended != 1 || len(rec.RawNodes()) != 1 {
+		t.Fatalf("append-only wrapper recorded %d raw nodes and forwarded %d events, want 1 and 1",
+			len(rec.RawNodes()), rawAppendOnly.appended)
+	}
+
+	wrappedExplicitReader := trace.WrapEventStore(rec, "ordering", rawAppendOnly, trace.WithStreamReader(rawWithReader))
+	if sr, ok := wrappedExplicitReader.(store.StreamReader); !ok {
+		t.Fatalf("expected StreamReader when WithStreamReader is provided, got %T", wrappedExplicitReader)
+	} else if st, err := sr.ReadStream(context.Background(), nil, "Order", "ord-exp", nil, nil); err != nil || st.StreamID != "ord-exp" {
+		t.Fatalf("explicit ReadStream = (%+v, %v), want StreamID=ord-exp", st, err)
 	}
 }
