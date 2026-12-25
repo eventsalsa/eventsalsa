@@ -392,10 +392,11 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 	t.Run("dual_command_dispatched_by_undeclared_source_fails_edge_check", func(t *testing.T) {
 		t.Parallel()
 		snap := cloneSnap(baseLive)
-		var polID string
+		var polID, polTraceID string
 		for _, n := range snap.Nodes {
 			if n.Kind == choreo.KindPolicy && n.Name == "ReconcilePolicy" {
 				polID = n.ID
+				polTraceID = n.TraceID
 				break
 			}
 		}
@@ -403,7 +404,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		snap.Nodes = append(snap.Nodes, choreo.Node{
 			ID:       "wrong-parent-cancel",
 			ParentID: polID,
-			TraceID:  "trace-x",
+			TraceID:  polTraceID,
 			FlowKey:  "auto-escalation",
 			BC:       "orders",
 			Kind:     choreo.KindCommand,
@@ -412,7 +413,7 @@ func TestVerify_DualCommandStrictChecksPreserved(t *testing.T) {
 		snap.Edges = append(snap.Edges, choreo.Edge{
 			From:    polID,
 			To:      "wrong-parent-cancel",
-			TraceID: "trace-x",
+			TraceID: polTraceID,
 		})
 		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{})
 		if err != nil {

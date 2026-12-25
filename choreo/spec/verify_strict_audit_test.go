@@ -400,3 +400,173 @@ scenario "webhook-roundtrip" {
 		}
 	})
 }
+
+func TestVerify_SnapshotEdgeAndParentIDIntegrity(t *testing.T) {
+	t.Parallel()
+
+	src := `context orders {
+  event Started v1
+  event Finished v1
+
+  command Start { emits Started }
+  command FollowUp { emits Finished }
+
+  actor Operator { dispatches Start }
+
+  policy FollowUpPolicy {
+    on Started {
+      dispatches FollowUp
+    }
+  }
+}
+`
+	ws := loadWorkspaceFromSource(t, "snapshot_integrity.choreo", src)
+
+	t.Run("dangling_edge_missing_from_does_not_grant_has_incoming", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c2", TraceID: "t1", BC: "orders", Kind: choreo.KindCommand, Name: "FollowUp", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "missing-policy", To: "c2", TraceID: "t1"},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK {
+			t.Fatalf("expected Verify to fail for dangling edge")
+		}
+		if !hasVerifyMismatch(rep, "dangling-edge", "missing-policy -> c2", "") {
+			t.Fatalf("expected dangling-edge mismatch, got %+v", rep.Mismatches)
+		}
+		if !hasVerifyMismatch(rep, "undeclared-node", "FollowUp", "") {
+			t.Fatalf("expected dangling edge not to grant hasIncoming to orphan FollowUp, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("dangling_edge_missing_to_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "Start", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "c1", To: "missing-event", TraceID: "t1"},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "dangling-edge", "c1 -> missing-event", "") {
+			t.Fatalf("expected dangling-edge mismatch for missing To, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("cross_trace_edge_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "Start", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t2", BC: "orders", Kind: choreo.KindEvent, Name: "Started", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "c1", To: "e1", TraceID: "t1"},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "cross-trace-edge", "Start", `from.traceID="t1", to.traceID="t2"`) {
+			t.Fatalf("expected cross-trace-edge mismatch, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("mismatched_edge_trace_id_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "Start", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", BC: "orders", Kind: choreo.KindEvent, Name: "Started", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "c1", To: "e1", TraceID: "t-other"},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "cross-trace-edge", "Start", `edge.traceID="t-other"`) {
+			t.Fatalf("expected cross-trace-edge mismatch for Edge.TraceID, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("non_empty_parent_id_without_matching_edge_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "Start", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", BC: "orders", Kind: choreo.KindEvent, Name: "Started", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "parent-edge-mismatch", "Started", "no matching edge") {
+			t.Fatalf("expected parent-edge-mismatch for missing edge, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("non_empty_parent_id_referencing_missing_node_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "e1", ParentID: "missing-cmd", TraceID: "t1", BC: "orders", Kind: choreo.KindEvent, Name: "Started", Outcome: choreo.OutcomeSucceeded},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "parent-edge-mismatch", "Started", "does not exist") {
+			t.Fatalf("expected parent-edge-mismatch for missing parent node, got %+v", rep.Mismatches)
+		}
+	})
+
+	t.Run("conflicting_parent_id_and_incoming_edge_fails", func(t *testing.T) {
+		t.Parallel()
+		snap := &choreo.Snapshot{
+			Version: choreo.SnapshotVersion,
+			Nodes: []choreo.Node{
+				{ID: "c1", TraceID: "t1", Actor: "Operator", BC: "orders", Kind: choreo.KindCommand, Name: "Start", Outcome: choreo.OutcomeSucceeded},
+				{ID: "e1", ParentID: "c1", TraceID: "t1", BC: "orders", Kind: choreo.KindEvent, Name: "Started", Outcome: choreo.OutcomeSucceeded},
+				{ID: "p1", ParentID: "e1", TraceID: "t1", BC: "orders", Kind: choreo.KindPolicy, Name: "FollowUpPolicy", Outcome: choreo.OutcomeSucceeded},
+				{ID: "c2", ParentID: "c1", TraceID: "t1", BC: "orders", Kind: choreo.KindCommand, Name: "FollowUp", Outcome: choreo.OutcomeSucceeded},
+			},
+			Edges: []choreo.Edge{
+				{From: "c1", To: "e1", TraceID: "t1"},
+				{From: "e1", To: "p1", TraceID: "t1"},
+				{From: "p1", To: "c2", TraceID: "t1"},
+			},
+		}
+		rep, err := spec.Verify(ws, snap, spec.VerifyConfig{AllowUnexercised: true})
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if rep.OK || !hasVerifyMismatch(rep, "parent-edge-mismatch", "FollowUp", `incoming edge from "p1" disagrees with node parentID "c1"`) {
+			t.Fatalf("expected parent-edge-mismatch for conflicting parentID and edge, got %+v", rep.Mismatches)
+		}
+	})
+}

@@ -48,7 +48,7 @@ scenario "edge-only-followup" {
 `
 	ws := loadWorkspaceFromSource(t, "edge_only_followup.choreo", src)
 
-	t.Run("incoming_edge_from_policy_marks_downstream_command", func(t *testing.T) {
+	t.Run("incoming_edge_without_parent_id_reports_parent_edge_mismatch", func(t *testing.T) {
 		t.Parallel()
 		snap := &choreo.Snapshot{
 			Version: choreo.SnapshotVersion,
@@ -73,8 +73,11 @@ scenario "edge-only-followup" {
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if !rep.OK {
-			t.Fatalf("expected policy-only FollowUp linked by incoming edge to pass, got %+v", rep.Mismatches)
+		if rep.OK || !hasVerifyMismatch(rep, "parent-edge-mismatch", "FollowUp", `disagrees with node parentID ""`) {
+			t.Fatalf("expected parent-edge-mismatch for FollowUp with incoming edge and empty parentID, got %+v", rep.Mismatches)
+		}
+		if hasVerifyMismatch(rep, "undeclared-node", "FollowUp", "") {
+			t.Fatalf("expected valid incoming edge to keep FollowUp classified as downstream command, got %+v", rep.Mismatches)
 		}
 	})
 
