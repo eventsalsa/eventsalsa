@@ -1,7 +1,6 @@
 # eventsalsa/choreo
 
 [![CI](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml/badge.svg)](https://github.com/eventsalsa/eventsalsa/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/eventsalsa.dev/choreo)](https://goreportcard.com/report/eventsalsa.dev/choreo)
 [![GoDoc](https://pkg.go.dev/badge/eventsalsa.dev/choreo.svg)](https://pkg.go.dev/eventsalsa.dev/choreo)
 
 `eventsalsa.dev/choreo` records test-time causal execution spans across bounded contexts, canonicalizes them into deterministic Event Storming graphs (`choreography-trace.json`), computes semantic diffs (`choreo/diff`) for pull requests, and renders self-contained interactive HTML maps (`choreo/viewer`).
