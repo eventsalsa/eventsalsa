@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -336,7 +337,7 @@ func (c *eventRepoCore[E]) normalizeEvent(
 		se.EventID = c.idGen()
 	}
 	if se.EventVersion <= 0 {
-		se.EventVersion = 1
+		return fmt.Errorf("%w: got %d", ErrInvalidEventVersion, se.EventVersion)
 	}
 	if se.CreatedAt.IsZero() {
 		se.CreatedAt = c.clock()

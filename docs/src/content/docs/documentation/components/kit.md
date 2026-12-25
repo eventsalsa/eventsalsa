@@ -401,21 +401,29 @@ Thin edge handlers in [`http/orders.go`](https://github.com/eventsalsa/eventsals
 
 ```go
 func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: 5 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf:     cqrspostgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		return nil, err
+	}
 	middlewares := []command.Middleware{
 		rejectionClassifierMiddleware(),
-		command.ObservabilityMiddleware(),
+		obsMW,
 	}
 	for _, mw := range innerMiddleware {
 		if mw != nil {
 			middlewares = append(middlewares, mw)
 		}
 	}
-	middlewares = append(middlewares, command.RetryMiddleware(command.RetryConfig{
-		MaxAttempts: 3,
-		BaseBackoff: 5 * time.Millisecond,
-		MaxBackoff:  25 * time.Millisecond,
-		RetryIf:     cqrspostgres.IsConcurrencyConflict,
-	}))
+	middlewares = append(middlewares, retryMW)
 	return command.NewBus(command.WithMiddleware(middlewares...))
 }
 ```

@@ -94,9 +94,13 @@ func TestCommandStoreAndInlineProjectionTracing(t *testing.T) {
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 	inlineProj := trace.WrapInlineProjection(rec, "ordering", "ordering.order_summaries", &fakeInlineProj{})
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.CommandMiddleware(rec, "ordering"),
 		),
 	)
@@ -170,9 +174,13 @@ func TestCommandMiddleware_RecordsRejection(t *testing.T) {
 
 	rec := choreo.NewRecorder()
 	domainErr := errors.New("insufficient inventory")
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.CommandMiddleware(rec, "ordering"),
 		),
 	)
@@ -226,9 +234,13 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 	rec := choreo.NewRecorder()
 	reg := consumer.NewRegistry()
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.CommandMiddleware(rec, "payments"),
 		),
 	)
@@ -261,7 +273,11 @@ func TestConsumerWrappers_PreserveAllFiveHandlerShapesAndCausalChain(t *testing.
 				return err
 			}
 			// Now call with real production ContextWithEventCausation.
-			return bus.Dispatch(cqrspostgres.ContextWithEventCausation(ctx, ev), placeOrderCmd{OrderID: ev.StreamID})
+			causeCtx, cErr := cqrspostgres.ContextWithEventCausation(ctx, ev)
+			if cErr != nil {
+				return cErr
+			}
+			return bus.Dispatch(causeCtx, placeOrderCmd{OrderID: ev.StreamID})
 		},
 	})
 
@@ -330,18 +346,26 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 	rawStore := &fakeEventStore{}
 	wrappedStore := trace.WrapEventStore(rec, "ordering", rawStore)
 
+	ordObsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware ordering: %v", err)
+	}
 	orderingBus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			ordObsMW,
 			trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFrom)),
 		),
 	)
 	if err != nil {
 		t.Fatalf("NewBus ordering: %v", err)
 	}
+	payObsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware payments: %v", err)
+	}
 	paymentsBus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			payObsMW,
 			trace.CommandMiddleware(rec, "payments", trace.WithActorExtractor(actorFrom)),
 		),
 	)
@@ -358,7 +382,11 @@ func TestCommandMiddleware_WithActorExtractorRootOnly(t *testing.T) {
 		fn: func(ctx context.Context, pe store.PersistedEvent) error {
 			// Even if the consumer context still carried an actor value, downstream
 			// policy commands have a causal parent step and MUST stay actor-less.
-			return paymentsBus.Dispatch(cqrspostgres.ContextWithEventCausation(withActor(ctx, "Customer"), pe), internalCmd{OrderID: pe.StreamID})
+			causeCtx, cErr := cqrspostgres.ContextWithEventCausation(withActor(ctx, "Customer"), pe)
+			if cErr != nil {
+				return cErr
+			}
+			return paymentsBus.Dispatch(causeCtx, internalCmd{OrderID: pe.StreamID})
 		},
 	})
 
@@ -746,9 +774,13 @@ func TestRoutedCommandMiddleware(t *testing.T) {
 	type capturePaymentCmd struct{ ID string }
 
 	rec := choreo.NewRecorder()
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			trace.RoutedCommandMiddleware(rec, func(cmd any) string {
 				switch cmd.(type) {
 				case placeOrderCmd:
@@ -1758,9 +1790,13 @@ func TestCommandMiddleware_TraceIDDiscipline(t *testing.T) {
 		t.Parallel()
 
 		rec := choreo.NewRecorder()
+		obsMW, err := command.ObservabilityMiddleware()
+		if err != nil {
+			t.Fatalf("ObservabilityMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithMiddleware(
-				command.ObservabilityMiddleware(),
+				obsMW,
 				trace.CommandMiddleware(rec, "payments"),
 			),
 		)

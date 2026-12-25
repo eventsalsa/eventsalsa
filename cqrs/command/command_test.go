@@ -429,7 +429,7 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 			}
 		}
 
-		retryMW := command.RetryMiddleware(command.RetryConfig{
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: 3,
 			BaseBackoff: time.Millisecond,
 			MaxBackoff:  2 * time.Millisecond,
@@ -437,6 +437,9 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 				return !command.IsRejected(err)
 			},
 		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
 
 		bus, err := command.NewBus(
 			command.WithErrorClassifier(func(e error) error {
@@ -591,6 +594,17 @@ func TestBus_ErrorClassifierReplacedError(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
+		retryMW, err := command.RetryMiddleware(command.RetryConfig{
+			MaxAttempts: 3,
+			BaseBackoff: 500 * time.Millisecond,
+			MaxBackoff:  time.Second,
+			RetryIf: func(e error) bool {
+				return errors.Is(e, errRetryable)
+			},
+		})
+		if err != nil {
+			t.Fatalf("RetryMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
 			command.WithErrorClassifier(func(e error) error {
 				seen = append(seen, e)
@@ -602,14 +616,7 @@ func TestBus_ErrorClassifierReplacedError(t *testing.T) {
 			command.WithOnRejected(func(_ context.Context, _ any, e error) {
 				rejectedSeen = append(rejectedSeen, e)
 			}),
-			command.WithMiddleware(command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: 500 * time.Millisecond,
-				MaxBackoff:  time.Second,
-				RetryIf: func(e error) bool {
-					return errors.Is(e, errRetryable)
-				},
-			})),
+			command.WithMiddleware(retryMW),
 		)
 		if err != nil {
 			t.Fatalf("NewBus: %v", err)

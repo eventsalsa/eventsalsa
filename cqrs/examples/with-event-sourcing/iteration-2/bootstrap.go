@@ -79,15 +79,23 @@ func registerCommandHandlers(bus *command.Bus, orders domain.OrderRepository) er
 }
 
 func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		RetryIf: func(err error) bool {
+			return errors.Is(err, store.ErrOptimisticConcurrency)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				RetryIf: func(err error) bool {
-					return errors.Is(err, store.ErrOptimisticConcurrency)
-				},
-			}),
+			obsMW,
+			retryMW,
 			persistence.WithPgxTx(pool),
 		),
 		command.WithErrorClassifier(classifyDomainError),
@@ -107,7 +115,11 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 }
 
 func newQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

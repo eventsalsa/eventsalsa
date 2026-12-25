@@ -23,9 +23,13 @@ func TestDisallowInCommandMiddleware_BusWrapAndIsolation(t *testing.T) {
 
 	var innerRuns atomic.Int64
 
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	qBus, err := query.NewBus(
 		query.WithMiddleware(
-			query.ObservabilityMiddleware(),
+			obsMW,
 			query.DisallowInCommandMiddleware(),
 			func(next query.UntypedFunc) query.UntypedFunc {
 				return func(ctx context.Context, q any) (any, error) {

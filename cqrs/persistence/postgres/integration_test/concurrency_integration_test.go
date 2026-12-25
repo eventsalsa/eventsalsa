@@ -48,15 +48,23 @@ func TestConcurrentOCCRetryStorm(t *testing.T) {
 		},
 	)
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 25,
+		BaseBackoff: 2 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf:     postgres.IsConcurrencyConflict,
+	})
+	if err != nil {
+		t.Fatalf("RetryMiddleware: %v", err)
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 25,
-				BaseBackoff: 2 * time.Millisecond,
-				MaxBackoff:  25 * time.Millisecond,
-				RetryIf:     postgres.IsConcurrencyConflict,
-			}),
+			obsMW,
+			retryMW,
 		),
 	)
 	if err != nil {

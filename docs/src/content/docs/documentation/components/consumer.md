@@ -654,9 +654,11 @@ func (r *OrderConfirmedReactor) Name() string {
 }
 
 func (r *OrderConfirmedReactor) React(ctx context.Context, event store.PersistedEvent) error {
-	ctx = cqrspostgres.ContextWithEventCausation(ctx, event)
-	_, err := r.bus.Dispatch(ctx, SendOrderConfirmationCommand{OrderID: event.StreamID})
-	return err
+	ctx, err := cqrspostgres.ContextWithEventCausation(ctx, event)
+	if err != nil {
+		return err
+	}
+	return r.bus.Dispatch(ctx, SendOrderConfirmationCommand{OrderID: event.StreamID})
 }
 ```
 

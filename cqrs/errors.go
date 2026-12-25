@@ -17,4 +17,13 @@ var (
 
 	// ErrNoHandler indicates no handler is registered for the dispatched command or executed query type.
 	ErrNoHandler = errors.New("cqrs: no handler registered for message type")
+
+	// ErrNilOption indicates a nil option function was supplied.
+	ErrNilOption = errors.New("cqrs: option cannot be nil")
+
+	// ErrNilIDGenerator indicates a nil ID generator function was supplied.
+	ErrNilIDGenerator = errors.New("cqrs: ID generator cannot be nil")
+
+	// ErrEmptyID indicates an ID generator returned an empty or whitespace-only ID.
+	ErrEmptyID = errors.New("cqrs: ID generator returned empty or whitespace ID")
 )

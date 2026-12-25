@@ -5,6 +5,7 @@ import (
 	"uuid"
 
 	"eventsalsa.dev/cqrs"
+	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/store"
 )
 
@@ -12,16 +13,20 @@ import (
 // from pe so downstream command dispatches (for example from eventsalsa.dev/consumer
 // handlers) re-enter pe's causal chain cleanly.
 //
-// It sets TraceID from pe.TraceID when valid and non-empty (falling back to ctx's
-// existing TraceID otherwise) and sets CausationID from pe.EventID (falling back to
-// pe.CausationID when EventID is nil). Any prior CommandID on ctx is cleared so
+// It requires a non-nil ctx (returning persistence.ErrNilContext otherwise) and a non-nil
+// pe.EventID (returning ErrNilEventID otherwise). It sets TraceID from pe.TraceID when
+// valid and non-empty (preserving ctx's existing TraceID otherwise), sets CausationID to
+// pe.EventID.String(), and clears any prior CommandID on ctx so
 // command.ObservabilityMiddleware promotes pe.EventID directly into the downstream
 // command's CausationID.
 //
 //nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
-func ContextWithEventCausation(ctx context.Context, pe store.PersistedEvent) context.Context {
+func ContextWithEventCausation(ctx context.Context, pe store.PersistedEvent) (context.Context, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, persistence.ErrNilContext
+	}
+	if pe.EventID == uuid.Nil() {
+		return nil, ErrNilEventID
 	}
 
 	existing, _ := cqrs.ObservabilityFromContext(ctx)
@@ -31,17 +36,10 @@ func ContextWithEventCausation(ctx context.Context, pe store.PersistedEvent) con
 		traceID = pe.TraceID.String
 	}
 
-	var causationID string
-	if pe.EventID != uuid.Nil() {
-		causationID = pe.EventID.String()
-	} else if pe.CausationID.Valid && pe.CausationID.String != "" {
-		causationID = pe.CausationID.String
-	}
-
 	return cqrs.WithObservability(ctx, cqrs.Observability{
 		TraceID:     traceID,
-		CausationID: causationID,
-	})
+		CausationID: pe.EventID.String(),
+	}), nil
 }
 
 func firstNonEmpty(values ...string) string {

@@ -71,9 +71,13 @@ func TestIteration1ApplicationAndDomainFlow(t *testing.T) {
 	ctx := cqrs.WithTraceID(context.Background(), "test-trace")
 	repo := newStubOrderRepository()
 
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
 	var rejected []error
 	bus, err := command.NewBus(
-		command.WithMiddleware(command.ObservabilityMiddleware()),
+		command.WithMiddleware(obsMW),
 		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
 			rejected = append(rejected, rejErr)

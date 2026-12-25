@@ -64,18 +64,26 @@ var (
 )
 
 func runCommands(ctx context.Context) error {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: 10 * time.Millisecond,
+		MaxBackoff:  100 * time.Millisecond,
+		RetryIf: func(err error) bool {
+			return errors.Is(err, errTransientConflict)
+		},
+	})
+	if err != nil {
+		return err
+	}
 	bus, err := command.NewBus(
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
+			obsMW,
 			command.DisallowNestedCommandMiddleware(), // Optional: forbid command -> command dispatch
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: 10 * time.Millisecond,
-				MaxBackoff:  100 * time.Millisecond,
-				RetryIf: func(err error) bool {
-					return errors.Is(err, errTransientConflict)
-				},
-			}),
+			retryMW,
 		),
 		command.WithErrorClassifier(func(err error) error {
 			if errors.Is(err, errCustomerBlocked) {
@@ -123,9 +131,13 @@ type GetOrder struct{ OrderID string }
 type OrderView struct{ OrderID, Status string }
 
 func runQueries(ctx context.Context, viewRepo OrderViewReader) (OrderView, error) {
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return OrderView{}, err
+	}
 	qBus, err := query.NewBus(
 		query.WithMiddleware(
-			query.ObservabilityMiddleware(),
+			obsMW,
 			query.DisallowInCommandMiddleware(), // Optional: forbid executing queries inside command handlers
 		),
 	)
@@ -155,7 +167,7 @@ When commands or events cross async transports (such as Watermill or transaction
 | `eventsalsa_bc` | non-empty string | Owning bounded context |
 | `eventsalsa_content_type` | `application/json` \| `application/protobuf` | Payload encoding |
 | `eventsalsa_trace_id`, `eventsalsa_causation_id`, `eventsalsa_event_id` | optional non-blank string | Distributed trace & causal linkage |
-| `eventsalsa_encryption` | `none` \| `entity` \| `bucket` \| `transit` | Payload encryption mode (defaults to `none` when absent on parse) |
+| `eventsalsa_encryption` | `none` \| `entity` \| `bucket` \| `transit` | Required payload encryption mode (`ParseFromMap` returns `ErrInvalidEncryption` when absent or invalid) |
 | `eventsalsa_enc_v`, `eventsalsa_enc_scope`, `eventsalsa_enc_scope_id`, `eventsalsa_enc_kv`, `eventsalsa_enc_kek_id`, `eventsalsa_enc_wrapped_dek` | mode-specific | Encryption parameters (`entity`/`bucket` require scope, scope ID, and positive `kv` with no leading zeros; `transit` requires KEK ID and wrapped DEK) |
 
 ```go

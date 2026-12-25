@@ -12,6 +12,9 @@ var (
 	// ErrNestedCommand indicates a command was dispatched inside an active command scope
 	// while DisallowNestedCommandMiddleware is enabled.
 	ErrNestedCommand = errors.New("command: nested command dispatch is disallowed")
+
+	// ErrInvalidRetryConfig indicates RetryConfig failed validation.
+	ErrInvalidRetryConfig = errors.New("command: invalid retry config")
 )
 
 type rejectedError struct {

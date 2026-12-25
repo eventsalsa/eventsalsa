@@ -36,18 +36,26 @@ func newApp() (*wiredApp, error) {
 }
 
 func newCommandBus(db *infra.MemoryDB, extraOpts ...command.BusOption) (*command.Bus, error) {
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	retryMW, err := command.RetryMiddleware(command.RetryConfig{
+		MaxAttempts: 3,
+		BaseBackoff: 5 * time.Millisecond,
+		MaxBackoff:  25 * time.Millisecond,
+		RetryIf: func(err error) bool {
+			return errors.Is(err, infra.ErrTransientWrite)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
 	opts := make([]command.BusOption, 0, 3+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
-			command.ObservabilityMiddleware(),
-			command.RetryMiddleware(command.RetryConfig{
-				MaxAttempts: 3,
-				BaseBackoff: 5 * time.Millisecond,
-				MaxBackoff:  25 * time.Millisecond,
-				RetryIf: func(err error) bool {
-					return errors.Is(err, infra.ErrTransientWrite)
-				},
-			}),
+			obsMW,
+			retryMW,
 		),
 		command.WithErrorClassifier(func(err error) error {
 			if errors.Is(err, domain.ErrAlreadyCanceled) || errors.Is(err, domain.ErrInvalidOrderTotal) {
@@ -81,7 +89,11 @@ func newCommandBus(db *infra.MemoryDB, extraOpts ...command.BusOption) (*command
 }
 
 func newQueryBus(db *infra.MemoryDB) (*query.Bus, error) {
-	qBus, err := query.NewBus(query.WithMiddleware(query.ObservabilityMiddleware()))
+	obsMW, err := query.ObservabilityMiddleware()
+	if err != nil {
+		return nil, err
+	}
+	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
 	if err != nil {
 		return nil, err
 	}

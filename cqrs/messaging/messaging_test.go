@@ -142,8 +142,8 @@ func TestEnvelopeRoundTrip_EncryptionTransit(t *testing.T) {
 	}
 }
 
-func TestParseFromMap_AbsentEncryptionDefaultsToNone(t *testing.T) {
-	// Case #6: absent eventsalsa_encryption defaults to EncryptionNone.
+func TestParseFromMap_AbsentEncryptionRejected(t *testing.T) {
+	// Case #6: absent eventsalsa_encryption is rejected with ErrInvalidEncryption.
 	src := map[string]string{
 		messaging.MetaKind:        string(messaging.KindEvent),
 		messaging.MetaScope:       string(messaging.ScopeInternal),
@@ -152,12 +152,8 @@ func TestParseFromMap_AbsentEncryptionDefaultsToNone(t *testing.T) {
 		messaging.MetaContentType: string(messaging.ContentTypeJSON),
 	}
 
-	got, err := messaging.ParseFromMap(src)
-	if err != nil {
-		t.Fatalf("ParseFromMap failed: %v", err)
-	}
-	if got.Encryption != messaging.EncryptionNone {
-		t.Fatalf("expected EncryptionNone, got %q", got.Encryption)
+	if _, err := messaging.ParseFromMap(src); !errors.Is(err, messaging.ErrInvalidEncryption) {
+		t.Fatalf("expected ErrInvalidEncryption for absent %s, got %v", messaging.MetaEncryption, err)
 	}
 }
 
@@ -523,6 +519,7 @@ func TestEncryptionValidation_NoneRejectsStrayEncFields(t *testing.T) {
 			}
 		})
 
+		// Absent MetaEncryption combined with any stray encryption key is also rejected with ErrInvalidEncryption.
 		t.Run("map_absent_encryption/"+key, func(t *testing.T) {
 			src := map[string]string{
 				messaging.MetaKind:        string(messaging.KindCommand),
@@ -533,7 +530,7 @@ func TestEncryptionValidation_NoneRejectsStrayEncFields(t *testing.T) {
 				key:                       "",
 			}
 			if _, err := messaging.ParseFromMap(src); !errors.Is(err, messaging.ErrInvalidEncryption) {
-				t.Fatalf("expected ErrInvalidEncryption for stray empty %q, got %v", key, err)
+				t.Fatalf("expected ErrInvalidEncryption for missing %s with stray %q, got %v", messaging.MetaEncryption, key, err)
 			}
 		})
 	}

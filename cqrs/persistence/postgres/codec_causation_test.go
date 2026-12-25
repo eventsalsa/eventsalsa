@@ -12,6 +12,7 @@ import (
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
+	"eventsalsa.dev/cqrs/persistence"
 	"eventsalsa.dev/cqrs/persistence/postgres"
 	"eventsalsa.dev/store"
 )
@@ -154,11 +155,14 @@ func TestContextWithEventCausation(t *testing.T) {
 		CommandID:   "stale-cmd",
 		CausationID: "stale-cause",
 	})
-	child := postgres.ContextWithEventCausation(parent, store.PersistedEvent{
+	child, err := postgres.ContextWithEventCausation(parent, store.PersistedEvent{
 		EventID:     eventID,
 		TraceID:     store.NullString{String: "ev-trace", Valid: true},
 		CausationID: store.NullString{String: "upstream-cause", Valid: true},
 	})
+	if err != nil {
+		t.Fatalf("ContextWithEventCausation: %v", err)
+	}
 	obs, ok := cqrs.ObservabilityFromContext(child)
 	if !ok || obs.TraceID != "ev-trace" || obs.CausationID != eventID.String() || obs.CommandID != "" {
 		t.Fatalf("unexpected child obs = %+v", obs)
@@ -166,9 +170,13 @@ func TestContextWithEventCausation(t *testing.T) {
 
 	// command.ObservabilityMiddleware promotes pe.EventID directly onto downstream CausationID.
 	var seen cqrs.Observability
-	bus, err := command.NewBus(command.WithMiddleware(command.ObservabilityMiddleware(
+	obsMW, err := command.ObservabilityMiddleware(
 		command.WithIDGenerator(func() string { return "downstream-cmd-id" }),
-	)))
+	)
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	bus, err := command.NewBus(command.WithMiddleware(obsMW))
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}
@@ -183,28 +191,34 @@ func TestContextWithEventCausation(t *testing.T) {
 		t.Fatalf("downstream obs = %+v, want trace=ev-trace causation=%s cmd=downstream-cmd-id", seen, eventID.String())
 	}
 
-	// Missing EventID and empty/invalid pe.TraceID preserve outer trace and fall back to pe.CausationID.
-	fallback := postgres.ContextWithEventCausation(
+	// Empty/invalid pe.TraceID preserves outer trace while still requiring pe.EventID.
+	preserved, err := postgres.ContextWithEventCausation(
 		cqrs.WithTraceID(context.Background(), "kept-trace"),
 		store.PersistedEvent{
-			TraceID:     store.NullString{String: "", Valid: true},
-			CausationID: store.NullString{String: "parent-ev", Valid: true},
+			EventID: eventID,
+			TraceID: store.NullString{String: "", Valid: true},
 		},
 	)
-	fbObs, _ := cqrs.ObservabilityFromContext(fallback)
-	if fbObs.TraceID != "kept-trace" || fbObs.CausationID != "parent-ev" {
-		t.Fatalf("fallback obs = %+v, want trace=kept-trace causation=parent-ev", fbObs)
+	if err != nil {
+		t.Fatalf("ContextWithEventCausation preserved trace: %v", err)
+	}
+	pObs, _ := cqrs.ObservabilityFromContext(preserved)
+	if pObs.TraceID != "kept-trace" || pObs.CausationID != eventID.String() {
+		t.Fatalf("preserved obs = %+v, want trace=kept-trace causation=%s", pObs, eventID.String())
 	}
 
-	// Nil EventID + absent pe.CausationID clears any stale outer CommandID/CausationID cleanly.
-	cleared := postgres.ContextWithEventCausation(parent, store.PersistedEvent{})
-	clrObs, _ := cqrs.ObservabilityFromContext(cleared)
-	if clrObs.TraceID != "outer-trace" || clrObs.CommandID != "" || clrObs.CausationID != "" {
-		t.Fatalf("cleared obs = %+v, want TraceID=outer-trace and empty CommandID/CausationID", clrObs)
+	// Nil EventID is rejected loudly even when pe.CausationID is set.
+	if _, err := postgres.ContextWithEventCausation(parent, store.PersistedEvent{
+		CausationID: store.NullString{String: "parent-ev", Valid: true},
+	}); !errors.Is(err, postgres.ErrNilEventID) {
+		t.Fatalf("nil EventID with CausationID err = %v, want %v", err, postgres.ErrNilEventID)
+	}
+	if _, err := postgres.ContextWithEventCausation(parent, store.PersistedEvent{}); !errors.Is(err, postgres.ErrNilEventID) {
+		t.Fatalf("zero PersistedEvent err = %v, want %v", err, postgres.ErrNilEventID)
 	}
 
-	nilCtxObs, _ := cqrs.ObservabilityFromContext(postgres.ContextWithEventCausation(nil, store.PersistedEvent{EventID: eventID})) //nolint:staticcheck // SA1012: testing nil ctx normalization
-	if nilCtxObs.CausationID != eventID.String() {
-		t.Fatalf("nil ctx obs = %+v, want causation=%s", nilCtxObs, eventID.String())
+	// Nil ctx is rejected loudly.
+	if _, err := postgres.ContextWithEventCausation(nil, store.PersistedEvent{EventID: eventID}); !errors.Is(err, persistence.ErrNilContext) { //nolint:staticcheck // SA1012: testing nil ctx rejection
+		t.Fatalf("nil ctx err = %v, want %v", err, persistence.ErrNilContext)
 	}
 }

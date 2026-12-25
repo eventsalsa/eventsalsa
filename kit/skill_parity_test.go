@@ -62,15 +62,15 @@ func TestSkillRuntimeParity_StormingAndEncryption(t *testing.T) {
 		"migrations.SQL",
 		"messaging.ParseFromMap",
 		"messaging.MetaEncryption",
-		"messaging.EncryptionNone",
-		"_, ok := src[messaging.MetaEncryption]",
+		"messaging.ErrInvalidEncryption",
+		"requires `messaging.MetaEncryption` on the wire",
 	} {
 		if !strings.Contains(encryption, want) {
 			t.Errorf("eventsalsa-encryption skill must document %q", want)
 		}
 	}
-	if strings.Contains(encryption, "require a declared encryption mode instead of defaulting missing headers to plaintext") {
-		t.Error("eventsalsa-encryption skill must accurately document ParseFromMap defaulting absent MetaEncryption to EncryptionNone")
+	if strings.Contains(encryption, "defaults an absent `messaging.MetaEncryption` header") {
+		t.Error("eventsalsa-encryption skill must document that ParseFromMap rejects absent MetaEncryption with ErrInvalidEncryption")
 	}
 }
 

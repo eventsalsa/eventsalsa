@@ -119,14 +119,7 @@ func TestEventRepository_LifecycleMetadataAndMultiEventProjections(t *testing.T)
 		Codec: postgres.FuncEventCodec[any]{
 			EncodeFunc: func(c context.Context, exec postgres.DBTX, st, id string, evs []any) ([]store.Event, error) {
 				encodeDBs = append(encodeDBs, exec)
-				base, encErr := jsonAccountCodec().Encode(c, exec, st, id, evs)
-				if encErr != nil {
-					return nil, encErr
-				}
-				for i := range base {
-					base[i].EventVersion = 0 // force default EventVersion = 1
-				}
-				return base, nil
+				return jsonAccountCodec().Encode(c, exec, st, id, evs)
 			},
 			DecodeFunc: func(c context.Context, exec postgres.DBTX, pes []store.PersistedEvent) ([]any, error) {
 				decodeDBs = append(decodeDBs, exec)
@@ -302,15 +295,17 @@ func TestEventRepository_PresetMetadataPreservationAndFailures(t *testing.T) {
 		t.Fatalf("preset metadata overwritten: %+v", stored)
 	}
 
-	// Codec mismatches (StreamType, StreamID, blank EventType) and count mismatch roll back write_tx cleanly before EventStore.Append.
+	// Codec mismatches (StreamType, StreamID, blank EventType, non-positive EventVersion) and count mismatch roll back write_tx cleanly before EventStore.Append.
 	for _, tc := range []struct {
 		name    string
 		encoded []store.Event
 		wantErr error
 	}{
-		{name: "wrong streamType", encoded: []store.Event{{StreamType: "Wrong", StreamID: "ord-1", EventType: "X"}}, wantErr: postgres.ErrStreamMismatch},
-		{name: "wrong streamID", encoded: []store.Event{{StreamType: "Order", StreamID: "wrong-id", EventType: "X"}}, wantErr: postgres.ErrStreamMismatch},
-		{name: "blank eventType", encoded: []store.Event{{StreamType: "Order", StreamID: "ord-1", EventType: "  "}}, wantErr: postgres.ErrEmptyEventType},
+		{name: "wrong streamType", encoded: []store.Event{{StreamType: "Wrong", StreamID: "ord-1", EventType: "X", EventVersion: 1}}, wantErr: postgres.ErrStreamMismatch},
+		{name: "wrong streamID", encoded: []store.Event{{StreamType: "Order", StreamID: "wrong-id", EventType: "X", EventVersion: 1}}, wantErr: postgres.ErrStreamMismatch},
+		{name: "blank eventType", encoded: []store.Event{{StreamType: "Order", StreamID: "ord-1", EventType: "  ", EventVersion: 1}}, wantErr: postgres.ErrEmptyEventType},
+		{name: "zero eventVersion", encoded: []store.Event{{StreamType: "Order", StreamID: "ord-1", EventType: "X", EventVersion: 0}}, wantErr: postgres.ErrInvalidEventVersion},
+		{name: "negative eventVersion", encoded: []store.Event{{StreamType: "Order", StreamID: "ord-1", EventType: "X", EventVersion: -1}}, wantErr: postgres.ErrInvalidEventVersion},
 		{name: "count mismatch", encoded: []store.Event{}, wantErr: postgres.ErrCodecCountMismatch},
 	} {
 		appendsBefore = s.appendCalls
@@ -448,7 +443,11 @@ func TestEventRepository_ExplicitTxAndStateRepository(t *testing.T) {
 		},
 	)
 
-	bus, err := command.NewBus(command.WithMiddleware(command.ObservabilityMiddleware()))
+	obsMW, err := command.ObservabilityMiddleware()
+	if err != nil {
+		t.Fatalf("ObservabilityMiddleware: %v", err)
+	}
+	bus, err := command.NewBus(command.WithMiddleware(obsMW))
 	if err != nil {
 		t.Fatalf("NewBus: %v", err)
 	}

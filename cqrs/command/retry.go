@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"time"
 )
@@ -13,25 +14,36 @@ const (
 
 // RetryConfig configures jittered exponential backoff in RetryMiddleware.
 type RetryConfig struct {
-	// RetryIf decides whether err triggers another attempt. Nil disables retries (fail-safe).
+	// RetryIf decides whether err triggers another attempt. Required.
 	RetryIf func(error) bool
 
-	// MaxAttempts sets the total number of attempts (values <= 1 disable retries).
+	// MaxAttempts sets the total number of attempts. Must be > 1.
 	MaxAttempts int
 
 	// BaseBackoff sets the initial jitter ceiling between attempts 1 and 2.
-	// Defaults to min(10ms, MaxBackoff) when MaxAttempts > 1 and BaseBackoff <= 0.
+	// Must be >= 0. Defaults to min(10ms, MaxBackoff) when zero.
 	BaseBackoff time.Duration
 
-	// MaxBackoff caps computed backoff delays (defaults to 250ms when <= 0).
+	// MaxBackoff caps computed backoff delays. Must be >= 0. Defaults to 250ms when zero.
 	MaxBackoff time.Duration
 }
 
-// RetryMiddleware wraps command execution with full-jitter exponential backoff retries
-// whenever cfg.RetryIf returns true. Respects ctx cancellation before attempts and during sleeps.
-// Callers must pass a non-nil ctx.
-func RetryMiddleware(cfg RetryConfig) Middleware {
-	maxAttempts, retryIf, base, maxBackoff := normalizeRetryParams(cfg)
+// Validate checks that RetryConfig defines a non-nil RetryIf predicate, MaxAttempts > 1,
+// non-negative backoff bounds, and an effective BaseBackoff <= MaxBackoff after applying
+// defaults to unset (zero) bounds.
+func (c RetryConfig) Validate() error {
+	_, _, _, _, err := resolveRetryParams(c)
+	return err
+}
+
+// RetryMiddleware validates cfg and wraps command execution with full-jitter exponential
+// backoff retries whenever cfg.RetryIf returns true. Respects ctx cancellation before
+// attempts and during sleeps. Callers must pass a non-nil ctx.
+func RetryMiddleware(cfg RetryConfig) (Middleware, error) {
+	maxAttempts, retryIf, base, maxBackoff, err := resolveRetryParams(cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	return func(next UntypedFunc) UntypedFunc {
 		return func(ctx context.Context, cmd any) error {
@@ -49,27 +61,35 @@ func RetryMiddleware(cfg RetryConfig) Middleware {
 			}
 			return nil
 		}
-	}
+	}, nil
 }
 
-func normalizeRetryParams(cfg RetryConfig) (maxAttempts int, retryIf func(error) bool, base, maxBackoff time.Duration) {
-	if cfg.RetryIf == nil || cfg.MaxAttempts <= 1 {
-		return 1, func(error) bool { return false }, 0, 0
+func resolveRetryParams(cfg RetryConfig) (maxAttempts int, retryIf func(error) bool, base, maxBackoff time.Duration, err error) {
+	if cfg.RetryIf == nil {
+		return 0, nil, 0, 0, fmt.Errorf("%w: RetryIf cannot be nil", ErrInvalidRetryConfig)
 	}
-	maxAttempts = cfg.MaxAttempts
-	retryIf = cfg.RetryIf
+	if cfg.MaxAttempts <= 1 {
+		return 0, nil, 0, 0, fmt.Errorf("%w: MaxAttempts must be > 1, got %d", ErrInvalidRetryConfig, cfg.MaxAttempts)
+	}
+	if cfg.BaseBackoff < 0 {
+		return 0, nil, 0, 0, fmt.Errorf("%w: BaseBackoff must be >= 0, got %s", ErrInvalidRetryConfig, cfg.BaseBackoff)
+	}
+	if cfg.MaxBackoff < 0 {
+		return 0, nil, 0, 0, fmt.Errorf("%w: MaxBackoff must be >= 0, got %s", ErrInvalidRetryConfig, cfg.MaxBackoff)
+	}
 
 	maxBackoff = cfg.MaxBackoff
-	if maxBackoff <= 0 {
+	if maxBackoff == 0 {
 		maxBackoff = defaultMaxBackoff
 	}
 	base = cfg.BaseBackoff
-	if base <= 0 {
+	if base == 0 {
 		base = min(defaultBaseBackoff, maxBackoff)
-	} else if maxBackoff < base {
-		maxBackoff = base
 	}
-	return maxAttempts, retryIf, base, maxBackoff
+	if base > maxBackoff {
+		return 0, nil, 0, 0, fmt.Errorf("%w: BaseBackoff (%s) exceeds MaxBackoff (%s)", ErrInvalidRetryConfig, base, maxBackoff)
+	}
+	return cfg.MaxAttempts, cfg.RetryIf, base, maxBackoff, nil
 }
 
 func waitRetryDelay(ctx context.Context, delay time.Duration) error {

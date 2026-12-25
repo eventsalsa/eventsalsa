@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"uuid"
+	"strings"
 )
 
 // Chain composes non-nil middlewares in outermost-first execution order.
@@ -67,17 +67,19 @@ func IsNilMessage(v any) bool {
 	}
 }
 
-// NewIDGenerator returns a generator backed by fn when non-nil, falling back to
-// uuid.New().String() if fn is nil or returns an empty string.
-func NewIDGenerator(fn func() string) func() string {
-	return func() string {
-		if fn != nil {
-			if id := fn(); id != "" {
-				return id
-			}
-		}
-		return uuid.New().String()
+// NewIDGenerator validates fn against nilErr and returns a generator that rejects
+// empty or whitespace-only IDs with emptyErr.
+func NewIDGenerator(fn func() string, nilErr, emptyErr error) (func() (string, error), error) {
+	if fn == nil {
+		return nil, nilErr
 	}
+	return func() (string, error) {
+		id := fn()
+		if strings.TrimSpace(id) == "" {
+			return "", emptyErr
+		}
+		return id, nil
+	}, nil
 }
 
 // ConvertResult converts raw middleware/handler output into R, accepting untyped nil
