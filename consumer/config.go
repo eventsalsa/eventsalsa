@@ -54,6 +54,8 @@ type Config struct { //nolint:govet // fieldalignment: readability over marginal
 	CheckpointTimeout      time.Duration
 	ShutdownTimeout        time.Duration
 	Observer               Observer
+
+	maxConsecutiveFailuresSet bool
 }
 
 // Option configures a Daemon.
@@ -192,9 +194,11 @@ func WithShutdownTimeout(d time.Duration) Option {
 // WithMaxConsecutiveFailures sets how many consecutive batch failures a handler
 // tolerates before the daemon triggers a fatal shutdown. This prevents the daemon
 // from appearing healthy (heartbeat alive) while handlers make no progress.
+// Passing 0 or a negative value disables fatal shutdown on consecutive failures.
 func WithMaxConsecutiveFailures(n int) Option {
 	return func(c *Config) {
 		c.MaxConsecutiveFailures = n
+		c.maxConsecutiveFailuresSet = true
 	}
 }
 

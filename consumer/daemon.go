@@ -2032,7 +2032,7 @@ func applyOptions(opts ...Option) Config { //nolint:gocyclo // sequential valida
 	if config.ShutdownTimeout <= 0 {
 		config.ShutdownTimeout = defaults.ShutdownTimeout
 	}
-	if config.MaxConsecutiveFailures <= 0 {
+	if config.MaxConsecutiveFailures <= 0 && !config.maxConsecutiveFailuresSet {
 		config.MaxConsecutiveFailures = defaults.MaxConsecutiveFailures
 	}
 	if config.Logger == nil {
