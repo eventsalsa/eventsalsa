@@ -154,6 +154,7 @@ type verifyModel struct {
 	externals      map[string]bool
 	seenExpExt     map[string]bool
 	projs          map[string]*ProjectionDecl
+	projKeys       []string
 	policies       map[string]*PolicyDecl
 	outboundACLs   map[string]bool
 	pubContracts   map[string]bool
@@ -200,6 +201,11 @@ func buildVerifyModel(ws *Workspace) *verifyModel {
 		}
 		addContextExpectations(m, idx, bc, mc)
 	}
+	m.projKeys = make([]string, 0, len(m.projs))
+	for k := range m.projs {
+		m.projKeys = append(m.projKeys, k)
+	}
+	sort.Strings(m.projKeys)
 	return m
 }
 
@@ -439,14 +445,27 @@ func (m *verifyModel) matchCommandNode(
 }
 
 func (m *verifyModel) matchProjectionNode(n *choreo.Node) (string, bool) {
-	for k, pr := range m.projs {
-		if pr.Context != n.BC {
-			continue
+	if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.Name }); ok {
+		return k, true
+	}
+	if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return n.Name == pr.Context+"."+pr.Name }); ok {
+		return k, true
+	}
+	if n.ReadModel != "" {
+		if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Name == n.ReadModel }); ok {
+			return k, true
 		}
-		if pr.Name == n.Name ||
-			n.Name == pr.Context+"."+pr.Name ||
-			(n.ReadModel != "" && (pr.Table == n.ReadModel || pr.Name == n.ReadModel)) ||
-			strings.ReplaceAll(pr.Table, ".", "_") == n.Name {
+		if k, ok := m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return pr.Table == n.ReadModel }); ok {
+			return k, true
+		}
+	}
+	return m.findProjection(n.BC, func(pr *ProjectionDecl) bool { return strings.ReplaceAll(pr.Table, ".", "_") == n.Name })
+}
+
+func (m *verifyModel) findProjection(bc string, match func(*ProjectionDecl) bool) (string, bool) {
+	for _, k := range m.projKeys {
+		pr := m.projs[k]
+		if pr.Context == bc && match(pr) {
 			return k, true
 		}
 	}
