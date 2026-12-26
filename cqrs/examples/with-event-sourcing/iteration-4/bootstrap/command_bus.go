@@ -29,7 +29,7 @@ func NewCommandBus(
 	if err != nil {
 		return nil, err
 	}
-	middlewares := []command.Middleware{obsMW}
+	middlewares := []command.Middleware{obsMW, command.DisallowNestedCommandMiddleware()}
 	if retryCfg.MaxAttempts > 1 {
 		retryMW, rErr := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: retryCfg.MaxAttempts,

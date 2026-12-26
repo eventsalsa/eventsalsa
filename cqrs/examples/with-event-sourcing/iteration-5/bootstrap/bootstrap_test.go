@@ -265,3 +265,21 @@ func TestNewCommandBus_ClassifiesAndReturnsRejectionsByDefault(t *testing.T) {
 		t.Fatalf("Dispatch = %v, want rejected ErrAlreadyCanceled", got)
 	}
 }
+
+func TestShouldRetrySubscriberError_ExemptsContextAndPermanent(t *testing.T) {
+	t.Parallel()
+
+	for _, nonRetryable := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		command.Reject(errors.New("rejected")),
+		permanentDecodeErr{msg: "permanent"},
+	} {
+		if shouldRetrySubscriberError(nonRetryable) {
+			t.Errorf("shouldRetrySubscriberError(%v) = true, want false", nonRetryable)
+		}
+	}
+	if !shouldRetrySubscriberError(errors.New("transient")) {
+		t.Error("shouldRetrySubscriberError(transient) = false, want true")
+	}
+}

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -43,7 +44,7 @@ func NewRouter(poisonPub message.Publisher, logger watermill.LoggerAdapter) (*me
 		Multiplier:      2.0,
 		Logger:          logger,
 		ShouldRetry: func(params middleware.RetryParams) bool {
-			return !command.IsRejected(params.Err) && !isPermanent(params.Err)
+			return shouldRetrySubscriberError(params.Err)
 		},
 	}
 
@@ -65,6 +66,13 @@ func registerMessagingRoutes(
 		return regErr
 	}
 	return paymentsmessaging.RegisterRoutes(router, pubsub, paymentsCmds)
+}
+
+func shouldRetrySubscriberError(err error) bool {
+	return !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!command.IsRejected(err) &&
+		!isPermanent(err)
 }
 
 func isPermanent(err error) bool {

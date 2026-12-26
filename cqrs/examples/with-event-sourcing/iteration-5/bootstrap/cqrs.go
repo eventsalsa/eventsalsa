@@ -33,6 +33,7 @@ func newCommandBus(classify func(error) error) (*command.Bus, error) {
 	return command.NewBus(
 		command.WithMiddleware(
 			obsMW,
+			command.DisallowNestedCommandMiddleware(),
 			retryMW,
 		),
 		command.WithErrorClassifier(classify),
@@ -150,7 +151,9 @@ func newOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	bus, err := query.NewBus(query.WithMiddleware(obsMW))
+	bus, err := query.NewBus(
+		query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()),
+	)
 	if err != nil {
 		return nil, err
 	}

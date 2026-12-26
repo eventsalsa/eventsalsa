@@ -1,0 +1,12 @@
+version: 3
+workdir: with-command-outbox
+allow: { depOnAnyVendor: false }
+excludeFiles: [_test\.go$]
+
+components:
+  outbox:      { in: . }
+  entrypoints: { in: cmd/** }
+
+deps:
+  outbox:      { anyVendorDeps: true }
+  entrypoints: { mayDependOn: [outbox], anyVendorDeps: true }

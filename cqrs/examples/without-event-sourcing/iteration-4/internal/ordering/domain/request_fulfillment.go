@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"strings"
+
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
+)
 
 // RequestFulfillment initiates shipment scheduling for a confirmed order.
 type RequestFulfillment struct {
@@ -27,5 +31,5 @@ func DecideRequestFulfillment(state Order, cmd RequestFulfillment) ([]any, error
 	if strings.TrimSpace(cmd.Carrier) == "" {
 		return nil, ErrEmptyCarrier
 	}
-	return []any{FulfillmentRequested(cmd)}, nil
+	return []any{eventsv1.FulfillmentRequested(cmd)}, nil
 }

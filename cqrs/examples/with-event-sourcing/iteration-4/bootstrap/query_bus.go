@@ -13,7 +13,9 @@ func NewQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
+	qBus, err := query.NewBus(
+		query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()),
+	)
 	if err != nil {
 		return nil, err
 	}

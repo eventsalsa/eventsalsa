@@ -14,7 +14,6 @@ import (
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/bootstrap"
-	orderingdomain "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 	orderingcommands "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/commands"
 	orderingqueries "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/public/queries"
 	"eventsalsa.dev/cqrs/query"
@@ -57,7 +56,7 @@ func run(ctx context.Context) (retErr error) {
 		return fmt.Errorf("place %s: %w", happyID, dispErr)
 	}
 
-	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingqueries.StatusFulfillmentRequested)
 	if err != nil {
 		return err
 	}
@@ -80,7 +79,7 @@ func run(ctx context.Context) (retErr error) {
 		return fmt.Errorf("place %s: %w", declinedID, dispErr)
 	}
 
-	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
+	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingqueries.StatusCanceled)
 	if err != nil {
 		return err
 	}

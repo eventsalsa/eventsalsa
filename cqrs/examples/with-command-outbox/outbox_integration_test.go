@@ -26,6 +26,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"eventsalsa.dev/consumer"
+	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/cqrs/command"
 	commandoutbox "eventsalsa.dev/cqrs/examples/with-command-outbox"
 	"eventsalsa.dev/cqrs/messaging"
@@ -268,6 +269,15 @@ func newInMemBroker(t *testing.T) *gochannel.GoChannel {
 	}, testLogger)
 }
 
+func newForwarderRouter(t *testing.T) *message.Router {
+	t.Helper()
+	router, err := message.NewRouter(message.RouterConfig{}, testLogger)
+	if err != nil {
+		t.Fatalf("NewRouter(forwarder): %v", err)
+	}
+	return router
+}
+
 func newRouter(
 	t *testing.T,
 	poisonPub message.Publisher,
@@ -294,7 +304,7 @@ func newRouter(
 		Multiplier:      1.5,
 		Logger:          testLogger,
 		ShouldRetry: func(p middleware.RetryParams) bool {
-			return !command.IsRejected(p.Err) && !commandoutbox.IsPermanent(p.Err)
+			return commandoutbox.ShouldRetrySubscriberError(p.Err)
 		},
 	}
 
@@ -523,14 +533,14 @@ func TestCase25_TxReactorCommandOutbox(t *testing.T) {
 	router.AddConsumerHandler("sub_cmd_a_25", topicCmdA, broker, func(msg *message.Message) error {
 		var p cmdPayload
 		if decErr := json.Unmarshal(msg.Payload, &p); decErr != nil {
-			return commandoutbox.Permanent(decErr)
+			return failure.Permanent(decErr)
 		}
 		return bus.Dispatch(msg.Context(), cmdA{OrderID: p.OrderID})
 	})
 	router.AddConsumerHandler("sub_cmd_b_25", topicCmdB, broker, func(msg *message.Message) error {
 		var p cmdPayload
 		if decErr := json.Unmarshal(msg.Payload, &p); decErr != nil {
-			return commandoutbox.Permanent(decErr)
+			return failure.Permanent(decErr)
 		}
 		return bus.Dispatch(msg.Context(), cmdB{OrderID: p.OrderID})
 	})
@@ -807,7 +817,7 @@ func TestCase28_IntraBCEventOutbox(t *testing.T) {
 	router.AddConsumerHandler("proj_order_28", topicInternalEvent, broker, func(msg *message.Message) error {
 		env, err := messaging.ParseFromMap(msg.Metadata)
 		if err != nil {
-			return commandoutbox.Permanent(err)
+			return failure.Permanent(err)
 		}
 		mu.Lock()
 		gotKind = string(env.Kind)
@@ -818,7 +828,7 @@ func TestCase28_IntraBCEventOutbox(t *testing.T) {
 			Status  string `json:"status"`
 		}
 		if err = json.Unmarshal(msg.Payload, &p); err != nil {
-			return commandoutbox.Permanent(err)
+			return failure.Permanent(err)
 		}
 		_, err = testPool.Exec(msg.Context(), `
 			INSERT INTO orders_projection (order_id, status) VALUES ($1, $2)
@@ -968,7 +978,7 @@ func TestCase30_MultiReplicaForwarder(t *testing.T) {
 	startRouter(t, subRouter)
 
 	for i := range 3 {
-		r := newRouter(t, broker, 1)
+		r := newForwarderRouter(t)
 		sub, err := commandoutbox.NewOutboxSubscriber(testPool, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, sharedGroup, 10*time.Millisecond, testLogger)
 		if err != nil {
 			t.Fatalf("replica %d subscriber: %v", i, err)
@@ -1180,7 +1190,7 @@ func TestCase33_EntityDEKHappyPath(t *testing.T) {
 	router.AddConsumerHandler("sub_enc_33", topicSensitiveCmd, broker, func(msg *message.Message) error {
 		var c sensitiveNoteCmd
 		if unErr := json.Unmarshal(msg.Payload, &c); unErr != nil {
-			return commandoutbox.Permanent(unErr)
+			return failure.Permanent(unErr)
 		}
 		return bus.Dispatch(msg.Context(), c)
 	}).AddMiddleware(decryptMW)
@@ -1565,7 +1575,7 @@ func TestCase38_DLQCiphertextInvariant(t *testing.T) {
 		attempts.Add(1)
 		// Prove handler actually received decrypted plaintext before failing transiently!
 		if !bytes.Contains(msg.Payload, []byte(secret)) {
-			return commandoutbox.Permanent(errors.New("expected decrypted plaintext inside handler"))
+			return failure.Permanent(errors.New("expected decrypted plaintext inside handler"))
 		}
 		return errors.New("transient failure exhausting retries")
 	}).AddMiddleware(decryptMW)
@@ -1630,7 +1640,7 @@ func TestCase39_MixedPlaintextAndEncrypted(t *testing.T) {
 	router.AddConsumerHandler("sub_39", topicPlaceOrder, broker, func(msg *message.Message) error {
 		var c cmdPayload
 		if err := json.Unmarshal(msg.Payload, &c); err != nil {
-			return commandoutbox.Permanent(err)
+			return failure.Permanent(err)
 		}
 		mu.Lock()
 		seen[c.OrderID] = true
@@ -1713,7 +1723,7 @@ func TestCase40_RunnableWorkerLifecycle(t *testing.T) {
 	router.AddConsumerHandler("sub_40", topicPlaceOrder, broker, func(msg *message.Message) error {
 		var p cmdPayload
 		if decErr := json.Unmarshal(msg.Payload, &p); decErr != nil {
-			return commandoutbox.Permanent(decErr)
+			return failure.Permanent(decErr)
 		}
 		return bus.Dispatch(msg.Context(), placeOrderCmd{OrderID: p.OrderID})
 	})

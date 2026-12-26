@@ -24,6 +24,13 @@ func newStubOrderRepository() *stubOrderRepository {
 	return &stubOrderRepository{streams: make(map[string][]any)}
 }
 
+func (r *stubOrderRepository) WithinTx(
+	ctx context.Context,
+	fn func(ctx context.Context, orders domain.OrderRepository) error,
+) error {
+	return fn(ctx, r)
+}
+
 func (r *stubOrderRepository) Load(_ context.Context, orderID string) (*domain.Order, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -77,7 +84,7 @@ func TestIteration1ApplicationAndDomainFlow(t *testing.T) {
 	}
 	var rejected []error
 	bus, err := command.NewBus(
-		command.WithMiddleware(obsMW),
+		command.WithMiddleware(obsMW, command.DisallowNestedCommandMiddleware()),
 		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
 			rejected = append(rejected, rejErr)

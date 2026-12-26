@@ -4,34 +4,36 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ThreeDotsLabs/watermill"
-	watermillsql "github.com/ThreeDotsLabs/watermill-sql/v4/pkg/sql"
-	"github.com/ThreeDotsLabs/watermill/components/forwarder"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
 	cqrspersistence "eventsalsa.dev/cqrs/persistence"
 )
 
+// OutboxWriter persists emitted domain events into the module's SQL outbox inside tx.
+type OutboxWriter func(ctx context.Context, tx pgx.Tx, orderID string, emitted []any) error
+
+// ErrNilOutboxWriter indicates OrderRepository was constructed without an outbox writer.
+var ErrNilOutboxWriter = errors.New("ordering persistence: outbox writer cannot be nil")
+
 // OrderRepository manages transactional Order state persistence and outbox emission in ordering.*.
 type OrderRepository struct {
 	pool   *pgxpool.Pool
-	logger watermill.LoggerAdapter
+	outbox OutboxWriter
 }
 
-// NewOrderRepository constructs an Ordering repository backed by pool.
-func NewOrderRepository(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*OrderRepository, error) {
+// NewOrderRepository constructs an Ordering repository backed by pool and outbox.
+func NewOrderRepository(pool *pgxpool.Pool, outbox OutboxWriter) (*OrderRepository, error) {
 	if pool == nil {
 		return nil, cqrspersistence.ErrNilRepository
 	}
-	if logger == nil {
-		logger = watermill.NopLogger{}
+	if outbox == nil {
+		return nil, ErrNilOutboxWriter
 	}
 	return &OrderRepository{
 		pool:   pool,
-		logger: logger,
+		outbox: outbox,
 	}, nil
 }
 
@@ -67,47 +69,10 @@ func (r *OrderRepository) Adapter(decider cqrspersistence.Decider[domain.Order, 
 				if saveErr := saveOrder(ctx, tx, version, &nextState); saveErr != nil {
 					return saveErr
 				}
-				return r.publishOutbox(ctx, tx, nextState.ID, emitted)
+				return r.outbox(ctx, tx, nextState.ID, emitted)
 			})
 		},
 	)
-}
-
-func (r *OrderRepository) publishOutbox(
-	ctx context.Context,
-	tx pgx.Tx,
-	orderID string,
-	emitted []any,
-) error {
-	sqlTxPub, err := watermillsql.NewPublisher(
-		watermillsql.TxFromPgx(tx),
-		watermillsql.PublisherConfig{
-			SchemaAdapter:        OutboxSchemaAdapter(),
-			AutoInitializeSchema: false,
-		},
-		r.logger,
-	)
-	if err != nil {
-		return err
-	}
-	outboxPub := forwarder.NewPublisher(sqlTxPub, forwarder.PublisherConfig{
-		ForwarderTopic: OutboxTopic,
-	})
-
-	obs, _ := cqrs.ObservabilityFromContext(ctx)
-	for i := range emitted {
-		envelopes, encErr := EncodeEvent(orderID, emitted[i], obs)
-		if encErr != nil {
-			return encErr
-		}
-		for _, env := range envelopes {
-			env.Message.SetContext(ctx)
-			if pubErr := outboxPub.Publish(env.Topic, env.Message); pubErr != nil {
-				return pubErr
-			}
-		}
-	}
-	return nil
 }
 
 type orderRowQuerier interface {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
 	"eventsalsa.dev/spectest"
 )
 
@@ -17,13 +18,13 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		CustomerID: "cust-42",
 		TotalCents: 14900,
 	}, domain.DecidePlaceOrder).
-		Then(domain.OrderPlaced{
+		Then(eventsv1.OrderPlaced{
 			OrderID:    "ord-1",
 			CustomerID: "cust-42",
 			TotalCents: 14900,
 		})
 
-	spec.Given(domain.OrderPlaced{
+	spec.Given(eventsv1.OrderPlaced{
 		OrderID:    "ord-1",
 		CustomerID: "cust-42",
 		TotalCents: 14900,
@@ -31,7 +32,7 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		OrderID:         "ord-1",
 		PaidAmountCents: 14900,
 	}, domain.DecideConfirmOrder).
-		Then(domain.OrderConfirmed{
+		Then(eventsv1.OrderConfirmed{
 			OrderID:         "ord-1",
 			PaidAmountCents: 14900,
 		}).
@@ -41,7 +42,7 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 			}
 		})
 
-	spec.Given(domain.OrderPlaced{
+	spec.Given(eventsv1.OrderPlaced{
 		OrderID:    "ord-1",
 		CustomerID: "cust-42",
 		TotalCents: 14900,
@@ -52,13 +53,13 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		ThenErrorIs(domain.ErrInsufficientPayment)
 
 	spec.Given(
-		domain.OrderPlaced{OrderID: "ord-1", CustomerID: "cust-42", TotalCents: 14900},
-		domain.OrderConfirmed{OrderID: "ord-1", PaidAmountCents: 14900},
+		eventsv1.OrderPlaced{OrderID: "ord-1", CustomerID: "cust-42", TotalCents: 14900},
+		eventsv1.OrderConfirmed{OrderID: "ord-1", PaidAmountCents: 14900},
 	).When("ord-1", domain.RequestFulfillment{
 		OrderID: "ord-1",
 		Carrier: domain.DefaultCarrier,
 	}, domain.DecideRequestFulfillment).
-		Then(domain.FulfillmentRequested{
+		Then(eventsv1.FulfillmentRequested{
 			OrderID: "ord-1",
 			Carrier: domain.DefaultCarrier,
 		}).
@@ -69,8 +70,8 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 		})
 
 	spec.Given(
-		domain.OrderPlaced{OrderID: "ord-1", CustomerID: "cust-42", TotalCents: 14900},
-		domain.OrderConfirmed{OrderID: "ord-1", PaidAmountCents: 14900},
+		eventsv1.OrderPlaced{OrderID: "ord-1", CustomerID: "cust-42", TotalCents: 14900},
+		eventsv1.OrderConfirmed{OrderID: "ord-1", PaidAmountCents: 14900},
 	).When("ord-1", domain.CancelOrder{
 		OrderID: "ord-1",
 		Reason:  "too late",
@@ -95,7 +96,7 @@ func TestOrderDeciderAndPolicies(t *testing.T) {
 	}
 
 	var fPolicy domain.FulfillmentPolicy
-	if fCmd, ok := fPolicy.PlanFulfillment(domain.OrderConfirmed{
+	if fCmd, ok := fPolicy.PlanFulfillment(eventsv1.OrderConfirmed{
 		OrderID:         "ord-1",
 		PaidAmountCents: 14900,
 	}); !ok || fCmd.Carrier != domain.DefaultCarrier {

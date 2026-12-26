@@ -33,7 +33,7 @@ iteration-1/
         ├── generate.go                  # //go:generate eventmap-gen directive
         ├── event_mapping.gen.go         # Generated ToESEvents / FromESEvent mappings
         ├── event_mapping.gen_test.go    # Generated mapping tests
-        ├── tx.go                        # WithPgxTx middleware & tx context helpers
+        ├── order_repository.go          # Explicit OrderRepository.WithinTx & TxOrderRepository adapter
         ├── schema.go                    # eventsalsa/store DDL + order_overview_v1 table DDL
         ├── projection.go                # OrderOverviewProjection (consumer.TxProjection shape, called inline)
         ├── order_repository.go          # OrderRepository backed by storepostgres.Store

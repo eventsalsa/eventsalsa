@@ -15,10 +15,11 @@ import (
 	paymentsevents "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/public/events"
 )
 
-// Config declares Ordering's SQL outbox polling interval and logger.
+// Config declares Ordering's SQL outbox polling interval, logger, and per-subscriber middlewares.
 type Config struct {
-	Logger       watermill.LoggerAdapter
-	PollInterval time.Duration
+	Logger                watermill.LoggerAdapter
+	SubscriberMiddlewares []message.HandlerMiddleware
+	PollInterval          time.Duration
 }
 
 // RegisterRoutes attaches Ordering's PostgreSQL outbox forwarder and event subscribers onto router.
@@ -41,7 +42,7 @@ func RegisterRoutes(
 	if err := registerOutboxForwarder(router, pool, pub, cfg.PollInterval, logger); err != nil {
 		return err
 	}
-	return registerSubscribers(router, sub, bus)
+	return registerSubscribers(router, sub, bus, cfg.SubscriberMiddlewares)
 }
 
 func registerOutboxForwarder(
@@ -68,7 +69,12 @@ func registerOutboxForwarder(
 	return err
 }
 
-func registerSubscribers(router *message.Router, sub message.Subscriber, bus *command.Bus) error {
+func registerSubscribers(
+	router *message.Router,
+	sub message.Subscriber,
+	bus *command.Bus,
+	mws []message.HandlerMiddleware,
+) error {
 	capturedSub, err := subscribers.NewPaymentCapturedSubscriber(bus.Dispatch)
 	if err != nil {
 		return err
@@ -89,10 +95,13 @@ func registerSubscribers(router *message.Router, sub message.Subscriber, bus *co
 	}{
 		{name: "ordering_payment_captured", topic: paymentsevents.PaymentCapturedTopic, handler: capturedSub},
 		{name: "ordering_payment_declined", topic: paymentsevents.PaymentDeclinedTopic, handler: declinedSub},
-		{name: "ordering_order_confirmed", topic: persistence.InternalOrderConfirmedTopic, handler: confirmedSub},
+		{name: "ordering_order_confirmed", topic: InternalOrderConfirmedTopic, handler: confirmedSub},
 	}
 	for _, rt := range routes {
-		router.AddConsumerHandler(rt.name, rt.topic, sub, rt.handler)
+		h := router.AddConsumerHandler(rt.name, rt.topic, sub, rt.handler)
+		if len(mws) > 0 {
+			h.AddMiddleware(mws...)
+		}
 	}
 	return nil
 }

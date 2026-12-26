@@ -6,7 +6,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 
 	"eventsalsa.dev/cqrs/command"
-	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/persistence"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/reactors"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/subscribers"
 	paymentsevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/public/events"
 )
@@ -41,7 +41,7 @@ func RegisterRoutes(
 	}{
 		{name: "ordering_payment_captured", topic: paymentsevents.PaymentCapturedTopic, handler: capturedSub},
 		{name: "ordering_payment_declined", topic: paymentsevents.PaymentDeclinedTopic, handler: declinedSub},
-		{name: "ordering_order_confirmed", topic: persistence.InternalOrderConfirmedTopic, handler: confirmedSub},
+		{name: "ordering_order_confirmed", topic: reactors.InternalOrderConfirmedTopic, handler: confirmedSub},
 	}
 	for _, rt := range routes {
 		router.AddConsumerHandler(rt.name, rt.topic, sub, rt.handler)

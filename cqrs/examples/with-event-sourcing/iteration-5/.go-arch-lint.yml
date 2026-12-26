@@ -1,0 +1,24 @@
+version: 3
+workdir: with-event-sourcing/iteration-5
+allow: { depOnAnyVendor: false }
+excludeFiles: [_test\.go$]
+
+components:
+  ordering/domain: { in: internal/ordering/domain/** }
+  ordering/public: { in: internal/ordering/public/** }
+  ordering/infra:  { in: internal/ordering/infra/** }
+  payments/domain: { in: internal/payments/domain/** }
+  payments/public: { in: internal/payments/public/** }
+  payments/infra:  { in: internal/payments/infra/** }
+  bootstrap:       { in: bootstrap/** }
+  entrypoints:     { in: cmd/** }
+
+deps:
+  ordering/domain: { mayDependOn: [ordering/domain] }
+  payments/domain: { mayDependOn: [payments/domain] }
+  ordering/public: { anyVendorDeps: true }
+  payments/public: { anyVendorDeps: true }
+  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
+  payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public], anyVendorDeps: true }
+  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra], anyVendorDeps: true }
+  entrypoints:     { mayDependOn: [bootstrap, ordering/public, payments/public], anyVendorDeps: true }

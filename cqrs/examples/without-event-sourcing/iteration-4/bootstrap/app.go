@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/cqrs/command"
+	orderingmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/messaging"
 	orderingpersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/infra/persistence"
+	paymentsmessaging "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/messaging"
 	paymentspersistence "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/persistence"
 	"eventsalsa.dev/cqrs/query"
 )
@@ -87,7 +89,7 @@ func Open(ctx context.Context, dsn string, logger watermill.LoggerAdapter) (*App
 }
 
 func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
-	orderRepo, err := orderingpersistence.NewOrderRepository(pool, logger)
+	orderRepo, err := orderingpersistence.NewOrderRepository(pool, orderingmessaging.NewOutboxWriter(logger))
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +102,7 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		return nil, err
 	}
 
-	paymentRepo, err := paymentspersistence.NewPaymentRepository(pool, logger)
+	paymentRepo, err := paymentspersistence.NewPaymentRepository(pool, paymentsmessaging.NewOutboxWriter(logger))
 	if err != nil {
 		return nil, err
 	}
@@ -114,12 +116,16 @@ func compose(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*App, error) {
 		PreserveContext:     false,
 	}, logger)
 
-	router, err := NewRouter(pubsub, logger)
+	router, err := NewRouter(logger)
 	if err != nil {
 		return nil, errors.Join(err, pubsub.Close())
 	}
+	subMWs, err := SubscriberMiddlewares(pubsub, logger)
+	if err != nil {
+		return nil, errors.Join(err, router.Close(), pubsub.Close())
+	}
 
-	if regErr := registerMessagingRoutes(router, pool, pubsub, orderingCmds, paymentsCmds, logger); regErr != nil {
+	if regErr := registerMessagingRoutes(router, pool, pubsub, orderingCmds, paymentsCmds, subMWs, logger); regErr != nil {
 		return nil, errors.Join(regErr, router.Close(), pubsub.Close())
 	}
 

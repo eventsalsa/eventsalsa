@@ -1,5 +1,7 @@
 package domain
 
+import eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
+
 // PlaceOrder creates a new customer order.
 type PlaceOrder struct {
 	OrderID    string
@@ -17,5 +19,5 @@ func DecidePlaceOrder(state Order, cmd PlaceOrder) ([]any, error) {
 	if cmd.TotalCents <= 0 {
 		return nil, ErrInvalidOrderTotal
 	}
-	return []any{OrderPlaced(cmd)}, nil
+	return []any{eventsv1.OrderPlaced(cmd)}, nil
 }

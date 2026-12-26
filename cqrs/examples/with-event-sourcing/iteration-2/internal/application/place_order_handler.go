@@ -8,14 +8,16 @@ import (
 
 // PlaceOrderHandler implements command.Handler[PlaceOrder].
 type PlaceOrderHandler struct {
-	Orders domain.OrderRepository
+	Orders domain.OrderTxRunner
 }
 
-// Handle creates a new Order aggregate and persists it through the domain repository.
+// Handle creates a new Order aggregate and persists it within an explicit transaction.
 func (h *PlaceOrderHandler) Handle(ctx context.Context, cmd PlaceOrder) error {
 	order, err := domain.PlaceOrder(cmd.OrderID, cmd.CustomerID, cmd.TotalCents)
 	if err != nil {
 		return err
 	}
-	return h.Orders.Save(ctx, order)
+	return h.Orders.WithinTx(ctx, func(txCtx context.Context, orders domain.OrderRepository) error {
+		return orders.Save(txCtx, order)
+	})
 }

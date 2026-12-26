@@ -1,5 +1,7 @@
 package domain
 
+import eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
+
 // Order lifecycle statuses stored in ordering.orders.
 const (
 	StatusPlaced               = "PLACED"
@@ -29,18 +31,18 @@ func InitialOrder(orderID string) Order {
 //nolint:gocritic // hugeParam: matches persistence.Decider value signature
 func EvolveOrder(state Order, ev any) Order {
 	switch e := ev.(type) {
-	case OrderPlaced:
+	case eventsv1.OrderPlaced:
 		state.ID = e.OrderID
 		state.CustomerID = e.CustomerID
 		state.Status = StatusPlaced
 		state.TotalCents = e.TotalCents
-	case OrderConfirmed:
+	case eventsv1.OrderConfirmed:
 		state.Status = StatusConfirmed
 		state.PaidAmountCents = e.PaidAmountCents
-	case OrderCanceled:
+	case eventsv1.OrderCanceled:
 		state.Status = StatusCanceled
 		state.CancelReason = e.Reason
-	case FulfillmentRequested:
+	case eventsv1.FulfillmentRequested:
 		state.Status = StatusFulfillmentRequested
 		state.FulfillmentCarrier = e.Carrier
 	}
