@@ -136,6 +136,12 @@ result, err := postgres.RewrapKeys(ctx, pool, postgres.Config{}, env, postgres.R
 
 ---
 
+## Examples
+
+Runnable examples using `kek/local`, `kek.CachingKeyring`, `envelope.Session`, `envelope.Seal`/`Open`, `hash.HMACHasher`, GDPR crypto-shredding, `postgres.RewrapKeys`, and `store.DeleteKeys` live in [`examples/`](examples/README.md).
+
+---
+
 ## Build & Test
 
 ```bash
