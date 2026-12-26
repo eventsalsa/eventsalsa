@@ -219,10 +219,15 @@ func compareSpecsToGo(contexts map[string]*specContext, headSnap *snapshot, skip
 		goEvents := goByMod[goMod]
 		targetLoc := resolveTargetLoc(headSnap, goMod)
 		var emCfg *eventmapRootConfig
-		if headSnap != nil && headSnap.eventmapConfigs != nil {
-			emCfg = headSnap.eventmapConfigs[targetLoc]
+		var dirSignals map[string]contextSignal
+		if headSnap != nil {
+			if headSnap.eventmapConfigs != nil {
+				emCfg = headSnap.eventmapConfigs[targetLoc]
+			}
+			dirSignals = headSnap.dirSignals
 		}
-		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg, skipEncryptionParity)...)
+		skipBC := skipEncryptionParity || classifyContextPersistence(targetLoc, emCfg, dirSignals) == persistenceStateBased
+		violations = append(violations, compareContextSpecToGo(bc, targetLoc, sc.events, goEvents, emCfg, skipBC)...)
 	}
 	return violations, nil
 }

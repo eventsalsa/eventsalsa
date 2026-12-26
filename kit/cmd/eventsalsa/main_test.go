@@ -412,6 +412,74 @@ type AccountOpened struct {
 	if err := run([]string{"check-events", "-dir", stateEncRepo, "-skip-encryption-parity", "-format", "json"}, &stateEncSkipOut); err != nil {
 		t.Fatalf("expected check-events -skip-encryption-parity to pass, got %v\n%s", err, stateEncSkipOut.String())
 	}
+
+	// Verify confirmed State-Based context passes without -skip-encryption-parity.
+	writeCLIFile(t, stateEncRepo, "internal/accounts/infra/persistence/repo.go", `package persistence
+
+import "eventsalsa.dev/cqrs/persistence"
+
+var _ persistence.StateRepository[struct{}, struct{}]
+`)
+	var stateAutoSkipOut bytes.Buffer
+	if err := run([]string{"check-events", "-dir", stateEncRepo, "-format", "json"}, &stateAutoSkipOut); err != nil {
+		t.Fatalf("expected check-events to auto-skip confirmed State-Based context, got %v\n%s", err, stateAutoSkipOut.String())
+	}
+
+	// Verify monorepo mixed ES + State-Based enforces ES and skips State-Based.
+	mixedRepo := t.TempDir()
+	writeCLIFile(t, mixedRepo, "go.work", "go 1.27.4\n\nuse ./services/backend\n")
+	writeCLIFile(t, mixedRepo, "services/backend/go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
+	writeCLIFile(t, mixedRepo, "services/backend/specs/patrons.choreo", `context patrons {
+  event PatronRegistered v1 {
+    fields {
+      patron_id: uuid
+      email: string @encrypt(erasable)
+    }
+  }
+}
+`)
+	writeCLIFile(t, mixedRepo, "services/backend/internal/component/patrons/domain/events/v1/patron_registered.go", `package v1
+type PatronRegistered struct {
+	PatronID string `+"`json:\"patron_id\"`"+`
+	Email    string `+"`json:\"email\"`"+`
+}
+`)
+	writeCLIFile(t, mixedRepo, "services/backend/internal/component/patrons/infra/persistence/repo.go", `package persistence
+
+import "eventsalsa.dev/cqrs/persistence"
+
+var _ persistence.StateRepository[struct{}, struct{}]
+`)
+	writeCLIFile(t, mixedRepo, "services/backend/specs/orders.choreo", `context orders {
+  event OrderSubmitted v1 {
+    fields {
+      order_id: uuid
+      address: string @encrypt(erasable)
+    }
+  }
+}
+`)
+	writeCLIFile(t, mixedRepo, "services/backend/internal/component/orders/domain/events/v1/order_submitted.go", `package v1
+type OrderSubmitted struct {
+	OrderID string `+"`json:\"order_id\"`"+`
+	Address string `+"`json:\"address\"`"+`
+}
+`)
+	writeCLIFile(t, mixedRepo, "services/backend/internal/component/orders/infra/persistence/repo.go", `package persistence
+
+import _ "eventsalsa.dev/store"
+`)
+	var mixedFailJSON bytes.Buffer
+	if err := run([]string{"check-events", "-dir", mixedRepo, "-format", "json"}, &mixedFailJSON); err == nil {
+		t.Fatal("expected check-events to fail with EVENT006 on mixed monorepo ES context")
+	}
+	var mixedViolations []eventcheck.Violation
+	if err := json.Unmarshal(mixedFailJSON.Bytes(), &mixedViolations); err != nil {
+		t.Fatalf("unmarshal mixed EVENT006 JSON: %v\n%s", err, mixedFailJSON.String())
+	}
+	if len(mixedViolations) != 1 || mixedViolations[0].Code != eventcheck.CodeEncryptionParity || mixedViolations[0].Module != "orders" {
+		t.Fatalf("expected single EVENT006 on ES orders only, got %+v", mixedViolations)
+	}
 }
 
 func TestCLI_ErrorPathsAndDryRunSync(t *testing.T) {

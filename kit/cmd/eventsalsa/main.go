@@ -272,7 +272,7 @@ func runCheckEvents(args []string, stdout io.Writer) error {
 	against := fs.String("against", "", "Baseline git ref (.git#branch=main, main, HEAD~1) or directory")
 	specs := fs.String("specs", "", "Optional .choreo spec file or directory (auto-detects **/*.choreo under -dir)")
 	discovery := fs.String("discovery", string(eventcheck.DiscoveryAuto), "Discovery mode (auto or eventmap-gen)")
-	skipEncryptionParity := fs.Bool("skip-encryption-parity", false, "Skip EVENT006 encryption-codec parity checks (for contexts not using eventmap-gen)")
+	skipEncryptionParity := fs.Bool("skip-encryption-parity", false, "Skip EVENT006 encryption-codec parity checks (confirmed state-based contexts auto-skip; use this flag for custom persistence)")
 	format := fs.String("format", "text", "Output format (text or json)")
 	if helped, err := parseFlags(fs, "Usage: eventsalsa check-events [flags]", args, stdout); err != nil {
 		return err
