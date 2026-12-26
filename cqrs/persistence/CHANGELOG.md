@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.6...cqrs/persistence/v0.0.7) (2026-12-26)
+
+
+### Features
+
+* **choreo/trace:** add ObserveAdapter-backed state helpers and contract/policy tracing ([#730](https://github.com/eventsalsa/eventsalsa/issues/730)) ([882eb31](https://github.com/eventsalsa/eventsalsa/commit/882eb3146f6354129fe7316ad96deb8fe1406351))
+
 ## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.5...cqrs/persistence/v0.0.6) (2026-12-26)
 
 
