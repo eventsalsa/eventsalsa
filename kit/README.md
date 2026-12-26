@@ -65,7 +65,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 ## Quick Start
 
 ```bash
-# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 13 baseline skills)
+# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 13 baseline skills + references/)
 eventsalsa init
 
 # Optionally add Claude Code compatibility symlinks (CLAUDE.md -> AGENTS.md, .claude/skills/* -> ../../.agents/skills/*)
@@ -95,43 +95,49 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Baseline & Recommended Pack (`-packs` / `-addons`)
 
-Base rules establish Clean Architecture, bounded-context isolation, tactical CQRS (`command.Bus` vs `query.Bus`), single-aggregate transactions, immutable versioned contracts/events, Event-Sourced vs. State-Based selection criteria, and deterministic `//go:generate` reproducibility. Always installed alongside `AGENTS.md`, **13 focused baseline skills** under `.agents/skills/` cover Day-0/Day-2 repo & add-on configuration (`eventsalsa-configure`), tactical DDD (`eventsalsa-tactical`), CQRS pipelines (`eventsalsa-cqrs`), `.go-arch-lint.yml` + anti-stacking file cohesion (`eventsalsa-boundaries`), cohesive refactoring & subpackage placement (`eventsalsa-refactoring`), Event-Sourced persistence/consumers/`testcontainers-go` (`eventsalsa-event-sourcing`), State-Based PostgreSQL CQRS/`testcontainers-go` (`eventsalsa-state-based`), Watermill relays/outboxes/encryption/workers (`eventsalsa-watermill`), `.choreo` specs & `specs/` hygiene (`eventsalsa-choreo`), test-only `choreo/trace` wiring (`eventsalsa-choreo-trace`), envelope encryption (`eventsalsa-encryption`), Gate-1 spec workflow (`eventsalsa-spec-workflow`), and clean-room Oracle verification (`eventsalsa-oracle`). Optional ecosystem integrations live in **8 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
+Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Implementation Interpretations** (Go boundaries, CQRS, persistence, query building, messaging, encryption, test tracing, and opt-in add-ons), enforcing universal invariants including single-aggregate commands, explicit transactions, fail-loud strictness (no deceptive fallbacks), edge trust boundaries, and schema ownership in migrations. Always installed alongside `AGENTS.md`, **13 focused baseline skills** under `.agents/skills/` pair pure architectural guardrails in `SKILL.md` with optional offline idiomatic examples under `references/`:
+
+- **Tactical Definition (1):** `eventsalsa-tactical` (+ `references/choreo-grammar.md`)
+- **Implementation Interpretations (8):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
+- **Delivery & Maintenance Lifecycle (4):** `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`
+
+Optional ecosystem integrations live in **8 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
 
 - **Curated Pack (`-packs recommended`, 2):** `github-ci`, `proto-buf`
-- **Individual Add-Ons (`-addons`, 7):**
-  - **Recommended (`recommended`, 2):** `github-ci`, `proto-buf`
+- **Individual Add-Ons (`-addons`, 8):**
+  - **Recommended (`recommended`, 2):** `github-ci`, `proto-buf` (+ `references/proto-buf.md`)
   - **Standalone (outside `recommended`, 6):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`
 
 ```text
 $ eventsalsa list
 Baseline: AGENTS.md, .agents/skills/ (always installed)
 Targets:  claude (optional compatibility symlinks)
-Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)
+Rules:   eventsalsa (Tactical definition, implementation interpretation & verification invariants)
 Skills (13):
-  - eventsalsa-boundaries    .go-arch-lint.yml (v3) dependency boundaries across any layout and generic file cohesion rules preventing taxonomy-based stacking inside Go packages.
-  - eventsalsa-choreo        .choreo specification grammar, context-scoped specs/ bundle layout (<ctx>/<ctx>.choreo, domain.md, optional infra.md, scenarios, journeys), choreo CLI (fmt/lint/verify/diff/check), and eventsalsa check-specs/check-events gates.
-  - eventsalsa-choreo-trace  Test-only eventsalsa.dev/choreo/trace instrumentation for Event-Sourced and State-Based flows, projections (WrapInlineProjection and RecordProjectionUpdate), reactors, relays, ACLs, external calls, and CHOREO_TRACE_OUT export.
-  - eventsalsa-configure     Configure and bootstrap repository structure, tooling, .go-arch-lint.yml, add-on wiring, and a concise AGENTS.md Project Profile on Day-0 greenfield setup or Day-2 add-on additions before eventsalsa-spec-workflow.
-  - eventsalsa-cqrs          Write/read bus separation (command.Bus vs. query.Bus), concrete type matching, middleware ordering, rejection classification, causation propagation, versioned public contracts, and ACLs.
-  - eventsalsa-encryption    Implement subject-scoped erasable crypto-shredding, rotatable envelope encryption, stateless encryption in transit (SealedPayload, envelope.Seal/Open), eventmap-gen -custom field codecs, encrypted snapshots, and HMAC blind indexes cleanly.
-  - eventsalsa-event-sourcing Event-Sourced persistence with eventsalsa/store, migrate-gen, eventmap-gen, snapshot, cqrspostgres (InTx/InReadTx, inline projections, batch EventCodec), async consumer (Projector/Reactor, DLQs), PgBouncer/pools, and testcontainers-go.
-  - eventsalsa-oracle        Run independent verification passes (symbolic gates, Spec Closure -> spectest traceability, blind acceptance tests, clean-room semantic fidelity, and whole-system infra.md drift audits) isolated from implementation builders.
-  - eventsalsa-refactoring   Refactor stacked or bloated Go files and misplaced <ctx>/infra/ subpackages into cohesive single-concept files and canonical subpackages on touched code.
-  - eventsalsa-spec-workflow Run an architect-led multi-stage workflow for greenfield builds, spec changes, and feature eliminations—negotiating and locking .choreo, domain.md, and optional infra.md specs first before cohesive implementation and clean-room Oracle verification.
-  - eventsalsa-state-based   State-Based PostgreSQL CQRS with persistence.StateRepository[S], persistence.NewAdapter + pgx.BeginFunc, WHERE version = $N OCC, explicit read-only tx, PgBouncer/pool sizing, and testcontainers-go.
-  - eventsalsa-tactical      Tactical DDD concepts (Bounded Context, Aggregate, Command, Event, Policy, Read Model, Contract, ACL, External), functional Decider[S, E], exported sentinels, spectest, and Event-Sourced vs. State-Based selection.
-  - eventsalsa-watermill     Implement cross-context contracts, BYTEA SQL outboxes (outbox_messages / outbox_offsets), TxReactor command outboxes, envelope-encrypted queued messages, router/DLQ middleware ordering, causation propagation, and runnable cmd/ worker entrypoints with Watermill.
+  - eventsalsa-boundaries    Interpret bounded-context isolation into layout-neutral .go-arch-lint.yml rules, canonical <ctx>/infra subpackages, one-concept-per-file cohesion, and runnable cmd/ entrypoints.
+  - eventsalsa-choreo-trace  Instrument test-only eventsalsa.dev/choreo/trace decorators around real production adapters and run flat real-PostgreSQL integration suites exporting CHOREO_TRACE_OUT.
+  - eventsalsa-configure     Configure and bootstrap repository structure, tooling, .go-arch-lint.yml, add-on wiring, and a concise AGENTS.md Project Profile on Day-0 greenfield setup or Day-2 add-on additions before eventsalsa-sdd.
+  - eventsalsa-cqrs          Interpret commands, events, policies, queries, rejections, causation, ACLs, and versioned public contracts in Go using pure Decider models, spectest, command.Bus, and query.Bus.
+  - eventsalsa-encryption    Interpret @encrypt(erasable|rotatable [, by: <field>]) annotations into subject-scoped crypto-shredding, rotatable DEKs, encrypted snapshots, HMAC blind indexes, and stateless transit sealing.
+  - eventsalsa-event-sourcing Interpret aggregates, versioned events, projections, and reactors as append-only Event-Sourced streams using eventsalsa/store, snapshot, cqrs/persistence/postgres, and consumer.
+  - eventsalsa-messaging     Interpret cross-context contracts, transactional outboxes, broker-routed policies, durable dead-lettering, causal metadata, and supervised async workers cleanly.
+  - eventsalsa-oracle        Run independent two-session clean-room verification (symbolic gates, Spec Closure traceability, blind acceptance probes, semantic fidelity, and whole-system infra.md drift audits) isolated from builders.
+  - eventsalsa-query-builder Interpret complex or dynamic SQL queries safely on both read-side query.Bus handlers and write-side State-Based repositories using parameterized query builders (Squirrel recommended).
+  - eventsalsa-refactoring   Refactor stacked or bloated Go files and misplaced <ctx>/infra subpackages incrementally into cohesive single-concept files and canonical subpackages on touched code.
+  - eventsalsa-sdd           Run the thin architect-led spec-driven development pipeline (Gate 1 Spec Freeze, Gate 2 fresh delegated Builder, Gate 3 mandatory clean-room Oracles) for greenfield builds, spec changes, and retirements.
+  - eventsalsa-state-based   Interpret aggregates as relational PostgreSQL state using eventsalsa.dev/cqrs/persistence, explicit pgx transactions, version-checked OCC, read-only queries, and transactional outboxes.
+  - eventsalsa-tactical      Define bounded contexts, aggregates, commands, events, policies, projections, contracts, actors, external systems, scenarios, and living specs in .choreo and domain.md, and verify them with choreo and eventsalsa CLI gates.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated CI and Protobuf contracts add-ons [github-ci, proto-buf]
 Add-ons (8, opt-in via -addons):
-  - fx                       Compose Eventsalsa composition root modules with Uber fx while keeping delivery endpoints separate and runtime bindings overridable in integration tests.
-  - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/event gates, and security scans.
-  - monorepo                 Structure monolith-first monorepos (specs/, services/backend/, contracts/, clients/, infra/, testing/) with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
-  - openapi-ogen             Build contract-first REST handlers via ogen delegating to CQRS command/query boundaries without domain/infra coupling.
-  - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows.
-  - proto-buf                Wire Protobuf public contracts safely across commands, queries, HTTP/protojson, and Watermill integration events.
-  - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications.
-  - ux                       Organize optional client visual design systems (DESIGN.md) and behavioral UX specs (ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
+  - fx                       Compose eventsalsa bootstrap modules with Uber fx while keeping delivery separate and runtime seams overridable in integration tests.
+  - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/spec/event gates, security scans, and single-workflow releases.
+  - monorepo                 Structure monolith-first monorepos with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
+  - openapi-ogen             Interpret REST actor/external edges as contract-first ogen handlers delegating cleanly to CQRS buses with fail-closed auth and opaque 4xx responses.
+  - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows without git bloat.
+  - proto-buf                Interpret versioned public commands, queries, and integration events as Protobuf contracts generated reproducibly with Buf.
+  - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications inside event_storming/.
+  - ux                       Organize optional client UI/UX spec separation (DESIGN.md + ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
 ```
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)

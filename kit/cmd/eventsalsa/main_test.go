@@ -32,11 +32,11 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "eventsalsa-configure") ||
 		!strings.Contains(listOut.String(), "eventsalsa-event-sourcing") ||
 		!strings.Contains(listOut.String(), "eventsalsa-state-based") ||
-		!strings.Contains(listOut.String(), "eventsalsa-watermill") ||
-		!strings.Contains(listOut.String(), "eventsalsa-choreo") ||
+		!strings.Contains(listOut.String(), "eventsalsa-query-builder") ||
+		!strings.Contains(listOut.String(), "eventsalsa-messaging") ||
 		!strings.Contains(listOut.String(), "eventsalsa-choreo-trace") ||
 		!strings.Contains(listOut.String(), "eventsalsa-encryption") ||
-		!strings.Contains(listOut.String(), "eventsalsa-spec-workflow") ||
+		!strings.Contains(listOut.String(), "eventsalsa-sdd") ||
 		!strings.Contains(listOut.String(), "eventsalsa-oracle") ||
 		!strings.Contains(listOut.String(), "eventsalsa-refactoring") ||
 		!strings.Contains(listOut.String(), "recommended") ||
@@ -96,14 +96,14 @@ func TestCLI_InitSyncList(t *testing.T) {
 	if err := run([]string{"init", "-dir", addonDir, "-targets", "claude", "-addons", "proto-buf,fx"}, &addonInitOut); err != nil {
 		t.Fatalf("eventsalsa init -addons: %v", err)
 	}
-	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") || !strings.Contains(addonInitOut.String(), "eventsalsa-fx") || !strings.Contains(addonInitOut.String(), "eventsalsa-watermill") {
-		t.Fatalf("expected proto-buf, fx, and baseline watermill skill writes in init output:\n%s", addonInitOut.String())
+	if !strings.Contains(addonInitOut.String(), "eventsalsa-proto-buf") || !strings.Contains(addonInitOut.String(), "eventsalsa-fx") || !strings.Contains(addonInitOut.String(), "eventsalsa-messaging") {
+		t.Fatalf("expected proto-buf, fx, and baseline messaging skill writes in init output:\n%s", addonInitOut.String())
 	}
 	if target, lErr := os.Readlink(filepath.Join(addonDir, "CLAUDE.md")); lErr != nil || target != "AGENTS.md" {
 		t.Fatalf("expected CLAUDE.md -> AGENTS.md symlink, got %q (err=%v)", target, lErr)
 	}
-	if target, lErr := os.Readlink(filepath.Join(addonDir, ".claude", "skills", "eventsalsa-watermill")); lErr != nil || target != "../../.agents/skills/eventsalsa-watermill" {
-		t.Fatalf("expected .claude/skills/eventsalsa-watermill -> ../../.agents/skills/eventsalsa-watermill, got %q (err=%v)", target, lErr)
+	if target, lErr := os.Readlink(filepath.Join(addonDir, ".claude", "skills", "eventsalsa-messaging")); lErr != nil || target != "../../.agents/skills/eventsalsa-messaging" {
+		t.Fatalf("expected .claude/skills/eventsalsa-messaging -> ../../.agents/skills/eventsalsa-messaging, got %q (err=%v)", target, lErr)
 	}
 
 	// Explicit -addons watermill returns default unknown add-on error with no special-case hint.
@@ -141,8 +141,8 @@ func TestCLI_InitSyncList(t *testing.T) {
 	if legacyErr == nil || !strings.Contains(legacyErr.Error(), `unknown add-on "watermill"`) {
 		t.Fatalf("eventsalsa sync on legacy proto-buf,watermill marker err = %v, want unknown add-on \"watermill\"", legacyErr)
 	}
-	if _, sErr := os.Stat(filepath.Join(legacySyncDir, ".agents", "skills", "eventsalsa-watermill", "SKILL.md")); sErr != nil {
-		t.Fatalf("expected eventsalsa-watermill kept installed after failed sync: %v", sErr)
+	if _, sErr := os.Stat(filepath.Join(legacySyncDir, ".agents", "skills", "eventsalsa-messaging", "SKILL.md")); sErr != nil {
+		t.Fatalf("expected eventsalsa-messaging kept installed after failed sync: %v", sErr)
 	}
 
 	var addonSyncOut bytes.Buffer
@@ -170,7 +170,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}, &packInitOut); err != nil {
 		t.Fatalf("eventsalsa init -packs: %v", err)
 	}
-	for _, wantSkill := range []string{"eventsalsa-configure", "eventsalsa-spec-workflow", "eventsalsa-monorepo", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-refactoring", "eventsalsa-github-ci", "eventsalsa-proto-buf", "eventsalsa-watermill", "eventsalsa-openapi-ogen"} {
+	for _, wantSkill := range []string{"eventsalsa-configure", "eventsalsa-sdd", "eventsalsa-monorepo", "eventsalsa-event-sourcing", "eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-oracle", "eventsalsa-refactoring", "eventsalsa-github-ci", "eventsalsa-proto-buf", "eventsalsa-messaging", "eventsalsa-openapi-ogen"} {
 		if !strings.Contains(packInitOut.String(), wantSkill) {
 			t.Fatalf("expected %s from baseline + -packs + -addons, got:\n%s", wantSkill, packInitOut.String())
 		}

@@ -1,0 +1,52 @@
+# `.go-arch-lint.yml` (v3) & `<ctx>/infra/` Layout Reference
+
+## Canonical `<ctx>/infra/` Subpackage Tree
+
+```text
+<ctx>/infra/
+├── persistence/    # stores, snapshots, eventmap-gen, StateRepository, DB codecs (+ crypto/ only if shared)
+├── cqrs/           # handlers, error classifier, */public <-> domain adapters
+├── projections/    # inline and async read-model projections
+├── reactors/       # event-store Reactor/TxReactor handlers and relays (event-sourced only)
+├── subscribers/    # inbound broker message handlers (cross-BC Inbound ACLs + intra-BC policies)
+├── messaging/      # broker routers, middleware, outbox forwarders, encoders & schema adapters
+└── gateways/       # outbound ACL clients for external systems (transports injected via bootstrap)
+```
+
+## `.go-arch-lint.yml` (`version: 3`) Template
+
+Adapt component paths to match the repository layout (single-service or monorepo `--project-path <dir>` beside `go.mod`).
+
+```yaml
+version: 3
+allow: { depOnAnyVendor: false }
+excludeFiles: [_test\.go$]
+
+components:
+  ordering/domain: { in: internal/ordering/domain/** }
+  ordering/public: { in: internal/ordering/public/** }
+  ordering/infra:  { in: internal/ordering/infra/** }
+  payments/domain: { in: internal/payments/domain/** }
+  payments/public: { in: internal/payments/public/** }
+  payments/infra:  { in: internal/payments/infra/** }
+  shared:          { in: internal/shared/** }
+  migrations:      { in: migrations/** }
+  delivery:        { in: internal/delivery/** }
+  bootstrap:       { in: internal/bootstrap/** }
+  entrypoints:     { in: cmd/** }
+
+deps:
+  # Zero-dep stdlib components (e.g., shared, migrations) are omitted from deps:
+  # because go-arch-lint v3 rejects empty mayDependOn: [] entries.
+  ordering/domain: { mayDependOn: [ordering/domain, shared] }
+  payments/domain: { mayDependOn: [payments/domain, shared] }
+  ordering/public: { anyVendorDeps: true } # tighten with vendors: + canUse: when desired
+  payments/public: { anyVendorDeps: true }
+  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
+  payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public], anyVendorDeps: true }
+  delivery:        { mayDependOn: [ordering/public, payments/public], anyVendorDeps: true }
+  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra], anyVendorDeps: true }
+  entrypoints:     { mayDependOn: [bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }
+```
+
+Run `go-arch-lint check` (or `go-arch-lint check --project-path services/backend` in monorepos).
