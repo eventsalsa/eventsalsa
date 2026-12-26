@@ -85,7 +85,6 @@ func Wrap[C any](h Handler[C], mws ...Middleware) (Handler[C], error) {
 }
 
 type busConfig struct {
-	classifier   func(error) error
 	onRejected   func(ctx context.Context, cmd any, err error)
 	onError      func(ctx context.Context, cmd any, err error)
 	middlewares  []Middleware
@@ -110,23 +109,9 @@ func WithMiddleware(mws ...Middleware) BusOption {
 	}
 }
 
-// WithErrorClassifier maps non-nil errors returned by handlers and middlewares across all
-// dispatch policies (for example wrapping domain sentinels with Reject so IsRejected and
-// WithOnRejected recognize them consistently). Returning nil preserves the original error.
-// A nil callback returns ErrNilErrorClassifier.
-func WithErrorClassifier(fn func(error) error) BusOption {
-	return func(c *busConfig) error {
-		if fn == nil {
-			return ErrNilErrorClassifier
-		}
-		c.classifier = fn
-		return nil
-	}
-}
-
 // WithOnRejected registers an observer invoked whenever a command fails with a rejected
-// error (IsRejected returns true after optional WithErrorClassifier mapping) under the
-// default passthrough dispatch policy. A nil callback returns ErrNilOnRejected.
+// error (IsRejected returns true) under the default passthrough dispatch policy. A nil
+// callback returns ErrNilOnRejected.
 func WithOnRejected(fn func(ctx context.Context, cmd any, err error)) BusOption {
 	return func(c *busConfig) error {
 		if fn == nil {
@@ -138,8 +123,8 @@ func WithOnRejected(fn func(ctx context.Context, cmd any, err error)) BusOption 
 }
 
 // WithStrictOpaqueDispatch masks all post-lookup handler and middleware errors cleanly,
-// forwarding non-nil failures (after optional WithErrorClassifier mapping) to onError and
-// returning nil to Dispatch callers. A nil onError callback returns ErrNilErrorSink.
+// forwarding non-nil failures to onError and returning nil to Dispatch callers. A nil
+// onError callback returns ErrNilErrorSink.
 func WithStrictOpaqueDispatch(onError func(ctx context.Context, cmd any, err error)) BusOption {
 	return func(c *busConfig) error {
 		if onError == nil {
@@ -156,7 +141,6 @@ func WithStrictOpaqueDispatch(onError func(ctx context.Context, cmd any, err err
 type Bus struct {
 	handlers     map[reflect.Type]UntypedFunc
 	chain        Middleware
-	classifier   func(error) error
 	onRejected   func(ctx context.Context, cmd any, err error)
 	onError      func(ctx context.Context, cmd any, err error)
 	mu           sync.RWMutex
@@ -165,10 +149,10 @@ type Bus struct {
 
 // NewBus constructs a Bus configured with opts.
 //
-// By default, Dispatch uses passthrough error semantics: post-lookup handler and middleware
-// errors run through any WithErrorClassifier, rejected errors notify any WithOnRejected
-// observer, and the resulting error is returned to the caller. Use WithStrictOpaqueDispatch
-// to mask all post-lookup errors at the bus boundary.
+// By default, Dispatch uses passthrough error semantics: rejected errors (for which
+// IsRejected returns true, e.g. from Reject or ErrorClassifierMiddleware) notify any
+// WithOnRejected observer, and the resulting error is returned to the caller. Use
+// WithStrictOpaqueDispatch to mask all post-lookup errors at the bus boundary.
 func NewBus(opts ...BusOption) (*Bus, error) {
 	var cfg busConfig
 	for i, opt := range opts {
@@ -187,54 +171,10 @@ func NewBus(opts ...BusOption) (*Bus, error) {
 	return &Bus{
 		handlers:     make(map[reflect.Type]UntypedFunc),
 		chain:        chain,
-		classifier:   cfg.classifier,
 		onRejected:   cfg.onRejected,
 		onError:      cfg.onError,
 		strictOpaque: cfg.strictOpaque,
 	}, nil
-}
-
-type classifyStateKey struct{}
-
-type classifyState struct {
-	classified error
-}
-
-// sameError reports whether a and b represent the same error value without
-// panicking on uncomparable dynamic types (including structs whose interface
-// fields hold uncomparable values).
-func sameError(a, b error) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	ta := reflect.TypeOf(a)
-	if ta != reflect.TypeOf(b) {
-		return false
-	}
-	if ta.Comparable() {
-		var same, panicked bool
-		func() {
-			defer func() {
-				if recover() != nil {
-					panicked = true
-				}
-			}()
-			same = a == b
-		}()
-		if !panicked {
-			return same
-		}
-	}
-	//nolint:govet // deepequalerrors: checking exact value equality, not errors.Is chain membership
-	return reflect.DeepEqual(a, b)
-}
-
-func classifyStateFromContext(ctx context.Context) (*classifyState, bool) {
-	if ctx == nil {
-		return nil, false
-	}
-	st, ok := ctx.Value(classifyStateKey{}).(*classifyState)
-	return st, ok && st != nil
 }
 
 // Register binds a handler for concrete command type C onto bus with optional
@@ -262,19 +202,7 @@ func Register[C any](bus *Bus, h Handler[C], mws ...Middleware) error {
 		if !ok {
 			return fmt.Errorf("command: unexpected type %T", raw)
 		}
-		st, hasState := classifyStateFromContext(ctx)
-		if hasState {
-			st.classified = nil
-		}
-		handleErr := inner(ctx, cmd)
-		if handleErr == nil {
-			return nil
-		}
-		classified := bus.classifyError(handleErr)
-		if hasState {
-			st.classified = classified
-		}
-		return classified
+		return inner(ctx, cmd)
 	}))
 
 	bus.mu.Lock()
@@ -317,37 +245,20 @@ func (b *Bus) Dispatch(ctx context.Context, cmd any) error {
 		return ctxErr
 	}
 
-	var st classifyState
-	dispatchCtx := context.WithValue(cqrsutil.EnterCommandScope(ctx), classifyStateKey{}, &st)
+	dispatchCtx := cqrsutil.EnterCommandScope(ctx)
 
 	err := handler(dispatchCtx, cmd)
 	if err == nil {
 		return nil
 	}
 
-	classified := err
-	if !sameError(err, st.classified) {
-		classified = b.classifyError(err)
-	}
 	if b.strictOpaque {
 		if b.onError != nil {
-			b.onError(ctx, cmd, classified)
+			b.onError(ctx, cmd, err)
 		}
 		return nil
 	}
-	b.notifyRejected(ctx, cmd, classified)
-	return classified
-}
-
-func (b *Bus) classifyError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if b.classifier != nil {
-		if mapped := b.classifier(err); mapped != nil {
-			return mapped
-		}
-	}
+	b.notifyRejected(ctx, cmd, err)
 	return err
 }
 

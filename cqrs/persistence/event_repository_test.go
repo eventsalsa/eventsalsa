@@ -228,18 +228,22 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RetryMiddleware: %v", err)
 	}
-	var rejected []error
-	bus, err := command.NewBus(
-		command.WithMiddleware(
-			obsMW,
-			retryMW,
-		),
-		command.WithErrorClassifier(func(err error) error {
+	classifyMW := command.Middleware(func(next command.UntypedFunc) command.UntypedFunc {
+		return func(ctx context.Context, cmd any) error {
+			err := next(ctx, cmd)
 			if errors.Is(err, errAlreadyCapped) {
 				return command.Reject(err)
 			}
 			return err
-		}),
+		}
+	})
+	var rejected []error
+	bus, err := command.NewBus(
+		command.WithMiddleware(
+			obsMW,
+			classifyMW,
+			retryMW,
+		),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
 			rejected = append(rejected, rejErr)
 		}),

@@ -69,6 +69,10 @@ func TestIteration3ACLAndDeciderFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyDomainError)
+	if err != nil {
+		t.Fatalf("ErrorClassifierMiddleware: %v", err)
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		RetryIf:     isRetryableError,
@@ -81,9 +85,9 @@ func TestIteration3ACLAndDeciderFlow(t *testing.T) {
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
 			rejected = append(rejected, rejErr)
 		}),

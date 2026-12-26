@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/command"
@@ -134,9 +133,6 @@ func TestBus_RegistrationAndPreDispatchFailures(t *testing.T) {
 	if _, err := command.NewBus(nil); !errors.Is(err, cqrs.ErrNilOption) || !strings.Contains(err.Error(), "index 0") {
 		t.Fatalf("NewBus(nil) got %v, want ErrNilOption with index 0", err)
 	}
-	if _, err := command.NewBus(command.WithErrorClassifier(nil)); !errors.Is(err, command.ErrNilErrorClassifier) {
-		t.Fatalf("WithErrorClassifier(nil) got %v, want ErrNilErrorClassifier", err)
-	}
 	if _, err := command.NewBus(command.WithOnRejected(nil)); !errors.Is(err, command.ErrNilOnRejected) {
 		t.Fatalf("WithOnRejected(nil) got %v, want ErrNilOnRejected", err)
 	}
@@ -230,19 +226,25 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 
 		var rejectedSeen []error
 		var mwTrace []string
+		classifyMW, err := command.ErrorClassifierMiddleware(func(e error) error {
+			if errors.Is(e, errDomain) {
+				return command.Reject(e)
+			}
+			return e
+		})
+		if err != nil {
+			t.Fatalf("ErrorClassifierMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
-			command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
-				return func(ctx context.Context, cmd any) error {
-					mwTrace = append(mwTrace, "bus")
-					return next(ctx, cmd)
-				}
-			}),
-			command.WithErrorClassifier(func(e error) error {
-				if errors.Is(e, errDomain) {
-					return command.Reject(e)
-				}
-				return e
-			}),
+			command.WithMiddleware(
+				func(next command.UntypedFunc) command.UntypedFunc {
+					return func(ctx context.Context, cmd any) error {
+						mwTrace = append(mwTrace, "bus")
+						return next(ctx, cmd)
+					}
+				},
+				classifyMW,
+			),
 			command.WithOnRejected(func(_ context.Context, _ any, e error) {
 				rejectedSeen = append(rejectedSeen, e)
 			}),
@@ -303,13 +305,17 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 
 		var sunk []error
 		var rejectedCalls int
+		classifyMW, err := command.ErrorClassifierMiddleware(func(e error) error {
+			if errors.Is(e, errDomain) {
+				return command.Reject(e)
+			}
+			return e
+		})
+		if err != nil {
+			t.Fatalf("ErrorClassifierMiddleware: %v", err)
+		}
 		bus, err := command.NewBus(
-			command.WithErrorClassifier(func(e error) error {
-				if errors.Is(e, errDomain) {
-					return command.Reject(e)
-				}
-				return e
-			}),
+			command.WithMiddleware(classifyMW),
 			command.WithOnRejected(func(context.Context, any, error) {
 				rejectedCalls++
 			}),
@@ -356,7 +362,7 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		t.Parallel()
 
 		errMapped := errors.New("mapped non-rejected fault")
-		classifier := command.WithErrorClassifier(func(e error) error {
+		classifyMW, err := command.ErrorClassifierMiddleware(func(e error) error {
 			switch {
 			case errors.Is(e, errInfra):
 				return nil
@@ -366,6 +372,9 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 				return e
 			}
 		})
+		if err != nil {
+			t.Fatalf("ErrorClassifierMiddleware: %v", err)
+		}
 		corruptMW := command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
 			return func(ctx context.Context, cmd any) error {
 				if d, ok := cmd.(domainCmd); ok && d.Fail == "corrupt-type" {
@@ -375,7 +384,7 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 			}
 		})
 
-		defaultBus, err := command.NewBus(corruptMW, classifier)
+		defaultBus, err := command.NewBus(corruptMW, command.WithMiddleware(classifyMW))
 		if err != nil {
 			t.Fatalf("NewBus default: %v", err)
 		}
@@ -407,369 +416,6 @@ func TestBus_ErrorPoliciesAndMiddlewareOrder(t *testing.T) {
 		// Bus middleware replacing cmd type fails Register handler type assertion.
 		if dErr := defaultBus.Dispatch(context.Background(), domainCmd{Fail: "corrupt-type"}); dErr == nil {
 			t.Fatal("expected type mismatch error when bus middleware replaces command type")
-		}
-	})
-
-	t.Run("ErrorClassifier runs before middlewares so RetryMiddleware and observers see IsRejected immediately", func(t *testing.T) {
-		t.Parallel()
-
-		var classifierCalls int
-		var middlewareSawRejected bool
-		var attempts int
-
-		observerMW := func(next command.UntypedFunc) command.UntypedFunc {
-			return func(ctx context.Context, cmd any) error {
-				err := next(ctx, cmd)
-				middlewareSawRejected = command.IsRejected(err)
-				return err
-			}
-		}
-
-		retryMW, err := command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			BaseBackoff: time.Millisecond,
-			MaxBackoff:  2 * time.Millisecond,
-			RetryIf: func(err error) bool {
-				return !command.IsRejected(err)
-			},
-		})
-		if err != nil {
-			t.Fatalf("RetryMiddleware: %v", err)
-		}
-
-		bus, err := command.NewBus(
-			command.WithErrorClassifier(func(e error) error {
-				classifierCalls++
-				if errors.Is(e, errDomain) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithMiddleware(observerMW, retryMW),
-		)
-		if err != nil {
-			t.Fatalf("NewBus: %v", err)
-		}
-
-		errOuter := errors.New("outer commit failure")
-		outerFailMW := func(next command.UntypedFunc) command.UntypedFunc {
-			return func(ctx context.Context, cmd any) error {
-				if err := next(ctx, cmd); err != nil {
-					return err
-				}
-				return errOuter
-			}
-		}
-
-		var outerClassifierCalls int
-		busWithOuterMW, err := command.NewBus(
-			command.WithErrorClassifier(func(e error) error {
-				outerClassifierCalls++
-				if errors.Is(e, errOuter) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithMiddleware(outerFailMW),
-		)
-		if err != nil {
-			t.Fatalf("NewBus outer: %v", err)
-		}
-
-		command.MustRegister(bus, command.Func[domainCmd](func(_ context.Context, c domainCmd) error {
-			attempts++
-			if c.Fail == "domain" {
-				return errDomain
-			}
-			return nil
-		}))
-		command.MustRegister(busWithOuterMW, command.Func[domainCmd](func(_ context.Context, _ domainCmd) error {
-			return nil
-		}))
-
-		got := bus.Dispatch(context.Background(), domainCmd{Fail: "domain"})
-		if !errors.Is(got, errDomain) || !command.IsRejected(got) {
-			t.Fatalf("expected classified errDomain, got %v", got)
-		}
-		if attempts != 1 {
-			t.Fatalf("RetryMiddleware retried classified domain rejection (%d attempts), want 1", attempts)
-		}
-		if !middlewareSawRejected {
-			t.Fatal("outer middleware did not observe IsRejected(err) == true")
-		}
-		if classifierCalls != 1 {
-			t.Fatalf("classifierCalls = %d, want 1", classifierCalls)
-		}
-
-		outerGot := busWithOuterMW.Dispatch(context.Background(), domainCmd{})
-		if !errors.Is(outerGot, errOuter) || !command.IsRejected(outerGot) {
-			t.Fatalf("expected outer middleware failure to be classified, got %v", outerGot)
-		}
-		if outerClassifierCalls != 1 {
-			t.Fatalf("outerClassifierCalls = %d, want 1", outerClassifierCalls)
-		}
-	})
-}
-
-type uncomparableErr struct {
-	tags []string
-}
-
-func (e uncomparableErr) Error() string {
-	return "uncomparable error"
-}
-
-type anyFieldErr struct {
-	detail any
-}
-
-func (e anyFieldErr) Error() string {
-	return "any-field error"
-}
-
-func TestBus_ErrorClassifierReplacedError(t *testing.T) {
-	t.Parallel()
-
-	type cmd struct{}
-
-	t.Run("custom middleware replacing handler error is classified", func(t *testing.T) {
-		t.Parallel()
-
-		errHandler := errors.New("handler failure")
-		errReplaced := errors.New("replaced failure")
-		var seen []error
-		var rejectedSeen []error
-
-		bus, err := command.NewBus(
-			command.WithErrorClassifier(func(e error) error {
-				seen = append(seen, e)
-				if errors.Is(e, errReplaced) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithOnRejected(func(_ context.Context, _ any, e error) {
-				rejectedSeen = append(rejectedSeen, e)
-			}),
-			command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
-				return func(ctx context.Context, c any) error {
-					if nextErr := next(ctx, c); nextErr != nil {
-						return errReplaced
-					}
-					return nil
-				}
-			}),
-		)
-		if err != nil {
-			t.Fatalf("NewBus: %v", err)
-		}
-		command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
-			return errHandler
-		}))
-
-		got := bus.Dispatch(context.Background(), cmd{})
-		if !errors.Is(got, errReplaced) || !command.IsRejected(got) {
-			t.Fatalf("got %v, want rejected errReplaced", got)
-		}
-		if len(seen) != 2 || !errors.Is(seen[0], errHandler) || !errors.Is(seen[1], errReplaced) {
-			t.Fatalf("classifier saw %v, want [errHandler errReplaced]", seen)
-		}
-		if len(rejectedSeen) != 1 || !errors.Is(rejectedSeen[0], errReplaced) || !command.IsRejected(rejectedSeen[0]) {
-			t.Fatalf("onRejected saw %v, want [rejected errReplaced]", rejectedSeen)
-		}
-	})
-
-	t.Run("RetryMiddleware canceling context during backoff wait is classified", func(t *testing.T) {
-		t.Parallel()
-
-		errRetryable := errors.New("retryable failure")
-		var seen []error
-		var rejectedSeen []error
-		attempts := 0
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		retryMW, err := command.RetryMiddleware(command.RetryConfig{
-			MaxAttempts: 3,
-			BaseBackoff: 500 * time.Millisecond,
-			MaxBackoff:  time.Second,
-			RetryIf: func(e error) bool {
-				return errors.Is(e, errRetryable)
-			},
-		})
-		if err != nil {
-			t.Fatalf("RetryMiddleware: %v", err)
-		}
-		bus, err := command.NewBus(
-			command.WithErrorClassifier(func(e error) error {
-				seen = append(seen, e)
-				if errors.Is(e, context.Canceled) {
-					return command.Reject(e)
-				}
-				return e
-			}),
-			command.WithOnRejected(func(_ context.Context, _ any, e error) {
-				rejectedSeen = append(rejectedSeen, e)
-			}),
-			command.WithMiddleware(retryMW),
-		)
-		if err != nil {
-			t.Fatalf("NewBus: %v", err)
-		}
-		command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
-			attempts++
-			cancel()
-			return errRetryable
-		}))
-
-		start := time.Now()
-		got := bus.Dispatch(ctx, cmd{})
-		elapsed := time.Since(start)
-		if !errors.Is(got, context.Canceled) || !command.IsRejected(got) {
-			t.Fatalf("got %v, want rejected context.Canceled", got)
-		}
-		if attempts != 1 || elapsed > 200*time.Millisecond {
-			t.Fatalf("expected immediate cancellation exit, got attempts=%d elapsed=%v", attempts, elapsed)
-		}
-		if len(seen) != 2 || !errors.Is(seen[0], errRetryable) || !errors.Is(seen[1], context.Canceled) {
-			t.Fatalf("classifier saw %v, want [errRetryable context.Canceled]", seen)
-		}
-		if len(rejectedSeen) != 1 || !errors.Is(rejectedSeen[0], context.Canceled) || !command.IsRejected(rejectedSeen[0]) {
-			t.Fatalf("onRejected saw %v, want [rejected context.Canceled]", rejectedSeen)
-		}
-	})
-
-	t.Run("unmodified handler error is classified once", func(t *testing.T) {
-		t.Parallel()
-
-		errHandler := errors.New("handler failure")
-
-		for _, tc := range []struct {
-			name     string
-			classify func(error) error
-			wantRej  bool
-		}{
-			{
-				name:     "classifier wraps error",
-				classify: command.Reject,
-				wantRej:  true,
-			},
-			{
-				name: "classifier returns nil",
-				classify: func(error) error {
-					return nil
-				},
-				wantRej: false,
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				var seen []error
-				bus, err := command.NewBus(
-					command.WithErrorClassifier(func(e error) error {
-						seen = append(seen, e)
-						return tc.classify(e)
-					}),
-					command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
-						return func(ctx context.Context, c any) error {
-							return next(ctx, c)
-						}
-					}),
-				)
-				if err != nil {
-					t.Fatalf("NewBus: %v", err)
-				}
-				command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
-					return errHandler
-				}))
-
-				got := bus.Dispatch(context.Background(), cmd{})
-				if !errors.Is(got, errHandler) {
-					t.Fatalf("got %v, want errHandler", got)
-				}
-				if command.IsRejected(got) != tc.wantRej {
-					t.Fatalf("IsRejected(got) = %v, want %v", command.IsRejected(got), tc.wantRej)
-				}
-				if len(seen) != 1 || !errors.Is(seen[0], errHandler) {
-					t.Fatalf("classifier saw %v, want single errHandler", seen)
-				}
-			})
-		}
-	})
-
-	t.Run("uncomparable errors compare safely without panicking", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name        string
-			handlerErr  error
-			replaceErr  error
-			wantClasses int
-		}{
-			{
-				name:        "struct with slice field returned unmodified",
-				handlerErr:  uncomparableErr{tags: []string{"a"}},
-				wantClasses: 1,
-			},
-			{
-				name:        "struct with slice field replaced by distinct value",
-				handlerErr:  uncomparableErr{tags: []string{"a"}},
-				replaceErr:  uncomparableErr{tags: []string{"b"}},
-				wantClasses: 2,
-			},
-			{
-				name:        "struct with uncomparable interface field returned unmodified",
-				handlerErr:  anyFieldErr{detail: []string{"a"}},
-				wantClasses: 1,
-			},
-			{
-				name:        "struct with uncomparable interface field replaced by distinct value",
-				handlerErr:  anyFieldErr{detail: []string{"a"}},
-				replaceErr:  anyFieldErr{detail: []string{"b"}},
-				wantClasses: 2,
-			},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				var seen []error
-				opts := []command.BusOption{
-					command.WithErrorClassifier(func(e error) error {
-						seen = append(seen, e)
-						return nil
-					}),
-				}
-				if tc.replaceErr != nil {
-					opts = append(opts, command.WithMiddleware(func(next command.UntypedFunc) command.UntypedFunc {
-						return func(ctx context.Context, c any) error {
-							if nextErr := next(ctx, c); nextErr != nil {
-								return tc.replaceErr
-							}
-							return nil
-						}
-					}))
-				}
-
-				bus, err := command.NewBus(opts...)
-				if err != nil {
-					t.Fatalf("NewBus: %v", err)
-				}
-				command.MustRegister(bus, command.Func[cmd](func(context.Context, cmd) error {
-					return tc.handlerErr
-				}))
-
-				got := bus.Dispatch(context.Background(), cmd{})
-				if got == nil {
-					t.Fatal("expected non-nil error")
-				}
-				if len(seen) != tc.wantClasses {
-					t.Fatalf("classifier saw %d errors (%v), want %d", len(seen), seen, tc.wantClasses)
-				}
-			})
 		}
 	})
 }

@@ -21,6 +21,10 @@ func newCommandBus(classify func(error) error) (*command.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classify)
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 5 * time.Millisecond,
@@ -34,9 +38,9 @@ func newCommandBus(classify func(error) error) (*command.Bus, error) {
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(classify),
 	)
 }
 

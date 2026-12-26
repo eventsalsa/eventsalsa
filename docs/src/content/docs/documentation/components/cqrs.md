@@ -182,14 +182,19 @@ func withTransaction(db *sql.DB) command.Middleware {
 }
 ```
 
-Three write middlewares are included in `cqrs/command`:
+Four write middlewares are included in `cqrs/command`:
 
 - **`command.ObservabilityMiddleware(opts...)`**: Returns `(command.Middleware, error)`, rejecting `nil` options (`cqrs.ErrNilOption`) and `nil` ID generators (`cqrs.ErrNilIDGenerator`). Generates a `CommandID` per dispatch and propagates `TraceID` and `CausationID` on `ctx`, returning `cqrs.ErrEmptyID` if the generator yields an empty or whitespace-only ID (see [Observability](#observability)).
 - **`command.DisallowNestedCommandMiddleware()`**: Optional guard enforcing single-command write boundaries at runtime—if a command handler dispatches another command onto a guarded bus or wrapped handler using its `ctx`, execution fails fast with `command.ErrNestedCommand`.
+- **`command.ErrorClassifierMiddleware(fn)`**: Returns `(command.Middleware, error)`, rejecting a `nil` callback with `command.ErrNilErrorClassifier`. Runs `fn(err)` on non-nil errors returned by inner middlewares and handlers (returning `err` unchanged if `fn` returns `nil`), leaving `nil` outcomes untouched.
 - **`command.RetryMiddleware(cfg)`**: Validates `cfg` (via `cfg.Validate()`) and returns `(command.Middleware, error)`, rejecting invalid configs with `command.ErrInvalidRetryConfig` (`RetryIf == nil`, `MaxAttempts <= 1`, negative backoff bounds, or effective `BaseBackoff > MaxBackoff` after defaults). Retries transient errors matching `RetryConfig.RetryIf` using full-jitter exponential backoff up to `MaxAttempts`. Sleep delays are sampled uniformly from `[0, min(BaseBackoff * 2^(attempt-1), MaxBackoff)]`, defaulting `MaxBackoff` to `250ms` and `BaseBackoff` to `min(10ms, MaxBackoff)` when zero. Context cancellation aborts before each attempt and during backoff sleeps.
 
 ```go
 obsMW, err := command.ObservabilityMiddleware()
+if err != nil {
+	return err
+}
+classifyMW, err := command.ErrorClassifierMiddleware(classify)
 if err != nil {
 	return err
 }
@@ -208,20 +213,21 @@ bus, err := command.NewBus(
 	command.WithMiddleware(
 		obsMW,
 		command.DisallowNestedCommandMiddleware(),
+		classifyMW,
 		retryMW,
 		withTransaction(db),
 	),
 )
 ```
 
-Mount `ObservabilityMiddleware` **outside** `DisallowNestedCommandMiddleware` and `RetryMiddleware` so retry attempts share one `CommandID` and blocked nested calls retain trace identifiers, and mount transaction middlewares **inside** `RetryMiddleware` so each retry starts a clean transaction after rollback (and blocked nested dispatches never open transactions or trigger retries).
+Use the standard middleware order `ObservabilityMiddleware -> DisallowNestedCommandMiddleware -> [trace.CommandMiddleware] -> ErrorClassifierMiddleware(classify) -> RetryMiddleware(retryIf)` (with transaction middlewares inside `RetryMiddleware`): retry attempts share one `CommandID`, blocked nested calls retain trace identifiers without opening transactions or triggering retries, transient errors matched by `RetryIf` retry before final classification, and outer observers (including `trace.CommandMiddleware`), `WithOnRejected`, and `WithStrictOpaqueDispatch` receive classified rejections.
 
 ### Failure boundaries
 
 `command.Bus` separates errors by caller and operational responsibility:
 
 - **Pre-dispatch errors** (`cqrs.ErrNilBus`, `command.ErrNilCommand`, `cqrs.ErrNoHandler`, or an already-canceled `ctx.Err()`) always return immediately before lookup or middlewares run.
-- **Domain rejections** are expected business-rule refusals (such as `"insufficient balance"` or `"order already canceled"`). Mark them inline with `command.Reject(err)` or centrally on `command.NewBus` using `command.WithErrorClassifier` (which runs across all dispatch policies). Inspect marked errors using `command.IsRejected(err)`.
+- **Domain rejections** are expected business-rule refusals (such as `"insufficient balance"` or `"order already canceled"`). Mark them inline with `command.Reject(err)` or centrally using `command.ErrorClassifierMiddleware(fn)` (inside `ObservabilityMiddleware` and `DisallowNestedCommandMiddleware`, outside `RetryMiddleware`). Inspect marked errors using `command.IsRejected(err)`.
 - **Infrastructure faults** (database outages, timeouts, network errors) remain unmarked so retries, alerts, and HTTP `500` handling trigger as expected.
 
 ```go
@@ -229,14 +235,17 @@ obsMW, err := command.ObservabilityMiddleware()
 if err != nil {
 	return err
 }
+classifyMW, err := command.ErrorClassifierMiddleware(func(err error) error {
+	if errors.Is(err, errInvalidTotal) {
+		return command.Reject(err)
+	}
+	return err
+})
+if err != nil {
+	return err
+}
 bus, err := command.NewBus(
-	command.WithMiddleware(obsMW),
-	command.WithErrorClassifier(func(err error) error {
-		if errors.Is(err, errInvalidTotal) {
-			return command.Reject(err)
-		}
-		return err
-	}),
+	command.WithMiddleware(obsMW, classifyMW),
 	command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
 		slog.WarnContext(ctx, "command rejected",
 			"trace_id", cqrs.TraceIDFromContext(ctx),
@@ -251,8 +260,8 @@ Configure post-lookup failure behavior via `command.NewBus` options:
 
 | Option | Behavior on post-lookup errors | Typical fit |
 | --- | --- | --- |
-| *(default)* Passthrough | Runs `WithErrorClassifier`, invokes `WithOnRejected` when `IsRejected`, and returns the classified error | HTTP controllers mapping `command.IsRejected(err)`, Watermill DLQ filters, and tests |
-| `command.WithStrictOpaqueDispatch(onError)` | Runs `WithErrorClassifier`, forwards every post-lookup failure to `onError`, and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
+| *(default)* Passthrough | Invokes `WithOnRejected` when `IsRejected(err)` and returns the error | HTTP controllers mapping `command.IsRejected(err)`, Watermill DLQ filters, and tests |
+| `command.WithStrictOpaqueDispatch(onError)` | Forwards every post-lookup failure to `onError` and always returns `nil` (`command.ErrNilErrorSink` if nil) | Strict boundary callers that must never branch on downstream errors |
 
 :::tip
 **Why passthrough is the default**
@@ -294,7 +303,7 @@ return cmdBus.Dispatch(execCtx, cmd)
 If you restore a non-empty `CommandID` on `ctx` before `cmdBus.Dispatch`, `command.ObservabilityMiddleware` assumes that ID belonged to a parent command and overwrites `CausationID` with it.
 
 3. **Connect `command.IsRejected` and permanent ACL errors to Watermill retries and DLQs cleanly:**
-   - `command.NewBus` uses passthrough by default and runs `command.WithErrorClassifier` on every non-nil failure. Configure `command.WithErrorClassifier` on the bus to wrap permanent domain rejections (like `ErrAlreadyCanceled` or `ErrEmptyCommand`) with `command.Reject(err)` so `bus.Dispatch` returns an error matching `command.IsRejected(err)` straight to the Watermill subscriber instead of silently acking.
+   - `command.NewBus` uses passthrough by default. Mount `command.ErrorClassifierMiddleware` inside `ObservabilityMiddleware` and `DisallowNestedCommandMiddleware` and outside `RetryMiddleware` to wrap permanent domain rejections (like `ErrAlreadyCanceled` or `ErrEmptyCommand`) with `command.Reject(err)` so `bus.Dispatch` returns an error matching `command.IsRejected(err)` straight to the Watermill subscriber instead of silently acking.
    - Pair Watermill's `middleware.PoisonQueueWithFilter` with `middleware.Retry.ShouldRetry` on your shared `Router` so transient infrastructure faults retry while deterministic rejections and permanent ACL decode errors go straight to the poison topic:
 
 ```go
@@ -506,7 +515,7 @@ By default, IDs are generated via the Go standard library `uuid` package (`uuid.
 
 In an event-sourced service, `eventsalsa.dev/cqrs` sits at the application boundary alongside [`eventsalsa.dev/store`](../store/), [`eventsalsa.dev/snapshot`](../snapshot/), and [`eventsalsa.dev/consumer`](../consumer/):
 
-1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `RetryMiddleware` for concurrency conflicts -> optional transaction middleware).
+1. **Write pipeline (`cqrs/command`)**: A command enters `command.Bus` (`ObservabilityMiddleware` -> `DisallowNestedCommandMiddleware` -> `[trace.CommandMiddleware]` -> `ErrorClassifierMiddleware` -> `RetryMiddleware` for concurrency conflicts -> optional transaction middleware).
 2. **Reconstitution and decision**: Using [`eventsalsa.dev/cqrs/persistence`](./persistence/), pure domain functions (`Initial`, `Evolve`, `Decide`) load state from `eventsalsa.dev/store` (and optionally `eventsalsa.dev/snapshot`), emit new facts, and append atomically while copying `TraceID` and `CausationID` (`CommandID`) onto `store.Event`.
 3. **Projection into read models**: Committed events update query-friendly tables either **inline inside the write transaction** (for immediate read-after-write consistency) or **asynchronously** via [`eventsalsa.dev/consumer`](../consumer/) (for independent scaling and isolation).
 4. **Query execution (`cqrs/query`)**: Read endpoints run lightweight queries via `query.Execute` directly against those projected tables without replaying event streams or invoking write logic.
