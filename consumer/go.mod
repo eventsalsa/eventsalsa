@@ -3,7 +3,7 @@ module eventsalsa.dev/consumer
 go 1.27.4
 
 require (
-	eventsalsa.dev/store v0.7.0
+	eventsalsa.dev/store v0.9.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/lib/pq v1.12.3
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0

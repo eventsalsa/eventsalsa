@@ -3,7 +3,7 @@ module eventsalsa.dev/encryption/kek/awskms
 go 1.27.4
 
 require (
-	eventsalsa.dev/encryption v0.4.0
+	eventsalsa.dev/encryption v0.7.0
 	github.com/aws/aws-sdk-go-v2/service/kms v1.65.2
 )
 
