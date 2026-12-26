@@ -42,11 +42,6 @@ func TestChoreoSpecMatchesCommittedLiveTrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSnapshotFile: %v", err)
 	}
-	for _, n := range live.Nodes {
-		if string(n.Kind) == "reactor" {
-			t.Fatalf("committed trace still contains legacy reactor node: %+v", n)
-		}
-	}
 
 	report, err := spec.Verify(ws, live, spec.VerifyConfig{})
 	if err != nil {

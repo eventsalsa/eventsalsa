@@ -18,10 +18,13 @@ import (
 	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
+	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
 	paymentsreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/reactors"
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/cqrs/command"
+	"eventsalsa.dev/cqrs/query"
 	storepostgres "eventsalsa.dev/store/postgres"
 )
 
@@ -71,6 +74,33 @@ func TestModuleIsolationBoundaries(t *testing.T) {
 				base + "ordering/infra/reactors",
 				base + "ordering/infra/messaging",
 				base + "ordering/infra/subscribers",
+				base + "ordering/public/events",
+				"github.com/ThreeDotsLabs/watermill",
+				"google.golang.org/protobuf",
+			},
+		},
+		{
+			dir: filepath.Join("..", "internal", "payments", "infra", "persistence"),
+			forbidden: []string{
+				base + "payments/infra/reactors",
+				base + "payments/infra/messaging",
+				base + "payments/infra/subscribers",
+				base + "payments/public/events",
+				"github.com/ThreeDotsLabs/watermill",
+				"google.golang.org/protobuf",
+			},
+		},
+		{
+			dir: filepath.Join("..", "internal", "delivery", "http"),
+			forbidden: []string{
+				base + "ordering/domain",
+				base + "ordering/infra",
+				base + "payments/domain",
+				base + "payments/infra",
+				"github.com/jackc/pgx",
+				"eventsalsa.dev/choreo/trace",
+				"eventsalsa.dev/choreo/diff",
+				"eventsalsa.dev/choreo/viewer",
 			},
 		},
 		{
@@ -282,5 +312,125 @@ func TestNewRelayConsumerDaemonValidation(t *testing.T) {
 				t.Fatal("expected non-nil consumer daemon")
 			}
 		})
+	}
+}
+
+func TestCommandBusClassifierAndGuards(t *testing.T) {
+	t.Parallel()
+
+	bus, err := newCommandBus()
+	if err != nil {
+		t.Fatalf("newCommandBus: %v", err)
+	}
+	qBus, err := NewOrderingQueryBus(nil)
+	if err != nil {
+		t.Fatalf("NewOrderingQueryBus: %v", err)
+	}
+
+	type innerCmd struct{}
+	type outerCmd struct {
+		mode string
+	}
+
+	if regErr := command.Register(bus, command.Func[innerCmd](func(context.Context, innerCmd) error {
+		return nil
+	})); regErr != nil {
+		t.Fatalf("Register innerCmd: %v", regErr)
+	}
+	if regErr := command.Register(bus, command.Func[outerCmd](func(ctx context.Context, cmd outerCmd) error {
+		switch cmd.mode {
+		case "reject":
+			return orderingdomain.ErrEmptyOrder
+		case "fault":
+			return errors.New("transient infra failure")
+		case "nested":
+			return bus.Dispatch(ctx, innerCmd{})
+		case "query":
+			_, qErr := query.Execute[*orderingqueries.OrderSummary](ctx, qBus, &orderingqueries.GetOrderSummary{OrderId: "ord-1"})
+			return qErr
+		default:
+			return nil
+		}
+	})); regErr != nil {
+		t.Fatalf("Register outerCmd: %v", regErr)
+	}
+
+	if got := bus.Dispatch(context.Background(), outerCmd{mode: "reject"}); !command.IsRejected(got) || !errors.Is(got, orderingdomain.ErrEmptyOrder) {
+		t.Fatalf("reject err = %v, want classified ErrEmptyOrder", got)
+	}
+	if got := bus.Dispatch(context.Background(), outerCmd{mode: "fault"}); got == nil || command.IsRejected(got) {
+		t.Fatalf("fault err = %v, want non-rejected infrastructure error", got)
+	}
+	if got := bus.Dispatch(context.Background(), outerCmd{mode: "nested"}); !errors.Is(got, command.ErrNestedCommand) {
+		t.Fatalf("nested err = %v, want command.ErrNestedCommand", got)
+	}
+	if got := bus.Dispatch(context.Background(), outerCmd{mode: "query"}); !errors.Is(got, query.ErrQueryInCommand) {
+		t.Fatalf("query-in-command err = %v, want query.ErrQueryInCommand", got)
+	}
+}
+
+func TestRouterSkipsRetryOnContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	ps := gochannel.NewGoChannel(gochannel.Config{
+		OutputChannelBuffer: 8,
+		PreserveContext:     false,
+	}, watermill.NopLogger{})
+	t.Cleanup(func() {
+		if err := ps.Close(); err != nil {
+			t.Errorf("close pubsub: %v", err)
+		}
+	})
+
+	poisonCh, err := ps.Subscribe(context.Background(), TopicPoison)
+	if err != nil {
+		t.Fatalf("subscribe poison: %v", err)
+	}
+	router, err := NewRouter(ps, watermill.NopLogger{})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	var canceledAttempts, deadlineAttempts atomic.Int32
+	router.AddConsumerHandler("cancel_handler", "test.cancel", ps, func(msg *message.Message) error {
+		if string(msg.Payload) == "deadline" {
+			deadlineAttempts.Add(1)
+			return context.DeadlineExceeded
+		}
+		canceledAttempts.Add(1)
+		return context.Canceled
+	})
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		if runErr := router.Run(runCtx); runErr != nil && runCtx.Err() == nil {
+			t.Errorf("router.Run: %v", runErr)
+		}
+	}()
+	select {
+	case <-router.Running():
+	case <-time.After(2 * time.Second):
+		t.Fatal("router did not start")
+	}
+
+	if pubErr := ps.Publish("test.cancel", message.NewMessage("c-1", []byte("canceled"))); pubErr != nil {
+		t.Fatalf("publish c-1: %v", pubErr)
+	}
+	if pubErr := ps.Publish("test.cancel", message.NewMessage("c-2", []byte("deadline"))); pubErr != nil {
+		t.Fatalf("publish c-2: %v", pubErr)
+	}
+
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		select {
+		case pm := <-poisonCh:
+			seen[pm.UUID] = true
+			pm.Ack()
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for canceled poison messages; got %v", seen)
+		}
+	}
+	if canceledAttempts.Load() != 1 || deadlineAttempts.Load() != 1 {
+		t.Fatalf("attempts = (canceled:%d, deadline:%d), want (1, 1)", canceledAttempts.Load(), deadlineAttempts.Load())
 	}
 }

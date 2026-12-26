@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -46,7 +47,10 @@ func NewRouter(
 		Multiplier:      2.0,
 		Logger:          logger,
 		ShouldRetry: func(params middleware.RetryParams) bool {
-			return !command.IsRejected(params.Err) && !isPermanent(params.Err)
+			return !errors.Is(params.Err, context.Canceled) &&
+				!errors.Is(params.Err, context.DeadlineExceeded) &&
+				!command.IsRejected(params.Err) &&
+				!isPermanent(params.Err)
 		},
 	}
 

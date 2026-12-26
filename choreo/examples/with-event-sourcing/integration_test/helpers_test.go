@@ -23,7 +23,7 @@ import (
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
-	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/delivery/http"
 	orderingpersistence "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
 	orderingprojections "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/projections"
 	orderingreactors "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/reactors"
@@ -539,20 +539,27 @@ func (p *tracePublisher) Publish(topic string, messages ...*message.Message) err
 			continue
 		}
 		if spec, isContract := outboundBoundarySpec(topic); isContract {
-			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
+			var stepID string
+			ctx, stepID = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryOutboundACL,
 				Name:         spec.outboundACLName,
 				Contract:     topic,
 				Mapping:      spec.aclMapping,
 			})
-			ctx, _ = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
+			if stepID == "" {
+				return fmt.Errorf("record outbound ACL step %s: empty step id", spec.outboundACLName)
+			}
+			ctx, stepID = p.rec.BoundedContext(p.module).RecordStepCtx(ctx, &choreo.Step{
 				Kind:         choreo.KindBoundary,
 				BoundaryRole: choreo.BoundaryIntegrationEvent,
 				Name:         spec.eventName,
 				Contract:     topic,
 				Mapping:      spec.eventMapping,
 			})
+			if stepID == "" {
+				return fmt.Errorf("record integration event step %s: empty step id", spec.eventName)
+			}
 		}
 		injectTraceMetadata(ctx, msg)
 	}
@@ -677,13 +684,17 @@ func traceRouterMiddleware(rec *choreo.Recorder) message.HandlerMiddleware {
 			}
 			ctx := restoreTraceState(msg)
 			if spec.inboundTopic != "" {
-				ctx, _ = rec.BoundedContext(spec.module).RecordStepCtx(ctx, &choreo.Step{
+				var stepID string
+				ctx, stepID = rec.BoundedContext(spec.module).RecordStepCtx(ctx, &choreo.Step{
 					Kind:         choreo.KindBoundary,
 					BoundaryRole: choreo.BoundaryInboundACL,
 					Name:         spec.inboundName,
 					Contract:     spec.inboundTopic,
 					Mapping:      spec.inboundMapping,
 				})
+				if stepID == "" {
+					return nil, fmt.Errorf("record inbound ACL step %s: empty step id", spec.inboundName)
+				}
 			}
 			var produced []*message.Message
 			err := rec.BoundedContext(spec.module).RunInStep(ctx, &choreo.Step{

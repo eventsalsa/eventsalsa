@@ -11,6 +11,7 @@ import (
 	stdhttp "net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Role constants matching edge authorization policies and Event Storming actor names.
@@ -20,12 +21,20 @@ const (
 	RoleReadOnlyViewer = "ReadOnlyViewer"
 )
 
+// DefaultTokenTTL defines the default lifetime of newly issued bearer tokens.
+const DefaultTokenTTL = time.Hour
+
+// ErrInvalidToken is returned for every bearer token verification failure so callers
+// cannot distinguish malformed, tampered, missing-claim, or expired tokens.
+var ErrInvalidToken = errors.New("http auth: invalid bearer token")
+
 type principalContextKey struct{}
 
 // Principal represents an authenticated caller verified at the HTTP edge.
 type Principal struct {
-	Subject string `json:"sub"`
-	Role    string `json:"role"`
+	Subject   string `json:"sub"`
+	Role      string `json:"role"`
+	ExpiresAt int64  `json:"exp"`
 }
 
 // WithPrincipal attaches an authenticated principal onto ctx.
@@ -59,6 +68,7 @@ func ActorFromContext(ctx context.Context) string {
 
 // TokenAuthority issues and verifies HMAC-SHA256 signed bearer tokens for the HTTP edge.
 type TokenAuthority struct {
+	now    func() time.Time
 	secret []byte
 }
 
@@ -67,20 +77,32 @@ func NewTokenAuthority(secret []byte) (*TokenAuthority, error) {
 	if len(secret) < 16 {
 		return nil, errors.New("http auth: signing secret must be at least 16 bytes")
 	}
-	return &TokenAuthority{secret: slices.Clone(secret)}, nil
+	return &TokenAuthority{
+		secret: slices.Clone(secret),
+		now:    time.Now,
+	}, nil
 }
 
-// Issue signs a bearer token encoding sub and role.
+// Issue signs a bearer token encoding sub, role, and DefaultTokenTTL expiry.
 func (a *TokenAuthority) Issue(subject, role string) (string, error) {
+	return a.IssueWithTTL(subject, role, DefaultTokenTTL)
+}
+
+// IssueWithTTL signs a bearer token encoding sub, role, and an explicit ttl expiry.
+func (a *TokenAuthority) IssueWithTTL(subject, role string, ttl time.Duration) (string, error) {
 	if a == nil || len(a.secret) == 0 {
 		return "", errors.New("http auth: token authority is uninitialized")
 	}
 	if strings.TrimSpace(subject) == "" || strings.TrimSpace(role) == "" {
 		return "", errors.New("http auth: subject and role cannot be empty")
 	}
+	if ttl <= 0 {
+		return "", errors.New("http auth: token ttl must be positive")
+	}
 	claims, err := json.Marshal(Principal{
-		Subject: strings.TrimSpace(subject),
-		Role:    strings.TrimSpace(role),
+		Subject:   strings.TrimSpace(subject),
+		Role:      strings.TrimSpace(role),
+		ExpiresAt: a.currentTime().Add(ttl).Unix(),
 	})
 	if err != nil {
 		return "", err
@@ -90,37 +112,45 @@ func (a *TokenAuthority) Issue(subject, role string) (string, error) {
 	return payload + "." + sig, nil
 }
 
-// Verify checks a signed bearer token and returns its authenticated Principal.
+// Verify checks a signed bearer token's signature, required claims, and expiry,
+// collapsing every verification failure to ErrInvalidToken.
 func (a *TokenAuthority) Verify(token string) (Principal, error) {
 	if a == nil || len(a.secret) == 0 {
-		return Principal{}, errors.New("http auth: token authority is uninitialized")
+		return Principal{}, ErrInvalidToken
 	}
 	payload, sigPart, ok := strings.Cut(strings.TrimSpace(token), ".")
 	if !ok || payload == "" || sigPart == "" {
-		return Principal{}, errors.New("http auth: malformed token")
+		return Principal{}, ErrInvalidToken
 	}
 	sigBytes, err := base64.RawURLEncoding.DecodeString(sigPart)
 	if err != nil {
-		return Principal{}, errors.New("http auth: invalid token signature encoding")
+		return Principal{}, ErrInvalidToken
 	}
 	expected := signMAC(a.secret, payload)
 	if subtle.ConstantTimeCompare(sigBytes, expected) != 1 {
-		return Principal{}, errors.New("http auth: invalid token signature")
+		return Principal{}, ErrInvalidToken
 	}
 	claimsBytes, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
-		return Principal{}, errors.New("http auth: invalid token claims encoding")
+		return Principal{}, ErrInvalidToken
 	}
 	var p Principal
 	if unmErr := json.Unmarshal(claimsBytes, &p); unmErr != nil {
-		return Principal{}, errors.New("http auth: invalid token claims")
+		return Principal{}, ErrInvalidToken
 	}
 	p.Subject = strings.TrimSpace(p.Subject)
 	p.Role = strings.TrimSpace(p.Role)
-	if p.Subject == "" || p.Role == "" {
-		return Principal{}, errors.New("http auth: missing subject or role")
+	if p.Subject == "" || p.Role == "" || p.ExpiresAt <= 0 || a.currentTime().Unix() >= p.ExpiresAt {
+		return Principal{}, ErrInvalidToken
 	}
 	return p, nil
+}
+
+func (a *TokenAuthority) currentTime() time.Time {
+	if a != nil && a.now != nil {
+		return a.now()
+	}
+	return time.Now()
 }
 
 func signMAC(secret []byte, payload string) []byte {
@@ -137,16 +167,16 @@ func authenticateAndAuthorize(
 	return func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		token, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok || auth == nil {
-			stdhttp.Error(w, "missing or invalid bearer token", stdhttp.StatusUnauthorized)
+			stdhttp.Error(w, "unauthorized", stdhttp.StatusUnauthorized)
 			return
 		}
 		principal, err := auth.Verify(token)
 		if err != nil {
-			stdhttp.Error(w, "invalid bearer token", stdhttp.StatusUnauthorized)
+			stdhttp.Error(w, "unauthorized", stdhttp.StatusUnauthorized)
 			return
 		}
 		if len(allowedRoles) > 0 && !slices.Contains(allowedRoles, principal.Role) {
-			stdhttp.Error(w, "insufficient role permissions", stdhttp.StatusForbidden)
+			stdhttp.Error(w, "forbidden", stdhttp.StatusForbidden)
 			return
 		}
 		next(w, r.WithContext(WithPrincipal(r.Context(), principal)))

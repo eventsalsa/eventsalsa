@@ -5,6 +5,7 @@ context ordering {
   }
 
   projection order_summaries {
+    delivery inline
     on OrderCreated, OrderItemAdded, OrderPlaced, OrderConfirmed, OrderCanceled, FulfillmentRequested
   }
 
@@ -18,26 +19,47 @@ context ordering {
 
   event OrderCreated v1 frozen {
     aggregate Order
+    fields {
+      customer_id: string
+    }
   }
 
   event OrderItemAdded v1 frozen {
     aggregate Order
+    fields {
+      sku: string
+      unit_cents: int64
+      quantity: int64
+    }
   }
 
   event OrderPlaced v1 frozen {
     aggregate Order
+    fields {
+      customer_id: string
+      total_cents: int64
+    }
   }
 
   event OrderConfirmed v1 frozen {
     aggregate Order
+    fields {
+      paid_amount_cents: int64
+    }
   }
 
   event OrderCanceled v1 frozen {
     aggregate Order
+    fields {
+      reason: string
+    }
   }
 
   event FulfillmentRequested v1 frozen {
     aggregate Order
+    fields {
+      carrier: string
+    }
   }
 
   actor Customer {

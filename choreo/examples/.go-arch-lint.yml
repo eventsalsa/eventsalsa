@@ -1,0 +1,74 @@
+version: 3
+allow:
+  depOnAnyVendor: false
+excludeFiles:
+  - _test\.go$
+
+components:
+  root:
+    in: with-event-sourcing
+  ordering/domain:
+    in: with-event-sourcing/internal/ordering/domain/**
+  ordering/public:
+    in: with-event-sourcing/internal/ordering/public/**
+  ordering/infra:
+    in: with-event-sourcing/internal/ordering/infra/**
+  payments/domain:
+    in: with-event-sourcing/internal/payments/domain/**
+  payments/public:
+    in: with-event-sourcing/internal/payments/public/**
+  payments/infra:
+    in: with-event-sourcing/internal/payments/infra/**
+  delivery:
+    in: with-event-sourcing/internal/delivery/**
+  bootstrap:
+    in: with-event-sourcing/bootstrap/**
+  entrypoints:
+    in: with-event-sourcing/cmd/**
+
+deps:
+  ordering/domain:
+    mayDependOn:
+      - ordering/domain
+  payments/domain:
+    mayDependOn:
+      - payments/domain
+  ordering/public:
+    anyVendorDeps: true
+  payments/public:
+    anyVendorDeps: true
+  ordering/infra:
+    mayDependOn:
+      - ordering/infra
+      - ordering/domain
+      - ordering/public
+      - payments/public
+    anyVendorDeps: true
+  payments/infra:
+    mayDependOn:
+      - payments/infra
+      - payments/domain
+      - payments/public
+      - ordering/public
+    anyVendorDeps: true
+  delivery:
+    mayDependOn:
+      - ordering/public
+      - payments/public
+    anyVendorDeps: true
+  bootstrap:
+    mayDependOn:
+      - ordering/domain
+      - ordering/public
+      - ordering/infra
+      - payments/domain
+      - payments/public
+      - payments/infra
+    anyVendorDeps: true
+  entrypoints:
+    mayDependOn:
+      - bootstrap
+      - delivery
+      - ordering/public
+      - payments/public
+    anyVendorDeps: true

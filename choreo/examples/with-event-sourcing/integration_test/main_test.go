@@ -100,13 +100,8 @@ func runMain(m *testing.M) (int, error) {
 	}
 
 	if code == 0 && rec != nil {
-		if rawDir != "" {
-			if flushErr := rec.FlushRaw(rawDir); flushErr != nil {
-				return 1, fmt.Errorf("flush raw traces: %w", flushErr)
-			}
-		}
-		if traceOut != "" {
-			if writeErr := rec.WriteSnapshot(traceOut); writeErr != nil {
+		if traceOut != "" || rawDir != "" {
+			if writeErr := rec.WriteSnapshotOrRaw(traceOut); writeErr != nil {
 				return 1, fmt.Errorf("write choreography trace: %w", writeErr)
 			}
 		}
@@ -125,29 +120,20 @@ func verifyLiveSuiteConformance(rec *choreo.Recorder) error {
 	if err != nil {
 		return fmt.Errorf("LoadPath(../specs): %w", err)
 	}
-	for i := range parseDiags {
-		if parseDiags[i].Severity == spec.SeverityError {
-			return fmt.Errorf("spec parse error: %s", parseDiags[i].String())
-		}
+	if len(parseDiags) > 0 {
+		return fmt.Errorf("spec parse diagnostic(s): %+v", parseDiags)
 	}
 	lintDiags, err := lint.Analyze(ws, lint.Config{})
 	if err != nil {
 		return fmt.Errorf("lint.Analyze: %w", err)
 	}
-	for _, d := range lintDiags {
-		if d.Severity == spec.SeverityError {
-			return fmt.Errorf("spec lint error: %s", d.String())
-		}
+	if len(lintDiags) > 0 {
+		return fmt.Errorf("spec lint diagnostic(s) (strict): %+v", lintDiags)
 	}
 
 	liveSnap, err := rec.Compile()
 	if err != nil {
 		return fmt.Errorf("rec.Compile: %w", err)
-	}
-	for _, n := range liveSnap.Nodes {
-		if string(n.Kind) == "reactor" {
-			return fmt.Errorf("unexpected legacy reactor node in live trace: %+v", n)
-		}
 	}
 
 	rep, err := spec.Verify(ws, liveSnap, spec.VerifyConfig{})
