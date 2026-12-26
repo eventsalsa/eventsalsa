@@ -7,6 +7,12 @@ description: Run independent verification passes (symbolic gates, Spec Closure -
 
 Independent clean-room verification stage. Run oracle passes isolated from builder implementation sessions, treating `.choreo` specifications, living `domain.md` specs, and optional `infra.md` specs as the behavioral and operational source of truth against which domain/infra code, `*/public` contracts, migrations, and delivery surfaces are verified.
 
+## Execution Model
+
+- **Two isolated clean-room sessions per round:** **Session A (Blind Acceptance Probes, §3)** runs in a fresh read-only session restricted strictly to specs, public contracts, delivery entrypoints, and runtime/test wiring (never reading `<ctx>/domain`, `domain/*_test.go`, or `<ctx>/infra`); **Session B (Symbolic Gates, Spec Closure & Semantic Fidelity, §1, §2, §4)** runs in a fresh read-only session with full repository visibility.
+- **Read-only workspace hygiene:** Never edit repository source files during an Oracle pass. Check `go generate ./...` cleanliness on an isolated temporary copy (or confirm zero working-tree diff) and tear down any ephemeral services started during probing before returning.
+- **Fresh sessions per round:** Both Session A and Session B must return **`PASS`** to clear Gate 3. Never reuse an Oracle session across fix rounds.
+
 ## 1. Symbolic Verification Gates (Prerequisite)
 
 Confirm zero warnings or failures across deterministic project gates before behavioral auditing:
@@ -32,7 +38,7 @@ Resolve the governing **Spec Closure** for the changed slice before auditing so 
 
 Run this stage in a **separate clean-room session** that reads **only** `.choreo` specs, the governing `domain.md` closure, public contracts/endpoints, and wiring entrypoints—strictly without reading `<ctx>/domain` (including `domain/*_test.go` `spectest` files) or `<ctx>/infra` internals:
 
-- Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling against wired public entrypoints. Verify that untrusted edge failures (invalid credentials or signatures, unknown tenants or resources, malformed inputs, and infrastructure faults) return uniform, non-disclosing external responses without leaking internal error details or distinguishable auth/existence signals.
+- Exercise any live runtime or E2E verification gates declared in the `AGENTS.md` **Project Profile** from a clean cold start alongside black-box probes. Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling against wired public entrypoints. Verify that untrusted edge failures (invalid credentials or signatures, unknown tenants or resources, malformed inputs, and infrastructure faults) return uniform, non-disclosing external responses without leaking internal error details or distinguishable auth/existence signals.
 - Run probes ephemerally during verification or—when promoting lasting acceptance regressions into the repository—place them inside the shared flat integration package organized per API component/endpoint group or cohesive command/query capability (reusing the existing `TestMain` container fixture, and keeping failure or stress probes untraced unless tagged to a declared `.choreo` scenario).
 - Report any defect exposed through public delivery or broker boundaries as a **`FAIL`** finding even when existing developer tests passed.
 

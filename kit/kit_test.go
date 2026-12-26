@@ -2233,3 +2233,79 @@ func TestIteration10SkillGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
+	t.Parallel()
+
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	docs := make(map[string]string, len(skills))
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+
+	// eventsalsa-spec-workflow: isolated sessions, Gate 2 live trace + Project Profile, mandatory two-session Gate 3.
+	sw := docs["eventsalsa-spec-workflow"]
+	for _, want := range []string{
+		"fresh subagent sessions per stage and per Oracle round",
+		"eventsalsa-choreo-trace",
+		"CHOREO_TRACE_OUT",
+		"choreo verify",
+		"Project Profile",
+		"Session A",
+		"Session B",
+		"Both Session A and Session B must return **`PASS`**",
+		"never reusing an earlier round's Oracle context",
+		"Escalate to the user if blocked after repeated rounds",
+	} {
+		if !strings.Contains(sw, want) {
+			t.Errorf("eventsalsa-spec-workflow must document %q", want)
+		}
+	}
+
+	// eventsalsa-oracle: explicit two-session Execution Model, read-only hygiene, cold-start Project Profile gates.
+	oracle := docs["eventsalsa-oracle"]
+	for _, want := range []string{
+		"## Execution Model",
+		"Session A (Blind Acceptance Probes, §3)",
+		"Session B (Symbolic Gates, Spec Closure & Semantic Fidelity, §1, §2, §4)",
+		"isolated temporary copy",
+		"tear down any ephemeral services",
+		"Never reuse an Oracle session across fix rounds",
+		"clean cold start",
+	} {
+		if !strings.Contains(oracle, want) {
+			t.Errorf("eventsalsa-oracle must document %q", want)
+		}
+	}
+
+	// eventsalsa-configure: keep specs/ free of non-spec placeholders like specs/README.md.
+	configure := docs["eventsalsa-configure"]
+	for _, want := range []string{
+		"specs/README.md",
+		"eventsalsa check-specs",
+		"strict `specs/` allowlist",
+	} {
+		if !strings.Contains(configure, want) {
+			t.Errorf("eventsalsa-configure must document %q", want)
+		}
+	}
+
+	// Anti-slop / project-agnostic guard across workflow and oracle skills.
+	for _, name := range []string{"eventsalsa-spec-workflow", "eventsalsa-oracle"} {
+		lower := strings.ToLower(docs[name])
+		for _, forbidden := range []string{"venom", "docker compose", "nats", "iteration", "benchmark", "buf@"} {
+			if strings.Contains(lower, forbidden) {
+				t.Errorf("%s must stay generic without %q", name, forbidden)
+			}
+		}
+	}
+	lowerCfg := strings.ToLower(configure)
+	for _, forbidden := range []string{"venom", "nats", "iteration", "benchmark", "buf@"} {
+		if strings.Contains(lowerCfg, forbidden) {
+			t.Errorf("eventsalsa-configure must stay generic without %q", forbidden)
+		}
+	}
+}
