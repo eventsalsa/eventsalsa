@@ -64,19 +64,36 @@ wrappedAdapter, err := trace.WrapStateAdapter(
 )
 ```
 
-Read pre-minted event `TraceState` inside a test-side outbox wrapper via `trace.StateEventContext(ctx, eventName)`. When deferring spans across a custom `pgx.Tx`, use `buf := trace.NewTxBuffer(rec, "<bc>")` strictly in `integration_test/` (`buf.Commit()` on commit, `buf.Discard()` on rollback)—never pass `TxBuffer` into production packages.
+Read pre-minted event `TraceState` inside a test-side outbox wrapper via `trace.StateEventContext(ctx, eventName)`. When deferring spans across a custom `pgx.Tx`, use `buf := trace.NewTxBuffer(rec, "<bc>")` strictly in `integration_test/` (`buf.Commit()` on commit, `buf.Discard()` on rollback)—never pass `TxBuffer` into production packages, and handle internal non-outbox events explicitly (avoid a catch-all `default: return nil` that drops trace spans).
 
 ## 4. Contracts, Policies & External Boundaries (Canonical Helpers)
 
 ```go
 // Outbound cross-context integration contract (decorates real publisher seam):
-err := trace.RunOutboundContract(ctx, rec, "ordering", topic, "OrderPlaced Outbound ACL", func(c context.Context) error {
+err := trace.RunOutboundContract(ctx, rec, "ordering", contract, "OrderPlaced Outbound ACL", func(ieCtx context.Context) error {
+	// Propagate ieCtx (or copy its TraceState into outbound metadata) so downstream
+	// RunInboundContract correlates to the minted BoundaryIntegrationEvent step.
+	if st, ok := choreo.TraceStateFromContext(ieCtx); ok {
+		msg.Metadata.Set(messaging.MetaTraceID, st.TraceID)
+		msg.Metadata.Set(messaging.MetaEventID, st.CurrentStepID)
+	}
+	msg.SetContext(ieCtx)
 	return innerPub.Publish(topic, msg)
 })
 
 // Inbound cross-context integration contract + policy (decorates real subscriber seam):
-err := trace.RunInboundContract(ctx, rec, "payments", topic, "OrderPlaced Inbound ACL", msg.Metadata, func(c context.Context) error {
-	return trace.RunPolicy(c, rec, "payments", "CollectionPolicy", msg.Metadata, func(polCtx context.Context) error {
+err := trace.RunInboundContract(ctx, rec, "payments", contract, "OrderPlaced Inbound ACL", msg.Metadata, func(inCtx context.Context) error {
+	// Pass the inbound ACL step's TraceState (NOT the original msg.Metadata) to RunPolicy
+	// so CollectionPolicy nests beneath BoundaryInboundACL instead of becoming its sibling.
+	inSt, ok := choreo.TraceStateFromContext(inCtx)
+	if !ok {
+		return errors.New("missing inbound ACL trace state")
+	}
+	policyMeta := map[string]string{
+		messaging.MetaTraceID: inSt.TraceID,
+		messaging.MetaEventID: inSt.CurrentStepID,
+	}
+	return trace.RunPolicy(inCtx, rec, "payments", "CollectionPolicy", policyMeta, func(polCtx context.Context) error {
 		msg.SetContext(polCtx)
 		return innerHandler(msg)
 	})
@@ -90,7 +107,8 @@ err := trace.RunExternalCall(ctx, rec, "invoicing", "PaymentGateway", func(extCt
 	return realGateway.RequestPayment(extCtx, req)
 }, trace.WithOutboundACL("PaymentGateway Outbound ACL"))
 
-// Inbound external signal (real ingress/webhook handler):
+// Inbound external signal (real ingress/webhook handler; keep unauthenticated or malformed
+// edge failures outside RunInboundExternal, or stop at the boundary with no child command):
 err := trace.RunInboundExternal(ctx, rec, "invoicing", "PaymentGateway", func(aclCtx context.Context) error {
 	innerHandler.ServeHTTP(w, r.WithContext(aclCtx))
 	return nil

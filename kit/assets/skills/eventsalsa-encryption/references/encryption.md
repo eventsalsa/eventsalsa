@@ -45,8 +45,12 @@ func (c *SessionCache) Close() {
 // FieldCodec.Encode for @encrypt(erasable): fail closed on ErrKeyNotFound.
 func encodeErasable(ctx context.Context, d Deps, scope, subjectID, plaintext string, aad []byte) ([]byte, error) {
 	key, err := d.KeyStore.GetActiveKey(ctx, d.DBTX, scope, subjectID)
+	if errors.Is(err, encryption.ErrKeyNotFound) {
+		// GetActiveKey returns ErrKeyNotFound (never ErrKeyDestroyed) for tombstoned scopes.
+		// Never fall back to CreateKey here; call IsDestroyed to classify erased subjects.
+		return nil, err
+	}
 	if err != nil {
-		// Never fall back to CreateKey here; check IsDestroyed to classify 409/410.
 		return nil, err
 	}
 	sess, err := d.Sessions.Open(ctx, key)
@@ -61,6 +65,7 @@ func encodeErasable(ctx context.Context, d Deps, scope, subjectID, plaintext str
 }
 
 // FieldCodec.Decode for @encrypt(erasable): redact on ErrKeyNotFound so replays stay healthy.
+// For @encrypt(rotatable), decode version-pinned via GetKey and fail fast on ErrKeyNotFound.
 func decodeErasable(ctx context.Context, d Deps, scope, subjectID string, raw []byte, aad []byte) (string, error) {
 	var ct string
 	if err := json.Unmarshal(raw, &ct); err != nil {
@@ -81,7 +86,7 @@ func decodeErasable(ctx context.Context, d Deps, scope, subjectID string, raw []
 }
 ```
 
-Call `defer sessions.Close()` at the top of every batch `EventCodec` or list-query execution.
+Wire these helpers into `eventmap-gen`'s generated `CustomCodecs[D]` passed to `NewCodec[D](custom)` (or `NewCodec[D](custom, upcasters)` when `-upcast` is passed), and decode with `(*Codec[D]).Decode` / `DecodeAs[T, D]`; legacy `ToESEvents`, `FromESEvent`, `FromESEvents`, and `FromESEventAs` fail closed on customized events. Call `defer sessions.Close()` at the top of every batch `EventCodec` or list-query execution.
 
 ## 2. Compress-Before-Encrypt Snapshot Transformers
 
@@ -93,22 +98,25 @@ if err != nil {
 
 encTF := snapshot.FuncTransformer(
 	func(ctx context.Context, tx pgx.Tx, meta snapshot.PayloadMeta, plaintext []byte) ([]byte, error) {
-		key, err := keyStore.GetActiveKey(ctx, tx, "patient_pii", meta.StreamID)
+		// Single-subject erasable scope; rotatable scopes store KeyVersion in metadata and use GetKey.
+		key, err := keyStore.GetActiveKey(ctx, tx, "customer_pii", meta.StreamID)
 		if err != nil {
 			return nil, err
 		}
-		aad, err := messaging.BuildAAD(meta.StreamID, meta.StreamType, "reception")
+		aad, err := messaging.BuildAAD(meta.StreamID, meta.StreamType, "ordering")
 		if err != nil {
 			return nil, err
 		}
 		return env.Encrypt(ctx, key, plaintext, aad)
 	},
 	func(ctx context.Context, tx pgx.Tx, meta snapshot.PayloadMeta, ciphertext []byte) ([]byte, error) {
-		key, err := keyStore.GetActiveKey(ctx, tx, "patient_pii", meta.StreamID)
+		// ErrKeyNotFound falls back to full replay when FailOnCorruptSnapshot is false
+		// (or aborts when FailOnCorruptSnapshot is true / matched by IsFatalError).
+		key, err := keyStore.GetActiveKey(ctx, tx, "customer_pii", meta.StreamID)
 		if err != nil {
 			return nil, err
 		}
-		aad, err := messaging.BuildAAD(meta.StreamID, meta.StreamType, "reception")
+		aad, err := messaging.BuildAAD(meta.StreamID, meta.StreamType, "ordering")
 		if err != nil {
 			return nil, err
 		}
@@ -129,14 +137,14 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 	if err := appendErasureEventTx(txCtx, tx, subjectID); err != nil {
 		return err
 	}
-	if err := keyStore.DestroyKeys(txCtx, tx, "patient_pii", subjectID); err != nil {
+	if err := keyStore.DestroyKeys(txCtx, tx, "customer_pii", subjectID); err != nil {
 		return err
 	}
-	if err := snapStore.Delete(txCtx, tx, "patient", subjectID); err != nil {
+	if err := snapStore.Delete(txCtx, tx, "customer", subjectID); err != nil {
 		return err
 	}
 	_, err := tx.Exec(txCtx, `
-		UPDATE reception.patient_profiles SET email_bidx = NULL WHERE patient_id = $1
+		UPDATE ordering.customer_profiles SET email_bidx = NULL WHERE customer_id = $1
 	`, subjectID)
 	return err
 })
@@ -171,4 +179,4 @@ message SealedPayload {
 }
 ```
 
-Omit `nonce` and `aad`: recompute `aad` independently from logical identity (`messaging.BuildAAD(eventID, contractType, producerBC)`) on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`.
+Omit `nonce` and `aad`: recompute `aad` independently from logical identity (`messaging.BuildAAD(eventID, contractType, producerBC)`) on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`. Cross-check canonical routing metadata (`eventsalsa_type`, `eventsalsa_bc`, `eventsalsa_event_id`) against the decoded contract before trusting it for AAD or dispatch, and reject missing/invalid `eventsalsa_encryption` headers or mismatches fail-closed.

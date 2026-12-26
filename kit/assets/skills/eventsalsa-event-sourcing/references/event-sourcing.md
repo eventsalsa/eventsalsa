@@ -15,7 +15,7 @@ tool (
 package persistence
 
 // Omit -module so eventmap-gen derives the import path from go.mod.
-// Pass one comma-separated -custom flag (repeated flags overwrite earlier values).
+// Pass one comma-separated -custom flag (and -upcast for evolved versions); repeated flags overwrite earlier values.
 //go:generate go tool eventmap-gen -input ../../domain/events -output . -package persistence
 ```
 
@@ -25,13 +25,23 @@ Invoke `migrate-gen` manually with its module-qualified path (`go tool eventsals
 
 ```go
 rawStore := storepostgres.NewStore(storepostgres.NewStoreConfig(
-	// Align table names with store/migrations config (e.g., "<bc>.events", "<bc>.stream_heads").
+	storepostgres.WithEventsTable("<bc>.events"),
+	storepostgres.WithStreamHeadsTable("<bc>.stream_heads"),
 ))
 snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 	snapshotpostgres.WithSnapshotsTable("<bc>.snapshots"),
 ))
+if err != nil {
+	return err
+}
 every5, err := snapshot.EveryNEvents(5)
+if err != nil {
+	return err
+}
 codec, err := cqrspostgres.NewEventMapCodec(MarshalEvent, decodeAndUpcast)
+if err != nil {
+	return err
+}
 
 adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConfig[domain.Order, any]{
 	Decider: persistence.Decider[domain.Order, any]{
@@ -63,7 +73,7 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 	if loadErr != nil {
 		return loadErr
 	}
-	state := fold(history)
+	state := fold(decider.Initial(streamID), history)
 	emitted, decideErr := decide(state, cmd)
 	if decideErr != nil || len(emitted) == 0 {
 		return decideErr
@@ -79,14 +89,16 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 
 ```go
 registry := consumer.NewRegistry()
-err := registry.Add(
+if err := registry.Add(
 	relay,
 	consumer.OnStreamTypes("order"),
 	consumer.OnEventTypes("OrderPlaced", "OrderConfirmed"),
 	consumer.WithStartFromHead(), // projections use WithStartFromBeginning()
 	consumer.WithMaxRetries(3),
 	consumer.WithPoisonHandler(poisonHandler),
-)
+); err != nil {
+	return err
+}
 
 daemon, err := consumer.New(
 	pool,
@@ -99,6 +111,9 @@ daemon, err := consumer.New(
 	consumer.WithCheckpointsTable("<bc>.consumer_checkpoints"),
 	consumer.WithLeaderLeasesTable("<bc>.consumer_leader_leases"),
 )
+if err != nil {
+	return err
+}
 ```
 
-For `projection` handlers, register with `consumer.WithStartFromBeginning()`. Pair `pgx.QueryExecModeExec` (or `SimpleProtocol`, `DescribeExec`, `CacheDescribe`) with PgBouncer transaction pooling—never `CacheStatement`.
+For direct in-process `Reactor` policies, restore event causation via `cqrspostgres.ContextWithEventCausation(ctx, pe)` before dispatching follow-up commands. For `projection` handlers, register with `consumer.WithStartFromBeginning()`. Pair `pgx.QueryExecModeExec` (or `SimpleProtocol`, `DescribeExec`, `CacheDescribe`) with PgBouncer transaction pooling—never `CacheStatement`.

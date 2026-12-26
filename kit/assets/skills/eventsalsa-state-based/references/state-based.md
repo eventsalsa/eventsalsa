@@ -25,6 +25,8 @@ func (r *InvoiceRepo) Save(ctx context.Context, id string, expectedVersion int64
 			ON CONFLICT (id) DO NOTHING
 		`, id, inv.Status, inv.TotalCents)
 		if err != nil {
+			// Map secondary business-uniqueness violations (e.g., *pgconn.PgError code 23505)
+			// to domain refusals rather than ErrConcurrencyConflict so retries do not mask them.
 			return err
 		}
 		if tag.RowsAffected() == 0 {

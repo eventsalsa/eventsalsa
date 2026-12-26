@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS outbox_offsets (
 );
 ```
 
-- **Daily range partitioning (opt-in via `specs/**/infra.md` only):** Include `"created_at"` in `PRIMARY KEY ("transaction_id", "offset", "created_at")`. Drop expired partitions only after checking that no consumer group in `outbox_offsets` lags inside them (age-based retention alone does not check cursor lag).
+- **Daily range partitioning (opt-in via `specs/**/infra.md` only):** Include `"created_at"` in `PRIMARY KEY ("transaction_id", "offset", "created_at")`. Drop expired partitions only after checking that no consumer group in `outbox_offsets` lags inside them (age-based retention alone does not check cursor lag). Note that `watermill-sql/v4`'s `SelectQuery` filters by `(transaction_id, offset)` rather than `created_at`, so daily partitioning enables cheap `DROP TABLE` retention rather than read-time pruning.
+- **Integration fixture reset:** When truncating Watermill PostgreSQL tables between tests against a running subscriber or forwarder, truncate `outbox_offsets` **before** `outbox_messages` and re-seed the `'0'` offset row to avoid lock-order deadlocks.
 - **`pgx.QueryExecModeExec` metadata adapter:** When pairing `watermill-sql/v4` `metadata JSON` columns with `pgx.QueryExecModeExec`, wrap `DefaultPostgreSQLSchema.InsertQuery` to convert marshaled `[]byte` metadata args to `string` so `pgx` encodes text instead of `bytea`.
 
 ```go
@@ -100,11 +101,16 @@ poisonMW, err := middleware.PoisonQueueWithFilter(poisonSink, poisonTopic, func(
 		!errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded)
 })
+if err != nil {
+	return err
+}
 
 retryMW := middleware.Retry{
-	MaxRetries:      3,
-	InitialInterval: 100 * time.Millisecond,
-	MaxInterval:     1 * time.Second,
+	MaxRetries:          3,
+	InitialInterval:     100 * time.Millisecond,
+	MaxInterval:         1 * time.Second,
+	Multiplier:          2,   // watermill v1.5.3 overwrites backoff defaults with 0 if omitted
+	RandomizationFactor: 0.5, // enables jitter instead of flat InitialInterval retries
 	ShouldRetry: func(p middleware.RetryParams) bool {
 		return p.Err != nil &&
 			!errors.Is(p.Err, context.Canceled) &&
@@ -142,7 +148,7 @@ func NewDecryptMiddleware(envEngine *envelope.Envelope, keyStore *encpostgres.St
 					return nil, checkErr
 				}
 				if destroyed {
-					return nil, nil // Ack & skip crypto-shredded subject cleanly.
+					return nil, nil // Ack & skip tombstoned entity scope (expired bucket keys deleted via DeleteKeys return false -> DLQ).
 				}
 				return nil, failure.Permanent(err)
 			}
@@ -153,9 +159,14 @@ func NewDecryptMiddleware(envEngine *envelope.Envelope, keyStore *encpostgres.St
 			if err != nil {
 				return nil, failure.Permanent(err)
 			}
-			plaintext, err := envEngine.Decrypt(ctx, key, orig.Payload, aad)
+			sess, err := envEngine.OpenSession(ctx, key)
 			if err != nil {
-				return nil, failure.Permanent(err)
+				return nil, err // keep transient KMS/network unwrap errors retryable
+			}
+			defer sess.Close()
+			plaintext, err := sess.Decrypt(orig.Payload, aad)
+			if err != nil {
+				return nil, failure.Permanent(err) // AEAD/ciphertext/AAD mismatch
 			}
 			// Clone so outer poison middleware retains ciphertext, never plaintext.
 			decrypted := orig.Copy()

@@ -24,7 +24,7 @@ Single owner of the Go code-structure interpretation for `context` autonomy, sta
 
 ## 2. Canonical `<ctx>/infra/` Subpackages
 
-Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way internal hygiene—**`persistence/` never imports `cqrs/`, `reactors/`, `subscribers/`, or `messaging/`**:
+Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way internal hygiene—**`persistence/` never imports `cqrs/`, `projections/`, `reactors/`, `subscribers/`, or `messaging/`**:
 
 - `persistence/`: stores, snapshot adapters, `eventmap-gen` codecs, `StateRepository`, DB schema, and crypto helpers (extract `crypto/` only if shared with `gateways/` or `messaging/`).
 - `cqrs/`: command/query handlers, error classifier, and `*/public` ↔ `domain` contract adapters.
