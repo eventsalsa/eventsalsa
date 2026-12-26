@@ -60,6 +60,19 @@ func (r *stubStateRepo) Save(ctx context.Context, id string, expectedVersion int
 	return r.saveFn(ctx, id, expectedVersion, state)
 }
 
+type stubEventRepo struct {
+	loadFn   func(ctx context.Context, id string) ([]observerTestEvent, int64, error)
+	appendFn func(ctx context.Context, id string, expectedVersion int64, events []observerTestEvent) error
+}
+
+func (r *stubEventRepo) Load(ctx context.Context, id string) ([]observerTestEvent, int64, error) {
+	return r.loadFn(ctx, id)
+}
+
+func (r *stubEventRepo) Append(ctx context.Context, id string, expectedVersion int64, events []observerTestEvent) error {
+	return r.appendFn(ctx, id, expectedVersion, events)
+}
+
 func TestObserveAdapterValidation(t *testing.T) {
 	validAdapter := FromStateRepository(&stubStateRepo{
 		loadFn: func(context.Context, string) (observerTestState, int64, error) {
@@ -98,7 +111,16 @@ func TestObserveAdapterValidation(t *testing.T) {
 	})
 
 	t.Run("nil context on direct exec", func(t *testing.T) {
-		observed, err := ObserveAdapter(validAdapter, validObs)
+		var beforeCalled, afterExecCalled bool
+		observed, err := ObserveAdapter(validAdapter, AdapterObserver[observerTestState, observerTestEvent]{
+			BeforeExec: func(ctx context.Context, _ string) context.Context {
+				beforeCalled = true
+				return ctx
+			},
+			AfterExec: func(context.Context, string, error) {
+				afterExecCalled = true
+			},
+		})
 		if err != nil {
 			t.Fatalf("ObserveAdapter failed: %v", err)
 		}
@@ -109,6 +131,9 @@ func TestObserveAdapterValidation(t *testing.T) {
 		})
 		if !errors.Is(err, ErrNilContext) {
 			t.Fatalf("got err %v, want %v", err, ErrNilContext)
+		}
+		if beforeCalled || afterExecCalled {
+			t.Fatalf("unexpected callbacks: before=%v afterExec=%v", beforeCalled, afterExecCalled)
 		}
 	})
 }
@@ -259,6 +284,7 @@ func TestObserveAdapterReadOnlySliceIsolation(t *testing.T) {
 		AfterDecide: func(_ context.Context, _ string, events []observerTestEvent) error {
 			events[0].Tag = "tampered"
 			events[0].Delta = 999
+			_ = append(events, observerTestEvent{Tag: "extra", Delta: 100})
 			return nil
 		},
 	})
@@ -266,19 +292,21 @@ func TestObserveAdapterReadOnlySliceIsolation(t *testing.T) {
 		t.Fatalf("ObserveAdapter failed: %v", err)
 	}
 
-	handler := MustNewCommandHandler(observed, func(c observerTestCmd) string { return c.ID }, func(_ observerTestState, c observerTestCmd) ([]observerTestEvent, error) {
-		return c.Events, nil
+	backing := make([]observerTestEvent, 1, 2)
+	backing[0] = observerTestEvent{Tag: "original", Delta: 1}
+	handler := MustNewCommandHandler(observed, func(c observerTestCmd) string { return c.ID }, func(_ observerTestState, _ observerTestCmd) ([]observerTestEvent, error) {
+		return backing, nil
 	})
 
-	if err := handler.Handle(context.Background(), observerTestCmd{
-		ID:     "agg-1",
-		Events: []observerTestEvent{{Tag: "original", Delta: 1}},
-	}); err != nil {
+	if err := handler.Handle(context.Background(), observerTestCmd{ID: "agg-1"}); err != nil {
 		t.Fatalf("Handle failed: %v", err)
 	}
 
 	if !slices.Equal(persistedTags, []string{"original"}) {
 		t.Fatalf("persisted tags = %v, want [original]", persistedTags)
+	}
+	if backing[0].Tag != "original" || backing[0].Delta != 1 || backing[:2][1].Tag != "" {
+		t.Fatalf("backing slice was mutated: %+v", backing[:2])
 	}
 }
 
@@ -373,6 +401,132 @@ func TestObserveAdapterDecideErrorSkipsAfterDecideAndPersist(t *testing.T) {
 }
 
 func TestObserveAdapterPersistenceErrorsFlowToAfterExec(t *testing.T) {
+	t.Run("FromStateRepository load error skips decide and AfterDecide", func(t *testing.T) {
+		loadErr := errors.New("db unavailable")
+		for _, tc := range []struct {
+			name    string
+			retErr  error
+			retVer  int64
+			wantErr error
+		}{
+			{name: "load error", retErr: loadErr, wantErr: loadErr},
+			{name: "negative version", retVer: -1, wantErr: ErrInvalidVersion},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var decideCalled, afterDecideCalled bool
+				var afterExecErr error
+				repo := &stubStateRepo{
+					loadFn: func(context.Context, string) (observerTestState, int64, error) {
+						return observerTestState{}, tc.retVer, tc.retErr
+					},
+					saveFn: func(context.Context, string, int64, observerTestState) error {
+						t.Fatal("Save must not run on load error")
+						return nil
+					},
+				}
+
+				observed, err := ObserveAdapter(FromStateRepository(repo, newObserverTestDecider()), AdapterObserver[observerTestState, observerTestEvent]{
+					AfterDecide: func(context.Context, string, []observerTestEvent) error {
+						afterDecideCalled = true
+						return nil
+					},
+					AfterExec: func(_ context.Context, _ string, err error) {
+						afterExecErr = err
+					},
+				})
+				if err != nil {
+					t.Fatalf("ObserveAdapter failed: %v", err)
+				}
+
+				handler := MustNewCommandHandler(observed, func(c observerTestCmd) string { return c.ID }, func(_ observerTestState, c observerTestCmd) ([]observerTestEvent, error) {
+					decideCalled = true
+					return c.Events, nil
+				})
+
+				err = handler.Handle(context.Background(), observerTestCmd{
+					ID:     "agg-1",
+					Events: []observerTestEvent{{Tag: "e1", Delta: 1}},
+				})
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Handle err = %v, want %v", err, tc.wantErr)
+				}
+				if decideCalled || afterDecideCalled {
+					t.Fatalf("unexpected callbacks: decide=%v afterDecide=%v", decideCalled, afterDecideCalled)
+				}
+				if !errors.Is(afterExecErr, tc.wantErr) {
+					t.Fatalf("AfterExec err = %v, want %v", afterExecErr, tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("FromEventRepository happy path and OCC conflict", func(t *testing.T) {
+		var appended []observerTestEvent
+		var afterDecideTags []string
+		var afterExecCalls []error
+		var failConflict bool
+
+		repo := &stubEventRepo{
+			loadFn: func(context.Context, string) ([]observerTestEvent, int64, error) {
+				return []observerTestEvent{{Tag: "seed", Delta: 1}}, 1, nil
+			},
+			appendFn: func(_ context.Context, _ string, expectedVersion int64, events []observerTestEvent) error {
+				if expectedVersion != 1 {
+					return fmt.Errorf("unexpected version %d", expectedVersion)
+				}
+				if failConflict {
+					return ErrConcurrencyConflict
+				}
+				appended = slices.Clone(events)
+				return nil
+			},
+		}
+
+		observed, err := ObserveAdapter(FromEventRepository(repo, newObserverTestDecider()), AdapterObserver[observerTestState, observerTestEvent]{
+			AfterDecide: func(_ context.Context, _ string, events []observerTestEvent) error {
+				for _, ev := range events {
+					afterDecideTags = append(afterDecideTags, ev.Tag)
+				}
+				return nil
+			},
+			AfterExec: func(_ context.Context, _ string, err error) {
+				afterExecCalls = append(afterExecCalls, err)
+			},
+		})
+		if err != nil {
+			t.Fatalf("ObserveAdapter failed: %v", err)
+		}
+
+		handler := MustNewCommandHandler(observed, func(c observerTestCmd) string { return c.ID }, func(s observerTestState, c observerTestCmd) ([]observerTestEvent, error) {
+			if s.Count != 1 {
+				return nil, fmt.Errorf("unexpected folded count %d", s.Count)
+			}
+			return c.Events, nil
+		})
+
+		if err := handler.Handle(context.Background(), observerTestCmd{
+			ID:     "agg-1",
+			Events: []observerTestEvent{{Tag: "added", Delta: 2}},
+		}); err != nil {
+			t.Fatalf("Handle failed: %v", err)
+		}
+		if len(appended) != 1 || appended[0].Tag != "added" || !slices.Equal(afterDecideTags, []string{"added"}) {
+			t.Fatalf("appended=%+v afterDecideTags=%v", appended, afterDecideTags)
+		}
+
+		failConflict = true
+		err = handler.Handle(context.Background(), observerTestCmd{
+			ID:     "agg-1",
+			Events: []observerTestEvent{{Tag: "conflict", Delta: 3}},
+		})
+		if !errors.Is(err, ErrConcurrencyConflict) {
+			t.Fatalf("Handle err = %v, want %v", err, ErrConcurrencyConflict)
+		}
+		if len(afterExecCalls) != 2 || afterExecCalls[0] != nil || !errors.Is(afterExecCalls[1], ErrConcurrencyConflict) {
+			t.Fatalf("afterExecCalls = %v, want [nil ErrConcurrencyConflict]", afterExecCalls)
+		}
+	})
+
 	t.Run("FromStateRepository OCC conflict", func(t *testing.T) {
 		var afterExecErr error
 		repo := &stubStateRepo{
@@ -499,6 +653,8 @@ func TestObserveAdapterZeroEventNoOp(t *testing.T) {
 
 func TestObserveAdapterInternalRetryClearsToNoOp(t *testing.T) {
 	var seen [][]string
+	var afterExecCalls int
+	var afterExecErr error
 	base := NewAdapter(func(_ context.Context, id string, decide func(observerTestState) ([]observerTestEvent, error)) error {
 		if _, err := decide(observerTestState{ID: id, Count: 0}); err != nil {
 			return err
@@ -518,6 +674,10 @@ func TestObserveAdapterInternalRetryClearsToNoOp(t *testing.T) {
 			seen = append(seen, tags)
 			return nil
 		},
+		AfterExec: func(_ context.Context, _ string, err error) {
+			afterExecCalls++
+			afterExecErr = err
+		},
 	})
 	if err != nil {
 		t.Fatalf("ObserveAdapter failed: %v", err)
@@ -536,6 +696,9 @@ func TestObserveAdapterInternalRetryClearsToNoOp(t *testing.T) {
 
 	if len(seen) != 2 || !slices.Equal(seen[0], []string{"attempt-1"}) || len(seen[1]) != 0 {
 		t.Fatalf("observed retry events = %v, want [[attempt-1] []]", seen)
+	}
+	if afterExecCalls != 1 || afterExecErr != nil {
+		t.Fatalf("AfterExec calls=%d err=%v, want 1 and nil", afterExecCalls, afterExecErr)
 	}
 }
 

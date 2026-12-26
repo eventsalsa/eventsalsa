@@ -18,22 +18,28 @@ type AdapterObserver[S any, E any] struct {
 	// ErrNilContext.
 	BeforeExec func(ctx context.Context, id string) context.Context
 
-	// AfterDecide runs after each successful decide invocation with a cloned slice of
-	// the emitted events (including empty slices for zero-event no-op decisions, allowing
-	// observers to reset state across internal retries). Returning a non-nil error aborts
-	// persistence and is forwarded to AfterExec and the caller.
+	// AfterDecide runs after each successful decide invocation with a shallow-cloned slice
+	// of the emitted events (including empty slices for zero-event no-op decisions,
+	// allowing observers to reset state across internal retries). Element reassignment or
+	// append cannot affect persisted events, though reference fields inside E remain
+	// shared. Returning a non-nil error aborts persistence and is forwarded to AfterExec
+	// and the caller.
 	AfterDecide func(ctx context.Context, id string, events []E) error
 
 	// AfterExec runs when the underlying adapter finishes. On normal completion it receives
-	// the execution error (or nil); on panic it receives a wrapped error before the
-	// original value is re-panicked; on abnormal goroutine termination (such as
-	// runtime.Goexit) it receives an error describing the abnormal exit.
+	// the execution error (or nil); on panic it receives a formatted error describing the
+	// panic before the original value is re-panicked; on abnormal goroutine termination
+	// (such as runtime.Goexit) it receives an error describing the abnormal exit.
 	AfterExec func(ctx context.Context, id string, err error)
 }
 
 // ObserveAdapter wraps adapter with read-only lifecycle callbacks while keeping the
 // returned Adapter[S, E] opaque so command execution stays routed through
 // NewCommandHandler and command.Bus.
+//
+// When observers are stacked (outer wrapping inner), callbacks execute in order:
+// outer.BeforeExec, inner.BeforeExec, outer.AfterDecide, inner.AfterDecide,
+// inner.AfterExec, outer.AfterExec.
 //
 // ObserveAdapter returns adapter.err if adapter was constructed with an error,
 // ErrNilAdapter if adapter is the zero value, or ErrNilObserver if all callbacks on obs

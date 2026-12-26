@@ -49,7 +49,7 @@ confirmHandler, err := persistence.NewCommandHandler(
 ```go
 observed, err := persistence.ObserveAdapter(orders, persistence.AdapterObserver[domain.Order, any]{
 	AfterDecide: func(ctx context.Context, id string, events []any) error {
-		// Receives a cloned event slice (including empty slices for no-ops).
+		// Receives a shallow-cloned event slice (including empty slices for no-ops).
 		return nil
 	},
 	AfterExec: func(ctx context.Context, id string, err error) {
