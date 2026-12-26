@@ -25,6 +25,20 @@ components:
     in: with-event-sourcing/bootstrap/**
   entrypoints:
     in: with-event-sourcing/cmd/**
+  invoicing/root:
+    in: without-event-sourcing
+  invoicing/domain:
+    in: without-event-sourcing/internal/invoicing/domain/**
+  invoicing/public:
+    in: without-event-sourcing/internal/invoicing/public/**
+  invoicing/infra:
+    in: without-event-sourcing/internal/invoicing/infra/**
+  invoicing/delivery:
+    in: without-event-sourcing/internal/delivery/**
+  invoicing/bootstrap:
+    in: without-event-sourcing/bootstrap/**
+  invoicing/entrypoints:
+    in: without-event-sourcing/cmd/**
 
 deps:
   ordering/domain:
@@ -71,4 +85,29 @@ deps:
       - delivery
       - ordering/public
       - payments/public
+    anyVendorDeps: true
+  invoicing/domain:
+    mayDependOn:
+      - invoicing/domain
+  invoicing/infra:
+    mayDependOn:
+      - invoicing/infra
+      - invoicing/domain
+      - invoicing/public
+    anyVendorDeps: true
+  invoicing/delivery:
+    mayDependOn:
+      - invoicing/public
+    anyVendorDeps: true
+  invoicing/bootstrap:
+    mayDependOn:
+      - invoicing/domain
+      - invoicing/public
+      - invoicing/infra
+    anyVendorDeps: true
+  invoicing/entrypoints:
+    mayDependOn:
+      - invoicing/bootstrap
+      - invoicing/delivery
+      - invoicing/public
     anyVendorDeps: true

@@ -9,6 +9,7 @@ replace (
 	eventsalsa.dev/cqrs => ../../cqrs
 	eventsalsa.dev/cqrs/persistence => ../../cqrs/persistence
 	eventsalsa.dev/cqrs/persistence/postgres => ../../cqrs/persistence/postgres
+	eventsalsa.dev/encryption => ../../encryption
 	eventsalsa.dev/snapshot => ../../snapshot
 	eventsalsa.dev/spectest => ../../spectest
 	eventsalsa.dev/store => ../../store
@@ -21,6 +22,7 @@ require (
 	eventsalsa.dev/cqrs v0.0.7
 	eventsalsa.dev/cqrs/persistence v0.0.5
 	eventsalsa.dev/cqrs/persistence/postgres v0.0.5
+	eventsalsa.dev/encryption v0.7.0
 	eventsalsa.dev/snapshot v0.0.9
 	eventsalsa.dev/spectest v0.0.3
 	eventsalsa.dev/store v0.9.0
