@@ -48,7 +48,7 @@ Pair the generated tables with the matching `consumer.With*Table(...)` options (
 
 ## Running Examples
 
-Each example is a standalone `main` package in the `eventsalsa.dev/consumer/examples` submodule. Point `DATABASE_URL` at a running PostgreSQL 16+ database (defaults to `postgres://postgres:postgres@localhost:5432/eventsalsa_example?sslmode=disable`):
+Each example is a runnable `main` package. Point `DATABASE_URL` at a running PostgreSQL 16+ database (defaults to `postgres://postgres:postgres@localhost:5432/eventsalsa_example?sslmode=disable`):
 
 ```bash
 cd consumer/examples
