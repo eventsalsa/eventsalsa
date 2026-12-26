@@ -56,7 +56,9 @@ CREATE TABLE IF NOT EXISTS snapshots (
     payload BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-    PRIMARY KEY (stream_type, stream_id, schema_version)
+    PRIMARY KEY (stream_type, stream_id, schema_version),
+    CHECK (stream_version > 0),
+    CHECK (schema_version > 0)
 );
 ```
 
@@ -377,5 +379,5 @@ If you physically truncate or archive older events from `events`, prune snapshot
 
 ## Using snapshots with `eventsalsa.dev/cqrs` and examples
 
-- **Full runnable example:** Explore [`snapshot/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/snapshot/examples/basic) for an end-to-end walkthrough of empty loads, incremental appends, saving snapshots, delta hits, and schema version fallback.
+- **Full runnable example:** Explore [`snapshot/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/snapshot/examples/basic) (overview in [`snapshot/examples/README.md`](https://github.com/eventsalsa/eventsalsa/blob/main/snapshot/examples/README.md)) for an end-to-end walkthrough of embedded migrations, `Policy` evaluation, `Gzip`/`GzipWithMaxBytes` + `FuncTransformer` (`PayloadMeta`), in-memory `Upcasters`, `Version` parity guard, `SkipStreamVerification`, `FailOnCorruptSnapshot`/`OnSnapshotRejected`/`IsFatalError`, and `Store.Delete`.
 - **High-level CQRS integration:** [`eventsalsa.dev/cqrs/persistence/postgres`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/persistence/postgres) provides `NewSnapshotAdapter` with `ApplyBatch`, `SkipStreamVerification: true`, and savepoint isolation around snapshot writes, demonstrated in [`cqrs/examples/with-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-4).
