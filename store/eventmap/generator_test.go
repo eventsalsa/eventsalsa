@@ -633,11 +633,11 @@ func TestParseCustomFieldSpecs(t *testing.T) {
 func TestGenerator_ZeroCustomFieldsByteIdentical(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfg := Config{
-		InputDir:    "../examples/eventmap-codegen/domain/user/events",
+		InputDir:    "testdata/baseline/events",
 		OutputDir:   tmpDir,
 		OutputFile:  "event_mapping.gen.go",
 		PackageName: "persistence",
-		ModulePath:  "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events",
+		ModulePath:  "eventsalsa.dev/store/eventmap/testdata/baseline/events",
 	}
 	gen := NewGenerator(&cfg)
 	if err := gen.Discover(); err != nil {
@@ -648,7 +648,7 @@ func TestGenerator_ZeroCustomFieldsByteIdentical(t *testing.T) {
 	}
 
 	for _, name := range []string{"event_mapping.gen.go", "event_mapping.gen_test.go"} {
-		wantBytes, err := os.ReadFile(filepath.Join("..", "examples", "eventmap-codegen", "infrastructure", "persistence", name))
+		wantBytes, err := os.ReadFile(filepath.Join("testdata", "baseline", "expected", name))
 		if err != nil {
 			t.Fatalf("read baseline %s: %v", name, err)
 		}

@@ -13,8 +13,8 @@ import (
 
 	"eventsalsa.dev/store"
 
-	v1 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v1"
-	v2 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v2"
+	v1 "eventsalsa.dev/store/eventmap/testdata/baseline/events/v1"
+	v2 "eventsalsa.dev/store/eventmap/testdata/baseline/events/v2"
 )
 
 // Option is a functional option for configuring event metadata.

@@ -3,69 +3,68 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"io"
 
 	"github.com/jackc/pgx/v5"
 
 	"eventsalsa.dev/store"
 	v1 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v1"
 	v2 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v2"
-	"eventsalsa.dev/store/examples/eventmap-codegen/infrastructure/persistence"
+	"eventsalsa.dev/store/examples/eventmap-codegen/infra/persistence"
 )
 
-// UserProjection is an example projection that demonstrates using FromESEvent
-// to convert persisted events to domain events in projection handlers.
+// UserProjection demonstrates decoding persisted events with a configured
+// persistence.Decoder so UserRegistered v1 events are upcasted to v2 before handling.
 type UserProjection struct {
+	decoder         *persistence.Decoder
+	out             io.Writer
 	registeredCount int
 	emailChanges    int
 	deletedCount    int
+}
+
+// NewUserProjection returns a projection backed by decoder.
+func NewUserProjection(decoder *persistence.Decoder, out io.Writer) *UserProjection {
+	return &UserProjection{
+		decoder: decoder,
+		out:     out,
+	}
 }
 
 func (p *UserProjection) Name() string {
 	return "user_projection_example"
 }
 
-// Handle demonstrates the recommended pattern for using FromESEvent in projections.
-// This allows you to work with strongly-typed domain events instead of raw persisted events.
-// nolint:gocritic // it's fine
+// Handle decodes event via the configured upcasting Decoder and updates counters.
+//
+//nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
 func (p *UserProjection) Handle(_ context.Context, _ pgx.Tx, event store.PersistedEvent) error {
-	// Convert the persisted event to a domain event using the generated FromESEvent function
-	domainEvent, err := persistence.FromESEvent(event)
+	domainEvent, err := persistence.DecodeWith[any](p.decoder, event)
 	if err != nil {
-		return fmt.Errorf("failed to convert event: %w", err)
+		return fmt.Errorf("decode event %s v%d: %w", event.EventType, event.EventVersion, err)
 	}
 
-	// Handle the specific event type with type safety
 	switch e := domainEvent.(type) {
-	case v1.UserRegistered:
-		p.registeredCount++
-		log.Printf("[v1] User registered: %s (%s) - Total registrations: %d",
-			e.Name, e.Email, p.registeredCount)
-
 	case v2.UserRegistered:
 		p.registeredCount++
-		log.Printf("[v2] User registered: %s (%s) from %s - Total registrations: %d",
+		_, _ = fmt.Fprintf(p.out, "  [v2] UserRegistered: %s (%s) country=%s (total=%d)\n",
 			e.Name, e.Email, e.Country, p.registeredCount)
-
 	case v1.UserEmailChanged:
 		p.emailChanges++
-		log.Printf("[v1] Email changed: %s -> %s - Total changes: %d",
+		_, _ = fmt.Fprintf(p.out, "  [v1] UserEmailChanged: %s -> %s (total=%d)\n",
 			e.OldEmail, e.NewEmail, p.emailChanges)
-
 	case v1.UserDeleted:
 		p.deletedCount++
-		log.Printf("[v1] User deleted (reason: %s) - Total deletions: %d",
+		_, _ = fmt.Fprintf(p.out, "  [v1] UserDeleted: reason=%s (total=%d)\n",
 			e.Reason, p.deletedCount)
-
 	default:
-		// Ignore unknown events or log them
-		log.Printf("Unknown event type: %T", e)
+		return fmt.Errorf("unexpected domain event type %T", e)
 	}
 
 	return nil
 }
 
-// Stats returns the current projection statistics
+// Stats returns the current projection counters.
 func (p *UserProjection) Stats() string {
 	return fmt.Sprintf("Registrations: %d, Email Changes: %d, Deletions: %d",
 		p.registeredCount, p.emailChanges, p.deletedCount)
