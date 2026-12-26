@@ -2051,3 +2051,184 @@ func TestExternalSystemsGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestIteration10SkillGuardrails(t *testing.T) {
+	t.Parallel()
+
+	rules, err := kit.RulesContent()
+	if err != nil {
+		t.Fatalf("RulesContent: %v", err)
+	}
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	addons, err := kit.Addons()
+	if err != nil {
+		t.Fatalf("Addons: %v", err)
+	}
+
+	docs := make(map[string]string, 1+len(skills)+len(addons))
+	docs["rules"] = rules
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+	for _, a := range addons {
+		docs[string(a.ID)] = a.Content
+	}
+
+	// Regression guard: zero stale WithErrorClassifier, go run ogen, or bloated 3rd-party docs.
+	for docName, body := range docs {
+		for _, stale := range []string{
+			"WithErrorClassifier",
+			"go run github.com/ogen-go/ogen",
+			"ogenerrors.Decode",
+			"MaxDeliver",
+			"RecordEventEmission",
+			"RunEventEmission",
+		} {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s must not contain stale or bloated string %q", docName, stale)
+			}
+		}
+	}
+
+	// #715: Universal .choreo gates and trace authenticity in rules/eventsalsa.md (project-agnostic).
+	for _, want := range []string{
+		"choreo lint -strict",
+		"CHOREO_TRACE_OUT",
+		"choreo verify",
+		"choreo diff -base ./specs -head <trace>",
+		"+0 / -0 / ~0",
+		"never manually synthesized in tests",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("rules/eventsalsa.md must document %q (#715)", want)
+		}
+	}
+	for _, projectSpecific := range []string{"venom", "docker compose", "-tags="} {
+		if strings.Contains(strings.ToLower(rules), projectSpecific) {
+			t.Errorf("rules/eventsalsa.md must remain project-agnostic without %q (#715)", projectSpecific)
+		}
+	}
+
+	// #715: Project-specific verification gates in eventsalsa-configure (§2 & §4) and eventsalsa-oracle.
+	configureDoc := docs["eventsalsa-configure"]
+	if strings.Count(strings.ToLower(configureDoc), "project-specific verification gate") < 2 {
+		t.Error("eventsalsa-configure must cover project-specific verification gates in both §2 and §4 (#715)")
+	}
+	oracle := docs["eventsalsa-oracle"]
+	for _, want := range []string{
+		"project-specific verification gate",
+		"Project Profile",
+		"RecordStepCtx",
+		"SaveSnapshot",
+		"LoadSnapshot",
+		"V1`/`V2",
+		"command.ErrorClassifierMiddleware",
+	} {
+		if !strings.Contains(oracle, want) {
+			t.Errorf("eventsalsa-oracle must document %q (#715/#720/#722/#724)", want)
+		}
+	}
+
+	// #716: Canonical command bus middleware order using command.ErrorClassifierMiddleware.
+	const wantCmdOrder = "command.ObservabilityMiddleware -> command.DisallowNestedCommandMiddleware -> [optional inner / test trace middleware] -> command.ErrorClassifierMiddleware -> command.RetryMiddleware"
+	for _, name := range []string{"rules", "eventsalsa-cqrs"} {
+		if !strings.Contains(docs[name], wantCmdOrder) {
+			t.Errorf("%s must document canonical command bus order %q (#716)", name, wantCmdOrder)
+		}
+	}
+
+	// #717: State-Based & transport-agnostic contract/policy tracing.
+	choreoTrace := docs["eventsalsa-choreo-trace"]
+	for _, want := range []string{
+		"trace.WrapStateAdapter[S, E]",
+		"trace.StateEventContext",
+		"trace.RunOutboundContract",
+		"trace.RunInboundContract",
+		"trace.RunPolicy",
+		"thin custom transport wrappers",
+		"never to synthesize skipped production hops",
+	} {
+		if !strings.Contains(choreoTrace, want) {
+			t.Errorf("eventsalsa-choreo-trace must document %q (#717)", want)
+		}
+	}
+	if strings.Contains(choreoTrace, "RecordStepCtx`/`RunInStep") {
+		t.Error("eventsalsa-choreo-trace must not instruct manual RecordStepCtx/RunInStep for broker/ACL flows (#717)")
+	}
+
+	// #718: Pinned go tool ogen and uniform non-disclosing 4xx trust-boundary clause.
+	ogen := docs[string(kit.AddonOpenAPIOgen)]
+	for _, want := range []string{
+		"go get -tool github.com/ogen-go/ogen/cmd/ogen",
+		"//go:generate go tool ogen",
+		"uniform, non-disclosing `4xx` responses (never `500`)",
+	} {
+		if !strings.Contains(ogen, want) {
+			t.Errorf("openapi-ogen add-on must document %q (#718)", want)
+		}
+	}
+
+	// #719: Fail-closed inbound broker validation and BYTEA raw poison payloads.
+	wm := docs["eventsalsa-watermill"]
+	for _, want := range []string{
+		"fail-closed before domain dispatch",
+		"zero-value defaults",
+		"raw poison payloads as `BYTEA`",
+	} {
+		if !strings.Contains(wm, want) {
+			t.Errorf("eventsalsa-watermill must document %q (#719)", want)
+		}
+	}
+
+	// #720 & #724: All-Protobuf public/ contracts, compact errors.go, contract-only topics.go, no V1/V2 message suffix.
+	for _, name := range []string{string(kit.AddonProtoBuf), "eventsalsa-boundaries", "eventsalsa-cqrs", string(kit.AddonMonorepo)} {
+		body := docs[name]
+		for _, want := range []string{
+			"contracts/protos/<ctx>/{commands,queries,events}/v1/",
+			"<ctx>/public/{commands,queries,events}/v1/",
+			"public/errors.go",
+			"command.ErrorClassifierMiddleware",
+			"topics.go",
+			"public/commands/",
+			"V1`/`V2",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must document %q (#720/#724)", name, want)
+			}
+		}
+	}
+
+	// #721: Encryption key conflict classification.
+	enc := docs["eventsalsa-encryption"]
+	for _, want := range []string{
+		"ErrKeyConflict",
+		"ErrKeyExists",
+		"command.RetryMiddleware",
+		"ErrKeyDestroyed",
+		"never retry",
+	} {
+		if !strings.Contains(enc, want) {
+			t.Errorf("eventsalsa-encryption must document %q (#721)", want)
+		}
+	}
+
+	// #723: Automatic per-context EVENT006 skipping for confirmed State-Based contexts.
+	for _, name := range []string{"eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-choreo"} {
+		body := docs[name]
+		for _, want := range []string{
+			"automatically skip",
+			"eventsalsa.dev/cqrs/persistence",
+			"eventsalsa.dev/store",
+			"eventsalsa.dev/cqrs/persistence/postgres",
+			"manual escape hatch",
+			"-skip-encryption-parity",
+		} {
+			if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
+				t.Errorf("%s must document %q (#723)", name, want)
+			}
+		}
+	}
+}
