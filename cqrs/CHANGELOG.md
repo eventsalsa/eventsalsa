@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.8](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.7...cqrs/v0.0.8) (2026-12-26)
+
+
+### Bug Fixes
+
+* **cqrs:** replace WithErrorClassifier with ErrorClassifierMiddleware ([#727](https://github.com/eventsalsa/eventsalsa/issues/727)) ([3989981](https://github.com/eventsalsa/eventsalsa/commit/3989981bc9331fadf5f97432bc6a6ec474b4d8c8))
+
 ## [0.0.7](https://github.com/eventsalsa/eventsalsa/compare/cqrs/v0.0.6...cqrs/v0.0.7) (2026-12-25)
 
 

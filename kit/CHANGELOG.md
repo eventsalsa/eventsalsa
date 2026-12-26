@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.26](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.25...kit/v0.0.26) (2026-12-26)
+
+
+### Bug Fixes
+
+* **kit:** auto-detect state-based contexts for EVENT006 encryption parity ([#726](https://github.com/eventsalsa/eventsalsa/issues/726)) ([73c869f](https://github.com/eventsalsa/eventsalsa/commit/73c869fe7624d621a514cbf035b039ec444e3c82))
+
 ## [0.0.25](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.24...kit/v0.0.25) (2026-12-26)
 
 
