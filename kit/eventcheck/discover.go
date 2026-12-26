@@ -37,7 +37,6 @@ type snapshot struct {
 	modules         map[string]bool
 	moduleDirs      map[string]string
 	eventmapConfigs map[string]*eventmapRootConfig
-	dirSignals      map[string]contextSignal
 	singleModule    string
 	events          []EventInfo
 	singleEvents    bool
@@ -113,7 +112,6 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string, mode DiscoveryMo
 		modules:         make(map[string]bool),
 		moduleDirs:      make(map[string]string),
 		eventmapConfigs: layout.eventmapConfigs,
-		dirSignals:      layout.dirSignals,
 		singleEvents:    !layout.isServiceRoot,
 		singleModule:    inferredMod,
 	}
@@ -149,7 +147,6 @@ type dirScanResult struct {
 
 type layoutScanResult struct {
 	eventmapConfigs map[string]*eventmapRootConfig
-	dirSignals      map[string]contextSignal
 	inferredModule  string
 	eventRelDirs    []string
 	isServiceRoot   bool
@@ -174,7 +171,6 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (layoutSc
 			isServiceRoot:   true,
 			eventRelDirs:    sniffedDirs,
 			eventmapConfigs: eventmapConfigs,
-			dirSignals:      scan.collector.dirSignals,
 		}, nil
 	}
 
@@ -183,7 +179,6 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (layoutSc
 			isServiceRoot:   true,
 			eventRelDirs:    primaryDirs,
 			eventmapConfigs: eventmapConfigs,
-			dirSignals:      scan.collector.dirSignals,
 		}, nil
 	}
 
@@ -192,7 +187,6 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (layoutSc
 			isServiceRoot:   true,
 			eventRelDirs:    normalizeEventRootDirs(scan.fallbackDirs),
 			eventmapConfigs: eventmapConfigs,
-			dirSignals:      scan.collector.dirSignals,
 		}, nil
 	}
 
@@ -205,7 +199,6 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (layoutSc
 		return layoutScanResult{
 			isServiceRoot:   true,
 			eventmapConfigs: eventmapConfigs,
-			dirSignals:      scan.collector.dirSignals,
 		}, nil
 	}
 

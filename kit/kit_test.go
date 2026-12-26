@@ -1317,7 +1317,7 @@ func TestSpecsBundleConventions(t *testing.T) {
 		}
 	}
 
-	// EVENT006 checks @encrypt fields by default (opt out with -skip-encryption-parity for contexts not using eventmap-gen); eventmap-gen targets Go 1.27 stdlib "uuid" (uuid.Nil()).
+	// EVENT006 applies deterministically only to contexts using eventmap-gen; eventmap-gen targets Go 1.27 stdlib "uuid" (uuid.Nil()).
 	stateBased := docs["eventsalsa-state-based"]
 	for _, want := range []string{
 		"EVENT006",
@@ -1342,14 +1342,10 @@ func TestSpecsBundleConventions(t *testing.T) {
 			t.Errorf("eventsalsa-encryption must document %q for #332", want)
 		}
 	}
-	if !strings.Contains(choreoSkill, "-skip-encryption-parity") {
-		t.Error("eventsalsa-choreo must document -skip-encryption-parity for contexts not using eventmap-gen")
-	}
-	if !strings.Contains(stateBased, "-skip-encryption-parity") {
-		t.Error("eventsalsa-state-based must document -skip-encryption-parity for contexts not using eventmap-gen")
-	}
-	if !strings.Contains(enc, "-skip-encryption-parity") {
-		t.Error("eventsalsa-encryption must document -skip-encryption-parity for contexts not using eventmap-gen")
+	for _, name := range []string{"eventsalsa-choreo", "eventsalsa-state-based", "eventsalsa-encryption"} {
+		if strings.Contains(docs[name], "-skip-encryption-parity") {
+			t.Errorf("%s must not reference removed -skip-encryption-parity flag (#736)", name)
+		}
 	}
 	if !strings.Contains(choreoSkill, "two-step diff gate `choreo diff -base <base> -head <head> -json-out <diff.json>`") ||
 		!strings.Contains(choreoSkill, "does **not** accept `-base` or `-head`") {
@@ -2216,20 +2212,21 @@ func TestIteration10SkillGuardrails(t *testing.T) {
 		}
 	}
 
-	// #723: Automatic per-context EVENT006 skipping for confirmed State-Based contexts.
+	// #736: EVENT006 scoped deterministically to eventmap-gen; runtime canary guardrail documented.
 	for _, name := range []string{"eventsalsa-state-based", "eventsalsa-encryption", "eventsalsa-choreo"} {
-		body := docs[name]
-		for _, want := range []string{
-			"automatically skip",
-			"eventsalsa.dev/cqrs/persistence",
-			"eventsalsa.dev/store",
-			"eventsalsa.dev/cqrs/persistence/postgres",
-			"manual escape hatch",
-			"-skip-encryption-parity",
-		} {
-			if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
-				t.Errorf("%s must document %q (#723)", name, want)
-			}
+		bodyLower := strings.ToLower(docs[name])
+		if !strings.Contains(bodyLower, "eventmap-gen") || !strings.Contains(bodyLower, "canary") {
+			t.Errorf("%s must scope EVENT006 to eventmap-gen and point to runtime canary verification (#736)", name)
+		}
+	}
+	if !strings.Contains(strings.ToLower(docs["eventsalsa-encryption"]), "runtime confidentiality guardrail") {
+		t.Error("eventsalsa-encryption must document the runtime confidentiality guardrail (#736)")
+	}
+	// #737: Conceptual poison/DLQ and fail-fast worker supervision principles in eventsalsa-watermill.
+	wmLower := strings.ToLower(docs["eventsalsa-watermill"])
+	for _, want := range []string{"dead-letter / poison boundary", "never restrict dead-lettering to domain rejections alone", "missing/empty metadata", "supervise concurrent worker loops"} {
+		if !strings.Contains(wmLower, want) {
+			t.Errorf("eventsalsa-watermill must document %q (#737)", want)
 		}
 	}
 }
@@ -2246,18 +2243,20 @@ func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
 		docs[sk.Name] = sk.Content
 	}
 
-	// eventsalsa-spec-workflow: isolated sessions, Gate 2 live trace + spec-vs-trace diff + Project Profile, mandatory two-session Gate 3.
+	// eventsalsa-spec-workflow: isolated sessions, Gate 2 live trace + spec-vs-trace diff + Project Profile, mandatory two-session Gate 3 + completion contract (#735).
 	sw := docs["eventsalsa-spec-workflow"]
 	swLower := strings.ToLower(sw)
 	for _, want := range []string{
-		"fresh subagent sessions per stage and per oracle round",
-		"read-only sessions",
+		"thin orchestrator",
+		"builder subagent",
+		"read-only subagent sessions",
 		"eventsalsa-choreo-trace",
 		"choreo_trace_out",
 		"choreo verify",
 		"choreo diff -base ./specs -head <trace>",
 		"+0 / -0 / ~0",
 		"project profile",
+		"golangci-lint",
 		"session a",
 		"session b",
 		"both session a and session b must return",
@@ -2265,13 +2264,15 @@ func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
 		"re-verify gate 2",
 		"never reusing an earlier round's oracle context",
 		"isolated delegation is unavailable",
+		"## completion contract",
+		"gate 3 verification summary",
 	} {
 		if !strings.Contains(swLower, want) {
 			t.Errorf("eventsalsa-spec-workflow must document %q", want)
 		}
 	}
 
-	// eventsalsa-oracle: explicit two-session Execution Model, Session A allowlist + cold-start gates, read-only hygiene.
+	// eventsalsa-oracle: explicit two-session Execution Model, Session A allowlist + cold-start gates, canary confidentiality (#736), lint/security & snapshots (#738), unused add-ons (#740).
 	oracle := docs["eventsalsa-oracle"]
 	oracleLower := strings.ToLower(oracle)
 	for _, want := range []string{
@@ -2292,13 +2293,17 @@ func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
 		"choreo diff -base ./specs -head <path>",
 		"+0 / -0 / ~0",
 		"clean cold start",
+		"golangci-lint",
+		"runtime canary confidentiality check",
+		"both unwired and write-only snapshots",
+		"left unused in favor of hand-written equivalents",
 	} {
 		if !strings.Contains(oracleLower, want) {
 			t.Errorf("eventsalsa-oracle must document %q", want)
 		}
 	}
 
-	// eventsalsa-configure: explicitly forbid non-spec placeholders like specs/README.md inside specs/.
+	// eventsalsa-configure: forbid non-spec placeholders like specs/README.md and verify stable tool pins (#739).
 	configure := docs["eventsalsa-configure"]
 	configureLower := strings.ToLower(configure)
 	for _, want := range []string{
@@ -2306,6 +2311,7 @@ func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
 		"do not place non-spec files such as `specs/readme.md`",
 		"eventsalsa check-specs",
 		"both strict and loose modes",
+		"strictly to stable releases",
 	} {
 		if !strings.Contains(configureLower, want) {
 			t.Errorf("eventsalsa-configure must document %q", want)

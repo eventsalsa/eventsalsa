@@ -1658,25 +1658,8 @@ type OrderSubmitted struct {
 		if err != nil {
 			t.Fatalf("CheckDir failed: %v", err)
 		}
-		if len(violations) != 1 ||
-			violations[0].Code != eventcheck.CodeEncryptionParity ||
-			violations[0].Module != "accounts" ||
-			violations[0].Event != "AccountOpened" ||
-			violations[0].Field != "owner_email" ||
-			violations[0].File != "specs/accounts.choreo" ||
-			!strings.Contains(violations[0].Message, "-skip-encryption-parity") {
-			t.Fatalf("expected single EVENT006 for accounts.AccountOpened.owner_email referencing -skip-encryption-parity, got %+v", violations)
-		}
-
-		skipped, err := eventcheck.Check(eventcheck.Options{
-			Dir:                  dir,
-			SkipEncryptionParity: true,
-		})
-		if err != nil {
-			t.Fatalf("Check with SkipEncryptionParity failed: %v", err)
-		}
-		if len(skipped) != 0 {
-			t.Fatalf("expected 0 violations with SkipEncryptionParity: true, got %+v", skipped)
+		if len(violations) != 0 {
+			t.Fatalf("expected 0 violations when accounts does not use eventmap-gen, got %+v", violations)
 		}
 	})
 
@@ -2041,7 +2024,7 @@ type OrderSubmitted struct {
 			vOnlyV1[0].Code != eventcheck.CodeEncryptionParity ||
 			vOnlyV1[0].Version != 2 ||
 			vOnlyV1[0].File != "specs/orders.choreo" ||
-			!strings.Contains(vOnlyV1[0].Message, "-skip-encryption-parity") {
+			!strings.Contains(vOnlyV1[0].Message, "eventmap-gen -custom for this version") {
 			t.Fatalf("expected single EVENT006 on uncovered v2 (specs/orders.choreo), got %+v", vOnlyV1)
 		}
 
@@ -2143,7 +2126,7 @@ var _ store.Event
 			gotOnlyV1Covered[0].Code != eventcheck.CodeEncryptionParity ||
 			gotOnlyV1Covered[0].Version != 2 ||
 			gotOnlyV1Covered[0].File != "specs/orders.choreo" ||
-			!strings.Contains(gotOnlyV1Covered[0].Message, "-skip-encryption-parity") {
+			!strings.Contains(gotOnlyV1Covered[0].Message, "eventmap-gen -custom for this version") {
 			t.Fatalf("expected single EVENT006 on uncovered v2, got %+v", gotOnlyV1Covered)
 		}
 
@@ -2163,7 +2146,7 @@ var _ store.Event
 			case 1:
 				sawV1Missing = v.Code == eventcheck.CodeEncryptionParity && v.File == "internal/orders/store/v1/event_mapping.gen.go"
 			case 2:
-				sawV2Uncovered = v.Code == eventcheck.CodeEncryptionParity && v.File == "specs/orders.choreo" && strings.Contains(v.Message, "-skip-encryption-parity")
+				sawV2Uncovered = v.Code == eventcheck.CodeEncryptionParity && v.File == "specs/orders.choreo" && strings.Contains(v.Message, "eventmap-gen -custom for this version")
 			}
 		}
 		if !sawV1Missing || !sawV2Uncovered {
@@ -2316,7 +2299,7 @@ var _ store.Event
 		}
 		var sawOrdersV2, sawBillingV1 bool
 		for _, v := range gotCross {
-			if v.Code != eventcheck.CodeEncryptionParity || !strings.Contains(v.Message, "-skip-encryption-parity") {
+			if v.Code != eventcheck.CodeEncryptionParity || !strings.Contains(v.Message, "eventmap-gen -custom for this version") {
 				t.Fatalf("unexpected violation in crossDir: %+v", v)
 			}
 			if v.Module == "orders" && v.Version == 2 && v.File == "specs/orders.choreo" {
@@ -2362,7 +2345,7 @@ var _ store.Event
 			gotFlat[0].Code != eventcheck.CodeEncryptionParity ||
 			gotFlat[0].Version != 2 ||
 			gotFlat[0].File != "specs/orders.choreo" ||
-			!strings.Contains(gotFlat[0].Message, "-skip-encryption-parity") {
+			!strings.Contains(gotFlat[0].Message, "eventmap-gen -custom for this version") {
 			t.Fatalf("expected single EVENT006 on uncovered v2 in flatDir, got %+v", gotFlat)
 		}
 	})
@@ -3060,7 +3043,7 @@ type OrderCreated struct {
 	})
 }
 
-func TestCheck_RuleEVENT006_ThreeWayPersistenceClassification(t *testing.T) {
+func TestCheck_RuleEVENT006_EventmapGenScoped(t *testing.T) {
 	t.Parallel()
 
 	writeEncryptedBC := func(t *testing.T, root, specsRel, bcPrefix, bcName, evName, fieldName string) {
@@ -3081,7 +3064,7 @@ func TestCheck_RuleEVENT006_ThreeWayPersistenceClassification(t *testing.T) {
 				"}\n")
 	}
 
-	t.Run("es_eventmap_gen_missing_custom_fails_event006", func(t *testing.T) {
+	t.Run("eventmap_gen_missing_custom_fails_event006", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTestFile(t, dir, "go.mod", "module example.com/es\n\ngo 1.27.4\n")
@@ -3099,158 +3082,7 @@ func TestCheck_RuleEVENT006_ThreeWayPersistenceClassification(t *testing.T) {
 		}
 	})
 
-	t.Run("es_import_without_eventmap_gen_fails_event006", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name       string
-			importPath string
-		}{
-			{name: "store_root", importPath: "eventsalsa.dev/store"},
-			{name: "store_subpackage", importPath: "eventsalsa.dev/store/postgres"},
-			{name: "cqrspostgres_root", importPath: "eventsalsa.dev/cqrs/persistence/postgres"},
-			{name: "cqrspostgres_subpackage", importPath: "eventsalsa.dev/cqrs/persistence/postgres/pgx"},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				writeTestFile(t, dir, "go.mod", "module example.com/esimport\n\ngo 1.27.4\n")
-				writeEncryptedBC(t, dir, "specs/orders.choreo", "internal/orders", "orders", "OrderPlaced", "email")
-				writeTestFile(t, dir, "internal/orders/infra/persistence/repo.go",
-					"package persistence\n\nimport _ \""+tc.importPath+"\"\n")
-				violations, err := eventcheck.CheckDir(dir)
-				if err != nil {
-					t.Fatalf("CheckDir failed: %v", err)
-				}
-				if len(violations) != 1 || violations[0].Code != eventcheck.CodeEncryptionParity || violations[0].Module != "orders" {
-					t.Fatalf("import %q: expected single EVENT006 for orders, got %+v", tc.importPath, violations)
-				}
-			})
-		}
-	})
-
-	t.Run("pure_state_based_skips_event006_automatically", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeTestFile(t, dir, "go.mod", "module example.com/state\n\ngo 1.27.4\n")
-		writeEncryptedBC(t, dir, "specs/patrons.choreo", "internal/patrons", "patrons", "PatronRegistered", "email")
-		writeTestFile(t, dir, "internal/patrons/infra/persistence/repo.go", `package persistence
-
-import "eventsalsa.dev/cqrs/persistence"
-
-var _ persistence.StateRepository[struct{}, struct{}]
-`)
-		// _test.go importing store must not reclassify a pure State-Based context as Event-Sourced.
-		writeTestFile(t, dir, "internal/patrons/infra/persistence/repo_test.go", `package persistence_test
-
-import _ "eventsalsa.dev/store"
-`)
-		violations, err := eventcheck.CheckDir(dir)
-		if err != nil {
-			t.Fatalf("CheckDir failed: %v", err)
-		}
-		if len(violations) != 0 {
-			t.Fatalf("expected 0 violations for pure State-Based context, got %+v", violations)
-		}
-	})
-
-	t.Run("monorepo_mixed_es_and_state_based_contexts", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeTestFile(t, dir, "go.work", "go 1.27.4\n\nuse ./services/backend\n")
-		writeTestFile(t, dir, "services/backend/go.mod", "module example.com/backend\n\ngo 1.27.4\n")
-		writeEncryptedBC(t, dir, "services/backend/specs/orders.choreo", "services/backend/internal/component/orders", "orders", "OrderPlaced", "email")
-		writeEncryptedBC(t, dir, "services/backend/specs/patrons.choreo", "services/backend/internal/component/patrons", "patrons", "PatronRegistered", "phone")
-		writeTestFile(t, dir, "services/backend/internal/component/patrons/infra/persistence/repo.go", `package persistence
-
-import "eventsalsa.dev/cqrs/persistence"
-
-var _ persistence.StateRepository[struct{}, struct{}]
-`)
-		writeTestFile(t, dir, "services/backend/internal/component/orders/infra/persistence/generate.go", `package persistence
-
-//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence
-`)
-		violations, err := eventcheck.CheckDir(dir)
-		if err != nil {
-			t.Fatalf("CheckDir failed: %v", err)
-		}
-		if len(violations) != 1 || violations[0].Code != eventcheck.CodeEncryptionParity || violations[0].Module != "orders" || violations[0].Field != "email" {
-			t.Fatalf("expected single EVENT006 for ES orders only (patrons skipped), got %+v", violations)
-		}
-
-		// Adding -custom to orders makes the mixed monorepo pass with zero flags.
-		writeTestFile(t, dir, "services/backend/internal/component/orders/infra/persistence/generate.go", `package persistence
-
-//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence -custom OrderPlaced.v1.Email
-`)
-		after, err := eventcheck.CheckDir(dir)
-		if err != nil {
-			t.Fatalf("CheckDir after -custom failed: %v", err)
-		}
-		if len(after) != 0 {
-			t.Fatalf("expected 0 violations after configuring -custom on orders, got %+v", after)
-		}
-	})
-
-	t.Run("mixed_state_based_plus_es_signals_enforces_event006", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name     string
-			extraRel string
-			extraSrc string
-		}{
-			{
-				name:     "store_import",
-				extraRel: "internal/hybrid/infra/persistence/store_repo.go",
-				extraSrc: "package persistence\n\nimport _ \"eventsalsa.dev/store\"\n",
-			},
-			{
-				name:     "cqrspostgres_import",
-				extraRel: "internal/hybrid/infra/persistence/pg_repo.go",
-				extraSrc: "package persistence\n\nimport _ \"eventsalsa.dev/cqrs/persistence/postgres\"\n",
-			},
-			{
-				name:     "env_eventmap_gen_directive",
-				extraRel: "internal/hybrid/infra/persistence/generate.go",
-				extraSrc: "package persistence\n\n//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input $EVENTS_DIR -output .\n",
-			},
-			{
-				name:     "event_mapping_gen_file",
-				extraRel: "internal/hybrid/infra/persistence/event_mapping.gen.go",
-				extraSrc: "package persistence\n",
-			},
-			{
-				name:     "unparseable_file_referencing_eventsalsa",
-				extraRel: "internal/hybrid/infra/persistence/broken.go",
-				extraSrc: "package persistence\nimport (\n\t\"eventsalsa.dev/store\"\n",
-			},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				writeTestFile(t, dir, "go.mod", "module example.com/hybrid\n\ngo 1.27.4\n")
-				writeEncryptedBC(t, dir, "specs/hybrid.choreo", "internal/hybrid", "hybrid", "ItemSaved", "secret")
-				writeTestFile(t, dir, "internal/hybrid/infra/persistence/repo.go", `package persistence
-
-import "eventsalsa.dev/cqrs/persistence"
-
-var _ persistence.StateRepository[struct{}, struct{}]
-`)
-				writeTestFile(t, dir, tc.extraRel, tc.extraSrc)
-				violations, err := eventcheck.CheckDir(dir)
-				if err != nil {
-					t.Fatalf("CheckDir failed: %v", err)
-				}
-				if len(violations) != 1 || violations[0].Code != eventcheck.CodeEncryptionParity || violations[0].Module != "hybrid" {
-					t.Fatalf("expected hybrid context with %s to enforce EVENT006, got %+v", tc.name, violations)
-				}
-			})
-		}
-	})
-
-	t.Run("unknown_and_non_qualifying_signals_fail_closed", func(t *testing.T) {
+	t.Run("contexts_without_eventmap_gen_skip_event006", func(t *testing.T) {
 		t.Parallel()
 		cases := []struct {
 			name     string
@@ -3261,42 +3093,27 @@ var _ persistence.StateRepository[struct{}, struct{}]
 				name: "no_persistence_wiring",
 			},
 			{
-				name:     "test_file_only_import",
-				extraRel: "internal/accounts/infra/persistence/repo_test.go",
-				extraSrc: "package persistence_test\n\nimport _ \"eventsalsa.dev/cqrs/persistence\"\n",
+				name:     "raw_pgx_repository",
+				extraRel: "internal/patrons/infra/persistence/repo.go",
+				extraSrc: "package persistence\n\ntype PatronRepo struct{}\n",
 			},
 			{
-				name:     "non_postgres_persistence_subpackage",
-				extraRel: "internal/accounts/infra/persistence/repo.go",
-				extraSrc: "package persistence\n\nimport _ \"eventsalsa.dev/cqrs/persistence/custom\"\n",
+				name:     "cqrs_persistence_state_based",
+				extraRel: "internal/patrons/infra/persistence/repo.go",
+				extraSrc: "package persistence\n\nimport \"eventsalsa.dev/cqrs/persistence\"\n\nvar _ persistence.StateRepository[struct{}, struct{}]\n",
 			},
 			{
-				name:     "comment_and_string_literal_only",
-				extraRel: "internal/accounts/infra/persistence/repo.go",
-				extraSrc: "package persistence\n\n// eventsalsa.dev/cqrs/persistence\nconst ref = \"eventsalsa.dev/cqrs/persistence\"\n",
-			},
-			{
-				name:     "vendor_import_ignored",
-				extraRel: "internal/accounts/vendor/dep/repo.go",
-				extraSrc: "package dep\n\nimport _ \"eventsalsa.dev/cqrs/persistence\"\n",
-			},
-			{
-				name:     "dot_git_import_ignored",
-				extraRel: "internal/accounts/infra/persistence/.git/repo.go",
-				extraSrc: "package git\n\nimport _ \"eventsalsa.dev/cqrs/persistence\"\n",
-			},
-			{
-				name:     "sibling_prefix_collision_isolated",
-				extraRel: "internal/accounts_v2/infra/persistence/repo.go",
-				extraSrc: "package persistence\n\nimport _ \"eventsalsa.dev/cqrs/persistence\"\n",
+				name:     "store_import_without_eventmap_gen",
+				extraRel: "internal/patrons/infra/persistence/repo.go",
+				extraSrc: "package persistence\n\nimport _ \"eventsalsa.dev/store\"\n",
 			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
-				writeTestFile(t, dir, "go.mod", "module example.com/unknown\n\ngo 1.27.4\n")
-				writeEncryptedBC(t, dir, "specs/accounts.choreo", "internal/accounts", "accounts", "AccountOpened", "email")
+				writeTestFile(t, dir, "go.mod", "module example.com/noem\n\ngo 1.27.4\n")
+				writeEncryptedBC(t, dir, "specs/patrons.choreo", "internal/patrons", "patrons", "PatronRegistered", "email")
 				if tc.extraRel != "" {
 					writeTestFile(t, dir, tc.extraRel, tc.extraSrc)
 				}
@@ -3304,17 +3121,47 @@ var _ persistence.StateRepository[struct{}, struct{}]
 				if err != nil {
 					t.Fatalf("CheckDir failed: %v", err)
 				}
-				if len(violations) != 1 || violations[0].Code != eventcheck.CodeEncryptionParity || violations[0].Module != "accounts" || !strings.Contains(violations[0].Message, "-skip-encryption-parity") {
-					t.Fatalf("%s: expected single fail-closed EVENT006 for accounts, got %+v", tc.name, violations)
-				}
-				skipped, err := eventcheck.Check(eventcheck.Options{Dir: dir, SkipEncryptionParity: true})
-				if err != nil {
-					t.Fatalf("Check with SkipEncryptionParity failed: %v", err)
-				}
-				if len(skipped) != 0 {
-					t.Fatalf("%s: expected 0 violations with SkipEncryptionParity, got %+v", tc.name, skipped)
+				if len(violations) != 0 {
+					t.Fatalf("%s: expected 0 violations when eventmap-gen is not used, got %+v", tc.name, violations)
 				}
 			})
+		}
+	})
+
+	t.Run("monorepo_mixed_eventmap_gen_and_raw_pgx_contexts", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, dir, "go.work", "go 1.27.4\n\nuse ./services/backend\n")
+		writeTestFile(t, dir, "services/backend/go.mod", "module example.com/backend\n\ngo 1.27.4\n")
+		writeEncryptedBC(t, dir, "services/backend/specs/orders.choreo", "services/backend/internal/component/orders", "orders", "OrderPlaced", "email")
+		writeEncryptedBC(t, dir, "services/backend/specs/patrons.choreo", "services/backend/internal/component/patrons", "patrons", "PatronRegistered", "phone")
+		writeTestFile(t, dir, "services/backend/internal/component/patrons/infra/persistence/repo.go", `package persistence
+
+type PatronRepo struct{}
+`)
+		writeTestFile(t, dir, "services/backend/internal/component/orders/infra/persistence/generate.go", `package persistence
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence
+`)
+		violations, err := eventcheck.CheckDir(dir)
+		if err != nil {
+			t.Fatalf("CheckDir failed: %v", err)
+		}
+		if len(violations) != 1 || violations[0].Code != eventcheck.CodeEncryptionParity || violations[0].Module != "orders" || violations[0].Field != "email" {
+			t.Fatalf("expected single EVENT006 for orders only (patrons skipped), got %+v", violations)
+		}
+
+		// Adding -custom to orders makes the mixed monorepo pass cleanly.
+		writeTestFile(t, dir, "services/backend/internal/component/orders/infra/persistence/generate.go", `package persistence
+
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence -custom OrderPlaced.v1.Email
+`)
+		after, err := eventcheck.CheckDir(dir)
+		if err != nil {
+			t.Fatalf("CheckDir after -custom failed: %v", err)
+		}
+		if len(after) != 0 {
+			t.Fatalf("expected 0 violations after configuring -custom on orders, got %+v", after)
 		}
 	})
 }
