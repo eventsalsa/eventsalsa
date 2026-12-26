@@ -65,10 +65,19 @@ jobs:
               - '.github/workflows/security.yml'
             store:
               - 'store/**'
+              - '!store/examples/**'
+            store_examples:
+              - 'store/examples/**'
             snapshot:
               - 'snapshot/**'
+              - '!snapshot/examples/**'
+            snapshot_examples:
+              - 'snapshot/examples/**'
             consumer:
               - 'consumer/**'
+              - '!consumer/examples/**'
+            consumer_examples:
+              - 'consumer/examples/**'
             encryption:
               - 'encryption/**'
               - '!encryption/kek/**'
@@ -124,8 +133,11 @@ jobs:
           ROOT_CI: ${{ steps.filter.outputs.root_ci }}
           ROOT_SECURITY: ${{ steps.filter.outputs.root_security }}
           STORE_CHANGED: ${{ steps.filter.outputs.store }}
+          STORE_EXAMPLES_CHANGED: ${{ steps.filter.outputs.store_examples }}
           SNAPSHOT_CHANGED: ${{ steps.filter.outputs.snapshot }}
+          SNAPSHOT_EXAMPLES_CHANGED: ${{ steps.filter.outputs.snapshot_examples }}
           CONSUMER_CHANGED: ${{ steps.filter.outputs.consumer }}
+          CONSUMER_EXAMPLES_CHANGED: ${{ steps.filter.outputs.consumer_examples }}
           ENCRYPTION_CHANGED: ${{ steps.filter.outputs.encryption }}
           AWSKMS_CHANGED: ${{ steps.filter.outputs.encryption_awskms }}
           GCPKMS_CHANGED: ${{ steps.filter.outputs.encryption_gcpkms }}
@@ -141,9 +153,12 @@ jobs:
           KIT_CHANGED: ${{ steps.filter.outputs.kit }}
         run: |
           all_modules='[
-            {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":""},
-            {"key":"snapshot","dir":"snapshot","integration":true,"published":true,"gosec_name":"snapshot","gosec_args":""},
-            {"key":"consumer","dir":"consumer","integration":true,"published":true,"gosec_name":"consumer","gosec_args":""},
+            {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":"-exclude-dir=examples"},
+            {"key":"store_examples","dir":"store/examples","integration":false,"published":false,"gosec_name":"store-examples","gosec_args":""},
+            {"key":"snapshot","dir":"snapshot","integration":true,"published":true,"gosec_name":"snapshot","gosec_args":"-exclude-dir=examples"},
+            {"key":"snapshot_examples","dir":"snapshot/examples","integration":false,"published":false,"gosec_name":"snapshot-examples","gosec_args":""},
+            {"key":"consumer","dir":"consumer","integration":true,"published":true,"gosec_name":"consumer","gosec_args":"-exclude-dir=examples"},
+            {"key":"consumer_examples","dir":"consumer/examples","integration":false,"published":false,"gosec_name":"consumer-examples","gosec_args":""},
             {"key":"encryption","dir":"encryption","integration":true,"published":true,"gosec_name":"encryption","gosec_args":"-exclude-dir=kek/awskms -exclude-dir=kek/gcpkms -exclude-dir=examples"},
             {"key":"encryption_awskms","dir":"encryption/kek/awskms","integration":false,"published":true,"gosec_name":"encryption-kek-awskms","gosec_args":""},
             {"key":"encryption_gcpkms","dir":"encryption/kek/gcpkms","integration":false,"published":true,"gosec_name":"encryption-kek-gcpkms","gosec_args":""},
@@ -165,8 +180,11 @@ jobs:
           else
             selected=$(printf '%s' "$all_modules" | jq -c \
               --arg store "$STORE_CHANGED" \
+              --arg store_examples "$STORE_EXAMPLES_CHANGED" \
               --arg snapshot "$SNAPSHOT_CHANGED" \
+              --arg snapshot_examples "$SNAPSHOT_EXAMPLES_CHANGED" \
               --arg consumer "$CONSUMER_CHANGED" \
+              --arg consumer_examples "$CONSUMER_EXAMPLES_CHANGED" \
               --arg encryption "$ENCRYPTION_CHANGED" \
               --arg encryption_awskms "$AWSKMS_CHANGED" \
               --arg encryption_gcpkms "$GCPKMS_CHANGED" \
@@ -182,8 +200,11 @@ jobs:
               --arg kit "$KIT_CHANGED" '
                 [ .[] | select(
                   (.key == "store" and $store == "true") or
+                  (.key == "store_examples" and ($store_examples == "true" or $store == "true")) or
                   (.key == "snapshot" and ($snapshot == "true" or $store == "true")) or
+                  (.key == "snapshot_examples" and ($snapshot_examples == "true" or $snapshot == "true" or $store == "true")) or
                   (.key == "consumer" and ($consumer == "true" or $store == "true")) or
+                  (.key == "consumer_examples" and ($consumer_examples == "true" or $consumer == "true" or $store == "true")) or
                   (.key == "encryption" and $encryption == "true") or
                   (.key == "encryption_awskms" and ($encryption_awskms == "true" or $encryption == "true")) or
                   (.key == "encryption_gcpkms" and ($encryption_gcpkms == "true" or $encryption == "true")) or
@@ -191,7 +212,7 @@ jobs:
                   (.key == "cqrs" and $cqrs == "true") or
                   (.key == "cqrs_persistence" and ($cqrs_persistence == "true" or $cqrs == "true")) or
                   (.key == "cqrs_persistence_postgres" and ($cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true")) or
-                  (.key == "cqrs_examples" and ($cqrs_examples == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true" or $snapshot == "true" or $spectest == "true")) or
+                  (.key == "cqrs_examples" and ($cqrs_examples == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $consumer == "true" or $encryption == "true" or $store == "true" or $snapshot == "true" or $spectest == "true")) or
                   (.key == "spectest" and $spectest == "true") or
                   (.key == "choreo" and $choreo == "true") or
                   (.key == "choreo_trace" and ($choreo_trace == "true" or $choreo == "true" or $consumer == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true")) or

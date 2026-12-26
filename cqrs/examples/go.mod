@@ -7,20 +7,21 @@ replace (
 	eventsalsa.dev/cqrs => ../
 	eventsalsa.dev/cqrs/persistence => ../persistence
 	eventsalsa.dev/cqrs/persistence/postgres => ../persistence/postgres
+	eventsalsa.dev/encryption => ../../encryption
 	eventsalsa.dev/snapshot => ../../snapshot
 	eventsalsa.dev/spectest => ../../spectest
 	eventsalsa.dev/store => ../../store
 )
 
 require (
-	eventsalsa.dev/consumer v0.9.0
-	eventsalsa.dev/cqrs v0.0.5
-	eventsalsa.dev/cqrs/persistence v0.0.3
-	eventsalsa.dev/cqrs/persistence/postgres v0.0.0-00010101000000-000000000000
-	eventsalsa.dev/encryption v0.4.0
-	eventsalsa.dev/snapshot v0.0.4
-	eventsalsa.dev/spectest v0.0.0-00010101000000-000000000000
-	eventsalsa.dev/store v0.7.0
+	eventsalsa.dev/consumer v0.10.1
+	eventsalsa.dev/cqrs v0.0.7
+	eventsalsa.dev/cqrs/persistence v0.0.5
+	eventsalsa.dev/cqrs/persistence/postgres v0.0.5
+	eventsalsa.dev/encryption v0.7.0
+	eventsalsa.dev/snapshot v0.0.9
+	eventsalsa.dev/spectest v0.0.3
+	eventsalsa.dev/store v0.9.0
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/ThreeDotsLabs/watermill-sql/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0

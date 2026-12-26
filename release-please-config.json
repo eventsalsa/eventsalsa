@@ -10,23 +10,36 @@
     "store": {
       "release-type": "go",
       "component": "store",
+      "exclude-paths": [
+        "store/examples"
+      ],
       "changelog-path": "CHANGELOG.md"
     },
     "snapshot": {
       "release-type": "go",
       "component": "snapshot",
       "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "snapshot/examples"
+      ],
       "changelog-path": "CHANGELOG.md"
     },
     "consumer": {
       "release-type": "go",
       "component": "consumer",
       "initial-version": "0.8.0",
+      "exclude-paths": [
+        "consumer/examples"
+      ],
       "changelog-path": "CHANGELOG.md"
     },
     "encryption": {
       "release-type": "go",
       "component": "encryption",
+      "exclude-paths": [
+        "encryption/kek",
+        "encryption/examples"
+      ],
       "changelog-path": "CHANGELOG.md"
     },
     "encryption/kek/awskms": {

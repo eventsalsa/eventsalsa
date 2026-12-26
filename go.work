@@ -5,6 +5,7 @@ use (
 	./choreo/examples
 	./choreo/trace
 	./consumer
+	./consumer/examples
 	./cqrs
 	./cqrs/examples
 	./cqrs/persistence
@@ -15,6 +16,8 @@ use (
 	./encryption/kek/gcpkms
 	./kit
 	./snapshot
+	./snapshot/examples
 	./spectest
 	./store
+	./store/examples
 )
