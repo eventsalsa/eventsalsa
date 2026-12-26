@@ -2,6 +2,13 @@
 
 > **Module Continuity:** Originally released as `eventsalsa/worker` (`v0.0.1`–`v0.1.0`) and `eventsalsa/projector` (`v0.2.0`–`v0.5.0` at `github.com/eventsalsa/projector`, `v0.6.0`–`v0.7.0` at `eventsalsa.dev/projector`), renamed to `eventsalsa.dev/consumer` in `v0.8.0`+ inside [`github.com/eventsalsa/eventsalsa`](https://github.com/eventsalsa/eventsalsa). Historical entries below are preserved.
 
+## [0.10.1](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.10.0...consumer/v0.10.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** bump downstream module go.mod pins to latest releases ([#691](https://github.com/eventsalsa/eventsalsa/issues/691)) ([e91a420](https://github.com/eventsalsa/eventsalsa/commit/e91a42040b34a96f83edf97ae9c875257f33db36))
+
 ## [0.10.0](https://github.com/eventsalsa/eventsalsa/compare/consumer/v0.9.2...consumer/v0.10.0) (2026-12-25)
 
 
