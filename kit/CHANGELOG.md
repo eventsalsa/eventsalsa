@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.29](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.28...kit/v0.0.29) (2026-12-26)
+
+
+### Bug Fixes
+
+* **kit:** enforce Gate 2/3 orchestration, scope EVENT006, and harden DLQ/snapshot guidance ([#744](https://github.com/eventsalsa/eventsalsa/issues/744)) ([8b3ff6b](https://github.com/eventsalsa/eventsalsa/commit/8b3ff6bd64b3f414c1f2d809dce4a973f08985b9))
+
 ## [0.0.28](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.27...kit/v0.0.28) (2026-12-26)
 
 
