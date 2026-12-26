@@ -510,7 +510,8 @@ func TestCase25_TxReactorCommandOutbox(t *testing.T) {
 	resetDB(t)
 	broker := newInMemBroker(t)
 	router := newRouter(t, broker, 2)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd25"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd25"))
 
 	bus, err := command.NewBus()
 	if err != nil {
@@ -545,6 +546,7 @@ func TestCase25_TxReactorCommandOutbox(t *testing.T) {
 		return bus.Dispatch(msg.Context(), cmdB{OrderID: p.OrderID})
 	})
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	reactor := funcTxReactor{
 		name: "policy_25",
@@ -608,7 +610,8 @@ func TestCase26_TxReactorRollback(t *testing.T) {
 	resetDB(t)
 	broker := newInMemBroker(t)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd26"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd26"))
 
 	var phantomCount atomic.Int32
 	router.AddConsumerHandler("sub_cmd_a_26", topicCmdA, broker, func(_ *message.Message) error {
@@ -616,6 +619,7 @@ func TestCase26_TxReactorRollback(t *testing.T) {
 		return nil
 	})
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	var attempts atomic.Int32
 	reactor := funcTxReactor{
@@ -692,7 +696,8 @@ func TestCase27_IndependentCommandFailure(t *testing.T) {
 		resetDB(t)
 		broker := newInMemBroker(t)
 		router := newRouter(t, broker, 3)
-		attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd27a"))
+		fwdRouter := newForwarderRouter(t)
+		attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd27a"))
 
 		var countA, countB atomic.Int32
 		router.AddConsumerHandler("sub_a_27t", topicCmdA, broker, func(_ *message.Message) error {
@@ -706,6 +711,7 @@ func TestCase27_IndependentCommandFailure(t *testing.T) {
 			return nil
 		})
 		startRouter(t, router)
+		startRouter(t, fwdRouter)
 
 		reactor := funcTxReactor{
 			name: "policy_27_transient",
@@ -747,7 +753,8 @@ func TestCase27_IndependentCommandFailure(t *testing.T) {
 		broker := newInMemBroker(t)
 		poisonMsgs, _ := subscribePoison(t, broker)
 		router := newRouter(t, broker, 3)
-		attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd27b"))
+		fwdRouter := newForwarderRouter(t)
+		attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd27b"))
 
 		var countA, countB atomic.Int32
 		router.AddConsumerHandler("sub_a_27p", topicCmdA, broker, func(_ *message.Message) error {
@@ -759,6 +766,7 @@ func TestCase27_IndependentCommandFailure(t *testing.T) {
 			return command.Reject(errors.New("permanent business rule violation"))
 		})
 		startRouter(t, router)
+		startRouter(t, fwdRouter)
 
 		reactor := funcTxReactor{
 			name: "policy_27_perm",
@@ -810,7 +818,8 @@ func TestCase28_IntraBCEventOutbox(t *testing.T) {
 	resetDB(t)
 	broker := newInMemBroker(t)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd28"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd28"))
 
 	var gotKind, gotScope string
 	var mu sync.Mutex
@@ -837,6 +846,7 @@ func TestCase28_IntraBCEventOutbox(t *testing.T) {
 		return err
 	})
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	// Use QueryExecModeExec pool to verify []byte -> text JSON adapter end-to-end!
 	err := pgx.BeginFunc(context.Background(), testExecPool, func(tx pgx.Tx) error {
@@ -880,7 +890,8 @@ func TestCase29_CrossBCContractOutbox(t *testing.T) {
 	resetDB(t)
 	broker := newInMemBroker(t)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd29"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd29"))
 
 	wantUUID := uuid.New().String()
 	wantEnv := messaging.Envelope{
@@ -909,6 +920,7 @@ func TestCase29_CrossBCContractOutbox(t *testing.T) {
 		return nil
 	})
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	err := pgx.BeginFunc(context.Background(), testExecPool, func(tx pgx.Tx) error {
 		pub, pubErr := commandoutbox.NewTxOutboxPublisher(tx, commandoutbox.OutboxTable, commandoutbox.OutboxTopic, testLogger)
@@ -1174,7 +1186,8 @@ func TestCase33_EntityDEKHappyPath(t *testing.T) {
 	broker := newInMemBroker(t)
 	decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 	router := newRouter(t, broker, 2)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd33"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd33"))
 
 	bus, err := command.NewBus()
 	if err != nil {
@@ -1195,6 +1208,7 @@ func TestCase33_EntityDEKHappyPath(t *testing.T) {
 		return bus.Dispatch(msg.Context(), c)
 	}).AddMiddleware(decryptMW)
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	secret := "SUPER-SECRET-PATIENT-DIAGNOSIS-33"
 	msgUUID := uuid.New().String()
@@ -1273,7 +1287,8 @@ func TestCase34_EntityDEKShreddedBeforeDelivery(t *testing.T) {
 		}),
 	)
 	router := newRouter(t, broker, 3)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd34"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd34"))
 
 	router.AddConsumerHandler("sub_enc_34", topicSensitiveCmd, broker, func(_ *message.Message) error {
 		dispatched.Add(1)
@@ -1319,6 +1334,7 @@ func TestCase34_EntityDEKShreddedBeforeDelivery(t *testing.T) {
 	}
 
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 	waitFor(t, "shredded message acked & skipped", func() bool { return skipped.Load() == 1 })
 	time.Sleep(100 * time.Millisecond)
 
@@ -1341,7 +1357,8 @@ func TestCase35_BucketDEKHappyAndExpire(t *testing.T) {
 
 	decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd35"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd35"))
 
 	var gotOK atomic.Int32
 	router.AddConsumerHandler("sub_bucket_35", topicSensitiveCmd, broker, func(msg *message.Message) error {
@@ -1354,6 +1371,7 @@ func TestCase35_BucketDEKHappyAndExpire(t *testing.T) {
 		return nil
 	}).AddMiddleware(decryptMW)
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	bucketID := "2026-12-22"
 	for _, body := range []string{"happy-bucket", "poison-this"} {
@@ -1422,7 +1440,8 @@ func TestCase36_AADSurvivesForwarder(t *testing.T) {
 	broker := newInMemBroker(t)
 	decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd36"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd36"))
 
 	var gotTopic string
 	var gotPayload string
@@ -1434,6 +1453,7 @@ func TestCase36_AADSurvivesForwarder(t *testing.T) {
 		return nil
 	}).AddMiddleware(decryptMW)
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	msgUUID := uuid.New().String()
 	want := `{"order_id":"ord-36"}`
@@ -1509,7 +1529,8 @@ func TestCase37_AADTamperReplay(t *testing.T) {
 
 			decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 			router := newRouter(t, broker, 3)
-			attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd37"))
+			fwdRouter := newForwarderRouter(t)
+			attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd37"))
 
 			var dispatched atomic.Int32
 			router.AddConsumerHandler("sub_37", topicPlaceOrder, broker, func(_ *message.Message) error {
@@ -1517,6 +1538,7 @@ func TestCase37_AADTamperReplay(t *testing.T) {
 				return nil
 			}).AddMiddleware(decryptMW)
 			startRouter(t, router)
+			startRouter(t, fwdRouter)
 
 			origUUID := uuid.New().String()
 			err := pgx.BeginFunc(context.Background(), testExecPool, func(tx pgx.Tx) error {
@@ -1567,7 +1589,8 @@ func TestCase38_DLQCiphertextInvariant(t *testing.T) {
 
 	decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 	router := newRouter(t, broker, 2)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd38"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd38"))
 
 	var attempts atomic.Int32
 	secret := "TOP-SECRET-DLQ-CHECK-38"
@@ -1580,6 +1603,7 @@ func TestCase38_DLQCiphertextInvariant(t *testing.T) {
 		return errors.New("transient failure exhausting retries")
 	}).AddMiddleware(decryptMW)
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	msgUUID := uuid.New().String()
 	plaintext, err := json.Marshal(sensitiveNoteCmd{PatientID: "pat-38", Note: secret})
@@ -1633,7 +1657,8 @@ func TestCase39_MixedPlaintextAndEncrypted(t *testing.T) {
 	broker := newInMemBroker(t)
 	decryptMW := commandoutbox.NewDecryptMiddleware(testEnv, testKeyStore, testPool)
 	router := newRouter(t, broker, 1)
-	attachForwarder(t, router, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd39"))
+	fwdRouter := newForwarderRouter(t)
+	attachForwarder(t, fwdRouter, broker, commandoutbox.OutboxTable, commandoutbox.OutboxOffsetsTable, uniqueGroup("fwd39"))
 
 	var mu sync.Mutex
 	seen := make(map[string]bool)
@@ -1648,6 +1673,7 @@ func TestCase39_MixedPlaintextAndEncrypted(t *testing.T) {
 		return nil
 	}).AddMiddleware(decryptMW)
 	startRouter(t, router)
+	startRouter(t, fwdRouter)
 
 	// Plaintext message (EncryptionNone)
 	err := pgx.BeginFunc(context.Background(), testExecPool, func(tx pgx.Tx) error {
