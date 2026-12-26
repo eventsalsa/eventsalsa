@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/gcpkms/v0.0.2...encryption/kek/gcpkms/v0.0.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** bump downstream module go.mod pins to latest releases ([#691](https://github.com/eventsalsa/eventsalsa/issues/691)) ([e91a420](https://github.com/eventsalsa/eventsalsa/commit/e91a42040b34a96f83edf97ae9c875257f33db36))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/encryption/kek/gcpkms/v0.0.1...encryption/kek/gcpkms/v0.0.2) (2026-12-25)
 
 

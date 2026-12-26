@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.25](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.24...kit/v0.0.25) (2026-12-26)
+
+
+### Features
+
+* **kit:** define trust-boundary error opacity and protocol decoupling in rules and skills ([#693](https://github.com/eventsalsa/eventsalsa/issues/693)) ([0bf7e75](https://github.com/eventsalsa/eventsalsa/commit/0bf7e758cb1b995b452749c9e840f7feb1470aa2))
+
 ## [0.0.24](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.23...kit/v0.0.24) (2026-12-25)
 
 

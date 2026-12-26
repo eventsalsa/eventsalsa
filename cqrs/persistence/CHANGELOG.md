@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.4...cqrs/persistence/v0.0.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** bump downstream module go.mod pins to latest releases ([#691](https://github.com/eventsalsa/eventsalsa/issues/691)) ([e91a420](https://github.com/eventsalsa/eventsalsa/commit/e91a42040b34a96f83edf97ae9c875257f33db36))
+
 ## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.3...cqrs/persistence/v0.0.4) (2026-12-25)
 
 
