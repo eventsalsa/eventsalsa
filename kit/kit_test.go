@@ -2145,6 +2145,7 @@ func TestIteration10SkillGuardrails(t *testing.T) {
 	for _, want := range []string{
 		"trace.WrapStateAdapter[S, E]",
 		"trace.StateEventContext",
+		"trace.WithStateInlineProjections",
 		"trace.RunOutboundContract",
 		"trace.RunInboundContract",
 		"trace.RunPolicy",

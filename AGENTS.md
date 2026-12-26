@@ -47,7 +47,7 @@ Module-specific guidelines and historical plans remain inside `<component>/AGENT
 ## 3. Git Workflow & Commit Conventions
 
 1. **Branching**: Do not work directly on `main` for normal feature/fix tasks; open a conventional branch (`feat/...`, `fix/...`, `chore/...`, `refactor/...`, `docs/...`, `test/...`).
-2. **Conventional Commits**: Format subject lines as `<type>(<scope>): <summary>` or `<type>: <summary>`. Scope with the component name (`store`, `snapshot`, `consumer`, `encryption`, `cqrs`, `docs`, `repo`) so Release Please scopes changelogs cleanly.
+2. **Conventional Commits**: Format subject lines as `<type>(<scope>): <summary>` or `<type>: <summary>`. Scope with the component name (`store`, `snapshot`, `consumer`, `encryption`, `cqrs`, `docs`, `repo`) so Release Please scopes changelogs cleanly. Use `feat(kit):` or `fix(kit):` (not `refactor(kit):`) when changing shipped embedded assets such as `kit/assets/**` so Release Please cuts a new `kit` release binary.
 3. **Multiline Commit Bodies**: Every commit must include a descriptive body after a blank line. Never embed literal `\n` characters inside a single `-m` string; pass multiple `-m` flags (`git commit -m "subject" -m "body paragraph"`).
 
 ---
