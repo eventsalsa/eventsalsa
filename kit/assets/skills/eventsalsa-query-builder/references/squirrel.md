@@ -1,6 +1,6 @@
 # PostgreSQL Query Builder Reference (Squirrel)
 
-Idiomatic `github.com/Masterminds/squirrel` + `pgx/v5` patterns for read-side `query.Bus` handlers. Keep simple static lookups as plain SQL; use Squirrel when optional filters, sorting, or pagination are dynamic.
+Idiomatic `github.com/Masterminds/squirrel` + `pgx/v5` patterns for both read-side `query.Bus` handlers and write-side State-Based `persistence` repositories. Keep simple static SQL plain; use Squirrel when optional filters, conditional column updates, sorting, or pagination become dynamic.
 
 ## Builder Setup & Wildcard Escaping
 
@@ -190,3 +190,61 @@ func buildKeysetQuery(f ListOrdersFilter, cur *OrderCursor, limit int) (string, 
 		ToSql()
 }
 ```
+
+## Write-Side Conditional State-Based Update (OCC)
+
+Inside `<ctx>/infra/persistence`, build dynamic updates for changed fields only, skip empty patches so `version` is not bumped spuriously, and always enforce optimistic concurrency (`WHERE id = $1 AND version = $N`):
+
+```go
+type InvoicePatch struct {
+	Status     *string
+	TotalCents *int64
+	ClearNotes bool
+}
+
+func buildInvoiceUpdate(id string, expectedVersion int64, now time.Time, p InvoicePatch) (sqlStr string, args []any, changed bool, err error) {
+	ub := psql.Update("invoicing.invoices")
+	if p.Status != nil {
+		ub = ub.Set("status", *p.Status)
+		changed = true
+	}
+	if p.TotalCents != nil {
+		ub = ub.Set("total_cents", *p.TotalCents)
+		changed = true
+	}
+	if p.ClearNotes {
+		ub = ub.Set("notes", nil)
+		changed = true
+	}
+	if !changed {
+		return "", nil, false, nil
+	}
+	sqlStr, args, err = ub.
+		Set("version", sq.Expr("version + 1")).
+		Set("updated_at", now).
+		Where(sq.Eq{"id": id, "version": expectedVersion}).
+		ToSql()
+	return sqlStr, args, true, err
+}
+
+func updateInvoiceTx(ctx context.Context, tx pgx.Tx, id string, expectedVersion int64, now time.Time, p InvoicePatch) error {
+	sqlStr, args, changed, err := buildInvoiceUpdate(id, expectedVersion, now, p)
+	if err != nil {
+		return fmt.Errorf("build update invoice SQL: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, sqlStr, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// In <ctx>/infra/persistence, return persistence.ErrConcurrencyConflict.
+		return fmt.Errorf("invoice %s version %d: concurrency conflict", id, expectedVersion)
+	}
+	return nil
+}
+```
+
+Multi-row aggregate child inserts inside the same transaction follow the same pattern using `psql.Insert("invoicing.invoice_lines").Columns(...).Values(...)` (checking `ToSql()` errors and executing on the same explicit `pgx.Tx`).
