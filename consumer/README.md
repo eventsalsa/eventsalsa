@@ -782,7 +782,7 @@ func (p *PrometheusObserver) OnBatchProcessed(_ context.Context, stats consumer.
 }
 ```
 
-See [`examples/telemetry/main.go`](examples/telemetry/main.go) for a complete runnable sample.
+See [`examples/telemetry/main.go`](examples/telemetry/main.go) for a complete runnable sample and [`examples/README.md`](examples/README.md) for the full set of examples covering all six handler shapes, `migrate-gen`, `NOTIFY` dispatching, lease leadership, and multi-daemon schema isolation.
 
 ## Development
 
