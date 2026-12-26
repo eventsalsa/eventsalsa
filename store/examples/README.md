@@ -1,6 +1,6 @@
 # eventsalsa/store Examples
 
-Runnable examples live in this standalone submodule (`eventsalsa.dev/store/examples`) and are linked locally to `eventsalsa.dev/store` via `go.mod`.
+Runnable examples live in this standalone submodule (`eventsalsa.dev/store/examples`).
 
 ## Examples
 

@@ -2,8 +2,6 @@
 
 Runnable examples demonstrating envelope encryption, GDPR crypto-shredding, blind indexing, DEK rotation, batch KEK migration, and reusable scope cleanup.
 
-> This directory is a separate internal Go module (`eventsalsa.dev/encryption/examples`) with a local `replace eventsalsa.dev/encryption => ../` directive so it runs against the workspace checkout without modifying published modules.
-
 ## Examples
 
 | Example | Storage | Demonstrates |

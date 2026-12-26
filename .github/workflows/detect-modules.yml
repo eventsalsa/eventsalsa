@@ -154,15 +154,15 @@ jobs:
         run: |
           all_modules='[
             {"key":"store","dir":"store","integration":true,"published":true,"gosec_name":"store","gosec_args":"-exclude-dir=examples"},
-            {"key":"store_examples","dir":"store/examples","integration":false,"published":false,"gosec_name":"store-examples","gosec_args":""},
+            {"key":"store_examples","dir":"store/examples","integration":true,"published":false,"gosec_name":"store-examples","gosec_args":""},
             {"key":"snapshot","dir":"snapshot","integration":true,"published":true,"gosec_name":"snapshot","gosec_args":"-exclude-dir=examples"},
-            {"key":"snapshot_examples","dir":"snapshot/examples","integration":false,"published":false,"gosec_name":"snapshot-examples","gosec_args":""},
+            {"key":"snapshot_examples","dir":"snapshot/examples","integration":true,"published":false,"gosec_name":"snapshot-examples","gosec_args":""},
             {"key":"consumer","dir":"consumer","integration":true,"published":true,"gosec_name":"consumer","gosec_args":"-exclude-dir=examples"},
-            {"key":"consumer_examples","dir":"consumer/examples","integration":false,"published":false,"gosec_name":"consumer-examples","gosec_args":""},
+            {"key":"consumer_examples","dir":"consumer/examples","integration":true,"published":false,"gosec_name":"consumer-examples","gosec_args":""},
             {"key":"encryption","dir":"encryption","integration":true,"published":true,"gosec_name":"encryption","gosec_args":"-exclude-dir=kek/awskms -exclude-dir=kek/gcpkms -exclude-dir=examples"},
             {"key":"encryption_awskms","dir":"encryption/kek/awskms","integration":false,"published":true,"gosec_name":"encryption-kek-awskms","gosec_args":""},
             {"key":"encryption_gcpkms","dir":"encryption/kek/gcpkms","integration":false,"published":true,"gosec_name":"encryption-kek-gcpkms","gosec_args":""},
-            {"key":"encryption_examples","dir":"encryption/examples","integration":false,"published":false,"gosec_name":"encryption-examples","gosec_args":""},
+            {"key":"encryption_examples","dir":"encryption/examples","integration":true,"published":false,"gosec_name":"encryption-examples","gosec_args":""},
             {"key":"cqrs","dir":"cqrs","integration":true,"published":true,"gosec_name":"cqrs","gosec_args":"-exclude-dir=examples -exclude-dir=persistence"},
             {"key":"cqrs_persistence","dir":"cqrs/persistence","integration":false,"published":true,"gosec_name":"cqrs-persistence","gosec_args":"-exclude-dir=postgres"},
             {"key":"cqrs_persistence_postgres","dir":"cqrs/persistence/postgres","integration":true,"published":true,"gosec_name":"cqrs-persistence-postgres","gosec_args":""},
@@ -216,7 +216,7 @@ jobs:
                   (.key == "spectest" and $spectest == "true") or
                   (.key == "choreo" and $choreo == "true") or
                   (.key == "choreo_trace" and ($choreo_trace == "true" or $choreo == "true" or $consumer == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $store == "true")) or
-                  (.key == "choreo_examples" and ($choreo_examples == "true" or $choreo_trace == "true" or $choreo == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $consumer == "true" or $snapshot == "true" or $store == "true" or $spectest == "true")) or
+                  (.key == "choreo_examples" and ($choreo_examples == "true" or $choreo_trace == "true" or $choreo == "true" or $cqrs_persistence_postgres == "true" or $cqrs_persistence == "true" or $cqrs == "true" or $consumer == "true" or $encryption == "true" or $snapshot == "true" or $store == "true" or $spectest == "true")) or
                   (.key == "kit" and $kit == "true")
                 ) ]')
           fi

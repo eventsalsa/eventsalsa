@@ -1,6 +1,6 @@
 GO_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples kit
 SECURITY_MODULES := $(filter-out store/examples snapshot/examples consumer/examples encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
-INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres cqrs/examples choreo/trace choreo/examples
+INTEGRATION_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples encryption encryption/examples cqrs cqrs/persistence/postgres cqrs/examples choreo/trace choreo/examples
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
 	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo check-kit
@@ -108,7 +108,7 @@ check-consumer: ## Run full Go check suite for consumer and examples
 check-encryption: ## Run full Go check suite for encryption and KMS/example submodules
 	$(MAKE) -C encryption check
 
-check-cqrs: ## Run full Go check suite for cqrs
+check-cqrs: ## Run full Go check suite for cqrs and examples
 	$(MAKE) -C cqrs check
 
 check-spectest: ## Run full Go check suite for spectest
