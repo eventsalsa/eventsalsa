@@ -1,6 +1,6 @@
 # snapshot/examples
 
-Runnable example submodule (`eventsalsa.dev/snapshot/examples`) demonstrating `eventsalsa.dev/snapshot` alongside `eventsalsa.dev/store` and PostgreSQL.
+Runnable examples demonstrating `eventsalsa.dev/snapshot` alongside `eventsalsa.dev/store` and PostgreSQL.
 
 ## Examples
 

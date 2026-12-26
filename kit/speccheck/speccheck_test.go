@@ -210,7 +210,7 @@ func TestCheck_ContextParityAndNoSPEC005(t *testing.T) {
 	}
 }
 
-func TestCheck_WithEventSourcingExamplePassesLoose(t *testing.T) {
+func TestCheck_WithEventSourcingExamplePassesStrictAndLoose(t *testing.T) {
 	t.Parallel()
 
 	exampleSpecs := filepath.Join("..", "..", "choreo", "examples", "with-event-sourcing", "specs")
@@ -236,8 +236,8 @@ func TestCheck_WithEventSourcingExamplePassesLoose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check strict on example: %v", err)
 	}
-	if !hasCode(strictVs, speccheck.CodeContextMismatch) {
-		t.Fatalf("expected SPEC004 missing domain.md on .choreo-only example in strict mode, got: %v", strictVs)
+	if len(strictVs) != 0 {
+		t.Fatalf("expected 0 violations in strict mode on with-event-sourcing, got: %v", strictVs)
 	}
 }
 
