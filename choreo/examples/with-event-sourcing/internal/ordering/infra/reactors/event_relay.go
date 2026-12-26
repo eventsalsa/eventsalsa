@@ -9,7 +9,6 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
 
-	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/infra/persistence"
 	"eventsalsa.dev/consumer"
 	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/store"
@@ -43,7 +42,7 @@ func (r *EventRelay) React(ctx context.Context, pe store.PersistedEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	envelopes, err := persistence.EncodePersistedEvent(pe)
+	envelopes, err := EncodePersistedEvent(pe)
 	if err != nil {
 		return failure.Permanent(err)
 	}

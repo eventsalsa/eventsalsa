@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -16,18 +15,6 @@ import (
 	cqrspostgres "eventsalsa.dev/cqrs/persistence/postgres"
 	"eventsalsa.dev/cqrs/query"
 )
-
-func rejectionClassifierMiddleware() command.Middleware {
-	return func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if err == nil {
-				return nil
-			}
-			return classifyRejection(err)
-		}
-	}
-}
 
 func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) {
 	obsMW, err := command.ObservabilityMiddleware()
@@ -44,8 +31,8 @@ func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) 
 		return nil, err
 	}
 	middlewares := []command.Middleware{
-		rejectionClassifierMiddleware(),
 		obsMW,
+		command.DisallowNestedCommandMiddleware(),
 	}
 	for _, mw := range innerMiddleware {
 		if mw != nil {
@@ -54,6 +41,7 @@ func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) 
 	}
 	middlewares = append(middlewares, retryMW)
 	return command.NewBus(
+		command.WithErrorClassifier(classifyRejection),
 		command.WithMiddleware(middlewares...),
 	)
 }
@@ -193,7 +181,7 @@ func NewOrderingQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	bus, err := query.NewBus(query.WithMiddleware(obsMW))
+	bus, err := query.NewBus(query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()))
 	if err != nil {
 		return nil, err
 	}

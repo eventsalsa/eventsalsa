@@ -1,4 +1,4 @@
-package persistence
+package reactors
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain/events"
 	orderingevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/events"
+	"eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/store"
 )
 
@@ -65,10 +66,19 @@ func TestEncodePersistedEventRoutesLifecycleAndSkipsPrivateFacts(t *testing.T) {
 	if len(placedEnvs) != 1 || placedEnvs[0].Topic != orderingevents.OrderPlacedTopic {
 		t.Fatalf("unexpected OrderPlaced envelopes: %+v", placedEnvs)
 	}
-	if placedEnvs[0].Message.Metadata.Get("trace_id") != "tr-42" ||
-		placedEnvs[0].Message.Metadata.Get("causation_id") != "cmd-42" ||
-		placedEnvs[0].Message.Metadata.Get("event_id") != eventID.String() {
-		t.Fatalf("unexpected metadata: %+v", placedEnvs[0].Message.Metadata)
+	placedMeta, err := messaging.ParseFromMap(placedEnvs[0].Message.Metadata)
+	if err != nil {
+		t.Fatalf("ParseFromMap(OrderPlaced): %v", err)
+	}
+	if placedMeta.Kind != messaging.KindEvent ||
+		placedMeta.Scope != messaging.ScopeContract ||
+		placedMeta.Type != "OrderPlaced" ||
+		placedMeta.BC != "ordering" ||
+		placedMeta.ContentType != messaging.ContentTypeProtobuf ||
+		placedMeta.TraceID != "tr-42" ||
+		placedMeta.CausationID != "cmd-42" ||
+		placedMeta.EventID != eventID.String() {
+		t.Fatalf("unexpected canonical envelope: %+v", placedMeta)
 	}
 
 	var placedPB orderingevents.OrderPlaced
@@ -93,6 +103,13 @@ func TestEncodePersistedEventRoutesLifecycleAndSkipsPrivateFacts(t *testing.T) {
 		confirmedEnvs[0].Topic != InternalOrderConfirmedTopic ||
 		confirmedEnvs[1].Topic != orderingevents.OrderConfirmedTopic {
 		t.Fatalf("unexpected OrderConfirmed envelopes: %+v", confirmedEnvs)
+	}
+	internalMeta, err := messaging.ParseFromMap(confirmedEnvs[0].Message.Metadata)
+	if err != nil {
+		t.Fatalf("ParseFromMap(internal OrderConfirmed): %v", err)
+	}
+	if internalMeta.Scope != messaging.ScopeInternal || internalMeta.ContentType != messaging.ContentTypeJSON {
+		t.Fatalf("unexpected internal envelope: %+v", internalMeta)
 	}
 
 	var internalConfirmed events.OrderConfirmed

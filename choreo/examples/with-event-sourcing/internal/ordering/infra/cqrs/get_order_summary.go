@@ -2,10 +2,13 @@ package cqrs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	orderingpublic "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public"
 	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
 )
 
@@ -52,6 +55,9 @@ func (h *GetOrderSummaryHandler) Handle(
 		&summary.Version,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, orderingpublic.ErrOrderNotFound
+		}
 		return nil, err
 	}
 	summary.DisplayTotal = fmt.Sprintf("$%.2f", float64(totalCents)/100.0)

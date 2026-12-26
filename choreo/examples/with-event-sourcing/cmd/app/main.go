@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"time"
 	"uuid"
@@ -18,10 +18,14 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/bootstrap"
-	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
-	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/delivery/http"
 	orderingqueries "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public/queries"
 	"eventsalsa.dev/cqrs/query"
+)
+
+const (
+	statusCanceled             = "CANCELED"
+	statusFulfillmentRequested = "FULFILLMENT_REQUESTED"
 )
 
 func run(ctx context.Context) (retErr error) {
@@ -51,8 +55,16 @@ func run(ctx context.Context) (retErr error) {
 		return err
 	}
 
-	srv := httptest.NewServer(apphttp.NewHandler(app.OrderingCommands, app.OrderingQueries, auth))
-	defer srv.Close()
+	baseURL, closeSrv, err := startHTTPServer(runCtx, apphttp.NewHandler(app.OrderingCommands, app.OrderingQueries, auth))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := closeSrv(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	routerErrCh := make(chan error, 1)
 	go func() { routerErrCh <- app.Router.Run(runCtx) }()
@@ -68,10 +80,10 @@ func run(ctx context.Context) (retErr error) {
 	// 1. Happy path: POST /orders -> /items -> /place -> CollectionPolicy -> CollectPayment
 	// -> PaymentCaptured -> PaymentPolicy -> ConfirmOrder -> FulfillmentPolicy -> RequestFulfillment.
 	happyID := "ord-" + uuid.New().String()[:8]
-	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, happyID, "cust-42", true); flowErr != nil {
+	if flowErr := runOrderHTTPFlow(runCtx, httpClient, baseURL, customerToken, happyID, "cust-42", true); flowErr != nil {
 		return flowErr
 	}
-	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, orderingdomain.StatusFulfillmentRequested)
+	fulfilled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, happyID, statusFulfillmentRequested)
 	if err != nil {
 		return err
 	}
@@ -80,10 +92,10 @@ func run(ctx context.Context) (retErr error) {
 
 	// 2. Declined card path: OrderPlaced -> CollectionPolicy -> PaymentDeclined -> CancelOrder.
 	declinedID := "ord-" + uuid.New().String()[:8]
-	if flowErr := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, declinedID, "cust-declined", true); flowErr != nil {
+	if flowErr := runOrderHTTPFlow(runCtx, httpClient, baseURL, customerToken, declinedID, "cust-declined", true); flowErr != nil {
 		return flowErr
 	}
-	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, orderingdomain.StatusCanceled)
+	canceled, err := waitForSummaryStatus(runCtx, app.OrderingQueries, declinedID, statusCanceled)
 	if err != nil {
 		return err
 	}
@@ -92,12 +104,35 @@ func run(ctx context.Context) (retErr error) {
 
 	// 3. Domain rejection path: attempting to place an empty order returns HTTP 422.
 	emptyID := "ord-" + uuid.New().String()[:8]
-	if err := runOrderHTTPFlow(runCtx, srv.Client(), srv.URL, customerToken, emptyID, "cust-7", false); err != nil {
+	if err := runOrderHTTPFlow(runCtx, httpClient, baseURL, customerToken, emptyID, "cust-7", false); err != nil {
 		return err
 	}
 
 	cancel()
 	return awaitShutdown(routerErrCh, orderingErrCh, paymentsErrCh)
+}
+
+func startHTTPServer(ctx context.Context, handler http.Handler) (baseURL string, closeFn func() error, err error) {
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	srvErrCh := make(chan error, 1)
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			srvErrCh <- serveErr
+			return
+		}
+		srvErrCh <- nil
+	}()
+	return "http://" + ln.Addr().String(), func() error {
+		return errors.Join(srv.Close(), <-srvErrCh)
+	}, nil
 }
 
 func runOrderHTTPFlow(

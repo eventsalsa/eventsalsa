@@ -1,4 +1,4 @@
-package persistence
+package reactors
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/domain/events"
 	paymentsevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/public/events"
+	"eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/store"
 )
 
@@ -45,6 +46,21 @@ func TestEncodePersistedEventRoutesPaymentsToIntegrationTopics(t *testing.T) {
 	if len(capEnvs) != 1 || capEnvs[0].Topic != paymentsevents.PaymentCapturedTopic {
 		t.Fatalf("unexpected captured envelopes: %+v", capEnvs)
 	}
+	capMeta, err := messaging.ParseFromMap(capEnvs[0].Message.Metadata)
+	if err != nil {
+		t.Fatalf("ParseFromMap(PaymentCaptured): %v", err)
+	}
+	if capMeta.Kind != messaging.KindEvent ||
+		capMeta.Scope != messaging.ScopeContract ||
+		capMeta.Type != "PaymentCaptured" ||
+		capMeta.BC != "payments" ||
+		capMeta.ContentType != messaging.ContentTypeProtobuf ||
+		capMeta.TraceID != "tr-100" ||
+		capMeta.CausationID != "cmd-pay-100" ||
+		capMeta.EventID != eventID.String() {
+		t.Fatalf("unexpected canonical envelope: %+v", capMeta)
+	}
+
 	var capPB paymentsevents.PaymentCaptured
 	if uErr := proto.Unmarshal(capEnvs[0].Message.Payload, &capPB); uErr != nil {
 		t.Fatalf("unmarshal captured proto: %v", uErr)

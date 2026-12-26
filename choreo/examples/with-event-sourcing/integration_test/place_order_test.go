@@ -7,7 +7,7 @@ import (
 	"testing"
 	"uuid"
 
-	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/http"
+	apphttp "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/delivery/http"
 	orderingdomain "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/domain"
 )
 

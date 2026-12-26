@@ -1,4 +1,4 @@
-package persistence
+package reactors
 
 import (
 	"fmt"
@@ -7,7 +7,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/domain/events"
+	"eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/infra/persistence"
 	paymentsevents "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/payments/public/events"
+	"eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/store"
 )
 
@@ -21,7 +23,7 @@ type EventEnvelope struct {
 //
 //nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
 func EncodePersistedEvent(pe store.PersistedEvent) ([]EventEnvelope, error) {
-	domainEv, err := FromESEvent(pe)
+	domainEv, err := persistence.FromESEvent(pe)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +40,26 @@ func EncodePersistedEvent(pe store.PersistedEvent) ([]EventEnvelope, error) {
 
 	eventID := pe.EventID.String()
 	msg := message.NewMessage(eventID, raw)
-	msg.Metadata.Set("event_id", eventID)
-	msg.Metadata.Set("aggregate_id", pe.StreamID)
-	msg.Metadata.Set("partition_key", pe.StreamID)
+	env := messaging.Envelope{
+		Kind:        messaging.KindEvent,
+		Scope:       messaging.ScopeContract,
+		Type:        pe.EventType,
+		BC:          "payments",
+		ContentType: messaging.ContentTypeProtobuf,
+		EventID:     eventID,
+		Encryption:  messaging.EncryptionNone,
+	}
 	if pe.TraceID.Valid && pe.TraceID.String != "" {
-		msg.Metadata.Set("trace_id", pe.TraceID.String)
+		env.TraceID = pe.TraceID.String
 	}
 	if pe.CausationID.Valid && pe.CausationID.String != "" {
-		msg.Metadata.Set("causation_id", pe.CausationID.String)
+		env.CausationID = pe.CausationID.String
 	}
+	if err := env.ApplyToMap(msg.Metadata); err != nil {
+		return nil, fmt.Errorf("apply messaging envelope for %s: %w", pe.EventType, err)
+	}
+	msg.Metadata.Set("aggregate_id", pe.StreamID)
+	msg.Metadata.Set("partition_key", pe.StreamID)
 
 	return []EventEnvelope{{Topic: topic, Message: msg}}, nil
 }

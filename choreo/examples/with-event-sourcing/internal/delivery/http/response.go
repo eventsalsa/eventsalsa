@@ -3,16 +3,16 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	stdhttp "net/http"
 
-	"github.com/jackc/pgx/v5"
-
+	orderingpublic "eventsalsa.dev/choreo/examples/with-event-sourcing/internal/ordering/public"
 	"eventsalsa.dev/cqrs/command"
 )
 
 func decodeJSON(w stdhttp.ResponseWriter, r *stdhttp.Request, dst any) bool {
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		stdhttp.Error(w, err.Error(), stdhttp.StatusBadRequest)
+		stdhttp.Error(w, "invalid request body", stdhttp.StatusBadRequest)
 		return false
 	}
 	return true
@@ -21,13 +21,13 @@ func decodeJSON(w stdhttp.ResponseWriter, r *stdhttp.Request, dst any) bool {
 func writeJSON(w stdhttp.ResponseWriter, status int, payload any) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		stdhttp.Error(w, err.Error(), stdhttp.StatusInternalServerError)
+		stdhttp.Error(w, "internal server error", stdhttp.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if _, writeErr := w.Write(body); writeErr != nil {
-		stdhttp.Error(w, writeErr.Error(), stdhttp.StatusInternalServerError)
+		log.Printf("http delivery write response: %v", writeErr)
 	}
 }
 
@@ -37,16 +37,16 @@ func writeCommandResponse(w stdhttp.ResponseWriter, err error, okStatus int) {
 		return
 	}
 	if command.IsRejected(err) {
-		stdhttp.Error(w, err.Error(), stdhttp.StatusUnprocessableEntity)
+		stdhttp.Error(w, "command rejected", stdhttp.StatusUnprocessableEntity)
 		return
 	}
-	stdhttp.Error(w, err.Error(), stdhttp.StatusInternalServerError)
+	stdhttp.Error(w, "internal server error", stdhttp.StatusInternalServerError)
 }
 
 func writeQueryError(w stdhttp.ResponseWriter, err error) {
-	status := stdhttp.StatusInternalServerError
-	if errors.Is(err, pgx.ErrNoRows) {
-		status = stdhttp.StatusNotFound
+	if errors.Is(err, orderingpublic.ErrOrderNotFound) {
+		stdhttp.Error(w, "order not found", stdhttp.StatusNotFound)
+		return
 	}
-	stdhttp.Error(w, err.Error(), status)
+	stdhttp.Error(w, "internal server error", stdhttp.StatusInternalServerError)
 }

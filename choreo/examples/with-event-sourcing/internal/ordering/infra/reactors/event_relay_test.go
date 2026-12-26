@@ -38,7 +38,7 @@ func TestEventRelayPublishesAndClassifiesFailures(t *testing.T) {
 		}
 	})
 
-	intCh, err := ps.Subscribe(context.Background(), persistence.InternalOrderConfirmedTopic)
+	intCh, err := ps.Subscribe(context.Background(), reactors.InternalOrderConfirmedTopic)
 	if err != nil {
 		t.Fatalf("subscribe internal: %v", err)
 	}
