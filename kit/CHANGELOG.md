@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.28](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.27...kit/v0.0.28) (2026-12-26)
+
+
+### Bug Fixes
+
+* **kit:** tighten spec-workflow Gate 2/3, two-session oracle execution, and Day-0 specs hygiene ([#733](https://github.com/eventsalsa/eventsalsa/issues/733)) ([139c4b4](https://github.com/eventsalsa/eventsalsa/commit/139c4b4008153ffae43bb02a384482fb872480c0))
+
 ## [0.0.27](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.26...kit/v0.0.27) (2026-12-26)
 
 
