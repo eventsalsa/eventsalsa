@@ -33,6 +33,7 @@ test:
 ## Run integration-tagged tests (requires Docker when Postgres integration tests are present)
 test-integration:
 	go test -p 1 -race -count=1 -tags=integration ./...
+	go test -C examples -p 1 -v -race -count=1 -tags=integration ./...
 
 ## Build all packages across root module and sub-modules
 build:

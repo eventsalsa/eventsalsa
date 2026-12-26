@@ -1,164 +1,359 @@
-// Example: Secret encryption with key rotation and historical audit retention.
+// Example: Secret encryption with DEK rotation, batch KEK migration via
+// postgres.RewrapKeys, retiring an old KEK, and reusable cleanup via store.DeleteKeys.
 //
-// Unlike user PII (which is pinned to 1 DEK and destroyed for GDPR erasure),
-// application secrets (e.g. API tokens, third-party webhook secrets, credentials)
-// require periodic rotation while preserving the ability to decrypt historical records.
-//
-// Workflow:
-//  1. Secret v1 is created: store.CreateKey(ctx, conn, "api_token", "stripe")
-//  2. Payloads are encrypted under v1.
-//  3. When credentials rotate (e.g. 90-day policy), call store.RotateKey(ctx, conn, "api_token", "stripe").
-//     - Atomically soft-revokes version 1 (revoked_at = NOW()) and inserts DEK version 2.
-//  4. New writes automatically use active key version 2.
-//  5. Historical events/receipts encrypted under version 1 remain decryptable by fetching
-//     key version 1 explicitly: store.GetKey(ctx, conn, "api_token", "stripe", 1).
+// Unlike user PII (pinned to 1 DEK and tombstoned via DestroyKeys for GDPR erasure),
+// operational secrets require:
+//  1. Periodic DEK rotation via store.RotateKey (preserving historical read access).
+//  2. Administrative KEK rotation / migration via postgres.RewrapKeys (DryRun + batched rewrap).
+//  3. Reusable deletion via store.DeleteKeys when a scope may be recreated later without a tombstone.
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/testcontainers/testcontainers-go"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 
+	"eventsalsa.dev/encryption"
 	"eventsalsa.dev/encryption/cipher/aesgcm"
 	"eventsalsa.dev/encryption/envelope"
+	"eventsalsa.dev/encryption/examples/internal/pgutil"
+	"eventsalsa.dev/encryption/kek"
+	"eventsalsa.dev/encryption/kek/local"
 	"eventsalsa.dev/encryption/postgres"
-	"eventsalsa.dev/encryption/postgres/migrations"
-	"eventsalsa.dev/encryption/testutil"
 )
 
+const (
+	keyLength = 32
+	scope     = "api_token"
+
+	payloadV1 = "sk_live_2026_q1_initial_token_value" // #nosec G101 -- synthetic example payload
+	payloadV2 = "sk_live_2026_q2_rotated_token_value" // #nosec G101 -- synthetic example payload
+)
+
+type secretRun struct {
+	pool     *pgxpool.Pool
+	cfg      postgres.Config
+	out      io.Writer
+	secretID string
+	oldKEKID string
+	newKEKID string
+	oldKEK   []byte
+	newKEK   []byte
+}
+
 func main() {
-	if err := run(); err != nil {
+	if err := execute(context.Background(), os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	ctx := context.Background()
-
-	// 1. Connect to PostgreSQL (uses DATABASE_URL or starts an ephemeral container)
-	pool, cleanup, err := connectPostgres(ctx)
+func execute(ctx context.Context, out io.Writer) error {
+	cfg := postgres.DefaultConfig()
+	pool, cleanup, err := pgutil.Connect(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer cleanup()
 
-	// 2. Initialize Keyring, Cipher, Envelope engine, and Postgres Keystore
-	keyring := testutil.NewTestKeyring()
-	c := aesgcm.New()
-	env := envelope.New(keyring, c)
-	store := postgres.NewStore(env, postgres.Config{})
+	return run(ctx, pool, cfg, out)
+}
 
-	scope, secretID := "api_token", "stripe_production"
+func run(ctx context.Context, pool *pgxpool.Pool, cfg postgres.Config, out io.Writer) error {
+	cfg = postgres.ApplyDefaults(cfg)
 
-	// 3. Initial Secret Creation (Version 1)
-	keyV1, err := store.CreateKey(ctx, pool, scope, secretID)
+	runID, err := randomHex(8)
 	if err != nil {
-		return fmt.Errorf("create key v1: %w", err)
+		return fmt.Errorf("generate run ID: %w", err)
 	}
 
-	secretPayloadV1 := "sk_live_2026_q1_initial_token_value" // #nosec G101 -- synthetic example payload
-	cipherV1, err := env.EncryptString(ctx, keyV1, secretPayloadV1, nil)
+	oldKEK, err := randomKey()
 	if err != nil {
-		return fmt.Errorf("encrypt v1: %w", err)
+		return fmt.Errorf("generate old KEK: %w", err)
 	}
-	fmt.Printf("1. Created key version %d. Encrypted secret: %s\n", keyV1.KeyVersion, cipherV1)
+	defer encryption.ZeroBytes(oldKEK)
 
-	// 4. 90-Day Secret Rotation: Generate Version 2 and soft-revoke Version 1
-	keyV2, err := store.RotateKey(ctx, pool, scope, secretID)
+	newKEK, err := randomKey()
 	if err != nil {
-		return fmt.Errorf("rotate key to v2: %w", err)
+		return fmt.Errorf("generate new KEK: %w", err)
 	}
+	defer encryption.ZeroBytes(newKEK)
 
-	secretPayloadV2 := "sk_live_2026_q2_rotated_token_value" // #nosec G101 -- synthetic example payload
-	cipherV2, err := env.EncryptString(ctx, keyV2, secretPayloadV2, nil)
-	if err != nil {
-		return fmt.Errorf("encrypt v2: %w", err)
-	}
-	fmt.Printf("2. Rotated to active key version %d. Encrypted new secret: %s\n", keyV2.KeyVersion, cipherV2)
-
-	// 5. Audit Verification: Historical and active secrets both decrypt accurately
-	histKeyV1, err := store.GetKey(ctx, pool, scope, secretID, 1)
-	if err != nil {
-		return fmt.Errorf("get key v1: %w", err)
-	}
-	fmt.Printf("3. Historical key v1 status: revoked_at = %s\n", histKeyV1.RevokedAt.Format(time.RFC3339))
-
-	plainV1, err := env.DecryptString(ctx, histKeyV1, cipherV1, nil)
-	if err != nil {
-		return fmt.Errorf("decrypt v1: %w", err)
-	}
-	plainV2, err := env.DecryptString(ctx, keyV2, cipherV2, nil)
-	if err != nil {
-		return fmt.Errorf("decrypt v2: %w", err)
+	sr := &secretRun{
+		pool:     pool,
+		cfg:      cfg,
+		out:      out,
+		secretID: "stripe_production_" + runID,
+		oldKEKID: "local-v1-" + runID,
+		newKEKID: "local-v2-" + runID,
+		oldKEK:   oldKEK,
+		newKEK:   newKEK,
 	}
 
-	fmt.Printf("4. Decrypted historical secret (v1): %s\n", plainV1)
-	fmt.Printf("   Decrypted active secret     (v2): %s\n", plainV2)
+	// Best-effort cleanup so repeated runs against a persistent database leave no stale rows.
+	initialEnv, initialCache, err := newCachedEnvelope(map[string][]byte{sr.oldKEKID: sr.oldKEK}, sr.oldKEKID)
+	if err != nil {
+		return err
+	}
+	defer initialCache.Close()
 
-	fmt.Println("\n✓ Secret rotation successful: active key updated while historical audit trail remains readable.")
+	initialStore := postgres.NewStore(initialEnv, cfg)
+	defer func() {
+		_ = initialStore.DeleteKeys(context.WithoutCancel(ctx), pool, scope, sr.secretID) //nolint:errcheck // best-effort cleanup
+	}()
+
+	// 1. Create v1, rotate to v2, and verify both decrypt under oldKEKID.
+	cipherV1, cipherV2, err := sr.createAndRotate(ctx, initialStore, initialEnv)
+	if err != nil {
+		return err
+	}
+
+	// 2. DryRun + batch KEK migration with RewrapKeys, then retire oldKEKID.
+	retiredStore, retiredCache, err := sr.migrateAndRetireKEK(ctx, initialCache, cipherV1, cipherV2)
+	if err != nil {
+		return err
+	}
+	defer retiredCache.Close()
+
+	// 3. DeleteKeys clears keys without writing a tombstone so the scope can be recreated.
+	return sr.verifyReusableDelete(ctx, retiredStore, retiredCache)
+}
+
+func (sr *secretRun) createAndRotate(
+	ctx context.Context,
+	store *postgres.Store,
+	env *envelope.Envelope,
+) (cipherV1, cipherV2 string, err error) {
+	keyV1, err := store.CreateKey(ctx, sr.pool, scope, sr.secretID)
+	if err != nil {
+		return "", "", fmt.Errorf("create key v1: %w", err)
+	}
+
+	cipherV1, err = env.EncryptString(ctx, keyV1, payloadV1, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("encrypt v1: %w", err)
+	}
+
+	keyV2, err := store.RotateKey(ctx, sr.pool, scope, sr.secretID)
+	if err != nil {
+		return "", "", fmt.Errorf("rotate key to v2: %w", err)
+	}
+
+	cipherV2, err = env.EncryptString(ctx, keyV2, payloadV2, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("encrypt v2: %w", err)
+	}
+
+	histKeyV1, err := store.GetKey(ctx, sr.pool, scope, sr.secretID, 1)
+	if err != nil {
+		return "", "", fmt.Errorf("get historical key v1: %w", err)
+	}
+	if histKeyV1.RevokedAt == nil {
+		return "", "", fmt.Errorf("expected key v1 to be soft-revoked after RotateKey")
+	}
+
+	if err := verifyDecryption(ctx, env, histKeyV1, cipherV1, payloadV1); err != nil {
+		return "", "", fmt.Errorf("verify v1 before rewrap: %w", err)
+	}
+	if err := verifyDecryption(ctx, env, keyV2, cipherV2, payloadV2); err != nil {
+		return "", "", fmt.Errorf("verify v2 before rewrap: %w", err)
+	}
+
+	if _, err := fmt.Fprintf(sr.out, "1. Created v1 (revoked_at=%s) and rotated to active v2 under KEK %q\n",
+		histKeyV1.RevokedAt.Format(time.RFC3339), sr.oldKEKID); err != nil {
+		return "", "", err
+	}
+	return cipherV1, cipherV2, nil
+}
+
+func (sr *secretRun) migrateAndRetireKEK(
+	ctx context.Context,
+	initialCache *kek.CachingKeyring,
+	cipherV1, cipherV2 string,
+) (*postgres.Store, *kek.CachingKeyring, error) {
+	transitionEnv, transitionCache, err := newCachedEnvelope(map[string][]byte{
+		sr.oldKEKID: sr.oldKEK,
+		sr.newKEKID: sr.newKEK,
+	}, sr.newKEKID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer transitionCache.Close()
+
+	dryRunResult, err := postgres.RewrapKeys(ctx, sr.pool, sr.cfg, transitionEnv, postgres.RewrapKeysOptions{
+		FromKEKID: sr.oldKEKID,
+		ToKEKID:   sr.newKEKID,
+		BatchSize: 1,
+		DryRun:    true,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("rewrap dry run: %w", err)
+	}
+	if dryRunResult.MatchedRows != 2 || dryRunResult.RemainingRows != 2 || dryRunResult.RewrappedRows != 0 {
+		return nil, nil, fmt.Errorf("unexpected dry-run result: %+v", dryRunResult)
+	}
+
+	rewrapResult, err := postgres.RewrapKeys(ctx, sr.pool, sr.cfg, transitionEnv, postgres.RewrapKeysOptions{
+		FromKEKID: sr.oldKEKID,
+		ToKEKID:   sr.newKEKID,
+		BatchSize: 1,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("rewrap keys: %w", err)
+	}
+	if rewrapResult.RewrappedRows != 2 || rewrapResult.RemainingRows != 0 || rewrapResult.Batches != 2 {
+		return nil, nil, fmt.Errorf("unexpected rewrap result: %+v", rewrapResult)
+	}
+
+	// Scrub caches before retiring the old KEK so no stale plaintext DEKs remain in memory.
+	initialCache.Invalidate()
+	transitionCache.Invalidate()
+
+	retiredStore, retiredEnv, retiredCache, err := sr.openRetiredStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := sr.verifyRetiredKEK(ctx, retiredStore, retiredEnv, cipherV1, cipherV2); err != nil {
+		retiredCache.Close()
+		return nil, nil, err
+	}
+
+	if _, err := fmt.Fprintf(sr.out, "2. RewrapKeys migrated %d rows in %d batches (dry-run matched %d); retired %q\n",
+		rewrapResult.RewrappedRows, rewrapResult.Batches, dryRunResult.MatchedRows, sr.oldKEKID); err != nil {
+		retiredCache.Close()
+		return nil, nil, err
+	}
+	return retiredStore, retiredCache, nil
+}
+
+func (sr *secretRun) openRetiredStore() (*postgres.Store, *envelope.Envelope, *kek.CachingKeyring, error) {
+	retiredEnv, retiredCache, err := newCachedEnvelope(map[string][]byte{sr.newKEKID: sr.newKEK}, sr.newKEKID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return postgres.NewStore(retiredEnv, sr.cfg), retiredEnv, retiredCache, nil
+}
+
+func (sr *secretRun) verifyRetiredKEK(
+	ctx context.Context,
+	store *postgres.Store,
+	env *envelope.Envelope,
+	cipherV1, cipherV2 string,
+) error {
+	reloadedV1, err := store.GetKey(ctx, sr.pool, scope, sr.secretID, 1)
+	if err != nil {
+		return fmt.Errorf("reload key v1 after rewrap: %w", err)
+	}
+	reloadedV2, err := store.GetKey(ctx, sr.pool, scope, sr.secretID, 2)
+	if err != nil {
+		return fmt.Errorf("reload key v2 after rewrap: %w", err)
+	}
+	if reloadedV1.KEKID != sr.newKEKID || reloadedV2.KEKID != sr.newKEKID {
+		return fmt.Errorf("expected both keys to use KEK %q, got v1=%q v2=%q",
+			sr.newKEKID, reloadedV1.KEKID, reloadedV2.KEKID)
+	}
+	if err := verifyDecryption(ctx, env, reloadedV1, cipherV1, payloadV1); err != nil {
+		return fmt.Errorf("verify v1 after retiring old KEK: %w", err)
+	}
+	if err := verifyDecryption(ctx, env, reloadedV2, cipherV2, payloadV2); err != nil {
+		return fmt.Errorf("verify v2 after retiring old KEK: %w", err)
+	}
 	return nil
 }
 
-func connectPostgres(ctx context.Context) (*pgxpool.Pool, func(), error) {
-	connStr := os.Getenv("DATABASE_URL")
-	cleanup := func() {}
-
-	if connStr == "" {
-		ctr, err := tcpostgres.Run(ctx, "postgres:16-alpine",
-			tcpostgres.WithDatabase("encryption_example"),
-			tcpostgres.WithUsername("test"),
-			tcpostgres.WithPassword("test"),
-			testcontainers.WithWaitStrategy(
-				wait.ForLog("database system is ready to accept connections").
-					WithOccurrence(2).
-					WithStartupTimeout(30*time.Second),
-			),
-		)
-		if err != nil {
-			return nil, nil, fmt.Errorf("start postgres container: %w", err)
-		}
-		cleanup = func() { _ = ctr.Terminate(ctx) } //nolint:errcheck // best-effort container cleanup
-
-		connStr, err = ctr.ConnectionString(ctx, "sslmode=disable")
-		if err != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("container connection string: %w", err)
-		}
+func (sr *secretRun) verifyReusableDelete(
+	ctx context.Context,
+	store *postgres.Store,
+	cache *kek.CachingKeyring,
+) error {
+	if err := store.DeleteKeys(ctx, sr.pool, scope, sr.secretID); err != nil {
+		return fmt.Errorf("delete keys: %w", err)
 	}
+	cache.Invalidate()
 
-	pool, err := pgxpool.New(ctx, connStr)
+	destroyed, err := store.IsDestroyed(ctx, sr.pool, scope, sr.secretID)
 	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("open db pool: %w", err)
+		return fmt.Errorf("check IsDestroyed after DeleteKeys: %w", err)
+	}
+	if destroyed {
+		return fmt.Errorf("expected IsDestroyed=false after DeleteKeys for reusable scope %s:%s", scope, sr.secretID)
 	}
 
-	migrationSQL, err := migrations.SQL(postgres.DefaultConfig())
+	_, err = store.GetActiveKey(ctx, sr.pool, scope, sr.secretID)
+	if err == nil {
+		return fmt.Errorf("expected ErrKeyNotFound after DeleteKeys, got nil")
+	}
+	if !errors.Is(err, encryption.ErrKeyNotFound) {
+		return fmt.Errorf("expected ErrKeyNotFound after DeleteKeys, got: %w", err)
+	}
+
+	recreated, err := store.CreateKey(ctx, sr.pool, scope, sr.secretID)
 	if err != nil {
-		pool.Close()
-		cleanup()
-		return nil, nil, fmt.Errorf("render migration: %w", err)
+		return fmt.Errorf("recreate key after DeleteKeys: %w", err)
 	}
-	if _, err := pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS infrastructure"); err != nil {
-		pool.Close()
-		cleanup()
-		return nil, nil, fmt.Errorf("create schema: %w", err)
-	}
-	if _, err := pool.Exec(ctx, migrationSQL); err != nil {
-		pool.Close()
-		cleanup()
-		return nil, nil, fmt.Errorf("apply migration: %w", err)
+	if recreated.KeyVersion != 1 {
+		return fmt.Errorf("expected recreated key version 1, got %d", recreated.KeyVersion)
 	}
 
-	combinedCleanup := func() {
-		pool.Close()
-		cleanup()
+	if err := store.DeleteKeys(ctx, sr.pool, scope, sr.secretID); err != nil {
+		return fmt.Errorf("cleanup recreated key: %w", err)
 	}
-	return pool, combinedCleanup, nil
+	cache.Invalidate()
+
+	if _, err := fmt.Fprintf(sr.out, "3. DeleteKeys cleared scope without tombstone (IsDestroyed=false), recreated v%d, and cleaned up\n",
+		recreated.KeyVersion); err != nil {
+		return err
+	}
+	return nil
+}
+
+func newCachedEnvelope(keys map[string][]byte, activeKEKID string) (*envelope.Envelope, *kek.CachingKeyring, error) {
+	baseKeyring, err := local.NewKeyringFromMap(keys, activeKEKID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create local keyring: %w", err)
+	}
+
+	cachedKeyring, err := kek.NewCachingKeyring(baseKeyring, kek.CacheConfig{
+		TTL:        5 * time.Minute,
+		MaxEntries: 100,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create caching keyring: %w", err)
+	}
+
+	return envelope.New(cachedKeyring, aesgcm.New()), cachedKeyring, nil
+}
+
+func verifyDecryption(ctx context.Context, env *envelope.Envelope, key *encryption.EncryptedKey, ciphertext, want string) error {
+	got, err := env.DecryptString(ctx, key, ciphertext, nil)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("decrypted payload mismatch: got %q, want %q", got, want)
+	}
+	return nil
+}
+
+func randomKey() ([]byte, error) {
+	key := make([]byte, keyLength)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func randomHex(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
