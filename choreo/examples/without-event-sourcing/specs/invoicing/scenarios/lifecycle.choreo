@@ -1,0 +1,38 @@
+// Lifecycle scenarios covering external ACLs, policy guards, webhook callbacks, rejection, and noop.
+scenario "standard-invoice-paid" {
+  step invoicing.IssueInvoice by Accountant
+  step invoicing.SendInvoice by Accountant
+  step invoicing.RecordSettlement from PaymentGateway -> InvoicePaid
+}
+
+scenario "high-value-invoice-paid" {
+  step invoicing.IssueInvoice by Accountant
+  step invoicing.SendInvoice by Accountant {
+    invoicing.BillingPolicy when "high value invoice"
+  }
+  step invoicing.RecordSettlement from PaymentGateway -> InvoicePaid
+}
+
+scenario "payment-gateway-rejected" {
+  step invoicing.IssueInvoice by Accountant
+  step invoicing.SendInvoice by Accountant {
+    invoicing.PaymentGateway -> rejected
+    invoicing.BillingPolicy -> rejected
+  }
+}
+
+scenario "invoice-settlement-failed" {
+  step invoicing.IssueInvoice by Accountant
+  step invoicing.SendInvoice by Accountant
+  step invoicing.RecordSettlement from PaymentGateway -> InvoiceFailed
+}
+
+scenario "void-invoice-noop" {
+  step invoicing.IssueInvoice by Accountant
+  step invoicing.VoidInvoice by Accountant
+  step invoicing.VoidInvoice by Accountant -> noop
+}
+
+scenario "send-unknown-invoice-rejected" {
+  step invoicing.SendInvoice by Accountant -> rejected
+}

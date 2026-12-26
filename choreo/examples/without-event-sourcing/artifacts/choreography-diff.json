@@ -1,0 +1,1503 @@
+{
+  "version": "1",
+  "baseRef": "specs",
+  "headRef": "live-trace",
+  "generatedAt": "1970-01-01T00:00:00.000Z",
+  "nodes": [
+    {
+      "id": ":external:PaymentGateway:high-value-invoice-paid:",
+      "traceId": "trace-1",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": ":external:PaymentGateway:high-value-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:high-value-invoice-paid:",
+      "traceId": "trace-1",
+      "flowKey": "high-value-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Inbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "PaymentGateway -\u003e invoicing",
+      "boundaryRole": "inbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": ":external:PaymentGateway:invoice-settlement-failed:",
+      "traceId": "trace-2",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": ":external:PaymentGateway:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:invoice-settlement-failed:",
+      "traceId": "trace-2",
+      "flowKey": "invoice-settlement-failed",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Inbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "PaymentGateway -\u003e invoicing",
+      "boundaryRole": "inbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": ":external:PaymentGateway:standard-invoice-paid:",
+      "traceId": "trace-3",
+      "flowKey": "standard-invoice-paid",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": ":external:PaymentGateway:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:standard-invoice-paid:",
+      "traceId": "trace-3",
+      "flowKey": "standard-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Inbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "PaymentGateway -\u003e invoicing",
+      "boundaryRole": "inbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "f83f43c2-564a-4df7-9a70-d411ec5563b0"
+      },
+      "id": "invoicing:command:IssueInvoice:high-value-invoice-paid:",
+      "traceId": "trace-4",
+      "flowKey": "high-value-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-hv-80a7a7e7",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:",
+      "parentId": "invoicing:command:IssueInvoice:high-value-invoice-paid:",
+      "traceId": "trace-4",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceIssued",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-hv-80a7a7e7",
+        "version": 1
+      },
+      "id": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "parentId": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:",
+      "traceId": "trace-4",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "eb8f2883-02f6-47b5-a32d-bbd21013bdc4"
+      },
+      "id": "invoicing:command:IssueInvoice:invoice-settlement-failed:",
+      "traceId": "trace-5",
+      "flowKey": "invoice-settlement-failed",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-fail-3af5b904",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:",
+      "parentId": "invoicing:command:IssueInvoice:invoice-settlement-failed:",
+      "traceId": "trace-5",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceIssued",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-fail-3af5b904",
+        "version": 1
+      },
+      "id": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "parentId": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:",
+      "traceId": "trace-5",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "7cf30141-d2bd-4b3c-acd0-293b45643988"
+      },
+      "id": "invoicing:command:IssueInvoice:payment-gateway-rejected:",
+      "traceId": "trace-6",
+      "flowKey": "payment-gateway-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-gw-fail-29a29a14",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:",
+      "parentId": "invoicing:command:IssueInvoice:payment-gateway-rejected:",
+      "traceId": "trace-6",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceIssued",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-gw-fail-29a29a14",
+        "version": 1
+      },
+      "id": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:/invoicing:projection:invoice_summaries:payment-gateway-rejected:",
+      "parentId": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:",
+      "traceId": "trace-6",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "b64a2f0b-e2d6-45f8-b875-6f3530fc300b"
+      },
+      "id": "invoicing:command:IssueInvoice:standard-invoice-paid:",
+      "traceId": "trace-7",
+      "flowKey": "standard-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-std-7f4665d0",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:",
+      "parentId": "invoicing:command:IssueInvoice:standard-invoice-paid:",
+      "traceId": "trace-7",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceIssued",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-std-7f4665d0",
+        "version": 1
+      },
+      "id": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "parentId": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:",
+      "traceId": "trace-7",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "91414bdb-f757-4ee2-ade0-abb8046b4670"
+      },
+      "id": "invoicing:command:IssueInvoice:void-invoice-noop:",
+      "traceId": "trace-8",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-void-a95662bb",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:",
+      "parentId": "invoicing:command:IssueInvoice:void-invoice-noop:",
+      "traceId": "trace-8",
+      "flowKey": "void-invoice-noop",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceIssued",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-void-a95662bb",
+        "version": 1
+      },
+      "id": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:/invoicing:projection:invoice_summaries:void-invoice-noop:",
+      "parentId": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:",
+      "traceId": "trace-8",
+      "flowKey": "void-invoice-noop",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "beb47eb7-72ba-4f0f-a5e5-83ed8fb50905"
+      },
+      "id": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:high-value-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-1",
+      "flowKey": "high-value-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-hv-80a7a7e7",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:",
+      "parentId": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-1",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoicePaid",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-hv-80a7a7e7",
+        "version": 3
+      },
+      "id": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "parentId": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:",
+      "traceId": "trace-1",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "a7685e75-72aa-4287-8cdd-8324789210fe"
+      },
+      "id": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-2",
+      "flowKey": "invoice-settlement-failed",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-fail-3af5b904",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:",
+      "parentId": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-2",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceFailed",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-fail-3af5b904",
+        "version": 3
+      },
+      "id": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "parentId": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:",
+      "traceId": "trace-2",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "f40f1e28-fdbb-4dad-ab7d-134cbd8002f9"
+      },
+      "id": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway",
+      "parentId": ":external:PaymentGateway:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-3",
+      "flowKey": "standard-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-std-7f4665d0",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:",
+      "parentId": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-3",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoicePaid",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-std-7f4665d0",
+        "version": 3
+      },
+      "id": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "parentId": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:",
+      "traceId": "trace-3",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "d9220da9-6b41-4441-8b6a-a10f5363be3a"
+      },
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-hv-80a7a7e7",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceSent",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "policy",
+      "name": "BillingPolicy",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "policy",
+      "name": "BillingPolicy",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "invoicing -\u003e PaymentGateway",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway/:external:PaymentGateway:high-value-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "external": "EmailNotifier",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "EmailNotifier Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "invoicing -\u003e EmailNotifier",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier/:external:EmailNotifier:high-value-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "",
+      "kind": "external",
+      "name": "EmailNotifier",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-hv-80a7a7e7",
+        "version": 2
+      },
+      "id": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "flowKey": "high-value-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "11219cea-a22d-4033-b1ed-018165b34659"
+      },
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-fail-3af5b904",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "parentId": "invoicing:command:SendInvoice:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceSent",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:",
+      "parentId": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "policy",
+      "name": "BillingPolicy",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "parentId": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "invoicing -\u003e PaymentGateway",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway/:external:PaymentGateway:invoice-settlement-failed:",
+      "parentId": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-fail-3af5b904",
+        "version": 2
+      },
+      "id": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "parentId": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "flowKey": "invoice-settlement-failed",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "28d5d980-d1ba-487a-a66e-4f42bed1d333"
+      },
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-gw-fail-29a29a14",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "parentId": "invoicing:command:SendInvoice:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceSent",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:",
+      "parentId": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "invoicing",
+      "kind": "policy",
+      "name": "BillingPolicy",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "rejected",
+      "error": "payment gateway HTTP status 503",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway",
+      "parentId": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "invoicing -\u003e PaymentGateway",
+      "boundaryRole": "outbound-acl",
+      "outcome": "rejected",
+      "error": "payment gateway HTTP status 503",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway/:external:PaymentGateway:payment-gateway-rejected:",
+      "parentId": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "rejected",
+      "error": "payment gateway HTTP status 503",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-gw-fail-29a29a14",
+        "version": 2
+      },
+      "id": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:projection:invoice_summaries:payment-gateway-rejected:",
+      "parentId": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "flowKey": "payment-gateway-rejected",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "f6c06e08-266c-4369-a766-02f16df73beb"
+      },
+      "id": "invoicing:command:SendInvoice:send-unknown-invoice-rejected:",
+      "traceId": "trace-12",
+      "flowKey": "send-unknown-invoice-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "rejected",
+      "error": "invoicing: invoice not found\ninvoicing: invoice not found",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "05c30969-f2de-4481-ac1d-e96fda590cf9"
+      },
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-std-7f4665d0",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceSent",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "policy",
+      "name": "BillingPolicy",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "parentId": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "boundary",
+      "name": "PaymentGateway Outbound ACL",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "mapping": "invoicing -\u003e PaymentGateway",
+      "boundaryRole": "outbound-acl",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway/:external:PaymentGateway:standard-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "bc": "",
+      "kind": "external",
+      "name": "PaymentGateway",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-std-7f4665d0",
+        "version": 2
+      },
+      "id": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "parentId": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "flowKey": "standard-invoice-paid",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "6a58e819-c2c9-468d-8476-a0a50afed500"
+      },
+      "id": "invoicing:command:VoidInvoice:void-invoice-noop:",
+      "traceId": "trace-14",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "VoidInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "commandId": "952b91fe-8004-482e-bcde-264617d08dfa"
+      },
+      "id": "invoicing:command:VoidInvoice:void-invoice-noop:#2",
+      "traceId": "trace-15",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "VoidInvoice",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "eventVersion": 1,
+        "streamID": "inv-void-a95662bb",
+        "streamType": "Invoice"
+      },
+      "id": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:",
+      "parentId": "invoicing:command:VoidInvoice:void-invoice-noop:#2",
+      "traceId": "trace-15",
+      "flowKey": "void-invoice-noop",
+      "bc": "invoicing",
+      "kind": "event",
+      "name": "InvoiceVoided",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    },
+    {
+      "metadata": {
+        "invoiceID": "inv-void-a95662bb",
+        "version": 2
+      },
+      "id": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:/invoicing:projection:invoice_summaries:void-invoice-noop:",
+      "parentId": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:",
+      "traceId": "trace-15",
+      "flowKey": "void-invoice-noop",
+      "bc": "invoicing",
+      "kind": "projection",
+      "name": "invoice_summaries",
+      "timestamp": "1970-01-01T00:00:00.000Z",
+      "readModel": "invoicing.invoice_summaries",
+      "operation": "upsert",
+      "delivery": "inline",
+      "outcome": "succeeded",
+      "status": "unchanged"
+    }
+  ],
+  "edges": [
+    {
+      "from": ":external:PaymentGateway:high-value-invoice-paid:",
+      "to": ":external:PaymentGateway:high-value-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-1",
+      "status": "unchanged"
+    },
+    {
+      "from": ":external:PaymentGateway:high-value-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-1",
+      "status": "unchanged"
+    },
+    {
+      "from": ":external:PaymentGateway:invoice-settlement-failed:",
+      "to": ":external:PaymentGateway:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-2",
+      "status": "unchanged"
+    },
+    {
+      "from": ":external:PaymentGateway:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-2",
+      "status": "unchanged"
+    },
+    {
+      "from": ":external:PaymentGateway:standard-invoice-paid:",
+      "to": ":external:PaymentGateway:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-3",
+      "status": "unchanged"
+    },
+    {
+      "from": ":external:PaymentGateway:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Inbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-3",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:high-value-invoice-paid:",
+      "to": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:",
+      "traceId": "trace-4",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:",
+      "to": "invoicing:command:IssueInvoice:high-value-invoice-paid:/invoicing:event:InvoiceIssued:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "traceId": "trace-4",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:invoice-settlement-failed:",
+      "to": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:",
+      "traceId": "trace-5",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:",
+      "to": "invoicing:command:IssueInvoice:invoice-settlement-failed:/invoicing:event:InvoiceIssued:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "traceId": "trace-5",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:payment-gateway-rejected:",
+      "to": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:",
+      "traceId": "trace-6",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:",
+      "to": "invoicing:command:IssueInvoice:payment-gateway-rejected:/invoicing:event:InvoiceIssued:payment-gateway-rejected:/invoicing:projection:invoice_summaries:payment-gateway-rejected:",
+      "traceId": "trace-6",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:standard-invoice-paid:",
+      "to": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:",
+      "traceId": "trace-7",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:",
+      "to": "invoicing:command:IssueInvoice:standard-invoice-paid:/invoicing:event:InvoiceIssued:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "traceId": "trace-7",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:void-invoice-noop:",
+      "to": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:",
+      "traceId": "trace-8",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:",
+      "to": "invoicing:command:IssueInvoice:void-invoice-noop:/invoicing:event:InvoiceIssued:void-invoice-noop:/invoicing:projection:invoice_summaries:void-invoice-noop:",
+      "traceId": "trace-8",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:",
+      "traceId": "trace-1",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:",
+      "to": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "traceId": "trace-1",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:",
+      "traceId": "trace-2",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:",
+      "to": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway/invoicing:event:InvoiceFailed:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "traceId": "trace-2",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:",
+      "traceId": "trace-3",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:",
+      "to": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway/invoicing:event:InvoicePaid:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "traceId": "trace-3",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:projection:invoice_summaries:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:#2/invoicing:boundary:PaymentGateway%20Outbound%20ACL:high-value-invoice-paid:ext%3APaymentGateway/:external:PaymentGateway:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier",
+      "to": "invoicing:command:SendInvoice:high-value-invoice-paid:/invoicing:event:InvoiceSent:high-value-invoice-paid:/invoicing:policy:BillingPolicy:high-value-invoice-paid:/invoicing:boundary:EmailNotifier%20Outbound%20ACL:high-value-invoice-paid:ext%3AEmailNotifier/:external:EmailNotifier:high-value-invoice-paid:",
+      "traceId": "trace-9",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:invoice-settlement-failed:",
+      "to": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "to": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:",
+      "to": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:projection:invoice_summaries:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:",
+      "to": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "traceId": "trace-10",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway",
+      "to": "invoicing:command:SendInvoice:invoice-settlement-failed:/invoicing:event:InvoiceSent:invoice-settlement-failed:/invoicing:policy:BillingPolicy:invoice-settlement-failed:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:invoice-settlement-failed:ext%3APaymentGateway/:external:PaymentGateway:invoice-settlement-failed:",
+      "traceId": "trace-10",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:payment-gateway-rejected:",
+      "to": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "to": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:",
+      "to": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:projection:invoice_summaries:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:",
+      "to": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway",
+      "traceId": "trace-11",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway",
+      "to": "invoicing:command:SendInvoice:payment-gateway-rejected:/invoicing:event:InvoiceSent:payment-gateway-rejected:/invoicing:policy:BillingPolicy:payment-gateway-rejected:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:payment-gateway-rejected:ext%3APaymentGateway/:external:PaymentGateway:payment-gateway-rejected:",
+      "traceId": "trace-11",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:standard-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:projection:invoice_summaries:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:",
+      "to": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "traceId": "trace-13",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway",
+      "to": "invoicing:command:SendInvoice:standard-invoice-paid:/invoicing:event:InvoiceSent:standard-invoice-paid:/invoicing:policy:BillingPolicy:standard-invoice-paid:/invoicing:boundary:PaymentGateway%20Outbound%20ACL:standard-invoice-paid:ext%3APaymentGateway/:external:PaymentGateway:standard-invoice-paid:",
+      "traceId": "trace-13",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:VoidInvoice:void-invoice-noop:#2",
+      "to": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:",
+      "traceId": "trace-15",
+      "status": "unchanged"
+    },
+    {
+      "from": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:",
+      "to": "invoicing:command:VoidInvoice:void-invoice-noop:#2/invoicing:event:InvoiceVoided:void-invoice-noop:/invoicing:projection:invoice_summaries:void-invoice-noop:",
+      "traceId": "trace-15",
+      "status": "unchanged"
+    }
+  ],
+  "flows": [
+    {
+      "traceId": "trace-4",
+      "anchorNodeId": "invoicing:command:IssueInvoice:high-value-invoice-paid:",
+      "flowKey": "high-value-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    },
+    {
+      "traceId": "trace-1",
+      "anchorNodeId": "invoicing:command:RecordSettlement:high-value-invoice-paid:ext%3APaymentGateway",
+      "flowKey": "high-value-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 5
+    },
+    {
+      "traceId": "trace-9",
+      "anchorNodeId": "invoicing:command:SendInvoice:high-value-invoice-paid:",
+      "flowKey": "high-value-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 9
+    },
+    {
+      "traceId": "trace-5",
+      "anchorNodeId": "invoicing:command:IssueInvoice:invoice-settlement-failed:",
+      "flowKey": "invoice-settlement-failed",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    },
+    {
+      "traceId": "trace-2",
+      "anchorNodeId": "invoicing:command:RecordSettlement:invoice-settlement-failed:ext%3APaymentGateway",
+      "flowKey": "invoice-settlement-failed",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 5
+    },
+    {
+      "traceId": "trace-10",
+      "anchorNodeId": "invoicing:command:SendInvoice:invoice-settlement-failed:",
+      "flowKey": "invoice-settlement-failed",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 6
+    },
+    {
+      "traceId": "trace-6",
+      "anchorNodeId": "invoicing:command:IssueInvoice:payment-gateway-rejected:",
+      "flowKey": "payment-gateway-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    },
+    {
+      "traceId": "trace-11",
+      "anchorNodeId": "invoicing:command:SendInvoice:payment-gateway-rejected:",
+      "flowKey": "payment-gateway-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 6
+    },
+    {
+      "traceId": "trace-12",
+      "anchorNodeId": "invoicing:command:SendInvoice:send-unknown-invoice-rejected:",
+      "flowKey": "send-unknown-invoice-rejected",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "outcome": "rejected",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 1
+    },
+    {
+      "traceId": "trace-7",
+      "anchorNodeId": "invoicing:command:IssueInvoice:standard-invoice-paid:",
+      "flowKey": "standard-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    },
+    {
+      "traceId": "trace-3",
+      "anchorNodeId": "invoicing:command:RecordSettlement:standard-invoice-paid:ext%3APaymentGateway",
+      "flowKey": "standard-invoice-paid",
+      "external": "PaymentGateway",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "RecordSettlement",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 5
+    },
+    {
+      "traceId": "trace-13",
+      "anchorNodeId": "invoicing:command:SendInvoice:standard-invoice-paid:",
+      "flowKey": "standard-invoice-paid",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "SendInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 6
+    },
+    {
+      "traceId": "trace-8",
+      "anchorNodeId": "invoicing:command:IssueInvoice:void-invoice-noop:",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "IssueInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    },
+    {
+      "traceId": "trace-14",
+      "anchorNodeId": "invoicing:command:VoidInvoice:void-invoice-noop:",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "VoidInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 1
+    },
+    {
+      "traceId": "trace-15",
+      "anchorNodeId": "invoicing:command:VoidInvoice:void-invoice-noop:#2",
+      "flowKey": "void-invoice-noop",
+      "actor": "Accountant",
+      "bc": "invoicing",
+      "kind": "command",
+      "name": "VoidInvoice",
+      "outcome": "succeeded",
+      "status": "unchanged",
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "unchanged": 3
+    }
+  ],
+  "summary": {
+    "addedNodes": 0,
+    "removedNodes": 0,
+    "changedNodes": 0,
+    "unchangedNodes": 62,
+    "addedEdges": 0,
+    "removedEdges": 0,
+    "changedContracts": 0,
+    "removedContracts": 0,
+    "touchedFlows": 0
+  }
+}

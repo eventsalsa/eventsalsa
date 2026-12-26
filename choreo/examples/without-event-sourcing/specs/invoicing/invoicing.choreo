@@ -1,0 +1,95 @@
+// Invoicing bounded context specification matching without-event-sourcing/internal/invoicing.
+context invoicing {
+  aggregate Invoice
+
+  projection invoice_summaries {
+    delivery inline
+    on InvoiceIssued, InvoiceSent, InvoicePaid, InvoiceFailed, InvoiceVoided
+  }
+
+  event InvoiceIssued v1 frozen {
+    aggregate Invoice
+    fields {
+      invoice_id: string
+      customer_id: string
+      customer_email: string @encrypt(erasable)
+      tax_id: string @encrypt(rotatable, by: customer_id)
+      total_cents: int64
+    }
+  }
+
+  event InvoiceSent v1 frozen {
+    aggregate Invoice
+    fields {
+      invoice_id: string
+      total_cents: int64
+    }
+  }
+
+  event InvoicePaid v1 frozen {
+    aggregate Invoice
+    fields {
+      invoice_id: string
+      amount_cents: int64
+    }
+  }
+
+  event InvoiceFailed v1 frozen {
+    aggregate Invoice
+    fields {
+      invoice_id: string
+      reason: string
+    }
+  }
+
+  event InvoiceVoided v1 frozen {
+    aggregate Invoice
+    fields {
+      invoice_id: string
+      reason: string
+    }
+  }
+
+  actor Accountant {
+    dispatches IssueInvoice, SendInvoice, VoidInvoice
+  }
+
+  external PaymentGateway {
+    dispatches RecordSettlement via "PaymentGateway Inbound ACL"
+  }
+
+  external EmailNotifier
+
+  command IssueInvoice {
+    aggregate Invoice
+    rejects "already issued", "empty customer id", "empty customer email", "empty tax id", "invalid amount"
+    emits InvoiceIssued
+  }
+
+  command SendInvoice {
+    aggregate Invoice
+    rejects "not found", "not draft"
+    emits InvoiceSent
+  }
+
+  command RecordSettlement {
+    aggregate Invoice
+    rejects "not sent", "already settled"
+    emits InvoicePaid, InvoiceFailed
+  }
+
+  command VoidInvoice {
+    aggregate Invoice
+    rejects "not found", "already paid"
+    emits InvoiceVoided
+  }
+
+  policy BillingPolicy {
+    on InvoiceSent {
+      calls PaymentGateway via "PaymentGateway Outbound ACL"
+    }
+    on InvoiceSent when "high value invoice" {
+      calls EmailNotifier via "EmailNotifier Outbound ACL"
+    }
+  }
+}
