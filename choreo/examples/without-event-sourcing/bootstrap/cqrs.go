@@ -22,6 +22,10 @@ func NewInvoicingCommandBus(
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(invoicingcqrs.ClassifyError)
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 5 * time.Millisecond,
@@ -40,10 +44,9 @@ func NewInvoicingCommandBus(
 			middlewares = append(middlewares, mw)
 		}
 	}
-	middlewares = append(middlewares, retryMW)
+	middlewares = append(middlewares, classifyMW, retryMW)
 
 	bus, err := command.NewBus(
-		command.WithErrorClassifier(invoicingcqrs.ClassifyError),
 		command.WithMiddleware(middlewares...),
 	)
 	if err != nil {

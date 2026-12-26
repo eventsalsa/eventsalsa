@@ -29,7 +29,15 @@ func NewCommandBus(
 	if err != nil {
 		return nil, err
 	}
-	middlewares := []command.Middleware{obsMW, command.DisallowNestedCommandMiddleware()}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyCommandError)
+	if err != nil {
+		return nil, err
+	}
+	middlewares := []command.Middleware{
+		obsMW,
+		command.DisallowNestedCommandMiddleware(),
+		classifyMW,
+	}
 	if retryCfg.MaxAttempts > 1 {
 		retryMW, rErr := command.RetryMiddleware(command.RetryConfig{
 			MaxAttempts: retryCfg.MaxAttempts,
@@ -41,11 +49,8 @@ func NewCommandBus(
 		middlewares = append(middlewares, retryMW)
 	}
 
-	opts := make([]command.BusOption, 0, 2+len(extraOpts))
-	opts = append(opts,
-		command.WithMiddleware(middlewares...),
-		command.WithErrorClassifier(classifyCommandError),
-	)
+	opts := make([]command.BusOption, 0, 1+len(extraOpts))
+	opts = append(opts, command.WithMiddleware(middlewares...))
 	opts = append(opts, extraOpts...)
 
 	bus, err := command.NewBus(opts...)

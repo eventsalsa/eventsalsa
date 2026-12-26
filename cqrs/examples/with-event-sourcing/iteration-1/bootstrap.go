@@ -78,6 +78,10 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyDomainError)
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		RetryIf: func(err error) bool {
@@ -91,9 +95,9 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(classifyDomainError),
 	)
 	if err != nil {
 		return nil, err

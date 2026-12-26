@@ -82,10 +82,17 @@ func TestIteration1ApplicationAndDomainFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ObservabilityMiddleware: %v", err)
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyDomainError)
+	if err != nil {
+		t.Fatalf("ErrorClassifierMiddleware: %v", err)
+	}
 	var rejected []error
 	bus, err := command.NewBus(
-		command.WithMiddleware(obsMW, command.DisallowNestedCommandMiddleware()),
-		command.WithErrorClassifier(classifyDomainError),
+		command.WithMiddleware(
+			obsMW,
+			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
+		),
 		command.WithOnRejected(func(_ context.Context, _ any, rejErr error) {
 			rejected = append(rejected, rejErr)
 		}),

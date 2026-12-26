@@ -40,6 +40,15 @@ func newCommandBus(db *infra.MemoryDB, extraOpts ...command.BusOption) (*command
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(func(err error) error {
+		if errors.Is(err, domain.ErrAlreadyCanceled) || errors.Is(err, domain.ErrInvalidOrderTotal) {
+			return command.Reject(err)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 5 * time.Millisecond,
@@ -51,19 +60,14 @@ func newCommandBus(db *infra.MemoryDB, extraOpts ...command.BusOption) (*command
 	if err != nil {
 		return nil, err
 	}
-	opts := make([]command.BusOption, 0, 3+len(extraOpts))
+	opts := make([]command.BusOption, 0, 2+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(func(err error) error {
-			if errors.Is(err, domain.ErrAlreadyCanceled) || errors.Is(err, domain.ErrInvalidOrderTotal) {
-				return command.Reject(err)
-			}
-			return err
-		}),
 		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
 			fmt.Printf("Command rejected: trace_id=%s command_type=%T err=%v\n",
 				cqrs.TraceIDFromContext(ctx), rejected, err)

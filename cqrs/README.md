@@ -12,8 +12,8 @@ It separates write-side domain commands (`eventsalsa.dev/cqrs/command`) from lig
 - **Zero database or broker coupling** — no `pgx`, `store`, `consumer`, HTTP router, or message-broker dependencies; works with or without Event Sourcing
 - **Clean command/query split** — separate `command` (`error`) and `query` (`(R, error)`) packages with `Bus.Dispatch` and `query.Execute[R]` entrypoints
 - **Direct handlers or central buses** — decorate individual `command.Handler[C]` or `query.Handler[Q, R]` values via `Wrap`, or register handlers centrally on `command.Bus` and `query.Bus`
-- **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware`, `command.RetryMiddleware`, `command.DisallowNestedCommandMiddleware`, and `query.DisallowInCommandMiddleware`
-- **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `WithErrorClassifier`) from infrastructure faults across explicit dispatch policies (passthrough default, `WithStrictOpaqueDispatch`)
+- **Custom and built-in middlewares** — write logging, timeouts, metrics, or transaction boundaries via `command.Middleware` / `query.Middleware`, plus built-in `ObservabilityMiddleware`, `command.ErrorClassifierMiddleware`, `command.RetryMiddleware`, `command.DisallowNestedCommandMiddleware`, and `query.DisallowInCommandMiddleware`
+- **Failure boundary control** — distinguish expected domain rejections (`command.Reject`, `command.ErrorClassifierMiddleware`) from infrastructure faults across explicit dispatch policies (passthrough default, `WithStrictOpaqueDispatch`)
 - **Observability** — `cqrs.Observability` propagates `TraceID`, `CommandID`, and `CausationID` across nested commands and reads
 
 ## Package Overview
@@ -68,6 +68,15 @@ func runCommands(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(func(err error) error {
+		if errors.Is(err, errCustomerBlocked) {
+			return command.Reject(err)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 10 * time.Millisecond,
@@ -83,14 +92,9 @@ func runCommands(ctx context.Context) error {
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(), // Optional: forbid command -> command dispatch
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(func(err error) error {
-			if errors.Is(err, errCustomerBlocked) {
-				return command.Reject(err)
-			}
-			return err
-		}),
 		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
 			slog.WarnContext(ctx, "command rejected",
 				"trace_id", cqrs.TraceIDFromContext(ctx),

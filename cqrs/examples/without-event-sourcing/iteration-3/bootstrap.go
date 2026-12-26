@@ -59,6 +59,10 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyDomainError)
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 5 * time.Millisecond,
@@ -68,14 +72,14 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 	if err != nil {
 		return nil, err
 	}
-	opts := make([]command.BusOption, 0, 3+len(extraOpts))
+	opts := make([]command.BusOption, 0, 2+len(extraOpts))
 	opts = append(opts,
 		command.WithMiddleware(
 			obsMW,
 			command.DisallowNestedCommandMiddleware(),
+			classifyMW,
 			retryMW,
 		),
-		command.WithErrorClassifier(classifyDomainError),
 		command.WithOnRejected(func(ctx context.Context, rejected any, err error) {
 			fmt.Printf("Command rejected: trace_id=%s command_type=%T err=%v\n",
 				cqrs.TraceIDFromContext(ctx), rejected, err)

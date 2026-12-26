@@ -21,6 +21,10 @@ func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) 
 	if err != nil {
 		return nil, err
 	}
+	classifyMW, err := command.ErrorClassifierMiddleware(classifyRejection)
+	if err != nil {
+		return nil, err
+	}
 	retryMW, err := command.RetryMiddleware(command.RetryConfig{
 		MaxAttempts: 3,
 		BaseBackoff: 5 * time.Millisecond,
@@ -39,9 +43,8 @@ func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) 
 			middlewares = append(middlewares, mw)
 		}
 	}
-	middlewares = append(middlewares, retryMW)
+	middlewares = append(middlewares, classifyMW, retryMW)
 	return command.NewBus(
-		command.WithErrorClassifier(classifyRejection),
 		command.WithMiddleware(middlewares...),
 	)
 }

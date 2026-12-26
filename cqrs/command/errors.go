@@ -9,7 +9,7 @@ var (
 	// ErrNilErrorSink indicates WithStrictOpaqueDispatch received a nil error callback.
 	ErrNilErrorSink = errors.New("command: strict opaque error sink cannot be nil")
 
-	// ErrNilErrorClassifier indicates WithErrorClassifier received a nil classifier callback.
+	// ErrNilErrorClassifier indicates ErrorClassifierMiddleware received a nil classifier callback.
 	ErrNilErrorClassifier = errors.New("command: error classifier cannot be nil")
 
 	// ErrNilOnRejected indicates WithOnRejected received a nil observer callback.

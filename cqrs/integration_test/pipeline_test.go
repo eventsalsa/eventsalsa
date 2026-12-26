@@ -303,14 +303,17 @@ func TestIntegration_DoubleTxFailsDeterministicallyAndOpacityDistinguishesInfra(
 	type chargeCmd struct{ Amount int64 }
 
 	var rejectedCount atomic.Int64
+	classifyMW, err := command.ErrorClassifierMiddleware(func(e error) error {
+		if errors.Is(e, errInsufficientFunds) {
+			return command.Reject(e)
+		}
+		return e
+	})
+	if err != nil {
+		t.Fatalf("ErrorClassifierMiddleware: %v", err)
+	}
 	edgeBus, err := command.NewBus(
-		command.WithMiddleware(store.txMiddleware()),
-		command.WithErrorClassifier(func(e error) error {
-			if errors.Is(e, errInsufficientFunds) {
-				return command.Reject(e)
-			}
-			return e
-		}),
+		command.WithMiddleware(classifyMW, store.txMiddleware()),
 		command.WithOnRejected(func(context.Context, any, error) {
 			rejectedCount.Add(1)
 		}),
