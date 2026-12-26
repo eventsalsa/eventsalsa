@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.15](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.14...choreo/trace/v0.0.15) (2026-12-26)
+
+
+### Features
+
+* **choreo/trace:** add ObserveAdapter-backed state helpers and contract/policy tracing ([#730](https://github.com/eventsalsa/eventsalsa/issues/730)) ([882eb31](https://github.com/eventsalsa/eventsalsa/commit/882eb3146f6354129fe7316ad96deb8fe1406351))
+
 ## [0.0.14](https://github.com/eventsalsa/eventsalsa/compare/choreo/trace/v0.0.13...choreo/trace/v0.0.14) (2026-12-26)
 
 

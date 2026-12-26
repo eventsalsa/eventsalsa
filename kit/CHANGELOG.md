@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.27](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.26...kit/v0.0.27) (2026-12-26)
+
+
+### Bug Fixes
+
+* **kit:** document WithStateInlineProjections in eventsalsa-choreo-trace ([#732](https://github.com/eventsalsa/eventsalsa/issues/732)) ([eaa0bae](https://github.com/eventsalsa/eventsalsa/commit/eaa0baec17b4159cd5676a500f015919219b0540))
+
 ## [0.0.26](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.25...kit/v0.0.26) (2026-12-26)
 
 
