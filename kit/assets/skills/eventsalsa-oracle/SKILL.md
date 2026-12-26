@@ -9,8 +9,8 @@ Independent clean-room verification stage. Run oracle passes isolated from build
 
 ## Execution Model
 
-- **Two isolated clean-room sessions per round:** **Session A (Blind Acceptance Probes, §3)** runs in a fresh read-only session restricted strictly to specs, public contracts, delivery entrypoints, and runtime/test wiring (never reading `<ctx>/domain`, `domain/*_test.go`, or `<ctx>/infra`); **Session B (Symbolic Gates, Spec Closure & Semantic Fidelity, §1, §2, §4)** runs in a fresh read-only session with full repository visibility.
-- **Read-only workspace hygiene:** Never edit repository source files during an Oracle pass. Check `go generate ./...` cleanliness on an isolated temporary copy (or confirm zero working-tree diff) and tear down any ephemeral services started during probing before returning.
+- **Two isolated clean-room sessions per round:** **Session A (Blind Acceptance Probes, §3)** runs in a fresh read-only session restricted strictly to `AGENTS.md` (including its **Project Profile**), `.agents/`, specs, public contracts, delivery entrypoints, and runtime/test wiring (never reading `<ctx>/domain`, `domain/*_test.go`, or `<ctx>/infra`); **Session B (Symbolic Gates, Spec Closure & Semantic Fidelity, §1, §2, §4)** runs in a fresh read-only session with full repository visibility. Run sessions sequentially or with isolated ephemeral service names and ports so probes never collide.
+- **Read-only workspace hygiene:** Never edit repository source files during an Oracle pass. Verify `go generate ./...` cleanliness strictly on an isolated temporary copy (leaving the repository working tree untouched) and tear down any ephemeral services started during probing before returning.
 - **Fresh sessions per round:** Both Session A and Session B must return **`PASS`** to clear Gate 3. Never reuse an Oracle session across fix rounds.
 
 ## 1. Symbolic Verification Gates (Prerequisite)
@@ -23,8 +23,8 @@ Confirm zero warnings or failures across deterministic project gates before beha
 4. `go-arch-lint check` (when `.go-arch-lint.yml` is configured)
 5. `eventsalsa check-specs -dir .` (when a `specs/` bundle exists) and `eventsalsa check-events -dir . [-against main]` (when domain events exist)
 6. `choreo lint -strict [-base <base-specs>] <specs>`
-7. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and when comparing against a materialized baseline run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
-8. Execute every project-specific verification gate declared in the unmanaged `AGENTS.md` **Project Profile** alongside the baseline gates above.
+7. Run integration suites (for example `CHOREO_TRACE_OUT=<path> go test -p 1 -race -count=1 -tags=integration ./...`), `choreo verify -spec <specs> -trace <path>`, and spec-vs-trace `choreo diff -base ./specs -head <path>` (target `+0 / -0 / ~0`). When comparing against a materialized baseline, additionally run `choreo diff -base <base.json> -head <path> -json-out <diff.json> -md-out <diff.md> -html-out <diff.html>` followed by `choreo check -diff <diff.json> -fail-on-removed-contracts` (unless intentional contract retirements are declared in the locked spec delta).
+8. Execute every project-specific verification gate declared in the unmanaged `AGENTS.md` **Project Profile** alongside the baseline gates above (Session B runs the full suite of configured gates; Session A executes live runtime/E2E gates black-box in §3).
 
 ## 2. Spec Closure & Traceability Audit
 
@@ -34,9 +34,9 @@ Resolve the governing **Spec Closure** for the changed slice before auditing so 
 2. **`.choreo` Scenario -> `WithFlowKey` (1:1):** Every declared `scenario "<slug>"` in `.choreo` must execute through public delivery entrypoints and external system boundaries tagged via test-only context, header, and adapter-seam wrappers (`choreo.WithFlowKey(ctx, "<slug>")`, `choreo.WithTraceState`, `trace.RunInboundExternal`, or `trace.RunExternalCall` inside `*_test.go`) so `choreo verify` proves live behavioral conformance.
 3. **Spec rot & rule coverage:** Flag stale rules in the `domain.md` closure that reference removed or renamed commands, events, or contracts, and flag newly added conditional branches in touched domain/policy code that are missing numbered rules in `domain.md`.
 
-## 3. Blind Acceptance Probes (Isolated Session From Domain & Infra Internals)
+## 3. Blind Acceptance Probes (Session A — Isolated From Domain & Infra Internals)
 
-Run this stage in a **separate clean-room session** that reads **only** `.choreo` specs, the governing `domain.md` closure, public contracts/endpoints, and wiring entrypoints—strictly without reading `<ctx>/domain` (including `domain/*_test.go` `spectest` files) or `<ctx>/infra` internals:
+Executed as **Session A** under the Execution Model above (reading strictly `AGENTS.md`, `.agents/`, `.choreo` specs, the governing `domain.md` closure, public contracts/endpoints, and wiring/runtime entrypoints—never `<ctx>/domain`, `domain/*_test.go`, or `<ctx>/infra`):
 
 - Exercise any live runtime or E2E verification gates declared in the `AGENTS.md` **Project Profile** from a clean cold start alongside black-box probes. Exercise boundary payloads, unauthorized or unauthenticated callers, optimistic concurrency conflicts under parallel requests, duplicate delivery idempotency, and poison/DLQ handling against wired public entrypoints. Verify that untrusted edge failures (invalid credentials or signatures, unknown tenants or resources, malformed inputs, and infrastructure faults) return uniform, non-disclosing external responses without leaking internal error details or distinguishable auth/existence signals.
 - Run probes ephemerally during verification or—when promoting lasting acceptance regressions into the repository—place them inside the shared flat integration package organized per API component/endpoint group or cohesive command/query capability (reusing the existing `TestMain` container fixture, and keeping failure or stress probes untraced unless tagged to a declared `.choreo` scenario).
