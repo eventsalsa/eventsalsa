@@ -2233,3 +2233,97 @@ func TestIteration10SkillGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowOracleAndConfigureGuardrails(t *testing.T) {
+	t.Parallel()
+
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	docs := make(map[string]string, len(skills))
+	for _, sk := range skills {
+		docs[sk.Name] = sk.Content
+	}
+
+	// eventsalsa-spec-workflow: isolated sessions, Gate 2 live trace + spec-vs-trace diff + Project Profile, mandatory two-session Gate 3.
+	sw := docs["eventsalsa-spec-workflow"]
+	swLower := strings.ToLower(sw)
+	for _, want := range []string{
+		"fresh subagent sessions per stage and per oracle round",
+		"read-only sessions",
+		"eventsalsa-choreo-trace",
+		"choreo_trace_out",
+		"choreo verify",
+		"choreo diff -base ./specs -head <trace>",
+		"+0 / -0 / ~0",
+		"project profile",
+		"session a",
+		"session b",
+		"both session a and session b must return",
+		"verbatim oracle findings",
+		"re-verify gate 2",
+		"never reusing an earlier round's oracle context",
+		"isolated delegation is unavailable",
+	} {
+		if !strings.Contains(swLower, want) {
+			t.Errorf("eventsalsa-spec-workflow must document %q", want)
+		}
+	}
+
+	// eventsalsa-oracle: explicit two-session Execution Model, Session A allowlist + cold-start gates, read-only hygiene.
+	oracle := docs["eventsalsa-oracle"]
+	oracleLower := strings.ToLower(oracle)
+	for _, want := range []string{
+		"## execution model",
+		"session a",
+		"session b",
+		"agents.md",
+		"project profile",
+		"<ctx>/domain",
+		"domain/*_test.go",
+		"<ctx>/infra",
+		"never edit repository source files",
+		"isolated temporary copy",
+		"tear down any ephemeral services",
+		"isolated ephemeral service names and ports",
+		"both session a and session b must return",
+		"never reuse an oracle session across fix rounds",
+		"choreo diff -base ./specs -head <path>",
+		"+0 / -0 / ~0",
+		"clean cold start",
+	} {
+		if !strings.Contains(oracleLower, want) {
+			t.Errorf("eventsalsa-oracle must document %q", want)
+		}
+	}
+
+	// eventsalsa-configure: explicitly forbid non-spec placeholders like specs/README.md inside specs/.
+	configure := docs["eventsalsa-configure"]
+	configureLower := strings.ToLower(configure)
+	for _, want := range []string{
+		"omitted or empty",
+		"do not place non-spec files such as `specs/readme.md`",
+		"eventsalsa check-specs",
+		"both strict and loose modes",
+	} {
+		if !strings.Contains(configureLower, want) {
+			t.Errorf("eventsalsa-configure must document %q", want)
+		}
+	}
+
+	// Anti-slop / project-agnostic guard across workflow and oracle skills.
+	for _, name := range []string{"eventsalsa-spec-workflow", "eventsalsa-oracle"} {
+		lower := strings.ToLower(docs[name])
+		for _, forbidden := range []string{"venom", "docker compose", "nats", "iteration", "benchmark", "buf@"} {
+			if strings.Contains(lower, forbidden) {
+				t.Errorf("%s must stay generic without %q", name, forbidden)
+			}
+		}
+	}
+	for _, forbidden := range []string{"venom", "nats", "iteration", "benchmark", "buf@"} {
+		if strings.Contains(configureLower, forbidden) {
+			t.Errorf("eventsalsa-configure must stay generic without %q", forbidden)
+		}
+	}
+}
