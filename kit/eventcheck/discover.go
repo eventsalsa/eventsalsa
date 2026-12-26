@@ -37,6 +37,7 @@ type snapshot struct {
 	modules         map[string]bool
 	moduleDirs      map[string]string
 	eventmapConfigs map[string]*eventmapRootConfig
+	dirSignals      map[string]contextSignal
 	singleModule    string
 	events          []EventInfo
 	singleEvents    bool
@@ -99,25 +100,27 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string, mode DiscoveryMo
 		return nil, fmt.Errorf("kit/eventcheck: %s is not a directory", clean)
 	}
 
-	isSvcRoot, domainEventDirs, inferredMod, eventmapConfigs, err := detectLayoutAndEventDirsDetailed(clean, mode)
+	layout, err := detectLayoutAndEventDirsDetailed(clean, mode)
 	if err != nil {
 		return nil, err
 	}
-	if !isSvcRoot && overrideSingleMod != "" && inferredMod == "" {
+	inferredMod := layout.inferredModule
+	if !layout.isServiceRoot && overrideSingleMod != "" && inferredMod == "" {
 		inferredMod = overrideSingleMod
 	}
 
 	snap := &snapshot{
 		modules:         make(map[string]bool),
 		moduleDirs:      make(map[string]string),
-		eventmapConfigs: eventmapConfigs,
-		singleEvents:    !isSvcRoot,
+		eventmapConfigs: layout.eventmapConfigs,
+		dirSignals:      layout.dirSignals,
+		singleEvents:    !layout.isServiceRoot,
 		singleModule:    inferredMod,
 	}
 
 	var vfiles []virtualFile
-	if isSvcRoot {
-		vfiles, err = collectDiscoveredEventDirs(clean, domainEventDirs, snap)
+	if layout.isServiceRoot {
+		vfiles, err = collectDiscoveredEventDirs(clean, layout.eventRelDirs, snap)
 	} else {
 		snap.modules[inferredMod] = true
 		snap.moduleDirs[inferredMod] = filepath.ToSlash(clean)
@@ -144,36 +147,53 @@ type dirScanResult struct {
 	hasChoreo       bool
 }
 
-func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (
-	isServiceRoot bool,
-	eventRelDirs []string,
-	inferredModule string,
-	eventmapConfigs map[string]*eventmapRootConfig,
-	err error,
-) {
+type layoutScanResult struct {
+	eventmapConfigs map[string]*eventmapRootConfig
+	dirSignals      map[string]contextSignal
+	inferredModule  string
+	eventRelDirs    []string
+	isServiceRoot   bool
+}
+
+func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (layoutScanResult, error) {
 	scan, err := scanRootDirectory(root, mode)
 	if err != nil {
-		return false, nil, "", nil, err
+		return layoutScanResult{}, err
 	}
 
 	if pErr := collectParentGoMods(root, &scan.collector); pErr != nil {
-		return false, nil, "", nil, pErr
+		return layoutScanResult{}, pErr
 	}
 
 	sniffedDirs, eventmapConfigs, err := scan.collector.resolveDetailed()
 	if err != nil {
-		return false, nil, "", nil, err
+		return layoutScanResult{}, err
 	}
 	if mode == DiscoveryEventmapGen {
-		return true, sniffedDirs, "", eventmapConfigs, nil
+		return layoutScanResult{
+			isServiceRoot:   true,
+			eventRelDirs:    sniffedDirs,
+			eventmapConfigs: eventmapConfigs,
+			dirSignals:      scan.collector.dirSignals,
+		}, nil
 	}
 
 	if primaryDirs := mergeEventRootDirs(sniffedDirs, scan.domainEventDirs); len(primaryDirs) > 0 {
-		return true, primaryDirs, "", eventmapConfigs, nil
+		return layoutScanResult{
+			isServiceRoot:   true,
+			eventRelDirs:    primaryDirs,
+			eventmapConfigs: eventmapConfigs,
+			dirSignals:      scan.collector.dirSignals,
+		}, nil
 	}
 
 	if len(scan.fallbackDirs) > 0 {
-		return true, normalizeEventRootDirs(scan.fallbackDirs), "", eventmapConfigs, nil
+		return layoutScanResult{
+			isServiceRoot:   true,
+			eventRelDirs:    normalizeEventRootDirs(scan.fallbackDirs),
+			eventmapConfigs: eventmapConfigs,
+			dirSignals:      scan.collector.dirSignals,
+		}, nil
 	}
 
 	hasRepoMarkers := scan.hasLocalGoMod ||
@@ -182,10 +202,16 @@ func detectLayoutAndEventDirsDetailed(root string, mode DiscoveryMode) (
 		isDirPath(filepath.Join(root, "internal")) ||
 		isDirPath(filepath.Join(root, "specs"))
 	if hasRepoMarkers {
-		return true, nil, "", eventmapConfigs, nil
+		return layoutScanResult{
+			isServiceRoot:   true,
+			eventmapConfigs: eventmapConfigs,
+			dirSignals:      scan.collector.dirSignals,
+		}, nil
 	}
 
-	return false, nil, inferModuleFromSingleEventsPath(root), nil, nil
+	return layoutScanResult{
+		inferredModule: inferModuleFromSingleEventsPath(root),
+	}, nil
 }
 
 func scanRootDirectory(root string, mode DiscoveryMode) (*dirScanResult, error) {
