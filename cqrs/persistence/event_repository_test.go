@@ -228,15 +228,15 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RetryMiddleware: %v", err)
 	}
-	classifyMW := command.Middleware(func(next command.UntypedFunc) command.UntypedFunc {
-		return func(ctx context.Context, cmd any) error {
-			err := next(ctx, cmd)
-			if errors.Is(err, errAlreadyCapped) {
-				return command.Reject(err)
-			}
-			return err
+	classifyMW, err := command.ErrorClassifierMiddleware(func(err error) error {
+		if errors.Is(err, errAlreadyCapped) {
+			return command.Reject(err)
 		}
+		return err
 	})
+	if err != nil {
+		t.Fatalf("ErrorClassifierMiddleware: %v", err)
+	}
 	var rejected []error
 	bus, err := command.NewBus(
 		command.WithMiddleware(
@@ -277,10 +277,8 @@ func TestFromEventRepository_CompetingWriterReloadsAndClassifies(t *testing.T) {
 		}
 	}
 	dispatchErr := bus.Dispatch(ctx, addCmd{id: "ctr-cap", delta: 60})
-	// cqrs v0.0.2 (go.mod minimum) masks rejections to nil by default, whereas
-	// cqrs v0.0.3+ (workspace) passes classified rejections through; both invoke WithOnRejected.
-	if dispatchErr != nil && (!errors.Is(dispatchErr, errAlreadyCapped) || !command.IsRejected(dispatchErr)) {
-		t.Fatalf("rejected Dispatch after reload = %v, want nil or rejected errAlreadyCapped", dispatchErr)
+	if dispatchErr == nil || !errors.Is(dispatchErr, errAlreadyCapped) || !command.IsRejected(dispatchErr) {
+		t.Fatalf("rejected Dispatch after reload = %v, want rejected errAlreadyCapped", dispatchErr)
 	}
 	if len(rejected) != 1 || !errors.Is(rejected[0], errAlreadyCapped) || !command.IsRejected(rejected[0]) {
 		t.Fatalf("rejected = %v, want [rejected errAlreadyCapped]", rejected)
