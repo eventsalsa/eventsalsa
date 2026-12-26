@@ -1,31 +1,117 @@
-//go:generate go run ../../cmd/eventmap-gen -input domain/user/events -output infrastructure/persistence -package persistence -module eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events
-
 package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"os"
+	"strings"
 	"time"
 	"uuid"
 
 	"eventsalsa.dev/store"
 	v1 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v1"
 	v2 "eventsalsa.dev/store/examples/eventmap-codegen/domain/user/events/v2"
-	"eventsalsa.dev/store/examples/eventmap-codegen/infrastructure/persistence"
+	"eventsalsa.dev/store/examples/eventmap-codegen/infra/codec"
+	"eventsalsa.dev/store/examples/eventmap-codegen/infra/persistence"
 )
 
+type emailVault struct {
+	prefix string
+}
+
+func (v emailVault) encodeEmail(raw string) (json.RawMessage, error) {
+	return json.Marshal(v.prefix + raw)
+}
+
+func (v emailVault) decodeEmail(encoded json.RawMessage) (string, error) {
+	var token string
+	if err := json.Unmarshal(encoded, &token); err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(token, v.prefix), nil
+}
+
+func newUpcastingDecoder() (*persistence.Decoder, error) {
+	return persistence.NewDecoder(persistence.Upcasters{
+		UserRegisteredV1ToV2: func(ev v1.UserRegistered) (v2.UserRegistered, error) {
+			return v2.UserRegistered{
+				Email:        ev.Email,
+				Name:         ev.Name,
+				Country:      "UNKNOWN",
+				RegisteredAt: 0,
+			}, nil
+		},
+	})
+}
+
+func newEmailCodec() (*codec.Codec[emailVault], error) {
+	return codec.NewCodec(codec.CustomCodecs[emailVault]{
+		UserRegisteredV1Email: codec.FieldCodec[emailVault, v1.UserRegistered, string]{
+			Encode: func(_ context.Context, v emailVault, _, _ string, _ v1.UserRegistered, val string) (json.RawMessage, error) {
+				return v.encodeEmail(val)
+			},
+			Decode: func(_ context.Context, v emailVault, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+				return v.decodeEmail(raw)
+			},
+		},
+		UserRegisteredV2Email: codec.FieldCodec[emailVault, v2.UserRegistered, string]{
+			Encode: func(_ context.Context, v emailVault, _, _ string, _ v2.UserRegistered, val string) (json.RawMessage, error) {
+				return v.encodeEmail(val)
+			},
+			Decode: func(_ context.Context, v emailVault, _ store.PersistedEvent, raw json.RawMessage) (string, error) {
+				return v.decodeEmail(raw)
+			},
+		},
+	})
+}
+
 func main() {
-	fmt.Println("Event Mapping Code Generation Example")
-	fmt.Println("======================================")
-	fmt.Println()
+	if err := run(context.Background(), os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	// Example 1: Convert v1 domain events to ES events
-	fmt.Println("Example 1: Domain Events V1 → ES Events")
-	fmt.Println("----------------------------------------")
+func run(ctx context.Context, out io.Writer) error {
+	_, _ = fmt.Fprintln(out, "Event Mapping Code Generation Example")
+	_, _ = fmt.Fprintln(out, "=====================================")
 
-	// Using []any for mixed event types (both supported)
-	v1Events := []any{
+	userID := uuid.New().String()
+
+	esEvents, err := demoToESEventsAndMarshal(userID, out)
+	if err != nil {
+		return err
+	}
+
+	if causalErr := demoBlankCausalIDValidation(userID, out); causalErr != nil {
+		return causalErr
+	}
+
+	persisted := toPersistedSlice(esEvents)
+
+	if helperErr := demoFromESEventAsAndHelpers(persisted, out); helperErr != nil {
+		return helperErr
+	}
+
+	decoder, err := demoUpcastDecoder(persisted, out)
+	if err != nil {
+		return err
+	}
+
+	if err := demoCustomFieldCodec(ctx, userID, out); err != nil {
+		return err
+	}
+
+	return demoProjection(ctx, decoder, persisted, out)
+}
+
+func demoToESEventsAndMarshal(userID string, out io.Writer) ([]store.Event, error) {
+	_, _ = fmt.Fprintln(out, "\n--- 1. ToESEvents and MarshalEvent ---")
+
+	domainEvents := []any{
 		v1.UserRegistered{
 			Email: "alice@example.com",
 			Name:  "Alice Smith",
@@ -34,221 +120,190 @@ func main() {
 			OldEmail: "alice@example.com",
 			NewEmail: "alice.smith@example.com",
 		},
+		v2.UserRegistered{
+			Email:        "bob@example.com",
+			Name:         "Bob Johnson",
+			Country:      "USA",
+			RegisteredAt: 1704067200,
+		},
 	}
-
-	// Note: You can also use type-safe slices for single event types:
-	//   registrations := []v1.UserRegistered{event1, event2}
-	//   esEvents, err := persistence.ToESEvents("User", userID, registrations)
-
-	userID := uuid.New().String()
 
 	esEvents, err := persistence.ToESEvents(
 		"User",
 		userID,
-		v1Events,
+		domainEvents,
 		persistence.WithTraceID("trace-123"),
 		persistence.WithCausationID("cmd-456"),
 	)
 	if err != nil {
-		log.Fatalf("Failed to convert v1 events: %v", err)
+		return nil, fmt.Errorf("convert domain events: %w", err)
 	}
 
-	for i := range esEvents {
-		fmt.Printf("Event %d:\n", i+1)
-		fmt.Printf("  Type: %s\n", esEvents[i].EventType)
-		fmt.Printf("  Version: %d\n", esEvents[i].EventVersion)
-		fmt.Printf("  StreamID: %s\n", esEvents[i].StreamID)
-		fmt.Printf("  Payload: %s\n", string(esEvents[i].Payload))
-		if esEvents[i].TraceID.Valid {
-			fmt.Printf("  TraceID: %s\n", esEvents[i].TraceID.String)
-		}
-		fmt.Println()
+	evType, evVer, payload, err := persistence.MarshalEvent(v2.UserRegistered{
+		Email:        "carol@example.com",
+		Name:         "Carol Lee",
+		Country:      "Canada",
+		RegisteredAt: 1704153600,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal event: %w", err)
 	}
 
-	// Example 2: Convert v2 domain event to ES event
-	fmt.Println("Example 2: Domain Event V2 → ES Event")
-	fmt.Println("--------------------------------------")
+	_, _ = fmt.Fprintf(out, "Converted %d events via ToESEvents\n", len(esEvents))
+	_, _ = fmt.Fprintf(out, "MarshalEvent: %s v%d payload=%s\n", evType, evVer, payload)
+	return esEvents, nil
+}
 
-	v2Event := v2.UserRegistered{
-		Email:        "bob@example.com",
-		Name:         "Bob Johnson",
-		Country:      "USA",
-		RegisteredAt: time.Now().Unix(),
-	}
+func demoBlankCausalIDValidation(userID string, out io.Writer) error {
+	_, _ = fmt.Fprintln(out, "\n--- 2. Blank Causal ID Validation ---")
 
-	esEvent, err := persistence.ToUserRegisteredV2(
+	_, traceErr := persistence.ToUserEmailChangedV1(
 		"User",
-		uuid.New().String(),
-		v2Event,
-		persistence.WithCausationID("cmd-789"),
+		userID,
+		v1.UserEmailChanged{OldEmail: "a@example.com", NewEmail: "b@example.com"},
+		persistence.WithTraceID("   "),
 	)
-	if err != nil {
-		log.Fatalf("Failed to convert v2 event: %v", err)
+	if !errors.Is(traceErr, store.ErrEmptyTraceID) {
+		return fmt.Errorf("expected store.ErrEmptyTraceID, got: %w", traceErr)
 	}
 
-	fmt.Printf("Event:\n")
-	fmt.Printf("  Type: %s\n", esEvent.EventType)
-	fmt.Printf("  Version: %d\n", esEvent.EventVersion)
-	fmt.Printf("  Payload: %s\n", string(esEvent.Payload))
-	if esEvent.CausationID.Valid {
-		fmt.Printf("  CausationID: %s\n", esEvent.CausationID.String)
-	}
-	fmt.Println()
-
-	// Example 3: Simulate persisted events and convert back to domain
-	fmt.Println("Example 3: ES Events → Domain Events (Round Trip)")
-	fmt.Println("--------------------------------------------------")
-
-	// Simulate events stored in database (mixed versions)
-	persistedEvents := []store.PersistedEvent{
-		{
-			StreamType:     "User",
-			StreamID:       userID,
-			EventType:      "UserRegistered",
-			EventVersion:   1,
-			EventID:        uuid.New(),
-			Payload:        []byte(`{"email":"charlie@example.com","name":"Charlie Brown"}`),
-			Metadata:       []byte("{}"),
-			GlobalPosition: 1,
-			StreamVersion:  1,
-			CreatedAt:      time.Now(),
-		},
-		{
-			StreamType:     "User",
-			StreamID:       userID,
-			EventType:      "UserEmailChanged",
-			EventVersion:   1,
-			EventID:        uuid.New(),
-			Payload:        []byte(`{"old_email":"charlie@example.com","new_email":"charlie.brown@example.com"}`),
-			Metadata:       []byte("{}"),
-			GlobalPosition: 2,
-			StreamVersion:  2,
-			CreatedAt:      time.Now(),
-		},
-		{
-			StreamType:     "User",
-			StreamID:       userID,
-			EventType:      "UserRegistered",
-			EventVersion:   2,
-			EventID:        uuid.New(),
-			Payload:        []byte(`{"email":"dave@example.com","name":"Dave Wilson","country":"Canada","registered_at":1704067200}`),
-			Metadata:       []byte("{}"),
-			GlobalPosition: 3,
-			StreamVersion:  1,
-			CreatedAt:      time.Now(),
-		},
-	}
-
-	// Convert persisted events back to domain events
-	domainEvents, err := persistence.FromESEvents[any](persistedEvents)
-	if err != nil {
-		log.Fatalf("Failed to convert persisted events: %v", err)
-	}
-
-	for i, event := range domainEvents {
-		fmt.Printf("Restored Event %d:\n", i+1)
-		switch e := event.(type) {
-		case v1.UserRegistered:
-			fmt.Printf("  Type: UserRegistered (v1)\n")
-			fmt.Printf("  Email: %s\n", e.Email)
-			fmt.Printf("  Name: %s\n", e.Name)
-		case v1.UserEmailChanged:
-			fmt.Printf("  Type: UserEmailChanged (v1)\n")
-			fmt.Printf("  OldEmail: %s\n", e.OldEmail)
-			fmt.Printf("  NewEmail: %s\n", e.NewEmail)
-		case v2.UserRegistered:
-			fmt.Printf("  Type: UserRegistered (v2)\n")
-			fmt.Printf("  Email: %s\n", e.Email)
-			fmt.Printf("  Name: %s\n", e.Name)
-			fmt.Printf("  Country: %s\n", e.Country)
-			fmt.Printf("  RegisteredAt: %d\n", e.RegisteredAt)
-		default:
-			fmt.Printf("  Type: %T (unknown)\n", e)
-		}
-		fmt.Println()
-	}
-
-	// Example 4: Type-safe conversion with specific helpers
-	fmt.Println("Example 4: Type-Safe Helper Functions")
-	fmt.Println("--------------------------------------")
-
-	specificEvent := v1.UserRegistered{
-		Email: "eve@example.com",
-		Name:  "Eve Martinez",
-	}
-
-	// Use type-safe helper
-	specificESEvent, err := persistence.ToUserRegisteredV1(
+	_, causeErr := persistence.ToUserEmailChangedV1(
 		"User",
-		uuid.New().String(),
-		specificEvent,
+		userID,
+		v1.UserEmailChanged{OldEmail: "a@example.com", NewEmail: "b@example.com"},
+		persistence.WithCausationID(""),
 	)
-	if err != nil {
-		log.Fatalf("Failed to convert with type-safe helper: %v", err)
+	if !errors.Is(causeErr, store.ErrEmptyCausationID) {
+		return fmt.Errorf("expected store.ErrEmptyCausationID, got: %w", causeErr)
 	}
 
-	fmt.Printf("Converted with ToUserRegisteredV1:\n")
-	fmt.Printf("  EventType: %s\n", specificESEvent.EventType)
-	fmt.Printf("  EventVersion: %d\n", specificESEvent.EventVersion)
-	fmt.Println()
+	_, _ = fmt.Fprintf(out, "Rejected blank TraceID (%v) and CausationID (%v)\n", traceErr, causeErr)
+	return nil
+}
 
-	// Convert back with type-safe helper
-	persistedSpecific := store.PersistedEvent{
-		StreamType:     specificESEvent.StreamType,
-		StreamID:       specificESEvent.StreamID,
-		EventType:      specificESEvent.EventType,
-		EventVersion:   specificESEvent.EventVersion,
-		EventID:        specificESEvent.EventID,
-		Payload:        specificESEvent.Payload,
-		Metadata:       specificESEvent.Metadata,
-		GlobalPosition: 1,
+func demoFromESEventAsAndHelpers(persisted []store.PersistedEvent, out io.Writer) error {
+	_, _ = fmt.Fprintln(out, "\n--- 3. FromESEventAs[T] and Versioned Helpers ---")
+
+	emailChanged, err := persistence.FromESEventAs[v1.UserEmailChanged](persisted[1])
+	if err != nil {
+		return fmt.Errorf("FromESEventAs[v1.UserEmailChanged]: %w", err)
+	}
+	v2Reg, err := persistence.FromUserRegisteredV2(persisted[2])
+	if err != nil {
+		return fmt.Errorf("FromUserRegisteredV2: %w", err)
+	}
+
+	_, _ = fmt.Fprintf(out, "FromESEventAs[v1.UserEmailChanged]: %s -> %s\n", emailChanged.OldEmail, emailChanged.NewEmail)
+	_, _ = fmt.Fprintf(out, "FromUserRegisteredV2: %s (%s)\n", v2Reg.Name, v2Reg.Country)
+	return nil
+}
+
+func demoUpcastDecoder(persisted []store.PersistedEvent, out io.Writer) (*persistence.Decoder, error) {
+	_, _ = fmt.Fprintln(out, "\n--- 4. -upcast: Upcasters / NewDecoder / DecodeWith ---")
+
+	if _, err := persistence.FromESEvent(persisted[0]); err == nil {
+		return nil, errors.New("expected FromESEvent to fail closed on upcasted UserRegistered v1")
+	}
+
+	decoder, err := newUpcastingDecoder()
+	if err != nil {
+		return nil, fmt.Errorf("create upcasting decoder: %w", err)
+	}
+
+	upcasted, err := persistence.DecodeWith[v2.UserRegistered](decoder, persisted[0])
+	if err != nil {
+		return nil, fmt.Errorf("DecodeWith[v2.UserRegistered]: %w", err)
+	}
+
+	_, _ = fmt.Fprintf(out, "Upcasted UserRegistered v1 -> v2: %s (%s) country=%s\n",
+		upcasted.Name, upcasted.Email, upcasted.Country)
+	return decoder, nil
+}
+
+func demoCustomFieldCodec(ctx context.Context, userID string, out io.Writer) error {
+	_, _ = fmt.Fprintln(out, "\n--- 5. -custom: FieldCodec / NewCodec[D] / DecodeAs ---")
+
+	c, err := newEmailCodec()
+	if err != nil {
+		return fmt.Errorf("create email codec: %w", err)
+	}
+
+	vault := emailVault{prefix: "vault:"}
+	orig := v2.UserRegistered{
+		Email:        "dave@example.com",
+		Name:         "Dave Wilson",
+		Country:      "Canada",
+		RegisteredAt: 1704067200,
+	}
+
+	esEvent, err := c.Encode(ctx, vault, "User", userID, orig, codec.WithTraceID("trace-custom"))
+	if err != nil {
+		return fmt.Errorf("encode with custom codec: %w", err)
+	}
+
+	pe := store.PersistedEvent{
+		CreatedAt:      esEvent.CreatedAt,
+		StreamType:     esEvent.StreamType,
+		EventType:      esEvent.EventType,
+		StreamID:       esEvent.StreamID,
+		Payload:        esEvent.Payload,
+		Metadata:       esEvent.Metadata,
+		TraceID:        esEvent.TraceID,
+		CausationID:    esEvent.CausationID,
+		GlobalPosition: 10,
 		StreamVersion:  1,
-		CreatedAt:      specificESEvent.CreatedAt,
+		EventVersion:   esEvent.EventVersion,
+		EventID:        esEvent.EventID,
 	}
 
-	restoredSpecific, err := persistence.FromUserRegisteredV1(persistedSpecific)
+	decoded, err := codec.DecodeAs[v2.UserRegistered](ctx, c, vault, pe)
 	if err != nil {
-		log.Fatalf("Failed to restore with type-safe helper: %v", err)
+		return fmt.Errorf("decode with custom codec: %w", err)
 	}
 
-	fmt.Printf("Restored with FromUserRegisteredV1:\n")
-	fmt.Printf("  Email: %s\n", restoredSpecific.Email)
-	fmt.Printf("  Name: %s\n", restoredSpecific.Name)
-	fmt.Println()
+	_, _ = fmt.Fprintf(out, "Wire payload: %s\n", esEvent.Payload)
+	_, _ = fmt.Fprintf(out, "Decoded email: %s\n", decoded.Email)
+	return nil
+}
 
-	// Example 5: Using FromESEvent in projection handlers
-	fmt.Println("Example 5: Using FromESEvent in Projection Handlers")
-	fmt.Println("----------------------------------------------------")
+func demoProjection(
+	ctx context.Context,
+	decoder *persistence.Decoder,
+	persisted []store.PersistedEvent,
+	out io.Writer,
+) error {
+	_, _ = fmt.Fprintln(out, "\n--- 6. Projection Handler with Upcasting Decoder ---")
 
-	// Create a projection instance
-	projection := &UserProjection{}
-
-	fmt.Printf("Projection Name: %s\n", projection.Name())
-	fmt.Println("Processing events through projection handler...")
-	fmt.Println()
-
-	// Simulate processing events through the projection
-	// nolint:gocritic // it is ok for example
-	for _, pe := range persistedEvents {
-		if err = projection.Handle(context.Background(), nil, pe); err != nil {
-			log.Printf("Error handling event: %v", err)
+	projection := NewUserProjection(decoder, out)
+	for i := range persisted {
+		if err := projection.Handle(ctx, nil, persisted[i]); err != nil {
+			return fmt.Errorf("projection %s handle event %d: %w", projection.Name(), i, err)
 		}
 	}
 
-	fmt.Println()
-	fmt.Printf("Projection Statistics: %s\n", projection.Stats())
-	fmt.Println()
+	_, _ = fmt.Fprintf(out, "Projection stats: %s\n", projection.Stats())
+	return nil
+}
 
-	fmt.Println("✓ All examples completed successfully!")
-	fmt.Println()
-	fmt.Println("Key Takeaways:")
-	fmt.Println("  - Use FromESEvent() in projection handlers to convert individual events")
-	fmt.Println("  - FromESEvents() is useful for batch processing or loading stream state")
-	fmt.Println("  - Type-safe helpers (ToXxxVn/FromXxxVn) for specific event versions")
-	fmt.Println("  - Options pattern for metadata injection (trace/causation IDs)")
-	fmt.Println()
-	fmt.Println("Next steps:")
-	fmt.Println("  1. Modify domain events in domain/user/events/")
-	fmt.Println("  2. Run: go generate")
-	fmt.Println("  3. Run: go run .")
+func toPersistedSlice(events []store.Event) []store.PersistedEvent {
+	now := time.Now()
+	persisted := make([]store.PersistedEvent, len(events))
+	for i := range events {
+		ev := &events[i]
+		persisted[i] = store.PersistedEvent{
+			CreatedAt:      now,
+			StreamType:     ev.StreamType,
+			EventType:      ev.EventType,
+			StreamID:       ev.StreamID,
+			Payload:        ev.Payload,
+			Metadata:       ev.Metadata,
+			TraceID:        ev.TraceID,
+			CausationID:    ev.CausationID,
+			GlobalPosition: int64(i + 1),
+			StreamVersion:  int64(i + 1),
+			EventVersion:   ev.EventVersion,
+			EventID:        ev.EventID,
+		}
+	}
+	return persisted
 }

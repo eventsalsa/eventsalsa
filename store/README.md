@@ -306,11 +306,7 @@ go run eventsalsa.dev/store/cmd/migrate-gen \
 
 For full DBA guides, maintenance automation, and background worker (`pg_partman_bgw`) setup, see [Range Partitioning Guide](docs/partitioning.md).
 
-**`go:generate`:**
-
-```go
-//go:generate go run eventsalsa.dev/store/cmd/migrate-gen -output migrations -filename init.sql
-```
+Run `migrate-gen` directly when creating a new migration file instead of anchoring it in `//go:generate` (which creates timestamped files or dirties the working tree on `go generate ./...`). For tests and runnable examples, call `migrations.SQL` directly.
 
 The generated migration creates:
 
@@ -331,11 +327,10 @@ See the [`eventmap-codegen`](./examples/eventmap-codegen/) example for a complet
 
 ## Examples
 
-Complete, runnable examples are in [`examples/`](./examples/):
+Complete, runnable examples and setup instructions are in [`examples/`](./examples/) (see [`examples/README.md`](./examples/README.md)):
 
-- **[basic](./examples/basic/)** — connecting, appending events, reading streams, and reading the global log
-
-- **[eventmap-codegen](./examples/eventmap-codegen/)** — generating type-safe domain event mappings with `eventmap-gen`, including versioned payloads and projections
+- **[basic](./examples/basic/)** — schema bootstrapping via `migrations.SQL`, `NewStoreConfig` options, `TraceID`/`CausationID`, optimistic concurrency and duplicate event ID conflicts, partial `ReadStream` ranges, `GetHead`, and composite `store.Cursor` pagination
+- **[eventmap-codegen](./examples/eventmap-codegen/)** — generating type-safe domain event mappings with `eventmap-gen`, including `-upcast` (`Upcasters` / `NewDecoder` / `DecodeWith`), `-custom` (`FieldCodec` / `NewCodec[D]`), `FromESEventAs[T]`, `MarshalEvent`, blank causal ID validation, and projections
 
 ## Development
 

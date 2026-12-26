@@ -21,6 +21,9 @@ test-unit: ## Run unit tests across store and examples
 
 test-integration: ## Run integration tests (uses testcontainers; requires Docker)
 	go test -p 1 -v -race -count=1 -tags=integration ./...
+	@for mod in $(SUBMODULES); do \
+		go test -C "$$mod" -p 1 -v -race -count=1 -tags=integration ./... || exit 1; \
+	done
 
 vet: ## Run go vet across store and examples
 	go vet ./...

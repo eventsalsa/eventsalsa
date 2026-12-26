@@ -4,9 +4,8 @@
 //
 //	go run eventsalsa.dev/store/cmd/migrate-gen -output migrations -filename init.sql
 //
-// Or with go generate:
-//
-//	//go:generate go run eventsalsa.dev/store/cmd/migrate-gen -output migrations
+// Run migrate-gen directly when creating a new migration file instead of
+// anchoring timestamped migration generation in go:generate.
 //
 // The CLI validates partitioning enum flags against the documented values and
 // rejects non-positive -partition-size and -initial-partitions values.
