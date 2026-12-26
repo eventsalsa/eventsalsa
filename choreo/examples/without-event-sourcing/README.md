@@ -4,7 +4,7 @@ This example demonstrates state-based choreography tracing (`eventsalsa.dev/chor
 
 ## What It Demonstrates
 
-- **State-based tracing (`trace.NewTxBuffer`, `RecordEventEmission`, `RecordProjectionUpdate`)**: Wraps a PostgreSQL state repository (`invoicing.invoices`), SQL outbox (`invoicing.outbox_events`), and inline summary projection (`invoicing.invoice_summaries`) strictly in [`integration_test/`](./integration_test/). Committed transactions flush buffered spans atomically; rolled-back transactions discard them (`TestRollbackDiscardsTxBuffer`).
+- **State-based tracing (`trace.WrapStateAdapter`, `trace.StateEventContext`, `trace.RunPolicy`)**: Wraps the PostgreSQL state repository adapter (`invoicing.invoices`), encrypted SQL outbox (`invoicing.outbox_events`), and inline summary projection (`invoicing.invoice_summaries`) strictly in [`integration_test/`](./integration_test/). Pre-minted event `TraceState` is read inside the outbox decorator via `trace.StateEventContext`, committed executions flush event and inline projection spans atomically, failed or rolled-back executions discard them (`TestRollbackDiscardsStateAdapterSpans`), and post-commit policy reactions rehydrate via `trace.RunPolicy`.
 - **External systems & ACL boundaries**:
   - Outbound-only `external EmailNotifier` and bidirectional `external PaymentGateway` (`dispatches RecordSettlement via "PaymentGateway Inbound ACL"`).
   - Real production HTTP adapters in [`internal/invoicing/infra/gateways/`](./internal/invoicing/infra/gateways/) and HMAC-SHA256 webhook verification in [`internal/delivery/http/webhook.go`](./internal/delivery/http/webhook.go), wrapped strictly in tests with `trace.RunExternalCall` / `trace.RunInboundExternal` against local `httptest.Server` stubs.

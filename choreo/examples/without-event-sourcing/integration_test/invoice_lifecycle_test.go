@@ -4,17 +4,18 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"uuid"
 
-	"github.com/jackc/pgx/v5"
-
 	"eventsalsa.dev/choreo"
 	apphttp "eventsalsa.dev/choreo/examples/without-event-sourcing/internal/delivery/http"
 	"eventsalsa.dev/choreo/examples/without-event-sourcing/internal/invoicing/domain"
+	"eventsalsa.dev/choreo/examples/without-event-sourcing/internal/invoicing/domain/events/v1"
 	"eventsalsa.dev/choreo/trace"
+	cqrspersistence "eventsalsa.dev/cqrs/persistence"
 )
 
 func TestStandardInvoicePaid(t *testing.T) {
@@ -106,29 +107,46 @@ func TestSendUnknownInvoiceRejected(t *testing.T) {
 	api.send(newInvoiceID("inv-missing-"), http.StatusNotFound)
 }
 
-func TestRollbackDiscardsTxBuffer(t *testing.T) {
+func TestRollbackDiscardsStateAdapterSpans(t *testing.T) {
 	rec, err := choreo.NewRecorder()
 	if err != nil {
 		t.Fatalf("NewRecorder: %v", err)
 	}
-	reg := newTxBufferRegistry(rec, "invoicing")
-	tx, err := reg.BeginTx(t.Context(), suiteApp.pool, pgx.TxOptions{})
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
-	}
-	buf := reg.get(tx)
-	evCtx, err := buf.RecordEventEmission(context.Background(), "InvoiceIssued", map[string]any{"eventVersion": 1})
-	if err != nil {
-		t.Fatalf("RecordEventEmission: %v", err)
-	}
-	buf.RecordProjectionUpdate(evCtx, trace.ProjectionStep{
-		Name:      "invoice_summaries",
-		ReadModel: "invoicing.invoice_summaries",
-		Operation: "upsert",
-		Delivery:  choreo.DeliveryInline,
+	rollbackErr := errors.New("simulated tx rollback")
+	inner := cqrspersistence.NewAdapter[domain.Invoice, any](func(ctx context.Context, id string, decide func(domain.Invoice) ([]any, error)) error {
+		if _, dErr := decide(domain.InitialInvoice(id)); dErr != nil {
+			return dErr
+		}
+		if _, ok := trace.StateEventContext(ctx, "InvoiceIssued"); !ok {
+			return errors.New("expected pre-minted InvoiceIssued context inside tx")
+		}
+		return rollbackErr
 	})
-	if err := tx.Rollback(t.Context()); err != nil {
-		t.Fatalf("Rollback: %v", err)
+	wrapped, err := trace.WrapStateAdapter(
+		rec,
+		"invoicing",
+		inner,
+		trace.WithStateEventNamer(eventName),
+		trace.WithStateInlineProjections(func(id, _ string, _ any) []trace.ProjectionStep {
+			return []trace.ProjectionStep{{
+				Name:      "invoice_summaries",
+				ReadModel: "invoicing.invoice_summaries",
+				Operation: "upsert",
+				Delivery:  choreo.DeliveryInline,
+				Metadata:  map[string]any{"invoiceID": id},
+			}}
+		}),
+	)
+	if err != nil {
+		t.Fatalf("WrapStateAdapter: %v", err)
+	}
+	execErr := cqrspersistence.MustNewCommandHandler(
+		wrapped,
+		func(id string) string { return id },
+		func(domain.Invoice, string) ([]any, error) { return []any{v1.InvoiceIssued{}}, nil },
+	).Handle(t.Context(), newInvoiceID("inv-rb-"))
+	if !errors.Is(execErr, rollbackErr) {
+		t.Fatalf("Exec err = %v, want %v", execErr, rollbackErr)
 	}
 	if got := len(rec.RawNodes()); got != 0 {
 		t.Fatalf("expected 0 recorded nodes after tx rollback, got %d", got)

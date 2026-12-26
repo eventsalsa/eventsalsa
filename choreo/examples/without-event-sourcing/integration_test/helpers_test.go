@@ -30,6 +30,7 @@ import (
 	"eventsalsa.dev/choreo/examples/without-event-sourcing/internal/invoicing/infra/policies"
 	"eventsalsa.dev/choreo/examples/without-event-sourcing/internal/invoicing/public/queries"
 	"eventsalsa.dev/choreo/trace"
+	"eventsalsa.dev/cqrs/messaging"
 	cqrspersistence "eventsalsa.dev/cqrs/persistence"
 )
 
@@ -48,142 +49,45 @@ type testApp struct {
 	crypto        *persistence.KeyStore
 	policy        *policies.BillingPolicy
 	rec           *choreo.Recorder
-	txBufs        *txBufferRegistry
-}
-
-type txBufferRegistry struct {
-	rec      *choreo.Recorder
-	bc       string
-	mu       sync.Mutex
-	mapByTx  map[pgx.Tx]*trace.TxBuffer
-	eventCtx map[pgx.Tx]context.Context
-}
-
-func newTxBufferRegistry(rec *choreo.Recorder, bc string) *txBufferRegistry {
-	return &txBufferRegistry{
-		rec:      rec,
-		bc:       bc,
-		mapByTx:  make(map[pgx.Tx]*trace.TxBuffer),
-		eventCtx: make(map[pgx.Tx]context.Context),
-	}
-}
-
-func (r *txBufferRegistry) BeginTx(ctx context.Context, pool *pgxpool.Pool, txOptions pgx.TxOptions) (pgx.Tx, error) {
-	tx, err := pool.BeginTx(ctx, txOptions)
-	if err != nil {
-		return nil, err
-	}
-	if r.rec == nil {
-		return tx, nil
-	}
-	buf := trace.NewTxBuffer(r.rec, r.bc)
-	wrapped := &txBufferingTx{Tx: tx, registry: r, buf: buf}
-	r.mu.Lock()
-	r.mapByTx[wrapped] = buf
-	r.mu.Unlock()
-	return wrapped, nil
-}
-
-func (r *txBufferRegistry) get(tx pgx.Tx) *trace.TxBuffer {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.mapByTx[tx]
-}
-
-func (r *txBufferRegistry) remove(tx pgx.Tx) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.mapByTx, tx)
-	delete(r.eventCtx, tx)
-}
-
-func (r *txBufferRegistry) setLastEventCtx(tx pgx.Tx, evCtx context.Context) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.eventCtx[tx] = evCtx
-}
-
-func (r *txBufferRegistry) lastEventCtx(tx pgx.Tx) (context.Context, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	ctx, ok := r.eventCtx[tx]
-	return ctx, ok
-}
-
-type txBufferingBeginner struct {
-	pool     *pgxpool.Pool
-	registry *txBufferRegistry
-}
-
-func (b *txBufferingBeginner) BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error) {
-	return b.registry.BeginTx(ctx, b.pool, txOptions)
-}
-
-type txBufferingTx struct {
-	pgx.Tx
-	registry *txBufferRegistry
-	buf      *trace.TxBuffer
-}
-
-func (t *txBufferingTx) Commit(ctx context.Context) error {
-	err := t.Tx.Commit(ctx)
-	t.registry.remove(t)
-	if err == nil {
-		t.buf.Commit()
-	} else {
-		t.buf.Discard()
-	}
-	return err
-}
-
-func (t *txBufferingTx) Rollback(ctx context.Context) error {
-	err := t.Tx.Rollback(ctx)
-	t.registry.remove(t)
-	t.buf.Discard()
-	return err
 }
 
 type tracedOutboxWriter struct {
 	inner    persistence.OutboxWriter
-	registry *txBufferRegistry
-	policy   *policies.BillingPolicy
-	rec      *choreo.Recorder
 	mu       sync.Mutex
-	sentEvts map[string]sentEventCtx
+	sentEvts map[string]sentEventMeta
 }
 
-type sentEventCtx struct {
+type sentEventMeta struct {
 	event v1.InvoiceSent
-	ctx   context.Context
+	meta  map[string]string
 }
 
 func (w *tracedOutboxWriter) Write(ctx context.Context, tx pgx.Tx, invoiceID string, emitted []any) error {
 	if err := w.inner.Write(ctx, tx, invoiceID, emitted); err != nil {
 		return err
 	}
-	buf := w.registry.get(tx)
 	for _, ev := range emitted {
-		name := eventName(ev)
-		meta := map[string]any{
-			"eventVersion": 1,
-			"streamType":   persistence.StreamType,
-			"streamID":     invoiceID,
+		sent, ok := ev.(v1.InvoiceSent)
+		if !ok {
+			continue
 		}
-		evCtx, err := buf.RecordEventEmission(ctx, name, meta)
-		if err != nil {
-			return err
+		var meta map[string]string
+		if evCtx, hasEv := trace.StateEventContext(ctx, "InvoiceSent"); hasEv {
+			if st, hasSt := choreo.TraceStateFromContext(evCtx); hasSt {
+				meta = map[string]string{
+					messaging.MetaTraceID: st.TraceID,
+					messaging.MetaEventID: st.CurrentStepID,
+				}
+			}
 		}
-		w.registry.setLastEventCtx(tx, evCtx)
-		if sent, ok := ev.(v1.InvoiceSent); ok {
-			w.mu.Lock()
-			w.sentEvts[invoiceID] = sentEventCtx{event: sent, ctx: evCtx}
-			w.mu.Unlock()
-		}
+		w.mu.Lock()
+		w.sentEvts[invoiceID] = sentEventMeta{event: sent, meta: meta}
+		w.mu.Unlock()
 	}
 	return nil
 }
 
-func (w *tracedOutboxWriter) popSentEvent(invoiceID string) (sentEventCtx, bool) {
+func (w *tracedOutboxWriter) popSentEvent(invoiceID string) (sentEventMeta, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	item, ok := w.sentEvts[invoiceID]
@@ -193,33 +97,14 @@ func (w *tracedOutboxWriter) popSentEvent(invoiceID string) (sentEventCtx, bool)
 	return item, ok
 }
 
-type tracedSummaryProjector struct {
-	inner    persistence.SummaryProjector
-	registry *txBufferRegistry
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status int
 }
 
-func (p *tracedSummaryProjector) Project(ctx context.Context, tx pgx.Tx, state domain.Invoice, emitted []any) error {
-	if err := p.inner.Project(ctx, tx, state, emitted); err != nil {
-		return err
-	}
-	buf := p.registry.get(tx)
-	if buf != nil {
-		projCtx := ctx
-		if evCtx, ok := p.registry.lastEventCtx(tx); ok {
-			projCtx = evCtx
-		}
-		buf.RecordProjectionUpdate(projCtx, trace.ProjectionStep{
-			Name:      "invoice_summaries",
-			ReadModel: "invoicing.invoice_summaries",
-			Operation: "upsert",
-			Delivery:  choreo.DeliveryInline,
-			Metadata: map[string]any{
-				"invoiceID": state.ID,
-				"version":   state.Version,
-			},
-		})
-	}
-	return nil
+func (w *statusResponseWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
 }
 
 type tracedPaymentGateway struct {
@@ -328,20 +213,40 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 	}
 	app.policy = pol
 
-	txBufs := newTxBufferRegistry(rec, "invoicing")
-	app.txBufs = txBufs
 	outbox := &tracedOutboxWriter{
 		inner:    rawOutbox,
-		registry: txBufs,
-		policy:   pol,
-		rec:      rec,
-		sentEvts: make(map[string]sentEventCtx),
+		sentEvts: make(map[string]sentEventMeta),
 	}
-	projector := &tracedSummaryProjector{
-		inner:    persistence.SQLSummaryProjector{},
-		registry: txBufs,
+	repo, err := persistence.NewInvoiceRepository(pool, outbox, persistence.SQLSummaryProjector{})
+	if err != nil {
+		app.close()
+		return nil, err
 	}
-	repo, err := persistence.NewInvoiceRepository(&txBufferingBeginner{pool: pool, registry: txBufs}, outbox, projector)
+	wrappedAdapter, err := trace.WrapStateAdapter(
+		rec,
+		"invoicing",
+		repo.Adapter(cqrspersistence.Decider[domain.Invoice, any]{
+			Initial: domain.InitialInvoice,
+			Evolve:  domain.EvolveInvoice,
+		}),
+		trace.WithStateEventNamer(eventName),
+		trace.WithStateEventMetadata(func(id string, _ any) map[string]any {
+			return map[string]any{
+				"eventVersion": 1,
+				"streamType":   persistence.StreamType,
+				"streamID":     id,
+			}
+		}),
+		trace.WithStateInlineProjections(func(id, _ string, _ any) []trace.ProjectionStep {
+			return []trace.ProjectionStep{{
+				Name:      "invoice_summaries",
+				ReadModel: "invoicing.invoice_summaries",
+				Operation: "upsert",
+				Delivery:  choreo.DeliveryInline,
+				Metadata:  map[string]any{"invoiceID": id},
+			}}
+		}),
+	)
 	if err != nil {
 		app.close()
 		return nil, err
@@ -351,10 +256,7 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 		app.close()
 		return nil, err
 	}
-	cmds, err := bootstrap.NewInvoicingCommandBus(repo.Adapter(cqrspersistence.Decider[domain.Invoice, any]{
-		Initial: domain.InitialInvoice,
-		Evolve:  domain.EvolveInvoice,
-	}), traceMW)
+	cmds, err := bootstrap.NewInvoicingCommandBus(wrappedAdapter, traceMW)
 	if err != nil {
 		app.close()
 		return nil, err
@@ -391,22 +293,17 @@ func startApp(ctx context.Context, dsn string, rec *choreo.Recorder) (*testApp, 
 			}, trace.WithInboundACL("PaymentGateway Inbound ACL"))
 			return
 		}
-		innerHandler.ServeHTTP(w, r.WithContext(ctx))
+		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		innerHandler.ServeHTTP(sw, r.WithContext(ctx))
 		// Trigger BillingPolicy synchronously in tests after the write transaction commits.
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/send") {
+		if sw.status == http.StatusAccepted && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/send") {
 			invoiceID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/invoices/"), "/send")
 			if item, ok := outbox.popSentEvent(invoiceID); ok {
-				err := rec.BoundedContext("invoicing").RunInStep(item.ctx, &choreo.Step{
-					Kind: choreo.KindPolicy,
-					Name: "BillingPolicy",
-				}, func(polCtx context.Context) error {
+				err := trace.RunPolicy(ctx, rec, "invoicing", "BillingPolicy", item.meta, func(polCtx context.Context) error {
 					return pol.DispatchPaymentGateway(polCtx, item.event)
 				})
 				if err == nil && item.event.TotalCents >= domain.HighValueThresholdCents {
-					_ = rec.BoundedContext("invoicing").RunInStep(item.ctx, &choreo.Step{
-						Kind: choreo.KindPolicy,
-						Name: "BillingPolicy",
-					}, func(polCtx context.Context) error {
+					_ = trace.RunPolicy(ctx, rec, "invoicing", "BillingPolicy", item.meta, func(polCtx context.Context) error {
 						return pol.NotifyHighValue(polCtx, item.event)
 					})
 				}
