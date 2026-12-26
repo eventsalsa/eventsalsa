@@ -14,25 +14,8 @@ import (
 )
 
 const (
-	maxGoModBytes            = 1 << 20 // 1 MiB
-	storeImportPrefix        = "eventsalsa.dev/store"
-	cqrsPersistenceImport    = "eventsalsa.dev/cqrs/persistence"
-	cqrsPostgresImportPrefix = "eventsalsa.dev/cqrs/persistence/postgres"
+	maxGoModBytes = 1 << 20 // 1 MiB
 )
-
-type persistenceMode uint8
-
-const (
-	persistenceUnknown persistenceMode = iota
-	persistenceEventSourced
-	persistenceStateBased
-)
-
-type contextSignal struct {
-	eventSourced  bool
-	stateBased    bool
-	hasParseError bool
-}
 
 type goModEntry struct {
 	modulePrefix string
@@ -112,107 +95,11 @@ type eventmapRootConfig struct {
 }
 
 type sniffCollector struct {
-	dirSignals     map[string]contextSignal
 	goMods         []goModEntry
 	rawGenDirs     []string
 	genImports     []generatedImportCandidate
 	directives     []eventmapDirectiveCandidate
 	generatedFiles []eventmapGeneratedCandidate
-}
-
-func (c *sniffCollector) markDirSignal(goDir string, eventSourced, stateBased, hasParseError bool) {
-	if !eventSourced && !stateBased && !hasParseError {
-		return
-	}
-	if c.dirSignals == nil {
-		c.dirSignals = make(map[string]contextSignal)
-	}
-	sig := c.dirSignals[goDir]
-	sig.eventSourced = sig.eventSourced || eventSourced
-	sig.stateBased = sig.stateBased || stateBased
-	sig.hasParseError = sig.hasParseError || hasParseError
-	c.dirSignals[goDir] = sig
-}
-
-func (c *sniffCollector) inspectPersistenceSignals(slashedFile, goDir string, raw []byte) {
-	if path.Base(slashedFile) == "event_mapping.gen.go" {
-		c.markDirSignal(goDir, true, false, false)
-	}
-	if !bytes.Contains(raw, []byte("eventsalsa.dev/")) {
-		return
-	}
-	fset := token.NewFileSet()
-	af, err := parser.ParseFile(fset, slashedFile, raw, parser.ImportsOnly)
-	if err != nil {
-		c.markDirSignal(goDir, false, false, true)
-		return
-	}
-	var es, sb bool
-	for _, imp := range af.Imports {
-		impPath, uErr := strconv.Unquote(imp.Path.Value)
-		if uErr != nil {
-			continue
-		}
-		if isEventSourcedImport(impPath) {
-			es = true
-		} else if isStateBasedImport(impPath) {
-			sb = true
-		}
-	}
-	c.markDirSignal(goDir, es, sb, false)
-}
-
-func isEventSourcedImport(impPath string) bool {
-	return impPath == storeImportPrefix ||
-		strings.HasPrefix(impPath, storeImportPrefix+"/") ||
-		impPath == cqrsPostgresImportPrefix ||
-		strings.HasPrefix(impPath, cqrsPostgresImportPrefix+"/")
-}
-
-func isStateBasedImport(impPath string) bool {
-	return impPath == cqrsPersistenceImport
-}
-
-func classifyContextPersistence(targetLoc string, emCfg *eventmapRootConfig, dirSignals map[string]contextSignal) persistenceMode {
-	if emCfg != nil && (len(emCfg.directives) > 0 || len(emCfg.generatedFiles) > 0) {
-		return persistenceEventSourced
-	}
-	ctxRoot := contextRootFromEventDir(targetLoc)
-	var es, sb, parseErr bool
-	for dir, sig := range dirSignals {
-		if !dirWithinContext(dir, ctxRoot) {
-			continue
-		}
-		if sig.eventSourced {
-			es = true
-		}
-		if sig.stateBased {
-			sb = true
-		}
-		if sig.hasParseError {
-			parseErr = true
-		}
-	}
-	if es {
-		return persistenceEventSourced
-	}
-	if parseErr {
-		return persistenceUnknown
-	}
-	if sb {
-		return persistenceStateBased
-	}
-	return persistenceUnknown
-}
-
-func dirWithinContext(goDir, ctxRoot string) bool {
-	if ctxRoot == "." || ctxRoot == "" {
-		return true
-	}
-	if goDir == "" || goDir == "." {
-		return false
-	}
-	return goDir == ctxRoot || strings.HasPrefix(goDir, ctxRoot+"/")
 }
 
 func (c *sniffCollector) addGoMod(relGoModDir, modToScanRel, modulePath string) {
@@ -239,14 +126,8 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) error {
 	if goDir == "." {
 		goDir = ""
 	}
-	c.inspectPersistenceSignals(slashedFile, goDir, raw)
-
 	if !bytes.Contains(raw, []byte("eventmap-gen")) {
 		return nil
-	}
-
-	if hasEventmapGenDirective(raw) {
-		c.markDirSignal(goDir, true, false, false)
 	}
 
 	if dirs, ok := parseGoGenerateEventmapDirectives(raw); ok {
@@ -276,7 +157,6 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) error {
 	}
 
 	if hasEventmapGeneratedBanner(raw) {
-		c.markDirSignal(goDir, true, false, false)
 		genCand, ok, err := parseGeneratedEventmapFile(slashedFile, goDir, raw)
 		if err != nil {
 			return err
@@ -522,26 +402,6 @@ type parsedEventmapDirective struct {
 	customSpecs []customFieldSpec
 	line        int
 	hasCustom   bool
-}
-
-func hasEventmapGenDirective(raw []byte) bool {
-	for rawLine := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		line := strings.TrimSuffix(string(rawLine), "\r")
-		if !strings.HasPrefix(line, "//go:generate") || len(line) == len("//go:generate") {
-			continue
-		}
-		next := line[len("//go:generate")]
-		if next != ' ' && next != '\t' {
-			continue
-		}
-		rest := strings.TrimSpace(line[len("//go:generate"):])
-		for _, tok := range splitCommandArgs(rest) {
-			if isEventmapGenToolToken(tok) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func parseGoGenerateEventmapDirectives(raw []byte) (dirs []parsedEventmapDirective, ok bool) {

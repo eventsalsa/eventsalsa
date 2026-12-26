@@ -26,6 +26,8 @@ Core Clean Architecture, Bounded Context, and CQRS invariants for `eventsalsa` G
 1. `gofmt -l .` returns empty output and `go vet ./...` passes.
 2. `go test -race -count=1 ./...` passes.
 3. `go-arch-lint check` passes when `.go-arch-lint.yml` is configured.
-4. `eventsalsa check-events -dir . [-against main]` passes when domain events exist, and `eventsalsa check-specs -dir . [-level strict|loose]` passes when a `specs/` bundle exists.
-5. When `specs/` contains `.choreo` specs: `choreo lint -strict`, live trace capture (`CHOREO_TRACE_OUT`), `choreo verify`, and `choreo diff -base ./specs -head <trace>` pass with `+0 / -0 / ~0`. Choreography trace spans must originate from wrapping real production adapters, never manually synthesized in tests.
-6. Anchor deterministic Go codegen in committed, idempotent `//go:generate` directives using module-pinned `go run` / `go tool` invocations (`go generate ./...` stays clean); run one-off/timestamped migration generators manually.
+4. Configured local lint and security checks (such as `golangci-lint`, `gosec`, and `govulncheck` when configured or installed) pass.
+5. `eventsalsa check-events -dir . [-against main]` passes when domain events exist, and `eventsalsa check-specs -dir . [-level strict|loose]` passes when a `specs/` bundle exists.
+6. When `specs/` contains `.choreo` specs: `choreo lint -strict`, live trace capture (`CHOREO_TRACE_OUT`), `choreo verify`, and `choreo diff -base ./specs -head <trace>` pass with `+0 / -0 / ~0`. Choreography trace spans must originate from wrapping real production adapters, never manually synthesized in tests.
+7. Anchor deterministic Go codegen in committed, idempotent `//go:generate` directives using module-pinned `go run` / `go tool` invocations (`go generate ./...` stays clean); run one-off/timestamped migration generators manually.
+8. Spec-driven work under `eventsalsa-spec-workflow` is not complete until Gate 2 verification (including live `CHOREO_TRACE_OUT`, `choreo verify`, and `choreo diff`) and Gate 3 isolated clean-room Oracle verification (`eventsalsa-oracle` Session A and Session B) both return `PASS`.

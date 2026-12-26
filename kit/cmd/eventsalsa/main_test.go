@@ -79,7 +79,6 @@ func TestCLI_InitSyncList(t *testing.T) {
 		{[]string{"list", "-h"}, "Usage: eventsalsa list"},
 		{[]string{"check-events", "-h"}, "-discovery"},
 		{[]string{"check-events", "-h"}, "-against"},
-		{[]string{"check-events", "-h"}, "-skip-encryption-parity"},
 		{[]string{"check-specs", "-h"}, "-level"},
 	} {
 		var helpOut bytes.Buffer
@@ -379,7 +378,7 @@ type UserRegistered struct {
 		t.Fatalf("expected check-events to pass with -custom UserRegistered.v1.Email, got %v\n%s", err, encPassJSON.String())
 	}
 
-	// Verify @encrypt context without eventmap-gen fails with EVENT006 by default and passes with -skip-encryption-parity.
+	// Verify @encrypt context without eventmap-gen skips EVENT006 deterministically (no import sniffing).
 	stateEncRepo := t.TempDir()
 	writeCLIFile(t, stateEncRepo, "go.mod", "module example.com/stateenc\n\ngo 1.27.4\n")
 	writeCLIFile(t, stateEncRepo, "specs/accounts.choreo", `context accounts {
@@ -397,35 +396,12 @@ type AccountOpened struct {
 	OwnerEmail string `+"`json:\"owner_email\"`"+`
 }
 `)
-	var stateEncFailJSON bytes.Buffer
-	if err := run([]string{"check-events", "-dir", stateEncRepo, "-format", "json"}, &stateEncFailJSON); err == nil {
-		t.Fatal("expected check-events to fail with EVENT006 when @encrypt has no eventmap-gen config")
-	}
-	var stateEncViolations []eventcheck.Violation
-	if err := json.Unmarshal(stateEncFailJSON.Bytes(), &stateEncViolations); err != nil {
-		t.Fatalf("unmarshal state EVENT006 JSON: %v\n%s", err, stateEncFailJSON.String())
-	}
-	if len(stateEncViolations) != 1 || stateEncViolations[0].Code != eventcheck.CodeEncryptionParity || !strings.Contains(stateEncViolations[0].Message, "-skip-encryption-parity") {
-		t.Fatalf("expected single EVENT006 violation referencing -skip-encryption-parity, got %+v", stateEncViolations)
-	}
-	var stateEncSkipOut bytes.Buffer
-	if err := run([]string{"check-events", "-dir", stateEncRepo, "-skip-encryption-parity", "-format", "json"}, &stateEncSkipOut); err != nil {
-		t.Fatalf("expected check-events -skip-encryption-parity to pass, got %v\n%s", err, stateEncSkipOut.String())
+	var stateEncPassOut bytes.Buffer
+	if err := run([]string{"check-events", "-dir", stateEncRepo, "-format", "json"}, &stateEncPassOut); err != nil {
+		t.Fatalf("expected check-events to skip EVENT006 when eventmap-gen is not used, got %v\n%s", err, stateEncPassOut.String())
 	}
 
-	// Verify confirmed State-Based context passes without -skip-encryption-parity.
-	writeCLIFile(t, stateEncRepo, "internal/accounts/infra/persistence/repo.go", `package persistence
-
-import "eventsalsa.dev/cqrs/persistence"
-
-var _ persistence.StateRepository[struct{}, struct{}]
-`)
-	var stateAutoSkipOut bytes.Buffer
-	if err := run([]string{"check-events", "-dir", stateEncRepo, "-format", "json"}, &stateAutoSkipOut); err != nil {
-		t.Fatalf("expected check-events to auto-skip confirmed State-Based context, got %v\n%s", err, stateAutoSkipOut.String())
-	}
-
-	// Verify monorepo mixed ES + State-Based enforces ES and skips State-Based.
+	// Verify monorepo mixed eventmap-gen + raw pgx State-Based enforces eventmap-gen context and skips non-eventmap-gen context.
 	mixedRepo := t.TempDir()
 	writeCLIFile(t, mixedRepo, "go.work", "go 1.27.4\n\nuse ./services/backend\n")
 	writeCLIFile(t, mixedRepo, "services/backend/go.mod", "module example.com/mixed\n\ngo 1.27.4\n")
@@ -446,9 +422,7 @@ type PatronRegistered struct {
 `)
 	writeCLIFile(t, mixedRepo, "services/backend/internal/component/patrons/infra/persistence/repo.go", `package persistence
 
-import "eventsalsa.dev/cqrs/persistence"
-
-var _ persistence.StateRepository[struct{}, struct{}]
+type PatronRepo struct{}
 `)
 	writeCLIFile(t, mixedRepo, "services/backend/specs/orders.choreo", `context orders {
   event OrderSubmitted v1 {
@@ -465,13 +439,13 @@ type OrderSubmitted struct {
 	Address string `+"`json:\"address\"`"+`
 }
 `)
-	writeCLIFile(t, mixedRepo, "services/backend/internal/component/orders/infra/persistence/repo.go", `package persistence
+	writeCLIFile(t, mixedRepo, "services/backend/internal/component/orders/infra/persistence/generate.go", `package persistence
 
-import _ "eventsalsa.dev/store"
+//go:generate go run eventsalsa.dev/store/cmd/eventmap-gen -input ../../domain/events -output . -package persistence
 `)
 	var mixedFailJSON bytes.Buffer
 	if err := run([]string{"check-events", "-dir", mixedRepo, "-format", "json"}, &mixedFailJSON); err == nil {
-		t.Fatal("expected check-events to fail with EVENT006 on mixed monorepo ES context")
+		t.Fatal("expected check-events to fail with EVENT006 on mixed monorepo eventmap-gen context")
 	}
 	var mixedViolations []eventcheck.Violation
 	if err := json.Unmarshal(mixedFailJSON.Bytes(), &mixedViolations); err != nil {
