@@ -27,8 +27,6 @@ const (
 	AssignmentsTable = "ordering.consumer_assignments"
 	// CheckpointsTable tracks composite visibility-horizon checkpoints for Ordering consumers.
 	CheckpointsTable = "ordering.consumer_checkpoints"
-	// LeaderLeasesTable tracks schema-isolated leadership leases for Ordering consumers.
-	LeaderLeasesTable = "ordering.consumer_leader_leases"
 
 	// NotifyChannel wakes Ordering's consumer dispatcher when new events commit.
 	NotifyChannel = "ordering_events"
@@ -93,14 +91,6 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			last_position       BIGINT NOT NULL DEFAULT 0,
 			created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		);
-
-		CREATE TABLE IF NOT EXISTS ordering.consumer_leader_leases (
-			lease_key  TEXT PRIMARY KEY,
-			leader_id  UUID REFERENCES ordering.consumer_instances(instance_id) ON DELETE CASCADE,
-			expires_at TIMESTAMPTZ NOT NULL,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
 
 		CREATE TABLE IF NOT EXISTS ordering.customers (

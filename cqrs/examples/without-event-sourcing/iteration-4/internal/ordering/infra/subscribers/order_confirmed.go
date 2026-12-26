@@ -10,6 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain"
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
 )
 
 // NewOrderConfirmedSubscriber decodes internal OrderConfirmed messages, applies domain.FulfillmentPolicy,
@@ -22,7 +23,7 @@ func NewOrderConfirmedSubscriber(
 	}
 	var policy domain.FulfillmentPolicy
 	return func(msg *message.Message) error {
-		var ev domain.OrderConfirmed
+		var ev eventsv1.OrderConfirmed
 		if err := json.Unmarshal(msg.Payload, &ev); err != nil {
 			return markPermanent(fmt.Errorf("%w: %w", ErrInvalidEvent, err))
 		}

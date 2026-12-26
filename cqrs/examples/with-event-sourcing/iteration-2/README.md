@@ -6,7 +6,7 @@ Each write flows through four layers:
 1. **`internal/infra/acl`** translates external `*commands.*` Protobuf messages via `command.Func` into internal `application.*` structs.
 2. **`internal/application`** defines internal use-case commands (`PlaceOrder`, `ConfirmOrder`) and write handlers orchestrating `domain.PlaceOrder` / `Load -> Confirm -> Save`.
 3. **`internal/domain`** owns the OOP event-sourced `Order` aggregate (`PlaceOrder`, `Confirm`, `ReconstituteOrder`, `Evolve`, `MarkCommitted`) and `OrderRepository` (`Load`/`Save`), with zero `store`, `pgx`, or Protobuf imports.
-4. **`internal/infra/{persistence,queries}`** handles PostgreSQL transactions (`WithPgxTx`), `eventmap-gen` mappings, optimistic concurrency (`store.Exact(order.Version())`), `OrderOverviewProjection`, and Protobuf SQL read queries.
+4. **`internal/infra/{persistence,queries}`** handles explicit PostgreSQL transactions (`OrderRepository.WithinTx` / `TxOrderRepository`), `eventmap-gen` mappings, optimistic concurrency (`store.Exact(order.Version())`), `OrderOverviewProjection`, and Protobuf SQL read queries.
 
 ## Package Layout
 

@@ -1,4 +1,4 @@
-package persistence
+package reactors
 
 import (
 	"fmt"
@@ -7,9 +7,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/domain/events"
+	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/persistence"
 	paymentsevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/public/events"
+	cqrsmessaging "eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/store"
 )
+
+const boundedContext = "payments"
 
 // EventEnvelope pairs a target Watermill topic with its encoded message.
 type EventEnvelope struct {
@@ -17,11 +21,12 @@ type EventEnvelope struct {
 	Topic   string
 }
 
-// EncodePersistedEvent translates a persisted Payment event into its Watermill integration envelope.
+// EncodePersistedEvent translates a persisted Payment event into its Watermill integration envelope
+// stamped with canonical eventsalsa.dev/cqrs/messaging headers.
 //
 //nolint:gocritic // hugeParam: matches store.PersistedEvent value contract
 func EncodePersistedEvent(pe store.PersistedEvent) ([]EventEnvelope, error) {
-	domainEv, err := FromESEvent(pe)
+	domainEv, err := persistence.FromESEvent(pe)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +43,26 @@ func EncodePersistedEvent(pe store.PersistedEvent) ([]EventEnvelope, error) {
 
 	eventID := pe.EventID.String()
 	msg := message.NewMessage(eventID, raw)
-	msg.Metadata.Set("event_id", eventID)
-	msg.Metadata.Set("aggregate_id", pe.StreamID)
-	msg.Metadata.Set("partition_key", pe.StreamID)
+	env := cqrsmessaging.Envelope{
+		Kind:        cqrsmessaging.KindEvent,
+		Scope:       cqrsmessaging.ScopeContract,
+		Type:        pe.EventType,
+		BC:          boundedContext,
+		ContentType: cqrsmessaging.ContentTypeProtobuf,
+		EventID:     eventID,
+		Encryption:  cqrsmessaging.EncryptionNone,
+	}
 	if pe.TraceID.Valid && pe.TraceID.String != "" {
-		msg.Metadata.Set("trace_id", pe.TraceID.String)
+		env.TraceID = pe.TraceID.String
 	}
 	if pe.CausationID.Valid && pe.CausationID.String != "" {
-		msg.Metadata.Set("causation_id", pe.CausationID.String)
+		env.CausationID = pe.CausationID.String
 	}
+	if envErr := env.ApplyToMap(msg.Metadata); envErr != nil {
+		return nil, envErr
+	}
+	msg.Metadata.Set("aggregate_id", pe.StreamID)
+	msg.Metadata.Set("partition_key", pe.StreamID)
 
 	return []EventEnvelope{{Topic: topic, Message: msg}}, nil
 }

@@ -14,6 +14,7 @@ import (
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/domain/events"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/infra/subscribers"
 	paymentsevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/public/events"
+	cqrsmessaging "eventsalsa.dev/cqrs/messaging"
 )
 
 type dispatchedCommand struct {
@@ -53,8 +54,8 @@ func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) 
 		t.Fatalf("marshal PaymentCaptured: %v", err)
 	}
 	msg1 := message.NewMessage("evt-p1", rawCaptured)
-	msg1.Metadata.Set("event_id", "evt-p1")
-	msg1.Metadata.Set("trace_id", "tr-100")
+	msg1.Metadata.Set(cqrsmessaging.MetaEventID, "evt-p1")
+	msg1.Metadata.Set(cqrsmessaging.MetaTraceID, "tr-100")
 	if hErr := capHandler(msg1); hErr != nil {
 		t.Fatalf("capHandler: %v", hErr)
 	}
@@ -68,8 +69,8 @@ func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) 
 		t.Fatalf("marshal PaymentDeclined: %v", err)
 	}
 	msg2 := message.NewMessage("evt-p2", rawDeclined)
-	msg2.Metadata.Set("event_id", "evt-p2")
-	msg2.Metadata.Set("trace_id", "tr-101")
+	msg2.Metadata.Set(cqrsmessaging.MetaEventID, "evt-p2")
+	msg2.Metadata.Set(cqrsmessaging.MetaTraceID, "tr-101")
 	if hErr := decHandler(msg2); hErr != nil {
 		t.Fatalf("decHandler: %v", hErr)
 	}
@@ -79,9 +80,9 @@ func TestOrderingSubscribersApplyPoliciesAndPreserveObservability(t *testing.T) 
 		t.Fatalf("marshal OrderConfirmed: %v", err)
 	}
 	msg3 := message.NewMessage("evt-o1", rawConfirmed)
-	msg3.Metadata.Set("event_id", "evt-o1")
+	msg3.Metadata.Set(cqrsmessaging.MetaEventID, "evt-o1")
 	msg3.Metadata.Set("aggregate_id", "ord-100")
-	msg3.Metadata.Set("trace_id", "tr-100")
+	msg3.Metadata.Set(cqrsmessaging.MetaTraceID, "tr-100")
 	if hErr := confHandler(msg3); hErr != nil {
 		t.Fatalf("confHandler: %v", hErr)
 	}

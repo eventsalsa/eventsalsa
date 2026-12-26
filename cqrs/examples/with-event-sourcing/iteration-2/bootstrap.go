@@ -69,7 +69,7 @@ func classifyDomainError(err error) error {
 	return err
 }
 
-func registerCommandHandlers(bus *command.Bus, orders domain.OrderRepository) error {
+func registerCommandHandlers(bus *command.Bus, orders domain.OrderTxRunner) error {
 	placeOrderApp := &application.PlaceOrderHandler{Orders: orders}
 	if err := command.Register(bus, acl.NewPlaceOrderACL(placeOrderApp)); err != nil {
 		return err
@@ -95,8 +95,8 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
+			command.DisallowNestedCommandMiddleware(),
 			retryMW,
-			persistence.WithPgxTx(pool),
 		),
 		command.WithErrorClassifier(classifyDomainError),
 	)
@@ -105,6 +105,7 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 	}
 
 	orders := &persistence.OrderRepository{
+		Pool:       pool,
 		Store:      es,
 		Projection: &persistence.OrderOverviewProjection{},
 	}
@@ -119,7 +120,9 @@ func newQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
+	qBus, err := query.NewBus(
+		query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()),
+	)
 	if err != nil {
 		return nil, err
 	}

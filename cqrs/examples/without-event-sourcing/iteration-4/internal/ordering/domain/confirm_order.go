@@ -1,5 +1,7 @@
 package domain
 
+import eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
+
 // ConfirmOrder confirms a placed order with verified captured funds.
 type ConfirmOrder struct {
 	OrderID         string
@@ -25,5 +27,5 @@ func DecideConfirmOrder(state Order, cmd ConfirmOrder) ([]any, error) {
 	if cmd.PaidAmountCents < state.TotalCents {
 		return nil, ErrInsufficientPayment
 	}
-	return []any{OrderConfirmed(cmd)}, nil
+	return []any{eventsv1.OrderConfirmed(cmd)}, nil
 }

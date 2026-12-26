@@ -15,10 +15,11 @@ import (
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/infra/subscribers"
 )
 
-// Config declares Payments' SQL outbox polling tuning.
+// Config declares Payments' SQL outbox polling tuning and per-subscriber middlewares.
 type Config struct {
-	Logger       watermill.LoggerAdapter
-	PollInterval time.Duration
+	Logger                watermill.LoggerAdapter
+	SubscriberMiddlewares []message.HandlerMiddleware
+	PollInterval          time.Duration
 }
 
 // RegisterRoutes attaches Payments' PostgreSQL outbox forwarder and event subscriber onto router.
@@ -60,11 +61,14 @@ func RegisterRoutes(
 		return err
 	}
 
-	router.AddConsumerHandler(
+	h := router.AddConsumerHandler(
 		"payments_order_placed",
 		orderingevents.OrderPlacedTopic,
 		sub,
 		orderSub,
 	)
+	if len(cfg.SubscriberMiddlewares) > 0 {
+		h.AddMiddleware(cfg.SubscriberMiddlewares...)
+	}
 	return nil
 }

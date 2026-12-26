@@ -80,6 +80,7 @@ func TestIteration3ACLAndDeciderFlow(t *testing.T) {
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
+			command.DisallowNestedCommandMiddleware(),
 			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain/events/v1"
 	"eventsalsa.dev/spectest"
 )
 
@@ -17,7 +18,7 @@ func TestPaymentDeciderAndPolicy(t *testing.T) {
 		CustomerID:  "cust-42",
 		AmountCents: 14900,
 	}, domain.DecideCollectPayment).
-		Then(domain.PaymentCaptured{
+		Then(eventsv1.PaymentCaptured{
 			PaymentID:   "pay-ord-1",
 			OrderID:     "ord-1",
 			AmountCents: 14900,
@@ -33,7 +34,7 @@ func TestPaymentDeciderAndPolicy(t *testing.T) {
 		CustomerID:  "cust-declined",
 		AmountCents: 9900,
 	}, domain.DecideCollectPayment).
-		Then(domain.PaymentDeclined{
+		Then(eventsv1.PaymentDeclined{
 			PaymentID: "pay-ord-2",
 			OrderID:   "ord-2",
 			Reason:    "card declined",
@@ -44,7 +45,7 @@ func TestPaymentDeciderAndPolicy(t *testing.T) {
 			}
 		})
 
-	spec.Given(domain.PaymentCaptured{
+	spec.Given(eventsv1.PaymentCaptured{
 		PaymentID:   "pay-ord-1",
 		OrderID:     "ord-1",
 		AmountCents: 14900,

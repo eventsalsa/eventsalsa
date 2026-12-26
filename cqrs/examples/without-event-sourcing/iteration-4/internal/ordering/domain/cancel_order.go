@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"strings"
+
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/ordering/domain/events/v1"
+)
 
 // CancelOrder cancels an unconfirmed order with an explicit business reason.
 type CancelOrder struct {
@@ -24,5 +28,5 @@ func DecideCancelOrder(state Order, cmd CancelOrder) ([]any, error) {
 	if strings.TrimSpace(cmd.Reason) == "" {
 		return nil, ErrCancellationReasonRequired
 	}
-	return []any{OrderCanceled(cmd)}, nil
+	return []any{eventsv1.OrderCanceled(cmd)}, nil
 }

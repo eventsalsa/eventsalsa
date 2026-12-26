@@ -130,16 +130,20 @@ func TestRouterRoutesPermanentAndRejectedFailuresToPoisonWithoutRetry(t *testing
 		t.Fatalf("Register: %v", regErr)
 	}
 
-	router, err := NewRouter(ps, watermill.NopLogger{})
+	router, err := NewRouter(watermill.NopLogger{})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
+	}
+	subMWs, err := SubscriberMiddlewares(ps, watermill.NopLogger{})
+	if err != nil {
+		t.Fatalf("SubscriberMiddlewares: %v", err)
 	}
 	router.AddConsumerHandler("test_handler", "test.topic", ps, func(msg *message.Message) error {
 		if string(msg.Payload) == "malformed" {
 			return permanentDecodeErr{msg: "malformed proto"}
 		}
 		return bus.Dispatch(msg.Context(), sampleRejectCmd{})
-	})
+	}).AddMiddleware(subMWs...)
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -197,5 +201,23 @@ func TestNewCommandBus_ClassifiesAndReturnsRejectionsByDefault(t *testing.T) {
 	got := bus.Dispatch(context.Background(), sampleRejectCmd{})
 	if !errors.Is(got, orderingdomain.ErrAlreadyCanceled) || !command.IsRejected(got) {
 		t.Fatalf("Dispatch = %v, want rejected ErrAlreadyCanceled", got)
+	}
+}
+
+func TestShouldRetrySubscriberError_ExemptsContextAndPermanent(t *testing.T) {
+	t.Parallel()
+
+	for _, nonRetryable := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		command.Reject(errors.New("rejected")),
+		permanentDecodeErr{msg: "permanent"},
+	} {
+		if shouldRetrySubscriberError(nonRetryable) {
+			t.Errorf("shouldRetrySubscriberError(%v) = true, want false", nonRetryable)
+		}
+	}
+	if !shouldRetrySubscriberError(errors.New("transient")) {
+		t.Error("shouldRetrySubscriberError(transient) = false, want true")
 	}
 }

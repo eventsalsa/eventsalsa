@@ -90,3 +90,51 @@ func TestIteration1Example(t *testing.T) {
 		t.Fatalf("status = %q, want %q", canceled.Status, domain.StatusCanceled)
 	}
 }
+
+func TestIteration1StrictOpaqueDispatchAndGuards(t *testing.T) {
+	t.Parallel()
+
+	ctx := cqrs.WithTraceID(context.Background(), "test-opaque-trace")
+	db := infra.NewMemoryDB()
+
+	var observed []error
+	opaqueBus, err := newCommandBus(db, command.WithStrictOpaqueDispatch(func(_ context.Context, _ any, dispErr error) {
+		observed = append(observed, dispErr)
+	}))
+	if err != nil {
+		t.Fatalf("newCommandBus(strict opaque): %v", err)
+	}
+
+	// Post-lookup rejections return nil to Dispatch callers while flowing to onError.
+	if err := opaqueBus.Dispatch(ctx, commands.PlaceOrder{
+		OrderID:    "ord-opaque-invalid",
+		CustomerID: "cust-42",
+		TotalCents: 0,
+	}); err != nil {
+		t.Fatalf("opaque invalid PlaceOrder = %v, want nil", err)
+	}
+	if len(observed) != 1 || !errors.Is(observed[0], domain.ErrInvalidOrderTotal) || !command.IsRejected(observed[0]) {
+		t.Fatalf("observed = %v, want [rejected ErrInvalidOrderTotal]", observed)
+	}
+
+	// Verify nested command dispatch and query execution inside command scope are blocked.
+	qBus, err := newQueryBus(db)
+	if err != nil {
+		t.Fatalf("newQueryBus: %v", err)
+	}
+	type triggerNestedCmd struct{}
+	if regErr := command.Register(opaqueBus, command.Func[triggerNestedCmd](func(cmdCtx context.Context, _ triggerNestedCmd) error {
+		if _, qErr := query.Execute[queries.OrderSummary](cmdCtx, qBus, queries.GetOrderSummary{OrderID: "ord-1"}); !errors.Is(qErr, query.ErrQueryInCommand) {
+			return qErr
+		}
+		return opaqueBus.Dispatch(cmdCtx, commands.PlaceOrder{OrderID: "nested", CustomerID: "cust-42", TotalCents: 100})
+	})); regErr != nil {
+		t.Fatalf("Register(triggerNestedCmd): %v", regErr)
+	}
+	if err := opaqueBus.Dispatch(ctx, triggerNestedCmd{}); err != nil {
+		t.Fatalf("opaque triggerNestedCmd = %v, want nil", err)
+	}
+	if len(observed) != 2 || !errors.Is(observed[1], command.ErrNestedCommand) {
+		t.Fatalf("observed[1] = %v, want ErrNestedCommand", observed)
+	}
+}

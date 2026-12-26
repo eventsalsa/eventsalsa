@@ -1,5 +1,7 @@
 package domain
 
+import eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain/events/v1"
+
 // Payment statuses stored in payments.payments.
 const (
 	StatusCaptured = "CAPTURED"
@@ -23,12 +25,12 @@ func InitialPayment(orderID string) Payment {
 // EvolvePayment folds one payment domain event into Payment state without side effects.
 func EvolvePayment(state Payment, ev any) Payment {
 	switch e := ev.(type) {
-	case PaymentCaptured:
+	case eventsv1.PaymentCaptured:
 		state.PaymentID = e.PaymentID
 		state.OrderID = e.OrderID
 		state.AmountCents = e.AmountCents
 		state.Status = StatusCaptured
-	case PaymentDeclined:
+	case eventsv1.PaymentDeclined:
 		state.PaymentID = e.PaymentID
 		state.OrderID = e.OrderID
 		state.Status = StatusDeclined

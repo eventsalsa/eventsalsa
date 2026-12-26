@@ -14,10 +14,15 @@ func TestOrderRepository_TxGuardsAndNoOps(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	repo := &infra.OrderRepository{}
+	runner := &infra.OrderRepository{}
+	if err := runner.WithinTx(ctx, func(context.Context, domain.OrderRepository) error { return nil }); !errors.Is(err, infra.ErrNilPool) {
+		t.Fatalf("WithinTx without pool err = %v, want %v", err, infra.ErrNilPool)
+	}
 
-	if _, err := repo.Load(ctx, "ord-1"); !errors.Is(err, infra.ErrMissingTx) {
-		t.Fatalf("Load without tx err = %v, want %v", err, infra.ErrMissingTx)
+	repo := &infra.TxOrderRepository{}
+
+	if _, err := repo.Load(ctx, "ord-1"); !errors.Is(err, infra.ErrNilTx) {
+		t.Fatalf("Load without tx err = %v, want %v", err, infra.ErrNilTx)
 	}
 
 	if err := repo.Save(ctx, nil); err != nil {
@@ -33,8 +38,8 @@ func TestOrderRepository_TxGuardsAndNoOps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
-	if err := repo.Save(ctx, dirty); !errors.Is(err, infra.ErrMissingTx) {
-		t.Fatalf("Save without tx err = %v, want %v", err, infra.ErrMissingTx)
+	if err := repo.Save(ctx, dirty); !errors.Is(err, infra.ErrNilTx) {
+		t.Fatalf("Save without tx err = %v, want %v", err, infra.ErrNilTx)
 	}
 }
 

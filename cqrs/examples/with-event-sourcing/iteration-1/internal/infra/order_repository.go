@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-1/internal/domain"
 	"eventsalsa.dev/store"
@@ -12,20 +15,53 @@ import (
 
 const streamTypeOrder = "Order"
 
-// OrderRepository implements domain.OrderRepository using eventsalsa/store,
-// eventmap-gen mappings, and an optional inline projection inside the write transaction.
+// ErrNilPool indicates OrderRepository.WithinTx was invoked without a PostgreSQL pool.
+var ErrNilPool = errors.New("order repository pool cannot be nil")
+
+// ErrNilTx indicates a tx-scoped OrderRepository operation was invoked without an active pgx.Tx.
+var ErrNilTx = errors.New("order repository transaction cannot be nil")
+
+// OrderRepository implements domain.OrderTxRunner using eventsalsa/store,
+// eventmap-gen mappings, and an optional inline projection inside each explicit transaction.
 type OrderRepository struct {
+	Pool       *pgxpool.Pool
+	Store      *storepostgres.Store
+	Projection *OrderOverviewProjection
+}
+
+// WithinTx begins an explicit PostgreSQL transaction and invokes fn with a repository bound to it.
+func (r *OrderRepository) WithinTx(
+	ctx context.Context,
+	fn func(ctx context.Context, orders domain.OrderRepository) error,
+) error {
+	if r == nil || r.Pool == nil {
+		return ErrNilPool
+	}
+	if fn == nil {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, r.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, &TxOrderRepository{
+			Tx:         tx,
+			Store:      r.Store,
+			Projection: r.Projection,
+		})
+	})
+}
+
+// TxOrderRepository implements domain.OrderRepository against an explicit pgx.Tx.
+type TxOrderRepository struct {
+	Tx         pgx.Tx
 	Store      *storepostgres.Store
 	Projection *OrderOverviewProjection
 }
 
 // Load reads the order stream from eventsalsa/store and reconstitutes Order via Evolve.
-func (r *OrderRepository) Load(ctx context.Context, orderID string) (*domain.Order, error) {
-	tx, err := txFromContext(ctx)
-	if err != nil {
-		return nil, err
+func (r *TxOrderRepository) Load(ctx context.Context, orderID string) (*domain.Order, error) {
+	if r == nil || r.Tx == nil {
+		return nil, ErrNilTx
 	}
-	stream, err := r.Store.ReadStream(ctx, tx, streamTypeOrder, orderID, nil, nil)
+	stream, err := r.Store.ReadStream(ctx, r.Tx, streamTypeOrder, orderID, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -44,8 +80,8 @@ func (r *OrderRepository) Load(ctx context.Context, orderID string) (*domain.Ord
 }
 
 // Save maps uncommitted Order events via eventmap-gen, appends them optimistically to
-// eventsalsa/store, and triggers any configured inline projection atomically in tx.
-func (r *OrderRepository) Save(ctx context.Context, order *domain.Order) error {
+// eventsalsa/store, and triggers any configured inline projection atomically in r.Tx.
+func (r *TxOrderRepository) Save(ctx context.Context, order *domain.Order) error {
 	if order == nil {
 		return nil
 	}
@@ -53,10 +89,8 @@ func (r *OrderRepository) Save(ctx context.Context, order *domain.Order) error {
 	if len(uncommitted) == 0 {
 		return nil
 	}
-
-	tx, err := txFromContext(ctx)
-	if err != nil {
-		return err
+	if r == nil || r.Tx == nil {
+		return ErrNilTx
 	}
 
 	var opts []Option
@@ -73,7 +107,7 @@ func (r *OrderRepository) Save(ctx context.Context, order *domain.Order) error {
 	}
 
 	expected := store.Exact(order.Version())
-	res, err := r.Store.Append(ctx, tx, expected, toAppend)
+	res, err := r.Store.Append(ctx, r.Tx, expected, toAppend)
 	if err != nil {
 		if order.Version() == 0 && errors.Is(err, store.ErrOptimisticConcurrency) {
 			return domain.ErrAlreadyPlaced
@@ -82,7 +116,7 @@ func (r *OrderRepository) Save(ctx context.Context, order *domain.Order) error {
 	}
 	if r.Projection != nil {
 		for i := range res.Events {
-			if projErr := r.Projection.Handle(ctx, tx, res.Events[i]); projErr != nil {
+			if projErr := r.Projection.Handle(ctx, r.Tx, res.Events[i]); projErr != nil {
 				return projErr
 			}
 		}

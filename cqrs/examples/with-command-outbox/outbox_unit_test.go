@@ -1,12 +1,16 @@
 package commandoutbox
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	watermillsql "github.com/ThreeDotsLabs/watermill-sql/v4/pkg/sql"
 	"github.com/ThreeDotsLabs/watermill/message"
+
+	"eventsalsa.dev/consumer/failure"
+	"eventsalsa.dev/cqrs/command"
 )
 
 func TestTextMetadataSchema_AdaptsMetadataToStringForExecMode(t *testing.T) {
@@ -48,7 +52,7 @@ func TestTextMetadataSchema_AdaptsMetadataToStringForExecMode(t *testing.T) {
 	}
 }
 
-func TestHelpers_ValidationAndPermanentError(t *testing.T) {
+func TestHelpers_ValidationAndRetryFilter(t *testing.T) {
 	t.Parallel()
 
 	if err := validateIdent("outbox_messages_2026_12_22"); err != nil {
@@ -68,11 +72,17 @@ func TestHelpers_ValidationAndPermanentError(t *testing.T) {
 	}
 
 	base := errors.New("boom")
-	if IsPermanent(base) {
-		t.Fatal("plain error should not be permanent")
+	if !ShouldRetrySubscriberError(base) {
+		t.Fatal("transient error should be retryable")
 	}
-	perm := Permanent(base)
-	if !IsPermanent(perm) || !errors.Is(perm, base) {
-		t.Fatalf("Permanent error did not preserve contract: %v", perm)
+	for _, nonRetryable := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		command.Reject(base),
+		failure.Permanent(base),
+	} {
+		if ShouldRetrySubscriberError(nonRetryable) {
+			t.Fatalf("error %v should not be retryable", nonRetryable)
+		}
 	}
 }

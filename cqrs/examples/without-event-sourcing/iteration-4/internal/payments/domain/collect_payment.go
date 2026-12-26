@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"strings"
+
+	eventsv1 "eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain/events/v1"
+)
 
 // CollectPayment authorizes and settles payment collection for one order.
 type CollectPayment struct {
@@ -20,13 +24,13 @@ func DecideCollectPayment(state Payment, cmd CollectPayment) ([]any, error) {
 
 	paymentID := "pay-" + cmd.OrderID
 	if strings.Contains(cmd.CustomerID, "declined") {
-		return []any{PaymentDeclined{
+		return []any{eventsv1.PaymentDeclined{
 			PaymentID: paymentID,
 			OrderID:   cmd.OrderID,
 			Reason:    "card declined",
 		}}, nil
 	}
-	return []any{PaymentCaptured{
+	return []any{eventsv1.PaymentCaptured{
 		PaymentID:   paymentID,
 		OrderID:     cmd.OrderID,
 		AmountCents: cmd.AmountCents,

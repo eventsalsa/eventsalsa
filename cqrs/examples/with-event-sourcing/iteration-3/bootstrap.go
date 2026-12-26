@@ -121,6 +121,7 @@ func newCommandBus(pool *pgxpool.Pool, es *storepostgres.Store) (*command.Bus, e
 	bus, err := command.NewBus(
 		command.WithMiddleware(
 			obsMW,
+			command.DisallowNestedCommandMiddleware(),
 			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),
@@ -157,7 +158,9 @@ func newQueryBus(pool *pgxpool.Pool) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
+	qBus, err := query.NewBus(
+		query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()),
+	)
 	if err != nil {
 		return nil, err
 	}

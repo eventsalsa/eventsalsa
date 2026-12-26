@@ -9,17 +9,20 @@ import (
 
 // ConfirmOrderHandler implements command.Handler[commands.ConfirmOrder].
 type ConfirmOrderHandler struct {
-	Orders domain.OrderRepository
+	Orders domain.OrderTxRunner
 }
 
-// Handle loads the Order aggregate, applies confirmation invariants, and saves changes.
+// Handle loads the Order aggregate, applies confirmation invariants, and saves changes
+// within an explicit transaction.
 func (h *ConfirmOrderHandler) Handle(ctx context.Context, cmd commands.ConfirmOrder) error {
-	order, err := h.Orders.Load(ctx, cmd.OrderID)
-	if err != nil {
-		return err
-	}
-	if confirmErr := order.Confirm(); confirmErr != nil {
-		return confirmErr
-	}
-	return h.Orders.Save(ctx, order)
+	return h.Orders.WithinTx(ctx, func(txCtx context.Context, orders domain.OrderRepository) error {
+		order, err := orders.Load(txCtx, cmd.OrderID)
+		if err != nil {
+			return err
+		}
+		if confirmErr := order.Confirm(); confirmErr != nil {
+			return confirmErr
+		}
+		return orders.Save(txCtx, order)
+	})
 }

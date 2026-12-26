@@ -7,12 +7,12 @@ Extends [`iteration-3`](../iteration-3/) into a two-module (`ordering` and `paym
 - **`cmd/app/` & `bootstrap/`:** Idiomatic Go entrypoint (`cmd/app/main.go`) paired with modular runtime composition (`bootstrap/app.go`, `cqrs.go`, `messaging.go`, `bootstrap_test.go`).
 - **`protos/`:** Contains `.proto` schema definitions only under `ordering/{commands,events,queries}` and `payments/{commands,events}`. `go generate` compiles them directly into `internal/{ordering,payments}/public/`.
 - **`internal/ordering/` & `internal/payments/`:** Vertical bounded-context modules with no horizontal `internal/messaging` package and no boilerplate `internal/application` layer (like `iteration-3`):
-  - `public/`: Generated `*.pb.go` contracts (`--go_opt=module=...`).
-  - `domain/`: Pure `Decider` logic (`Order`, `Payment`) and pure stateless policies (`PaymentPolicy`, `FulfillmentPolicy`, `CollectionPolicy`) with zero database/broker/Protobuf/CQRS imports.
+  - `public/`: Generated `*.pb.go` contracts (`--go_opt=module=...`) with owning `generate.go` directives and exported `OrderSummary` status constants in `public/queries/status.go`.
+  - `domain/`: Pure `Decider` logic (`Order`, `Payment`), versioned `domain/events/v1/<event>.go` structs, and pure stateless policies (`PaymentPolicy`, `FulfillmentPolicy`, `CollectionPolicy`) with zero database/broker/Protobuf/CQRS imports.
   - `infra/cqrs/`: Sync command/query adapters — one file per Protobuf command (`PlaceOrder`, `ConfirmOrder`, `CancelOrder`, `RequestFulfillment`, `CollectPayment`) plus `GetOrderSummaryHandler` querying `ordering.orders` JOIN `ordering.customers` directly in PostgreSQL.
-  - `infra/persistence/`: Module schema DDL (`ordering.*` and `payments.*`), transactional `pgx` state repositories writing outbox rows via `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher` inside the same `pgx.Tx`, and topic-per-event `event_encoder.go`.
-  - `infra/subscribers/`: Async Watermill adapters — one file per subscribed event topic, decoding and validating the concrete wire contract, restoring `cqrs.Observability` headers (`TraceID`, `CausationID = event_id`, empty `CommandID`), asking the module's domain policy for the follow-up command, and forwarding to `dispatch`.
-  - `infra/messaging/routes.go`: Mounts the module's `forwarder.NewForwarder` (`*.outbox_messages` + `*.outbox_offsets`) and single-topic subscribers onto the shared Watermill `Router`.
+  - `infra/persistence/`: Module schema DDL (`ordering.*` and `payments.*` including SQL-owned `BYTEA` `outbox_messages` + `outbox_offsets`, `InitializeSchema: false`, `QueryExecModeExec`-safe `TextMetadataSchema`), and transactional `pgx` state repositories accepting an injected `OutboxWriter`.
+  - `infra/subscribers/`: Async Watermill adapters — one file per subscribed event topic, decoding and validating the concrete wire contract, restoring `cqrs.Observability` from canonical `eventsalsa.dev/cqrs/messaging` headers (`MetaTraceID`, `MetaEventID`, empty `CommandID`), asking the module's domain policy for the follow-up command, and forwarding to `dispatch`.
+  - `infra/messaging/`: Topic-per-event `event_encoder.go` (stamping canonical `eventsalsa.dev/cqrs/messaging` `Envelope` headers), `OutboxWriter` (`watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher`), and `routes.go` mounting `forwarder.NewForwarder` alongside per-handler middleware subscribers (keeping poison/retry off forwarders).
 
 ## Flow
 

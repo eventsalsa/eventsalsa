@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"eventsalsa.dev/consumer/failure"
 	"eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/encryption"
 	"eventsalsa.dev/encryption/envelope"
@@ -20,41 +21,6 @@ type pgxExecutor interface {
 	Query(ctx context.Context, query string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, query string, args ...any) pgx.Row
 	Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error)
-}
-
-// PermanentError marks failures that should bypass middleware.Retry and route
-// straight to the poison queue.
-type PermanentError struct {
-	Err error
-}
-
-// Error implements error.
-func (e *PermanentError) Error() string {
-	return e.Err.Error()
-}
-
-// Unwrap exposes the underlying error.
-func (e *PermanentError) Unwrap() error {
-	return e.Err
-}
-
-// IsPermanent satisfies the retry filter contract.
-func (*PermanentError) IsPermanent() bool {
-	return true
-}
-
-// Permanent wraps err as non-retryable.
-func Permanent(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &PermanentError{Err: err}
-}
-
-// IsPermanent reports whether err (or any wrapped error) is marked permanent.
-func IsPermanent(err error) bool {
-	var p interface{ IsPermanent() bool }
-	return errors.As(err, &p) && p.IsPermanent()
 }
 
 // EncryptPayload ensures an active DEK exists for (scope, scopeID), encrypts
@@ -143,14 +109,14 @@ func NewDecryptMiddleware(
 		return func(orig *message.Message) ([]*message.Message, error) {
 			env, err := messaging.ParseFromMap(orig.Metadata)
 			if err != nil {
-				return nil, Permanent(fmt.Errorf("parse messaging envelope: %w", err))
+				return nil, failure.Permanent(fmt.Errorf("parse messaging envelope: %w", err))
 			}
 
 			if env.Encryption == messaging.EncryptionNone {
 				return next(orig)
 			}
 			if env.Encryption != messaging.EncryptionEntity && env.Encryption != messaging.EncryptionBucket {
-				return nil, Permanent(fmt.Errorf("unsupported encryption mode %q", env.Encryption))
+				return nil, failure.Permanent(fmt.Errorf("unsupported encryption mode %q", env.Encryption))
 			}
 
 			ctx := orig.Context()
@@ -166,7 +132,7 @@ func NewDecryptMiddleware(
 					}
 					return nil, nil
 				}
-				return nil, Permanent(fmt.Errorf("%w: %s/%s v%d", encryption.ErrKeyNotFound, env.Enc.Scope, env.Enc.ScopeID, env.Enc.KeyVersion))
+				return nil, failure.Permanent(fmt.Errorf("%w: %s/%s v%d", encryption.ErrKeyNotFound, env.Enc.Scope, env.Enc.ScopeID, env.Enc.KeyVersion))
 			}
 			if err != nil {
 				return nil, fmt.Errorf("get key %s/%s v%d: %w", env.Enc.Scope, env.Enc.ScopeID, env.Enc.KeyVersion, err)
@@ -174,12 +140,12 @@ func NewDecryptMiddleware(
 
 			aad, err := messaging.BuildAAD(orig.UUID, env.Type, env.BC)
 			if err != nil {
-				return nil, Permanent(fmt.Errorf("build AAD: %w", err))
+				return nil, failure.Permanent(fmt.Errorf("build AAD: %w", err))
 			}
 
 			plaintext, err := envEngine.Decrypt(ctx, key, orig.Payload, aad)
 			if err != nil {
-				return nil, Permanent(fmt.Errorf("decrypt payload: %w", err))
+				return nil, failure.Permanent(fmt.Errorf("decrypt payload: %w", err))
 			}
 
 			// Clone so PoisonQueueWithFilter always retains the original ciphertext payload.

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -17,17 +18,22 @@ import (
 
 const topicPoison = "eventsalsa.poison"
 
-// NewRouter constructs the shared Watermill Router with poison-queue dead-lettering,
-// bounded retries, and panic recovery.
-func NewRouter(poisonPub message.Publisher, logger watermill.LoggerAdapter) (*message.Router, error) {
+// NewRouter constructs the shared Watermill Router without global poison or retry middlewares
+// so SQL outbox forwarders never have outer envelopes stripped or silently acked on failure.
+// Subscriber handlers attach SubscriberMiddlewares explicitly via handler.AddMiddleware.
+func NewRouter(logger watermill.LoggerAdapter) (*message.Router, error) {
 	if logger == nil {
 		logger = watermill.NopLogger{}
 	}
-	router, err := message.NewRouter(message.RouterConfig{}, logger)
-	if err != nil {
-		return nil, err
-	}
+	return message.NewRouter(message.RouterConfig{}, logger)
+}
 
+// SubscriberMiddlewares returns the per-handler middleware chain (poison queue -> bounded retry -> recoverer)
+// for inbound event subscribers, exempting cancellations, deadlines, rejections, and permanent errors from retry.
+func SubscriberMiddlewares(poisonPub message.Publisher, logger watermill.LoggerAdapter) ([]message.HandlerMiddleware, error) {
+	if logger == nil {
+		logger = watermill.NopLogger{}
+	}
 	poisonMW, err := middleware.PoisonQueueWithFilter(
 		poisonPub,
 		topicPoison,
@@ -44,16 +50,22 @@ func NewRouter(poisonPub message.Publisher, logger watermill.LoggerAdapter) (*me
 		Multiplier:      2.0,
 		Logger:          logger,
 		ShouldRetry: func(params middleware.RetryParams) bool {
-			return !command.IsRejected(params.Err) && !isPermanent(params.Err)
+			return shouldRetrySubscriberError(params.Err)
 		},
 	}
 
-	router.AddMiddleware(
+	return []message.HandlerMiddleware{
 		poisonMW,
 		retryMW.Middleware,
 		middleware.Recoverer,
-	)
-	return router, nil
+	}, nil
+}
+
+func shouldRetrySubscriberError(err error) bool {
+	return !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!command.IsRejected(err) &&
+		!isPermanent(err)
 }
 
 func registerMessagingRoutes(
@@ -62,6 +74,7 @@ func registerMessagingRoutes(
 	pubsub *gochannel.GoChannel,
 	orderingCmds *command.Bus,
 	paymentsCmds *command.Bus,
+	subMWs []message.HandlerMiddleware,
 	logger watermill.LoggerAdapter,
 ) error {
 	if regErr := orderingmessaging.RegisterRoutes(
@@ -71,8 +84,9 @@ func registerMessagingRoutes(
 		pubsub,
 		orderingCmds,
 		orderingmessaging.Config{
-			Logger:       logger,
-			PollInterval: 25 * time.Millisecond,
+			Logger:                logger,
+			PollInterval:          25 * time.Millisecond,
+			SubscriberMiddlewares: subMWs,
 		},
 	); regErr != nil {
 		return regErr
@@ -85,8 +99,9 @@ func registerMessagingRoutes(
 		pubsub,
 		paymentsCmds,
 		paymentsmessaging.Config{
-			Logger:       logger,
-			PollInterval: 25 * time.Millisecond,
+			Logger:                logger,
+			PollInterval:          25 * time.Millisecond,
+			SubscriberMiddlewares: subMWs,
 		},
 	)
 }

@@ -4,34 +4,36 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ThreeDotsLabs/watermill"
-	watermillsql "github.com/ThreeDotsLabs/watermill-sql/v4/pkg/sql"
-	"github.com/ThreeDotsLabs/watermill/components/forwarder"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"eventsalsa.dev/cqrs"
 	"eventsalsa.dev/cqrs/examples/without-event-sourcing/iteration-4/internal/payments/domain"
 	cqrspersistence "eventsalsa.dev/cqrs/persistence"
 )
 
+// OutboxWriter persists emitted domain events into the module's SQL outbox inside tx.
+type OutboxWriter func(ctx context.Context, tx pgx.Tx, orderID string, emitted []any) error
+
+// ErrNilOutboxWriter indicates PaymentRepository was constructed without an outbox writer.
+var ErrNilOutboxWriter = errors.New("payments persistence: outbox writer cannot be nil")
+
 // PaymentRepository manages transactional Payment state and outbox writes inside payments.*.
 type PaymentRepository struct {
 	pool   *pgxpool.Pool
-	logger watermill.LoggerAdapter
+	outbox OutboxWriter
 }
 
-// NewPaymentRepository constructs a Payments repository backed by pool.
-func NewPaymentRepository(pool *pgxpool.Pool, logger watermill.LoggerAdapter) (*PaymentRepository, error) {
+// NewPaymentRepository constructs a Payments repository backed by pool and outbox.
+func NewPaymentRepository(pool *pgxpool.Pool, outbox OutboxWriter) (*PaymentRepository, error) {
 	if pool == nil {
 		return nil, cqrspersistence.ErrNilRepository
 	}
-	if logger == nil {
-		logger = watermill.NopLogger{}
+	if outbox == nil {
+		return nil, ErrNilOutboxWriter
 	}
 	return &PaymentRepository{
 		pool:   pool,
-		logger: logger,
+		outbox: outbox,
 	}, nil
 }
 
@@ -69,47 +71,10 @@ func (r *PaymentRepository) Adapter(
 				if saveErr := savePayment(ctx, tx, version, nextState); saveErr != nil {
 					return saveErr
 				}
-				return r.publishOutbox(ctx, tx, nextState.OrderID, emitted)
+				return r.outbox(ctx, tx, nextState.OrderID, emitted)
 			})
 		},
 	)
-}
-
-func (r *PaymentRepository) publishOutbox(
-	ctx context.Context,
-	tx pgx.Tx,
-	orderID string,
-	emitted []any,
-) error {
-	sqlTxPub, err := watermillsql.NewPublisher(
-		watermillsql.TxFromPgx(tx),
-		watermillsql.PublisherConfig{
-			SchemaAdapter:        OutboxSchemaAdapter(),
-			AutoInitializeSchema: false,
-		},
-		r.logger,
-	)
-	if err != nil {
-		return err
-	}
-	outboxPub := forwarder.NewPublisher(sqlTxPub, forwarder.PublisherConfig{
-		ForwarderTopic: OutboxTopic,
-	})
-
-	obs, _ := cqrs.ObservabilityFromContext(ctx)
-	for i := range emitted {
-		envelopes, encErr := EncodeEvent(orderID, emitted[i], obs)
-		if encErr != nil {
-			return encErr
-		}
-		for _, env := range envelopes {
-			env.Message.SetContext(ctx)
-			if pubErr := outboxPub.Publish(env.Topic, env.Message); pubErr != nil {
-				return pubErr
-			}
-		}
-	}
-	return nil
 }
 
 func queryPayment(ctx context.Context, tx pgx.Tx, orderID string) (domain.Payment, int64, error) {

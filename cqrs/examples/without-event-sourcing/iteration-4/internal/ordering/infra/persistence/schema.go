@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -16,15 +15,37 @@ const (
 	OutboxTopic = "outbox_messages"
 	// OutboxConsumerGroup identifies Ordering's outbox forwarder offset row.
 	OutboxConsumerGroup = "ordering_outbox_forwarder"
-
-	schemaInitLockID = 1001
 )
 
-// OutboxSchemaAdapter stores Ordering's outbox envelopes inside ordering.outbox_messages.
-func OutboxSchemaAdapter() watermillsql.DefaultPostgreSQLSchema {
-	return watermillsql.DefaultPostgreSQLSchema{
-		GenerateMessagesTableName: func(string) string { return "ordering.outbox_messages" },
-		InitializeSchemaLock:      schemaInitLockID,
+// TextMetadataSchema wraps DefaultPostgreSQLSchema with BYTEA payloads and converts
+// marshaled JSON metadata parameters from []byte to string for pgx.QueryExecModeExec.
+type TextMetadataSchema struct {
+	watermillsql.DefaultPostgreSQLSchema
+}
+
+// InsertQuery adapts metadata arguments from []byte to string so pgx.QueryExecModeExec
+// encodes them as text for the JSON column while payloads stay raw BYTEA.
+func (s TextMetadataSchema) InsertQuery(params watermillsql.InsertQueryParams) (watermillsql.Query, error) {
+	q, err := s.DefaultPostgreSQLSchema.InsertQuery(params)
+	if err != nil {
+		return watermillsql.Query{}, err
+	}
+	for i := 2; i < len(q.Args); i += 3 {
+		if b, ok := q.Args[i].([]byte); ok {
+			q.Args[i] = string(b)
+		}
+	}
+	return q, nil
+}
+
+// OutboxSchemaAdapter stores Ordering's outbox envelopes inside ordering.outbox_messages
+// using BYTEA payloads and QueryExecModeExec-safe JSON metadata encoding.
+func OutboxSchemaAdapter() TextMetadataSchema {
+	return TextMetadataSchema{
+		DefaultPostgreSQLSchema: watermillsql.DefaultPostgreSQLSchema{
+			GenerateMessagesTableName: func(string) string { return "ordering.outbox_messages" },
+			GeneratePayloadType:       func(string) string { return "BYTEA" },
+		},
 	}
 }
 
@@ -35,7 +56,7 @@ func OutboxOffsetsAdapter() watermillsql.DefaultPostgreSQLOffsetsAdapter {
 	}
 }
 
-// NewOutboxSubscriber builds a PostgreSQL subscriber reading Ordering's outbox table.
+// NewOutboxSubscriber builds a PostgreSQL subscriber reading Ordering's SQL-managed outbox table.
 func NewOutboxSubscriber(
 	pool *pgxpool.Pool,
 	pollInterval time.Duration,
@@ -53,14 +74,14 @@ func NewOutboxSubscriber(
 			RetryInterval:    100 * time.Millisecond,
 			SchemaAdapter:    OutboxSchemaAdapter(),
 			OffsetsAdapter:   OutboxOffsetsAdapter(),
-			InitializeSchema: true,
+			InitializeSchema: false,
 		},
 		logger,
 	)
 }
 
-// EnsureSchema creates the ordering schema, relational tables, seed customers, and Watermill outbox tables.
-func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, logger watermill.LoggerAdapter) (retErr error) {
+// EnsureSchema creates the ordering schema, relational tables, seed customers, and SQL-owned outbox tables.
+func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, _ watermill.LoggerAdapter) error {
 	_, err := pool.Exec(ctx, `
 		CREATE SCHEMA IF NOT EXISTS ordering;
 
@@ -87,22 +108,26 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, logger watermill.Logg
 
 		ALTER TABLE ordering.orders
 			ADD COLUMN IF NOT EXISTS paid_amount_cents BIGINT NOT NULL DEFAULT 0;
+
+		CREATE TABLE IF NOT EXISTS ordering.outbox_messages (
+			"offset" BIGSERIAL,
+			"uuid" VARCHAR(36) NOT NULL,
+			"created_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			"payload" BYTEA DEFAULT NULL,
+			"metadata" JSON DEFAULT NULL,
+			"transaction_id" xid8 NOT NULL,
+			PRIMARY KEY ("transaction_id", "offset")
+		);
+
+		CREATE TABLE IF NOT EXISTS ordering.outbox_offsets (
+			consumer_group VARCHAR(255) NOT NULL,
+			offset_acked BIGINT,
+			last_processed_transaction_id xid8 NOT NULL,
+			PRIMARY KEY (consumer_group)
+		);
 	`)
 	if err != nil {
 		return fmt.Errorf("ordering schema DDL: %w", err)
-	}
-
-	sub, err := NewOutboxSubscriber(pool, 25*time.Millisecond, logger)
-	if err != nil {
-		return fmt.Errorf("ordering outbox subscriber init: %w", err)
-	}
-	defer func() {
-		if closeErr := sub.Close(); closeErr != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("ordering outbox subscriber close: %w", closeErr))
-		}
-	}()
-	if initErr := sub.SubscribeInitialize(OutboxTopic); initErr != nil {
-		return fmt.Errorf("ordering outbox schema init: %w", initErr)
 	}
 	return nil
 }

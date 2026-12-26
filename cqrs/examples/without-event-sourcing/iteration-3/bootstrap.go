@@ -72,6 +72,7 @@ func newCommandBus(db *infrapersistence.MemoryDB, extraOpts ...command.BusOption
 	opts = append(opts,
 		command.WithMiddleware(
 			obsMW,
+			command.DisallowNestedCommandMiddleware(),
 			retryMW,
 		),
 		command.WithErrorClassifier(classifyDomainError),
@@ -124,7 +125,9 @@ func newQueryBus(db *infrapersistence.MemoryDB) (*query.Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	qBus, err := query.NewBus(query.WithMiddleware(obsMW))
+	qBus, err := query.NewBus(
+		query.WithMiddleware(obsMW, query.DisallowInCommandMiddleware()),
+	)
 	if err != nil {
 		return nil, err
 	}

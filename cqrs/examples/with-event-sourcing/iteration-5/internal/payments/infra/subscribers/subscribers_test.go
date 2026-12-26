@@ -12,6 +12,7 @@ import (
 	orderingevents "eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/ordering/public/events"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/domain"
 	"eventsalsa.dev/cqrs/examples/with-event-sourcing/iteration-5/internal/payments/infra/subscribers"
+	cqrsmessaging "eventsalsa.dev/cqrs/messaging"
 )
 
 type dispatchedCommand struct {
@@ -41,8 +42,8 @@ func TestOrderPlacedSubscriberAppliesCollectionPolicyAndPreservesObservability(t
 		t.Fatalf("marshal OrderPlaced: %v", err)
 	}
 	msg := message.NewMessage("evt-1", raw)
-	msg.Metadata.Set("event_id", "evt-1")
-	msg.Metadata.Set("trace_id", "tr-1")
+	msg.Metadata.Set(cqrsmessaging.MetaEventID, "evt-1")
+	msg.Metadata.Set(cqrsmessaging.MetaTraceID, "tr-1")
 
 	if hErr := handler(msg); hErr != nil {
 		t.Fatalf("handler(OrderPlaced): %v", hErr)
