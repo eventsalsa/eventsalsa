@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"eventsalsa.dev/store"
 	storepostgres "eventsalsa.dev/store/postgres"
@@ -316,11 +318,44 @@ func TestTxReactor_RollsBackOutboxOnError(t *testing.T) {
 		t.Fatalf("WaitReady: %v", err)
 	}
 
-	if _, err := appendOrderEvent(ctx, db, eventStore, store.NoStream(), "ord-rb-1", eventPlaced, OrderPayload{OrderID: "ord-rb-1", TotalCents: 100}); err != nil {
-		t.Fatalf("append ord-rb-1: %v", err)
+	// Commit both events in one transaction so they share the same MVCC
+	// visibility horizon and always arrive in the same TxReactor batch.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
 	}
-	if _, err := appendOrderEvent(ctx, db, eventStore, store.NoStream(), "ord-rb-2", eventPlaced, OrderPayload{OrderID: "ord-rb-2", TotalCents: 200}); err != nil {
-		t.Fatalf("append ord-rb-2: %v", err)
+	defer func() {
+		//nolint:errcheck // Rollback after commit returns pgx.ErrTxClosed.
+		_ = tx.Rollback(ctx)
+	}()
+	for _, item := range []struct {
+		orderID    string
+		totalCents int64
+	}{
+		{orderID: "ord-rb-1", totalCents: 100},
+		{orderID: "ord-rb-2", totalCents: 200},
+	} {
+		data, marshalErr := json.Marshal(OrderPayload{OrderID: item.orderID, TotalCents: item.totalCents})
+		if marshalErr != nil {
+			t.Fatalf("marshal %s: %v", item.orderID, marshalErr)
+		}
+		if _, appendErr := eventStore.Append(ctx, tx, store.NoStream(), []store.Event{
+			{
+				StreamType:   orderStreamType,
+				StreamID:     item.orderID,
+				EventID:      uuid.New(),
+				EventType:    eventPlaced,
+				EventVersion: 1,
+				Payload:      data,
+				Metadata:     []byte(`{}`),
+				CreatedAt:    time.Now(),
+			},
+		}); appendErr != nil {
+			t.Fatalf("append %s: %v", item.orderID, appendErr)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit rollback batch: %v", err)
 	}
 
 	select {
