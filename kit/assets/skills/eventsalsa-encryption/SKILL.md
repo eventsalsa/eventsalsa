@@ -1,6 +1,6 @@
 ---
 name: eventsalsa-encryption
-description: Interpret @encrypt(erasable|rotatable [, by: <field>]) annotations into subject-scoped crypto-shredding, rotatable DEKs, encrypted snapshots, HMAC blind indexes, and stateless transit sealing.
+description: "Interpret @encrypt(erasable|rotatable [, by: <field>]) annotations into subject-scoped crypto-shredding, rotatable DEKs, encrypted snapshots, HMAC blind indexes, and stateless transit sealing."
 ---
 
 # Envelope Encryption, Crypto-Shredding & Blind Indexes (`eventsalsa-encryption`)
@@ -10,7 +10,7 @@ Interprets tactical `@encrypt(erasable|rotatable [, by: <field>])` sensitivity a
 ## 1. DEK Lifecycles
 
 - **`erasable` (subject-scoped crypto-shredding):**
-  - Create the subject DEK (`CreateKey`) **only** during primary subject creation (ensure the keystore schema exists in migrations before applying encryption tables).
+  - Create the subject DEK (`CreateKey`) **only** during primary subject creation (ensure the keystore schema exists and apply both `001_encryption_keys.sql` and `002_encryption_keys_tombstones.sql`, or combined `migrate-gen` output).
   - On updates, secondary-aggregate writes (`by: <field>`), and codec encodes, load the key exclusively with `GetActiveKey`—**never** fall back to `CreateKey` on `ErrKeyNotFound`, or erased keys get resurrected. Because `GetKey` and `GetActiveKey` return `ErrKeyNotFound` (never `ErrKeyDestroyed`) for tombstoned scopes, call `IsDestroyed` to distinguish erased subjects from unexpected missing keys without querying internal tombstone tables directly.
   - On reads/replays, map `ErrKeyNotFound` to a redacted zero value so historical streams remain replayable.
   - On erasure, run `DestroyKeys` (records a permanent tombstone and deletes DEKs), `snapshot.Store.Delete` (for every snapshot stream carrying that subject), and live/blind-index scrubbing **inside the same write transaction** using opaque subject IDs; call `CachingKeyring.Invalidate()` **strictly post-commit** and bound `kek.CacheConfig.TTL` within the erasure SLA across replicas (invalidation is process-local). Serialize concurrent lifecycle writes against erasure inside the write transaction (`SELECT ... FOR UPDATE` or equivalent status/DB guard).
@@ -30,5 +30,5 @@ Interprets tactical `@encrypt(erasable|rotatable [, by: <field>])` sensitivity a
 
 - **Scoped rotatable KEK pool (default):** Prefer a small pool of rotatable KEKs scoped by trust boundary over one global KEK or per-BC asymmetric meshes (reserve asymmetric wrapping for zero-trust cross-org boundaries).
 - **Wire pattern:** Use whole-payload stateful sealing (`entity`/`bucket`) for intra-BC queued messages (`eventsalsa-messaging`). For cross-BC Protobuf contracts, group sensitive fields into a stateless `SealedPayload` sub-message (`algorithm`, `kek_id`, `wrapped_dek`, `ciphertext` — omitting `nonce` and `aad`), validate `algorithm` against an allowlist, and **recompute AAD** independently from stable logical identity (excluding physical topic names) via `envelope.Seal` / `envelope.Open`. Cross-check canonical routing headers (`type`, `bc`, `event_id`) against the decoded contract before trusting them for AAD or dispatch, rejecting mismatches and missing/invalid encryption metadata fail-closed. Keep the outer message at `MetaEncryption: none` when the contract carries its own sealed payload. Because stateless transit DEKs cannot be crypto-shredded after delivery (`@encrypt(erasable)` on contracts), prefer omitting PII, claim-check references, or explicit cross-BC erasure fan-out.
-- **Runtime confidentiality guardrail (all persistence styles):** Static codec checks prove only slot wiring—not real confidentiality. Integration/E2E suites and Oracle probes must inject plaintext sentinel canaries for `@encrypt(...)` fields and assert zero plaintext canary bytes appear in database tables, snapshots, outbox/broker payloads, or logs.
+- **Runtime confidentiality guardrail (all persistence styles):** Static codec checks prove only slot wiring—not real confidentiality. Application-layer envelope encryption complements (does not replace) transport-layer TLS/mTLS and PostgreSQL `sslmode`. Integration/E2E suites and Oracle probes must inject plaintext sentinel canaries for `@encrypt(...)` fields and assert zero plaintext canary bytes appear in database tables, snapshots, outbox/broker payloads, or logs.
 - **Reference example:** Read [`references/encryption.md`](references/encryption.md) for verified `SessionCache`, `erasable` encode/decode + `CustomCodecs` wiring, `[Gzip, encrypt]`, `HMACHasher`, erasure, and `SealedPayload` snippets.

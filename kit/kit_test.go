@@ -82,6 +82,107 @@ func assertReferencesLinked(t *testing.T, owner, body string, refs map[string]st
 	}
 }
 
+func assertValidFrontmatter(t *testing.T, label, content string) {
+	t.Helper()
+	if !strings.HasPrefix(content, "---\n") {
+		t.Fatalf("%s must start with YAML frontmatter delimiter ---", label)
+	}
+	end := -1
+	rest := content[4:]
+	for offset := 0; ; {
+		idx := strings.Index(rest[offset:], "\n---")
+		if idx < 0 {
+			break
+		}
+		pos := offset + idx
+		after := pos + len("\n---")
+		if after == len(rest) || rest[after] == '\n' {
+			end = pos
+			break
+		}
+		offset = after
+	}
+	if end < 0 {
+		t.Fatalf("%s must close YAML frontmatter with --- on its own line", label)
+	}
+	header := rest[:end]
+	seenKeys := make(map[string]bool)
+	for lineIdx, line := range strings.Split(header, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		sep := strings.Index(trimmed, ": ")
+		if sep <= 0 {
+			t.Errorf("%s frontmatter line %d missing 'key: value' separator: %q", label, lineIdx+2, line)
+			continue
+		}
+		key := strings.TrimSpace(trimmed[:sep])
+		val := strings.TrimSpace(trimmed[sep+2:])
+		if key == "" || val == "" {
+			t.Errorf("%s frontmatter line %d must have non-empty key and value: %q", label, lineIdx+2, line)
+			continue
+		}
+		if seenKeys[key] {
+			t.Errorf("%s frontmatter line %d duplicates key %q", label, lineIdx+2, key)
+			continue
+		}
+		seenKeys[key] = true
+		switch {
+		case strings.HasPrefix(val, `"`):
+			if len(val) < 2 || !strings.HasSuffix(val, `"`) {
+				t.Errorf("%s frontmatter line %d has unclosed double-quoted value: %q", label, lineIdx+2, val)
+				continue
+			}
+			inner := val[1 : len(val)-1]
+			escaped := false
+			for i := 0; i < len(inner); i++ {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if inner[i] == '\\' {
+					escaped = true
+					continue
+				}
+				if inner[i] == '"' {
+					t.Errorf("%s frontmatter line %d has unescaped quote inside double-quoted value: %q", label, lineIdx+2, val)
+					break
+				}
+			}
+			if escaped {
+				t.Errorf("%s frontmatter line %d has trailing backslash escaping closing quote: %q", label, lineIdx+2, val)
+			}
+		case strings.HasPrefix(val, "'"):
+			if len(val) < 2 || !strings.HasSuffix(val, "'") {
+				t.Errorf("%s frontmatter line %d has unclosed single-quoted value: %q", label, lineIdx+2, val)
+				continue
+			}
+			inner := val[1 : len(val)-1]
+			for i := 0; i < len(inner); i++ {
+				if inner[i] == '\'' {
+					if i+1 < len(inner) && inner[i+1] == '\'' {
+						i++
+						continue
+					}
+					t.Errorf("%s frontmatter line %d has unescaped quote inside single-quoted value: %q", label, lineIdx+2, val)
+					break
+				}
+			}
+		default:
+			if strings.Contains(val, ": ") || strings.HasSuffix(val, ":") {
+				t.Errorf("%s frontmatter line %d has unquoted colon mapping indicator in value (quote it): %q", label, lineIdx+2, val)
+			}
+			if strings.HasPrefix(val, "#") || strings.Contains(val, " #") {
+				t.Errorf("%s frontmatter line %d has unquoted comment indicator in value (quote it): %q", label, lineIdx+2, val)
+			}
+			if strings.HasPrefix(val, "- ") || strings.ContainsAny(val[:1], "[]{}*&!%@`|?>,\"'") {
+				t.Errorf("%s frontmatter line %d starts with YAML indicator character (quote it): %q", label, lineIdx+2, val)
+			}
+		}
+	}
+}
+
 func TestSkillsAndRulesLoaded(t *testing.T) {
 	t.Parallel()
 
@@ -112,6 +213,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		"eventsalsa-event-sourcing",
 		"eventsalsa-messaging",
 		"eventsalsa-oracle",
+		"eventsalsa-query-builder",
 		"eventsalsa-refactoring",
 		"eventsalsa-sdd",
 		"eventsalsa-state-based",
@@ -127,6 +229,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		if sk.Name == "" || sk.Description == "" || strings.TrimSpace(sk.Content) == "" {
 			t.Fatalf("incomplete skill metadata: %+v", sk)
 		}
+		assertValidFrontmatter(t, "skill "+sk.Name, sk.Content)
 		assertNoBannedTerms(t, "skill "+sk.Name, sk.Content)
 		assertReferencesLinked(t, "skill "+sk.Name, sk.Content, sk.References)
 		for rel, refBody := range sk.References {
@@ -166,6 +269,8 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-messaging", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-messaging", "references", "watermill.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-oracle", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-query-builder", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-query-builder", "references", "squirrel.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-refactoring", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-sdd", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-state-based", "SKILL.md"),
@@ -368,6 +473,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		if p.ID == "" || p.Name == "" || p.Summary == "" || p.Description == "" || strings.TrimSpace(p.Content) == "" {
 			t.Fatalf("incomplete add-on metadata: %+v", p)
 		}
+		assertValidFrontmatter(t, "add-on "+string(p.ID), p.Content)
 		assertNoBannedTerms(t, "add-on "+string(p.ID), p.Content)
 		assertReferencesLinked(t, "add-on "+string(p.ID), p.Content, p.References)
 		for rel, refBody := range p.References {

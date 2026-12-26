@@ -150,6 +150,7 @@ func NewDecryptMiddleware(envEngine *envelope.Envelope, keyStore *encpostgres.St
 				if destroyed {
 					return nil, nil // Ack & skip tombstoned entity scope (expired bucket keys deleted via DeleteKeys return false -> DLQ).
 				}
+				// Confirm historical KEKs remain mounted before treating non-destroyed ErrKeyNotFound as permanent poison.
 				return nil, failure.Permanent(err)
 			}
 			if err != nil {

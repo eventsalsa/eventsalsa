@@ -34,7 +34,8 @@ snapStore, err := snapshotpostgres.NewStore(snapshotpostgres.NewStoreConfig(
 if err != nil {
 	return err
 }
-every5, err := snapshot.EveryNEvents(5)
+// Load snapshot cadence from app config (defaulting to the .choreo `snapshot every N` hint).
+everyN, err := snapshot.EveryNEvents(cfg.OrderSnapshotEvery)
 if err != nil {
 	return err
 }
@@ -58,7 +59,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 	Snapshot: cqrspostgres.SnapshotConfig[domain.Order]{
 		Store:                  snapStore,
 		Codec:                  snapshot.JSON[domain.Order](),
-		Policy:                 every5,
+		Policy:                 everyN,
 		SchemaVersion:          1,
 		BestEffortSnapshotSave: false, // fail loudly and roll back atomically by default
 	},
