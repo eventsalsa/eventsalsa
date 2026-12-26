@@ -38,8 +38,8 @@ eventsalsa init
 
 That writes a layout-neutral baseline your coding agent reads natively:
 
-- `AGENTS.md` — core Clean Architecture, CQRS, and schema invariants (between managed `<!-- eventsalsa-kit:begin -->` / `<!-- eventsalsa-kit:end -->` markers so team notes below stay intact).
-- `.agents/skills/` — **10 baseline skills**, including `eventsalsa-tactical`, `eventsalsa-cqrs`, `eventsalsa-boundaries`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-choreo`, `eventsalsa-choreo-trace`, `eventsalsa-encryption`, `eventsalsa-spec-workflow`, and `eventsalsa-oracle`.
+- `AGENTS.md` — tactical-to-interpretation rules and universal architectural invariants (between managed `<!-- eventsalsa-kit:begin -->` / `<!-- eventsalsa-kit:end -->` markers so team notes below stay intact).
+- `.agents/skills/` — **12 baseline skills** (plus offline idiomatic `references/*.md` examples), including `eventsalsa-tactical`, `eventsalsa-boundaries`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`, `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, and `eventsalsa-refactoring`.
 
 If you use Claude Code, add compatibility symlinks (`CLAUDE.md` and `.claude/skills/`):
 
@@ -50,7 +50,7 @@ eventsalsa init -targets claude
 Add optional integrations only when your service needs them:
 
 ```bash
-# Common bundle: github-ci, proto-buf, watermill
+# Recommended bundle: github-ci, proto-buf
 eventsalsa init -packs recommended
 
 # Pick individual add-ons (for example Event Storming + PR choreography diffs)
@@ -151,12 +151,12 @@ eventsalsa check-specs -dir .
 
 </div>
 
-## 3. Build and verify with `eventsalsa-spec-workflow`
+## 3. Build and verify with `eventsalsa-sdd`
 
 Once the spec looks right, explicitly invoke the multi-stage workflow in the same conversation:
 
 ```text
-/eventsalsa-spec-workflow — looks great, start building according to the ordering spec slice.
+/eventsalsa-sdd — looks great, start building according to the ordering spec slice.
 ```
 
 Instead of collapsing design, coding, and self-review into one un-gated pass, the workflow advances through **isolated roles**:
@@ -174,7 +174,7 @@ What makes this workflow dependable is that the **exact same `.choreo` spec** si
 
 | Job | What happens | Why it matters |
 | :--- | :--- | :--- |
-| **1. Input** | Drives code, contracts, migrations, and test scaffolding inside `eventsalsa-spec-workflow`. | Agents build against explicit boundaries and named domain rules instead of guessing from chat history. |
+| **1. Input** | Drives code, contracts, migrations, and test scaffolding inside `eventsalsa-sdd`. | Agents build against explicit boundaries and named domain rules instead of guessing from chat history. |
 | **2. Verification** | Checks the live runtime trace emitted by your integration tests (`choreo verify`). | Integration tests become **first-class citizens**—they produce proof of what actually executed, making the whole system far more reliable. |
 
 ## 5. Review PRs at a glance

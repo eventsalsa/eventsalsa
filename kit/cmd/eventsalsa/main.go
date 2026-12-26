@@ -245,7 +245,7 @@ func runList(args []string, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(stdout, "Baseline: AGENTS.md, .agents/skills/ (always installed)")
 	_, _ = fmt.Fprintf(stdout, "Targets:  %s (optional compatibility symlinks)\n", strings.Join(names, ", "))
-	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (Clean Architecture, CQRS & event schema invariants)")
+	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (Tactical definition, implementation interpretation & verification invariants)")
 	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
 	for _, sk := range skills {
 		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)

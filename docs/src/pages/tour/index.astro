@@ -340,7 +340,7 @@ const stepNames = [
 						</div>
 						<div class="t-term-out">
 							<span><span class="t-term-check">✓</span><strong>AGENTS.md</strong> — clean architecture rules</span>
-							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons</span>
+							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 12 core + 4 add-ons</span>
 						</div>
 					</div>
 				</div>
@@ -351,7 +351,7 @@ const stepNames = [
 				</div>
 			</section>
 
-			<!-- Slide 10: Storming workshop -> clicking Next runs /eventsalsa-spec-workflow in the same chat -->
+			<!-- Slide 10: Storming workshop -> clicking Next runs /eventsalsa-sdd in the same chat -->
 			<section class="tour-slide tour-slide--chat" data-slide="9" role="tabpanel" aria-label="Step 10: Storming and spec workflow" hidden>
 				<div class="tour-heading">
 					<h2 id="t-ask-title">Start from your events</h2>
@@ -820,8 +820,8 @@ const stepNames = [
 				}
 				if (initSkills) {
 					initSkills.innerHTML = full
-						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core + 5 add-ons'
-						: '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 10 core skills';
+						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 12 core + 4 add-ons'
+						: '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 12 core skills';
 				}
 			});
 		});
@@ -1116,7 +1116,7 @@ const stepNames = [
 			askPhase = 'build';
 			syncAskNext();
 			if (askTitle) askTitle.textContent = 'Build & verify from the spec';
-			if (askSub) askSub.innerHTML = 'Your agent runs <code>eventsalsa-spec-workflow</code>: isolated Builder and Oracle subagents, then checks the live test trace.';
+			if (askSub) askSub.innerHTML = 'Your agent runs <code>eventsalsa-sdd</code>: isolated Builder and Oracle subagents, then checks the live test trace.';
 
 			// Ensure Phase 1 settled content is visible above so it feels like the exact same chat thread
 			if (chatTrack.children.length < 3 || reducedMotion.matches) {
@@ -1125,7 +1125,7 @@ const stepNames = [
 
 			if (reducedMotion.matches) {
 				const u = makeChatMsg('user', 'You');
-				u.bubble.innerHTML = '<code>/eventsalsa-spec-workflow</code> — looks great, start building according to the ordering spec slice.';
+				u.bubble.innerHTML = '<code>/eventsalsa-sdd</code> — looks great, start building according to the ordering spec slice.';
 
 				const a1 = makeChatMsg('agent', 'Agent');
 				a1.bubble.innerHTML = 'Locking <code>specs/ordering/</code> and spawning a Builder subagent.';
@@ -1152,7 +1152,7 @@ const stepNames = [
 			chatTrack.append(uWf.wrap);
 			glideScrollBottom(260, runId);
 			if (!(await typeParts(uWf.bubble, [
-				{ text: '/eventsalsa-spec-workflow', code: true },
+				{ text: '/eventsalsa-sdd', code: true },
 				{ text: ' — looks great, start building according to the ordering spec slice.' },
 			], 40, runId))) return;
 			await chatSleep(700);

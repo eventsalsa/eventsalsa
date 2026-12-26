@@ -570,7 +570,7 @@ func DecideRegisterUser(state User, cmd RegisterUser) ([]any, error) {
 }
 ```
 
-If you model flows in `.choreo`, annotate the sensitive event fields with `@encrypt(erasable)` (subject-scoped GDPR crypto-shredding) or `@encrypt(rotatable)` (versioned operational secret rotation), adding `, by: <field>` when the DEK subject is another field in the same `fields {}` block. `eventsalsa check-events` (`EVENT006`) verifies by default that every `@encrypt` field has a matching `eventmap-gen -custom` entry and generated `CustomCodecs` field (pass `-skip-encryption-parity` for contexts not using `eventmap-gen`).
+If you model flows in `.choreo`, annotate the sensitive event fields with `@encrypt(erasable)` (subject-scoped GDPR crypto-shredding) or `@encrypt(rotatable)` (versioned operational secret rotation), adding `, by: <field>` when the DEK subject is another field in the same `fields {}` block. `eventsalsa check-events` (`EVENT006`) verifies deterministically that every `@encrypt` field has a matching `eventmap-gen -custom` entry and generated `CustomCodecs` field for contexts using `eventmap-gen` (verify confidentiality across all persistence styles via runtime canary checks).
 
 ### Generate custom field codecs (`eventmap-gen -custom`)
 

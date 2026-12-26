@@ -1,39 +1,45 @@
 ---
 name: eventsalsa-tactical
-description: Tactical DDD concepts (Bounded Context, Aggregate, Command, Event, Policy, Read Model, Contract, ACL, External), functional Decider[S, E], exported sentinels, spectest, and Event-Sourced vs. State-Based selection.
+description: Define bounded contexts, aggregates, commands, events, policies, projections, contracts, actors, external systems, scenarios, and living specs in .choreo and domain.md, and verify them with choreo and eventsalsa CLI gates.
 ---
 
-# Tactical DDD & Pure Domain Models (`eventsalsa-tactical`)
+# Tactical Definition & Choreography Specs (`eventsalsa-tactical`)
 
-Maps tactical domain modeling concepts into pure, deterministic Go domain packages (`<ctx>/domain`).
+Single owner of the tactical DDD model, `.choreo` behavioral specification language, `specs/` bundle layout, and static spec/event gates. Tactical definitions describe **what** the system is and does—completely decoupled from persistence, transport, and messaging mechanics.
 
-## 1. Tactical Building Blocks
+## 1. The Tactical Elements
 
-- **Bounded Context:** Autonomous domain boundary owning its ubiquitous language, aggregates, policies, read models, and `*/public` contracts. Contexts never import another context's `<ctx>/domain` or `<ctx>/infra`.
-- **Aggregate:** Consistency boundary enforced by one command at a time; at most one aggregate mutates per database transaction (never via direct SQL or repository helpers writing to a second aggregate's table/stream inside the same transaction or hook). If two concepts must always change atomically together, they belong inside one aggregate boundary; otherwise coordinate them asynchronously through committed events triggering domain policies that issue follow-up commands.
-- **Command & Event:** Commands express intent (triggered by an actor, an inbound external system via an Inbound ACL, or a policy—and the same command may be triggered by more than one); events record immutable past-tense domain facts (directory-versioned under `events/vN/` with canonical struct names when persisted; see `eventsalsa-event-sourcing`).
-- **Policy:** Pure reaction function mapping a domain event (or translated inbound contract notice) to zero or more follow-up intents—never mutating another aggregate directly inside the originating command handler.
-- **Read Model / Projection:** Read-only view updated from local events (`inline` in the same transaction or `async`); projections never trigger commands or cross context boundaries.
-- **Actor:** Human or partner role initiating work against a bounded context's public commands.
-- **Peer Bounded Context & Published Contract:** Owned bounded contexts exchange immutable versioned integration contracts (`contract ...`) translated at Outbound and Inbound Anti-Corruption Layers (ACLs).
-- **External System & ACLs:** Third-party system outside our ownership and control. Every crossing passes through an ACL:
-  - **Outbound ACL** (called from a policy): translates domain intent into the external contract and external failures into domain meaning.
-  - **Inbound ACL** (at an ingress adapter): translates an external signal into a bounded-context command, or rejects or drops it before any command executes.
-  - Production code (`<ctx>/infra/gateways/` for outbound gateways, ingress adapters in `delivery/` or `<ctx>/infra/`, wired through `bootstrap/`) owns all external transport clients, authentication, signature verification, status and error interpretation, retries, polling schedules, wire formats, and ACL translation (optionally documented in `infra.md`). Test suites wire real production adapters against local protocol stubs and never own external infrastructure or ACL logic.
+| Element | Meaning & Boundary Law |
+| :--- | :--- |
+| **`context`** | Autonomous bounded context owning its ubiquitous language, model, and published contracts. Context-scoped `actor` and `external` blocks live inside `context { ... }` and merge across capability slices. |
+| **`aggregate`** | Consistency boundary enforcing invariants one command at a time (`snapshot every N` optionally hints snapshot cadence). |
+| **`command`** | Expresses intent against one aggregate (`aggregate`, `rejects`, `emits` only). Initiated by `actor`, `external`, and/or `policy`—never by another command. |
+| **`event`** | Immutable past-tense domain fact (`v1`, `v2`, ...; `frozen` once committed, `v2 upcasts v1` when evolving). Optional flat `fields { ... }` anchors wire parity; `@encrypt(erasable\|rotatable [, by: <field>])` declares sensitivity. |
+| **`policy`** | Pure reaction mapping an event or inbound `contract` to follow-up commands and/or outbound `external` calls. Human-readable `when "..."` labels mark conditional rules; unguarded rules always run. Model internal automation as a `policy` (never a `"System"` actor). |
+| **`projection`** | Read-only view updated strictly from local events (`delivery inline\|async`). Never carries `when` guards, dispatches commands, or crosses contexts. |
+| **`contract`** | Versioned cross-context integration event published via `on <Event> { publishes <id> via "<Outbound ACL>" }` and consumed via `policy { on contract <id> via "<Inbound ACL>" { ... } }`. |
+| **`actor`** | Human or partner role initiating public commands via `actor <Name> { dispatches <Cmd>, ... }`. |
+| **`external`** | Third-party system outside our ownership. Outbound-only: bare `external <Name>` called solely from policies via `"<Outbound ACL>"`. Inbound: `external <Name> { dispatches <Cmd>, ... via "<Inbound ACL>" }`. |
+| **`scenario`** | Behavioral contract tying initiating `step`s (`by <Actor>` or `from <External>`) to expected event selections, `rejected`/`noop` refusals, guarded policy activations, and external failures. |
 
-## 2. Functional `Decider[S, E]` & Pure Domain Code
+## 2. Hard Choreography Laws
 
-1. **Dependencies:** Keep `<ctx>/domain` pure stdlib, own subpackages (such as `events/vN`), and an optional minimal Shared Kernel (immutable value primitives only), plus `eventsalsa.dev/spectest` in `*_test.go`—zero SQL, broker, HTTP, KMS, or `choreo` imports.
-2. **`Decider[S, E]` (`eventsalsa.dev/cqrs/persistence`):** Implement pure `Initial(id string) S` and `Evolve(state S, event E) S` on `Decider[S, E]`, paired with per-command `decide func(state S, cmd C) ([]E, error)` passed to `persistence.NewCommandHandler[S, E, C](adapter, idOf, decide)`. Pass generated IDs and timestamps via commands for determinism, and return `nil, nil` on idempotent no-ops so persistence skips empty writes.
-3. **Exported domain sentinels:** Declare business refusals as exported sentinel errors distinguishable from infrastructure faults so bus error classifiers map them cleanly without leaking transport status codes into the domain.
-4. **Pure domain policies:** Map events or notices to zero or more follow-up intents (commands or outbound effects), keeping decoding, transport clients, and dispatch in `<ctx>/infra/`.
+1. **One command mutates at most one aggregate.** Coordinate multi-aggregate workflows through emitted events, policies, and follow-up commands.
+2. **Commands never call commands or external systems directly.** Enforce `Actor/External -> Command -> Event -> Policy -> Command / External`.
+3. **Explicit ACL boundaries.** Every crossing into a peer context or external system names `via "<ACL Name>"`.
+4. **Behavioral contract, not code generation.** Keep predicates, value-object internals, transport protocols, authentication, retries, status codes, wire formats, and blind indexes out of `.choreo`—live rules belong in `domain.md`, operational overrides in `infra.md`, and code in Go/contracts/SQL.
+5. **Model refusals cleanly.** Use `rejects "..."` + `-> rejected` for command refusals, `-> noop` for idempotent zero-event acceptance, and distinct domain events for meaningful business outcomes (for example `PaymentDeclined`).
 
-## 3. Deterministic Verification (`spectest`)
+## 3. Living `specs/` Bundle Layout
 
-- Verify transitions, boundary thresholds, idempotent no-ops, and sentinel errors in memory with `spectest.For(t, initial, evolve)`.
-- Maintain **1:1 traceability** from every rule, threshold, formula, and refusal in the governing `specs/<ctx>/domain.md` closure (context, linked capability files, and journey notes) to explicit `spectest` cases (`Then` / `ThenErrorIs`).
+- **Behavioral specs:** `specs/<ctx>/<ctx>.choreo` (with optional vertical capability slices `specs/<ctx>/<capability>.choreo`), `specs/<ctx>/scenarios/*.choreo`, and cross-context `specs/journeys/*.choreo`.
+- **Living `domain.md` (required in strict mode):** Per bounded context (`specs/<ctx>/domain.md`, never a root `specs/domain.md`), plus optional `specs/journeys/<journey>.md` matching a `.choreo` basename for cross-context SLAs or compensation notes. Use plain Markdown numbered lists (`1.`, `2.`, `3.`) in present tense for business rules, thresholds, formulas, refusals, and read SLAs—no PR changelogs, Go/SQL dumps, or unresolved open decisions at build handoff. Split large contexts by capability (`specs/<ctx>/<capability>.md`) linked from `domain.md`; never pair `.md` files 1:1 with scenarios.
+- **Optional `infra.md`:** Add `specs/infra.md` or `specs/<ctx>/infra.md` only to override runtime defaults or pin operational parameters (persistence style, broker routing, partitioning/retention, pool sizing, KMS/KEK profiles, blind indexes, topology).
 
-## 4. Event-Sourced vs. State-Based Selection
+## 4. Verification Gates & Grammar Reference
 
-- **Event-Sourced (`eventsalsa-event-sourcing`):** Choose when full audit history, temporal replay, immutable append-only facts, or rebuilding multiple projections from history matters.
-- **State-Based (`eventsalsa-state-based`):** Choose when current relational state suffices (using a transactional outbox when publishing integration contracts).
+- **Format & lint:** `choreo fmt -w ./specs` and `choreo lint -strict [-base <base-specs>] ./specs` (non-strict only during discovery).
+- **Bundle hygiene:** `eventsalsa check-specs -dir .` (default `-level strict`; `-level loose` only for discovery or `.choreo`-only prototypes).
+- **Event compatibility & parity:** `eventsalsa check-events -dir . [-against main]` checks deletion/rename (`EVENT001`–`EVENT002`), incompatible types (`EVENT003`), committed `vN` immutability (`EVENT004`), `.choreo` `fields` parity (`EVENT005`), and `@encrypt` `eventmap-gen -custom` parity (`EVENT006`, applied deterministically only to contexts using `eventmap-gen`; verify real confidentiality across all persistence styles via runtime canary checks per `eventsalsa-encryption`).
+- **Conformance & diffs:** `choreo verify -spec ./specs -trace <trace.json>` checks live trace parity; PR diffs run in two steps: `choreo diff -base <base> -head <head> -json-out <diff.json>` followed by `choreo check -diff <diff.json> [-fail-on-removed-contracts] [-fail-on-removed-nodes]`. For interactive visualization, prefer the `eventsalsa-choreo` MCP `choreo_render` tool when available over standalone HTML from CLI `choreo render`.
+- **Canonical syntax reference:** Read [`references/choreo-grammar.md`](references/choreo-grammar.md) when authoring `.choreo` declarations, capability slices, `when` guards, or scenarios.
