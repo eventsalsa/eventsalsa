@@ -29,8 +29,9 @@ const (
 )
 
 type contextSignal struct {
-	eventSourced bool
-	stateBased   bool
+	eventSourced  bool
+	stateBased    bool
+	hasParseError bool
 }
 
 type goModEntry struct {
@@ -119,8 +120,8 @@ type sniffCollector struct {
 	generatedFiles []eventmapGeneratedCandidate
 }
 
-func (c *sniffCollector) markDirSignal(goDir string, eventSourced, stateBased bool) {
-	if !eventSourced && !stateBased {
+func (c *sniffCollector) markDirSignal(goDir string, eventSourced, stateBased, hasParseError bool) {
+	if !eventSourced && !stateBased && !hasParseError {
 		return
 	}
 	if c.dirSignals == nil {
@@ -129,12 +130,13 @@ func (c *sniffCollector) markDirSignal(goDir string, eventSourced, stateBased bo
 	sig := c.dirSignals[goDir]
 	sig.eventSourced = sig.eventSourced || eventSourced
 	sig.stateBased = sig.stateBased || stateBased
+	sig.hasParseError = sig.hasParseError || hasParseError
 	c.dirSignals[goDir] = sig
 }
 
 func (c *sniffCollector) inspectPersistenceSignals(slashedFile, goDir string, raw []byte) {
 	if path.Base(slashedFile) == "event_mapping.gen.go" {
-		c.markDirSignal(goDir, true, false)
+		c.markDirSignal(goDir, true, false, false)
 	}
 	if !bytes.Contains(raw, []byte("eventsalsa.dev/")) {
 		return
@@ -142,6 +144,7 @@ func (c *sniffCollector) inspectPersistenceSignals(slashedFile, goDir string, ra
 	fset := token.NewFileSet()
 	af, err := parser.ParseFile(fset, slashedFile, raw, parser.ImportsOnly)
 	if err != nil {
+		c.markDirSignal(goDir, false, false, true)
 		return
 	}
 	var es, sb bool
@@ -156,7 +159,7 @@ func (c *sniffCollector) inspectPersistenceSignals(slashedFile, goDir string, ra
 			sb = true
 		}
 	}
-	c.markDirSignal(goDir, es, sb)
+	c.markDirSignal(goDir, es, sb, false)
 }
 
 func isEventSourcedImport(impPath string) bool {
@@ -175,7 +178,7 @@ func classifyContextPersistence(targetLoc string, emCfg *eventmapRootConfig, dir
 		return persistenceEventSourced
 	}
 	ctxRoot := contextRootFromEventDir(targetLoc)
-	var es, sb bool
+	var es, sb, parseErr bool
 	for dir, sig := range dirSignals {
 		if !dirWithinContext(dir, ctxRoot) {
 			continue
@@ -186,9 +189,15 @@ func classifyContextPersistence(targetLoc string, emCfg *eventmapRootConfig, dir
 		if sig.stateBased {
 			sb = true
 		}
+		if sig.hasParseError {
+			parseErr = true
+		}
 	}
 	if es {
 		return persistenceEventSourced
+	}
+	if parseErr {
+		return persistenceUnknown
 	}
 	if sb {
 		return persistenceStateBased
@@ -237,7 +246,7 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) error {
 	}
 
 	if hasEventmapGenDirective(raw) {
-		c.markDirSignal(goDir, true, false)
+		c.markDirSignal(goDir, true, false, false)
 	}
 
 	if dirs, ok := parseGoGenerateEventmapDirectives(raw); ok {
@@ -267,7 +276,7 @@ func (c *sniffCollector) inspectGoFile(relGoFile string, raw []byte) error {
 	}
 
 	if hasEventmapGeneratedBanner(raw) {
-		c.markDirSignal(goDir, true, false)
+		c.markDirSignal(goDir, true, false, false)
 		genCand, ok, err := parseGeneratedEventmapFile(slashedFile, goDir, raw)
 		if err != nil {
 			return err

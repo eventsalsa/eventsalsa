@@ -3220,6 +3220,11 @@ var _ persistence.StateRepository[struct{}, struct{}]
 				extraRel: "internal/hybrid/infra/persistence/event_mapping.gen.go",
 				extraSrc: "package persistence\n",
 			},
+			{
+				name:     "unparseable_file_referencing_eventsalsa",
+				extraRel: "internal/hybrid/infra/persistence/broken.go",
+				extraSrc: "package persistence\nimport (\n\t\"eventsalsa.dev/store\"\n",
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
