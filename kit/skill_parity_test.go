@@ -1,6 +1,7 @@
 package kit_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -196,4 +197,107 @@ func TestSkillRuntimeParity_MetadataSentinelsDefaultsAndInterfaces(t *testing.T)
 	requireExcludes("addon:fx", addonByID["fx"], []string{
 		"`EventReader` + `HeadReader`",
 	})
+}
+
+func TestSkillRuntimeParity_TrustBoundaryErrorOpacity(t *testing.T) {
+	t.Parallel()
+
+	rules, err := kit.RulesContent()
+	if err != nil {
+		t.Fatalf("RulesContent: %v", err)
+	}
+	skills, err := kit.Skills()
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	skillByName := make(map[string]string, len(skills))
+	for _, sk := range skills {
+		skillByName[sk.Name] = sk.Content
+	}
+
+	requireContains := func(label, doc string, wants []string) {
+		t.Helper()
+		if doc == "" {
+			t.Fatalf("missing embedded doc %s", label)
+		}
+		for _, want := range wants {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s must document %q", label, want)
+			}
+		}
+	}
+	requireExcludes := func(label, doc string, forbiddens []string) {
+		t.Helper()
+		for _, forbidden := range forbiddens {
+			if strings.Contains(doc, forbidden) {
+				t.Errorf("%s must not contain %q", label, forbidden)
+			}
+		}
+	}
+
+	// 1. rules/eventsalsa.md: trust-boundary outward opacity and protocol-outcome decoupling.
+	requireContains("rules/eventsalsa.md", rules, []string{
+		"trust boundaries",
+		"keep internal errors explicit for domain logic and observability",
+		"uniform, non-disclosing external responses",
+		"transport acknowledgements decoupled from domain outcomes",
+	})
+
+	// 2. eventsalsa-boundaries: Delivery error mapping & outward opacity.
+	boundaries := skillByName["eventsalsa-boundaries"]
+	requireContains("eventsalsa-boundaries", boundaries, []string{
+		"Delivery error mapping & outward opacity",
+		"public/errors.go",
+		"collapse internal auth, credential/signature, tenant, and lookup failure distinctions",
+		"uniform, non-disclosing external responses",
+		"internal error taxonomy across untrusted edges",
+	})
+
+	// 3. eventsalsa-cqrs: transport-agnostic edge auth and outward opacity/protocol decoupling.
+	cqrs := skillByName["eventsalsa-cqrs"]
+	requireContains("eventsalsa-cqrs", cqrs, []string{
+		"external ingress credential, signature, and replay verification",
+		"never add test-only authentication bypasses to production handlers",
+		"Outward error opacity & protocol decoupling",
+		"uniform, non-disclosing external responses",
+		"internal outcomes (accepted, domain refusal, idempotent no-op, infrastructure fault)",
+		"specs/**/infra.md",
+		"keeping transport acknowledgement rules out of domain logic and choreography tracing",
+	})
+	requireExcludes("eventsalsa-cqrs", cqrs, []string{
+		"webhook signature/replay verification",
+	})
+
+	// 4. eventsalsa-oracle: Blind Acceptance Probes verify uniform, non-disclosing external responses.
+	oracle := skillByName["eventsalsa-oracle"]
+	probesStart := strings.Index(oracle, "## 3. Blind Acceptance Probes")
+	probesEnd := strings.Index(oracle, "## 4. Clean-Room Semantic Fidelity")
+	if probesStart < 0 || probesEnd <= probesStart {
+		t.Fatal("eventsalsa-oracle missing expected Blind Acceptance Probes section boundaries")
+	}
+	oracleProbes := oracle[probesStart:probesEnd]
+	requireContains("eventsalsa-oracle (Blind Acceptance Probes)", oracleProbes, []string{
+		"invalid credentials or signatures",
+		"unknown tenants or resources",
+		"malformed inputs",
+		"infrastructure faults",
+		"uniform, non-disclosing external responses",
+		"distinguishable auth/existence signals",
+	})
+
+	// 5. None of the 4 docs hardcode webhook-specific HTTP status codes.
+	hardcodedStatus := regexp.MustCompile(`\b(?i:400|401|403|2xx|4xx)\b`)
+	for _, tc := range []struct {
+		label string
+		doc   string
+	}{
+		{label: "rules/eventsalsa.md", doc: rules},
+		{label: "eventsalsa-boundaries", doc: boundaries},
+		{label: "eventsalsa-cqrs", doc: cqrs},
+		{label: "eventsalsa-oracle", doc: oracle},
+	} {
+		if match := hardcodedStatus.FindString(tc.doc); match != "" {
+			t.Errorf("%s must stay transport-agnostic and not hardcode HTTP status code %q", tc.label, match)
+		}
+	}
 }
