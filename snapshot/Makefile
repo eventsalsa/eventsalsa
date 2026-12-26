@@ -19,8 +19,11 @@ test-unit: ## Run unit tests across snapshot and examples
 		go test -C "$$mod" -v -race -count=1 ./... || exit 1; \
 	done
 
-test-integration: ## Run integration tests (requires Docker daemon for testcontainers)
+test-integration: ## Run integration tests across snapshot and examples (requires Docker daemon for testcontainers)
 	go test -p 1 -v -race -count=1 -tags=integration ./...
+	@for mod in $(SUBMODULES); do \
+		go test -C "$$mod" -p 1 -v -race -count=1 -tags=integration ./... || exit 1; \
+	done
 
 vet: ## Run go vet across snapshot and examples
 	go vet ./...

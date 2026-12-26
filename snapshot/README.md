@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS snapshots (
     payload BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     
-    PRIMARY KEY (stream_type, stream_id, schema_version)
+    PRIMARY KEY (stream_type, stream_id, schema_version),
+    CHECK (stream_version > 0),
+    CHECK (schema_version > 0)
 );
 ```
 
@@ -255,6 +257,12 @@ To maintain data integrity and prevent trusting corrupted or orphan snapshots:
 - **Delta Verification**: When events exist past the snapshot version (`EventsReplayed > 0`), the existence of the snapshot version in the event log is inherently guaranteed by the append-only, contiguous nature of `eventsalsa/store`.
 - **Snapshot at Head**: When a loaded snapshot is already at the stream head (`EventsReplayed == 0`), an empty delta query does not differentiate between a valid snapshot and a phantom snapshot written beyond the head. `Repository` deliberately executes a single-event read (`ReadStream(..., S, S)`) to verify that version `S` legitimately exists in the log. If missing, it rejects the snapshot and replays from version 1.
 - **Physical Log Truncation**: If your event store physically truncates or prunes events older than a given retention horizon, ensure snapshots older than that horizon are pruned concurrently so snapshot-at-head verifications remain consistent with the log.
+
+---
+
+## Examples
+
+See [`examples/README.md`](./examples/README.md) for the runnable `snapshot/examples/basic` walkthrough covering embedded migrations, `Policy` evaluation, `Gzip` / `GzipWithMaxBytes` + `FuncTransformer` (`PayloadMeta`), in-memory `Upcasters`, `Version` parity guard, `SkipStreamVerification`, `FailOnCorruptSnapshot` / `OnSnapshotRejected` / `IsFatalError`, and `Store.Delete`.
 
 ---
 
