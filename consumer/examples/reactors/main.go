@@ -467,7 +467,9 @@ func run() int {
 	if err := daemon.WaitReady(readyCtx); err != nil {
 		slog.Error("daemon failed readiness", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			slog.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 
@@ -478,7 +480,9 @@ func run() int {
 	}); err != nil {
 		slog.Error("append sample OrderPlaced failed", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			slog.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 

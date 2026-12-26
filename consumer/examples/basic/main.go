@@ -361,7 +361,9 @@ func run() int {
 	if err := daemon.WaitReady(readyCtx); err != nil {
 		slog.Error("daemon failed readiness", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			slog.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 
@@ -369,7 +371,9 @@ func run() int {
 	if err := seedSampleEvents(ctx, db, eventStore, orderID); err != nil {
 		slog.Error("seed sample events failed", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			slog.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 

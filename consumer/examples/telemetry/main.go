@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -383,19 +384,23 @@ func run() int {
 	if err := daemon.WaitReady(readyCtx); err != nil {
 		logger.Error("daemon failed readiness", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			logger.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 
 	if err := appendOrderEvent(ctx, db, eventStore, "ord-"+uuid.New().String()[:8], "OrderPlaced", store.NoStream()); err != nil {
 		logger.Error("failed to append sample order event", "error", err)
 		stop()
-		<-errCh
+		if startErr := <-errCh; startErr != nil && !errors.Is(startErr, context.Canceled) {
+			logger.Error("daemon exited with error", "error", startErr)
+		}
 		return 1
 	}
 
 	logger.Info("consumer daemon running with slog bridge and telemetry observer")
-	if err := <-errCh; err != nil {
+	if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("daemon exited with error", "error", err)
 		return 1
 	}
