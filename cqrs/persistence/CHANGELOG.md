@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.6](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.5...cqrs/persistence/v0.0.6) (2026-12-26)
+
+
+### Features
+
+* **cqrs/persistence:** add read-only ObserveAdapter lifecycle hook ([#728](https://github.com/eventsalsa/eventsalsa/issues/728)) ([cf8ad5c](https://github.com/eventsalsa/eventsalsa/commit/cf8ad5c516b9f78dcc8d756e1462432631fe5543))
+
+
+### Bug Fixes
+
+* **cqrs:** replace WithErrorClassifier with ErrorClassifierMiddleware ([#727](https://github.com/eventsalsa/eventsalsa/issues/727)) ([3989981](https://github.com/eventsalsa/eventsalsa/commit/3989981bc9331fadf5f97432bc6a6ec474b4d8c8))
+
 ## [0.0.5](https://github.com/eventsalsa/eventsalsa/compare/cqrs/persistence/v0.0.4...cqrs/persistence/v0.0.5) (2026-12-26)
 
 
