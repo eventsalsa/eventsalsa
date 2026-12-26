@@ -1,6 +1,6 @@
-GO_MODULES := store snapshot consumer encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples kit
-SECURITY_MODULES := $(filter-out encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
-INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres choreo/trace choreo/examples
+GO_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples kit
+SECURITY_MODULES := $(filter-out store/examples snapshot/examples consumer/examples encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
+INTEGRATION_MODULES := store snapshot consumer encryption cqrs cqrs/persistence/postgres cqrs/examples choreo/trace choreo/examples
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
 	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo check-kit
@@ -47,7 +47,7 @@ lint: ## Run golangci-lint across all Go modules using root config
 build: ## Build all Go packages across all modules
 	@for mod in $(GO_MODULES); do \
 		echo "==> go build ($$mod)"; \
-		go build -C "$$mod" ./... || exit 1; \
+		go build -C "$$mod" -o /dev/null ./... || exit 1; \
 	done
 
 test: test-unit ## Alias for test-unit
@@ -69,7 +69,9 @@ gosec: ## Run gosec across all published Go modules
 		echo "==> gosec ($$mod)"; \
 		tmp=$$(mktemp --suffix=.sarif); \
 		extra=""; \
-		if [ "$$mod" = "encryption" ]; then \
+		if [ "$$mod" = "store" ] || [ "$$mod" = "snapshot" ] || [ "$$mod" = "consumer" ]; then \
+			extra="-exclude-dir=examples"; \
+		elif [ "$$mod" = "encryption" ]; then \
 			extra="-exclude-dir=kek/awskms -exclude-dir=kek/gcpkms -exclude-dir=examples"; \
 		elif [ "$$mod" = "cqrs" ]; then \
 			extra="-exclude-dir=examples -exclude-dir=persistence"; \
@@ -94,13 +96,13 @@ docs-build: ## Type-check docs and Cloudflare Worker, run docs tests, and build 
 	npm --prefix docs test
 	npm --prefix docs run build
 
-check-store: ## Run full Go check suite for store
+check-store: ## Run full Go check suite for store and examples
 	$(MAKE) -C store check
 
-check-snapshot: ## Run full Go check suite for snapshot
+check-snapshot: ## Run full Go check suite for snapshot and examples
 	$(MAKE) -C snapshot check
 
-check-consumer: ## Run full Go check suite for consumer
+check-consumer: ## Run full Go check suite for consumer and examples
 	$(MAKE) -C consumer check
 
 check-encryption: ## Run full Go check suite for encryption and KMS/example submodules

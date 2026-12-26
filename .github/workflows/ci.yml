@@ -63,7 +63,7 @@ jobs:
 
       - name: Build
         working-directory: ${{ matrix.module.dir }}
-        run: go build ./...
+        run: go build -o /dev/null ./...
 
       - name: Lint
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
@@ -88,6 +88,17 @@ jobs:
         if: ${{ matrix.module.integration }}
         working-directory: ${{ matrix.module.dir }}
         run: go test -p 1 -v -race -count=1 -tags=integration -timeout=300s ./...
+
+      - name: Verify standalone example module (GOWORK=off)
+        if: ${{ !matrix.module.published }}
+        working-directory: ${{ matrix.module.dir }}
+        env:
+          GOWORK: "off"
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go vet ./...
+          go build -o /dev/null ./...
 
       - name: Standalone module verification (Release PRs)
         if: >-

@@ -37,6 +37,23 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
+    directory: "/store/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      store-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      store-examples-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
     directory: "/snapshot"
     schedule:
       interval: "weekly"
@@ -54,6 +71,23 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
+    directory: "/snapshot/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      snapshot-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      snapshot-examples-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
     directory: "/consumer"
     schedule:
       interval: "weekly"
@@ -66,6 +100,23 @@ updates:
         patterns:
           - "*"
       consumer-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/consumer/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      consumer-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      consumer-examples-security:
         applies-to: "security-updates"
         patterns:
           - "*"

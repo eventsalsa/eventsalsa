@@ -15,15 +15,15 @@ replace (
 )
 
 require (
-	eventsalsa.dev/choreo v0.0.0-00010101000000-000000000000
-	eventsalsa.dev/choreo/trace v0.0.0-00010101000000-000000000000
-	eventsalsa.dev/consumer v0.8.0
-	eventsalsa.dev/cqrs v0.0.2
-	eventsalsa.dev/cqrs/persistence v0.0.2
-	eventsalsa.dev/cqrs/persistence/postgres v0.0.2
-	eventsalsa.dev/snapshot v0.0.4
-	eventsalsa.dev/spectest v0.0.0-00010101000000-000000000000
-	eventsalsa.dev/store v0.7.0
+	eventsalsa.dev/choreo v0.0.26
+	eventsalsa.dev/choreo/trace v0.0.14
+	eventsalsa.dev/consumer v0.10.1
+	eventsalsa.dev/cqrs v0.0.7
+	eventsalsa.dev/cqrs/persistence v0.0.5
+	eventsalsa.dev/cqrs/persistence/postgres v0.0.5
+	eventsalsa.dev/snapshot v0.0.9
+	eventsalsa.dev/spectest v0.0.3
+	eventsalsa.dev/store v0.9.0
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
