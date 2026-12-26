@@ -42,6 +42,24 @@ confirmHandler, err := persistence.NewCommandHandler(
 )
 ```
 
+### Observing Adapter Lifecycle
+
+`ObserveAdapter` attaches read-only `BeforeExec`, `AfterDecide`, and `AfterExec` callbacks to an `Adapter[S, E]` (for example, test tracing or metrics) while keeping the adapter opaque so execution stays routed through `NewCommandHandler` and `command.Bus`.
+
+```go
+observed, err := persistence.ObserveAdapter(orders, persistence.AdapterObserver[domain.Order, any]{
+	AfterDecide: func(ctx context.Context, id string, events []any) error {
+		// Receives a cloned event slice (including empty slices for no-ops).
+		return nil
+	},
+	AfterExec: func(ctx context.Context, id string, err error) {
+		// Receives nil, execution errors, panic errors, or abnormal termination errors.
+	},
+})
+```
+
+`ObserveAdapter` requires at least one non-nil callback (`ErrNilObserver`), propagates context returned by `BeforeExec` (failing with `ErrNilContext` if `nil`), and aborts persistence if `AfterDecide` returns an error.
+
 ## Development
 
 ```bash

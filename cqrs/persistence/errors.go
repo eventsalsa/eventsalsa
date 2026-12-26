@@ -12,8 +12,11 @@ var (
 	// ErrInvalidVersion indicates a loaded version was negative.
 	ErrInvalidVersion = errors.New("persistence: version must be non-negative")
 
-	// ErrNilAdapter indicates a zero-value Adapter was supplied to NewCommandHandler.
+	// ErrNilAdapter indicates a zero-value Adapter was supplied to NewCommandHandler or ObserveAdapter.
 	ErrNilAdapter = errors.New("persistence: adapter cannot be nil")
+
+	// ErrNilObserver indicates an AdapterObserver with no callbacks was supplied to ObserveAdapter.
+	ErrNilObserver = errors.New("persistence: adapter observer has no callbacks")
 
 	// ErrNilRepository indicates a nil or typed-nil repository was supplied.
 	ErrNilRepository = errors.New("persistence: repository cannot be nil")
