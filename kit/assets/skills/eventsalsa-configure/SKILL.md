@@ -40,6 +40,7 @@ Do not guess missing environment decisions or overwrite existing team choices. A
 - **Edge, transport, observability & MCP:** HTTP/gRPC stack (if known), structured logging (`slog` vs. wrapper), OpenTelemetry opt-in, and whether to expose an MCP server surface.
 - **Codegen & tool pins:** Which generators to pin via `go.mod` `tool` directives for the active add-ons and persistence style.
 - **Automation & CI:** Whether to scaffold a `Makefile` and/or `.github/workflows/ci.yml` (when `github-ci` is enabled).
+- **Project-specific verification gates:** Any repository-specific verification commands (e.g., live E2E suites, containerized broker stacks, integration build tags) that Oracle verification should execute alongside baseline gates.
 - **Existing overrides:** On Day-2 runs, confirm only the new add-on's configuration gaps—leave already-configured components untouched.
 
 When running interactively and a required decision is missing, pause and ask before scaffolding.
@@ -78,6 +79,7 @@ Maintain a concise **Project Profile** section **outside** the managed `<!-- eve
 
 - Repository layout, module path(s), and migrations/schema convention (global vs. per-BC, distinct schemas per BC)
 - Active command shortcuts (`Makefile` targets, `go generate`, migration runner, Docker Compose local dev, `go-arch-lint` invocation)
+- Project-specific verification gates (e.g., live E2E suites, containerized broker stacks, integration build tags) executed by Oracle verification alongside baseline gates
 - Active add-on wiring paths (`contracts/`, CI workflow path, Buf config path) and chosen edge/observability/MCP basics
 - Link to `specs/infra.md` (and any `specs/<ctx>/infra.md`) as the single source of truth for runtime and architecture choices
 
