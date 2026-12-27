@@ -217,7 +217,7 @@ jobs:
                   (.key == "consumer" and ($consumer == "true" or $store == "true")) or
                   (.key == "consumer_examples" and ($consumer_examples == "true" or $consumer == "true" or $store == "true")) or
                   (.key == "dlq" and $dlq == "true") or
-                  (.key == "dlq_examples" and ($dlq_examples == "true" or $dlq == "true")) or
+                  (.key == "dlq_examples" and ($dlq_examples == "true" or $dlq == "true" or $consumer == "true" or $store == "true")) or
                   (.key == "encryption" and $encryption == "true") or
                   (.key == "encryption_awskms" and ($encryption_awskms == "true" or $encryption == "true")) or
                   (.key == "encryption_gcpkms" and ($encryption_gcpkms == "true" or $encryption == "true")) or
