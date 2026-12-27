@@ -1,0 +1,144 @@
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"eventsalsa.dev/dlq"
+	"eventsalsa.dev/dlq/postgres"
+)
+
+type unitSpyObserver struct {
+	dlq.NoopObserver
+}
+
+// CFG-01
+func TestNewConfig_Defaults(t *testing.T) {
+	cfg := postgres.NewConfig()
+	if cfg.EntriesTable != postgres.DefaultEntriesTable {
+		t.Errorf("EntriesTable = %q, want %q", cfg.EntriesTable, postgres.DefaultEntriesTable)
+	}
+	if cfg.ArchiveTable != postgres.DefaultArchiveTable {
+		t.Errorf("ArchiveTable = %q, want %q", cfg.ArchiveTable, postgres.DefaultArchiveTable)
+	}
+	if cfg.LeaseDuration != 5*time.Minute {
+		t.Errorf("LeaseDuration = %v, want 5m", cfg.LeaseDuration)
+	}
+	if cfg.FinalizeTimeout != 5*time.Second {
+		t.Errorf("FinalizeTimeout = %v, want 5s", cfg.FinalizeTimeout)
+	}
+	if cfg.Observer == nil {
+		t.Error("Observer is nil, want default NoopObserver")
+	}
+	if cfg.Clock == nil {
+		t.Error("Clock is nil")
+	}
+	if cfg.IDGen == nil {
+		t.Error("IDGen is nil")
+	}
+	if _, err := postgres.NewStore(cfg); err != nil {
+		t.Fatalf("NewStore(default) error = %v", err)
+	}
+}
+
+// CFG-02
+func TestNewConfig_OptionValidation(t *testing.T) {
+	var typedNilObs *unitSpyObserver
+
+	tests := []struct {
+		name    string
+		cfg     postgres.Config
+		wantErr error
+	}{
+		{"zero lease", postgres.NewConfig(postgres.WithLeaseDuration(0)), dlq.ErrInvalidOption},
+		{"negative lease", postgres.NewConfig(postgres.WithLeaseDuration(-time.Second)), dlq.ErrInvalidOption},
+		{"zero finalize timeout", postgres.NewConfig(postgres.WithFinalizeTimeout(0)), dlq.ErrInvalidOption},
+		{"negative finalize timeout", postgres.NewConfig(postgres.WithFinalizeTimeout(-time.Second)), dlq.ErrInvalidOption},
+		{"nil observer", postgres.NewConfig(postgres.WithObserver(nil)), dlq.ErrNilObserver},
+		{"typed nil observer", postgres.NewConfig(postgres.WithObserver(typedNilObs)), dlq.ErrNilObserver},
+		{"nil clock", postgres.NewConfig(postgres.WithClock(nil)), dlq.ErrInvalidOption},
+		{"nil idgen", postgres.NewConfig(postgres.WithIDGen(nil)), dlq.ErrInvalidOption},
+		{"empty entries table", postgres.NewConfig(postgres.WithEntriesTable("")), dlq.ErrInvalidTableName},
+		{"sqli entries table", postgres.NewConfig(postgres.WithEntriesTable("dlq; DROP TABLE x;--")), dlq.ErrInvalidTableName},
+		{"64 byte entries table", postgres.NewConfig(postgres.WithEntriesTable(strings.Repeat("a", 64))), dlq.ErrInvalidTableName},
+		{"3 part entries table", postgres.NewConfig(postgres.WithEntriesTable("a.b.c")), dlq.ErrInvalidTableName},
+		{"empty archive table", postgres.NewConfig(postgres.WithArchiveTable("")), dlq.ErrInvalidTableName},
+		{"sqli archive table", postgres.NewConfig(postgres.WithArchiveTable("dlq'")), dlq.ErrInvalidTableName},
+		{"64 byte archive table", postgres.NewConfig(postgres.WithArchiveTable(strings.Repeat("b", 64))), dlq.ErrInvalidTableName},
+		{"3 part archive table", postgres.NewConfig(postgres.WithArchiveTable("x.y.z")), dlq.ErrInvalidTableName},
+		{"matching table names", postgres.NewConfig(postgres.WithEntriesTable("s.t"), postgres.WithArchiveTable("s.t")), dlq.ErrInvalidTableName},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := postgres.NewStore(tc.cfg); !errors.Is(err, tc.wantErr) {
+				t.Errorf("NewStore(%s) error = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		})
+	}
+
+	// Nil option element does not panic and retains defaults.
+	cfgWithNilOpt := postgres.NewConfig(nil)
+	if _, err := postgres.NewStore(cfgWithNilOpt); err != nil {
+		t.Errorf("NewStore(NewConfig(nil)) unexpected error = %v", err)
+	}
+}
+
+// CFG-03
+func TestNewConfig_CustomDeterministicDeps(t *testing.T) {
+	fixedTime := time.Date(2026, 12, 27, 10, 20, 30, 0, time.UTC)
+	fixedID, err := uuid.Parse("12345678-1234-4234-8234-1234567890ab")
+	if err != nil {
+		t.Fatalf("parse uuid: %v", err)
+	}
+	obs := &unitSpyObserver{}
+
+	cfg := postgres.NewConfig(
+		postgres.WithEntriesTable("billing.dlq_entries"),
+		postgres.WithArchiveTable("billing.dlq_archive"),
+		postgres.WithLeaseDuration(30*time.Second),
+		postgres.WithFinalizeTimeout(2*time.Second),
+		postgres.WithObserver(obs),
+		postgres.WithClock(func() time.Time { return fixedTime }),
+		postgres.WithIDGen(func() uuid.UUID { return fixedID }),
+	)
+	if cfg.EntriesTable != "billing.dlq_entries" || cfg.ArchiveTable != "billing.dlq_archive" {
+		t.Errorf("tables = (%q, %q)", cfg.EntriesTable, cfg.ArchiveTable)
+	}
+	if cfg.LeaseDuration != 30*time.Second || cfg.FinalizeTimeout != 2*time.Second {
+		t.Errorf("durations = (%v, %v)", cfg.LeaseDuration, cfg.FinalizeTimeout)
+	}
+	if !cfg.Clock().Equal(fixedTime) {
+		t.Errorf("Clock() = %v, want %v", cfg.Clock(), fixedTime)
+	}
+	if cfg.IDGen() != fixedID {
+		t.Errorf("IDGen() = %v, want %v", cfg.IDGen(), fixedID)
+	}
+	if _, err := postgres.NewStore(cfg); err != nil {
+		t.Fatalf("NewStore(custom) error = %v", err)
+	}
+}
+
+// GRD-04
+func TestGuards_ZeroValueStore(t *testing.T) {
+	var s postgres.Store
+	ctx := t.Context()
+	id, err := uuid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	if err != nil {
+		t.Fatalf("parse uuid: %v", err)
+	}
+
+	if _, err := s.Record(ctx, nil, dlq.NewEntry{Queue: "q"}); !errors.Is(err, dlq.ErrInvalidOption) {
+		t.Errorf("zero Store.Record error = %v, want %v", err, dlq.ErrInvalidOption)
+	}
+	if _, err := s.Get(ctx, nil, id); !errors.Is(err, dlq.ErrInvalidOption) {
+		t.Errorf("zero Store.Get error = %v, want %v", err, dlq.ErrInvalidOption)
+	}
+	if _, err := s.Redrive(ctx, nil, id, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); !errors.Is(err, dlq.ErrInvalidOption) {
+		t.Errorf("zero Store.Redrive error = %v, want %v", err, dlq.ErrInvalidOption)
+	}
+}
