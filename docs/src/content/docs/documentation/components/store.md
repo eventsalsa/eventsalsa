@@ -16,6 +16,15 @@ At a practical level, the component covers:
 - migration generation for standard and partitioned PostgreSQL schemas
 - event mapping code generation through `eventmap-gen`
 
+## Installation
+
+Add `eventsalsa.dev/store` and `pgx/v5` (Go 1.27.4+):
+
+```bash
+go get eventsalsa.dev/store
+go get github.com/jackc/pgx/v5
+```
+
 ## Appending events
 
 Appending is the write operation at the heart of the store. You construct one or more `store.Event` values, open a SQL transaction, and call `Append`.
@@ -41,7 +50,7 @@ Before persistence, you work with `store.Event`. After persistence, the store re
 | `Metadata` | Cross-cutting metadata such as actor, tenant, request information, or audit context. With the default PostgreSQL schema, JSON bytes are the natural fit here. |
 | `TraceID` | Optional tracing identifier grouping all hops of an end-to-end execution flow (partially indexed via `idx_events_trace`). Leave `store.NullString` invalid when absent; `Valid: true` with an empty or whitespace-only value is rejected with `store.ErrEmptyTraceID`. |
 | `CausationID` | Optional identifier for the direct cause of this event, often a command ID or upstream event ID. Leave `store.NullString` invalid when absent; `Valid: true` with an empty or whitespace-only value is rejected with `store.ErrEmptyCausationID`. |
-| `EventID` | A unique identifier for the event itself. |
+| `EventID` | A unique identifier for the event itself, typed as Go 1.27 stdlib `uuid.UUID`. |
 | `CreatedAt` | The timestamp carried with the event. |
 
 Two values deserve special attention because they are easy to conflate:
@@ -54,7 +63,7 @@ If an order stream is currently at stream version `7` and a command appends two 
 :::caution
 Direct SQL consumers and custom readers must **not** tail or checkpoint `events` by raw `global_position` alone. PostgreSQL sequences guarantee uniqueness, not transaction commit order: a concurrent writer holding a lower `global_position` can commit after a higher `global_position` is already visible, and rolled-back transactions leave permanent sequence holes.
 
-Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`)—available directly via `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa.dev/consumer`](../consumer/).
+Instead, consume the global log using the composite **`(transaction_id, global_position)`** cursor (`store.Cursor`) bounded by PostgreSQL's MVCC visibility horizon (`transaction_id < pg_snapshot_xmin(pg_current_snapshot())`). This is available directly through `EventReader.ReadEvents`, `HeadReader.GetHead`, and [`eventsalsa.dev/consumer`](../consumer/).
 :::
 
 ### Optimistic concurrency
@@ -113,7 +122,6 @@ package persistence
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/store"
@@ -290,6 +298,22 @@ Version events from day one.
 
 Even if your first release only has `v1`, the explicit directory makes the intent obvious and keeps future schema evolution boring instead of dramatic.
 :::
+
+### Event upcasting (`-upcast`)
+
+When persisted events evolve across versions (for example `UserRegistered` from `v1` to `v2`), pass a single comma-separated `-upcast` flag listing `Event` (chains consecutive declared versions `v1->v2->...`) or `Event.vM->vN`:
+
+```go
+//go:generate go tool eventmap-gen -input ../../../domain/user/events -output . -package persistence -upcast UserRegistered.v1->v2
+```
+
+With `-upcast` set, `eventmap-gen` generates:
+
+- `Upcasters` struct with compile-time-typed callbacks (for example `UserRegisteredV1ToV2 func(v1.UserRegistered) (v2.UserRegistered, error)`) and `Validate() error`
+- `NewDecoder(upcasters Upcasters) (*Decoder, error)` to validate non-nil callbacks up front
+- `(*Decoder).Decode(pe)`, `DecodeWith[T](d, pe)`, and `DecodeEventsWith[T](d, events)` to decode and upcast older rows deterministically
+
+Legacy plain helpers (`FromESEvent`, `FromESEvents`, `FromESEventAs`) fail closed with an error on upcasted older versions so callers cannot accidentally bypass an upcaster.
 
 ### Custom field codecs (`-custom`)
 
@@ -527,154 +551,70 @@ That keeps the boundary clean. The infrastructure layer knows how to read and de
 
 When business logic needs a precise, authoritative state snapshot, replaying the stream is the safe place to stand. For broad query workloads, however, rebuilding many aggregates on demand is usually the wrong tool.
 
-## Projections and read models
+## Reading the global log for async consumers
 
-A projection is the process that reads events and keeps some query-friendly structure up to date. The thing it maintains is the read model.
+For cross-aggregate queries, integrations, and background workers, read committed events sequentially from the global log using `EventReader.ReadEvents` and `HeadReader.GetHead` with a composite `store.Cursor` (`TransactionID`, `GlobalPosition`). See [Understanding event sourcing](../../event-sourcing/understanding-event-sourcing/) for the conceptual model behind streams, read models, and reactions.
 
-That distinction matters because event streams and read models solve different problems:
+PostgreSQL sequences guarantee uniqueness on `global_position`, not commit order: a transaction holding a higher `global_position` can commit before a concurrent transaction holding a lower one, and rolled-back writes leave holes. `ReadEvents` and `GetHead` filter strictly by `transaction_id < pg_snapshot_xmin(pg_current_snapshot())` and order ascending by `(transaction_id, global_position)`:
 
-- the stream is your source of truth for business history
-- the read model is shaped for queries such as list, search, filter, and reporting
+<div class="diagram-light">
 
-If someone asks for "all confirmed orders from last week", you probably do not want to rebuild every order stream at request time. You want a read model that already has the relevant fields arranged for that query.
+![MVCC visibility horizon filtering committed events by transaction_id and global_position](../../../../assets/diagrams/store-mvcc-horizon.jpg)
 
-In store terms, projections usually consume the global log through `ReadEvents`, either synchronously in the command transaction or asynchronously through [`eventsalsa.dev/consumer`](../consumer/).
+</div>
 
-### An inline projection
+<div class="diagram-dark">
 
-For an orders list page, a read model might look like this:
+![MVCC visibility horizon filtering committed events by transaction_id and global_position](../../../../assets/diagrams/store-mvcc-horizon-dark.jpg)
 
-```sql
-CREATE TABLE order_overview_v1 (
-    order_id     TEXT PRIMARY KEY,
-    customer_id  TEXT NOT NULL,
-    status       TEXT NOT NULL,
-    currency     TEXT NOT NULL,
-    total_cents  BIGINT NOT NULL,
-    line_count   INTEGER NOT NULL,
-    version      BIGINT NOT NULL
-);
-```
-
-An inline projection handler can define a `Name()` to identify the read model and a `Handle(...)` method that receives persisted events and updates the table:
+</div>
 
 ```go
-type OrderOverviewProjection struct{}
-
-func (p *OrderOverviewProjection) Name() string {
-	return "order_overview_v1"
+tx, err := db.Begin(ctx)
+if err != nil {
+	return err
 }
+defer tx.Rollback(ctx) //nolint:errcheck
 
-func (p *OrderOverviewProjection) Handle(ctx context.Context, tx pgx.Tx, event store.PersistedEvent) error {
-	domainEvent, err := orderes.FromESEvent(event)
-	if err != nil {
-		return err
-	}
-
-	switch e := domainEvent.(type) {
-	case orderv1.OrderPlaced:
-		_, err = tx.Exec(ctx, `
-			INSERT INTO order_overview_v1 (
-				order_id,
-				customer_id,
-				status,
-				currency,
-				total_cents,
-				line_count,
-				version
-			)
-			VALUES ($1, $2, 'pending', $3, 0, 0, $4)
-			ON CONFLICT (order_id) DO UPDATE
-			SET customer_id = EXCLUDED.customer_id,
-			    status = EXCLUDED.status,
-			    currency = EXCLUDED.currency,
-			    version = EXCLUDED.version
-			WHERE order_overview_v1.version < EXCLUDED.version
-		`, event.StreamID, e.CustomerID, e.Currency, event.StreamVersion)
-		return err
-
-	case orderv1.OrderLineAdded:
-		_, err = tx.Exec(ctx, `
-			UPDATE order_overview_v1
-			SET total_cents = total_cents + $2,
-			    line_count = line_count + $3,
-			    version = $4
-			WHERE order_id = $1
-			  AND version < $4
-		`, event.StreamID, int64(e.Quantity)*e.UnitPriceCents, e.Quantity, event.StreamVersion)
-		return err
-
-	case orderv1.OrderConfirmed:
-		_, err = tx.Exec(ctx, `
-			UPDATE order_overview_v1
-			SET status = 'confirmed',
-			    version = $2
-			WHERE order_id = $1
-			  AND version < $2
-		`, event.StreamID, event.StreamVersion)
-		return err
-
-	default:
-		return nil
-	}
-}
-```
-
-The `version` column is what keeps this projection idempotent. If the same event is replayed or retried, the update is ignored once the row has already reached that stream version.
-
-:::tip
-By implementing both `Name() string` and `Handle(ctx, tx, event) error`, this projection handler is already structured to fit directly into [`eventsalsa.dev/consumer`](../consumer/) if you later choose to run it asynchronously.
-:::
-
-### Strong consistency in the repository
-
-If the read model is cheap to update and you need it to be fresh immediately after the command commits, run the projection inside the same transaction as the append.
-
-That turns the repository adapter from earlier into a strongly consistent write path:
-
-```go
-result, err := r.eventStore.Append(ctx, tx, expected, events)
+head, err := eventStore.GetHead(ctx, tx)
 if err != nil {
 	return err
 }
 
-for _, event := range result.Events {
-	if err := r.orderOverview.Handle(ctx, tx, event); err != nil {
+if cursor.Before(head) {
+	batch, err := eventStore.ReadEvents(ctx, tx, cursor, 100)
+	if err != nil {
 		return err
+	}
+	for _, ev := range batch {
+		// Process ev and advance the checkpoint cursor atomically.
+		cursor = store.Cursor{
+			TransactionID:  ev.TransactionID,
+			GlobalPosition: ev.GlobalPosition,
+		}
 	}
 }
 
-if err := tx.Commit(ctx); err != nil {
-	return err
-}
+return tx.Commit(ctx)
 ```
 
-This is a strong consistency story in the plain sense of the term: once the transaction commits, both the event stream and the `order_overview_v1` row describe the same change set.
+For production read models and workflows, choose the execution model that fits your consistency requirement:
 
-That is a good fit for read models that are:
+- **Inline projections (same transaction):** Update cheap local PostgreSQL read models atomically with the append via [CQRS and Persistence](../cqrs/persistence/#inline-projections-inside-the-append-transaction).
+- **Async projections and reactors (eventual consistency):** Run distributed checkpointing, rebalancing, retry policies, and dead-letter handling out of band with [`eventsalsa.dev/consumer`](../consumer/).
 
-- quick to update
-- local to the same database transaction
-- needed immediately by the next request or redirect
+## Error sentinels and strictness
 
-### Eventual consistency and `eventsalsa.dev/consumer`
-
-Not every projection belongs in the write transaction.
-
-When the projection is expensive, touches outside systems, fans out to many destinations, or simply needs to scale separately from the command path, eventual consistency is usually the better choice. In that model, the append commits first and the projection catches up afterward.
-
-That is where [`eventsalsa.dev/consumer`](../consumer/) comes in. The projection handler logic stays the same, but execution moves out of the request path into an asynchronous background daemon with distributed checkpointing and rebalancing.
-
-As a rule of thumb:
-
-- choose **strong consistency** for lightweight read models that should be fresh immediately
-- choose **eventual consistency** for heavier projections, integrations, search indexing, analytics, and other work that does not belong on the command's critical path
-
-:::note
-Read models maintained by projections are for query workloads.
-
-Use stream reads when you need one aggregate's exact state for business logic. Use read models when you need list screens, filters, reporting, search, or anything else that spans many aggregates.
-:::
+| Sentinel / Check | Behavior |
+| --- | --- |
+| `store.ErrOptimisticConcurrency` | Returned when `ExpectedVersion` (`NoStream`, `Exact(n)`) fails on `stream_heads` or conflicts on insert. |
+| `store.ErrDuplicateEventID` | Returned when reusing an existing `event_id` on an unpartitioned `events` table (`PartitionStrategyNone`). Matched against PostgreSQL SQLSTATE `23505` with the exact `<table_name>_event_id_key` constraint name. Partitioned tables (`RANGE (global_position)`) omit a global `UNIQUE (event_id)` constraint and rely on `stream_heads` plus caller deduplication. |
+| `store.ErrNoEvents` | Returned when `Append` receives an empty event slice. |
+| `store.ErrUnknownEvent` | Returned by `eventmap-gen` helpers for unknown event types, unknown versions, or nil events. |
+| `store.ErrEmptyTraceID` | Returned when `TraceID.Valid` is `true` with an empty or whitespace-only string (including via `WithTraceID`). |
+| `store.ErrEmptyCausationID` | Returned when `CausationID.Valid` is `true` with an empty or whitespace-only string (including via `WithCausationID`). |
+| `ReadEvents` limit check | Returns an error when `limit <= 0`. |
+| `eventmap-gen` module detection | Fails when the input directory cannot be mapped to a `go.mod` path (pass `-module` explicitly) or when imports are ambiguous. |
 
 ## Observability
 
@@ -743,7 +683,7 @@ go run eventsalsa.dev/store/cmd/migrate-gen \
 
 ### Advanced migration generation
 
-The CLI covers standard workflows. For programmatic generation or integration with deployment tooling, use the `migrations` package directly:
+The CLI covers standard workflows. For programmatic generation or integration with deployment tooling, use the `migrations` package directly. Call `migrations.SQL(&config)` to render the DDL string in memory (useful for runtime or test schema bootstrapping), or `migrations.GeneratePostgres(&config)` to write a migration file:
 
 ```go
 config := migrations.DefaultConfig()
@@ -752,10 +692,18 @@ config.OutputFilename = "001_event_store.sql"
 config.EventsTable = "events"
 config.StreamHeadsTable = "stream_heads"
 
+ddl, err := migrations.SQL(&config)
+if err != nil {
+	return err
+}
+_ = ddl
+
 if err := migrations.GeneratePostgres(&config); err != nil {
 	return err
 }
 ```
+
+`migrate-gen` validates partitioning enum flags against the documented values (`none`, `native`, `partman` and `none`, `pg_cron`, `bgw`) and rejects non-positive `-partition-size` and `-initial-partitions` values before creating files. Use `-partman-schema` when `pg_partman` is installed in a schema other than `partman`.
 
 :::caution
 If you change the generated table names, change the store configuration too.
@@ -894,8 +842,13 @@ CREATE TABLE IF NOT EXISTS events_p0040000001_p0050000000 PARTITION OF events
 
 ## Transactional outbox
 
-`eventsalsa` does not currently ship a standalone transactional outbox module. Depending on whether you use Event Sourcing and `eventsalsa.dev/consumer`, two clean patterns apply:
+`eventsalsa` uses the event log and `eventsalsa.dev/consumer` directly rather than shipping a separate transactional outbox module. Depending on your architecture, choose one of these patterns:
 
 - **Without Event Sourcing (state-based CQRS):** When mutating folded state rows without an event store, write aggregate state and outbox messages inside the same PostgreSQL transaction (for example via `watermill-sql/v4` `TxFromPgx` + `forwarder.NewPublisher`), then relay pending outbox rows to Watermill via `forwarder.NewForwarder`. See [`without-event-sourcing/iteration-4`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/without-event-sourcing/iteration-4).
 - **With Event Sourcing without `eventsalsa.dev/consumer`:** Your append already runs inside a caller-owned SQL transaction, so you can write outbox rows in that same transaction and publish them with Watermill's forwarder pattern ([Publishing messages in transactions with the Watermill Forwarder](https://watermill.io/advanced/forwarder/)).
 - **With Event Sourcing + [`eventsalsa.dev/consumer`](../consumer/):** Avoid a separate outbox table altogether. Use sequential `consumer.Reactor` instances behind PostgreSQL's `pg_snapshot_xmin` horizon as **outbox-free relays** publishing settled events directly onto a shared Watermill `Router` across modules (see [`with-event-sourcing/iteration-5`](https://github.com/eventsalsa/eventsalsa/tree/main/cqrs/examples/with-event-sourcing/iteration-5) and [Outbox-free Watermill relay and partitioned concurrency](../consumer/#outbox-free-watermill-relay-and-partitioned-concurrency)).
+
+## Runnable examples
+
+- [`store/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/store/examples/basic) — `migrations.SQL`, `NewStoreConfig` options, `TraceID`/`CausationID`, `ErrOptimisticConcurrency`, `ErrDuplicateEventID`, bounded `ReadStream`, `GetHead`, and `store.Cursor` pagination.
+- [`store/examples/eventmap-codegen`](https://github.com/eventsalsa/eventsalsa/tree/main/store/examples/eventmap-codegen) — `eventmap-gen` with `-upcast UserRegistered.v1->v2` (`Upcasters`, `NewDecoder`, `DecodeWith`, fail-closed legacy decoding) and `-custom UserRegistered.Email` (`FieldCodec`, `NewCodec[D]`, `DecodeAs[T, D]`).
