@@ -9,7 +9,7 @@ Re-entrant, idempotent Day-0/Day-2 workflow establishing repository structure, t
 
 ## Scope & Source of Truth
 
-- **`eventsalsa-configure` owns** repository layout, `go.mod` `tool` pins, `.go-arch-lint.yml`, add-on starter config, the unmanaged `AGENTS.md` **Project Profile**, and minimal skeleton checks.
+- **`eventsalsa-configure` owns** repository layout, `go.mod` `tool` pins, `.go-arch-lint.yml`, add-on starter config, the unmanaged `AGENTS.md` **Project Profile**, and minimal skeleton checks (runtime app env/secrets configuration lives in `eventsalsa-runtime-config`).
 - **`eventsalsa-sdd` owns** `.choreo` / `domain.md` / `infra.md` specs, implementation, and clean-room Oracle verification.
 - **`specs/**/infra.md` is the single source of truth** for runtime and architecture decisions (persistence style, brokers, pools, DLQs, partitioning, KMS). Link to it from `AGENTS.md` instead of copying runtime choices into `AGENTS.md`.
 

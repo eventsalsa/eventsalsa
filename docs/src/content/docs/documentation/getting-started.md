@@ -39,7 +39,7 @@ eventsalsa init
 That writes a layout-neutral baseline your coding agent reads natively:
 
 - `AGENTS.md` — tactical-to-interpretation rules and universal architectural invariants (between managed `<!-- eventsalsa-kit:begin -->` / `<!-- eventsalsa-kit:end -->` markers so team notes below stay intact).
-- `.agents/skills/` — **13 baseline skills** (plus offline idiomatic `references/*.md` examples), including `eventsalsa-tactical`, `eventsalsa-boundaries`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`, `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, and `eventsalsa-refactoring`.
+- `.agents/skills/` — **14 baseline skills** (plus offline idiomatic `references/*.md` examples), including `eventsalsa-tactical`, `eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`, `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, and `eventsalsa-refactoring`.
 
 If you use Claude Code, add compatibility symlinks (`CLAUDE.md` and `.claude/skills/`):
 

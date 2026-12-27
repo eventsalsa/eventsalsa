@@ -15,8 +15,9 @@ Single owner of the Go code-structure interpretation for `context` autonomy, sta
 | `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization |
 | `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, peer `*/public` contracts | Persistence, consumers, crypto, serialization, broker/gateway SDKs |
 | `delivery` | `*/public` contracts | Transport/codec frameworks, `cqrs/{command,query}` |
-| `bootstrap` | `*/domain`, `*/infra`, `*/public` | Pools, DI, lifecycle, brokers |
-| `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public` | Runtime flags & signal lifecycle |
+| `config` | *(none)* | Stdlib *(runtime env parsing only; see `eventsalsa-runtime-config`)* |
+| `bootstrap` | `*/domain`, `*/infra`, `*/public`, `config` | Pools, DI, lifecycle, brokers |
+| `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public`, `config` | Runtime flags & signal lifecycle |
 
 - **Enforcement:** Place `.go-arch-lint.yml` (`version: 3`) beside each `go.mod` with explicit per-context components (no `**/domain/**` globs), `excludeFiles: [_test\.go$]`, self-dependencies for nested packages (`domain` → `events/vN`, `infra` → sibling subpackages), and explicit entries for embedded `migrations/` packages. Omit zero-dep stdlib kernels from `deps:` (empty `mayDependOn: []` is invalid). Keep `delivery` layout-neutral (avoid exporting a root `http/` package). Anchor `//go:generate` inside owning packages rather than unattached root `gen.go` files.
 - **CQRS boundary:** Drive `delivery/` exclusively through `command.Bus` and `query.Bus`, and keep `public/` strictly to contracts (commands, queries, events, compact sentinel errors)—never stateful CRUD service interfaces that bypass invariants, concurrency control, or tracing.
