@@ -577,7 +577,7 @@ func (d *DLQ) insertArchiveEntry(
 		nullableUUID(entry.ParentID),
 		nullableText(entry.IdempotencyKey),
 		nullableText(entry.SubjectID),
-		entry.ErrorClass,
+		string(entry.ErrorClass),
 		entry.ErrorMessage,
 		entry.Attempts,
 		entry.RedriveAttempts,

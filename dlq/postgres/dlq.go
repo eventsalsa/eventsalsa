@@ -212,7 +212,7 @@ func (d *DLQ) insertEntry(
 		nullableUUID(entry.ParentID),
 		nullableText(entry.IdempotencyKey),
 		nullableText(entry.SubjectID),
-		entry.ErrorClass,
+		string(entry.ErrorClass),
 		entry.ErrorMessage,
 		entry.Attempts,
 		nullableBytes(entry.Payload),
@@ -309,6 +309,7 @@ func scanEntry(row pgx.Row) (dlq.Entry, error) {
 		subjectID        pgtype.Text
 		lastRedriveError pgtype.Text
 		status           string
+		errorClass       string
 		meta             string
 	)
 
@@ -321,7 +322,7 @@ func scanEntry(row pgx.Row) (dlq.Entry, error) {
 		&idempotencyKey,
 		&subjectID,
 		&status,
-		&e.ErrorClass,
+		&errorClass,
 		&e.ErrorMessage,
 		&e.Attempts,
 		&e.RedriveAttempts,
@@ -352,6 +353,7 @@ func scanEntry(row pgx.Row) (dlq.Entry, error) {
 		e.LastRedriveError = lastRedriveError.String
 	}
 	e.Status = dlq.Status(status)
+	e.ErrorClass = dlq.ErrorClass(errorClass)
 	e.Metadata = json.RawMessage(meta)
 	return e, nil
 }
@@ -365,6 +367,7 @@ func scanArchiveEntry(row pgx.Row) (dlq.ArchiveEntry, error) {
 		subjectID        pgtype.Text
 		lastRedriveError pgtype.Text
 		outcome          string
+		errorClass       string
 		meta             string
 	)
 
@@ -376,7 +379,7 @@ func scanArchiveEntry(row pgx.Row) (dlq.ArchiveEntry, error) {
 		&parentID,
 		&idempotencyKey,
 		&subjectID,
-		&e.ErrorClass,
+		&errorClass,
 		&e.ErrorMessage,
 		&e.Attempts,
 		&e.RedriveAttempts,
@@ -409,6 +412,7 @@ func scanArchiveEntry(row pgx.Row) (dlq.ArchiveEntry, error) {
 		e.LastRedriveError = lastRedriveError.String
 	}
 	e.Outcome = dlq.Outcome(outcome)
+	e.ErrorClass = dlq.ErrorClass(errorClass)
 	e.Metadata = json.RawMessage(meta)
 	return e, nil
 }

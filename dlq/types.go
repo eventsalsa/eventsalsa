@@ -62,6 +62,25 @@ func (o Outcome) Valid() bool {
 	}
 }
 
+// ErrorClass categorizes the failure class of a dead-letter entry.
+// Standard constants cover common adapter outcomes; callers may define
+// additional domain-specific ErrorClass values freely.
+type ErrorClass string
+
+const (
+	// ErrorClassRetriesExhausted indicates a transient failure that exhausted its retry budget.
+	ErrorClassRetriesExhausted ErrorClass = "retries_exhausted"
+
+	// ErrorClassPermanent indicates a non-retryable failure such as a domain or contract violation.
+	ErrorClassPermanent ErrorClass = "permanent"
+
+	// ErrorClassDecode indicates a payload or envelope decoding/unmarshaling failure.
+	ErrorClassDecode ErrorClass = "decode_error"
+
+	// ErrorClassPanic indicates a recovered panic during message or event handling.
+	ErrorClassPanic ErrorClass = "panic"
+)
+
 // NewEntry describes a dead-letter entry to record in the active queue.
 //
 // Queue must be non-empty and non-blank, Attempts must be non-negative,
@@ -75,7 +94,7 @@ type NewEntry struct { //nolint:govet // fieldalignment: readability over margin
 	ParentID       *uuid.UUID
 	IdempotencyKey string
 	SubjectID      string
-	ErrorClass     string
+	ErrorClass     ErrorClass
 	ErrorMessage   string
 	Attempts       int
 	Payload        []byte
@@ -110,7 +129,7 @@ type Entry struct { //nolint:govet // fieldalignment: readability over marginal 
 	IdempotencyKey    string
 	SubjectID         string
 	Status            Status
-	ErrorClass        string
+	ErrorClass        ErrorClass
 	ErrorMessage      string
 	Attempts          int
 	RedriveAttempts   int
@@ -132,7 +151,7 @@ type ArchiveEntry struct { //nolint:govet // fieldalignment: readability over ma
 	ParentID          *uuid.UUID
 	IdempotencyKey    string
 	SubjectID         string
-	ErrorClass        string
+	ErrorClass        ErrorClass
 	ErrorMessage      string
 	Attempts          int
 	RedriveAttempts   int
@@ -154,7 +173,7 @@ type ArchiveEntry struct { //nolint:govet // fieldalignment: readability over ma
 type ListFilter struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	Queue         string
 	Status        Status
-	ErrorClass    string
+	ErrorClass    ErrorClass
 	OriginalID    string
 	SubjectID     string
 	CreatedAfter  *time.Time
@@ -187,7 +206,7 @@ func (f ListFilter) Validate() error { //nolint:gocritic // hugeParam: pass by v
 type ArchiveFilter struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	Queue          string
 	Outcome        Outcome
-	ErrorClass     string
+	ErrorClass     ErrorClass
 	OriginalID     string
 	SubjectID      string
 	ArchivedAfter  *time.Time

@@ -497,7 +497,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 		OriginalID:     "orig-1",
 		IdempotencyKey: "k-1",
 		SubjectID:      "subj-1",
-		ErrorClass:     "Timeout",
+		ErrorClass:     dlq.ErrorClassRetriesExhausted,
 		ErrorMessage:   "timed out",
 		Attempts:       2,
 		Payload:        binPayload,
@@ -525,6 +525,9 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	if !bytes.Equal(gotE1.Payload, binPayload) {
 		t.Errorf("e1 payload mismatch: got %x want %x", gotE1.Payload, binPayload)
 	}
+	if gotE1.ErrorClass != dlq.ErrorClassRetriesExhausted {
+		t.Errorf("e1 ErrorClass = %q, want %q", gotE1.ErrorClass, dlq.ErrorClassRetriesExhausted)
+	}
 	assertJSONEqual(t, gotE1.Metadata, richMeta)
 
 	// RecordBatch (3 entries, including nil payload and empty {} metadata).
@@ -548,6 +551,13 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	if len(listed) != 3 {
 		t.Fatalf("List len = %d, want 3", len(listed))
 	}
+	byClass, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Queue: "orders", ErrorClass: dlq.ErrorClassRetriesExhausted})
+	if err != nil {
+		t.Fatalf("List by ErrorClass: %v", err)
+	}
+	if len(byClass) != 1 || byClass[0].ID != e1.ID {
+		t.Fatalf("List by ErrorClass = %+v, want [%s]", byClass, e1.ID)
+	}
 	stats, err := env.dlq.Stats(ctx, env.pool)
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
@@ -564,7 +574,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	if err != nil {
 		t.Fatalf("Redrive e1: %v", err)
 	}
-	if redriven.Outcome != dlq.OutcomeRedriven || redriven.RedriveAttempts != 1 {
+	if redriven.Outcome != dlq.OutcomeRedriven || redriven.RedriveAttempts != 1 || redriven.ErrorClass != dlq.ErrorClassRetriesExhausted {
 		t.Fatalf("redriven = %+v", redriven)
 	}
 

@@ -42,6 +42,10 @@ func run() error {
 	return runWorkflow(ctx, pool, q)
 }
 
+// errClassSchemaMismatch shows how callers can define domain-specific
+// dlq.ErrorClass values alongside the standard constants.
+const errClassSchemaMismatch dlq.ErrorClass = "schema_mismatch"
+
 func runWorkflow(ctx context.Context, pool *pgxpool.Pool, q *postgres.DLQ) error {
 	// Record an entry with an idempotency key and subject ID.
 	recorded, err := q.Record(ctx, pool, dlq.NewEntry{
@@ -50,7 +54,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, q *postgres.DLQ) error
 		OriginalID:     "evt-1001",
 		IdempotencyKey: "order-projector:evt-1001",
 		SubjectID:      "customer-42",
-		ErrorClass:     "TransientTimeout",
+		ErrorClass:     dlq.ErrorClassRetriesExhausted,
 		ErrorMessage:   "downstream API timed out",
 		Attempts:       3,
 		Payload:        []byte(`{"order_id":"ord-1001"}`),
@@ -67,7 +71,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, q *postgres.DLQ) error
 		Source:       "order-projector",
 		OriginalID:   "evt-1002",
 		SubjectID:    "customer-42",
-		ErrorClass:   "SchemaMismatch",
+		ErrorClass:   errClassSchemaMismatch,
 		ErrorMessage: "unrecognized field",
 		Attempts:     1,
 		Payload:      []byte(`{"order_id":"ord-1002"}`),
