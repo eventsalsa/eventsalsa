@@ -26,6 +26,8 @@ const (
 type Addon string
 
 const (
+	// AddonDLQ adds PostgreSQL dead-letter queue guardrails and consumer/Watermill/CLI integration references.
+	AddonDLQ Addon = "dlq"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
@@ -114,6 +116,7 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
+		AddonDLQ,
 		AddonFx,
 		AddonGitHubCI,
 		AddonMonorepo,

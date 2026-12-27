@@ -41,7 +41,8 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "eventsalsa-oracle") ||
 		!strings.Contains(listOut.String(), "eventsalsa-refactoring") ||
 		!strings.Contains(listOut.String(), "recommended") ||
-		!strings.Contains(listOut.String(), "Add-ons (10, opt-in via -addons):") ||
+		!strings.Contains(listOut.String(), "Add-ons (11, opt-in via -addons):") ||
+		!strings.Contains(listOut.String(), "  - dlq ") ||
 		!strings.Contains(listOut.String(), "github-ci") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||

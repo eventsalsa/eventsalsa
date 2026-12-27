@@ -457,6 +457,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		t.Fatalf("Addons: %v", err)
 	}
 	wantAddons := []kit.Addon{
+		kit.AddonDLQ,
 		kit.AddonFx,
 		kit.AddonGitHubCI,
 		kit.AddonMonorepo,

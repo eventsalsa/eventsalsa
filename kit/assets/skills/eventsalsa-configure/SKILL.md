@@ -30,13 +30,13 @@ Never guess missing environment decisions or overwrite existing team choices. Pa
 - Edge transport, structured logging, OpenTelemetry opt-in, and MCP server exposure.
 - Codegen/migration `tool` pins relevant to active add-ons.
 - Automation (`Makefile`, CI workflow when `github-ci` is enabled).
-- **Project-specific verification gates** (live E2E suites, containerized broker stacks, integration build tags) that Oracle verification must run alongside baseline gates. When `testing-e2e` is enabled, ask whether the user wants **Venom**, **Bruno OpenCollection** (`opencollection.yml` + `bru run`), or both.
+- **Project-specific verification gates** (live E2E suites, containerized broker stacks, integration build tags) that Oracle verification must run alongside baseline gates. When `testing-e2e` is enabled, ask whether the user wants **Venom**, **Bruno OpenCollection** (`opencollection.yml` + `bru run`), or both. When `dlq` is enabled, ask whether the user wants an optional dedicated `cmd/dlq` operator management CLI (`stats`, `list`, `redrive`, `resolve`, `discard`, `scrub`, `purge`).
 
 ## 3. Scaffold Minimal Skeleton or Day-2 Delta
 
 - **Day-0 skeleton:** Create minimal package directories matching the chosen layout (keep `specs/` omitted or empty—never place placeholders like `specs/README.md` inside `specs/`, which fails `eventsalsa check-specs` in both strict and loose modes), `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`), minimal `cmd/` stub(s), and requested local dev / task runner / CI files. Defer business logic, events, and concrete SQL migrations to `eventsalsa-sdd`.
 - **Stable tool pins:** Pin selected CLIs via `go.mod` `tool` directives strictly to stable releases (no `-rc`, `-alpha`, or `-beta` versions, including transitive dependencies); step back to the latest compatible stable release when `@latest` resolves to a pre-release.
-- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `schema-isolation`, `storming`, `testing-e2e`, `ux`) and leave existing config intact. When `testing-e2e` is enabled, scaffold `infra/e2e/` + `testing/e2e/` and register the E2E command in the **Project Profile** verification gates.
+- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`dlq`, `proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `schema-isolation`, `storming`, `testing-e2e`, `ux`) and leave existing config intact. When `testing-e2e` is enabled, scaffold `infra/e2e/` + `testing/e2e/` and register the E2E command in the **Project Profile** verification gates. When `dlq` is enabled and confirmed, scaffold the `cmd/dlq` operator management CLI entrypoint.
 
 ## 4. Maintain Unmanaged `AGENTS.md` Project Profile
 
