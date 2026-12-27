@@ -171,6 +171,14 @@ export const KNOWN_MODULES: readonly ModuleMetadata[] = [
 		docsPath: 'documentation/components/kit/',
 		order: 13,
 	},
+	{
+		key: 'dlq',
+		displayName: 'eventsalsa.dev/dlq',
+		importPath: 'eventsalsa.dev/dlq',
+		anchorId: 'eventsalsadevdlq',
+		docsPath: 'documentation/components/dlq/',
+		order: 14,
+	},
 ];
 
 const KNOWN_BY_KEY = new Map<string, ModuleMetadata>(KNOWN_MODULES.map((m) => [m.key, m]));

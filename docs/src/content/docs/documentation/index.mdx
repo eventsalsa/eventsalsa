@@ -86,6 +86,18 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 		</Card>
 	</CardGrid>
 
+	<h2 class="docs-section-heading">Resilience</h2>
+	<CardGrid>
+		<Card title="DLQ">
+			<p>
+				<code>eventsalsa.dev/dlq</code> &mdash; Durable PostgreSQL dead-letter queue with
+				two-phase redrive leases, atomic <code>RedriveTx</code>, partitioned archives, and
+				GDPR payload scrubbing.
+			</p>
+			<a class="card-read-more" href="./components/dlq/">Read more →</a>
+		</Card>
+	</CardGrid>
+
 	<h2 class="docs-section-heading">Security</h2>
 	<CardGrid>
 		<Card title="Encryption">

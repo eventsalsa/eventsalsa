@@ -80,6 +80,10 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Resilience',
+					items: [{ label: 'DLQ', slug: 'documentation/components/dlq' }],
+				},
+				{
 					label: 'Security',
 					items: [{ label: 'Encryption', slug: 'documentation/components/encryption' }],
 				},
