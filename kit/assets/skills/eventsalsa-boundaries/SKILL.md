@@ -15,7 +15,7 @@ Single owner of the Go code-structure interpretation for `context` autonomy, sta
 | `<ctx>/public` | Own `<ctx>/public` | Stdlib + serialization |
 | `<ctx>/infra` | Own `<ctx>/domain`, own `<ctx>/public`, peer `*/public` contracts | Persistence, consumers, crypto, serialization, broker/gateway SDKs |
 | `delivery` | `*/public` contracts | Transport/codec frameworks, `cqrs/{command,query}` |
-| `config` | *(none)* | Stdlib *(runtime env parsing only; see `eventsalsa-runtime-config`)* |
+| `config` | *(none)* | Stdlib or narrow env parser *(runtime env parsing only; see `eventsalsa-runtime-config`)* |
 | `bootstrap` | `*/domain`, `*/infra`, `*/public`, `config` | Pools, DI, lifecycle, brokers |
 | `entrypoints` (`cmd/**`) | `bootstrap`, `delivery`, `*/public`, `config` | Runtime flags & signal lifecycle |
 

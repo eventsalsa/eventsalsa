@@ -77,6 +77,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .agents/skills/eventsalsa-query-builder/references/squirrel.md
 [dry-run] created   .agents/skills/eventsalsa-refactoring/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-runtime-config/SKILL.md
+[dry-run] created   .agents/skills/eventsalsa-runtime-config/references/caarlos0-env.md
 [dry-run] created   .agents/skills/eventsalsa-runtime-config/references/env-config.md
 [dry-run] created   .agents/skills/eventsalsa-sdd/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-state-based/SKILL.md
@@ -142,7 +143,7 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `rules/eventsalsa.md` (`AGENTS.md`) | Root | Tactical Definition vs. Implementation Interpretation, universal invariants (context autonomy, single-aggregate commands, explicit tx, fail-loud strictness / no deceptive fallbacks, edge trust boundaries, immutable versioned schemas, migration-owned DB schemas, test-only tracing), and baseline verification gates |
 | `eventsalsa-tactical` | Tactical | All 10 `.choreo` tactical elements & hard choreography laws, `specs/` bundle layout (`domain.md`, optional `infra.md`, `scenarios/`, `journeys/`), `choreo` / `check-specs` / `check-events` gates (+ `references/choreo-grammar.md`) |
 | `eventsalsa-boundaries` | Interpretation | Dependency direction, `.go-arch-lint.yml` (`version: 3`), canonical `<ctx>/infra/` subpackages, one-concept-per-file cohesion, runnable `cmd/` entrypoints, and CQRS boundary (+ `references/go-arch-lint.md`) |
-| `eventsalsa-runtime-config` | Interpretation | Typed env-backed runtime config consumed solely by `cmd/` and `bootstrap/`, explicit defaults for operational tuning vs. zero-fallback required secrets/endpoints, fail-fast aggregated validation, and redacted `Secret` logging (+ `references/env-config.md`) |
+| `eventsalsa-runtime-config` | Interpretation | Typed env-backed runtime config consumed solely by `cmd/` and `bootstrap/`, explicit defaults for operational tuning vs. zero-fallback required secrets/endpoints, fail-fast aggregated validation, and redacted `Secret` logging (+ `references/env-config.md`, `references/caarlos0-env.md`) |
 | `eventsalsa-cqrs` | Interpretation | Pure `Decider[S, E]` + `spectest` (1:1 with `domain.md`), `command.Bus` vs. `query.Bus`, pipeline ordering & refusal classification, edge opacity, causation, ACLs, and versioned `public/` contracts (+ `references/cqrs.md`) |
 | `eventsalsa-event-sourcing` | Interpretation | Event-Sourced persistence (`store`, `snapshot`, `cqrs/persistence/postgres`, `consumer`), immutable `events/vN/` + typed decoding, snapshots, explicit `DBTX`/tx, inline vs. async projections, `Reactor`/`TxReactor`, per-BC tables, PgBouncer/pools (+ `references/event-sourcing.md`) |
 | `eventsalsa-state-based` | Interpretation | State-Based PostgreSQL CQRS (`cqrs/persistence`, `pgx/v5`), zero event-store coupling, OCC, single-tx composition, explicit read-only queries, direct field encryption + canary checks, PgBouncer/pools (+ `references/state-based.md`) |

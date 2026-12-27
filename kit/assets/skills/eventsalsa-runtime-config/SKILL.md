@@ -24,4 +24,6 @@ Owns typed runtime configuration loaded from environment variables into `config/
 - **Aggregate every error:** Reject empty, whitespace-only, or malformed overrides (never silently fall back on invalid input) and accumulate all failures together (`errors.Join`) so operators see every broken key in one startup error.
 - **Redacted secret type:** Wrap credentials, DSNs, and keys in a dedicated type implementing `fmt.Stringer`, `fmt.GoStringer`, and `slog.LogValuer` (returning `[REDACTED]`) so secret material never leaks into logs, formatted errors, or panics.
 - **Environment hygiene:** Keep `.env.example` and local Compose files aligned with declared environment variables; never commit real secrets.
-- **Reference example:** Read [`references/env-config.md`](references/env-config.md) for a pure-stdlib `Secret` type, representative `Config` loader with `errors.Join` aggregation, and a `.go-arch-lint.yml` (`version: 3`) snippet.
+- **Reference examples:**
+  - Pure Go stdlib (zero dependencies): [`references/env-config.md`](references/env-config.md)
+  - Declarative struct tags (`github.com/caarlos0/env/v11`): [`references/caarlos0-env.md`](references/caarlos0-env.md)

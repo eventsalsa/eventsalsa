@@ -274,6 +274,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-query-builder", "references", "squirrel.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-refactoring", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-runtime-config", "SKILL.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-runtime-config", "references", "caarlos0-env.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-runtime-config", "references", "env-config.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-sdd", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-state-based", "SKILL.md"),
