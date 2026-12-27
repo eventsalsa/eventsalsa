@@ -141,3 +141,27 @@ func TestGuards_ZeroValueDLQ(t *testing.T) {
 		t.Errorf("zero DLQ.Redrive error = %v, want %v", err, dlq.ErrInvalidOption)
 	}
 }
+
+func TestNew_RejectsEquivalentTableNames(t *testing.T) {
+	cases := []struct {
+		name    string
+		entries string
+		archive string
+	}{
+		{"public qualified vs unqualified", "public.dlq_entries", "dlq_entries"},
+		{"unqualified vs public qualified", "dlq_entries", "public.dlq_entries"},
+		{"case-folded unqualified", "DLQ_ENTRIES", "dlq_entries"},
+		{"case-folded schema and table", "Billing.DLQ_Entries", "billing.dlq_entries"},
+		{"PUBLIC uppercase vs unqualified", "PUBLIC.DLQ_ENTRIES", "dlq_entries"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := postgres.New(
+				postgres.WithEntriesTable(tc.entries),
+				postgres.WithArchiveTable(tc.archive),
+			); !errors.Is(err, dlq.ErrInvalidTableName) {
+				t.Errorf("New(entries=%q, archive=%q) error = %v, want %v", tc.entries, tc.archive, err, dlq.ErrInvalidTableName)
+			}
+		})
+	}
+}
