@@ -5,7 +5,7 @@ description: Standalone PostgreSQL-backed dead-letter queue with two-phase redri
 
 `eventsalsa.dev/dlq` provides a standalone, PostgreSQL-backed dead-letter queue for Go applications.
 
-It is intentionally **decoupled** from `store`, `consumer`, `cqrs`, `snapshot`, `encryption`, `choreo`, and Watermill: the root `eventsalsa.dev/dlq` package uses only the Go standard library, and `eventsalsa.dev/dlq/postgres` talks solely to PostgreSQL via `pgx/v5`. You adopt it alongside `eventsalsa.dev/consumer`, Watermill, or any custom worker through small adapter hooks.
+The root `eventsalsa.dev/dlq` package uses only the Go standard library, and `eventsalsa.dev/dlq/postgres` talks solely to PostgreSQL via `pgx/v5`. You adopt it alongside `eventsalsa.dev/consumer`, Watermill, or any custom worker through small adapter hooks.
 
 ## Package layout
 

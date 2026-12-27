@@ -65,6 +65,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Core', slug: 'documentation/components/cqrs' },
 						{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
+						{ label: 'DLQ', slug: 'documentation/components/dlq' },
 					],
 				},
 				{
@@ -78,10 +79,6 @@ export default defineConfig({
 						{ label: 'Snapshot', slug: 'documentation/components/snapshot' },
 						{ label: 'Consumer', slug: 'documentation/components/consumer' },
 					],
-				},
-				{
-					label: 'Resilience',
-					items: [{ label: 'DLQ', slug: 'documentation/components/dlq' }],
 				},
 				{
 					label: 'Security',

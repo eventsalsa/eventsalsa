@@ -52,6 +52,14 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 			</p>
 			<a class="card-read-more" href="./components/cqrs/persistence/">Read more →</a>
 		</Card>
+		<Card title="DLQ">
+			<p>
+				<code>eventsalsa.dev/dlq</code> &mdash; Durable PostgreSQL dead-letter queue with
+				two-phase redrive leases, atomic <code>RedriveTx</code>, partitioned archives, and
+				GDPR payload scrubbing.
+			</p>
+			<a class="card-read-more" href="./components/dlq/">Read more →</a>
+		</Card>
 	</CardGrid>
 
 	<h2 class="docs-section-heading">Event Sourcing</h2>
@@ -83,18 +91,6 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 				asynchronously, scale across daemon instances, and manage checkpoints in PostgreSQL.
 			</p>
 			<a class="card-read-more" href="./components/consumer/">Read more →</a>
-		</Card>
-	</CardGrid>
-
-	<h2 class="docs-section-heading">Resilience</h2>
-	<CardGrid>
-		<Card title="DLQ">
-			<p>
-				<code>eventsalsa.dev/dlq</code> &mdash; Durable PostgreSQL dead-letter queue with
-				two-phase redrive leases, atomic <code>RedriveTx</code>, partitioned archives, and
-				GDPR payload scrubbing.
-			</p>
-			<a class="card-read-more" href="./components/dlq/">Read more →</a>
 		</Card>
 	</CardGrid>
 
