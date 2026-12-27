@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.27](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.26...choreo/v0.0.27) (2026-12-27)
+
+
+### Bug Fixes
+
+* **choreo:** match BoundaryIntegrationEvent by contract in structural diff ([21d904f](https://github.com/eventsalsa/eventsalsa/commit/21d904ff15c02ae23e1b2bd89bdc30e6db62b79f)), refs [#774](https://github.com/eventsalsa/eventsalsa/issues/774)
+* **choreo:** prune identical all-rejected retry subtrees in WithPruneSupersededRetries ([8a4240e](https://github.com/eventsalsa/eventsalsa/commit/8a4240edd8eed822ec2c5bc58eec389cbfb6922d)), refs [#775](https://github.com/eventsalsa/eventsalsa/issues/775)
+
 ## [0.0.26](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.25...choreo/v0.0.26) (2026-12-25)
 
 

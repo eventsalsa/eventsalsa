@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/dlq/v0.0.2...dlq/v0.0.3) (2026-12-27)
+
+
+### Features
+
+* **dlq:** add extensible ErrorClass type with standard constants ([e63a29b](https://github.com/eventsalsa/eventsalsa/commit/e63a29b813d4038bdfa1b3207bd8803d40e608a0))
+
 ## [0.0.2](https://github.com/eventsalsa/eventsalsa/compare/dlq/v0.0.1...dlq/v0.0.2) (2026-12-27)
 
 

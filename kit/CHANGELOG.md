@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.31](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.30...kit/v0.0.31) (2026-12-27)
+
+
+### Features
+
+* **dlq:** add extensible ErrorClass type with standard constants ([e63a29b](https://github.com/eventsalsa/eventsalsa/commit/e63a29b813d4038bdfa1b3207bd8803d40e608a0))
+
+
+### Bug Fixes
+
+* **kit:** align local and CI verification build tags and choreo verify usage ([49e1074](https://github.com/eventsalsa/eventsalsa/commit/49e1074d2d2e1eca9abc7b3b040602d313fc09be)), refs [#776](https://github.com/eventsalsa/eventsalsa/issues/776)
+
 ## [0.0.30](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.29...kit/v0.0.30) (2026-12-27)
 
 
