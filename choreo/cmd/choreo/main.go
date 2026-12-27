@@ -171,6 +171,7 @@ func runCompile(args []string, stdout io.Writer) error {
 	rawDir := fs.String("raw-dir", "", "Directory containing *.jsonl raw trace files")
 	output := fs.String("output", "choreography-trace.json", "Canonical snapshot output path")
 	liveTS := fs.Bool("live-timestamps", false, "Preserve recorded wall-clock timestamps")
+	pruneRetries := fs.Bool("prune-retries", false, "Collapse superseded and duplicate all-rejected retry subtrees")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo compile -raw-dir <dir> [flags]", stdout); err != nil {
 		return err
 	} else if help {
@@ -190,6 +191,9 @@ func runCompile(args []string, stdout io.Writer) error {
 	var compileOpts []choreo.CompileOption
 	if *liveTS {
 		compileOpts = append(compileOpts, choreo.WithLiveTimestamps())
+	}
+	if *pruneRetries {
+		compileOpts = append(compileOpts, choreo.WithPruneSupersededRetries())
 	}
 	snap, err := choreo.Canonicalize(rawNodes, compileOpts...)
 	if err != nil {

@@ -1281,3 +1281,62 @@ scenario "place-order" {
 		t.Fatalf("unexpected verify output:\n%s", out.String())
 	}
 }
+
+func TestCLI_CompilePruneRetriesFlag(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	rawDir := filepath.Join(tmp, "raw")
+	if err := os.MkdirAll(rawDir, 0o750); err != nil {
+		t.Fatalf("mkdir raw: %v", err)
+	}
+	raw := []choreo.RawNode{
+		{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded},
+	}
+	for i := 1; i <= 3; i++ {
+		suffix := string(rune('0' + i))
+		ts := "2026-12-27T10:00:0" + suffix + "Z"
+		raw = append(raw,
+			choreo.RawNode{ID: "pol-" + suffix, ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notify", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+			choreo.RawNode{ID: "acl-" + suffix, ParentID: "pol-" + suffix, TraceID: "t1", FlowKey: "notify", BC: "notify", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Notify ACL", External: "NotificationService", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+			choreo.RawNode{ID: "ext-" + suffix, ParentID: "acl-" + suffix, TraceID: "t1", FlowKey: "notify", BC: "", Kind: choreo.KindExternal, Name: "NotificationService", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+		)
+	}
+	var buf bytes.Buffer
+	for i := range raw {
+		line, err := json.Marshal(raw[i])
+		if err != nil {
+			t.Fatalf("marshal raw[%d]: %v", i, err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(rawDir, "spans.jsonl"), buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write jsonl: %v", err)
+	}
+
+	defaultOut := filepath.Join(tmp, "default.json")
+	prunedOut := filepath.Join(tmp, "pruned.json")
+	var stdout bytes.Buffer
+	if err := run([]string{"compile", "-raw-dir", rawDir, "-output", defaultOut}, &stdout); err != nil {
+		t.Fatalf("compile default: %v", err)
+	}
+	if err := run([]string{"compile", "-raw-dir", rawDir, "-prune-retries", "-output", prunedOut}, &stdout); err != nil {
+		t.Fatalf("compile -prune-retries: %v", err)
+	}
+
+	defaultSnap, err := choreo.ReadSnapshotFile(defaultOut)
+	if err != nil {
+		t.Fatalf("ReadSnapshotFile default: %v", err)
+	}
+	prunedSnap, err := choreo.ReadSnapshotFile(prunedOut)
+	if err != nil {
+		t.Fatalf("ReadSnapshotFile pruned: %v", err)
+	}
+	if len(defaultSnap.Nodes) != 10 {
+		t.Fatalf("default nodes = %d, want 10 (event + 3x 3-node subtrees)", len(defaultSnap.Nodes))
+	}
+	if len(prunedSnap.Nodes) != 4 {
+		t.Fatalf("pruned nodes = %d, want 4 (event + 1 canonical 3-node subtree)", len(prunedSnap.Nodes))
+	}
+}
