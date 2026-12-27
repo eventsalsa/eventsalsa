@@ -11,7 +11,7 @@ The root `eventsalsa.dev/dlq` package uses only the Go standard library, and `ev
 
 | Package | Responsibility |
 | --- | --- |
-| `eventsalsa.dev/dlq` | Pure-stdlib domain types (`NewEntry`, `Entry`, `ArchiveEntry`, `Status`, `Outcome`), filters, `Stats`, `ScrubResult`, `Redriver` / `RedriverFunc`, lifecycle options, 14 sentinel errors, and passive zero-payload-leak `Observer` contracts |
+| `eventsalsa.dev/dlq` | Pure-stdlib domain types (`NewEntry`, `Entry`, `ArchiveEntry`, `Status`, `Outcome`, extensible `ErrorClass`), filters, `Stats`, `ScrubResult`, `Redriver` / `RedriverFunc`, lifecycle options, 14 sentinel errors, and passive zero-payload-leak `Observer` contracts |
 | `eventsalsa.dev/dlq/postgres` | `pgx/v5` `*postgres.DLQ` implementation (`postgres.New(opts...)`), PgBouncer `QueryExecModeExec` safety, two-phase `Redrive`, single-transaction `RedriveTx`, atomic `Resolve`/`Discard`, `ScrubBySubject`, and bounded `PurgeArchive` |
 | `eventsalsa.dev/dlq/migrations` | SQL DDL generator (`SQL`, `GeneratePostgres`, `DefaultConfig`) for the hot `dlq_entries` table and optional range-partitioned `dlq_archive` table (`none`, `native`, `partman`) |
 | `eventsalsa.dev/dlq/cmd/migrate-gen` | CLI wrapper generating PostgreSQL migration files from flags |
@@ -118,7 +118,7 @@ func run(ctx context.Context, pool *pgxpool.Pool) error {
 		OriginalID:     "evt-1001",
 		IdempotencyKey: "order-projector:evt-1001",
 		SubjectID:      "customer-42",
-		ErrorClass:     "TransientTimeout",
+		ErrorClass:     dlq.ErrorClassRetriesExhausted,
 		ErrorMessage:   "downstream API timed out",
 		Attempts:       3,
 		Payload:        []byte(`{"order_id":"ord-1001"}`),
@@ -216,6 +216,8 @@ func run(ctx context.Context, pool *pgxpool.Pool) error {
 
 Per-operation options in `eventsalsa.dev/dlq`: `WithActor`, `WithNote`, `WithScrubPayload`, and `WithLeaseDuration` (for `Redrive`/`RedriveTx`), plus `ResolveOptions` and `DiscardOptions` (`Actor`, `Note`, `ScrubPayload`).
 
+`dlq.ErrorClass` ships four standard lowercase `snake_case` constants (`ErrorClassRetriesExhausted`, `ErrorClassPermanent`, `ErrorClassDecode`, and `ErrorClassPanic`). It remains unvalidated at both the Go and SQL layers so you can define domain-specific `dlq.ErrorClass` values freely.
+
 All 14 distinct sentinel errors live in `eventsalsa.dev/dlq`: `ErrNotFound`, `ErrAlreadyClaimed`, `ErrInvalidEntry`, `ErrInvalidFilter`, `ErrInvalidOutcome`, `ErrInvalidOption`, `ErrNilObserver`, `ErrEmptyObservers`, `ErrNilRedriver`, `ErrNilDB`, `ErrNilTx`, `ErrNilContext`, `ErrInvalidTableName`, and `ErrEmptyBatch`.
 
 ## Integration recipes
@@ -229,10 +231,10 @@ Adapt `consumer.PoisonHandler` to `q.RecordBatch`. Returning any error stops the
 ```go
 func newConsumerPoisonHandler(pool *pgxpool.Pool, q *dlqpostgres.DLQ, maxRetries int) consumer.PoisonHandler {
 	return func(ctx context.Context, handlerName string, events []store.PersistedEvent, cause error) error {
-		errorClass := "RetriesExhausted"
+		errorClass := dlq.ErrorClassRetriesExhausted
 		attempts := 1 + maxRetries
 		if failure.IsPermanent(cause) {
-			errorClass = "PermanentFailure"
+			errorClass = dlq.ErrorClassPermanent
 			attempts = 1
 		}
 
@@ -313,10 +315,10 @@ func newWatermillDLQMiddleware(
 				return nil, marshalErr
 			}
 
-			errorClass := "RetriesExhausted"
+			errorClass := dlq.ErrorClassRetriesExhausted
 			attempts := 1 + maxRetries
 			if isPermanent != nil && isPermanent(err) {
-				errorClass = "PermanentFailure"
+				errorClass = dlq.ErrorClassPermanent
 				attempts = 1
 			}
 			_, recErr := q.Record(orig.Context(), pool, dlq.NewEntry{

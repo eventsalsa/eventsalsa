@@ -89,10 +89,10 @@ func buildWatermillDLQEntry(orig *message.Message, queueName, fallbackTopic stri
 		return dlq.NewEntry{}, fmt.Errorf("marshal watermill metadata: %w", err)
 	}
 
-	errorClass := "RetriesExhausted"
+	errorClass := dlq.ErrorClassRetriesExhausted
 	attempts := 1 + maxRetries
 	if isPermanent(cause) {
-		errorClass = "PermanentFailure"
+		errorClass = dlq.ErrorClassPermanent
 		attempts = 1
 	}
 
@@ -437,16 +437,18 @@ func classifyEntries(entries []dlq.Entry) (flaky, bad dlq.Entry, err error) {
 	var hasFlaky, hasBad bool
 	for i := range entries {
 		switch entries[i].ErrorClass {
-		case "RetriesExhausted":
+		case dlq.ErrorClassRetriesExhausted:
 			flaky = entries[i]
 			hasFlaky = true
-		case "PermanentFailure":
+		case dlq.ErrorClassPermanent:
 			bad = entries[i]
 			hasBad = true
+		default:
+			// Ignore other standard or custom ErrorClass values in this example.
 		}
 	}
 	if !hasFlaky || !hasBad {
-		return dlq.Entry{}, dlq.Entry{}, fmt.Errorf("expected both RetriesExhausted and PermanentFailure entries, got %d entries", len(entries))
+		return dlq.Entry{}, dlq.Entry{}, fmt.Errorf("expected both %s and %s entries, got %d entries", dlq.ErrorClassRetriesExhausted, dlq.ErrorClassPermanent, len(entries))
 	}
 	return flaky, bad, nil
 }

@@ -83,12 +83,12 @@ func TestConsumerHook_EndToEnd(t *testing.T) {
 		switch a.Outcome {
 		case dlq.OutcomeRedriven:
 			sawRedriven = true
-			if a.ErrorClass != "RetriesExhausted" || a.Attempts != 2 || a.RedriveAttempts != 1 || a.Actor != "ops-cli" {
+			if a.ErrorClass != dlq.ErrorClassRetriesExhausted || a.Attempts != 2 || a.RedriveAttempts != 1 || a.Actor != "ops-cli" {
 				t.Errorf("unexpected redriven archive entry: %+v", a)
 			}
 		case dlq.OutcomeDiscarded:
 			sawDiscarded = true
-			if a.ErrorClass != "PermanentFailure" || a.Attempts != 1 || a.Actor != "oncall" {
+			if a.ErrorClass != dlq.ErrorClassPermanent || a.Attempts != 1 || a.Actor != "oncall" {
 				t.Errorf("unexpected discarded archive entry: %+v", a)
 			}
 		}

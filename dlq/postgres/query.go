@@ -217,7 +217,7 @@ func buildListWhere(filter *dlq.ListFilter) (where string, args []any) {
 		addClause("status = $%d", string(filter.Status))
 	}
 	if filter.ErrorClass != "" {
-		addClause("error_class = $%d", filter.ErrorClass)
+		addClause("error_class = $%d", string(filter.ErrorClass))
 	}
 	if filter.OriginalID != "" {
 		addClause("original_id = $%d", filter.OriginalID)
@@ -254,7 +254,7 @@ func buildArchiveWhere(filter *dlq.ArchiveFilter) (where string, args []any) {
 		addClause("outcome = $%d", string(filter.Outcome))
 	}
 	if filter.ErrorClass != "" {
-		addClause("error_class = $%d", filter.ErrorClass)
+		addClause("error_class = $%d", string(filter.ErrorClass))
 	}
 	if filter.OriginalID != "" {
 		addClause("original_id = $%d", filter.OriginalID)

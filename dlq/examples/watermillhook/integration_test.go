@@ -89,12 +89,12 @@ func TestWatermillHook_EndToEnd(t *testing.T) {
 		switch a.Outcome {
 		case dlq.OutcomeRedriven:
 			sawRedriven = true
-			if a.ErrorClass != "RetriesExhausted" || a.Attempts != 3 || a.RedriveAttempts != 1 || a.SubjectID != "customer-flaky" || a.Actor != "ops-cli" {
+			if a.ErrorClass != dlq.ErrorClassRetriesExhausted || a.Attempts != 3 || a.RedriveAttempts != 1 || a.SubjectID != "customer-flaky" || a.Actor != "ops-cli" {
 				t.Errorf("unexpected redriven archive entry: %+v", a)
 			}
 		case dlq.OutcomeDiscarded:
 			sawDiscarded = true
-			if a.ErrorClass != "PermanentFailure" || a.Attempts != 1 || a.SubjectID != "customer-bad" || a.Actor != "oncall" {
+			if a.ErrorClass != dlq.ErrorClassPermanent || a.Attempts != 1 || a.SubjectID != "customer-bad" || a.Actor != "oncall" {
 				t.Errorf("unexpected discarded archive entry: %+v", a)
 			}
 		}

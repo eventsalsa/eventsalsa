@@ -52,8 +52,8 @@ func TestBuildWatermillDLQEntry_Classification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildWatermillDLQEntry permanent: %v", err)
 	}
-	if permEntry.ErrorClass != "PermanentFailure" || permEntry.Attempts != 1 {
-		t.Errorf("permanent entry = (%q, %d), want (PermanentFailure, 1)", permEntry.ErrorClass, permEntry.Attempts)
+	if permEntry.ErrorClass != dlq.ErrorClassPermanent || permEntry.Attempts != 1 {
+		t.Errorf("permanent entry = (%q, %d), want (%q, 1)", permEntry.ErrorClass, permEntry.Attempts, dlq.ErrorClassPermanent)
 	}
 	if permEntry.IdempotencyKey != dlqQueueName+":msg-1" || permEntry.SubjectID != "cust-1" || permEntry.Source != ordersTopic {
 		t.Errorf("unexpected permanent entry fields: %+v", permEntry)
@@ -63,8 +63,8 @@ func TestBuildWatermillDLQEntry_Classification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildWatermillDLQEntry retryable: %v", err)
 	}
-	if retryEntry.ErrorClass != "RetriesExhausted" || retryEntry.Attempts != 3 {
-		t.Errorf("retry entry = (%q, %d), want (RetriesExhausted, 3)", retryEntry.ErrorClass, retryEntry.Attempts)
+	if retryEntry.ErrorClass != dlq.ErrorClassRetriesExhausted || retryEntry.Attempts != 3 {
+		t.Errorf("retry entry = (%q, %d), want (%q, 3)", retryEntry.ErrorClass, retryEntry.Attempts, dlq.ErrorClassRetriesExhausted)
 	}
 
 	var meta watermillEnvelopeMeta

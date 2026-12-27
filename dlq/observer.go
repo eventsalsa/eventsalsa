@@ -17,7 +17,7 @@ type EntryStats struct { //nolint:govet // fieldalignment: readability over marg
 	OriginalID  string
 	ParentID    *uuid.UUID
 	SubjectID   string
-	ErrorClass  string
+	ErrorClass  ErrorClass
 	Attempts    int
 	HasPayload  bool
 	PayloadSize int
@@ -33,7 +33,7 @@ type ArchiveStats struct { //nolint:govet // fieldalignment: readability over ma
 	OriginalID        string
 	ParentID          *uuid.UUID
 	SubjectID         string
-	ErrorClass        string
+	ErrorClass        ErrorClass
 	Attempts          int
 	RedriveAttempts   int
 	Outcome           Outcome
@@ -50,7 +50,7 @@ type RedriveFailureStats struct { //nolint:govet // fieldalignment: readability 
 	Queue           string
 	Source          string
 	OriginalID      string
-	ErrorClass      string
+	ErrorClass      ErrorClass
 	RedriveAttempts int
 	Actor           string
 	Error           error

@@ -34,7 +34,7 @@ func TestRecord_HappyPath_AllFieldTypes(t *testing.T) {
 		ParentID:       &parentID,
 		IdempotencyKey: "idem-1",
 		SubjectID:      "cust-42",
-		ErrorClass:     "TransientError",
+		ErrorClass:     dlq.ErrorClassRetriesExhausted,
 		ErrorMessage:   "502 bad gateway",
 		Attempts:       4,
 		Payload:        binPayload,
@@ -55,7 +55,7 @@ func TestRecord_HappyPath_AllFieldTypes(t *testing.T) {
 	if got.ParentID == nil || *got.ParentID != parentID {
 		t.Errorf("ParentID = %v, want %v", got.ParentID, parentID)
 	}
-	if got.IdempotencyKey != "idem-1" || got.SubjectID != "cust-42" || got.ErrorClass != "TransientError" || got.ErrorMessage != "502 bad gateway" {
+	if got.IdempotencyKey != "idem-1" || got.SubjectID != "cust-42" || got.ErrorClass != dlq.ErrorClassRetriesExhausted || got.ErrorMessage != "502 bad gateway" {
 		t.Errorf("metadata fields mismatch: %+v", got)
 	}
 	if got.Status != dlq.StatusPending || got.Attempts != 4 || got.RedriveAttempts != 0 || got.PayloadScrubbedAt != nil || got.LeasedUntil != nil {

@@ -117,18 +117,20 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 	t2 := t1.Add(10 * time.Minute)
 	t3 := t1.Add(20 * time.Minute)
 
+	const customErrClass dlq.ErrorClass = "schema_mismatch"
+
 	env.clock.Set(t1)
-	_, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "s1"})
+	_, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: dlq.ErrorClassRetriesExhausted, OriginalID: "o1", SubjectID: "s1"})
 	if err != nil {
 		t.Fatalf("seed 1: %v", err)
 	}
 	env.clock.Set(t2)
-	e2, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "s2"})
+	e2, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: customErrClass, OriginalID: "o2", SubjectID: "s2"})
 	if err != nil {
 		t.Fatalf("seed 2: %v", err)
 	}
 	env.clock.Set(t3)
-	_, err = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "s1"})
+	_, err = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: dlq.ErrorClassRetriesExhausted, OriginalID: "o3", SubjectID: "s1"})
 	if err != nil {
 		t.Fatalf("seed 3: %v", err)
 	}
@@ -160,12 +162,13 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 		{"queue q1", dlq.ListFilter{Queue: "q1"}, 2},
 		{"status pending", dlq.ListFilter{Status: dlq.StatusPending}, 2},
 		{"status redriving", dlq.ListFilter{Status: dlq.StatusRedriving}, 1},
-		{"error class Timeout", dlq.ListFilter{ErrorClass: "Timeout"}, 2},
+		{"error class retries_exhausted", dlq.ListFilter{ErrorClass: dlq.ErrorClassRetriesExhausted}, 2},
+		{"error class custom schema_mismatch", dlq.ListFilter{ErrorClass: customErrClass}, 1},
 		{"original id o2", dlq.ListFilter{OriginalID: "o2"}, 1},
 		{"subject s1", dlq.ListFilter{SubjectID: "s1"}, 2},
 		{"after t2", dlq.ListFilter{CreatedAfter: &t2}, 2},
 		{"before t2", dlq.ListFilter{CreatedBefore: &t2}, 2},
-		{"combined AND", dlq.ListFilter{Queue: "q1", Status: dlq.StatusPending, ErrorClass: "Timeout", SubjectID: "s1", CreatedAfter: &t1, CreatedBefore: &t2}, 1},
+		{"combined AND", dlq.ListFilter{Queue: "q1", Status: dlq.StatusPending, ErrorClass: dlq.ErrorClassRetriesExhausted, SubjectID: "s1", CreatedAfter: &t1, CreatedBefore: &t2}, 1},
 		{"no match", dlq.ListFilter{Queue: "q1", SubjectID: "nope"}, 0},
 	}
 
@@ -201,18 +204,20 @@ func TestListArchive_AllFilters_AndCombined(t *testing.T) {
 	t2 := t1.Add(10 * time.Minute)
 	t3 := t1.Add(20 * time.Minute)
 
+	const customErrClass dlq.ErrorClass = "schema_mismatch"
+
 	env.clock.Set(t1)
-	s1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "sub1"})
+	s1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: dlq.ErrorClassRetriesExhausted, OriginalID: "o1", SubjectID: "sub1"})
 	if _, err := env.dlq.Redrive(ctx, env.pool, s1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("bot")); err != nil {
 		t.Fatalf("redrive s1: %v", err)
 	}
 	env.clock.Set(t2)
-	s2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "sub2"})
+	s2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: customErrClass, OriginalID: "o2", SubjectID: "sub2"})
 	if _, err := env.dlq.Resolve(ctx, env.pool, s2.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
 		t.Fatalf("resolve s2: %v", err)
 	}
 	env.clock.Set(t3)
-	s3, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "sub1"})
+	s3, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: dlq.ErrorClassRetriesExhausted, OriginalID: "o3", SubjectID: "sub1"})
 	if _, err := env.dlq.Discard(ctx, env.pool, s3.ID, dlq.DiscardOptions{Actor: "sec", ScrubPayload: true}); err != nil {
 		t.Fatalf("discard s3: %v", err)
 	}
@@ -227,12 +232,13 @@ func TestListArchive_AllFilters_AndCombined(t *testing.T) {
 		{"outcome redriven", dlq.ArchiveFilter{Outcome: dlq.OutcomeRedriven}, 1},
 		{"outcome resolved", dlq.ArchiveFilter{Outcome: dlq.OutcomeResolved}, 1},
 		{"outcome discarded", dlq.ArchiveFilter{Outcome: dlq.OutcomeDiscarded}, 1},
-		{"error class Timeout", dlq.ArchiveFilter{ErrorClass: "Timeout"}, 2},
+		{"error class retries_exhausted", dlq.ArchiveFilter{ErrorClass: dlq.ErrorClassRetriesExhausted}, 2},
+		{"error class custom schema_mismatch", dlq.ArchiveFilter{ErrorClass: customErrClass}, 1},
 		{"original id o2", dlq.ArchiveFilter{OriginalID: "o2"}, 1},
 		{"subject sub1", dlq.ArchiveFilter{SubjectID: "sub1"}, 2},
 		{"after t2", dlq.ArchiveFilter{ArchivedAfter: &t2}, 2},
 		{"before t2", dlq.ArchiveFilter{ArchivedBefore: &t2}, 2},
-		{"combined", dlq.ArchiveFilter{Queue: "q1", Outcome: dlq.OutcomeRedriven, ErrorClass: "Timeout", SubjectID: "sub1", ArchivedAfter: &t1, ArchivedBefore: &t2}, 1},
+		{"combined", dlq.ArchiveFilter{Queue: "q1", Outcome: dlq.OutcomeRedriven, ErrorClass: dlq.ErrorClassRetriesExhausted, SubjectID: "sub1", ArchivedAfter: &t1, ArchivedBefore: &t2}, 1},
 		{"no match", dlq.ArchiveFilter{Queue: "missing"}, 0},
 	}
 	for _, tc := range checks {

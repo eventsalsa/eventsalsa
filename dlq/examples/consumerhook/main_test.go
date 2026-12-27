@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"eventsalsa.dev/consumer/failure"
+	"eventsalsa.dev/dlq"
 	"eventsalsa.dev/store"
 )
 
@@ -34,8 +35,8 @@ func TestBuildConsumerDLQEntries_ClassificationAndEnvelope(t *testing.T) {
 	if len(perm) != 1 {
 		t.Fatalf("len(perm) = %d, want 1", len(perm))
 	}
-	if perm[0].ErrorClass != "PermanentFailure" || perm[0].Attempts != 1 {
-		t.Errorf("permanent entry = (%q, %d), want (PermanentFailure, 1)", perm[0].ErrorClass, perm[0].Attempts)
+	if perm[0].ErrorClass != dlq.ErrorClassPermanent || perm[0].Attempts != 1 {
+		t.Errorf("permanent entry = (%q, %d), want (%q, 1)", perm[0].ErrorClass, perm[0].Attempts, dlq.ErrorClassPermanent)
 	}
 	if perm[0].IdempotencyKey != "order_webhook_reactor:42" {
 		t.Errorf("IdempotencyKey = %q, want order_webhook_reactor:42", perm[0].IdempotencyKey)
@@ -56,8 +57,8 @@ func TestBuildConsumerDLQEntries_ClassificationAndEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildConsumerDLQEntries exhausted: %v", err)
 	}
-	if exhausted[0].ErrorClass != "RetriesExhausted" || exhausted[0].Attempts != 3 {
-		t.Errorf("exhausted entry = (%q, %d), want (RetriesExhausted, 3)", exhausted[0].ErrorClass, exhausted[0].Attempts)
+	if exhausted[0].ErrorClass != dlq.ErrorClassRetriesExhausted || exhausted[0].Attempts != 3 {
+		t.Errorf("exhausted entry = (%q, %d), want (%q, 3)", exhausted[0].ErrorClass, exhausted[0].Attempts, dlq.ErrorClassRetriesExhausted)
 	}
 }
 

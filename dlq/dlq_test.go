@@ -101,6 +101,50 @@ func TestConstants_StatusAndOutcome(t *testing.T) {
 	}
 }
 
+func TestConstants_ErrorClass(t *testing.T) {
+	classes := []struct {
+		val  dlq.ErrorClass
+		want string
+	}{
+		{dlq.ErrorClassRetriesExhausted, "retries_exhausted"},
+		{dlq.ErrorClassPermanent, "permanent"},
+		{dlq.ErrorClassDecode, "decode_error"},
+		{dlq.ErrorClassPanic, "panic"},
+	}
+
+	seen := make(map[dlq.ErrorClass]bool, len(classes))
+	for _, tc := range classes {
+		if string(tc.val) != tc.want {
+			t.Errorf("ErrorClass = %q, want %q", tc.val, tc.want)
+		}
+		if seen[tc.val] {
+			t.Errorf("duplicate ErrorClass value %q", tc.val)
+		}
+		seen[tc.val] = true
+	}
+
+	const customClass dlq.ErrorClass = "provider_rejected"
+	allowed := []dlq.ErrorClass{
+		"",
+		dlq.ErrorClassRetriesExhausted,
+		dlq.ErrorClassPermanent,
+		dlq.ErrorClassDecode,
+		dlq.ErrorClassPanic,
+		customClass,
+	}
+	for _, cls := range allowed {
+		if err := (dlq.NewEntry{Queue: "orders", ErrorClass: cls}).Validate(); err != nil {
+			t.Errorf("NewEntry.Validate() rejected ErrorClass %q: %v", cls, err)
+		}
+		if err := (dlq.ListFilter{ErrorClass: cls}).Validate(); err != nil {
+			t.Errorf("ListFilter.Validate() rejected ErrorClass %q: %v", cls, err)
+		}
+		if err := (dlq.ArchiveFilter{ErrorClass: cls}).Validate(); err != nil {
+			t.Errorf("ArchiveFilter.Validate() rejected ErrorClass %q: %v", cls, err)
+		}
+	}
+}
+
 // UNIT-03
 func TestSentinels_DistinctAndDescriptive(t *testing.T) {
 	sentinels := []struct {

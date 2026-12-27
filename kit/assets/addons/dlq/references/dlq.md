@@ -58,10 +58,10 @@ type EventEnvelopeMeta struct {
 
 func NewConsumerPoisonHandler(pool *pgxpool.Pool, q *dlqpostgres.DLQ, maxRetries int) consumer.PoisonHandler {
 	return func(ctx context.Context, handlerName string, events []store.PersistedEvent, cause error) error {
-		errorClass := "RetriesExhausted"
+		errorClass := dlq.ErrorClassRetriesExhausted
 		attempts := 1 + maxRetries
 		if failure.IsPermanent(cause) {
-			errorClass = "PermanentFailure"
+			errorClass = dlq.ErrorClassPermanent
 			attempts = 1
 		}
 
@@ -173,10 +173,10 @@ func NewWatermillDLQMiddleware(
 				return nil, fmt.Errorf("marshal watermill metadata: %w", marshalErr)
 			}
 
-			errorClass := "RetriesExhausted"
+			errorClass := dlq.ErrorClassRetriesExhausted
 			attempts := 1 + maxRetries
 			if isPermanent != nil && isPermanent(err) {
-				errorClass = "PermanentFailure"
+				errorClass = dlq.ErrorClassPermanent
 				attempts = 1
 			}
 			_, recErr := q.Record(orig.Context(), pool, dlq.NewEntry{
