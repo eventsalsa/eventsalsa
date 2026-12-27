@@ -87,6 +87,11 @@ jobs:
       - name: Integration tests
         if: ${{ matrix.module.integration }}
         working-directory: ${{ matrix.module.dir }}
+        env:
+          # Disable Ryuk on ephemeral GHA runners (VM is destroyed after each job) to
+          # avoid testcontainers-go v0.45.0 reaper teardown races across sequential
+          # test binaries (#762). Every integration test terminates its own containers.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
         run: go test -p 1 -v -race -count=1 -tags=integration -timeout=300s ./...
 
       - name: Verify standalone example module (GOWORK=off)
