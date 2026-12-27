@@ -236,6 +236,8 @@ func TestCLI_InvalidFlags_ZeroSideEffects(t *testing.T) {
 		{"invalid retention", []string{"-partition-strategy", "partman", "-retention", "30 days'; DROP TABLE x;--"}},
 		{"negative initial partitions", []string{"-partition-strategy", "native", "-initial-partitions", "-1"}},
 		{"zero initial partitions", []string{"-partition-strategy", "native", "-initial-partitions", "0"}},
+		{"unexpected positional arg", []string{"extra-arg"}},
+		{"multiple unexpected positional args", []string{"native", "1 month"}},
 	}
 
 	for _, tc := range badArgs {
