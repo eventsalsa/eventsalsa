@@ -605,3 +605,60 @@ func TestRecord_And_RecordBatch_CallerTxRollback(t *testing.T) {
 		t.Errorf("concurrent RecordBatch okCount = %d, want 4", okCount.Load())
 	}
 }
+
+// Concurrent idempotent Record writers racing with Resolve deletes preserve active-only uniqueness and observer counts.
+func TestRecord_ConcurrentIdempotencyWithDeletes(t *testing.T) {
+	env := setupIsolatedEnv(t)
+	ctx := t.Context()
+
+	const workers = 16
+	const rounds = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*rounds)
+	var insertedCount atomic.Int64
+
+	start := make(chan struct{})
+	for w := range workers {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			<-start
+			for r := range rounds {
+				e, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
+					Queue:          "race-q",
+					IdempotencyKey: "shared-key",
+					OriginalID:     fmt.Sprintf("w%d-r%d", worker, r),
+				})
+				if err != nil {
+					errs <- err
+					return
+				}
+				if e.OriginalID == fmt.Sprintf("w%d-r%d", worker, r) {
+					insertedCount.Add(1)
+				}
+				if r%3 == 0 {
+					_, rErr := env.dlq.Resolve(ctx, env.pool, e.ID, dlq.ResolveOptions{Actor: "cleaner"})
+					if rErr != nil && !errors.Is(rErr, dlq.ErrNotFound) && !errors.Is(rErr, dlq.ErrAlreadyClaimed) {
+						errs <- rErr
+						return
+					}
+				}
+			}
+		}(w)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent idempotency+delete error: %v", err)
+	}
+
+	activeRows := countRows(t, ctx, env.pool, env.entriesTable)
+	archiveRows := countRows(t, ctx, env.pool, env.archiveTable)
+	if activeRows > 1 {
+		t.Fatalf("expected at most 1 active row for shared-key, got %d", activeRows)
+	}
+	if gotObs := int64(env.obs.counts().enqueued); gotObs != activeRows+archiveRows {
+		t.Fatalf("OnEnqueued=%d != active(%d)+archive(%d)", gotObs, activeRows, archiveRows)
+	}
+}
