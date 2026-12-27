@@ -3,7 +3,7 @@ title: AI Kit
 description: Clean Architecture rules, coding-agent skills, specs/ and event schema linters, and workflow guidance for Go services via eventsalsa.dev/kit.
 ---
 
-AI coding agents write Go code quickly. What keeps a codebase healthy over months is clear boundaries, readable specs, and deterministic checks—not repeating the same architectural prompt every session.
+AI coding agents write Go code quickly. What keeps a codebase healthy over months is clear boundaries, readable specs, and deterministic checks instead of repeating the same architectural prompt every session.
 
 **AI Kit** (`eventsalsa.dev/kit`, CLI binary `eventsalsa`) installs those guardrails directly into your repository so humans and agents share the same rules, skills, and automated checks.
 
@@ -11,7 +11,7 @@ AI coding agents write Go code quickly. What keeps a codebase healthy over month
 Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the end-to-end setup in [Getting started](../../getting-started/), then use this page to configure AI Kit and look up detailed CLI references.
 :::
 
-*(Note: throughout this guide, **domain** means the problem space your software models—which is often broader than, or distinct from, a commercial business.)*
+*(Note: throughout this guide, **domain** means the problem space your software models, which is often broader than or distinct from a commercial business.)*
 
 ## What AI Kit gives you
 
@@ -19,14 +19,14 @@ Running `eventsalsa init` adds a small, version-controlled baseline alongside th
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation, universal architectural guardrails (including fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
 - **14 core skills (`.agents/skills/`):** Pure, timeless architectural guardrails in `SKILL.md` paired with optional offline idiomatic examples in `references/*.md`, organized across Tactical Definition (`eventsalsa-tactical`), 9 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
-- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `dlq`, `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your project uses them—keeping context windows lean.
+- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `dlq`, `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your project uses them so context windows stay lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
 All modern tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.) pick up the baseline automatically. Pass `-targets claude` when you also want Claude Code compatibility symlinks (`CLAUDE.md` and `.claude/skills/`).
 
 ## Quick start
 
-Install the `eventsalsa` CLI (pure Go standard library, Go `1.27.4+`)—or grab a [prebuilt release binary](#prebuilt-release-binaries) below:
+Install the `eventsalsa` CLI (pure Go standard library, Go `1.27.4+`), or grab a [prebuilt release binary](#prebuilt-release-binaries) below:
 
 ```bash
 go install eventsalsa.dev/kit/cmd/eventsalsa@latest
@@ -102,7 +102,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   CLAUDE.md
 ```
 
-Earlier tool-specific targets (`zed`, `antigravity`, `cursor`, `agents-md`) are no longer needed because those editors read `AGENTS.md` and `.agents/skills/` natively. Run `eventsalsa list` at any time to see the exact baseline, pack, and add-ons compiled into your installed binary.
+Editors that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) pick up the baseline without tool-specific target flags. Run `eventsalsa list` at any time to see the exact baseline, pack, and add-ons compiled into your installed binary.
 
 ## How a typical workflow runs
 
@@ -121,16 +121,16 @@ When you pair AI Kit with [Choreography](../choreo/), humans and coding agents w
 </div>
 
 1. **Discover and lock the spec (`eventsalsa-storming` → `specs/`):** Explore events, actors, commands, policies, and read models before writing Go code. With the `storming` add-on, workshop drafts land in `event_storming/YYYY-MM-DD-<topic-slug>/`. Once agreed, promote the locked behavioral model into `specs/<context>/<context>.choreo` and present-tense numbered rules in `specs/<context>/domain.md` (plus optional `infra.md` overrides), checked with `choreo fmt`, `choreo lint -strict`, and `eventsalsa check-specs -dir .` with zero open decisions.
-2. **Build with an isolated Builder (`eventsalsa-sdd`):** Invoke `eventsalsa-sdd` to orchestrate the locked spec slice through a fresh Builder subagent—pure `domain/` deciders (`Decider[S, E]` + `spectest`), versioned `*/public` contracts, `infra/` adapters (Event-Sourced or State-Based), migrations, and integration tests passing static checks (`gofmt`, `go vet`, `go test -race`, `go-arch-lint check`, `eventsalsa check-events`) before handoff.
+2. **Build with an isolated Builder (`eventsalsa-sdd`):** Invoke `eventsalsa-sdd` to orchestrate the locked spec slice through a fresh Builder subagent (pure `domain/` deciders with `Decider[S, E]` and `spectest`, versioned `*/public` contracts, `infra/` adapters for Event-Sourced or State-Based storage, migrations, and integration tests), passing static checks (`gofmt`, `go vet`, `go test -race`, `go-arch-lint check`, `eventsalsa check-events`) before handoff.
 3. **Verify live traces (`choreo verify` & `choreo diff`):** Run integration tests against real PostgreSQL with test-only `choreo/trace` wrappers exporting `CHOREO_TRACE_OUT`. `choreo verify` confirms the live execution trace matches `.choreo`, and `choreo diff` shows reviewers exactly what shifted in the domain flow before reading every line of Go.
-4. **Independent Oracle review (`eventsalsa-oracle`):** A clean-room Oracle subagent—isolated from the Builder session—runs symbolic gates, blind acceptance probes against public entrypoints, and a semantic fidelity audit against the governing spec closure, emitting a strict `PASS` or `FAIL`. Any `FAIL` cycles back to the Builder rather than loosening checks.
+4. **Independent Oracle review (`eventsalsa-oracle`):** A clean-room Oracle subagent, isolated from the Builder session, runs symbolic gates, blind acceptance probes against public entrypoints, and a semantic fidelity audit against the governing spec closure, emitting a strict `PASS` or `FAIL`. Any `FAIL` cycles back to the Builder rather than loosening checks.
 
 ### What `.choreo` intentionally leaves out
 
 `.choreo` is a **behavioral contract and verification oracle**, not a code generator:
 
 - It never compiles into Go domain code, Protobuf contracts, or SQL DDL.
-- It excludes runtime boolean guards (`when ...`), nested value-object structs, HTTP/gRPC route shapes, and concrete storage mechanics. Model conditional branches as distinct domain events (such as `PaymentCaptured` vs. `PaymentDeclined`), command `rejects` reasons, and separate scenarios—keeping predicates, nested types, transport contracts, and SQL in Go, Protobuf, and SQL.
+- It excludes runtime boolean guards (`when ...`), nested value-object structs, HTTP/gRPC route shapes, and concrete storage mechanics. Model conditional branches as distinct domain events (such as `PaymentCaptured` vs. `PaymentDeclined`), command `rejects` reasons, and separate scenarios. Keep predicates, nested types, transport contracts, and SQL in Go, Protobuf, and SQL.
 
 ## Core skills & add-ons
 
@@ -283,7 +283,7 @@ To see the full 4-step loop in real Go code, inspect [`choreo/examples/with-even
 
 #### 1. Design and lint `.choreo` specs (`specs/`)
 
-Each bounded context declares its model—including context-scoped `actor` and `external` triggers with forward `dispatches`—inside `specs/<context>/<context>.choreo`, and scenarios live under `specs/<context>/scenarios/`:
+Each bounded context declares its model (including context-scoped `actor` and `external` triggers with forward `dispatches`) inside `specs/<context>/<context>.choreo`, and scenarios live under `specs/<context>/scenarios/`:
 
 ```choreo
 // specs/ordering/ordering.choreo (excerpt)
@@ -414,7 +414,7 @@ spec.Given(
 
 Keep persistence, inline projections (`OrderSummaryProjection`), `consumer.Reactor` relays, and Watermill subscribers inside `internal/<module>/infra/`. In [`bootstrap/cqrs.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/bootstrap/cqrs.go), the composition root wires buses and middlewares outermost-first without owning delivery endpoints or importing test tracing packages.
 
-Thin edge handlers in [`http/orders.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/http/orders.go) depend only on `public/commands`, `public/queries`, `cqrs/command`, and `cqrs/query`—never `domain` or `infra`:
+Thin edge handlers in [`http/orders.go`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/examples/with-event-sourcing/http/orders.go) depend only on `public/commands`, `public/queries`, `cqrs/command`, and `cqrs/query`, never `domain` or `infra`:
 
 ```go
 func newCommandBus(innerMiddleware ...command.Middleware) (*command.Bus, error) {
@@ -459,7 +459,7 @@ eventsalsa check-events -dir . -discovery eventmap-gen
 
 #### 4. Capture live traces and verify conformance
 
-Integration tests in `integration_test/` start PostgreSQL via `testcontainers-go` and attach `eventsalsa.dev/choreo/trace` wrappers strictly inside test helpers—exporting `CHOREO_TRACE_OUT` on exit:
+Integration tests in `integration_test/` start PostgreSQL via `testcontainers-go` and attach `eventsalsa.dev/choreo/trace` wrappers strictly inside test helpers, exporting `CHOREO_TRACE_OUT` on exit:
 
 ```bash
 CHOREO_TRACE_OUT="$PWD/artifacts/choreography-trace.json" \
@@ -590,7 +590,7 @@ go-arch-lint check
 
 Discovery is controlled via `-discovery` (`auto` by default, or `eventmap-gen`):
 
-- **`-discovery auto` (default):** Sniffs `eventmap-gen` usages—both `//go:generate ... eventmap-gen -input ...` directives and `// Code generated by eventmap-gen` codec imports resolved via local or ancestor `go.mod` files—and unions them with `**/domain/events` directories (so un-migrated packages are still checked). Falls back to non-`public` `**/events` directories only when neither exists.
+- **`-discovery auto` (default):** Sniffs `eventmap-gen` usages (both `//go:generate ... eventmap-gen -input ...` directives and `// Code generated by eventmap-gen` codec imports resolved via local or ancestor `go.mod` files) and unions them with `**/domain/events` directories so un-migrated packages are still checked. Falls back to non-`public` `**/events` directories only when neither exists.
 - **`-discovery eventmap-gen`:** Restricts discovery strictly to sniffed `eventmap-gen` directives and generated codec imports without folder-name guessing (returns zero violations when none exist).
 
 ```bash
@@ -617,12 +617,12 @@ eventsalsa check-events -dir ./internal/ordering/domain/events -against /path/to
 | `EVENT001` | `event-deleted-or-renamed` | Blocks deleting or renaming any baseline `(module, StructName, vN)` domain event struct. |
 | `EVENT002` | `field-removed-or-renamed` | Blocks removing or renaming any persisted JSON wire key on an existing `(module, StructName, vN)` struct (`json:"-"` is ignored; `json:"-,"` preserves literal `"-"`). |
 | `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible Go type changes (narrowing ints, pointer removal, `[]byte` changes, toggling `json:",string"`) on existing `(module, StructName, vN)` fields. |
-| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs—new fields, altered `omitempty`/`omitzero`, Go field renames, or widening type edits (`int32 -> int64`)—so you introduce `v(N+1)/<event>.go` instead. |
-| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event <Name> v<N>` declarations against Go domain events and validates exact wire-field, type (`string`/`text`, `int`/`int32`/`int64` — `.choreo` `int64` requires an exact `int64` Go field, `uint`/`uint32`/`uint64`, `float`/`float32`/`float64`, `bool`/`boolean`, `bytes`, `uuid`, `timestamp`/`datetime`/`time`, `any`/`json`, slices `[]T` / `list<T>` / `array<T>`), and optionality (`*T` / `omitempty` / `omitzero` matching `T?` / `optional<T>` / `@optional` / `@nullable`) parity when `fields { ... }` is declared. |
+| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs (new fields, altered `omitempty`/`omitzero`, Go field renames, or widening type edits like `int32 -> int64`) so you introduce `v(N+1)/<event>.go` instead. |
+| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event <Name> v<N>` declarations against Go domain events and validates exact wire-field, type (`string`/`text`, `int`/`int32`/`int64` where `.choreo` `int64` requires an exact `int64` Go field, `uint`/`uint32`/`uint64`, `float`/`float32`/`float64`, `bool`/`boolean`, `bytes`, `uuid`, `timestamp`/`datetime`/`time`, `any`/`json`, slices `[]T` / `list<T>` / `array<T>`), and optionality (`*T` / `omitempty` / `omitzero` matching `T?` / `optional<T>` / `@optional` / `@nullable`) parity when `fields { ... }` is declared. |
 | `EVENT006` | `encryption-codec-parity` | Verifies that `@encrypt(erasable \| rotatable [, by: <field>])` fields match `eventmap-gen -custom` directives and generated `CustomCodecs` fields (applies deterministically only to contexts using `eventmap-gen`; verify confidentiality across all persistence styles via runtime canary checks). |
 
 :::note
-Keep `.choreo` `fields { ... }` flat and optional—it acts as a wire-parity anchor rather than a nested value-object type system or code-generation schema.
+Keep `.choreo` `fields { ... }` flat and optional; it acts as a wire-parity anchor rather than a nested value-object type system or code-generation schema.
 :::
 
 Invoke `eventcheck` directly from Go tests as well:
@@ -660,7 +660,7 @@ func TestDomainEventSchemaAndSpecParity(t *testing.T) {
 [`eventsalsa.dev/kit/speccheck`](https://pkg.go.dev/eventsalsa.dev/kit/speccheck) keeps `specs/` directories organized using explicit path allowlists and two strictness levels (`-level strict|loose`, defaulting to `strict`):
 
 - **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo` (with `actor`/`external` declared inside `context { ... }`), valid local links, and zero `Open Decisions` headings.
-- **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs)—relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` sections while still enforcing the Markdown allowlist and local link validity.
+- **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs). Relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` sections while still enforcing the Markdown allowlist and local link validity.
 
 ```bash
 # Enforce full specs/ bundle structure and hygiene (default: -level strict)
@@ -773,7 +773,7 @@ If you also bump `Snapshot.SchemaVersion` (for example `1 -> 2`), register seque
 
 #### 3. Version public contracts and verify against `main`
 
-Treat all `public/` contracts—`public/commands`, `public/queries`, `public/events`, topic constants (e.g. `ordering.integration.order_placed.v1` → `.v2`), `.proto` messages, and REST/gRPC routes—as immutable once released. Introduce `v2` side-by-side with a relay/ACL translation period and guard every PR against your base branch:
+Treat all `public/` contracts (`public/commands`, `public/queries`, `public/events`, topic constants such as `ordering.integration.order_placed.v1` -> `.v2`, `.proto` messages, and REST/gRPC routes) as immutable once released. Introduce `v2` side-by-side with a relay/ACL translation period and guard every PR against your base branch:
 
 ```bash
 # Guard committed domain events (EVENT001-EVENT004), .choreo field parity (EVENT005), & @encrypt codec parity (EVENT006)

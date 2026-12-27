@@ -159,6 +159,9 @@ jobs:
       - name: Run docs tests
         run: npm test
 
+      - name: Check docs prose
+        run: npm run lint:prose
+
       - name: Build site
         run: npm run build
 

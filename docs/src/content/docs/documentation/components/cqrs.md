@@ -11,7 +11,7 @@ It gives your application explicit contracts for write commands and read queries
 
 CQRS is an architectural pattern that splits **domain logic that moves the system forward** (commands) from **UI and reporting read operations** (queries).
 
-In a traditional CRUD model, one set of entities and repositories handles both jobs—enforcing invariants safely during state transitions while assembling joined, filtered views for screens and APIs. As an application grows, read optimizations leak into domain entities and write constraints complicate queries.
+In a traditional CRUD model, one set of entities and repositories handles both jobs: enforcing invariants safely during state transitions while assembling joined, filtered views for screens and APIs. As an application grows, read optimizations leak into domain entities and write constraints complicate queries.
 
 Splitting commands from queries improves modifiability and performance, among other quality attributes:
 
@@ -21,7 +21,7 @@ Splitting commands from queries improves modifiability and performance, among ot
 :::note
 **CQRS vs. Event Sourcing**
 
-Although CQRS and Event Sourcing are frequently bundled together, neither requires the other—both can be implemented independently.
+Although CQRS and Event Sourcing are frequently bundled together, neither requires the other; both can be implemented independently.
 
 However, Event Sourcing paves a natural path toward CQRS. An append-only event store is designed for recording facts and reloading single streams during writes, not for serving general queries such as filtering, search, or multi-record UI views. Because event-sourced systems maintain dedicated read models (projections) for queries, write and read paths separate naturally.
 :::
@@ -65,7 +65,7 @@ When an application stores domain history as immutable facts instead of updating
 
 Developers often start by invoking read-side queries inside command handlers or application business flows. In CQRS, queries are best kept lightweight, dumb, side-effect-free, and focused on servicing UIs, API responses, and reports.
 
-Calling read queries from write flows re-couples UI presentation assumptions (formatting, filtering, caching, pagination) back to business rules—and when read models update asynchronously, commands decide invariants against stale data rather than authoritative transactional state. Inside a command handler, load the authoritative state directly from your write-side repository or event stream.
+Calling read queries from write flows re-couples UI presentation assumptions (formatting, filtering, caching, pagination) back to business rules. When read models update asynchronously, commands decide invariants against stale data rather than authoritative transactional state. Inside a command handler, load the authoritative state directly from your write-side repository or event stream.
 :::
 
 ## Package layout
@@ -89,7 +89,7 @@ No database migrations or background workers are needed for this module. For com
 
 ## The write side
 
-Imagine building an order checkout service. When a customer submits an order, the service needs to verify the order total is valid, enforce domain rules, and save the new order in your database. In CQRS, that intent to change application state is modeled as a **command** (`eventsalsa.dev/cqrs/command`). Because commands mutate state rather than render screens, write handlers return only `error`.
+Consider an order checkout service. When a customer submits an order, the service needs to verify the order total is valid, enforce domain rules, and save the new order in your database. In CQRS, that intent to change application state is modeled as a **command** (`eventsalsa.dev/cqrs/command`). Because commands mutate state rather than render screens, write handlers return only `error`.
 
 Start by defining the customer's intent as a plain Go struct carrying only the inputs needed to validate rules and make the change:
 
@@ -118,7 +118,7 @@ func (h *PlaceOrderHandler) Handle(ctx context.Context, cmd PlaceOrder) error {
 }
 ```
 
-At application startup, create a `command.Bus` and register each command handler once. One bus acts as the central entry point where cross-cutting concerns—database transactions, logging, retries, and rejection rules—apply uniformly across all commands:
+At application startup, create a `command.Bus` and register each command handler once. One bus acts as the central entry point where cross-cutting concerns (database transactions, logging, retries, and rejection rules) apply uniformly across all commands:
 
 ```go
 bus, err := command.NewBus()
@@ -185,7 +185,7 @@ func withTransaction(db *sql.DB) command.Middleware {
 Four write middlewares are included in `cqrs/command`:
 
 - **`command.ObservabilityMiddleware(opts...)`**: Returns `(command.Middleware, error)`, rejecting `nil` options (`cqrs.ErrNilOption`) and `nil` ID generators (`cqrs.ErrNilIDGenerator`). Generates a `CommandID` per dispatch and propagates `TraceID` and `CausationID` on `ctx`, returning `cqrs.ErrEmptyID` if the generator yields an empty or whitespace-only ID (see [Observability](#observability)).
-- **`command.DisallowNestedCommandMiddleware()`**: Optional guard enforcing single-command write boundaries at runtime—if a command handler dispatches another command onto a guarded bus or wrapped handler using its `ctx`, execution fails fast with `command.ErrNestedCommand`.
+- **`command.DisallowNestedCommandMiddleware()`**: Optional guard enforcing single-command write boundaries at runtime. If a command handler dispatches another command onto a guarded bus or wrapped handler using its `ctx`, execution fails fast with `command.ErrNestedCommand`.
 - **`command.ErrorClassifierMiddleware(fn)`**: Returns `(command.Middleware, error)`, rejecting a `nil` callback with `command.ErrNilErrorClassifier`. Runs `fn(err)` on non-nil errors returned by inner middlewares and handlers (returning `err` unchanged if `fn` returns `nil`), leaving `nil` outcomes untouched.
 - **`command.RetryMiddleware(cfg)`**: Validates `cfg` (via `cfg.Validate()`) and returns `(command.Middleware, error)`, rejecting invalid configs with `command.ErrInvalidRetryConfig` (`RetryIf == nil`, `MaxAttempts <= 1`, negative backoff bounds, or effective `BaseBackoff > MaxBackoff` after defaults). Retries transient errors matching `RetryConfig.RetryIf` using full-jitter exponential backoff up to `MaxAttempts`. Sleep delays are sampled uniformly from `[0, min(BaseBackoff * 2^(attempt-1), MaxBackoff)]`, defaulting `MaxBackoff` to `250ms` and `BaseBackoff` to `min(10ms, MaxBackoff)` when zero. Context cancellation aborts before each attempt and during backoff sleeps.
 
@@ -266,7 +266,7 @@ Configure post-lookup failure behavior via `command.NewBus` options:
 :::tip
 **Why passthrough is the default**
 
-Returning classified errors by default keeps callers safe from silent error loss when an endpoint forgets to wire `WithOnRejected` or expects failures to propagate—such as HTTP controllers mapping `command.IsRejected(err)` to `4xx` responses, Watermill consumers routing permanent rejections to a poison queue, and integration tests.
+Returning classified errors by default keeps callers safe from silent error loss when an endpoint forgets to wire `WithOnRejected` or expects failures to propagate, such as HTTP controllers mapping `command.IsRejected(err)` to `4xx` responses, Watermill consumers routing permanent rejections to a poison queue, and integration tests.
 
 When a boundary caller must never branch on downstream error values, opt into `command.WithStrictOpaqueDispatch(onError)` with a required error sink.
 :::
@@ -416,7 +416,7 @@ func (h *GetOrderHandler) Handle(ctx context.Context, q GetOrder) (OrderView, er
 }
 ```
 
-At application startup, create a `query.Bus` and register each query type once so shared read concerns—timeouts, metrics, read-only database transactions, and tracing—apply uniformly across queries:
+At application startup, create a `query.Bus` and register each query type once so shared read concerns (timeouts, metrics, read-only database transactions, and tracing) apply uniformly across queries:
 
 ```go
 qBus, err := query.NewBus()
@@ -449,9 +449,9 @@ If an endpoint prefers receiving an explicit typed handler rather than routing t
 :::tip
 **Keep query handlers lightweight and disposable**
 
-Query handlers do not guard domain invariants—they exist purely to fetch the data a screen or endpoint needs. Avoid wrapping read operations in shared ORM abstractions or domain models.
+Query handlers do not guard domain invariants; they exist purely to fetch the data a screen or endpoint needs. Avoid wrapping read operations in shared ORM abstractions or domain models.
 
-Keeping each read handler thin, focused, and easy to rewrite or discard lets you index, reshape, cache, or tune individual read paths independently whenever UI or performance requirements change—without risking write-side logic.
+Keeping each read handler thin, focused, and easy to rewrite or discard lets you index, reshape, cache, or tune individual read paths independently whenever UI or performance requirements change, without risking write-side logic.
 :::
 
 ### Query bus middlewares
@@ -488,7 +488,7 @@ Two read middlewares ship in `cqrs/query`:
 
 ## Observability
 
-When workflows dispatch nested commands—or record facts in [`eventsalsa.dev/store`](../store/) consumed asynchronously by [`eventsalsa.dev/consumer`](../consumer/)—tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
+When workflows dispatch nested commands (or record facts in [`eventsalsa.dev/store`](../store/) consumed asynchronously by [`eventsalsa.dev/consumer`](../consumer/)), tracking which request started a flow (`TraceID`) and which command caused each step (`CommandID` -> `CausationID`) links distributed execution into an exact causal tree.
 
 Root package `cqrs` stores these three identifiers in `cqrs.Observability` on `context.Context`:
 

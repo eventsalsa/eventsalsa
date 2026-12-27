@@ -235,7 +235,7 @@ return tx.Commit(ctx)
 Three guards and options help keep snapshots consistent and fast:
 
 - **`StreamType` parity:** `Load` filters snapshots and events by `StreamType`. If `StreamType` does not match what the event writer recorded, `Load` finds no rows and returns `Initializer(id)` at `StreamVersion == 0` with `err == nil`.
-- **State version verification (`Version`):** Optionally supply `Version func(state T) int64` on `RepositoryConfig[T]`. When set, `Save` verifies `Version(state) == version` before writing—and by default checks that `version` exists in the event log—preventing stale or mismatched state from being persisted as a snapshot.
+- **State version verification (`Version`):** Optionally supply `Version func(state T) int64` on `RepositoryConfig[T]`. When set, `Save` verifies `Version(state) == version` before writing (and by default checks that `version` exists in the event log) to prevent stale or mismatched state from being persisted as a snapshot.
 - **Same-transaction fast path (`SkipStreamVerification`):** By default, `Repository.Save` queries `StreamReader.ReadStream(ctx, tx, streamType, id, &version, &version)` to confirm `version` exists in `events`. When `Save` runs in the same `pgx.Tx` immediately after `Append`, set `SkipStreamVerification: true` on `RepositoryConfig[T]` to skip that redundant query.
 
 ## Snapshot policies
@@ -350,7 +350,7 @@ Set `FailOnCorruptSnapshot: true` if non-fatal restore, upcast, or decode errors
 
 ### Deleting snapshots (`Store.Delete`) and managing retired schema versions
 
-`Store.Delete(ctx, tx, streamType, streamID)` idempotently removes all persisted snapshot rows for a stream across every `schema_version` inside `tx`—essential during GDPR crypto-shredding (`DestroyKeys`) or cache eviction so deleted PII does not linger in cached snapshot payloads.
+`Store.Delete(ctx, tx, streamType, streamID)` idempotently removes all persisted snapshot rows for a stream across every `schema_version` inside `tx`. This is essential during GDPR crypto-shredding (`DestroyKeys`) or cache eviction so deleted PII does not linger in cached snapshot payloads.
 
 Once older application releases and their rollback windows are retired, think carefully before running broad table-wide cleanup queries:
 

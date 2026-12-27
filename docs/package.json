@@ -9,6 +9,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "test": "node --test src/lib/*.test.ts",
+    "lint:prose": "node scripts/check-prose.ts",
     "hero:media": "python3 scripts/render_hero_videos.py --encode",
     "kit:diagram": "python3 scripts/render_kit_diagram.py",
     "astro": "astro"

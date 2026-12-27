@@ -637,7 +637,7 @@ Follow these guidelines when writing detached handlers:
 Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`:
 
 :::caution[Reactors default to `WithStartFromHead()`]
-Unlike read-model projections (which default to `WithStartFromBeginning()` `(0, 0)`), `Reactor` defaults to **`WithStartFromHead()`** so adding a new side-effecting reactor to an existing store never replays historical events. If a new reactor *does* require historical replay—or if producers may emit events during a rolling rollout before worker pods finish `WaitReady`—explicitly pass **`consumer.WithStartFromBeginning()`** or **`consumer.WithStartFromCursor(...)`**. Always await `daemon.WaitReady(ctx)` before seeding live traffic in tests or greenfield startups (empty stores still initialize at `(0, 0)`).
+Unlike read-model projections (which default to `WithStartFromBeginning()` `(0, 0)`), `Reactor` defaults to **`WithStartFromHead()`** so adding a new side-effecting reactor to an existing store never replays historical events. If a new reactor *does* require historical replay (or if producers may emit events during a rolling rollout before worker pods finish `WaitReady`), explicitly pass **`consumer.WithStartFromBeginning()`** or **`consumer.WithStartFromCursor(...)`**. Always await `daemon.WaitReady(ctx)` before seeding live traffic in tests or greenfield startups (empty stores still initialize at `(0, 0)`).
 :::
 
 - **Separate transaction lifecycle:** `React` runs outside the daemon's checkpoint transaction, so a downstream `cqrs/persistence/postgres` command bus or explicit `InTx` call opens its own short-lived database transaction cleanly.
@@ -963,7 +963,7 @@ When running multiple consumer daemon processes, a leader coordinates handler as
 
 `consumer.LeaderStrategyLease` maintains leadership via the `consumer_leader_leases` table using short-lived transactions. The leader regularly renews its lease record during heartbeat cycles.
 
-- **Pros**: Fully compatible with PgBouncer in transaction pooling mode; works seamlessly with standard serverless and containerized connection pools.
+- **Pros**: Fully compatible with PgBouncer in transaction pooling mode and standard serverless or containerized connection pools.
 - **Cons**: Periodic lightweight write transactions for lease renewal.
 
 ```go
@@ -1023,7 +1023,7 @@ When an instance joins or leaves:
 
 When building modular monoliths or multi-context services, applications often run multiple independent `Daemon` instances within a single OS process (for example, separate domain stores like `ledger.events` and `billing.events`, each with dedicated handlers, checkpoints, and leases).
 
-The `*consumer.Daemon` is designed to be a first-class citizen in [`golang.org/x/sync/errgroup`](https://pkg.go.dev/golang.org/x/sync/errgroup) workflows:
+The `*consumer.Daemon` integrates cleanly with [`golang.org/x/sync/errgroup`](https://pkg.go.dev/golang.org/x/sync/errgroup) workflows:
 
 - **Clean shutdown**: `daemon.Start(ctx)` returns `nil` when `ctx` is canceled (both during steady-state handler loops and during startup registration), preventing intentional cancellations from polluting `errgroup.Wait()`.
 - **Fatal failure propagation**: Unrecoverable faults (such as exceeding `WithMaxConsecutiveFailures` under `FailurePolicyFailFast`) return non-nil errors, immediately triggering `errgroup` context cancellation across sibling daemons.

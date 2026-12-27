@@ -1,6 +1,6 @@
 ---
 title: Understanding event sourcing
-description: Compare state-based CRUD with event sourcing through a single order lifecycle—covering replay, optimistic concurrency, projections, reactions, snapshots, schema evolution, and crypto-shredding.
+description: Compare state-based CRUD with event sourcing through a single order lifecycle, covering replay, optimistic concurrency, projections, reactions, snapshots, schema evolution, and crypto-shredding.
 ---
 
 ## What state-based CRUD leaves out
@@ -15,16 +15,16 @@ After customer `cust_42` places an order, edits the cart, hits a declined card, 
 
 The structural flaw is simple: **time is not modeled as a dimension**. Each `UPDATE` collapses the entity's lifecycle into a single snapshot, discarding *what* changed, *in what order*, and *why*.
 
-That row can no longer answer basic operational questions:
+That row cannot answer basic operational questions:
 
 - Why was the order refunded?
 - Were items added and removed before checkout?
 - Did an earlier payment attempt fail?
 - What state did the order hold yesterday?
 
-Teams often bolt on audit tables or application logs to patch this gap, but secondary records written outside the primary state transition tend to drift out of sync—missing writes on partial failures, recording different values than what committed, or omitting business intent altogether.
+Teams often bolt on audit tables or application logs to patch this gap, but secondary records written outside the primary state transition tend to drift out of sync: missing writes on partial failures, recording different values than what committed, or omitting business intent altogether.
 
-**Event sourcing** solves this by storing each state transition as an ordered, immutable event belonging to a stream—here, the stream for `ord_123`. Nothing is overwritten; each event carries a sequential stream version (`v1` through `v8`):
+**Event sourcing** solves this by storing each state transition as an ordered, immutable event belonging to a stream (here, the stream for `ord_123`). Nothing is overwritten; each event carries a sequential stream version (`v1` through `v8`):
 
 | Version | Event | Details |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Suppose `ord_123` currently sits at `v7` (`paid`) and a `RefundOrder` command ar
 
 1. **Load and replay:** Read `v1` through `v7` in order and apply each event to derive the current state in memory (`paid`, coffee grinder, `€129.00`, version `7`).
 2. **Decide:** Evaluate business rules against that derived state. Because the order is paid and has not yet been refunded, emit `OrderRefunded`. If a duplicate `RefundOrder` arrives later, replaying `v1` through `v8` yields `refunded` and rejects the command cleanly.
-3. **Append with expected version (optimistic concurrency):** Write `OrderRefunded` as `v8` only if `ord_123` is still at version `7`. When two concurrent requests—for example, `RefundOrder` and `ShipOrder`, or a double-clicked refund—both read `v7` and race to append `v8`, the first commits and the second is rejected with a concurrency conflict instead of silently overwriting the earlier decision.
+3. **Append with expected version (optimistic concurrency):** Write `OrderRefunded` as `v8` only if `ord_123` is still at version `7`. When two concurrent requests (for example, `RefundOrder` and `ShipOrder`, or a double-clicked refund) both read `v7` and race to append `v8`, the first commits and the second is rejected with a concurrency conflict instead of silently overwriting the earlier decision.
 
 <div class="diagram-light">
 
@@ -75,7 +75,7 @@ Because replay and decision logic are pure functions from events and a command t
 
 ## Reading data: projections and read models
 
-Event streams are optimized for loading one entity's history and appending safely—not for list screens, filters, sorting, or search across thousands of orders.
+Event streams are optimized for loading one entity's history and appending safely, not for list screens, filters, sorting, or search across thousands of orders.
 
 To serve queries, **projections** consume events and maintain query-friendly **read models**. For example, an `order_summaries` table keeps one indexed row per order:
 
@@ -121,11 +121,11 @@ Three operational concerns come up in every production event-sourced system.
 
 ### Snapshots
 
-Most entity streams stay short—an order rarely exceeds a dozen events. For long-lived streams such as high-frequency inventory records or multi-year subscriptions, **snapshots** store periodic folded-state checkpoints. Writes load the latest snapshot and replay only newer events. Because the event stream remains the source of truth, snapshots are completely disposable and can be deleted or rebuilt at any time without losing data.
+Most entity streams stay short; an order rarely exceeds a dozen events. For long-lived streams such as high-frequency inventory records or multi-year subscriptions, **snapshots** store periodic folded-state checkpoints. Writes load the latest snapshot and replay only newer events. Because the event stream remains the source of truth, snapshots are completely disposable and can be deleted or rebuilt at any time without losing data.
 
 ### Schema evolution
 
-Historical events are never edited in place. When an event's shape changes—for example, adding a structured reason code to `OrderRefunded`—keep `v1` untouched, write new events as `v2`, and translate older shapes to the latest structure on read (upcasting). Domain logic handles one current representation while historical streams remain valid.
+Historical events are never edited in place. When an event's shape changes (for example, adding a structured reason code to `OrderRefunded`), keep `v1` untouched, write new events as `v2`, and translate older shapes to the latest structure on read (upcasting). Domain logic handles one current representation while historical streams remain valid.
 
 ### Personal data and erasure (crypto-shredding)
 
@@ -135,11 +135,11 @@ When you cannot delete historical events, satisfy erasure requests with **crypto
 Identify which event fields carry personal data before your first production release. Encrypting personal fields from day one is far simpler than retrofitting an immutable event stream later.
 :::
 
-## When to use event sourcing—and when not to
+## When to use event sourcing (and when not to)
 
 Event sourcing adds conceptual and operational structure, so apply it where history delivers concrete value:
 
-- **Strong fit:** orders, fulfillment, inventory movements, reservations, approvals, and subscriptions—domains where transitions, causality, auditability, or multiple derived views matter.
+- **Strong fit:** orders, fulfillment, inventory movements, reservations, approvals, and subscriptions: domains where transitions, causality, auditability, or multiple derived views matter.
 - **Plain state-based CRUD:** application settings, user preferences, and simple reference tables where only the latest value is relevant.
 
 Both models coexist cleanly in the same application. Use event sourcing for high-value lifecycles and standard relational tables for everything else.
