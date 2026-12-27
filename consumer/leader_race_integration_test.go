@@ -28,6 +28,9 @@ func setupLeaderRacePool(t *testing.T, maxConns int32) *pgxpool.Pool {
 		postgres.BasicWaitStrategies(),
 	)
 	if err != nil {
+		if pgContainer != nil {
+			_ = pgContainer.Terminate(ctx)
+		}
 		t.Fatalf("start postgres testcontainer: %v", err)
 	}
 	t.Cleanup(func() {

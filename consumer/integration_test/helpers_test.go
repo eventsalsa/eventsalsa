@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 		postgres.BasicWaitStrategies(),
 	)
 	if err != nil {
+		if pgContainer != nil {
+			_ = pgContainer.Terminate(ctx)
+		}
 		fmt.Fprintf(os.Stderr, "failed to start postgres testcontainer: %v\n", err)
 		os.Exit(1)
 	}

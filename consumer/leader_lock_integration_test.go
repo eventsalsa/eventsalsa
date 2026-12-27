@@ -26,6 +26,9 @@ func TestDropLeaderConnection_CanceledPingReleasesAdvisoryLock(t *testing.T) {
 		postgres.BasicWaitStrategies(),
 	)
 	if err != nil {
+		if pgContainer != nil {
+			_ = pgContainer.Terminate(ctx)
+		}
 		t.Fatalf("start postgres testcontainer: %v", err)
 	}
 	t.Cleanup(func() {
