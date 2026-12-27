@@ -18,20 +18,41 @@ import (
 const maxRedriveErrorBytes = 16 * 1024
 
 func sanitizeErrorText(err error) string {
-	s := strings.ToValidUTF8(err.Error(), "\uFFFD")
-	s = strings.ReplaceAll(s, "\x00", "")
-	if len(s) <= maxRedriveErrorBytes {
-		return s
+	raw := err.Error()
+	if len(raw) <= maxRedriveErrorBytes && utf8.ValidString(raw) && !strings.ContainsRune(raw, '\x00') {
+		return raw
 	}
-	n := 0
-	for n < len(s) {
-		_, size := utf8.DecodeRuneInString(s[n:])
-		if n+size > maxRedriveErrorBytes {
+
+	capacity := min(len(raw), maxRedriveErrorBytes)
+	var b strings.Builder
+	b.Grow(capacity)
+
+	const replacement = "\uFFFD"
+	prevInvalid := false
+	for i := 0; i < len(raw); {
+		r, size := utf8.DecodeRuneInString(raw[i:])
+		i += size
+		if r == utf8.RuneError && size == 1 {
+			if prevInvalid {
+				continue
+			}
+			prevInvalid = true
+			if b.Len()+len(replacement) > maxRedriveErrorBytes {
+				break
+			}
+			b.WriteString(replacement)
+			continue
+		}
+		prevInvalid = false
+		if r == '\x00' {
+			continue
+		}
+		if b.Len()+size > maxRedriveErrorBytes {
 			break
 		}
-		n += size
+		b.WriteRune(r)
 	}
-	return s[:n]
+	return b.String()
 }
 
 // Redrive replays an entry using a strict two-phase lease protocol:
