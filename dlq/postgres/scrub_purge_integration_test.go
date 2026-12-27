@@ -562,3 +562,84 @@ func TestPurgeArchive_SkipLocked_UnpartitionedAndNative(t *testing.T) {
 		})
 	}
 }
+
+// Concurrent Redrive and ScrubBySubject on a native partitioned archive never deadlocks or leaks erased payloads.
+func TestScrubBySubject_ConcurrentStress_NativePartitioned(t *testing.T) {
+	env := setupCustomEnv(t, nil, "", nativeMonthPartition(), postgres.WithLeaseDuration(time.Minute))
+	ctx := t.Context()
+	const canary = "CANARY-GDPR-STRESS-SECRET"
+
+	now := time.Now().UTC()
+	env.clock.Set(time.Date(now.Year(), now.Month(), 15, 12, 0, 0, 0, time.UTC))
+
+	const n = 25
+	seeds := make([]dlq.Entry, n)
+	for i := range n {
+		rec, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
+			Queue:      "gdpr",
+			OriginalID: fmt.Sprintf("g-%d", i),
+			SubjectID:  "gdpr-user",
+			Payload:    []byte(canary),
+		})
+		if err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+		seeds[i] = rec
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, n+5)
+
+	// Start concurrent redrivers.
+	for i := range n {
+		wg.Add(1)
+		go func(id uuid.UUID) {
+			defer wg.Done()
+			_, err := env.dlq.Redrive(ctx, env.pool, id, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+				time.Sleep(time.Millisecond)
+				return nil
+			}))
+			if err != nil {
+				errs <- fmt.Errorf("redrive %s: %w", id, err)
+			}
+		}(seeds[i].ID)
+	}
+
+	// Start concurrent scrubbers.
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				if _, err := env.dlq.ScrubBySubject(ctx, env.pool, "gdpr-user"); err != nil {
+					errs <- fmt.Errorf("scrub: %w", err)
+					return
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("stress error: %v", err)
+	}
+
+	// Final scrub sweep to guarantee any entry archived after last scrub goroutine is scrubbed too.
+	if _, err := env.dlq.ScrubBySubject(ctx, env.pool, "gdpr-user"); err != nil {
+		t.Fatalf("final scrub: %v", err)
+	}
+
+	var leaks int
+	err := env.pool.QueryRow(ctx, fmt.Sprintf(`
+		SELECT (SELECT COUNT(*) FROM %s WHERE payload IS NOT NULL AND position(convert_to($1, 'UTF8') IN payload) > 0)
+		     + (SELECT COUNT(*) FROM %s WHERE payload IS NOT NULL AND position(convert_to($1, 'UTF8') IN payload) > 0)
+	`, env.entriesTable, env.archiveTable), canary).Scan(&leaks)
+	if err != nil {
+		t.Fatalf("canary scan: %v", err)
+	}
+	if leaks != 0 {
+		t.Fatalf("GDPR canary leaked in %d rows", leaks)
+	}
+}
