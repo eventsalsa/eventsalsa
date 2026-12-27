@@ -1,8 +1,32 @@
 # PostgreSQL Roles, `SET LOCAL ROLE`, and Multi-BC Worker Reference
 
-## 1. SQL Role & Default-Privilege Bootstrap Template
+## 1. Out-of-Band `LOGIN` Roles & Zero-Credential Schema Bootstrap
 
-> Inject all passwords from secret management or environment variables during provisioning (for example via `psql` variables). Never commit hardcoded password literals.
+Keep cluster-level `LOGIN` role authentication completely out of version-controlled SQL migrations.
+
+### 1a. Out-of-Band `LOGIN` Role Provisioning (Never in SQL Migrations)
+
+Provision `LOGIN` roles (`app_migrator`, `app_rw`, `app_ro`, `<bc>_worker`) outside SQL migrations via your platform's authentication and provisioning layer: IAM/Workload Identity, mTLS client certificates, a Kubernetes database operator (for example CloudNativePG), Terraform/Vault, or a local-dev shell init script. Never add `PASSWORD` clauses or credentials to `.sql` migration files.
+
+```sql
+-- Role definitions with zero inline passwords (authentication managed out-of-band).
+CREATE ROLE app_migrator    LOGIN;
+CREATE ROLE app_rw          LOGIN NOINHERIT;
+CREATE ROLE app_ro          LOGIN NOINHERIT;
+CREATE ROLE ordering_worker LOGIN INHERIT;
+```
+
+For local development only, inject SCRAM passwords from environment variables via a `psql` heredoc (never use `-c`, which does not perform `psql` `:'var'` interpolation, and never write passwords into `.sql` migration files):
+
+```bash
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" -v pw="$APP_RW_PASSWORD" <<'SQL'
+ALTER ROLE app_rw PASSWORD :'pw';
+SQL
+```
+
+Repeat the same out-of-band command for `app_migrator`, `app_ro`, and each `<bc>_worker` role during local container initialization.
+
+### 1b. Zero-Credential Schema, `NOLOGIN` Functional Roles, & Default Privileges
 
 Run migrations exclusively as `app_migrator`, keeping per-BC migration files under `<bc>/infra/migrations` when `schema-isolation` is enabled.
 
@@ -10,17 +34,11 @@ Run migrations exclusively as `app_migrator`, keeping per-BC migration files und
 -- 1. Lock down the default public schema.
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
--- 2. Base roles: dedicated migrator plus NOINHERIT CQRS login roles.
---    Replace placeholders with values injected from your secret manager.
-CREATE ROLE app_migrator LOGIN PASSWORD '<from-secret-manager>';
-CREATE ROLE app_rw       LOGIN NOINHERIT PASSWORD '<from-secret-manager>';
-CREATE ROLE app_ro       LOGIN NOINHERIT PASSWORD '<from-secret-manager>';
-
--- 3. Per-BC schema owned by app_migrator (repeat per bounded context, e.g. ordering, payments).
+-- 2. Per-BC schema owned by app_migrator (repeat per bounded context, e.g. ordering, payments).
 CREATE SCHEMA IF NOT EXISTS ordering AUTHORIZATION app_migrator;
 REVOKE ALL ON SCHEMA ordering FROM PUBLIC;
 
--- 4. Per-BC schema-scoped NOLOGIN roles.
+-- 3. Per-BC schema-scoped NOLOGIN roles.
 CREATE ROLE ordering_rw NOLOGIN;
 CREATE ROLE ordering_ro NOLOGIN;
 
@@ -30,7 +48,7 @@ GRANT USAGE ON SCHEMA ordering TO ordering_rw, ordering_ro;
 GRANT ordering_rw TO app_rw;
 GRANT ordering_ro TO app_ro;
 
--- 5. Default privileges for objects subsequently created by app_migrator in ordering.
+-- 4. Default privileges for objects subsequently created by app_migrator in ordering.
 --    (If tables or sequences already exist, also GRANT ... ON ALL TABLES / SEQUENCES IN SCHEMA ordering.)
 ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA ordering
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ordering_rw;
@@ -39,12 +57,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA ordering
 ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA ordering
     GRANT SELECT ON TABLES TO ordering_ro;
 
--- 6. Dedicated login role for ordering's consumer daemon / outbox forwarder.
---    Inherits ordering_rw only — safe behind PgBouncer transaction pooling without SET LOCAL ROLE.
-CREATE ROLE ordering_worker LOGIN INHERIT PASSWORD '<from-secret-manager>';
+-- 5. Dedicated worker membership: ordering_worker inherits ordering_rw only —
+--    safe behind PgBouncer transaction pooling without SET LOCAL ROLE.
 GRANT ordering_rw TO ordering_worker;
 
--- 7. Optional: grant minimal explicit table rights on infrastructure.* ONLY for
+-- 6. Optional: grant minimal explicit table rights on infrastructure.* ONLY for
 --    genuinely cross-BC shared tables (colocate per-BC consumer_*, encryption_keys,
 --    dlq_*, and outbox tables inside ordering.* by default).
 -- GRANT USAGE ON SCHEMA infrastructure TO ordering_rw;
