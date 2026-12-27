@@ -28,7 +28,7 @@ Repeat the same out-of-band command for `app_migrator`, `app_ro`, and each `<bc>
 
 ### 1b. Zero-Credential Schema, `NOLOGIN` Functional Roles, & Default Privileges
 
-Run migrations exclusively as `app_migrator`, keeping per-BC migration files under `<bc>/infra/migrations` when `schema-isolation` is enabled.
+Run migrations exclusively as `app_migrator` in a dedicated migration job or deployment step—keep `app_migrator` credentials out of runtime API/worker containers even when shipping a unified server binary (never auto-migrate on web-server boot). Define each bounded context's schema, `NOLOGIN` roles, and privilege DDL in its first migration under `<bc>/infra/migrations` rather than Docker-init-only scripts so environments outside Docker `initdb` stay portable.
 
 ```sql
 -- 1. Lock down the default public schema.

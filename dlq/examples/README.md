@@ -2,7 +2,7 @@
 
 Runnable examples and PostgreSQL integration tests for `eventsalsa.dev/dlq`.
 
-The root `eventsalsa.dev/dlq` module carries zero dependencies on `store`, `consumer`, or Watermill. Integration hooks live in this standalone `dlq/examples` submodule (excluded from `release-please`) so every glue pattern is compiled and verified against real PostgreSQL.
+The root `eventsalsa.dev/dlq` module carries zero dependencies on `store`, `consumer`, or Watermill. Integration hooks live in this standalone `dlq/examples` submodule (excluded from `release-please`) so every adapter hook is compiled and verified against real PostgreSQL.
 
 ## Examples
 

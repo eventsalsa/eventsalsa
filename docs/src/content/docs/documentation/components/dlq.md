@@ -286,6 +286,7 @@ func newWatermillDLQMiddleware(
 	q *dlqpostgres.DLQ,
 	queueName, fallbackTopic string,
 	maxRetries int,
+	isPermanent func(error) bool,
 ) message.HandlerMiddleware {
 	return func(next message.HandlerFunc) message.HandlerFunc {
 		return func(orig *message.Message) ([]*message.Message, error) {
@@ -311,15 +312,22 @@ func newWatermillDLQMiddleware(
 			if marshalErr != nil {
 				return nil, marshalErr
 			}
+
+			errorClass := "RetriesExhausted"
+			attempts := 1 + maxRetries
+			if isPermanent != nil && isPermanent(err) {
+				errorClass = "PermanentFailure"
+				attempts = 1
+			}
 			_, recErr := q.Record(orig.Context(), pool, dlq.NewEntry{
 				Queue:          queueName,
 				Source:         topic,
 				OriginalID:     orig.UUID,
 				IdempotencyKey: queueName + ":" + orig.UUID,
 				SubjectID:      orig.Metadata.Get("subject_id"),
-				ErrorClass:     "RetriesExhausted",
+				ErrorClass:     errorClass,
 				ErrorMessage:   err.Error(),
-				Attempts:       1 + maxRetries,
+				Attempts:       attempts,
 				Payload:        orig.Payload,
 				Metadata:       meta,
 			})
