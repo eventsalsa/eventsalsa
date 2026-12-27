@@ -68,6 +68,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if flags.NArg() > 0 {
+		return writeError(stderr, fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " ")))
+	}
 
 	filenameSet := false
 	retentionSet := false
