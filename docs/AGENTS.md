@@ -21,11 +21,13 @@ We enforce strict git conventions to keep the repository history clean and trace
 ## Development Guidelines
 
 - **Authority**: Do not invent APIs, guarantees, or workflows. If authoritative details about `eventsalsa` components are missing, leave a neutral placeholder.
-- **Tone**: Keep documentation chapters in a professional, natural tone. Do not write heading-only code sections; explain snippets before and after they appear.
+- **Tone**: Keep documentation chapters in a direct, natural technical tone following `.agents/rules/editorial.instructions.md` and `.agents/skills/editorial-prose-audit/SKILL.md`. Do not write heading-only code sections; explain snippets before and after they appear.
 - **Design exports**: Do not use secondary design exports as product truth for content or information architecture.
-- **Validation**: Validate changes with local build and dev commands:
+- **Validation**: Validate changes with local build and lint commands:
   - `npm install`
   - `npm run dev`
+  - `npm run lint:prose`
+  - `npm test`
   - `npm run build`
 
 ## Workspace Context & Capabilities

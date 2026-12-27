@@ -17,9 +17,9 @@ After a few iterations of vibe coding, small shortcuts compound: invariants drif
 
 1. **Domain-Driven Design (DDD):** focus on discovering the shared language of your domain and drawing clear boundaries where meanings change. Historically DDD was hard to adopt because the upfront modeling and boilerplate felt heavy; coding agents make applying those boundaries far more practical.
 2. **Event Storming:** gather around the events that matter in your domain before writing code, mapping actors, commands, events, policies, and read models in plain sight.
-3. **Deterministic verification:** capture that flow in a readable `.choreo` spec and check real integration-test execution traces against it mechanically—not by asking another prompt to guess whether the code matches.
+3. **Deterministic verification:** capture that flow in a readable `.choreo` spec and check real integration-test execution traces against it mechanically, instead of asking another prompt to guess whether the code matches.
 
-*(Note: throughout these docs, **domain** means the problem space your software models—which is often broader than, or distinct from, a commercial business.)*
+*(Note: throughout these docs, **domain** means the problem space your software models, which is often broader than or distinct from a commercial business.)*
 
 ## 1. Install the CLIs and bootstrap a repository
 
@@ -61,7 +61,7 @@ Run `eventsalsa list` at any time to inspect the skills, packs, and add-ons comp
 
 ## 2. Discover and specify your domain
 
-With the `storming` add-on installed, start from the events your team discovered in a workshop—before touching Go code:
+With the `storming` add-on installed, start from the events your team discovered in a workshop before touching Go code:
 
 ```text
 /eventsalsa-storming — my team mapped these events for ordering:
@@ -161,10 +161,10 @@ Once the spec looks right, explicitly invoke the multi-stage workflow in the sam
 
 Instead of collapsing design, coding, and self-review into one un-gated pass, the workflow advances through **isolated roles**:
 
-1. **Spec Architect (Gate 1 — spec freeze):** Locks `specs/ordering/` (`.choreo`, `domain.md`, and optional `infra.md`) with zero open decisions and passing `choreo lint -strict` and `eventsalsa check-specs -dir .`.
-2. **Builder subagent (Gate 2 — build & static integrity):** Implements the slice—pure `domain/` (`Decider`, sentinels, `spectest` unit tests), CQRS handlers, `public/` contracts, migrations, infra adapters (consumers, subscribers, projections, gateways), API with OpenAPI contracts, and integration tests—passing `go test -race`, `eventsalsa check-events`, and `go-arch-lint check`.
+1. **Spec Architect (Gate 1: spec freeze):** Locks `specs/ordering/` (`.choreo`, `domain.md`, and optional `infra.md`) with zero open decisions and passing `choreo lint -strict` and `eventsalsa check-specs -dir .`.
+2. **Builder subagent (Gate 2: build & static integrity):** Implements the slice (pure `domain/` with `Decider`, sentinels, and `spectest` unit tests; CQRS handlers; `public/` contracts; migrations; infra adapters; API with OpenAPI contracts; and integration tests), passing `go test -race`, `eventsalsa check-events`, and `go-arch-lint check`.
 3. **Trace verification (`choreo verify`):** Runs the real integration tests against PostgreSQL and verifies the captured runtime trace directly against `specs/ordering/`.
-4. **Oracle subagent (`eventsalsa-oracle`):** Runs independently from the Builder—probing public endpoints without reading implementation internals, then checking the code and diff to verify `specs/ordering/` is genuinely enforced (emitting a strict `PASS` or `FAIL` verdict).
+4. **Oracle subagent (`eventsalsa-oracle`):** Runs independently from the Builder, probing public endpoints without reading implementation internals, then checking the code and diff to verify `specs/ordering/` is genuinely enforced (emitting a strict `PASS` or `FAIL` verdict).
 
 Any `FAIL` cycles back to the Builder rather than waiving rules during verification.
 
@@ -175,11 +175,11 @@ What makes this workflow dependable is that the **exact same `.choreo` spec** si
 | Job | What happens | Why it matters |
 | :--- | :--- | :--- |
 | **1. Input** | Drives code, contracts, migrations, and test scaffolding inside `eventsalsa-sdd`. | Agents build against explicit boundaries and named domain rules instead of guessing from chat history. |
-| **2. Verification** | Checks the live runtime trace emitted by your integration tests (`choreo verify`). | Integration tests become **first-class citizens**—they produce proof of what actually executed, making the whole system far more reliable. |
+| **2. Verification** | Checks the live runtime trace emitted by your integration tests (`choreo verify`). | Integration tests emit proof of what actually executed so regressions fail deterministically. |
 
 ## 5. Review PRs at a glance
 
-When AI ships hundreds of lines per pull request—domain files, migrations, consumers, subscribers, OpenAPI specs, wiring, and tests—spotting what actually shifted in domain behavior gets buried fast.
+When AI ships hundreds of lines per pull request (domain files, migrations, consumers, subscribers, OpenAPI specs, wiring, and tests), spotting what actually shifted in domain behavior gets buried fast.
 
 With the `pr-workflows` add-on, CI diffs your branch's choreography against `main` (`choreo diff`) and produces a visual diff as an untracked artifact so your Git history stays clean. Reviewers **judge the domain change first** before diving into nitty-gritty code:
 

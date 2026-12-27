@@ -84,6 +84,7 @@ Always check formatting (`gofmt -w -s .`; `make fmt` intentionally omits `goimpo
 ## 5. Writing & Authoring Conventions
 
 - **Describe final state only**: In code, comments, docs, skills, specs, and tests, describe only what the system *is* and *does* now. Never mention rejected ideas, brainstormed alternatives, "no longer X", "does not do Y (from earlier discussion)", or historical migration chatter unless it is an active runtime invariant a reader could actually violate.
+- **Keep technical prose free of AI-writing tells**: Avoid cute openers (*"Imagine..."*), negative parallelisms (*"not just X, it's Y"*), AI clichés (*leveraged*, *drastically*, *seamlessly*, *first-class citizen*, *under the hood*, *it is worth*), em-dash chains/overuse, and meta-chatter while preserving exact identifiers, code blocks, numerical precision, and scannable tables/headings. Follow `docs/.agents/rules/editorial.instructions.md` and `docs/.agents/skills/editorial-prose-audit/SKILL.md`, and run `npm --prefix docs run lint:prose` (enforced by `make docs-build` and CI).
 
 ---
 

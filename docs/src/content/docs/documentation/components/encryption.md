@@ -5,9 +5,9 @@ description: Secure event payloads with KMS-native envelope encryption, stateles
 
 `eventsalsa.dev/encryption` provides KMS-native envelope encryption and key management for event-sourced systems in Go.
 
-In event-sourced architectures, event stores are append-only and immutable. Once sensitive data—such as personally identifiable information (PII) or operational credentials—is written to an event log in cleartext, removing or altering it later requires rewriting history. `eventsalsa.dev/encryption` addresses this challenge with a decoupled two-tier encryption model that supports Cloud KMS and local Key Encryption Keys (KEKs), GDPR crypto-shredding, secret key rotation, batch KEK rewrapping, and deterministic blind indexing.
+In event-sourced architectures, event stores are append-only and immutable. Once sensitive data (such as personally identifiable information (PII) or operational credentials) is written to an event log in cleartext, removing or altering it later requires rewriting history. `eventsalsa.dev/encryption` addresses this challenge with a decoupled two-tier encryption model that supports Cloud KMS and local Key Encryption Keys (KEKs), GDPR crypto-shredding, secret key rotation, batch KEK rewrapping, and deterministic blind indexing.
 
-`eventsalsa.dev/encryption` is completely standalone. It does not depend on `eventsalsa.dev/store` or `eventsalsa.dev/consumer`, making it easy to integrate into existing database workflows, event sourcing frameworks, or custom storage layers.
+`eventsalsa.dev/encryption` is completely standalone. It does not depend on `eventsalsa.dev/store` or `eventsalsa.dev/consumer`, so it integrates directly into existing database workflows, event sourcing frameworks, or custom storage layers.
 
 :::caution
 Decide how sensitive fields will be protected before an event schema is deployed to production. Because event streams are immutable, changing encryption strategies after cleartext data has been persisted is expensive and complex.
@@ -385,7 +385,7 @@ Sessions also expose bytes-first `sess.Encrypt(plaintext, aad []byte)` and `sess
 
 In event-sourced applications, creating a DEK and appending the resulting event should happen inside the same database transaction.
 
-`postgres.Store` is stateless and does not hold an internal connection pool. All store methods accept any executor satisfying the standard `pgx` query interface (`*pgxpool.Pool`, `pgx.Tx`, or `*pgx.Conn`), allowing you to pass an active transaction directly:
+`postgres.Store` is stateless and does not hold an internal connection pool. All store methods accept any executor satisfying the standard `pgx` query interface (`*pgxpool.Pool`, `pgx.Tx`, or `*pgx.Conn`) so you can pass an active transaction directly:
 
 ```go
 package app
@@ -831,7 +831,7 @@ func NewUserEventCodec(env *envelope.Envelope, keyStore *encpostgres.Store) (cqr
 }
 ```
 
-Wire that `EventCodec[any]` into `cqrspostgres.NewEventRepository` (or `cqrspostgres.NewSnapshotAdapter`) and `persistence.MustNewCommandHandler`—no application service wrapper or `pgx.Tx` in `context.Context` required.
+Wire that `EventCodec[any]` into `cqrspostgres.NewEventRepository` (or `cqrspostgres.NewSnapshotAdapter`) and `persistence.MustNewCommandHandler` with no application service wrapper or `pgx.Tx` in `context.Context`.
 
 :::tip[Snapshots with encrypted aggregates]
 `eventsalsa.dev/snapshot` passes `(ctx, tx, meta)` to both `Codec[T]` and `PayloadTransformer`:
@@ -848,7 +848,7 @@ Avoid projecting decrypted plaintext into read model tables unless strictly nece
 
 Instead, follow three rules when designing read models for sensitive data:
 1. **For retrieval**: Store the **ciphertext** and **`key_version`** (and field-specific version when fields use independent rotatable keys) in the read model table during projection, and decrypt in memory on the read path after querying rows.
-2. **For filtering and lookups**: Store a **keyed HMAC blind index** (`hash.HMACHasher`, canonicalized before hashing) in a **nullable `UNIQUE` `*_bidx` column** (`NULL` on empty or redacted values—never `HMAC("")`) and **always prefer exact-match lookups** (`WHERE email_bidx = $1`) over substring, prefix, or full-text search.
+2. **For filtering and lookups**: Store a **keyed HMAC blind index** (`hash.HMACHasher`, canonicalized before hashing) in a **nullable `UNIQUE` `*_bidx` column** (`NULL` on empty or redacted values, never `HMAC("")`) and **always prefer exact-match lookups** (`WHERE email_bidx = $1`) over substring, prefix, or full-text search.
 3. **Skip decoding non-PII events**: Filter early by `pe.EventType` (or `consumer.OnEventTypes`) so projections that do not touch encrypted fields never query `encryption_keys` or invoke KMS unwraps.
 :::
 
@@ -1077,12 +1077,12 @@ For exact-match lookups (`FindUserByEmail`), canonicalize the input with `normal
 
 ## GDPR crypto-shredding (Right to Erasure)
 
-Under privacy regulations such as GDPR (Article 17 — Right to Erasure), users have the right to request deletion of their personal data. In an append-only event store, deleting or updating past events violates immutability and invalidates stream integrity.
+Under privacy regulations such as GDPR (Article 17: Right to Erasure), users have the right to request deletion of their personal data. In an append-only event store, deleting or updating past events violates immutability and invalidates stream integrity.
 
 Crypto-shredding solves this problem:
 
 1. Each subject is assigned a dedicated DEK (for example, `scope="user_pii", scopeID=userID`).
-2. When an erasure command (`DeleteUser`) emits `UserDeleted`, an **inline `cqrspostgres.Projection`** executes inside the **exact same `pgx.Tx`** as the append—permanently deleting the DEK via `keyStore.DestroyKeys` and purging all cached snapshots for the stream via `snapshotStore.Delete`.
+2. When an erasure command (`DeleteUser`) emits `UserDeleted`, an **inline `cqrspostgres.Projection`** executes inside the **exact same `pgx.Tx`** as the append, permanently deleting the DEK via `keyStore.DestroyKeys` and purging all cached snapshots for the stream via `snapshotStore.Delete`.
 3. Any `kek.CachingKeyring` is invalidated **strictly post-commit** so cached DEKs cannot survive on the process heap while failed transactions never purge cache state.
 
 ```go
@@ -1217,7 +1217,7 @@ func RotateSecretExample(ctx context.Context, pool *pgxpool.Pool, env *envelope.
 
 ## KEK rotation and rewrapping (`postgres.RewrapKeys`)
 
-When rotating master KEKs—or migrating from local KEKs to AWS KMS or Google Cloud KMS—new DEKs are wrapped with the keyring's active KEK, while existing DEKs stored under the old KEK ID are re-encrypted in batches using `postgres.RewrapKeys`.
+When rotating master KEKs (or migrating from local KEKs to AWS KMS or Google Cloud KMS), new DEKs are wrapped with the keyring's active KEK, while existing DEKs stored under the old KEK ID are re-encrypted in batches using `postgres.RewrapKeys`.
 
 `postgres.RewrapKeys` re-wraps stored DEKs in place without rotating DEKs or re-encrypting application payloads.
 
@@ -1261,7 +1261,7 @@ When rotating master KEKs—or migrating from local KEKs to AWS KMS or Google Cl
 
 ### How rewrap operates
 
-- Runs in short, PostgreSQL-managed batch transactions using `FOR UPDATE SKIP LOCKED`, making concurrent rewrap workers safe.
+- Runs in short, PostgreSQL-managed batch transactions using `FOR UPDATE SKIP LOCKED` so concurrent rewrap workers run safely.
 - Verifies and preserves each row's canonical `KeyScope.AAD()` (`scope`, `scope_id`, `key_version`) during unwrap and wrap; if a row's ciphertext was tampered with or transplanted, the batch fails with `encryption.ErrDecryption` and rolls back.
 - Uses native server-side re-encryption (`kms:ReEncrypt`) automatically when both source and target wrappers are `*awskms.Wrapper` instances sharing a client, and falls back to `Unwrap` + `Wrap` (with immediate memory scrubbing) when migrating across different providers.
 - Covers both active and soft-revoked DEK rows without modifying `key_version` or touching application ciphertexts.
@@ -1301,7 +1301,7 @@ func main() {
 ```
 
 Use deterministic blind indexes for:
-- Enforcing uniqueness constraints in database tables using nullable `UNIQUE` columns (e.g., `email_bidx TEXT UNIQUE` or a partial index `WHERE email_bidx IS NOT NULL`)—canonicalizing inputs (such as `strings.TrimSpace` + `strings.ToLower`) before hashing and writing SQL `NULL` (never `HMAC("")`) on empty or redacted values.
+- Enforcing uniqueness constraints in database tables using nullable `UNIQUE` columns (for example, `email_bidx TEXT UNIQUE` or a partial index `WHERE email_bidx IS NOT NULL`), canonicalizing inputs (such as `strings.TrimSpace` + `strings.ToLower`) before hashing and writing SQL `NULL` (never `HMAC("")`) on empty or redacted values.
 - Locating records by sensitive identifiers without storing plaintext.
 - Generating deterministic stream IDs from sensitive keys.
 
@@ -1338,7 +1338,7 @@ message SealedPayload {
 ```
 
 - **`nonce` is omitted** because `cipher.Cipher` (such as `cipher/aesgcm`) already packs `[nonce][ciphertext][tag]` inside `ciphertext`.
-- **`aad` is omitted** because the receiver must independently recompute expected AAD from stable outer contract metadata (for example, `messaging.BuildAAD(eventID, contractType, producerBC)` — never the physical transport topic name). Reading `aad` from inside the sealed message would allow a transplanted blob to pass verification.
+- **`aad` is omitted** because the receiver must independently recompute expected AAD from stable outer contract metadata (for example, `messaging.BuildAAD(eventID, contractType, producerBC)`, never the physical transport topic name). Reading `aad` from inside the sealed message would allow a transplanted blob to pass verification.
 
 ### Stateless `envelope.Seal` and `envelope.Open`
 

@@ -5,7 +5,7 @@ description: Test pure Go domain decision and state-evolution rules in memory us
 
 `eventsalsa.dev/spectest` provides a zero-dependency BDD `Given / When / Then` test harness for pure Go domain behavior.
 
-It tests your `initial`, `evolve`, and `decide` functions in microseconds using only the Go standard library—with zero dependencies on `eventsalsa.dev/cqrs`, `eventsalsa.dev/store`, databases, or message brokers. Because the exact same pure functions back both Event Sourcing and plain relational state storage in [`eventsalsa.dev/cqrs/persistence`](../cqrs/persistence/), your specification tests stay completely storage-agnostic.
+It tests your `initial`, `evolve`, and `decide` functions in microseconds using only the Go standard library, with zero dependencies on `eventsalsa.dev/cqrs`, `eventsalsa.dev/store`, databases, or message brokers. Because the exact same pure functions back both Event Sourcing and plain relational state storage in [`eventsalsa.dev/cqrs/persistence`](../cqrs/persistence/), your specification tests stay completely storage-agnostic.
 
 ## Installation
 
@@ -152,12 +152,12 @@ Every assertion method on `*Outcome[S, E]` marks the outcome as asserted, calls 
 | `ThenErrorCheck(check func(error))` | `err != nil`, `len(events) == 0` (`check` non-nil), and runs custom error assertions (for example `errors.As` or domain helpers) |
 
 :::tip
-Because `Then` compares emitted events using `reflect.DeepEqual`, watch out for non-deterministic fields such as `time.Now()` inside events during specs—inject a fixed timestamp into the command or check timestamp ranges via custom assertions when needed.
+Because `Then` compares emitted events using `reflect.DeepEqual`, watch out for non-deterministic fields such as `time.Now()` inside events during specs. Inject a fixed timestamp into the command or check timestamp ranges via custom assertions when needed.
 :::
 
 ## Subtests and parallel tests
 
-`spectest` holds no shared global state. Inside table-driven or `t.Run` subtests—especially parallel subtests—construct `spectest.For(t, ...)` using the **inner subtest `t`** so failure line numbers and helper calls report against the failing subtest rather than the parent test:
+`spectest` holds no shared global state. Inside table-driven or `t.Run` subtests (especially parallel subtests), construct `spectest.For(t, ...)` using the **inner subtest `t`** so failure line numbers and helper calls report against the failing subtest rather than the parent test:
 
 ```go
 for _, tc := range cases {

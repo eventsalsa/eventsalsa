@@ -20,7 +20,7 @@ At a practical level, the component covers:
 
 Appending is the write operation at the heart of the store. You construct one or more `store.Event` values, open a SQL transaction, and call `Append`.
 
-Every append is scoped to one stream instance. In other words, the events in a single append call must all share the same `StreamType` and `StreamID`. That matches the shape of a command in a typical event-sourced system: one command loads one aggregate, makes a decision, emits one or more events, and commits them atomically to the stream.
+Every append is scoped to one stream instance: the events in a single append call must all share the same `StreamType` and `StreamID`. That matches the shape of a command in a typical event-sourced system: one command loads one aggregate, makes a decision, emits one or more events, and commits them atomically to the stream.
 
 In a healthy codebase, this usually lives in a repository adapter or persistence adapter rather than directly in an HTTP handler or service layer.
 
@@ -71,7 +71,7 @@ That is the normal safety mechanism for command handling in event sourcing. You 
 | `store.Exact(n)` | The stream must currently be at version `n`. | Normal updates to an existing stream. |
 | `store.Any()` | Skip version validation entirely. | Specialized cases such as imports or internal tooling. |
 
-`NoStream()` is the clearest way to express stream creation, even though `Exact(0)` is equivalent under the hood.
+`NoStream()` is the clearest way to express stream creation, and `Exact(0)` is equivalent.
 
 In practice, optimistic concurrency looks like this:
 
@@ -293,7 +293,7 @@ Even if your first release only has `v1`, the explicit directory makes the inten
 
 ### Custom field codecs (`-custom`)
 
-When specific event fields need custom wire encoding—such as field-level envelope encryption via [`eventsalsa.dev/encryption`](../encryption/)—pass one comma-separated `-custom` flag listing `Event.Field` (matches every version declaring `Field`) or `Event.vN.Field` (pins a single version):
+When specific event fields need custom wire encoding (such as field-level envelope encryption via [`eventsalsa.dev/encryption`](../encryption/)), pass one comma-separated `-custom` flag listing `Event.Field` (matches every version declaring `Field`) or `Event.vN.Field` (pins a single version):
 
 ```go
 //go:generate go tool eventmap-gen -input ../../../domain/user/events -output . -package persistence -custom UserRegistered.Email,UserRegistered.v1.Secret
@@ -426,7 +426,7 @@ stream, err := eventStore.ReadStream(ctx, tx, "Order", orderID, &fromVersion, &t
 
 ### Load and replay with generated helpers
 
-There are two layers involved here and it is worth keeping them separate.
+Two layers are involved here, and keeping them separate simplifies testing:
 
 The repository adapter is responsible for reading the stream and translating persisted events into domain events. The aggregate is responsible for applying already-decoded domain events.
 
