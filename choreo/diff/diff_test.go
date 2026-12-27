@@ -8,6 +8,7 @@ import (
 
 	"eventsalsa.dev/choreo"
 	"eventsalsa.dev/choreo/diff"
+	"eventsalsa.dev/choreo/spec"
 )
 
 func sampleSnapshot(t *testing.T, includeProjection, includeRemovedContract, alterMapping bool) *choreo.Snapshot {
@@ -2159,4 +2160,280 @@ func TestCompare_UnmarshalableMetadata(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompare_StructuralBoundaryIntegrationEventName(t *testing.T) {
+	t.Parallel()
+
+	const contractID = "ordering.integration.order_placed.v1"
+
+	compileSpec := func(t *testing.T, contractBlock string) *choreo.Snapshot {
+		t.Helper()
+		src := `context ordering {
+  ` + contractBlock + `
+
+  event OrderPlaced v1
+  command PlaceOrder {
+    emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+  on OrderPlaced {
+    publishes ` + contractID + ` via "OrderPlaced Outbound ACL"
+  }
+}
+
+context billing {
+  projection invoice_summaries {
+    table "billing.invoice_summaries"
+    operation "upsert"
+    on InvoiceDrafted
+  }
+  event InvoiceDrafted v1
+  command DraftInvoice {
+    emits InvoiceDrafted
+  }
+  policy OrderPlacedPolicy {
+    on contract ` + contractID + ` via "OrderPlaced Inbound ACL" {
+      dispatches DraftInvoice
+    }
+  }
+}
+
+scenario "place-order" {
+  step ordering.PlaceOrder by Customer
+}
+`
+		f, diags := spec.ParseFile("test.choreo", []byte(src))
+		for i := range diags {
+			if diags[i].Severity == spec.SeverityError {
+				t.Fatalf("spec error: %s", diags[i].String())
+			}
+		}
+		ws := spec.MergeFiles(".", f)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		return snap
+	}
+
+	buildLiveTrace := func(t *testing.T, ieName, projOp string) *choreo.Snapshot {
+		t.Helper()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "place-order", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+			{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: ieName, Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "OrderPlaced Inbound ACL", Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "pol1", ParentID: "a1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindPolicy, Name: "OrderPlacedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "pol1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindCommand, Name: "DraftInvoice", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindEvent, Name: "InvoiceDrafted", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+			{ID: "p1", ParentID: "e2", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindProjection, Name: "invoice_summaries", ReadModel: "billing.invoice_summaries", Operation: projOp, Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize live trace: %v", err)
+		}
+		return snap
+	}
+
+	cases := []struct {
+		name          string
+		contractBlock string
+		wantSpecName  string
+	}{
+		{
+			name:          "default display name",
+			contractBlock: "contract " + contractID,
+			wantSpecName:  "OrderPlaced v1",
+		},
+		{
+			name:          "custom display name",
+			contractBlock: "contract " + contractID + ` { name "Order Placed (Custom)" }`,
+			wantSpecName:  "Order Placed (Custom)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			compiled := compileSpec(t, tc.contractBlock)
+			var sawSpecIE bool
+			for i := range compiled.Nodes {
+				n := &compiled.Nodes[i]
+				if n.Kind == choreo.KindBoundary && n.BoundaryRole == choreo.BoundaryIntegrationEvent {
+					sawSpecIE = true
+					if n.Name != tc.wantSpecName {
+						t.Fatalf("compiled BoundaryIntegrationEvent.Name = %q, want %q", n.Name, tc.wantSpecName)
+					}
+				}
+			}
+			if !sawSpecIE {
+				t.Fatal("compiled spec missing BoundaryIntegrationEvent node")
+			}
+			live := buildLiveTrace(t, contractID, "upsert")
+
+			d, err := diff.Compare(compiled, live, diff.WithStructural())
+			if err != nil {
+				t.Fatalf("Compare structural: %v", err)
+			}
+			s := d.Summary
+			if s.AddedNodes != 0 || s.RemovedNodes != 0 || s.ChangedNodes != 0 ||
+				s.AddedEdges != 0 || s.RemovedEdges != 0 || s.TouchedFlows != 0 {
+				t.Fatalf("expected empty structural diff, got summary=%+v nodes=%+v", s, d.Nodes)
+			}
+
+			// Symmetric comparison (live as base, compiled as head) must also yield empty diff.
+			rev, err := diff.Compare(live, compiled, diff.WithStructural())
+			if err != nil {
+				t.Fatalf("Compare structural reverse: %v", err)
+			}
+			rs := rev.Summary
+			if rs.AddedNodes != 0 || rs.RemovedNodes != 0 || rs.ChangedNodes != 0 ||
+				rs.AddedEdges != 0 || rs.RemovedEdges != 0 || rs.TouchedFlows != 0 {
+				t.Fatalf("expected empty reverse structural diff, got summary=%+v", rs)
+			}
+
+			// Genuine downstream drift beneath the integration event must still be surfaced.
+			driftedLive := buildLiveTrace(t, contractID, "insert")
+			drifted, err := diff.Compare(compiled, driftedLive, diff.WithStructural())
+			if err != nil {
+				t.Fatalf("Compare structural drifted: %v", err)
+			}
+			if drifted.Summary.AddedNodes != 0 || drifted.Summary.RemovedNodes != 0 ||
+				drifted.Summary.ChangedNodes != 1 || drifted.Summary.TouchedFlows != 1 {
+				t.Fatalf("expected 1 changed downstream projection node, got %+v", drifted.Summary)
+			}
+			var sawOpChange bool
+			for i := range drifted.Nodes {
+				n := &drifted.Nodes[i]
+				if n.Name == "invoice_summaries" && n.Status == diff.StatusChanged {
+					for _, fc := range n.ChangedFields {
+						if fc.Field == "operation" && fc.Before == "upsert" && fc.After == "insert" {
+							sawOpChange = true
+						}
+					}
+				}
+			}
+			if !sawOpChange {
+				t.Fatalf("expected operation upsert->insert change on invoice_summaries, got %+v", drifted.Nodes)
+			}
+		})
+	}
+
+	t.Run("non-structural diff still reports BoundaryIntegrationEvent name changes", func(t *testing.T) {
+		t.Parallel()
+		specDefault := compileSpec(t, "contract "+contractID)
+		specCustom := compileSpec(t, "contract "+contractID+` { name "Order Placed (Custom)" }`)
+
+		d, err := diff.Compare(specDefault, specCustom)
+		if err != nil {
+			t.Fatalf("Compare non-structural: %v", err)
+		}
+		// Non-structural diff must NOT silently ignore display name changes on BoundaryIntegrationEvent.
+		if d.Summary.AddedNodes == 0 && d.Summary.RemovedNodes == 0 && d.Summary.ChangedNodes == 0 {
+			t.Fatalf("non-structural diff hid BoundaryIntegrationEvent name change: %+v", d.Summary)
+		}
+		// Directly compare two matched BoundaryIntegrationEvent nodes with identical IDs and different Name fields.
+		baseSnap := &choreo.Snapshot{
+			Nodes: []choreo.Node{{
+				ID:           "ordering:boundary:shared:f1:" + contractID,
+				TraceID:      "t1",
+				FlowKey:      "f1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Contract:     contractID,
+				Name:         "OrderPlaced v1",
+				Outcome:      choreo.OutcomeSucceeded,
+			}},
+			Flows: []choreo.Flow{{
+				TraceID:      "t1",
+				AnchorNodeID: "ordering:boundary:shared:f1:" + contractID,
+				FlowKey:      "f1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				Name:         "OrderPlaced v1",
+				Outcome:      choreo.OutcomeSucceeded,
+			}},
+		}
+		headSnap := &choreo.Snapshot{
+			Nodes: []choreo.Node{{
+				ID:           "ordering:boundary:shared:f1:" + contractID,
+				TraceID:      "t1",
+				FlowKey:      "f1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				BoundaryRole: choreo.BoundaryIntegrationEvent,
+				Contract:     contractID,
+				Name:         "Order Placed (Custom)",
+				Outcome:      choreo.OutcomeSucceeded,
+			}},
+			Flows: []choreo.Flow{{
+				TraceID:      "t1",
+				AnchorNodeID: "ordering:boundary:shared:f1:" + contractID,
+				FlowKey:      "f1",
+				BC:           "ordering",
+				Kind:         choreo.KindBoundary,
+				Name:         "Order Placed (Custom)",
+				Outcome:      choreo.OutcomeSucceeded,
+			}},
+		}
+		matchedDiff, err := diff.Compare(baseSnap, headSnap)
+		if err != nil {
+			t.Fatalf("Compare matched non-structural: %v", err)
+		}
+		if matchedDiff.Summary.ChangedNodes != 1 || len(matchedDiff.Nodes[0].ChangedFields) != 1 ||
+			matchedDiff.Nodes[0].ChangedFields[0].Field != "name" {
+			t.Fatalf("expected non-structural name FieldChange, got summary=%+v nodes=%+v", matchedDiff.Summary, matchedDiff.Nodes)
+		}
+	})
+
+	t.Run("flow anchored on remapped BoundaryIntegrationEvent stays unchanged", func(t *testing.T) {
+		t.Parallel()
+		baseSnap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "i1", TraceID: "t1", FlowKey: "pub", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "Order Placed (Custom)", Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		headSnap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "i1", TraceID: "t1", FlowKey: "pub", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: contractID, Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(baseSnap, headSnap, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.AddedNodes != 0 || d.Summary.RemovedNodes != 0 || d.Summary.ChangedNodes != 0 || d.Summary.TouchedFlows != 0 {
+			t.Fatalf("expected flow anchored on remapped BoundaryIntegrationEvent to stay unchanged, got summary=%+v flows=%+v", d.Summary, d.Flows)
+		}
+	})
+
+	t.Run("ambiguous duplicate BoundaryIntegrationEvent nodes are not mis-paired", func(t *testing.T) {
+		t.Parallel()
+		baseSnap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "i1", TraceID: "t1", FlowKey: "pub", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced Alias A", Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "i2", TraceID: "t1", FlowKey: "pub", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "OrderPlaced Alias B", Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize base: %v", err)
+		}
+		headSnap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "i1", TraceID: "t1", FlowKey: "pub", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: contractID, Contract: contractID, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize head: %v", err)
+		}
+		d, err := diff.Compare(baseSnap, headSnap, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare: %v", err)
+		}
+		if d.Summary.AddedNodes != 1 || d.Summary.RemovedNodes != 2 || d.Summary.ChangedNodes != 0 || d.Summary.UnchangedNodes != 0 {
+			t.Fatalf("expected ambiguous boundaries not to pair, got %+v", d.Summary)
+		}
+	})
 }

@@ -143,7 +143,7 @@ func Compare(base, head *choreo.Snapshot, opts ...CompareOption) (*ChoreographyD
 	summary.AddedEdges = addedEdges
 	summary.RemovedEdges = removedEdges
 
-	diffFlows, touched, err := diffFlowsList(base.Flows, head.Flows, diffNodes)
+	diffFlows, touched, err := diffFlowsList(base.Flows, head.Flows, diffNodes, baseToHeadID)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,17 @@ func diffNodesMap(baseNodes, headNodes []choreo.Node, structural bool) ([]DiffNo
 	allIDs := collectSortedNodeIDs(baseNodes, headNodes)
 
 	unmatchedBase, unmatchedHead := collectUnmatchedNodeIDs(allIDs, baseByID, headByID)
-	baseToHead, headToBase := matchContractVersionLineage(unmatchedBase, unmatchedHead, baseByID, headByID)
+	var baseToHead, headToBase map[string]string
+	if structural {
+		baseToHead, headToBase = matchStructuralBoundaryNames(unmatchedBase, unmatchedHead, baseByID, headByID)
+		if len(baseToHead) > 0 {
+			unmatchedBase = filterOutMatched(unmatchedBase, baseToHead)
+			unmatchedHead = filterOutMatched(unmatchedHead, headToBase)
+		}
+	}
+	lineageB2H, lineageH2B := matchContractVersionLineage(unmatchedBase, unmatchedHead, baseByID, headByID)
+	baseToHead = mergeStringMaps(baseToHead, lineageB2H)
+	headToBase = mergeStringMaps(headToBase, lineageH2B)
 
 	var sum Summary
 	tracker := newContractDiffTracker(baseNodes, headNodes)
@@ -318,6 +328,81 @@ func collectUnmatchedNodeIDs(
 	return unmatchedBase, unmatchedHead
 }
 
+func filterOutMatched(ids []string, matched map[string]string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := matched[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func mergeStringMaps(dst, src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]string, len(src))
+	}
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+// matchStructuralBoundaryNames pairs unmatched base and head node IDs whose only difference is
+// the display Name field on BoundaryIntegrationEvent segments with a non-empty Contract ID.
+// Both ancestor segments and the node's own trailing segment are normalized by replacing
+// fields[2] (Name) with fields[4] (Contract), preserving any "#N" disambiguation suffix and
+// refusing ambiguous non-1:1 matches.
+func matchStructuralBoundaryNames(
+	unmatchedBase, unmatchedHead []string,
+	baseByID, headByID map[string]choreo.Node,
+) (baseToHead, headToBase map[string]string) {
+	return pairUniqueByKey(unmatchedBase, unmatchedHead, baseByID, headByID, structuralBoundaryNameKey)
+}
+
+func structuralBoundaryNameKey(id string, nodes map[string]choreo.Node) (string, bool) {
+	segments := strings.Split(id, "/")
+	changed := false
+	for i, seg := range segments {
+		segPath := strings.Join(segments[:i+1], "/")
+		if norm, ok := normalizeStructuralBoundarySegment(seg, segPath, nodes); ok {
+			segments[i] = norm
+			changed = true
+		}
+	}
+	if !changed {
+		return "", false
+	}
+	return strings.Join(segments, "/"), true
+}
+
+func normalizeStructuralBoundarySegment(seg, segPath string, nodes map[string]choreo.Node) (string, bool) {
+	node, ok := nodes[segPath]
+	if !ok || !isIntegrationEventBoundary(&node) {
+		return seg, false
+	}
+	body, suffix, hasSuffix := strings.Cut(seg, "#")
+	fields := strings.Split(body, ":")
+	if len(fields) != 5 || fields[1] != string(choreo.KindBoundary) || fields[4] == "" {
+		return seg, false
+	}
+	fields[2] = fields[4]
+	rebuilt := strings.Join(fields, ":")
+	if hasSuffix {
+		return rebuilt + "#" + suffix, true
+	}
+	return rebuilt, true
+}
+
+func isIntegrationEventBoundary(n *choreo.Node) bool {
+	return n.Kind == choreo.KindBoundary &&
+		n.BoundaryRole == choreo.BoundaryIntegrationEvent &&
+		strings.TrimSpace(n.Contract) != ""
+}
+
 // matchContractVersionLineage pairs remaining unmatched base and head node IDs whose ancestor
 // path differs solely by contract version suffixes (".v<digits>" -> ".v*"), and optionally
 // trailing version labels ("v<digits>" -> "v*") in IntegrationEvent boundary Names, refusing
@@ -326,23 +411,31 @@ func matchContractVersionLineage(
 	unmatchedBase, unmatchedHead []string,
 	baseByID, headByID map[string]choreo.Node,
 ) (baseToHead, headToBase map[string]string) {
-	baseByLineage := make(map[string][]string)
+	return pairUniqueByKey(unmatchedBase, unmatchedHead, baseByID, headByID, contractVersionLineageKey)
+}
+
+func pairUniqueByKey(
+	unmatchedBase, unmatchedHead []string,
+	baseByID, headByID map[string]choreo.Node,
+	keyFn func(id string, nodes map[string]choreo.Node) (string, bool),
+) (baseToHead, headToBase map[string]string) {
+	baseByKey := make(map[string][]string)
 	for _, id := range unmatchedBase {
-		if key, ok := contractVersionLineageKey(id, baseByID); ok {
-			baseByLineage[key] = append(baseByLineage[key], id)
+		if key, ok := keyFn(id, baseByID); ok {
+			baseByKey[key] = append(baseByKey[key], id)
 		}
 	}
-	if len(baseByLineage) == 0 {
+	if len(baseByKey) == 0 {
 		return nil, nil
 	}
-	headByLineage := make(map[string][]string)
+	headByKey := make(map[string][]string)
 	for _, id := range unmatchedHead {
-		if key, ok := contractVersionLineageKey(id, headByID); ok {
-			headByLineage[key] = append(headByLineage[key], id)
+		if key, ok := keyFn(id, headByID); ok {
+			headByKey[key] = append(headByKey[key], id)
 		}
 	}
-	for key, bIDs := range baseByLineage {
-		hIDs := headByLineage[key]
+	for key, bIDs := range baseByKey {
+		hIDs := headByKey[key]
 		if len(bIDs) != 1 || len(hIDs) != 1 {
 			continue
 		}
@@ -468,7 +561,9 @@ func compareNodeFields(b, h *choreo.Node, structural bool) ([]FieldChange, error
 	}
 	appendField("bc", b.BC, h.BC)
 	appendField("kind", string(b.Kind), string(h.Kind))
-	appendField("name", b.Name, h.Name)
+	if !structural || !isIntegrationEventBoundary(b) || !isIntegrationEventBoundary(h) {
+		appendField("name", b.Name, h.Name)
+	}
 	appendField("contract", b.Contract, h.Contract)
 	appendField("boundaryRole", string(b.BoundaryRole), string(h.BoundaryRole))
 	appendField("readModel", b.ReadModel, h.ReadModel)
@@ -659,10 +754,17 @@ func diffEdgesMap(
 func diffFlowsList(
 	baseFlows, headFlows []choreo.Flow,
 	diffNodes []DiffNode,
+	baseToHeadID map[string]string,
 ) (flows []DiffFlow, touched int, err error) {
-	baseByKey := indexFlowsByIdentity(baseFlows)
+	remappedBase := make([]choreo.Flow, len(baseFlows))
+	for i := range baseFlows {
+		f := baseFlows[i]
+		f.AnchorNodeID = remapNodeID(f.AnchorNodeID, baseToHeadID)
+		remappedBase[i] = f
+	}
+	baseByKey := indexFlowsByIdentity(remappedBase)
 	headByKey := indexFlowsByIdentity(headFlows)
-	flowStats, err := collectFlowStatusCounts(baseFlows, headFlows, diffNodes)
+	flowStats, err := collectFlowStatusCounts(remappedBase, headFlows, diffNodes)
 	if err != nil {
 		return nil, 0, err
 	}

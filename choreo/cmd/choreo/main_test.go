@@ -1228,3 +1228,56 @@ func TestCLI_RejectsUnexpectedPositionalArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestCLI_VerifyBoundaryIntegrationEventNameMatchesByContract(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ordering.choreo")
+	specSrc := `context ordering {
+  contract ordering.integration.order_placed.v1 {
+    name "Order Placed (Custom)"
+  }
+
+  event OrderPlaced v1
+  command PlaceOrder {
+    emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  }
+}
+
+scenario "place-order" {
+  step ordering.PlaceOrder by Customer
+}
+`
+	if err := os.WriteFile(specPath, []byte(specSrc), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	live, err := choreo.Canonicalize([]choreo.RawNode{
+		{ID: "c1", TraceID: "t1", FlowKey: "place-order", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+		{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+		{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+		{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: "ordering.integration.order_placed.v1", Contract: "ordering.integration.order_placed.v1", Outcome: choreo.OutcomeSucceeded},
+	})
+	if err != nil {
+		t.Fatalf("Canonicalize live: %v", err)
+	}
+	tracePath := filepath.Join(tmp, "trace.json")
+	if err := choreo.WriteSnapshotFile(tracePath, live); err != nil {
+		t.Fatalf("WriteSnapshotFile: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"verify", "-spec", specPath, "-trace", tracePath}, &out); err != nil {
+		t.Fatalf("choreo verify failed when BoundaryIntegrationEvent.Name == Contract: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Choreography verification passed") {
+		t.Fatalf("unexpected verify output:\n%s", out.String())
+	}
+}
