@@ -65,6 +65,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Core', slug: 'documentation/components/cqrs' },
 						{ label: 'Persistence', slug: 'documentation/components/cqrs/persistence' },
+						{ label: 'DLQ', slug: 'documentation/components/dlq' },
 					],
 				},
 				{
