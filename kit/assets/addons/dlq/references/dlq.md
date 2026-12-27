@@ -26,12 +26,12 @@ go run eventsalsa.dev/dlq/cmd/migrate-gen \
 
 Use `-partition-strategy native` when `pg_partman` is not installed (emits pre-created range partitions plus a `DEFAULT` partition), and pair custom table names with `dlqpostgres.WithEntriesTable(...)` and `dlqpostgres.WithArchiveTable(...)`.
 
-## 2. `eventsalsa.dev/consumer` Poison-Handler Glue
+## 2. `eventsalsa.dev/consumer` Poison-Handler Adapter
 
 Pass the returned `consumer.PoisonHandler` to `consumer.WithPoisonHandler(...)` alongside `consumer.WithMaxRetries(n)`. Returning any error stops the handler instead of advancing the checkpoint and dropping events.
 
 ```go
-package dlqglue
+package reactors
 
 import (
 	"context"
@@ -105,7 +105,7 @@ func NewConsumerPoisonHandler(pool *pgxpool.Pool, q *dlqpostgres.DLQ, maxRetries
 }
 ```
 
-## 3. Watermill Outermost Middleware & Redriver Glue
+## 3. Watermill Outermost Middleware & Redriver Adapter
 
 Mount the DLQ middleware **outermost** per subscriber handler (never globally on a router shared with an outbox forwarder):
 
@@ -118,7 +118,7 @@ handler.AddMiddleware(
 ```
 
 ```go
-package dlqglue
+package messaging
 
 import (
 	"context"
@@ -232,8 +232,8 @@ import (
 	"fmt"
 	"os"
 	"time"
-	"uuid"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/dlq"

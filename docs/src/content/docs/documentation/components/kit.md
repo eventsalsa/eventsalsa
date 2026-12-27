@@ -41,14 +41,14 @@ eventsalsa init
 # 2. Also add Claude Code symlinks (CLAUDE.md and .claude/skills/)
 eventsalsa init -targets claude
 
-# 3. Add the recommended bundle (github-ci, proto-buf)
+# 3. Add the recommended bundle (dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e)
 eventsalsa init -packs recommended
 
-# 4. Layer individual add-ons (for example Event Storming + PR choreography diffs)
-eventsalsa init -addons storming,pr-workflows
+# 4. Layer individual add-ons (for example Event Storming + OpenAPI)
+eventsalsa init -addons storming,openapi-ogen
 
 # 5. Combine pack, extra add-ons, and Claude symlinks
-eventsalsa init -targets claude -packs recommended -addons fx,openapi-ogen
+eventsalsa init -targets claude -packs recommended -addons monorepo,openapi-ogen
 
 # 6. Preview every planned file write without touching disk
 eventsalsa init -dry-run -targets claude -packs recommended
@@ -160,7 +160,7 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 
 | Pack ID | Included Add-Ons | Purpose |
 | :--- | :--- | :--- |
-| `recommended` | `github-ci`, `proto-buf` | Opinionated CI and Protobuf contracts bundle layered on top of the baseline |
+| `recommended` | `dlq`, `fx`, `github-ci`, `pr-workflows`, `proto-buf`, `schema-isolation`, `testing-e2e` | Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows) layered on top of the baseline |
 
 ### Opt-in add-ons (`-addons`)
 

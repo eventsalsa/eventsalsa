@@ -621,15 +621,29 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 		t.Fatalf("ParsePacks dedup/sort/case = (%v, %v)", parsed, err)
 	}
 	exp, err := kit.ExpandPacks(kit.PackRecommended)
-	if err != nil || len(exp) != 2 || exp[0] != kit.AddonGitHubCI || exp[1] != kit.AddonProtoBuf {
-		t.Fatalf("ExpandPacks(recommended) = (%v, %v)", exp, err)
+	wantRecommended := []kit.Addon{
+		kit.AddonDLQ,
+		kit.AddonFx,
+		kit.AddonGitHubCI,
+		kit.AddonPRWorkflows,
+		kit.AddonProtoBuf,
+		kit.AddonSchemaIsolation,
+		kit.AddonTestingE2E,
+	}
+	if err != nil || len(exp) != len(wantRecommended) {
+		t.Fatalf("ExpandPacks(recommended) = (%v, %v), want %v", exp, err, wantRecommended)
+	}
+	for i := range wantRecommended {
+		if exp[i] != wantRecommended[i] {
+			t.Fatalf("ExpandPacks(recommended)[%d] = %s, want %s", i, exp[i], wantRecommended[i])
+		}
 	}
 
 	dir := t.TempDir()
 	if _, err := kit.Install(kit.InstallOptions{
 		ProjectDir: dir,
 		Packs:      []kit.Pack{kit.PackRecommended},
-		Addons:     []kit.Addon{kit.AddonFx},
+		Addons:     []kit.Addon{kit.AddonFx, kit.AddonOpenAPIOgen},
 	}); err != nil {
 		t.Fatalf("Install with Packs + Addons: %v", err)
 	}
@@ -637,7 +651,7 @@ func TestPacksParseExpandAndInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DetectInstalledAddons: %v", err)
 	}
-	want := kit.MergeAddons(exp, []kit.Addon{kit.AddonFx})
+	want := kit.MergeAddons(exp, []kit.Addon{kit.AddonFx, kit.AddonOpenAPIOgen})
 	if len(detected) != len(want) {
 		t.Fatalf("DetectInstalledAddons = %v, want %v", detected, want)
 	}

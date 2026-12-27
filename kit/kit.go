@@ -80,7 +80,7 @@ type AddonPack struct {
 type Pack string
 
 const (
-	// PackRecommended enables the opinionated CI and Protobuf contracts add-on bundle.
+	// PackRecommended enables the opinionated production service add-on bundle.
 	PackRecommended Pack = "recommended"
 )
 
@@ -135,10 +135,15 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackRecommended,
-			Description: "Opinionated CI and Protobuf contracts add-ons",
+			Description: "Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows)",
 			Addons: []Addon{
+				AddonDLQ,
+				AddonFx,
 				AddonGitHubCI,
+				AddonPRWorkflows,
 				AddonProtoBuf,
+				AddonSchemaIsolation,
+				AddonTestingE2E,
 			},
 		},
 	}
