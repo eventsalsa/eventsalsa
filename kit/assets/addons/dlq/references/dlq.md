@@ -232,8 +232,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"eventsalsa.dev/dlq"
