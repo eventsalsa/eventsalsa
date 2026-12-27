@@ -529,6 +529,16 @@ context accounts {
 | `CHOREO006` | Error | Mutating an `@encrypt` lifecycle (`erasable` ↔ `rotatable`) or `by: <field>` target on a `frozen` event against `-base` fails compatibility (introduce `v2 upcasts v1` instead). |
 | `CHOREO105` | Warning | Declaring `@encrypt(erasable)` on a published `contract` field emits a warning because integration contracts cross bounded-context boundaries with stateless in-transit DEKs; prefer data minimization or explicit cross-context erasure coordination (`@encrypt(rotatable)` does not warn). |
 
+#### Remediating `CHOREO105` on `@encrypt(erasable)` contracts
+
+Stateless transit DEKs cannot be crypto-shredded once a message leaves the producer. When `choreo lint` emits `CHOREO105` on a contract field marked `@encrypt(erasable)`, pick one of:
+
+1. **Minimize:** Omit the sensitive field from the integration contract altogether.
+2. **Claim-check:** Publish only an opaque reference ID and let authorized consumers fetch current state via API or query.
+3. **Cross-BC erasure fan-out:** Keep the contract field only when downstream contexts genuinely need it, and propagate erasure events so each downstream context destroys its own at-rest subject key.
+
+For verifying that `@encrypt(...)` declarations match `eventmap-gen -custom` codecs in Go persistence packages, see [`eventsalsa check-events` (`EVENT006`)](../kit/#event-schema-verification-eventsalsa-check-events).
+
 ### Recommended multi-file layout
 
 Small one-file sketches work fine when getting started, and `choreo` intentionally never enforces a directory structure (`choreo fmt`, `choreo lint`, `choreo lsp`, and `eventsalsa check-events` walk folders recursively and merge `context <name> { ... }` blocks across files via `spec.MergeFiles`). As a system grows, avoid piling flows into a single `scenarios.choreo` or one giant flat `scenarios/` directory; scope scenarios inside the bounded context that initiates them:
