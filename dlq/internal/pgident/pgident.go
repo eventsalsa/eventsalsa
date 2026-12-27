@@ -1,6 +1,7 @@
 // Package pgident validates and formats PostgreSQL identifiers used by dlq
 // packages. Only simple unquoted ASCII identifiers ([A-Za-z_][A-Za-z0-9_]*)
-// up to 63 bytes per part are accepted.
+// up to 63 bytes per part that are not PostgreSQL reserved keywords are
+// accepted.
 package pgident
 
 import (
@@ -83,7 +84,93 @@ func ValidatePart(part string) error {
 			return fmt.Errorf("identifier %q contains disallowed character %q", part, part[i])
 		}
 	}
+	if _, reserved := pgReservedKeywords[strings.ToLower(part)]; reserved {
+		return fmt.Errorf("identifier %q is a reserved PostgreSQL keyword", part)
+	}
 	return nil
+}
+
+// pgReservedKeywords contains PostgreSQL 16 reserved keywords (pg_get_keywords
+// where catcode = 'R'), which are invalid as unquoted table or schema names.
+var pgReservedKeywords = map[string]struct{}{
+	"all":               {},
+	"analyse":           {}, //nolint:misspell // PostgreSQL reserved keyword spelling
+	"analyze":           {},
+	"and":               {},
+	"any":               {},
+	"array":             {},
+	"as":                {},
+	"asc":               {},
+	"asymmetric":        {},
+	"both":              {},
+	"case":              {},
+	"cast":              {},
+	"check":             {},
+	"collate":           {},
+	"column":            {},
+	"constraint":        {},
+	"create":            {},
+	"current_catalog":   {},
+	"current_date":      {},
+	"current_role":      {},
+	"current_time":      {},
+	"current_timestamp": {},
+	"current_user":      {},
+	"default":           {},
+	"deferrable":        {},
+	"desc":              {},
+	"distinct":          {},
+	"do":                {},
+	"else":              {},
+	"end":               {},
+	"except":            {},
+	"false":             {},
+	"fetch":             {},
+	"for":               {},
+	"foreign":           {},
+	"from":              {},
+	"grant":             {},
+	"group":             {},
+	"having":            {},
+	"in":                {},
+	"initially":         {},
+	"intersect":         {},
+	"into":              {},
+	"lateral":           {},
+	"leading":           {},
+	"limit":             {},
+	"localtime":         {},
+	"localtimestamp":    {},
+	"not":               {},
+	"null":              {},
+	"offset":            {},
+	"on":                {},
+	"only":              {},
+	"or":                {},
+	"order":             {},
+	"placing":           {},
+	"primary":           {},
+	"references":        {},
+	"returning":         {},
+	"select":            {},
+	"session_user":      {},
+	"some":              {},
+	"symmetric":         {},
+	"system_user":       {},
+	"table":             {},
+	"then":              {},
+	"to":                {},
+	"trailing":          {},
+	"true":              {},
+	"union":             {},
+	"unique":            {},
+	"user":              {},
+	"using":             {},
+	"variadic":          {},
+	"when":              {},
+	"where":             {},
+	"window":            {},
+	"with":              {},
 }
 
 // Fit constructs a derived identifier within PostgreSQL's 63-byte limit,
