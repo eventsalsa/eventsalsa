@@ -68,9 +68,10 @@ func WithScrubKeys(keys ...string) CompileOption {
 	}
 }
 
-// WithPruneSupersededRetries collapses childless rejected retry attempts that are
-// superseded by a succeeded sibling or by another rejected sibling with the same
-// normalized error message. By default, Canonicalize preserves all recorded attempts.
+// WithPruneSupersededRetries collapses rejected retry attempts and all-rejected retry subtrees
+// that are superseded by a succeeded sibling or by another all-rejected sibling with the same
+// normalized error and subtree signature. Attempts with any succeeded descendant are never
+// pruned. By default, Canonicalize preserves all recorded attempts.
 func WithPruneSupersededRetries() CompileOption {
 	return func(cfg *compileConfig) error {
 		cfg.pruneSupersededRetries = true
@@ -129,7 +130,7 @@ func Canonicalize(raw []RawNode, opts ...CompileOption) (*Snapshot, error) {
 
 	filtered := normalized
 	if cfg.pruneSupersededRetries {
-		filtered, err = pruneSupersededRetries(normalized, outcomes)
+		filtered, err = pruneSupersededRetries(normalized, outcomes, &cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -278,13 +279,85 @@ type retryGroupKey struct {
 	delivery     string
 }
 
-func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) ([]*RawNode, error) {
+type retryPruner struct {
+	byID       map[string]*RawNode
+	parentOf   map[string]string
+	childrenOf map[string][]string
+	outcomes   map[string]Outcome
+	depthMemo  map[string]int
+	allRejMemo map[string]bool
+	sigMemo    map[string]string
+	superseded map[string]bool
+	childCount map[string]int
+}
+
+type rejectedChildSig struct {
+	Segment      string `json:"s"`
+	Actor        string `json:"a,omitempty"`
+	External     string `json:"x,omitempty"`
+	BoundaryRole string `json:"b,omitempty"`
+	ReadModel    string `json:"r,omitempty"`
+	Operation    string `json:"op,omitempty"`
+	Delivery     string `json:"d,omitempty"`
+	Outcome      string `json:"o"`
+	Error        string `json:"e"`
+	Child        string `json:"c,omitempty"`
+}
+
+type rejectedNodeSig struct {
+	Error    string             `json:"e"`
+	Children []rejectedChildSig `json:"c,omitempty"`
+}
+
+type retryPartitionKey struct {
+	err string
+	sig string
+}
+
+type retryGroupEntry struct {
+	key   retryGroupKey
+	group []*RawNode
+	depth int
+}
+
+func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome, cfg *compileConfig) ([]*RawNode, error) {
+	pruner, err := newRetryPruner(nodes, outcomes, cfg.maxCausalDepth)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := pruner.collectSortedGroups(nodes)
+	for i := range entries {
+		if entries[i].key.parentID != "" && pruner.superseded[entries[i].key.parentID] {
+			continue
+		}
+		if markErr := pruner.markSupersededInGroup(entries[i].group); markErr != nil {
+			return nil, markErr
+		}
+	}
+
+	if len(pruner.superseded) == 0 {
+		return nodes, nil
+	}
+
+	out := make([]*RawNode, 0, len(nodes))
+	for _, n := range nodes {
+		if pruner.superseded[n.ID] {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func newRetryPruner(nodes []*RawNode, outcomes map[string]Outcome, maxDepth int) (*retryPruner, error) {
 	byID := make(map[string]*RawNode, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
 
 	parentOf := make(map[string]string, len(nodes))
+	childrenOf := make(map[string][]string, len(nodes))
 	childCount := make(map[string]int, len(nodes))
 	for _, n := range nodes {
 		p, err := resolveParentID(n, byID)
@@ -293,13 +366,32 @@ func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) ([]*R
 		}
 		parentOf[n.ID] = p
 		if p != "" {
+			childrenOf[p] = append(childrenOf[p], n.ID)
 			childCount[p]++
 		}
 	}
 
+	if err := validateNoCycles(nodes, parentOf, maxDepth); err != nil {
+		return nil, err
+	}
+
+	return &retryPruner{
+		byID:       byID,
+		parentOf:   parentOf,
+		childrenOf: childrenOf,
+		outcomes:   outcomes,
+		depthMemo:  make(map[string]int, len(nodes)),
+		allRejMemo: make(map[string]bool, len(nodes)),
+		sigMemo:    make(map[string]string, len(nodes)),
+		superseded: make(map[string]bool),
+		childCount: childCount,
+	}, nil
+}
+
+func (p *retryPruner) collectSortedGroups(nodes []*RawNode) []retryGroupEntry {
 	grouped := make(map[retryGroupKey][]*RawNode)
 	for _, n := range nodes {
-		pid := parentOf[n.ID]
+		pid := p.parentOf[n.ID]
 		key := retryGroupKey{
 			traceKey:     resolveTraceKey(n, pid),
 			parentID:     pid,
@@ -318,64 +410,175 @@ func pruneSupersededRetries(nodes []*RawNode, outcomes map[string]Outcome) ([]*R
 		grouped[key] = append(grouped[key], n)
 	}
 
-	superseded := make(map[string]bool)
-	for _, group := range grouped {
+	entries := make([]retryGroupEntry, 0, len(grouped))
+	for key, group := range grouped {
 		if len(group) < 2 {
 			continue
 		}
-		markSupersededInGroup(group, childCount, outcomes, superseded)
+		entries = append(entries, retryGroupEntry{
+			key:   key,
+			depth: p.depthOf(group[0].ID),
+			group: group,
+		})
 	}
-
-	if len(superseded) == 0 {
-		return nodes, nil
-	}
-
-	out := make([]*RawNode, 0, len(nodes))
-	for _, n := range nodes {
-		if superseded[n.ID] {
-			continue
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].depth != entries[j].depth {
+			return entries[i].depth < entries[j].depth
 		}
-		out = append(out, n)
-	}
-	return out, nil
+		return entries[i].key.parentID < entries[j].key.parentID
+	})
+	return entries
 }
 
-func markSupersededInGroup(
-	group []*RawNode,
-	childCount map[string]int,
-	outcomes map[string]Outcome,
-	superseded map[string]bool,
-) {
-	if hasSucceededAttempt(group, outcomes) {
-		for _, candidate := range group {
-			if outcomes[candidate.ID] == OutcomeRejected && childCount[candidate.ID] == 0 {
-				superseded[candidate.ID] = true
-			}
+func (p *retryPruner) depthOf(id string) int {
+	if d, ok := p.depthMemo[id]; ok {
+		return d
+	}
+	pid := p.parentOf[id]
+	d := 0
+	if pid != "" {
+		d = p.depthOf(pid) + 1
+	}
+	p.depthMemo[id] = d
+	return d
+}
+
+func (p *retryPruner) isAllRejectedSubtree(id string) bool {
+	if v, ok := p.allRejMemo[id]; ok {
+		return v
+	}
+	if p.outcomes[id] != OutcomeRejected {
+		p.allRejMemo[id] = false
+		return false
+	}
+	for _, cid := range p.childrenOf[id] {
+		if !p.isAllRejectedSubtree(cid) {
+			p.allRejMemo[id] = false
+			return false
 		}
+	}
+	p.allRejMemo[id] = true
+	return true
+}
+
+func (p *retryPruner) rejectedSubtreeSig(id string) (string, error) {
+	if s, ok := p.sigMemo[id]; ok {
+		return s, nil
+	}
+	children := p.childrenOf[id]
+	childSigs := make([]rejectedChildSig, 0, len(children))
+	for _, cid := range children {
+		child := p.byID[cid]
+		subSig, err := p.rejectedSubtreeSig(cid)
+		if err != nil {
+			return "", err
+		}
+		childSigs = append(childSigs, rejectedChildSig{
+			Segment:      nodeSegment(child),
+			Actor:        strings.TrimSpace(child.Actor),
+			External:     strings.TrimSpace(child.External),
+			BoundaryRole: string(child.BoundaryRole),
+			ReadModel:    child.ReadModel,
+			Operation:    child.Operation,
+			Delivery:     child.Delivery,
+			Outcome:      string(p.outcomes[cid]),
+			Error:        strings.TrimSpace(child.Error),
+			Child:        subSig,
+		})
+	}
+	sort.Slice(childSigs, func(i, j int) bool {
+		return compareRejectedChildSig(&childSigs[i], &childSigs[j]) < 0
+	})
+	raw, err := json.Marshal(rejectedNodeSig{
+		Error:    strings.TrimSpace(p.byID[id].Error),
+		Children: childSigs,
+	})
+	if err != nil {
+		return "", fmt.Errorf("choreo: marshal rejected subtree signature for node %q: %w", id, err)
+	}
+	sig := string(raw)
+	p.sigMemo[id] = sig
+	return sig, nil
+}
+
+func compareRejectedChildSig(a, b *rejectedChildSig) int {
+	for _, pair := range [][2]string{
+		{a.Segment, b.Segment},
+		{a.Outcome, b.Outcome},
+		{a.Error, b.Error},
+		{a.BoundaryRole, b.BoundaryRole},
+		{a.Actor, b.Actor},
+		{a.External, b.External},
+		{a.ReadModel, b.ReadModel},
+		{a.Operation, b.Operation},
+		{a.Delivery, b.Delivery},
+		{a.Child, b.Child},
+	} {
+		if cmp := strings.Compare(pair[0], pair[1]); cmp != 0 {
+			return cmp
+		}
+	}
+	return 0
+}
+
+func (p *retryPruner) markSubtreeSuperseded(id string) {
+	if p.superseded[id] {
 		return
 	}
+	p.superseded[id] = true
+	for _, cid := range p.childrenOf[id] {
+		p.markSubtreeSuperseded(cid)
+	}
+}
 
-	// All attempts rejected: collapse duplicate normalized errors while keeping distinct errors
-	// and any failed attempt that already produced child steps.
-	byErr := make(map[string][]*RawNode, len(group))
+func (p *retryPruner) markSupersededInGroup(group []*RawNode) error {
+	if hasSucceededAttempt(group, p.outcomes) {
+		for _, candidate := range group {
+			if p.isAllRejectedSubtree(candidate.ID) {
+				p.markSubtreeSuperseded(candidate.ID)
+			}
+		}
+		return nil
+	}
+
+	// All attempts rejected: collapse duplicate all-rejected subtrees sharing normalized error
+	// and structural signature while keeping distinct errors, distinct shapes, and any failed
+	// attempt with a succeeded descendant.
+	partialErrs := make(map[string]bool)
+	byPart := make(map[retryPartitionKey][]*RawNode, len(group))
 	for _, n := range group {
 		errKey := strings.TrimSpace(n.Error)
-		byErr[errKey] = append(byErr[errKey], n)
-	}
-	for _, errGroup := range byErr {
-		if len(errGroup) < 2 {
+		if !p.isAllRejectedSubtree(n.ID) {
+			partialErrs[errKey] = true
 			continue
 		}
-		winner := pickRetryWinner(errGroup, childCount)
+		sig, err := p.rejectedSubtreeSig(n.ID)
+		if err != nil {
+			return err
+		}
+		pk := retryPartitionKey{err: errKey, sig: sig}
+		byPart[pk] = append(byPart[pk], n)
+	}
+	for _, n := range group {
+		if p.childCount[n.ID] == 0 && partialErrs[strings.TrimSpace(n.Error)] {
+			p.superseded[n.ID] = true
+		}
+	}
+	for _, part := range byPart {
+		if len(part) < 2 {
+			continue
+		}
+		winner := pickRetryWinner(part, p.childCount)
 		if winner == nil {
 			continue
 		}
-		for _, candidate := range errGroup {
-			if candidate.ID != winner.ID && childCount[candidate.ID] == 0 {
-				superseded[candidate.ID] = true
+		for _, candidate := range part {
+			if candidate.ID != winner.ID {
+				p.markSubtreeSuperseded(candidate.ID)
 			}
 		}
 	}
+	return nil
 }
 
 func hasSucceededAttempt(group []*RawNode, outcomes map[string]Outcome) bool {

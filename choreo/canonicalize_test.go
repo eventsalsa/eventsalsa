@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"eventsalsa.dev/choreo"
+	"eventsalsa.dev/choreo/diff"
+	"eventsalsa.dev/choreo/spec"
 )
 
 func TestCanonicalize_DeterministicRejectedProbeOrder(t *testing.T) {
@@ -1096,6 +1098,252 @@ func TestCanonicalize_FlowKeyFollowsAnchorChainOnly(t *testing.T) {
 		}
 		if len(snap.Flows) != 1 || snap.Flows[0].Name != "ConfirmPayment" || snap.Flows[0].FlowKey != "root-flow" {
 			t.Fatalf("Flows = %+v, want ConfirmPayment with flowKey %q", snap.Flows, "root-flow")
+		}
+	})
+}
+
+func makeNotificationRetrySubtree(idPrefix, parentID, traceID, flowKey, errMsg, external, ts string) []choreo.RawNode {
+	return []choreo.RawNode{
+		{
+			ID: idPrefix + "-pol", ParentID: parentID, TraceID: traceID, FlowKey: flowKey,
+			BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy",
+			Outcome: choreo.OutcomeRejected, Error: errMsg, Timestamp: ts,
+		},
+		{
+			ID: idPrefix + "-acl", ParentID: idPrefix + "-pol", TraceID: traceID, FlowKey: flowKey,
+			BC: "notifications", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL,
+			Name: "Notification Outbound ACL", External: external,
+			Outcome: choreo.OutcomeRejected, Error: errMsg, Timestamp: ts,
+		},
+		{
+			ID: idPrefix + "-ext", ParentID: idPrefix + "-acl", TraceID: traceID, FlowKey: flowKey,
+			BC: "", Kind: choreo.KindExternal, Name: external,
+			Outcome: choreo.OutcomeRejected, Error: errMsg, Timestamp: ts,
+		},
+	}
+}
+
+func TestCanonicalize_PruneSupersededRetrySubtrees(t *testing.T) {
+	t.Parallel()
+
+	t.Run("4 exhausted identical retry subtrees collapse deterministically across permutations", func(t *testing.T) {
+		t.Parallel()
+
+		root := choreo.RawNode{
+			ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders",
+			Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded,
+		}
+		a1 := makeNotificationRetrySubtree("a1", "evt-1", "t1", "notify", "HTTP 500", "NotificationService", "2026-12-27T10:00:01Z")
+		a2 := makeNotificationRetrySubtree("a2", "evt-1", "t1", "notify", "HTTP 500", "NotificationService", "2026-12-27T10:00:02Z")
+		a3 := makeNotificationRetrySubtree("a3", "evt-1", "t1", "notify", "  HTTP 500  ", "NotificationService", "2026-12-27T10:00:03Z")
+		a4 := makeNotificationRetrySubtree("a4", "evt-1", "t1", "notify", "HTTP 500", "NotificationService", "2026-12-27T10:00:04Z")
+
+		build := func(order [][]choreo.RawNode) []choreo.RawNode {
+			out := []choreo.RawNode{root}
+			for _, sub := range order {
+				out = append(out, sub...)
+			}
+			return out
+		}
+
+		orders := [][][]choreo.RawNode{
+			{a1, a2, a3, a4},
+			{a4, a3, a2, a1},
+			{a2, a4, a1, a3},
+			{a3, a1, a4, a2},
+		}
+
+		var ref *choreo.Snapshot
+		for i, order := range orders {
+			snap, err := choreo.Canonicalize(build(order), choreo.WithPruneSupersededRetries())
+			if err != nil {
+				t.Fatalf("order %d Canonicalize: %v", i, err)
+			}
+			// Root event + 1 canonical 3-node subtree.
+			if len(snap.Nodes) != 4 {
+				t.Fatalf("order %d got %d nodes, want 4: %+v", i, len(snap.Nodes), snap.Nodes)
+			}
+			if ref == nil {
+				ref = snap
+				continue
+			}
+			for j := range ref.Nodes {
+				if snap.Nodes[j].ID != ref.Nodes[j].ID || snap.Nodes[j].Outcome != ref.Nodes[j].Outcome {
+					t.Fatalf("order %d diverged at node %d: %+v vs %+v", i, j, snap.Nodes[j], ref.Nodes[j])
+				}
+			}
+		}
+	})
+
+	t.Run("transient failed subtree plus succeeded sibling prunes entire failed subtree", func(t *testing.T) {
+		t.Parallel()
+
+		raw := make([]choreo.RawNode, 0, 7)
+		raw = append(raw, choreo.RawNode{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded})
+		raw = append(raw, makeNotificationRetrySubtree("fail", "evt-1", "t1", "notify", "HTTP 503", "NotificationService", "2026-12-27T10:00:01Z")...)
+		raw = append(raw,
+			choreo.RawNode{ID: "ok-pol", ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeSucceeded, Timestamp: "2026-12-27T10:00:02Z"},
+			choreo.RawNode{ID: "ok-acl", ParentID: "ok-pol", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Notification Outbound ACL", External: "NotificationService", Outcome: choreo.OutcomeSucceeded, Timestamp: "2026-12-27T10:00:02Z"},
+			choreo.RawNode{ID: "ok-ext", ParentID: "ok-acl", TraceID: "t1", FlowKey: "notify", BC: "", Kind: choreo.KindExternal, Name: "NotificationService", Outcome: choreo.OutcomeSucceeded, Timestamp: "2026-12-27T10:00:02Z"},
+		)
+
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 4 {
+			t.Fatalf("got %d nodes, want 4 (event + succeeded subtree): %+v", len(snap.Nodes), snap.Nodes)
+		}
+		for _, n := range snap.Nodes {
+			if n.Outcome == choreo.OutcomeRejected {
+				t.Fatalf("expected failed subtree to be pruned, got rejected node %+v", n)
+			}
+		}
+	})
+
+	t.Run("partial side-effect safety never prunes failed attempt with succeeded descendant", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("sibling succeeded", func(t *testing.T) {
+			t.Parallel()
+			raw := []choreo.RawNode{
+				{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded},
+				{ID: "p1", ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeRejected, Error: "partial"},
+				{ID: "p1-ok", ParentID: "p1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindEvent, Name: "AuditRecorded", Outcome: choreo.OutcomeSucceeded},
+				{ID: "p2", ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeSucceeded},
+			}
+			snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+			if err != nil {
+				t.Fatalf("Canonicalize: %v", err)
+			}
+			if len(snap.Nodes) != 4 {
+				t.Fatalf("expected partial side-effect attempt preserved (4 nodes), got %d: %+v", len(snap.Nodes), snap.Nodes)
+			}
+		})
+
+		t.Run("sibling failed", func(t *testing.T) {
+			t.Parallel()
+			raw := []choreo.RawNode{
+				{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded},
+				{ID: "p1", ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeRejected, Error: "partial"},
+				{ID: "p1-ok", ParentID: "p1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindEvent, Name: "AuditRecorded", Outcome: choreo.OutcomeSucceeded},
+				{ID: "p2", ParentID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeRejected, Error: "partial"},
+				{ID: "p2-ok", ParentID: "p2", TraceID: "t1", FlowKey: "notify", BC: "notifications", Kind: choreo.KindEvent, Name: "AuditRecorded", Outcome: choreo.OutcomeSucceeded},
+			}
+			snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+			if err != nil {
+				t.Fatalf("Canonicalize: %v", err)
+			}
+			if len(snap.Nodes) != 5 {
+				t.Fatalf("expected both partial side-effect attempts preserved (5 nodes), got %d: %+v", len(snap.Nodes), snap.Nodes)
+			}
+		})
+	})
+
+	t.Run("distinct-error rejected subtrees keep both", func(t *testing.T) {
+		t.Parallel()
+
+		raw := make([]choreo.RawNode, 0, 7)
+		raw = append(raw, choreo.RawNode{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded})
+		raw = append(raw, makeNotificationRetrySubtree("e500", "evt-1", "t1", "notify", "HTTP 500", "NotificationService", "2026-12-27T10:00:01Z")...)
+		raw = append(raw, makeNotificationRetrySubtree("e429", "evt-1", "t1", "notify", "HTTP 429", "NotificationService", "2026-12-27T10:00:02Z")...)
+
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 7 {
+			t.Fatalf("got %d nodes, want 7 (event + both distinct-error subtrees): %+v", len(snap.Nodes), snap.Nodes)
+		}
+	})
+
+	t.Run("distinct-shape rejected subtrees with same error keep both", func(t *testing.T) {
+		t.Parallel()
+
+		raw := make([]choreo.RawNode, 0, 7)
+		raw = append(raw, choreo.RawNode{ID: "evt-1", TraceID: "t1", FlowKey: "notify", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded})
+		raw = append(raw, makeNotificationRetrySubtree("sg", "evt-1", "t1", "notify", "timeout", "SendGrid", "2026-12-27T10:00:01Z")...)
+		raw = append(raw, makeNotificationRetrySubtree("pm", "evt-1", "t1", "notify", "timeout", "Postmark", "2026-12-27T10:00:02Z")...)
+
+		snap, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize: %v", err)
+		}
+		if len(snap.Nodes) != 7 {
+			t.Fatalf("got %d nodes, want 7 (event + both distinct-shape subtrees): %+v", len(snap.Nodes), snap.Nodes)
+		}
+	})
+
+	t.Run("end-to-end spec Verify and structural diff pass for 4x retried failed policy subtree", func(t *testing.T) {
+		t.Parallel()
+
+		specSrc := `context orders {
+  event OrderConfirmed v1
+  command ConfirmOrder {
+    emits OrderConfirmed
+  }
+  actor Customer {
+    dispatches ConfirmOrder
+  }
+  external NotificationService {}
+  policy CustomerNotificationPolicy {
+    on OrderConfirmed {
+      calls NotificationService via "Notification Outbound ACL"
+    }
+  }
+}
+
+scenario "notify-exhausted" {
+  step orders.ConfirmOrder by Customer {
+    orders.CustomerNotificationPolicy -> rejected
+    orders.NotificationService -> rejected
+  }
+}
+`
+		f, diags := spec.ParseFile("orders.choreo", []byte(specSrc))
+		for i := range diags {
+			if diags[i].Severity == spec.SeverityError {
+				t.Fatalf("spec error: %s", diags[i].String())
+			}
+		}
+		ws := spec.MergeFiles(".", f)
+		compiled, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+
+		raw := []choreo.RawNode{
+			{ID: "cmd-1", TraceID: "t1", FlowKey: "notify-exhausted", Actor: "Customer", BC: "orders", Kind: choreo.KindCommand, Name: "ConfirmOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "evt-1", ParentID: "cmd-1", TraceID: "t1", FlowKey: "notify-exhausted", BC: "orders", Kind: choreo.KindEvent, Name: "OrderConfirmed", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+		}
+		for i := 1; i <= 4; i++ {
+			suffix := string(rune('0' + i))
+			ts := "2026-12-27T10:00:0" + suffix + "Z"
+			raw = append(raw,
+				choreo.RawNode{ID: "pol-" + suffix, ParentID: "evt-1", TraceID: "t1", FlowKey: "notify-exhausted", BC: "orders", Kind: choreo.KindPolicy, Name: "CustomerNotificationPolicy", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+				choreo.RawNode{ID: "acl-" + suffix, ParentID: "pol-" + suffix, TraceID: "t1", FlowKey: "notify-exhausted", BC: "orders", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "Notification Outbound ACL", External: "NotificationService", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+				choreo.RawNode{ID: "ext-" + suffix, ParentID: "acl-" + suffix, TraceID: "t1", FlowKey: "notify-exhausted", BC: "", Kind: choreo.KindExternal, Name: "NotificationService", Outcome: choreo.OutcomeRejected, Error: "HTTP 500", Timestamp: ts},
+			)
+		}
+
+		live, err := choreo.Canonicalize(raw, choreo.WithPruneSupersededRetries())
+		if err != nil {
+			t.Fatalf("Canonicalize live: %v", err)
+		}
+		report, err := spec.Verify(ws, live, spec.VerifyConfig{})
+		if err != nil {
+			t.Fatalf("spec.Verify error: %v", err)
+		}
+		if !report.OK {
+			t.Fatalf("spec.Verify failed: %+v", report.Mismatches)
+		}
+		d, err := diff.Compare(compiled, live, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("diff.Compare: %v", err)
+		}
+		s := d.Summary
+		if s.AddedNodes != 0 || s.RemovedNodes != 0 || s.ChangedNodes != 0 || s.AddedEdges != 0 || s.RemovedEdges != 0 {
+			t.Fatalf("expected empty structural diff (+0/-0/~0), got summary=%+v nodes=%+v", s, d.Nodes)
 		}
 	})
 }
