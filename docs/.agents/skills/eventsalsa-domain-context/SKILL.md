@@ -5,7 +5,7 @@ description: Use this when writing or restructuring site copy, docs, navigation,
 
 Use this repository context when a task involves product framing, documentation, copy, or information architecture:
 
-- `eventsalsa` is an event sourcing bundle for Go hosted in the consolidated monorepo at `https://github.com/eventsalsa/eventsalsa` and imported via `eventsalsa.dev/*`.
+- `eventsalsa` is a modular Go stack for spec-driven DDD, CQRS, and Event Sourcing hosted in the consolidated monorepo at `https://github.com/eventsalsa/eventsalsa` and imported via `eventsalsa.dev/*`.
 - Current components:
   - `eventsalsa/store` (`eventsalsa.dev/store`): append-only event store
   - `eventsalsa/snapshot` (`eventsalsa.dev/snapshot`): stream state snapshotting

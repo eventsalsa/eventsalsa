@@ -1,6 +1,6 @@
 # Agent Instructions
 
-This repository is the website and documentation home for **eventsalsa**, an event sourcing bundle in Go.
+This repository is the website and documentation home for **eventsalsa**, a modular Go stack for spec-driven DDD, CQRS, and Event Sourcing.
 
 ## Workspace Tech Stack
 

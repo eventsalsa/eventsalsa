@@ -1,6 +1,6 @@
 ---
 name: astro-starlight-implementation
-description: Use this when implementing, building, or refactoring the eventsalsa website or documentation scaffold in Astro and Starlight.
+description: Use this when implementing, building, or refactoring the eventsalsa website or documentation site in Astro and Starlight.
 ---
 
 This repository uses Astro for the website and Starlight for documentation. Use this skill to build and refine the public website and docs structure.

@@ -1,6 +1,6 @@
 # eventsalsa docs
 
-Website and documentation scaffold for **eventsalsa**, an event sourcing bundle for Go hosted at [`eventsalsa.dev`](https://eventsalsa.dev).
+Website and documentation for **eventsalsa**, a modular Go stack for spec-driven DDD, CQRS, and Event Sourcing hosted at [`eventsalsa.dev`](https://eventsalsa.dev).
 
 ## Stack
 
