@@ -50,11 +50,11 @@ eventsalsa init -targets claude
 Add optional integrations only when your service needs them:
 
 ```bash
-# Recommended bundle: github-ci, proto-buf
+# Recommended bundle: dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e
 eventsalsa init -packs recommended
 
-# Pick individual add-ons (for example Event Storming + PR choreography diffs)
-eventsalsa init -addons storming,pr-workflows
+# Pick individual add-ons (for example Event Storming + OpenAPI)
+eventsalsa init -addons storming,openapi-ogen
 ```
 
 Run `eventsalsa list` at any time to inspect the skills, packs, and add-ons compiled into your CLI.

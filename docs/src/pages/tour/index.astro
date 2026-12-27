@@ -336,17 +336,17 @@ const stepNames = [
 					<div class="t-term-body">
 						<div class="t-term-cmd">
 							<span class="t-term-prompt">$</span>
-							<code id="t-init-cmd">eventsalsa init -packs recommended -addons storming,pr-workflows</code>
+							<code id="t-init-cmd">eventsalsa init -packs recommended -addons storming</code>
 						</div>
 						<div class="t-term-out">
 							<span><span class="t-term-check">✓</span><strong>AGENTS.md</strong> — clean architecture rules</span>
-							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 14 core + 4 add-ons</span>
+							<span id="t-init-skills"><span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 14 core + 8 add-ons</span>
 						</div>
 					</div>
 				</div>
 
 				<div class="t-seg" role="group" aria-label="Install preset">
-					<button type="button" data-init-preset="full" aria-pressed="true">With PR &amp; Storming</button>
+					<button type="button" data-init-preset="full" aria-pressed="true">Recommended + Storming</button>
 					<button type="button" data-init-preset="minimal" aria-pressed="false">Minimal</button>
 				</div>
 			</section>
@@ -815,12 +815,12 @@ const stepNames = [
 				initPresets.forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
 				if (initCmd) {
 					initCmd.textContent = full
-						? 'eventsalsa init -packs recommended -addons storming,pr-workflows'
+						? 'eventsalsa init -packs recommended -addons storming'
 						: 'eventsalsa init';
 				}
 				if (initSkills) {
 					initSkills.innerHTML = full
-						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 14 core + 4 add-ons'
+						? '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 14 core + 8 add-ons'
 						: '<span class="t-term-check">✓</span><strong>.agents/skills/</strong> — 14 core skills';
 				}
 			});

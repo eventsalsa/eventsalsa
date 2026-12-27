@@ -26,6 +26,8 @@ const (
 type Addon string
 
 const (
+	// AddonDLQ adds PostgreSQL dead-letter queue guardrails and consumer/Watermill/CLI integration references.
+	AddonDLQ Addon = "dlq"
 	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
@@ -78,7 +80,7 @@ type AddonPack struct {
 type Pack string
 
 const (
-	// PackRecommended enables the opinionated CI and Protobuf contracts add-on bundle.
+	// PackRecommended enables the opinionated production service add-on bundle.
 	PackRecommended Pack = "recommended"
 )
 
@@ -114,6 +116,7 @@ func AllTargets() []Target {
 // AllAddons returns every supported optional add-on ID in deterministic order.
 func AllAddons() []Addon {
 	return []Addon{
+		AddonDLQ,
 		AddonFx,
 		AddonGitHubCI,
 		AddonMonorepo,
@@ -132,10 +135,15 @@ func AllPacks() []PackDefinition {
 	return []PackDefinition{
 		{
 			ID:          PackRecommended,
-			Description: "Opinionated CI and Protobuf contracts add-ons",
+			Description: "Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows)",
 			Addons: []Addon{
+				AddonDLQ,
+				AddonFx,
 				AddonGitHubCI,
+				AddonPRWorkflows,
 				AddonProtoBuf,
+				AddonSchemaIsolation,
+				AddonTestingE2E,
 			},
 		},
 	}

@@ -19,7 +19,7 @@ Running `eventsalsa init` adds a small, version-controlled baseline alongside th
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation, universal architectural guardrails (including fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
 - **14 core skills (`.agents/skills/`):** Pure, timeless architectural guardrails in `SKILL.md` paired with optional offline idiomatic examples in `references/*.md`, organized across Tactical Definition (`eventsalsa-tactical`), 9 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
-- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your project uses them—keeping context windows lean.
+- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `dlq`, `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your project uses them—keeping context windows lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
 All modern tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.) pick up the baseline automatically. Pass `-targets claude` when you also want Claude Code compatibility symlinks (`CLAUDE.md` and `.claude/skills/`).
@@ -41,14 +41,14 @@ eventsalsa init
 # 2. Also add Claude Code symlinks (CLAUDE.md and .claude/skills/)
 eventsalsa init -targets claude
 
-# 3. Add the recommended bundle (github-ci, proto-buf)
+# 3. Add the recommended bundle (dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e)
 eventsalsa init -packs recommended
 
-# 4. Layer individual add-ons (for example Event Storming + PR choreography diffs)
-eventsalsa init -addons storming,pr-workflows
+# 4. Layer individual add-ons (for example Event Storming + OpenAPI)
+eventsalsa init -addons storming,openapi-ogen
 
 # 5. Combine pack, extra add-ons, and Claude symlinks
-eventsalsa init -targets claude -packs recommended -addons fx,openapi-ogen
+eventsalsa init -targets claude -packs recommended -addons monorepo,openapi-ogen
 
 # 6. Preview every planned file write without touching disk
 eventsalsa init -dry-run -targets claude -packs recommended
@@ -160,12 +160,13 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 
 | Pack ID | Included Add-Ons | Purpose |
 | :--- | :--- | :--- |
-| `recommended` | `github-ci`, `proto-buf` | Opinionated CI and Protobuf contracts bundle layered on top of the baseline |
+| `recommended` | `dlq`, `fx`, `github-ci`, `pr-workflows`, `proto-buf`, `schema-isolation`, `testing-e2e` | Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows) layered on top of the baseline |
 
 ### Opt-in add-ons (`-addons`)
 
 | Add-On ID | Installed Skill | Focus |
 | :--- | :--- | :--- |
+| `dlq` | `eventsalsa-dlq` | Decoupled PostgreSQL dead-letter queue (`eventsalsa.dev/dlq`) with hot/archive tables, non-dropping capture, two-phase `Redrive` vs. atomic `RedriveTx`, GDPR `ScrubBySubject`, zero-payload-leak `Observer`, and optional `cmd/dlq` CLI (+ `references/dlq.md`) |
 | `fx` | `eventsalsa-fx` | Compose composition-root modules with Uber `fx` while keeping delivery endpoints separate and runtime bindings overridable (`fx.Decorate`) in integration tests |
 | `github-ci` | `eventsalsa-github-ci` | Least-privilege GitHub Actions workflows automating `gofmt`, `go vet`, `-race`, `go-arch-lint`, `go generate` drift, `check-specs`, `check-events`, `buf`, `choreo`, `gosec`, `govulncheck`, and single-workflow `release-please` with SHA-pinned actions |
 | `monorepo` | `eventsalsa-monorepo` | Monolith-first monorepo layout (`specs/`, `services/backend/`, `contracts/`, `clients/`, `infra/`, `testing/`), scoped shared kernels, manifest releases, and trunk-based hotfixes |

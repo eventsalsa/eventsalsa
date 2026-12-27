@@ -71,7 +71,7 @@ eventsalsa init
 # Optionally add Claude Code compatibility symlinks (CLAUDE.md -> AGENTS.md, .claude/skills/* -> ../../.agents/skills/*)
 eventsalsa init -targets claude
 
-# Opt into the recommended pack (github-ci, proto-buf) + extra standalone add-ons
+# Opt into the recommended pack (7 core production add-ons) + extra standalone add-ons
 eventsalsa init -packs recommended -addons openapi-ogen
 
 # Refresh installed baseline, symlinks, and previously enabled packs/add-ons without overwriting custom prose
@@ -101,12 +101,12 @@ Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Imp
 - **Implementation Interpretations (9):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-runtime-config` (+ `references/env-config.md`, `references/caarlos0-env.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
 - **Delivery & Maintenance Lifecycle (4):** `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`
 
-Optional ecosystem integrations live in **10 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
+Optional ecosystem integrations live in **11 opt-in add-ons** or **`-packs recommended` (7 add-ons)**:
 
-- **Curated Pack (`-packs recommended`, 2):** `github-ci`, `proto-buf`
-- **Individual Add-Ons (`-addons`, 10):**
-  - **Recommended (`recommended`, 2):** `github-ci`, `proto-buf` (+ `references/proto-buf.md`)
-  - **Standalone (outside `recommended`, 8):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `schema-isolation` (+ `references/pg-roles.md`), `storming`, `testing-e2e` (+ `references/venom.md`, `references/opencollection.md`), `ux`
+- **Curated Pack (`-packs recommended`, 7):** `dlq`, `fx`, `github-ci`, `pr-workflows`, `proto-buf`, `schema-isolation`, `testing-e2e`
+- **Individual Add-Ons (`-addons`, 11):**
+  - **Recommended (`recommended`, 7):** `dlq` (+ `references/dlq.md`), `fx`, `github-ci`, `pr-workflows`, `proto-buf` (+ `references/proto-buf.md`), `schema-isolation` (+ `references/pg-roles.md`), `testing-e2e` (+ `references/venom.md`, `references/opencollection.md`)
+  - **Standalone (outside `recommended`, 4):** `monorepo`, `openapi-ogen`, `storming`, `ux`
 
 ```text
 $ eventsalsa list
@@ -129,8 +129,9 @@ Skills (14):
   - eventsalsa-state-based   Interpret aggregates as relational PostgreSQL state using eventsalsa.dev/cqrs/persistence, explicit pgx transactions, version-checked OCC, read-only queries, and transactional outboxes.
   - eventsalsa-tactical      Define bounded contexts, aggregates, commands, events, policies, projections, contracts, actors, external systems, scenarios, and living specs in .choreo and domain.md, and verify them with choreo and eventsalsa CLI gates.
 Packs (1, opt-in via -packs):
-  - recommended              Opinionated CI and Protobuf contracts add-ons [github-ci, proto-buf]
-Add-ons (10, opt-in via -addons):
+  - recommended              Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows) [dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e]
+Add-ons (11, opt-in via -addons):
+  - dlq                      Operate a decoupled PostgreSQL dead-letter queue (eventsalsa.dev/dlq) with migration-owned hot and partitioned archive tables, non-dropping capture, two-phase Redrive vs. atomic RedriveTx, subject payload scrubbing, zero-payload-leak telemetry, and an optional operator CLI.
   - fx                       Compose eventsalsa bootstrap modules with Uber fx while keeping delivery separate and runtime seams overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/spec/event gates, security scans, and single-workflow releases.
   - monorepo                 Structure monolith-first monorepos with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
