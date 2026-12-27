@@ -42,6 +42,8 @@ const (
 	AddonSchemaIsolation Addon = "schema-isolation"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
+	// AddonTestingE2E adds black-box end-to-end testing guardrails and Venom / Bruno OpenCollection references.
+	AddonTestingE2E Addon = "testing-e2e"
 	// AddonUX adds optional client UI/UX spec separation guidance (DESIGN.md + ux.md under specs/_ux/).
 	AddonUX Addon = "ux"
 )
@@ -120,6 +122,7 @@ func AllAddons() []Addon {
 		AddonProtoBuf,
 		AddonSchemaIsolation,
 		AddonStorming,
+		AddonTestingE2E,
 		AddonUX,
 	}
 }

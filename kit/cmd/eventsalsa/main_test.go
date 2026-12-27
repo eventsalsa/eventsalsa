@@ -41,7 +41,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "eventsalsa-oracle") ||
 		!strings.Contains(listOut.String(), "eventsalsa-refactoring") ||
 		!strings.Contains(listOut.String(), "recommended") ||
-		!strings.Contains(listOut.String(), "Add-ons (9, opt-in via -addons):") ||
+		!strings.Contains(listOut.String(), "Add-ons (10, opt-in via -addons):") ||
 		!strings.Contains(listOut.String(), "github-ci") ||
 		!strings.Contains(listOut.String(), "pr-workflows") ||
 		!strings.Contains(listOut.String(), "fx") ||
@@ -49,6 +49,7 @@ func TestCLI_InitSyncList(t *testing.T) {
 		!strings.Contains(listOut.String(), "proto-buf") ||
 		!strings.Contains(listOut.String(), "schema-isolation") ||
 		!strings.Contains(listOut.String(), "storming") ||
+		!strings.Contains(listOut.String(), "testing-e2e") ||
 		!strings.Contains(listOut.String(), "  - ux ") {
 		t.Fatalf("unexpected eventsalsa list output:\n%s", listOut.String())
 	}

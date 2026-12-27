@@ -15,7 +15,6 @@ var bannedLeakTerms = []string{
 	"iteration-",
 	"#149",
 	"#200",
-	"venom",
 	"RegistrationService",
 	"TxFromContext",
 	"MustTxMiddleware",
@@ -466,6 +465,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		kit.AddonProtoBuf,
 		kit.AddonSchemaIsolation,
 		kit.AddonStorming,
+		kit.AddonTestingE2E,
 		kit.AddonUX,
 	}
 	if len(packs) != len(wantAddons) {

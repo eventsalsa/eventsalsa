@@ -1,0 +1,26 @@
+---
+name: eventsalsa-testing-e2e
+addon: testing-e2e
+summary: "Black-box end-to-end testing guardrails: cold-start isolation, real auth/RBAC, canary secrecy, DLQ durability, and runner choices"
+description: "Validate running API and worker binaries black-box against real PostgreSQL and broker instances with ephemeral cold-start isolation, bounded eventual-consistency polling, and zero test bypasses."
+---
+
+# Black-Box End-to-End Testing (`testing-e2e`)
+
+Architectural guardrails for full-stack E2E verification when `testing-e2e` is enabled.
+
+1. **Keep test tiers cleanly separated:**
+   - `spectest` — fast, pure domain invariant and state-transition tests (no I/O).
+   - `integration_test/` (`eventsalsa-choreo-trace`) — real PostgreSQL + `.choreo` trace verification against wired adapters.
+   - **E2E (`eventsalsa-testing-e2e`)** — black-box running API and worker binaries against real PostgreSQL and a real message broker.
+2. **Cold-start isolation & deterministic teardown:** Boot from clean ephemeral volumes and database state under an isolated Compose project name and non-conflicting host ports. Apply real migrations at startup, wait for explicit health/readiness probes before sending traffic, and always tear down containers, networks, and volumes on exit (including failures).
+3. **Recommended layout (guidance, not mandate):** Place E2E suites under `testing/e2e/` and Compose stacks under `infra/` across both single-service and monorepo repositories (matching `eventsalsa-monorepo`). Layer a thin `infra/e2e/compose.override.yaml` on top of `infra/local/compose.yaml` (ephemeral volumes, unique ports, production-like built binaries) to prevent environment drift, or use a standalone `infra/e2e/compose.yaml` when no local stack exists.
+4. **Behavioral & security coverage without bypasses:** Exercise only real external entrypoints with real authentication and RBAC—never add test bypass headers, flags, or backdoor endpoints. Assert that:
+   - Unauthenticated and unauthorized calls return uniform, opaque `4xx` error contracts (`401`/`403`) without leaking internals.
+   - Async cross-context flows settle through bounded eventual-consistency polling—never brittle fixed sleeps.
+   - Plaintext canaries submitted for `@encrypt(...)` fields never appear in database tables, broker payloads, or container logs.
+   - Malformed or unrecoverable messages exhaust retries and land durably in the configured DLQ or poison sink.
+5. **Runner choice & gate registration:** Use **Venom** (`ovh/venom`) as the primary full-stack runner (declarative HTTP, SQL, shell/exec, and retry polling in one suite). Treat **Bruno OpenCollection** (`opencollection.yml` + `bru run`) as an optional interactive/CLI convenience that relies on external Compose warmup, teardown, and companion SQL/log canary and DLQ scripts. Register the E2E command in the unmanaged `AGENTS.md` **Project Profile** verification gates via `eventsalsa-configure` so `eventsalsa-oracle` executes it.
+6. **Verified references:**
+   - Primary runner & Compose overlay: [`references/venom.md`](references/venom.md)
+   - Optional interactive/CLI runner: [`references/opencollection.md`](references/opencollection.md)
