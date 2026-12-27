@@ -139,6 +139,9 @@ func (d *DLQ) RedriveTx(
 	if err != nil {
 		return dlq.ArchiveEntry{}, fmt.Errorf("begin redrive tx: %w", err)
 	}
+	if isNilValue(tx) {
+		return dlq.ArchiveEntry{}, dlq.ErrNilTx
+	}
 	committed := false
 	defer func() {
 		if !committed {
@@ -195,6 +198,9 @@ func (d *DLQ) claimEntryTx(ctx context.Context, db TxBeginner, id uuid.UUID, lea
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return dlq.Entry{}, fmt.Errorf("begin claim tx: %w", err)
+	}
+	if isNilValue(tx) {
+		return dlq.Entry{}, dlq.ErrNilTx
 	}
 	committed := false
 	defer func() {
@@ -264,6 +270,9 @@ func (d *DLQ) finishRedriveSuccess(
 	if err != nil {
 		return dlq.ArchiveEntry{}, fmt.Errorf("begin finalize redrive tx: %w", err)
 	}
+	if isNilValue(tx) {
+		return dlq.ArchiveEntry{}, dlq.ErrNilTx
+	}
 	committed := false
 	defer func() {
 		if !committed {
@@ -304,6 +313,9 @@ func (d *DLQ) finishRedriveFailure(
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return errors.Join(redriveErr, fmt.Errorf("begin release redrive tx: %w", err))
+	}
+	if isNilValue(tx) {
+		return errors.Join(redriveErr, dlq.ErrNilTx)
 	}
 	committed := false
 	defer func() {
@@ -445,6 +457,9 @@ func (d *DLQ) archiveManual(
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return dlq.ArchiveEntry{}, fmt.Errorf("begin archive tx: %w", err)
+	}
+	if isNilValue(tx) {
+		return dlq.ArchiveEntry{}, dlq.ErrNilTx
 	}
 	committed := false
 	defer func() {

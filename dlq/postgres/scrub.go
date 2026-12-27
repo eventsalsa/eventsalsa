@@ -60,6 +60,9 @@ func (d *DLQ) scrubTx(ctx context.Context, beginner TxBeginner, subjectID string
 	if err != nil {
 		return dlq.ScrubResult{}, fmt.Errorf("begin scrub tx: %w", err)
 	}
+	if isNilValue(tx) {
+		return dlq.ScrubResult{}, dlq.ErrNilTx
+	}
 	committed := false
 	defer func() {
 		if !committed {
