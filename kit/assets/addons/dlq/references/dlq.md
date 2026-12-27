@@ -263,11 +263,16 @@ func run(args []string) error {
 	if parseErr := fs.Parse(args[1:]); parseErr != nil {
 		return parseErr
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
 	if args[0] == "purge" && *olderThan <= 0 {
 		return fmt.Errorf("-older-than must be > 0 (got %s)", *olderThan)
 	}
 
 	// Replace with config.Load() from eventsalsa-runtime-config in production.
+	// When schema-isolation is enabled, either wrap pool with RoleScopedPool(<bc>_rw)
+	// so operators can pass the NOINHERIT app_rw DSN, or connect with a <bc>_worker DSN.
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return fmt.Errorf("DATABASE_URL is required")
