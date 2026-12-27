@@ -645,3 +645,79 @@ func TestEntry_ValueTypesAndZeroSafety(t *testing.T) {
 		t.Errorf("invalid ArchiveFilter outcome error = %v, want ErrInvalidFilter & ErrInvalidOutcome", err)
 	}
 }
+
+func TestMultiObserver_ParentIDIsolation(t *testing.T) {
+	orig := mustUUID(t, "11111111-1111-4111-8111-111111111111")
+	tampered := mustUUID(t, "99999999-9999-4999-8999-999999999999")
+	parent := orig
+
+	first := &parentIDSpy{mutateTo: &tampered}
+	second := &parentIDSpy{}
+	multi, err := dlq.MultiObserver(first, second)
+	if err != nil {
+		t.Fatalf("MultiObserver: %v", err)
+	}
+
+	multi.OnEnqueued(t.Context(), dlq.EntryStats{Queue: "q", ParentID: &parent})
+	if second.sawParent != orig {
+		t.Fatalf("second observer saw mutated ParentID %s, want %s", second.sawParent, orig)
+	}
+	if parent != orig {
+		t.Fatalf("caller ParentID was mutated to %s, want %s", parent, orig)
+	}
+
+	parent2 := orig
+	first2 := &parentIDSpy{mutateTo: &tampered}
+	second2 := &parentIDSpy{}
+	multi2, err := dlq.MultiObserver(first2, second2)
+	if err != nil {
+		t.Fatalf("MultiObserver: %v", err)
+	}
+	multi2.OnRedriven(t.Context(), dlq.ArchiveStats{Queue: "q", ParentID: &parent2})
+	if second2.sawParent != orig {
+		t.Fatalf("OnRedriven: second observer saw mutated ParentID %s, want %s", second2.sawParent, orig)
+	}
+	multi2.OnResolved(t.Context(), dlq.ArchiveStats{Queue: "q", ParentID: &parent2})
+	if second2.sawParent != orig {
+		t.Fatalf("OnResolved: second observer saw mutated ParentID %s, want %s", second2.sawParent, orig)
+	}
+	multi2.OnDiscarded(t.Context(), dlq.ArchiveStats{Queue: "q", ParentID: &parent2})
+	if second2.sawParent != orig {
+		t.Fatalf("OnDiscarded: second observer saw mutated ParentID %s, want %s", second2.sawParent, orig)
+	}
+}
+
+type parentIDSpy struct {
+	dlq.NoopObserver
+	mutateTo  *uuid.UUID
+	sawParent uuid.UUID
+}
+
+//nolint:gocritic // hugeParam: implements dlq.Observer value snapshot signature
+func (p *parentIDSpy) OnEnqueued(_ context.Context, stats dlq.EntryStats) {
+	p.capture(stats.ParentID)
+}
+
+//nolint:gocritic // hugeParam: implements dlq.Observer value snapshot signature
+func (p *parentIDSpy) OnRedriven(_ context.Context, stats dlq.ArchiveStats) {
+	p.capture(stats.ParentID)
+}
+
+//nolint:gocritic // hugeParam: implements dlq.Observer value snapshot signature
+func (p *parentIDSpy) OnResolved(_ context.Context, stats dlq.ArchiveStats) {
+	p.capture(stats.ParentID)
+}
+
+//nolint:gocritic // hugeParam: implements dlq.Observer value snapshot signature
+func (p *parentIDSpy) OnDiscarded(_ context.Context, stats dlq.ArchiveStats) {
+	p.capture(stats.ParentID)
+}
+
+func (p *parentIDSpy) capture(id *uuid.UUID) {
+	if id != nil {
+		p.sawParent = *id
+		if p.mutateTo != nil {
+			*id = *p.mutateTo
+		}
+	}
+}
