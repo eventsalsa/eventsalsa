@@ -15,8 +15,8 @@ import (
 
 // Get retrieves an active dead-letter entry by ID.
 // Returns dlq.ErrNotFound when no matching entry exists.
-func (s *Store) Get(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Entry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) Get(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Entry, error) {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.Entry{}, err
 	}
 
@@ -25,7 +25,7 @@ func (s *Store) Get(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Entry, erro
 		SELECT %s
 		FROM %s
 		WHERE id = $1
-	`, entryColumns, s.entriesTable)
+	`, entryColumns, d.entriesTable)
 
 	entry, err := scanEntry(db.QueryRow(ctx, query, pgtype.UUID{Bytes: id, Valid: true}))
 	if err != nil {
@@ -39,8 +39,8 @@ func (s *Store) Get(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Entry, erro
 
 // GetArchive retrieves a terminal archive entry by ID.
 // Returns dlq.ErrNotFound when no matching archived entry exists.
-func (s *Store) GetArchive(ctx context.Context, db DBTX, id uuid.UUID) (dlq.ArchiveEntry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) GetArchive(ctx context.Context, db DBTX, id uuid.UUID) (dlq.ArchiveEntry, error) {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 
@@ -51,7 +51,7 @@ func (s *Store) GetArchive(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Arch
 		WHERE id = $1
 		ORDER BY archived_at DESC
 		LIMIT 1
-	`, archiveColumns, s.archiveTable)
+	`, archiveColumns, d.archiveTable)
 
 	entry, err := scanArchiveEntry(db.QueryRow(ctx, query, pgtype.UUID{Bytes: id, Valid: true}))
 	if err != nil {
@@ -64,8 +64,8 @@ func (s *Store) GetArchive(ctx context.Context, db DBTX, id uuid.UUID) (dlq.Arch
 }
 
 // List returns active entries matching filter ordered by (created_at ASC, id ASC).
-func (s *Store) List(ctx context.Context, db DBTX, filter dlq.ListFilter) ([]dlq.Entry, error) { //nolint:gocritic // hugeParam: API value parameter
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) List(ctx context.Context, db DBTX, filter dlq.ListFilter) ([]dlq.Entry, error) { //nolint:gocritic // hugeParam: API value parameter
+	if err := d.validateCall(ctx, db); err != nil {
 		return nil, err
 	}
 	if err := filter.Validate(); err != nil {
@@ -89,7 +89,7 @@ func (s *Store) List(ctx context.Context, db DBTX, filter dlq.ListFilter) ([]dlq
 		%s
 		ORDER BY created_at ASC, id ASC
 		LIMIT $%d OFFSET $%d
-	`, entryColumns, s.entriesTable, whereClause, limitIdx, offsetIdx)
+	`, entryColumns, d.entriesTable, whereClause, limitIdx, offsetIdx)
 
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
@@ -112,8 +112,8 @@ func (s *Store) List(ctx context.Context, db DBTX, filter dlq.ListFilter) ([]dlq
 }
 
 // ListArchive returns archived entries matching filter ordered by (archived_at DESC, id DESC).
-func (s *Store) ListArchive(ctx context.Context, db DBTX, filter dlq.ArchiveFilter) ([]dlq.ArchiveEntry, error) { //nolint:gocritic // hugeParam: API value parameter
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) ListArchive(ctx context.Context, db DBTX, filter dlq.ArchiveFilter) ([]dlq.ArchiveEntry, error) { //nolint:gocritic // hugeParam: API value parameter
+	if err := d.validateCall(ctx, db); err != nil {
 		return nil, err
 	}
 	if err := filter.Validate(); err != nil {
@@ -137,7 +137,7 @@ func (s *Store) ListArchive(ctx context.Context, db DBTX, filter dlq.ArchiveFilt
 		%s
 		ORDER BY archived_at DESC, id DESC
 		LIMIT $%d OFFSET $%d
-	`, archiveColumns, s.archiveTable, whereClause, limitIdx, offsetIdx)
+	`, archiveColumns, d.archiveTable, whereClause, limitIdx, offsetIdx)
 
 	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
@@ -160,8 +160,8 @@ func (s *Store) ListArchive(ctx context.Context, db DBTX, filter dlq.ArchiveFilt
 }
 
 // Stats returns aggregate pending/redriving counts per queue and across all queues.
-func (s *Store) Stats(ctx context.Context, db DBTX) (dlq.Stats, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) Stats(ctx context.Context, db DBTX) (dlq.Stats, error) {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.Stats{}, err
 	}
 
@@ -175,7 +175,7 @@ func (s *Store) Stats(ctx context.Context, db DBTX) (dlq.Stats, error) {
 		FROM %s
 		GROUP BY queue
 		ORDER BY queue ASC
-	`, s.entriesTable)
+	`, d.entriesTable)
 
 	rows, err := db.Query(ctx, query)
 	if err != nil {

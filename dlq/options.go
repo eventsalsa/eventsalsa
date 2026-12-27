@@ -39,7 +39,7 @@ func WithScrubPayload(scrub bool) RedriveOption {
 	}
 }
 
-// WithLeaseDuration overrides the store's default lease duration for the claim.
+// WithLeaseDuration overrides the DLQ's default lease duration for the claim.
 // The duration must be strictly positive.
 func WithLeaseDuration(d time.Duration) RedriveOption {
 	return func(o *RedriveOptions) {

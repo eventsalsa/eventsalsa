@@ -79,11 +79,11 @@ func TestExamples_EndToEndSmoke(t *testing.T) {
 	}
 
 	// Run the example's own runWorkflow against real Postgres.
-	defaultStore, err := postgres.NewStore(postgres.NewConfig())
+	defaultDLQ, err := postgres.New()
 	if err != nil {
-		t.Fatalf("NewStore default: %v", err)
+		t.Fatalf("New default: %v", err)
 	}
-	if err := runWorkflow(ctx, pool, defaultStore); err != nil {
+	if err := runWorkflow(ctx, pool, defaultDLQ); err != nil {
 		t.Fatalf("example runWorkflow failed: %v", err)
 	}
 
@@ -93,60 +93,60 @@ func TestExamples_EndToEndSmoke(t *testing.T) {
 	}
 
 	obs := &smokeObserver{}
-	store, err := postgres.NewStore(postgres.NewConfig(postgres.WithObserver(obs)))
+	q, err := postgres.New(postgres.WithObserver(obs))
 	if err != nil {
-		t.Fatalf("NewStore smoke: %v", err)
+		t.Fatalf("New smoke: %v", err)
 	}
 
-	e1, err := store.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p1")})
+	e1, err := q.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p1")})
 	if err != nil {
 		t.Fatalf("Record e1: %v", err)
 	}
-	e2, err := store.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p2")})
+	e2, err := q.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p2")})
 	if err != nil {
 		t.Fatalf("Record e2: %v", err)
 	}
-	e3, err := store.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p3")})
+	e3, err := q.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p3")})
 	if err != nil {
 		t.Fatalf("Record e3: %v", err)
 	}
-	e4, err := store.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p4")})
+	e4, err := q.Record(ctx, pool, dlq.NewEntry{Queue: "orders", SubjectID: "cust-1", Payload: []byte("p4")})
 	if err != nil {
 		t.Fatalf("Record e4: %v", err)
 	}
 
-	if listed, err := store.List(ctx, pool, dlq.ListFilter{Queue: "orders"}); err != nil || len(listed) != 4 {
+	if listed, err := q.List(ctx, pool, dlq.ListFilter{Queue: "orders"}); err != nil || len(listed) != 4 {
 		t.Fatalf("List: len=%d err=%v", len(listed), err)
 	}
-	if stats, err := store.Stats(ctx, pool); err != nil || stats.TotalPending != 4 {
+	if stats, err := q.Stats(ctx, pool); err != nil || stats.TotalPending != 4 {
 		t.Fatalf("Stats: %+v err=%v", stats, err)
 	}
 
 	failErr := errors.New("temporary failure")
-	if _, err := store.Redrive(ctx, pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return failErr })); !errors.Is(err, failErr) {
+	if _, err := q.Redrive(ctx, pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return failErr })); !errors.Is(err, failErr) {
 		t.Fatalf("expected failed redrive: %v", err)
 	}
-	if _, err := store.Redrive(ctx, pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("ops")); err != nil {
+	if _, err := q.Redrive(ctx, pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("ops")); err != nil {
 		t.Fatalf("Redrive e1: %v", err)
 	}
-	if _, err := store.RedriveTx(ctx, pool, e2.ID, func(txCtx context.Context, tx pgx.Tx, entry dlq.Entry) error {
+	if _, err := q.RedriveTx(ctx, pool, e2.ID, func(txCtx context.Context, tx pgx.Tx, entry dlq.Entry) error {
 		_, execErr := tx.Exec(txCtx, "INSERT INTO side_effects (id, payload) VALUES ($1, $2)", entry.ID.String(), entry.Payload)
 		return execErr
 	}); err != nil {
 		t.Fatalf("RedriveTx e2: %v", err)
 	}
-	if _, err := store.Resolve(ctx, pool, e3.ID, dlq.ResolveOptions{Actor: "oncall"}); err != nil {
+	if _, err := q.Resolve(ctx, pool, e3.ID, dlq.ResolveOptions{Actor: "oncall"}); err != nil {
 		t.Fatalf("Resolve e3: %v", err)
 	}
-	if _, err := store.Discard(ctx, pool, e4.ID, dlq.DiscardOptions{Actor: "oncall"}); err != nil {
+	if _, err := q.Discard(ctx, pool, e4.ID, dlq.DiscardOptions{Actor: "oncall"}); err != nil {
 		t.Fatalf("Discard e4: %v", err)
 	}
 
-	scrubbed, err := store.ScrubBySubject(ctx, pool, "cust-1")
+	scrubbed, err := q.ScrubBySubject(ctx, pool, "cust-1")
 	if err != nil || scrubbed.ArchiveScrubbed != 4 {
 		t.Fatalf("ScrubBySubject: %+v err=%v", scrubbed, err)
 	}
-	purged, err := store.PurgeArchive(ctx, pool, time.Now().UTC().Add(time.Hour), 10)
+	purged, err := q.PurgeArchive(ctx, pool, time.Now().UTC().Add(time.Hour), 10)
 	if err != nil || purged != 4 {
 		t.Fatalf("PurgeArchive: purged=%d err=%v", purged, err)
 	}

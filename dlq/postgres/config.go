@@ -44,8 +44,8 @@ type TxBeginner interface {
 // managed by RedriveTx.
 type TxRedriver func(ctx context.Context, tx pgx.Tx, entry dlq.Entry) error
 
-// Config configures a PostgreSQL dead-letter Store.
-// Zero-value fields default in NewStore unless explicitly overridden with an
+// Config configures a PostgreSQL dead-letter queue (DLQ).
+// Zero-value fields default in New unless explicitly overridden with an
 // Option function, in which case invalid values fail validation.
 type Config struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	EntriesTable       string
@@ -64,7 +64,7 @@ type Config struct { //nolint:govet // fieldalignment: readability over marginal
 	idGenSet           bool
 }
 
-// Option configures a Store Config.
+// Option configures a DLQ Config.
 type Option func(*Config)
 
 // WithEntriesTable sets the active dead-letter entries table name ([schema.]table).
@@ -137,20 +137,8 @@ func DefaultConfig() Config {
 	}
 }
 
-// NewConfig constructs a Config starting from DefaultConfig and applying opts.
-// Validation occurs in NewStore.
-func NewConfig(opts ...Option) Config {
-	cfg := DefaultConfig()
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	return cfg
-}
-
-// Store persists and manages dead-letter entries in PostgreSQL.
-type Store struct { //nolint:govet // fieldalignment: readability over marginal memory savings
+// DLQ manages dead-letter entries and their terminal archive in PostgreSQL.
+type DLQ struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	entriesTable    string
 	archiveTable    string
 	leaseDuration   time.Duration
@@ -160,8 +148,17 @@ type Store struct { //nolint:govet // fieldalignment: readability over marginal 
 	idGen           func() uuid.UUID
 }
 
-// NewStore validates cfg and returns an immutable Store.
-func NewStore(cfg Config) (*Store, error) { //nolint:gocritic // hugeParam: Config is passed by value per API contract
+// New applies opts onto DefaultConfig, validates the resulting configuration,
+// and returns an immutable DLQ. Nil options fail with dlq.ErrInvalidOption.
+func New(opts ...Option) (*DLQ, error) {
+	cfg := DefaultConfig()
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("%w: option at index %d is nil", dlq.ErrInvalidOption, i)
+		}
+		opt(&cfg)
+	}
+
 	entriesTable, archiveTable, err := resolveTables(&cfg)
 	if err != nil {
 		return nil, err
@@ -175,7 +172,7 @@ func NewStore(cfg Config) (*Store, error) { //nolint:gocritic // hugeParam: Conf
 		return nil, err
 	}
 
-	return &Store{
+	return &DLQ{
 		entriesTable:    entriesTable,
 		archiveTable:    archiveTable,
 		leaseDuration:   leaseDuration,

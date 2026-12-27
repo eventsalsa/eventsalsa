@@ -24,25 +24,25 @@ func TestScrubBySubject_ActiveAndArchive_AllStates(t *testing.T) {
 	const s1Secret = "SECRET-PII-S1"
 	const s2Keep = "KEEP-S2"
 
-	pEntry, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", IdempotencyKey: "k-p", Payload: []byte(s1Secret)})
-	rEntry, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", IdempotencyKey: "k-r", Payload: []byte(s1Secret)})
-	a1, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
-	a2, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
-	a3, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
+	pEntry, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", IdempotencyKey: "k-p", Payload: []byte(s1Secret)})
+	rEntry, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", IdempotencyKey: "k-r", Payload: []byte(s1Secret)})
+	a1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
+	a2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
+	a3, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(s1Secret)})
 
-	_, _ = env.store.Redrive(ctx, env.pool, a1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("bot"), dlq.WithNote("n1"))
-	_, _ = env.store.Resolve(ctx, env.pool, a2.ID, dlq.ResolveOptions{Actor: "ops", Note: "n2"})
-	_, _ = env.store.Discard(ctx, env.pool, a3.ID, dlq.DiscardOptions{Actor: "sec", Note: "n3"})
+	_, _ = env.dlq.Redrive(ctx, env.pool, a1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("bot"), dlq.WithNote("n1"))
+	_, _ = env.dlq.Resolve(ctx, env.pool, a2.ID, dlq.ResolveOptions{Actor: "ops", Note: "n2"})
+	_, _ = env.dlq.Discard(ctx, env.pool, a3.ID, dlq.DiscardOptions{Actor: "sec", Note: "n3"})
 
-	s2Entry, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S2", Payload: []byte(s2Keep)})
-	nullSubjEntry, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", Payload: []byte(s2Keep)})
+	s2Entry, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S2", Payload: []byte(s2Keep)})
+	nullSubjEntry, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", Payload: []byte(s2Keep)})
 
 	entered, release, done := startPausedRedriveUUID(env, rEntry, errors.New("keep-active"))
 	<-entered
 	env.obs.reset()
 
 	tScrub := env.clock.Advance(time.Minute)
-	res, err := env.store.ScrubBySubject(ctx, env.pool, "S1")
+	res, err := env.dlq.ScrubBySubject(ctx, env.pool, "S1")
 	if err != nil {
 		t.Fatalf("ScrubBySubject: %v", err)
 	}
@@ -54,20 +54,20 @@ func TestScrubBySubject_ActiveAndArchive_AllStates(t *testing.T) {
 	}
 
 	for _, id := range []dlq.Entry{pEntry, rEntry} {
-		got, _ := env.store.Get(ctx, env.pool, id.ID)
+		got, _ := env.dlq.Get(ctx, env.pool, id.ID)
 		if got.Payload != nil || got.PayloadScrubbedAt == nil || !got.PayloadScrubbedAt.Equal(tScrub) || got.SubjectID != "S1" {
 			t.Errorf("active S1 row not scrubbed properly: %+v", got)
 		}
 	}
 	for _, id := range []dlq.Entry{a1, a2, a3} {
-		got, _ := env.store.GetArchive(ctx, env.pool, id.ID)
+		got, _ := env.dlq.GetArchive(ctx, env.pool, id.ID)
 		if got.Payload != nil || got.PayloadScrubbedAt == nil || !got.PayloadScrubbedAt.Equal(tScrub) || got.Actor == "" || got.Note == "" || got.SubjectID != "S1" {
 			t.Errorf("archive S1 row not scrubbed properly: %+v", got)
 		}
 	}
 
-	gotS2, _ := env.store.Get(ctx, env.pool, s2Entry.ID)
-	gotNull, _ := env.store.Get(ctx, env.pool, nullSubjEntry.ID)
+	gotS2, _ := env.dlq.Get(ctx, env.pool, s2Entry.ID)
+	gotNull, _ := env.dlq.Get(ctx, env.pool, nullSubjEntry.ID)
 	if string(gotS2.Payload) != s2Keep || string(gotNull.Payload) != s2Keep {
 		t.Error("S2 or NULL subject payload was touched")
 	}
@@ -83,16 +83,16 @@ func TestScrubBySubject_IdempotentAndAlreadyNull(t *testing.T) {
 	ctx := t.Context()
 
 	t1 := env.clock.Now()
-	e1, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("pii")})
-	res1, err := env.store.ScrubBySubject(ctx, env.pool, "S1")
+	e1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("pii")})
+	res1, err := env.dlq.ScrubBySubject(ctx, env.pool, "S1")
 	if err != nil || res1.EntriesScrubbed != 1 {
 		t.Fatalf("first scrub = %+v err=%v", res1, err)
 	}
 
 	env.clock.Advance(10 * time.Minute)
-	metaOnly, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: nil})
+	metaOnly, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: nil})
 
-	res2, err := env.store.ScrubBySubject(ctx, env.pool, "S1")
+	res2, err := env.dlq.ScrubBySubject(ctx, env.pool, "S1")
 	if err != nil {
 		t.Fatalf("second scrub: %v", err)
 	}
@@ -100,11 +100,11 @@ func TestScrubBySubject_IdempotentAndAlreadyNull(t *testing.T) {
 		t.Errorf("second scrub counts = %+v, want 0/0", res2)
 	}
 
-	got1, _ := env.store.Get(ctx, env.pool, e1.ID)
+	got1, _ := env.dlq.Get(ctx, env.pool, e1.ID)
 	if got1.PayloadScrubbedAt == nil || !got1.PayloadScrubbedAt.Equal(t1) {
 		t.Errorf("scrubbed timestamp overwritten: got %v want %v", got1.PayloadScrubbedAt, t1)
 	}
-	gotMeta, _ := env.store.Get(ctx, env.pool, metaOnly.ID)
+	gotMeta, _ := env.dlq.Get(ctx, env.pool, metaOnly.ID)
 	if gotMeta.PayloadScrubbedAt != nil {
 		t.Errorf("metadata-only row falsely stamped: %v", gotMeta.PayloadScrubbedAt)
 	}
@@ -115,20 +115,20 @@ func TestScrubBySubject_CallerTxRollback(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	eActive, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("keep-a")})
-	eArchSeed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("keep-b")})
-	_, _ = env.store.Resolve(ctx, env.pool, eArchSeed.ID, dlq.ResolveOptions{})
+	eActive, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("keep-a")})
+	eArchSeed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte("keep-b")})
+	_, _ = env.dlq.Resolve(ctx, env.pool, eArchSeed.ID, dlq.ResolveOptions{})
 	env.obs.reset()
 
 	tx, err := env.pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
-	res, err := env.store.ScrubBySubject(ctx, tx, "S1")
+	res, err := env.dlq.ScrubBySubject(ctx, tx, "S1")
 	if err != nil || res.EntriesScrubbed != 1 || res.ArchiveScrubbed != 1 {
 		t.Fatalf("ScrubBySubject in tx: %+v err=%v", res, err)
 	}
-	gotInTx, _ := env.store.Get(ctx, tx, eActive.ID)
+	gotInTx, _ := env.dlq.Get(ctx, tx, eActive.ID)
 	if gotInTx.Payload != nil {
 		t.Error("expected scrubbed inside tx")
 	}
@@ -136,8 +136,8 @@ func TestScrubBySubject_CallerTxRollback(t *testing.T) {
 		t.Fatalf("Rollback: %v", err)
 	}
 
-	gotA, _ := env.store.Get(ctx, env.pool, eActive.ID)
-	gotB, _ := env.store.GetArchive(ctx, env.pool, eArchSeed.ID)
+	gotA, _ := env.dlq.Get(ctx, env.pool, eActive.ID)
+	gotB, _ := env.dlq.GetArchive(ctx, env.pool, eArchSeed.ID)
 	if string(gotA.Payload) != "keep-a" || gotA.PayloadScrubbedAt != nil {
 		t.Errorf("active payload lost on rollback: %+v", gotA)
 	}
@@ -154,16 +154,16 @@ func TestScrubBySubject_ValidationAndLiteralMatch(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "real-user", Payload: []byte("p")})
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "", Payload: []byte("null-subj")})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "real-user", Payload: []byte("p")})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "", Payload: []byte("null-subj")})
 
 	for _, invalid := range []string{"", "   \t  "} {
-		if _, err := env.store.ScrubBySubject(ctx, env.pool, invalid); !errors.Is(err, dlq.ErrInvalidFilter) {
+		if _, err := env.dlq.ScrubBySubject(ctx, env.pool, invalid); !errors.Is(err, dlq.ErrInvalidFilter) {
 			t.Errorf("ScrubBySubject(%q) = %v, want ErrInvalidFilter", invalid, err)
 		}
 	}
 	for _, literal := range []string{"%", "_", "' OR '1'='1", "no-such-user"} {
-		res, err := env.store.ScrubBySubject(ctx, env.pool, literal)
+		res, err := env.dlq.ScrubBySubject(ctx, env.pool, literal)
 		if err != nil {
 			t.Fatalf("ScrubBySubject(%q) error = %v", literal, err)
 		}
@@ -179,14 +179,14 @@ func TestScrubBySubject_RaceWithInFlightRedrive(t *testing.T) {
 	ctx := t.Context()
 	const canary = "SECRET-PII-S1"
 
-	seed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(canary)})
+	seed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "S1", Payload: []byte(canary)})
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	var seenInMemory string
 	go func() {
-		_, err := env.store.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(_ context.Context, e dlq.Entry) error {
+		_, err := env.dlq.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(_ context.Context, e dlq.Entry) error {
 			seenInMemory = string(e.Payload)
 			close(entered)
 			<-release
@@ -200,7 +200,7 @@ func TestScrubBySubject_RaceWithInFlightRedrive(t *testing.T) {
 	}
 
 	tScrub := env.clock.Advance(10 * time.Second)
-	res, err := env.store.ScrubBySubject(ctx, env.pool, "S1")
+	res, err := env.dlq.ScrubBySubject(ctx, env.pool, "S1")
 	if err != nil || res.EntriesScrubbed != 1 {
 		t.Fatalf("ScrubBySubject during redrive: %+v err=%v", res, err)
 	}
@@ -211,7 +211,7 @@ func TestScrubBySubject_RaceWithInFlightRedrive(t *testing.T) {
 		t.Fatalf("Redrive finalize failed: %v", err)
 	}
 
-	arch, err := env.store.GetArchive(ctx, env.pool, seed.ID)
+	arch, err := env.dlq.GetArchive(ctx, env.pool, seed.ID)
 	if err != nil {
 		t.Fatalf("GetArchive: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestScrubBySubject_PartialIndexPlan(t *testing.T) {
 	}
 
 	for range 3 {
-		_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "bulk", SubjectID: "S1", Payload: []byte("target")})
+		_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "bulk", SubjectID: "S1", Payload: []byte("target")})
 	}
 	_, err = env.pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s (id, queue, subject_id, payload, metadata, outcome, actor, note, archived_at, original_created_at)
@@ -310,8 +310,8 @@ func TestPurgeArchive_CutoffAndNeverTouchesActive(t *testing.T) {
 
 	// Active entries older than cutoff MUST NOT be touched.
 	env.clock.Set(t0.Add(-365 * 24 * time.Hour))
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "active-pending"})
-	activeRedriving, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "active-redriving"})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "active-pending"})
+	activeRedriving, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "active-redriving"})
 	entered, release, done := startPausedRedriveUUID(env, activeRedriving, errors.New("keep"))
 	<-entered
 	defer func() {
@@ -321,31 +321,31 @@ func TestPurgeArchive_CutoffAndNeverTouchesActive(t *testing.T) {
 
 	// Archive rows: old (<cutoff), exact (==cutoff), new (>cutoff).
 	env.clock.Set(t0.Add(-100 * 24 * time.Hour))
-	oldSeed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "old"})
-	_, _ = env.store.Resolve(ctx, env.pool, oldSeed.ID, dlq.ResolveOptions{})
+	oldSeed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "old"})
+	_, _ = env.dlq.Resolve(ctx, env.pool, oldSeed.ID, dlq.ResolveOptions{})
 
 	env.clock.Set(cutoff)
-	exactSeed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "exact"})
-	_, _ = env.store.Resolve(ctx, env.pool, exactSeed.ID, dlq.ResolveOptions{})
+	exactSeed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "exact"})
+	_, _ = env.dlq.Resolve(ctx, env.pool, exactSeed.ID, dlq.ResolveOptions{})
 
 	env.clock.Set(t0.Add(-10 * 24 * time.Hour))
-	newSeed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "new"})
-	_, _ = env.store.Resolve(ctx, env.pool, newSeed.ID, dlq.ResolveOptions{})
+	newSeed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "new"})
+	_, _ = env.dlq.Resolve(ctx, env.pool, newSeed.ID, dlq.ResolveOptions{})
 
-	purged, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 100)
+	purged, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 100)
 	if err != nil {
 		t.Fatalf("PurgeArchive: %v", err)
 	}
 	if purged != 1 {
 		t.Errorf("purged = %d, want 1 (strict < cutoff keeps exact and newer)", purged)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, oldSeed.ID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, oldSeed.ID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("old row still exists: %v", err)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, exactSeed.ID); err != nil {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, exactSeed.ID); err != nil {
 		t.Errorf("exact cutoff row should be preserved under strict <: %v", err)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, newSeed.ID); err != nil {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, newSeed.ID); err != nil {
 		t.Errorf("new row missing: %v", err)
 	}
 	if countRows(t, ctx, env.pool, env.entriesTable) != 2 {
@@ -383,7 +383,7 @@ func TestPurgeArchive_BatchLimit_MultipleBatches(t *testing.T) {
 
 	wantBatches := []int64{100, 100, 50, 0}
 	for i, want := range wantBatches {
-		got, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 100)
+		got, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 100)
 		if err != nil {
 			t.Fatalf("batch %d error: %v", i, err)
 		}
@@ -412,7 +412,7 @@ func TestPurgeArchive_NonPositiveLimitAndEmpty(t *testing.T) {
 
 	cutoff := env.clock.Now()
 	for _, bad := range []int{0, -1, -100} {
-		if _, err := env.store.PurgeArchive(ctx, env.pool, cutoff, bad); !errors.Is(err, dlq.ErrInvalidOption) {
+		if _, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, bad); !errors.Is(err, dlq.ErrInvalidOption) {
 			t.Errorf("PurgeArchive(limit=%d) = %v, want ErrInvalidOption", bad, err)
 		}
 	}
@@ -420,7 +420,7 @@ func TestPurgeArchive_NonPositiveLimitAndEmpty(t *testing.T) {
 		t.Error("invalid PurgeArchive fired OnPurged")
 	}
 
-	got, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 100)
+	got, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 100)
 	if err != nil || got != 0 {
 		t.Errorf("empty PurgeArchive = (%d, %v), want (0, nil)", got, err)
 	}
@@ -448,7 +448,7 @@ func TestPurgeArchive_CallerTxRollback_AndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
-	if n, err := env.store.PurgeArchive(ctx, tx, cutoff, 50); err != nil || n != 50 {
+	if n, err := env.dlq.PurgeArchive(ctx, tx, cutoff, 50); err != nil || n != 50 {
 		t.Fatalf("PurgeArchive in tx = (%d, %v), want (50, nil)", n, err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
@@ -472,7 +472,7 @@ func TestPurgeArchive_CallerTxRollback_AndConcurrency(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for {
-				n, pErr := env.store.PurgeArchive(ctx, env.pool, cutoff, 50)
+				n, pErr := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 50)
 				if pErr != nil {
 					errs <- pErr
 					return

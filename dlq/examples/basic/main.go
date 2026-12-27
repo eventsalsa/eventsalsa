@@ -27,9 +27,9 @@ func run() error {
 		return fmt.Errorf("DATABASE_URL environment variable is required")
 	}
 
-	store, err := postgres.NewStore(postgres.NewConfig())
+	q, err := postgres.New()
 	if err != nil {
-		return fmt.Errorf("new dlq store: %w", err)
+		return fmt.Errorf("new dlq: %w", err)
 	}
 
 	ctx := context.Background()
@@ -39,12 +39,12 @@ func run() error {
 	}
 	defer pool.Close()
 
-	return runWorkflow(ctx, pool, store)
+	return runWorkflow(ctx, pool, q)
 }
 
-func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store) error {
+func runWorkflow(ctx context.Context, pool *pgxpool.Pool, q *postgres.DLQ) error {
 	// Record an entry with an idempotency key and subject ID.
-	recorded, err := store.Record(ctx, pool, dlq.NewEntry{
+	recorded, err := q.Record(ctx, pool, dlq.NewEntry{
 		Queue:          "orders",
 		Source:         "order-projector",
 		OriginalID:     "evt-1001",
@@ -62,7 +62,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 	fmt.Printf("Recorded entry %s in queue %q\n", recorded.ID, recorded.Queue)
 
 	// Record a second entry for manual resolution.
-	manual, err := store.Record(ctx, pool, dlq.NewEntry{
+	manual, err := q.Record(ctx, pool, dlq.NewEntry{
 		Queue:        "orders",
 		Source:       "order-projector",
 		OriginalID:   "evt-1002",
@@ -77,7 +77,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 	}
 
 	// List active entries.
-	entries, err := store.List(ctx, pool, dlq.ListFilter{
+	entries, err := q.List(ctx, pool, dlq.ListFilter{
 		Queue:  "orders",
 		Status: dlq.StatusPending,
 		Limit:  20,
@@ -88,7 +88,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 	fmt.Printf("Pending entries in orders queue: %d\n", len(entries))
 
 	// Inspect aggregate queue stats.
-	stats, err := store.Stats(ctx, pool)
+	stats, err := q.Stats(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("stats: %w", err)
 	}
@@ -99,7 +99,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 		fmt.Printf("Replaying entry %s (%s)\n", entry.ID, entry.OriginalID)
 		return nil
 	})
-	redriven, err := store.Redrive(
+	redriven, err := q.Redrive(
 		ctx,
 		pool,
 		recorded.ID,
@@ -113,7 +113,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 	fmt.Printf("Archived %s with outcome %s\n", redriven.ID, redriven.Outcome)
 
 	// Manually resolve the second entry.
-	resolved, err := store.Resolve(ctx, pool, manual.ID, dlq.ResolveOptions{
+	resolved, err := q.Resolve(ctx, pool, manual.ID, dlq.ResolveOptions{
 		Actor: "oncall-engineer",
 		Note:  "fixed upstream producer",
 	})
@@ -123,7 +123,7 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, store *postgres.Store)
 	fmt.Printf("Resolved %s with outcome %s\n", resolved.ID, resolved.Outcome)
 
 	// Scrub payloads for GDPR subject deletion across both active and archive tables.
-	scrubbed, err := store.ScrubBySubject(ctx, pool, "customer-42")
+	scrubbed, err := q.ScrubBySubject(ctx, pool, "customer-42")
 	if err != nil {
 		return fmt.Errorf("scrub subject: %w", err)
 	}

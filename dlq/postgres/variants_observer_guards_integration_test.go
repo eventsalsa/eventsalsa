@@ -73,7 +73,7 @@ func runNativePartitionedChecks(t *testing.T, env *testEnv) {
 	archivedIDs := make([]uuid.UUID, len(times))
 	for i, ts := range times {
 		env.clock.Set(ts)
-		rec, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+		rec, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 			Queue:      "part-q",
 			OriginalID: fmt.Sprintf("part-%d", i),
 			SubjectID:  "part-subj",
@@ -82,7 +82,7 @@ func runNativePartitionedChecks(t *testing.T, env *testEnv) {
 		if err != nil {
 			t.Fatalf("Record %d: %v", i, err)
 		}
-		arch, err := env.store.Resolve(ctx, env.pool, rec.ID, dlq.ResolveOptions{Actor: "ops"})
+		arch, err := env.dlq.Resolve(ctx, env.pool, rec.ID, dlq.ResolveOptions{Actor: "ops"})
 		if err != nil {
 			t.Fatalf("Resolve %d: %v", i, err)
 		}
@@ -113,24 +113,24 @@ func runNativePartitionedChecks(t *testing.T, env *testEnv) {
 
 	// Cross-partition GetArchive & ListArchive.
 	for _, id := range archivedIDs {
-		if _, err := env.store.GetArchive(ctx, env.pool, id); err != nil {
+		if _, err := env.dlq.GetArchive(ctx, env.pool, id); err != nil {
 			t.Errorf("GetArchive(%s): %v", id, err)
 		}
 	}
-	listed, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Queue: "part-q"})
+	listed, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Queue: "part-q"})
 	if err != nil || len(listed) != 4 {
 		t.Fatalf("ListArchive across partitions: len=%d err=%v", len(listed), err)
 	}
 
 	// ScrubBySubject across ALL dated partitions + DEFAULT.
-	scrubRes, err := env.store.ScrubBySubject(ctx, env.pool, "part-subj")
+	scrubRes, err := env.dlq.ScrubBySubject(ctx, env.pool, "part-subj")
 	if err != nil || scrubRes.ArchiveScrubbed != 4 {
 		t.Fatalf("ScrubBySubject across partitions: %+v err=%v", scrubRes, err)
 	}
 
 	// PurgeArchive deletes farPast (DEFAULT) + m1, leaves m2 + farFuture (DEFAULT).
 	cutoff := m1.AddDate(0, 0, 15)
-	purged, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 10)
+	purged, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 10)
 	if err != nil || purged != 2 {
 		t.Fatalf("PurgeArchive across partitions: purged=%d err=%v, want 2", purged, err)
 	}
@@ -164,11 +164,11 @@ func TestVariant_PgBouncer_QueryExecModeExec(t *testing.T) {
 			Metadata:   json.RawMessage(fmt.Sprintf(`{"i":%d,"u":"é€🔑"}`, i)),
 		}
 	}
-	res, err := env.store.RecordBatch(ctx, env.pool, batch)
+	res, err := env.dlq.RecordBatch(ctx, env.pool, batch)
 	if err != nil || len(res) != 500 {
 		t.Fatalf("QueryExecModeExec RecordBatch(500): len=%d err=%v", len(res), err)
 	}
-	got, err := env.store.Get(ctx, env.pool, res[42].ID)
+	got, err := env.dlq.Get(ctx, env.pool, res[42].ID)
 	if err != nil {
 		t.Fatalf("Get under QueryExecModeExec: %v", err)
 	}
@@ -200,35 +200,35 @@ func TestObserver_AllSevenCallbacks_FieldsAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MultiObserver: %v", err)
 	}
-	store, err := postgres.NewStore(postgres.NewConfig(
+	q, err := postgres.New(
 		postgres.WithEntriesTable(env.entriesTable),
 		postgres.WithArchiveTable(env.archiveTable),
 		postgres.WithClock(env.clock.Now),
 		postgres.WithIDGen(env.idGen.Next),
 		postgres.WithObserver(multi),
-	))
+	)
 	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	ctx := t.Context()
 
-	e1, _ := store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "subj", Payload: []byte("1")})
-	batch, _ := store.RecordBatch(ctx, env.pool, []dlq.NewEntry{
+	e1, _ := q.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "subj", Payload: []byte("1")})
+	batch, _ := q.RecordBatch(ctx, env.pool, []dlq.NewEntry{
 		{Queue: "q", SubjectID: "subj", Payload: []byte("2")},
 		{Queue: "q", SubjectID: "subj", Payload: []byte("3")},
 		{Queue: "q", SubjectID: "subj", Payload: []byte("4")},
 	})
 
-	_, _ = store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return errors.New("f1") }), dlq.WithActor("a1"))
-	_, _ = store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("a2"))
+	_, _ = q.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return errors.New("f1") }), dlq.WithActor("a1"))
+	_, _ = q.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("a2"))
 
-	_, _ = store.RedriveTx(ctx, env.pool, batch[0].ID, func(context.Context, pgx.Tx, dlq.Entry) error { return errors.New("f2") }, dlq.WithActor("a3"))
-	_, _ = store.RedriveTx(ctx, env.pool, batch[0].ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }, dlq.WithActor("a4"))
+	_, _ = q.RedriveTx(ctx, env.pool, batch[0].ID, func(context.Context, pgx.Tx, dlq.Entry) error { return errors.New("f2") }, dlq.WithActor("a3"))
+	_, _ = q.RedriveTx(ctx, env.pool, batch[0].ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }, dlq.WithActor("a4"))
 
-	_, _ = store.Resolve(ctx, env.pool, batch[1].ID, dlq.ResolveOptions{Actor: "op-res"})
-	_, _ = store.Discard(ctx, env.pool, batch[2].ID, dlq.DiscardOptions{Actor: "op-dis"})
-	_, _ = store.ScrubBySubject(ctx, env.pool, "subj")
-	_, _ = store.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10)
+	_, _ = q.Resolve(ctx, env.pool, batch[1].ID, dlq.ResolveOptions{Actor: "op-res"})
+	_, _ = q.Discard(ctx, env.pool, batch[2].ID, dlq.DiscardOptions{Actor: "op-dis"})
+	_, _ = q.ScrubBySubject(ctx, env.pool, "subj")
+	_, _ = q.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10)
 
 	want := obsCounts{enqueued: 4, redriven: 2, redriveFailed: 2, resolved: 1, discarded: 1, scrubbed: 1, purged: 1}
 	for name, spy := range map[string]*spyObserver{"s1": s1, "s2": s2} {
@@ -246,28 +246,28 @@ func TestObserver_PostCommitOnly_NoFalseEvents(t *testing.T) {
 	env := setupIsolatedEnv(t, postgres.WithLeaseDuration(time.Minute), postgres.WithFinalizeTimeout(200*time.Millisecond))
 	ctx := t.Context()
 
-	seed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", IdempotencyKey: "dup-k", SubjectID: "s"})
+	seed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", IdempotencyKey: "dup-k", SubjectID: "s"})
 	env.obs.reset()
 
 	// (a) Duplicate Record.
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", IdempotencyKey: "dup-k"})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", IdempotencyKey: "dup-k"})
 	// (b) Failing RecordBatch.
-	_, _ = env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "q"}, {Queue: ""}})
+	_, _ = env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "q"}, {Queue: ""}})
 	// (c) Redrive losing claim race + (d) stale fencing.
 	entered, release, done := startPausedRedriveUUID(env, seed, nil)
 	<-entered
-	_, _ = env.store.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
+	_, _ = env.dlq.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
 	// (g) Resolve/Discard during active lease & missing ID.
-	_, _ = env.store.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
-	_, _ = env.store.Discard(ctx, env.pool, mustUUID(t, "11111111-1111-4111-8111-111111111111"), dlq.DiscardOptions{})
+	_, _ = env.dlq.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
+	_, _ = env.dlq.Discard(ctx, env.pool, mustUUID(t, "11111111-1111-4111-8111-111111111111"), dlq.DiscardOptions{})
 	// (h) PurgeArchive invalid limit.
-	_, _ = env.store.PurgeArchive(ctx, env.pool, env.clock.Now(), 0)
+	_, _ = env.dlq.PurgeArchive(ctx, env.pool, env.clock.Now(), 0)
 	// (i) Rolled-back caller tx ops.
 	tx, _ := env.pool.Begin(ctx)
-	_, _ = env.store.Record(ctx, tx, dlq.NewEntry{Queue: "txq"})
-	_, _ = env.store.RecordBatch(ctx, tx, []dlq.NewEntry{{Queue: "txq"}})
-	_, _ = env.store.ScrubBySubject(ctx, tx, "s")
-	_, _ = env.store.PurgeArchive(ctx, tx, env.clock.Now(), 10)
+	_, _ = env.dlq.Record(ctx, tx, dlq.NewEntry{Queue: "txq"})
+	_, _ = env.dlq.RecordBatch(ctx, tx, []dlq.NewEntry{{Queue: "txq"}})
+	_, _ = env.dlq.ScrubBySubject(ctx, tx, "s")
+	_, _ = env.dlq.PurgeArchive(ctx, tx, env.clock.Now(), 10)
 	_ = tx.Rollback(ctx)
 
 	if env.obs.counts() != (obsCounts{}) {
@@ -276,7 +276,7 @@ func TestObserver_PostCommitOnly_NoFalseEvents(t *testing.T) {
 
 	// Expire lease and Resolve so stale worker hits fencing miss (d).
 	env.clock.Advance(2 * time.Minute)
-	_, _ = env.store.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
+	_, _ = env.dlq.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
 	env.obs.reset()
 	close(release)
 	<-done
@@ -286,9 +286,9 @@ func TestObserver_PostCommitOnly_NoFalseEvents(t *testing.T) {
 	}
 
 	// (f) RedriveTx rollback emits OnRedriveFailed=1 and OnRedriven=0.
-	s2, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
+	s2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
 	env.obs.reset()
-	_, _ = env.store.RedriveTx(ctx, env.pool, s2.ID, func(context.Context, pgx.Tx, dlq.Entry) error {
+	_, _ = env.dlq.RedriveTx(ctx, env.pool, s2.ID, func(context.Context, pgx.Tx, dlq.Entry) error {
 		return errors.New("tx-fail")
 	})
 	if c := env.obs.counts(); c.redriven != 0 || c.redriveFailed != 1 {
@@ -303,24 +303,24 @@ func TestObserver_CanaryZeroPayloadLeak(t *testing.T) {
 	const canary = "CANARY-SSN-9f8a7b6c-DO-NOT-LEAK"
 
 	var errs []error
-	e1, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
+	e1, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
 	errs = append(errs, err)
-	e2, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
+	e2, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
 	errs = append(errs, err)
-	e3, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
+	e3, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte(canary)})
 	errs = append(errs, err)
 
-	_, err = env.store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return errors.New("generic failure") }))
+	_, err = env.dlq.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return errors.New("generic failure") }))
 	errs = append(errs, err)
-	_, err = env.store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
+	_, err = env.dlq.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
 	errs = append(errs, err)
-	_, err = env.store.RedriveTx(ctx, env.pool, e2.ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil })
+	_, err = env.dlq.RedriveTx(ctx, env.pool, e2.ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil })
 	errs = append(errs, err)
-	_, err = env.store.Resolve(ctx, env.pool, e3.ID, dlq.ResolveOptions{Actor: "ops"})
+	_, err = env.dlq.Resolve(ctx, env.pool, e3.ID, dlq.ResolveOptions{Actor: "ops"})
 	errs = append(errs, err)
-	_, err = env.store.ScrubBySubject(ctx, env.pool, "s")
+	_, err = env.dlq.ScrubBySubject(ctx, env.pool, "s")
 	errs = append(errs, err)
-	_, err = env.store.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10)
+	_, err = env.dlq.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10)
 	errs = append(errs, err)
 
 	for _, ev := range env.obs.allEvents() {
@@ -340,26 +340,26 @@ func TestObserver_CalledOutsideDBTransaction(t *testing.T) {
 
 	var hookErr error
 	env.obs.onAny = func(kind string) {
-		if _, err := env.store.Stats(ctx, env.pool); err != nil {
+		if _, err := env.dlq.Stats(ctx, env.pool); err != nil {
 			hookErr = fmt.Errorf("Stats inside %s deadlocked/failed: %w", kind, err)
 		}
 	}
 
-	e, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte("p")})
+	e, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte("p")})
 	if err != nil {
 		t.Fatalf("Record: %v", err)
 	}
-	if _, err := env.store.Redrive(ctx, env.pool, e.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); err != nil {
+	if _, err := env.dlq.Redrive(ctx, env.pool, e.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); err != nil {
 		t.Fatalf("Redrive: %v", err)
 	}
-	e2, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte("p2")})
-	if _, err := env.store.Resolve(ctx, env.pool, e2.ID, dlq.ResolveOptions{}); err != nil {
+	e2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s", Payload: []byte("p2")})
+	if _, err := env.dlq.Resolve(ctx, env.pool, e2.ID, dlq.ResolveOptions{}); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if _, err := env.store.ScrubBySubject(ctx, env.pool, "s"); err != nil {
+	if _, err := env.dlq.ScrubBySubject(ctx, env.pool, "s"); err != nil {
 		t.Fatalf("ScrubBySubject: %v", err)
 	}
-	if _, err := env.store.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10); err != nil {
+	if _, err := env.dlq.PurgeArchive(ctx, env.pool, env.clock.Now().Add(time.Hour), 10); err != nil {
 		t.Fatalf("PurgeArchive: %v", err)
 	}
 	if hookErr != nil {
@@ -371,7 +371,7 @@ func TestObserver_CalledOutsideDBTransaction(t *testing.T) {
 func TestGuards_NilAndTypedNil_AllMethods(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
-	seed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
+	seed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
 	env.obs.reset()
 
 	var nilPool *pgxpool.Pool
@@ -389,31 +389,31 @@ func TestGuards_NilAndTypedNil_AllMethods(t *testing.T) {
 		}
 	}
 
-	_, err := env.store.Record(nilCtx, env.pool, dlq.NewEntry{Queue: "q"})
+	_, err := env.dlq.Record(nilCtx, env.pool, dlq.NewEntry{Queue: "q"})
 	assertErr("Record nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.RecordBatch(nilCtx, env.pool, []dlq.NewEntry{{Queue: "q"}})
+	_, err = env.dlq.RecordBatch(nilCtx, env.pool, []dlq.NewEntry{{Queue: "q"}})
 	assertErr("RecordBatch nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.Get(nilCtx, env.pool, seed.ID)
+	_, err = env.dlq.Get(nilCtx, env.pool, seed.ID)
 	assertErr("Get nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.GetArchive(nilCtx, env.pool, seed.ID)
+	_, err = env.dlq.GetArchive(nilCtx, env.pool, seed.ID)
 	assertErr("GetArchive nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.List(nilCtx, env.pool, dlq.ListFilter{})
+	_, err = env.dlq.List(nilCtx, env.pool, dlq.ListFilter{})
 	assertErr("List nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.ListArchive(nilCtx, env.pool, dlq.ArchiveFilter{})
+	_, err = env.dlq.ListArchive(nilCtx, env.pool, dlq.ArchiveFilter{})
 	assertErr("ListArchive nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.Stats(nilCtx, env.pool)
+	_, err = env.dlq.Stats(nilCtx, env.pool)
 	assertErr("Stats nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.Redrive(nilCtx, env.pool, seed.ID, noopRedriver)
+	_, err = env.dlq.Redrive(nilCtx, env.pool, seed.ID, noopRedriver)
 	assertErr("Redrive nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.RedriveTx(nilCtx, env.pool, seed.ID, noopTxRedriver)
+	_, err = env.dlq.RedriveTx(nilCtx, env.pool, seed.ID, noopTxRedriver)
 	assertErr("RedriveTx nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.Resolve(nilCtx, env.pool, seed.ID, dlq.ResolveOptions{})
+	_, err = env.dlq.Resolve(nilCtx, env.pool, seed.ID, dlq.ResolveOptions{})
 	assertErr("Resolve nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.Discard(nilCtx, env.pool, seed.ID, dlq.DiscardOptions{})
+	_, err = env.dlq.Discard(nilCtx, env.pool, seed.ID, dlq.DiscardOptions{})
 	assertErr("Discard nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.ScrubBySubject(nilCtx, env.pool, "s")
+	_, err = env.dlq.ScrubBySubject(nilCtx, env.pool, "s")
 	assertErr("ScrubBySubject nil ctx", err, dlq.ErrNilContext)
-	_, err = env.store.PurgeArchive(nilCtx, env.pool, env.clock.Now(), 10)
+	_, err = env.dlq.PurgeArchive(nilCtx, env.pool, env.clock.Now(), 10)
 	assertErr("PurgeArchive nil ctx", err, dlq.ErrNilContext)
 
 	// (b) & (c) nil and typed-nil DB handles -> ErrNilDB
@@ -425,23 +425,23 @@ func TestGuards_NilAndTypedNil_AllMethods(t *testing.T) {
 		{"typed nil pool", nilPool},
 		{"typed nil tx", nilTx},
 	} {
-		_, err = env.store.Record(ctx, tc.db, dlq.NewEntry{Queue: "q"})
+		_, err = env.dlq.Record(ctx, tc.db, dlq.NewEntry{Queue: "q"})
 		assertErr("Record "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.RecordBatch(ctx, tc.db, []dlq.NewEntry{{Queue: "q"}})
+		_, err = env.dlq.RecordBatch(ctx, tc.db, []dlq.NewEntry{{Queue: "q"}})
 		assertErr("RecordBatch "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.Get(ctx, tc.db, seed.ID)
+		_, err = env.dlq.Get(ctx, tc.db, seed.ID)
 		assertErr("Get "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.GetArchive(ctx, tc.db, seed.ID)
+		_, err = env.dlq.GetArchive(ctx, tc.db, seed.ID)
 		assertErr("GetArchive "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.List(ctx, tc.db, dlq.ListFilter{})
+		_, err = env.dlq.List(ctx, tc.db, dlq.ListFilter{})
 		assertErr("List "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.ListArchive(ctx, tc.db, dlq.ArchiveFilter{})
+		_, err = env.dlq.ListArchive(ctx, tc.db, dlq.ArchiveFilter{})
 		assertErr("ListArchive "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.Stats(ctx, tc.db)
+		_, err = env.dlq.Stats(ctx, tc.db)
 		assertErr("Stats "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.ScrubBySubject(ctx, tc.db, "s")
+		_, err = env.dlq.ScrubBySubject(ctx, tc.db, "s")
 		assertErr("ScrubBySubject "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.PurgeArchive(ctx, tc.db, env.clock.Now(), 10)
+		_, err = env.dlq.PurgeArchive(ctx, tc.db, env.clock.Now(), 10)
 		assertErr("PurgeArchive "+tc.name, err, dlq.ErrNilDB)
 	}
 	for _, tc := range []struct {
@@ -451,25 +451,25 @@ func TestGuards_NilAndTypedNil_AllMethods(t *testing.T) {
 		{"nil", nil},
 		{"typed nil pool", nilPool},
 	} {
-		_, err = env.store.Redrive(ctx, tc.db, seed.ID, noopRedriver)
+		_, err = env.dlq.Redrive(ctx, tc.db, seed.ID, noopRedriver)
 		assertErr("Redrive "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.RedriveTx(ctx, tc.db, seed.ID, noopTxRedriver)
+		_, err = env.dlq.RedriveTx(ctx, tc.db, seed.ID, noopTxRedriver)
 		assertErr("RedriveTx "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.Resolve(ctx, tc.db, seed.ID, dlq.ResolveOptions{})
+		_, err = env.dlq.Resolve(ctx, tc.db, seed.ID, dlq.ResolveOptions{})
 		assertErr("Resolve "+tc.name, err, dlq.ErrNilDB)
-		_, err = env.store.Discard(ctx, tc.db, seed.ID, dlq.DiscardOptions{})
+		_, err = env.dlq.Discard(ctx, tc.db, seed.ID, dlq.DiscardOptions{})
 		assertErr("Discard "+tc.name, err, dlq.ErrNilDB)
 	}
 
 	// (d) nil and typed-nil redrivers -> ErrNilRedriver without claiming entry!
-	_, err = env.store.Redrive(ctx, env.pool, seed.ID, nil)
+	_, err = env.dlq.Redrive(ctx, env.pool, seed.ID, nil)
 	assertErr("Redrive nil redriver", err, dlq.ErrNilRedriver)
-	_, err = env.store.Redrive(ctx, env.pool, seed.ID, nilRedriver)
+	_, err = env.dlq.Redrive(ctx, env.pool, seed.ID, nilRedriver)
 	assertErr("Redrive typed nil redriver", err, dlq.ErrNilRedriver)
-	_, err = env.store.RedriveTx(ctx, env.pool, seed.ID, nil)
+	_, err = env.dlq.RedriveTx(ctx, env.pool, seed.ID, nil)
 	assertErr("RedriveTx nil redriver", err, dlq.ErrNilRedriver)
 
-	got, _ := env.store.Get(ctx, env.pool, seed.ID)
+	got, _ := env.dlq.Get(ctx, env.pool, seed.ID)
 	if got.Status != dlq.StatusPending || got.RedriveAttempts != 0 {
 		t.Errorf("guard failure claimed entry: %+v", got)
 	}
@@ -479,41 +479,41 @@ func TestGuards_NilAndTypedNil_AllMethods(t *testing.T) {
 func TestGuards_InvalidOptionsAndZeroUUIDs(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
-	seed, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
+	seed, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
 
-	if _, err := env.store.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithLeaseDuration(-time.Second)); !errors.Is(err, dlq.ErrInvalidOption) {
+	if _, err := env.dlq.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithLeaseDuration(-time.Second)); !errors.Is(err, dlq.ErrInvalidOption) {
 		t.Errorf("Redrive negative lease = %v, want ErrInvalidOption", err)
 	}
-	if _, err := env.store.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), nil); !errors.Is(err, dlq.ErrInvalidOption) {
+	if _, err := env.dlq.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), nil); !errors.Is(err, dlq.ErrInvalidOption) {
 		t.Errorf("Redrive nil option = %v, want ErrInvalidOption", err)
 	}
-	if _, err := env.store.RedriveTx(ctx, env.pool, seed.ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }, dlq.WithLeaseDuration(0)); !errors.Is(err, dlq.ErrInvalidOption) {
+	if _, err := env.dlq.RedriveTx(ctx, env.pool, seed.ID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }, dlq.WithLeaseDuration(0)); !errors.Is(err, dlq.ErrInvalidOption) {
 		t.Errorf("RedriveTx zero lease = %v, want ErrInvalidOption", err)
 	}
 
-	got, _ := env.store.Get(ctx, env.pool, seed.ID)
+	got, _ := env.dlq.Get(ctx, env.pool, seed.ID)
 	if got.Status != dlq.StatusPending || got.RedriveAttempts != 0 {
 		t.Errorf("invalid option claimed entry: %+v", got)
 	}
 
 	// Contract: uuid.Nil() maps cleanly to ErrNotFound (no panic).
 	nilID := uuid.Nil()
-	if _, err := env.store.Get(ctx, env.pool, nilID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Get(ctx, env.pool, nilID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Get(uuid.Nil) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, nilID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, nilID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("GetArchive(uuid.Nil) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.Redrive(ctx, env.pool, nilID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Redrive(ctx, env.pool, nilID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Redrive(uuid.Nil) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.RedriveTx(ctx, env.pool, nilID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.RedriveTx(ctx, env.pool, nilID, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("RedriveTx(uuid.Nil) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.Resolve(ctx, env.pool, nilID, dlq.ResolveOptions{}); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Resolve(ctx, env.pool, nilID, dlq.ResolveOptions{}); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Resolve(uuid.Nil) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.Discard(ctx, env.pool, nilID, dlq.DiscardOptions{}); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Discard(ctx, env.pool, nilID, dlq.DiscardOptions{}); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Discard(uuid.Nil) = %v, want ErrNotFound", err)
 	}
 }
@@ -521,7 +521,7 @@ func TestGuards_InvalidOptionsAndZeroUUIDs(t *testing.T) {
 // GRD-03
 func TestGuards_PreCanceledContext(t *testing.T) {
 	env := setupIsolatedEnv(t)
-	seed, _ := env.store.Record(t.Context(), env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s"})
+	seed, _ := env.dlq.Record(t.Context(), env.pool, dlq.NewEntry{Queue: "q", SubjectID: "s"})
 	env.obs.reset()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -535,43 +535,43 @@ func TestGuards_PreCanceledContext(t *testing.T) {
 		}
 	}
 
-	_, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
+	_, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q"})
 	assertCanceled("Record", err)
-	_, err = env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "q"}})
+	_, err = env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "q"}})
 	assertCanceled("RecordBatch", err)
-	_, err = env.store.Get(ctx, env.pool, seed.ID)
+	_, err = env.dlq.Get(ctx, env.pool, seed.ID)
 	assertCanceled("Get", err)
-	_, err = env.store.GetArchive(ctx, env.pool, seed.ID)
+	_, err = env.dlq.GetArchive(ctx, env.pool, seed.ID)
 	assertCanceled("GetArchive", err)
-	_, err = env.store.List(ctx, env.pool, dlq.ListFilter{})
+	_, err = env.dlq.List(ctx, env.pool, dlq.ListFilter{})
 	assertCanceled("List", err)
-	_, err = env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{})
+	_, err = env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{})
 	assertCanceled("ListArchive", err)
-	_, err = env.store.Stats(ctx, env.pool)
+	_, err = env.dlq.Stats(ctx, env.pool)
 	assertCanceled("Stats", err)
-	_, err = env.store.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+	_, err = env.dlq.Redrive(ctx, env.pool, seed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
 		called = true
 		return nil
 	}))
 	assertCanceled("Redrive", err)
-	_, err = env.store.RedriveTx(ctx, env.pool, seed.ID, func(context.Context, pgx.Tx, dlq.Entry) error {
+	_, err = env.dlq.RedriveTx(ctx, env.pool, seed.ID, func(context.Context, pgx.Tx, dlq.Entry) error {
 		called = true
 		return nil
 	})
 	assertCanceled("RedriveTx", err)
-	_, err = env.store.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
+	_, err = env.dlq.Resolve(ctx, env.pool, seed.ID, dlq.ResolveOptions{})
 	assertCanceled("Resolve", err)
-	_, err = env.store.Discard(ctx, env.pool, seed.ID, dlq.DiscardOptions{})
+	_, err = env.dlq.Discard(ctx, env.pool, seed.ID, dlq.DiscardOptions{})
 	assertCanceled("Discard", err)
-	_, err = env.store.ScrubBySubject(ctx, env.pool, "s")
+	_, err = env.dlq.ScrubBySubject(ctx, env.pool, "s")
 	assertCanceled("ScrubBySubject", err)
-	_, err = env.store.PurgeArchive(ctx, env.pool, env.clock.Now(), 10)
+	_, err = env.dlq.PurgeArchive(ctx, env.pool, env.clock.Now(), 10)
 	assertCanceled("PurgeArchive", err)
 
 	if called {
 		t.Error("Redriver/TxRedriver called under pre-canceled ctx")
 	}
-	got, _ := env.store.Get(t.Context(), env.pool, seed.ID)
+	got, _ := env.dlq.Get(t.Context(), env.pool, seed.ID)
 	if got.Status != dlq.StatusPending || got.RedriveAttempts != 0 {
 		t.Errorf("pre-canceled ctx mutated entry: %+v", got)
 	}

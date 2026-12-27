@@ -85,7 +85,7 @@ func newTestPool(t *testing.T, mutate func(*pgxpool.Config)) *pgxpool.Pool {
 
 type testEnv struct {
 	pool         *pgxpool.Pool
-	store        *postgres.Store
+	dlq          *postgres.DLQ
 	clock        *fakeClock
 	idGen        *seqIDGen
 	obs          *spyObserver
@@ -106,7 +106,7 @@ func setupCustomEnv(
 	poolMutate func(*pgxpool.Config),
 	schema string,
 	partCfg migrations.PartitionConfig,
-	storeOpts ...postgres.Option,
+	dlqOpts ...postgres.Option,
 ) *testEnv {
 	t.Helper()
 	pool := newTestPool(t, poolMutate)
@@ -160,16 +160,16 @@ func setupCustomEnv(
 		postgres.WithIDGen(ids.Next),
 		postgres.WithObserver(obs),
 	}
-	baseOpts = append(baseOpts, storeOpts...)
+	baseOpts = append(baseOpts, dlqOpts...)
 
-	store, err := postgres.NewStore(postgres.NewConfig(baseOpts...))
+	q, err := postgres.New(baseOpts...)
 	if err != nil {
-		t.Fatalf("postgres.NewStore: %v", err)
+		t.Fatalf("postgres.New: %v", err)
 	}
 
 	return &testEnv{
 		pool:         pool,
-		store:        store,
+		dlq:          q,
 		clock:        clk,
 		idGen:        ids,
 		obs:          obs,
@@ -482,7 +482,7 @@ func assertJSONEqual(t *testing.T, got, want json.RawMessage) {
 	}
 }
 
-// runCoreLifecycle exercises all core store operations for the live schema/driver variant tests (VAR-01..VAR-05).
+// runCoreLifecycle exercises all core DLQ operations for the live schema/driver variant tests (VAR-01..VAR-05).
 func runCoreLifecycle(t *testing.T, env *testEnv) {
 	t.Helper()
 	ctx := t.Context()
@@ -491,7 +491,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	binPayload := []byte{0x00, 0xff, 0xfe, 0x80, 0x01, 0x7f, 'o', 'k'}
 
 	// Record + idempotency dedup.
-	e1, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+	e1, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 		Queue:          "orders",
 		Source:         "order-svc",
 		OriginalID:     "orig-1",
@@ -506,7 +506,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	if err != nil {
 		t.Fatalf("Record e1: %v", err)
 	}
-	dup, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+	dup, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 		Queue:          "orders",
 		IdempotencyKey: "k-1",
 		Payload:        []byte("ignored"),
@@ -518,7 +518,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 		t.Fatalf("dup ID = %s, want %s", dup.ID, e1.ID)
 	}
 
-	gotE1, err := env.store.Get(ctx, env.pool, e1.ID)
+	gotE1, err := env.dlq.Get(ctx, env.pool, e1.ID)
 	if err != nil {
 		t.Fatalf("Get e1: %v", err)
 	}
@@ -528,7 +528,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	assertJSONEqual(t, gotE1.Metadata, richMeta)
 
 	// RecordBatch (3 entries, including nil payload and empty {} metadata).
-	batch, err := env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{
+	batch, err := env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{
 		{Queue: "orders", OriginalID: "b-1", SubjectID: "subj-1", Payload: []byte("batch-1"), Metadata: json.RawMessage(`{}`)},
 		{Queue: "orders", OriginalID: "b-2", SubjectID: "subj-1", Payload: nil, Metadata: nil},
 		{Queue: "billing", OriginalID: "b-3", SubjectID: "subj-2", Payload: []byte("keep-s2"), Metadata: json.RawMessage(`{"k":"v"}`)},
@@ -541,14 +541,14 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	}
 
 	// List & Stats.
-	listed, err := env.store.List(ctx, env.pool, dlq.ListFilter{Queue: "orders"})
+	listed, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Queue: "orders"})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
 	if len(listed) != 3 {
 		t.Fatalf("List len = %d, want 3", len(listed))
 	}
-	stats, err := env.store.Stats(ctx, env.pool)
+	stats, err := env.dlq.Stats(ctx, env.pool)
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
 	}
@@ -558,7 +558,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 
 	// Redrive e1.
 	env.clock.Advance(time.Minute)
-	redriven, err := env.store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+	redriven, err := env.dlq.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
 		return nil
 	}), dlq.WithActor("ops"), dlq.WithNote("replay-1"))
 	if err != nil {
@@ -569,7 +569,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	}
 
 	// Post-archive idempotency reuse.
-	e1Reused, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+	e1Reused, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 		Queue:          "orders",
 		IdempotencyKey: "k-1",
 		SubjectID:      "subj-1",
@@ -584,7 +584,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 
 	// RedriveTx with side effect.
 	sideTbl := createSideEffectsTable(t, ctx, env)
-	rtx, err := env.store.RedriveTx(ctx, env.pool, batch[0].ID, func(ctx context.Context, tx pgx.Tx, entry dlq.Entry) error {
+	rtx, err := env.dlq.RedriveTx(ctx, env.pool, batch[0].ID, func(ctx context.Context, tx pgx.Tx, entry dlq.Entry) error {
 		_, execErr := tx.Exec(ctx, "INSERT INTO "+sideTbl+" (id, payload) VALUES ($1, $2)", entry.ID.String(), entry.Payload)
 		return execErr
 	}, dlq.WithActor("rtx"))
@@ -599,22 +599,22 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 	}
 
 	// Resolve & Discard.
-	if _, err := env.store.Resolve(ctx, env.pool, batch[1].ID, dlq.ResolveOptions{Actor: "op", Note: "res"}); err != nil {
+	if _, err := env.dlq.Resolve(ctx, env.pool, batch[1].ID, dlq.ResolveOptions{Actor: "op", Note: "res"}); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if _, err := env.store.Discard(ctx, env.pool, batch[2].ID, dlq.DiscardOptions{Actor: "op", Note: "dis"}); err != nil {
+	if _, err := env.dlq.Discard(ctx, env.pool, batch[2].ID, dlq.DiscardOptions{Actor: "op", Note: "dis"}); err != nil {
 		t.Fatalf("Discard: %v", err)
 	}
 
 	// GetArchive & ListArchive.
-	gotArch, err := env.store.GetArchive(ctx, env.pool, e1.ID)
+	gotArch, err := env.dlq.GetArchive(ctx, env.pool, e1.ID)
 	if err != nil {
 		t.Fatalf("GetArchive: %v", err)
 	}
 	if !bytes.Equal(gotArch.Payload, binPayload) {
 		t.Errorf("archive payload mismatch")
 	}
-	archList, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{})
+	archList, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{})
 	if err != nil {
 		t.Fatalf("ListArchive: %v", err)
 	}
@@ -624,7 +624,7 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 
 	// ScrubBySubject.
 	env.clock.Advance(time.Minute)
-	scrubRes, err := env.store.ScrubBySubject(ctx, env.pool, "subj-1")
+	scrubRes, err := env.dlq.ScrubBySubject(ctx, env.pool, "subj-1")
 	if err != nil {
 		t.Fatalf("ScrubBySubject: %v", err)
 	}
@@ -634,14 +634,14 @@ func runCoreLifecycle(t *testing.T, env *testEnv) {
 
 	// PurgeArchive.
 	cutoff := env.clock.Now().Add(time.Hour)
-	purged, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 2)
+	purged, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 2)
 	if err != nil {
 		t.Fatalf("PurgeArchive batch 1: %v", err)
 	}
 	if purged != 2 {
 		t.Fatalf("purged batch 1 = %d, want 2", purged)
 	}
-	purged2, err := env.store.PurgeArchive(ctx, env.pool, cutoff, 10)
+	purged2, err := env.dlq.PurgeArchive(ctx, env.pool, cutoff, 10)
 	if err != nil {
 		t.Fatalf("PurgeArchive batch 2: %v", err)
 	}

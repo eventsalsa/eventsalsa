@@ -67,7 +67,7 @@ func (o Outcome) Valid() bool {
 // Queue must be non-empty and non-blank, Attempts must be non-negative,
 // ParentID (when non-nil) must not be uuid.Nil(), and Metadata (when non-empty)
 // must be valid JSON. Empty Metadata defaults to "{}". Payload may be nil for
-// metadata-only entries. CreatedAt defaults to the store clock when zero.
+// metadata-only entries. CreatedAt defaults to the DLQ clock when zero.
 type NewEntry struct { //nolint:govet // fieldalignment: readability over marginal memory savings
 	Queue          string
 	Source         string

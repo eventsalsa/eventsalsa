@@ -72,10 +72,10 @@ type PurgeStats struct {
 	Purged    int64
 }
 
-// Observer receives passive lifecycle telemetry from a dead-letter store.
+// Observer receives passive lifecycle telemetry from a dead-letter queue.
 // Callbacks never expose raw payload bytes and execute synchronously after the
 // underlying database transaction commits; implementations must be thread-safe
-// and return promptly. When a store method executes inside a caller-supplied
+// and return promptly. When a DLQ method executes inside a caller-supplied
 // transaction, callbacks are suppressed because the caller owns commit/rollback.
 type Observer interface {
 	// OnEnqueued is called after a new entry is inserted. Duplicate entries

@@ -42,14 +42,14 @@ func sanitizeErrorText(err error) string {
 //  3. TX 2 runs with a detached finalize timeout context and verifies the row
 //     is still claimed at the same redrive_attempts before archiving (on
 //     success) or releasing back to pending (on error).
-func (s *Store) Redrive(
+func (d *DLQ) Redrive(
 	ctx context.Context,
 	db TxBeginner,
 	id uuid.UUID,
 	redriver dlq.Redriver,
 	opts ...dlq.RedriveOption,
 ) (dlq.ArchiveEntry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 	if isNilValue(redriver) {
@@ -60,30 +60,30 @@ func (s *Store) Redrive(
 		return dlq.ArchiveEntry{}, err
 	}
 
-	lease := s.leaseDuration
+	lease := d.leaseDuration
 	if ropts.LeaseDuration > 0 {
 		lease = ropts.LeaseDuration
 	}
 
-	claimed, err := s.claimEntryTx(ctx, db, id, lease)
+	claimed, err := d.claimEntryTx(ctx, db, id, lease)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 
 	redriveErr := redriver.Redrive(ctx, claimed)
 
-	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.finalizeTimeout)
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.finalizeTimeout)
 	defer cancel()
 
 	if redriveErr != nil {
-		return dlq.ArchiveEntry{}, s.finishRedriveFailure(finalizeCtx, db, &claimed, ropts.Actor, redriveErr)
+		return dlq.ArchiveEntry{}, d.finishRedriveFailure(finalizeCtx, db, &claimed, ropts.Actor, redriveErr)
 	}
 
-	archived, err := s.finishRedriveSuccess(finalizeCtx, db, &claimed, &ropts)
+	archived, err := d.finishRedriveSuccess(finalizeCtx, db, &claimed, &ropts)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
-	s.observer.OnRedriven(finalizeCtx, buildArchiveStats(&archived))
+	d.observer.OnRedriven(finalizeCtx, buildArchiveStats(&archived))
 	return archived, nil
 }
 
@@ -91,14 +91,14 @@ func (s *Store) Redrive(
 // transaction, and atomically archives the entry on success.
 // If redriver fails, the transaction is rolled back and a best-effort detached
 // update records redrive_attempts and last_redrive_error on the pending row.
-func (s *Store) RedriveTx(
+func (d *DLQ) RedriveTx(
 	ctx context.Context,
 	db TxBeginner,
 	id uuid.UUID,
 	redriver TxRedriver,
 	opts ...dlq.RedriveOption,
 ) (dlq.ArchiveEntry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 	if redriver == nil {
@@ -109,7 +109,7 @@ func (s *Store) RedriveTx(
 		return dlq.ArchiveEntry{}, err
 	}
 
-	lease := s.leaseDuration
+	lease := d.leaseDuration
 	if ropts.LeaseDuration > 0 {
 		lease = ropts.LeaseDuration
 	}
@@ -121,22 +121,22 @@ func (s *Store) RedriveTx(
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(ctx, tx)
+			d.rollbackDetached(ctx, tx)
 		}
 	}()
 
-	claimed, err := s.claimEntry(ctx, tx, id, lease)
+	claimed, err := d.claimEntry(ctx, tx, id, lease)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 
 	if redriveErr := redriver(ctx, tx, claimed); redriveErr != nil {
-		s.rollbackDetached(ctx, tx)
+		d.rollbackDetached(ctx, tx)
 		committed = true // Already rolled back explicitly.
-		return dlq.ArchiveEntry{}, s.recordRedriveTxFailure(ctx, db, &claimed, ropts.Actor, redriveErr)
+		return dlq.ArchiveEntry{}, d.recordRedriveTxFailure(ctx, db, &claimed, ropts.Actor, redriveErr)
 	}
 
-	archived, err := s.moveClaimedToArchive(ctx, tx, id, claimed.RedriveAttempts, dlq.OutcomeRedriven, ropts.Actor, ropts.Note, ropts.ScrubPayload, s.clock().UTC())
+	archived, err := d.moveClaimedToArchive(ctx, tx, id, claimed.RedriveAttempts, dlq.OutcomeRedriven, ropts.Actor, ropts.Note, ropts.ScrubPayload, d.clock().UTC())
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
@@ -144,33 +144,33 @@ func (s *Store) RedriveTx(
 		return dlq.ArchiveEntry{}, fmt.Errorf("commit redrive tx: %w", err)
 	}
 	committed = true
-	s.observer.OnRedriven(ctx, buildArchiveStats(&archived))
+	d.observer.OnRedriven(ctx, buildArchiveStats(&archived))
 	return archived, nil
 }
 
 // Resolve atomically moves a pending or lease-expired entry to the archive with
 // outcome "resolved".
-func (s *Store) Resolve(ctx context.Context, db TxBeginner, id uuid.UUID, opts dlq.ResolveOptions) (dlq.ArchiveEntry, error) {
-	archived, err := s.archiveManual(ctx, db, id, dlq.OutcomeResolved, opts.Actor, opts.Note, opts.ScrubPayload)
+func (d *DLQ) Resolve(ctx context.Context, db TxBeginner, id uuid.UUID, opts dlq.ResolveOptions) (dlq.ArchiveEntry, error) {
+	archived, err := d.archiveManual(ctx, db, id, dlq.OutcomeResolved, opts.Actor, opts.Note, opts.ScrubPayload)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
-	s.observer.OnResolved(ctx, buildArchiveStats(&archived))
+	d.observer.OnResolved(ctx, buildArchiveStats(&archived))
 	return archived, nil
 }
 
 // Discard atomically moves a pending or lease-expired entry to the archive with
 // outcome "discarded".
-func (s *Store) Discard(ctx context.Context, db TxBeginner, id uuid.UUID, opts dlq.DiscardOptions) (dlq.ArchiveEntry, error) {
-	archived, err := s.archiveManual(ctx, db, id, dlq.OutcomeDiscarded, opts.Actor, opts.Note, opts.ScrubPayload)
+func (d *DLQ) Discard(ctx context.Context, db TxBeginner, id uuid.UUID, opts dlq.DiscardOptions) (dlq.ArchiveEntry, error) {
+	archived, err := d.archiveManual(ctx, db, id, dlq.OutcomeDiscarded, opts.Actor, opts.Note, opts.ScrubPayload)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
-	s.observer.OnDiscarded(ctx, buildArchiveStats(&archived))
+	d.observer.OnDiscarded(ctx, buildArchiveStats(&archived))
 	return archived, nil
 }
 
-func (s *Store) claimEntryTx(ctx context.Context, db TxBeginner, id uuid.UUID, lease time.Duration) (dlq.Entry, error) {
+func (d *DLQ) claimEntryTx(ctx context.Context, db TxBeginner, id uuid.UUID, lease time.Duration) (dlq.Entry, error) {
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return dlq.Entry{}, fmt.Errorf("begin claim tx: %w", err)
@@ -178,11 +178,11 @@ func (s *Store) claimEntryTx(ctx context.Context, db TxBeginner, id uuid.UUID, l
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(ctx, tx)
+			d.rollbackDetached(ctx, tx)
 		}
 	}()
 
-	claimed, err := s.claimEntry(ctx, tx, id, lease)
+	claimed, err := d.claimEntry(ctx, tx, id, lease)
 	if err != nil {
 		return dlq.Entry{}, err
 	}
@@ -193,8 +193,8 @@ func (s *Store) claimEntryTx(ctx context.Context, db TxBeginner, id uuid.UUID, l
 	return claimed, nil
 }
 
-func (s *Store) claimEntry(ctx context.Context, tx pgx.Tx, id uuid.UUID, lease time.Duration) (dlq.Entry, error) {
-	now := s.clock().UTC()
+func (d *DLQ) claimEntry(ctx context.Context, tx pgx.Tx, id uuid.UUID, lease time.Duration) (dlq.Entry, error) {
+	now := d.clock().UTC()
 	leasedUntil := now.Add(lease)
 
 	//nolint:gosec // G201: table identifier validated by pgident.ParseTable
@@ -207,7 +207,7 @@ func (s *Store) claimEntry(ctx context.Context, tx pgx.Tx, id uuid.UUID, lease t
 		WHERE id = $1
 		  AND (status = 'pending' OR (status = 'redriving' AND (leased_until IS NULL OR leased_until <= $3)))
 		RETURNING %s
-	`, s.entriesTable, entryColumns)
+	`, d.entriesTable, entryColumns)
 
 	claimed, err := scanEntry(tx.QueryRow(ctx, query, pgtype.UUID{Bytes: id, Valid: true}, leasedUntil, now))
 	if err == nil {
@@ -216,12 +216,12 @@ func (s *Store) claimEntry(ctx context.Context, tx pgx.Tx, id uuid.UUID, lease t
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return dlq.Entry{}, fmt.Errorf("claim dlq entry %s: %w", id, err)
 	}
-	return dlq.Entry{}, s.classifyMissingClaim(ctx, tx, id)
+	return dlq.Entry{}, d.classifyMissingClaim(ctx, tx, id)
 }
 
-func (s *Store) classifyMissingClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+func (d *DLQ) classifyMissingClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	//nolint:gosec // G201: table identifier validated by pgident.ParseTable
-	query := fmt.Sprintf(`SELECT 1 FROM %s WHERE id = $1`, s.entriesTable)
+	query := fmt.Sprintf(`SELECT 1 FROM %s WHERE id = $1`, d.entriesTable)
 	var exists int
 	err := tx.QueryRow(ctx, query, pgtype.UUID{Bytes: id, Valid: true}).Scan(&exists)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -233,7 +233,7 @@ func (s *Store) classifyMissingClaim(ctx context.Context, tx pgx.Tx, id uuid.UUI
 	return dlq.ErrAlreadyClaimed
 }
 
-func (s *Store) finishRedriveSuccess(
+func (d *DLQ) finishRedriveSuccess(
 	ctx context.Context,
 	db TxBeginner,
 	claimed *dlq.Entry,
@@ -246,11 +246,11 @@ func (s *Store) finishRedriveSuccess(
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(ctx, tx)
+			d.rollbackDetached(ctx, tx)
 		}
 	}()
 
-	archived, err := s.moveClaimedToArchive(
+	archived, err := d.moveClaimedToArchive(
 		ctx,
 		tx,
 		claimed.ID,
@@ -259,7 +259,7 @@ func (s *Store) finishRedriveSuccess(
 		opts.Actor,
 		opts.Note,
 		opts.ScrubPayload,
-		s.clock().UTC(),
+		d.clock().UTC(),
 	)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
@@ -271,14 +271,14 @@ func (s *Store) finishRedriveSuccess(
 	return archived, nil
 }
 
-func (s *Store) finishRedriveFailure(
+func (d *DLQ) finishRedriveFailure(
 	ctx context.Context,
 	db TxBeginner,
 	claimed *dlq.Entry,
 	actor string,
 	redriveErr error,
 ) error {
-	failedAt := s.clock().UTC()
+	failedAt := d.clock().UTC()
 
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -287,7 +287,7 @@ func (s *Store) finishRedriveFailure(
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(ctx, tx)
+			d.rollbackDetached(ctx, tx)
 		}
 	}()
 
@@ -301,7 +301,7 @@ func (s *Store) finishRedriveFailure(
 		WHERE id = $1
 		  AND status = 'redriving'
 		  AND redrive_attempts = $2
-	`, s.entriesTable)
+	`, d.entriesTable)
 
 	tag, err := tx.Exec(ctx, query,
 		pgtype.UUID{Bytes: claimed.ID, Valid: true},
@@ -320,7 +320,7 @@ func (s *Store) finishRedriveFailure(
 	}
 	committed = true
 
-	s.observer.OnRedriveFailed(ctx, dlq.RedriveFailureStats{
+	d.observer.OnRedriveFailed(ctx, dlq.RedriveFailureStats{
 		ID:              claimed.ID,
 		Queue:           claimed.Queue,
 		Source:          claimed.Source,
@@ -334,17 +334,17 @@ func (s *Store) finishRedriveFailure(
 	return redriveErr
 }
 
-func (s *Store) recordRedriveTxFailure(
+func (d *DLQ) recordRedriveTxFailure(
 	ctx context.Context,
 	db TxBeginner,
 	claimed *dlq.Entry,
 	actor string,
 	redriveErr error,
 ) error {
-	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.finalizeTimeout)
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.finalizeTimeout)
 	defer cancel()
 
-	failedAt := s.clock().UTC()
+	failedAt := d.clock().UTC()
 	var updatedAttempts int
 
 	tx, err := db.BeginTx(finalizeCtx, pgx.TxOptions{})
@@ -357,7 +357,7 @@ func (s *Store) recordRedriveTxFailure(
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(finalizeCtx, tx)
+			d.rollbackDetached(finalizeCtx, tx)
 		}
 	}()
 
@@ -373,7 +373,7 @@ func (s *Store) recordRedriveTxFailure(
 		  AND redrive_attempts = $4
 		  AND (status = 'pending' OR (status = 'redriving' AND (leased_until IS NULL OR leased_until <= $3)))
 		RETURNING redrive_attempts
-	`, s.entriesTable)
+	`, d.entriesTable)
 
 	scanErr := tx.QueryRow(
 		finalizeCtx,
@@ -394,7 +394,7 @@ func (s *Store) recordRedriveTxFailure(
 	}
 	committed = true
 
-	s.observer.OnRedriveFailed(finalizeCtx, dlq.RedriveFailureStats{
+	d.observer.OnRedriveFailed(finalizeCtx, dlq.RedriveFailureStats{
 		ID:              claimed.ID,
 		Queue:           claimed.Queue,
 		Source:          claimed.Source,
@@ -408,7 +408,7 @@ func (s *Store) recordRedriveTxFailure(
 	return redriveErr
 }
 
-func (s *Store) archiveManual(
+func (d *DLQ) archiveManual(
 	ctx context.Context,
 	db TxBeginner,
 	id uuid.UUID,
@@ -417,7 +417,7 @@ func (s *Store) archiveManual(
 	note string,
 	scrubPayload bool,
 ) (dlq.ArchiveEntry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
 
@@ -428,11 +428,11 @@ func (s *Store) archiveManual(
 	committed := false
 	defer func() {
 		if !committed {
-			s.rollbackDetached(ctx, tx)
+			d.rollbackDetached(ctx, tx)
 		}
 	}()
 
-	now := s.clock().UTC()
+	now := d.clock().UTC()
 
 	//nolint:gosec // G201: table identifier validated by pgident.ParseTable
 	deleteQuery := fmt.Sprintf(`
@@ -440,17 +440,17 @@ func (s *Store) archiveManual(
 		WHERE id = $1
 		  AND (status = 'pending' OR (status = 'redriving' AND (leased_until IS NULL OR leased_until <= $2)))
 		RETURNING %s
-	`, s.entriesTable, entryColumns)
+	`, d.entriesTable, entryColumns)
 
 	entry, err := scanEntry(tx.QueryRow(ctx, deleteQuery, pgtype.UUID{Bytes: id, Valid: true}, now))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return dlq.ArchiveEntry{}, s.classifyMissingClaim(ctx, tx, id)
+			return dlq.ArchiveEntry{}, d.classifyMissingClaim(ctx, tx, id)
 		}
 		return dlq.ArchiveEntry{}, fmt.Errorf("delete dlq entry %s: %w", id, err)
 	}
 
-	archived, err := s.insertArchiveEntry(ctx, tx, &entry, outcome, actor, note, scrubPayload, now)
+	archived, err := d.insertArchiveEntry(ctx, tx, &entry, outcome, actor, note, scrubPayload, now)
 	if err != nil {
 		return dlq.ArchiveEntry{}, err
 	}
@@ -461,7 +461,7 @@ func (s *Store) archiveManual(
 	return archived, nil
 }
 
-func (s *Store) moveClaimedToArchive(
+func (d *DLQ) moveClaimedToArchive(
 	ctx context.Context,
 	tx pgx.Tx,
 	id uuid.UUID,
@@ -479,7 +479,7 @@ func (s *Store) moveClaimedToArchive(
 		  AND status = 'redriving'
 		  AND redrive_attempts = $2
 		RETURNING %s
-	`, s.entriesTable, entryColumns)
+	`, d.entriesTable, entryColumns)
 
 	entry, err := scanEntry(tx.QueryRow(ctx, deleteQuery, pgtype.UUID{Bytes: id, Valid: true}, attempt))
 	if err != nil {
@@ -489,10 +489,10 @@ func (s *Store) moveClaimedToArchive(
 		return dlq.ArchiveEntry{}, fmt.Errorf("delete claimed dlq entry %s: %w", id, err)
 	}
 
-	return s.insertArchiveEntry(ctx, tx, &entry, outcome, actor, note, scrubPayload, archivedAt)
+	return d.insertArchiveEntry(ctx, tx, &entry, outcome, actor, note, scrubPayload, archivedAt)
 }
 
-func (s *Store) insertArchiveEntry(
+func (d *DLQ) insertArchiveEntry(
 	ctx context.Context,
 	tx pgx.Tx,
 	entry *dlq.Entry,
@@ -531,7 +531,7 @@ func (s *Store) insertArchiveEntry(
 			$15::jsonb, $16, $17, $18, $19, $20
 		)
 		RETURNING %s
-	`, s.archiveTable, archiveColumns)
+	`, d.archiveTable, archiveColumns)
 
 	archived, err := scanArchiveEntry(tx.QueryRow(ctx, insertQuery,
 		pgtype.UUID{Bytes: entry.ID, Valid: true},

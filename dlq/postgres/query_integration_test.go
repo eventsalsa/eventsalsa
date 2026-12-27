@@ -17,36 +17,36 @@ func TestGet_And_GetArchive_StatesAndNotFound(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	pending, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "pending", Payload: []byte("p")})
+	pending, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "pending", Payload: []byte("p")})
 	if err != nil {
 		t.Fatalf("Record pending: %v", err)
 	}
-	redriving, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "redriving", Payload: []byte("r")})
+	redriving, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "redriving", Payload: []byte("r")})
 	if err != nil {
 		t.Fatalf("Record redriving: %v", err)
 	}
-	archRedrivenSeed, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "rdv", Payload: []byte("x")})
+	archRedrivenSeed, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "rdv", Payload: []byte("x")})
 	if err != nil {
 		t.Fatalf("Record rdv: %v", err)
 	}
-	archResolvedSeed, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "res", Payload: []byte("y")})
+	archResolvedSeed, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "res", Payload: []byte("y")})
 	if err != nil {
 		t.Fatalf("Record res: %v", err)
 	}
-	archDiscardedSeed, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "dis", Payload: []byte("z")})
+	archDiscardedSeed, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "dis", Payload: []byte("z")})
 	if err != nil {
 		t.Fatalf("Record dis: %v", err)
 	}
 
-	archRedriven, err := env.store.Redrive(ctx, env.pool, archRedrivenSeed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
+	archRedriven, err := env.dlq.Redrive(ctx, env.pool, archRedrivenSeed.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }))
 	if err != nil {
 		t.Fatalf("Redrive: %v", err)
 	}
-	archResolved, err := env.store.Resolve(ctx, env.pool, archResolvedSeed.ID, dlq.ResolveOptions{Actor: "ops", Note: "ok"})
+	archResolved, err := env.dlq.Resolve(ctx, env.pool, archResolvedSeed.ID, dlq.ResolveOptions{Actor: "ops", Note: "ok"})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	archDiscarded, err := env.store.Discard(ctx, env.pool, archDiscardedSeed.ID, dlq.DiscardOptions{Actor: "sec", Note: "scrubbed", ScrubPayload: true})
+	archDiscarded, err := env.dlq.Discard(ctx, env.pool, archDiscardedSeed.ID, dlq.DiscardOptions{Actor: "sec", Note: "scrubbed", ScrubPayload: true})
 	if err != nil {
 		t.Fatalf("Discard: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestGet_And_GetArchive_StatesAndNotFound(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, rErr := env.store.Redrive(ctx, env.pool, redriving.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+		_, rErr := env.dlq.Redrive(ctx, env.pool, redriving.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
 			close(entered)
 			<-release
 			return errors.New("keep active")
@@ -65,11 +65,11 @@ func TestGet_And_GetArchive_StatesAndNotFound(t *testing.T) {
 	}()
 	<-entered
 
-	gotP, err := env.store.Get(ctx, env.pool, pending.ID)
+	gotP, err := env.dlq.Get(ctx, env.pool, pending.ID)
 	if err != nil || gotP.Status != dlq.StatusPending {
 		t.Fatalf("Get(pending): %+v err=%v", gotP, err)
 	}
-	gotR, err := env.store.Get(ctx, env.pool, redriving.ID)
+	gotR, err := env.dlq.Get(ctx, env.pool, redriving.ID)
 	if err != nil || gotR.Status != dlq.StatusRedriving {
 		t.Fatalf("Get(redriving): %+v err=%v", gotR, err)
 	}
@@ -77,33 +77,33 @@ func TestGet_And_GetArchive_StatesAndNotFound(t *testing.T) {
 	<-done
 
 	missing := mustUUID(t, "ffffffff-ffff-4fff-8fff-ffffffffffff")
-	if _, err := env.store.Get(ctx, env.pool, archRedriven.ID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Get(ctx, env.pool, archRedriven.ID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Get(archived) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.Get(ctx, env.pool, missing); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.Get(ctx, env.pool, missing); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("Get(missing) = %v, want ErrNotFound", err)
 	}
 
-	gotA1, err := env.store.GetArchive(ctx, env.pool, archRedriven.ID)
+	gotA1, err := env.dlq.GetArchive(ctx, env.pool, archRedriven.ID)
 	if err != nil || gotA1.Outcome != dlq.OutcomeRedriven {
 		t.Fatalf("GetArchive(redriven): %+v err=%v", gotA1, err)
 	}
-	gotA2, err := env.store.GetArchive(ctx, env.pool, archResolved.ID)
+	gotA2, err := env.dlq.GetArchive(ctx, env.pool, archResolved.ID)
 	if err != nil || gotA2.Outcome != dlq.OutcomeResolved || gotA2.Actor != "ops" {
 		t.Fatalf("GetArchive(resolved): %+v err=%v", gotA2, err)
 	}
-	gotA3, err := env.store.GetArchive(ctx, env.pool, archDiscarded.ID)
+	gotA3, err := env.dlq.GetArchive(ctx, env.pool, archDiscarded.ID)
 	if err != nil || gotA3.Outcome != dlq.OutcomeDiscarded || gotA3.Payload != nil || gotA3.PayloadScrubbedAt == nil {
 		t.Fatalf("GetArchive(discarded scrubbed): %+v err=%v", gotA3, err)
 	}
 
-	if _, err := env.store.GetArchive(ctx, env.pool, pending.ID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, pending.ID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("GetArchive(pending) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, redriving.ID); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, redriving.ID); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("GetArchive(redriving) = %v, want ErrNotFound", err)
 	}
-	if _, err := env.store.GetArchive(ctx, env.pool, missing); !errors.Is(err, dlq.ErrNotFound) {
+	if _, err := env.dlq.GetArchive(ctx, env.pool, missing); !errors.Is(err, dlq.ErrNotFound) {
 		t.Errorf("GetArchive(missing) = %v, want ErrNotFound", err)
 	}
 }
@@ -118,17 +118,17 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 	t3 := t1.Add(20 * time.Minute)
 
 	env.clock.Set(t1)
-	_, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "s1"})
+	_, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "s1"})
 	if err != nil {
 		t.Fatalf("seed 1: %v", err)
 	}
 	env.clock.Set(t2)
-	e2, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "s2"})
+	e2, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "s2"})
 	if err != nil {
 		t.Fatalf("seed 2: %v", err)
 	}
 	env.clock.Set(t3)
-	_, err = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "s1"})
+	_, err = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "s1"})
 	if err != nil {
 		t.Fatalf("seed 3: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, rErr := env.store.Redrive(ctx, env.pool, e2.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+		_, rErr := env.dlq.Redrive(ctx, env.pool, e2.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
 			close(entered)
 			<-release
 			return errors.New("stop")
@@ -171,7 +171,7 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := env.store.List(ctx, env.pool, tc.filter)
+			got, err := env.dlq.List(ctx, env.pool, tc.filter)
 			if err != nil {
 				t.Fatalf("List(%s) error = %v", tc.name, err)
 			}
@@ -184,10 +184,10 @@ func TestList_AllFilters_AndCombined(t *testing.T) {
 		})
 	}
 
-	if _, err := env.store.List(ctx, env.pool, dlq.ListFilter{Status: "bad"}); !errors.Is(err, dlq.ErrInvalidFilter) {
+	if _, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Status: "bad"}); !errors.Is(err, dlq.ErrInvalidFilter) {
 		t.Errorf("invalid status error = %v, want ErrInvalidFilter", err)
 	}
-	if _, err := env.store.List(ctx, env.pool, dlq.ListFilter{CreatedAfter: &t3, CreatedBefore: &t1}); !errors.Is(err, dlq.ErrInvalidFilter) {
+	if _, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{CreatedAfter: &t3, CreatedBefore: &t1}); !errors.Is(err, dlq.ErrInvalidFilter) {
 		t.Errorf("reversed time range error = %v, want ErrInvalidFilter", err)
 	}
 }
@@ -202,18 +202,18 @@ func TestListArchive_AllFilters_AndCombined(t *testing.T) {
 	t3 := t1.Add(20 * time.Minute)
 
 	env.clock.Set(t1)
-	s1, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "sub1"})
-	if _, err := env.store.Redrive(ctx, env.pool, s1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("bot")); err != nil {
+	s1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Timeout", OriginalID: "o1", SubjectID: "sub1"})
+	if _, err := env.dlq.Redrive(ctx, env.pool, s1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil }), dlq.WithActor("bot")); err != nil {
 		t.Fatalf("redrive s1: %v", err)
 	}
 	env.clock.Set(t2)
-	s2, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "sub2"})
-	if _, err := env.store.Resolve(ctx, env.pool, s2.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
+	s2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", ErrorClass: "Schema", OriginalID: "o2", SubjectID: "sub2"})
+	if _, err := env.dlq.Resolve(ctx, env.pool, s2.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
 		t.Fatalf("resolve s2: %v", err)
 	}
 	env.clock.Set(t3)
-	s3, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "sub1"})
-	if _, err := env.store.Discard(ctx, env.pool, s3.ID, dlq.DiscardOptions{Actor: "sec", ScrubPayload: true}); err != nil {
+	s3, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", ErrorClass: "Timeout", OriginalID: "o3", SubjectID: "sub1"})
+	if _, err := env.dlq.Discard(ctx, env.pool, s3.ID, dlq.DiscardOptions{Actor: "sec", ScrubPayload: true}); err != nil {
 		t.Fatalf("discard s3: %v", err)
 	}
 
@@ -237,7 +237,7 @@ func TestListArchive_AllFilters_AndCombined(t *testing.T) {
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := env.store.ListArchive(ctx, env.pool, tc.filter)
+			got, err := env.dlq.ListArchive(ctx, env.pool, tc.filter)
 			if err != nil {
 				t.Fatalf("ListArchive(%s): %v", tc.name, err)
 			}
@@ -247,7 +247,7 @@ func TestListArchive_AllFilters_AndCombined(t *testing.T) {
 		})
 	}
 
-	if _, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Outcome: "bogus"}); !errors.Is(err, dlq.ErrInvalidOutcome) || !errors.Is(err, dlq.ErrInvalidFilter) {
+	if _, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Outcome: "bogus"}); !errors.Is(err, dlq.ErrInvalidOutcome) || !errors.Is(err, dlq.ErrInvalidFilter) {
 		t.Errorf("invalid outcome error = %v, want ErrInvalidFilter + ErrInvalidOutcome", err)
 	}
 }
@@ -261,7 +261,7 @@ func TestList_And_ListArchive_PaginationLimits(t *testing.T) {
 	for i := range entries {
 		entries[i] = dlq.NewEntry{Queue: "pg", OriginalID: fmt.Sprintf("e-%d", i)}
 	}
-	if _, err := env.store.RecordBatch(ctx, env.pool, entries); err != nil {
+	if _, err := env.dlq.RecordBatch(ctx, env.pool, entries); err != nil {
 		t.Fatalf("seed 505 entries: %v", err)
 	}
 
@@ -287,23 +287,23 @@ func TestList_And_ListArchive_PaginationLimits(t *testing.T) {
 		{50, 500, 5},
 		{50, 600, 0},
 	} {
-		got, err := env.store.List(ctx, env.pool, dlq.ListFilter{Limit: tc.limit, Offset: tc.offset})
+		got, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Limit: tc.limit, Offset: tc.offset})
 		if err != nil || len(got) != tc.want {
 			t.Errorf("List(limit=%d,offset=%d) len=%d err=%v, want %d", tc.limit, tc.offset, len(got), err, tc.want)
 		}
-		gotA, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: tc.limit, Offset: tc.offset})
+		gotA, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: tc.limit, Offset: tc.offset})
 		if err != nil || len(gotA) != tc.want {
 			t.Errorf("ListArchive(limit=%d,offset=%d) len=%d err=%v, want %d", tc.limit, tc.offset, len(gotA), err, tc.want)
 		}
 	}
 
 	for _, bad := range []dlq.ListFilter{{Limit: -1}, {Limit: 501}, {Offset: -1}} {
-		if _, err := env.store.List(ctx, env.pool, bad); !errors.Is(err, dlq.ErrInvalidFilter) {
+		if _, err := env.dlq.List(ctx, env.pool, bad); !errors.Is(err, dlq.ErrInvalidFilter) {
 			t.Errorf("List(%+v) = %v, want ErrInvalidFilter", bad, err)
 		}
 	}
 	for _, bad := range []dlq.ArchiveFilter{{Limit: -1}, {Limit: 501}, {Offset: -1}} {
-		if _, err := env.store.ListArchive(ctx, env.pool, bad); !errors.Is(err, dlq.ErrInvalidFilter) {
+		if _, err := env.dlq.ListArchive(ctx, env.pool, bad); !errors.Is(err, dlq.ErrInvalidFilter) {
 			t.Errorf("ListArchive(%+v) = %v, want ErrInvalidFilter", bad, err)
 		}
 	}
@@ -318,7 +318,7 @@ func TestList_And_ListArchive_DeterministicTieBreaker(t *testing.T) {
 	for i := range entries {
 		entries[i] = dlq.NewEntry{Queue: "tie", OriginalID: fmt.Sprintf("t-%d", i)}
 	}
-	if _, err := env.store.RecordBatch(ctx, env.pool, entries); err != nil {
+	if _, err := env.dlq.RecordBatch(ctx, env.pool, entries); err != nil {
 		t.Fatalf("seed 100 entries: %v", err)
 	}
 	_, err := env.pool.Exec(ctx, fmt.Sprintf(`
@@ -336,7 +336,7 @@ func TestList_And_ListArchive_DeterministicTieBreaker(t *testing.T) {
 
 	for page := range 10 {
 		offset := page * 10
-		act, err := env.store.List(ctx, env.pool, dlq.ListFilter{Limit: 10, Offset: offset})
+		act, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Limit: 10, Offset: offset})
 		if err != nil || len(act) != 10 {
 			t.Fatalf("List page %d: len=%d err=%v", page, len(act), err)
 		}
@@ -351,7 +351,7 @@ func TestList_And_ListArchive_DeterministicTieBreaker(t *testing.T) {
 			}
 		}
 
-		arch, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: 10, Offset: offset})
+		arch, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: 10, Offset: offset})
 		if err != nil || len(arch) != 10 {
 			t.Fatalf("ListArchive page %d: len=%d err=%v", page, len(arch), err)
 		}
@@ -371,7 +371,7 @@ func TestList_And_ListArchive_DeterministicTieBreaker(t *testing.T) {
 	}
 
 	// Re-run page 3 and assert exact order.
-	actRepeat, err := env.store.List(ctx, env.pool, dlq.ListFilter{Limit: 10, Offset: 30})
+	actRepeat, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{Limit: 10, Offset: 30})
 	if err != nil {
 		t.Fatalf("repeat List page 3: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestList_And_ListArchive_DeterministicTieBreaker(t *testing.T) {
 			t.Errorf("active page 3 non-deterministic at %d", i)
 		}
 	}
-	archRepeat, err := env.store.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: 10, Offset: 30})
+	archRepeat, err := env.dlq.ListArchive(ctx, env.pool, dlq.ArchiveFilter{Limit: 10, Offset: 30})
 	if err != nil {
 		t.Fatalf("repeat ListArchive page 3: %v", err)
 	}
@@ -396,17 +396,17 @@ func TestList_FilterLiteralEscaping(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	_, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "normal"})
+	_, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "normal"})
 	if err != nil {
 		t.Fatalf("seed normal: %v", err)
 	}
-	_, err = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "a%b_c'd"})
+	_, err = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", SubjectID: "a%b_c'd"})
 	if err != nil {
 		t.Fatalf("seed literal: %v", err)
 	}
 
 	for _, bad := range []string{"' OR '1'='1", "%", "_", "a; DROP TABLE dlq_entries;--"} {
-		got, err := env.store.List(ctx, env.pool, dlq.ListFilter{SubjectID: bad})
+		got, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{SubjectID: bad})
 		if err != nil {
 			t.Fatalf("List(%q) error = %v", bad, err)
 		}
@@ -415,7 +415,7 @@ func TestList_FilterLiteralEscaping(t *testing.T) {
 		}
 	}
 
-	exact, err := env.store.List(ctx, env.pool, dlq.ListFilter{SubjectID: "a%b_c'd"})
+	exact, err := env.dlq.List(ctx, env.pool, dlq.ListFilter{SubjectID: "a%b_c'd"})
 	if err != nil || len(exact) != 1 {
 		t.Fatalf("List(exact literal) len=%d err=%v, want 1", len(exact), err)
 	}
@@ -429,7 +429,7 @@ func TestStats_EmptyAndMixedQueues(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	empty, err := env.store.Stats(ctx, env.pool)
+	empty, err := env.dlq.Stats(ctx, env.pool)
 	if err != nil {
 		t.Fatalf("Stats(empty): %v", err)
 	}
@@ -443,20 +443,20 @@ func TestStats_EmptyAndMixedQueues(t *testing.T) {
 	t3 := t0.Add(3 * time.Minute)
 
 	env.clock.Set(t0)
-	aRedriving, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
-	bRedriving1, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "B"})
-	bRedriving2, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "B"})
+	aRedriving, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
+	bRedriving1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "B"})
+	bRedriving2, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "B"})
 	env.clock.Set(t1)
-	aPending1, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
+	aPending1, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
 	env.clock.Set(t2)
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "A"})
 	env.clock.Set(t3)
-	_, _ = env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "C"})
+	_, _ = env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "C"})
 
 	// Seed archived rows that must be excluded from Stats.
 	for i := range 10 {
-		arch, _ := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "A", OriginalID: fmt.Sprintf("arch-%d", i)})
-		if _, err := env.store.Discard(ctx, env.pool, arch.ID, dlq.DiscardOptions{}); err != nil {
+		arch, _ := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "A", OriginalID: fmt.Sprintf("arch-%d", i)})
+		if _, err := env.dlq.Discard(ctx, env.pool, arch.ID, dlq.DiscardOptions{}); err != nil {
 			t.Fatalf("discard seed: %v", err)
 		}
 	}
@@ -469,7 +469,7 @@ func TestStats_EmptyAndMixedQueues(t *testing.T) {
 		t.Fatalf("mark redriving: %v", err)
 	}
 
-	stats, err := env.store.Stats(ctx, env.pool)
+	stats, err := env.dlq.Stats(ctx, env.pool)
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
 	}
@@ -495,10 +495,10 @@ func TestStats_EmptyAndMixedQueues(t *testing.T) {
 	}
 
 	// Archive t1 from Queue A and confirm oldestPending advances to t2.
-	if _, err := env.store.Resolve(ctx, env.pool, aPending1.ID, dlq.ResolveOptions{}); err != nil {
+	if _, err := env.dlq.Resolve(ctx, env.pool, aPending1.ID, dlq.ResolveOptions{}); err != nil {
 		t.Fatalf("resolve aPending1: %v", err)
 	}
-	stats2, err := env.store.Stats(ctx, env.pool)
+	stats2, err := env.dlq.Stats(ctx, env.pool)
 	if err != nil {
 		t.Fatalf("Stats after resolve: %v", err)
 	}

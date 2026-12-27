@@ -33,20 +33,20 @@ const (
 // same (queue, idempotency_key), Record returns the existing entry without
 // emitting OnEnqueued. When db is a caller-supplied pgx.Tx, OnEnqueued is
 // suppressed because the caller owns commit/rollback.
-func (s *Store) Record(ctx context.Context, db DBTX, entry dlq.NewEntry) (dlq.Entry, error) { //nolint:gocritic // hugeParam: API value parameter
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) Record(ctx context.Context, db DBTX, entry dlq.NewEntry) (dlq.Entry, error) { //nolint:gocritic // hugeParam: API value parameter
+	if err := d.validateCall(ctx, db); err != nil {
 		return dlq.Entry{}, err
 	}
 	if err := entry.Validate(); err != nil {
 		return dlq.Entry{}, err
 	}
 
-	stored, inserted, err := s.recordOne(ctx, db, &entry)
+	stored, inserted, err := d.recordOne(ctx, db, &entry)
 	if err != nil {
 		return dlq.Entry{}, err
 	}
 	if _, isTx := db.(pgx.Tx); !isTx && inserted {
-		s.observer.OnEnqueued(ctx, buildEntryStats(&stored))
+		d.observer.OnEnqueued(ctx, buildEntryStats(&stored))
 	}
 	return stored, nil
 }
@@ -57,8 +57,8 @@ func (s *Store) Record(ctx context.Context, db DBTX, entry dlq.NewEntry) (dlq.En
 // caller owns commit/rollback; otherwise, if db implements TxBeginner, all
 // inserts execute inside a single atomic transaction and OnEnqueued fires only
 // after commit.
-func (s *Store) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry) ([]dlq.Entry, error) {
-	if err := s.validateCall(ctx, db); err != nil {
+func (d *DLQ) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry) ([]dlq.Entry, error) {
+	if err := d.validateCall(ctx, db); err != nil {
 		return nil, err
 	}
 	if len(entries) == 0 {
@@ -71,7 +71,7 @@ func (s *Store) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry
 	}
 
 	if tx, ok := db.(pgx.Tx); ok {
-		results, _, err := s.recordBatchExec(ctx, tx, entries)
+		results, _, err := d.recordBatchExec(ctx, tx, entries)
 		if err != nil {
 			return nil, err
 		}
@@ -86,11 +86,11 @@ func (s *Store) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry
 		committed := false
 		defer func() {
 			if !committed {
-				s.rollbackDetached(ctx, tx)
+				d.rollbackDetached(ctx, tx)
 			}
 		}()
 
-		results, inserted, err := s.recordBatchExec(ctx, tx, entries)
+		results, inserted, err := d.recordBatchExec(ctx, tx, entries)
 		if err != nil {
 			return nil, err
 		}
@@ -98,24 +98,24 @@ func (s *Store) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry
 			return nil, fmt.Errorf("commit record batch tx: %w", err)
 		}
 		committed = true
-		s.emitEnqueued(ctx, inserted)
+		d.emitEnqueued(ctx, inserted)
 		return results, nil
 	}
 
-	results, inserted, err := s.recordBatchExec(ctx, db, entries)
+	results, inserted, err := d.recordBatchExec(ctx, db, entries)
 	if err != nil {
 		return nil, err
 	}
-	s.emitEnqueued(ctx, inserted)
+	d.emitEnqueued(ctx, inserted)
 	return results, nil
 }
 
-func (s *Store) recordBatchExec(ctx context.Context, db DBTX, entries []dlq.NewEntry) (results, inserted []dlq.Entry, err error) {
+func (d *DLQ) recordBatchExec(ctx context.Context, db DBTX, entries []dlq.NewEntry) (results, inserted []dlq.Entry, err error) {
 	results = make([]dlq.Entry, len(entries))
 	inserted = make([]dlq.Entry, 0, len(entries))
 
 	for i := range entries {
-		stored, wasInserted, err := s.recordOne(ctx, db, &entries[i])
+		stored, wasInserted, err := d.recordOne(ctx, db, &entries[i])
 		if err != nil {
 			return nil, nil, fmt.Errorf("record entry %d: %w", i, err)
 		}
@@ -127,19 +127,19 @@ func (s *Store) recordBatchExec(ctx context.Context, db DBTX, entries []dlq.NewE
 	return results, inserted, nil
 }
 
-func (s *Store) recordOne(ctx context.Context, db DBTX, entry *dlq.NewEntry) (dlq.Entry, bool, error) {
-	id := s.idGen()
+func (d *DLQ) recordOne(ctx context.Context, db DBTX, entry *dlq.NewEntry) (dlq.Entry, bool, error) {
+	id := d.idGen()
 	if id == uuid.Nil() {
 		return dlq.Entry{}, false, fmt.Errorf("%w: id generator returned nil UUID", dlq.ErrInvalidOption)
 	}
-	now := s.clock().UTC()
+	now := d.clock().UTC()
 	createdAt := now
 	if !entry.CreatedAt.IsZero() {
 		createdAt = entry.CreatedAt.UTC()
 	}
 
 	if entry.IdempotencyKey == "" {
-		stored, err := s.insertEntry(ctx, db, id, entry, createdAt, now, false)
+		stored, err := d.insertEntry(ctx, db, id, entry, createdAt, now, false)
 		if err != nil {
 			return dlq.Entry{}, false, err
 		}
@@ -147,7 +147,7 @@ func (s *Store) recordOne(ctx context.Context, db DBTX, entry *dlq.NewEntry) (dl
 	}
 
 	for range maxIdempotencyRetries {
-		stored, err := s.insertEntry(ctx, db, id, entry, createdAt, now, true)
+		stored, err := d.insertEntry(ctx, db, id, entry, createdAt, now, true)
 		if err == nil {
 			return stored, true, nil
 		}
@@ -155,7 +155,7 @@ func (s *Store) recordOne(ctx context.Context, db DBTX, entry *dlq.NewEntry) (dl
 			return dlq.Entry{}, false, err
 		}
 
-		existing, selErr := s.getByIdempotencyKey(ctx, db, entry.Queue, entry.IdempotencyKey)
+		existing, selErr := d.getByIdempotencyKey(ctx, db, entry.Queue, entry.IdempotencyKey)
 		if selErr == nil {
 			return existing, false, nil
 		}
@@ -167,7 +167,7 @@ func (s *Store) recordOne(ctx context.Context, db DBTX, entry *dlq.NewEntry) (dl
 	return dlq.Entry{}, false, fmt.Errorf("idempotency conflict on queue %q could not be resolved: %w", entry.Queue, dlq.ErrNotFound)
 }
 
-func (s *Store) insertEntry(
+func (d *DLQ) insertEntry(
 	ctx context.Context,
 	db DBTX,
 	id uuid.UUID,
@@ -194,7 +194,7 @@ func (s *Store) insertEntry(
 		)
 		%s
 		RETURNING %s
-	`, s.entriesTable, conflictClause, entryColumns)
+	`, d.entriesTable, conflictClause, entryColumns)
 
 	meta := "{}"
 	if len(entry.Metadata) > 0 {
@@ -228,13 +228,13 @@ func (s *Store) insertEntry(
 	return stored, nil
 }
 
-func (s *Store) getByIdempotencyKey(ctx context.Context, db DBTX, queue, key string) (dlq.Entry, error) {
+func (d *DLQ) getByIdempotencyKey(ctx context.Context, db DBTX, queue, key string) (dlq.Entry, error) {
 	//nolint:gosec // G201: table identifier validated by pgident.ParseTable
 	query := fmt.Sprintf(`
 		SELECT %s
 		FROM %s
 		WHERE queue = $1 AND idempotency_key = $2
-	`, entryColumns, s.entriesTable)
+	`, entryColumns, d.entriesTable)
 
 	entry, err := scanEntry(db.QueryRow(ctx, query, queue, key))
 	if err != nil {
@@ -246,23 +246,23 @@ func (s *Store) getByIdempotencyKey(ctx context.Context, db DBTX, queue, key str
 	return entry, nil
 }
 
-func (s *Store) emitEnqueued(ctx context.Context, entries []dlq.Entry) {
+func (d *DLQ) emitEnqueued(ctx context.Context, entries []dlq.Entry) {
 	for i := range entries {
-		s.observer.OnEnqueued(ctx, buildEntryStats(&entries[i]))
+		d.observer.OnEnqueued(ctx, buildEntryStats(&entries[i]))
 	}
 }
 
-func (s *Store) rollbackDetached(ctx context.Context, tx pgx.Tx) {
-	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.finalizeTimeout)
+func (d *DLQ) rollbackDetached(ctx context.Context, tx pgx.Tx) {
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.finalizeTimeout)
 	defer cancel()
 	_ = tx.Rollback(rbCtx) //nolint:errcheck // best-effort rollback on error path
 }
 
-func (s *Store) validateCall(ctx context.Context, db any) error {
-	if s == nil || s.entriesTable == "" || s.archiveTable == "" ||
-		s.clock == nil || s.idGen == nil || s.observer == nil ||
-		s.leaseDuration <= 0 || s.finalizeTimeout <= 0 {
-		return fmt.Errorf("%w: store is not initialized; use NewStore", dlq.ErrInvalidOption)
+func (d *DLQ) validateCall(ctx context.Context, db any) error {
+	if d == nil || d.entriesTable == "" || d.archiveTable == "" ||
+		d.clock == nil || d.idGen == nil || d.observer == nil ||
+		d.leaseDuration <= 0 || d.finalizeTimeout <= 0 {
+		return fmt.Errorf("%w: dlq is not initialized; use postgres.New", dlq.ErrInvalidOption)
 	}
 	if ctx == nil {
 		return dlq.ErrNilContext

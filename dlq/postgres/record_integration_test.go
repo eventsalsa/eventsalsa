@@ -27,7 +27,7 @@ func TestRecord_HappyPath_AllFieldTypes(t *testing.T) {
 	binPayload := []byte{0x00, 0xff, 0xfe, 0x80, 0x01, 0x7f}
 	meta := json.RawMessage(`{"str":"héllo \"q\"","int":7,"float":1.5,"bool":true,"arr":[1,null,"x"],"nil":null,"obj":{"k":"v"}}`)
 
-	created, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+	created, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 		Queue:          "payments",
 		Source:         "stripe-webhook",
 		OriginalID:     "evt_123",
@@ -44,7 +44,7 @@ func TestRecord_HappyPath_AllFieldTypes(t *testing.T) {
 		t.Fatalf("Record error = %v", err)
 	}
 
-	got, err := env.store.Get(ctx, env.pool, created.ID)
+	got, err := env.dlq.Get(ctx, env.pool, created.ID)
 	if err != nil {
 		t.Fatalf("Get error = %v", err)
 	}
@@ -92,7 +92,7 @@ func TestRecord_NilAndEmptyPayloadAndMetadata(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+			rec, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 				Queue:    "q",
 				Payload:  tc.payload,
 				Metadata: tc.meta,
@@ -100,7 +100,7 @@ func TestRecord_NilAndEmptyPayloadAndMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Record error = %v", err)
 			}
-			got, err := env.store.Get(ctx, env.pool, rec.ID)
+			got, err := env.dlq.Get(ctx, env.pool, rec.ID)
 			if err != nil {
 				t.Fatalf("Get error = %v", err)
 			}
@@ -125,7 +125,7 @@ func TestRecord_CallerBufferMutationSafety(t *testing.T) {
 
 	payload := []byte("orig")
 	meta := json.RawMessage(`{"k":"v"}`)
-	rec, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+	rec, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 		Queue:    "q",
 		Payload:  payload,
 		Metadata: meta,
@@ -137,7 +137,7 @@ func TestRecord_CallerBufferMutationSafety(t *testing.T) {
 	payload[0] = 'X'
 	meta[6] = 'E'
 
-	got, err := env.store.Get(ctx, env.pool, rec.ID)
+	got, err := env.dlq.Get(ctx, env.pool, rec.ID)
 	if err != nil {
 		t.Fatalf("Get error = %v", err)
 	}
@@ -153,11 +153,11 @@ func TestRecord_IdempotencyKey_ActiveDedupAndCrossQueue(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	e1, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k1", Payload: []byte("first")})
+	e1, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k1", Payload: []byte("first")})
 	if err != nil {
 		t.Fatalf("Record(q1,k1) #1: %v", err)
 	}
-	e1Dup, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k1", Payload: []byte("second")})
+	e1Dup, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k1", Payload: []byte("second")})
 	if err != nil {
 		t.Fatalf("Record(q1,k1) #2: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestRecord_IdempotencyKey_ActiveDedupAndCrossQueue(t *testing.T) {
 		t.Errorf("dedup ID = %s, want %s", e1Dup.ID, e1.ID)
 	}
 
-	e2, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", IdempotencyKey: "k1"})
+	e2, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q2", IdempotencyKey: "k1"})
 	if err != nil {
 		t.Fatalf("Record(q2,k1): %v", err)
 	}
@@ -173,11 +173,11 @@ func TestRecord_IdempotencyKey_ActiveDedupAndCrossQueue(t *testing.T) {
 		t.Error("cross-queue same key should insert distinct row")
 	}
 
-	k0a, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1"})
+	k0a, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1"})
 	if err != nil {
 		t.Fatalf("Record(q1,empty) #1: %v", err)
 	}
-	k0b, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1"})
+	k0b, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1"})
 	if err != nil {
 		t.Fatalf("Record(q1,empty) #2: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestRecord_IdempotencyKey_WhileRedriving(t *testing.T) {
 	env := setupIsolatedEnv(t, postgres.WithLeaseDuration(time.Minute))
 	ctx := t.Context()
 
-	orig, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k", Payload: []byte("p")})
+	orig, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k", Payload: []byte("p")})
 	if err != nil {
 		t.Fatalf("Record: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestRecord_IdempotencyKey_WhileRedriving(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, rErr := env.store.Redrive(ctx, env.pool, orig.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
+		_, rErr := env.dlq.Redrive(ctx, env.pool, orig.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error {
 			close(entered)
 			<-release
 			return errors.New("abort")
@@ -218,7 +218,7 @@ func TestRecord_IdempotencyKey_WhileRedriving(t *testing.T) {
 	<-entered
 
 	// Active lease dedup.
-	dupActive, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k"})
+	dupActive, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k"})
 	if err != nil {
 		t.Fatalf("Record during active lease: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestRecord_IdempotencyKey_WhileRedriving(t *testing.T) {
 
 	// Expired lease dedup.
 	env.clock.Advance(2 * time.Minute)
-	dupExpired, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k"})
+	dupExpired, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "inflight-k"})
 	if err != nil {
 		t.Fatalf("Record during expired lease: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestRecord_IdempotencyKey_PostArchiveReuse(t *testing.T) {
 
 	seenIDs := make(map[uuid.UUID]bool)
 	record := func(cycle string) dlq.Entry {
-		e, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+		e, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 			Queue:          "q1",
 			IdempotencyKey: "reused-k",
 			OriginalID:     cycle,
@@ -271,19 +271,19 @@ func TestRecord_IdempotencyKey_PostArchiveReuse(t *testing.T) {
 
 	// Cycle 1: Redrive.
 	e1 := record("c1")
-	if _, err := env.store.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); err != nil {
+	if _, err := env.dlq.Redrive(ctx, env.pool, e1.ID, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); err != nil {
 		t.Fatalf("Redrive c1: %v", err)
 	}
 
 	// Cycle 2: Resolve.
 	e2 := record("c2")
-	if _, err := env.store.Resolve(ctx, env.pool, e2.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
+	if _, err := env.dlq.Resolve(ctx, env.pool, e2.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
 		t.Fatalf("Resolve c2: %v", err)
 	}
 
 	// Cycle 3: Discard.
 	e3 := record("c3")
-	if _, err := env.store.Discard(ctx, env.pool, e3.ID, dlq.DiscardOptions{Actor: "ops"}); err != nil {
+	if _, err := env.dlq.Discard(ctx, env.pool, e3.ID, dlq.DiscardOptions{Actor: "ops"}); err != nil {
 		t.Fatalf("Discard c3: %v", err)
 	}
 
@@ -316,7 +316,7 @@ func TestRecord_IdempotencyKey_ConcurrentRace(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			e, err := env.store.Record(ctx, env.pool, dlq.NewEntry{
+			e, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{
 				Queue:          "q1",
 				IdempotencyKey: "race-k",
 				Payload:        []byte(fmt.Sprintf("w-%d", idx)),
@@ -349,27 +349,27 @@ func TestRecord_ParentID_Lineage(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	a, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "A"})
+	a, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "A"})
 	if err != nil {
 		t.Fatalf("Record A: %v", err)
 	}
-	b, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "B", ParentID: &a.ID})
+	b, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "B", ParentID: &a.ID})
 	if err != nil {
 		t.Fatalf("Record B: %v", err)
 	}
-	if _, err := env.store.Resolve(ctx, env.pool, a.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
+	if _, err := env.dlq.Resolve(ctx, env.pool, a.ID, dlq.ResolveOptions{Actor: "ops"}); err != nil {
 		t.Fatalf("Resolve A: %v", err)
 	}
-	c, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "C", ParentID: &a.ID})
+	c, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: "C", ParentID: &a.ID})
 	if err != nil {
 		t.Fatalf("Record C after parent archived: %v", err)
 	}
 
-	gotB, err := env.store.Get(ctx, env.pool, b.ID)
+	gotB, err := env.dlq.Get(ctx, env.pool, b.ID)
 	if err != nil {
 		t.Fatalf("Get B: %v", err)
 	}
-	gotC, err := env.store.Get(ctx, env.pool, c.ID)
+	gotC, err := env.dlq.Get(ctx, env.pool, c.ID)
 	if err != nil {
 		t.Fatalf("Get C: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestRecord_InvalidEntry(t *testing.T) {
 		{Queue: "q", Metadata: json.RawMessage(`{not-json}`)},
 	}
 	for _, entry := range bad {
-		if _, err := env.store.Record(ctx, env.pool, entry); !errors.Is(err, dlq.ErrInvalidEntry) {
+		if _, err := env.dlq.Record(ctx, env.pool, entry); !errors.Is(err, dlq.ErrInvalidEntry) {
 			t.Errorf("Record(%+v) error = %v, want %v", entry, err, dlq.ErrInvalidEntry)
 		}
 	}
@@ -420,7 +420,7 @@ func TestRecordBatch_HappyPathAndLargeBatch(t *testing.T) {
 		{Queue: "q3", OriginalID: "4", SubjectID: "s1", Payload: []byte("p4")},
 		{Queue: "q2", OriginalID: "5", IdempotencyKey: "k5"},
 	}
-	got5, err := env.store.RecordBatch(ctx, env.pool, five)
+	got5, err := env.dlq.RecordBatch(ctx, env.pool, five)
 	if err != nil {
 		t.Fatalf("RecordBatch(5): %v", err)
 	}
@@ -434,7 +434,7 @@ func TestRecordBatch_HappyPathAndLargeBatch(t *testing.T) {
 	}
 
 	// (b) single-entry batch.
-	got1, err := env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "single", OriginalID: "only"}})
+	got1, err := env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "single", OriginalID: "only"}})
 	if err != nil || len(got1) != 1 {
 		t.Fatalf("RecordBatch(1): got=%d err=%v", len(got1), err)
 	}
@@ -449,7 +449,7 @@ func TestRecordBatch_HappyPathAndLargeBatch(t *testing.T) {
 			Metadata:   json.RawMessage(fmt.Sprintf(`{"idx":%d,"tag":"v%d"}`, i, i)),
 		}
 	}
-	got500, err := env.store.RecordBatch(ctx, env.pool, large)
+	got500, err := env.dlq.RecordBatch(ctx, env.pool, large)
 	if err != nil {
 		t.Fatalf("RecordBatch(500): %v", err)
 	}
@@ -469,10 +469,10 @@ func TestRecordBatch_EmptyAndNil(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	if _, err := env.store.RecordBatch(ctx, env.pool, nil); !errors.Is(err, dlq.ErrEmptyBatch) {
+	if _, err := env.dlq.RecordBatch(ctx, env.pool, nil); !errors.Is(err, dlq.ErrEmptyBatch) {
 		t.Errorf("RecordBatch(nil) error = %v, want %v", err, dlq.ErrEmptyBatch)
 	}
-	if _, err := env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{}); !errors.Is(err, dlq.ErrEmptyBatch) {
+	if _, err := env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{}); !errors.Is(err, dlq.ErrEmptyBatch) {
 		t.Errorf("RecordBatch(empty) error = %v, want %v", err, dlq.ErrEmptyBatch)
 	}
 	if countRows(t, ctx, env.pool, env.entriesTable) != 0 || env.obs.counts().enqueued != 0 {
@@ -492,7 +492,7 @@ func TestRecordBatch_Atomicity_InvalidEntry(t *testing.T) {
 		{Queue: "q", OriginalID: "4"},
 		{Queue: "q", OriginalID: "5"},
 	}
-	if _, err := env.store.RecordBatch(ctx, env.pool, batch); !errors.Is(err, dlq.ErrInvalidEntry) {
+	if _, err := env.dlq.RecordBatch(ctx, env.pool, batch); !errors.Is(err, dlq.ErrInvalidEntry) {
 		t.Fatalf("RecordBatch(invalid mid) error = %v, want %v", err, dlq.ErrInvalidEntry)
 	}
 	if countRows(t, ctx, env.pool, env.entriesTable) != 0 {
@@ -508,13 +508,13 @@ func TestRecordBatch_IdempotencyDuplicates(t *testing.T) {
 	env := setupIsolatedEnv(t)
 	ctx := t.Context()
 
-	existing, err := env.store.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k-existing", OriginalID: "orig"})
+	existing, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q1", IdempotencyKey: "k-existing", OriginalID: "orig"})
 	if err != nil {
 		t.Fatalf("seed existing: %v", err)
 	}
 	env.obs.reset()
 
-	res, err := env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{
+	res, err := env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{
 		{Queue: "q1", IdempotencyKey: "k-dup", OriginalID: "a1"},
 		{Queue: "q1", IdempotencyKey: "k-dup", OriginalID: "a2"},
 		{Queue: "q1", IdempotencyKey: "k-existing", OriginalID: "b1"},
@@ -556,11 +556,11 @@ func TestRecord_And_RecordBatch_CallerTxRollback(t *testing.T) {
 		t.Fatalf("Begin: %v", err)
 	}
 
-	one, err := env.store.Record(ctx, tx, dlq.NewEntry{Queue: "txq", OriginalID: "one"})
+	one, err := env.dlq.Record(ctx, tx, dlq.NewEntry{Queue: "txq", OriginalID: "one"})
 	if err != nil {
 		t.Fatalf("Record in tx: %v", err)
 	}
-	batch, err := env.store.RecordBatch(ctx, tx, []dlq.NewEntry{
+	batch, err := env.dlq.RecordBatch(ctx, tx, []dlq.NewEntry{
 		{Queue: "txq", OriginalID: "b1"},
 		{Queue: "txq", OriginalID: "b2"},
 	})
@@ -572,7 +572,7 @@ func TestRecord_And_RecordBatch_CallerTxRollback(t *testing.T) {
 	}
 
 	// Visible inside tx.
-	if _, err := env.store.Get(ctx, tx, one.ID); err != nil {
+	if _, err := env.dlq.Get(ctx, tx, one.ID); err != nil {
 		t.Fatalf("Get inside tx: %v", err)
 	}
 
@@ -594,7 +594,7 @@ func TestRecord_And_RecordBatch_CallerTxRollback(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, bErr := env.store.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "ok", IdempotencyKey: "k-ok"}})
+			_, bErr := env.dlq.RecordBatch(ctx, env.pool, []dlq.NewEntry{{Queue: "ok", IdempotencyKey: "k-ok"}})
 			if bErr == nil {
 				okCount.Add(1)
 			}
