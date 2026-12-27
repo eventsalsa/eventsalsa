@@ -3,7 +3,7 @@ title: Consumer
 description: Run projections and event handlers asynchronously with eventsalsa.dev/consumer.
 ---
 
-`eventsalsa.dev/consumer` is the asynchronous event-consumption engine in the eventsalsa bundle. It builds on `eventsalsa.dev/store` and provides a horizontally scalable, PostgreSQL-native runtime for distributed projections and event handlers.
+`eventsalsa.dev/consumer` is the asynchronous event-consumption engine in the eventsalsa bundle. It builds on [`eventsalsa.dev/store`](../store/) and provides a horizontally scalable, PostgreSQL-native runtime for distributed projections and event handlers. See [Understanding event sourcing](../../event-sourcing/understanding-event-sourcing/) for how projections and reactions fit into an event-sourced architecture.
 
 The consumer runtime is not a second event store. It reads the store's global log safely, manages checkpoints, and drives handlers forward without requiring Redis, ZooKeeper, or an external message broker just to coordinate which instance handles what.
 
@@ -278,7 +278,7 @@ When `Daemon.Start` initializes handlers, missing rows in `consumer_checkpoints`
 | `WithStartFromCursor(cursor)` | Seeds the supplied `store.Cursor` (useful after an offline historical backfill or pinning a new `Reactor` / `TxReactor` to a known cursor). Requires `TransactionID > 0` and `GlobalPosition >= 0`. | Preserved; resumes from stored cursor. |
 
 :::caution[Projections default to `(0, 0)`; `Reactor`s and `TxReactor`s default to settled head]
-Read-model projections (`TxProjection`, `TxBatchProjection`, `DetachedProjection`, `DetachedBatchProjection`) default to **`WithStartFromBeginning()`** `(0, 0)` so read models deterministically build from event history. **`Reactor`s and `TxReactor`s** default to **`WithStartFromHead()`**, ensuring that adding a new side-effecting reactor or transactional policy to an existing database with millions of historical events never accidentally fires historical emails, webhooks, or commands.
+Read-model projections (`TxProjection`, `TxBatchProjection`, `DetachedProjection`, `DetachedBatchProjection`) default to **`WithStartFromBeginning()`** `(0, 0)` so read models deterministically build from event history. **`Reactor`s and `TxReactor`s** default to **`WithStartFromHead()`** so adding a new side-effecting reactor or transactional policy to an existing database with millions of historical events never accidentally fires historical emails, webhooks, or commands.
 
 **Watch out for the flip side:** If historical replay *is* intended for a new `Reactor` or `TxReactor` (such as idempotent workflow catch-up or a rolling rollout where producers may emit events before worker pods finish `WaitReady`), pass **`consumer.WithStartFromBeginning()`** or **`consumer.WithStartFromCursor(...)`** explicitly. In tests and greenfield startups, always await `daemon.WaitReady(ctx)` before seeding live traffic (empty stores still initialize at `(0, 0)`).
 :::
@@ -314,14 +314,26 @@ In the examples so far, `OrderOverviewProjection` implemented `consumer.TxProjec
 
 Depending on whether your handler maintains a read model or triggers reactive side effects, `eventsalsa.dev/consumer` supports **six handler shapes**:
 
-| Interface | Mode | Method Signature | Best Fit |
-| :--- | :--- | :--- | :--- |
-| `TxProjection` | Single-event, transaction-attached | `Handle(ctx, tx, event)` | Standard SQL read models in the same PostgreSQL database. |
-| `TxBatchProjection` | Batched, transaction-attached | `Handle(ctx, tx, events)` | Larger or high-throughput SQL read model updates in the same PostgreSQL database (multi-row upserts, in-memory rollups). |
-| `DetachedBatchProjection` | Batched, transaction-detached | `Handle(ctx, events)` | External search engines and analytical stores with bulk ingestion endpoints (e.g. Typesense, Elasticsearch, ClickHouse). |
-| `DetachedProjection` | Single-event, transaction-detached | `Handle(ctx, event)` | External data stores outside PostgreSQL (e.g. Redis, DynamoDB, MongoDB) where event traffic is low to moderate. |
-| `Reactor` | Single-event, reactive / transaction-detached | `React(ctx, event)` | Side effects (webhooks, emails, broker publishes) or intra-service `cqrs/command` dispatches needing prefix progress and single-event isolation. |
-| `TxReactor` | Single-event, reactive / transaction-attached | `React(ctx, tx, event)` | Fast local PostgreSQL reactive writes (e.g. command outbox rows or policy state) committing atomically with the checkpoint; head-start default, whole-batch rollback. |
+<div class="diagram-light">
+
+![Consumer transaction-attached and transaction-detached handler shapes and checkpoint boundaries](../../../../assets/diagrams/consumer-shapes.jpg)
+
+</div>
+
+<div class="diagram-dark">
+
+![Consumer transaction-attached and transaction-detached handler shapes and checkpoint boundaries](../../../../assets/diagrams/consumer-shapes-dark.jpg)
+
+</div>
+
+| Shape | Method Signature | Transaction Scope | Default Start Position | Default Failure Policy | Partial-Batch Commit | Typical Use Case |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `TxProjection` | `Handle(ctx, tx, event)` | Daemon `tx` | `WithStartFromBeginning` | `FailurePolicyFailFast` | No (whole-batch rollback) | Single-row PostgreSQL read models updated atomically with checkpoint |
+| `TxBatchProjection` | `Handle(ctx, tx, events)` | Daemon `tx` | `WithStartFromBeginning` | `FailurePolicyFailFast` | No (whole-batch rollback) | Bulk SQL upserts or batched read-model writes inside `tx` |
+| `DetachedProjection` | `Handle(ctx, event)` | None (at-least-once) | `WithStartFromBeginning` | `FailurePolicyRetry` | Opt-in via `WithPartialBatchCommit` or `WithMaxRetries(n)` | External search indexes, caches, or HTTP APIs |
+| `DetachedBatchProjection` | `Handle(ctx, events)` | None (at-least-once) | `WithStartFromBeginning` | `FailurePolicyRetry` | No (whole-batch) | Bulk external APIs (analytics ingestion, search bulk import) |
+| `Reactor` | `React(ctx, event)` | None (at-least-once) | `WithStartFromHead` | `FailurePolicyRetry` | Enabled by default | Webhooks, emails, notifications, and downstream command dispatch |
+| `TxReactor` | `React(ctx, tx, event)` | Daemon `tx` | `WithStartFromHead` | `FailurePolicyFailFast` | No (whole-batch rollback) | Atomic local SQL outbox rows or policy state without network I/O |
 
 Because Go does not allow overloaded methods with different signatures on the same type, each projection implements one `Handle` signature, while reactors implement `React`. `registry.Add(...)` and `consumer.FromHandlers(...)` infer the shape automatically, or you can use the explicit typed registration methods (`AddTxProjection`, `AddTxBatchProjection`, `AddDetachedBatchProjection`, `AddDetachedProjection`, `AddReactor`, `AddTxReactor`).
 
@@ -445,7 +457,7 @@ _ = registry.AddTxBatchProjection(&ProductDailySalesProjection{}, consumer.OnEve
 
 ### 2. Detached batch projections (`DetachedBatchProjection`)
 
-Use `DetachedBatchProjection` when your read model lives **outside PostgreSQL** and the destination provides a **bulk ingestion API**—such as **Typesense**, Elasticsearch, OpenSearch, or ClickHouse.
+Use `DetachedBatchProjection` when your read model lives **outside PostgreSQL** and the destination provides a **bulk ingestion API**, such as **Typesense**, Elasticsearch, OpenSearch, or ClickHouse.
 
 Instead of holding a PostgreSQL transaction open during external network calls or issuing hundreds of individual HTTP requests, the daemon:
 1. Reads the committed MVCC batch window and releases the database connection.
@@ -634,11 +646,7 @@ Follow these guidelines when writing detached handlers:
 
 ### 4. Reactive handlers (`Reactor`) & command dispatch
 
-Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`:
-
-:::caution[Reactors default to `WithStartFromHead()`]
-Unlike read-model projections (which default to `WithStartFromBeginning()` `(0, 0)`), `Reactor` defaults to **`WithStartFromHead()`** so adding a new side-effecting reactor to an existing store never replays historical events. If a new reactor *does* require historical replay (or if producers may emit events during a rolling rollout before worker pods finish `WaitReady`), explicitly pass **`consumer.WithStartFromBeginning()`** or **`consumer.WithStartFromCursor(...)`**. Always await `daemon.WaitReady(ctx)` before seeding live traffic in tests or greenfield startups (empty stores still initialize at `(0, 0)`).
-:::
+Use **`Reactor`** (`Name()` + `React(ctx, event)`) when an event triggers side effects (webhooks, notifications, external broker messages) or dispatches follow-up commands inside the same bounded context via `eventsalsa.dev/cqrs/command`. It defaults to settled head; see [Initial start positions (`WithStartFrom*`)](#initial-start-positions-withstartfrom) for replay overrides and `WaitReady` guidance.
 
 - **Separate transaction lifecycle:** `React` runs outside the daemon's checkpoint transaction, so a downstream `cqrs/persistence/postgres` command bus or explicit `InTx` call opens its own short-lived database transaction cleanly.
 - **Partial-batch prefix commit:** Unlike `DetachedProjection` (which defaults to failing whole batches for idempotent rebuilds), `Reactor` enables prefix checkpointing by default. If event `E2` in `[E0, E1, E2, E3]` fails, `E0` and `E1` advance the checkpoint immediately so they never replay when `E2` retries, and any poison skip isolates `[E2]` alone before resuming at `E3`. (You can opt a `DetachedProjection` into the same behavior with `consumer.WithPartialBatchCommit()`.)
@@ -732,6 +740,18 @@ Because the `events` log and `consumer_checkpoints` already provide atomic event
 
 ## Error classification, failure policies, and poison handlers
 
+<div class="diagram-light">
+
+![Error classification, exponential backoff retry, poison DLQ escalation, and fail-fast daemon stop flow](../../../../assets/diagrams/consumer-failure-dlq.jpg)
+
+</div>
+
+<div class="diagram-dark">
+
+![Error classification, exponential backoff retry, poison DLQ escalation, and fail-fast daemon stop flow](../../../../assets/diagrams/consumer-failure-dlq-dark.jpg)
+
+</div>
+
 Not all handler failures should be treated the same way. A SQL syntax error in a local transactional projection usually indicates a bug that requires operator attention, whereas a `503 Service Unavailable` from a webhook endpoint or external search cluster should back off and retry without crashing the daemon, and a single malformed historical event payload may need to be routed to a dead-letter queue (DLQ).
 
 ### Classifying errors (`consumer/failure`)
@@ -790,7 +810,7 @@ _ = registry.AddReactor(
 
 ### Poison handlers (dead-letter queues)
 
-Register a `consumer.WithPoisonHandler(...)` callback to capture and skip failures that hit `failure.Permanent(err)` or exhaust `consumer.WithMaxRetries(n)`:
+Register a `consumer.WithPoisonHandler(...)` callback to capture and skip failures that hit `failure.Permanent(err)` or exhaust `consumer.WithMaxRetries(n)`. For a standalone PostgreSQL dead-letter queue implementation, see [`eventsalsa.dev/dlq`](../dlq/).
 
 ```go
 _ = registry.AddDetachedBatchProjection(
@@ -812,6 +832,18 @@ For whole-batch shapes (`TxProjection`, `TxBatchProjection`, `TxReactor`, `Detac
 
 `PoisonHandler` always runs **outside** the checkpoint transaction (`consumer_checkpoints` row locks are not held across external HTTP or broker I/O). Make custom Postgres or external DLQ sinks idempotent on `EventID` or `(handler_name, transaction_id, global_position)` in case a crash happens between recording the poison item and advancing the checkpoint.
 
+### Configuration and registration errors
+
+`consumer.New`, `Registry`, `MultiObserver`, and `consumer/postgres` validate inputs strictly and return explicit sentinel errors:
+
+| Scope | Sentinel / Behavior |
+| --- | --- |
+| `consumer.New` options | `ErrNilOption`, `ErrNilDB`, `ErrNilStore`, `ErrNilRegistry`, `ErrNilDispatcher`, `ErrInvalidConfig` (including `HeartbeatInterval >= HeartbeatTimeout`), `ErrInvalidLeaderStrategy`, `ErrInvalidDispatcherStrategy`, `ErrInvalidRebalanceInterval` (`RebalanceInterval >= HeartbeatTimeout` under `LeaderStrategyLease`), `ErrMissingNotifyConnectionString`, `ErrMissingNotifyChannel`. |
+| Daemon lifecycle | `ErrAlreadyStarted`, `ErrStoppedBeforeReady`, `ErrConsecutiveFailures`, `ErrInvalidPartialApplyState`. |
+| `Registry` registration | `ErrNilHandler`, `ErrUnknownHandlerShape`, `ErrEmptyHandlerName`, `ErrDuplicateHandlerName`, `ErrInvalidFilter`, `ErrConflictingStartPosition`, `ErrInvalidStartCursor`, `ErrInvalidFailurePolicy`, `ErrInvalidMaxRetries`, `ErrConflictingFailurePolicy`, `ErrUnsupportedPartialCommit`. `Registry` accumulates multiple errors via `errors.Join`. |
+| `consumer/postgres` | `ErrCheckpointNotFound`, `ErrEmptyTableName`, `ErrHandlerAssignmentNotFound`, `ErrInstanceRegistrationMissing`, `ErrLeaseNotHeld`. |
+| `MultiObserver` | `ErrEmptyObservers`, `ErrNilObserver`. |
+
 ## Observability and telemetry
 
 The consumer daemon exposes internal runtime events and metrics via a pluggable `Observer` interface without executing any extra out-of-band database polling queries:
@@ -829,10 +861,11 @@ type Observer interface {
 
 ### Telemetry data structures
 
-- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag = max(0, HeadPosition - LastPosition)`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), reactor flag (`IsReactor`), and error status (`Error`). When partial-batch commit saves a prefix before an error, `LastTransactionID`/`LastPosition`, `Lag`, and `EventsHandled` reflect the committed prefix progress alongside the non-nil `Error`.
+- **`BatchStats`**: contains handler name (`HandlerName`), batch execution latency (`Duration`), composite checkpoint cursors (`StartTransactionID`/`StartPosition`, `LastTransactionID`/`LastPosition`, `HeadTransactionID`/`HeadPosition`), calculated event lag (`Lag`), throughput counts (`EventsRead` for the window and `EventsHandled` for events applied after registration filtering), detached execution flag (`Detached`), reactor flag (`IsReactor`), and error status (`Error`). `Lag` is `0` when the checkpoint is at or ahead of the settled head (a head-behind-checkpoint regression is logged as an error rather than clamped silently inside `HeadPosition`); otherwise `Lag` is `HeadPosition - LastPosition`, or `1` when `HeadTransactionID > LastTransactionID` with `HeadPosition <= LastPosition` due to out-of-order sequence allocation. When partial-batch commit saves a prefix before an error, `LastTransactionID`/`LastPosition`, `Lag`, and `EventsHandled` reflect the committed prefix progress alongside the non-nil `Error`.
 - **`DaemonStats`**: contains instance UUID (`InstanceID`) and leadership status (`IsLeader`).
 - **`DegradedStats`**: contains handler name (`HandlerName`), timestamp of the first failure in the current run (`FirstFailureAt`), consecutive failure count (`ConsecutiveFailures`), reactor flag (`IsReactor`), and the latest error (`LastError`), emitted whenever a handler fails without crashing the daemon.
 - **`PoisonBatchStats`**: contains handler name (`HandlerName`), composite checkpoint target skipped to (`TargetTransactionID`, `TargetPosition`), skipped event count (`EventCount`), reactor flag (`IsReactor`), and the failure cause (`Cause`).
+- **`UnregisteredHandlerStats`**: contains handler name (`HandlerName`) and instance UUID (`InstanceID`), emitted via `OnUnregisteredHandlerAssigned` when `consumer_assignments` assigns a handler row that is not registered on the current daemon instance.
 
 ### Convenience utilities
 
@@ -1016,7 +1049,7 @@ When an instance joins or leaves:
 1. The instance registers and begins heartbeating in `consumer_instances`.
 2. The leader detects the cluster membership change during its rebalance loop.
 3. Updated assignments are written to `consumer_assignments`.
-4. Instances stop handler loops they no longer own and start newly assigned ones.
+4. Instances stop handler loops they do not own and start newly assigned ones.
 5. If the leader fails or stops heartbeating, another instance assumes leadership and resumes coordination.
 
 ## Running multiple domain daemons (`errgroup`)
@@ -1109,14 +1142,26 @@ func main() {
 
 ### Operational considerations for multi-daemon processes
 
-1. **Connection Pool Sizing**: `consumer` has no handler-concurrency cap option—each assigned handler runs in its own goroutine, so up to all assigned handlers in a daemon can execute batches concurrently. Ensure your shared `*pgxpool.Pool` has sufficient connections for all concurrent daemons:
+1. **Connection Pool Sizing**: `consumer` has no handler-concurrency cap option. Each assigned handler runs in its own goroutine, so up to all assigned handlers in a daemon can execute batches concurrently. Ensure your shared `*pgxpool.Pool` has sufficient connections for all concurrent daemons:
    `PoolSize_min >= NumDaemons * (1 + H_assigned) + Headroom`
-   where `H_assigned` is the maximum number of handlers assigned concurrently to a single daemon. Note that detached handlers (`DetachedProjection`, `DetachedBatchProjection`, and `Reactor`) do not hold a pooled database connection while executing `Handle` or `React`—they only acquire connections briefly during their MVCC probe and checkpoint transactions (plus any downstream transaction a reactor opens itself). Transactional projections hold one connection for the duration of each batch transaction, and `consumer.LeaderStrategyAdvisory` pins one additional connection per daemon.
+   where `H_assigned` is the maximum number of handlers assigned concurrently to a single daemon. Detached handlers (`DetachedProjection`, `DetachedBatchProjection`, and `Reactor`) do not hold a pooled database connection while executing `Handle` or `React`. They acquire connections briefly during their MVCC probe and checkpoint transactions (plus any downstream transaction a reactor opens itself). Transactional projections hold one connection for the duration of each batch transaction, and `consumer.LeaderStrategyAdvisory` pins one additional connection per daemon.
 2. **Advisory Lock Namespacing & Lease Tables**: When `consumer.LeaderStrategyAdvisory` runs with schema-qualified or custom consumer tables (e.g. `ledger.consumer_*` and `billing.consumer_*`), each daemon automatically derives a deterministic FNV-1a advisory lock key from its table namespace (preserving `postgres.LeaderLockKey` only for default unqualified/`public` tables). Use `consumer.WithLeaderLockKey(key)` to override the lock key explicitly, or use `consumer.LeaderStrategyLease` with domain-specific lease tables when running behind PgBouncer in transaction pooling mode.
 3. **Distinct NOTIFY Channels**: When using `consumer.DispatcherStrategyNotify`, assign each domain daemon a unique channel via `consumer.WithNotifyChannel("domain_events")` to prevent wakeup crosstalk between different domain event streams.
 4. **One Registry per Set of Consumer Tables**: Do not share the same consumer metadata tables (`consumer_instances`, `consumer_assignments`, `consumer_leader_leases`, `consumer_checkpoints`) between two daemons with different handler registries. Leader election and handler assignment assume every instance participating in a table namespace registers the same set of handlers; mismatches cause assignment conflicts and missed handlers. Run one daemon per registry, or isolate each daemon with its own schema or table names.
 
 ## MVCC visibility horizon and composite cursors
+
+<div class="diagram-light">
+
+![MVCC visibility horizon filtering committed events by transaction_id and global_position](../../../../assets/diagrams/store-mvcc-horizon.jpg)
+
+</div>
+
+<div class="diagram-dark">
+
+![MVCC visibility horizon filtering committed events by transaction_id and global_position](../../../../assets/diagrams/store-mvcc-horizon-dark.jpg)
+
+</div>
 
 In PostgreSQL, sequence values assigned to `global_position` guarantee uniqueness, but **not** transaction commit order. A transaction appending at position `100` can commit before a concurrent transaction appending at position `99`, and rolled-back transactions or savepoints leave permanent holes in the sequence.
 
@@ -1126,14 +1171,23 @@ If a consumer tailed only by `global_position`, it could permanently miss positi
 
 1. Every persisted event carries both PostgreSQL's transaction identifier (`transaction_id xid8`) and sequence number (`global_position`).
 2. `ReadEvents` and `GetHead` filter strictly with `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, ordered ascending by `(transaction_id, global_position)`.
-3. Because `pg_snapshot_xmin` stays below any uncommitted transaction holding an XID, committed higher-XID writes wait automatically while older concurrent transactions are in flight—and advance immediately as soon as those older transactions commit or roll back.
-4. Checkpoints persist the composite cursor `(last_transaction_id, last_position)` monotonically in `consumer_checkpoints`, delivering out-of-order commits exactly in commit-visibility order without missing lower positions or stalling on aborted writes.
+3. Because `pg_snapshot_xmin` stays below any uncommitted transaction holding an XID, committed higher-XID writes wait automatically while older concurrent transactions are in flight. They advance immediately as soon as those older transactions commit or roll back.
+4. Checkpoints persist the composite cursor `(last_transaction_id, last_position)` monotonically in `consumer_checkpoints`. This delivers out-of-order commits in exact commit-visibility order without missing lower positions or stalling on aborted writes.
 
 ## Operational best practices
 
 - **Stable Handler Names**: `Name()` is the handler's identity for checkpoints and distributed assignments. Keep handler names stable across releases.
 - **Choose the Right Consumer Shape**: Use `TxProjection` or `TxBatchProjection` for SQL read models in the same PostgreSQL database so mutations and checkpoints commit atomically; use `DetachedBatchProjection` or `DetachedProjection` for external read models so network I/O never holds PostgreSQL connections or locks; use `Reactor` for side effects or command dispatch needing partial-batch prefix progress and single-event failure isolation; use `TxReactor` for fast local SQL/outbox reactive writes that must commit atomically with the checkpoint under whole-batch rollback.
-- **Choose the Right Start Position by Handler Role**: Read-model projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s and `TxReactor`s default to `WithStartFromHead()` so deploying side-effecting reactors or transactional policies on an existing database never replays historical events. Pass `WithStartFromBeginning()` or `WithStartFromCursor(...)` explicitly when historical catch-up or rolling-rollout coverage before worker `WaitReady` is needed, and always await `daemon.WaitReady(ctx)` before seeding live traffic in tests or greenfield startups (empty stores still initialize at `(0, 0)`).
+- **Choose the Right Start Position by Handler Role**: Read-model projections default to `WithStartFromBeginning()` `(0, 0)`, whereas `Reactor`s and `TxReactor`s default to `WithStartFromHead()`. See [Initial start positions (`WithStartFrom*`)](#initial-start-positions-withstartfrom) for replay overrides and `WaitReady`.
 - **Keep Write Transactions Short**: `pg_snapshot_xmin(pg_current_snapshot())` reflects the lowest active XID in the database cluster. Avoid holding open or `idle in transaction` write sessions with assigned XIDs so visibility horizon progression is never pinned. Configure `idle_in_transaction_session_timeout` in PostgreSQL.
 - **Monitor Consumer Lag and Degradation**: Use the `Observer` interface (`OnBatchProcessed`, `OnHandlerDegraded`, `OnPoisonBatchSkipped`) with Prometheus or structured logs to monitor `Lag`, `Duration`, `IsReactor`, and retry loops.
 - **Visualize Multi-Context Flows in Tests**: Wrap handlers with [`eventsalsa.dev/choreo`](../choreo/) (`trace.WrapTxProjection`, `trace.WrapReactor`) inside integration suites to inspect async chains and verify PR choreography diffs without adding production dependencies.
+
+## Runnable examples
+
+Overview and test instructions are in [`consumer/examples/README.md`](https://github.com/eventsalsa/eventsalsa/blob/main/consumer/examples/README.md):
+
+- [`consumer/examples/basic`](https://github.com/eventsalsa/eventsalsa/tree/main/consumer/examples/basic) — `TxProjection` and `TxBatchProjection`, `Daemon.WaitReady`, `WithStartFromBeginning`, `OnStreamTypes`, and `OnEventTypes`.
+- [`consumer/examples/reactors`](https://github.com/eventsalsa/eventsalsa/tree/main/consumer/examples/reactors) — `DetachedProjection` (`WithPartialBatchCommit`), `DetachedBatchProjection`, `Reactor` (`WithStartFromHead`, `failure.Retryable`, `failure.Permanent`, `WithMaxRetries`, `WithPoisonHandler`), and `TxReactor`.
+- [`consumer/examples/telemetry`](https://github.com/eventsalsa/eventsalsa/tree/main/consumer/examples/telemetry) — `Observer`, `MultiObserver`, `NoopObserver`, `slog` bridging, `Detached`, and `IsReactor` telemetry fields.
+- [`consumer/examples/multidaemon`](https://github.com/eventsalsa/eventsalsa/tree/main/consumer/examples/multidaemon) — schema-qualified multi-daemon isolation under `errgroup`, `LeaderStrategyLease`, `DispatcherStrategyNotify`, and `OnEventTypes`.

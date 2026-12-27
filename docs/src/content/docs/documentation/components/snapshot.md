@@ -5,7 +5,7 @@ description: Accelerate event stream rehydration with disposable PostgreSQL snap
 
 `eventsalsa.dev/snapshot` provides generic (`[T any]`), PostgreSQL-backed stream state snapshotting for event-sourced systems in Go.
 
-When an aggregate stream accumulates hundreds or thousands of events, replaying history from version `1` on every command load adds latency and database I/O. Pairing `eventsalsa.dev/snapshot` with [`eventsalsa.dev/store`](../store/) lets your application load the latest valid snapshot at version `S`, replay only the subsequent delta events (`S + 1 .. head`), and fall back transparently to full log replay whenever a snapshot is missing or invalid.
+When an aggregate stream accumulates hundreds or thousands of events, replaying history from version `1` on every command load adds latency and database I/O. Pairing `eventsalsa.dev/snapshot` with [`eventsalsa.dev/store`](../store/) lets your application load the latest valid snapshot at version `S`, replay only the subsequent delta events (`S + 1 .. head`), and fall back transparently to full log replay whenever a snapshot is missing or invalid. See [Understanding event sourcing: Snapshots](../../event-sourcing/understanding-event-sourcing/#snapshots) for the conceptual overview.
 
 Snapshots are strictly **derived, disposable cache data**. The event stream in `eventsalsa.dev/store` remains the sole source of truth, and every `snapshot.Repository` operation participates cleanly in caller-owned `pgx.Tx` transactions.
 
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 ```
 
-For Go-driven migration workflows, `eventsalsa.dev/snapshot/migrations` also exposes `migrations.DefaultConfig()`, `migrations.GeneratePostgres(&config)`, and the embedded default SQL in `migrations.FS`.
+For Go-driven migration workflows, `eventsalsa.dev/snapshot/migrations` also exposes `migrations.DefaultConfig()`, `migrations.GeneratePostgres(&config)`, and the embedded default SQL in `migrations.FS`. `GeneratePostgres` emits `CREATE SCHEMA IF NOT EXISTS` when `SnapshotsTable` is schema-qualified, and validates table identifiers, output folders, and filenames before creating any directory or file.
 
 :::note
 **Snapshots are safe to truncate or recreate**
@@ -71,6 +71,18 @@ Because the event store holds every committed fact, you can `TRUNCATE TABLE snap
 :::
 
 ## Quick start
+
+<div class="diagram-light">
+
+![Snapshot save and load pipeline with transformers, upcasters, fallback replay, and fail-fast error boundary](../../../../assets/diagrams/snapshot-pipeline.jpg)
+
+</div>
+
+<div class="diagram-dark">
+
+![Snapshot save and load pipeline with transformers, upcasters, fallback replay, and fail-fast error boundary](../../../../assets/diagrams/snapshot-pipeline-dark.jpg)
+
+</div>
 
 ### 1. Create the store and repository
 
@@ -146,7 +158,7 @@ func NewUserSnapshotRepo() (*snapshot.Repository[*UserState], error) {
 
 #### How `Initializer` and `ApplyBatch` relate to aggregate replay
 
-If you are already replaying streams from [`eventsalsa.dev/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.ApplyBatch` is not a separate model or second replay implementation**—it is the persistence hook where `snapshot.Repository` hands the non-empty slice of `store.PersistedEvent`s back to your domain replay logic in one call:
+If you are already replaying streams from [`eventsalsa.dev/store`](../store/#load-and-replay-with-generated-helpers), **`RepositoryConfig.ApplyBatch` is the persistence hook where `snapshot.Repository` hands the non-empty slice of `store.PersistedEvent`s back to your domain replay logic in one call** (rather than a separate model or second replay implementation):
 
 1. **Snapshot hit (delta replay):** `Repository.Load` restores the cached `T` saved at version `S`, fetches only delta events `S + 1 .. head`, and calls `ApplyBatch(ctx, tx, state, events)` once when at least one delta event exists.
 2. **Snapshot miss or rejected snapshot (full replay):** `Repository.Load` calls `Initializer(id)` to construct a fresh zero-version `T`, reads from version `1`, and folds the stream through that exact same `ApplyBatch(ctx, tx, state, events)`.
@@ -292,15 +304,16 @@ type PayloadTransformer interface {
 
 Built-in and custom helpers include:
 
-- **`snapshot.Gzip(level...)`**: Returns `(PayloadTransformer, error)` to compress/decompress snapshot bytes with `compress/gzip` (accepts at most one level, defaults to `gzip.DefaultCompression`, and validates levels within `[gzip.HuffmanOnly, gzip.BestCompression]` up front), ignoring `(ctx, tx, meta)`.
-- **`snapshot.FuncTransformer(transform, restore)`**: Full `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte)` adapter—ideal for wrapping [`eventsalsa.dev/encryption`](../encryption/) around serialized payloads on `tx` while binding `meta` (including `snap.SchemaVersion` on `Restore`) into AEAD AAD.
+- **`snapshot.Gzip(level...)`**: Returns `(PayloadTransformer, error)` to compress/decompress snapshot bytes with `compress/gzip` (accepts at most one level, defaults to `gzip.DefaultCompression`, and validates levels within `[gzip.HuffmanOnly, gzip.BestCompression]` up front), ignoring `(ctx, tx, meta)`. Decompression is capped at **64 MiB** by default to guard against decompression bombs.
+- **`snapshot.GzipWithMaxBytes(level, maxBytes)`**: Same gzip transformer with an explicit positive cap (`maxBytes > 0`) on decompressed payload size.
+- **`snapshot.FuncTransformer(transform, restore)`**: Full `(ctx context.Context, tx pgx.Tx, meta PayloadMeta, payload []byte)` adapter, ideal for wrapping [`eventsalsa.dev/encryption`](../encryption/) around serialized payloads on `tx` while binding `meta` (including `snap.SchemaVersion` on `Restore`) into AEAD AAD.
 - **`snapshot.PureTransformer(transform, restore)`**: Lightweight wrapper for pure `func(payload []byte) ([]byte, error)` wire transforms.
 
 :::tip
 **Protecting PII inside snapshots**
 
 - **Single-subject streams:** Chain `[gzipTransformer, EnvelopeEncrypt]` (with `gzipTransformer, err := snapshot.Gzip()` and `snapshot.FuncTransformer`) so plaintext is compressed *before* encrypting and the transformer resolves the subject DEK on `tx` using `meta.StreamID`.
-- **Mixed, cross-subject (`by: <field>`), or erasable+rotatable streams:** Keep `Transformers` free of a single subject DEK (for example, `gzipTransformer` from `snapshot.Gzip()` only) and implement a `snapshot.FuncCodec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
+- **Mixed, cross-subject, or erasable+rotatable streams:** Keep `Transformers` free of a single subject DEK (for example, `gzipTransformer` from `snapshot.Gzip()` only) and implement a `snapshot.FuncCodec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
 :::
 
 ## Schema evolution and rolling deploys
@@ -314,7 +327,7 @@ When your state struct changes shape cleanly across releases, you do not have to
 cfg := snapshot.RepositoryConfig[*UserState]{
 	StreamType:    "User",
 	SchemaVersion: 2,
-	// Initializer, Apply, Codec ...
+	// Initializer, ApplyBatch, Codec ...
 	Upcasters: map[int]snapshot.Upcaster{
 		1: func(fromVer int, payload []byte) ([]byte, error) {
 			var raw map[string]any
@@ -344,7 +357,21 @@ By default (`FailOnCorruptSnapshot: false`), if restoring a transformer, finding
 1. Logs the error (if `Logger` is configured) and invokes `OnSnapshotRejected(ctx, streamID, reason, err)` if supplied.
 2. Discards the snapshot cleanly and replays the full stream from version `1`.
 
-**Fail-fast hardening for context & PostgreSQL errors:** Context cancellations or deadlines (`ctx.Err()`, `context.Canceled`, `context.DeadlineExceeded`) and PostgreSQL errors (`*pgconn.PgError`) **never** fall back to `ReadStream` regardless of `FailOnCorruptSnapshot`—they always propagate immediately so the active transaction is not poisoned (`25P02`) and retryable database errors (`40001`) are never masked.
+**Fail-fast hardening for infrastructure and fatal errors:** The following errors **never** fall back to `ReadStream` regardless of `FailOnCorruptSnapshot`. They propagate immediately without invoking `OnSnapshotRejected` or wrapping `ErrCorruptSnapshot`, so the active transaction is not poisoned (`25P02`) and retryable database, connection, or key-lookup errors (`40001`) are never masked:
+
+- Context errors: `ctx.Err()`, `context.Canceled`, `context.DeadlineExceeded`
+- `pgx` / `pgconn` errors: `pgx.ErrTxClosed`, `pgx.ErrTxCommitRollback`, `pgconn.ErrConnClosed`, `*pgconn.PgError`, `*pgconn.ConnectError`
+- Network errors: `net.Error`
+- Custom matches: any error for which `RepositoryConfig.IsFatalError(err)` returns `true`
+
+Use `IsFatalError` to classify domain-specific non-corruption errors (for example, KMS or key-lookup errors from `eventsalsa.dev/encryption`) without adding a direct dependency to `eventsalsa.dev/snapshot`:
+
+```go
+IsFatalError: func(err error) bool {
+	return errors.Is(err, encryption.ErrKeyNotFound) ||
+		errors.Is(err, encryption.ErrKeyDestroyed)
+},
+```
 
 Set `FailOnCorruptSnapshot: true` if non-fatal restore, upcast, or decode errors should fail fast wrapped with `snapshot.ErrCorruptSnapshot` rather than triggering full replays. Custom `Codec` and `PayloadTransformer` implementations may also return or wrap `ErrCorruptSnapshot` to classify payload integrity failures.
 
@@ -358,7 +385,7 @@ Once older application releases and their rollback windows are retired, think ca
 Avoid running unbatched full-table deletes such as `DELETE FROM snapshots WHERE schema_version < ...` in production:
 
 1. Because the primary key is `(stream_type, stream_id, schema_version)`, filtering solely by `schema_version` scans the table without index locality.
-2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`)—stalling global event log readers such as [`eventsalsa.dev/consumer`](../consumer/).
+2. One large `DELETE` causes WAL spikes, heavy table bloat, and a long-running transaction XID that pins PostgreSQL's visibility horizon (`pg_snapshot_xmin`). That stalls global event log readers such as [`eventsalsa.dev/consumer`](../consumer/).
 3. Deleting older `schema_version` rows unconditionally also wipes cached state for cold streams that haven't yet written a snapshot under the new `SchemaVersion`, triggering unnecessary full-history replays when those streams next load.
 :::
 
