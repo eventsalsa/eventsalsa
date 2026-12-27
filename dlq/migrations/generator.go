@@ -249,6 +249,19 @@ func normalizePartitionConfig(dst, src *PartitionConfig) error {
 		}
 		dst.Retention = src.Retention
 	}
+	return validateStrategyCompatibility(dst)
+}
+
+func validateStrategyCompatibility(cfg *PartitionConfig) error {
+	if cfg.Strategy == PartitionStrategyPartman {
+		return nil
+	}
+	if cfg.Retention != "" {
+		return fmt.Errorf("%w: retention is only supported with partition strategy %q (got %q)", dlq.ErrInvalidOption, PartitionStrategyPartman, cfg.Strategy)
+	}
+	if cfg.PartmanMaintenance != PartmanMaintenanceNone {
+		return fmt.Errorf("%w: partman maintenance mode %q is only supported with partition strategy %q (got %q)", dlq.ErrInvalidOption, cfg.PartmanMaintenance, PartitionStrategyPartman, cfg.Strategy)
+	}
 	return nil
 }
 
