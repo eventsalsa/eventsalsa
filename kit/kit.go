@@ -38,6 +38,8 @@ const (
 	AddonPRWorkflows Addon = "pr-workflows"
 	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
 	AddonProtoBuf Addon = "proto-buf"
+	// AddonSchemaIsolation adds PostgreSQL schema-level BC isolation using LOGIN NOINHERIT CQRS roles and SET LOCAL ROLE.
+	AddonSchemaIsolation Addon = "schema-isolation"
 	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
 	AddonStorming Addon = "storming"
 	// AddonUX adds optional client UI/UX spec separation guidance (DESIGN.md + ux.md under specs/_ux/).
@@ -116,6 +118,7 @@ func AllAddons() []Addon {
 		AddonOpenAPIOgen,
 		AddonPRWorkflows,
 		AddonProtoBuf,
+		AddonSchemaIsolation,
 		AddonStorming,
 		AddonUX,
 	}

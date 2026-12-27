@@ -101,12 +101,12 @@ Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Imp
 - **Implementation Interpretations (9):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-runtime-config` (+ `references/env-config.md`, `references/caarlos0-env.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
 - **Delivery & Maintenance Lifecycle (4):** `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`
 
-Optional ecosystem integrations live in **8 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
+Optional ecosystem integrations live in **9 opt-in add-ons** or **`-packs recommended` (2 add-ons)**:
 
 - **Curated Pack (`-packs recommended`, 2):** `github-ci`, `proto-buf`
-- **Individual Add-Ons (`-addons`, 8):**
+- **Individual Add-Ons (`-addons`, 9):**
   - **Recommended (`recommended`, 2):** `github-ci`, `proto-buf` (+ `references/proto-buf.md`)
-  - **Standalone (outside `recommended`, 6):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`
+  - **Standalone (outside `recommended`, 7):** `fx`, `monorepo`, `openapi-ogen`, `pr-workflows`, `schema-isolation` (+ `references/pg-roles.md`), `storming`, `ux`
 
 ```text
 $ eventsalsa list
@@ -130,13 +130,14 @@ Skills (14):
   - eventsalsa-tactical      Define bounded contexts, aggregates, commands, events, policies, projections, contracts, actors, external systems, scenarios, and living specs in .choreo and domain.md, and verify them with choreo and eventsalsa CLI gates.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated CI and Protobuf contracts add-ons [github-ci, proto-buf]
-Add-ons (8, opt-in via -addons):
+Add-ons (9, opt-in via -addons):
   - fx                       Compose eventsalsa bootstrap modules with Uber fx while keeping delivery separate and runtime seams overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/spec/event gates, security scans, and single-workflow releases.
   - monorepo                 Structure monolith-first monorepos with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
   - openapi-ogen             Interpret REST actor/external edges as contract-first ogen handlers delegating cleanly to CQRS buses with fail-closed auth and opaque 4xx responses.
   - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows without git bloat.
   - proto-buf                Interpret versioned public commands, queries, and integration events as Protobuf contracts generated reproducibly with Buf.
+  - schema-isolation         Enforce bounded-context PostgreSQL schema isolation using LOGIN NOINHERIT CQRS base roles, transaction-scoped SET LOCAL ROLE, app_migrator ownership, colocated infra tables, and per-BC worker pools.
   - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications inside event_storming/.
   - ux                       Organize optional client UI/UX spec separation (DESIGN.md + ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
 ```

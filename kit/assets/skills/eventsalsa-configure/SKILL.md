@@ -25,7 +25,7 @@ Before asking questions or writing files, inspect `go.mod`, `.go-arch-lint.yml`,
 Never guess missing environment decisions or overwrite existing team choices. Pause and ask only for unresolved items:
 
 - Repository layout and Go module path (single-service vs. `monorepo`).
-- Migrations location (global vs. per-BC), runner, and schema isolation (default: distinct PostgreSQL schemas per bounded context).
+- Migrations location (global vs. per-BC), runner, and schema isolation (default: distinct PostgreSQL schemas per bounded context; recommend `<bc>/infra/migrations` when `schema-isolation` is enabled).
 - Local dev environment (Compose / PostgreSQL / broker) and port constraints.
 - Edge transport, structured logging, OpenTelemetry opt-in, and MCP server exposure.
 - Codegen/migration `tool` pins relevant to active add-ons.
@@ -36,7 +36,7 @@ Never guess missing environment decisions or overwrite existing team choices. Pa
 
 - **Day-0 skeleton:** Create minimal package directories matching the chosen layout (keep `specs/` omitted or empty—never place placeholders like `specs/README.md` inside `specs/`, which fails `eventsalsa check-specs` in both strict and loose modes), `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`), minimal `cmd/` stub(s), and requested local dev / task runner / CI files. Defer business logic, events, and concrete SQL migrations to `eventsalsa-sdd`.
 - **Stable tool pins:** Pin selected CLIs via `go.mod` `tool` directives strictly to stable releases (no `-rc`, `-alpha`, or `-beta` versions, including transitive dependencies); step back to the latest compatible stable release when `@latest` resolves to a pre-release.
-- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `storming`, `ux`) and leave existing config intact.
+- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `schema-isolation`, `storming`, `ux`) and leave existing config intact.
 
 ## 4. Maintain Unmanaged `AGENTS.md` Project Profile
 

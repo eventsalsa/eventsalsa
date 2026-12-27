@@ -464,6 +464,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		kit.AddonOpenAPIOgen,
 		kit.AddonPRWorkflows,
 		kit.AddonProtoBuf,
+		kit.AddonSchemaIsolation,
 		kit.AddonStorming,
 		kit.AddonUX,
 	}
