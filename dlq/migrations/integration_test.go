@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"eventsalsa.dev/dlq/internal/pgident"
 	"eventsalsa.dev/dlq/migrations"
 )
 
@@ -233,5 +234,34 @@ func TestGenerate_PartmanSQL_SyntaxAndLive(t *testing.T) {
 	}
 	if retention != "90 days" {
 		t.Errorf("part_config retention = %q, want %q", retention, "90 days")
+	}
+}
+
+func TestPostgres_ReservedKeywordsRejected(t *testing.T) {
+	pool := openPool(t)
+	ctx := t.Context()
+
+	rows, err := pool.Query(ctx, `SELECT word FROM pg_get_keywords() WHERE catcode = 'R' ORDER BY word`)
+	if err != nil {
+		t.Fatalf("pg_get_keywords: %v", err)
+	}
+	defer rows.Close()
+
+	var count int
+	for rows.Next() {
+		var word string
+		if err := rows.Scan(&word); err != nil {
+			t.Fatalf("scan keyword: %v", err)
+		}
+		count++
+		if err := pgident.ValidatePart(word); err == nil {
+			t.Errorf("pgident.ValidatePart(%q) = nil, want error for PostgreSQL reserved keyword", word)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("keywords rows.Err: %v", err)
+	}
+	if count == 0 {
+		t.Fatal("pg_get_keywords returned zero reserved keywords")
 	}
 }

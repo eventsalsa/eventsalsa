@@ -102,3 +102,25 @@ func TestFit_LengthAndDeterminism(t *testing.T) {
 		t.Error("expected error when prefix+suffix leave no room for hash")
 	}
 }
+
+func TestParseTable_RejectsReservedKeywords(t *testing.T) {
+	cases := []string{
+		"select",
+		"SELECT",
+		"order",
+		"table",
+		"user",
+		"group",
+		"where",
+		"from",
+		"default",
+		"select.dlq_entries",
+		"billing.order",
+		"public.table",
+	}
+	for _, raw := range cases {
+		if _, err := pgident.ParseTable(raw); !errors.Is(err, dlq.ErrInvalidTableName) {
+			t.Errorf("ParseTable(%q) error = %v, want %v", raw, err, dlq.ErrInvalidTableName)
+		}
+	}
+}
