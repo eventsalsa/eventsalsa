@@ -138,6 +138,7 @@ func (d *DLQ) PurgeArchive(ctx context.Context, db DBTX, olderThan time.Time, ba
 			WHERE archived_at < $1
 			ORDER BY archived_at ASC, id ASC
 			LIMIT $2
+			FOR UPDATE SKIP LOCKED
 		) AS batch
 		WHERE target.id = batch.id
 		  AND target.archived_at = batch.archived_at

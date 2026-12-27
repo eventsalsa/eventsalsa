@@ -11,8 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"eventsalsa.dev/dlq"
+	"eventsalsa.dev/dlq/migrations"
 	"eventsalsa.dev/dlq/postgres"
 )
 
@@ -492,5 +494,71 @@ func TestPurgeArchive_CallerTxRollback_AndConcurrency(t *testing.T) {
 	}
 	if totalDeleted.Load() != 200 || countRows(t, ctx, env.pool, env.archiveTable) != 0 {
 		t.Errorf("totalDeleted=%d remaining=%d, want 200/0", totalDeleted.Load(), countRows(t, ctx, env.pool, env.archiveTable))
+	}
+}
+
+// Concurrent PurgeArchive skips locked rows instead of blocking or returning 0.
+func TestPurgeArchive_SkipLocked_UnpartitionedAndNative(t *testing.T) {
+	variants := []struct {
+		name string
+		part migrations.PartitionConfig
+	}{
+		{"unpartitioned", defaultNonePartition()},
+		{"native_partitioned", nativeMonthPartition()},
+	}
+
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			env := setupCustomEnv(t, nil, "", v.part)
+			ctx := t.Context()
+
+			now := time.Now().UTC().Truncate(time.Second)
+			cutoff := now.Add(time.Hour)
+			baseTime := time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.UTC)
+
+			// Seed 4 archive rows with deterministic ordering (oldest 2 will be locked).
+			ids := make([]uuid.UUID, 4)
+			for i := range ids {
+				env.clock.Set(baseTime.Add(time.Duration(i) * time.Minute))
+				rec, err := env.dlq.Record(ctx, env.pool, dlq.NewEntry{Queue: "q", OriginalID: fmt.Sprintf("p-%d", i)})
+				if err != nil {
+					t.Fatalf("Record %d: %v", i, err)
+				}
+				arch, err := env.dlq.Resolve(ctx, env.pool, rec.ID, dlq.ResolveOptions{})
+				if err != nil {
+					t.Fatalf("Resolve %d: %v", i, err)
+				}
+				ids[i] = arch.ID
+			}
+
+			// Hold row locks on the oldest 2 rows in an open transaction.
+			tx, err := env.pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("Begin locker tx: %v", err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+
+			lockSQL := fmt.Sprintf("SELECT id FROM %s WHERE id = ANY($1) FOR UPDATE", env.archiveTable)
+			rows, err := tx.Query(ctx, lockSQL, []string{ids[0].String(), ids[1].String()})
+			if err != nil {
+				t.Fatalf("lock oldest rows: %v", err)
+			}
+			for rows.Next() {
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				t.Fatalf("rows.Err: %v", err)
+			}
+
+			purgeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			purged, err := env.dlq.PurgeArchive(purgeCtx, env.pool, cutoff, 2)
+			if err != nil {
+				t.Fatalf("PurgeArchive blocked or failed with locked rows: %v", err)
+			}
+			if purged != 2 {
+				t.Fatalf("purged = %d, want 2 (expected SKIP LOCKED to delete unlocked rows)", purged)
+			}
+		})
 	}
 }
