@@ -15,7 +15,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'eventsalsa',
-			description: 'Website and documentation for the eventsalsa event sourcing bundle for Go.',
+			description: 'Website and documentation for eventsalsa, a modular Go stack for spec-driven DDD, CQRS, and Event Sourcing.',
 			lastUpdated: true,
 			disable404Route: true,
 			head: [
