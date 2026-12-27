@@ -664,3 +664,49 @@ func TestGenerate_RejectsEquivalentTableNames(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerate_RejectsIncompatibleStrategyOptions(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*migrations.Config)
+	}{
+		{
+			name: "retention with none",
+			mutate: func(c *migrations.Config) {
+				c.Partitioning.Strategy = migrations.PartitionStrategyNone
+				c.Partitioning.Retention = "90 days"
+			},
+		},
+		{
+			name: "retention with native",
+			mutate: func(c *migrations.Config) {
+				c.Partitioning.Strategy = migrations.PartitionStrategyNative
+				c.Partitioning.Retention = "90 days"
+			},
+		},
+		{
+			name: "pg_cron maintenance with none",
+			mutate: func(c *migrations.Config) {
+				c.Partitioning.Strategy = migrations.PartitionStrategyNone
+				c.Partitioning.PartmanMaintenance = migrations.PartmanMaintenancePgCron
+			},
+		},
+		{
+			name: "bgw maintenance with native",
+			mutate: func(c *migrations.Config) {
+				c.Partitioning.Strategy = migrations.PartitionStrategyNative
+				c.Partitioning.PartmanMaintenance = migrations.PartmanMaintenanceBGW
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := migrations.DefaultConfig()
+			tc.mutate(&cfg)
+			if _, err := migrations.SQL(&cfg); !errors.Is(err, dlq.ErrInvalidOption) {
+				t.Errorf("SQL(%s) error = %v, want %v", tc.name, err, dlq.ErrInvalidOption)
+			}
+		})
+	}
+}
