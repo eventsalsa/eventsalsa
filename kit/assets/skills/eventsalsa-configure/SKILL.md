@@ -9,7 +9,7 @@ Re-entrant, idempotent Day-0/Day-2 workflow establishing repository structure, t
 
 ## Scope & Source of Truth
 
-- **`eventsalsa-configure` owns** repository layout, `go.mod` `tool` pins, `.go-arch-lint.yml`, add-on starter config, the unmanaged `AGENTS.md` **Project Profile**, and minimal skeleton checks.
+- **`eventsalsa-configure` owns** repository layout, `go.mod` `tool` pins, `.go-arch-lint.yml`, add-on starter config, the unmanaged `AGENTS.md` **Project Profile**, and minimal skeleton checks (runtime app env/secrets configuration lives in `eventsalsa-runtime-config`).
 - **`eventsalsa-sdd` owns** `.choreo` / `domain.md` / `infra.md` specs, implementation, and clean-room Oracle verification.
 - **`specs/**/infra.md` is the single source of truth** for runtime and architecture decisions (persistence style, brokers, pools, DLQs, partitioning, KMS). Link to it from `AGENTS.md` instead of copying runtime choices into `AGENTS.md`.
 
@@ -25,18 +25,18 @@ Before asking questions or writing files, inspect `go.mod`, `.go-arch-lint.yml`,
 Never guess missing environment decisions or overwrite existing team choices. Pause and ask only for unresolved items:
 
 - Repository layout and Go module path (single-service vs. `monorepo`).
-- Migrations location (global vs. per-BC), runner, and schema isolation (default: distinct PostgreSQL schemas per bounded context).
+- Migrations location (global vs. per-BC), runner, and schema isolation (default: distinct PostgreSQL schemas per bounded context; recommend `<bc>/infra/migrations` when `schema-isolation` is enabled).
 - Local dev environment (Compose / PostgreSQL / broker) and port constraints.
 - Edge transport, structured logging, OpenTelemetry opt-in, and MCP server exposure.
 - Codegen/migration `tool` pins relevant to active add-ons.
 - Automation (`Makefile`, CI workflow when `github-ci` is enabled).
-- **Project-specific verification gates** (live E2E suites, containerized broker stacks, integration build tags) that Oracle verification must run alongside baseline gates.
+- **Project-specific verification gates** (live E2E suites, containerized broker stacks, integration build tags) that Oracle verification must run alongside baseline gates. When `testing-e2e` is enabled, ask whether the user wants **Venom**, **Bruno OpenCollection** (`opencollection.yml` + `bru run`), or both.
 
 ## 3. Scaffold Minimal Skeleton or Day-2 Delta
 
 - **Day-0 skeleton:** Create minimal package directories matching the chosen layout (keep `specs/` omitted or empty—never place placeholders like `specs/README.md` inside `specs/`, which fails `eventsalsa check-specs` in both strict and loose modes), `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`), minimal `cmd/` stub(s), and requested local dev / task runner / CI files. Defer business logic, events, and concrete SQL migrations to `eventsalsa-sdd`.
 - **Stable tool pins:** Pin selected CLIs via `go.mod` `tool` directives strictly to stable releases (no `-rc`, `-alpha`, or `-beta` versions, including transitive dependencies); step back to the latest compatible stable release when `@latest` resolves to a pre-release.
-- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `storming`, `ux`) and leave existing config intact.
+- **Day-2 delta:** Apply only missing configuration for newly enabled add-ons (`proto-buf`, `openapi-ogen`, `github-ci`, `fx`, `monorepo`, `pr-workflows`, `schema-isolation`, `storming`, `testing-e2e`, `ux`) and leave existing config intact. When `testing-e2e` is enabled, scaffold `infra/e2e/` + `testing/e2e/` and register the E2E command in the **Project Profile** verification gates.
 
 ## 4. Maintain Unmanaged `AGENTS.md` Project Profile
 

@@ -18,8 +18,8 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 Running `eventsalsa init` adds a small, version-controlled baseline alongside three pure-Go checks:
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation, universal architectural guardrails (including fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so your own team notes stay untouched.
-- **13 core skills (`.agents/skills/`):** Pure, timeless architectural guardrails in `SKILL.md` paired with optional offline idiomatic examples in `references/*.md`, organized across Tactical Definition (`eventsalsa-tactical`), 8 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
-- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, or `monorepo` only when your project uses them—keeping context windows lean.
+- **14 core skills (`.agents/skills/`):** Pure, timeless architectural guardrails in `SKILL.md` paired with optional offline idiomatic examples in `references/*.md`, organized across Tactical Definition (`eventsalsa-tactical`), 9 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
+- **Optional add-ons and packs (`-packs`, `-addons`):** Enable integrations like `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your project uses them—keeping context windows lean.
 - **Deterministic CLI gates:** Validate your `specs/` bundle (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
 All modern tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`, etc.) pick up the baseline automatically. Pass `-targets claude` when you also want Claude Code compatibility symlinks (`CLAUDE.md` and `.claude/skills/`).
@@ -35,7 +35,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 Then initialize your repository:
 
 ```bash
-# 1. Universal baseline: AGENTS.md + 13 core skills (+ references/) in .agents/skills/
+# 1. Universal baseline: AGENTS.md + 14 core skills (+ references/) in .agents/skills/
 eventsalsa init
 
 # 2. Also add Claude Code symlinks (CLAUDE.md and .claude/skills/)
@@ -76,6 +76,8 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .agents/skills/eventsalsa-query-builder/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-query-builder/references/squirrel.md
 [dry-run] created   .agents/skills/eventsalsa-refactoring/SKILL.md
+[dry-run] created   .agents/skills/eventsalsa-runtime-config/SKILL.md
+[dry-run] created   .agents/skills/eventsalsa-runtime-config/references/env-config.md
 [dry-run] created   .agents/skills/eventsalsa-sdd/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-state-based/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-state-based/references/state-based.md
@@ -92,6 +94,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .claude/skills/eventsalsa-oracle
 [dry-run] created   .claude/skills/eventsalsa-query-builder
 [dry-run] created   .claude/skills/eventsalsa-refactoring
+[dry-run] created   .claude/skills/eventsalsa-runtime-config
 [dry-run] created   .claude/skills/eventsalsa-sdd
 [dry-run] created   .claude/skills/eventsalsa-state-based
 [dry-run] created   .claude/skills/eventsalsa-tactical
@@ -132,13 +135,14 @@ When you pair AI Kit with [Choreography](../choreo/), humans and coding agents w
 
 Every table below matches `eventsalsa list` and the files embedded in `kit/assets/`.
 
-### Baseline rule and 13 core skills (always installed)
+### Baseline rule and 14 core skills (always installed)
 
 | Artifact | Plane | Focus |
 | :--- | :--- | :--- |
 | `rules/eventsalsa.md` (`AGENTS.md`) | Root | Tactical Definition vs. Implementation Interpretation, universal invariants (context autonomy, single-aggregate commands, explicit tx, fail-loud strictness / no deceptive fallbacks, edge trust boundaries, immutable versioned schemas, migration-owned DB schemas, test-only tracing), and baseline verification gates |
 | `eventsalsa-tactical` | Tactical | All 10 `.choreo` tactical elements & hard choreography laws, `specs/` bundle layout (`domain.md`, optional `infra.md`, `scenarios/`, `journeys/`), `choreo` / `check-specs` / `check-events` gates (+ `references/choreo-grammar.md`) |
 | `eventsalsa-boundaries` | Interpretation | Dependency direction, `.go-arch-lint.yml` (`version: 3`), canonical `<ctx>/infra/` subpackages, one-concept-per-file cohesion, runnable `cmd/` entrypoints, and CQRS boundary (+ `references/go-arch-lint.md`) |
+| `eventsalsa-runtime-config` | Interpretation | Typed env-backed runtime config consumed solely by `cmd/` and `bootstrap/`, explicit defaults for operational tuning vs. zero-fallback required secrets/endpoints, fail-fast aggregated validation, and redacted `Secret` logging (+ `references/env-config.md`) |
 | `eventsalsa-cqrs` | Interpretation | Pure `Decider[S, E]` + `spectest` (1:1 with `domain.md`), `command.Bus` vs. `query.Bus`, pipeline ordering & refusal classification, edge opacity, causation, ACLs, and versioned `public/` contracts (+ `references/cqrs.md`) |
 | `eventsalsa-event-sourcing` | Interpretation | Event-Sourced persistence (`store`, `snapshot`, `cqrs/persistence/postgres`, `consumer`), immutable `events/vN/` + typed decoding, snapshots, explicit `DBTX`/tx, inline vs. async projections, `Reactor`/`TxReactor`, per-BC tables, PgBouncer/pools (+ `references/event-sourcing.md`) |
 | `eventsalsa-state-based` | Interpretation | State-Based PostgreSQL CQRS (`cqrs/persistence`, `pgx/v5`), zero event-store coupling, OCC, single-tx composition, explicit read-only queries, direct field encryption + canary checks, PgBouncer/pools (+ `references/state-based.md`) |
@@ -167,7 +171,9 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `openapi-ogen` | `eventsalsa-openapi-ogen` | Thin contract-first REST handlers via `ogen` delegating to `command.Bus.Dispatch` and `query.Execute[R]` without `domain`/`infra` coupling |
 | `pr-workflows` | `eventsalsa-pr-workflows` | Fit `choreo diff`, `choreo check`, and visual choreography previews into standard pull request descriptions without tracking generated artifacts |
 | `proto-buf` | `eventsalsa-proto-buf` | Protobuf public contracts with `*pb.Msg` pointer discipline (`copylocks`), `timestamppb` guards, `protojson`, `buf lint`/`breaking`, and `gosec -exclude-generated` |
+| `schema-isolation` | `eventsalsa-schema-isolation` | Enforce bounded-context PostgreSQL schema isolation via `LOGIN NOINHERIT` `app_rw`/`app_ro` roles, transaction-scoped `SET LOCAL ROLE`, `app_migrator` ownership, colocated infra tables, and per-BC worker pools (+ `references/pg-roles.md`) |
 | `storming` | `eventsalsa-storming` | Interactive Event Storming workshops writing session-scoped `.choreo` specs and `domain.md` files under `event_storming/YYYY-MM-DD-<topic-slug>/` (also fetchable raw at `https://eventsalsa.dev/kit@latest/addons/storming/SKILL.md`) |
+| `testing-e2e` | `eventsalsa-testing-e2e` | Black-box E2E testing against real PostgreSQL and brokers with ephemeral cold-start isolation, bounded eventual-consistency polling, canary checks, DLQ durability, and Venom / Bruno OpenCollection references (+ `references/venom.md`, `references/opencollection.md`) |
 | `ux` | `eventsalsa-ux` | Optional client UI/UX spec separation (`DESIGN.md` visual system + `ux.md` behavioral flows) under `specs/_ux/` (reserved pass-through in `eventsalsa check-specs`) or `clients/<client>/` |
 
 ---
