@@ -268,7 +268,9 @@ func runWorkflow(ctx context.Context, pool *pgxpool.Pool, q *dlqpostgres.DLQ) (m
 		routerCancel()
 		//nolint:errcheck // Router shutdown error is ignored after cancellation.
 		_ = router.Close()
-		<-routerDone
+		if runErr := <-routerDone; runErr != nil && !errors.Is(runErr, context.Canceled) {
+			log.Printf("watermill router shutdown: %v", runErr)
+		}
 	}()
 
 	select {
