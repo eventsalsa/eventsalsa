@@ -601,3 +601,24 @@ func TestGenerate_PathAndWriteErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerate_RejectsEquivalentTableNames(t *testing.T) {
+	cases := []struct {
+		entries string
+		archive string
+	}{
+		{"public.dlq_entries", "dlq_entries"},
+		{"dlq_entries", "public.dlq_entries"},
+		{"DLQ_ENTRIES", "dlq_entries"},
+		{"Billing.DLQ_Entries", "billing.dlq_entries"},
+		{"PUBLIC.DLQ_ENTRIES", "dlq_entries"},
+	}
+	for _, tc := range cases {
+		cfg := migrations.DefaultConfig()
+		cfg.EntriesTable = tc.entries
+		cfg.ArchiveTable = tc.archive
+		if _, err := migrations.SQL(&cfg); !errors.Is(err, dlq.ErrInvalidTableName) {
+			t.Errorf("SQL(entries=%q, archive=%q) error = %v, want %v", tc.entries, tc.archive, err, dlq.ErrInvalidTableName)
+		}
+	}
+}

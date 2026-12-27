@@ -147,8 +147,8 @@ func renderSQL(normalized *Config) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("archive table: %w", err)
 	}
-	if entriesIdent.Qualified() == archiveIdent.Qualified() {
-		return "", fmt.Errorf("%w: entries table and archive table must differ (%q)", dlq.ErrInvalidTableName, entriesIdent.Qualified())
+	if entriesIdent.Canonical() == archiveIdent.Canonical() {
+		return "", fmt.Errorf("%w: entries table and archive table must differ (%q)", dlq.ErrInvalidTableName, entriesIdent.Canonical())
 	}
 
 	switch normalized.Partitioning.Strategy {

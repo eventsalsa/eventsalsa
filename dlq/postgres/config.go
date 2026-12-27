@@ -202,8 +202,8 @@ func resolveTables(cfg *Config) (entriesTable, archiveTable string, err error) {
 		return "", "", fmt.Errorf("archive table: %w", err)
 	}
 
-	if entriesIdent.Qualified() == archiveIdent.Qualified() {
-		return "", "", fmt.Errorf("%w: entries table and archive table must differ (%q)", dlq.ErrInvalidTableName, entriesIdent.Qualified())
+	if entriesIdent.Canonical() == archiveIdent.Canonical() {
+		return "", "", fmt.Errorf("%w: entries table and archive table must differ (%q)", dlq.ErrInvalidTableName, entriesIdent.Canonical())
 	}
 
 	return entriesIdent.Qualified(), archiveIdent.Qualified(), nil

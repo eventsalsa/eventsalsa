@@ -35,6 +35,16 @@ func (t Table) Qualified() string {
 	return t.Schema + "." + t.Name
 }
 
+// Canonical returns the case-folded schema.table identity assuming PostgreSQL's
+// default "public" schema when unqualified.
+func (t Table) Canonical() string {
+	schema := strings.ToLower(t.Schema)
+	if schema == "" {
+		schema = "public"
+	}
+	return schema + "." + strings.ToLower(t.Name)
+}
+
 // ParseTable strictly validates a [schema.]table identifier.
 // Parts must be 1..63 bytes, begin with an ASCII letter or underscore, and
 // contain only ASCII letters, digits, or underscores.
