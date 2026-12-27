@@ -265,3 +265,32 @@ func TestPostgres_ReservedKeywordsRejected(t *testing.T) {
 		t.Fatal("pg_get_keywords returned zero reserved keywords")
 	}
 }
+
+func TestPostgres_UnquotedMixedCaseFoldsToLowercase(t *testing.T) {
+	pool := openPool(t)
+	ctx := t.Context()
+
+	const schema = "mig_mixed_case_test"
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE; CREATE SCHEMA "+schema+"; CREATE TABLE "+schema+".MyArchive (id INT);"); err != nil {
+		t.Fatalf("create mixed-case table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+	})
+
+	var mixedFound, lowerFound bool
+	if err := pool.QueryRow(
+		ctx,
+		"SELECT to_regclass(format('%I.%I', $1::text, $2::text)) IS NOT NULL, to_regclass(format('%I.%I', lower($1::text), lower($2::text))) IS NOT NULL",
+		schema,
+		"MyArchive",
+	).Scan(&mixedFound, &lowerFound); err != nil {
+		t.Fatalf("to_regclass check: %v", err)
+	}
+	if mixedFound {
+		t.Errorf("unexpectedly found quoted mixed-case table")
+	}
+	if !lowerFound {
+		t.Errorf("expected lowercased table to exist")
+	}
+}

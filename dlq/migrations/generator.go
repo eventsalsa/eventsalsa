@@ -402,7 +402,7 @@ CREATE EXTENSION IF NOT EXISTS pg_partman WITH SCHEMA %s;
 
 	switch config.Partitioning.PartmanMaintenance {
 	case PartmanMaintenancePgCron:
-		cronJobName := escapeSQLLiteral("partman-maintenance-" + archiveIdent.Qualified())
+		cronJobName := escapeSQLLiteral("partman-maintenance-" + strings.ToLower(archiveIdent.Qualified()))
 		fmt.Fprintf(&sb, `
 -- Automated maintenance with pg_cron
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -624,7 +624,7 @@ BEGIN
 END
 $$;
 `,
-			escapeSQLLiteral(archiveIdent.Name),
+			escapeSQLLiteral(strings.ToLower(archiveIdent.Name)),
 			cfg.PartmanSchema,
 			cfg.PartmanSchema,
 			escapeSQLLiteral(string(cfg.Interval)),
@@ -634,7 +634,7 @@ $$;
 		return
 	}
 
-	parentLiteral := escapeSQLLiteral(archiveIdent.Qualified())
+	parentLiteral := escapeSQLLiteral(strings.ToLower(archiveIdent.Qualified()))
 	fmt.Fprintf(sb, `-- Register partitioned archive table with pg_partman
 DO $$
 BEGIN
@@ -668,7 +668,7 @@ func parentTargetExpr(archiveIdent pgident.Table) string {
 	if archiveIdent.Schema == "" {
 		return "v_parent_table"
 	}
-	return "'" + escapeSQLLiteral(archiveIdent.Qualified()) + "'"
+	return "'" + escapeSQLLiteral(strings.ToLower(archiveIdent.Qualified())) + "'"
 }
 
 func anchorTime(now time.Time, interval PartitionInterval) time.Time {
@@ -724,10 +724,11 @@ func schemaStatements(tables ...pgident.Table) string {
 		if tbl.Schema == "" {
 			continue
 		}
-		if _, ok := seen[tbl.Schema]; ok {
+		key := strings.ToLower(tbl.Schema)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[tbl.Schema] = struct{}{}
+		seen[key] = struct{}{}
 		statements = append(statements, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s;\n", tbl.Schema))
 	}
 	if len(statements) == 0 {

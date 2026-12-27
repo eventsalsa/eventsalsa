@@ -602,6 +602,48 @@ func TestGenerate_PathAndWriteErrors(t *testing.T) {
 	}
 }
 
+func TestGenerate_Partman_MixedCaseIdentifiersLowercased(t *testing.T) {
+	t.Run("unqualified mixed case", func(t *testing.T) {
+		cfg := migrations.DefaultConfig()
+		cfg.EntriesTable = "MyEntries"
+		cfg.ArchiveTable = "MyArchive"
+		cfg.Partitioning.Strategy = migrations.PartitionStrategyPartman
+		cfg.Partitioning.Retention = "90 days"
+		ddl, err := migrations.SQL(&cfg)
+		if err != nil {
+			t.Fatalf("SQL: %v", err)
+		}
+		if !strings.Contains(ddl, "format('%I.%I', current_schema(), 'myarchive')") {
+			t.Errorf("expected lowercased unqualified archive name in pg_partman format() call:\n%s", ddl)
+		}
+		if strings.Contains(ddl, "'MyArchive'") {
+			t.Errorf("mixed-case literal 'MyArchive' would be double-quoted by %%I in PostgreSQL:\n%s", ddl)
+		}
+	})
+
+	t.Run("schema qualified mixed case", func(t *testing.T) {
+		cfg := migrations.DefaultConfig()
+		cfg.EntriesTable = "MySchema.MyEntries"
+		cfg.ArchiveTable = "myschema.MyArchive"
+		cfg.Partitioning.Strategy = migrations.PartitionStrategyPartman
+		cfg.Partitioning.PartmanMaintenance = migrations.PartmanMaintenancePgCron
+		cfg.Partitioning.Retention = "90 days"
+		ddl, err := migrations.SQL(&cfg)
+		if err != nil {
+			t.Fatalf("SQL: %v", err)
+		}
+		if !strings.Contains(ddl, "p_parent_table => 'myschema.myarchive'") {
+			t.Errorf("expected lowercased schema-qualified parent_table in create_parent:\n%s", ddl)
+		}
+		if !strings.Contains(ddl, "WHERE parent_table = 'myschema.myarchive'") {
+			t.Errorf("expected lowercased schema-qualified parent_table in part_config queries:\n%s", ddl)
+		}
+		if strings.Count(strings.ToLower(ddl), "create schema if not exists myschema;") != 1 {
+			t.Errorf("expected deduplicated CREATE SCHEMA statement for mixed-case equivalent schemas:\n%s", ddl)
+		}
+	})
+}
+
 func TestGenerate_RejectsEquivalentTableNames(t *testing.T) {
 	cases := []struct {
 		entries string
