@@ -183,19 +183,31 @@ func flattenObservers(dst, observers []Observer) ([]Observer, error) {
 	return dst, nil
 }
 
+func cloneParentID(id *uuid.UUID) *uuid.UUID {
+	if id == nil {
+		return nil
+	}
+	cp := *id
+	return &cp
+}
+
 type multiObserver []Observer
 
 //nolint:gocritic // hugeParam: pass by value for immutable snapshot
 func (mo multiObserver) OnEnqueued(ctx context.Context, stats EntryStats) {
 	for _, o := range mo {
-		o.OnEnqueued(ctx, stats)
+		s := stats
+		s.ParentID = cloneParentID(stats.ParentID)
+		o.OnEnqueued(ctx, s)
 	}
 }
 
 //nolint:gocritic // hugeParam: pass by value for immutable snapshot
 func (mo multiObserver) OnRedriven(ctx context.Context, stats ArchiveStats) {
 	for _, o := range mo {
-		o.OnRedriven(ctx, stats)
+		s := stats
+		s.ParentID = cloneParentID(stats.ParentID)
+		o.OnRedriven(ctx, s)
 	}
 }
 
@@ -209,14 +221,18 @@ func (mo multiObserver) OnRedriveFailed(ctx context.Context, stats RedriveFailur
 //nolint:gocritic // hugeParam: pass by value for immutable snapshot
 func (mo multiObserver) OnResolved(ctx context.Context, stats ArchiveStats) {
 	for _, o := range mo {
-		o.OnResolved(ctx, stats)
+		s := stats
+		s.ParentID = cloneParentID(stats.ParentID)
+		o.OnResolved(ctx, s)
 	}
 }
 
 //nolint:gocritic // hugeParam: pass by value for immutable snapshot
 func (mo multiObserver) OnDiscarded(ctx context.Context, stats ArchiveStats) {
 	for _, o := range mo {
-		o.OnDiscarded(ctx, stats)
+		s := stats
+		s.ParentID = cloneParentID(stats.ParentID)
+		o.OnDiscarded(ctx, s)
 	}
 }
 
