@@ -33,6 +33,16 @@
       ],
       "changelog-path": "CHANGELOG.md"
     },
+    "dlq": {
+      "release-type": "go",
+      "component": "dlq",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "exclude-paths": [
+        "dlq/examples"
+      ],
+      "changelog-path": "CHANGELOG.md"
+    },
     "encryption": {
       "release-type": "go",
       "component": "encryption",

@@ -10,6 +10,8 @@ use (
 	./cqrs/examples
 	./cqrs/persistence
 	./cqrs/persistence/postgres
+	./dlq
+	./dlq/examples
 	./encryption
 	./encryption/examples
 	./encryption/kek/awskms

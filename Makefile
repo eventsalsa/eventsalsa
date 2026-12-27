@@ -1,9 +1,9 @@
-GO_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples kit
-SECURITY_MODULES := $(filter-out store/examples snapshot/examples consumer/examples encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
-INTEGRATION_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples encryption encryption/examples cqrs cqrs/persistence/postgres cqrs/examples choreo/trace choreo/examples
+GO_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples dlq dlq/examples encryption encryption/kek/awskms encryption/kek/gcpkms encryption/examples cqrs cqrs/persistence cqrs/persistence/postgres cqrs/examples spectest choreo choreo/trace choreo/examples kit
+SECURITY_MODULES := $(filter-out store/examples snapshot/examples consumer/examples dlq/examples encryption/examples cqrs/examples choreo/examples,$(GO_MODULES))
+INTEGRATION_MODULES := store store/examples snapshot snapshot/examples consumer consumer/examples dlq dlq/examples encryption encryption/examples cqrs cqrs/persistence/postgres cqrs/examples choreo/trace choreo/examples
 
 .PHONY: help check fmt fmt-check vet lint build test test-unit test-integration gosec vuln docs-build \
-	check-store check-snapshot check-consumer check-encryption check-cqrs check-spectest check-choreo check-kit
+	check-store check-snapshot check-consumer check-dlq check-encryption check-cqrs check-spectest check-choreo check-kit
 
 help: ## Show available targets
 	@echo 'Usage: make [target]'
@@ -69,7 +69,7 @@ gosec: ## Run gosec across all published Go modules
 		echo "==> gosec ($$mod)"; \
 		tmp=$$(mktemp --suffix=.sarif); \
 		extra=""; \
-		if [ "$$mod" = "store" ] || [ "$$mod" = "snapshot" ] || [ "$$mod" = "consumer" ]; then \
+		if [ "$$mod" = "store" ] || [ "$$mod" = "snapshot" ] || [ "$$mod" = "consumer" ] || [ "$$mod" = "dlq" ]; then \
 			extra="-exclude-dir=examples"; \
 		elif [ "$$mod" = "encryption" ]; then \
 			extra="-exclude-dir=kek/awskms -exclude-dir=kek/gcpkms -exclude-dir=examples"; \
@@ -104,6 +104,9 @@ check-snapshot: ## Run full Go check suite for snapshot and examples
 
 check-consumer: ## Run full Go check suite for consumer and examples
 	$(MAKE) -C consumer check
+
+check-dlq: ## Run full Go check suite for dlq and examples
+	$(MAKE) -C dlq check
 
 check-encryption: ## Run full Go check suite for encryption and KMS/example submodules
 	$(MAKE) -C encryption check
