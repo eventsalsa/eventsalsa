@@ -10,7 +10,7 @@ Interprets `.choreo` `scenario` contracts into live, test-only verification trac
 ## 1. Strict Production Isolation & Authenticity
 
 - **Test packages only:** Keep all `eventsalsa.dev/choreo` and `choreo/trace` imports strictly inside `*_test.go` / `integration_test/`—zero tracing imports or test bypass flags in production code.
-- **Wrap real production adapters only:** Production code owns all gateways, ingress parsing, auth/signature verification, retries, error translation, and ACLs. Test wrappers must strictly observe real production execution—never create dummy trace-only projections, host ACL/gateway logic in `*_test.go`, or synthesize spans bypassing real adapters.
+- **Wrap real production adapters only:** Production code owns all gateways, ingress parsing, auth/signature verification, retries, error translation, and ACLs. Test wrappers must strictly observe real production execution—never create dummy trace-only projections, host ACL/gateway logic in `*_test.go`, suppress retries inside instrumentation, or synthesize spans bypassing real adapters. Record every real retry attempt faithfully and compile traces with `choreo.WithPruneSupersededRetries()` when verifying retried failure flows.
 - **1:1 scenario tagging & clean traces:** Tag each declared `.choreo` `scenario "<slug>"` with `choreo.WithFlowKey(ctx, "<slug>")`. Keep auth-failure (`401`/`403`), replay, migration, and stress probes untraced when exporting `CHOREO_TRACE_OUT`.
 - **Canonical helpers over raw spans:** Use `trace.RunOutboundContract`, `trace.RunInboundContract`, `trace.RunPolicy`, `trace.RunExternalCall`, and `trace.RunInboundExternal` for contract/policy/external boundaries—never fall back to raw `RecordStepCtx` for standard flows.
 

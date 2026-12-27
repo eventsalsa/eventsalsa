@@ -10,7 +10,10 @@ if err != nil {
 	t.Fatalf("new recorder: %v", err)
 }
 // ... run scenario flows tagged with choreo.WithFlowKey(ctx, "<slug>") ...
-if err := rec.WriteSnapshotOrRaw(os.Getenv("CHOREO_TRACE_OUT")); err != nil {
+// Pass choreo.WithPruneSupersededRetries() when verifying retried failure flows so
+// childless rejected retry attempts superseded by a succeeded sibling or an identical
+// rejected sibling are collapsed at compile time while raw traces keep every real attempt.
+if err := rec.WriteSnapshotOrRaw(os.Getenv("CHOREO_TRACE_OUT"), choreo.WithPruneSupersededRetries()); err != nil {
 	t.Fatalf("write trace: %v", err)
 }
 ```
