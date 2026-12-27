@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.0.30](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.29...kit/v0.0.30) (2026-12-27)
+
+
+### Features
+
+* **kit:** add eventsalsa-runtime-config baseline skill ([#756](https://github.com/eventsalsa/eventsalsa/issues/756)) ([a84e13d](https://github.com/eventsalsa/eventsalsa/commit/a84e13d0c002e62d12b5da36b116f4d90b1f879c))
+* **kit:** add opt-in dlq add-on with consumer, watermill, and CLI references ([#765](https://github.com/eventsalsa/eventsalsa/issues/765)) ([24363f1](https://github.com/eventsalsa/eventsalsa/commit/24363f11ad02d121bf2513b7c3ad25935c296e97))
+* **kit:** add schema-isolation opt-in add-on ([#757](https://github.com/eventsalsa/eventsalsa/issues/757)) ([8f43bc0](https://github.com/eventsalsa/eventsalsa/commit/8f43bc01e0266f362d578297e0c5360716b1f921))
+* **kit:** add testing-e2e opt-in add-on with Venom and Bruno OpenCollection references ([#758](https://github.com/eventsalsa/eventsalsa/issues/758)) ([2370842](https://github.com/eventsalsa/eventsalsa/commit/2370842d82e3faa5e9bb07e60a36fb651ff9ae8f))
+* **kit:** redesign kit skills around tactical-to-interpretation guardrails and offline references ([#748](https://github.com/eventsalsa/eventsalsa/issues/748)) ([99a03a6](https://github.com/eventsalsa/eventsalsa/commit/99a03a6d066d299f700713a1ca2de0fe9a7935a6))
+
 ## [0.0.29](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.28...kit/v0.0.29) (2026-12-26)
 
 
