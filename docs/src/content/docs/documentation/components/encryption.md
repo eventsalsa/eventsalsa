@@ -570,8 +570,6 @@ func DecideRegisterUser(state User, cmd RegisterUser) ([]any, error) {
 }
 ```
 
-If you model flows in `.choreo`, annotate the sensitive event fields with `@encrypt(erasable)` (subject-scoped GDPR crypto-shredding) or `@encrypt(rotatable)` (versioned operational secret rotation), adding `, by: <field>` when the DEK subject is another field in the same `fields {}` block. `eventsalsa check-events` (`EVENT006`) verifies deterministically that every `@encrypt` field has a matching `eventmap-gen -custom` entry and generated `CustomCodecs` field for contexts using `eventmap-gen` (verify confidentiality across all persistence styles via runtime canary checks).
-
 ### Generate custom field codecs (`eventmap-gen -custom`)
 
 Anchor `eventmap-gen` in your infrastructure persistence package, passing one comma-separated `-custom` flag listing every encrypted event field (`Event.Field` matches all versions declaring that field; `Event.vN.Field` pins a single version):
@@ -717,8 +715,8 @@ func FieldAAD(subjectID, field string) []byte {
 
 Each `FieldCodec[CodecDeps, E, string]` stores both `ciphertext` and `key_version` on the wire:
 
-- **Key creation vs. updates:** Call `CreatePrimarySession` (`Store.CreateKey`) **only** inside the primary subject creation event (`UserRegistered`). On subsequent updates (`UserEmailChanged`) or `by: <field>` secondary aggregates, call `ActiveSession` (`Store.GetActiveKey`) and fail if missing—never lazy-call `CreateKey` on `ErrKeyNotFound`, or erased subjects could be resurrected.
-- **Erasable vs. rotatable decode errors:** For `@encrypt(erasable)` fields, map `encryption.ErrKeyNotFound` to the redacted zero value (`""`) so crypto-shredded streams stay replayable. For `@encrypt(rotatable)` fields, return `ErrKeyNotFound` immediately instead of silently redacting.
+- **Key creation vs. updates:** Call `CreatePrimarySession` (`Store.CreateKey`) **only** inside the primary subject creation event (`UserRegistered`). On subsequent updates (`UserEmailChanged`) or secondary aggregates keyed by a separate subject ID field, call `ActiveSession` (`Store.GetActiveKey`) and fail if missing. Never lazy-call `CreateKey` on `ErrKeyNotFound`, or erased subjects could be resurrected.
+- **Erasable vs. rotatable decode errors:** For erasable PII fields, map `encryption.ErrKeyNotFound` to the redacted zero value (`""`) so crypto-shredded streams stay replayable. For rotatable secret fields, return `ErrKeyNotFound` immediately instead of silently redacting.
 - **Decrypt before upcast:** When a stream contains historical `v1` events, `emCodec.Decode` decrypts the `v1` fields **first**, and your batch codec then upcasts the plaintext `v1` struct to `v2` before returning to `Decider.Evolve`.
 
 ```go
@@ -836,7 +834,7 @@ Wire that `EventCodec[any]` into `cqrspostgres.NewEventRepository` (or `cqrspost
 :::tip[Snapshots with encrypted aggregates]
 `eventsalsa.dev/snapshot` passes `(ctx, tx, meta)` to both `Codec[T]` and `PayloadTransformer`:
 - **Single-subject streams:** Chain `[gzipTransformer, EnvelopeEncrypt]` (with `gzipTransformer, err := snapshot.Gzip()` and `snapshot.FuncTransformer`; always compress plaintext *before* encrypting, binding `PayloadMeta` as AAD).
-- **Mixed or multi-subject streams (`by: <field>` or both `erasable` and `rotatable` fields):** Leave `Transformers` unencrypted and serialize via a `snapshot.Codec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
+- **Mixed or multi-subject streams (streams keyed by a separate subject ID, or combining erasable PII fields and rotatable secret fields):** Leave `Transformers` unencrypted and serialize via a `snapshot.Codec[T]` using wire DTOs with per-field ciphertexts and key scopes/versions so each field decrypts or zero-redacts independently.
 :::
 
 ## Projections and read models
@@ -1135,7 +1133,7 @@ cachingKeyring.Invalidate()
 After `DestroyKeys`, `snapshotStore.Delete`, and post-commit `cachingKeyring.Invalidate()` run:
 - The DEK row is hard-deleted from PostgreSQL (`DELETE`, not a soft revocation), and an erasure tombstone is recorded in `<schema>.<table>_tombstones` (idempotently, even on an empty scope) so subsequent `CreateKey` or `RotateKey` calls fail with `encryption.ErrKeyDestroyed` (map `errors.Is(err, encryption.ErrKeyDestroyed)` to `409 Conflict` / `410 Gone` rather than retrying). Always use opaque IDs rather than raw PII in `scope_id`. For reusable operational scopes that may be recreated later, call `store.DeleteKeys` instead (deletes key rows without writing a tombstone and never clears an existing tombstone).
 - Every cached snapshot row for the stream is gone across all `schema_version` values, and no DEK remains in `CachingKeyring` (configure `kek.CacheConfig.TTL` within your erasure SLA so sibling replicas also evict promptly).
-- Any subsequent attempt to call `store.GetActiveKey` or `store.GetKey` returns `encryption.ErrKeyNotFound`, and `@encrypt(erasable)` codecs redact the missing fields cleanly during stream replay.
+- Any subsequent attempt to call `store.GetActiveKey` or `store.GetKey` returns `encryption.ErrKeyNotFound`, and codecs for erasable PII fields redact the missing fields cleanly during stream replay.
 
 :::caution
 Revocation (`store.RevokeKeys`) is insufficient for GDPR compliance because revoked keys remain stored in the database for historical audit decryption. Complete erasure requires `store.DestroyKeys`, `snapshot.Store.Delete`, read-model `*_bidx = NULL` scrubbing, and post-commit `CachingKeyring.Invalidate()`.
@@ -1381,13 +1379,13 @@ func OpenContractPayload(ctx context.Context, env *envelope.Envelope, algorithm 
 }
 ```
 
-### Remediating `CHOREO105` on `@encrypt(erasable)` contracts
+### Erasable PII on cross-service messages
 
-Stateless transit DEKs cannot be crypto-shredded once a message leaves the producer. When `choreo lint` emits `CHOREO105` on a contract field marked `@encrypt(erasable)`, pick one of:
+Stateless transit DEKs produced by `Envelope.Seal` and decrypted by `Envelope.Open` are self-contained inside each sealed payload and cannot be crypto-shredded once a message leaves the producer. When designing cross-service messages that involve erasable PII, choose one of three patterns:
 
-1. **Minimize:** Omit the sensitive field from the integration contract altogether.
-2. **Claim-check:** Publish only an opaque reference ID and let authorized consumers fetch current state via API/query.
-3. **Cross-BC erasure fan-out:** Keep the contract field only when downstream contexts genuinely need it, and propagate erasure events so each downstream context destroys its own at-rest subject key.
+1. **Minimize:** Omit the sensitive field from the message payload altogether.
+2. **Claim-check:** Publish only an opaque reference ID and let authorized consumers fetch current state via API or query.
+3. **Cross-service erasure fan-out:** Include the field only when downstream services genuinely need it, and propagate erasure events so each downstream service destroys its own at-rest subject key.
 
 ## Pluggable ciphers, AAD binding, and memory hygiene
 
