@@ -1,10 +1,17 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"eventsalsa.dev/dlq"
 )
 
 func TestSanitizeErrorText_BoundedAllocation(t *testing.T) {
@@ -54,5 +61,52 @@ func TestSanitizeErrorText_BoundedAllocation(t *testing.T) {
 		if got := sanitizeErrorText(errors.New(tc.in)); got != tc.want {
 			t.Errorf("sanitizeErrorText(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+type nilTxBeginner struct{}
+
+func (nilTxBeginner) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (nilTxBeginner) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, nil
+}
+
+func (nilTxBeginner) QueryRow(context.Context, string, ...any) pgx.Row {
+	return nil
+}
+
+func (nilTxBeginner) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) {
+	return nil, nil
+}
+
+func TestBeginTx_NilTxGuard(t *testing.T) {
+	q, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := t.Context()
+	db := nilTxBeginner{}
+	id := uuid.New()
+
+	if _, err := q.RecordBatch(ctx, db, []dlq.NewEntry{{Queue: "q"}}); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("RecordBatch(nil tx) error = %v, want ErrNilTx", err)
+	}
+	if _, err := q.Redrive(ctx, db, id, dlq.RedriverFunc(func(context.Context, dlq.Entry) error { return nil })); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("Redrive(nil tx) error = %v, want ErrNilTx", err)
+	}
+	if _, err := q.RedriveTx(ctx, db, id, func(context.Context, pgx.Tx, dlq.Entry) error { return nil }); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("RedriveTx(nil tx) error = %v, want ErrNilTx", err)
+	}
+	if _, err := q.Resolve(ctx, db, id, dlq.ResolveOptions{}); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("Resolve(nil tx) error = %v, want ErrNilTx", err)
+	}
+	if _, err := q.Discard(ctx, db, id, dlq.DiscardOptions{}); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("Discard(nil tx) error = %v, want ErrNilTx", err)
+	}
+	if _, err := q.ScrubBySubject(ctx, db, "subj"); !errors.Is(err, dlq.ErrNilTx) {
+		t.Errorf("ScrubBySubject(nil tx) error = %v, want ErrNilTx", err)
 	}
 }

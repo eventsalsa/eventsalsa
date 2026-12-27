@@ -83,6 +83,9 @@ func (d *DLQ) RecordBatch(ctx context.Context, db DBTX, entries []dlq.NewEntry) 
 		if err != nil {
 			return nil, fmt.Errorf("begin record batch tx: %w", err)
 		}
+		if isNilValue(tx) {
+			return nil, dlq.ErrNilTx
+		}
 		committed := false
 		defer func() {
 			if !committed {
