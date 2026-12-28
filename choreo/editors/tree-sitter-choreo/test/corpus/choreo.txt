@@ -584,3 +584,56 @@ context library {
         (string)
         when: (string)
         (identifier)))))
+
+================================================================================
+Publish when guards
+================================================================================
+
+context ledger {
+  on JournalEntryPosted {
+    publishes ledger.integration.journal_entry_posted.v1 via "JournalEntryPosted Outbound ACL" when "entry_type != reversal"
+    publishes ledger.integration.journal_entry_posted.v2 via "JournalEntryPosted v2 Outbound ACL"
+  }
+}
+
+scenario "manual-entry" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted when "entry_type != reversal"
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context_declaration
+    name: (identifier)
+    (reaction_declaration
+      event: (identifier)
+      (contract_ref
+        (dotted_identifier
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier)))
+      (string)
+      when: (string)
+      (contract_ref
+        (dotted_identifier
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier)))
+      (string)))
+  (scenario_declaration
+    name: (string)
+    (step_declaration
+      command: (qualified_identifier
+        (identifier)
+        (identifier))
+      initiator: (step_initiator
+        actor: (identifier))
+      (step_rule
+        target: (qualified_identifier
+          (identifier)
+          (identifier))
+        when: (string)))))

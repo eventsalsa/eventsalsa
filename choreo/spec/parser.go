@@ -1111,6 +1111,13 @@ func (p *parser) parsePublishRule() (PublishRule, bool) {
 		rule.ViaACL = via
 		rule.Span.End = end
 	}
+	if when, whenSpan, ok := p.parseWhenClause("publish", "publish guard condition"); ok {
+		rule.When = when
+		rule.WhenSpan = whenSpan
+		if whenSpan.End.Line != 0 {
+			rule.Span.End = whenSpan.End
+		}
+	}
 	return rule, true
 }
 
@@ -1181,17 +1188,21 @@ func (p *parser) parsePolicyStatement(pol *PolicyDecl) {
 }
 
 func (p *parser) parsePolicyWhenClause() (string, Span, bool) {
+	return p.parseWhenClause("policy", "policy guard condition")
+}
+
+func (p *parser) parseWhenClause(ownerLabel, condPrompt string) (string, Span, bool) {
 	if p.peek().kind != tokIdent || p.peek().lexeme != "when" {
 		return "", Span{}, true
 	}
 	whenTok := p.advance()
-	strTok, ok := p.expectString("policy guard condition")
+	strTok, ok := p.expectString(condPrompt)
 	if !ok {
 		return "", Span{}, false
 	}
 	guard := strings.TrimSpace(strTok.literal)
 	if guard == "" {
-		p.errorAt(strTok.span, "policy 'when' condition must not be empty")
+		p.errorAt(strTok.span, "%s 'when' condition must not be empty", ownerLabel)
 		return "", Span{}, false
 	}
 	return guard, Span{File: p.file, Start: whenTok.span.Start, End: strTok.span.End}, true
@@ -1486,7 +1497,7 @@ func (p *parser) parseOutcomeExpr(ctxLabel string) (kind StepRuleKind, emits []I
 func (p *parser) parseScenarioStepRule(st *ScenarioStep) {
 	tok := p.peek()
 	if tok.kind == tokIdent && (tok.lexeme == "reaches" || tok.lexeme == "publishes" || tok.lexeme == "calls") {
-		p.errorAt(tok.span, "scenario %q statement has been removed; use '<context>.<Target> -> ...' or '<context>.<Policy> when \"...\"'", tok.lexeme)
+		p.errorAt(tok.span, "scenario %q statement has been removed; use '<context>.<Target> -> ...' or '<context>.<Policy|Event> when \"...\"'", tok.lexeme)
 		p.skipLine(tok.span.Start.Line)
 		return
 	}
@@ -1515,7 +1526,7 @@ func (p *parser) parseScenarioStepRule(st *ScenarioStep) {
 		st.Rules = append(st.Rules, rule)
 	case next.kind == tokIdent && next.lexeme == "when":
 		whenTok := p.advance()
-		strTok, strOK := p.expectString("policy guard condition")
+		strTok, strOK := p.expectString("guard condition")
 		if !strOK {
 			return
 		}

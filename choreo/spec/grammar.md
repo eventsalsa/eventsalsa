@@ -129,13 +129,20 @@ external BankGateway // outbound-only (no body required)
 ```choreo
 on OrderPlaced {
   publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+  publishes ordering.integration.legacy_order.v0 via "Legacy Order Outbound ACL" when "order is not a reversal"
 }
 
 on OrderCreated {
   projects order_summaries
 }
 ```
-Every `publishes` statement requires an explicit non-empty `via "<ACL Name>"`. Keep `projects` separate from `publishes` / `triggers` and avoid duplicating `projection P { on E }` with `on E { projects P }` to avoid `CHOREO104`.
+Every `publishes` statement requires an explicit non-empty `via "<ACL Name>"` and accepts an optional declarative guard `when "<condition>"` (whitespace is trimmed; empty/missing strings fail with `CHOREO001`; `when` is a contextual keyword).
+- **Unguarded publishes** always fire when the event is emitted.
+- **Guarded publishes (`publishes <contract> via "<ACL>" [when "<condition>"]`)** are **explicit opt-in**: in strict scenario compilation (`CompileSnapshot`), a guarded publish fires only when a scenario step activates it via `<ctx>.<Event> when "<condition>"`. In preview synthesis (`CompilePreviewSnapshot`), all guarded and unguarded publishes expand.
+- In `choreo verify`, traces that legitimately omit a guarded publish do not report missing-contract or missing-edge mismatches, while traces that emit it are accepted and validated.
+- Compiled outbound ACL boundary nodes attach `metadata["when"] = "<condition>"` when guarded (omitted when unguarded). Structural spec-vs-trace diffs ignore `metadata`; non-structural spec-vs-spec diffs report guard additions, edits, and removals.
+- Duplicate `(contract, when)` publishes on the same event fail `CHOREO002` (distinct `when` guards for the same contract are valid).
+Keep `projects` separate from `publishes` / `triggers` and avoid duplicating `projection P { on E }` with `on E { projects P }` to avoid `CHOREO104`.
 
 ### Policy (Event/Contract -> Command or External Call)
 ```choreo
@@ -212,6 +219,7 @@ Rules inside `{ ... }` configure downstream behavior for one step (empty `{}` fa
 - `<ctx>.<Cmd> -> Ev1[, Ev2]`: selects emitted event(s) for a downstream command (mandatory when `len(cmd.emits) > 1`).
 - `<ctx>.<Cmd> -> rejected` / `-> noop`: downstream command rejects (`OutcomeRejected`, zero children) or no-ops (`OutcomeSucceeded`, zero children).
 - `<ctx>.<Policy> when "<label>"`: activates a guarded policy rule matching `<label>` (unknown labels fail `CHOREO003` / compile error; blank labels fail `CHOREO001`).
+- `<ctx>.<Event> when "<label>"`: activates a guarded `on <Event> { publishes ... when "<label>" }` rule matching `<label>` (unknown labels fail `CHOREO003` / compile error; blank labels fail `CHOREO001`). Events accept only `when "<label>"`.
 - `<ctx>.<External> -> rejected`: outbound external call fails, recording `OutcomeRejected` on both the outbound ACL boundary and the external node. When the calling policy is not also marked `-> rejected`, the policy finishes `OutcomeSucceeded` and continues sibling `calls` and `dispatches` (compensating pattern).
 - `<ctx>.<Policy> -> rejected`: policy finishes `OutcomeRejected` and skips non-rejected sibling `calls` and `dispatches`. A specific `call` or `dispatch` on that policy also marked `-> rejected` is emitted as a rejected child.
 - Externals accept only `-> rejected`. Policies accept only `-> rejected` and `when "<label>"`.
@@ -221,8 +229,8 @@ Rules inside `{ ... }` configure downstream behavior for one step (empty `{}` fa
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
 | `CHOREO001` | error | Lexer or parser syntax error (including missing/dual step initiator, blank `when` guard, and invalid keywords inside scenarios) |
-| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target, policy rule key `(event/contract, when)`, step rule, emitted event in outcome list, scenario, aggregate, projection, command, event, policy, or contract) |
-| `CHOREO003` | error | Unresolved reference (aggregate, event, command, contract, actor, external, policy, or policy `when` guard label) |
+| `CHOREO002` | error | Duplicate declaration (duplicate `dispatches` target, policy rule key `(event/contract, when)`, reaction publish key `(contract, when)`, step rule, emitted event in outcome list, scenario, aggregate, projection, command, event, policy, or contract) |
+| `CHOREO003` | error | Unresolved reference (aggregate, event, command, contract, actor, external, policy, or policy/event `when` guard label) |
 | `CHOREO004` | error | Boundary/coupling violation (e.g., scenario initiator mismatch, unresolved multi-emit command, empty step body, body on `rejected`/`noop`, invalid step rule target kind, direct `command { calls }`, or cross-context coupling) |
 | `CHOREO005` | error | Invalid event version or missing/invalid `upcasts` chain |
 | `CHOREO006` | error | Baseline compatibility violation (removed/mutated frozen event or removed contract without deprecation) |

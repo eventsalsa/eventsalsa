@@ -257,7 +257,8 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 		}
 		for i := range st.Rules {
 			r := &st.Rules[i]
-			c.emitQualified(&r.Target, c.stepRuleTargetTokenType(r.Target.Context, r.Target.Name), 0)
+			tokType, tokMods := c.stepRuleTargetToken(r)
+			c.emitQualified(&r.Target, tokType, tokMods)
 			for _, ev := range r.Emits {
 				mods := uint32(0)
 				if c.isEventFrozen(r.Target.Context, ev.Name) {
@@ -269,16 +270,84 @@ func (c *semTokenCollector) collectScenario(sc *spec.ScenarioDecl) {
 	}
 }
 
-func (c *semTokenCollector) stepRuleTargetTokenType(bc, name string) uint32 {
-	if c.ws != nil && c.ws.Contexts[bc] != nil {
-		mc := c.ws.Contexts[bc]
-		for _, cmd := range mc.Commands {
-			if cmd.Name == name {
-				return semTokFunction
+func (c *semTokenCollector) stepRuleTargetToken(r *spec.StepRule) (tokType, tokMods uint32) {
+	bc, name := r.Target.Context, r.Target.Name
+	if c.ws == nil || c.ws.Contexts[bc] == nil {
+		return semTokType, 0
+	}
+	mc := c.ws.Contexts[bc]
+	if r.Kind == spec.StepRuleWhen {
+		if policyMatchesGuard(mc, name, r.When) {
+			return semTokType, 0
+		}
+		if eventMatchesPublishGuard(mc, name, r.When) || hasEventDecl(mc, name) {
+			if hasPolicyDecl(mc, name) && !eventMatchesPublishGuard(mc, name, r.When) {
+				return semTokType, 0
+			}
+			mods := uint32(0)
+			if c.isEventFrozen(bc, name) {
+				mods |= semModReadonly
+			}
+			return semTokEvent, mods
+		}
+	}
+	for _, cmd := range mc.Commands {
+		if cmd.Name == name {
+			return semTokFunction, 0
+		}
+	}
+	return semTokType, 0
+}
+
+func hasPolicyDecl(mc *spec.MergedContext, name string) bool {
+	for _, pol := range mc.Policies {
+		if pol.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEventDecl(mc *spec.MergedContext, name string) bool {
+	for _, ev := range mc.Events {
+		if ev.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func policyMatchesGuard(mc *spec.MergedContext, name, guard string) bool {
+	for _, pol := range mc.Policies {
+		if pol.Name != name {
+			continue
+		}
+		for i := range pol.EventRules {
+			if pol.EventRules[i].When == guard {
+				return true
+			}
+		}
+		for i := range pol.ContractRules {
+			if pol.ContractRules[i].When == guard {
+				return true
 			}
 		}
 	}
-	return semTokType
+	return false
+}
+
+func eventMatchesPublishGuard(mc *spec.MergedContext, name, guard string) bool {
+	for _, rx := range mc.Reactions {
+		if rx.Event.Name != name {
+			continue
+		}
+		for i := range rx.Publishes {
+			if rx.Publishes[i].When == guard {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *semTokenCollector) collectFields(fields []spec.FieldDecl) {

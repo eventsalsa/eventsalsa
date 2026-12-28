@@ -70,6 +70,7 @@ type wsIndex struct {
 	cmds                  map[string]map[string]*spec.CommandDecl
 	events                map[string]map[string][]*spec.EventDecl
 	eventVer              map[string]map[string]*spec.EventDecl
+	reactions             map[string]map[string][]*spec.ReactionDecl
 	policies              map[string]map[string]*spec.PolicyDecl
 	contracts             map[string]*spec.ContractDecl
 	allEvents             map[string][]string
@@ -97,6 +98,7 @@ func buildWorkspaceIndex(ws *spec.Workspace) *wsIndex {
 		cmds:                  make(map[string]map[string]*spec.CommandDecl),
 		events:                make(map[string]map[string][]*spec.EventDecl),
 		eventVer:              make(map[string]map[string]*spec.EventDecl),
+		reactions:             make(map[string]map[string][]*spec.ReactionDecl),
 		policies:              make(map[string]map[string]*spec.PolicyDecl),
 		contracts:             make(map[string]*spec.ContractDecl),
 		allEvents:             make(map[string][]string),
@@ -123,6 +125,7 @@ func indexMergedContext(idx *wsIndex, bc string, mc *spec.MergedContext) {
 	idx.cmds[bc] = make(map[string]*spec.CommandDecl)
 	idx.events[bc] = make(map[string][]*spec.EventDecl)
 	idx.eventVer[bc] = make(map[string]*spec.EventDecl)
+	idx.reactions[bc] = make(map[string][]*spec.ReactionDecl)
 	idx.policies[bc] = make(map[string]*spec.PolicyDecl)
 
 	indexContextTriggers(idx, bc, mc)
@@ -211,6 +214,7 @@ func indexPoliciesAndReactions(idx *wsIndex, bc string, mc *spec.MergedContext) 
 		}
 	}
 	for _, rx := range mc.Reactions {
+		idx.reactions[bc][rx.Event.Name] = append(idx.reactions[bc][rx.Event.Name], rx)
 		for i := range rx.Publishes {
 			idx.published[rx.Publishes[i].Contract.ID] = true
 		}
@@ -377,8 +381,9 @@ func (a *analyzer) checkContextRefs(bc string, mc *spec.MergedContext) {
 			}
 		}
 	}
+	seenPublishes := make(map[string]map[publishRuleKey]bool)
 	for _, rx := range mc.Reactions {
-		a.checkReactionRefs(bc, rx)
+		a.checkReactionRefs(bc, rx, seenPublishes)
 	}
 	for _, pol := range mc.Policies {
 		a.checkPolicyRefs(bc, pol)
@@ -532,7 +537,12 @@ func (a *analyzer) checkExternalCalls(bc string, calls []spec.CallRule, owner st
 	}
 }
 
-func (a *analyzer) checkReactionRefs(bc string, rx *spec.ReactionDecl) {
+type publishRuleKey struct {
+	contract string
+	when     string
+}
+
+func (a *analyzer) checkReactionRefs(bc string, rx *spec.ReactionDecl, seenPublishes map[string]map[publishRuleKey]bool) {
 	if len(a.idx.events[bc][rx.Event.Name]) == 0 {
 		a.reportMissingOrCrossBC("event", bc, &rx.Event, a.idx.allEvents[rx.Event.Name])
 	}
@@ -540,6 +550,25 @@ func (a *analyzer) checkReactionRefs(bc string, rx *spec.ReactionDecl) {
 		if a.idx.projs[bc][pr.Name] == nil {
 			a.reportMissingOrCrossBC("projection", bc, &pr, a.idx.allProjs[pr.Name])
 		}
+	}
+	seen := seenPublishes[rx.Event.Name]
+	if seen == nil {
+		seen = make(map[publishRuleKey]bool, len(rx.Publishes))
+		seenPublishes[rx.Event.Name] = seen
+	}
+	for i := range rx.Publishes {
+		pub := &rx.Publishes[i]
+		pk := publishRuleKey{contract: pub.Contract.ID, when: pub.When}
+		if seen[pk] {
+			if pub.When == "" {
+				a.addDiag("CHOREO002", spec.SeverityError, pub.Contract.Span,
+					"duplicate unguarded 'publishes %s' rule in reaction on %q", pub.Contract.ID, rx.Event.Name)
+			} else {
+				a.addDiag("CHOREO002", spec.SeverityError, pub.WhenSpan,
+					"duplicate 'publishes %s when %q' rule in reaction on %q", pub.Contract.ID, pub.When, rx.Event.Name)
+			}
+		}
+		seen[pk] = true
 	}
 	a.checkPublishRefs(bc, fmt.Sprintf("reaction on %q", rx.Event.Name), rx.Publishes)
 	for _, trig := range rx.Triggers {
@@ -712,45 +741,105 @@ func (a *analyzer) checkOneStepRule(
 		seenOutcome[targetKey] = true
 	}
 
+	cmd := a.idx.cmds[r.Target.Context][r.Target.Name]
+	pol := a.idx.policies[r.Target.Context][r.Target.Name]
+	ext := a.idx.externals[r.Target.Context][r.Target.Name]
+	hasEvent := len(a.idx.events[r.Target.Context][r.Target.Name]) > 0
+	reactions := a.idx.reactions[r.Target.Context][r.Target.Name]
+
+	if r.Kind == spec.StepRuleWhen {
+		a.checkWhenStepRule(flowKey, targetKey, r, cmd, pol, ext, hasEvent, reactions)
+		return
+	}
+
 	switch {
-	case a.idx.cmds[r.Target.Context][r.Target.Name] != nil:
-		cmd := a.idx.cmds[r.Target.Context][r.Target.Name]
+	case cmd != nil:
 		switch r.Kind {
-		case spec.StepRuleWhen:
-			a.addDiag("CHOREO004", spec.SeverityError, r.Span,
-				"command %s cannot use 'when' rule in scenario %q", targetKey, flowKey)
 		case spec.StepRuleEmits:
 			a.checkSelectedEmits(flowKey, r.Target.Context, cmd, r.Emits)
 		case spec.StepRuleRejected, spec.StepRuleNoop:
+		case spec.StepRuleWhen:
 		}
-	case a.idx.policies[r.Target.Context][r.Target.Name] != nil:
-		a.checkPolicyStepRule(flowKey, targetKey, a.idx.policies[r.Target.Context][r.Target.Name], r)
-	case a.idx.externals[r.Target.Context][r.Target.Name] != nil:
+	case pol != nil:
+		a.checkPolicyStepRule(flowKey, targetKey, pol, r)
+	case ext != nil:
 		if r.Kind != spec.StepRuleRejected {
 			a.addDiag("CHOREO004", spec.SeverityError, r.Span,
 				"external %s only supports '-> rejected' in scenario %q", targetKey, flowKey)
 		}
+	case hasEvent:
+		a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+			"event %s only supports 'when \"...\"' in scenario %q", targetKey, flowKey)
 	default:
 		a.addDiag("CHOREO003", spec.SeverityError, r.TargetSpan,
 			"unknown step rule target %s in scenario %q", targetKey, flowKey)
 	}
 }
 
+func (a *analyzer) checkWhenStepRule(
+	flowKey, targetKey string,
+	r *spec.StepRule,
+	cmd *spec.CommandDecl,
+	pol *spec.PolicyDecl,
+	ext *spec.ExternalDecl,
+	hasEvent bool,
+	reactions []*spec.ReactionDecl,
+) {
+	switch {
+	case pol != nil && policyHasGuard(pol, r.When):
+		return
+	case hasEvent && eventHasPublishGuard(reactions, r.When):
+		return
+	case pol != nil:
+		a.addDiag("CHOREO003", spec.SeverityError, r.WhenSpan,
+			"unknown guard %q on policy %s in scenario %q", r.When, targetKey, flowKey)
+	case hasEvent:
+		a.addDiag("CHOREO003", spec.SeverityError, r.WhenSpan,
+			"unknown guard %q on event %s in scenario %q", r.When, targetKey, flowKey)
+	case cmd != nil:
+		a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+			"command %s cannot use 'when' rule in scenario %q", targetKey, flowKey)
+	case ext != nil:
+		a.addDiag("CHOREO004", spec.SeverityError, r.Span,
+			"external %s only supports '-> rejected' in scenario %q", targetKey, flowKey)
+	default:
+		a.addDiag("CHOREO003", spec.SeverityError, r.TargetSpan,
+			"unknown step rule target %s in scenario %q", targetKey, flowKey)
+	}
+}
+
+func policyHasGuard(pol *spec.PolicyDecl, guard string) bool {
+	for i := range pol.EventRules {
+		if pol.EventRules[i].When == guard {
+			return true
+		}
+	}
+	for i := range pol.ContractRules {
+		if pol.ContractRules[i].When == guard {
+			return true
+		}
+	}
+	return false
+}
+
+func eventHasPublishGuard(reactions []*spec.ReactionDecl, guard string) bool {
+	for _, rx := range reactions {
+		for i := range rx.Publishes {
+			if rx.Publishes[i].When == guard {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *analyzer) checkPolicyStepRule(flowKey, targetKey string, pol *spec.PolicyDecl, r *spec.StepRule) {
 	switch r.Kind {
 	case spec.StepRuleWhen:
-		for i := range pol.EventRules {
-			if pol.EventRules[i].When == r.When {
-				return
-			}
+		if !policyHasGuard(pol, r.When) {
+			a.addDiag("CHOREO003", spec.SeverityError, r.WhenSpan,
+				"unknown guard %q on policy %s in scenario %q", r.When, targetKey, flowKey)
 		}
-		for i := range pol.ContractRules {
-			if pol.ContractRules[i].When == r.When {
-				return
-			}
-		}
-		a.addDiag("CHOREO003", spec.SeverityError, r.WhenSpan,
-			"unknown guard %q on policy %s in scenario %q", r.When, targetKey, flowKey)
 	case spec.StepRuleRejected:
 		return
 	default:

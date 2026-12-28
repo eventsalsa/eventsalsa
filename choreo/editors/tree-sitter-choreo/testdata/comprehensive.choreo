@@ -120,6 +120,7 @@ context ordering {
 
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    publishes "ordering.integration.legacy_order.v0" via "Legacy Order Outbound ACL" when "order is not a reversal"
   }
 
   on OrderCreated {
@@ -145,6 +146,7 @@ context ordering {
 scenario "comprehensive-happy-path" {
   step ordering.CreateOrder by Customer
   step ordering.PlaceOrder by SupportAgent -> OrderPlaced {
+    ordering.OrderPlaced when "order is not a reversal"
     ordering.Stripe -> rejected
   }
   step ordering.HandleStripeWebhook from Stripe
