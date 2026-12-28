@@ -9,10 +9,7 @@ description: "Validate running API and worker binaries black-box against real Po
 
 Architectural guardrails for full-stack E2E verification when `testing-e2e` is enabled.
 
-1. **Keep test tiers cleanly separated:**
-   - `spectest` — fast, pure domain invariant and state-transition tests (no I/O).
-   - `integration_test/` (`eventsalsa-choreo-trace`) — real PostgreSQL + `.choreo` trace verification against wired adapters.
-   - **E2E (`eventsalsa-testing-e2e`)** — black-box running API and worker binaries against real PostgreSQL and a real message broker.
+1. **Test tiers & naming (`eventsalsa-testing`):** Follow `eventsalsa-testing` for test-tier placement, business-purpose naming, and initiating-entrypoint prefixes (e.g., `http_rest_<flow>.yml`, `msg_<flow>.yml`, `cli_<flow>.yml`). This add-on covers **black-box E2E execution** of compiled API and worker binaries against real PostgreSQL and a real message broker.
 2. **Cold-start isolation & deterministic teardown:** Boot from clean ephemeral volumes and database state under an isolated Compose project name and non-conflicting host ports. Apply real migrations at startup, wait for explicit health/readiness probes before sending traffic, and always tear down containers, networks, and volumes on exit (including failures).
 3. **Recommended layout (guidance, not mandate):** Place E2E suites under `testing/e2e/` and Compose stacks under `infra/` across both single-service and monorepo repositories (matching `eventsalsa-monorepo`). Layer a thin `infra/e2e/compose.override.yaml` on top of `infra/local/compose.yaml` (ephemeral volumes, unique ports, production-like built binaries) to prevent environment drift, or use a standalone `infra/e2e/compose.yaml` when no local stack exists.
 4. **Behavioral & security coverage without bypasses:** Exercise only real external entrypoints with real authentication and RBAC—never add test bypass headers, flags, or backdoor endpoints. Assert that:

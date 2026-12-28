@@ -25,8 +25,9 @@ func TestCLI_InitSyncList(t *testing.T) {
 	}
 	if !strings.Contains(listOut.String(), "claude") ||
 		!strings.Contains(listOut.String(), "AGENTS.md") ||
-		!strings.Contains(listOut.String(), "Skills (14):") ||
+		!strings.Contains(listOut.String(), "Skills (15):") ||
 		!strings.Contains(listOut.String(), "eventsalsa-tactical") ||
+		!strings.Contains(listOut.String(), "eventsalsa-testing") ||
 		!strings.Contains(listOut.String(), "eventsalsa-cqrs") ||
 		!strings.Contains(listOut.String(), "eventsalsa-boundaries") ||
 		!strings.Contains(listOut.String(), "eventsalsa-configure") ||

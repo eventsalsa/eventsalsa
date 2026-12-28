@@ -218,6 +218,7 @@ func TestSkillsAndRulesLoaded(t *testing.T) {
 		"eventsalsa-sdd",
 		"eventsalsa-state-based",
 		"eventsalsa-tactical",
+		"eventsalsa-testing",
 	}
 	if len(skills) != len(wantSkills) {
 		t.Fatalf("expected %d baseline skills, got %d (%+v)", len(wantSkills), len(skills), skills)
@@ -280,6 +281,7 @@ func TestInstall_IdempotentAndPreservesUserSections(t *testing.T) {
 		filepath.Join(".agents", "skills", "eventsalsa-state-based", "references", "state-based.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-tactical", "SKILL.md"),
 		filepath.Join(".agents", "skills", "eventsalsa-tactical", "references", "choreo-grammar.md"),
+		filepath.Join(".agents", "skills", "eventsalsa-testing", "SKILL.md"),
 	}
 	for _, rel := range wantBaseline {
 		if _, statErr := os.Stat(filepath.Join(baseDir, rel)); statErr != nil {

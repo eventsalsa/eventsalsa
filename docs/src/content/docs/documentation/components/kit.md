@@ -18,7 +18,7 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 Running `eventsalsa init` adds a small, version-controlled baseline alongside two pure-Go CLI gates:
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation and universal architectural invariants (fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay untouched.
-- **14 core skills (`.agents/skills/`):** Architectural guardrails in `SKILL.md` paired with offline idiomatic examples in `references/*.md`, spanning Tactical Definition (`eventsalsa-tactical`), 9 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
+- **15 core skills (`.agents/skills/`):** Architectural guardrails in `SKILL.md` paired with offline idiomatic examples in `references/*.md`, spanning Tactical Definition (`eventsalsa-tactical`), 10 Implementation Interpretations (`eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-testing`, `eventsalsa-choreo-trace`), and 4 Delivery/Maintenance Lifecycle skills (`eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`).
 - **Optional packs and add-ons (`-packs`, `-addons`):** Enable integrations such as `dlq`, `storming`, `ux`, `pr-workflows`, `github-ci`, `proto-buf`, `fx`, `openapi-ogen`, `monorepo`, `schema-isolation`, or `testing-e2e` only when your repository needs them so context windows stay lean.
 - **Deterministic CLI gates:** Validate `specs/` bundles (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.
 
@@ -77,7 +77,7 @@ eventsalsa init -addons all -targets claude
 Leaner alternatives when you want a smaller context footprint:
 
 ```bash
-# 1. Universal baseline only: AGENTS.md + 14 core skills (+ references/) in .agents/skills/
+# 1. Universal baseline only: AGENTS.md + 15 core skills (+ references/) in .agents/skills/
 eventsalsa init
 
 # 2. Recommended production pack (dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e)
@@ -123,6 +123,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .agents/skills/eventsalsa-state-based/references/state-based.md
 [dry-run] created   .agents/skills/eventsalsa-tactical/SKILL.md
 [dry-run] created   .agents/skills/eventsalsa-tactical/references/choreo-grammar.md
+[dry-run] created   .agents/skills/eventsalsa-testing/SKILL.md
 [dry-run] created   AGENTS.md
 [dry-run] created   .claude/skills/eventsalsa-boundaries
 [dry-run] created   .claude/skills/eventsalsa-choreo-trace
@@ -138,6 +139,7 @@ Running `eventsalsa init -dry-run -targets claude` on a fresh repository creates
 [dry-run] created   .claude/skills/eventsalsa-sdd
 [dry-run] created   .claude/skills/eventsalsa-state-based
 [dry-run] created   .claude/skills/eventsalsa-tactical
+[dry-run] created   .claude/skills/eventsalsa-testing
 [dry-run] created   CLAUDE.md
 ```
 
@@ -216,7 +218,7 @@ go get eventsalsa.dev/kit
 
 Every table below matches `eventsalsa list` and the files embedded in `kit/assets/`.
 
-### Baseline rule and 14 core skills (always installed)
+### Baseline rule and 15 core skills (always installed)
 
 | Artifact | Plane | Focus |
 | :--- | :--- | :--- |
@@ -230,7 +232,8 @@ Every table below matches `eventsalsa list` and the files embedded in `kit/asset
 | `eventsalsa-query-builder` | Interpretation | Complex or dynamic SQL queries on both read-side `query.Bus` handlers and write-side State-Based repositories using parameterized SQL builders (Squirrel recommended), escaped `LIKE`/`ILIKE`, allowlisted identifiers, bounded deterministic pagination, blind-index filtering, and OCC `UPDATE`s (+ `references/squirrel.md`) |
 | `eventsalsa-messaging` | Interpretation | Publication & outbox atomicity, isolated fan-out, binary/replica-safe outboxes, `cqrs/messaging` envelopes & topic-independent AAD, causation, wire confidentiality, consumer pipeline order, forwarder isolation, durable non-dropping DLQs, fail-fast supervised `cmd/` workers (+ `references/watermill.md`) |
 | `eventsalsa-encryption` | Interpretation | `@encrypt(erasable\|rotatable [, by: <field>])` interpretation: DEK lifecycles (no key resurrection), batch session caching, decrypt-before-upcast, compress-before-encrypt snapshots, canonicalized nullable HMAC blind indexes, scoped-KEK transit sealing, runtime canary checks (+ `references/encryption.md`) |
-| `eventsalsa-choreo-trace` | Interpretation | Test-only `eventsalsa.dev/choreo/trace` wrapping real production adapters, 1:1 `WithFlowKey` tagging, `CHOREO_TRACE_OUT` export, and flat real-PostgreSQL `integration_test/` suites (+ `references/choreo-trace.md`) |
+| `eventsalsa-testing` | Interpretation | Test-tier placement (`spectest`, zero-infra adapter unit tests, flat `integration_test/`, E2E), shared `TestMain` PostgreSQL harness, business-purpose naming, and initiating-entrypoint prefixes (`cqrs_`, `http_rest_`/`http_`, `cli_`, `msg_`, `grpc_`, `mcp_`) |
+| `eventsalsa-choreo-trace` | Interpretation | Test-only `eventsalsa.dev/choreo/trace` wrapping real production adapters, 1:1 `WithFlowKey` tagging, and `CHOREO_TRACE_OUT` export from integration flows (+ `references/choreo-trace.md`) |
 | `eventsalsa-configure` | Lifecycle | Re-entrant Day-0 skeleton & Day-2 add-on delta bootstrap, stable `go.mod` `tool` pins, concise unmanaged `AGENTS.md` Project Profile, and skeleton verification before `eventsalsa-sdd` |
 | `eventsalsa-sdd` | Lifecycle | Thin orchestrator pipeline: Gate 1 spec freeze (zero open decisions), Gate 2 fresh delegated Builder (3 checkpoints), and mandatory Gate 3 clean-room Oracles with Completion Contract |
 | `eventsalsa-oracle` | Lifecycle | Independent two-session verification (Session A blind acceptance incl. failure/DLQ durability, opacity & canary checks; Session B symbolic gates, Spec Closure, semantic fidelity & whole-system `infra.md` audit) |

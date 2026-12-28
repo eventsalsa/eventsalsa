@@ -72,7 +72,7 @@ go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 ## Quick Start
 
 ```bash
-# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 14 baseline skills + references/)
+# Install the universal AGENTS.md + .agents/skills/ baseline (rules + 15 baseline skills + references/)
 eventsalsa init
 
 # Optionally add Claude Code compatibility symlinks (CLAUDE.md -> AGENTS.md, .claude/skills/* -> ../../.agents/skills/*)
@@ -105,10 +105,10 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Baseline & Recommended Pack (`-packs` / `-addons`)
 
-Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Implementation Interpretations** (Go boundaries, runtime config, CQRS, persistence, query building, messaging, encryption, test tracing, and opt-in add-ons), enforcing universal invariants including single-aggregate commands, explicit transactions, fail-loud strictness (no deceptive fallbacks), edge trust boundaries, and schema ownership in migrations. Always installed alongside `AGENTS.md`, **14 focused baseline skills** under `.agents/skills/` pair pure architectural guardrails in `SKILL.md` with optional offline idiomatic examples under `references/`:
+Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Implementation Interpretations** (Go boundaries, runtime config, CQRS, persistence, query building, messaging, encryption, testing, test tracing, and opt-in add-ons), enforcing universal invariants including single-aggregate commands, explicit transactions, fail-loud strictness (no deceptive fallbacks), edge trust boundaries, and schema ownership in migrations. Always installed alongside `AGENTS.md`, **15 focused baseline skills** under `.agents/skills/` pair pure architectural guardrails in `SKILL.md` with optional offline idiomatic examples under `references/`:
 
 - **Tactical Definition (1):** `eventsalsa-tactical` (+ `references/choreo-grammar.md`)
-- **Implementation Interpretations (9):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-runtime-config` (+ `references/env-config.md`, `references/caarlos0-env.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
+- **Implementation Interpretations (10):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-runtime-config` (+ `references/env-config.md`, `references/caarlos0-env.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-testing`, `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
 - **Delivery & Maintenance Lifecycle (4):** `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`
 
 Optional ecosystem integrations live in **11 opt-in add-ons** or **`-packs recommended` (7 add-ons)**:
@@ -123,9 +123,9 @@ $ eventsalsa list
 Baseline: AGENTS.md, .agents/skills/ (always installed)
 Targets:  claude (optional compatibility symlinks)
 Rules:   eventsalsa (Tactical definition, implementation interpretation & verification invariants)
-Skills (14):
+Skills (15):
   - eventsalsa-boundaries    Interpret bounded-context isolation into layout-neutral .go-arch-lint.yml rules, canonical <ctx>/infra subpackages, one-concept-per-file cohesion, and runnable cmd/ entrypoints.
-  - eventsalsa-choreo-trace  Instrument test-only eventsalsa.dev/choreo/trace decorators around real production adapters and run flat real-PostgreSQL integration suites exporting CHOREO_TRACE_OUT.
+  - eventsalsa-choreo-trace  Instrument test-only eventsalsa.dev/choreo/trace decorators around real production adapters and export CHOREO_TRACE_OUT from integration flows.
   - eventsalsa-configure     Configure and bootstrap repository structure, tooling, .go-arch-lint.yml, add-on wiring, and a concise AGENTS.md Project Profile on Day-0 greenfield setup or Day-2 add-on additions before eventsalsa-sdd.
   - eventsalsa-cqrs          Interpret commands, events, policies, queries, rejections, causation, ACLs, and versioned public contracts in Go using pure Decider models, spectest, command.Bus, and query.Bus.
   - eventsalsa-encryption    Interpret @encrypt(erasable|rotatable [, by: <field>]) annotations into subject-scoped crypto-shredding, rotatable DEKs, encrypted snapshots, HMAC blind indexes, and stateless transit sealing.
@@ -138,6 +138,7 @@ Skills (14):
   - eventsalsa-sdd           Run the thin architect-led spec-driven development pipeline (Gate 1 Spec Freeze, Gate 2 fresh delegated Builder, Gate 3 mandatory clean-room Oracles) for greenfield builds, spec changes, and retirements.
   - eventsalsa-state-based   Interpret aggregates as relational PostgreSQL state using eventsalsa.dev/cqrs/persistence, explicit pgx transactions, version-checked OCC, read-only queries, and transactional outboxes.
   - eventsalsa-tactical      Define bounded contexts, aggregates, commands, events, policies, projections, contracts, actors, external systems, scenarios, and living specs in .choreo and domain.md, and verify them with choreo and eventsalsa CLI gates.
+  - eventsalsa-testing       Structure test tiers, flat real-PostgreSQL integration suites, business-purpose naming, and entrypoint prefixes across unit, integration, and E2E tests.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows) [dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e]
 Add-ons (11, opt-in via -addons):
