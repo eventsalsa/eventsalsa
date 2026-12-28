@@ -18,6 +18,7 @@ Leave tiny cohesive files (`errors.go`, wiring-only `register.go`), generated fi
 
 - **Technical-taxonomy catch-alls:** `commands.go`, `queries.go`, `handlers.go`, `projections.go`, bloated `bootstrap/` wiring files, or omnibus `integration_test/` suites mixing unrelated capabilities.
 - **Misplaced `<ctx>/infra/` units:** Logic sitting inside `infra/persistence/` (breaking one-way hygiene), broker handlers inside `infra/reactors/` (instead of `subscribers/`), outbound clients outside `infra/gateways/`, or inbound webhooks inside `<ctx>/infra/` (instead of `delivery/`).
+- **Comment bloat on touched files:** Trim restated architectural doctrine, negative-space notes about unrelated omitted siblings, and review-history/tutorial prose alongside cohesion splits (preserving concise declaration docs, genuine local invariants, safety warnings, and line-scoped suppression rationales).
 
 ## 3. Behavior-Preserving Extraction Recipe
 

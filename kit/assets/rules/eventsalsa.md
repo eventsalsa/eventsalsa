@@ -16,6 +16,7 @@ Core architectural guardrails for `eventsalsa` Go services.
 - **Trust boundaries at external edges:** Authenticate and authorize callers (and verify external ingress credentials/signatures) before command dispatch. Keep internal errors explicit for domain logic and observability, map untrusted edge failures to uniform non-disclosing external responses, and decouple transport acknowledgements from domain outcomes.
 - **Immutable versioned schemas & contracts:** Version public contracts and persisted domain events side-by-side (`v1`, `v2`, ...) rather than mutating released schemas in place. Own database schemas in versioned SQL migrations rather than runtime auto-DDL.
 - **Test-only behavioral tracing:** Keep choreography tracing (`eventsalsa.dev/choreo`) strictly in test packages (`*_test.go`), wrapping real production adapters.
+- **Concise, signal-only comments:** Keep doc and inline comments across code, contracts, migrations, and tests focused on what a declaration is plus non-obvious *local* invariants, caller obligations, safety traps, or line-scoped suppression rationales. Do not restate kit-wide architectural rules, document unrelated omitted sibling symbols (put structural omissions and rationale in `specs/`), or write review-history/tutorial prose (put change narratives in commits/PRs).
 
 ## 3. Baseline Verification Gates
 
