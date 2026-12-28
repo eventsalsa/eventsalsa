@@ -29,6 +29,7 @@ Interprets cross-context `contract` delivery, transactional outboxes, and broker
 - **Isolate outbox forwarders from consumer middleware:** Outbox forwarders relay opaque envelopes; never wrap them in consumer retry, decryption, or poison middleware that could strip envelopes or acknowledge and silently drop committed rows.
 - **Bounded retries & complete, durable dead-lettering:** Retry transient infrastructure errors with bounded backoff; never retry cancellations, timeouts, permanent decode/contract/crypto errors, or classified business refusals. Exempt only cancellation, shutdown, and timeout from dead-lettering (so the broker redelivers after restart); route every other unrecoverable failure—including malformed or headerless messages—as raw bytes into a durable, replayable poison sink where messages reliably persist rather than being silently discarded or deduplicated away.
 - **Decorator & context-lifetime hygiene:** Preserve acknowledgement semantics (`Ack`/`Nack`) across any wrapper or middleware, and decouple async publications from short-lived transaction or batch handler contexts so return-time cancellation cannot abort downstream delivery.
+- At-least-once broker delivery can arrive duplicated or out of order; keep consumers idempotent and order replicated cross-context state monotonically (for example, by per-aggregate version or sequence).
 
 ## 4. Supervised Worker Entrypoints
 
