@@ -68,8 +68,11 @@ Download prebuilt static binaries and Debian packages from [GitHub Releases](htt
 Verify the archive against the release `checksums.txt`, extract the binary (`choreo` or `choreo.exe`), ensure it is executable on Linux/macOS, and move it onto your `PATH`:
 
 ```bash
-# Example (Linux amd64 — replace tag/version and OS/arch as needed; use `shasum -a 256 -c -` on macOS)
-VERSION="0.0.7"
+# Example for Linux amd64 (replace OS/arch as needed; use `shasum -a 256 -c -` on macOS).
+# Resolves the latest choreo/v* release automatically; or set VERSION explicitly to pin one.
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"choreo/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"choreo\/v([^"]+)".*/\1/')"
 ARCHIVE="choreo_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
@@ -83,7 +86,9 @@ choreo --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/choreo`):
 
 ```bash
-VERSION="0.0.7"
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"choreo/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"choreo\/v([^"]+)".*/\1/')"
 DEB="choreo_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${VERSION}/checksums.txt"
@@ -95,7 +100,9 @@ choreo --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.7"
+$Version = (Invoke-RestMethod "https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100" |
+  Where-Object { $_.tag_name -match '^choreo/v\d+\.\d+\.\d+$' } |
+  Select-Object -First 1 -ExpandProperty tag_name) -replace '^choreo/v', ''
 $Archive = "choreo_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/choreo/v${Version}/checksums.txt" -OutFile checksums.txt
