@@ -1324,7 +1324,7 @@ Note that asymmetric public-key encryption alone does not authenticate who sent 
 ### Two wire patterns
 
 - **Intra-BC queued messages (`outbox_messages`, internal topics):** Use whole-payload stateful encryption (`entity` or `bucket` scope) with `eventsalsa.dev/cqrs/messaging` headers and `messaging.BuildAAD`. Internal messages are often JSON or Go structs inside one trust boundary.
-- **Cross-BC Proto integration contracts:** Embed a stateless `SealedPayload` sub-message inside the Proto contract (terminated at Producer and Inbound ACLs) so routing IDs, event IDs, and non-PII fields remain readable without calling KMS. Grouping sensitive fields into one `SealedPayload` pays a single KMS wrap/unwrap per message instead of one per field. Keep the outer Watermill message at `MetaEncryption: none`; reserve `MetaEncryption: transit` for whole-payload stateless relays.
+- **Cross-BC Proto integration contracts:** Embed a stateless `SealedPayload` sub-message inside the Proto contract (terminated at Producer and Inbound ACLs) so routing IDs, event IDs, and non-PII fields remain readable without calling KMS. Grouping cohesive sensitive fields (same lifecycle, subject scope, consumer access boundary, and optionality) as a named inner Proto message inside one `SealedPayload` pays a single KMS wrap/unwrap per group instead of one per field; split into separate `SealedPayload` fields whenever lifecycles (`erasable` vs `rotatable`), subject scopes, consumer least-privilege needs, or independent optionality differ. Keep the outer Watermill message at `MetaEncryption: none`; reserve `MetaEncryption: transit` for whole-payload stateless relays.
 
 ```protobuf
 message SealedPayload {
