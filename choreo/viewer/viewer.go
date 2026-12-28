@@ -1,5 +1,5 @@
 // Package viewer renders deterministic Choreography snapshots and semantic diffs into standalone
-// interactive Cytoscape + Dagre Event Storming HTML artifacts.
+// interactive Cytoscape + ELK Event Storming HTML artifacts.
 package viewer
 
 import (
@@ -23,11 +23,8 @@ var viewerHTML string
 //go:embed assets/cytoscape.min.js
 var cytoscapeJS string
 
-//go:embed assets/dagre.min.js
-var dagreJS string
-
-//go:embed assets/cytoscape-dagre.js
-var cytoscapeDagreJS string
+//go:embed assets/elk.bundled.js
+var elkJS string
 
 const (
 	// ThemeSystem follows the OS prefers-color-scheme setting (default).
@@ -39,9 +36,8 @@ const (
 )
 
 const (
-	cdnCytoscape      = "https://cdn.jsdelivr.net/npm/cytoscape@3.30.4/dist/cytoscape.min.js"
-	cdnDagre          = "https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"
-	cdnCytoscapeDagre = "https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.js"
+	cdnCytoscape = "https://cdn.jsdelivr.net/npm/cytoscape@3.30.4/dist/cytoscape.min.js"
+	cdnELK       = "https://cdn.jsdelivr.net/npm/elkjs@0.12.2/lib/elk.bundled.js"
 )
 
 var pageTmpl = template.Must(template.New("choreo-viewer").Parse(viewerHTML))
@@ -184,15 +180,12 @@ func buildVendorScripts(bundle bool) string {
 		scripts.WriteString("<script>\n")
 		scripts.WriteString(cytoscapeJS)
 		scripts.WriteString("\n</script>\n<script>\n")
-		scripts.WriteString(dagreJS)
-		scripts.WriteString("\n</script>\n<script>\n")
-		scripts.WriteString(cytoscapeDagreJS)
+		scripts.WriteString(elkJS)
 		scripts.WriteString("\n</script>")
 		return scripts.String()
 	}
 	fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnCytoscape)
-	fmt.Fprintf(&scripts, "<script src=%q></script>\n", cdnDagre)
-	fmt.Fprintf(&scripts, "<script src=%q></script>", cdnCytoscapeDagre)
+	fmt.Fprintf(&scripts, "<script src=%q></script>", cdnELK)
 	return scripts.String()
 }
 
@@ -232,8 +225,8 @@ func executeTemplate(title, modeLabel, subtitle string, payload Payload, bundle 
 		// #nosec G203 -- encoding/json escapes HTML metacharacters safely for JSON script blocks
 		//nolint:gosec // G203: encoding/json escapes <, >, & safely for JSON script blocks
 		PayloadJSON: template.JS(rawJSON),
-		// #nosec G203 -- embedded MIT library JS or static pinned CDN script tags
-		//nolint:gosec // G203: embedded MIT library JS or static pinned CDN script tags
+		// #nosec G203 -- embedded MIT/EPL-2.0 library JS or static pinned CDN script tags
+		//nolint:gosec // G203: embedded MIT/EPL-2.0 library JS or static pinned CDN script tags
 		VendorScripts: template.HTML(buildVendorScripts(bundle)),
 	})
 	if err != nil {

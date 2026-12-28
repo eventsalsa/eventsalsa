@@ -43,8 +43,8 @@ func RenderAppShell(opts Options) ([]byte, error) {
 		// #nosec G203 -- static JSON null literal for deferred postMessage hydration
 		//nolint:gosec // G203: static JSON null literal for deferred postMessage hydration
 		PayloadJSON: template.JS("null"),
-		// #nosec G203 -- embedded MIT library JS or static pinned CDN script tags
-		//nolint:gosec // G203: embedded MIT library JS or static pinned CDN script tags
+		// #nosec G203 -- embedded MIT/EPL-2.0 library JS or static pinned CDN script tags
+		//nolint:gosec // G203: embedded MIT/EPL-2.0 library JS or static pinned CDN script tags
 		VendorScripts: template.HTML(buildVendorScripts(opts.BundleAssets)),
 		// #nosec G203 -- embedded first-party MCP Apps postMessage bridge script
 		//nolint:gosec // G203: embedded first-party MCP Apps postMessage bridge script

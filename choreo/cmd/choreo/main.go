@@ -213,7 +213,7 @@ func runRender(args []string, stdout io.Writer) error {
 	output := fs.String("output", "choreography-map.html", "Output HTML viewer path")
 	title := fs.String("title", "", "Custom HTML page title")
 	theme := fs.String("theme", "", "Initial viewer theme (system, stickies-dark, stickies-light)")
-	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets for offline use")
+	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + ELK JS assets for offline use")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo render [flags]", stdout); err != nil {
 		return err
 	} else if help {
@@ -249,7 +249,7 @@ func runDiff(args []string, stdout io.Writer) error {
 	htmlOut := fs.String("html-out", "", "Interactive diff HTML output path")
 	mdOut := fs.String("md-out", "", "GitHub PR Markdown summary output path")
 	theme := fs.String("theme", "", "Initial HTML viewer theme (system, stickies-dark, stickies-light)")
-	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + Dagre JS assets into HTML output")
+	bundle := fs.Bool("bundle-assets", true, "Inline Cytoscape + ELK JS assets into HTML output")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo diff -head <path> [flags]", stdout); err != nil {
 		return err
 	} else if help {

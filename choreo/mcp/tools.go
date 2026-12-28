@@ -157,7 +157,7 @@ func (s *Server) toolDefinitions() []Tool {
 	}
 	renderProps["bundle_assets"] = map[string]any{
 		"type":        "boolean",
-		"description": "Inline Cytoscape and Dagre JS for self-contained offline HTML; false uses pinned jsDelivr URLs.",
+		"description": "Inline Cytoscape and ELK JS for self-contained offline HTML; false uses pinned jsDelivr URLs.",
 	}
 	renderProps["output_path"] = map[string]any{
 		"type":        "string",

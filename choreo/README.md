@@ -5,7 +5,7 @@
 
 `eventsalsa.dev/choreo` records test-time causal execution spans across bounded contexts, canonicalizes them into deterministic Event Storming graphs (`choreography-trace.json`), computes semantic diffs (`choreo/diff`) for pull requests, and renders self-contained interactive HTML maps (`choreo/viewer`).
 
-The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus embedded MIT-licensed Cytoscape/dagre viewer assets in `choreo/viewer`) and never writes choreography metadata into production domain events or database tables.
+The core `eventsalsa.dev/choreo` module uses only the Go standard library (plus embedded MIT-licensed Cytoscape and EPL-2.0-licensed ELK viewer assets in `choreo/viewer`) and never writes choreography metadata into production domain events or database tables.
 
 ## Packages
 
@@ -140,7 +140,7 @@ Event and contract `fields {}` declarations support `@encrypt(erasable)` (GDPR c
 - **Resources:** `choreo://grammar` (`text/markdown`), `ui://choreo/viewer` (`text/html;profile=mcp-app`, bundled offline by default or `ui://choreo/viewer?cdn=1` with `-cdn-assets`), and retained `choreo://renders/<id>.html` artifacts (`text/html`).
 - **Flags:**
   - `-root <dir>` *(repeatable)*: workspace root confined via `os.Root` for `path`, `base_path`, and `output_path`. **Recommended** for local stdio setups so agents can pass workspace paths directly instead of copying large `.choreo` files into inline `files` arguments. Omit for inline-only mode.
-  - `-cdn-assets`: load Cytoscape and Dagre from pinned jsDelivr URLs in `ui://choreo/viewer` (declared via `_meta.ui.csp.resourceDomains`) instead of bundling inline.
+  - `-cdn-assets`: load Cytoscape and ELK from pinned jsDelivr URLs in `ui://choreo/viewer` (declared via `_meta.ui.csp.resourceDomains`) instead of bundling inline.
 
 Example stdio MCP client configuration:
 

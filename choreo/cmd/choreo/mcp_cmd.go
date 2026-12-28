@@ -29,7 +29,7 @@ func runMCP(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	var roots stringSliceFlag
 	fs.Var(&roots, "root", "Allowed workspace directory for file reads and HTML output writes (repeatable)")
-	cdnAssets := fs.Bool("cdn-assets", false, "Load Cytoscape/Dagre from pinned jsDelivr URLs in ui://choreo/viewer")
+	cdnAssets := fs.Bool("cdn-assets", false, "Load Cytoscape/ELK from pinned jsDelivr URLs in ui://choreo/viewer")
 	if help, err := parseSubcommandFlags(fs, args, "Usage: choreo mcp [flags]", stdout); err != nil {
 		return err
 	} else if help {
