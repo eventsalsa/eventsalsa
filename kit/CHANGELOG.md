@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.34](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.33...kit/v0.0.34) (2026-12-28)
+
+
+### Bug Fixes
+
+* **kit:** tighten SealedPayload grouping boundaries in encryption guidance ([#803](https://github.com/eventsalsa/eventsalsa/issues/803)) ([bcf96f3](https://github.com/eventsalsa/eventsalsa/commit/bcf96f31f2dd375910b3cf2131a4cb77533a1ce5))
+
 ## [0.0.33](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.32...kit/v0.0.33) (2026-12-28)
 
 
