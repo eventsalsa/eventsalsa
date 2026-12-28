@@ -18,8 +18,11 @@ Download prebuilt static binaries and Debian packages from [GitHub Releases](htt
 Verify the archive against the release `checksums.txt`, extract the binary (`eventsalsa` or `eventsalsa.exe`), ensure it is executable on Linux/macOS, and move it onto your `PATH`:
 
 ```bash
-# Example (Linux amd64 — replace version and OS/arch as needed; use `shasum -a 256 -c -` on macOS)
-VERSION="0.0.33"
+# Example for Linux amd64 (replace OS/arch as needed; use `shasum -a 256 -c -` on macOS).
+# Resolves the latest kit/v* release automatically; or set VERSION explicitly to pin one.
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"kit/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"kit\/v([^"]+)".*/\1/')"
 ARCHIVE="eventsalsa_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -33,7 +36,9 @@ eventsalsa --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/eventsalsa`):
 
 ```bash
-VERSION="0.0.33"
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"kit/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"kit\/v([^"]+)".*/\1/')"
 DEB="eventsalsa_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -45,7 +50,9 @@ eventsalsa --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.33"
+$Version = (Invoke-RestMethod "https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100" |
+  Where-Object { $_.tag_name -match '^kit/v\d+\.\d+\.\d+$' } |
+  Select-Object -First 1 -ExpandProperty tag_name) -replace '^kit/v', ''
 $Archive = "eventsalsa_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/checksums.txt" -OutFile checksums.txt
