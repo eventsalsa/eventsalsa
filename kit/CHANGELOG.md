@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.35](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.34...kit/v0.0.35) (2026-12-28)
+
+
+### Features
+
+* **kit:** add comment-hygiene guardrails to rules and skills ([#806](https://github.com/eventsalsa/eventsalsa/issues/806)) ([ac6ef79](https://github.com/eventsalsa/eventsalsa/commit/ac6ef79b5a2514ebf820a63b2e71809258866e6e))
+
 ## [0.0.34](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.33...kit/v0.0.34) (2026-12-28)
 
 
