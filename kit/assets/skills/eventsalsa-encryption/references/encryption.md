@@ -168,7 +168,9 @@ func hashEmail(hasher *hash.HMACHasher, email string) *string {
 
 Pair with a nullable partial unique index: `CREATE UNIQUE INDEX ... ON ... (email_bidx) WHERE email_bidx IS NOT NULL;`.
 
-## 5. Stateless Cross-BC `SealedPayload` (`envelope.Seal` / `Open`)
+## 5. Stateless `SealedPayload` for `public/` `.proto` Contracts (`envelope.Seal` / `Open`)
+
+Apply this pattern to any `public/` `.proto` contract (`commands`, `queries`, and `events`) that must carry `@encrypt(...)` fields—regardless of sync vs. broker transport (prefer omitting PII or claim-check opaque IDs on cross-BC `public/events`). Seal and open strictly at trusted boundary adapters (`delivery/` ↔ `command.Bus` / `query.Bus`, inbound/outbound ACLs).
 
 ```protobuf
 message SealedPayload {
@@ -179,4 +181,4 @@ message SealedPayload {
 }
 ```
 
-Omit `nonce` and `aad`: recompute `aad` independently from logical identity (`messaging.BuildAAD(eventID, contractType, producerBC)`) on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`. Cross-check canonical routing metadata (`eventsalsa_type`, `eventsalsa_bc`, `eventsalsa_event_id`) against the decoded contract before trusting it for AAD or dispatch, and reject missing/invalid `eventsalsa_encryption` headers or mismatches fail-closed.
+Omit `nonce` and `aad`: recompute `aad` independently from stable logical identity—command/query/event ID, contract type, and bounded context (e.g., `messaging.BuildAAD(eventID, contractType, producerBC)` for events, or command/query ID + contract type + owning BC for synchronous calls)—on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`. Over brokers, cross-check canonical routing metadata (`eventsalsa_type`, `eventsalsa_bc`, `eventsalsa_event_id`) against the decoded contract before trusting it for AAD or dispatch, and reject missing/invalid `eventsalsa_encryption` headers or mismatches fail-closed. Because stateless transit DEKs cannot be crypto-shredded via `DestroyKeys`, record scrubbing/purge/retention limits or explicit cross-BC erasure fan-out in `specs/**/infra.md` whenever sealed `@encrypt(erasable)` payloads can be retained on brokers, outboxes, or DLQs.
