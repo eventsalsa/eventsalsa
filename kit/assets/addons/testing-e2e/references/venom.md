@@ -123,9 +123,9 @@ test-e2e:
 	./testing/e2e/run.sh
 ```
 
-## 3. Declarative Venom Suite (`testing/e2e/venom/http_rest_orders.yml`)
+## 3. Declarative Venom Suite (`testing/e2e/venom/orders.yml`)
 
-Keep every assertion strictly black-box against external entrypoints, database persistence, logs, and the DLQ sink. Note that Venom `sql` returns `result.queries.queries<N>.rows` (with rows indexed as `rows0`, `rows1`, ...), `http` exposes `result.statuscode`, `result.body`, and `result.bodyjson`, and `exec` exposes `result.code`, `result.systemout`, and `result.systemerr`.
+As suites grow, group files under feature subdirectories (e.g., `testing/e2e/venom/orders/*.test.yml`), place reusable user-defined executors under `lib/`, and pass environment overrides via `--var-from-file` / `vars/`. Keep every assertion strictly black-box against external entrypoints, database persistence, logs, and the DLQ sink. Note that Venom `sql` returns `result.queries.queries<N>.rows` (with rows indexed as `rows0`, `rows1`, ...), `http` exposes `result.statuscode`, `result.body`, and `result.bodyjson`, and `exec` exposes `result.code`, `result.systemout`, and `result.systemerr`.
 
 ```yaml
 name: "Orders E2E suite"

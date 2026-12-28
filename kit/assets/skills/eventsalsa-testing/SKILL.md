@@ -20,12 +20,13 @@ Single owner of the test-tier model, flat integration-test harness, and flow-tes
 
 ## 2. Business-Purpose Naming & Entrypoint Prefixes
 
-Apply to **all** flow-level integration (`integration_test/*.go`) and E2E (`testing/e2e/**`) test files and test names (`Test*`, subtests, suite cases):
+Apply **business-purpose naming** to **all** flow-level integration (`integration_test/*.go`) and E2E (`testing/e2e/**`) suites, test names (`Test*`, subtests, suite cases):
 
 - **Business purpose only:** Name files and tests after the capability, scenario, or behavioral contract from `specs/`—never after verification tooling (`choreo`, `venom`), audit/round labels (`audit`, `round2`), redundant tier words (`_integration_test`, `_e2e`), or storage/plumbing mechanics (`snapshot`, `roundtrip`, `outbox`).
-- **Prefix by initiating entrypoint:** Keep multi-entrypoint flow suites in one flat directory and prefix each behavioral file by the boundary that kick-starts the flow (cross-entrypoint flows take their starting boundary). Recommended examples include `cqrs_`, `http_rest_` (or `http_` covering REST and webhooks under HTTP), `cli_`, `msg_`, `grpc_`, and `mcp_`; additional real entrypoint prefixes are acceptable when consistently categorized. For E2E suites, use the same prefixes without `_test.go` (e.g., `http_rest_orders.yml`, `msg_poison_quarantine.yml`).
-- **Security & operational probes:** Apply the same rule rather than generic labels—e.g., `http_rest_auth_access_test.go`, `msg_poison_quarantine_test.go` (never `canary_test.go` or `dlq_audit_test.go`).
-- **Shared scaffolding exception:** Reserve unprefixed files strictly for shared test infrastructure and fixtures (e.g., `main_test.go`, `harness_test.go`, `fixtures_test.go`).
+- **Entrypoint prefixes in flat Go `integration_test/` only:** Keep multi-entrypoint Go integration suites in one flat package to avoid extra compile and container-boot overhead, and prefix each behavioral file by the boundary that kick-starts the flow (cross-entrypoint flows take their starting boundary). Recommended examples include `cqrs_`, `http_rest_` (or `http_` covering REST and webhooks under HTTP), `cli_`, `msg_`, `grpc_`, and `mcp_`; additional real entrypoint prefixes are acceptable when consistently categorized.
+- **Native runner layout for black-box E2E:** E2E suites incur no Go compile-time penalty for subdirectories and often span multiple external boundaries per user journey; organize them using the runner's recommended layout (e.g., Venom feature/domain subdirectories with `lib/` for shared custom executors and descriptive `*.yml` / `*.test.yml` filenames) rather than Go-style entrypoint prefixes.
+- **Security & operational probes:** Apply business-purpose names rather than generic labels—e.g., `http_rest_auth_access_test.go`, `msg_poison_quarantine_test.go` in `integration_test/` (never `canary_test.go` or `dlq_audit_test.go`).
+- **Shared scaffolding exception:** Reserve unprefixed files in `integration_test/` strictly for shared test infrastructure and fixtures (e.g., `main_test.go`, `harness_test.go`, `fixtures_test.go`).
 
 ## 3. Flat Real-PostgreSQL Integration Harness
 
