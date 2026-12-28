@@ -23,34 +23,30 @@ After a few iterations of vibe coding, small shortcuts compound: invariants drif
 
 ## 1. Install the CLIs and bootstrap a repository
 
-Install **AI Kit** (`eventsalsa`) and **Choreography** (`choreo`). Both CLIs compile from pure Go standard library (Go `1.27.4+`) or install from prebuilt releases under `kit/v*` and `choreo/v*`:
+Install **AI Kit** (`eventsalsa`) and **Choreography** (`choreo`). Both CLIs compile from pure Go standard library (Go `1.27.4+`):
 
 ```bash
 go install eventsalsa.dev/kit/cmd/eventsalsa@latest
 go install eventsalsa.dev/choreo/cmd/choreo@latest
 ```
 
-Inside your Go repository, run `eventsalsa init`:
+Prefer prebuilt binaries? Both `eventsalsa` (`kit/v*`) and `choreo` (`choreo/v*`) publish Linux `.deb` (`amd64`, `arm64`), Linux `.tar.gz` (`amd64`, `arm64`), macOS `.tar.gz` (`arm64`, `amd64`), and Windows `.zip` (`amd64`, `arm64`) assets alongside `checksums.txt` on [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases). See [AI Kit → Prebuilt release binaries](../components/kit/#prebuilt-release-binaries) for download and checksum verification snippets.
+
+Inside your Go repository, install the full skill stack along with Claude Code compatibility symlinks:
 
 ```bash
+eventsalsa init -addons all -targets claude
+```
+
+This writes `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact), `.agents/skills/` (**14 core skills** with offline `references/*.md` examples plus all 11 opt-in add-ons), and Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
+
+If you want a leaner context window, install only what the repository needs:
+
+```bash
+# Baseline only: AGENTS.md + 14 core skills
 eventsalsa init
-```
 
-That writes a layout-neutral baseline your coding agent reads natively:
-
-- `AGENTS.md` — tactical-to-interpretation rules and universal architectural invariants (between managed `<!-- eventsalsa-kit:begin -->` / `<!-- eventsalsa-kit:end -->` markers so team notes below stay intact).
-- `.agents/skills/` — **14 baseline skills** (plus offline idiomatic `references/*.md` examples), including `eventsalsa-tactical`, `eventsalsa-boundaries`, `eventsalsa-runtime-config`, `eventsalsa-cqrs`, `eventsalsa-event-sourcing`, `eventsalsa-state-based`, `eventsalsa-query-builder`, `eventsalsa-messaging`, `eventsalsa-encryption`, `eventsalsa-choreo-trace`, `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, and `eventsalsa-refactoring`.
-
-If you use Claude Code, add compatibility symlinks (`CLAUDE.md` and `.claude/skills/`):
-
-```bash
-eventsalsa init -targets claude
-```
-
-Add optional integrations only when your service needs them:
-
-```bash
-# Recommended bundle: dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e
+# Recommended production pack: dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e
 eventsalsa init -packs recommended
 
 # Pick individual add-ons (for example Event Storming + OpenAPI)
@@ -59,7 +55,25 @@ eventsalsa init -addons storming,openapi-ogen
 
 Run `eventsalsa list` at any time to inspect the skills, packs, and add-ons compiled into your CLI.
 
-## 2. Discover and specify your domain
+## 2. Configure your repository (`eventsalsa-configure`)
+
+Before Event Storming or writing specs, run Day-0 repository configuration so layout, tooling, and verification gates are settled once:
+
+```text
+/eventsalsa-configure — prepare this repository for a new Go service.
+Pause and ask me about any unresolved choices before scaffolding files.
+```
+
+Day-0 configuration handles:
+
+- **Repository layout and Go module path** (single-service or monorepo).
+- **Local infrastructure and migrations** (PostgreSQL, broker, Compose, port constraints, migration location, and bounded-context schema isolation).
+- **Tool pins and automation** (stable `go.mod` `tool` directives, task runner, CI workflows, and project-specific E2E or integration verification gates).
+- **Minimal skeleton** (`.go-arch-lint.yml`, minimal `cmd/` stubs, and an unmanaged **Project Profile** in `AGENTS.md` outside the managed markers).
+
+`specs/` stays empty or omitted until specification work begins (do not add placeholder files such as `specs/README.md`, which fail `eventsalsa check-specs`). `eventsalsa-configure` is re-entrant: rerun it on Day-2 whenever you enable a new add-on or update local tooling.
+
+## 3. Discover and specify your domain
 
 With the `storming` add-on installed, start from the events your team discovered in a workshop before touching Go code:
 
@@ -74,10 +88,16 @@ Your agent asks clarifying questions about actors, invariants, policies, read mo
 Looks right — create the spec and render the choreography.
 ```
 
-This writes two companion files inside `event_storming/`:
+Draft workshop outputs live inside a date-scoped folder, `event_storming/YYYY-MM-DD-<topic-slug>/`, never directly inside canonical `specs/`. Each workshop produces two files per context:
 
-- `ordering.choreo` — the visualizable structural contract (actors, bounded context, commands, events, policies, read models, contracts, and scenarios).
-- `domain.md` — concise, present-tense numbered rules mapped to domain invariants and rejection reasons.
+- `ordering.choreo`: the visualizable structural contract (actors, bounded context, commands, events, policies, read models, contracts, and scenarios).
+- `domain.md`: concise, present-tense numbered rules mapped to domain invariants and rejection reasons.
+
+When a slice is ready to build, promote it from `event_storming/<session>/` into canonical `specs/<context>/`:
+
+1. Copy the agreed `<context>.choreo`, `scenarios/*.choreo`, any cross-context `journeys/*.choreo`, and `<context>/domain.md` into `specs/`.
+2. Resolve every open decision in `domain.md` so no `Open Decisions` heading remains.
+3. Add optional `specs/infra.md` or `specs/<context>/infra.md` overrides only where you deviate from defaults or need to pin runtime parameters (persistence style, broker routing, pools, partitioning, DLQ, or KMS profiles).
 
 Here is a trimmed example of current context-scoped `.choreo` syntax (actors and external systems are declared **inside** the context with `dispatches`):
 
@@ -129,7 +149,13 @@ context ordering {
 }
 ```
 
-Format and validate specs before moving into implementation:
+Ask your agent to format, lint, and verify the promoted specs before moving into implementation:
+
+```text
+Promote the agreed ordering slice from event_storming/ into specs/ordering/, finalize domain.md with zero open decisions, then format, lint, and verify the specs.
+```
+
+You can also run the same deterministic checks directly or in CI:
 
 ```bash
 choreo fmt -w ./specs
@@ -151,24 +177,28 @@ eventsalsa check-specs -dir .
 
 </div>
 
-## 3. Build and verify with `eventsalsa-sdd`
+## 4. Build and verify with `eventsalsa-sdd`
 
-Once the spec looks right, explicitly invoke the multi-stage workflow in the same conversation:
+Once the promoted spec looks right, explicitly invoke the spec-driven pipeline in the same conversation:
 
 ```text
 /eventsalsa-sdd — looks great, start building according to the ordering spec slice.
 ```
 
-Instead of collapsing design, coding, and self-review into one un-gated pass, the workflow advances through **isolated roles**:
+Instead of collapsing design, coding, and self-review into one un-gated pass, `eventsalsa-sdd` runs **three sequential gates** across isolated roles:
 
-1. **Spec Architect (Gate 1: spec freeze):** Locks `specs/ordering/` (`.choreo`, `domain.md`, and optional `infra.md`) with zero open decisions and passing `choreo lint -strict` and `eventsalsa check-specs -dir .`.
-2. **Builder subagent (Gate 2: build & static integrity):** Implements the slice (pure `domain/` with `Decider`, sentinels, and `spectest` unit tests; CQRS handlers; `public/` contracts; migrations; infra adapters; API with OpenAPI contracts; and integration tests), passing `go test -race`, `eventsalsa check-events`, and `go-arch-lint check`.
-3. **Trace verification (`choreo verify`):** Runs the real integration tests against PostgreSQL and verifies the captured runtime trace directly against `specs/ordering/`.
-4. **Oracle subagent (`eventsalsa-oracle`):** Runs independently from the Builder, probing public endpoints without reading implementation internals, then checking the code and diff to verify `specs/ordering/` is genuinely enforced (emitting a strict `PASS` or `FAIL` verdict).
+1. **Gate 1 — Spec Freeze (Spec Architect):** A thin orchestrator owns `specs/` only. It validates `choreo fmt -w ./specs`, `choreo lint -strict ./specs`, and `eventsalsa check-specs -dir .` (plus spec-level `choreo diff` on changes or retirements), resolves every open decision, and pauses for confirmation before dispatching build work.
+2. **Gate 2 — Implementation & Static/Live Integrity (Fresh Builder):** A fresh delegated Builder subagent runs per specification transition across three checkpoints:
+   - **Checkpoint 1:** `public/` contracts, versioned events, sentinel errors, pure `Decider`s and policies, and 1:1 `spectest` coverage.
+   - **Checkpoint 2:** Persistence adapters, SQL migrations, committed `//go:generate` directives (`go generate ./...` clean), and `eventsalsa check-events`.
+   - **Checkpoint 3:** Buses, policies, projections, messaging, delivery edges, `bootstrap/`, runnable `cmd/` entrypoints, test-only `choreo/trace` live integration tests (`CHOREO_TRACE_OUT`, `choreo verify`, and `choreo diff`), Project Profile verification gates, and static/security checks (`gofmt`, `go vet`, `go test -race`, `go-arch-lint`, and configured lint/security checks).
+3. **Gate 3 — Mandatory Clean-Room Oracles (`eventsalsa-oracle`):** Two fresh, isolated read-only subagent sessions run every round (Gate 3 is mandatory and never reuses prior Oracle contexts):
+   - **Session A:** Blind Acceptance Probes executed against public and broker entrypoints without reading `<ctx>/domain` or `<ctx>/infra`.
+   - **Session B:** Symbolic Gates, Spec Closure traceability, and Clean-Room Semantic Fidelity, including a whole-system `infra.md` coherence audit.
 
-Any `FAIL` cycles back to the Builder rather than waiving rules during verification.
+Both Session A and Session B must return `PASS`. Any `FAIL` cycles verbatim findings back to the Builder, followed by fresh Oracle sessions, ending with a concise Gate 3 Verification Summary.
 
-## 4. One spec, two jobs
+## 5. One spec, two jobs
 
 What makes this workflow dependable is that the **exact same `.choreo` spec** sits at both ends of the loop:
 
@@ -177,7 +207,7 @@ What makes this workflow dependable is that the **exact same `.choreo` spec** si
 | **1. Input** | Drives code, contracts, migrations, and test scaffolding inside `eventsalsa-sdd`. | Agents build against explicit boundaries and named domain rules instead of guessing from chat history. |
 | **2. Verification** | Checks the live runtime trace emitted by your integration tests (`choreo verify`). | Integration tests emit proof of what actually executed so regressions fail deterministically. |
 
-## 5. Review PRs at a glance
+## 6. Review PRs at a glance
 
 When AI ships hundreds of lines per pull request (domain files, migrations, consumers, subscribers, OpenAPI specs, wiring, and tests), spotting what actually shifted in domain behavior gets buried fast.
 
