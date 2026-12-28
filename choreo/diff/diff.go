@@ -364,10 +364,11 @@ func matchStructuralBoundaryNames(
 }
 
 func structuralBoundaryNameKey(id string, nodes map[string]choreo.Node) (string, bool) {
-	segments := strings.Split(id, "/")
+	origSegments := strings.Split(id, "/")
+	segments := slices.Clone(origSegments)
 	changed := false
-	for i, seg := range segments {
-		segPath := strings.Join(segments[:i+1], "/")
+	for i, seg := range origSegments {
+		segPath := strings.Join(origSegments[:i+1], "/")
 		if norm, ok := normalizeStructuralBoundarySegment(seg, segPath, nodes); ok {
 			segments[i] = norm
 			changed = true
