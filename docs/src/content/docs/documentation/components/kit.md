@@ -145,7 +145,7 @@ Run `eventsalsa list` at any time to inspect the baseline, pack, and add-ons com
 
 ### Prebuilt release binaries
 
-Download static binaries and Debian `.deb` packages for Linux (`amd64`, `arm64`), macOS (`darwin` Apple Silicon `arm64` and Intel `amd64`), and Windows (`amd64`, `arm64`) from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `kit/v*` tags alongside `checksums.txt`. Substitute the latest `kit/v*` release version below (current release: `kit/v0.0.32`). The `choreo` CLI (`choreo/v*`, current release: `choreo/v0.0.29`) ships with the exact same `.deb`, `.tar.gz`, `.zip`, and `checksums.txt` packaging on GitHub Releases.
+Download static binaries and Debian `.deb` packages for Linux (`amd64`, `arm64`), macOS (`darwin` Apple Silicon `arm64` and Intel `amd64`), and Windows (`amd64`, `arm64`) from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases) under `kit/v*` tags alongside `checksums.txt`. The `choreo` CLI (`choreo/v*`) ships with the exact same `.deb`, `.tar.gz`, `.zip`, and `checksums.txt` packaging on GitHub Releases.
 
 | OS / Package | Architecture | Asset |
 | :--- | :--- | :--- |
@@ -157,8 +157,11 @@ Download static binaries and Debian `.deb` packages for Linux (`amd64`, `arm64`)
 Verify the download against `checksums.txt`, make the binary executable on Linux/macOS, and place it on your `PATH`:
 
 ```bash
-# Example for Linux amd64 (use `shasum -a 256 -c -` on macOS and substitute latest kit/v* tag)
-VERSION="0.0.32"
+# Example for Linux amd64 (replace OS/arch as needed; use `shasum -a 256 -c -` on macOS).
+# Resolves the latest kit/v* release automatically; or set VERSION explicitly to pin one.
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"kit/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"kit\/v([^"]+)".*/\1/')"
 ARCHIVE="eventsalsa_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -172,7 +175,9 @@ eventsalsa --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/eventsalsa`):
 
 ```bash
-VERSION="0.0.32"
+VERSION="$(curl -fsSL 'https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100' \
+  | grep -oE '"tag_name":\s*"kit/v[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 \
+  | sed -E 's/.*"kit\/v([^"]+)".*/\1/')"
 DEB="eventsalsa_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -184,7 +189,9 @@ eventsalsa --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.32"
+$Version = (Invoke-RestMethod "https://api.github.com/repos/eventsalsa/eventsalsa/releases?per_page=100" |
+  Where-Object { $_.tag_name -match '^kit/v\d+\.\d+\.\d+$' } |
+  Select-Object -First 1 -ExpandProperty tag_name) -replace '^kit/v', ''
 $Archive = "eventsalsa_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/checksums.txt" -OutFile checksums.txt
