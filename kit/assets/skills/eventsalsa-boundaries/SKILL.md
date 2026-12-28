@@ -38,5 +38,5 @@ Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way intern
 ## 3. File Cohesion (`Package != Single File`)
 
 - **One cohesive concept per file:** Regardless of line count, give each distinct command handler, query handler, projection, reactor, subscriber, policy, gateway, domain type, or contract its own focused file. Keep composition/registration files limited to wiring references.
-- **Domain, delivery, composition & tests:** Separate versioned events under `domain/events/vN/`, endpoints/auth/error-mapping in `delivery/`, pools/buses/workers/modules in `bootstrap/`, and capability/endpoint suites around a thin shared `TestMain` fixture in flat `integration_test/`.
+- **Domain, delivery, composition & tests:** Separate versioned events under `domain/events/vN/`, endpoints/auth/error-mapping in `delivery/`, pools/buses/workers/modules in `bootstrap/`, and flat `integration_test/` business-flow suites (see `eventsalsa-testing`).
 - **Reference template:** Read [`references/go-arch-lint.md`](references/go-arch-lint.md) for a `.go-arch-lint.yml` (`version: 3`) template and `<ctx>/infra/` directory tree.

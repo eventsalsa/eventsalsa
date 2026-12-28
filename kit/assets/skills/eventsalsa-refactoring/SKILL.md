@@ -24,5 +24,5 @@ Leave tiny cohesive files (`errors.go`, wiring-only `register.go`), generated fi
 
 1. Move one behavioral unit per file into its canonical layer/subpackage (matching `eventsalsa-boundaries`), preserving exported identifiers unless relocating across packages requires caller updates.
 2. Keep composition/registration files limited to wiring references.
-3. Mirror splits in unit tests and keep `integration_test/` flat around a thin shared `TestMain` fixture.
+3. Mirror splits in unit tests and keep `integration_test/` flat, business-purpose named, and entrypoint-prefixed (see `eventsalsa-testing`).
 4. Prove zero behavior change immediately: `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `go-arch-lint check`, and configured integration suites.

@@ -1,11 +1,11 @@
 ---
 name: eventsalsa-choreo-trace
-description: Instrument test-only eventsalsa.dev/choreo/trace decorators around real production adapters and run flat real-PostgreSQL integration suites exporting CHOREO_TRACE_OUT.
+description: Instrument test-only eventsalsa.dev/choreo/trace decorators around real production adapters and export CHOREO_TRACE_OUT from integration flows.
 ---
 
-# Choreography Trace Instrumentation & Integration Suites (`eventsalsa-choreo-trace`)
+# Choreography Trace Instrumentation (`eventsalsa-choreo-trace`)
 
-Interprets `.choreo` `scenario` contracts into live, test-only verification traces (`eventsalsa.dev/choreo/trace`, standalone Go module) over real PostgreSQL integration tests.
+Interprets `.choreo` `scenario` contracts into live, test-only verification traces (`eventsalsa.dev/choreo/trace`, standalone Go module) over real production-adapter integration tests (see `eventsalsa-testing` for test tiers, harness layout, and flow naming).
 
 ## 1. Strict Production Isolation & Authenticity
 
@@ -19,8 +19,7 @@ Interprets `.choreo` `scenario` contracts into live, test-only verification trac
 - **Commands & events:** Slot `trace.CommandMiddleware` / `RoutedCommandMiddleware` inside `ObservabilityMiddleware` and outside `RetryMiddleware`. On Event-Sourced flows, wrap `store.EventStore` with `trace.WrapEventStore` while passing the **raw** `*storepostgres.Store` to `consumer.New`. On State-Based flows, wrap `persistence.Adapter[S, E]` with `trace.WrapStateAdapter` + `WithStateInlineProjections` (or `trace.NewTxBuffer` strictly inside `integration_test/` without modifying production interfaces).
 - **Projections & reactors:** Pass explicit `<bc>.<projection_name>` as `readModel` on inline and async projection wrappers. Pass `WithPolicyName("<PolicyName>")` on `WrapReactor`/`WrapTxReactor` (or `WithReactorAsRelay()` for pure outbound relays). Rehydrate outbox/broker-routed follow-up commands with `trace.ForMessageMetadata(..., trace.WithPolicy("<bc>", "<PolicyName>"))`.
 
-## 3. Flat Real-PostgreSQL Integration Harness
+## 3. Integration Harness & Reference Example
 
-- Gate live DB suites behind `//go:build integration` in one flat `integration_test/` package using `testcontainers-go/modules/postgres` (one shared container in `TestMain`, isolated via truncation/schemas/per-test DBs, terminated after `m.Run()`).
-- Size test `pgxpool` `MaxConns` with daemon/handler headroom, await `Daemon.WaitReady`, and exercise authenticated public entrypoints awaiting observable state rather than inspecting internal queues.
+- Follow `eventsalsa-testing` for test-tier placement, flat `//go:build integration` `TestMain` harness setup, business-purpose naming, and entrypoint prefixes (do not name traced flow files `*_choreo_test.go`).
 - **Reference example:** Read [`references/choreo-trace.md`](references/choreo-trace.md) for verified decorator and `CHOREO_TRACE_OUT` export snippets.
