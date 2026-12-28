@@ -2437,3 +2437,192 @@ scenario "place-order" {
 		}
 	})
 }
+
+func TestCompare_StructuralBoundaryIntegrationEventName_MultiHop(t *testing.T) {
+	t.Parallel()
+
+	const (
+		hop1Contract = "ordering.integration.order_placed.v1"
+		hop2Contract = "billing.integration.invoice_drafted.v1"
+		hop2Renamed  = "billing.integration.invoice_finalized.v1"
+	)
+
+	compileMultiHopSpec := func(t *testing.T, hop1NameClause, hop2NameClause string) *choreo.Snapshot {
+		t.Helper()
+		src := `context ordering {
+  contract ` + hop1Contract + hop1NameClause + `
+
+  event OrderPlaced v1
+  command PlaceOrder {
+    emits OrderPlaced
+  }
+  actor Customer {
+    dispatches PlaceOrder
+  }
+  on OrderPlaced {
+    publishes ` + hop1Contract + ` via "OrderPlaced Outbound ACL"
+  }
+}
+
+context billing {
+  contract ` + hop2Contract + hop2NameClause + `
+
+  event InvoiceDrafted v1
+  command DraftInvoice {
+    emits InvoiceDrafted
+  }
+  policy OrderPlacedPolicy {
+    on contract ` + hop1Contract + ` via "OrderPlaced Inbound ACL" {
+      dispatches DraftInvoice
+    }
+  }
+  on InvoiceDrafted {
+    publishes ` + hop2Contract + ` via "InvoiceDrafted Outbound ACL"
+  }
+}
+
+context shipping {
+  projection shipment_summaries {
+    table "shipping.shipment_summaries"
+    operation "upsert"
+    on ShipmentScheduled
+  }
+  event ShipmentScheduled v1
+  command ScheduleShipment {
+    emits ShipmentScheduled
+  }
+  policy InvoiceDraftedPolicy {
+    on contract ` + hop2Contract + ` via "InvoiceDrafted Inbound ACL" {
+      dispatches ScheduleShipment
+    }
+  }
+}
+
+scenario "place-order" {
+  step ordering.PlaceOrder by Customer
+}
+`
+		f, diags := spec.ParseFile("multihop.choreo", []byte(src))
+		for i := range diags {
+			if diags[i].Severity == spec.SeverityError {
+				t.Fatalf("spec error: %s", diags[i].String())
+			}
+		}
+		ws := spec.MergeFiles(".", f)
+		snap, err := spec.CompileSnapshot(ws)
+		if err != nil {
+			t.Fatalf("CompileSnapshot: %v", err)
+		}
+		return snap
+	}
+
+	buildMultiHopLiveTrace := func(t *testing.T, hop1Name, hop2Name, hop2ContractID, projOp string) *choreo.Snapshot {
+		t.Helper()
+		snap, err := choreo.Canonicalize([]choreo.RawNode{
+			{ID: "c1", TraceID: "t1", FlowKey: "place-order", Actor: "Customer", BC: "ordering", Kind: choreo.KindCommand, Name: "PlaceOrder", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e1", ParentID: "c1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindEvent, Name: "OrderPlaced", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+			{ID: "o1", ParentID: "e1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "OrderPlaced Outbound ACL", Contract: hop1Contract, Outcome: choreo.OutcomeSucceeded},
+			{ID: "i1", ParentID: "o1", TraceID: "t1", FlowKey: "place-order", BC: "ordering", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: hop1Name, Contract: hop1Contract, Outcome: choreo.OutcomeSucceeded},
+			{ID: "a1", ParentID: "i1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "OrderPlaced Inbound ACL", Contract: hop1Contract, Outcome: choreo.OutcomeSucceeded},
+			{ID: "pol1", ParentID: "a1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindPolicy, Name: "OrderPlacedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c2", ParentID: "pol1", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindCommand, Name: "DraftInvoice", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e2", ParentID: "c2", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindEvent, Name: "InvoiceDrafted", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+			{ID: "o2", ParentID: "e2", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryOutboundACL, Name: "InvoiceDrafted Outbound ACL", Contract: hop2ContractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "i2", ParentID: "o2", TraceID: "t1", FlowKey: "place-order", BC: "billing", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryIntegrationEvent, Name: hop2Name, Contract: hop2ContractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "a2", ParentID: "i2", TraceID: "t1", FlowKey: "place-order", BC: "shipping", Kind: choreo.KindBoundary, BoundaryRole: choreo.BoundaryInboundACL, Name: "InvoiceDrafted Inbound ACL", Contract: hop2ContractID, Outcome: choreo.OutcomeSucceeded},
+			{ID: "pol2", ParentID: "a2", TraceID: "t1", FlowKey: "place-order", BC: "shipping", Kind: choreo.KindPolicy, Name: "InvoiceDraftedPolicy", Outcome: choreo.OutcomeSucceeded},
+			{ID: "c3", ParentID: "pol2", TraceID: "t1", FlowKey: "place-order", BC: "shipping", Kind: choreo.KindCommand, Name: "ScheduleShipment", Outcome: choreo.OutcomeSucceeded},
+			{ID: "e3", ParentID: "c3", TraceID: "t1", FlowKey: "place-order", BC: "shipping", Kind: choreo.KindEvent, Name: "ShipmentScheduled", Outcome: choreo.OutcomeSucceeded, Metadata: map[string]any{"eventVersion": 1}},
+			{ID: "p1", ParentID: "e3", TraceID: "t1", FlowKey: "place-order", BC: "shipping", Kind: choreo.KindProjection, Name: "shipment_summaries", ReadModel: "shipping.shipment_summaries", Operation: projOp, Delivery: choreo.DeliveryInline, Outcome: choreo.OutcomeSucceeded},
+		})
+		if err != nil {
+			t.Fatalf("Canonicalize multi-hop live trace: %v", err)
+		}
+		return snap
+	}
+
+	compiled := compileMultiHopSpec(t, ` { name "Order Placed (Spec)" }`, ` { name "Invoice Drafted (Spec)" }`)
+
+	// Sanity check that both hops compiled with display names distinct from the live contract IDs.
+	ieNames := make(map[string]string)
+	for i := range compiled.Nodes {
+		n := &compiled.Nodes[i]
+		if n.Kind == choreo.KindBoundary && n.BoundaryRole == choreo.BoundaryIntegrationEvent {
+			ieNames[n.Contract] = n.Name
+		}
+	}
+	if ieNames[hop1Contract] != "Order Placed (Spec)" || ieNames[hop2Contract] != "Invoice Drafted (Spec)" {
+		t.Fatalf("unexpected compiled BoundaryIntegrationEvent names: %+v", ieNames)
+	}
+
+	t.Run("matching two-hop flow with differing boundary names yields empty diff", func(t *testing.T) {
+		t.Parallel()
+		live := buildMultiHopLiveTrace(t, hop1Contract, hop2Contract, hop2Contract, "upsert")
+
+		d, err := diff.Compare(compiled, live, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare structural: %v", err)
+		}
+		s := d.Summary
+		if s.AddedNodes != 0 || s.RemovedNodes != 0 || s.ChangedNodes != 0 ||
+			s.AddedEdges != 0 || s.RemovedEdges != 0 || s.TouchedFlows != 0 {
+			t.Fatalf("expected empty two-hop structural diff, got summary=%+v nodes=%+v edges=%+v", s, d.Nodes, d.Edges)
+		}
+
+		// Reverse direction must also yield an empty structural diff.
+		rev, err := diff.Compare(live, compiled, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare structural reverse: %v", err)
+		}
+		rs := rev.Summary
+		if rs.AddedNodes != 0 || rs.RemovedNodes != 0 || rs.ChangedNodes != 0 ||
+			rs.AddedEdges != 0 || rs.RemovedEdges != 0 || rs.TouchedFlows != 0 {
+			t.Fatalf("expected empty reverse two-hop structural diff, got summary=%+v nodes=%+v edges=%+v", rs, rev.Nodes, rev.Edges)
+		}
+	})
+
+	t.Run("semantic field drift downstream of hop 2 is still detected", func(t *testing.T) {
+		t.Parallel()
+		live := buildMultiHopLiveTrace(t, "Order Placed (Live)", "Invoice Drafted (Live)", hop2Contract, "insert")
+
+		d, err := diff.Compare(compiled, live, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare structural drifted: %v", err)
+		}
+		s := d.Summary
+		if s.AddedNodes != 0 || s.RemovedNodes != 0 || s.ChangedNodes != 1 ||
+			s.AddedEdges != 0 || s.RemovedEdges != 0 || s.TouchedFlows != 1 {
+			t.Fatalf("expected 1 changed downstream projection node with 0 structural churn, got summary=%+v nodes=%+v", s, d.Nodes)
+		}
+		var sawOpChange bool
+		for i := range d.Nodes {
+			n := &d.Nodes[i]
+			if n.Name == "shipment_summaries" && n.Status == diff.StatusChanged {
+				for _, fc := range n.ChangedFields {
+					if fc.Field == "operation" && fc.Before == "upsert" && fc.After == "insert" {
+						sawOpChange = true
+					}
+				}
+			}
+		}
+		if !sawOpChange {
+			t.Fatalf("expected operation upsert->insert change on shipment_summaries, got %+v", d.Nodes)
+		}
+	})
+
+	t.Run("structural contract change on hop 2 is still detected", func(t *testing.T) {
+		t.Parallel()
+		live := buildMultiHopLiveTrace(t, "Order Placed (Live)", "Invoice Finalized (Live)", hop2Renamed, "upsert")
+
+		d, err := diff.Compare(compiled, live, diff.WithStructural())
+		if err != nil {
+			t.Fatalf("Compare structural hop2 contract change: %v", err)
+		}
+		s := d.Summary
+		// All 7 nodes from OutboundACL on hop 2 through shipment_summaries must be reported removed+added.
+		if s.AddedNodes != 7 || s.RemovedNodes != 7 || s.ChangedNodes != 0 ||
+			s.AddedEdges == 0 || s.RemovedEdges == 0 || s.TouchedFlows != 1 {
+			t.Fatalf("expected hop 2 contract change to report +7/-7 nodes and edge diffs, got summary=%+v nodes=%+v", s, d.Nodes)
+		}
+	})
+}
