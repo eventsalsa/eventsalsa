@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.29](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.28...choreo/v0.0.29) (2026-12-28)
+
+
+### Features
+
+* **choreo/viewer:** replace dagre with ELK layered layout and orthogonal edge routing ([#796](https://github.com/eventsalsa/eventsalsa/issues/796)) ([db5dd4a](https://github.com/eventsalsa/eventsalsa/commit/db5dd4a4876ba53c88e3a1067c56019a5e72010e)), refs [#795](https://github.com/eventsalsa/eventsalsa/issues/795)
+
 ## [0.0.28](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.27...choreo/v0.0.28) (2026-12-28)
 
 
