@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.30](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.29...choreo/v0.0.30) (2026-12-28)
+
+
+### Bug Fixes
+
+* **kit:** resolve latest CLI release versions dynamically across READMEs and docs ([#801](https://github.com/eventsalsa/eventsalsa/issues/801)) ([d8e589c](https://github.com/eventsalsa/eventsalsa/commit/d8e589cc343c3535890998ffed56e71f0e82fd83))
+
 ## [0.0.29](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.28...choreo/v0.0.29) (2026-12-28)
 
 
