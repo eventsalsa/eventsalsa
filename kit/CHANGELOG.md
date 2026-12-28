@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.36](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.35...kit/v0.0.36) (2026-12-28)
+
+
+### Features
+
+* **kit:** add baseline eventsalsa-testing skill and flow naming gates ([#809](https://github.com/eventsalsa/eventsalsa/issues/809)) ([7768924](https://github.com/eventsalsa/eventsalsa/commit/77689246aabaedf481b09179fc0554c63ef7148d))
+
 ## [0.0.35](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.34...kit/v0.0.35) (2026-12-28)
 
 
