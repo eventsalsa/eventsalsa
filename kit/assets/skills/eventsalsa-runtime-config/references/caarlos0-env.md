@@ -196,6 +196,33 @@ func rejectEmptyDefaults(cfg *Config, opts env.Options) error {
 }
 ```
 
+## `cmd/server/main.go`
+
+Load and validate configuration before initializing a logger, DI container, database pools, brokers, or network listeners. Write the aggregated, redacted error explicitly to `os.Stderr` before exiting non-zero so startup failures are never swallowed by a muted DI logger or routed solely to `os.Stdout`.
+
+```go
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"example.com/app/internal/config"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid configuration:\n%v\n", err)
+		os.Exit(1)
+	}
+
+	// Initialize logger, DI container, and bootstrap/ with cfg (or narrow
+	// sub-structs) only after validation succeeds.
+	_ = cfg
+}
+```
+
 ## `.go-arch-lint.yml` (`version: 3`) Boundary Snippet
 
 Only `bootstrap` and `entrypoints` may import `config`; bounded-context packages (`<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`) and `delivery` must not. Unlike the pure-stdlib reference (where zero-dep `config` is omitted from `deps:`), declare `config: { anyVendorDeps: true }` here so `go-arch-lint` permits importing `github.com/caarlos0/env/v11`.

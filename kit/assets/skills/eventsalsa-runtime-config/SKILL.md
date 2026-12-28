@@ -20,7 +20,7 @@ Owns typed runtime configuration loaded from environment variables into `config/
 
 ## 3. Fail-Fast Validation & Secret Hygiene
 
-- **Parse before wiring:** Load and validate all configuration before opening database pools, brokers, or network listeners. Surface startup validation failures clearly to stderr or active logs before exiting—never let a muted DI logger swallow them silently.
+- **Parse before wiring:** Load and validate all configuration before opening database pools, brokers, or network listeners. Surface fatal pre-boot configuration validation failures explicitly on standard error before exiting non-zero—never silently swallow them with a muted DI logger or route them solely to standard output.
 - **Aggregate every error:** Reject empty, whitespace-only, or malformed overrides (never silently fall back on invalid input) and accumulate all failures together (`errors.Join`) so operators see every broken key in one startup error.
 - **Redacted secret type:** Wrap credentials, DSNs, and keys in a dedicated type implementing `fmt.Stringer`, `fmt.GoStringer`, and `slog.LogValuer` (returning `[REDACTED]`) so secret material never leaks into logs, formatted errors, or panics.
 - **Environment hygiene:** Keep `.env.example` and local Compose files aligned with declared environment variables; never commit real secrets.
