@@ -35,19 +35,76 @@ func TestRenderSnapshot_BundledAndCDN(t *testing.T) {
 		t.Fatalf("RenderSnapshot bundled: %v", err)
 	}
 	bundledStr := string(bundled)
-	if !strings.Contains(bundledStr, "cytoscape") || !strings.Contains(bundledStr, "snapAclsToBoundaries") || !strings.Contains(bundledStr, "attachBoundaryStickyListeners") || !strings.Contains(bundledStr, `id="flowFooter"`) || !strings.Contains(bundledStr, `id="toggleSnapGrid"`) || !strings.Contains(bundledStr, `id="toggleFlowGrouping"`) || !strings.Contains(bundledStr, "buildUniqueRootDataset") || !strings.Contains(bundledStr, `id="themeToggle"`) || !strings.Contains(bundledStr, `data-theme-option="system"`) {
-		t.Fatal("bundled viewer output missing embedded Cytoscape, fixed flow footer, theme toggle, or sticky ACL helpers")
+	for _, want := range []string{
+		"cytoscape",
+		"elk.layered",
+		"buildElkGraph",
+		"applyElkResult",
+		"resetRoutedEdges",
+		"attachBoundaryStickyListeners",
+		"Direction: LR",
+		`let rankDir = "LR"`,
+		`"curve-style": "round-taxi"`,
+		`"curve-style": "round-segments"`,
+		`id="flowFooter"`,
+		`id="toggleSnapGrid"`,
+		`id="toggleFlowGrouping"`,
+		"buildUniqueRootDataset",
+		`id="themeToggle"`,
+		`data-theme-option="system"`,
+	} {
+		if !strings.Contains(bundledStr, want) {
+			t.Fatalf("bundled viewer output missing %q", want)
+		}
 	}
-	if strings.Contains(bundledStr, "cdn.jsdelivr.net") {
-		t.Fatal("bundled viewer must not emit external CDN URLs")
+	for _, forbidden := range []string{
+		"cdn.jsdelivr.net",
+		"dagre.min.js",
+		"cytoscape-dagre",
+		"separateOverlappingBcBoxes",
+		"positionFloatingIntegrationEvents",
+		"snapAclsToBoundaries",
+	} {
+		if strings.Contains(bundledStr, forbidden) {
+			t.Fatalf("bundled viewer output must not contain %q", forbidden)
+		}
 	}
 
 	cdn, err := viewer.RenderSnapshot(snap, viewer.Options{BundleAssets: false})
 	if err != nil {
 		t.Fatalf("RenderSnapshot CDN: %v", err)
 	}
-	if !strings.Contains(string(cdn), "cdn.jsdelivr.net/npm/cytoscape@") {
-		t.Fatal("non-bundled viewer must emit pinned CDN URL")
+	cdnStr := string(cdn)
+	if !strings.Contains(cdnStr, "cdn.jsdelivr.net/npm/cytoscape@3.30.4/dist/cytoscape.min.js") {
+		t.Fatal("non-bundled viewer must emit pinned Cytoscape CDN URL")
+	}
+	if !strings.Contains(cdnStr, "cdn.jsdelivr.net/npm/elkjs@0.12.2/lib/elk.bundled.js") {
+		t.Fatal("non-bundled viewer must emit pinned ELK CDN URL")
+	}
+	if strings.Contains(cdnStr, "dagre") {
+		t.Fatal("non-bundled viewer must not reference dagre")
+	}
+
+	notices, err := os.ReadFile(filepath.Join("assets", "THIRD_PARTY_NOTICES.txt"))
+	if err != nil {
+		t.Fatalf("read THIRD_PARTY_NOTICES.txt: %v", err)
+	}
+	noticesStr := string(notices)
+	for _, want := range []string{
+		"cytoscape@3.30.4:",
+		"elkjs@0.12.2:",
+		"https://github.com/kieler/elkjs",
+		"Eclipse Public License 2.0 (EPL-2.0)",
+		"Eclipse Public License - v 2.0",
+	} {
+		if !strings.Contains(noticesStr, want) {
+			t.Fatalf("THIRD_PARTY_NOTICES.txt missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"dagre@0.8.5", "cytoscape-dagre@2.5.0"} {
+		if strings.Contains(noticesStr, forbidden) {
+			t.Fatalf("THIRD_PARTY_NOTICES.txt must not contain %q", forbidden)
+		}
 	}
 
 	d, err := diff.Compare(snap, snap, diff.WithRefs("main", "feat/test"))
@@ -1118,8 +1175,8 @@ const win = {
         tapHandlers[ev + ":" + sel] = fn;
       },
       elements: () => ({ removeClass: () => {}, not: () => ({ addClass: () => {} }), addClass: () => {} }),
-      nodes: () => ({ forEach: () => {}, length: 0 }),
-      edges: () => ({ forEach: () => {}, length: 0 }),
+      nodes: () => ({ forEach: () => {}, toArray: () => [], length: 0 }),
+      edges: () => ({ forEach: () => {}, toArray: () => [], length: 0 }),
       layout: () => ({ on: () => {}, run: () => {} }),
       fit: () => {},
       resize: () => {},
@@ -1129,7 +1186,6 @@ const win = {
     };
     return cyInst;
   },
-  cytoscapeDagre: () => {},
 };
 win.cytoscape.use = () => {};
 

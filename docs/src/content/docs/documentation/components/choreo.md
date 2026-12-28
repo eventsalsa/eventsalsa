@@ -44,7 +44,7 @@ Instead of parsing Go ASTs statically (and missing dynamic middleware, broker ro
 1. **Non-intrusive capture (`choreo/trace` + edge hooks):** During integration tests, lightweight wrappers (`trace.CommandMiddleware`, `trace.WrapEventStore`, `trace.WrapInlineProjection`, and `trace.WrapReactor`) follow `context.Context` via `choreo.TraceState`, recording causal parent-child steps into an in-memory `choreo.Recorder` starting from entry commands (commands with no domain ancestor; delivery layers like HTTP stay outside choreography traces). Pass `trace.WithActorExtractor(...)` to read the authenticated caller from `ctx` and attach the initiating business actor sticky without polluting domain packages or `store.Event.Metadata`.
 2. **Transport propagation:** Thin ~20-line edge hooks forward `TraceState` across message brokers (such as Watermill), linking `outbound-acl` / `inbound-acl` perimeter adapters to published `integration-event` envelopes traveling between bounded contexts even across separate goroutines or processes (`CHOREO_RAW_DIR` JSONL).
 3. **Deterministic canonicalization (`choreo.Canonicalize`):** Ephemeral UUIDs and timestamps are stripped, transient retries are pruned while keeping real loops and rejections intact, and every scenario compiles into a repeatable `choreography-trace.json` snapshot safe for Git diffs and CI.
-4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle vertical (`TB`) vs. horizontal (`LR`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events and pink External System stickies floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
+4. **Visualization & PR diffing (`choreo/viewer` & `choreo/diff`):** Open `choreography-map.html` offline in any browser to view unique-root flows by default (or switch to individual test runs), switch between `Theme: Dark` and `Theme: Light (Whiteboard)`, toggle horizontal (`LR`, default) vs. vertical (`TB`) orientation, drag bounded contexts cleanly while keeping compact `ACL` stickies snapped along their walls on the grid (with Integration Events and pink External System stickies floating outside boundaries and boundary captions revealed on hover or selection), or run `diff.Compare(base, head)` to inspect exact structural changes between revisions.
 
 ## Reviewing pull requests with `choreo/diff`
 
@@ -85,7 +85,7 @@ You can also enforce structural guardrails in CI, for example failing a build if
 
 ## Installation & packages
 
-`eventsalsa.dev/choreo` uses only the Go standard library (with embedded MIT-licensed Cytoscape and Dagre viewer assets), while `eventsalsa.dev/choreo/trace` provides typed decorators for the `eventsalsa` runtime:
+`eventsalsa.dev/choreo` uses only the Go standard library (with embedded MIT-licensed Cytoscape and EPL-2.0-licensed ELK viewer assets), while `eventsalsa.dev/choreo/trace` provides typed decorators for the `eventsalsa` runtime:
 
 ```bash
 # Core schema, recorder, semantic diff, and interactive HTML viewer (stdlib only)
