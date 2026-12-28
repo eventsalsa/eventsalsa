@@ -19,7 +19,7 @@ Verify the archive against the release `checksums.txt`, extract the binary (`eve
 
 ```bash
 # Example (Linux amd64 — replace version and OS/arch as needed; use `shasum -a 256 -c -` on macOS)
-VERSION="0.0.8"
+VERSION="0.0.33"
 ARCHIVE="eventsalsa_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${ARCHIVE}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -33,7 +33,7 @@ eventsalsa --version
 On Debian / Ubuntu (`.deb`, installs `/usr/bin/eventsalsa`):
 
 ```bash
-VERSION="0.0.8"
+VERSION="0.0.33"
 DEB="eventsalsa_${VERSION}_linux_amd64.deb"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/${DEB}"
 curl -fsSLO "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${VERSION}/checksums.txt"
@@ -45,7 +45,7 @@ eventsalsa --version
 On Windows (PowerShell):
 
 ```powershell
-$Version = "0.0.8"
+$Version = "0.0.33"
 $Archive = "eventsalsa_${Version}_windows_amd64.zip"
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/${Archive}" -OutFile $Archive
 Invoke-WebRequest -Uri "https://github.com/eventsalsa/eventsalsa/releases/download/kit/v${Version}/checksums.txt" -OutFile checksums.txt
@@ -73,6 +73,9 @@ eventsalsa init -targets claude
 
 # Opt into the recommended pack (7 core production add-ons) + extra standalone add-ons
 eventsalsa init -packs recommended -addons openapi-ogen
+
+# Or install the full stack (all 11 add-ons) with Claude Code symlinks
+eventsalsa init -addons all -targets claude
 
 # Refresh installed baseline, symlinks, and previously enabled packs/add-ons without overwriting custom prose
 eventsalsa sync
@@ -141,7 +144,7 @@ Add-ons (11, opt-in via -addons):
   - schema-isolation         Enforce bounded-context PostgreSQL schema isolation using LOGIN NOINHERIT CQRS base roles, transaction-scoped SET LOCAL ROLE, app_migrator ownership, colocated infra tables, and per-BC worker pools.
   - storming                 Guide domain experts and stakeholders from ideas to validated .choreo specs and living domain.md specifications inside event_storming/.
   - testing-e2e              Validate running API and worker binaries black-box against real PostgreSQL and broker instances with ephemeral cold-start isolation, bounded eventual-consistency polling, and zero test bypasses.
-  - ux                       Organize optional client UI/UX spec separation (DESIGN.md + ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
+  - ux                       Organize optional client visual design systems (DESIGN.md) and behavioral UX specs (ux.md) cleanly under specs/_ux/ (or clients/<client>/) without coupling to backend domain.md or infra.md.
 ```
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)
