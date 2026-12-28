@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.32](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.31...kit/v0.0.32) (2026-12-28)
+
+
+### Features
+
+* **choreo:** support conditional when guards on event publishes clauses ([#793](https://github.com/eventsalsa/eventsalsa/issues/793)) ([05948ce](https://github.com/eventsalsa/eventsalsa/commit/05948ceae9b6ef3738b832512d0ca4c5a7f10467)), refs [#783](https://github.com/eventsalsa/eventsalsa/issues/783)
+
 ## [0.0.31](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.30...kit/v0.0.31) (2026-12-27)
 
 

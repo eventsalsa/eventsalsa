@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.28](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.27...choreo/v0.0.28) (2026-12-28)
+
+
+### Features
+
+* **choreo:** support conditional when guards on event publishes clauses ([#793](https://github.com/eventsalsa/eventsalsa/issues/793)) ([05948ce](https://github.com/eventsalsa/eventsalsa/commit/05948ceae9b6ef3738b832512d0ca4c5a7f10467)), refs [#783](https://github.com/eventsalsa/eventsalsa/issues/783)
+
+
+### Bug Fixes
+
+* **choreo:** avoid in-place slice mutation in structuralBoundaryNameKey ([#789](https://github.com/eventsalsa/eventsalsa/issues/789)) ([fc6316f](https://github.com/eventsalsa/eventsalsa/commit/fc6316f5e019bca4cac407dfa6c432ac6e331821)), refs [#781](https://github.com/eventsalsa/eventsalsa/issues/781)
+
 ## [0.0.27](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.26...choreo/v0.0.27) (2026-12-27)
 
 
