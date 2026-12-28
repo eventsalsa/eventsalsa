@@ -2021,3 +2021,111 @@ func TestLSP_RequestSurfacesReadError(t *testing.T) {
 		t.Fatalf("Server.Run exit: %v", err)
 	}
 }
+
+func TestLSP_PublishWhenStepRuleTokensAndDefinition(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "ledger.choreo")
+	src := `context ledger {
+  actor Accountant
+  contract ledger.integration.journal_entry_posted.v1
+  event JournalEntryPosted v1 frozen
+  event Audited v1
+  command PostJournalEntry { emits JournalEntryPosted }
+  command Audit { emits Audited }
+  actor Accountant { dispatches PostJournalEntry }
+  on JournalEntryPosted {
+    publishes ledger.integration.journal_entry_posted.v1 via "JournalEntryPosted Outbound ACL" when "entry_type != reversal"
+  }
+  policy JournalEntryPosted {
+    on JournalEntryPosted when "audit-flag" {
+      dispatches Audit
+    }
+  }
+}
+
+scenario "manual" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted when "entry_type != reversal"
+    ledger.JournalEntryPosted when "audit-flag"
+  }
+}
+`
+	if err := os.WriteFile(specPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+		_ = outW.Close()
+	})
+
+	srv := lsp.NewServer(inR, outW)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	client := newLSPClient(t, bufio.NewReader(outR), inW)
+	initResp := client.call(1, "initialize", lsp.InitializeParams{RootURI: lsp.URIForPath(tmp)})
+	var initRes lsp.InitializeResult
+	if err := json.Unmarshal(initResp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	legend := initRes.Capabilities.SemanticTokensProvider.Legend
+	client.notify("initialized", map[string]any{})
+
+	tokResp := client.call(2, "textDocument/semanticTokens/full", lsp.SemanticTokensParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+	})
+	var sem lsp.SemanticTokens
+	if err := json.Unmarshal(tokResp.Result, &sem); err != nil {
+		t.Fatalf("unmarshal tokens: %v", err)
+	}
+	toks := decodeSemTokens(src, legend, sem.Data)
+	var sawEventRuleTok, sawPolicyRuleTok bool
+	for _, tk := range toks {
+		if tk.line == 20 && tk.text == "JournalEntryPosted" && tk.tokType == "event" && slices.Contains(tk.mods, "readonly") {
+			sawEventRuleTok = true
+		}
+		if tk.line == 21 && tk.text == "JournalEntryPosted" && tk.tokType == "type" {
+			sawPolicyRuleTok = true
+		}
+	}
+	if !sawEventRuleTok || !sawPolicyRuleTok {
+		t.Fatalf("expected event(readonly) on line 20 and policy(type) on line 21 (got event=%t policy=%t): %+v", sawEventRuleTok, sawPolicyRuleTok, toks)
+	}
+
+	defLine := func(line int) int {
+		t.Helper()
+		resp := client.call(3+line, "textDocument/definition", lsp.TextDocumentPositionParams{
+			TextDocument: lsp.TextDocumentIdentifier{URI: lsp.URIForPath(specPath)},
+			Position:     lsp.Position{Line: line, Character: 15},
+		})
+		var locs []lsp.Location
+		if err := json.Unmarshal(resp.Result, &locs); err != nil {
+			t.Fatalf("unmarshal def line %d: %v", line, err)
+		}
+		if len(locs) == 0 {
+			t.Fatalf("expected definition location for line %d", line)
+		}
+		return locs[0].Range.Start.Line
+	}
+	if got := defLine(20); got != 3 {
+		t.Fatalf("event when guard def line = %d, want 3 (event decl)", got)
+	}
+	if got := defLine(21); got != 11 {
+		t.Fatalf("policy when guard def line = %d, want 11 (policy decl)", got)
+	}
+
+	_ = client.call(99, "shutdown", nil)
+	client.notify("exit", nil)
+	if err := <-done; err != nil {
+		t.Fatalf("Server.Run exit: %v", err)
+	}
+}

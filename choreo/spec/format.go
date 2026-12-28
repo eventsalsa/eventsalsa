@@ -541,6 +541,9 @@ func (w *formatter) formatPublishRule(indent string, pub *PublishRule) {
 	if pub.ViaACL != "" {
 		line += " via " + strconv.Quote(pub.ViaACL)
 	}
+	if pub.When != "" {
+		line += " when " + strconv.Quote(pub.When)
+	}
 	w.line(line)
 }
 

@@ -747,6 +747,16 @@
             "named": true
           }
         ]
+      },
+      "when": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
       }
     },
     "children": {

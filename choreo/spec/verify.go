@@ -450,6 +450,8 @@ type verifyModel struct {
 	pubContracts      map[string]bool
 	inboundACLs       map[string]bool
 	allowedEdges      map[string]bool
+	expectedConsSeen  map[string]bool
+	expectedEdgeSeen  map[string]bool
 	policyRuleEdges   map[policyRuleEdge]bool
 	expectedKeys      []expectedNode
 	expectedActors    []expectedActor
@@ -483,20 +485,22 @@ func buildVerifyModel(ws *Workspace) (*verifyModel, *specIndex, error) {
 		return nil, nil, err
 	}
 	m := &verifyModel{
-		cmds:            make(map[string]*CommandDecl),
-		cmdActors:       make(map[string][]string),
-		cmdExternals:    make(map[string][]string),
-		dispatchedCmds:  make(map[string]bool),
-		activeEvents:    make(map[string]bool),
-		externals:       make(map[string]bool),
-		seenExpExt:      make(map[string]bool),
-		projs:           make(map[string]*ProjectionDecl),
-		policies:        make(map[string]*PolicyDecl),
-		outboundACLs:    make(map[string]bool),
-		pubContracts:    make(map[string]bool),
-		inboundACLs:     make(map[string]bool),
-		allowedEdges:    make(map[string]bool),
-		policyRuleEdges: make(map[policyRuleEdge]bool),
+		cmds:             make(map[string]*CommandDecl),
+		cmdActors:        make(map[string][]string),
+		cmdExternals:     make(map[string][]string),
+		dispatchedCmds:   make(map[string]bool),
+		activeEvents:     make(map[string]bool),
+		externals:        make(map[string]bool),
+		seenExpExt:       make(map[string]bool),
+		projs:            make(map[string]*ProjectionDecl),
+		policies:         make(map[string]*PolicyDecl),
+		outboundACLs:     make(map[string]bool),
+		pubContracts:     make(map[string]bool),
+		inboundACLs:      make(map[string]bool),
+		allowedEdges:     make(map[string]bool),
+		expectedConsSeen: make(map[string]bool),
+		expectedEdgeSeen: make(map[string]bool),
+		policyRuleEdges:  make(map[policyRuleEdge]bool),
 	}
 
 	for _, bc := range sortedContextNames(ws) {
@@ -673,10 +677,11 @@ func (m *verifyModel) ensureActiveEvent(bc, evName string) string {
 }
 
 func (m *verifyModel) addExpectedContract(seen map[string]bool, key, bc, element string) {
-	if seen[key] {
+	seen[key] = true
+	if m.expectedConsSeen[key] {
 		return
 	}
-	seen[key] = true
+	m.expectedConsSeen[key] = true
 	m.expectedCons = append(m.expectedCons, expectedContract{
 		key:     key,
 		bc:      bc,
@@ -689,6 +694,15 @@ func (m *verifyModel) addPublishExpectations(bc, sourceKey string, publishes []P
 		pub := &publishes[pi]
 		outK := boundaryKey(bc, choreo.BoundaryOutboundACL, pub.Contract.ID, "")
 		ieK := boundaryKey(bc, choreo.BoundaryIntegrationEvent, pub.Contract.ID, "")
+		if pub.When != "" {
+			// Guarded publishes may be legitimately omitted by live traces,
+			// so allow them when emitted without requiring them as missing contracts/edges.
+			m.outboundACLs[outK] = true
+			m.pubContracts[ieK] = true
+			m.allowedEdges[sourceKey+" -> "+outK] = true
+			m.allowedEdges[outK+" -> "+ieK] = true
+			continue
+		}
 		m.addExpectedContract(m.outboundACLs, outK, bc, "outbound-acl "+pub.Contract.ID)
 		m.addExpectedContract(m.pubContracts, ieK, bc, "integration-event "+pub.Contract.ID)
 		m.addEdge(sourceKey, outK)
@@ -698,8 +712,9 @@ func (m *verifyModel) addPublishExpectations(bc, sourceKey string, publishes []P
 
 func (m *verifyModel) addEdge(fromKey, toKey string) {
 	ek := fromKey + " -> " + toKey
-	if !m.allowedEdges[ek] {
-		m.allowedEdges[ek] = true
+	m.allowedEdges[ek] = true
+	if !m.expectedEdgeSeen[ek] {
+		m.expectedEdgeSeen[ek] = true
 		m.expectedEdge = append(m.expectedEdge, ek)
 	}
 }

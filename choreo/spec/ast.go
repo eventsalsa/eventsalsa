@@ -270,10 +270,13 @@ type CommandDecl struct {
 	Span          Span
 }
 
-// PublishRule links a domain reaction to an integration contract via an outbound ACL name.
+// PublishRule links a domain reaction to an integration contract via an outbound ACL name
+// and an optional declarative guard condition.
 type PublishRule struct {
 	ViaACL   string
+	When     string
 	Contract ContractRef
+	WhenSpan Span
 	Span     Span
 }
 
@@ -339,7 +342,7 @@ const (
 	StepRuleRejected
 	// StepRuleNoop marks a downstream command as succeeding with zero emitted events.
 	StepRuleNoop
-	// StepRuleWhen activates a guarded policy rule by its guard label.
+	// StepRuleWhen activates a guarded policy or event publish rule by its guard label.
 	StepRuleWhen
 )
 

@@ -52,7 +52,7 @@ func buildSymbolIndex(ws *spec.Workspace) *symbolIndex {
 		idx.indexContextReferences(ws.Contexts[name])
 	}
 	for _, sc := range ws.Scenarios {
-		idx.indexScenario(sc)
+		idx.indexScenario(ws, sc)
 	}
 	return idx
 }
@@ -247,7 +247,7 @@ func (idx *symbolIndex) indexPolicyReferences(bc string, mc *spec.MergedContext)
 	}
 }
 
-func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
+func (idx *symbolIndex) indexScenario(ws *spec.Workspace, sc *spec.ScenarioDecl) {
 	hover := fmt.Sprintf("**scenario** %q (%d step(s))", sc.FlowKey, len(sc.Steps))
 	idx.addDef("scenario:"+sc.FlowKey, "scenario", sc.FlowKey, hover, sc.NameSpan)
 	for _, st := range sc.Steps {
@@ -264,9 +264,24 @@ func (idx *symbolIndex) indexScenario(sc *spec.ScenarioDecl) {
 		for i := range st.Rules {
 			r := &st.Rules[i]
 			targetKey := r.Target.Context + "." + r.Target.Name
-			idx.addRef("cmd:"+targetKey, r.Target.Span)
-			idx.addRef("policy:"+targetKey, r.Target.Span)
-			idx.addRef("external:"+targetKey, r.Target.Span)
+			if r.Kind == spec.StepRuleWhen {
+				mc := ws.Contexts[r.Target.Context]
+				switch {
+				case mc != nil && policyMatchesGuard(mc, r.Target.Name, r.When):
+					idx.addRef("policy:"+targetKey, r.Target.Span)
+				case mc != nil && eventMatchesPublishGuard(mc, r.Target.Name, r.When):
+					idx.addRef("event:"+targetKey, r.Target.Span)
+				default:
+					idx.addRef("policy:"+targetKey, r.Target.Span)
+					if mc == nil || !hasPolicyDecl(mc, r.Target.Name) {
+						idx.addRef("event:"+targetKey, r.Target.Span)
+					}
+				}
+			} else {
+				idx.addRef("cmd:"+targetKey, r.Target.Span)
+				idx.addRef("policy:"+targetKey, r.Target.Span)
+				idx.addRef("external:"+targetKey, r.Target.Span)
+			}
 			for _, ev := range r.Emits {
 				idx.addRef("event:"+r.Target.Context+"."+ev.Name, ev.Span)
 			}

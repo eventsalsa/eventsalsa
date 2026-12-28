@@ -27,6 +27,7 @@ type cmdExternalSource struct {
 
 type specIndex struct {
 	cmds            map[string]map[string]*CommandDecl
+	events          map[string]map[string]bool
 	actors          map[string]map[string]*ActorDecl
 	externals       map[string]map[string]*ExternalDecl
 	cmdActors       map[string][]string
@@ -55,40 +56,45 @@ type compiler struct {
 }
 
 type stepExec struct {
-	cmdRules     map[string]*StepRule
-	cmdUsed      map[string]bool
-	policyRej    map[string]*StepRule
-	policyRejUse map[string]bool
-	policyWhen   map[string]map[string]bool
-	whenUsed     map[string]map[string]bool
-	extRej       map[string]*StepRule
-	extRejUsed   map[string]bool
-	visiting     map[string]bool
-	traceID      string
-	flowKey      string
-	synthesized  bool
+	cmdRules      map[string]*StepRule
+	cmdUsed       map[string]bool
+	policyRej     map[string]*StepRule
+	policyRejUse  map[string]bool
+	policyWhen    map[string]map[string]bool
+	whenUsed      map[string]map[string]bool
+	eventWhen     map[string]map[string]bool
+	eventWhenUsed map[string]map[string]bool
+	extRej        map[string]*StepRule
+	extRejUsed    map[string]bool
+	visiting      map[string]bool
+	traceID       string
+	flowKey       string
+	synthesized   bool
 }
 
 func newStepExec(traceID, flowKey string, synthesized bool) *stepExec {
 	return &stepExec{
-		traceID:      traceID,
-		flowKey:      flowKey,
-		synthesized:  synthesized,
-		cmdRules:     make(map[string]*StepRule),
-		cmdUsed:      make(map[string]bool),
-		policyRej:    make(map[string]*StepRule),
-		policyRejUse: make(map[string]bool),
-		policyWhen:   make(map[string]map[string]bool),
-		whenUsed:     make(map[string]map[string]bool),
-		extRej:       make(map[string]*StepRule),
-		extRejUsed:   make(map[string]bool),
-		visiting:     make(map[string]bool),
+		traceID:       traceID,
+		flowKey:       flowKey,
+		synthesized:   synthesized,
+		cmdRules:      make(map[string]*StepRule),
+		cmdUsed:       make(map[string]bool),
+		policyRej:     make(map[string]*StepRule),
+		policyRejUse:  make(map[string]bool),
+		policyWhen:    make(map[string]map[string]bool),
+		whenUsed:      make(map[string]map[string]bool),
+		eventWhen:     make(map[string]map[string]bool),
+		eventWhenUsed: make(map[string]map[string]bool),
+		extRej:        make(map[string]*StepRule),
+		extRejUsed:    make(map[string]bool),
+		visiting:      make(map[string]bool),
 	}
 }
 
 func buildIndex(ws *Workspace) (*specIndex, error) {
 	idx := &specIndex{
 		cmds:            make(map[string]map[string]*CommandDecl, len(ws.Contexts)),
+		events:          make(map[string]map[string]bool, len(ws.Contexts)),
 		actors:          make(map[string]map[string]*ActorDecl, len(ws.Contexts)),
 		externals:       make(map[string]map[string]*ExternalDecl, len(ws.Contexts)),
 		cmdActors:       make(map[string][]string),
@@ -119,6 +125,10 @@ func buildIndex(ws *Workspace) (*specIndex, error) {
 func indexContext(idx *specIndex, bc string, mc *MergedContext) error {
 	if err := checkUniqueAggregatesAndEvents(bc, mc); err != nil {
 		return err
+	}
+	idx.events[bc] = make(map[string]bool, len(mc.Events))
+	for _, ev := range mc.Events {
+		idx.events[bc][ev.Name] = true
 	}
 	if err := indexContextCommands(idx, bc, mc); err != nil {
 		return err
@@ -505,24 +515,51 @@ func (c *compiler) populateStepRules(flowKey string, st *ScenarioStep, se *stepE
 		if _, ok := c.idx.cmds[r.Target.Context]; !ok {
 			return fmt.Errorf("choreo spec: undeclared context %q in scenario %q", r.Target.Context, flowKey)
 		}
+		if err := c.registerStepRule(flowKey, targetKey, r, se); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *compiler) registerStepRule(flowKey, targetKey string, r *StepRule, se *stepExec) error {
+	cmd := c.idx.cmds[r.Target.Context][r.Target.Name]
+	pol := c.idx.policies[r.Target.Context][r.Target.Name]
+	ext := c.idx.externals[r.Target.Context][r.Target.Name]
+	hasEvent := c.idx.events[r.Target.Context][r.Target.Name]
+	reactions := c.idx.reactions[r.Target.Context][r.Target.Name]
+
+	if r.Kind == StepRuleWhen {
 		switch {
-		case c.idx.cmds[r.Target.Context][r.Target.Name] != nil:
-			if err := c.registerCommandRule(flowKey, targetKey, c.idx.cmds[r.Target.Context][r.Target.Name], r, se); err != nil {
-				return err
-			}
-		case c.idx.policies[r.Target.Context][r.Target.Name] != nil:
-			if err := c.registerPolicyRule(flowKey, targetKey, c.idx.policies[r.Target.Context][r.Target.Name], r, se); err != nil {
-				return err
-			}
-		case c.idx.externals[r.Target.Context][r.Target.Name] != nil:
-			if err := registerExternalRule(flowKey, targetKey, r, se); err != nil {
-				return err
-			}
+		case pol != nil && policyHasGuard(pol, r.When):
+			return c.registerPolicyRule(flowKey, targetKey, pol, r, se)
+		case hasEvent && eventHasPublishGuard(reactions, r.When):
+			return registerEventRule(flowKey, targetKey, reactions, r, se)
+		case pol != nil:
+			return c.registerPolicyRule(flowKey, targetKey, pol, r, se)
+		case hasEvent:
+			return registerEventRule(flowKey, targetKey, reactions, r, se)
+		case cmd != nil:
+			return c.registerCommandRule(flowKey, targetKey, cmd, r, se)
+		case ext != nil:
+			return registerExternalRule(flowKey, targetKey, r, se)
 		default:
 			return fmt.Errorf("choreo spec: undeclared step rule target %s in scenario %q", targetKey, flowKey)
 		}
 	}
-	return nil
+
+	switch {
+	case cmd != nil:
+		return c.registerCommandRule(flowKey, targetKey, cmd, r, se)
+	case pol != nil:
+		return c.registerPolicyRule(flowKey, targetKey, pol, r, se)
+	case ext != nil:
+		return registerExternalRule(flowKey, targetKey, r, se)
+	case hasEvent:
+		return registerEventRule(flowKey, targetKey, reactions, r, se)
+	default:
+		return fmt.Errorf("choreo spec: undeclared step rule target %s in scenario %q", targetKey, flowKey)
+	}
 }
 
 func (c *compiler) registerCommandRule(flowKey, targetKey string, cmd *CommandDecl, r *StepRule, se *stepExec) error {
@@ -580,6 +617,37 @@ func registerExternalRule(flowKey, targetKey string, r *StepRule, se *stepExec) 
 	return nil
 }
 
+func registerEventRule(flowKey, targetKey string, reactions []*ReactionDecl, r *StepRule, se *stepExec) error {
+	if r.Kind != StepRuleWhen {
+		return fmt.Errorf("choreo spec: event %s only supports 'when \"...\"' in scenario %q", targetKey, flowKey)
+	}
+	if strings.TrimSpace(r.When) == "" {
+		return fmt.Errorf("choreo spec: event %s 'when' guard must not be empty in scenario %q", targetKey, flowKey)
+	}
+	if !eventHasPublishGuard(reactions, r.When) {
+		return fmt.Errorf("choreo spec: event %s has no publish rule with guard %q (scenario %q)", targetKey, r.When, flowKey)
+	}
+	if se.eventWhen[targetKey] == nil {
+		se.eventWhen[targetKey] = make(map[string]bool)
+	}
+	if se.eventWhen[targetKey][r.When] {
+		return fmt.Errorf("choreo spec: duplicate 'when %q' rule for event %s in scenario %q", r.When, targetKey, flowKey)
+	}
+	se.eventWhen[targetKey][r.When] = true
+	return nil
+}
+
+func eventHasPublishGuard(reactions []*ReactionDecl, guard string) bool {
+	for _, rx := range reactions {
+		for i := range rx.Publishes {
+			if rx.Publishes[i].When == guard {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func policyHasGuard(pol *PolicyDecl, guard string) bool {
 	for i := range pol.EventRules {
 		if pol.EventRules[i].When == guard {
@@ -611,20 +679,17 @@ func validateUnusedRules(flowKey string, st *ScenarioStep, se *stepExec) error {
 			return fmt.Errorf("choreo spec: unused step rule for external %s -> rejected in scenario %q step %s", k, flowKey, entry)
 		}
 	}
-	polKeys := make([]string, 0, len(se.policyWhen))
-	for k := range se.policyWhen {
-		polKeys = append(polKeys, k)
-	}
-	sort.Strings(polKeys)
-	for _, k := range polKeys {
-		guards := make([]string, 0, len(se.policyWhen[k]))
-		for g := range se.policyWhen[k] {
-			guards = append(guards, g)
-		}
-		sort.Strings(guards)
-		for _, g := range guards {
+	for _, k := range sortedBoolKeysMap(se.policyWhen) {
+		for _, g := range sortedBoolKeysMap(se.policyWhen[k]) {
 			if se.whenUsed[k] == nil || !se.whenUsed[k][g] {
 				return fmt.Errorf("choreo spec: unused step rule for policy %s when %q in scenario %q step %s", k, g, flowKey, entry)
+			}
+		}
+	}
+	for _, k := range sortedBoolKeysMap(se.eventWhen) {
+		for _, g := range sortedBoolKeysMap(se.eventWhen[k]) {
+			if se.eventWhenUsed[k] == nil || !se.eventWhenUsed[k][g] {
+				return fmt.Errorf("choreo spec: unused step rule for event %s when %q in scenario %q step %s", k, g, flowKey, entry)
 			}
 		}
 	}
@@ -855,16 +920,20 @@ func (c *compiler) expandEvent(se *stepExec, cmdID, bc, evName string) error {
 }
 
 func (c *compiler) shouldFireGuard(se *stepExec, polKey, when string) bool {
+	return shouldFireGuardIn(se, se.policyWhen, se.whenUsed, polKey, when)
+}
+
+func shouldFireGuardIn(se *stepExec, active, used map[string]map[string]bool, key, when string) bool {
 	if when == "" || se.synthesized {
 		return true
 	}
-	if !se.policyWhen[polKey][when] {
+	if !active[key][when] {
 		return false
 	}
-	if se.whenUsed[polKey] == nil {
-		se.whenUsed[polKey] = make(map[string]bool)
+	if used[key] == nil {
+		used[key] = make(map[string]bool)
 	}
-	se.whenUsed[polKey][when] = true
+	used[key][when] = true
 	return true
 }
 
@@ -1044,6 +1113,10 @@ func (c *compiler) emitCall(se *stepExec, polID, bc, polName string, cr *CallRul
 }
 
 func (c *compiler) expandPublish(se *stepExec, evID, bc, evName string, pub *PublishRule) error {
+	evKey := bc + "." + evName
+	if !shouldFireGuardIn(se, se.eventWhen, se.eventWhenUsed, evKey, pub.When) {
+		return nil
+	}
 	ct := c.idx.contracts[pub.Contract.ID]
 	if ct == nil {
 		return fmt.Errorf("choreo spec: undeclared contract %q published from event %s.%s", pub.Contract.ID, bc, evName)
@@ -1054,6 +1127,11 @@ func (c *compiler) expandPublish(se *stepExec, evID, bc, evName string, pub *Pub
 	display := ct.DisplayName
 	if display == "" {
 		display = defaultContractDisplayName(pub.Contract.ID)
+	}
+
+	var metadata map[string]any
+	if pub.When != "" {
+		metadata = map[string]any{"when": pub.When}
 	}
 
 	outID := c.nextStepID()
@@ -1069,6 +1147,7 @@ func (c *compiler) expandPublish(se *stepExec, evID, bc, evName string, pub *Pub
 		Contract:     pub.Contract.ID,
 		Mapping:      fmt.Sprintf("domain.%s -> %s", evName, pub.Contract.ID),
 		Outcome:      choreo.OutcomeSucceeded,
+		Metadata:     metadata,
 		Synthesized:  c.synthesized,
 	})
 

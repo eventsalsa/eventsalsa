@@ -1648,3 +1648,135 @@ func TestAnalyze_NilWorkspaceAndDeterministicMessageSort(t *testing.T) {
 		}
 	})
 }
+
+func TestAnalyze_PublishWhenGuards(t *testing.T) {
+	t.Parallel()
+
+	t.Run("distinct_when_guards_allowed_and_contract_marked_published", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"ledger.choreo": `
+context ledger {
+  actor Accountant
+  contract ledger.integration.journal_entry_posted.v1
+  contract ledger.integration.journal_entry_posted.v2
+  event JournalEntryPosted v1
+  command PostJournalEntry { emits JournalEntryPosted }
+  actor Accountant { dispatches PostJournalEntry }
+  on JournalEntryPosted {
+    publishes ledger.integration.journal_entry_posted.v1 via "JournalEntryPosted Outbound ACL" when "manual"
+    publishes ledger.integration.journal_entry_posted.v1 via "JournalEntryPosted Outbound ACL" when "settlement"
+    publishes ledger.integration.journal_entry_posted.v2 via "JournalEntryPosted v2 Outbound ACL"
+  }
+}
+scenario "manual" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted when "manual"
+  }
+}
+`,
+		})
+		if diags := mustAnalyze(t, ws, lint.Config{}); len(diags) != 0 {
+			t.Fatalf("expected clean lint for distinct publish when guards, got %+v", diags)
+		}
+	})
+
+	t.Run("duplicate_contract_when_and_unguarded_report_CHOREO002", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"dup.choreo": `
+context ledger {
+  actor Accountant
+  contract ledger.integration.a.v1
+  contract ledger.integration.b.v1
+  event JournalEntryPosted v1
+  command PostJournalEntry { emits JournalEntryPosted }
+  actor Accountant { dispatches PostJournalEntry }
+  on JournalEntryPosted {
+    publishes ledger.integration.a.v1 via "A ACL" when "manual"
+    publishes ledger.integration.a.v1 via "A ACL" when "manual"
+    publishes ledger.integration.b.v1 via "B ACL"
+    publishes ledger.integration.b.v1 via "B ACL"
+  }
+}
+`,
+		})
+		diags := mustAnalyze(t, ws, lint.Config{})
+		count := 0
+		for _, d := range diags {
+			if d.Code == "CHOREO002" {
+				count++
+			}
+		}
+		if count != 2 {
+			t.Fatalf("expected 2 CHOREO002 diagnostics (guarded + unguarded), got %d: %+v", count, diags)
+		}
+	})
+
+	t.Run("duplicate_across_split_on_blocks_reports_CHOREO002", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"a.choreo": `
+context ledger {
+  actor Accountant
+  contract ledger.integration.a.v1
+  event JournalEntryPosted v1
+  command PostJournalEntry { emits JournalEntryPosted }
+  actor Accountant { dispatches PostJournalEntry }
+  on JournalEntryPosted {
+    publishes ledger.integration.a.v1 via "A ACL" when "manual"
+  }
+}
+`,
+			"b.choreo": `
+context ledger {
+  on JournalEntryPosted {
+    publishes ledger.integration.a.v1 via "A ACL" when "manual"
+  }
+}
+`,
+		})
+		diags := mustAnalyze(t, ws, lint.Config{})
+		if !hasCode(diags, "CHOREO002") {
+			t.Fatalf("expected CHOREO002 for duplicate publish across split on blocks, got %+v", diags)
+		}
+	})
+
+	t.Run("scenario_step_rule_event_when_diagnostics", func(t *testing.T) {
+		t.Parallel()
+		ws := parseWorkspace(t, map[string]string{
+			"sc.choreo": `
+context ledger {
+  actor Accountant
+  contract ledger.integration.a.v1
+  event JournalEntryPosted v1
+  command PostJournalEntry { emits JournalEntryPosted }
+  actor Accountant { dispatches PostJournalEntry }
+  on JournalEntryPosted {
+    publishes ledger.integration.a.v1 via "A ACL" when "manual"
+  }
+}
+scenario "dup-guard" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted when "manual"
+    ledger.JournalEntryPosted when "manual"
+  }
+}
+scenario "unknown-guard" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted when "missing"
+  }
+}
+scenario "bad-outcome" {
+  step ledger.PostJournalEntry by Accountant {
+    ledger.JournalEntryPosted -> rejected
+  }
+}
+`,
+		})
+		diags := mustAnalyze(t, ws, lint.Config{})
+		if !hasCode(diags, "CHOREO002") || !hasCode(diags, "CHOREO003") || !hasCode(diags, "CHOREO004") {
+			t.Fatalf("expected CHOREO002, CHOREO003, and CHOREO004 diagnostics, got %+v", diags)
+		}
+	})
+}

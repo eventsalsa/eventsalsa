@@ -159,7 +159,7 @@ module.exports = grammar({
 
     _reaction_property: $ => choice(
       seq('projects', commaSep1($.identifier)),
-      seq('publishes', $.contract_ref, optional(seq('via', $.string))),
+      seq('publishes', $.contract_ref, optional(seq('via', $.string)), optional(seq('when', field('when', $.string)))),
       seq('triggers', commaSep1($.identifier)),
     ),
 
