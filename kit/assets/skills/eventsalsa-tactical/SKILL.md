@@ -17,10 +17,10 @@ Single owner of the tactical DDD model, `.choreo` behavioral specification langu
 | **`event`** | Immutable past-tense domain fact (`v1`, `v2`, ...; `frozen` once committed, `v2 upcasts v1` when evolving). Optional flat `fields { ... }` anchors wire parity; `@encrypt(erasable\|rotatable [, by: <field>])` declares sensitivity. |
 | **`policy`** | Pure reaction mapping an event or inbound `contract` to follow-up commands and/or outbound `external` calls. Human-readable `when "..."` labels mark conditional rules; unguarded rules always run. Model internal automation as a `policy` (never a `"System"` actor). |
 | **`projection`** | Read-only view updated strictly from local events (`delivery inline\|async`). Never carries `when` guards, dispatches commands, or crosses contexts. |
-| **`contract`** | Versioned cross-context integration event published via `on <Event> { publishes <id> via "<Outbound ACL>" }` and consumed via `policy { on contract <id> via "<Inbound ACL>" { ... } }`. |
+| **`contract`** | Versioned cross-context integration event published via `on <Event> { publishes <id> via "<Outbound ACL>" [when "<label>"] }` and consumed via `policy { on contract <id> via "<Inbound ACL>" [when "<label>"] { ... } }`. Unguarded publishes always run; guarded publishes opt in per scenario via `<ctx>.<Event> when "<label>"`. |
 | **`actor`** | Human or partner role initiating public commands via `actor <Name> { dispatches <Cmd>, ... }`. |
 | **`external`** | Third-party system outside our ownership. Outbound-only: bare `external <Name>` called solely from policies via `"<Outbound ACL>"`. Inbound: `external <Name> { dispatches <Cmd>, ... via "<Inbound ACL>" }`. |
-| **`scenario`** | Behavioral contract tying initiating `step`s (`by <Actor>` or `from <External>`) to expected event selections, `rejected`/`noop` refusals, guarded policy activations, and external failures. |
+| **`scenario`** | Behavioral contract tying initiating `step`s (`by <Actor>` or `from <External>`) to expected event selections, `rejected`/`noop` refusals, guarded policy and event publish activations, and external failures. |
 
 ## 2. Hard Choreography Laws
 

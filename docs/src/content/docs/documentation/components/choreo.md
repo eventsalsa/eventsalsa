@@ -345,7 +345,7 @@ choreo check -diff diff.json -fail-on-removed-contracts
 Beyond visualizing test traces after code is written, `eventsalsa.dev/choreo` lets you sketch and review business flows up front in plain `.choreo` files using one file, a `specs/` directory, or files colocated inside each module.
 
 :::note[Specification & conformance oracle, never codegen]
-Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**. It never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits executable runtime boolean expressions, nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics. Express branching via distinct domain events, declarative policy `when "<label>"` guard labels, and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
+Within Kit's 4-step spec-first loop, `.choreo` is an **input specification** (Step 1: `choreo fmt` / `choreo lint`), a lightweight **schema parity anchor** (Step 3: `eventsalsa check-events` `EVENT005`), and an **output conformance oracle** verified against live `integration_test/` traces (Step 4: `choreo verify`). It is **not a compiled or code-generating DSL**. It never compiles into Go domain/infra code, Protobuf contracts, or SQL DDL (`spec.CompileSnapshot` compiles specs solely into an in-memory graph for `choreo render` / `diff` / `verify`). By design, `.choreo` stays intentionally loose and omits executable runtime boolean expressions, nested value-object struct graphs (`struct { ... }`), HTTP/gRPC route shapes, and concrete storage mechanics. Express branching via distinct domain events, declarative `when "<label>"` guard labels on policies and `publishes` clauses, and scenarios, and keep implementation details in Go (`domain/`, `events/vN`), Protobuf, and SQL.
 :::
 
 Declare human roles or partner system actors **inside** the bounded context with forward `dispatches`, symmetric with `policy` (`actor Customer { dispatches PlaceOrder }`, `actor SupportAgent { dispatches PlaceOrder }`). A `command` declaration specifies only `aggregate`, `rejects`, and `emits`, never `public`, `by`, or `from`. Repeated `actor <Name>` / `external <Name>` blocks merge across capability slices in the same context (`CHOREO002` fires only on duplicate `dispatches <Cmd>` inside the same `(bc, actor)` or `(bc, external)`). The same command may be triggered by any combination of `actor`, `external`, and `policy`, while transport/edge exposure (HTTP/CLI/gRPC routes and auth termination) lives in `infra.md` and delivery adapters. Only allow multiple actors to dispatch a single command when those distinct domain roles legitimately invoke the exact same ubiquitous business intent and invariant; otherwise split them into separate commands. Then name one concrete initiating actor (`by Customer`) or external system (`from Stripe`) on each `scenario` `step` (`CHOREO004` verifies it matches a declared `dispatches` in that context, protecting policy-only commands from accidental edge exposure).
@@ -368,6 +368,8 @@ context ordering {
     name "OrderPlaced v1"
   }
 
+  contract ordering.integration.legacy_order.v0 deprecated
+
   event OrderPlaced v1 frozen {
     aggregate Order
     fields {
@@ -387,6 +389,7 @@ context ordering {
 
   on OrderPlaced {
     publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
+    publishes ordering.integration.legacy_order.v0 via "Legacy Order Outbound ACL" when "order is not a reversal"
   }
 
   policy FulfillmentPolicy {
@@ -443,6 +446,7 @@ scenario "payment-declined" {
 
 scenario "high-value-order-review" {
   step ordering.PlaceOrder by Customer {
+    ordering.OrderPlaced when "order is not a reversal"
     payments.ChargePolicy when "high value order"
   }
 }
@@ -478,6 +482,7 @@ rule_outcome  := "rejected" | "noop" | ident_list
   - `<ctx>.<Cmd> -> Ev1[, Ev2]` selects emitted events for a multi-emit downstream command.
   - `<ctx>.<Cmd> -> rejected|noop` marks a downstream command as rejected or an idempotent no-op.
   - `<ctx>.<Policy> when "<label>"` opts into a guarded policy rule (unguarded rules always run).
+  - `<ctx>.<Event> when "<label>"` opts into a guarded `on <Event> { publishes ... when "<label>" }` rule (unguarded publishes always run; live traces omitting a guarded publish pass `choreo verify` without false missing-contract mismatches).
   - `<ctx>.<External> -> rejected` models a failing outbound external call: both the ACL and external system record `OutcomeRejected`, and the policy continues compensating siblings unless also marked `-> rejected`.
   - `<ctx>.<Policy> -> rejected` marks the policy itself as rejected.
 - **Strict validation:** Empty bodies, duplicate rules, unused rules, and unrequested branches fail loudly.
