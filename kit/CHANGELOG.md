@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.33](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.32...kit/v0.0.33) (2026-12-28)
+
+
+### Bug Fixes
+
+* **kit:** resolve latest CLI release versions dynamically across READMEs and docs ([#801](https://github.com/eventsalsa/eventsalsa/issues/801)) ([d8e589c](https://github.com/eventsalsa/eventsalsa/commit/d8e589cc343c3535890998ffed56e71f0e82fd83))
+
 ## [0.0.32](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.31...kit/v0.0.32) (2026-12-28)
 
 
