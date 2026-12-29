@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.37](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.36...kit/v0.0.37) (2026-12-29)
+
+
+### Features
+
+* **kit:** add standalone guided-review opt-in add-on ([#813](https://github.com/eventsalsa/eventsalsa/issues/813)) ([ef28a25](https://github.com/eventsalsa/eventsalsa/commit/ef28a25ebd865b342098169560c1b8adf9deb899))
+
 ## [0.0.36](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.35...kit/v0.0.36) (2026-12-28)
 
 
