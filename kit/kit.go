@@ -32,6 +32,8 @@ const (
 	AddonFx Addon = "fx"
 	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
 	AddonGitHubCI Addon = "github-ci"
+	// AddonGuidedReview adds local AI-assisted review walkthroughs for single and stacked PRs.
+	AddonGuidedReview Addon = "guided-review"
 	// AddonMonorepo adds monolith-first monorepo layout, blast-radius Shared Kernel, and trunk-based release/hotfix guidance.
 	AddonMonorepo Addon = "monorepo"
 	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
@@ -119,6 +121,7 @@ func AllAddons() []Addon {
 		AddonDLQ,
 		AddonFx,
 		AddonGitHubCI,
+		AddonGuidedReview,
 		AddonMonorepo,
 		AddonOpenAPIOgen,
 		AddonPRWorkflows,
