@@ -176,8 +176,8 @@ Add-ons (12, opt-in via -addons):
 
 `eventsalsa check-specs` supports `-level strict` (default) and `-level loose`:
 
-- **`strict` (default):** Enforces the allowlisted `specs/` layout (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context symmetry with `.choreo` `context` declarations (with `actor` and `external` scoped inside `context { ... }`), valid local links, and zero `Open Decisions` headings.
-- **`loose`:** Relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` checks for Event Storming discovery, prototypes, and `.choreo`-only repositories while still enforcing the Markdown allowlist and local link validity.
+- **`strict` (default):** Enforces the allowlisted `specs/` layout (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context symmetry with `.choreo` `context` declarations (with `actor` and `external` scoped inside `context { ... }`), valid local links, zero `Open Decisions` headings, and zero non-living-spec headings (`SPEC006`).
+- **`loose`:** Relaxes `.choreo` folder layout, per-context `domain.md` requirements, `Open Decisions`, and non-living-spec heading checks for Event Storming discovery, prototypes, and `.choreo`-only repositories while still enforcing the Markdown allowlist and local link validity.
 
 | Code | Rule | Check |
 | :--- | :--- | :--- |
@@ -185,3 +185,4 @@ Add-ons (12, opt-in via -addons):
 | `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` before build handoff (`strict`) |
 | `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `journeys/*.md` without matching `.choreo` (`strict`) |
 | `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`) |
+| `SPEC006` | `non-living-spec-heading` | Rejects non-living-spec headings (`Out of Scope`, `Non-Goals`, `Deferred`, `Future Work`, `Rejected Decisions`/`Alternatives`, `Alternatives Considered`, `Decision Log`, `Changelog`, `Revision History`, `Migration Notes`, `Session Notes`, `Agent Notes`) in `specs/**/*.md` (`strict`) |

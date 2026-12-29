@@ -20,7 +20,13 @@ var (
 
 type mdScanResult struct {
 	openDecisionLines []int
+	nonLivingHeadings []nonLivingHeading
 	links             []mdLink
+}
+
+type nonLivingHeading struct {
+	text string
+	line int
 }
 
 type mdLink struct {
@@ -78,8 +84,15 @@ func scanMarkdownLine(rawLine string, lineNum int, pendingRefDef *bool, res *mdS
 		}
 	} else {
 		trimmed := strings.TrimLeft(rawLine, " ")
-		if m := atxHeadingRe.FindStringSubmatch(trimmed); len(m) == 2 && isOpenDecisionsHeading(m[1]) {
-			res.openDecisionLines = append(res.openDecisionLines, lineNum)
+		if m := atxHeadingRe.FindStringSubmatch(trimmed); len(m) == 2 {
+			if isOpenDecisionsHeading(m[1]) {
+				res.openDecisionLines = append(res.openDecisionLines, lineNum)
+			} else if isNonLivingSpecHeading(m[1]) {
+				res.nonLivingHeadings = append(res.nonLivingHeadings, nonLivingHeading{
+					text: strings.TrimSpace(strings.TrimRight(m[1], ":# \t")),
+					line: lineNum,
+				})
+			}
 		}
 		if m := refLinkRe.FindStringSubmatch(trimmed); len(m) == 3 {
 			if target, invalidReason, ok := normalizeLocalLinkTarget(m[2]); ok {
@@ -183,9 +196,30 @@ func parseFenceLine(line string) (fenceChar byte, fenceLen int, ok bool) {
 	return ch, n, true
 }
 
+func normalizeHeading(heading string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimRight(heading, ":# \t")))
+}
+
 func isOpenDecisionsHeading(heading string) bool {
-	cleaned := strings.ToLower(strings.TrimSpace(strings.TrimRight(heading, ":# \t")))
+	cleaned := normalizeHeading(heading)
 	return cleaned == "open decisions" || cleaned == "open decision"
+}
+
+func isNonLivingSpecHeading(heading string) bool {
+	switch normalizeHeading(heading) {
+	case "out of scope", "non-goals", "non goals",
+		"deferred", "deferred work", "future work",
+		"rejected decisions", "rejected decision",
+		"rejected alternatives", "rejected alternative",
+		"alternatives considered", "alternative considered",
+		"decision log", "decisions log",
+		"changelog", "change log", "revision history", "history",
+		"migration notes", "session notes",
+		"agent notes", "prompt notes", "notes for agents":
+		return true
+	default:
+		return false
+	}
 }
 
 func stripInlineCodeSpans(line string) string {

@@ -302,6 +302,15 @@ func validateMarkdownFiles(rootFS *os.Root, mdFiles []specFile, level Level) (ma
 					Message: "committed specs/*.md must not contain an Open Decisions section",
 				})
 			}
+			for _, h := range scan.nonLivingHeadings {
+				violations = append(violations, Violation{
+					Code:    CodeNonLivingHeading,
+					Rule:    "non-living-spec-heading",
+					File:    f.disp,
+					Line:    h.line,
+					Message: fmt.Sprintf("committed specs/*.md must stay present-state-only (disallowed heading %q; move rationale to commits/PRs or docs/adr/, deferred work to issue trackers, and agent instructions to AGENTS.md/skills)", h.text),
+				})
+			}
 		}
 		for _, lnk := range scan.links {
 			if lnk.invalidReason != "" {

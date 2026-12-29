@@ -9,7 +9,7 @@ type Level string
 const (
 	// LevelStrict enforces the complete specs/ bundle layout, context parity, and anti-orphan links.
 	LevelStrict Level = "strict"
-	// LevelLoose relaxes .choreo layout, per-context domain.md, and Open Decisions checks while enforcing Markdown allowlist and link hygiene.
+	// LevelLoose relaxes .choreo layout, per-context domain.md, Open Decisions, and non-living-section heading checks while enforcing Markdown allowlist and link hygiene.
 	LevelLoose Level = "loose"
 )
 
@@ -27,10 +27,11 @@ func ParseLevel(raw string) (Level, error) {
 
 // Diagnostic rule codes emitted by speccheck.
 const (
-	CodeDisallowedPath  = "SPEC001"
-	CodeOpenDecisions   = "SPEC002"
-	CodeBrokenOrOrphan  = "SPEC003"
-	CodeContextMismatch = "SPEC004"
+	CodeDisallowedPath   = "SPEC001"
+	CodeOpenDecisions    = "SPEC002"
+	CodeBrokenOrOrphan   = "SPEC003"
+	CodeContextMismatch  = "SPEC004"
+	CodeNonLivingHeading = "SPEC006"
 )
 
 // Options configures specs/ structural and Markdown hygiene checks.

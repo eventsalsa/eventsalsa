@@ -33,7 +33,7 @@ Resolve the governing **Spec Closure**: touched `specs/<ctx>/*.choreo`, `scenari
 
 1. **`domain.md` → `spectest` (1:1):** Every numbered rule, threshold, formula, and refusal maps to an explicit `spectest` case.
 2. **`.choreo` scenario → live trace (1:1):** Every `scenario "<slug>"` executes through real public entrypoints and production adapter seams tagged with `choreo.WithFlowKey`.
-3. **Spec rot:** Flag stale `domain.md` rules referencing removed declarations and new domain branches lacking numbered rules.
+3. **Spec rot & living-spec hygiene:** Flag as **`FAIL`** stale `domain.md` rules referencing removed declarations, new domain branches lacking numbered rules, and `specs/**/*.md` diffs containing rejected-decision/alternative-comparison prose, removed-symbol history, deferred/out-of-scope backlog dumps, language/implementation internals in `domain.md`, or prompt-style filler aimed at agents/test runners (active negative business and safety invariants remain valid).
 
 ## 3. Blind Acceptance Probes (Session A)
 
