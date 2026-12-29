@@ -308,7 +308,7 @@ func validateMarkdownFiles(rootFS *os.Root, mdFiles []specFile, level Level) (ma
 					Rule:    "non-living-spec-heading",
 					File:    f.disp,
 					Line:    h.line,
-					Message: fmt.Sprintf("committed specs/*.md must stay present-state-only (disallowed heading %q; move rationale to commits/PRs or docs/adr/, deferred work to issue trackers, and agent instructions to AGENTS.md/skills)", h.text),
+					Message: fmt.Sprintf("committed specs/*.md must stay present-state-only (disallowed heading %q)", h.text),
 				})
 			}
 		}
