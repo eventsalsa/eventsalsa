@@ -374,6 +374,54 @@ func TestCheck_UnderscoreUXDirectoryIsPassThrough(t *testing.T) {
 	}
 }
 
+func TestCheck_NonLivingHeadingsRejectedInStrictMode(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+	writeSpecFile(t, dir, "specs/ordering/domain.md", strings.Join([]string{
+		"# Ordering",
+		"1. An order cannot be canceled after shipment.",
+		"```markdown",
+		"## Rejected Alternatives",
+		"Ignored inside fenced block.",
+		"```",
+		"## Business Rules",
+		"1. Valid heading.",
+		"## Rejected Decisions",
+		"- Did not use boolean flag.",
+		"## Out of Scope",
+		"- Refunds.",
+		"## Changelog",
+		"- v2 changed.",
+		"### Agent Notes",
+		"- Remember to run tests.",
+	}, "\n")+"\n")
+	writeSpecFile(t, dir, "specs/ordering/infra.md", "# Ordering Infra\n## Deferred Work\n- Partitioning.\n")
+
+	strictVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+	if err != nil {
+		t.Fatalf("Check strict: %v", err)
+	}
+	var got []string
+	for _, v := range strictVs {
+		if v.Code == speccheck.CodeNonLivingHeading {
+			got = append(got, v.File+":"+v.Message)
+		}
+	}
+	if len(got) != 5 {
+		t.Fatalf("expected 5 SPEC006 violations in strict mode, got %d: %v", len(got), strictVs)
+	}
+
+	looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
+	if err != nil {
+		t.Fatalf("Check loose: %v", err)
+	}
+	if hasCode(looseVs, speccheck.CodeNonLivingHeading) {
+		t.Fatalf("did not expect SPEC006 in loose mode, got: %v", looseVs)
+	}
+}
+
 func TestCheck_CaseInsensitiveExtensions(t *testing.T) {
 	t.Parallel()
 

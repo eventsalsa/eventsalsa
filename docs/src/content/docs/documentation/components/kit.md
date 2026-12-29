@@ -299,8 +299,8 @@ Do not combine `-packs` with `-addons none` in the same invocation (for example 
 
 [`eventsalsa.dev/kit/speccheck`](https://pkg.go.dev/eventsalsa.dev/kit/speccheck) keeps `specs/` directories organized with explicit path allowlists and two strictness levels (`-level strict|loose`, defaulting to `strict`):
 
-- **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo` (with `actor`/`external` declared inside `context { ... }`), valid local links, and zero `Open Decisions` headings.
-- **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs). Relaxes `.choreo` folder layout, per-context `domain.md` requirements, and `Open Decisions` sections while keeping the Markdown allowlist and local link validity enforced.
+- **`-level strict` (default):** Enforces the canonical `specs/` allowlist (`specs/infra.md`, `specs/<ctx>/<ctx>.choreo`, `specs/<ctx>/<capability>.choreo`, `specs/<ctx>/scenarios/*.choreo`, `specs/journeys/*.choreo`, `specs/<ctx>/domain.md`, `specs/<ctx>/infra.md`, linked `specs/<ctx>/<capability>.md`, `specs/journeys/<journey>.md`), context parity with `.choreo` (with `actor`/`external` declared inside `context { ... }`), valid local links, zero `Open Decisions` headings, and zero non-living-spec headings (`SPEC006`).
+- **`-level loose`:** Suited for active Event Storming workshops (`storming`), early prototypes, or `.choreo`-only repositories such as [`choreo/examples/with-event-sourcing`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/examples/with-event-sourcing/specs). Relaxes `.choreo` folder layout, per-context `domain.md` requirements, `Open Decisions`, and non-living-spec heading checks while keeping the Markdown allowlist and local link validity enforced.
 
 ```bash
 # Enforce full specs/ bundle structure and hygiene (default: -level strict)
@@ -319,6 +319,7 @@ eventsalsa check-specs -specs ./specs -format json
 | `SPEC002` | `open-decisions-present` | Rejects any committed `Open Decisions` heading in `specs/**/*.md` (outside fenced code blocks, `strict` only so discovery sessions can capture open questions before Gate 1). |
 | `SPEC003` | `broken-or-orphan-markdown` | Rejects broken relative Markdown links (both levels), unlinked `<ctx>/<capability>.md` splits (`strict`), and `specs/journeys/<name>.md` without a matching-basename `specs/journeys/<name>.choreo` (`strict`). |
 | `SPEC004` | `context-spec-mismatch` | Enforces 1:1 parity between `.choreo` `context <ctx>` declarations and `specs/<ctx>/{<ctx>.choreo,domain.md}` directories (`strict`). |
+| `SPEC006` | `non-living-spec-heading` | Rejects non-living-spec headings (`Out of Scope`, `Non-Goals`, `Deferred`, `Future Work`, `Rejected Decisions`/`Alternatives`, `Alternatives Considered`, `Decision Log`, `Changelog`, `Revision History`, `Migration Notes`, `Session Notes`, `Agent Notes`) in `specs/**/*.md` outside fenced code blocks (`strict` only). |
 
 ### `eventsalsa check-events`
 
