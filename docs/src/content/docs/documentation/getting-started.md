@@ -38,7 +38,7 @@ Inside your Go repository, install the full skill stack along with Claude Code c
 eventsalsa init -addons all -targets claude
 ```
 
-This writes `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact), `.agents/skills/` (**15 core skills** with offline `references/*.md` examples plus all 11 opt-in add-ons), and Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
+This writes `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact), `.agents/skills/` (**15 core skills** with offline `references/*.md` examples plus all 12 opt-in add-ons), and Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
 
 If you want a leaner context window, install only what the repository needs:
 

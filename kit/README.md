@@ -81,7 +81,7 @@ eventsalsa init -targets claude
 # Opt into the recommended pack (7 core production add-ons) + extra standalone add-ons
 eventsalsa init -packs recommended -addons openapi-ogen
 
-# Or install the full stack (all 11 add-ons) with Claude Code symlinks
+# Or install the full stack (all 12 add-ons) with Claude Code symlinks
 eventsalsa init -addons all -targets claude
 
 # Refresh installed baseline, symlinks, and previously enabled packs/add-ons without overwriting custom prose
@@ -111,12 +111,12 @@ Base rules separate **Tactical Definition** (`.choreo` + `domain.md`) from **Imp
 - **Implementation Interpretations (10):** `eventsalsa-boundaries` (+ `references/go-arch-lint.md`), `eventsalsa-runtime-config` (+ `references/env-config.md`, `references/caarlos0-env.md`), `eventsalsa-cqrs` (+ `references/cqrs.md`), `eventsalsa-event-sourcing` (+ `references/event-sourcing.md`), `eventsalsa-state-based` (+ `references/state-based.md`), `eventsalsa-query-builder` (+ `references/squirrel.md`), `eventsalsa-messaging` (+ `references/watermill.md`), `eventsalsa-encryption` (+ `references/encryption.md`), `eventsalsa-testing`, `eventsalsa-choreo-trace` (+ `references/choreo-trace.md`)
 - **Delivery & Maintenance Lifecycle (4):** `eventsalsa-configure`, `eventsalsa-sdd`, `eventsalsa-oracle`, `eventsalsa-refactoring`
 
-Optional ecosystem integrations live in **11 opt-in add-ons** or **`-packs recommended` (7 add-ons)**:
+Optional ecosystem integrations live in **12 opt-in add-ons** or **`-packs recommended` (7 add-ons)**:
 
 - **Curated Pack (`-packs recommended`, 7):** `dlq`, `fx`, `github-ci`, `pr-workflows`, `proto-buf`, `schema-isolation`, `testing-e2e`
-- **Individual Add-Ons (`-addons`, 11):**
+- **Individual Add-Ons (`-addons`, 12):**
   - **Recommended (`recommended`, 7):** `dlq` (+ `references/dlq.md`), `fx`, `github-ci`, `pr-workflows`, `proto-buf` (+ `references/proto-buf.md`), `schema-isolation` (+ `references/pg-roles.md`), `testing-e2e` (+ `references/venom.md`, `references/opencollection.md`)
-  - **Standalone (outside `recommended`, 4):** `monorepo`, `openapi-ogen`, `storming`, `ux`
+  - **Standalone (outside `recommended`, 5):** `guided-review` (+ `references/cli-review.md`), `monorepo`, `openapi-ogen`, `storming`, `ux`
 
 ```text
 $ eventsalsa list
@@ -141,10 +141,11 @@ Skills (15):
   - eventsalsa-testing       Structure test tiers, flat real-PostgreSQL integration suites, business-purpose naming, and entrypoint prefixes across unit, integration, and E2E tests.
 Packs (1, opt-in via -packs):
   - recommended              Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows) [dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e]
-Add-ons (11, opt-in via -addons):
+Add-ons (12, opt-in via -addons):
   - dlq                      Operate a decoupled PostgreSQL dead-letter queue (eventsalsa.dev/dlq) with migration-owned hot and partitioned archive tables, non-dropping capture, two-phase Redrive vs. atomic RedriveTx, subject payload scrubbing, zero-payload-leak telemetry, and an optional operator CLI.
   - fx                       Compose eventsalsa bootstrap modules with Uber fx while keeping delivery separate and runtime seams overridable in integration tests.
   - github-ci                Configure least-privilege GitHub Actions workflows automating lint, tests, architecture/spec/event gates, security scans, and single-workflow releases.
+  - guided-review            Guide reviewers locally through single PRs and stacked PR chains using non-destructive worktrees, filtered diffs, choreography context, sandbox-aware MCP fallbacks, and optional confirmed review posting.
   - monorepo                 Structure monolith-first monorepos with scoped shared kernels, independent manifest releases, and trunk-based hotfixes.
   - openapi-ogen             Interpret REST actor/external edges as contract-first ogen handlers delegating cleanly to CQRS buses with fail-closed auth and opaque 4xx responses.
   - pr-workflows             Fit eventsalsa choreography verification, diffs, and graph screenshots cleanly into standard pull request workflows without git bloat.

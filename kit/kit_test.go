@@ -462,6 +462,7 @@ func TestAddonsAndParseAddons(t *testing.T) {
 		kit.AddonDLQ,
 		kit.AddonFx,
 		kit.AddonGitHubCI,
+		kit.AddonGuidedReview,
 		kit.AddonMonorepo,
 		kit.AddonOpenAPIOgen,
 		kit.AddonPRWorkflows,
