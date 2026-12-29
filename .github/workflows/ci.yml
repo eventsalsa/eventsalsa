@@ -166,7 +166,7 @@ jobs:
         run: npm run build
 
   editors:
-    name: Choreo Editors (Tree-sitter & Zed)
+    name: Choreo Editors (Tree-sitter, Zed & Sublime)
     needs: changes
     if: >-
       github.event_name == 'push' ||
@@ -276,6 +276,35 @@ jobs:
         run: |
           cargo fmt --check
           cargo test --locked
+
+      - name: Validate Sublime syntax (bat cache & sample highlighting)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bat
+          bat_bin="$(command -v bat || command -v batcat)"
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          export XDG_CONFIG_HOME="$tmp_dir/config"
+          export XDG_CACHE_HOME="$tmp_dir/cache"
+          syntax_dir="$("$bat_bin" --config-dir)/syntaxes"
+          mkdir -p "$syntax_dir"
+          cp choreo/editors/sublime/choreo.sublime-syntax "$syntax_dir/choreo.sublime-syntax"
+          "$bat_bin" cache --build
+          "$bat_bin" --list-languages | grep -qiE '^Choreo(:|\s)'
+          mapfile -t choreo_files < <(find choreo/examples choreo/editors/tree-sitter-choreo/testdata -type f -name '*.choreo' | sort)
+          if [ "${#choreo_files[@]}" -eq 0 ]; then
+            echo "No .choreo files found for Sublime syntax check" >&2
+            exit 1
+          fi
+          for f in "${choreo_files[@]}"; do
+            "$bat_bin" --color=always --paging=never --language=Choreo "$f" > /dev/null
+          done
+          sample_out="$("$bat_bin" --color=always --paging=never --language=Choreo choreo/editors/tree-sitter-choreo/testdata/comprehensive.choreo)"
+          if ! printf '%s' "$sample_out" | grep -q $'\033\['; then
+            echo "Expected ANSI syntax highlighting escapes for comprehensive.choreo" >&2
+            exit 1
+          fi
 
   goreleaser:
     name: GoReleaser Config Check

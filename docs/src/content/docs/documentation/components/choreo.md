@@ -572,11 +572,27 @@ specs/
 
 Teams preferring module-owned specs can use the same layout colocated at `internal/<module>/specs/` alongside shared `specs/journeys/`.
 
-### Editor Support (`choreo lsp` & Zed)
+### Editor Support (`choreo lsp`, Zed, Sublime, `bat` & `delta`)
 
 `eventsalsa.dev/choreo` ships a zero-dependency Language Server (`choreo lsp`) providing live diagnostics, cross-file go-to-definition, find-references, hover cards, document outlines, completion, and format-on-save.
 
 For [Zed](https://zed.dev), install the Tree-sitter grammar and extension from [`choreo/editors/zed`](https://github.com/eventsalsa/eventsalsa/tree/main/choreo/editors/zed) (`zed: install dev extension`). When `choreo` is not already on `PATH` (or `$GOPATH/bin` / `$HOME/go/bin`), the Zed extension automatically downloads the matching `choreo` binary from [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases), or you can install it from source via `go install eventsalsa.dev/choreo/cmd/choreo@latest`. Other editors can attach directly to `choreo lsp` over stdio.
+
+For **Sublime Text**, **`bat`**, and **`git-delta` (`delta`)** CLI diffs, install [`choreo/editors/sublime/choreo.sublime-syntax`](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/editors/sublime/choreo.sublime-syntax) into `bat`'s syntax directory and rebuild the shared `syntect` cache (on Debian/Ubuntu, `bat` may be packaged as `batcat`):
+
+```sh
+BAT_BIN="$(command -v bat || command -v batcat)"
+SYNTAX_DIR="$("$BAT_BIN" --config-dir)/syntaxes"
+mkdir -p "$SYNTAX_DIR"
+curl -fsSL \
+  https://raw.githubusercontent.com/eventsalsa/eventsalsa/main/choreo/editors/sublime/choreo.sublime-syntax \
+  -o "$SYNTAX_DIR/choreo.sublime-syntax"
+"$BAT_BIN" cache --build
+"$BAT_BIN" --list-languages | grep -i choreo
+delta --list-languages | grep -i choreo   # when delta is installed
+```
+
+Once built, `git -c core.pager=delta diff ... -- specs/` highlights `.choreo` files automatically with no extra flags. For Sublime Text, copy `choreo.sublime-syntax` into `Packages/User/`.
 
 ## Runnable example
 

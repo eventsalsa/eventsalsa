@@ -107,6 +107,12 @@ choreo diff -base <base-specs-dir> -head <head-specs-dir>
 
 If live traces exist in temp paths, pass those into `choreo diff` and `choreo check -diff <diff.json>` to highlight added, removed, or changed contracts, policies, ACLs, and external calls before walking through Go files.
 
+If `delta` is installed, `.choreo` files are in the diff, you are not in a restricted sandbox, and `delta --list-languages | grep -qi choreo` finds nothing, mention once that installing `choreo/editors/sublime/choreo.sublime-syntax` via `bat cache --build` enables permanent `.choreo` highlighting in `delta` (see [choreo/editors/sublime/README.md](https://github.com/eventsalsa/eventsalsa/blob/main/choreo/editors/sublime/README.md)). Until then, `-c delta.default-language=proto` gives a quick rough fallback for `.choreo` diffs without affecting `.md` files:
+
+```sh
+git -c core.pager=delta -c delta.default-language=proto diff origin/main...origin/pr/<PR> -- specs/
+```
+
 ## 6. Optional Local Tooling (Graceful Fallback)
 
 | Tool | Role | Plain-`git` Fallback |
