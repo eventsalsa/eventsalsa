@@ -112,6 +112,8 @@ Expand-Archive -Path $Archive -DestinationPath .\choreo-bin
 ```
 
 > **Zed Editor:** When `choreo` is not already on `PATH` (or `$GOPATH/bin` / `$HOME/go/bin`), the [`choreo/editors/zed`](./editors/zed/) extension automatically downloads the matching `choreo` archive from GitHub Releases.
+>
+> **Sublime Text, `bat` & `delta`:** See [`choreo/editors/sublime`](./editors/sublime/) to install `choreo.sublime-syntax` for `.choreo` highlighting in Sublime Text, `bat`, and `git-delta` CLI diffs.
 
 ### Install from Source
 

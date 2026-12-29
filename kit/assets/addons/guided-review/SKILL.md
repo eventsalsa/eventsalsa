@@ -11,7 +11,7 @@ Reviewer-side playbook for navigating high-volume single PRs and stacked PR chai
 
 ## 1. Environment & Sandbox Adaptation
 
-- **Probe before assuming:** Check which local tools are already installed (`git`, `gh`, optional diff viewers such as `delta`/`difft`, JSON helpers like `jq`, stack CLIs such as `gt`/`gh-stack`/`jj`, and `choreo`).
+- **Probe before assuming:** Check which local tools are already installed (`git`, `gh`, optional diff viewers such as `delta`/`difft`, JSON helpers like `jq`, stack CLIs such as `gt`/`gh-stack`/`jj`, and `choreo`). Outside restricted sandboxes, when `delta` is installed and `.choreo` files appear in the diff, optionally check `delta --list-languages` once and share the `choreo.sublime-syntax` setup note from `references/cli-review.md` if `Choreo` is missing.
 - **Optional install suggestions only:** Outside restricted sandboxes, you may briefly suggest helpful optional tools if missing—never require installations or stall a review waiting for them; plain `git` commands always work as the baseline.
 - **Sandbox / MCP fallback:** In restricted sandboxes where local installs, shells, or remote `git fetch` are unavailable, recognize the constraint immediately and conduct the guided review using attached GitHub/MCP read tools instead (fetching PR metadata, file lists, diffs, and referenced files).
 

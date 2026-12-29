@@ -1,0 +1,151 @@
+%YAML 1.2
+---
+# Syntax definition for Eventsalsa .choreo specifications.
+# Used by Sublime Text, bat, and delta (via bat cache --build).
+name: Choreo
+file_extensions:
+  - choreo
+scope: source.choreo
+
+contexts:
+  main:
+    - include: comments
+    - include: strings
+    - include: attributes
+    - include: scenario-decl
+    - include: step-decl
+    - include: context-decl
+    - include: command-decl
+    - include: contract-decl
+    - include: type-decl
+    - include: reaction-header
+    - include: field-decl
+    - include: outcomes
+    - include: keywords
+    - include: builtin-types
+    - include: versions
+    - include: numbers
+    - include: operators
+    - include: punctuation
+
+  comments:
+    - match: '//.*$'
+      scope: comment.line.double-slash.choreo
+    - match: '/\*'
+      scope: punctuation.definition.comment.begin.choreo
+      push: block-comment
+
+  block-comment:
+    - meta_scope: comment.block.choreo
+    - match: '\*/'
+      scope: punctuation.definition.comment.end.choreo
+      pop: true
+
+  strings:
+    - match: '"'
+      scope: punctuation.definition.string.begin.choreo
+      push: double-quoted-string
+
+  double-quoted-string:
+    - meta_scope: string.quoted.double.choreo
+    - match: '\\.'
+      scope: constant.character.escape.choreo
+    - match: '"'
+      scope: punctuation.definition.string.end.choreo
+      pop: true
+    - match: '$'
+      scope: invalid.illegal.unclosed-string.choreo
+      pop: true
+
+  attributes:
+    - match: '(@)(encrypt|optional|nullable)\b'
+      captures:
+        1: punctuation.definition.annotation.choreo
+        2: entity.other.attribute-name.choreo
+    - match: '\b(by)(:)\s*([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: keyword.operator.choreo
+        3: variable.other.property.choreo
+
+  scenario-decl:
+    - match: '\b(scenario)\s+("(?:\\.|[^"\\])*")'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.section.choreo
+
+  step-decl:
+    - match: '\b(step)\s+([A-Za-z_][A-Za-z0-9_-]*)(\.)([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.namespace.choreo
+        3: punctuation.delimiter.choreo
+        4: entity.name.function.choreo
+
+  context-decl:
+    - match: '\b(context)\s+([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.namespace.choreo
+
+  command-decl:
+    - match: '\b(command)\s+([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.function.choreo
+
+  contract-decl:
+    - match: '\b(contract)\s+([A-Za-z_][A-Za-z0-9_.-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.type.choreo
+
+  type-decl:
+    - match: '\b(actor|external|aggregate|projection|event|policy)\s+([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.type.choreo
+
+  reaction-header:
+    - match: '\b(on)\s+(?!contract\b)([A-Za-z_][A-Za-z0-9_-]*)'
+      captures:
+        1: keyword.control.choreo
+        2: entity.name.type.choreo
+
+  field-decl:
+    - match: '\b([A-Za-z_][A-Za-z0-9_-]*)\s*(:)'
+      captures:
+        1: variable.other.property.choreo
+        2: keyword.operator.choreo
+
+  outcomes:
+    - match: '\b(rejected|noop|inline|async|erasable|rotatable)\b'
+      scope: constant.language.choreo
+
+  keywords:
+    - match: '\b(actor|external|context|aggregate|projection|contract|event|command|on|policy|scenario|step|when|fields|by|from|frozen|deprecated|upcasts|snapshot|every|partition|table|delivery|operation|name|rejects|emits|projects|publishes|calls|triggers|dispatches|via)\b'
+      scope: keyword.control.choreo
+
+  builtin-types:
+    - match: '\b(list|array|optional)(?=\s*<)'
+      scope: keyword.control.choreo
+    - match: '\b(string|bool|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|float32|float64|bytes|uuid|time|duration|decimal|any)\b'
+      scope: support.type.choreo
+
+  versions:
+    - match: '\bv[0-9]+\b'
+      scope: constant.numeric.version.choreo
+
+  numbers:
+    - match: '\b[0-9]+\b'
+      scope: constant.numeric.integer.choreo
+
+  operators:
+    - match: '->|:|\?'
+      scope: keyword.operator.choreo
+
+  punctuation:
+    - match: '[(){}\[\]<>]'
+      scope: punctuation.bracket.choreo
+    - match: '[,.]'
+      scope: punctuation.delimiter.choreo
