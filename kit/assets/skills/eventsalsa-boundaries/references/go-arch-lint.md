@@ -6,8 +6,8 @@
 <ctx>/infra/
 ├── persistence/              # stores, snapshots, eventmap-gen, StateRepository, DB codecs (+ crypto/ only if shared)
 ├── commands/                 # domain command handlers (foo.go) + shared errors.go (ErrorClassifierMiddleware)
-├── public/commands/vN/       # versioned command handlers mirroring <ctx>/public/commands/vN/ (no VN suffix)
-├── public/queries/vN/        # versioned query handlers mirroring <ctx>/public/queries/vN/ (no VN suffix)
+├── public/commands/vN/       # versioned command handlers mirroring <ctx>/public/commands/vN/
+├── public/queries/vN/        # versioned query handlers mirroring <ctx>/public/queries/vN/
 ├── projections/              # inline and async read-model projections
 ├── reactors/                 # event-store Reactor/TxReactor handlers, relays, and outbound contract publishing (event-sourced only)
 ├── subscribers/              # inbound broker message handlers (cross-BC Inbound ACLs + intra-BC policies)
