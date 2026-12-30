@@ -35,4 +35,4 @@ Keep warning-level lint non-blocking during discovery (`strict: false`), while k
 
 ## 4. Session `domain.md` Contents
 
-Keep concise present-tense `<ctx>/domain.md` files (adding `journeys/<saga>.md` only for cross-context SLAs/compensation) covering: (1) Ubiquitous Language (terms, non-goals), (2) Business Rules & Conditionals (plain numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas), (3) Context Boundaries, (4) Read Consumers & SLAs, and (5) optional Open Decisions while paused in discovery.
+Keep concise present-tense `<ctx>/domain.md` files (adding `journeys/<saga>.md` only for cross-context SLAs/compensation) without restating `.choreo` declarations. Cover only: (1) Business Rules, Value Constraints & Refusals (plain numbered lists `1.`, `2.`, `3.` with exact thresholds/formulas), (2) Read Consumers & SLAs, (3) non-obvious Ubiquitous Language terms only when not self-evident from `.choreo`, and (4) optional Open Decisions while paused in discovery. Omit `Non-Goals` and `Out of Scope` headings (strict `eventsalsa check-specs` rejects them via `SPEC002`).

@@ -23,7 +23,7 @@ Treat every run as a **specification transition** relative to the baseline (e.g.
 
 ### Gate 1 — Spec Freeze (Spec Architect)
 - Author and validate the full spec delta: `choreo fmt -w ./specs`, `choreo lint -strict [-base <base-specs>] ./specs`, `eventsalsa check-specs -dir .`, and spec-level `choreo diff` on changes/retirements.
-- Rewrite touched `specs/**/*.md` to minimal present-tense current state before freezing—prune rejected alternatives, removed-symbol history, deferred/out-of-scope sections, language internals in `domain.md`, and agent/test-runner instructions (strict `check-specs` rejects disallowed non-living headings via `SPEC002`/`SPEC006`).
+- Rewrite touched `specs/**/*.md` to minimal present-tense current state before freezing—prune rejected alternatives, removed-symbol history, deferred/out-of-scope sections, language internals in `domain.md`, untouched `timba` defaults, root-vs-BC `infra.md` duplication, agent/test-runner instructions, and anything already canonically owned by `.choreo`, `migrations/`, `contracts/`, `delivery/`, or `config/` (strict `check-specs` rejects disallowed non-living headings via `SPEC002`/`SPEC006`).
 - Resolve **all open decisions** before locking Gate 1—never dispatch Builder work while ambiguity remains.
 - When working interactively, present the `.choreo` model/diff and non-default `infra.md` choices for confirmation, explicitly stating that after approval Gate 2 runs in a fresh delegated Builder session followed by mandatory Gate 3 clean-room Oracles.
 
