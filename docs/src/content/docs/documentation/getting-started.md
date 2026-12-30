@@ -32,6 +32,10 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 Prefer prebuilt binaries? Both `eventsalsa` (`kit/v*`) and `choreo` (`choreo/v*`) publish Linux `.deb` (`amd64`, `arm64`), Linux `.tar.gz` (`amd64`, `arm64`), macOS `.tar.gz` (`arm64`, `amd64`), and Windows `.zip` (`amd64`, `arm64`) assets alongside `checksums.txt` on [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases). See [AI Kit → Prebuilt release binaries](../components/kit/#prebuilt-release-binaries) for download and checksum verification snippets.
 
+### Pick a style
+
+In `eventsalsa`, a **style** is a named, versioned bundle containing opinionated architecture rules and baseline coding-agent skills. Every repository starts with one style; **`timba`** is the first-party Go modular monolith style for DDD, CQRS, and Event Sourcing. Focused optional capabilities ship separately as independently versioned **add-ons** that layer onto any style. See [AI Kit → Styles and add-ons](../components/kit/#styles-and-add-ons), or browse [Styles](../../../styles/) and [Add-ons](../../../addons/).
+
 Inside your Go repository, initialize the [timba style](../../../styles/) along with Claude Code compatibility symlinks:
 
 ```bash

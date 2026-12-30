@@ -13,12 +13,21 @@ Start with the visual walkthrough in [Take a tour](../../../tour/) or follow the
 
 *(Note: throughout this guide, **domain** means the problem space your software models, which is often broader than or distinct from a commercial business.)*
 
+## Styles and add-ons
+
+`eventsalsa` separates opinionated architectural guidance from the CLI binary itself into two versioned, signed bundle types:
+
+- **Styles (required baseline):** A style bundles foundational `AGENTS.md` rules and a cohesive set of baseline skills for one architecture profile. Every project picks one style on `init`. **`timba`** is the first-party Go **modular monolith** style for DDD, CQRS, and Event Sourcing (shipping 19 baseline skills including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`).
+- **Add-ons (optional extensions):** An add-on delivers one focused capability (such as `storming`, `openapi-ogen`, `fx`, `monorepo`, `ux`, `pr-workflows`, or `guided-review`) that works across styles and versions independently.
+
+Browse published bundles at [Styles](../../../../styles/) and [Add-ons](../../../../addons/), or read [Contributing](../../project/contributing/) to author a new style or add-on.
+
 ## What AI Kit gives you
 
 Running `eventsalsa init -style <name>` downloads a signed bundle from GitHub Releases, verifies its Ed25519 manifest signature and SHA-256 archive digest against the trust root embedded in `eventsalsa`, caches it locally, and writes:
 
 - **Shared rules (`AGENTS.md`):** Tactical Definition vs. Implementation Interpretation and universal architectural invariants (fail-loud determinism, single-aggregate commands, explicit transactions, trust boundaries, and migration-owned schemas), fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay untouched.
-- **Style baseline skills (`.agents/skills/`):** The [`timba` style](../../../../styles/) ships **19 baseline skills** (including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`), pairing conceptual guardrails in `SKILL.md` with offline idiomatic examples in `references/*.md`.
+- **Style baseline skills (`.agents/skills/`):** The [`timba` style](../../../../styles/) (Go modular monolith) ships **19 baseline skills** (including `dlq`, `proto-buf`, `schema-isolation`, and `testing-e2e`), pairing conceptual guardrails in `SKILL.md` with offline idiomatic examples in `references/*.md`.
 - **Optional add-ons (`.agents/skills/`):** Install any of the **7 independently versioned add-ons** (`fx`, `guided-review`, `monorepo`, `openapi-ogen`, `pr-workflows`, `storming`, `ux`) only when your repository needs them.
 - **Lockfile (`.eventsalsa`):** Commits the exact installed style, add-ons, versions, SHA-256 digests, and compatibility targets (`claude`).
 - **Deterministic CLI gates:** Validate `specs/` bundles (`eventsalsa check-specs`) and guard persisted Go domain events against breaking edits or `.choreo` drift (`eventsalsa check-events`), paired with `go-arch-lint check` for import boundaries.

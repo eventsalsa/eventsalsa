@@ -8,14 +8,16 @@ const catalog = getCachedBundleCatalog('style');
 const versionsHref = `${baseUrl}styles/versions.json`;
 const tourHref = `${baseUrl}tour/`;
 const docsHref = `${baseUrl}documentation/`;
+const stylesHref = `${baseUrl}styles/`;
 const addonsHref = `${baseUrl}addons/`;
+const contributingHref = `${baseUrl}documentation/project/contributing/#contributing-a-style`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 ---
 
 <SiteLayout
 	title="Styles Catalog | eventsalsa"
-	description="Browse installable Eventsalsa architecture styles with rules, workflow skills, references, and machine-readable manifests."
+	description="Browse installable eventsalsa architecture styles with rules, workflow skills, references, and machine-readable manifests."
 >
 	<div class="catalog-shell">
 		<header class="catalog-header">
@@ -48,18 +50,23 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 		<main class="catalog-main">
 			<section class="catalog-hero">
 				<p class="catalog-eyebrow">Bundle Catalog</p>
-				<h1>Eventsalsa Styles</h1>
+				<h1>eventsalsa Styles</h1>
 				<p class="catalog-lead">
 					A style bundles foundational architecture rules and workflow skills into one versioned,
 					signed package. Install a style when initializing a repository with
 					<code>eventsalsa init -style &lt;name&gt;</code>.
 				</p>
 				<div class="catalog-links">
-					<a class="catalog-pill catalog-pill--primary" href={versionsHref}>
+					<a class="catalog-pill catalog-pill--primary" href={stylesHref} aria-current="page">Styles</a>
+					<a class="catalog-pill" href={addonsHref}>Add-ons</a>
+					<a class="catalog-pill" href={versionsHref}>
 						<span class="material-symbols-outlined" aria-hidden="true">data_object</span>
 						styles/versions.json
 					</a>
-					<a class="catalog-pill" href={addonsHref}>Browse Add-ons</a>
+					<a class="catalog-pill" href={contributingHref}>
+						<span class="material-symbols-outlined" aria-hidden="true">edit_document</span>
+						Contribute a style
+					</a>
 				</div>
 			</section>
 

@@ -1,6 +1,6 @@
 # eventsalsa/kit
 
-`eventsalsa.dev/kit` installs cryptographically verified Eventsalsa styles (such as `timba`) and independently versioned add-ons into `AGENTS.md` and `.agents/skills/`, pins them in `.eventsalsa` with SHA-256 digests, and provides a `specs/` bundle linter (`eventsalsa check-specs`) alongside a domain event compatibility & `.choreo` spec parity linter (`eventsalsa check-events`).
+`eventsalsa.dev/kit` installs cryptographically verified eventsalsa styles (such as `timba`) and independently versioned add-ons into `AGENTS.md` and `.agents/skills/`, pins them in `.eventsalsa` with SHA-256 digests, and provides a `specs/` bundle linter (`eventsalsa check-specs`) alongside a domain event compatibility & `.choreo` spec parity linter (`eventsalsa check-events`).
 
 ## Installation
 

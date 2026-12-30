@@ -9,13 +9,15 @@ const versionsHref = `${baseUrl}addons/versions.json`;
 const tourHref = `${baseUrl}tour/`;
 const docsHref = `${baseUrl}documentation/`;
 const stylesHref = `${baseUrl}styles/`;
+const addonsHref = `${baseUrl}addons/`;
+const contributingHref = `${baseUrl}documentation/project/contributing/#contributing-an-add-on`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 ---
 
 <SiteLayout
 	title="Add-ons Catalog | eventsalsa"
-	description="Browse optional installable Eventsalsa workflow and architecture add-ons with skills, references, and machine-readable manifests."
+	description="Browse optional installable eventsalsa workflow and architecture add-ons with skills, references, and machine-readable manifests."
 >
 	<div class="catalog-shell">
 		<header class="catalog-header">
@@ -48,17 +50,22 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 		<main class="catalog-main">
 			<section class="catalog-hero">
 				<p class="catalog-eyebrow">Bundle Catalog</p>
-				<h1>Eventsalsa Add-ons</h1>
+				<h1>eventsalsa Add-ons</h1>
 				<p class="catalog-lead">
-					Optional, focused skill bundles that extend any Eventsalsa style. Add one on demand with
+					Optional, focused skill bundles that extend any eventsalsa style. Add one on demand with
 					<code>eventsalsa add &lt;name&gt;</code>.
 				</p>
 				<div class="catalog-links">
-					<a class="catalog-pill catalog-pill--primary" href={versionsHref}>
+					<a class="catalog-pill" href={stylesHref}>Styles</a>
+					<a class="catalog-pill catalog-pill--primary" href={addonsHref} aria-current="page">Add-ons</a>
+					<a class="catalog-pill" href={versionsHref}>
 						<span class="material-symbols-outlined" aria-hidden="true">data_object</span>
 						addons/versions.json
 					</a>
-					<a class="catalog-pill" href={stylesHref}>Browse Styles</a>
+					<a class="catalog-pill" href={contributingHref}>
+						<span class="material-symbols-outlined" aria-hidden="true">edit_document</span>
+						Contribute an add-on
+					</a>
 				</div>
 			</section>
 
