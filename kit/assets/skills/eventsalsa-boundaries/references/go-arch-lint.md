@@ -5,7 +5,7 @@
 ```text
 <ctx>/infra/
 ├── persistence/              # stores, snapshots, eventmap-gen, StateRepository, DB codecs (+ crypto/ only if shared)
-├── commands/                 # domain command handlers (foo.go) + shared errors.go (ErrorClassifierMiddleware)
+├── commands/                 # domain command handlers (place_order.go) + shared errors.go (ErrorClassifierMiddleware)
 ├── public/commands/vN/       # versioned command handlers mirroring <ctx>/public/commands/vN/
 ├── public/queries/vN/        # versioned query handlers mirroring <ctx>/public/queries/vN/
 ├── projections/              # inline and async read-model projections

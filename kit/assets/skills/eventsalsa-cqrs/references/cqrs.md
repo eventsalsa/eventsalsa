@@ -116,84 +116,81 @@ err := cmdBus.Dispatch(ctx, cmd)
 
 ## Dual-Entry Command Handlers (`infra/commands/` & `infra/public/`)
 
-When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler in `<ctx>/infra/commands/` as the core and register a versioned public-contract handler in `<ctx>/infra/public/commands/v1/` alongside it on `command.Bus`.
+When both external delivery edges (`*commandsv1.PlaceOrder`) and intra-BC policy reactors (`domain.PlaceOrder`) dispatch the same command, keep the domain handler in `<ctx>/infra/commands/` as the core and register a versioned public-contract handler in `<ctx>/infra/public/commands/v1/` alongside it on `command.Bus`.
 
 ```go
-// <ctx>/infra/commands/foo.go
+// <ctx>/infra/commands/place_order.go
 package commands
 
-// Core domain handler: intra-BC reactors dispatch domain.Foo directly.
-type FooHandler struct {
+// PlaceOrderHandler runs the core domain write; intra-BC reactors dispatch domain.PlaceOrder directly.
+type PlaceOrderHandler struct {
 	// aggregate store / dependencies
 }
 
-var _ command.Handler[domain.Foo] = (*FooHandler)(nil)
+var _ command.Handler[domain.PlaceOrder] = (*PlaceOrderHandler)(nil)
 
-func (h *FooHandler) Handle(ctx context.Context, cmd domain.Foo) error {
+func (h *PlaceOrderHandler) Handle(ctx context.Context, cmd domain.PlaceOrder) error {
 	// load aggregate, run domain decision, persist events
 	return nil
 }
 ```
 
 ```go
-// <ctx>/infra/public/commands/v1/foo.go
+// <ctx>/infra/public/commands/v1/place_order.go
 package v1
 
 var (
-	ErrInvalidFooContract   = errors.New("foo: invalid public contract")
-	ErrInvalidSealedPayload = errors.New("foo: invalid sealed payload")
+	ErrInvalidPlaceOrderContract = errors.New("place_order: invalid public contract")
+	ErrInvalidSealedPayload      = errors.New("place_order: invalid sealed payload")
 )
 
-// Public-contract handler: delivery edges dispatch *commandsv1.Foo strictly through public/.
+// PlaceOrderHandler adapts *commandsv1.PlaceOrder for delivery edges.
 // Single-entry external-only commands may handle directly here without a domain wrapper.
-type FooHandler struct {
-	inner command.Handler[domain.Foo]
-	open  func(ctx context.Context, sealed *commandsv1.SealedPayload) (FooSecret, error)
+type PlaceOrderHandler struct {
+	inner command.Handler[domain.PlaceOrder]
+	open  func(ctx context.Context, sealed *commandsv1.SealedPayload) (OrderContact, error)
 }
 
-var _ command.Handler[*commandsv1.Foo] = (*FooHandler)(nil)
+var _ command.Handler[*commandsv1.PlaceOrder] = (*PlaceOrderHandler)(nil)
 
-func (h *FooHandler) Handle(ctx context.Context, msg *commandsv1.Foo) error {
+func (h *PlaceOrderHandler) Handle(ctx context.Context, msg *commandsv1.PlaceOrder) error {
 	domainCmd, err := h.translate(ctx, msg)
 	if err != nil {
 		return err
 	}
 	// Call directly inside the same command scope (avoids ErrNestedCommand and
-	// double retries). Because RetryMiddleware wraps this handler, transient
-	// retries on h.inner.Handle re-enter Handle: keep translation idempotent and
-	// cache unwrapped payloads or keyring lookups if open hits a KMS.
+	// double retries). Transient retries re-enter Handle, so keep translate
+	// idempotent (and cache unwrapped payloads/keys if open hits a KMS).
 	return h.inner.Handle(ctx, domainCmd)
 }
 
-func (h *FooHandler) translate(ctx context.Context, msg *commandsv1.Foo) (domain.Foo, error) {
-	if msg == nil || msg.Id == "" {
-		return domain.Foo{}, command.Reject(ErrInvalidFooContract)
+func (h *PlaceOrderHandler) translate(ctx context.Context, msg *commandsv1.PlaceOrder) (domain.PlaceOrder, error) {
+	if msg == nil || msg.OrderId == "" {
+		return domain.PlaceOrder{}, command.Reject(ErrInvalidPlaceOrderContract)
 	}
-	secret, err := h.open(ctx, msg.Secret)
+	contact, err := h.open(ctx, msg.Contact)
 	if err != nil {
-		// Classify deterministic unsealing failures as permanent refusals so
-		// RetryMiddleware never retries them; leave transient/context errors raw.
 		if errors.Is(err, ErrInvalidSealedPayload) {
-			return domain.Foo{}, command.Reject(err)
+			return domain.PlaceOrder{}, command.Reject(err)
 		}
-		return domain.Foo{}, err
+		return domain.PlaceOrder{}, err
 	}
-	return domain.Foo{ID: msg.Id, Secret: secret.Value}, nil
+	return domain.PlaceOrder{OrderID: msg.OrderId, CustomerEmail: contact.Email}, nil
 }
 ```
 
 ```go
 // Alias <ctx>/infra/public/commands/v1 as commandshandlersv1 when imported beside commands.
-func registerFoo(
+func registerPlaceOrder(
 	cmdBus *command.Bus,
-	domainHandler *commands.FooHandler,
-	publicHandler *commandshandlersv1.FooHandler,
+	domainHandler *commands.PlaceOrderHandler,
+	publicHandler *commandshandlersv1.PlaceOrderHandler,
 ) error {
-	if err := command.Register(cmdBus, domainHandler); err != nil { // domain.Foo (intra-BC)
+	if err := command.Register(cmdBus, domainHandler); err != nil { // domain.PlaceOrder (intra-BC)
 		return err
 	}
-	return command.Register(cmdBus, publicHandler) // *commandsv1.Foo (delivery edge)
+	return command.Register(cmdBus, publicHandler) // *commandsv1.PlaceOrder (delivery edge)
 }
 ```
 
-Versioned read handlers mirror `<ctx>/public/queries/vN/` the same way: `<ctx>/infra/public/queries/v1/get_foo.go` defines `package v1` `type GetFooHandler struct` implementing `query.Handler[*queriesv1.GetFoo, *queriesv1.GetFooResult]`. Shared `ErrorClassifierMiddleware` mapping lives in `<ctx>/infra/commands/errors.go`; outbound event-to-contract publishing stays in `reactors/` / `messaging/`.
+Versioned read handlers mirror `<ctx>/public/queries/vN/` the same way: `<ctx>/infra/public/queries/v1/get_order.go` defines `package v1` `type GetOrderHandler struct` implementing `query.Handler[*queriesv1.GetOrder, *queriesv1.GetOrderResult]`. Shared `ErrorClassifierMiddleware` mapping lives in `<ctx>/infra/commands/errors.go`; outbound event-to-contract publishing stays in `reactors/` / `messaging/`.

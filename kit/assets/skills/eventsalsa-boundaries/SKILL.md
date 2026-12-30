@@ -28,7 +28,7 @@ Single owner of the Go code-structure interpretation for `context` autonomy, sta
 Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way internal hygiene—**`persistence/` never imports `commands/`, `public/`, `projections/`, `reactors/`, `subscribers/`, or `messaging/`**:
 
 - `persistence/`: stores, snapshot adapters, `eventmap-gen` codecs, `StateRepository`, DB schema, and crypto helpers (extract `crypto/` only if shared with `gateways/` or `messaging/`).
-- `commands/`: unversioned domain command handlers (`foo.go`: `command.Handler[domain.Foo]`) and shared `errors.go` (`ErrorClassifierMiddleware`); policy-only commands live solely here.
+- `commands/`: unversioned domain command handlers (`place_order.go`: `command.Handler[domain.PlaceOrder]`) and shared `errors.go` (`ErrorClassifierMiddleware`); policy-only commands live solely here.
 - `public/commands/vN/` & `public/queries/vN/`: versioned command and query handlers mirroring `<ctx>/public/{commands,queries}/vN/` (command/query handlers only—outbound event-to-contract publishing stays in `reactors/` / `messaging/`).
 - `projections/`: inline and async read-model updaters.
 - `reactors/`: event-store reactive handlers and relays (event-sourced contexts only).
