@@ -99,19 +99,24 @@ func runPack(args []string) error {
 		return fmt.Errorf("pack bundle: %w", err)
 	}
 
+	outRoot, err := os.OpenRoot(*outDir)
+	if err != nil {
+		return fmt.Errorf("open output dir %q: %w", *outDir, err)
+	}
+	defer func() { _ = outRoot.Close() }()
+
 	manifest := bundle.NewManifest(vb, cleanVer, strings.TrimSpace(*keyID), archiveName, shaHex, sizeBytes, time.Now().UTC())
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
 	manifestBytes = append(manifestBytes, '\n')
-	manifestPath := filepath.Join(*outDir, bundle.ManifestFile)
-	if err := os.WriteFile(manifestPath, manifestBytes, 0o600); err != nil {
+	if err := outRoot.WriteFile(bundle.ManifestFile, manifestBytes, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", bundle.ManifestFile, err)
 	}
 
 	if *sign {
-		if err := signAndSelfVerify(*outDir, manifestBytes, manifest.KeyID); err != nil {
+		if err := signAndSelfVerify(outRoot, *outDir, manifestBytes, manifest.KeyID); err != nil {
 			return err
 		}
 	}
@@ -120,7 +125,7 @@ func runPack(args []string) error {
 	return nil
 }
 
-func signAndSelfVerify(outDir string, manifestBytes []byte, keyID string) error {
+func signAndSelfVerify(outRoot *os.Root, outDir string, manifestBytes []byte, keyID string) error {
 	rawPEM := os.Getenv("ED25519_SIGNING_KEY")
 	if strings.TrimSpace(rawPEM) == "" {
 		return fmt.Errorf("-sign requires ED25519_SIGNING_KEY environment variable")
@@ -130,8 +135,7 @@ func signAndSelfVerify(outDir string, manifestBytes []byte, keyID string) error 
 		return fmt.Errorf("parse ED25519_SIGNING_KEY: %w", err)
 	}
 	sigText := bundle.SignManifest(manifestBytes, priv)
-	sigPath := filepath.Join(outDir, bundle.ManifestSigFile)
-	if err := os.WriteFile(sigPath, []byte(sigText), 0o600); err != nil { //nolint:gosec // outDir is a validated CLI output flag
+	if err := outRoot.WriteFile(bundle.ManifestSigFile, []byte(sigText), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", bundle.ManifestSigFile, err)
 	}
 	pub, ok := priv.Public().(ed25519.PublicKey)
@@ -170,13 +174,17 @@ func runVerify(args []string) error {
 }
 
 func verifyDistDir(distDir, wantKeyID string, pub ed25519.PublicKey) error {
-	manifestPath := filepath.Join(distDir, bundle.ManifestFile)
-	manifestBytes, err := os.ReadFile(manifestPath) //nolint:gosec // CLI verifies caller-supplied dist directory
+	distRoot, err := os.OpenRoot(distDir)
+	if err != nil {
+		return fmt.Errorf("open dist dir %q: %w", distDir, err)
+	}
+	defer func() { _ = distRoot.Close() }()
+
+	manifestBytes, err := distRoot.ReadFile(bundle.ManifestFile)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", bundle.ManifestFile, err)
 	}
-	sigPath := filepath.Join(distDir, bundle.ManifestSigFile)
-	sigBytes, err := os.ReadFile(sigPath) //nolint:gosec // CLI verifies caller-supplied dist directory
+	sigBytes, err := distRoot.ReadFile(bundle.ManifestSigFile)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", bundle.ManifestSigFile, err)
 	}
@@ -198,8 +206,7 @@ func verifyDistDir(distDir, wantKeyID string, pub ed25519.PublicKey) error {
 		return err
 	}
 
-	archivePath := filepath.Join(distDir, m.Archive)
-	tarGzBytes, err := os.ReadFile(archivePath) //nolint:gosec // m.Archive is validated strictly as <name>-<version>.tar.gz
+	tarGzBytes, err := distRoot.ReadFile(m.Archive)
 	if err != nil {
 		return fmt.Errorf("read archive %q: %w", m.Archive, err)
 	}

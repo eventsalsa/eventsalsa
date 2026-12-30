@@ -44,19 +44,25 @@ func ValidateDir(dir string) (*ValidatedBundle, error) {
 		return nil, walkErr
 	}
 
-	cfg, err := readAndValidateConfig(absDir)
+	root, err := os.OpenRoot(absDir)
+	if err != nil {
+		return nil, fmt.Errorf("open bundle root %q: %w", absDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	cfg, err := readAndValidateConfig(root, filepath.Base(absDir))
 	if err != nil {
 		return nil, err
 	}
-	version, err := readAndValidateVersion(absDir)
+	version, err := readAndValidateVersion(root)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := validateRules(absDir, cfg.Kind)
+	rules, err := validateRules(root, absDir, cfg.Kind)
 	if err != nil {
 		return nil, err
 	}
-	skills, err := validateSkills(absDir)
+	skills, err := validateSkills(root, absDir)
 	if err != nil {
 		return nil, err
 	}
@@ -125,9 +131,8 @@ func rejectSymlinks(root string) error {
 	})
 }
 
-func readAndValidateConfig(absDir string) (BundleConfig, error) {
-	cfgPath := filepath.Join(absDir, BundleConfigFile)
-	raw, err := os.ReadFile(cfgPath) //nolint:gosec // cfgPath is joined with validated absDir
+func readAndValidateConfig(root *os.Root, base string) (BundleConfig, error) {
+	raw, err := root.ReadFile(BundleConfigFile)
 	if err != nil {
 		return BundleConfig{}, fmt.Errorf("read %s: %w", BundleConfigFile, err)
 	}
@@ -144,7 +149,6 @@ func readAndValidateConfig(absDir string) (BundleConfig, error) {
 	if !kebabNamePattern.MatchString(cfg.Name) {
 		return BundleConfig{}, fmt.Errorf("%s name %q must be lowercase kebab-case", BundleConfigFile, cfg.Name)
 	}
-	base := filepath.Base(absDir)
 	if cfg.Name != base {
 		return BundleConfig{}, fmt.Errorf("%s name %q does not match directory name %q", BundleConfigFile, cfg.Name, base)
 	}
@@ -154,9 +158,8 @@ func readAndValidateConfig(absDir string) (BundleConfig, error) {
 	return cfg, nil
 }
 
-func readAndValidateVersion(absDir string) (string, error) {
-	versionPath := filepath.Join(absDir, VersionFile)
-	raw, err := os.ReadFile(versionPath) //nolint:gosec // versionPath is joined with validated absDir
+func readAndValidateVersion(root *os.Root) (string, error) {
+	raw, err := root.ReadFile(VersionFile)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
@@ -170,7 +173,7 @@ func readAndValidateVersion(absDir string) (string, error) {
 	return ver, nil
 }
 
-func validateRules(absDir string, kind Kind) ([]string, error) {
+func validateRules(root *os.Root, absDir string, kind Kind) ([]string, error) {
 	rulesDir := filepath.Join(absDir, "rules")
 	info, err := os.Lstat(rulesDir)
 	if err != nil {
@@ -203,7 +206,7 @@ func validateRules(absDir string, kind Kind) ([]string, error) {
 		if !strings.HasSuffix(posixRel, ".md") {
 			return fmt.Errorf("rule file %s must have .md extension", posixRel)
 		}
-		data, rdErr := os.ReadFile(p) //nolint:gosec // p is discovered under validated rulesDir
+		data, rdErr := root.ReadFile(rel)
 		if rdErr != nil {
 			return fmt.Errorf("read rule %s: %w", posixRel, rdErr)
 		}
@@ -226,7 +229,7 @@ func validateRules(absDir string, kind Kind) ([]string, error) {
 	return rules, nil
 }
 
-func validateSkills(absDir string) ([]string, error) {
+func validateSkills(root *os.Root, absDir string) ([]string, error) {
 	skillsDir := filepath.Join(absDir, "skills")
 	entries, err := os.ReadDir(skillsDir)
 	if err != nil {
@@ -242,7 +245,7 @@ func validateSkills(absDir string) ([]string, error) {
 		if !kebabNamePattern.MatchString(skillName) {
 			return nil, fmt.Errorf("skill directory name %q must be lowercase kebab-case", skillName)
 		}
-		if err := validateSingleSkill(filepath.Join(skillsDir, skillName), skillName); err != nil {
+		if err := validateSingleSkill(root, absDir, skillName); err != nil {
 			return nil, fmt.Errorf("skill %s: %w", skillName, err)
 		}
 		skills = append(skills, skillName)
@@ -254,9 +257,9 @@ func validateSkills(absDir string) ([]string, error) {
 	return skills, nil
 }
 
-func validateSingleSkill(skillDir, skillName string) error {
-	skillFile := filepath.Join(skillDir, "SKILL.md")
-	raw, err := os.ReadFile(skillFile) //nolint:gosec // skillFile is joined with validated skillDir
+func validateSingleSkill(root *os.Root, absDir, skillName string) error {
+	skillRel := filepath.Join("skills", skillName)
+	raw, err := root.ReadFile(filepath.Join(skillRel, "SKILL.md"))
 	if err != nil {
 		return fmt.Errorf("read SKILL.md: %w", err)
 	}
@@ -276,14 +279,15 @@ func validateSingleSkill(skillDir, skillName string) error {
 		return fmt.Errorf("frontmatter description must not be empty")
 	}
 
-	refs, err := collectSkillReferences(skillDir)
+	refs, err := collectSkillReferences(root, absDir, skillRel)
 	if err != nil {
 		return err
 	}
 	return checkReferencesLinked(content, refs)
 }
 
-func collectSkillReferences(skillDir string) (map[string]struct{}, error) {
+func collectSkillReferences(root *os.Root, absDir, skillRel string) (map[string]struct{}, error) {
+	skillDir := filepath.Join(absDir, skillRel)
 	refsDir := filepath.Join(skillDir, "references")
 	info, err := os.Lstat(refsDir)
 	if err != nil {
@@ -304,6 +308,10 @@ func collectSkillReferences(skillDir string) (map[string]struct{}, error) {
 		if d.IsDir() {
 			return nil
 		}
+		bundleRel, brErr := filepath.Rel(absDir, p)
+		if brErr != nil {
+			return brErr
+		}
 		rel, rErr := filepath.Rel(skillDir, p)
 		if rErr != nil {
 			return rErr
@@ -312,7 +320,7 @@ func collectSkillReferences(skillDir string) (map[string]struct{}, error) {
 		if !strings.HasSuffix(posixRel, ".md") {
 			return fmt.Errorf("reference file %s must have .md extension", posixRel)
 		}
-		data, rdErr := os.ReadFile(p) //nolint:gosec // p is discovered under validated refsDir
+		data, rdErr := root.ReadFile(bundleRel)
 		if rdErr != nil {
 			return fmt.Errorf("read reference %s: %w", posixRel, rdErr)
 		}

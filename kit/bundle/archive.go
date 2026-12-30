@@ -36,6 +36,12 @@ func PackDir(dir, outTarGzPath string) (sha256Hex string, sizeBytes int64, err e
 		return "", 0, err
 	}
 
+	srcRoot, err := os.OpenRoot(absDir)
+	if err != nil {
+		return "", 0, fmt.Errorf("open bundle root %q: %w", absDir, err)
+	}
+	defer func() { _ = srcRoot.Close() }()
+
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
 	gzw.ModTime = time.Time{}
@@ -43,7 +49,7 @@ func PackDir(dir, outTarGzPath string) (sha256Hex string, sizeBytes int64, err e
 	tw := tar.NewWriter(gzw)
 
 	for _, e := range entries {
-		if wErr := writeTarFile(tw, e); wErr != nil {
+		if wErr := writeTarFile(srcRoot, tw, e); wErr != nil {
 			_ = tw.Close()
 			_ = gzw.Close()
 			return "", 0, wErr
@@ -145,8 +151,8 @@ func walkPackSubtree(absDir, topPath string) ([]archiveEntry, error) {
 	return out, nil
 }
 
-func writeTarFile(tw *tar.Writer, e archiveEntry) error {
-	data, err := os.ReadFile(e.absPath) //nolint:gosec // e.absPath is collected under validated bundle dir
+func writeTarFile(srcRoot *os.Root, tw *tar.Writer, e archiveEntry) error {
+	data, err := srcRoot.ReadFile(filepath.FromSlash(e.posixPath))
 	if err != nil {
 		return fmt.Errorf("read %s: %w", e.posixPath, err)
 	}
@@ -190,6 +196,11 @@ func ExtractVerified(tarGzBytes []byte, wantSHA256, destDir string) error {
 	if mkErr := os.MkdirAll(absDest, 0o750); mkErr != nil {
 		return fmt.Errorf("create destination dir %q: %w", absDest, mkErr)
 	}
+	destRoot, err := os.OpenRoot(absDest)
+	if err != nil {
+		return fmt.Errorf("open destination root %q: %w", absDest, err)
+	}
+	defer func() { _ = destRoot.Close() }()
 
 	gzr, err := gzip.NewReader(bytes.NewReader(tarGzBytes))
 	if err != nil {
@@ -215,11 +226,11 @@ func ExtractVerified(tarGzBytes []byte, wantSHA256, destDir string) error {
 		if fileCount > MaxArchiveFiles {
 			return fmt.Errorf("archive exceeds max entry count (%d)", MaxArchiveFiles)
 		}
-		targetPath, pErr := safeExtractPath(absDest, hdr.Name)
+		relPath, pErr := safeExtractRelPath(hdr.Name)
 		if pErr != nil {
 			return pErr
 		}
-		written, eErr := extractTarEntry(tr, hdr, targetPath, MaxArchiveBytes-totalBytes)
+		written, eErr := extractTarEntry(destRoot, tr, hdr, relPath, MaxArchiveBytes-totalBytes)
 		if eErr != nil {
 			return eErr
 		}
@@ -231,7 +242,7 @@ func ExtractVerified(tarGzBytes []byte, wantSHA256, destDir string) error {
 	return nil
 }
 
-func safeExtractPath(absDest, rawName string) (string, error) {
+func safeExtractRelPath(rawName string) (string, error) {
 	if rawName == "" || strings.ContainsRune(rawName, 0) {
 		return "", fmt.Errorf("invalid archive entry name %q", rawName)
 	}
@@ -250,18 +261,17 @@ func safeExtractPath(absDest, rawName string) (string, error) {
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
 		return "", fmt.Errorf("archive entry escapes destination: %q", rawName)
 	}
-	target := filepath.Join(absDest, filepath.FromSlash(cleaned))
-	rel, err := filepath.Rel(absDest, target)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+	localRel := filepath.FromSlash(cleaned)
+	if !filepath.IsLocal(localRel) || strings.Contains(localRel, "..") {
 		return "", fmt.Errorf("archive entry escapes destination root: %q", rawName)
 	}
-	return target, nil
+	return localRel, nil
 }
 
-func extractTarEntry(tr *tar.Reader, hdr *tar.Header, targetPath string, remaining int64) (int64, error) {
+func extractTarEntry(destRoot *os.Root, tr *tar.Reader, hdr *tar.Header, relPath string, remaining int64) (int64, error) {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
-		if err := os.MkdirAll(targetPath, 0o750); err != nil {
+		if err := destRoot.MkdirAll(relPath, 0o750); err != nil {
 			return 0, fmt.Errorf("create dir %q: %w", hdr.Name, err)
 		}
 		return 0, nil
@@ -269,8 +279,11 @@ func extractTarEntry(tr *tar.Reader, hdr *tar.Header, targetPath string, remaini
 		if hdr.Size < 0 || hdr.Size > remaining {
 			return 0, fmt.Errorf("archive entry %q exceeds max decompressed size (%d bytes)", hdr.Name, MaxArchiveBytes)
 		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
-			return 0, fmt.Errorf("create parent dir for %q: %w", hdr.Name, err)
+		parent := filepath.Dir(relPath)
+		if parent != "." {
+			if err := destRoot.MkdirAll(parent, 0o750); err != nil {
+				return 0, fmt.Errorf("create parent dir for %q: %w", hdr.Name, err)
+			}
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, remaining+1))
 		if err != nil {
@@ -279,7 +292,7 @@ func extractTarEntry(tr *tar.Reader, hdr *tar.Header, targetPath string, remaini
 		if int64(len(data)) > remaining {
 			return 0, fmt.Errorf("archive entry %q exceeds max decompressed size (%d bytes)", hdr.Name, MaxArchiveBytes)
 		}
-		if err := os.WriteFile(targetPath, data, 0o600); err != nil {
+		if err := destRoot.WriteFile(relPath, data, 0o600); err != nil {
 			return 0, fmt.Errorf("write entry %q: %w", hdr.Name, err)
 		}
 		return int64(len(data)), nil
