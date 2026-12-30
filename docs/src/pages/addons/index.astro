@@ -5,12 +5,10 @@ import { getCachedBundleCatalog } from '../../lib/bundle-assets';
 
 const baseUrl = import.meta.env.BASE_URL;
 const catalog = getCachedBundleCatalog('addon');
-const versionsHref = `${baseUrl}addons/versions.json`;
 const tourHref = `${baseUrl}tour/`;
 const docsHref = `${baseUrl}documentation/`;
 const stylesHref = `${baseUrl}styles/`;
 const addonsHref = `${baseUrl}addons/`;
-const contributingHref = `${baseUrl}documentation/project/contributing/#contributing-an-add-on`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 ---
@@ -58,14 +56,6 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 				<div class="catalog-links">
 					<a class="catalog-pill" href={stylesHref}>Styles</a>
 					<a class="catalog-pill catalog-pill--primary" href={addonsHref} aria-current="page">Add-ons</a>
-					<a class="catalog-pill" href={versionsHref}>
-						<span class="material-symbols-outlined" aria-hidden="true">data_object</span>
-						addons/versions.json
-					</a>
-					<a class="catalog-pill" href={contributingHref}>
-						<span class="material-symbols-outlined" aria-hidden="true">edit_document</span>
-						Contribute an add-on
-					</a>
 				</div>
 			</section>
 
@@ -260,10 +250,6 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 		border-color: var(--color-primary);
 		background: var(--color-primary-soft);
 		color: var(--color-primary);
-	}
-
-	.catalog-pill .material-symbols-outlined {
-		font-size: 1rem;
 	}
 
 	.catalog-grid {
