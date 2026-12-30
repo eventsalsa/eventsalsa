@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.31](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.30...choreo/v0.0.31) (2026-12-30)
+
+
+### Features
+
+* **choreo,kit:** add choreo.sublime-syntax for bat/delta/Sublime with CI gate ([#815](https://github.com/eventsalsa/eventsalsa/issues/815)) ([e10695b](https://github.com/eventsalsa/eventsalsa/commit/e10695b4b038ce2f8bc8d165b90ad61d1b8d5d35))
+
 ## [0.0.30](https://github.com/eventsalsa/eventsalsa/compare/choreo/v0.0.29...choreo/v0.0.30) (2026-12-28)
 
 
