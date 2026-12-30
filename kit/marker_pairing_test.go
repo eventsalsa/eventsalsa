@@ -5,7 +5,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"eventsalsa.dev/kit/bundle"
 )
+
+func testStyleBundle() Bundle {
+	return Bundle{
+		Kind:        bundle.KindStyle,
+		Name:        "timba",
+		Version:     "0.0.1",
+		Description: "Test style",
+		Source:      SourceRegistry,
+		SHA256:      strings.Repeat("a", 64),
+		Rules:       "# Test Eventsalsa Rules\n\nFollow the spec.",
+		Skills: []Skill{
+			{
+				Name:        "eventsalsa-alpha",
+				Description: "Alpha skill",
+				Content:     "---\nname: eventsalsa-alpha\ndescription: Alpha skill\n---\n\n# Alpha\n",
+			},
+		},
+	}
+}
 
 func TestInstall_RejectsMalformedMarkers(t *testing.T) {
 	t.Parallel()
@@ -69,7 +90,7 @@ func TestInstall_RejectsMalformedMarkers(t *testing.T) {
 				t.Fatalf("seed AGENTS.md: %v", err)
 			}
 
-			_, err := Install(InstallOptions{ProjectDir: dir})
+			_, err := Install(InstallOptions{ProjectDir: dir, Style: testStyleBundle()})
 			if err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
@@ -86,196 +107,6 @@ func TestInstall_RejectsMalformedMarkers(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestReadAddonsMarker_ScopedToActiveManagedBlock(t *testing.T) {
-	t.Parallel()
-
-	t.Run("ignores prose outside active managed block", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		agentsPath := filepath.Join(dir, "AGENTS.md")
-		content := "# Project Profile\n\n" +
-			"Example marker format: <!-- eventsalsa-kit-addons: fx,proto-buf -->\n\n" +
-			beginMarker + "\nmanaged rules without addons\n" + endMarker + "\n\n" +
-			"# Footer\nTrailing note: <!-- eventsalsa-kit-addons: github-ci -->\n"
-		if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
-			t.Fatalf("write AGENTS.md: %v", err)
-		}
-
-		got, err := readAddonsMarker(agentsPath)
-		if err != nil {
-			t.Fatalf("readAddonsMarker: %v", err)
-		}
-		if len(got) != 0 {
-			t.Fatalf("readAddonsMarker = %v, want empty", got)
-		}
-		detected, err := DetectInstalledAddons(dir)
-		if err != nil {
-			t.Fatalf("DetectInstalledAddons: %v", err)
-		}
-		if len(detected) != 0 {
-			t.Fatalf("DetectInstalledAddons = %v, want empty", detected)
-		}
-	})
-
-	t.Run("ignores marker when file has no managed block", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		agentsPath := filepath.Join(dir, "AGENTS.md")
-		content := "# Notes\nMentions <!-- eventsalsa-kit-addons: fx --> in prose.\n"
-		if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
-			t.Fatalf("write AGENTS.md: %v", err)
-		}
-
-		got, err := readAddonsMarker(agentsPath)
-		if err != nil {
-			t.Fatalf("readAddonsMarker: %v", err)
-		}
-		if len(got) != 0 {
-			t.Fatalf("readAddonsMarker = %v, want empty", got)
-		}
-	})
-
-	t.Run("errors when managed block is malformed", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		agentsPath := filepath.Join(dir, "AGENTS.md")
-		content := beginMarker + "\n<!-- eventsalsa-kit-addons: fx -->\n"
-		if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
-			t.Fatalf("write AGENTS.md: %v", err)
-		}
-
-		if _, err := readAddonsMarker(agentsPath); err == nil {
-			t.Fatal("expected error for malformed managed block")
-		}
-		if _, err := DetectInstalledAddons(dir); err == nil {
-			t.Fatal("expected DetectInstalledAddons error for malformed managed block")
-		}
-	})
-
-	t.Run("errors on multiline unclosed duplicate empty and unknown addons markers", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name    string
-			block   string
-			wantErr string
-		}{
-			{
-				name:    "multiline",
-				block:   "<!-- eventsalsa-kit-addons: fx\nother comment -->",
-				wantErr: "multiline add-ons marker",
-			},
-			{
-				name:    "unclosed",
-				block:   "<!-- eventsalsa-kit-addons: fx",
-				wantErr: "unclosed add-ons marker",
-			},
-			{
-				name:    "duplicate",
-				block:   "<!-- eventsalsa-kit-addons: fx -->\n<!-- eventsalsa-kit-addons: proto-buf -->",
-				wantErr: "duplicate add-ons marker",
-			},
-			{
-				name:    "empty token",
-				block:   "<!-- eventsalsa-kit-addons: fx,,proto-buf -->",
-				wantErr: "empty add-on name",
-			},
-			{
-				name:    "unknown addon",
-				block:   "<!-- eventsalsa-kit-addons: fx,typo-addon -->",
-				wantErr: `unknown add-on "typo-addon"`,
-			},
-			{
-				name:    "whitespace only",
-				block:   "<!-- eventsalsa-kit-addons:   -->",
-				wantErr: "empty add-on name",
-			},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				dir := t.TempDir()
-				agentsPath := filepath.Join(dir, "AGENTS.md")
-				content := beginMarker + "\n" + tc.block + "\n" + endMarker + "\n"
-				if err := os.WriteFile(agentsPath, []byte(content), 0o600); err != nil {
-					t.Fatalf("write AGENTS.md: %v", err)
-				}
-				_, err := readAddonsMarker(agentsPath)
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("readAddonsMarker err = %v, want substring %q", err, tc.wantErr)
-				}
-			})
-		}
-	})
-
-	t.Run("errors on real IO error reading rule file", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		agentsDir := filepath.Join(dir, "AGENTS.md")
-		if err := os.Mkdir(agentsDir, 0o750); err != nil {
-			t.Fatalf("mkdir AGENTS.md: %v", err)
-		}
-		if _, err := readAddonsMarker(agentsDir); err == nil {
-			t.Fatal("expected IO error reading directory as rule file")
-		}
-	})
-
-	t.Run("reads only active block marker on sync after addon removal", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		agentsPath := filepath.Join(dir, "AGENTS.md")
-		prose := "# Project Notes\n\n" +
-			"Example marker syntax: <!-- eventsalsa-kit-addons: fx -->\n\n"
-		if err := os.WriteFile(agentsPath, []byte(prose), 0o600); err != nil {
-			t.Fatalf("seed AGENTS.md: %v", err)
-		}
-
-		if _, err := Install(InstallOptions{
-			ProjectDir: dir,
-			Addons:     []Addon{AddonFx, AddonProtoBuf},
-		}); err != nil {
-			t.Fatalf("install with fx and proto-buf: %v", err)
-		}
-		if _, err := Install(InstallOptions{
-			ProjectDir: dir,
-			Addons:     []Addon{AddonProtoBuf},
-		}); err != nil {
-			t.Fatalf("remove fx: %v", err)
-		}
-
-		detected, err := DetectInstalledAddons(dir)
-		if err != nil {
-			t.Fatalf("DetectInstalledAddons after removing fx: %v", err)
-		}
-		if len(detected) != 1 || detected[0] != AddonProtoBuf {
-			t.Fatalf("DetectInstalledAddons after removing fx = %v, want [proto-buf]", detected)
-		}
-		if _, err := Install(InstallOptions{
-			ProjectDir: dir,
-			Addons:     detected,
-		}); err != nil {
-			t.Fatalf("sync with detected addons: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".agents", "skills", "eventsalsa-fx", "SKILL.md")); !os.IsNotExist(err) {
-			t.Fatalf("expected eventsalsa-fx skill absent after sync, err=%v", err)
-		}
-		raw, err := os.ReadFile(agentsPath)
-		if err != nil {
-			t.Fatalf("read AGENTS.md: %v", err)
-		}
-		if !strings.HasPrefix(string(raw), prose) {
-			t.Fatalf("expected surrounding user prose intact:\n%s", string(raw))
-		}
-	})
 }
 
 func TestStripKitFencedBlock_ValidAndMalformed(t *testing.T) {
@@ -342,35 +173,9 @@ func TestStripKitFencedBlock_ValidAndMalformed(t *testing.T) {
 			})
 		}
 	})
-
-	t.Run("cleanupLegacyFencedFile fails on malformed legacy .rules", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-		rulesContent := "# Keep\n" + beginMarker + "\nunclosed\n"
-		rulesPath := filepath.Join(dir, ".rules")
-		if err := os.WriteFile(rulesPath, []byte(rulesContent), 0o600); err != nil {
-			t.Fatalf("seed .rules: %v", err)
-		}
-
-		_, err := Install(InstallOptions{ProjectDir: dir})
-		if err == nil {
-			t.Fatal("expected Install to reject malformed .rules")
-		}
-		if !strings.Contains(err.Error(), "malformed managed block") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		got, rErr := os.ReadFile(rulesPath)
-		if rErr != nil {
-			t.Fatalf("read .rules: %v", rErr)
-		}
-		if string(got) != rulesContent {
-			t.Fatalf(".rules was mutated on error:\ngot:\n%s\nwant:\n%s", string(got), rulesContent)
-		}
-	})
 }
 
-func TestInstall_UpdatesValidBlockPreservingSurroundingProse(t *testing.T) {
+func TestInstall_UpdatesValidBlockPreservingSurroundingProseNoAddonMarker(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -382,9 +187,27 @@ func TestInstall_UpdatesValidBlockPreservingSurroundingProse(t *testing.T) {
 		t.Fatalf("seed AGENTS.md: %v", err)
 	}
 
+	addon := Bundle{
+		Kind:        bundle.KindAddon,
+		Name:        "fx",
+		Version:     "0.0.1",
+		Description: "Uber fx",
+		Source:      SourceRegistry,
+		SHA256:      strings.Repeat("b", 64),
+		Skills: []Skill{
+			{
+				Name:        "eventsalsa-fx",
+				Description: "Uber fx skill",
+				Summary:     "Uber fx summary",
+				Content:     "---\nname: eventsalsa-fx\ndescription: Uber fx skill\n---\n\n# Fx\n",
+			},
+		},
+	}
+
 	if _, err := Install(InstallOptions{
 		ProjectDir: dir,
-		Addons:     []Addon{AddonProtoBuf},
+		Style:      testStyleBundle(),
+		Addons:     []Bundle{addon},
 	}); err != nil {
 		t.Fatalf("Install update: %v", err)
 	}
@@ -403,8 +226,11 @@ func TestInstall_UpdatesValidBlockPreservingSurroundingProse(t *testing.T) {
 	if strings.Contains(text, "old rules") {
 		t.Fatalf("expected old managed body replaced:\n%s", text)
 	}
-	if !strings.Contains(text, "<!-- eventsalsa-kit-addons: proto-buf -->") {
-		t.Fatalf("expected proto-buf addons marker inside block:\n%s", text)
+	if strings.Contains(text, "eventsalsa-kit-addons") {
+		t.Fatalf("AGENTS.md must not contain legacy eventsalsa-kit-addons marker:\n%s", text)
+	}
+	if !strings.Contains(text, "eventsalsa-fx") || !strings.Contains(text, "Uber fx summary") {
+		t.Fatalf("expected active add-on skill listed in AGENTS.md:\n%s", text)
 	}
 	if strings.Count(text, beginMarker) != 1 || strings.Count(text, endMarker) != 1 {
 		t.Fatalf("expected exactly one marker pair:\n%s", text)

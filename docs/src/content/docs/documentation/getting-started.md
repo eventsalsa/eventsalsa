@@ -32,28 +32,36 @@ go install eventsalsa.dev/choreo/cmd/choreo@latest
 
 Prefer prebuilt binaries? Both `eventsalsa` (`kit/v*`) and `choreo` (`choreo/v*`) publish Linux `.deb` (`amd64`, `arm64`), Linux `.tar.gz` (`amd64`, `arm64`), macOS `.tar.gz` (`arm64`, `amd64`), and Windows `.zip` (`amd64`, `arm64`) assets alongside `checksums.txt` on [GitHub Releases](https://github.com/eventsalsa/eventsalsa/releases). See [AI Kit → Prebuilt release binaries](../components/kit/#prebuilt-release-binaries) for download and checksum verification snippets.
 
-Inside your Go repository, install the full skill stack along with Claude Code compatibility symlinks:
+Inside your Go repository, initialize the [timba style](../../../styles/) along with Claude Code compatibility symlinks:
 
 ```bash
-eventsalsa init -addons all -targets claude
+eventsalsa init -style timba -targets claude
 ```
 
-This writes `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact), `.agents/skills/` (**15 core skills** with offline `references/*.md` examples plus all 12 opt-in add-ons), and Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
+This verifies the signed release from GitHub Releases against the Ed25519 trust root embedded in `eventsalsa`, caches it locally, and writes:
 
-If you want a leaner context window, install only what the repository needs:
+- `AGENTS.md` (fenced between `<!-- eventsalsa-kit:begin -->` and `<!-- eventsalsa-kit:end -->` so team notes stay intact).
+- `.agents/skills/` (**19 baseline skills** from `timba`, with offline `references/*.md` examples).
+- `.eventsalsa` lockfile pinning exact versions and SHA-256 digests.
+- Claude Code symlinks (`CLAUDE.md` and `.claude/skills/`). Tools that read `AGENTS.md` and `.agents/skills/` natively (`Antigravity`, `Zed`, `Cursor`, `Codex`) work without `-targets claude`.
+
+Add or upgrade optional [add-ons](../../../addons/) independently at any time:
 
 ```bash
-# Baseline only: AGENTS.md + 15 core skills
-eventsalsa init
+# Install the Event Storming and OpenAPI add-ons during init
+eventsalsa init -style timba -addons storming,openapi-ogen -targets claude
 
-# Recommended production pack: dlq, fx, github-ci, pr-workflows, proto-buf, schema-isolation, testing-e2e
-eventsalsa init -packs recommended
+# Or add an add-on later
+eventsalsa add guided-review
 
-# Pick individual add-ons (for example Event Storming + OpenAPI)
-eventsalsa init -addons storming,openapi-ogen
+# Upgrade installed style and add-ons within their current major version
+eventsalsa upgrade
+
+# Reconcile disk strictly to .eventsalsa without bumping versions (ideal for CI)
+eventsalsa upgrade -locked
 ```
 
-Run `eventsalsa list` at any time to inspect the skills, packs, and add-ons compiled into your CLI.
+Run `eventsalsa list` at any time to query the live catalog at `eventsalsa.dev/styles/` and `eventsalsa.dev/addons/`.
 
 ## 2. Configure your repository (`eventsalsa-configure`)
 

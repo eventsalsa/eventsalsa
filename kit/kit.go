@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,10 +8,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-)
 
-//go:embed assets/rules/eventsalsa.md assets/skills assets/addons
-var assetsFS embed.FS
+	"eventsalsa.dev/kit/bundle"
+)
 
 // Target identifies an optional compatibility target installed as symlinks over the AGENTS.md / .agents baseline.
 type Target string
@@ -22,83 +20,41 @@ const (
 	TargetClaude Target = "claude"
 )
 
-// Addon identifies an optional composable context add-on.
-type Addon string
-
 const (
-	// AddonDLQ adds PostgreSQL dead-letter queue guardrails and consumer/Watermill/CLI integration references.
-	AddonDLQ Addon = "dlq"
-	// AddonFx adds Uber fx DI module boundary, middleware group, and fx.Decorate testability rules.
-	AddonFx Addon = "fx"
-	// AddonGitHubCI adds GitHub Actions CI/Security + choreography PR diff workflow context.
-	AddonGitHubCI Addon = "github-ci"
-	// AddonGuidedReview adds local AI-assisted review walkthroughs for single and stacked PRs.
-	AddonGuidedReview Addon = "guided-review"
-	// AddonMonorepo adds monolith-first monorepo layout, blast-radius Shared Kernel, and trunk-based release/hotfix guidance.
-	AddonMonorepo Addon = "monorepo"
-	// AddonOpenAPIOgen adds contract-first OpenAPI + ogen transport handler context.
-	AddonOpenAPIOgen Addon = "openapi-ogen"
-	// AddonPRWorkflows adds guidance for fitting eventsalsa choreography diffs and graph previews into PR workflows.
-	AddonPRWorkflows Addon = "pr-workflows"
-	// AddonProtoBuf adds Protobuf + buf contract context (*pb pointer safety, timestamppb guards).
-	AddonProtoBuf Addon = "proto-buf"
-	// AddonSchemaIsolation adds PostgreSQL schema-level BC isolation using LOGIN NOINHERIT CQRS roles and SET LOCAL ROLE.
-	AddonSchemaIsolation Addon = "schema-isolation"
-	// AddonStorming adds interactive Event Storming workshop facilitation producing .choreo specs and living domain.md specifications.
-	AddonStorming Addon = "storming"
-	// AddonTestingE2E adds black-box end-to-end testing guardrails and Venom / Bruno OpenCollection references.
-	AddonTestingE2E Addon = "testing-e2e"
-	// AddonUX adds optional client UI/UX spec separation guidance (DESIGN.md + ux.md under specs/_ux/).
-	AddonUX Addon = "ux"
+	beginMarker   = "<!-- eventsalsa-kit:begin -->"
+	endMarker     = "<!-- eventsalsa-kit:end -->"
+	managedHeader = "<!-- managed-by: eventsalsa.dev/kit -->"
 )
 
-const (
-	beginMarker       = "<!-- eventsalsa-kit:begin -->"
-	endMarker         = "<!-- eventsalsa-kit:end -->"
-	managedHeader     = "<!-- managed-by: eventsalsa.dev/kit -->"
-	addonsBeginPrefix = "<!-- eventsalsa-kit-addons: "
-	addonsEndSuffix   = " -->"
-)
-
-// Skill describes one embedded core agent skill bundled inside eventsalsa.dev/kit.
+// Skill describes one agent skill loaded from a style or add-on bundle.
 type Skill struct {
 	References  map[string]string
 	Name        string
 	Description string
-	Content     string
-}
-
-// AddonPack describes one optional composable context/skill pack bundled inside eventsalsa.dev/kit.
-type AddonPack struct {
-	References  map[string]string
-	ID          Addon
-	Name        string
 	Summary     string
-	Description string
 	Content     string
 }
 
-// Pack identifies a curated bundle of related optional Eventsalsa add-ons.
-type Pack string
-
-const (
-	// PackRecommended enables the opinionated production service add-on bundle.
-	PackRecommended Pack = "recommended"
-)
-
-// PackDefinition describes a curated bundle of optional add-on IDs.
-type PackDefinition struct {
-	ID          Pack
+// Bundle represents a validated local or cryptographically verified registry style or add-on bundle.
+type Bundle struct {
+	Kind        bundle.Kind
+	Name        string
+	Version     string
 	Description string
-	Addons      []Addon
+	Source      string // SourceRegistry or SourceLocal
+	Path        string // selector path when Source == SourceLocal
+	SHA256      string // 64 lowercase hex digest when Source == SourceRegistry
+	Rules       string // combined rules/*.md for styles
+	Skills      []Skill
 }
 
-// InstallOptions configures where and how embedded rules, skills, packs, and add-ons are installed.
+// InstallOptions configures where and how a style bundle, optional add-on bundles,
+// compatibility targets, and .eventsalsa lockfile are installed.
 type InstallOptions struct {
 	ProjectDir string
+	Style      Bundle
+	Addons     []Bundle
 	Targets    []Target
-	Packs      []Pack
-	Addons     []Addon
 	DryRun     bool
 }
 
@@ -113,83 +69,6 @@ func AllTargets() []Target {
 	return []Target{
 		TargetClaude,
 	}
-}
-
-// AllAddons returns every supported optional add-on ID in deterministic order.
-func AllAddons() []Addon {
-	return []Addon{
-		AddonDLQ,
-		AddonFx,
-		AddonGitHubCI,
-		AddonGuidedReview,
-		AddonMonorepo,
-		AddonOpenAPIOgen,
-		AddonPRWorkflows,
-		AddonProtoBuf,
-		AddonSchemaIsolation,
-		AddonStorming,
-		AddonTestingE2E,
-		AddonUX,
-	}
-}
-
-// AllPacks returns every curated add-on bundle pack in deterministic order.
-func AllPacks() []PackDefinition {
-	return []PackDefinition{
-		{
-			ID:          PackRecommended,
-			Description: "Opinionated production service add-ons (DI, Protobuf, schema isolation, DLQ, E2E, CI, PR workflows)",
-			Addons: []Addon{
-				AddonDLQ,
-				AddonFx,
-				AddonGitHubCI,
-				AddonPRWorkflows,
-				AddonProtoBuf,
-				AddonSchemaIsolation,
-				AddonTestingE2E,
-			},
-		},
-	}
-}
-
-// ExpandPacks resolves one or more packs into deduplicated, sorted add-on IDs.
-func ExpandPacks(packs ...Pack) ([]Addon, error) {
-	if len(packs) == 0 {
-		return nil, nil
-	}
-	defs := AllPacks()
-	byID := make(map[Pack][]Addon, len(defs))
-	for _, p := range defs {
-		byID[p.ID] = p.Addons
-	}
-	var collected []Addon
-	for _, p := range packs {
-		addons, ok := byID[p]
-		if !ok {
-			return nil, fmt.Errorf("kit: unknown pack %q (want %s, or none)", p, validPackNames())
-		}
-		collected = append(collected, addons...)
-	}
-	return MergeAddons(collected), nil
-}
-
-// MergeAddons combines add-on slices into a deduplicated, sorted list.
-func MergeAddons(groups ...[]Addon) []Addon {
-	seen := make(map[Addon]bool)
-	for _, g := range groups {
-		for _, a := range g {
-			seen[a] = true
-		}
-	}
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make([]Addon, 0, len(seen))
-	for a := range seen {
-		out = append(out, a)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }
 
 // ParseTargets parses a comma-separated list of optional compatibility targets ("none"/"" for baseline only, "all" for AllTargets).
@@ -212,9 +91,6 @@ func ParseTargets(csv string) ([]Target, error) {
 		if token == "none" {
 			return nil, errors.New(`kit: "none" cannot be combined with other targets`)
 		}
-		if deprecatedTarget(token) {
-			return nil, deprecatedTargetError(raw)
-		}
 		t := Target(token)
 		if !isValidTarget(t) {
 			return nil, fmt.Errorf("kit: unknown target %q (want claude, all, or none)", raw)
@@ -228,249 +104,115 @@ func ParseTargets(csv string) ([]Target, error) {
 	return out, nil
 }
 
-// ParsePacks parses a comma-separated list of curated add-on packs ("none" or "" returns empty).
-func ParsePacks(csv string) ([]Pack, error) {
-	trimmed := strings.TrimSpace(csv)
-	if trimmed == "" || strings.EqualFold(trimmed, "none") {
-		return nil, nil
-	}
-	return parseTokenCSV(trimmed, "pack", "packs", isValidPack, validPackNames()+", or none")
-}
-
-// ParseAddons parses a comma-separated list of optional add-on identifiers ("none"/"", "all").
-func ParseAddons(csv string) ([]Addon, error) {
-	trimmed := strings.TrimSpace(csv)
-	if trimmed == "" || strings.EqualFold(trimmed, "none") {
-		return nil, nil
-	}
-	if strings.EqualFold(trimmed, "all") {
-		return AllAddons(), nil
-	}
-	return parseTokenCSV(trimmed, "add-on", "add-ons", isValidAddon, validAddonNames()+", all, or none")
-}
-
-func parseTokenCSV[T ~string](
-	trimmed, singular, plural string,
-	isValid func(T) bool,
-	validHint string,
-) ([]T, error) {
-	parts := strings.Split(trimmed, ",")
-	seen := make(map[T]bool, len(parts))
-	out := make([]T, 0, len(parts))
-	for _, raw := range parts {
-		token := strings.ToLower(strings.TrimSpace(raw))
-		if token == "" {
-			return nil, fmt.Errorf("kit: empty %s name in %q", singular, trimmed)
-		}
-		if token == "none" {
-			return nil, fmt.Errorf(`kit: "none" cannot be combined with other %s`, plural)
-		}
-		val := T(token)
-		if !isValid(val) {
-			return nil, fmt.Errorf("kit: unknown %s %q (want %s)", singular, raw, validHint)
-		}
-		if !seen[val] {
-			seen[val] = true
-			out = append(out, val)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out, nil
-}
-
-// DetectInstalledTargets inspects projectDir and returns optional compatibility targets that appear configured.
-func DetectInstalledTargets(projectDir string) []Target {
-	root := cleanProjectDir(projectDir)
-	if hasClaudeTargetInstalled(root) {
-		return []Target{TargetClaude}
-	}
-	return nil
-}
-
-func hasClaudeTargetInstalled(root string) bool {
-	return hasClaudeInstructionInstalled(root) || hasClaudeSkillInstalled(root)
-}
-
-func hasClaudeInstructionInstalled(root string) bool {
-	claudeMD := filepath.Join(root, "CLAUDE.md")
-	info, err := os.Lstat(claudeMD)
+// LoadBundleDir validates a bundle directory with bundle.ValidateDir and loads its rules and skills.
+func LoadBundleDir(dir, source, localPath, sha256Hex string) (Bundle, error) {
+	vb, err := bundle.ValidateDir(dir)
 	if err != nil {
-		return false
+		return Bundle{}, fmt.Errorf("kit: validate bundle %q: %w", dir, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		target, rErr := os.Readlink(claudeMD)
-		return rErr == nil && filepath.Clean(target) == "AGENTS.md"
+	root, err := os.OpenRoot(vb.Dir)
+	if err != nil {
+		return Bundle{}, fmt.Errorf("kit: open bundle root %q: %w", vb.Dir, err)
 	}
-	// Detect legacy non-symlink kit-managed CLAUDE.md during upgrades.
-	// #nosec G304 -- caller project directory file path
-	//nolint:gosec // G304: caller project directory file path
-	data, rErr := os.ReadFile(filepath.Clean(claudeMD))
-	return rErr == nil && strings.Contains(string(data), beginMarker)
+	defer func() { _ = root.Close() }()
+
+	rules, err := loadBundleRules(root, vb.Rules)
+	if err != nil {
+		return Bundle{}, err
+	}
+	skills, err := loadBundleSkills(root, vb.Skills)
+	if err != nil {
+		return Bundle{}, err
+	}
+
+	ver := vb.Version
+	if ver == "" && source == SourceLocal {
+		ver = "local"
+	}
+	if source == "" {
+		source = SourceLocal
+	}
+	return Bundle{
+		Kind:        vb.Config.Kind,
+		Name:        vb.Config.Name,
+		Version:     ver,
+		Description: vb.Config.Description,
+		Source:      source,
+		Path:        localPath,
+		SHA256:      sha256Hex,
+		Rules:       rules,
+		Skills:      skills,
+	}, nil
 }
 
-func hasClaudeSkillInstalled(root string) bool {
-	skillsDir := filepath.Join(root, ".claude", "skills")
-	entries, err := os.ReadDir(skillsDir)
-	if err != nil {
-		return false
+// LoadBundleArchive extracts verified tarGzBytes into a temporary subdirectory named bundleName,
+// validates it, and loads its rules and skills as a registry Bundle.
+func LoadBundleArchive(tarGzBytes []byte, bundleName, wantSHA256 string) (Bundle, error) {
+	if !lockKebabNamePattern.MatchString(bundleName) {
+		return Bundle{}, fmt.Errorf("kit: invalid bundle name %q", bundleName)
 	}
-	for _, ent := range entries {
-		name := ent.Name()
-		if !strings.HasPrefix(name, "eventsalsa-") {
+	tmpDir, err := os.MkdirTemp("", "eventsalsa-bundle-*")
+	if err != nil {
+		return Bundle{}, fmt.Errorf("kit: create temp dir for bundle: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	extractDir := filepath.Join(tmpDir, bundleName)
+	if err := bundle.ExtractVerified(tarGzBytes, wantSHA256, extractDir); err != nil {
+		return Bundle{}, fmt.Errorf("kit: extract bundle: %w", err)
+	}
+	return LoadBundleDir(extractDir, SourceRegistry, "", wantSHA256)
+}
+
+func loadBundleRules(root *os.Root, rulePaths []string) (string, error) {
+	if len(rulePaths) == 0 {
+		return "", nil
+	}
+	ordered := make([]string, 0, len(rulePaths))
+	hasPrimary := false
+	for _, p := range rulePaths {
+		if p == "rules/eventsalsa.md" {
+			hasPrimary = true
 			continue
 		}
-		if isManagedClaudeSkillEntry(filepath.Join(skillsDir, name), name) {
-			return true
-		}
+		ordered = append(ordered, p)
 	}
-	return false
-}
+	sort.Strings(ordered)
+	if hasPrimary {
+		ordered = append([]string{"rules/eventsalsa.md"}, ordered...)
+	}
 
-func isManagedClaudeSkillEntry(entryPath, name string) bool {
-	info, err := os.Lstat(entryPath)
-	if err != nil {
-		return false
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		target, rErr := os.Readlink(entryPath)
-		return rErr == nil && filepath.ToSlash(filepath.Clean(target)) == "../../.agents/skills/"+name
-	}
-	// #nosec G304 -- caller project directory skill file path
-	//nolint:gosec // G304: caller project directory skill file path
-	data, rErr := os.ReadFile(filepath.Join(entryPath, "SKILL.md"))
-	return rErr == nil && strings.Contains(string(data), managedHeader)
-}
-
-// DetectInstalledAddons inspects projectDir for previously enabled optional add-on packs.
-func DetectInstalledAddons(projectDir string) ([]Addon, error) {
-	root := cleanProjectDir(projectDir)
-	ruleFiles := []string{
-		filepath.Join(root, "AGENTS.md"),
-		filepath.Join(root, ".rules"),
-		filepath.Join(root, "CLAUDE.md"),
-		filepath.Join(root, ".agents", "rules", "eventsalsa.md"),
-		filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc"),
-	}
-	var detected []Addon
-	for _, rf := range ruleFiles {
-		addons, err := readAddonsMarker(rf)
+	sections := make([]string, 0, len(ordered))
+	for _, rel := range ordered {
+		data, err := root.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
-			return nil, err
+			return "", fmt.Errorf("kit: read rule %s: %w", rel, err)
 		}
-		detected = append(detected, addons...)
-	}
-
-	addons, err := Addons()
-	if err != nil {
-		return nil, err
-	}
-	for i := range addons {
-		if hasAddonSkillDir(root, &addons[i]) {
-			detected = append(detected, addons[i].ID)
+		trimmed := strings.TrimSpace(string(data))
+		if trimmed != "" {
+			sections = append(sections, trimmed)
 		}
 	}
-
-	return MergeAddons(detected), nil
+	return strings.Join(sections, "\n\n"), nil
 }
 
-func hasAddonSkillDir(root string, addon *AddonPack) bool {
-	candidates := []string{
-		filepath.Join(root, ".agents", "skills", addon.Name, "SKILL.md"),
-		filepath.Join(root, ".claude", "skills", addon.Name, "SKILL.md"),
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return true
+func loadBundleSkills(root *os.Root, skillNames []string) ([]Skill, error) {
+	skills := make([]Skill, 0, len(skillNames))
+	for _, name := range skillNames {
+		skillRel := filepath.Join("skills", name)
+		raw, err := root.ReadFile(filepath.Join(skillRel, "SKILL.md"))
+		if err != nil {
+			return nil, fmt.Errorf("kit: read skill %s: %w", name, err)
 		}
-	}
-	return false
-}
-
-func readAddonsMarker(path string) ([]Addon, error) {
-	clean := filepath.Clean(path)
-	// #nosec G304 -- target path derived from caller ProjectDir
-	//nolint:gosec // G304: target path derived from caller ProjectDir
-	data, err := os.ReadFile(clean)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+		refs, err := loadBundleReferences(root, skillRel)
+		if err != nil {
+			return nil, fmt.Errorf("kit: load references for skill %s: %w", name, err)
 		}
-		return nil, fmt.Errorf("kit: read %s: %w", clean, err)
-	}
-	content := string(data)
-	startIdx, endIdx, found, err := findManagedBlock(content)
-	if err != nil {
-		return nil, fmt.Errorf("kit: parse managed block in %s: %w", clean, err)
-	}
-	if !found {
-		return nil, nil
-	}
-	block := content[startIdx+len(beginMarker) : endIdx]
-	start := strings.Index(block, addonsBeginPrefix)
-	if start < 0 {
-		return nil, nil
-	}
-	rest := block[start+len(addonsBeginPrefix):]
-	end := strings.Index(rest, addonsEndSuffix)
-	if end < 0 {
-		return nil, fmt.Errorf("kit: unclosed add-ons marker in %s", clean)
-	}
-	rawList := rest[:end]
-	if strings.Contains(rawList, "\n") {
-		return nil, fmt.Errorf("kit: multiline add-ons marker in %s", clean)
-	}
-	if strings.Contains(rest[end+len(addonsEndSuffix):], addonsBeginPrefix) {
-		return nil, fmt.Errorf("kit: duplicate add-ons marker in %s", clean)
-	}
-	parts := strings.Split(rawList, ",")
-	out := make([]Addon, 0, len(parts))
-	for _, raw := range parts {
-		token := strings.ToLower(strings.TrimSpace(raw))
-		if token == "" {
-			return nil, fmt.Errorf("kit: empty add-on name in marker %q in %s", rawList, clean)
-		}
-		a := Addon(token)
-		if !isValidAddon(a) {
-			return nil, fmt.Errorf("kit: unknown add-on %q in %s (want %s)", strings.TrimSpace(raw), clean, validAddonNames())
-		}
-		out = append(out, a)
-	}
-	return MergeAddons(out), nil
-}
-
-// RulesContent returns the embedded authoritative Eventsalsa rules markdown document.
-func RulesContent() (string, error) {
-	data, err := assetsFS.ReadFile("assets/rules/eventsalsa.md")
-	if err != nil {
-		return "", fmt.Errorf("kit: read embedded rules: %w", err)
-	}
-	return string(data), nil
-}
-
-// Skills returns all embedded core Eventsalsa agent skills sorted by skill name.
-func Skills() ([]Skill, error) {
-	entries, err := fs.ReadDir(assetsFS, "assets/skills")
-	if err != nil {
-		return nil, fmt.Errorf("kit: list embedded skills: %w", err)
-	}
-	skills := make([]Skill, 0, len(entries))
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		baseDir := "assets/skills/" + ent.Name()
-		raw, rErr := assetsFS.ReadFile(baseDir + "/SKILL.md")
-		if rErr != nil {
-			return nil, fmt.Errorf("kit: read skill %s: %w", ent.Name(), rErr)
-		}
-		refs, refErr := loadReferences(baseDir)
-		if refErr != nil {
-			return nil, fmt.Errorf("kit: load references for skill %s: %w", ent.Name(), refErr)
-		}
-		content := string(raw)
+		content := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		skills = append(skills, Skill{
-			Name:        ent.Name(),
+			Name:        name,
 			Description: extractFrontmatterField(content, "description"),
+			Summary:     extractFrontmatterField(content, "summary"),
 			Content:     content,
 			References:  refs,
 		})
@@ -479,51 +221,20 @@ func Skills() ([]Skill, error) {
 	return skills, nil
 }
 
-// Addons returns all embedded optional Eventsalsa add-on context packs sorted by add-on ID.
-func Addons() ([]AddonPack, error) {
-	entries, err := fs.ReadDir(assetsFS, "assets/addons")
+func loadBundleReferences(root *os.Root, skillRel string) (map[string]string, error) {
+	refRel := filepath.Join(skillRel, "references")
+	info, err := root.Lstat(refRel)
 	if err != nil {
-		return nil, fmt.Errorf("kit: list embedded add-ons: %w", err)
-	}
-	packs := make([]AddonPack, 0, len(entries))
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		baseDir := "assets/addons/" + ent.Name()
-		raw, rErr := assetsFS.ReadFile(baseDir + "/SKILL.md")
-		if rErr != nil {
-			return nil, fmt.Errorf("kit: read add-on %s: %w", ent.Name(), rErr)
-		}
-		refs, refErr := loadReferences(baseDir)
-		if refErr != nil {
-			return nil, fmt.Errorf("kit: load references for add-on %s: %w", ent.Name(), refErr)
-		}
-		content := string(raw)
-		id := Addon(extractFrontmatterField(content, "addon"))
-		if id == "" {
-			id = Addon(ent.Name())
-		}
-		packs = append(packs, AddonPack{
-			ID:          id,
-			Name:        extractFrontmatterField(content, "name"),
-			Summary:     extractFrontmatterField(content, "summary"),
-			Description: extractFrontmatterField(content, "description"),
-			Content:     content,
-			References:  refs,
-		})
-	}
-	sort.Slice(packs, func(i, j int) bool { return packs[i].ID < packs[j].ID })
-	return packs, nil
-}
-
-func loadReferences(baseDir string) (map[string]string, error) {
-	refDir := baseDir + "/references"
-	entries, err := fs.ReadDir(assetsFS, refDir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("references must be a regular directory")
+	}
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(refRel))
+	if err != nil {
 		return nil, err
 	}
 	var refs map[string]string
@@ -534,19 +245,20 @@ func loadReferences(baseDir string) (map[string]string, error) {
 		if !strings.HasSuffix(ent.Name(), ".md") {
 			return nil, fmt.Errorf("non-markdown file %q is not allowed in references/", ent.Name())
 		}
-		raw, rErr := assetsFS.ReadFile(refDir + "/" + ent.Name())
+		raw, rErr := root.ReadFile(filepath.Join(refRel, ent.Name()))
 		if rErr != nil {
 			return nil, rErr
 		}
 		if refs == nil {
 			refs = make(map[string]string, len(entries))
 		}
-		refs["references/"+ent.Name()] = string(raw)
+		refs["references/"+ent.Name()] = strings.ReplaceAll(string(raw), "\r\n", "\n")
 	}
 	return refs, nil
 }
 
-// Install renders and writes embedded rules, skills, and selected optional add-ons into opts.ProjectDir idempotently.
+// Install renders and writes the style rules, merged style+addon skills, optional
+// compatibility symlinks, and .eventsalsa lockfile into opts.ProjectDir idempotently.
 //
 //nolint:gocritic // hugeParam: value InstallOptions struct simplifies caller literals
 func Install(opts InstallOptions) (actions []FileAction, err error) {
@@ -555,19 +267,14 @@ func Install(opts InstallOptions) (actions []FileAction, err error) {
 	if err != nil {
 		return nil, err
 	}
-	allPacks, err := Addons()
+	if vErr := validateInstallBundles(&opts.Style, opts.Addons); vErr != nil {
+		return nil, vErr
+	}
+	mergedSkills, err := mergeAndCheckSkills(&opts.Style, opts.Addons)
 	if err != nil {
 		return nil, err
 	}
-	selectedPacks, activeAddons, err := resolveAddonPacks(opts.Packs, opts.Addons, allPacks)
-	if err != nil {
-		return nil, err
-	}
-	rules, err := RulesContent()
-	if err != nil {
-		return nil, err
-	}
-	skills, err := Skills()
+	lockfileBytes, err := buildLockfileBytes(&opts.Style, opts.Addons, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -585,40 +292,83 @@ func Install(opts InstallOptions) (actions []FileAction, err error) {
 	}
 
 	plan := newInstallPlan()
-	if err := planBaseline(projRoot, root, rules, skills, allPacks, selectedPacks, activeAddons, &plan); err != nil {
+	if err := planBaseline(projRoot, root, opts.Style.Rules, mergedSkills, lockfileBytes, &plan); err != nil {
 		return nil, err
 	}
-	planLegacyRuleCleanup(projRoot, root, &plan)
-	planClaudeTarget(root, containsTarget(targets, TargetClaude), skills, allPacks, activeAddons, &plan)
+	planClaudeTarget(projRoot, root, containsTarget(targets, TargetClaude), mergedSkills, &plan)
 	return executeInstallPlan(projRoot, root, &plan, opts.DryRun)
+}
+
+func validateInstallBundles(style *Bundle, addons []Bundle) error {
+	if style.Kind != bundle.KindStyle {
+		return fmt.Errorf("kit: style bundle %q has kind %q, want %q", style.Name, style.Kind, bundle.KindStyle)
+	}
+	if strings.TrimSpace(style.Rules) == "" {
+		return fmt.Errorf("kit: style bundle %q must contain non-empty rules", style.Name)
+	}
+	seenAddons := make(map[string]bool, len(addons))
+	for i := range addons {
+		a := &addons[i]
+		if a.Kind != bundle.KindAddon {
+			return fmt.Errorf("kit: add-on bundle %q has kind %q, want %q", a.Name, a.Kind, bundle.KindAddon)
+		}
+		if seenAddons[a.Name] {
+			return fmt.Errorf("kit: duplicate add-on bundle %q", a.Name)
+		}
+		seenAddons[a.Name] = true
+	}
+	return nil
+}
+
+func mergeAndCheckSkills(style *Bundle, addons []Bundle) ([]Skill, error) {
+	owner := make(map[string]string)
+	var merged []Skill
+
+	add := func(bundleLabel string, skills []Skill) error {
+		for _, sk := range skills {
+			if prev, exists := owner[sk.Name]; exists {
+				return fmt.Errorf("kit: skill name collision: %q is provided by both %s and %s", sk.Name, prev, bundleLabel)
+			}
+			owner[sk.Name] = bundleLabel
+			merged = append(merged, sk)
+		}
+		return nil
+	}
+
+	if err := add("style "+style.Name, style.Skills); err != nil {
+		return nil, err
+	}
+	for i := range addons {
+		if err := add("addon "+addons[i].Name, addons[i].Skills); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].Name < merged[j].Name })
+	return merged, nil
+}
+
+func buildLockfileBytes(style *Bundle, addons []Bundle, targets []Target) ([]byte, error) {
+	lf := Lockfile{
+		SchemaVersion: LockfileSchemaVersion,
+		Style:         lockEntryFromBundle(style),
+		Targets:       targets,
+	}
+	if len(addons) > 0 {
+		lf.Addons = make([]LockedEntry, len(addons))
+		for i := range addons {
+			lf.Addons[i] = lockEntryFromBundle(&addons[i])
+		}
+	}
+	return MarshalLockfile(&lf)
 }
 
 func resolveTargets(targets []Target) ([]Target, error) {
 	for _, t := range targets {
-		if deprecatedTarget(string(t)) {
-			return nil, deprecatedTargetError(string(t))
-		}
 		if !isValidTarget(t) {
-			return nil, fmt.Errorf("kit: unsupported target %q", t)
+			return nil, fmt.Errorf("kit: unsupported target %q (want claude)", t)
 		}
 	}
 	return targets, nil
-}
-
-func deprecatedTarget(token string) bool {
-	switch strings.ToLower(strings.TrimSpace(token)) {
-	case "agents-md", "antigravity", "cursor", "zed":
-		return true
-	default:
-		return false
-	}
-}
-
-func deprecatedTargetError(raw string) error {
-	return fmt.Errorf(
-		"kit: target %q has been removed — AGENTS.md and .agents/skills/ are always installed by default; use -targets claude only for Claude Code symlinks (or omit -targets)",
-		raw,
-	)
 }
 
 func containsTarget(targets []Target, want Target) bool {
@@ -628,32 +378,6 @@ func containsTarget(targets []Target, want Target) bool {
 		}
 	}
 	return false
-}
-
-func resolveAddonPacks(
-	packs []Pack,
-	requested []Addon,
-	allPacks []AddonPack,
-) ([]AddonPack, map[Addon]bool, error) {
-	packAddons, err := ExpandPacks(packs...)
-	if err != nil {
-		return nil, nil, err
-	}
-	merged := MergeAddons(packAddons, requested)
-	active := make(map[Addon]bool, len(merged))
-	for _, a := range merged {
-		if !isValidAddon(a) {
-			return nil, nil, fmt.Errorf("kit: unsupported add-on %q", a)
-		}
-		active[a] = true
-	}
-	selected := make([]AddonPack, 0, len(active))
-	for i := range allPacks {
-		if active[allPacks[i].ID] {
-			selected = append(selected, allPacks[i])
-		}
-	}
-	return selected, active, nil
 }
 
 type symlinkSpec struct {
@@ -666,7 +390,6 @@ type installPlan struct {
 	removals        map[string]bool
 	symlinks        map[string]symlinkSpec
 	symlinkRemovals map[string]symlinkSpec
-	fencedCleanups  map[string]bool
 }
 
 func newInstallPlan() installPlan {
@@ -675,7 +398,6 @@ func newInstallPlan() installPlan {
 		removals:        make(map[string]bool),
 		symlinks:        make(map[string]symlinkSpec),
 		symlinkRemovals: make(map[string]symlinkSpec),
-		fencedCleanups:  make(map[string]bool),
 	}
 }
 
@@ -684,15 +406,14 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 	symlinkPaths := sortedSymlinkKeys(plan.symlinks)
 	removePaths := sortedBoolKeys(plan.removals)
 	removeLinkPaths := sortedSymlinkKeys(plan.symlinkRemovals)
-	cleanupPaths := sortedBoolKeys(plan.fencedCleanups)
 
 	if err := validateInstallPlan(
-		projRoot, root, plan.symlinks, writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths,
+		projRoot, root, plan.symlinks, writePaths, symlinkPaths, removePaths, removeLinkPaths,
 	); err != nil {
 		return nil, err
 	}
 
-	actions := make([]FileAction, 0, len(writePaths)+len(symlinkPaths)+len(removePaths)+len(removeLinkPaths)+len(cleanupPaths))
+	actions := make([]FileAction, 0, len(writePaths)+len(symlinkPaths)+len(removePaths)+len(removeLinkPaths))
 	for _, p := range writePaths {
 		act, applyErr := applyManagedFile(projRoot, root, p, plan.writes[p], dryRun)
 		if applyErr != nil {
@@ -725,15 +446,6 @@ func executeInstallPlan(projRoot *os.Root, root string, plan *installPlan, dryRu
 			actions = append(actions, *act)
 		}
 	}
-	for _, p := range cleanupPaths {
-		act, clErr := cleanupLegacyFencedFile(projRoot, root, p, dryRun)
-		if clErr != nil {
-			return nil, clErr
-		}
-		if act != nil {
-			actions = append(actions, *act)
-		}
-	}
 	return actions, nil
 }
 
@@ -741,7 +453,7 @@ func validateInstallPlan(
 	projRoot *os.Root,
 	root string,
 	symlinks map[string]symlinkSpec,
-	writePaths, symlinkPaths, removePaths, removeLinkPaths, cleanupPaths []string,
+	writePaths, symlinkPaths, removePaths, removeLinkPaths []string,
 ) error {
 	for _, p := range writePaths {
 		if _, _, err := checkManagedTarget(projRoot, root, p); err != nil {
@@ -759,7 +471,7 @@ func validateInstallPlan(
 			}
 		}
 	}
-	for _, group := range [][]string{removePaths, removeLinkPaths, cleanupPaths} {
+	for _, group := range [][]string{removePaths, removeLinkPaths} {
 		for _, p := range group {
 			if _, err := checkConfinedPath(projRoot, root, p); err != nil {
 				return err
@@ -773,120 +485,167 @@ func planBaseline(
 	projRoot *os.Root,
 	root, rules string,
 	skills []Skill,
-	allPacks, selectedPacks []AddonPack,
-	activeAddons map[Addon]bool,
+	lockfileBytes []byte,
 	plan *installPlan,
 ) error {
 	agentsPath := filepath.Join(root, "AGENTS.md")
-	rendered, err := renderBlockFile(projRoot, root, agentsPath, renderCombinedBlock(rules, skills, selectedPacks))
+	rendered, err := renderBlockFile(projRoot, root, agentsPath, renderCombinedBlock(rules, skills))
 	if err != nil {
 		return err
 	}
 	plan.writes[agentsPath] = rendered
-	planSkillDirectory(projRoot, root, filepath.Join(root, ".agents", "skills"), skills, allPacks, activeAddons, plan)
+	plan.writes[filepath.Join(root, LockfileName)] = string(lockfileBytes)
+	planSkillDirectory(projRoot, root, filepath.Join(root, ".agents", "skills"), skills, plan)
 	return nil
-}
-
-func planLegacyRuleCleanup(projRoot *os.Root, root string, plan *installPlan) {
-	// Clean up obsolete kit-managed rule and retired skill files while keeping user files intact.
-	plan.removals[filepath.Join(root, ".agents", "rules", "eventsalsa.md")] = true
-	plan.removals[filepath.Join(root, ".cursor", "rules", "eventsalsa.mdc")] = true
-	for _, retired := range []string{
-		"eventsalsa-choreo",
-		"eventsalsa-consumer",
-		"eventsalsa-ddd",
-		"eventsalsa-domain",
-		"eventsalsa-factory",
-		"eventsalsa-go-arch-lint",
-		"eventsalsa-package-layout",
-		"eventsalsa-postgres",
-		"eventsalsa-spec-workflow",
-		"eventsalsa-testcontainers",
-		"eventsalsa-watermill",
-	} {
-		skillDir := filepath.Join(root, ".agents", "skills", retired)
-		plan.removals[filepath.Join(skillDir, "SKILL.md")] = true
-		planStaleReferences(projRoot, root, skillDir, nil, plan)
-		plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", retired)] = symlinkSpec{
-			targetRel: "../../.agents/skills/" + retired,
-		}
-	}
-	plan.fencedCleanups[filepath.Join(root, ".rules")] = true
-}
-
-func planClaudeTarget(
-	root string,
-	enabled bool,
-	coreSkills []Skill,
-	allPacks []AddonPack,
-	activeAddons map[Addon]bool,
-	plan *installPlan,
-) {
-	claudeMD := filepath.Join(root, "CLAUDE.md")
-	claudeSkillsDir := filepath.Join(root, ".claude", "skills")
-	if !enabled {
-		plan.symlinkRemovals[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
-		for i := range coreSkills {
-			name := coreSkills[i].Name
-			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
-				targetRel: "../../.agents/skills/" + name,
-			}
-		}
-		for i := range allPacks {
-			name := allPacks[i].Name
-			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
-				targetRel: "../../.agents/skills/" + name,
-			}
-		}
-		return
-	}
-
-	plan.symlinks[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
-	for i := range coreSkills {
-		name := coreSkills[i].Name
-		plan.symlinks[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
-			targetRel: "../../.agents/skills/" + name,
-		}
-	}
-	for i := range allPacks {
-		name := allPacks[i].Name
-		linkPath := filepath.Join(claudeSkillsDir, name)
-		spec := symlinkSpec{
-			targetRel: "../../.agents/skills/" + name,
-		}
-		if activeAddons[allPacks[i].ID] {
-			plan.symlinks[linkPath] = spec
-		} else {
-			plan.symlinkRemovals[linkPath] = spec
-		}
-	}
 }
 
 func planSkillDirectory(
 	projRoot *os.Root,
 	root string,
 	skillsDir string,
-	coreSkills []Skill,
-	allPacks []AddonPack,
-	activeAddons map[Addon]bool,
+	activeSkills []Skill,
 	plan *installPlan,
 ) {
-	for i := range coreSkills {
-		skillDir := filepath.Join(skillsDir, coreSkills[i].Name)
-		plan.writes[filepath.Join(skillDir, "SKILL.md")] = stampSkillContent(coreSkills[i].Content)
-		planSkillReferences(projRoot, root, skillDir, coreSkills[i].References, true, plan)
+	activeSet := make(map[string]bool, len(activeSkills))
+	for i := range activeSkills {
+		sk := &activeSkills[i]
+		activeSet[sk.Name] = true
+		skillDir := filepath.Join(skillsDir, sk.Name)
+		plan.writes[filepath.Join(skillDir, "SKILL.md")] = stampSkillContent(sk.Content)
+		planSkillReferences(projRoot, root, skillDir, sk.References, true, plan)
 	}
-	for i := range allPacks {
-		skillDir := filepath.Join(skillsDir, allPacks[i].Name)
-		sp := filepath.Join(skillDir, "SKILL.md")
-		if activeAddons[allPacks[i].ID] {
-			plan.writes[sp] = stampSkillContent(allPacks[i].Content)
-			planSkillReferences(projRoot, root, skillDir, allPacks[i].References, true, plan)
-		} else {
-			plan.removals[sp] = true
-			planSkillReferences(projRoot, root, skillDir, allPacks[i].References, false, plan)
+
+	// Dynamically prune any stale managed skill directories not in the active set.
+	// User-authored custom skills without managedHeader are left untouched.
+	planStaleManagedSkills(projRoot, root, skillsDir, activeSet, plan)
+}
+
+func planStaleManagedSkills(
+	projRoot *os.Root,
+	root string,
+	skillsDir string,
+	activeSet map[string]bool,
+	plan *installPlan,
+) {
+	if projRoot == nil {
+		return
+	}
+	relSkillsDir, err := checkConfinedPath(projRoot, root, skillsDir)
+	if err != nil {
+		return
+	}
+	info, err := projRoot.Lstat(relSkillsDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	entries, err := fs.ReadDir(projRoot.FS(), filepath.ToSlash(relSkillsDir))
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() || ent.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := ent.Name()
+		if activeSet[name] {
+			continue
+		}
+		relSkillDir := filepath.Join(relSkillsDir, name)
+		if !isManagedRegularFile(projRoot, filepath.Join(relSkillDir, "SKILL.md")) {
+			continue
+		}
+		skillDir := filepath.Join(skillsDir, name)
+		plan.removals[filepath.Join(skillDir, "SKILL.md")] = true
+		planStaleReferences(projRoot, root, skillDir, nil, plan)
+		// Also schedule removal of its Claude compatibility symlink if present.
+		plan.symlinkRemovals[filepath.Join(root, ".claude", "skills", name)] = symlinkSpec{
+			targetRel: "../../.agents/skills/" + name,
 		}
 	}
+}
+
+func planClaudeTarget(
+	projRoot *os.Root,
+	root string,
+	enabled bool,
+	skills []Skill,
+	plan *installPlan,
+) {
+	claudeMD := filepath.Join(root, "CLAUDE.md")
+	claudeSkillsDir := filepath.Join(root, ".claude", "skills")
+
+	activeSet := make(map[string]bool, len(skills))
+	for i := range skills {
+		activeSet[skills[i].Name] = true
+	}
+
+	if !enabled {
+		plan.symlinkRemovals[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
+		for i := range skills {
+			name := skills[i].Name
+			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
+				targetRel: "../../.agents/skills/" + name,
+			}
+		}
+		planStaleClaudeSymlinks(projRoot, root, claudeSkillsDir, nil, plan)
+		return
+	}
+
+	plan.symlinks[claudeMD] = symlinkSpec{targetRel: "AGENTS.md", isInstruction: true}
+	for i := range skills {
+		name := skills[i].Name
+		plan.symlinks[filepath.Join(claudeSkillsDir, name)] = symlinkSpec{
+			targetRel: "../../.agents/skills/" + name,
+		}
+	}
+	planStaleClaudeSymlinks(projRoot, root, claudeSkillsDir, activeSet, plan)
+}
+
+func planStaleClaudeSymlinks(
+	projRoot *os.Root,
+	root string,
+	claudeSkillsDir string,
+	activeSet map[string]bool,
+	plan *installPlan,
+) {
+	if projRoot == nil {
+		return
+	}
+	relDir, err := checkConfinedPath(projRoot, root, claudeSkillsDir)
+	if err != nil {
+		return
+	}
+	info, err := projRoot.Lstat(relDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	entries, err := fs.ReadDir(projRoot.FS(), filepath.ToSlash(relDir))
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if activeSet != nil && activeSet[name] {
+			continue
+		}
+		if spec, ok := staleClaudeSymlinkSpec(projRoot, relDir, name); ok {
+			plan.symlinkRemovals[filepath.Join(claudeSkillsDir, name)] = spec
+		}
+	}
+}
+
+func staleClaudeSymlinkSpec(projRoot *os.Root, relDir, name string) (symlinkSpec, bool) {
+	spec := symlinkSpec{targetRel: "../../.agents/skills/" + name}
+	relEntry := filepath.Join(relDir, name)
+	entInfo, sErr := projRoot.Lstat(relEntry)
+	if sErr != nil {
+		return symlinkSpec{}, false
+	}
+	if entInfo.Mode()&os.ModeSymlink != 0 {
+		gotTarget, rErr := projRoot.Readlink(relEntry)
+		return spec, rErr == nil && filepath.ToSlash(filepath.Clean(gotTarget)) == spec.targetRel
+	}
+	return spec, entInfo.IsDir() && isManagedSkillDirOnly(projRoot, relEntry)
 }
 
 func planSkillReferences(
@@ -954,33 +713,19 @@ func stampReferenceContent(content string) string {
 	return managedHeader + "\n\n" + content
 }
 
-func appendAddonsMarker(b *strings.Builder, selectedPacks []AddonPack) {
-	if len(selectedPacks) == 0 {
-		return
-	}
-	ids := make([]string, len(selectedPacks))
-	for i := range selectedPacks {
-		ids[i] = string(selectedPacks[i].ID)
-	}
-	b.WriteString("\n\n")
-	b.WriteString(addonsBeginPrefix)
-	b.WriteString(strings.Join(ids, ","))
-	b.WriteString(addonsEndSuffix)
-}
-
-func renderCombinedBlock(rules string, skills []Skill, selectedPacks []AddonPack) string {
+func renderCombinedBlock(rules string, skills []Skill) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(rules))
-	appendAddonsMarker(&b, selectedPacks)
 	b.WriteString("\n\n## Active Eventsalsa Skills\n\n")
 	b.WriteString(
 		"Full skill guides live in `.agents/skills/<name>/SKILL.md` (with optional idiomatic examples under `references/`):\n\n",
 	)
 	for i := range skills {
-		fmt.Fprintf(&b, "- **`%s`**: %s\n", skills[i].Name, skills[i].Description)
-	}
-	for i := range selectedPacks {
-		fmt.Fprintf(&b, "- **`%s`**: %s\n", selectedPacks[i].Name, selectedPacks[i].Summary)
+		detail := skills[i].Summary
+		if detail == "" {
+			detail = skills[i].Description
+		}
+		fmt.Fprintf(&b, "- **`%s`**: %s\n", skills[i].Name, detail)
 	}
 	return b.String()
 }
@@ -1345,7 +1090,7 @@ func removeCompatibilitySymlink(
 		return removeExistingSymlink(projRoot, clean, rel, spec, dryRun)
 	}
 	if spec.isInstruction {
-		return cleanupLegacyFencedFile(projRoot, root, clean, dryRun)
+		return nil, nil
 	}
 	if !isManagedSkillDirOnly(projRoot, rel) {
 		return nil, nil
@@ -1381,56 +1126,6 @@ func removeExistingSymlink(
 		}
 	}
 	return &FileAction{Path: clean, Status: "removed"}, nil
-}
-
-func cleanupLegacyFencedFile(projRoot *os.Root, root, path string, dryRun bool) (*FileAction, error) {
-	clean := filepath.Clean(path)
-	rel, err := checkConfinedPath(projRoot, root, clean)
-	if err != nil {
-		return nil, err
-	}
-	if projRoot == nil {
-		return nil, nil
-	}
-	info, err := projRoot.Lstat(rel)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("kit: stat %s: %w", clean, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-		return nil, nil
-	}
-	raw, rErr := projRoot.ReadFile(rel)
-	if rErr != nil {
-		return nil, fmt.Errorf("kit: read %s: %w", clean, rErr)
-	}
-	stripped, hadBlock, err := stripKitFencedBlock(string(raw))
-	if err != nil {
-		return nil, fmt.Errorf("kit: %s: %w", clean, err)
-	}
-	if !hadBlock {
-		return nil, nil
-	}
-	return applyStrippedFile(projRoot, clean, rel, stripped, dryRun)
-}
-
-func applyStrippedFile(projRoot *os.Root, clean, rel, stripped string, dryRun bool) (*FileAction, error) {
-	if strings.TrimSpace(stripped) == "" {
-		if !dryRun {
-			if rmErr := projRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return nil, fmt.Errorf("kit: remove %s: %w", clean, rmErr)
-			}
-		}
-		return &FileAction{Path: clean, Status: "removed"}, nil
-	}
-	if !dryRun {
-		if wErr := projRoot.WriteFile(rel, []byte(stripped), 0o600); wErr != nil {
-			return nil, fmt.Errorf("kit: write %s: %w", clean, wErr)
-		}
-	}
-	return &FileAction{Path: clean, Status: "updated"}, nil
 }
 
 func isOnlyKitFencedContent(raw string) bool {
@@ -1578,42 +1273,6 @@ func sortedSymlinkKeys(m map[string]symlinkSpec) []string {
 
 func isValidTarget(t Target) bool {
 	return t == TargetClaude
-}
-
-func isValidAddon(a Addon) bool {
-	for _, valid := range AllAddons() {
-		if a == valid {
-			return true
-		}
-	}
-	return false
-}
-
-func isValidPack(p Pack) bool {
-	for _, def := range AllPacks() {
-		if p == def.ID {
-			return true
-		}
-	}
-	return false
-}
-
-func validAddonNames() string {
-	all := AllAddons()
-	names := make([]string, len(all))
-	for i := range all {
-		names[i] = string(all[i])
-	}
-	return strings.Join(names, ", ")
-}
-
-func validPackNames() string {
-	all := AllPacks()
-	names := make([]string, len(all))
-	for i := range all {
-		names[i] = string(all[i].ID)
-	}
-	return strings.Join(names, ", ")
 }
 
 func cleanProjectDir(dir string) string {

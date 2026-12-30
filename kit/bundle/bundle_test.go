@@ -144,6 +144,28 @@ func buildTestTarGz(t *testing.T, entries []struct {
 	return buf.Bytes(), hex.EncodeToString(sum[:])
 }
 
+func TestDefaultKeySet(t *testing.T) {
+	t.Parallel()
+
+	ks := bundle.DefaultKeySet()
+	if len(ks.Keys) != 1 {
+		t.Fatalf("len(DefaultKeySet().Keys) = %d, want 1", len(ks.Keys))
+	}
+	pub, ok := ks.Keys["2026-01"]
+	if !ok {
+		t.Fatal(`DefaultKeySet() missing key ID "2026-01"`)
+	}
+	if len(pub) != ed25519.PublicKeySize {
+		t.Fatalf("public key length = %d, want %d", len(pub), ed25519.PublicKeySize)
+	}
+	if ks.Revoked == nil {
+		t.Fatal("DefaultKeySet().Revoked must be initialized non-nil map")
+	}
+	if len(ks.Revoked) != 0 {
+		t.Fatalf("DefaultKeySet().Revoked = %v, want empty", ks.Revoked)
+	}
+}
+
 func TestValidateDir_ValidStyleAndAddon(t *testing.T) {
 	t.Parallel()
 

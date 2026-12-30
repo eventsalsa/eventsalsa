@@ -130,7 +130,6 @@ jobs:
               - 'kit/cmd/eventsalsa-bundle/**'
             docs:
               - 'docs/**'
-              - 'kit/assets/**'
               - 'styles/**'
               - 'addons/**'
               - '.release-please-manifest.json'

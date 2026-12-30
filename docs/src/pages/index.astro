@@ -8,6 +8,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 const baseUrl = import.meta.env.BASE_URL;
 const tourHref = `${baseUrl}tour/`;
 const documentationHref = `${baseUrl}documentation/`;
+const stylesHref = `${baseUrl}styles/`;
+const addonsHref = `${baseUrl}addons/`;
 const changelogHref = `${baseUrl}documentation/project/changelog/`;
 const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
@@ -44,7 +46,7 @@ const featuredComponents: FeaturedComponent[] = [
 		href: `${baseUrl}documentation/components/kit/`,
 		badges: ['NEW', 'AI'],
 		description:
-			'Built for architects and coding agents using DDD and CQRS, eventsalsa.dev/kit pairs agent rules and workflow skills with architecture and event-schema gates. It keeps domain behavior in one specification that drives both implementation and verification.',
+			'Built for architects and coding agents using DDD and CQRS, eventsalsa.dev/kit installs signed styles (like timba) and independently versioned add-ons pinned in a .eventsalsa lockfile, alongside architecture and event-schema gates.',
 	},
 	{
 		id: 'choreo',
@@ -130,6 +132,8 @@ const libraryCards: LibraryCard[] = [
 					<nav class="desktop-nav" aria-label="Primary">
 						<a href={tourHref}>Tour</a>
 						<a href={documentationHref}>Docs</a>
+						<a href={stylesHref}>Styles</a>
+						<a href={addonsHref}>Add-ons</a>
 						<a href={changelogHref}>Changelog</a>
 					</nav>
 				</div>
@@ -400,6 +404,8 @@ const libraryCards: LibraryCard[] = [
 					<nav aria-label="Footer">
 						<a href={tourHref}>Take a tour</a>
 						<a href={documentationHref}>Documentation</a>
+						<a href={stylesHref}>Styles</a>
+						<a href={addonsHref}>Add-ons</a>
 						<a href={changelogHref}>Changelog</a>
 						<a href={githubHref}>GitHub</a>
 					</nav>
