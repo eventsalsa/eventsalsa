@@ -637,19 +637,50 @@ func isSpecFieldCompatible(sf *specField, gf *FieldInfo) (ok bool, reason string
 
 	goBase := strings.TrimPrefix(gf.UnderlyingType, "*")
 	if sf.isSlice {
-		if !strings.HasPrefix(goBase, "[]") || goBase == "[]uint8" {
-			return false, fmt.Sprintf("spec expects slice of %s, got Go type %s", sf.baseType, gf.Type)
-		}
-		if !matchSpecScalarType(sf.baseType, strings.TrimPrefix(goBase, "[]")) {
-			return false, fmt.Sprintf("spec expects []%s, got Go type %s", sf.baseType, gf.Type)
-		}
+		return isSpecSliceFieldCompatible(sf, gf, goBase)
+	}
+	if isSpecAnyType(sf.baseType) && isStructSchema(gf.Schema) {
 		return true, ""
 	}
-
 	if !matchSpecScalarType(sf.baseType, goBase) {
 		return false, fmt.Sprintf("spec expects %s, got Go type %s", sf.baseType, gf.Type)
 	}
 	return true, ""
+}
+
+func isSpecSliceFieldCompatible(sf *specField, gf *FieldInfo, goBase string) (ok bool, reason string) {
+	if !strings.HasPrefix(goBase, "[]") || goBase == "[]uint8" {
+		return false, fmt.Sprintf("spec expects slice of %s, got Go type %s", sf.baseType, gf.Type)
+	}
+	if isSpecAnyType(sf.baseType) && isStructSliceElemSchema(gf.Schema) {
+		return true, ""
+	}
+	if !matchSpecScalarType(sf.baseType, strings.TrimPrefix(goBase, "[]")) {
+		return false, fmt.Sprintf("spec expects []%s, got Go type %s", sf.baseType, gf.Type)
+	}
+	return true, ""
+}
+
+func unwrapPointerSchema(s *wireSchema) *wireSchema {
+	for s != nil && s.kind == wirePointer {
+		s = s.elem
+	}
+	return s
+}
+
+func isStructSchema(s *wireSchema) bool {
+	u := unwrapPointerSchema(s)
+	return u != nil && u.kind == wireStruct
+}
+
+func isStructSliceElemSchema(s *wireSchema) bool {
+	u := unwrapPointerSchema(s)
+	return u != nil && u.kind == wireSlice && !u.isByteSlice && isStructSchema(u.elem)
+}
+
+func isSpecAnyType(specType string) bool {
+	st := strings.ToLower(strings.TrimSpace(specType))
+	return st == "any" || st == "json"
 }
 
 var specScalarCompat = map[string]map[string]bool{

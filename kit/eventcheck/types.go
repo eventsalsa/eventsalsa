@@ -64,17 +64,20 @@ func (v Violation) String() string {
 
 // EventInfo represents one discovered Go domain event struct and its persisted JSON wire fields.
 type EventInfo struct {
+	Schema      *wireSchema
 	Module      string
 	Name        string
 	PackageName string
 	File        string
 	Fields      []FieldInfo
+	Marshalers  marshalerInfo
 	Version     int
 	Line        int
 }
 
 // FieldInfo represents one exported, non-ignored persisted field on a domain event struct.
 type FieldInfo struct {
+	Schema         *wireSchema
 	Name           string
 	WireKey        string
 	Type           string

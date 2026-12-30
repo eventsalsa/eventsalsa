@@ -44,6 +44,7 @@ type snapshot struct {
 
 type virtualFile struct {
 	Module      string
+	Dir         string
 	RelToRoot   string
 	RelToEvents string
 	Content     []byte
@@ -52,14 +53,6 @@ type virtualFile struct {
 type localTypeDef struct {
 	expr       ast.Expr
 	imports    map[string]string
-	typeParams []string
-}
-
-type localStructDef struct {
-	st         *ast.StructType
-	imports    map[string]string
-	name       string
-	relFile    string
 	typeParams []string
 }
 
@@ -77,12 +70,6 @@ type fieldCandidate struct {
 	depth  int
 	tagged bool
 	order  int
-}
-
-type parsedGoFile struct {
-	astFile *ast.File
-	imports map[string]string
-	vf      virtualFile
 }
 
 func discoverDir(dir string, mode DiscoveryMode) (*snapshot, error) {
@@ -128,7 +115,13 @@ func discoverDirWithSingleModule(dir, overrideSingleMod string, mode DiscoveryMo
 		return nil, err
 	}
 
-	events, err := analyzeEventFiles(vfiles)
+	fset := token.NewFileSet()
+	resolver, err := buildFSResolver(clean, fset)
+	if err != nil {
+		return nil, err
+	}
+
+	events, err := analyzeEventFilesWithResolver(vfiles, resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -483,6 +476,7 @@ func collectSingleEventsDirFiles(root, eventsDir, mod, _ string) ([]virtualFile,
 		}
 		files = append(files, virtualFile{
 			Module:      mod,
+			Dir:         canonicalBackendDir(evalSymlinksOrAbs(filepath.Dir(walkPath))),
 			RelToRoot:   filepath.ToSlash(relRoot),
 			RelToEvents: relEventsSlash,
 			Content:     raw,
@@ -499,60 +493,117 @@ func isEventGoFileName(name string) bool {
 	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
 }
 
-func analyzeEventFiles(vfiles []virtualFile) ([]EventInfo, error) {
+type eventPkgGroupKey struct {
+	module string
+	dir    string
+}
+
+type parsedEventEntry struct {
+	rf *resolvedFile
+	vf virtualFile
+}
+
+func analyzeEventFilesWithResolver(vfiles []virtualFile, resolver *pkgResolver) ([]EventInfo, error) {
 	if len(vfiles) == 0 {
 		return nil, nil
 	}
-
-	sort.Slice(vfiles, func(i, j int) bool {
-		if vfiles[i].Module != vfiles[j].Module {
-			return vfiles[i].Module < vfiles[j].Module
-		}
-		return vfiles[i].RelToRoot < vfiles[j].RelToRoot
-	})
-
-	type pkgGroupKey struct {
-		module string
-		dir    string
+	sortVirtualFiles(vfiles)
+	if resolver == nil {
+		resolver = newPkgResolver(nil, token.NewFileSet())
 	}
 
-	fset := token.NewFileSet()
-	groups := make(map[pkgGroupKey][]parsedGoFile)
-	var groupOrder []pkgGroupKey
-
-	for i := range vfiles {
-		vf := vfiles[i]
-		af, err := parser.ParseFile(fset, vf.RelToRoot, vf.Content, parser.ParseComments)
-		if err != nil {
-			return nil, fmt.Errorf("kit/eventcheck: parse %s: %w", vf.RelToRoot, err)
-		}
-		gk := pkgGroupKey{
-			module: vf.Module,
-			dir:    filepath.ToSlash(filepath.Dir(vf.RelToEvents)),
-		}
-		if _, exists := groups[gk]; !exists {
-			groupOrder = append(groupOrder, gk)
-		}
-		groups[gk] = append(groups[gk], parsedGoFile{
-			vf:      vf,
-			astFile: af,
-			imports: collectFileImports(af),
-		})
+	groups, groupOrder, err := parseEventFileGroups(vfiles, resolver)
+	if err != nil {
+		return nil, err
 	}
+	seededPkgs := seedEventGroups(groups, groupOrder, resolver)
+	builder := &schemaBuilder{resolver: resolver, fset: resolver.fset}
 
 	var events []EventInfo
 	for _, gk := range groupOrder {
-		parsedFiles := groups[gk]
-		pkgTypes, pkgStructs := collectPkgDefs(parsedFiles)
-		for i := range parsedFiles {
-			fileEvents, extractErr := extractEventsFromFile(fset, &parsedFiles[i], pkgTypes, pkgStructs)
+		pkg := seededPkgs[gk]
+		entries := groups[gk]
+		for i := range entries {
+			fileEvents, extractErr := extractEventsFromResolvedFile(builder, pkg, entries[i].rf, &entries[i].vf)
 			if extractErr != nil {
 				return nil, extractErr
 			}
 			events = append(events, fileEvents...)
 		}
 	}
+	sortEvents(events)
+	return events, nil
+}
 
+func sortVirtualFiles(vfiles []virtualFile) {
+	sort.Slice(vfiles, func(i, j int) bool {
+		if vfiles[i].Module != vfiles[j].Module {
+			return vfiles[i].Module < vfiles[j].Module
+		}
+		return vfiles[i].RelToRoot < vfiles[j].RelToRoot
+	})
+}
+
+func parseEventFileGroups(vfiles []virtualFile, resolver *pkgResolver) (map[eventPkgGroupKey][]parsedEventEntry, []eventPkgGroupKey, error) {
+	groups := make(map[eventPkgGroupKey][]parsedEventEntry)
+	var groupOrder []eventPkgGroupKey
+	for i := range vfiles {
+		vf := &vfiles[i]
+		if hasBuildIgnoreDirective(vf.Content) {
+			continue
+		}
+		af, err := parser.ParseFile(resolver.fset, vf.RelToRoot, vf.Content, parser.ParseComments)
+		if err != nil {
+			return nil, nil, fmt.Errorf("kit/eventcheck: parse %s: %w", vf.RelToRoot, err)
+		}
+		if af.Name != nil && strings.HasSuffix(af.Name.Name, "_test") {
+			continue
+		}
+		_, modDir := resolver.inferImportPath(canonicalBackendDir(vf.Dir))
+		imports, dotImports, impErr := resolver.collectFileImportsResolved(af, modDir)
+		if impErr != nil {
+			return nil, nil, impErr
+		}
+		gk := eventPkgGroupKey{
+			module: vf.Module,
+			dir:    filepath.ToSlash(filepath.Dir(vf.RelToEvents)),
+		}
+		if _, exists := groups[gk]; !exists {
+			groupOrder = append(groupOrder, gk)
+		}
+		groups[gk] = append(groups[gk], parsedEventEntry{
+			vf: *vf,
+			rf: &resolvedFile{
+				astFile:    af,
+				relToRoot:  vf.RelToRoot,
+				imports:    imports,
+				dotImports: dotImports,
+			},
+		})
+	}
+	return groups, groupOrder, nil
+}
+
+func seedEventGroups(
+	groups map[eventPkgGroupKey][]parsedEventEntry,
+	groupOrder []eventPkgGroupKey,
+	resolver *pkgResolver,
+) map[eventPkgGroupKey]*resolvedPackage {
+	seededPkgs := make(map[eventPkgGroupKey]*resolvedPackage, len(groupOrder))
+	for _, gk := range groupOrder {
+		entries := groups[gk]
+		canonDir := canonicalBackendDir(entries[0].vf.Dir)
+		impPath, modDir := resolver.inferImportPath(canonDir)
+		rfs := make([]*resolvedFile, len(entries))
+		for i := range entries {
+			rfs[i] = entries[i].rf
+		}
+		seededPkgs[gk] = resolver.seedParsedPackage(canonDir, impPath, modDir, rfs)
+	}
+	return seededPkgs
+}
+
+func sortEvents(events []EventInfo) {
 	sort.Slice(events, func(i, j int) bool {
 		if events[i].Module != events[j].Module {
 			return events[i].Module < events[j].Module
@@ -565,8 +616,39 @@ func analyzeEventFiles(vfiles []virtualFile) ([]EventInfo, error) {
 		}
 		return events[i].File < events[j].File
 	})
+}
 
-	return events, nil
+func extractEventsFromResolvedFile(
+	builder *schemaBuilder,
+	pkg *resolvedPackage,
+	rf *resolvedFile,
+	vf *virtualFile,
+) ([]EventInfo, error) {
+	ver := extractVersion(vf.RelToEvents)
+	var out []EventInfo
+	for _, decl := range rf.astFile.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok || genDecl.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range genDecl.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || !ts.Name.IsExported() {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			ev, err := builder.extractEvent(pkg, rf, ts, st, ver)
+			if err != nil {
+				return nil, err
+			}
+			ev.Module = vf.Module
+			out = append(out, ev)
+		}
+	}
+	return out, nil
 }
 
 func collectFileImports(af *ast.File) map[string]string {
@@ -650,91 +732,6 @@ func extractTypeParams(fl *ast.FieldList) []string {
 	return params
 }
 
-func collectPkgDefs(files []parsedGoFile) (typesOut map[string]localTypeDef, structsOut map[string]localStructDef) {
-	typesOut = make(map[string]localTypeDef)
-	structsOut = make(map[string]localStructDef)
-	for i := range files {
-		pf := &files[i]
-		for _, decl := range pf.astFile.Decls {
-			genDecl, ok := decl.(*ast.GenDecl)
-			if !ok || genDecl.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range genDecl.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				params := extractTypeParams(ts.TypeParams)
-				if st, isStruct := ts.Type.(*ast.StructType); isStruct {
-					structsOut[ts.Name.Name] = localStructDef{
-						name:       ts.Name.Name,
-						st:         st,
-						typeParams: params,
-						imports:    pf.imports,
-						relFile:    pf.vf.RelToRoot,
-					}
-					continue
-				}
-				typesOut[ts.Name.Name] = localTypeDef{
-					expr:       ts.Type,
-					typeParams: params,
-					imports:    pf.imports,
-				}
-			}
-		}
-	}
-	return typesOut, structsOut
-}
-
-func extractEventsFromFile(
-	fset *token.FileSet,
-	pf *parsedGoFile,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-) ([]EventInfo, error) {
-	ver := extractVersion(pf.vf.RelToEvents)
-	pkgName := ""
-	if pf.astFile.Name != nil {
-		pkgName = pf.astFile.Name.Name
-	}
-
-	var out []EventInfo
-	for _, decl := range pf.astFile.Decls {
-		genDecl, ok := decl.(*ast.GenDecl)
-		if !ok || genDecl.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range genDecl.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok || !ts.Name.IsExported() {
-				continue
-			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok {
-				continue
-			}
-			fields, err := extractStructFields(
-				fset, pf.vf.RelToRoot, ts.Name.Name, extractTypeParams(ts.TypeParams),
-				st, pf.imports, pkgTypes, pkgStructs,
-			)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, EventInfo{
-				Module:      pf.vf.Module,
-				Name:        ts.Name.Name,
-				PackageName: pkgName,
-				Version:     ver,
-				File:        pf.vf.RelToRoot,
-				Line:        fset.Position(ts.Name.Pos()).Line,
-				Fields:      fields,
-			})
-		}
-	}
-	return out, nil
-}
-
 func extractVersion(relToEvents string) int {
 	normalized := filepath.ToSlash(relToEvents)
 	matches := versionDirRegexp.FindStringSubmatch(normalized)
@@ -747,171 +744,11 @@ func extractVersion(relToEvents string) int {
 	return defaultEventVer
 }
 
-func extractStructFields(
-	fset *token.FileSet,
-	relFile string,
-	rootName string,
-	rootTypeParams []string,
-	st *ast.StructType,
-	imports map[string]string,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-) ([]FieldInfo, error) {
-	if st == nil || st.Fields == nil {
-		return nil, nil
-	}
-	onPath := make(map[string]bool)
-	if rootName != "" {
-		onPath[structInstanceKey(rootName, rootTypeParams, nil)] = true
-	}
-	candidates := make([]fieldCandidate, 0, len(st.Fields.List))
-	nextOrder := 0
-	if err := collectStructCandidates(
-		fset, relFile, st, imports, pkgTypes, pkgStructs,
-		nil, nil, 0, onPath, &nextOrder, &candidates,
-	); err != nil {
-		return nil, err
-	}
-	return selectDominantFields(candidates), nil
-}
-
-func collectStructCandidates(
-	fset *token.FileSet,
-	relFile string,
-	st *ast.StructType,
-	imports map[string]string,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-	displayEnv map[string]string,
-	underlyingEnv map[string]string,
-	depth int,
-	onPath map[string]bool,
-	nextOrder *int,
-	out *[]fieldCandidate,
-) error {
-	if st == nil || st.Fields == nil {
-		return nil
-	}
-	if depth > maxTypeDepth {
-		return fmt.Errorf("kit/eventcheck: %s: embedded struct nesting exceeds maximum depth (%d)", relFile, maxTypeDepth)
-	}
-	for _, field := range st.Fields.List {
-		if len(field.Names) == 0 {
-			if err := collectEmbeddedFieldCandidate(
-				fset, relFile, field, imports, pkgTypes, pkgStructs,
-				displayEnv, underlyingEnv, depth, onPath, nextOrder, out,
-			); err != nil {
-				return err
-			}
-			continue
-		}
-		for _, name := range field.Names {
-			if !name.IsExported() {
-				continue
-			}
-			tag := parseJSONTagDetailed(field.Tag, name.Name)
-			if tag.skip {
-				continue
-			}
-			displayType := renderASTTypeWithEnv(field.Type, imports, nil, displayEnv, false, 0)
-			underlying := renderASTTypeWithEnv(field.Type, imports, pkgTypes, underlyingEnv, true, 0)
-			*out = append(*out, fieldCandidate{
-				info: FieldInfo{
-					Name:           name.Name,
-					WireKey:        tag.wireKey,
-					Type:           displayType,
-					UnderlyingType: underlying,
-					File:           relFile,
-					Line:           fset.Position(name.Pos()).Line,
-					OmitEmpty:      tag.omitEmpty,
-					OmitZero:       tag.omitZero,
-					JSONString:     tag.jsonString,
-					IsPointer:      strings.HasPrefix(underlying, "*"),
-				},
-				depth:  depth,
-				tagged: tag.hasExplicitName,
-				order:  *nextOrder,
-			})
-			*nextOrder++
-		}
-	}
-	return nil
-}
-
-func collectEmbeddedFieldCandidate(
-	fset *token.FileSet,
-	relFile string,
-	field *ast.Field,
-	imports map[string]string,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-	displayEnv map[string]string,
-	underlyingEnv map[string]string,
-	depth int,
-	onPath map[string]bool,
-	nextOrder *int,
-	out *[]fieldCandidate,
-) error {
-	tag := parseJSONTagDetailed(field.Tag, "")
-	if tag.skip {
-		return nil
-	}
-	resolved, isLocalStruct, err := resolveLocalStruct(
-		field.Type, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth,
-	)
-	if err != nil {
-		return fmt.Errorf("kit/eventcheck: %s:%d: %w", relFile, fset.Position(field.Type.Pos()).Line, err)
-	}
-	if !tag.hasExplicitName && isLocalStruct {
-		if onPath[resolved.instKey] {
-			return nil
-		}
-		onPath[resolved.instKey] = true
-		recErr := collectStructCandidates(
-			fset, resolved.def.relFile, resolved.def.st, resolved.def.imports, pkgTypes, pkgStructs,
-			resolved.displayEnv, resolved.underlyingEnv, depth+1, onPath, nextOrder, out,
-		)
-		delete(onPath, resolved.instKey)
-		return recErr
-	}
-	typeName := embeddedTypeName(field.Type)
-	if typeName == "" {
-		return nil
-	}
-	if !ast.IsExported(typeName) && !isLocalStruct {
-		return nil
-	}
-	wireKey := tag.wireKey
-	if !tag.hasExplicitName {
-		wireKey = typeName
-	}
-	displayType := renderASTTypeWithEnv(field.Type, imports, nil, displayEnv, false, 0)
-	underlying := renderASTTypeWithEnv(field.Type, imports, pkgTypes, underlyingEnv, true, 0)
-	*out = append(*out, fieldCandidate{
-		info: FieldInfo{
-			Name:           typeName,
-			WireKey:        wireKey,
-			Type:           displayType,
-			UnderlyingType: underlying,
-			File:           relFile,
-			Line:           fset.Position(field.Type.Pos()).Line,
-			OmitEmpty:      tag.omitEmpty,
-			OmitZero:       tag.omitZero,
-			JSONString:     tag.jsonString,
-			IsPointer:      strings.HasPrefix(underlying, "*"),
-		},
-		depth:  depth,
-		tagged: tag.hasExplicitName,
-		order:  *nextOrder,
-	})
-	*nextOrder++
-	return nil
-}
-
 func selectDominantFields(candidates []fieldCandidate) []FieldInfo {
 	groups := make(map[string][]fieldCandidate, len(candidates))
-	for _, c := range candidates {
-		groups[c.info.WireKey] = append(groups[c.info.WireKey], c)
+	for i := range candidates {
+		c := &candidates[i]
+		groups[c.info.WireKey] = append(groups[c.info.WireKey], *c)
 	}
 	var winners []fieldCandidate
 	for _, group := range groups {
@@ -923,20 +760,22 @@ func selectDominantFields(candidates []fieldCandidate) []FieldInfo {
 		}
 		var shallow []fieldCandidate
 		hasTagged := false
-		for _, c := range group {
+		for i := range group {
+			c := &group[i]
 			if c.depth != minDepth {
 				continue
 			}
 			if c.tagged {
 				hasTagged = true
 			}
-			shallow = append(shallow, c)
+			shallow = append(shallow, *c)
 		}
 		if hasTagged {
 			var taggedOnly []fieldCandidate
-			for _, c := range shallow {
+			for i := range shallow {
+				c := &shallow[i]
 				if c.tagged {
-					taggedOnly = append(taggedOnly, c)
+					taggedOnly = append(taggedOnly, *c)
 				}
 			}
 			shallow = taggedOnly
@@ -967,89 +806,6 @@ func unwrapStructExpr(expr ast.Expr) ast.Expr {
 		}
 		return expr
 	}
-}
-
-type resolvedLocalStruct struct {
-	displayEnv    map[string]string
-	underlyingEnv map[string]string
-	instKey       string
-	def           localStructDef
-}
-
-func resolveLocalStruct(
-	expr ast.Expr,
-	imports map[string]string,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-	displayEnv map[string]string,
-	underlyingEnv map[string]string,
-	depth int,
-) (resolvedLocalStruct, bool, error) {
-	if depth > maxTypeDepth {
-		return resolvedLocalStruct{}, false, fmt.Errorf("embedded struct type resolution exceeds maximum depth (%d)", maxTypeDepth)
-	}
-	switch t := unwrapStructExpr(expr).(type) {
-	case *ast.Ident:
-		if sd, found := pkgStructs[t.Name]; found && len(sd.typeParams) == 0 {
-			return resolvedLocalStruct{
-				def:     sd,
-				instKey: structInstanceKey(sd.name, nil, nil),
-			}, true, nil
-		}
-		if td, found := pkgTypes[t.Name]; found && len(td.typeParams) == 0 {
-			return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, nil, nil, depth+1)
-		}
-	case *ast.IndexExpr, *ast.IndexListExpr:
-		return resolveIndexedLocalStruct(t, imports, pkgTypes, pkgStructs, displayEnv, underlyingEnv, depth)
-	}
-	return resolvedLocalStruct{}, false, nil
-}
-
-func resolveIndexedLocalStruct(
-	expr ast.Expr,
-	imports map[string]string,
-	pkgTypes map[string]localTypeDef,
-	pkgStructs map[string]localStructDef,
-	displayEnv map[string]string,
-	underlyingEnv map[string]string,
-	depth int,
-) (resolvedLocalStruct, bool, error) {
-	base, argExprs := splitIndexedExpr(expr)
-	id, isID := base.(*ast.Ident)
-	if !isID {
-		return resolvedLocalStruct{}, false, nil
-	}
-	if sd, found := pkgStructs[id.Name]; found && len(sd.typeParams) > 0 && len(sd.typeParams) == len(argExprs) {
-		dEnv := bindTypeArgs(sd.typeParams, argExprs, imports, nil, displayEnv, false, depth)
-		uEnv := bindTypeArgs(sd.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
-		return resolvedLocalStruct{
-			def:           sd,
-			displayEnv:    dEnv,
-			underlyingEnv: uEnv,
-			instKey:       structInstanceKey(sd.name, sd.typeParams, uEnv),
-		}, true, nil
-	}
-	if td, found := pkgTypes[id.Name]; found && len(td.typeParams) > 0 && len(td.typeParams) == len(argExprs) {
-		dEnv := bindTypeArgs(td.typeParams, argExprs, imports, nil, displayEnv, false, depth)
-		uEnv := bindTypeArgs(td.typeParams, argExprs, imports, pkgTypes, underlyingEnv, true, depth)
-		return resolveLocalStruct(td.expr, td.imports, pkgTypes, pkgStructs, dEnv, uEnv, depth+1)
-	}
-	return resolvedLocalStruct{}, false, nil
-}
-
-func structInstanceKey(name string, typeParams []string, env map[string]string) string {
-	if len(typeParams) == 0 {
-		return name
-	}
-	args := make([]string, len(typeParams))
-	for i, p := range typeParams {
-		if sub, ok := env[p]; ok {
-			args[i] = sub
-		} else {
-			args[i] = p
-		}
-	}
-	return name + "[" + strings.Join(args, ", ") + "]"
 }
 
 func embeddedTypeName(expr ast.Expr) string {
