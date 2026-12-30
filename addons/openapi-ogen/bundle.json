@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "openapi-ogen",
+  "description": "Thin contract-first OpenAPI + ogen REST handlers delegating to command.Bus and query.Execute."
+}

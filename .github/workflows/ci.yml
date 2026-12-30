@@ -122,6 +122,44 @@ jobs:
           go build ./...
           go test -race -count=1 ./...
 
+  bundles:
+    name: Validate Styles & Add-ons
+    needs: changes
+    if: >-
+      github.event_name == 'push' ||
+      needs.changes.outputs.root == 'true' ||
+      needs.changes.outputs.bundles == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Validate bundles and run Ed25519 sign/verify round-trip
+        working-directory: kit
+        env:
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          go run ./cmd/eventsalsa-bundle validate -styles ../styles -addons ../addons
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          openssl genpkey -algorithm ED25519 -out "$tmp_dir/test-priv.pem"
+          openssl pkey -in "$tmp_dir/test-priv.pem" -pubout -out "$tmp_dir/test-pub.pem"
+          export ED25519_SIGNING_KEY="$(cat "$tmp_dir/test-priv.pem")"
+          for target in styles/timba addons/guided-review; do
+            name=$(basename "$target")
+            ver=$(tr -d '[:space:]' < "../$target/version.txt")
+            out_dir="$tmp_dir/dist-$name"
+            go run ./cmd/eventsalsa-bundle pack -dir "../$target" -version "$ver" -key-id "ci-test" -sign -out "$out_dir"
+            go run ./cmd/eventsalsa-bundle verify -dir "$out_dir" -pubkey "$tmp_dir/test-pub.pem"
+          done
+
   docs:
     name: Docs (Astro)
     needs: changes

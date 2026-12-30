@@ -14,6 +14,9 @@ on:
       docs:
         description: Whether docs/ files changed
         value: ${{ jobs.detect.outputs.docs }}
+      bundles:
+        description: Whether style/add-on bundles or bundle tooling changed
+        value: ${{ jobs.detect.outputs.bundles }}
       choreo_editors:
         description: Whether choreo/editors/ files changed
         value: ${{ jobs.detect.outputs.choreo_editors }}
@@ -41,6 +44,7 @@ jobs:
     outputs:
       root: ${{ steps.matrix.outputs.root }}
       docs: ${{ steps.filter.outputs.docs }}
+      bundles: ${{ steps.filter.outputs.bundles }}
       choreo_editors: ${{ steps.filter.outputs.choreo_editors }}
       choreo_examples: ${{ steps.filter.outputs.choreo_examples }}
       goreleaser: ${{ steps.filter.outputs.goreleaser }}
@@ -119,9 +123,16 @@ jobs:
               - 'choreo/editors/**'
             kit:
               - 'kit/**'
+            bundles:
+              - 'styles/**'
+              - 'addons/**'
+              - 'kit/bundle/**'
+              - 'kit/cmd/eventsalsa-bundle/**'
             docs:
               - 'docs/**'
               - 'kit/assets/**'
+              - 'styles/**'
+              - 'addons/**'
               - '.release-please-manifest.json'
               - '**/CHANGELOG.md'
             goreleaser:

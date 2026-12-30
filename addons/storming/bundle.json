@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "storming",
+  "description": "Event Storming workshop facilitation producing session-scoped .choreo specs and domain.md files."
+}
