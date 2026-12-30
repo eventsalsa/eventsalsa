@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.0.40](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.39...kit/v0.0.40) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **kit,styles,docs:** replace embedded kit assets and packs with signed styles, addons, and .eventsalsa lockfile ([#826](https://github.com/eventsalsa/eventsalsa/issues/826))
+
+### Features
+
+* **kit,styles,docs:** replace embedded kit assets and packs with signed styles, addons, and .eventsalsa lockfile ([#826](https://github.com/eventsalsa/eventsalsa/issues/826)) ([276d125](https://github.com/eventsalsa/eventsalsa/commit/276d125f5517f60ae65e6a025e88d9409d8053f1))
+
 ## [0.0.39](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.38...kit/v0.0.39) (2026-12-30)
 
 
