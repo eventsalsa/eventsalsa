@@ -33,8 +33,19 @@ Single owner of the tactical DDD model, `.choreo` behavioral specification langu
 ## 3. Living `specs/` Bundle Layout
 
 - **Behavioral specs:** `specs/<ctx>/<ctx>.choreo` (with optional vertical capability slices `specs/<ctx>/<capability>.choreo`), `specs/<ctx>/scenarios/*.choreo`, and cross-context `specs/journeys/*.choreo`.
-- **Living `domain.md` (required in strict mode):** Per bounded context (`specs/<ctx>/domain.md`, never a root `specs/domain.md`), plus optional `specs/journeys/<journey>.md` matching a `.choreo` basename for cross-context SLAs or compensation notes. Box strictly to plain Markdown numbered lists (`1.`, `2.`, `3.`) in present tense for business rules, thresholds, formulas, refusals, and read SLAs (plus links to capability splits `specs/<ctx>/<capability>.md`; never pair `.md` files 1:1 with scenarios). **Acid test:** if a rule cannot map 1:1 to a `spectest` case or read SLA, it does not belong in `domain.md`.
-- **Optional `infra.md`:** Add `specs/infra.md` or `specs/<ctx>/infra.md` only to override runtime defaults or pin active operational parameters. Prefer compact Markdown tables (`| Area | Setting |`) or single-line facts covering persistence style, broker routing, partitioning/retention, pool sizing, KMS/KEK profiles, cache TTLs, blind indexes, TLS/`sslmode`, and topology. **Acid test:** every line must be verifiable against live config, migrations, or code—no essays or tutorials.
+- **Living `domain.md` (required in strict mode):** Per bounded context (`specs/<ctx>/domain.md`, never a root `specs/domain.md`), plus optional `specs/journeys/<journey>.md` matching a `.choreo` basename for cross-context SLAs or compensation notes. Box strictly to plain Markdown numbered lists (`1.`, `2.`, `3.`) in present tense for business rules, value constraints, thresholds, formulas, refusals, and read SLAs not already expressed in `.choreo` (plus links to capability splits `specs/<ctx>/<capability>.md`; never pair `.md` files 1:1 with scenarios). Never restate `.choreo` declarations (`## Aggregates`, `## Commands`, `## Events`, `## Scenarios` summaries) in Markdown prose. **Acid test:** if a rule cannot map 1:1 to a `spectest` case or read SLA, it does not belong in `domain.md`.
+- **Optional `infra.md` (overrides only — silence means default):**
+  - **Root vs. per-context split:** Put shared service-wide choices in optional `specs/infra.md` (DB/PgBouncer pool budgets, broker and DLQ sink, KMS provider, TLS/`sslmode`, auth edge). Add `specs/<ctx>/infra.md` only when a bounded context diverges from root or defaults—omit it completely otherwise, and never repeat root `specs/infra.md` rows inside it. Record only BC-specific choices (persistence style `event-sourced` vs. `state-based`, opt-in partitioning/retention, BC-specific KEK scope, blind indexes, `@encrypt(erasable)` retention or erasure fan-out, custom retry/DLQ overrides).
+  - **Never mirror canonical owners or defaults:** Omit untouched `timba` defaults (such as unpartitioned `events`/`outbox` tables or standard explicit transactions). Never copy SQL DDL/columns (`migrations/`), HTTP/gRPC/CLI route tables (`contracts/`/`delivery/`), env var catalogs (`config/`), Go package layouts (`eventsalsa-boundaries`), or topic/contract inventories (`public/`/`.choreo`).
+  - **Compact table format:** Use one Markdown table (`| Area | Setting |`) with single-line facts—no narrative paragraphs, essays, or tutorials. **Acid test:** every row must pin a non-default, non-duplicated choice verifiable against live config or code.
+
+  ```markdown
+  | Area | Setting |
+  | :--- | :--- |
+  | Persistence | `event-sourced` (`snapshot every 100`) |
+  | KEK scope | `billing` KMS alias, 5m cache TTL |
+  | Erasable retention | DLQ scrubbed after 7d; broker topic 72h |
+  ```
 - **Present-state only:** Exclude rejected design alternatives, removed-symbol history, deferred/out-of-scope work, language/zero-value internals, and agent/test-runner instructions from `specs/**/*.md` (active negative invariants such as *"cannot cancel after shipment"* remain valid). Strict `eventsalsa check-specs` rejects disallowed non-living headings (`SPEC002`, `SPEC006`).
 
 ## 4. Verification Gates & Grammar Reference
