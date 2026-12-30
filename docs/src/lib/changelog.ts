@@ -464,7 +464,9 @@ export function loadAllChangelogs(baseUrl = '/', explicitRepoRoot?: string): Mod
 	const manifest = JSON.parse(manifestRaw) as Record<string, string>;
 
 	const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-	const keys = new Set(Object.keys(manifest));
+	const keys = new Set(
+		Object.keys(manifest).filter((key) => !key.startsWith('styles/') && !key.startsWith('addons/')),
+	);
 	for (const known of KNOWN_MODULES) {
 		if (!keys.has(known.key) && fs.existsSync(path.join(repoRoot, known.key, 'CHANGELOG.md'))) {
 			keys.add(known.key);
