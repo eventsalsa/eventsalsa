@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.38](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.37...kit/v0.0.38) (2026-12-30)
+
+
+### Features
+
+* **choreo,kit:** add choreo.sublime-syntax for bat/delta/Sublime with CI gate ([#815](https://github.com/eventsalsa/eventsalsa/issues/815)) ([e10695b](https://github.com/eventsalsa/eventsalsa/commit/e10695b4b038ce2f8bc8d165b90ad61d1b8d5d35))
+* **kit:** adopt infra/commands and infra/public layout for dual-entry handlers ([#822](https://github.com/eventsalsa/eventsalsa/issues/822)) ([eeb0936](https://github.com/eventsalsa/eventsalsa/commit/eeb0936bfec9d9d44d60d132d1c8b83feedd7938))
+* **kit:** enforce present-state-only living specs (SPEC006 & skills) ([#818](https://github.com/eventsalsa/eventsalsa/issues/818)) ([3464467](https://github.com/eventsalsa/eventsalsa/commit/3464467238421ea5938823c1d8794b5a36ed10ad))
+
 ## [0.0.37](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.36...kit/v0.0.37) (2026-12-29)
 
 
