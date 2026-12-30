@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -109,4 +110,41 @@ test('renderInlineMarkdown escapes HTML and strips unsafe URL schemes', () => {
 	assert.ok(html.includes('<strong class="cl-scope">store:</strong>'));
 	assert.ok(html.includes('<code>&lt;script&gt;</code>'));
 	assert.ok(html.includes('href="https://eventsalsa.dev"'));
+});
+
+test('loadAllChangelogs excludes styles and addons bundles from Go module changelogs', () => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eventsalsa-changelog-bundles-'));
+	try {
+		fs.writeFileSync(
+			path.join(tmp, '.release-please-manifest.json'),
+			JSON.stringify({
+				kit: '0.0.39',
+				'styles/timba': '0.0.1',
+				'addons/guided-review': '0.0.1',
+			}),
+		);
+		fs.mkdirSync(path.join(tmp, 'kit'), { recursive: true });
+		fs.writeFileSync(
+			path.join(tmp, 'kit', 'CHANGELOG.md'),
+			'# Changelog\n\n## 0.0.39 (2026-12-30)\n\n### Features\n\n- Update kit.\n',
+		);
+		fs.mkdirSync(path.join(tmp, 'styles', 'timba'), { recursive: true });
+		fs.writeFileSync(
+			path.join(tmp, 'styles', 'timba', 'CHANGELOG.md'),
+			'# Changelog\n\n## 0.0.1 (2026-12-30)\n\n### Features\n\n- Initial release.\n',
+		);
+		fs.mkdirSync(path.join(tmp, 'addons', 'guided-review'), { recursive: true });
+		fs.writeFileSync(
+			path.join(tmp, 'addons', 'guided-review', 'CHANGELOG.md'),
+			'# Changelog\n\n## 0.0.1 (2026-12-30)\n\n### Features\n\n- Initial release.\n',
+		);
+
+		const changelogs = loadAllChangelogs('/', tmp);
+		assert.deepEqual(
+			changelogs.map((c) => c.key),
+			['kit'],
+		);
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
 });
