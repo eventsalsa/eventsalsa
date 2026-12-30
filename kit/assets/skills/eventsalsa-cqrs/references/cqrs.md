@@ -116,7 +116,7 @@ err := cmdBus.Dispatch(ctx, cmd)
 
 ## Dual-Entry Command Handlers (`infra/commands/` & `infra/public/`)
 
-When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler in `<ctx>/infra/commands/` as the core and register a versioned public-contract handler in `<ctx>/infra/public/commands/v1/` alongside it on `command.Bus` (reserve `ACL` for cross-BC `subscribers/` and external `gateways/`).
+When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler in `<ctx>/infra/commands/` as the core and register a versioned public-contract handler in `<ctx>/infra/public/commands/v1/` alongside it on `command.Bus`.
 
 ```go
 // <ctx>/infra/commands/foo.go
