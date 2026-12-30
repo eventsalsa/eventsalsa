@@ -5,6 +5,7 @@ import { getCachedBundleCatalog } from '../../lib/bundle-assets';
 
 const baseUrl = import.meta.env.BASE_URL;
 const catalog = getCachedBundleCatalog('addon');
+const styleCount = getCachedBundleCatalog('style').items.length;
 const tourHref = `${baseUrl}tour/`;
 const docsHref = `${baseUrl}documentation/`;
 const stylesHref = `${baseUrl}styles/`;
@@ -14,7 +15,7 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 ---
 
 <SiteLayout
-	title="Add-ons Catalog | eventsalsa"
+	title="Add-ons | AI Registry | eventsalsa"
 	description="Browse optional installable eventsalsa workflow and architecture add-ons with skills, references, and machine-readable manifests."
 >
 	<div class="catalog-shell">
@@ -27,8 +28,7 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 					<nav class="catalog-nav" aria-label="Primary">
 						<a href={tourHref}>Tour</a>
 						<a href={docsHref}>Docs</a>
-						<a href={stylesHref}>Styles</a>
-						<a href={`${baseUrl}addons/`} aria-current="page">Add-ons</a>
+						<a href={stylesHref} class="is-active">AI Registry</a>
 						<a href={changelogHref}>Changelog</a>
 					</nav>
 				</div>
@@ -47,16 +47,22 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 
 		<main class="catalog-main">
 			<section class="catalog-hero">
-				<p class="catalog-eyebrow">Bundle Catalog</p>
+				<p class="catalog-eyebrow">AI Registry</p>
 				<h1>eventsalsa Add-ons</h1>
 				<p class="catalog-lead">
 					Optional, focused skill bundles that extend any eventsalsa style. Add one on demand with
 					<code>eventsalsa add &lt;name&gt;</code>.
 				</p>
-				<div class="catalog-links">
-					<a class="catalog-pill" href={stylesHref}>Styles</a>
-					<a class="catalog-pill catalog-pill--primary" href={addonsHref} aria-current="page">Add-ons</a>
-				</div>
+				<nav class="catalog-switcher" aria-label="AI Registry sections">
+					<a class="catalog-tab" href={stylesHref}>
+						<span>Styles</span>
+						<span class="catalog-tab-count">{styleCount}</span>
+					</a>
+					<a class="catalog-tab catalog-tab--active" href={addonsHref} aria-current="page">
+						<span>Add-ons</span>
+						<span class="catalog-tab-count">{catalog.items.length}</span>
+					</a>
+				</nav>
 			</section>
 
 			<section class="catalog-grid" aria-label="Available add-ons">
@@ -161,8 +167,22 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 	}
 
 	.catalog-nav a:hover,
-	.catalog-nav a[aria-current='page'] {
+	.catalog-nav a[aria-current='page'],
+	.catalog-nav a.is-active {
 		color: var(--color-primary);
+	}
+
+	.catalog-nav a[aria-current='page'],
+	.catalog-nav a.is-active {
+		text-decoration: underline;
+		text-underline-offset: 0.35rem;
+		text-decoration-thickness: 2px;
+	}
+
+	.catalog-nav a:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 3px;
+		border-radius: 0.25rem;
 	}
 
 	.catalog-header-actions {
@@ -225,31 +245,76 @@ const githubHref = 'https://github.com/eventsalsa/eventsalsa';
 		color: var(--color-on-background);
 	}
 
-	.catalog-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		margin-top: 1.4rem;
-	}
-
-	.catalog-pill {
+	.catalog-switcher {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.45rem;
-		padding: 0.55rem 0.95rem;
+		gap: 0.25rem;
+		margin-block-start: 1.4rem;
+		padding: 0.25rem;
 		border-radius: 999px;
 		border: 1px solid var(--color-outline-variant);
 		background: var(--color-surface-container);
-		color: var(--color-on-background);
+	}
+
+	.catalog-tab {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.48rem 0.9rem;
+		border-radius: 999px;
+		border: 1px solid transparent;
+		color: var(--color-text-muted);
 		text-decoration: none;
 		font-size: 0.88rem;
 		font-weight: 600;
+		transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
 	}
 
-	.catalog-pill--primary {
+	.catalog-tab:hover {
+		color: var(--color-on-background);
+	}
+
+	.catalog-tab:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 2px;
+	}
+
+	.catalog-tab--active {
 		border-color: var(--color-primary);
 		background: var(--color-primary-soft);
 		color: var(--color-primary);
+	}
+
+	.catalog-tab-count {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-inline-size: 1.35rem;
+		padding: 0.08rem 0.4rem;
+		border-radius: 999px;
+		font-family: var(--font-mono);
+		font-size: 0.72rem;
+		line-height: 1.25;
+		background: var(--color-surface-high);
+		color: var(--color-text-muted);
+	}
+
+	.catalog-tab--active .catalog-tab-count {
+		background: var(--color-surface-lowest);
+		color: var(--color-primary);
+	}
+
+	@media (forced-colors: active) {
+		.catalog-tab--active {
+			border-color: Highlight;
+			color: Highlight;
+		}
+		.catalog-nav a[aria-current='page'],
+		.catalog-nav a.is-active {
+			text-decoration: underline;
+			text-underline-offset: 0.25rem;
+		}
 	}
 
 	.catalog-grid {
