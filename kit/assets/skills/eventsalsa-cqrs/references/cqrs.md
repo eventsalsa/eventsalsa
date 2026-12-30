@@ -113,3 +113,69 @@ ctx = cqrs.WithObservability(ctx, cqrs.Observability{
 })
 err := cmdBus.Dispatch(ctx, cmd)
 ```
+
+## Dual-Entry Command Handler & Public-Contract Inbound ACL
+
+When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler as the core and register an Inbound ACL alongside it on `command.Bus`.
+
+```go
+var (
+	ErrInvalidFooContract   = errors.New("foo: invalid public contract")
+	ErrInvalidSealedPayload = errors.New("foo: invalid sealed payload")
+)
+
+// Core domain handler: intra-BC reactors dispatch domain.Foo directly.
+type FooHandler struct {
+	// aggregate store / dependencies
+}
+
+var _ command.Handler[domain.Foo] = (*FooHandler)(nil)
+
+func (h *FooHandler) Handle(ctx context.Context, cmd domain.Foo) error {
+	// load aggregate, run domain decision, persist events
+	return nil
+}
+
+// Inbound ACL: delivery edges dispatch *commandsv1.Foo strictly through public/.
+type FooACL struct {
+	inner command.Handler[domain.Foo]
+	open  func(ctx context.Context, sealed *commandsv1.SealedPayload) (FooSecret, error)
+}
+
+var _ command.Handler[*commandsv1.Foo] = (*FooACL)(nil)
+
+func (a *FooACL) Handle(ctx context.Context, msg *commandsv1.Foo) error {
+	domainCmd, err := a.translate(ctx, msg)
+	if err != nil {
+		return err
+	}
+	// Call directly inside the same command scope (avoids ErrNestedCommand and
+	// double retries). Because RetryMiddleware wraps FooACL.Handle, transient
+	// retries on a.inner.Handle re-enter Handle: keep translation idempotent and
+	// cache unwrapped payloads or keyring lookups if open hits a KMS.
+	return a.inner.Handle(ctx, domainCmd)
+}
+
+func (a *FooACL) translate(ctx context.Context, msg *commandsv1.Foo) (domain.Foo, error) {
+	if msg == nil || msg.Id == "" {
+		return domain.Foo{}, command.Reject(ErrInvalidFooContract)
+	}
+	secret, err := a.open(ctx, msg.Secret)
+	if err != nil {
+		// Classify deterministic unsealing failures as permanent refusals so
+		// RetryMiddleware never retries them; leave transient/context errors raw.
+		if errors.Is(err, ErrInvalidSealedPayload) {
+			return domain.Foo{}, command.Reject(err)
+		}
+		return domain.Foo{}, err
+	}
+	return domain.Foo{ID: msg.Id, Secret: secret.Value}, nil
+}
+
+func registerFoo(cmdBus *command.Bus, handler *FooHandler, acl *FooACL) error {
+	if err := command.Register(cmdBus, handler); err != nil { // domain.Foo (intra-BC)
+		return err
+	}
+	return command.Register(cmdBus, acl) // *commandsv1.Foo (delivery edge)
+}
+```
