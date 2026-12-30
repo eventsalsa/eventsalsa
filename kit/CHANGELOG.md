@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.39](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.38...kit/v0.0.39) (2026-12-30)
+
+
+### Features
+
+* **styles,addons,kit,docs:** add split bundles, signing pipeline, and docs catalogs ([#823](https://github.com/eventsalsa/eventsalsa/issues/823)) ([43bf742](https://github.com/eventsalsa/eventsalsa/commit/43bf7428fcdf103e400bfe102d075c4fb4f192d9))
+
 ## [0.0.38](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.37...kit/v0.0.38) (2026-12-30)
 
 
