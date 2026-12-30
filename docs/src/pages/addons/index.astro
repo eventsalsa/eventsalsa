@@ -1,0 +1,342 @@
+---
+import BrandMark from '../../components/BrandMark.astro';
+import SiteLayout from '../../layouts/SiteLayout.astro';
+import { getCachedBundleCatalog } from '../../lib/bundle-assets';
+
+const baseUrl = import.meta.env.BASE_URL;
+const catalog = getCachedBundleCatalog('addon');
+const versionsHref = `${baseUrl}addons/versions.json`;
+const docsHref = `${baseUrl}documentation/`;
+const stylesHref = `${baseUrl}styles/`;
+const githubHref = 'https://github.com/eventsalsa/eventsalsa';
+---
+
+<SiteLayout
+	title="Add-ons Catalog | eventsalsa"
+	description="Browse optional installable Eventsalsa workflow and architecture add-ons with skills, references, and machine-readable manifests."
+>
+	<div class="catalog-shell">
+		<header class="catalog-header">
+			<div class="catalog-header-inner">
+				<div class="catalog-header-left">
+					<a class="catalog-brand" href={baseUrl} aria-label="eventsalsa home">
+						<BrandMark />
+					</a>
+					<nav class="catalog-nav" aria-label="Primary">
+						<a href={docsHref}>Docs</a>
+						<a href={stylesHref}>Styles</a>
+						<a href={`${baseUrl}addons/`} aria-current="page">Add-ons</a>
+						<a href={githubHref}>GitHub</a>
+					</nav>
+				</div>
+				<button class="catalog-icon-btn" data-theme-toggle type="button" aria-label="Toggle color theme">
+					<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
+				</button>
+			</div>
+		</header>
+
+		<main class="catalog-main">
+			<section class="catalog-hero">
+				<p class="catalog-eyebrow">Bundle Catalog</p>
+				<h1>Eventsalsa Add-ons</h1>
+				<p class="catalog-lead">
+					Optional, focused skill bundles that extend any Eventsalsa style. Add one on demand with
+					<code>eventsalsa add &lt;name&gt;</code>.
+				</p>
+				<div class="catalog-links">
+					<a class="catalog-pill catalog-pill--primary" href={versionsHref}>
+						<span class="material-symbols-outlined" aria-hidden="true">data_object</span>
+						addons/versions.json
+					</a>
+					<a class="catalog-pill" href={stylesHref}>Browse Styles</a>
+				</div>
+			</section>
+
+			<section class="catalog-grid" aria-label="Available add-ons">
+				{catalog.items.map((item) => {
+					const release =
+						item.releases.find((r) => r.version === 'latest') ??
+						item.releases.find((r) => r.version === 'main');
+					const versionLabel = item.latestVersion ? `v${item.latestVersion}` : 'main (unreleased)';
+					const skills = release?.files.filter((f) => f.category === 'skills' && f.path.endsWith('/SKILL.md')) ?? [];
+					const refs = release?.files.filter((f) => f.category === 'skills' && !f.path.endsWith('/SKILL.md')) ?? [];
+
+					return (
+						<article class="bundle-card">
+							<div class="bundle-card-head">
+								<h2>{item.name}</h2>
+								<span class:list={['bundle-badge', { 'bundle-badge--released': Boolean(item.latestVersion) }]}>
+									{versionLabel}
+								</span>
+							</div>
+							<p class="bundle-desc">{item.description}</p>
+
+							<div class="bundle-install">
+								<span class="bundle-install-label">Install</span>
+								<code>eventsalsa add {item.name}</code>
+							</div>
+
+							{release && (
+								<div class="bundle-meta-links">
+									<a href={release.llmsTxtUrl}>llms.txt</a>
+									<a href={release.indexUrl}>index.json</a>
+									{skills.map((file) => (
+										<a href={file.url}>SKILL.md</a>
+									))}
+									{refs.map((refFile) => (
+										<a href={refFile.url}>{refFile.path.split('/').pop()}</a>
+									))}
+								</div>
+							)}
+						</article>
+					);
+				})}
+			</section>
+		</main>
+	</div>
+</SiteLayout>
+
+<style>
+	.catalog-shell {
+		min-height: 100vh;
+		background: var(--color-background);
+		color: var(--color-on-background);
+	}
+
+	.catalog-header {
+		position: sticky;
+		top: 0;
+		z-index: 20;
+		background: var(--color-header-surface);
+		border-bottom: 1px solid var(--color-header-border);
+		backdrop-filter: blur(20px);
+		-webkit-backdrop-filter: blur(20px);
+	}
+
+	.catalog-header-inner {
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: 0.85rem 1.5rem;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.catalog-header-left {
+		display: flex;
+		align-items: center;
+		gap: 1.75rem;
+		min-width: 0;
+	}
+
+	.catalog-brand {
+		text-decoration: none;
+		font-family: var(--font-headline);
+		font-size: 1.35rem;
+		font-weight: 800;
+		letter-spacing: -0.05em;
+	}
+
+	.catalog-nav {
+		display: flex;
+		align-items: center;
+		gap: 1.15rem;
+		font-family: var(--font-headline);
+		font-size: 0.92rem;
+		font-weight: 700;
+	}
+
+	.catalog-nav a {
+		text-decoration: none;
+		color: var(--color-text-muted);
+		transition: color 140ms ease;
+	}
+
+	.catalog-nav a:hover,
+	.catalog-nav a[aria-current='page'] {
+		color: var(--color-primary);
+	}
+
+	.catalog-icon-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		color: var(--color-on-background);
+		cursor: pointer;
+	}
+
+	.catalog-main {
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: 3rem 1.5rem 5rem;
+	}
+
+	.catalog-hero {
+		max-width: 48rem;
+		margin-bottom: 2.5rem;
+	}
+
+	.catalog-eyebrow {
+		margin: 0 0 0.6rem;
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: var(--color-primary);
+	}
+
+	h1 {
+		margin: 0;
+		font-size: clamp(2rem, 4.5vw, 3rem);
+		letter-spacing: -0.03em;
+	}
+
+	.catalog-lead {
+		margin: 0.9rem 0 0;
+		font-size: 1.05rem;
+		line-height: 1.65;
+		color: var(--color-text-muted);
+	}
+
+	.catalog-lead code {
+		background: var(--color-surface-high);
+		padding: 0.15rem 0.4rem;
+		border-radius: 0.35rem;
+		font-size: 0.9em;
+		color: var(--color-on-background);
+	}
+
+	.catalog-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 1.4rem;
+	}
+
+	.catalog-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.55rem 0.95rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		color: var(--color-on-background);
+		text-decoration: none;
+		font-size: 0.88rem;
+		font-weight: 600;
+	}
+
+	.catalog-pill--primary {
+		border-color: var(--color-primary);
+		background: var(--color-primary-soft);
+		color: var(--color-primary);
+	}
+
+	.catalog-pill .material-symbols-outlined {
+		font-size: 1rem;
+	}
+
+	.catalog-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
+		gap: 1.25rem;
+	}
+
+	.bundle-card {
+		display: flex;
+		flex-direction: column;
+		padding: 1.35rem;
+		border-radius: 1rem;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		box-shadow: var(--shadow-soft);
+	}
+
+	.bundle-card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.bundle-card-head h2 {
+		margin: 0;
+		font-size: 1.25rem;
+		letter-spacing: -0.02em;
+	}
+
+	.bundle-desc {
+		margin: 0.55rem 0 0;
+		flex: 1 1 auto;
+		line-height: 1.55;
+		font-size: 0.94rem;
+		color: var(--color-text-muted);
+	}
+
+	.bundle-badge {
+		flex: 0 0 auto;
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+		padding: 0.24rem 0.55rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-high);
+		color: var(--color-text-muted);
+	}
+
+	.bundle-badge--released {
+		border-color: var(--color-primary);
+		background: var(--color-primary-soft);
+		color: var(--color-primary);
+	}
+
+	.bundle-install {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		flex-wrap: wrap;
+		margin-top: 1.05rem;
+		padding: 0.62rem 0.85rem;
+		border-radius: 0.6rem;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-lowest);
+	}
+
+	.bundle-install-label {
+		font-family: var(--font-mono);
+		font-size: 0.7rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--color-text-muted);
+	}
+
+	.bundle-install code {
+		font-size: 0.84rem;
+		color: var(--color-primary);
+	}
+
+	.bundle-meta-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 0.9rem;
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+	}
+
+	.bundle-meta-links a {
+		color: var(--color-primary);
+		text-decoration: none;
+	}
+
+	.bundle-meta-links a:hover {
+		text-decoration: underline;
+	}
+</style>

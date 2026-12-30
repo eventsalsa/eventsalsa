@@ -19,8 +19,10 @@ function escapeHtml(value: string): string {
 		.replace(/'/g, '&#39;');
 }
 
-function kitAssetContentType(pathname: string): string | null {
-	const match = pathname.match(/^\/kit(?:@|%40)([^/]+)\/(.+)$/);
+function assetContentType(pathname: string): string | null {
+	const kitMatch = pathname.match(/^\/kit(?:@|%40)([^/]+)\/(.+)$/);
+	const bundleMatch = pathname.match(/^\/(?:styles|addons)\/[^/@]+(?:@|%40)([^/]+)\/(.+)$/);
+	const match = kitMatch ?? bundleMatch;
 	if (match) {
 		const [, , relPath] = match;
 		if (relPath.endsWith('.md')) {
@@ -34,16 +36,23 @@ function kitAssetContentType(pathname: string): string | null {
 		}
 		return null;
 	}
-	if (pathname === '/kit/versions.json') {
+	if (
+		pathname === '/kit/versions.json' ||
+		pathname === '/styles/versions.json' ||
+		pathname === '/addons/versions.json'
+	) {
 		return 'application/json; charset=utf-8';
 	}
 	return null;
 }
 
-function kitAssetCacheControl(pathname: string): string {
+function assetCacheControl(pathname: string): string {
 	if (
 		pathname === '/kit/versions.json' ||
-		/^\/kit(?:@|%40)(?:latest|main)\//.test(pathname)
+		pathname === '/styles/versions.json' ||
+		pathname === '/addons/versions.json' ||
+		/^\/kit(?:@|%40)(?:latest|main)\//.test(pathname) ||
+		/^\/(?:styles|addons)\/[^/@]+(?:@|%40)(?:latest|main)\//.test(pathname)
 	) {
 		return 'public, max-age=300';
 	}
@@ -109,7 +118,7 @@ Nothing to see here; <a href="${pkgDocUrl}">see the Go package documentation for
 			}
 
 			let assetResponse = await env.ASSETS.fetch(request);
-			const contentType = kitAssetContentType(url.pathname);
+			const contentType = assetContentType(url.pathname);
 			if (contentType) {
 				const normalizedUrl = resolveEncodedAssetRedirect(url, assetResponse);
 				if (normalizedUrl) {
@@ -120,7 +129,7 @@ Nothing to see here; <a href="${pkgDocUrl}">see the Go package documentation for
 			if (contentType && assetResponse.ok) {
 				const headers = new Headers(assetResponse.headers);
 				headers.set('content-type', contentType);
-				headers.set('cache-control', kitAssetCacheControl(url.pathname));
+				headers.set('cache-control', assetCacheControl(url.pathname));
 				headers.set('access-control-allow-origin', '*');
 				return new Response(request.method === 'HEAD' ? null : assetResponse.body, {
 					status: assetResponse.status,

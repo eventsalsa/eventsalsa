@@ -123,6 +123,62 @@
       "initial-version": "0.0.1",
       "versioning": "always-bump-patch",
       "changelog-path": "CHANGELOG.md"
+    },
+    "styles/timba": {
+      "release-type": "simple",
+      "component": "styles/timba",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/fx": {
+      "release-type": "simple",
+      "component": "addons/fx",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/guided-review": {
+      "release-type": "simple",
+      "component": "addons/guided-review",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/monorepo": {
+      "release-type": "simple",
+      "component": "addons/monorepo",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/openapi-ogen": {
+      "release-type": "simple",
+      "component": "addons/openapi-ogen",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/pr-workflows": {
+      "release-type": "simple",
+      "component": "addons/pr-workflows",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/storming": {
+      "release-type": "simple",
+      "component": "addons/storming",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
+    },
+    "addons/ux": {
+      "release-type": "simple",
+      "component": "addons/ux",
+      "initial-version": "0.0.1",
+      "versioning": "always-bump-patch",
+      "changelog-path": "CHANGELOG.md"
     }
   }
 }

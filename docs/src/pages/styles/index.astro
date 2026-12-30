@@ -1,0 +1,440 @@
+---
+import BrandMark from '../../components/BrandMark.astro';
+import SiteLayout from '../../layouts/SiteLayout.astro';
+import { getCachedBundleCatalog } from '../../lib/bundle-assets';
+
+const baseUrl = import.meta.env.BASE_URL;
+const catalog = getCachedBundleCatalog('style');
+const versionsHref = `${baseUrl}styles/versions.json`;
+const docsHref = `${baseUrl}documentation/`;
+const addonsHref = `${baseUrl}addons/`;
+const githubHref = 'https://github.com/eventsalsa/eventsalsa';
+---
+
+<SiteLayout
+	title="Styles Catalog | eventsalsa"
+	description="Browse installable Eventsalsa architecture styles with rules, workflow skills, references, and machine-readable manifests."
+>
+	<div class="catalog-shell">
+		<header class="catalog-header">
+			<div class="catalog-header-inner">
+				<div class="catalog-header-left">
+					<a class="catalog-brand" href={baseUrl} aria-label="eventsalsa home">
+						<BrandMark />
+					</a>
+					<nav class="catalog-nav" aria-label="Primary">
+						<a href={docsHref}>Docs</a>
+						<a href={`${baseUrl}styles/`} aria-current="page">Styles</a>
+						<a href={addonsHref}>Add-ons</a>
+						<a href={githubHref}>GitHub</a>
+					</nav>
+				</div>
+				<button class="catalog-icon-btn" data-theme-toggle type="button" aria-label="Toggle color theme">
+					<span class="material-symbols-outlined" data-theme-icon>brightness_auto</span>
+				</button>
+			</div>
+		</header>
+
+		<main class="catalog-main">
+			<section class="catalog-hero">
+				<p class="catalog-eyebrow">Bundle Catalog</p>
+				<h1>Eventsalsa Styles</h1>
+				<p class="catalog-lead">
+					A style bundles foundational architecture rules and workflow skills into one versioned,
+					signed package. Install a style when initializing a repository with
+					<code>eventsalsa init -style &lt;name&gt;</code>.
+				</p>
+				<div class="catalog-links">
+					<a class="catalog-pill catalog-pill--primary" href={versionsHref}>
+						<span class="material-symbols-outlined" aria-hidden="true">data_object</span>
+						styles/versions.json
+					</a>
+					<a class="catalog-pill" href={addonsHref}>Browse Add-ons</a>
+				</div>
+			</section>
+
+			<section class="catalog-grid" aria-label="Available styles">
+				{catalog.items.map((item) => {
+					const release =
+						item.releases.find((r) => r.version === 'latest') ??
+						item.releases.find((r) => r.version === 'main');
+					const versionLabel = item.latestVersion ? `v${item.latestVersion}` : 'main (unreleased)';
+					const rules = release?.files.filter((f) => f.category === 'rules') ?? [];
+					const skills = release?.files.filter((f) => f.category === 'skills' && f.path.endsWith('/SKILL.md')) ?? [];
+					const refs = release?.files.filter((f) => f.category === 'skills' && !f.path.endsWith('/SKILL.md')) ?? [];
+
+					return (
+						<article class="bundle-card">
+							<div class="bundle-card-head">
+								<div>
+									<h2>{item.name}</h2>
+									<p class="bundle-desc">{item.description}</p>
+								</div>
+								<span class:list={['bundle-badge', { 'bundle-badge--released': Boolean(item.latestVersion) }]}>
+									{versionLabel}
+								</span>
+							</div>
+
+							<div class="bundle-install">
+								<span class="bundle-install-label">Install</span>
+								<code>eventsalsa init -style {item.name}</code>
+							</div>
+
+							{release && (
+								<div class="bundle-meta-links">
+									<a href={release.llmsTxtUrl}>llms.txt</a>
+									<a href={release.indexUrl}>index.json</a>
+									{item.versions.length > 0 && (
+										<span class="bundle-versions-count">
+											{item.versions.length} release{item.versions.length === 1 ? '' : 's'}
+										</span>
+									)}
+								</div>
+							)}
+
+							{rules.length > 0 && (
+								<div class="bundle-section">
+									<h3>Rules ({rules.length})</h3>
+									<ul class="bundle-file-list">
+										{rules.map((file) => (
+											<li>
+												<a href={file.url}>{file.path}</a>
+											</li>
+										))}
+									</ul>
+								</div>
+							)}
+
+							{skills.length > 0 && (
+								<div class="bundle-section">
+									<h3>Skills ({skills.length})</h3>
+									<ul class="bundle-file-list">
+										{skills.map((file) => {
+											const skillRefs = refs.filter((r) =>
+												r.path.startsWith(file.path.replace(/\/SKILL\.md$/, '/references/')),
+											);
+											const skillLabel = file.meta.name ?? file.path.replace(/^skills\/|\/SKILL\.md$/g, '');
+											return (
+												<li>
+													<div class="bundle-skill-row">
+														<a href={file.url}>{skillLabel}</a>
+														{skillRefs.length > 0 && (
+															<span class="bundle-ref-links">
+																{skillRefs.map((refFile) => (
+																	<a href={refFile.url}>
+																		{refFile.path.split('/').pop()}
+																	</a>
+																))}
+															</span>
+														)}
+													</div>
+												</li>
+											);
+										})}
+									</ul>
+								</div>
+							)}
+						</article>
+					);
+				})}
+			</section>
+		</main>
+	</div>
+</SiteLayout>
+
+<style>
+	.catalog-shell {
+		min-height: 100vh;
+		background: var(--color-background);
+		color: var(--color-on-background);
+	}
+
+	.catalog-header {
+		position: sticky;
+		top: 0;
+		z-index: 20;
+		background: var(--color-header-surface);
+		border-bottom: 1px solid var(--color-header-border);
+		backdrop-filter: blur(20px);
+		-webkit-backdrop-filter: blur(20px);
+	}
+
+	.catalog-header-inner {
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: 0.85rem 1.5rem;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.catalog-header-left {
+		display: flex;
+		align-items: center;
+		gap: 1.75rem;
+		min-width: 0;
+	}
+
+	.catalog-brand {
+		text-decoration: none;
+		font-family: var(--font-headline);
+		font-size: 1.35rem;
+		font-weight: 800;
+		letter-spacing: -0.05em;
+	}
+
+	.catalog-nav {
+		display: flex;
+		align-items: center;
+		gap: 1.15rem;
+		font-family: var(--font-headline);
+		font-size: 0.92rem;
+		font-weight: 700;
+	}
+
+	.catalog-nav a {
+		text-decoration: none;
+		color: var(--color-text-muted);
+		transition: color 140ms ease;
+	}
+
+	.catalog-nav a:hover,
+	.catalog-nav a[aria-current='page'] {
+		color: var(--color-primary);
+	}
+
+	.catalog-icon-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		color: var(--color-on-background);
+		cursor: pointer;
+	}
+
+	.catalog-main {
+		max-width: 72rem;
+		margin: 0 auto;
+		padding: 3rem 1.5rem 5rem;
+	}
+
+	.catalog-hero {
+		max-width: 48rem;
+		margin-bottom: 2.5rem;
+	}
+
+	.catalog-eyebrow {
+		margin: 0 0 0.6rem;
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: var(--color-primary);
+	}
+
+	h1 {
+		margin: 0;
+		font-size: clamp(2rem, 4.5vw, 3rem);
+		letter-spacing: -0.03em;
+	}
+
+	.catalog-lead {
+		margin: 0.9rem 0 0;
+		font-size: 1.05rem;
+		line-height: 1.65;
+		color: var(--color-text-muted);
+	}
+
+	.catalog-lead code {
+		background: var(--color-surface-high);
+		padding: 0.15rem 0.4rem;
+		border-radius: 0.35rem;
+		font-size: 0.9em;
+		color: var(--color-on-background);
+	}
+
+	.catalog-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 1.4rem;
+	}
+
+	.catalog-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.55rem 0.95rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		color: var(--color-on-background);
+		text-decoration: none;
+		font-size: 0.88rem;
+		font-weight: 600;
+	}
+
+	.catalog-pill--primary {
+		border-color: var(--color-primary);
+		background: var(--color-primary-soft);
+		color: var(--color-primary);
+	}
+
+	.catalog-pill .material-symbols-outlined {
+		font-size: 1rem;
+	}
+
+	.catalog-grid {
+		display: grid;
+		gap: 1.5rem;
+	}
+
+	.bundle-card {
+		padding: 1.5rem;
+		border-radius: 1rem;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-container);
+		box-shadow: var(--shadow-soft);
+	}
+
+	.bundle-card-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.bundle-card-head h2 {
+		margin: 0;
+		font-size: 1.5rem;
+		letter-spacing: -0.02em;
+	}
+
+	.bundle-desc {
+		margin: 0.45rem 0 0;
+		line-height: 1.6;
+		color: var(--color-text-muted);
+	}
+
+	.bundle-badge {
+		flex: 0 0 auto;
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+		padding: 0.28rem 0.6rem;
+		border-radius: 999px;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-high);
+		color: var(--color-text-muted);
+	}
+
+	.bundle-badge--released {
+		border-color: var(--color-primary);
+		background: var(--color-primary-soft);
+		color: var(--color-primary);
+	}
+
+	.bundle-install {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		margin-top: 1.15rem;
+		padding: 0.75rem 0.95rem;
+		border-radius: 0.65rem;
+		border: 1px solid var(--color-outline-variant);
+		background: var(--color-surface-lowest);
+	}
+
+	.bundle-install-label {
+		font-family: var(--font-mono);
+		font-size: 0.72rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--color-text-muted);
+	}
+
+	.bundle-install code {
+		font-size: 0.88rem;
+		color: var(--color-primary);
+	}
+
+	.bundle-meta-links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.9rem;
+		margin-top: 1rem;
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+	}
+
+	.bundle-meta-links a {
+		color: var(--color-primary);
+		text-decoration: none;
+	}
+
+	.bundle-meta-links a:hover {
+		text-decoration: underline;
+	}
+
+	.bundle-versions-count {
+		color: var(--color-text-muted);
+	}
+
+	.bundle-section {
+		margin-top: 1.35rem;
+		padding-top: 1.1rem;
+		border-top: 1px solid var(--color-outline-variant);
+	}
+
+	.bundle-section h3 {
+		margin: 0 0 0.65rem;
+		font-size: 0.88rem;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--color-text-muted);
+	}
+
+	.bundle-file-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+		gap: 0.5rem 1rem;
+	}
+
+	.bundle-file-list a {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		color: var(--color-on-background);
+		text-decoration: none;
+	}
+
+	.bundle-file-list a:hover {
+		color: var(--color-primary);
+		text-decoration: underline;
+	}
+
+	.bundle-skill-row {
+		display: flex;
+		flex-direction: column;
+		gap: 0.22rem;
+	}
+
+	.bundle-ref-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.bundle-ref-links a {
+		font-size: 0.75rem;
+		color: var(--color-text-muted);
+	}
+</style>

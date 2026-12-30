@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "guided-review",
+  "description": "Local AI-assisted pull-request review walkthroughs for single and stacked PRs with noise filtering and choreography context."
+}

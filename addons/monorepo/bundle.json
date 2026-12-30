@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "monorepo",
+  "description": "Monolith-first monorepo layout (specs/, services/backend/, contracts/, clients/, infra/, testing/) and scoped shared kernels."
+}

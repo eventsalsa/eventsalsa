@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "style",
+  "name": "timba",
+  "description": "Opinionated Go DDD, CQRS, and Event Sourcing architecture style with rules and 19 workflow skills (including Protobuf contracts, PostgreSQL schema isolation, durable DLQ, and black-box E2E verification)."
+}

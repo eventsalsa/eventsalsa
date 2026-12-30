@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "fx",
+  "description": "Uber fx DI composition root boundaries with decoratable runtime bindings."
+}

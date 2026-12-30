@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "ux",
+  "description": "Optional client UI/UX spec separation (DESIGN.md visual system and ux.md behavioral flows under specs/_ux/)."
+}

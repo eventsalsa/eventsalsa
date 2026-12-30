@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "addon",
+  "name": "pr-workflows",
+  "description": "Integrate choreography diffs, checks, and visual previews cleanly into pull request workflows."
+}

@@ -23,6 +23,8 @@ jobs:
       kit_release_created: ${{ steps.release.outputs['kit--release_created'] }}
       kit_tag_name: ${{ steps.release.outputs['kit--tag_name'] }}
       kit_version: ${{ steps.release.outputs['kit--version'] }}
+      bundle_releases: ${{ steps.bundles.outputs.bundle_releases }}
+      has_bundle_releases: ${{ steps.bundles.outputs.has_bundle_releases }}
     steps:
       - name: Release Please
         id: release
@@ -31,6 +33,35 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: ${{ github.ref_name }}
+
+      - name: Collect released bundle targets
+        id: bundles
+        env:
+          RELEASE_OUTPUTS_JSON: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          set -euo pipefail
+          bundle_releases=$(jq -cn \
+            --argjson outputs "$RELEASE_OUTPUTS_JSON" \
+            '
+              ($outputs.paths_released // "") as $raw
+              | (if ($raw | type) == "array" then $raw elif $raw == "" then [] else ($raw | fromjson) end) as $paths
+              | [ $paths[]
+                  | select(startswith("styles/") or startswith("addons/"))
+                  | . as $p
+                  | select(($outputs[$p + "--release_created"] // "false") == "true")
+                  | {
+                      path: $p,
+                      tag_name: ($outputs[$p + "--tag_name"] // ""),
+                      version: ($outputs[$p + "--version"] // "")
+                    }
+                ]
+            ')
+          has_bundle_releases="false"
+          if [ "$(printf '%s' "$bundle_releases" | jq 'length')" -gt 0 ]; then
+            has_bundle_releases="true"
+          fi
+          printf 'bundle_releases=%s\n' "$bundle_releases" >> "$GITHUB_OUTPUT"
+          printf 'has_bundle_releases=%s\n' "$has_bundle_releases" >> "$GITHUB_OUTPUT"
 
   release-choreo:
     name: Release Binaries (choreo)
@@ -129,3 +160,68 @@ jobs:
             exit 1
           fi
           gh release upload "$TAG_NAME" "${archives[@]}" "${debs[@]}" kit/dist/checksums.txt --clobber
+
+  release-bundles:
+    name: Release Signed Bundles (styles & addons)
+    needs: release-please
+    if: ${{ needs.release-please.outputs.has_bundle_releases == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Pack, sign, verify, and upload bundles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ED25519_SIGNING_KEY: ${{ secrets.ED25519_SIGNING_KEY }}
+          KEY_ID: ${{ vars.ED25519_KEY_ID || '2026-01' }}
+          BUNDLE_RELEASES: ${{ needs.release-please.outputs.bundle_releases }}
+          GOTOOLCHAIN: local
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          if [ -z "${ED25519_SIGNING_KEY:-}" ]; then
+            echo "ED25519_SIGNING_KEY secret is required to sign bundle releases" >&2
+            exit 1
+          fi
+          tmp_root=$(mktemp -d)
+          trap 'rm -rf "$tmp_root"' EXIT
+          jq -c '.[]' <<< "$BUNDLE_RELEASES" | while IFS= read -r item; do
+            path=$(jq -r '.path // ""' <<< "$item")
+            tag_name=$(jq -r '.tag_name // ""' <<< "$item")
+            version=$(jq -r '.version // ""' <<< "$item")
+            if [ -z "$path" ] || [ -z "$tag_name" ] || [ -z "$version" ]; then
+              echo "Invalid bundle release entry: $item" >&2
+              exit 1
+            fi
+            name=$(basename "$path")
+            dist_dir="$tmp_root/$name-$version"
+            mkdir -p "$dist_dir"
+            (
+              cd kit
+              go run ./cmd/eventsalsa-bundle pack \
+                -dir "../$path" \
+                -version "$version" \
+                -key-id "$KEY_ID" \
+                -sign \
+                -out "$dist_dir"
+            )
+            archive="$dist_dir/$name-$version.tar.gz"
+            if [ ! -f "$archive" ] || [ ! -f "$dist_dir/manifest.json" ] || [ ! -f "$dist_dir/manifest.json.sig" ]; then
+              echo "Expected archive, manifest.json, and manifest.json.sig in $dist_dir" >&2
+              exit 1
+            fi
+            gh release upload "$tag_name" "$archive" "$dist_dir/manifest.json" "$dist_dir/manifest.json.sig" --clobber
+          done
