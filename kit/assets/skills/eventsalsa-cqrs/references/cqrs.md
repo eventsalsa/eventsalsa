@@ -114,15 +114,13 @@ ctx = cqrs.WithObservability(ctx, cqrs.Observability{
 err := cmdBus.Dispatch(ctx, cmd)
 ```
 
-## Dual-Entry Command Handler & Public-Contract Inbound ACL
+## Dual-Entry Command Handlers (`infra/commands/` & `infra/public/`)
 
-When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler as the core and register an Inbound ACL alongside it on `command.Bus`.
+When both external delivery edges (`*commandsv1.Foo`) and intra-BC policy reactors (`domain.Foo`) dispatch the same command, keep the domain handler in `<ctx>/infra/commands/` as the core and register a versioned public-contract handler in `<ctx>/infra/public/commands/v1/` alongside it on `command.Bus` (no redundant `V1` suffix on handler struct names; reserve `ACL` for cross-BC `subscribers/` and external `gateways/`).
 
 ```go
-var (
-	ErrInvalidFooContract   = errors.New("foo: invalid public contract")
-	ErrInvalidSealedPayload = errors.New("foo: invalid sealed payload")
-)
+// <ctx>/infra/commands/foo.go
+package commands
 
 // Core domain handler: intra-BC reactors dispatch domain.Foo directly.
 type FooHandler struct {
@@ -135,32 +133,43 @@ func (h *FooHandler) Handle(ctx context.Context, cmd domain.Foo) error {
 	// load aggregate, run domain decision, persist events
 	return nil
 }
+```
 
-// Inbound ACL: delivery edges dispatch *commandsv1.Foo strictly through public/.
-type FooACL struct {
+```go
+// <ctx>/infra/public/commands/v1/foo.go
+package v1
+
+var (
+	ErrInvalidFooContract   = errors.New("foo: invalid public contract")
+	ErrInvalidSealedPayload = errors.New("foo: invalid sealed payload")
+)
+
+// Public-contract handler: delivery edges dispatch *commandsv1.Foo strictly through public/.
+// Single-entry external-only commands may handle directly here without a domain wrapper.
+type FooHandler struct {
 	inner command.Handler[domain.Foo]
 	open  func(ctx context.Context, sealed *commandsv1.SealedPayload) (FooSecret, error)
 }
 
-var _ command.Handler[*commandsv1.Foo] = (*FooACL)(nil)
+var _ command.Handler[*commandsv1.Foo] = (*FooHandler)(nil)
 
-func (a *FooACL) Handle(ctx context.Context, msg *commandsv1.Foo) error {
-	domainCmd, err := a.translate(ctx, msg)
+func (h *FooHandler) Handle(ctx context.Context, msg *commandsv1.Foo) error {
+	domainCmd, err := h.translate(ctx, msg)
 	if err != nil {
 		return err
 	}
 	// Call directly inside the same command scope (avoids ErrNestedCommand and
-	// double retries). Because RetryMiddleware wraps FooACL.Handle, transient
-	// retries on a.inner.Handle re-enter Handle: keep translation idempotent and
+	// double retries). Because RetryMiddleware wraps this handler, transient
+	// retries on h.inner.Handle re-enter Handle: keep translation idempotent and
 	// cache unwrapped payloads or keyring lookups if open hits a KMS.
-	return a.inner.Handle(ctx, domainCmd)
+	return h.inner.Handle(ctx, domainCmd)
 }
 
-func (a *FooACL) translate(ctx context.Context, msg *commandsv1.Foo) (domain.Foo, error) {
+func (h *FooHandler) translate(ctx context.Context, msg *commandsv1.Foo) (domain.Foo, error) {
 	if msg == nil || msg.Id == "" {
 		return domain.Foo{}, command.Reject(ErrInvalidFooContract)
 	}
-	secret, err := a.open(ctx, msg.Secret)
+	secret, err := h.open(ctx, msg.Secret)
 	if err != nil {
 		// Classify deterministic unsealing failures as permanent refusals so
 		// RetryMiddleware never retries them; leave transient/context errors raw.
@@ -171,11 +180,20 @@ func (a *FooACL) translate(ctx context.Context, msg *commandsv1.Foo) (domain.Foo
 	}
 	return domain.Foo{ID: msg.Id, Secret: secret.Value}, nil
 }
+```
 
-func registerFoo(cmdBus *command.Bus, handler *FooHandler, acl *FooACL) error {
-	if err := command.Register(cmdBus, handler); err != nil { // domain.Foo (intra-BC)
+```go
+// Alias <ctx>/infra/public/commands/v1 as commandshandlersv1 when imported beside commands.
+func registerFoo(
+	cmdBus *command.Bus,
+	domainHandler *commands.FooHandler,
+	publicHandler *commandshandlersv1.FooHandler,
+) error {
+	if err := command.Register(cmdBus, domainHandler); err != nil { // domain.Foo (intra-BC)
 		return err
 	}
-	return command.Register(cmdBus, acl) // *commandsv1.Foo (delivery edge)
+	return command.Register(cmdBus, publicHandler) // *commandsv1.Foo (delivery edge)
 }
 ```
+
+Versioned read handlers mirror `<ctx>/public/queries/vN/` the same way: `<ctx>/infra/public/queries/v1/get_foo.go` defines `package v1` `type GetFooHandler struct` implementing `query.Handler[*queriesv1.GetFoo, *queriesv1.GetFooResult]`. Shared `ErrorClassifierMiddleware` mapping lives in `<ctx>/infra/commands/errors.go`; outbound event-to-contract publishing stays in `reactors/` / `messaging/`.
