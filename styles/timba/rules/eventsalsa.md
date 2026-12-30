@@ -1,6 +1,6 @@
-# Eventsalsa Architectural Rules
+# Eventsalsa Architectural Rules (Timba Style)
 
-Core architectural guardrails for `eventsalsa` Go services.
+Core architectural guardrails for `eventsalsa` Go services using the `timba` style.
 
 ## 1. Tactical Definition vs. Implementation Interpretation
 
