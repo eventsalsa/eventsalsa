@@ -20,11 +20,9 @@ function escapeHtml(value: string): string {
 }
 
 function assetContentType(pathname: string): string | null {
-	const kitMatch = pathname.match(/^\/kit(?:@|%40)([^/]+)\/(.+)$/);
 	const bundleMatch = pathname.match(/^\/(?:styles|addons)\/[^/@]+(?:@|%40)([^/]+)\/(.+)$/);
-	const match = kitMatch ?? bundleMatch;
-	if (match) {
-		const [, , relPath] = match;
+	if (bundleMatch) {
+		const [, , relPath] = bundleMatch;
 		if (relPath.endsWith('.md')) {
 			return 'text/markdown; charset=utf-8';
 		}
@@ -36,11 +34,7 @@ function assetContentType(pathname: string): string | null {
 		}
 		return null;
 	}
-	if (
-		pathname === '/kit/versions.json' ||
-		pathname === '/styles/versions.json' ||
-		pathname === '/addons/versions.json'
-	) {
+	if (pathname === '/styles/versions.json' || pathname === '/addons/versions.json') {
 		return 'application/json; charset=utf-8';
 	}
 	return null;
@@ -48,10 +42,8 @@ function assetContentType(pathname: string): string | null {
 
 function assetCacheControl(pathname: string): string {
 	if (
-		pathname === '/kit/versions.json' ||
 		pathname === '/styles/versions.json' ||
 		pathname === '/addons/versions.json' ||
-		/^\/kit(?:@|%40)(?:latest|main)\//.test(pathname) ||
 		/^\/(?:styles|addons)\/[^/@]+(?:@|%40)(?:latest|main)\//.test(pathname)
 	) {
 		return 'public, max-age=300';

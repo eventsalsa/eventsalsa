@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveRepoRoot } from './changelog.ts';
-import { compareSemverDesc } from './kit-assets.ts';
 
 export type BundleKind = 'style' | 'addon';
 
@@ -88,6 +87,21 @@ function parseSemver(raw: string): ParsedSemver | null {
 		patch: Number.parseInt(match[3], 10),
 		prerelease: match[4] ?? '',
 	};
+}
+
+export function compareSemverDesc(a: string, b: string): number {
+	const pa = parseSemver(a);
+	const pb = parseSemver(b);
+	if (!pa && !pb) return b.localeCompare(a);
+	if (!pa) return 1;
+	if (!pb) return -1;
+	if (pb.major !== pa.major) return pb.major - pa.major;
+	if (pb.minor !== pa.minor) return pb.minor - pa.minor;
+	if (pb.patch !== pa.patch) return pb.patch - pa.patch;
+	if (pa.prerelease === pb.prerelease) return 0;
+	if (pa.prerelease === '') return -1;
+	if (pb.prerelease === '') return 1;
+	return pb.prerelease.localeCompare(pa.prerelease);
 }
 
 function stripLeadingV(version: string): string {
@@ -380,7 +394,7 @@ export function loadBundleCatalog(
 			tagVersions.set(bare, { ref: fullTag, entries });
 		}
 
-		// Mirror kit-assets.ts: during the brief window after a release PR merges before the tag
+		// During the brief window after a release PR merges before the tag
 		// push completes, materialize the declared manifest release from HEAD.
 		const manifestVer = manifestVersions.get(name);
 		if (manifestVer && !tagVersions.has(manifestVer) && workingEntries.length > 0 && headIsRelease) {

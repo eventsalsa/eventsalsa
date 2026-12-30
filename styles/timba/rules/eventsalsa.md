@@ -1,4 +1,4 @@
-# Eventsalsa Architectural Rules (Timba Style)
+# eventsalsa Architectural Rules (Timba Style)
 
 Core architectural guardrails for `eventsalsa` Go services using the `timba` style.
 

@@ -90,7 +90,10 @@ export default defineConfig({
 				},
 				{
 					label: 'Project',
-					items: [{ label: 'Changelog', slug: 'documentation/project/changelog' }],
+					items: [
+						{ label: 'Contributing', slug: 'documentation/project/contributing' },
+						{ label: 'Changelog', slug: 'documentation/project/changelog' },
+					],
 				},
 			],
 		}),

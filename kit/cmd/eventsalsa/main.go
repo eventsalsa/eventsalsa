@@ -1,7 +1,9 @@
-// Command eventsalsa installs Eventsalsa rules and skills and validates specs/ bundles and domain event schemas.
+// Command eventsalsa installs cryptographically verified Eventsalsa styles and add-ons
+// with a .eventsalsa lockfile, and validates specs/ bundles and domain event schemas.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,10 +11,13 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"sort"
 	"strings"
 
 	"eventsalsa.dev/kit"
+	"eventsalsa.dev/kit/bundle"
 	"eventsalsa.dev/kit/eventcheck"
+	"eventsalsa.dev/kit/registry"
 	"eventsalsa.dev/kit/speccheck"
 )
 
@@ -23,24 +28,28 @@ var (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := runWithOptions(context.Background(), os.Args[1:], os.Stdout, &registry.ClientOptions{}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stdout io.Writer) error {
+func runWithOptions(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
 	if len(args) == 0 {
 		printUsage(stdout)
-		return errors.New("eventsalsa: missing subcommand (init, sync, list, check-events, check-specs, version)")
+		return errors.New("eventsalsa: missing subcommand (init, add, remove, upgrade, list, check-events, check-specs, version)")
 	}
 	switch args[0] {
 	case "init":
-		return runInit(args[1:], stdout)
-	case "sync":
-		return runSync(args[1:], stdout)
+		return runInit(ctx, args[1:], stdout, regOpts)
+	case "add":
+		return runAdd(ctx, args[1:], stdout, regOpts)
+	case "remove":
+		return runRemove(ctx, args[1:], stdout, regOpts)
+	case "upgrade":
+		return runUpgrade(ctx, args[1:], stdout, regOpts)
 	case "list":
-		return runList(args[1:], stdout)
+		return runList(ctx, args[1:], stdout, regOpts)
 	case "check-events":
 		return runCheckEvents(args[1:], stdout)
 	case "check-specs":
@@ -51,12 +60,12 @@ func run(args []string, stdout io.Writer) error {
 		printUsage(stdout)
 		return nil
 	default:
-		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, sync, list, check-events, check-specs, or version)", args[0])
+		return fmt.Errorf("eventsalsa: unknown subcommand %q (want init, add, remove, upgrade, list, check-events, check-specs, or version)", args[0])
 	}
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|sync|list|check-events|check-specs|version> [flags]")
+	_, _ = fmt.Fprintln(w, "Usage: eventsalsa <init|add|remove|upgrade|list|check-events|check-specs|version> [flags]")
 }
 
 func runVersion(args []string, stdout io.Writer) error {
@@ -118,14 +127,14 @@ func formatVersion(ver, rev, built string, info *debug.BuildInfo) string {
 	return fmt.Sprintf("eventsalsa version %s (%s)", v, strings.Join(meta, ", "))
 }
 
-func runInit(args []string, stdout io.Writer) error {
+func runInit(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
+	styleFlag := fs.String("style", "", "Required style bundle specifier (<name>, <name>@<major>, <name>@<X.Y.Z>, or ./path)")
+	addonsFlag := fs.String("addons", "", "Optional comma-separated add-on bundle specifiers")
 	targetsFlag := fs.String("targets", "none", "Optional compatibility symlink targets over AGENTS.md/.agents (claude, all, or none)")
-	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (see 'eventsalsa list', or none)")
-	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (see 'eventsalsa list', all, or none)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
-	if helped, err := parseFlags(fs, "Usage: eventsalsa init [flags]", args, stdout); err != nil {
+	if helped, err := parseFlags(fs, "Usage: eventsalsa init -style <spec> [flags]", args, stdout); err != nil {
 		return err
 	} else if helped {
 		return nil
@@ -133,19 +142,43 @@ func runInit(args []string, stdout io.Writer) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("eventsalsa init: unexpected positional arguments %v (use -dir)", fs.Args())
 	}
+	if strings.TrimSpace(*styleFlag) == "" {
+		return errors.New("eventsalsa init: -style is required (for example: eventsalsa init -style timba)")
+	}
 	targets, err := kit.ParseTargets(*targetsFlag)
 	if err != nil {
 		return err
 	}
-	packs, addons, err := resolveRequestedPacksAndAddons(*dir, *packsFlag, *addonsFlag, false)
+
+	client, err := registry.NewClient(regOpts)
 	if err != nil {
 		return err
 	}
+
+	styleBundle, err := resolveAndLoad(ctx, client, bundle.KindStyle, *styleFlag, "")
+	if err != nil {
+		return err
+	}
+
+	var addons []kit.Bundle
+	seen := make(map[string]bool)
+	for _, rawSpec := range splitCSV(*addonsFlag) {
+		ab, aErr := resolveAndLoad(ctx, client, bundle.KindAddon, rawSpec, "")
+		if aErr != nil {
+			return aErr
+		}
+		if seen[ab.Name] {
+			return fmt.Errorf("eventsalsa init: duplicate add-on %q", ab.Name)
+		}
+		seen[ab.Name] = true
+		addons = append(addons, ab)
+	}
+
 	actions, err := kit.Install(kit.InstallOptions{
 		ProjectDir: *dir,
-		Targets:    targets,
-		Packs:      packs,
+		Style:      styleBundle,
 		Addons:     addons,
+		Targets:    targets,
 		DryRun:     *dryRun,
 	})
 	if err != nil {
@@ -154,40 +187,178 @@ func runInit(args []string, stdout io.Writer) error {
 	return printActions(stdout, actions, *dryRun)
 }
 
-func runSync(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+func runAdd(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "Target Go project directory")
-	targetsFlag := fs.String("targets", "", "Optional comma-separated compatibility targets (claude, all, or none; defaults to detected)")
-	packsFlag := fs.String("packs", "", "Optional comma-separated add-on packs (overrides detected add-ons; pass 'none' to clear)")
-	addonsFlag := fs.String("addons", "", "Optional comma-separated add-ons (overrides detected add-ons unless both flags are omitted; pass 'none' to clear)")
 	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
-	if helped, err := parseFlags(fs, "Usage: eventsalsa sync [flags]", args, stdout); err != nil {
+	if helped, err := parseFlags(fs, "Usage: eventsalsa add [flags] <addon[@ver|./path]>", args, stdout); err != nil {
 		return err
 	} else if helped {
 		return nil
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("eventsalsa sync: unexpected positional arguments %v (use -dir)", fs.Args())
+	if fs.NArg() != 1 {
+		return errors.New("eventsalsa add: expected exactly one add-on argument (<addon[@ver|./path]>)")
 	}
-	var targets []kit.Target
-	if strings.TrimSpace(*targetsFlag) == "" {
-		targets = kit.DetectInstalledTargets(*dir)
-	} else {
-		var err error
+	spec := fs.Arg(0)
+
+	lf, err := kit.ReadLockfile(*dir)
+	if err != nil {
+		return err
+	}
+	client, err := registry.NewClient(regOpts)
+	if err != nil {
+		return err
+	}
+
+	newAddon, err := resolveAndLoad(ctx, client, bundle.KindAddon, spec, "")
+	if err != nil {
+		return err
+	}
+	for _, existing := range lf.Addons {
+		if existing.Name == newAddon.Name {
+			return fmt.Errorf("eventsalsa add: add-on %q is already installed (use 'eventsalsa upgrade %s' to change version)", newAddon.Name, spec)
+		}
+	}
+
+	styleBundle, err := loadLockedBundle(ctx, client, bundle.KindStyle, &lf.Style, true)
+	if err != nil {
+		return err
+	}
+	addons := make([]kit.Bundle, 0, len(lf.Addons)+1)
+	for i := range lf.Addons {
+		ab, lErr := loadLockedBundle(ctx, client, bundle.KindAddon, &lf.Addons[i], true)
+		if lErr != nil {
+			return lErr
+		}
+		addons = append(addons, ab)
+	}
+	addons = append(addons, newAddon)
+
+	actions, err := kit.Install(kit.InstallOptions{
+		ProjectDir: *dir,
+		Style:      styleBundle,
+		Addons:     addons,
+		Targets:    lf.Targets,
+		DryRun:     *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return printActions(stdout, actions, *dryRun)
+}
+
+func runRemove(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
+	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Target Go project directory")
+	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
+	if helped, err := parseFlags(fs, "Usage: eventsalsa remove [flags] <addon>", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+	if fs.NArg() != 1 {
+		return errors.New("eventsalsa remove: expected exactly one add-on name")
+	}
+	targetName := strings.TrimSpace(fs.Arg(0))
+
+	lf, err := kit.ReadLockfile(*dir)
+	if err != nil {
+		return err
+	}
+	var remaining []kit.LockedEntry
+	removed := false
+	for _, entry := range lf.Addons {
+		if entry.Name == targetName {
+			removed = true
+			continue
+		}
+		remaining = append(remaining, entry)
+	}
+	if !removed {
+		return fmt.Errorf("eventsalsa remove: add-on %q is not installed in %s", targetName, kit.LockfileName)
+	}
+
+	client, err := registry.NewClient(regOpts)
+	if err != nil {
+		return err
+	}
+	styleBundle, err := loadLockedBundle(ctx, client, bundle.KindStyle, &lf.Style, true)
+	if err != nil {
+		return err
+	}
+	addons := make([]kit.Bundle, 0, len(remaining))
+	for i := range remaining {
+		ab, lErr := loadLockedBundle(ctx, client, bundle.KindAddon, &remaining[i], true)
+		if lErr != nil {
+			return lErr
+		}
+		addons = append(addons, ab)
+	}
+
+	actions, err := kit.Install(kit.InstallOptions{
+		ProjectDir: *dir,
+		Style:      styleBundle,
+		Addons:     addons,
+		Targets:    lf.Targets,
+		DryRun:     *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	return printActions(stdout, actions, *dryRun)
+}
+
+func runUpgrade(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "Target Go project directory")
+	dryRun := fs.Bool("dry-run", false, "Preview file actions without writing")
+	locked := fs.Bool("locked", false, "Reconcile disk strictly to .eventsalsa without bumping versions")
+	styleFlag := fs.String("style", "", "Optional style selector to switch styles or jump major version")
+	targetsFlag := fs.String("targets", "", "Optional compatibility symlink targets (claude, all, or none; defaults to .eventsalsa)")
+	if helped, err := parseFlags(fs, "Usage: eventsalsa upgrade [flags] [<addon[@ver|./path]>...]", args, stdout); err != nil {
+		return err
+	} else if helped {
+		return nil
+	}
+
+	if *locked && (strings.TrimSpace(*styleFlag) != "" || strings.TrimSpace(*targetsFlag) != "" || fs.NArg() > 0) {
+		return errors.New("eventsalsa upgrade: -locked cannot be combined with -style, -targets, or add-on arguments")
+	}
+
+	lf, err := kit.ReadLockfile(*dir)
+	if err != nil {
+		return err
+	}
+	client, err := registry.NewClient(regOpts)
+	if err != nil {
+		return err
+	}
+
+	targets := lf.Targets
+	if strings.TrimSpace(*targetsFlag) != "" {
 		targets, err = kit.ParseTargets(*targetsFlag)
 		if err != nil {
 			return err
 		}
 	}
-	packs, addons, err := resolveRequestedPacksAndAddons(*dir, *packsFlag, *addonsFlag, true)
+
+	var styleBundle kit.Bundle
+	var addons []kit.Bundle
+
+	if *locked {
+		styleBundle, addons, err = resolveLockedUpgrade(ctx, client, lf)
+	} else {
+		styleBundle, addons, err = resolveNormalUpgrade(ctx, client, lf, *styleFlag, fs.Args())
+	}
 	if err != nil {
 		return err
 	}
+
 	actions, err := kit.Install(kit.InstallOptions{
 		ProjectDir: *dir,
-		Targets:    targets,
-		Packs:      packs,
+		Style:      styleBundle,
 		Addons:     addons,
+		Targets:    targets,
 		DryRun:     *dryRun,
 	})
 	if err != nil {
@@ -196,72 +367,297 @@ func runSync(args []string, stdout io.Writer) error {
 	return printActions(stdout, actions, *dryRun)
 }
 
-func resolveRequestedPacksAndAddons(
-	dir, packsFlag, addonsFlag string,
-	syncMode bool,
-) ([]kit.Pack, []kit.Addon, error) {
-	trimmedPacks := strings.TrimSpace(packsFlag)
-	trimmedAddons := strings.TrimSpace(addonsFlag)
-	if syncMode && trimmedPacks == "" && trimmedAddons == "" {
-		addons, err := kit.DetectInstalledAddons(dir)
-		if err != nil {
-			return nil, nil, err
+func resolveLockedUpgrade(
+	ctx context.Context,
+	client *registry.Client,
+	lf *kit.Lockfile,
+) (styleBundle kit.Bundle, addons []kit.Bundle, err error) {
+	styleBundle, err = loadLockedBundle(ctx, client, bundle.KindStyle, &lf.Style, true)
+	if err != nil {
+		return kit.Bundle{}, nil, err
+	}
+	addons = make([]kit.Bundle, 0, len(lf.Addons))
+	for i := range lf.Addons {
+		ab, lErr := loadLockedBundle(ctx, client, bundle.KindAddon, &lf.Addons[i], true)
+		if lErr != nil {
+			return kit.Bundle{}, nil, lErr
 		}
-		return nil, addons, nil
+		addons = append(addons, ab)
 	}
-	packs, err := kit.ParsePacks(packsFlag)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(packs) > 0 && strings.EqualFold(trimmedAddons, "none") {
-		return nil, nil, errors.New(`eventsalsa: cannot combine -packs with -addons none`)
-	}
-	addons, err := kit.ParseAddons(addonsFlag)
-	if err != nil {
-		return nil, nil, err
-	}
-	return packs, addons, nil
+	return styleBundle, addons, nil
 }
 
-func runList(args []string, stdout io.Writer) error {
+func resolveNormalUpgrade(
+	ctx context.Context,
+	client *registry.Client,
+	lf *kit.Lockfile,
+	styleFlag string,
+	addonArgs []string,
+) (styleBundle kit.Bundle, addons []kit.Bundle, err error) {
+	if strings.TrimSpace(styleFlag) != "" {
+		styleBundle, err = resolveAndLoad(ctx, client, bundle.KindStyle, styleFlag, "")
+	} else {
+		styleBundle, err = upgradeLockedEntry(ctx, client, bundle.KindStyle, &lf.Style)
+	}
+	if err != nil {
+		return kit.Bundle{}, nil, err
+	}
+
+	if len(addonArgs) == 0 {
+		addons, err = upgradeAllAddons(ctx, client, lf.Addons)
+	} else {
+		addons, err = upgradeSelectedAddons(ctx, client, lf.Addons, addonArgs)
+	}
+	if err != nil {
+		return kit.Bundle{}, nil, err
+	}
+	return styleBundle, addons, nil
+}
+
+func upgradeAllAddons(ctx context.Context, client *registry.Client, locked []kit.LockedEntry) ([]kit.Bundle, error) {
+	sorted := append([]kit.LockedEntry(nil), locked...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	out := make([]kit.Bundle, 0, len(sorted))
+	for i := range sorted {
+		ab, err := upgradeLockedEntry(ctx, client, bundle.KindAddon, &sorted[i])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ab)
+	}
+	return out, nil
+}
+
+func upgradeSelectedAddons(
+	ctx context.Context,
+	client *registry.Client,
+	locked []kit.LockedEntry,
+	addonArgs []string,
+) ([]kit.Bundle, error) {
+	byName := make(map[string]*kit.LockedEntry, len(locked))
+	for i := range locked {
+		byName[locked[i].Name] = &locked[i]
+	}
+
+	resolved := make(map[string]kit.Bundle, len(locked))
+	for _, rawSpec := range addonArgs {
+		ab, err := resolveAddonUpgradeArg(ctx, client, byName, rawSpec)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := resolved[ab.Name]; dup {
+			return nil, fmt.Errorf("eventsalsa upgrade: duplicate add-on %q in arguments", ab.Name)
+		}
+		resolved[ab.Name] = ab
+	}
+
+	names := make([]string, 0, len(locked))
+	for i := range locked {
+		entry := &locked[i]
+		names = append(names, entry.Name)
+		if _, overridden := resolved[entry.Name]; overridden {
+			continue
+		}
+		ab, err := loadLockedBundle(ctx, client, bundle.KindAddon, entry, true)
+		if err != nil {
+			return nil, err
+		}
+		resolved[entry.Name] = ab
+	}
+	sort.Strings(names)
+	out := make([]kit.Bundle, 0, len(names))
+	for _, name := range names {
+		out = append(out, resolved[name])
+	}
+	return out, nil
+}
+
+func resolveAddonUpgradeArg(
+	ctx context.Context,
+	client *registry.Client,
+	byName map[string]*kit.LockedEntry,
+	rawSpec string,
+) (kit.Bundle, error) {
+	sel, err := registry.ParseSelector(rawSpec)
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	var ab kit.Bundle
+	if sel.Source == registry.SourceLocal || sel.Pin != registry.PinLatest {
+		ab, err = resolveSelectorAndLoad(ctx, client, bundle.KindAddon, &sel, "")
+	} else {
+		existing, ok := byName[sel.Name]
+		if !ok {
+			return kit.Bundle{}, fmt.Errorf("eventsalsa upgrade: add-on %q is not installed (use 'eventsalsa add %s')", sel.Name, rawSpec)
+		}
+		ab, err = upgradeLockedEntry(ctx, client, bundle.KindAddon, existing)
+	}
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	if _, ok := byName[ab.Name]; !ok {
+		return kit.Bundle{}, fmt.Errorf("eventsalsa upgrade: add-on %q is not installed (use 'eventsalsa add %s')", ab.Name, rawSpec)
+	}
+	return ab, nil
+}
+
+func upgradeLockedEntry(
+	ctx context.Context,
+	client *registry.Client,
+	kind bundle.Kind,
+	entry *kit.LockedEntry,
+) (kit.Bundle, error) {
+	if entry.EffectiveSource() == kit.SourceLocal {
+		return resolveAndLoad(ctx, client, kind, entry.Path, "")
+	}
+	major, _, _ := strings.Cut(entry.Version, ".")
+	sel, err := registry.ParseSelector(fmt.Sprintf("%s@%s", entry.Name, major))
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	b, err := resolveSelectorAndLoad(ctx, client, kind, &sel, "")
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	if b.Version == entry.Version && b.SHA256 != entry.SHA256 {
+		return kit.Bundle{}, fmt.Errorf(
+			"eventsalsa: sha256 mismatch for %s %s@%s: got %s, lockfile expects %s",
+			kind, entry.Name, entry.Version, b.SHA256, entry.SHA256,
+		)
+	}
+	return b, nil
+}
+
+func loadLockedBundle(
+	ctx context.Context,
+	client *registry.Client,
+	kind bundle.Kind,
+	entry *kit.LockedEntry,
+	verifySHA bool,
+) (kit.Bundle, error) {
+	if entry.EffectiveSource() == kit.SourceLocal {
+		return resolveAndLoad(ctx, client, kind, entry.Path, "")
+	}
+	sel, err := registry.ParseSelector(fmt.Sprintf("%s@%s", entry.Name, entry.Version))
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	wantSHA := ""
+	if verifySHA {
+		wantSHA = entry.SHA256
+	}
+	return resolveSelectorAndLoad(ctx, client, kind, &sel, wantSHA)
+}
+
+func resolveAndLoad(
+	ctx context.Context,
+	client *registry.Client,
+	kind bundle.Kind,
+	rawSpec string,
+	wantSHA string,
+) (kit.Bundle, error) {
+	sel, err := registry.ParseSelector(rawSpec)
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	return resolveSelectorAndLoad(ctx, client, kind, &sel, wantSHA)
+}
+
+func resolveSelectorAndLoad(
+	ctx context.Context,
+	client *registry.Client,
+	kind bundle.Kind,
+	sel *registry.Selector,
+	wantSHA string,
+) (kit.Bundle, error) {
+	rb, err := client.Resolve(ctx, kind, sel)
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	if rb.Source == registry.SourceLocal {
+		return kit.LoadBundleDir(rb.Dir, kit.SourceLocal, rb.LocalPath, "")
+	}
+	if wantSHA != "" && rb.SHA256 != wantSHA {
+		return kit.Bundle{}, fmt.Errorf(
+			"eventsalsa: locked sha256 mismatch for %s %s@%s: got %s, %s expects %s",
+			kind, rb.Name, rb.Version, rb.SHA256, kit.LockfileName, wantSHA,
+		)
+	}
+	b, err := kit.LoadBundleArchive(rb.ArchiveBytes, rb.Name, rb.SHA256)
+	if err != nil {
+		return kit.Bundle{}, err
+	}
+	if b.Kind != rb.Kind || b.Name != rb.Name {
+		return kit.Bundle{}, fmt.Errorf(
+			"eventsalsa: extracted bundle %s/%s does not match verified manifest %s/%s",
+			b.Kind, b.Name, rb.Kind, rb.Name,
+		)
+	}
+	b.Version = rb.Version
+	return b, nil
+}
+
+type listOutput struct {
+	Styles []registry.CatalogItem `json:"styles"`
+	Addons []registry.CatalogItem `json:"addons"`
+}
+
+func runList(ctx context.Context, args []string, stdout io.Writer, regOpts *registry.ClientOptions) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	if helped, err := parseFlags(fs, "Usage: eventsalsa list", args, stdout); err != nil {
+	jsonOut := fs.Bool("json", false, "Output catalog as JSON")
+	if helped, err := parseFlags(fs, "Usage: eventsalsa list [-json]", args, stdout); err != nil {
 		return err
 	} else if helped {
 		return nil
 	}
-	skills, err := kit.Skills()
+	if fs.NArg() > 0 {
+		return fmt.Errorf("eventsalsa list: unexpected arguments %v", fs.Args())
+	}
+
+	client, err := registry.NewClient(regOpts)
 	if err != nil {
 		return err
 	}
-	addons, err := kit.Addons()
+	stylesCat, err := client.FetchCatalog(ctx, bundle.KindStyle)
 	if err != nil {
 		return err
 	}
-	targets := kit.AllTargets()
-	names := make([]string, len(targets))
-	for i, t := range targets {
-		names[i] = string(t)
+	addonsCat, err := client.FetchCatalog(ctx, bundle.KindAddon)
+	if err != nil {
+		return err
 	}
-	_, _ = fmt.Fprintln(stdout, "Baseline: AGENTS.md, .agents/skills/ (always installed)")
-	_, _ = fmt.Fprintf(stdout, "Targets:  %s (optional compatibility symlinks)\n", strings.Join(names, ", "))
-	_, _ = fmt.Fprintln(stdout, "Rules:   eventsalsa (Tactical definition, implementation interpretation & verification invariants)")
-	_, _ = fmt.Fprintf(stdout, "Skills (%d):\n", len(skills))
-	for _, sk := range skills {
-		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", sk.Name, sk.Description)
-	}
-	packs := kit.AllPacks()
-	_, _ = fmt.Fprintf(stdout, "Packs (%d, opt-in via -packs):\n", len(packs))
-	for _, p := range packs {
-		addonNames := make([]string, len(p.Addons))
-		for i, a := range p.Addons {
-			addonNames[i] = string(a)
+
+	if *jsonOut {
+		payload := listOutput{
+			Styles: stylesCat.Items,
+			Addons: addonsCat.Items,
 		}
-		_, _ = fmt.Fprintf(stdout, "  - %-24s %s [%s]\n", p.ID, p.Description, strings.Join(addonNames, ", "))
+		if payload.Styles == nil {
+			payload.Styles = []registry.CatalogItem{}
+		}
+		if payload.Addons == nil {
+			payload.Addons = []registry.CatalogItem{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(payload)
 	}
-	_, _ = fmt.Fprintf(stdout, "Add-ons (%d, opt-in via -addons):\n", len(addons))
-	for i := range addons {
-		_, _ = fmt.Fprintf(stdout, "  - %-24s %s\n", addons[i].ID, addons[i].Description)
+
+	_, _ = fmt.Fprintf(stdout, "Styles (%d):\n", len(stylesCat.Items))
+	for _, item := range stylesCat.Items {
+		ver := item.Latest
+		if ver == "" {
+			ver = "unreleased"
+		}
+		_, _ = fmt.Fprintf(stdout, "  - %-20s %-10s %s\n", item.Name, ver, item.Description)
+	}
+	_, _ = fmt.Fprintf(stdout, "Add-ons (%d):\n", len(addonsCat.Items))
+	for _, item := range addonsCat.Items {
+		ver := item.Latest
+		if ver == "" {
+			ver = "unreleased"
+		}
+		_, _ = fmt.Fprintf(stdout, "  - %-20s %-10s %s\n", item.Name, ver, item.Description)
 	}
 	return nil
 }
@@ -378,6 +774,22 @@ func runCheckSpecs(args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "Specs bundle check passed (%s)\n", target)
 	}
 	return nil
+}
+
+func splitCSV(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	parts := strings.Split(trimmed, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		clean := strings.TrimSpace(p)
+		if clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
 }
 
 func parseFlags(fs *flag.FlagSet, usage string, args []string, stdout io.Writer) (bool, error) {
