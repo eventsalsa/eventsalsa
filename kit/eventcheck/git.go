@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -215,7 +216,15 @@ func loadGitBaseline(headDir string, target *baselineTarget, headSnap *snapshot,
 	if err != nil {
 		return nil, err
 	}
-	events, err := analyzeEventFiles(vfiles)
+	for i := range vfiles {
+		vfiles[i].Dir = canonicalBackendDir(path.Dir(joinBackendDir(prefix, vfiles[i].RelToRoot)))
+	}
+	fset := token.NewFileSet()
+	resolver, err := buildGitResolver(ctx, workDir, treeOID, prefix, fset)
+	if err != nil {
+		return nil, err
+	}
+	events, err := analyzeEventFilesWithResolver(vfiles, resolver)
 	if err != nil {
 		return nil, err
 	}

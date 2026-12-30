@@ -83,13 +83,17 @@ eventsalsa check-events -dir . -against main -discovery eventmap-gen
 
 ## Enforced Event Schema Rules (`eventsalsa check-events`)
 
+`eventsalsa check-events` recursively resolves and compares same-package, cross-package intra-module, `go.work` workspace, and `replace`-mapped Value Object structs, generic types, embedded structs, containers, scalar type aliases/definitions, and custom `encoding/json` / `encoding.TextMarshaler` methods without running `go list` or accessing the network.
+
+To suppress a wire-compatible custom marshaler addition or removal, add `//eventcheck:ignore=custom-marshaler` on the marshaler method or type declaration (with optional trailing rationale).
+
 | Code | Rule | Check |
 | :--- | :--- | :--- |
 | `EVENT001` | `event-deleted-or-renamed` | Blocks deleting or renaming any baseline `(module, StructName, vN)` domain event struct |
-| `EVENT002` | `field-removed-or-renamed` | Blocks removing or renaming any persisted JSON wire key on an existing `(module, StructName, vN)` |
-| `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible field type or `json:",string"` changes on existing `(module, StructName, vN)` fields |
-| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs in favor of `v(N+1)/<event>.go` + upcaster |
-| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event` declarations against Go structs, wire fields, types, and optionality |
+| `EVENT002` | `field-removed-or-renamed` | Blocks removing or renaming any persisted JSON wire key on an existing `(module, StructName, vN)` or referenced Value Object |
+| `EVENT003` | `incompatible-field-type` | Blocks wire-incompatible field type, `json:",string"`, or custom `MarshalJSON`/`MarshalText` changes on existing `(module, StructName, vN)` fields or referenced Value Objects |
+| `EVENT004` | `committed-version-immutable` | Blocks mutating committed `vN` structs or referenced Value Objects (including custom `UnmarshalJSON`/`UnmarshalText` transitions) in favor of `v(N+1)/<event>.go` + upcaster |
+| `EVENT005` | `spec-parity` | Cross-checks `.choreo` `event` declarations against Go structs, wire fields, types (including cross-package scalar aliases), and optionality |
 | `EVENT006` | `encryption-codec-parity` | Verifies `@encrypt(erasable \| rotatable [, by: <field>])` fields match `eventmap-gen -custom` directives and generated `CustomCodecs` fields |
 
 ## Enforced `specs/` Bundle Rules (`eventsalsa check-specs`)
