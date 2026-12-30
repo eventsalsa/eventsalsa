@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -12,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,6 +255,41 @@ func TestValidateDir_FrontmatterAndReferenceErrors(t *testing.T) {
 			},
 			wantErr: "invalid semver",
 		},
+		{
+			name: "bundle.json name mismatch",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "bundle.json"), `{"schema_version":1,"kind":"addon","name":"other","description":"mismatch"}`)
+			},
+			wantErr: "does not match directory name",
+		},
+		{
+			name: "bundle.json unknown field",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "bundle.json"), `{"schema_version":1,"kind":"addon","name":"fx","description":"ok","extra":true}`)
+			},
+			wantErr: "unknown field",
+		},
+		{
+			name: "duplicate YAML frontmatter key",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "skills", "eventsalsa-fx", "SKILL.md"), "---\nname: eventsalsa-fx\ndescription: first\ndescription: second\n---\n")
+			},
+			wantErr: "duplicates key",
+		},
+		{
+			name: "unclosed double-quoted YAML value",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "skills", "eventsalsa-fx", "SKILL.md"), "---\nname: eventsalsa-fx\ndescription: \"unclosed value\n---\n")
+			},
+			wantErr: "unclosed double-quoted",
+		},
+		{
+			name: "unescaped inner quote in double-quoted YAML value",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "skills", "eventsalsa-fx", "SKILL.md"), "---\nname: eventsalsa-fx\ndescription: \"hello \"world\"\"\n---\n")
+			},
+			wantErr: "unescaped quote",
+		},
 	}
 
 	for _, tc := range cases {
@@ -421,6 +459,60 @@ func TestSignAndVerifyManifest(t *testing.T) {
 	if _, err := bundle.VerifyManifest(manifestBytes, shortSig, ks); err == nil {
 		t.Fatal("expected error for short signature")
 	}
+
+	// Strict JSON: unknown field and trailing JSON data must fail.
+	unknownFieldJSON := []byte(strings.Replace(string(manifestBytes), `"key_id": "2026-01",`, `"key_id": "2026-01", "unexpected": 1,`, 1))
+	if _, err := bundle.VerifyManifest(unknownFieldJSON, bundle.SignManifest(unknownFieldJSON, gotPriv), ks); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected unknown field error, got %v", err)
+	}
+	trailingJSON := append(append([]byte(nil), manifestBytes...), []byte("{}\n")...)
+	if _, err := bundle.VerifyManifest(trailingJSON, bundle.SignManifest(trailingJSON, gotPriv), ks); err == nil || !strings.Contains(err.Error(), "trailing JSON") {
+		t.Fatalf("expected trailing JSON error, got %v", err)
+	}
+
+	// Invalid issued_at must fail.
+	badIssued := m
+	badIssued.IssuedAt = "not-a-timestamp"
+	badIssuedBytes, err := json.Marshal(badIssued)
+	if err != nil {
+		t.Fatalf("marshal badIssued: %v", err)
+	}
+	if _, err := bundle.VerifyManifest(badIssuedBytes, bundle.SignManifest(badIssuedBytes, gotPriv), ks); err == nil || !strings.Contains(err.Error(), "RFC3339") {
+		t.Fatalf("expected RFC3339 issued_at error, got %v", err)
+	}
+
+	// Mismatched archive name must fail.
+	badArchive := m
+	badArchive.Archive = "other-0.0.1.tar.gz"
+	badArchiveBytes, err := json.Marshal(badArchive)
+	if err != nil {
+		t.Fatalf("marshal badArchive: %v", err)
+	}
+	if _, err := bundle.VerifyManifest(badArchiveBytes, bundle.SignManifest(badArchiveBytes, gotPriv), ks); err == nil || !strings.Contains(err.Error(), "does not match expected") {
+		t.Fatalf("expected archive name mismatch error, got %v", err)
+	}
+
+	// Non-Ed25519 (ECDSA P-256) PEM must be rejected for both private and public keys.
+	ecPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey ECDSA: %v", err)
+	}
+	ecPrivDER, err := x509.MarshalPKCS8PrivateKey(ecPriv)
+	if err != nil {
+		t.Fatalf("MarshalPKCS8PrivateKey ECDSA: %v", err)
+	}
+	ecPrivPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ecPrivDER})
+	if _, err := bundle.ParsePrivateKeyPEM(ecPrivPEM); err == nil || !strings.Contains(err.Error(), "want ed25519.PrivateKey") {
+		t.Fatalf("expected non-ed25519 private key error, got %v", err)
+	}
+	ecPubDER, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+	if err != nil {
+		t.Fatalf("MarshalPKIXPublicKey ECDSA: %v", err)
+	}
+	ecPubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecPubDER})
+	if _, err := bundle.ParsePublicKeyPEM(ecPubPEM); err == nil || !strings.Contains(err.Error(), "want ed25519.PublicKey") {
+		t.Fatalf("expected non-ed25519 public key error, got %v", err)
+	}
 }
 
 func TestExtractVerified_SecurityChecks(t *testing.T) {
@@ -503,6 +595,75 @@ func TestExtractVerified_SecurityChecks(t *testing.T) {
 				linkname string
 			}{{name: "big.bin", body: make([]byte, bundle.MaxArchiveBytes+1024)}},
 			wantErr: "max decompressed size",
+		},
+		{
+			name: "nested path traversal",
+			entries: []struct {
+				name     string
+				typeflag byte
+				body     []byte
+				linkname string
+			}{{name: "skills/../../escape.txt", body: []byte("boom")}},
+			wantErr: "path traversal",
+		},
+		{
+			name: "fifo special entry",
+			entries: []struct {
+				name     string
+				typeflag byte
+				body     []byte
+				linkname string
+			}{{name: "pipe", typeflag: tar.TypeFifo}},
+			wantErr: "unsupported tar entry type",
+		},
+		{
+			name: "cumulative multi-file size bomb",
+			entries: func() []struct {
+				name     string
+				typeflag byte
+				body     []byte
+				linkname string
+			} {
+				chunk := make([]byte, bundle.MaxArchiveBytes/4+1024)
+				return []struct {
+					name     string
+					typeflag byte
+					body     []byte
+					linkname string
+				}{
+					{name: "part1.bin", body: chunk},
+					{name: "part2.bin", body: chunk},
+					{name: "part3.bin", body: chunk},
+					{name: "part4.bin", body: chunk},
+				}
+			}(),
+			wantErr: "max decompressed size",
+		},
+		{
+			name: "file count bomb",
+			entries: func() []struct {
+				name     string
+				typeflag byte
+				body     []byte
+				linkname string
+			} {
+				out := make([]struct {
+					name     string
+					typeflag byte
+					body     []byte
+					linkname string
+				}, bundle.MaxArchiveFiles+1)
+				for i := range out {
+					out[i] = struct {
+						name     string
+						typeflag byte
+						body     []byte
+						linkname string
+					}{name: fmt.Sprintf("f-%04d.md", i), body: []byte("x")}
+				}
+				return out
+			}(),
+			wantErr: "max entry count",
 		},
 	}
 

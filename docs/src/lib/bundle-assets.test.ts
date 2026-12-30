@@ -134,6 +134,72 @@ test('loadBundleCatalog tracks tagged semver releases without main or leading v 
 		};
 		assert.equal(versionsDoc.items[0]?.latest, '0.10.0');
 		assert.deepEqual(versionsDoc.items[0]?.versions, ['0.10.0', '0.2.0']);
+
+		const v020 = timba.releases.find((r) => r.bundleParam === 'timba@v0.2.0');
+		const v0100 = timba.releases.find((r) => r.bundleParam === 'timba@v0.10.0');
+		const latest = timba.releases.find((r) => r.bundleParam === 'timba@latest');
+		const main = timba.releases.find((r) => r.bundleParam === 'timba@main');
+		assert.ok(v020 && v0100 && latest && main);
+		assert.equal(v020.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.2.0\n');
+		assert.equal(v0100.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.10.0\n');
+		assert.equal(latest.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules v0.10.0\n');
+		assert.equal(main.files.find((f) => f.path === 'rules/eventsalsa.md')?.content, '# Rules main\n');
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+});
+
+test('loadBundleCatalog materializes pre-tag manifest version only on chore: release commits', () => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-assets-release-fallback-'));
+	try {
+		initGitRepo(tmp);
+		writeTextFile(tmp, '.release-please-manifest.json', '{\n  "addons/fx": "0.0.1"\n}\n');
+		writeTextFile(
+			tmp,
+			'addons/fx/bundle.json',
+			JSON.stringify({ schema_version: 1, kind: 'addon', name: 'fx', description: 'Fx add-on' }),
+		);
+		writeTextFile(
+			tmp,
+			'addons/fx/skills/eventsalsa-fx/SKILL.md',
+			'---\nname: eventsalsa-fx\ndescription: Fx v0.0.1\n---\n\n# Fx v0.0.1\n',
+		);
+		git(tmp, 'add', '.');
+		git(tmp, 'commit', '-m', 'chore: release addons/fx v0.0.1');
+
+		const releaseCatalog = loadBundleCatalog('addon', { repoRoot: tmp, skipGitFetch: true });
+		const releaseFx = releaseCatalog.items[0];
+		assert.ok(releaseFx);
+		assert.equal(releaseFx.latestVersion, '0.0.1');
+		assert.deepEqual(releaseFx.versions, ['0.0.1']);
+		const v001 = releaseFx.releases.find((r) => r.bundleParam === 'fx@v0.0.1');
+		assert.ok(v001);
+		assert.equal(
+			v001.files.find((f) => f.path === 'skills/eventsalsa-fx/SKILL.md')?.content,
+			'---\nname: eventsalsa-fx\ndescription: Fx v0.0.1\n---\n\n# Fx v0.0.1\n',
+		);
+		const versionsDoc = JSON.parse(renderBundleVersionsJson(releaseCatalog)) as {
+			items: Array<{ latest: string; versions: string[] }>;
+		};
+		assert.equal(versionsDoc.items[0]?.latest, '0.0.1');
+		assert.deepEqual(versionsDoc.items[0]?.versions, ['0.0.1']);
+
+		// Control case: a non-release commit must NOT synthesize an untagged manifest version.
+		writeTextFile(tmp, '.release-please-manifest.json', '{\n  "addons/fx": "0.0.2"\n}\n');
+		writeTextFile(
+			tmp,
+			'addons/fx/skills/eventsalsa-fx/SKILL.md',
+			'---\nname: eventsalsa-fx\ndescription: Fx WIP\n---\n\n# Fx WIP\n',
+		);
+		git(tmp, 'add', '.');
+		git(tmp, 'commit', '-m', 'feat(addons): work in progress');
+
+		const wipCatalog = loadBundleCatalog('addon', { repoRoot: tmp, skipGitFetch: true });
+		const wipFx = wipCatalog.items[0];
+		assert.ok(wipFx);
+		assert.equal(wipFx.latestVersion, '');
+		assert.deepEqual(wipFx.versions, []);
+		assert.equal(wipFx.releases.find((r) => r.bundleParam === 'fx@v0.0.2'), undefined);
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}
