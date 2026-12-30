@@ -10,7 +10,7 @@
   "cqrs/persistence/postgres": "0.0.5",
   "consumer": "0.10.1",
   "choreo": "0.0.31",
-  "kit": "0.0.40",
+  "kit": "0.0.41",
   "choreo/trace": "0.0.15",
   "dlq": "0.0.3",
   "styles/timba": "0.0.2",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.41](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.40...kit/v0.0.41) (2026-12-30)
+
+
+### Bug Fixes
+
+* **kit:** recursively validate referenced Value Object shapes and custom marshalers in eventcheck ([#830](https://github.com/eventsalsa/eventsalsa/issues/830)) ([bd9d464](https://github.com/eventsalsa/eventsalsa/commit/bd9d464201006b5186095e92fef4697bc533d8c1)), refs [#829](https://github.com/eventsalsa/eventsalsa/issues/829)
+
 ## [0.0.40](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.39...kit/v0.0.40) (2026-12-30)
 
 
