@@ -1,13 +1,14 @@
 # Bruno OpenCollection E2E Reference (`opencollection.yml` + `bru run`)
 
-Bruno **OpenCollection** is an optional interactive/CLI convenience for HTTP flows. Unlike Venom, OpenCollection does not natively manage declarative step-level retry/delay polling, SQL assertions, or container/broker shell probes.
+Bruno **OpenCollection** is an optional interactive/CLI convenience for HTTP flows. Unlike Venom, OpenCollection does not natively manage declarative step-level retry/delay polling, operator CLI probes, or container/broker shell checks.
 
 | Concern | Venom (primary) | Bruno OpenCollection (optional) |
 | --- | --- | --- |
 | Compose cold-start & teardown | External shell/Makefile (`--wait` + `trap`) | External shell/Makefile (`--wait` + `trap`) |
 | HTTP requests & `401`/`403` checks | Built-in (`type: http`) | Built-in (`runtime.scripts`, `type: tests`) |
 | Bounded eventual-consistency polling | Built-in (`retry` + `delay`) | Manual loop in JS script or external runner |
-| SQL canary & DLQ durability probes | Built-in (`type: sql` + `type: exec`) | Companion shell script after `bru run` |
+| DLQ durability via operator CLI (`cmd/dlq`) | Built-in (`type: exec`) | Reuse Venom *(standalone only if Venom is absent)* |
+| Isolated `@encrypt(...)` confidentiality audit | Separate suite (`venom/security/*.test.yml`) | Reuse Venom *(standalone only if Venom is absent)* |
 | Interactive exploratory debugging | CLI only | GUI + CLI (`bru run`) |
 
 ## 1. Collection Layout
@@ -128,7 +129,7 @@ runtime:
 
 ### Get Read Model (`03-get-read-model.yml`)
 
-Because OpenCollection has no native declarative `retry`/`delay` fields on HTTP steps, this request asserts the read model once during interactive runs (re-run manually or wrap with bounded polling in your CLI runner before executing DB/log canary checks).
+Because OpenCollection has no native declarative `retry`/`delay` fields on HTTP steps, this request asserts the read model once during interactive runs (re-run manually or wrap with bounded polling in your CLI runner).
 
 ```yaml
 info:
@@ -155,9 +156,9 @@ runtime:
         });
 ```
 
-## 4. Runner Script with Companion Canary & DLQ Checks (`testing/e2e/run-bruno.sh`)
+## 4. Runner Script (`testing/e2e/run-bruno.sh`)
 
-Keep the same Compose warmup, `--wait`, and `trap` teardown lifecycle as Venom (reusing `infra/local/compose.yaml` + `infra/e2e/compose.override.yaml` from [`venom.md`](venom.md)), run `bru run --env e2e` from the collection root, and follow up with companion SQL, container-log, and DLQ checks.
+When Venom is already configured in the repository, keep OpenCollection purely as an interactive HTTP collection and do not duplicate DLQ or confidentiality scripts. Only use this standalone runner script when running Bruno *without* Venom (adding the `dlq list` check and `pg_dump --data-only` / log confidentiality check from [`venom.md`](venom.md) when needed).
 
 ```bash
 #!/usr/bin/env bash
@@ -173,7 +174,6 @@ COMPOSE_ARGS=(
 export E2E_API_PORT="${E2E_API_PORT:-18080}"
 export E2E_DB_PORT="${E2E_DB_PORT:-15432}"
 export E2E_BROKER_PORT="${E2E_BROKER_PORT:-14222}"
-export E2E_DB_DSN="${E2E_DB_DSN:-postgres://app:app@127.0.0.1:${E2E_DB_PORT}/app?sslmode=disable}"
 export E2E_API_URL="http://127.0.0.1:${E2E_API_PORT}"
 export E2E_CANARY="CANARY-E2E-$(date +%s)-$$"
 
@@ -184,7 +184,7 @@ trap cleanup EXIT
 
 docker compose "${COMPOSE_ARGS[@]}" up --build --wait
 
-# 1. Execute HTTP collection from its root (where opencollection.yml resides).
+# Execute HTTP collection from its root (where opencollection.yml resides).
 (
   cd testing/e2e/opencollection
   bru run --env e2e \
@@ -193,41 +193,6 @@ docker compose "${COMPOSE_ARGS[@]}" up --build --wait
     --env-var "operatorToken=${E2E_OPERATOR_TOKEN:?set real operator bearer token}" \
     --env-var "viewerToken=${E2E_VIEWER_TOKEN:?set real viewer bearer token}"
 )
-
-# 2. Companion SQL plaintext-canary check.
-LEAKS="$(psql "$E2E_DB_DSN" -Atqc "
-  SELECT count(*) FROM (
-    SELECT 1 FROM events WHERE encode(payload, 'escape') LIKE '%${E2E_CANARY}%'
-    UNION ALL
-    SELECT 1 FROM outbox WHERE payload::text LIKE '%${E2E_CANARY}%'
-    UNION ALL
-    SELECT 1 FROM order_summaries_view_v1 WHERE row_to_json(order_summaries_view_v1)::text LIKE '%${E2E_CANARY}%'
-  ) AS hits;
-")"
-test "$LEAKS" -eq 0
-
-# 3. Companion container-log canary check.
-if docker compose "${COMPOSE_ARGS[@]}" logs --no-color api worker | grep -Fq "$E2E_CANARY"; then
-  echo "plaintext canary leaked into container logs" >&2
-  exit 1
-fi
-
-# 4. Companion DLQ durability probe (bounded polling, no fixed sleep).
-POISON_MARKER="${E2E_CANARY}-dlq"
-printf '%s' "{\"malformed\":true,\"poison\":\"${POISON_MARKER}\"}" \
-  | nats pub --server "nats://127.0.0.1:${E2E_BROKER_PORT}" "${E2E_POISON_TOPIC:-orders.commands.v1}"
-
-found=0
-for _ in $(seq 1 20); do
-  COUNT="$(psql "$E2E_DB_DSN" -Atqc \
-    "SELECT count(*) FROM dead_letter_messages WHERE payload::text LIKE '%${POISON_MARKER}%';")"
-  if [ "$COUNT" -ge 1 ]; then
-    found=1
-    break
-  fi
-  sleep 1
-done
-test "$found" -eq 1
 ```
 
 If async projections take longer than the immediate `02` → `03` sequence in `bru run`, run `03-get-read-model.yml` inside a bounded polling loop (or prefer Venom for CI gates).

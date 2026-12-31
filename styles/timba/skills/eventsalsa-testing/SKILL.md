@@ -14,7 +14,7 @@ Single owner of the test-tier model, flat integration-test harness, and flow-tes
 | **Pure domain unit tests** | `<ctx>/domain/*_test.go` | Pure invariants, state transitions, and refusals via `spectest` (1:1 with `domain.md`, zero I/O). |
 | **Pure adapter unit tests** | `<ctx>/infra/**` (`*_test.go`) | Zero-external-infra tests for pure logic (upcasters, contract mappers, error classification, HMAC canonicalization, signature parsing, `httptest.Server` gateways). |
 | **Flow integration tests** | Flat `integration_test/` (`//go:build integration`) | Default home for all DB-backed service testing: business flows and boundary scenarios wired through real production adapters. |
-| **Black-box E2E tests** | `testing/e2e/` (`eventsalsa-testing-e2e` add-on) | Compiled API and worker binaries against real PostgreSQL and a real message broker. |
+| **Black-box E2E tests** | `testing/e2e/` (`eventsalsa-testing-e2e`) | Compiled API and worker binaries against real PostgreSQL and a real message broker. |
 
 - **Avoid redundant adapter DB suites in services:** Do not spin up separate PostgreSQL or broker containers next to `<ctx>/infra/persistence/` to re-test CRUD, snapshot, or codec round-trips that flow tests and upstream `eventsalsa` library suites already cover. Reserve package-local `//go:build integration` DB tests strictly for **library modules** (without app entrypoints) or rare service-owned SQL, migration-backfill, partition-retention, or lock-contention mechanics that cannot be exercised cleanly through an entrypoint flow—still named after the behavior under test.
 
@@ -31,5 +31,6 @@ Apply **business-purpose naming** to **all** flow-level integration (`integratio
 ## 3. Flat Real-PostgreSQL Integration Harness
 
 - Gate live DB suites behind `//go:build integration` in one flat `integration_test/` package using `testcontainers-go/modules/postgres` (one shared container in `TestMain`, isolated via truncation/schemas/per-test DBs, terminated after `m.Run()`).
-- Size test `pgxpool` `MaxConns` with daemon/handler headroom, await `Daemon.WaitReady`, and exercise authenticated public entrypoints awaiting observable state rather than inspecting internal queues.
+- Size test `pgxpool` `MaxConns` with daemon/handler headroom, await `Daemon.WaitReady`, and assert behavioral outcomes through authenticated public entrypoints and `choreo/trace` rather than querying internal store tables (`events`, `snapshots`) or internal queues directly.
+- When verifying `@encrypt(...)` confidentiality at rest in `integration_test/`, prefer a table-agnostic scan of the ephemeral test database covering both text and raw `bytea` bytes rather than hardcoding internal store table queries.
 - Keep purely mechanical storage, codec, or retry checks out of `integration_test/`—place pure logic in fast unit tests (or the narrow §1 exception when DB mechanics truly have no flow entrypoint).
