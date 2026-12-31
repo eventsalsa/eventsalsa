@@ -11,7 +11,7 @@
 ├── projections/              # lightweight, disposable inline/async read-model projections (order_summaries_v1.go / OrderSummariesV1)
 ├── reactors/                 # event-store Reactor/TxReactor handlers, relays, and outbound contract publishing (event-sourced only)
 ├── subscribers/              # inbound broker message handlers (cross-BC Inbound ACLs + intra-BC policies)
-├── messaging/                # broker routers, middleware, outbox forwarders, encoders & schema adapters
+├── messaging/                # BC-local subject constants, codecs, outbox forwarders & router wiring; extract shared transport/middleware to platform/messaging/ when shared across BCs
 └── gateways/                 # outbound ACL clients for external systems (transports injected via bootstrap)
 ```
 
@@ -33,6 +33,7 @@ components:
   payments/domain: { in: internal/payments/domain/** }
   payments/public: { in: internal/payments/public/** }
   payments/infra:  { in: internal/payments/infra/** }
+  platform:        { in: internal/platform/** } # recommended when multiple BCs share technical plumbing (zero business logic)
   shared:          { in: internal/shared/** }
   migrations:      { in: migrations/** }
   delivery:        { in: internal/delivery/** }
@@ -46,10 +47,11 @@ deps:
   payments/domain: { mayDependOn: [payments/domain, shared] }
   ordering/public: { anyVendorDeps: true } # tighten with vendors: + canUse: when desired
   payments/public: { anyVendorDeps: true }
-  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public], anyVendorDeps: true }
-  payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public], anyVendorDeps: true }
-  delivery:        { mayDependOn: [ordering/public, payments/public], anyVendorDeps: true }
-  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra], anyVendorDeps: true }
+  platform:        { mayDependOn: [platform], anyVendorDeps: true }
+  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public, platform], anyVendorDeps: true }
+  payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public, platform], anyVendorDeps: true }
+  delivery:        { mayDependOn: [ordering/public, payments/public, platform], anyVendorDeps: true }
+  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra, platform], anyVendorDeps: true }
   entrypoints:     { mayDependOn: [bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }
 ```
 

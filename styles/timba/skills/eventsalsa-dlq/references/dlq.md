@@ -107,13 +107,14 @@ func NewConsumerPoisonHandler(pool *pgxpool.Pool, q *dlqpostgres.DLQ, maxRetries
 
 ## 3. Watermill Outermost Middleware & Redriver Adapter
 
-Mount the DLQ middleware **outermost** per subscriber handler (never globally on a router shared with an outbox forwarder):
+Mount the DLQ middleware **outermost** per subscriber handler (never globally on a router shared with an outbox forwarder), placing `decryptMW` (which clones `orig` via `orig.Copy()` per `eventsalsa-messaging/references/watermill.md`) inside `middleware.Recoverer` so captured entries retain ciphertext rather than plaintext:
 
 ```go
 handler.AddMiddleware(
 	NewWatermillDLQMiddleware(pool, q, queueName, topic, maxRetries, isPermanent),
 	retryMW.Middleware,
 	middleware.Recoverer,
+	decryptMW,
 )
 ```
 
@@ -129,6 +130,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"eventsalsa.dev/cqrs/messaging"
 	"eventsalsa.dev/dlq"
 	dlqpostgres "eventsalsa.dev/dlq/postgres"
 )
@@ -138,6 +140,15 @@ const redrivenFromHeader = "dlq_redriven_from"
 type WatermillEnvelopeMeta struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	Topic   string            `json:"topic"`
+}
+
+func extractSubjectID(meta message.Metadata) string {
+	if meta.Get(messaging.MetaEncryption) == string(messaging.EncryptionEntity) {
+		if scopeID := meta.Get(messaging.MetaEncScopeID); scopeID != "" {
+			return scopeID
+		}
+	}
+	return meta.Get("subject_id")
 }
 
 func NewWatermillDLQMiddleware(
@@ -184,7 +195,7 @@ func NewWatermillDLQMiddleware(
 				Source:         topic,
 				OriginalID:     orig.UUID,
 				IdempotencyKey: queueName + ":" + orig.UUID,
-				SubjectID:      orig.Metadata.Get("subject_id"),
+				SubjectID:      extractSubjectID(orig.Metadata),
 				ErrorClass:     errorClass,
 				ErrorMessage:   err.Error(),
 				Attempts:       attempts,
@@ -199,7 +210,7 @@ func NewWatermillDLQMiddleware(
 	}
 }
 
-func NewWatermillRedriver(pub message.Publisher) dlq.Redriver {
+func NewWatermillRedriver(pub message.Publisher, isReservedHeader func(string) bool) dlq.Redriver {
 	return dlq.RedriverFunc(func(_ context.Context, entry dlq.Entry) error {
 		var meta WatermillEnvelopeMeta
 		if err := json.Unmarshal(entry.Metadata, &meta); err != nil {
@@ -209,8 +220,14 @@ func NewWatermillRedriver(pub message.Publisher) dlq.Redriver {
 			return errors.New("watermill metadata missing topic")
 		}
 
+		// Preserve entry.OriginalID as the logical message ID bound into messaging.BuildAAD;
+		// the broker transport layer assigns a fresh broker dedup ID for redriven deliveries
+		// (for example, derived from dlq_redriven_from).
 		replayed := message.NewMessage(entry.OriginalID, entry.Payload)
 		for k, v := range meta.Headers {
+			if isReservedHeader != nil && isReservedHeader(k) {
+				continue
+			}
 			replayed.Metadata.Set(k, v)
 		}
 		replayed.Metadata.Set(redrivenFromHeader, entry.ID.String())
@@ -218,6 +235,8 @@ func NewWatermillRedriver(pub message.Publisher) dlq.Redriver {
 	})
 }
 ```
+
+Ensure broker redrives satisfy both invariants together: assign a fresh broker deduplication ID so broker dedup windows do not silently drop replayed messages, and preserve the logical message ID bound into `messaging.BuildAAD` so encrypted payloads remain decryptable after replay.
 
 ## 4. Optional `cmd/dlq` Operator CLI Skeleton
 

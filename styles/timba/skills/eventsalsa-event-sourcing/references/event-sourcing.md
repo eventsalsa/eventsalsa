@@ -111,7 +111,7 @@ if err := registry.Add(
 	relay, // Name() -> "ordering.reactor.order_relay"
 	consumer.OnStreamTypes("order"),
 	consumer.OnEventTypes("OrderPlaced", "OrderConfirmed"),
-	consumer.WithStartFromHead(),
+	consumer.WithStartFromHead(), // avoids historical replay floods on established stores; see eventsalsa-messaging/references/watermill.md for the relay recipe
 	consumer.WithMaxRetries(3),
 	consumer.WithPoisonHandler(poisonHandler),
 ); err != nil {
