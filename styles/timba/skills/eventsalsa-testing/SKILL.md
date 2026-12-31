@@ -32,5 +32,5 @@ Apply **business-purpose naming** to **all** flow-level integration (`integratio
 
 - Gate live DB suites behind `//go:build integration` in one flat `integration_test/` package using `testcontainers-go/modules/postgres` (one shared container in `TestMain`, isolated via truncation/schemas/per-test DBs, terminated after `m.Run()`).
 - Size test `pgxpool` `MaxConns` with daemon/handler headroom, await `Daemon.WaitReady`, and assert behavioral outcomes through authenticated public entrypoints and `choreo/trace` rather than querying internal store tables (`events`, `snapshots`) or internal queues directly.
-- When verifying `@encrypt(...)` confidentiality at rest in `integration_test/`, prefer a schema-agnostic whole-DB byte scan across the ephemeral test database (matching `bytea` columns via `position(convert_to($1, 'UTF8') IN col)` and non-`bytea` columns via `strpos(col::text, $1)`) rather than hardcoding internal table names.
+- When verifying `@encrypt(...)` confidentiality at rest in `integration_test/`, prefer a table-agnostic scan of the ephemeral test database covering both text and raw `bytea` bytes rather than hardcoding internal store table queries.
 - Keep purely mechanical storage, codec, or retry checks out of `integration_test/`—place pure logic in fast unit tests (or the narrow §1 exception when DB mechanics truly have no flow entrypoint).

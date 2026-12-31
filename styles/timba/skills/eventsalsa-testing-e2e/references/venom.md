@@ -102,9 +102,6 @@ COMPOSE_ARGS=(
 export E2E_API_PORT="${E2E_API_PORT:-18080}"
 export E2E_DB_PORT="${E2E_DB_PORT:-15432}"
 export E2E_BROKER_PORT="${E2E_BROKER_PORT:-14222}"
-# Ephemeral audit DSN with read access across user schemas for the optional confidentiality suite
-# (distinct from restricted runtime app_rw roles when schema isolation is enabled).
-export E2E_AUDIT_DB_DSN="${E2E_AUDIT_DB_DSN:-postgres://app:app@127.0.0.1:${E2E_DB_PORT}/app?sslmode=disable}"
 export E2E_API_URL="http://127.0.0.1:${E2E_API_PORT}"
 export E2E_CANARY="CANARY-E2E-$(date +%s)-$$"
 
@@ -131,7 +128,6 @@ venom run testing/e2e/venom/orders/*.test.yml \
 # 2. Separate confidentiality audit suite (include when @encrypt(...) fields exist).
 venom run testing/e2e/venom/security/*.test.yml \
   --var "base_url=${E2E_API_URL}" \
-  --var "audit_db_dsn=${E2E_AUDIT_DB_DSN}" \
   --var "compose_project=${PROJECT}" \
   --var "canary=${E2E_CANARY}" \
   --var "operator_token=${E2E_OPERATOR_TOKEN}" \
@@ -257,13 +253,12 @@ If your service records a unique ID or correlation token returned by `cmd/dlq li
 
 ## 4. Separate Confidentiality Audit Suite (`testing/e2e/venom/security/customer_data_confidentiality.test.yml`)
 
-Use this isolated suite strictly when the service declares `@encrypt(...)` fields. It exercises the real public API with a unique plaintext canary, then runs a **schema-agnostic whole-DB byte scan** over every base table in user schemas (so it never hardcodes `events`, `snapshots`, `outbox`, or view names, works across both event-sourced and state-based contexts, and checks raw `bytea` bytes with `position(convert_to(..., 'UTF8') IN col)` rather than `::text` hex). Keep direct DB scanning strictly inside this confidentiality suite—do not copy SQL steps into behavioral feature suites.
+Use this isolated suite strictly when the service declares `@encrypt(...)` fields. It submits a unique plaintext canary through the public API, then runs `pg_dump --data-only` inside the ephemeral `postgres` container—which dumps every user base table as text and `bytea` columns as lowercase hex without hardcoding table names or requiring host DB tools—and fails if either the literal canary or its hex encoding appears anywhere. Keep direct DB scanning strictly inside this confidentiality suite—do not copy it into behavioral feature suites.
 
 ```yaml
 name: "Customer data confidentiality"
 vars:
   base_url: "http://127.0.0.1:18080"
-  audit_db_dsn: "postgres://app:app@127.0.0.1:15432/app?sslmode=disable"
   compose_project: "e2e"
   canary: "CANARY-E2E-REPLACE-ME"
   operator_token: ""
@@ -307,46 +302,13 @@ testcases:
       - name: database_contains_no_plaintext_canary
         type: exec
         script: |
-          psql "{{.audit_db_dsn}}" -X -v ON_ERROR_STOP=1 -v canary="{{.canary}}" <<'SQL'
-          BEGIN;
-          SET LOCAL app.canary = :'canary';
-          DO $$
-          DECLARE
-            v_canary text := current_setting('app.canary');
-            v_canary_bytes bytea := convert_to(v_canary, 'UTF8');
-            r record;
-            v_hit boolean;
-          BEGIN
-            IF v_canary IS NULL OR v_canary = '' THEN
-              RAISE EXCEPTION 'canary must be non-empty';
-            END IF;
-            FOR r IN
-              SELECT c.table_schema, c.table_name, c.column_name, c.data_type
-              FROM information_schema.columns c
-              JOIN information_schema.tables t
-                ON t.table_schema = c.table_schema
-               AND t.table_name = c.table_name
-              WHERE t.table_type = 'BASE TABLE'
-                AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-            LOOP
-              IF r.data_type = 'bytea' THEN
-                EXECUTE format(
-                  'SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I IS NOT NULL AND position($1 IN %I) > 0)',
-                  r.table_schema, r.table_name, r.column_name, r.column_name
-                ) INTO v_hit USING v_canary_bytes;
-              ELSE
-                EXECUTE format(
-                  'SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I IS NOT NULL AND strpos(%I::text, $1) > 0)',
-                  r.table_schema, r.table_name, r.column_name, r.column_name
-                ) INTO v_hit USING v_canary;
-              END IF;
-              IF v_hit THEN
-                RAISE EXCEPTION 'plaintext canary leaked in %.%.%', r.table_schema, r.table_name, r.column_name;
-              END IF;
-            END LOOP;
-          END $$;
-          ROLLBACK;
-          SQL
+          set -eu
+          dump="$(docker compose -p "{{.compose_project}}" -f infra/local/compose.yaml -f infra/e2e/compose.override.yaml exec -T postgres pg_dump -U "${POSTGRES_USER:-app}" -d "${POSTGRES_DB:-app}" --data-only)"
+          canary_hex="$(printf '%s' "{{.canary}}" | od -An -tx1 | tr -d ' \n')"
+          if printf '%s' "$dump" | grep -Fqi -e "{{.canary}}" -e "$canary_hex"; then
+            echo "plaintext canary leaked into database" >&2
+            exit 1
+          fi
         assertions:
           - result.code ShouldEqual 0
 
