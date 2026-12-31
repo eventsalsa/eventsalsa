@@ -1,6 +1,6 @@
 # Venom E2E Reference (`ovh/venom`)
 
-Venom is the recommended primary runner for black-box E2E verification because a single declarative YAML suite covers HTTP calls, bounded eventual-consistency retries, PostgreSQL assertions, and shell/log/broker probes.
+Venom is the recommended primary runner for black-box E2E verification because declarative YAML suites cover HTTP calls, bounded eventual-consistency retries, CLI/exec probes, and an optional isolated confidentiality suite.
 
 ## 1. Thin Compose Override (`infra/e2e/compose.override.yaml`)
 
@@ -69,13 +69,24 @@ services:
         condition: service_completed_successfully
       broker:
         condition: service_healthy
+
+  # On-demand operator CLI used by E2E DLQ durability checks (excluded from `up`).
+  dlq:
+    profiles: ["tools"]
+    build:
+      context: ../..
+      dockerfile: services/backend/Dockerfile
+      target: runtime
+    entrypoint: ["/app/dlq"]
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}?sslmode=disable"
 ```
 
 Adjust `build.context`, `dockerfile`, service names, and broker health probe to match your repository layout (use `.` for single-service repos or `infra/e2e/compose.yaml` when no `infra/local/compose.yaml` exists).
 
 ## 2. Runner Script (`testing/e2e/run.sh`)
 
-Run every E2E invocation under a unique project name, wait on explicit healthchecks (`--wait`), and guarantee full teardown (containers + volumes + orphans) on exit or failure. Register this script in the `AGENTS.md` **Project Profile** verification gates via `eventsalsa-configure`.
+Run every E2E invocation under a unique project name, wait on explicit healthchecks (`--wait`), and guarantee full teardown (containers + volumes + orphans) on exit or failure. Run behavioral suites separately from the optional `@encrypt(...)` confidentiality audit suite. Register this script in the `AGENTS.md` **Project Profile** verification gates via `eventsalsa-configure`.
 
 ```bash
 #!/usr/bin/env bash
@@ -91,7 +102,9 @@ COMPOSE_ARGS=(
 export E2E_API_PORT="${E2E_API_PORT:-18080}"
 export E2E_DB_PORT="${E2E_DB_PORT:-15432}"
 export E2E_BROKER_PORT="${E2E_BROKER_PORT:-14222}"
-export E2E_DB_DSN="${E2E_DB_DSN:-postgres://app:app@127.0.0.1:${E2E_DB_PORT}/app?sslmode=disable}"
+# Ephemeral audit DSN with read access across user schemas for the optional confidentiality suite
+# (distinct from restricted runtime app_rw roles when schema isolation is enabled).
+export E2E_AUDIT_DB_DSN="${E2E_AUDIT_DB_DSN:-postgres://app:app@127.0.0.1:${E2E_DB_PORT}/app?sslmode=disable}"
 export E2E_API_URL="http://127.0.0.1:${E2E_API_PORT}"
 export E2E_CANARY="CANARY-E2E-$(date +%s)-$$"
 
@@ -102,17 +115,27 @@ trap cleanup EXIT
 
 docker compose "${COMPOSE_ARGS[@]}" up --build --wait
 
+# 1. Behavioral black-box suites (zero direct DB SQL).
 # Pass real bearer tokens minted by the configured auth flow or test-key issuer
 # (never test bypass headers or flags).
-venom run testing/e2e/venom/*.yml \
+venom run testing/e2e/venom/orders/*.test.yml \
   --var "base_url=${E2E_API_URL}" \
-  --var "db_dsn=${E2E_DB_DSN}" \
+  --var "compose_project=${PROJECT}" \
+  --var "poison_topic=${E2E_POISON_TOPIC:-orders.commands.v1}" \
+  --var "dlq_queue=${E2E_DLQ_QUEUE:-ordering.commands.v1}" \
+  --var "broker_url=nats://127.0.0.1:${E2E_BROKER_PORT}" \
+  --var "marker=${E2E_CANARY}-dlq" \
+  --var "operator_token=${E2E_OPERATOR_TOKEN:?set real operator bearer token}" \
+  --var "viewer_token=${E2E_VIEWER_TOKEN:?set real viewer bearer token}"
+
+# 2. Separate confidentiality audit suite (include when @encrypt(...) fields exist).
+venom run testing/e2e/venom/security/*.test.yml \
+  --var "base_url=${E2E_API_URL}" \
+  --var "audit_db_dsn=${E2E_AUDIT_DB_DSN}" \
   --var "compose_project=${PROJECT}" \
   --var "canary=${E2E_CANARY}" \
-  --var "operator_token=${E2E_OPERATOR_TOKEN:?set real operator bearer token}" \
-  --var "viewer_token=${E2E_VIEWER_TOKEN:?set real viewer bearer token}" \
-  --var "poison_topic=${E2E_POISON_TOPIC:-orders.commands.v1}" \
-  --var "broker_url=nats://127.0.0.1:${E2E_BROKER_PORT}"
+  --var "operator_token=${E2E_OPERATOR_TOKEN}" \
+  --var "viewer_token=${E2E_VIEWER_TOKEN}"
 ```
 
 Equivalent `Makefile` target:
@@ -123,24 +146,24 @@ test-e2e:
 	./testing/e2e/run.sh
 ```
 
-## 3. Declarative Venom Suite (`testing/e2e/venom/orders.yml`)
+## 3. Behavioral Venom Suite (`testing/e2e/venom/orders/order_lifecycle.test.yml`)
 
-As suites grow, group files under feature subdirectories (e.g., `testing/e2e/venom/orders/*.test.yml`), place reusable user-defined executors under `lib/`, and pass environment overrides via `--var-from-file` / `vars/`. Keep every assertion strictly black-box against external entrypoints, database persistence, logs, and the DLQ sink. Note that Venom `sql` returns `result.queries.queries<N>.rows` (with rows indexed as `rows0`, `rows1`, ...), `http` exposes `result.statuscode`, `result.body`, and `result.bodyjson`, and `exec` exposes `result.code`, `result.systemout`, and `result.systemerr`.
+Group behavioral files under feature subdirectories (e.g., `testing/e2e/venom/orders/*.test.yml`), place reusable user-defined executors under `lib/`, and keep every behavioral assertion strictly black-box against external entrypoints, public read APIs, and operator CLIs (`cmd/dlq` or an admin API)—free of raw SQL against internal tables. Venom `http` exposes `result.statuscode`, `result.body`, and `result.bodyjson`, and `exec` exposes `result.code`, `result.systemout`, and `result.systemerr`.
 
 ```yaml
-name: "Orders E2E suite"
+name: "Order lifecycle"
 vars:
   base_url: "http://127.0.0.1:18080"
-  db_dsn: "postgres://app:app@127.0.0.1:15432/app?sslmode=disable"
   compose_project: "e2e"
-  canary: "CANARY-E2E-REPLACE-ME"
   operator_token: ""
   viewer_token: ""
   poison_topic: "orders.commands.v1"
+  dlq_queue: "ordering.commands.v1"
   broker_url: "nats://127.0.0.1:14222"
+  marker: "E2E-POISON-REPLACE-ME"
 
 testcases:
-  - name: auth_and_opaque_errors
+  - name: restricted_order_actions
     steps:
       - name: unauthenticated_returns_401
         type: http
@@ -171,9 +194,85 @@ testcases:
           - result.body ShouldNotContainSubstring "panic"
           - result.body ShouldNotContainSubstring "goroutine"
 
-  - name: command_read_model_and_canary_secrecy
+  - name: order_confirmation_flow
     steps:
       - name: submit_order_command
+        type: http
+        method: POST
+        url: "{{.base_url}}/v1/orders"
+        headers:
+          Authorization: "Bearer {{.operator_token}}"
+          Content-Type: "application/json"
+        body: |-
+          {
+            "sku": "PASS-001",
+            "quantity": 1,
+            "customer_email": "buyer@example.invalid"
+          }
+        vars:
+          resource_id:
+            from: result.bodyjson.id
+        assertions:
+          - result.statuscode ShouldBeIn 201 202
+          - result.bodyjson.id ShouldNotBeEmpty
+
+      - name: poll_order_summary_until_confirmed
+        type: http
+        method: GET
+        url: "{{.base_url}}/v1/orders/{{.resource_id}}"
+        headers:
+          Authorization: "Bearer {{.viewer_token}}"
+        retry: 20
+        delay: 1
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.bodyjson.id ShouldEqual "{{.resource_id}}"
+          - result.bodyjson.status ShouldEqual "confirmed"
+
+  - name: unrecoverable_order_delivery
+    steps:
+      - name: publish_malformed_message
+        type: exec
+        script: >-
+          printf '%s' '{"malformed":true,"marker":"{{.marker}}"}'
+          | nats pub --server "{{.broker_url}}" "{{.poison_topic}}"
+        assertions:
+          - result.code ShouldEqual 0
+
+      - name: poll_dlq_cli_until_captured
+        type: exec
+        retry: 20
+        delay: 1
+        script: >-
+          docker compose -p "{{.compose_project}}"
+          -f infra/local/compose.yaml
+          -f infra/e2e/compose.override.yaml
+          run --rm --no-deps dlq list -queue "{{.dlq_queue}}" -limit 10
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring "{{.dlq_queue}}"
+```
+
+If your service records a unique ID or correlation token returned by `cmd/dlq list` (or an admin DLQ API), assert that exact entry rather than only the queue name. Keep `retry` × `delay` bounded to match real processing timeouts rather than masking hangs or using fixed `sleep` commands.
+
+## 4. Separate Confidentiality Audit Suite (`testing/e2e/venom/security/customer_data_confidentiality.test.yml`)
+
+Use this isolated suite strictly when the service declares `@encrypt(...)` fields. It exercises the real public API with a unique plaintext canary, then runs a **schema-agnostic whole-DB byte scan** over every base table in user schemas (so it never hardcodes `events`, `snapshots`, `outbox`, or view names, works across both event-sourced and state-based contexts, and checks raw `bytea` bytes with `position(convert_to(..., 'UTF8') IN col)` rather than `::text` hex). Keep direct DB scanning strictly inside this confidentiality suite—do not copy SQL steps into behavioral feature suites.
+
+```yaml
+name: "Customer data confidentiality"
+vars:
+  base_url: "http://127.0.0.1:18080"
+  audit_db_dsn: "postgres://app:app@127.0.0.1:15432/app?sslmode=disable"
+  compose_project: "e2e"
+  canary: "CANARY-E2E-REPLACE-ME"
+  operator_token: ""
+  viewer_token: ""
+
+testcases:
+  - name: customer_data_confidentiality
+    steps:
+      - name: submit_order_with_canary
         type: http
         method: POST
         url: "{{.base_url}}/v1/orders"
@@ -193,7 +292,7 @@ testcases:
           - result.statuscode ShouldBeIn 201 202
           - result.bodyjson.id ShouldNotBeEmpty
 
-      - name: poll_read_model_until_settled
+      - name: wait_for_order_processing
         type: http
         method: GET
         url: "{{.base_url}}/v1/orders/{{.resource_id}}"
@@ -204,20 +303,52 @@ testcases:
         assertions:
           - result.statuscode ShouldEqual 200
           - result.bodyjson.id ShouldEqual "{{.resource_id}}"
-          - result.bodyjson.status ShouldEqual "confirmed"
 
-      - name: db_tables_contain_no_plaintext_canary
-        type: sql
-        driver: postgres
-        dsn: "{{.db_dsn}}"
-        commands:
-          - "SELECT event_id FROM events WHERE encode(payload, 'escape') LIKE '%{{.canary}}%';"
-          - "SELECT id FROM outbox WHERE payload::text LIKE '%{{.canary}}%';"
-          - "SELECT id FROM order_summaries_view_v1 WHERE row_to_json(order_summaries_view_v1)::text LIKE '%{{.canary}}%';"
+      - name: database_contains_no_plaintext_canary
+        type: exec
+        script: |
+          psql "{{.audit_db_dsn}}" -X -v ON_ERROR_STOP=1 -v canary="{{.canary}}" <<'SQL'
+          BEGIN;
+          SET LOCAL app.canary = :'canary';
+          DO $$
+          DECLARE
+            v_canary text := current_setting('app.canary');
+            v_canary_bytes bytea := convert_to(v_canary, 'UTF8');
+            r record;
+            v_hit boolean;
+          BEGIN
+            IF v_canary IS NULL OR v_canary = '' THEN
+              RAISE EXCEPTION 'canary must be non-empty';
+            END IF;
+            FOR r IN
+              SELECT c.table_schema, c.table_name, c.column_name, c.data_type
+              FROM information_schema.columns c
+              JOIN information_schema.tables t
+                ON t.table_schema = c.table_schema
+               AND t.table_name = c.table_name
+              WHERE t.table_type = 'BASE TABLE'
+                AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+            LOOP
+              IF r.data_type = 'bytea' THEN
+                EXECUTE format(
+                  'SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I IS NOT NULL AND position($1 IN %I) > 0)',
+                  r.table_schema, r.table_name, r.column_name, r.column_name
+                ) INTO v_hit USING v_canary_bytes;
+              ELSE
+                EXECUTE format(
+                  'SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I IS NOT NULL AND strpos(%I::text, $1) > 0)',
+                  r.table_schema, r.table_name, r.column_name, r.column_name
+                ) INTO v_hit USING v_canary;
+              END IF;
+              IF v_hit THEN
+                RAISE EXCEPTION 'plaintext canary leaked in %.%.%', r.table_schema, r.table_name, r.column_name;
+              END IF;
+            END LOOP;
+          END $$;
+          ROLLBACK;
+          SQL
         assertions:
-          - result.queries.queries0.rows ShouldHaveLength 0
-          - result.queries.queries1.rows ShouldHaveLength 0
-          - result.queries.queries2.rows ShouldHaveLength 0
+          - result.code ShouldEqual 0
 
       - name: container_logs_contain_no_plaintext_canary
         type: exec
@@ -230,29 +361,6 @@ testcases:
           - result.code ShouldEqual 0
           - result.systemout ShouldNotContainSubstring "{{.canary}}"
           - result.systemerr ShouldNotContainSubstring "{{.canary}}"
-
-  - name: dlq_durability_probe
-    steps:
-      - name: publish_malformed_message
-        type: exec
-        script: >-
-          printf '%s' '{"malformed":true,"poison":"{{.canary}}-dlq"}'
-          | nats pub --server "{{.broker_url}}" "{{.poison_topic}}"
-        assertions:
-          - result.code ShouldEqual 0
-
-      - name: poll_dlq_table_until_persisted
-        type: sql
-        driver: postgres
-        dsn: "{{.db_dsn}}"
-        retry: 20
-        delay: 1
-        commands:
-          - "SELECT id FROM dead_letter_messages WHERE payload::text LIKE '%{{.canary}}-dlq%' LIMIT 1;"
-        assertions:
-          - result.queries.queries0.rows ShouldHaveLength 1
 ```
 
-Notes when adapting the suite:
-- Cast binary columns (`bytea`) with `encode(col, 'escape')` (safe on arbitrary ciphertext bytes, unlike `convert_from(..., 'UTF8')`) and JSON/row values with `::text` so PostgreSQL scans every column that could hold an `@encrypt(...)` field. Also inspect raw broker payloads (e.g., subscribing or draining the test topic with your broker CLI) to verify plaintext canaries do not leak onto the wire.
-- Keep `retry` × `delay` bounded to match real processing timeouts rather than masking hangs or using fixed `sleep` commands.
+Also inspect raw broker payloads (e.g., subscribing or draining the test topic with your broker CLI) to verify plaintext canaries do not appear on the wire.
