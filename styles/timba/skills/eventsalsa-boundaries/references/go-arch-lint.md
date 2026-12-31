@@ -4,7 +4,7 @@
 
 ```text
 <ctx>/infra/
-├── persistence/              # stores, snapshots, eventmap-gen, StateRepository, operational reservation tables, DB codecs (+ crypto/ only if shared)
+├── persistence/              # stores, snapshots, eventmap-gen, StateRepository, operational tables (such as *_reservations, *_claims, *_refs), DB codecs (+ crypto/ only if shared)
 ├── commands/                 # domain command handlers (place_order.go) + shared errors.go (ErrorClassifierMiddleware)
 ├── public/commands/vN/       # versioned command handlers mirroring <ctx>/public/commands/vN/
 ├── public/queries/vN/        # versioned query handlers mirroring <ctx>/public/queries/vN/

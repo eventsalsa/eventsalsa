@@ -27,7 +27,7 @@ Single owner of the Go code-structure interpretation for `context` autonomy, sta
 
 Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way internal hygiene—**`persistence/` never imports `commands/`, `public/`, `projections/`, `reactors/`, `subscribers/`, or `messaging/`**:
 
-- `persistence/`: stores, snapshot adapters, `eventmap-gen` codecs, `StateRepository`, write-side operational reservation/lookup tables (e.g., unique slug/email claims), DB schema, and crypto helpers (extract `crypto/` only if shared with `gateways/` or `messaging/`).
+- `persistence/`: stores, snapshot adapters, `eventmap-gen` codecs, `StateRepository`, write-side operational tables (such as `*_reservations`, `*_claims`, `*_refs`, or lookup tables), DB schema, and crypto helpers (extract `crypto/` only if shared with `gateways/` or `messaging/`).
 - `commands/`: unversioned domain command handlers (`place_order.go`: `command.Handler[domain.PlaceOrder]`) and shared `errors.go` (`ErrorClassifierMiddleware`); policy-only commands live solely here.
 - `public/commands/vN/` & `public/queries/vN/`: versioned command and query handlers mirroring `<ctx>/public/{commands,queries}/vN/` (command/query handlers only—outbound event-to-contract publishing stays in `reactors/` / `messaging/`).
 - `projections/`: flat package of lightweight, disposable inline and async read-model updaters using Day-0 versioned file and struct suffixes (e.g., `order_summaries_v1.go` / `OrderSummariesV1`, adding `order_summaries_v2.go` / `OrderSummariesV2` for side-by-side rebuilds/cutovers).

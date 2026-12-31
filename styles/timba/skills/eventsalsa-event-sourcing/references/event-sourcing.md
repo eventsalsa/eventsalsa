@@ -66,7 +66,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 })
 ```
 
-For commands or lifecycle handlers requiring extra operational SQL inside the write transaction (for example set-invariant reservations such as unique slug/email claims, key creation, or erasure cleanup), open one explicit transaction in `<ctx>/infra/persistence/`:
+For commands or lifecycle handlers requiring extra operational SQL inside the write transaction (for example operational tables such as `*_reservations`, `*_claims`, or `*_refs`, key creation, or erasure cleanup), open one explicit transaction in `<ctx>/infra/persistence/`:
 
 ```go
 err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
