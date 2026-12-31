@@ -119,7 +119,7 @@ func listOrders(ctx context.Context, pool *pgxpool.Pool, f ListOrdersFilter) ([]
 	preds := buildOrderFilters(f)
 	listSQL, listArgs, err := psql.
 		Select("o.id", "o.reference", "o.status", "o.total_cents", "o.created_at").
-		From("ordering.order_summaries o").
+		From("ordering.order_summaries_view_v1 o").
 		Where(preds).
 		OrderBy(sortCols...).
 		Limit(limit).
@@ -131,7 +131,7 @@ func listOrders(ctx context.Context, pool *pgxpool.Pool, f ListOrdersFilter) ([]
 
 	countSQL, countArgs, err := psql.
 		Select("COUNT(*)").
-		From("ordering.order_summaries o").
+		From("ordering.order_summaries_view_v1 o").
 		Where(preds).
 		ToSql()
 	if err != nil {
@@ -183,7 +183,7 @@ func buildKeysetQuery(f ListOrdersFilter, cur *OrderCursor, limit int) (string, 
 	}
 	return psql.
 		Select("o.id", "o.reference", "o.status", "o.total_cents", "o.created_at").
-		From("ordering.order_summaries o").
+		From("ordering.order_summaries_view_v1 o").
 		Where(preds).
 		OrderBy("o.created_at DESC", "o.id DESC").
 		Limit(uint64(limit) + 1).

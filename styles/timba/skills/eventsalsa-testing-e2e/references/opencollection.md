@@ -201,7 +201,7 @@ LEAKS="$(psql "$E2E_DB_DSN" -Atqc "
     UNION ALL
     SELECT 1 FROM outbox WHERE payload::text LIKE '%${E2E_CANARY}%'
     UNION ALL
-    SELECT 1 FROM order_read_model WHERE row_to_json(order_read_model)::text LIKE '%${E2E_CANARY}%'
+    SELECT 1 FROM order_summaries_view_v1 WHERE row_to_json(order_summaries_view_v1)::text LIKE '%${E2E_CANARY}%'
   ) AS hits;
 ")"
 test "$LEAKS" -eq 0

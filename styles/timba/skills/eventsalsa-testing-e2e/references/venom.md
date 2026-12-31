@@ -213,7 +213,7 @@ testcases:
         commands:
           - "SELECT event_id FROM events WHERE encode(payload, 'escape') LIKE '%{{.canary}}%';"
           - "SELECT id FROM outbox WHERE payload::text LIKE '%{{.canary}}%';"
-          - "SELECT id FROM order_read_model WHERE row_to_json(order_read_model)::text LIKE '%{{.canary}}%';"
+          - "SELECT id FROM order_summaries_view_v1 WHERE row_to_json(order_summaries_view_v1)::text LIKE '%{{.canary}}%';"
         assertions:
           - result.queries.queries0.rows ShouldHaveLength 0
           - result.queries.queries1.rows ShouldHaveLength 0

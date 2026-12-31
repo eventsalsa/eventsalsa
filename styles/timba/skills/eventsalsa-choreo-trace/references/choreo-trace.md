@@ -34,8 +34,8 @@ tracedStore := trace.WrapEventStore(rec, "ordering", rawStore) // pass rawStore 
 inlineProj, err := trace.WrapInlineProjection(
 	rec,
 	"ordering",
-	"ordering.order_summaries", // explicit "<bc>.<projection_name>"
-	&orderingprojections.OrderSummaryProjection{},
+	"ordering.order_summaries", // explicit "<bc>.<projection_name>" matching .choreo (unversioned)
+	&orderingprojections.OrderSummariesV1{},
 	trace.WithProjectionName("order_summaries"),
 )
 
@@ -45,7 +45,7 @@ wrappedPolicy, err := trace.WrapTxReactor(rec, "ordering", txPolicy, trace.WithP
 cmdTraceMW, err := trace.CommandMiddleware(rec, "ordering", trace.WithActorExtractor(actorFromCtx))
 ```
 
-For async projections, wrap with `trace.WrapTxProjection` / `trace.WrapDetachedProjection` (or batch variants) passing `trace.WithReadModel("<bc>.<projection_name>")`.
+Keep `readModel` (`"<bc>.<projection_name>"`) and `WithProjectionName("<projection_name>")` unversioned to match `.choreo`, independent of Go `V1` struct suffixes (`OrderSummariesV1`) and dot-delimited consumer `Name()` values (`ordering.projection.order_summaries.v1`). For async projections, wrap with `trace.WrapTxProjection` / `trace.WrapDetachedProjection` (or batch variants) passing `trace.WithReadModel("<bc>.<projection_name>")`.
 
 ## 3. State-Based Adapter & Inline Projections
 

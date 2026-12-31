@@ -54,7 +54,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 		EventStore:  rawStore, // wrap with trace.WrapEventStore only in integration tests
 		Codec:       codec,
 		StreamType:  "order",
-		Projections: []cqrspostgres.Projection{summaryProj},
+		Projections: []cqrspostgres.Projection{orderSummariesV1}, // writes ordering.order_summaries_view_v1 (no business UNIQUE invariants)
 	},
 	Snapshot: cqrspostgres.SnapshotConfig[domain.Order]{
 		Store:                  snapStore,
@@ -66,7 +66,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 })
 ```
 
-For a specific lifecycle handler that needs extra SQL inside the write transaction (for example key creation or erasure cleanup), open one explicit transaction instead of wrapping every handler:
+For commands or lifecycle handlers requiring extra operational SQL inside the write transaction (for example set-invariant reservations such as unique slug/email claims, key creation, or erasure cleanup), open one explicit transaction in `<ctx>/infra/persistence/` instead of putting invariants inside inline projections:
 
 ```go
 err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
@@ -79,22 +79,39 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 	if decideErr != nil || len(emitted) == 0 {
 		return decideErr
 	}
+	// Reserve/validate operational claims BEFORE AppendTx; map 23505 to a domain sentinel refusal.
+	if resErr := reserveSlugTx(txCtx, tx, streamID, cmd.Slug); resErr != nil {
+		return resErr
+	}
 	if appendErr := repo.AppendTx(txCtx, tx, streamID, ver, emitted); appendErr != nil {
 		return appendErr
 	}
-	return extraInTxSQL(txCtx, tx)
+	// Preserve snapshot writes here if the aggregate uses `snapshot every N`.
+	return nil
 })
 ```
 
 ## `consumer.Daemon` (Per-BC Tables & PgBouncer-Safe Defaults)
 
+Recommend dot-delimited explicit-kind handler names (`<bc>.<kind>.<name>[.vN]`), e.g. `ordering.projection.order_summaries.v1` and `ordering.reactor.order_relay`, keeping `Name()` strictly as a data value (parameter/label, never an identifier or metric name):
+
 ```go
 registry := consumer.NewRegistry()
 if err := registry.Add(
-	relay,
+	orderSummariesV1, // Name() -> "ordering.projection.order_summaries.v1"
 	consumer.OnStreamTypes("order"),
 	consumer.OnEventTypes("OrderPlaced", "OrderConfirmed"),
-	consumer.WithStartFromHead(), // projections use WithStartFromBeginning()
+	consumer.WithStartFromBeginning(),
+	consumer.WithMaxRetries(3),
+	consumer.WithPoisonHandler(poisonHandler),
+); err != nil {
+	return err
+}
+if err := registry.Add(
+	relay, // Name() -> "ordering.reactor.order_relay"
+	consumer.OnStreamTypes("order"),
+	consumer.OnEventTypes("OrderPlaced", "OrderConfirmed"),
+	consumer.WithStartFromHead(),
 	consumer.WithMaxRetries(3),
 	consumer.WithPoisonHandler(poisonHandler),
 ); err != nil {

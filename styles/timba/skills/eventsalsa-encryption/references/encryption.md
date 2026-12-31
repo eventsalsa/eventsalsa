@@ -144,7 +144,7 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 		return err
 	}
 	_, err := tx.Exec(txCtx, `
-		UPDATE ordering.customer_profiles SET email_bidx = NULL WHERE customer_id = $1
+		UPDATE ordering.customer_email_claims SET email_bidx = NULL WHERE customer_id = $1
 	`, subjectID)
 	return err
 })
@@ -166,7 +166,7 @@ func hashEmail(hasher *hash.HMACHasher, email string) *string {
 }
 ```
 
-Pair with a nullable partial unique index: `CREATE UNIQUE INDEX ... ON ... (email_bidx) WHERE email_bidx IS NOT NULL;`.
+On write-side operational reservation/lookup tables (or state-based aggregate tables, never disposable projection views), pair with a nullable partial unique index: `CREATE UNIQUE INDEX ... ON ordering.customer_email_claims (email_bidx) WHERE email_bidx IS NOT NULL;`.
 
 ## 5. Stateless `SealedPayload` for `public/` `.proto` Contracts (`envelope.Seal` / `Open`)
 
