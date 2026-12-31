@@ -196,59 +196,10 @@ func rejectEmptyDefaults(cfg *Config, opts env.Options) error {
 }
 ```
 
-## `cmd/server/main.go`
+## `cmd/server/main.go` & `.go-arch-lint.yml` Boundary Delta
 
-Load and validate configuration before initializing a logger, DI container, database pools, brokers, or network listeners. Write the aggregated, redacted error explicitly to `os.Stderr` before exiting non-zero so startup failures are never swallowed by a muted DI logger or routed solely to `os.Stdout`.
+Reuse the fail-fast `cmd/server/main.go` startup pattern from [`references/env-config.md`](env-config.md) (load and validate before initializing logger, DI, pools, brokers, or listeners; print errors to `os.Stderr` and exit non-zero).
 
-```go
-package main
-
-import (
-	"fmt"
-	"os"
-
-	"example.com/app/internal/config"
-)
-
-func main() {
-	cfg, err := config.Load()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "invalid configuration:\n%v\n", err)
-		os.Exit(1)
-	}
-
-	// Initialize logger, DI container, and bootstrap/ with cfg (or narrow
-	// sub-structs) only after validation succeeds.
-	_ = cfg
-}
-```
-
-## `.go-arch-lint.yml` (`version: 3`) Boundary Snippet
-
-Only `bootstrap` and `entrypoints` may import `config`; bounded-context packages (`<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`) and `delivery` must not. Unlike the pure-stdlib reference (where zero-dep `config` is omitted from `deps:`), declare `config: { anyVendorDeps: true }` here so `go-arch-lint` permits importing `github.com/caarlos0/env/v11`.
-
-```yaml
-version: 3
-allow: { depOnAnyVendor: false }
-excludeFiles: [_test\.go$]
-
-components:
-  config:          { in: internal/config/** }
-  ordering/domain: { in: internal/ordering/domain/** }
-  ordering/public: { in: internal/ordering/public/** }
-  ordering/infra:  { in: internal/ordering/infra/** }
-  delivery:        { in: internal/delivery/** }
-  bootstrap:       { in: internal/bootstrap/** }
-  entrypoints:     { in: cmd/** }
-
-deps:
-  config:          { anyVendorDeps: true }
-  ordering/domain: { mayDependOn: [ordering/domain] }
-  ordering/public: { anyVendorDeps: true }
-  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public], anyVendorDeps: true }
-  delivery:        { mayDependOn: [ordering/public], anyVendorDeps: true }
-  bootstrap:       { mayDependOn: [config, ordering/domain, ordering/public, ordering/infra], anyVendorDeps: true }
-  entrypoints:     { mayDependOn: [config, bootstrap, delivery, ordering/public], anyVendorDeps: true }
-```
+In the canonical `.go-arch-lint.yml` template ([`eventsalsa-boundaries/references/go-arch-lint.md`](../../eventsalsa-boundaries/references/go-arch-lint.md)), allow only `bootstrap` and `entrypoints` to import `config`, and add `config: { anyVendorDeps: true }` under `deps:` so `config` may import `github.com/caarlos0/env/v11`.
 
 Keep `.env.example` and local Compose environment sections aligned with every variable declared on `Config` (`HTTP_ADDR`, `READ_TIMEOUT`, `SHUTDOWN_TIMEOUT`, `DATABASE_URL`, `DB_MAX_CONNS`, `SIGNING_KEY`, `WORKER_BATCH_SIZE`), using non-secret placeholders only.

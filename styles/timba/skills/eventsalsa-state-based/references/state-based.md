@@ -93,7 +93,7 @@ func (h *GetInvoiceHandler) Handle(ctx context.Context, q GetInvoice) (InvoiceVi
 	var view InvoiceView
 	err := pgx.BeginTxFunc(ctx, h.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, status, total_cents FROM invoicing.invoice_summaries WHERE id = $1
+			SELECT id, status, total_cents FROM invoicing.invoice_summaries_view_v1 WHERE id = $1
 		`, q.ID).Scan(&view.ID, &view.Status, &view.TotalCents)
 	})
 	return view, err

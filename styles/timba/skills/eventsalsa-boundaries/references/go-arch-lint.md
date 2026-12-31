@@ -33,6 +33,7 @@ components:
   payments/domain: { in: internal/payments/domain/** }
   payments/public: { in: internal/payments/public/** }
   payments/infra:  { in: internal/payments/infra/** }
+  config:          { in: internal/config/** } # omit from deps: when stdlib-only; set { anyVendorDeps: true } when importing an env parser
   platform:        { in: internal/platform/** } # recommended when multiple BCs share technical plumbing (zero business logic)
   shared:          { in: internal/shared/** }
   migrations:      { in: migrations/** }
@@ -51,8 +52,8 @@ deps:
   ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public, payments/public, platform], anyVendorDeps: true }
   payments/infra:  { mayDependOn: [payments/infra, payments/domain, payments/public, ordering/public, platform], anyVendorDeps: true }
   delivery:        { mayDependOn: [ordering/public, payments/public, platform], anyVendorDeps: true }
-  bootstrap:       { mayDependOn: [ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra, platform], anyVendorDeps: true }
-  entrypoints:     { mayDependOn: [bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }
+  bootstrap:       { mayDependOn: [config, ordering/domain, ordering/public, ordering/infra, payments/domain, payments/public, payments/infra, platform], anyVendorDeps: true }
+  entrypoints:     { mayDependOn: [config, bootstrap, delivery, ordering/public, payments/public], anyVendorDeps: true }
 ```
 
 Run `go-arch-lint check` (or `go-arch-lint check --project-path services/backend` in monorepos).

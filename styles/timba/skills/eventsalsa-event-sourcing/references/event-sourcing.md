@@ -134,4 +134,4 @@ if err != nil {
 }
 ```
 
-For direct in-process `Reactor` policies, restore event causation via `cqrspostgres.ContextWithEventCausation(ctx, pe)` before dispatching follow-up commands. For `projection` handlers, register with `consumer.WithStartFromBeginning()`. Pair `pgx.QueryExecModeExec` (or `SimpleProtocol`, `DescribeExec`, `CacheDescribe`) with PgBouncer transaction pooling—never `CacheStatement`.
+For direct in-process `Reactor` policies, restore event causation via `cqrspostgres.ContextWithEventCausation(ctx, pe)` before dispatching follow-up commands. For `projection` handlers, register with `consumer.WithStartFromBeginning()`. See `eventsalsa-event-sourcing` §3 and `eventsalsa-schema-isolation` for PgBouncer transaction-pooling and `<bc>_worker` pool details.

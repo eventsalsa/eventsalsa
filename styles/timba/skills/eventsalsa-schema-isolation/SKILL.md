@@ -4,7 +4,7 @@ summary: Per-BC PostgreSQL schema isolation via NOINHERIT CQRS login roles, SET 
 description: Enforce bounded-context PostgreSQL schema isolation using LOGIN NOINHERIT CQRS base roles, transaction-scoped SET LOCAL ROLE, app_migrator ownership, colocated infra tables, and per-BC worker pools.
 ---
 
-# PostgreSQL Schema Isolation (`schema-isolation`)
+# PostgreSQL Schema Isolation (`eventsalsa-schema-isolation`)
 
 Database-isolation interpretation for per-bounded-context PostgreSQL schemas under the `timba` style.
 
