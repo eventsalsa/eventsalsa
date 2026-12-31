@@ -8,7 +8,7 @@
 ├── commands/                 # domain command handlers (place_order.go) + shared errors.go (ErrorClassifierMiddleware)
 ├── public/commands/vN/       # versioned command handlers mirroring <ctx>/public/commands/vN/
 ├── public/queries/vN/        # versioned query handlers mirroring <ctx>/public/queries/vN/
-├── projections/              # flat dumb, disposable inline/async read-model projections (order_summaries_v1.go / OrderSummariesV1)
+├── projections/              # lightweight, disposable inline/async read-model projections (order_summaries_v1.go / OrderSummariesV1)
 ├── reactors/                 # event-store Reactor/TxReactor handlers, relays, and outbound contract publishing (event-sourced only)
 ├── subscribers/              # inbound broker message handlers (cross-BC Inbound ACLs + intra-BC policies)
 ├── messaging/                # broker routers, middleware, outbox forwarders, encoders & schema adapters

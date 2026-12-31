@@ -30,7 +30,7 @@ Keep `.go-arch-lint.yml` coarse at `<ctx>/infra/**`, and preserve one-way intern
 - `persistence/`: stores, snapshot adapters, `eventmap-gen` codecs, `StateRepository`, write-side operational reservation/lookup tables (e.g., unique slug/email claims), DB schema, and crypto helpers (extract `crypto/` only if shared with `gateways/` or `messaging/`).
 - `commands/`: unversioned domain command handlers (`place_order.go`: `command.Handler[domain.PlaceOrder]`) and shared `errors.go` (`ErrorClassifierMiddleware`); policy-only commands live solely here.
 - `public/commands/vN/` & `public/queries/vN/`: versioned command and query handlers mirroring `<ctx>/public/{commands,queries}/vN/` (command/query handlers only—outbound event-to-contract publishing stays in `reactors/` / `messaging/`).
-- `projections/`: flat package of dumb, disposable inline and async read-model updaters using Day-0 versioned file and struct suffixes (e.g., `order_summaries_v1.go` / `OrderSummariesV1`, adding `order_summaries_v2.go` / `OrderSummariesV2` for side-by-side rebuilds/cutovers rather than `/vN/` subpackages).
+- `projections/`: flat package of lightweight, disposable inline and async read-model updaters using Day-0 versioned file and struct suffixes (e.g., `order_summaries_v1.go` / `OrderSummariesV1`, adding `order_summaries_v2.go` / `OrderSummariesV2` for side-by-side rebuilds/cutovers).
 - `reactors/`: event-store reactive handlers and relays (event-sourced contexts only).
 - `subscribers/`: inbound broker message handlers (cross-context Inbound ACLs and intra-context broker-routed policies).
 - `messaging/`: broker routers, retry/poison/decrypt middleware, outbox forwarders, encoders, and schema adapters (injected into `persistence/` or `reactors/` via `bootstrap`).

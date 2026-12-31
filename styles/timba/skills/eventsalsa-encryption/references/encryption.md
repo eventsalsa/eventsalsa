@@ -166,7 +166,7 @@ func hashEmail(hasher *hash.HMACHasher, email string) *string {
 }
 ```
 
-On write-side operational reservation/lookup tables (or state-based aggregate tables, never disposable projection views), pair with a nullable partial unique index: `CREATE UNIQUE INDEX ... ON ordering.customer_email_claims (email_bidx) WHERE email_bidx IS NOT NULL;`.
+On write-side operational reservation/lookup tables (or state-based aggregate tables), pair with a nullable partial unique index: `CREATE UNIQUE INDEX ... ON ordering.customer_email_claims (email_bidx) WHERE email_bidx IS NOT NULL;`.
 
 ## 5. Stateless `SealedPayload` for `public/` `.proto` Contracts (`envelope.Seal` / `Open`)
 

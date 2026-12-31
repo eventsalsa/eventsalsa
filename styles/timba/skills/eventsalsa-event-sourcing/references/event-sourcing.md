@@ -54,7 +54,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 		EventStore:  rawStore, // wrap with trace.WrapEventStore only in integration tests
 		Codec:       codec,
 		StreamType:  "order",
-		Projections: []cqrspostgres.Projection{orderSummariesV1}, // writes ordering.order_summaries_view_v1 (no business UNIQUE invariants)
+		Projections: []cqrspostgres.Projection{orderSummariesV1}, // writes ordering.order_summaries_view_v1
 	},
 	Snapshot: cqrspostgres.SnapshotConfig[domain.Order]{
 		Store:                  snapStore,
@@ -66,7 +66,7 @@ adapter, err := cqrspostgres.NewSnapshotAdapter(cqrspostgres.SnapshotAdapterConf
 })
 ```
 
-For commands or lifecycle handlers requiring extra operational SQL inside the write transaction (for example set-invariant reservations such as unique slug/email claims, key creation, or erasure cleanup), open one explicit transaction in `<ctx>/infra/persistence/` instead of putting invariants inside inline projections:
+For commands or lifecycle handlers requiring extra operational SQL inside the write transaction (for example set-invariant reservations such as unique slug/email claims, key creation, or erasure cleanup), open one explicit transaction in `<ctx>/infra/persistence/`:
 
 ```go
 err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
@@ -93,7 +93,7 @@ err := cqrspostgres.InTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error
 
 ## `consumer.Daemon` (Per-BC Tables & PgBouncer-Safe Defaults)
 
-Recommend dot-delimited explicit-kind handler names (`<bc>.<kind>.<name>[.vN]`), e.g. `ordering.projection.order_summaries.v1` and `ordering.reactor.order_relay`, keeping `Name()` strictly as a data value (parameter/label, never an identifier or metric name):
+Recommend dot-delimited explicit-kind handler names (`<bc>.<kind>.<name>[.vN]`), e.g. `ordering.projection.order_summaries.v1` and `ordering.reactor.order_relay`, keeping `Name()` strictly as a data value (parameter/label, not interpolated as a SQL identifier or metric name):
 
 ```go
 registry := consumer.NewRegistry()
