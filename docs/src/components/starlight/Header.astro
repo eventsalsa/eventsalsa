@@ -20,9 +20,21 @@ const isDocs = pathname.startsWith(documentationHref) && !isChangelog;
 		<a class="docs-brand brand-font" href={baseUrl}><BrandMark /></a>
 		<nav class="docs-desktop-nav" aria-label="Primary">
 			<a href={tourHref}>Tour</a>
-			<a class:list={{ 'is-active': isDocs }} href={documentationHref}>Docs</a>
+			<a
+				class:list={{ 'is-active': isDocs }}
+				href={documentationHref}
+				aria-current={isDocs ? 'page' : undefined}
+			>
+				Docs
+			</a>
 			<a href={stylesHref}>AI Registry</a>
-			<a class:list={{ 'is-active': isChangelog }} href={changelogHref}>Changelog</a>
+			<a
+				class:list={{ 'is-active': isChangelog }}
+				href={changelogHref}
+				aria-current={isChangelog ? 'page' : undefined}
+			>
+				Changelog
+			</a>
 		</nav>
 	</div>
 	<div class="docs-topbar-actions">

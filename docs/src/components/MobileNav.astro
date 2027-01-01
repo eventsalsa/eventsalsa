@@ -1,0 +1,104 @@
+---
+interface Props {
+	active: 'home' | 'tour' | 'docs' | 'registry' | 'changelog';
+}
+
+const { active } = Astro.props;
+const baseUrl = import.meta.env.BASE_URL;
+
+const items = [
+	{ id: 'home', label: 'Home', href: baseUrl, icon: 'home' },
+	{ id: 'tour', label: 'Tour', href: `${baseUrl}tour/`, icon: 'explore' },
+	{ id: 'docs', label: 'Docs', href: `${baseUrl}documentation/`, icon: 'auto_stories' },
+	{ id: 'registry', label: 'AI Registry', href: `${baseUrl}styles/`, icon: 'auto_awesome' },
+	{
+		id: 'changelog',
+		label: 'Changelog',
+		href: `${baseUrl}documentation/project/changelog/`,
+		icon: 'update',
+	},
+] as const;
+---
+
+<nav class="mobile-nav" aria-label="Mobile">
+	{
+		items.map((item) => {
+			const isActive = active === item.id;
+			return (
+				<a
+					class:list={{ 'is-active': isActive }}
+					href={item.href}
+					aria-current={isActive ? 'page' : undefined}
+				>
+					<span class="material-symbols-outlined" aria-hidden="true">
+						{item.icon}
+					</span>
+					<span>{item.label}</span>
+				</a>
+			);
+		})
+	}
+</nav>
+
+<style>
+	.mobile-nav {
+		position: fixed;
+		inset-inline: 0;
+		inset-block-end: 0;
+		z-index: 55;
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		align-items: center;
+		gap: 0.15rem;
+		padding-inline: 0.25rem;
+		padding-block: 0.5rem max(0.5rem, env(safe-area-inset-bottom));
+		background: color-mix(in srgb, var(--color-background) 92%, transparent);
+		border-block-start: 1px solid color-mix(in srgb, var(--color-outline-variant) 45%, transparent);
+		backdrop-filter: blur(18px);
+		-webkit-backdrop-filter: blur(18px);
+	}
+
+	.mobile-nav a {
+		display: inline-flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.2rem;
+		padding-block: 0.35rem;
+		padding-inline: 0.1rem;
+		border-radius: 0.65rem;
+		font-size: clamp(0.6rem, 2.5dvw, 0.68rem);
+		font-weight: 700;
+		letter-spacing: 0.01em;
+		line-height: 1.15;
+		text-align: center;
+		white-space: nowrap;
+		text-decoration: none;
+		color: var(--color-text-muted);
+	}
+
+	.mobile-nav a[aria-current='page'],
+	.mobile-nav a.is-active {
+		color: var(--color-primary);
+		background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+	}
+
+	.mobile-nav a:focus-visible {
+		outline: 2px solid var(--color-primary);
+		outline-offset: 2px;
+	}
+
+	@media (forced-colors: active) {
+		.mobile-nav a[aria-current='page'],
+		.mobile-nav a.is-active {
+			outline: 2px solid Highlight;
+			color: Highlight;
+		}
+	}
+
+	@media (min-width: 48rem) {
+		.mobile-nav {
+			display: none;
+		}
+	}
+</style>
