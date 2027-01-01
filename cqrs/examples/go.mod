@@ -2,21 +2,10 @@ module eventsalsa.dev/cqrs/examples
 
 go 1.27.4
 
-replace (
-	eventsalsa.dev/consumer => ../../consumer
-	eventsalsa.dev/cqrs => ../
-	eventsalsa.dev/cqrs/persistence => ../persistence
-	eventsalsa.dev/cqrs/persistence/postgres => ../persistence/postgres
-	eventsalsa.dev/encryption => ../../encryption
-	eventsalsa.dev/snapshot => ../../snapshot
-	eventsalsa.dev/spectest => ../../spectest
-	eventsalsa.dev/store => ../../store
-)
-
 require (
 	eventsalsa.dev/consumer v0.10.1
 	eventsalsa.dev/cqrs v0.0.8
-	eventsalsa.dev/cqrs/persistence v0.0.6
+	eventsalsa.dev/cqrs/persistence v0.0.7
 	eventsalsa.dev/cqrs/persistence/postgres v0.0.5
 	eventsalsa.dev/encryption v0.7.0
 	eventsalsa.dev/snapshot v0.0.9

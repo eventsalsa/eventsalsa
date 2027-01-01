@@ -14,6 +14,8 @@ This document defines the architecture, conventions, cross-module development wo
 | `snapshot/examples/` | `eventsalsa.dev/snapshot/examples` — Internal runnable examples (non-published) | *(excluded)* |
 | `consumer/` | `eventsalsa.dev/consumer` — Distributed async consumer daemon & MVCC visibility-horizon checkpointing | `consumer` |
 | `consumer/examples/` | `eventsalsa.dev/consumer/examples` — Internal runnable examples (non-published) | *(excluded)* |
+| `dlq/` | `eventsalsa.dev/dlq` — PostgreSQL dead-letter queue lifecycle, redrive, scrubbing, and archival | `dlq` |
+| `dlq/examples/` | `eventsalsa.dev/dlq/examples` — Internal runnable examples (non-published) | *(excluded)* |
 | `encryption/` | `eventsalsa.dev/encryption` — KMS-native envelope encryption, AAD binding, keystore | `encryption` |
 | `encryption/kek/awskms/` | `eventsalsa.dev/encryption/kek/awskms` — AWS KMS KEK `Wrapper` / `Rewrapper` | `encryption/kek/awskms` |
 | `encryption/kek/gcpkms/` | `eventsalsa.dev/encryption/kek/gcpkms` — Google Cloud KMS KEK `Wrapper` | `encryption/kek/gcpkms` |
@@ -35,7 +37,7 @@ Module-specific guidelines and historical plans remain inside `<component>/AGENT
 
 ## 2. Cross-Module Development (`go.work`) & Topological Release Order
 
-1. **No `replace` directives in published modules**: Published library `go.mod` files (`store`, `snapshot`, `consumer`, `encryption`, `encryption/kek/awskms`, `encryption/kek/gcpkms`, `cqrs`, `cqrs/persistence`, `cqrs/persistence/postgres`, `spectest`, `choreo`, `choreo/trace`, `kit`) must **never** carry relative `replace` directives. Only `store/examples/go.mod`, `snapshot/examples/go.mod`, `consumer/examples/go.mod`, `encryption/examples/go.mod`, `cqrs/examples/go.mod`, and `choreo/examples/go.mod` use local `replace` directives (`=> ../`).
+1. **No `replace` directives in repository modules**: Every `go.mod` file in the repository (published library modules and example submodules alike) must **never** carry relative `replace` directives.
 2. **Local & PR development via root `go.work`**: The committed root `go.work` links all monorepo Go modules so edits in upstream modules are immediately exercised by downstream dependents and examples without temporary `replace` edits, while keeping published modules standalone.
 3. **Topological Release Please workflow**:
    - When a change spans a dependency (`store` or `encryption`) and a downstream module (`consumer`, `snapshot`, `encryption/kek/awskms`, `encryption/kek/gcpkms`), **merge the leaf module's Release Please PR first** so GitHub creates its `<module>/vX.Y.Z` tag.

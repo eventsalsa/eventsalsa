@@ -45,14 +45,14 @@ Unit tests (no Docker required):
 
 ```bash
 cd store/examples
-GOWORK=off go test -race -count=1 ./...
+go test -race -count=1 ./...
 ```
 
 Integration tests (uses `testcontainers-go/modules/postgres`; requires Docker):
 
 ```bash
 cd store/examples
-GOWORK=off go test -p 1 -v -race -count=1 -tags=integration ./...
+go test -p 1 -v -race -count=1 -tags=integration ./...
 ```
 
 From `store/`, `make test-unit` and `make test-integration` run both the main module and `examples/`.

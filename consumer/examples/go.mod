@@ -2,13 +2,8 @@ module eventsalsa.dev/consumer/examples
 
 go 1.27.4
 
-replace (
-	eventsalsa.dev/consumer => ../
-	eventsalsa.dev/store => ../../store
-)
-
 require (
-	eventsalsa.dev/consumer v0.10.1
+	eventsalsa.dev/consumer v0.10.2-0.20261226120719-279c4be313cc
 	eventsalsa.dev/store v0.9.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0

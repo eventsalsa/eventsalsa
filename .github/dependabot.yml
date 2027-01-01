@@ -122,6 +122,40 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
+    directory: "/dlq"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      dlq-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      dlq-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/dlq/examples"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      dlq-examples-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+      dlq-examples-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
     directory: "/encryption"
     schedule:
       interval: "weekly"

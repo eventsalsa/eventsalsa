@@ -94,17 +94,6 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
         run: go test -p 1 -v -race -count=1 -tags=integration -timeout=300s ./...
 
-      - name: Verify standalone example module (GOWORK=off)
-        if: ${{ !matrix.module.published }}
-        working-directory: ${{ matrix.module.dir }}
-        env:
-          GOWORK: "off"
-        run: |
-          go mod tidy -diff
-          go mod verify
-          go vet ./...
-          go build -o /dev/null ./...
-
       - name: Standalone module verification (Release PRs)
         if: >-
           github.event_name == 'pull_request' &&

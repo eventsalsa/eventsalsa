@@ -2,13 +2,8 @@ module eventsalsa.dev/snapshot/examples
 
 go 1.27.4
 
-replace (
-	eventsalsa.dev/snapshot => ../
-	eventsalsa.dev/store => ../../store
-)
-
 require (
-	eventsalsa.dev/snapshot v0.0.9
+	eventsalsa.dev/snapshot v0.0.10-0.20261226120719-279c4be313cc
 	eventsalsa.dev/store v0.9.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/testcontainers/testcontainers-go v0.45.0

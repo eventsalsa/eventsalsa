@@ -2,15 +2,9 @@ module eventsalsa.dev/dlq/examples
 
 go 1.27.4
 
-replace (
-	eventsalsa.dev/consumer => ../../consumer
-	eventsalsa.dev/dlq => ../
-	eventsalsa.dev/store => ../../store
-)
-
 require (
 	eventsalsa.dev/consumer v0.10.1
-	eventsalsa.dev/dlq v0.0.1
+	eventsalsa.dev/dlq v0.0.3
 	eventsalsa.dev/store v0.9.0
 	github.com/ThreeDotsLabs/watermill v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0

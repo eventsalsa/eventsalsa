@@ -66,14 +66,14 @@ Unit tests run without Docker:
 
 ```bash
 cd consumer/examples
-GOWORK=off go test -v -race -count=1 ./...
+go test -v -race -count=1 ./...
 ```
 
 Integration tests provision an ephemeral PostgreSQL 16 container via `testcontainers-go`:
 
 ```bash
 cd consumer/examples
-GOWORK=off go test -p 1 -v -race -count=1 -tags=integration ./...
+go test -p 1 -v -race -count=1 -tags=integration ./...
 ```
 
 To target an existing PostgreSQL instance instead of Docker:
@@ -86,5 +86,5 @@ POSTGRES_PORT=5432 \
 POSTGRES_USER=postgres \
 POSTGRES_PASSWORD=postgres \
 POSTGRES_DB=eventsalsa_consumer_examples \
-GOWORK=off go test -p 1 -v -race -count=1 -tags=integration ./...
+go test -p 1 -v -race -count=1 -tags=integration ./...
 ```
