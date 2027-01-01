@@ -3,13 +3,13 @@ module eventsalsa.dev/choreo/trace
 go 1.27.4
 
 require (
-	eventsalsa.dev/choreo v0.0.26
-	eventsalsa.dev/consumer v0.10.0
+	eventsalsa.dev/choreo v0.0.30
+	eventsalsa.dev/consumer v0.10.1
 	eventsalsa.dev/cqrs v0.0.8
-	eventsalsa.dev/cqrs/persistence v0.0.6
+	eventsalsa.dev/cqrs/persistence v0.0.7
 	eventsalsa.dev/cqrs/persistence/postgres v0.0.5
 	eventsalsa.dev/store v0.9.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 )
 
@@ -36,7 +36,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
