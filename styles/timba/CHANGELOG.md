@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.4](https://github.com/eventsalsa/eventsalsa/compare/styles/timba/v0.0.3...styles/timba/v0.0.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **timba:** audit, simplify, and deduplicate timba style context ([#843](https://github.com/eventsalsa/eventsalsa/issues/843)) ([2037b32](https://github.com/eventsalsa/eventsalsa/commit/2037b32802d3e758816df6e7ae2e0397ea388921))
+* **timba:** clarify messaging relay vs. outbox, broker boundary, and DLQ unification ([#842](https://github.com/eventsalsa/eventsalsa/issues/842)) ([bfa9512](https://github.com/eventsalsa/eventsalsa/commit/bfa95126c6f1cc04e21987028a2881a3dcdb8d0c)), refs [#841](https://github.com/eventsalsa/eventsalsa/issues/841)
+* **timba:** keep behavioral E2E black-box and isolate schema-agnostic confidentiality checks ([#840](https://github.com/eventsalsa/eventsalsa/issues/840)) ([aead27f](https://github.com/eventsalsa/eventsalsa/commit/aead27f14d52db05db8e5de29b8dd82ea9ff131d))
+* **timba:** separate operational invariants from disposable versioned projections ([#837](https://github.com/eventsalsa/eventsalsa/issues/837)) ([befae24](https://github.com/eventsalsa/eventsalsa/commit/befae244a3e2af720318290efb3f6379d90e525a))
+
 ## [0.0.3](https://github.com/eventsalsa/eventsalsa/compare/styles/timba/v0.0.2...styles/timba/v0.0.3) (2026-12-30)
 
 
