@@ -2,8 +2,6 @@ module eventsalsa.dev/encryption/examples
 
 go 1.27.4
 
-replace eventsalsa.dev/encryption => ../
-
 require (
 	eventsalsa.dev/encryption v0.7.0
 	github.com/jackc/pgx/v5 v5.14.1

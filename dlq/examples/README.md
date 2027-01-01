@@ -31,12 +31,12 @@ Unit tests run without Docker:
 
 ```bash
 cd dlq/examples
-GOWORK=off go test -v -race -count=1 ./...
+go test -v -race -count=1 ./...
 ```
 
 Integration tests provision ephemeral PostgreSQL 16 containers via `testcontainers-go`:
 
 ```bash
 cd dlq/examples
-GOWORK=off go test -p 1 -v -race -count=1 -tags=integration ./...
+go test -p 1 -v -race -count=1 -tags=integration ./...
 ```

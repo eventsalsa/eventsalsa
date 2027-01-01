@@ -1,5 +1,11 @@
 dario.cat/mergo v1.0.2 h1:85+piFYR1tMbRrLcDwR18y4UKJ3aH1Tbzi24VRW1TK8=
 dario.cat/mergo v1.0.2/go.mod h1:E/hbnu0NxMFBjpMIE34DRGLWqDy0g5FuKDhCb31ngxA=
+eventsalsa.dev/consumer v0.10.1 h1:uuqTDIyxSAVgrvHY+MVjFZeW2a+SDt1vVEurBOy3dKc=
+eventsalsa.dev/consumer v0.10.1/go.mod h1:q+mHlLJ5umEOqAwA5nihka0cniKEmKDHV5v3S8xywWE=
+eventsalsa.dev/dlq v0.0.3 h1:L4IOsLE4wM7QCTIrPJXSUTgr128P1RdUFwqaxAuoabE=
+eventsalsa.dev/dlq v0.0.3/go.mod h1:+s2SqsciXWF9KDfav+0in0faWbJS2eL8z0WsCVy+DLo=
+eventsalsa.dev/store v0.9.0 h1:90aLCISy6wjFsp6KXXtYBpOwIMVGxfEOCV45Vql/5IE=
+eventsalsa.dev/store v0.9.0/go.mod h1:k4XzS+pAhjA+F46325tW8qJRXJe1GQdxXrHlAe7kImU=
 github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6 h1:He8afgbRMd7mFxO99hRNu+6tazq8nFF9lIwo9JFroBk=
 github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6/go.mod h1:8o94RPi1/7XTJvwPpRSzSUedZrtlirdB3r9Z20bi2f8=
 github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 h1:m2xcjRABtG288vnlV3U/PKh/HnPURxZp50RKNUwBxM8=

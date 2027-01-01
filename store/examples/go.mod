@@ -2,10 +2,8 @@ module eventsalsa.dev/store/examples
 
 go 1.27.4
 
-replace eventsalsa.dev/store => ../
-
 require (
-	eventsalsa.dev/store v0.9.0
+	eventsalsa.dev/store v0.9.1-0.20261226120719-279c4be313cc
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 )
