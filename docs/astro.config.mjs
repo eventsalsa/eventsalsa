@@ -43,6 +43,8 @@ export default defineConfig({
 			},
 			components: {
 				Header: './src/components/starlight/Header.astro',
+				Sidebar: './src/components/starlight/Sidebar.astro',
+				Footer: './src/components/starlight/Footer.astro',
 			},
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/eventsalsa/eventsalsa' }],
 			sidebar: [

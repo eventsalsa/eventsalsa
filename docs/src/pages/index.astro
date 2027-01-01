@@ -3,6 +3,7 @@ import { Image } from 'astro:assets';
 import kitDiagramDark from '../assets/diagrams/kit-architecture-dark.png';
 import kitDiagramLight from '../assets/diagrams/kit-architecture.png';
 import BrandMark from '../components/BrandMark.astro';
+import MobileNav from '../components/MobileNav.astro';
 import SiteLayout from '../layouts/SiteLayout.astro';
 
 const baseUrl = import.meta.env.BASE_URL;
@@ -413,24 +414,7 @@ const libraryCards: LibraryCard[] = [
 		</footer>
 	</main>
 
-	<nav class="mobile-nav" aria-label="Mobile">
-		<a class="is-active" href={baseUrl}>
-			<span class="material-symbols-outlined">home</span>
-			<span>Home</span>
-		</a>
-		<a href={tourHref}>
-			<span class="material-symbols-outlined">explore</span>
-			<span>Tour</span>
-		</a>
-		<a href={documentationHref}>
-			<span class="material-symbols-outlined">auto_stories</span>
-			<span>Docs</span>
-		</a>
-		<a href={changelogHref}>
-			<span class="material-symbols-outlined">update</span>
-			<span>Changelog</span>
-		</a>
-	</nav>
+	<MobileNav active="home" />
 </SiteLayout>
 
 <script is:inline>
@@ -670,8 +654,7 @@ const libraryCards: LibraryCard[] = [
 	}
 
 	.theme-toggle,
-	.github-link,
-	.mobile-nav a {
+	.github-link {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -1393,33 +1376,6 @@ const libraryCards: LibraryCard[] = [
 		justify-content: flex-end;
 	}
 
-	.mobile-nav {
-		position: fixed;
-		inset: auto 0 0;
-		z-index: 55;
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		align-items: center;
-		padding: 0.65rem 0.5rem;
-		background: color-mix(in srgb, var(--color-background) 92%, transparent);
-		border-top: 1px solid color-mix(in srgb, var(--color-outline-variant) 45%, transparent);
-		backdrop-filter: blur(18px);
-		-webkit-backdrop-filter: blur(18px);
-	}
-
-	.mobile-nav a {
-		flex-direction: column;
-		padding: 0.35rem 0.2rem;
-		font-size: 0.68rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		color: var(--color-text-muted);
-	}
-
-	.mobile-nav .is-active {
-		color: var(--color-primary);
-	}
-
 	@media (min-width: 48rem) {
 		.feature-grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1495,10 +1451,6 @@ const libraryCards: LibraryCard[] = [
 	}
 
 	@media (min-width: 48rem) {
-		.mobile-nav {
-			display: none;
-		}
-
 		.page-footer {
 			padding-bottom: 4rem;
 		}

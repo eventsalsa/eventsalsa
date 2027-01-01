@@ -1,0 +1,12 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import MobileNav from '../MobileNav.astro';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+const baseUrl = import.meta.env.BASE_URL;
+const changelogHref = `${baseUrl}documentation/project/changelog/`;
+const active = Astro.url.pathname.startsWith(changelogHref) ? 'changelog' : 'docs';
+---
+
+<Default><slot /></Default>
+{!hasSidebar && <MobileNav active={active} />}
