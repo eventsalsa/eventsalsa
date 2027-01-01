@@ -4,7 +4,7 @@ summary: "Durable PostgreSQL dead-letter queue guardrails: decoupled hot/archive
 description: "Operate a decoupled PostgreSQL dead-letter queue (eventsalsa.dev/dlq) with migration-owned hot and partitioned archive tables, non-dropping capture, two-phase Redrive vs. atomic RedriveTx, subject payload scrubbing, zero-payload-leak telemetry, and an optional operator CLI."
 ---
 
-# Dead-Letter Queue (`dlq`)
+# Dead-Letter Queue (`eventsalsa-dlq`)
 
 Architectural guardrails for durable dead-letter handling with `eventsalsa.dev/dlq` under the `timba` style.
 

@@ -329,7 +329,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		// Inject your service's real dlq.Redriver (e.g. NewWatermillRedriver(pub)).
+		// Inject your service's real dlq.Redriver (e.g. NewWatermillRedriver(pub, isReservedHeader)).
 		return fmt.Errorf("wire a service-specific dlq.Redriver for entry %s (actor=%q note=%q)", id, *actor, *note)
 	case "resolve":
 		id, err := uuid.Parse(*idFlag)

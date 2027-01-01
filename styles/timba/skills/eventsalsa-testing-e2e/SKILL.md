@@ -4,7 +4,7 @@ summary: "Black-box end-to-end testing guardrails: cold-start isolation, real au
 description: "Validate running API and worker binaries black-box against real PostgreSQL and broker instances with ephemeral cold-start isolation, bounded eventual-consistency polling, and zero test bypasses."
 ---
 
-# Black-Box End-to-End Testing (`testing-e2e`)
+# Black-Box End-to-End Testing (`eventsalsa-testing-e2e`)
 
 Architectural guardrails for full-stack black-box E2E verification under the `timba` style.
 
@@ -14,7 +14,7 @@ Architectural guardrails for full-stack black-box E2E verification under the `ti
 4. **Behavioral & security coverage without bypasses:** Exercise only real external entrypoints with real authentication and RBAC—never add test bypass headers, flags, or backdoor endpoints. Keep **behavioral E2E suites** free of raw SQL against internal tables:
    - Unauthenticated and unauthorized calls return uniform, opaque `4xx` error contracts (`401`/`403`) without leaking internals.
    - Async cross-context flows settle through bounded eventual-consistency polling on public read endpoints—never brittle fixed sleeps.
-   - Malformed or unrecoverable messages exhaust retries and land durably in the configured DLQ or poison sink, verified via operator surfaces (`cmd/dlq` or an admin API).
+   - Malformed or unrecoverable messages exhaust retries and land durably in the configured DLQ, verified via operator surfaces (`cmd/dlq` or an admin API).
    - When `@encrypt(...)` fields exist, isolate runtime confidentiality verification in a **dedicated security suite** checking container logs, raw broker payloads, and a whole-DB scan of the ephemeral E2E database covering both text and raw `bytea` bytes.
 5. **Runner choice & gate registration:** Use **Venom** (`ovh/venom`) as the primary full-stack runner (declarative HTTP, CLI/exec probes, and bounded retry polling for behavioral suites, plus an isolated confidentiality suite when `@encrypt(...)` fields exist). Treat **Bruno OpenCollection** (`opencollection.yml` + `bru run`) as an optional interactive HTTP convenience alongside Venom (add companion CLI/confidentiality checks only when running Bruno standalone without Venom). Register the E2E command in the unmanaged `AGENTS.md` **Project Profile** verification gates via `eventsalsa-configure` so `eventsalsa-oracle` executes it.
 6. **Verified references:**

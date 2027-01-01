@@ -178,7 +178,7 @@ import (
 	snappostgres "eventsalsa.dev/snapshot/postgres"
 	storepostgres "eventsalsa.dev/store/postgres"
 
-	"example.com/app/internal/shared/schemaiso"
+	"example.com/app/internal/platform/schemaiso"
 )
 
 func wireOrdering[S any, E any](
@@ -215,7 +215,7 @@ func wireOrdering[S any, E any](
 	evCfg := cqrspostgres.EventRepositoryConfig[E]{
 		DB:         rwDB,
 		EventStore: eventStore,
-		StreamType: "Order",
+		StreamType: "order",
 		Codec:      codec,
 	}
 	repo, err := cqrspostgres.NewEventRepository[E](evCfg)
@@ -236,16 +236,10 @@ func wireOrdering[S any, E any](
 		return persistence.Adapter[S, E]{}, nil, err
 	}
 
-	// Explicit transaction scoping for write adapters and read-model queries:
-	if err := cqrspostgres.InTx(ctx, rwDB, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "SELECT 1")
-		return err
-	}); err != nil {
-		return persistence.Adapter[S, E]{}, nil, err
-	}
+	// Query handlers isolate reads directly on roDB (app_ro + SET LOCAL ROLE ordering_ro).
 	if err := cqrspostgres.InReadTx(ctx, roDB, func(ctx context.Context, tx pgx.Tx) error {
-		var ok int
-		return tx.QueryRow(ctx, "SELECT 1").Scan(&ok)
+		var exists bool
+		return tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM ordering.order_summaries_view_v1)").Scan(&exists)
 	}); err != nil {
 		return persistence.Adapter[S, E]{}, nil, err
 	}
@@ -362,13 +356,13 @@ func run() int {
 		{
 			Schema:      "ordering",
 			DSN:         os.Getenv("ORDERING_WORKER_DATABASE_URL"),
-			HandlerName: "ordering_summary",
+			HandlerName: "ordering.projection.order_summaries.v1",
 			EventType:   "OrderPlaced",
 		},
 		{
 			Schema:      "payments",
 			DSN:         os.Getenv("PAYMENTS_WORKER_DATABASE_URL"),
-			HandlerName: "payments_summary",
+			HandlerName: "payments.projection.payment_summaries.v1",
 			EventType:   "PaymentCaptured",
 		},
 	}

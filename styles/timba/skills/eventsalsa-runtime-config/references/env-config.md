@@ -226,32 +226,8 @@ func main() {
 }
 ```
 
-## `.go-arch-lint.yml` (`version: 3`) Boundary Snippet
+## `.go-arch-lint.yml` (`version: 3`) Boundary Delta
 
-Only `bootstrap` and `entrypoints` may import `config`; bounded-context packages (`<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`) and `delivery` must not. Omit stdlib-only `config` from `deps:` because `go-arch-lint` v3 rejects empty `mayDependOn: []`.
-
-```yaml
-version: 3
-allow: { depOnAnyVendor: false }
-excludeFiles: [_test\.go$]
-
-components:
-  config:          { in: internal/config/** }
-  ordering/domain: { in: internal/ordering/domain/** }
-  ordering/public: { in: internal/ordering/public/** }
-  ordering/infra:  { in: internal/ordering/infra/** }
-  delivery:        { in: internal/delivery/** }
-  bootstrap:       { in: internal/bootstrap/** }
-  entrypoints:     { in: cmd/** }
-
-deps:
-  # Zero-dep stdlib config is omitted from deps: (empty mayDependOn: [] is invalid in v3).
-  ordering/domain: { mayDependOn: [ordering/domain] }
-  ordering/public: { anyVendorDeps: true }
-  ordering/infra:  { mayDependOn: [ordering/infra, ordering/domain, ordering/public], anyVendorDeps: true }
-  delivery:        { mayDependOn: [ordering/public], anyVendorDeps: true }
-  bootstrap:       { mayDependOn: [config, ordering/domain, ordering/public, ordering/infra], anyVendorDeps: true }
-  entrypoints:     { mayDependOn: [config, bootstrap, delivery, ordering/public], anyVendorDeps: true }
-```
+Use the canonical template in [`eventsalsa-boundaries/references/go-arch-lint.md`](../../eventsalsa-boundaries/references/go-arch-lint.md), which allows only `bootstrap` and `entrypoints` to import `config` (never `<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`, `platform/`, or `delivery/`). Omit stdlib-only `config` from `deps:` because `go-arch-lint` v3 rejects empty `mayDependOn: []`.
 
 Keep `.env.example` and local Compose environment sections aligned with every variable read in `Load()` (`HTTP_ADDR`, `READ_TIMEOUT`, `SHUTDOWN_TIMEOUT`, `DATABASE_URL`, `DB_MAX_CONNS`, `SIGNING_KEY`, `WORKER_BATCH_SIZE`), using non-secret placeholders only.

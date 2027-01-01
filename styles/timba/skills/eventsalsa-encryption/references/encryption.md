@@ -170,7 +170,7 @@ On write-side operational tables (such as `*_reservations`, `*_claims`, `*_refs`
 
 ## 5. Stateless `SealedPayload` for `public/` `.proto` Contracts (`envelope.Seal` / `Open`)
 
-Apply this pattern to any `public/` `.proto` contract (`commands`, `queries`, and `events`) that must carry `@encrypt(...)` fields—regardless of sync vs. broker transport (prefer omitting PII or claim-check opaque IDs on cross-BC `public/events`). Seal and open strictly at trusted boundary adapters (`delivery/` ↔ `command.Bus` / `query.Bus`, inbound/outbound ACLs).
+See `eventsalsa-encryption` §3 for full wire-confidentiality, inner-message grouping/splitting, and retained-copy erasure rules.
 
 ```protobuf
 message SealedPayload {
@@ -181,6 +181,4 @@ message SealedPayload {
 }
 ```
 
-Serialize a named inner `.proto` message (rather than an anonymous JSON blob) per cohesive group sharing the same lifecycle, subject scope, consumer access boundary, and optionality. Split into separate `SealedPayload` fields whenever any of those differ (`erasable` vs. `rotatable`, distinct `by:` scopes, distinct consumer least-privilege needs, or independently optional/patched fields).
-
-Omit `nonce` and `aad`: recompute `aad` independently from stable logical identity—command/query/event ID, contract type, and bounded context (e.g., `messaging.BuildAAD(eventID, contractType, producerBC)` for events, or command/query ID + contract type + owning BC for synchronous calls)—on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`. Over brokers, cross-check canonical routing metadata (`eventsalsa_type`, `eventsalsa_bc`, `eventsalsa_event_id`) against the decoded contract before trusting it for AAD or dispatch, and reject missing/invalid `eventsalsa_encryption` headers or mismatches fail-closed. Because stateless transit DEKs cannot be crypto-shredded via `DestroyKeys`, record scrubbing/purge/retention limits or explicit cross-BC erasure fan-out in `specs/**/infra.md` whenever sealed `@encrypt(erasable)` payloads can be retained on brokers, outboxes, or DLQs.
+Recompute `aad` independently from stable logical identity (e.g., `messaging.BuildAAD(eventID, contractType, producerBC)` for events, or command/query ID + contract type + owning BC for synchronous calls) on both `env.Seal(ctx, plaintext, aad)` and `env.Open(ctx, blob, aad)`. Over brokers, cross-check `eventsalsa_type`, `eventsalsa_bc`, and `eventsalsa_event_id` against the decoded contract fail-closed and reject missing/invalid `eventsalsa_encryption` headers.

@@ -11,7 +11,7 @@ Owns typed runtime configuration loaded from environment variables into `config/
 
 - **Distinct ownership:** `eventsalsa-runtime-config` owns runtime env parsing, validation, and secret wrapping. `eventsalsa-configure` owns Day-0/Day-2 repo skeleton, tool pins, and the `AGENTS.md` Project Profile; `specs/**/infra.md` pins non-default topology choices (persistence style, brokers, KMS) without duplicating `config/` env-var lists.
 - **Outermost consumption only:** Import `config` strictly from `entrypoints` (`cmd/**`) and `bootstrap/`.
-- **No inward leakage:** Never import `config` from `<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`, or `delivery/`. `bootstrap/` injects typed values or narrow sub-structs inward, enforced via `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`).
+- **No inward leakage:** Never import `config` from `<ctx>/domain`, `<ctx>/public`, `<ctx>/infra`, `platform/`, or `delivery/`. `bootstrap/` injects typed values or narrow sub-structs inward, enforced via `.go-arch-lint.yml` (`version: 3`, per `eventsalsa-boundaries`).
 
 ## 2. Defaults vs. Required Values
 

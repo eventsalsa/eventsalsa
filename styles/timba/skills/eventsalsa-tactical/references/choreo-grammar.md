@@ -3,51 +3,51 @@
 Reference syntax for bounded contexts, `@encrypt`, versioned events, ACL crossings, guarded policies, external systems, and scenarios.
 
 ```text
-context booking {
-  aggregate Booking {
+context ordering {
+  aggregate Order {
     snapshot every 3
   }
 
-  projection booking_summaries {
+  projection order_summaries {
     delivery inline
-    on BookingRequested, BookingVerified, BookingCancelled
+    on OrderPlaced, OrderVerified, OrderCancelled
   }
 
-  contract booking.integration.booking_requested.v1
+  contract ordering.integration.order_placed.v1
 
-  event BookingRequested v1 frozen {
-    aggregate Booking
+  event OrderPlaced v1 frozen {
+    aggregate Order
     fields {
-      booking_id: uuid
-      guest_id: uuid
-      guest_email: string @encrypt(erasable, by: guest_id)
-      nights: int64
+      order_id: uuid
+      customer_id: uuid
+      customer_email: string @encrypt(erasable, by: customer_id)
+      item_count: int64
       promo_code: string?
       tags: []string
     }
   }
 
-  event BookingVerified v1 {
-    aggregate Booking
+  event OrderVerified v1 {
+    aggregate Order
   }
 
-  event BookingCancelled v1 {
-    aggregate Booking
+  event OrderCancelled v1 {
+    aggregate Order
   }
 
-  command RequestBooking {
-    aggregate Booking
-    rejects "invalid dates"
-    emits BookingRequested
+  command PlaceOrder {
+    aggregate Order
+    rejects "invalid order"
+    emits OrderPlaced
   }
 
   command RecordPaymentNotification {
-    aggregate Booking
-    emits BookingVerified, BookingCancelled
+    aggregate Order
+    emits OrderVerified, OrderCancelled
   }
 
-  actor Guest {
-    dispatches RequestBooking
+  actor Customer {
+    dispatches PlaceOrder
   }
 
   external PaymentGateway {
@@ -56,39 +56,39 @@ context booking {
 
   external BankGateway
 
-  on BookingRequested {
-    publishes booking.integration.booking_requested.v1 via "BookingRequested Outbound ACL"
+  on OrderPlaced {
+    publishes ordering.integration.order_placed.v1 via "OrderPlaced Outbound ACL"
   }
 
   policy PaymentPolicy {
-    on BookingRequested {
+    on OrderPlaced {
       calls PaymentGateway via "PaymentGateway Outbound ACL"
     }
-    on BookingRequested when "promo code applied" {
+    on OrderPlaced when "promo code applied" {
       calls BankGateway via "Bank Transfer ACL"
     }
   }
 }
 
-scenario "happy-booking" {
-  step booking.RequestBooking by Guest
-  step booking.RecordPaymentNotification from PaymentGateway -> BookingVerified
+scenario "happy-order" {
+  step ordering.PlaceOrder by Customer
+  step ordering.RecordPaymentNotification from PaymentGateway -> OrderVerified
 }
 
-scenario "promo-booking" {
-  step booking.RequestBooking by Guest {
-    booking.PaymentPolicy when "promo code applied"
+scenario "promo-order" {
+  step ordering.PlaceOrder by Customer {
+    ordering.PaymentPolicy when "promo code applied"
   }
 }
 
 scenario "payment-gateway-failure" {
-  step booking.RequestBooking by Guest {
-    booking.PaymentGateway -> rejected
+  step ordering.PlaceOrder by Customer {
+    ordering.PaymentGateway -> rejected
   }
 }
 
-scenario "invalid-dates-rejected" {
-  step booking.RequestBooking by Guest -> rejected
+scenario "invalid-order-rejected" {
+  step ordering.PlaceOrder by Customer -> rejected
 }
 ```
 
