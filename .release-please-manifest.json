@@ -10,15 +10,15 @@
   "cqrs/persistence/postgres": "0.0.5",
   "consumer": "0.10.1",
   "choreo": "0.0.31",
-  "kit": "0.0.41",
+  "kit": "0.0.42",
   "choreo/trace": "0.0.15",
   "dlq": "0.0.3",
-  "styles/timba": "0.0.4",
-  "addons/fx": "0.0.2",
+  "styles/timba": "0.0.5",
+  "addons/fx": "0.0.3",
   "addons/guided-review": "0.0.1",
-  "addons/monorepo": "0.0.1",
-  "addons/openapi-ogen": "0.0.1",
+  "addons/monorepo": "0.0.2",
+  "addons/openapi-ogen": "0.0.2",
   "addons/pr-workflows": "0.0.1",
   "addons/storming": "0.0.2",
-  "addons/ux": "0.0.1"
+  "addons/ux": "0.0.2"
 }

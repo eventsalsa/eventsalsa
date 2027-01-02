@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.42](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.41...kit/v0.0.42) (2027-01-02)
+
+
+### Features
+
+* **kit,addons:** generalize specs/_*/ pass-through and OpenAPI/monorepo spec layout ([#874](https://github.com/eventsalsa/eventsalsa/issues/874)) ([d43890b](https://github.com/eventsalsa/eventsalsa/commit/d43890bd0aea527f954434b78313b8584ae64295))
+* **kit,styles,addons:** promote canonical workflow skills and workflow hooks ([#871](https://github.com/eventsalsa/eventsalsa/issues/871)) ([8d84908](https://github.com/eventsalsa/eventsalsa/commit/8d84908966e066bf0bf03c3e549709cc70e21b90)), refs [#868](https://github.com/eventsalsa/eventsalsa/issues/868) [#864](https://github.com/eventsalsa/eventsalsa/issues/864)
+
 ## [0.0.41](https://github.com/eventsalsa/eventsalsa/compare/kit/v0.0.40...kit/v0.0.41) (2026-12-30)
 
 
