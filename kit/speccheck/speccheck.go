@@ -183,7 +183,7 @@ func collectSpecFiles(baseDir, specsRoot string) ([]specFile, error) {
 			return wErr
 		}
 		name := d.Name()
-		if p != specsRoot && (strings.HasPrefix(name, ".") || (d.IsDir() && p == filepath.Join(specsRoot, "_ux"))) {
+		if p != specsRoot && (strings.HasPrefix(name, ".") || isPassThroughSpecDir(specsRoot, p, d)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -214,6 +214,14 @@ func collectSpecFiles(baseDir, specsRoot string) ([]specFile, error) {
 		return files[i].rel < files[j].rel
 	})
 	return files, nil
+}
+
+// isPassThroughSpecDir reports whether p is a top-level underscore-prefixed
+// non-BC spec namespace directly under specsRoot (for example specs/_<name>/).
+// Bare "_" is excluded so it remains validated as an invalid path.
+func isPassThroughSpecDir(specsRoot, p string, d fs.DirEntry) bool {
+	name := d.Name()
+	return d.IsDir() && filepath.Dir(p) == specsRoot && strings.HasPrefix(name, "_") && len(name) > 1
 }
 
 func displayPath(baseDir, target string) string {
@@ -261,7 +269,7 @@ func isAllowedMarkdownRel(rel string) bool {
 	case 1:
 		return parts[0] == "infra.md"
 	case 2:
-		return parts[0] != "scenarios" && strings.HasSuffix(parts[1], ".md")
+		return parts[0] != "scenarios" && !strings.HasPrefix(parts[0], "_") && strings.HasSuffix(parts[1], ".md")
 	default:
 		return false
 	}
@@ -271,9 +279,10 @@ func isAllowedChoreoRel(rel string) bool {
 	parts := strings.Split(normalizeSpecExt(rel), "/")
 	switch len(parts) {
 	case 2:
-		return parts[0] != "scenarios" && strings.HasSuffix(parts[1], ".choreo")
+		return parts[0] != "scenarios" && !strings.HasPrefix(parts[0], "_") && strings.HasSuffix(parts[1], ".choreo")
 	case 3:
 		return parts[0] != "journeys" && parts[0] != "scenarios" &&
+			!strings.HasPrefix(parts[0], "_") &&
 			parts[1] == "scenarios" && strings.HasSuffix(parts[2], ".choreo")
 	default:
 		return false

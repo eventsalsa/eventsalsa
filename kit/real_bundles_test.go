@@ -83,13 +83,31 @@ func TestRealMonorepoBundles_EndToEnd(t *testing.T) {
 
 	// Verify key add-on & timba preserved details.
 	for _, want := range []string{
+		"specs/_openapi/<surface>/<component>/v<N>/openapi.yaml",
+		"specs/_openapi/<surface>/v<N>/openapi.yaml",
+		"`contracts/`",
+	} {
+		if !strings.Contains(configure, want) {
+			t.Errorf("eventsalsa-configure missing %q", want)
+		}
+	}
+
+	for _, want := range []string{
 		"immutable during Gate 2",
 		"freeze the declarative OpenAPI specification",
+		"specs/_openapi/",
+		"services/backend/contracts/",
 		"go tool ogen ... --clean",
 		"go-arch-lint check --project-path services/backend",
 	} {
 		if !strings.Contains(sdd, want) {
 			t.Errorf("eventsalsa-sdd missing %q", want)
+		}
+	}
+
+	for label, doc := range map[string]string{"configure": configure, "sdd": sdd, "oracle": oracle} {
+		if strings.Contains(doc, "contracts/openapi") {
+			t.Errorf("%s must not reference legacy contracts/openapi path", label)
 		}
 	}
 

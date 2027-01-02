@@ -1,3 +1,3 @@
-- Confirm the monolith-first monorepo layout (`specs/`, `contracts/`, `services/backend/`, optional `services/<utility>/`, `clients/`, `infra/`, `testing/`) with `go.mod`, `.go-arch-lint.yml`, `cmd/`, `migrations/`, and `integration_test/` inside `services/backend/`.
+- Confirm the monolith-first monorepo layout (`specs/`, `services/backend/`, optional `services/<utility>/`, `clients/`, `infra/`, `testing/`) with `go.mod`, `.go-arch-lint.yml`, `cmd/`, `contracts/`, `migrations/`, and `integration_test/` inside `services/backend/`.
 - Record scoped commands in the unmanaged `AGENTS.md` **Project Profile**: `go-arch-lint check --project-path services/backend` for backend boundaries and repo-root commands for `eventsalsa check-specs`, `eventsalsa check-events`, and `choreo` gates.
 - Ask the user for container registry, image naming, auth, signing, and push triggers before authoring publish or release pipelines.

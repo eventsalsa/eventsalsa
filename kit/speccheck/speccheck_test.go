@@ -342,36 +342,323 @@ func TestCheck_RelativeSpecsErrorsWhenMissingUnderDirDespiteCWD(t *testing.T) {
 	}
 }
 
-func TestCheck_UnderscoreUXDirectoryIsPassThrough(t *testing.T) {
+func TestCheck_UnderscorePassThroughNamespaces(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	writeSpecFile(t, dir, "specs/ui/ui.choreo", "context ui {\n  aggregate Preference\n  actor User { dispatches UpdatePreference }\n}\n")
-	writeSpecFile(t, dir, "specs/ui/domain.md", "# UI Context\n1. Users control theme preferences.\n\nSee [Client UX](../_ux/ux.md).\n")
-	writeSpecFile(t, dir, "specs/_ux/DESIGN.md", "# Design System\n## Open Decisions\n- Accent shade TBD\n")
-	writeSpecFile(t, dir, "specs/_ux/ux.md", "# UX\nScreens and flows.\n")
-	writeSpecFile(t, dir, "specs/_ux/web/DESIGN.md", "# Web Design Overrides\n")
-	writeSpecFile(t, dir, "specs/_ux/web/ux.md", "# Web UX\nSee [Missing](does-not-exist.md).\n")
+	t.Run("S-H1 and S-H2 multiple underscore namespaces and valid links pass", func(t *testing.T) {
+		t.Parallel()
 
-	for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
-		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ui/ui.choreo", "context ui {\n  aggregate Preference\n  actor User { dispatches UpdatePreference }\n}\n")
+		writeSpecFile(t, dir, "specs/ui/domain.md", strings.Join([]string{
+			"# UI Context",
+			"1. Users control theme preferences.",
+			"",
+			"- See [Client UX](../_ux/ux.md).",
+			"- See [Ordering API](../_openapi/public/ordering/v1/openapi.yaml).",
+		}, "\n")+"\n")
+		writeSpecFile(t, dir, "specs/_ux/README.md", "# UX Bundle\n## Open Decisions\n- Accent shade TBD\n")
+		writeSpecFile(t, dir, "specs/_ux/DESIGN.md", "# Design System\n## Changelog\n- Initial\n")
+		writeSpecFile(t, dir, "specs/_ux/ux.md", "# UX\nScreens and flows.\n")
+		writeSpecFile(t, dir, "specs/_ux/web/DESIGN.md", "# Web Design Overrides\n")
+		writeSpecFile(t, dir, "specs/_ux/web/ux.md", "# Web UX\nSee [Missing](does-not-exist.md).\n")
+		writeSpecFile(t, dir, "specs/_openapi/README.md", "# OpenAPI Specs\n## Open Decisions\n- Pagination token format\n")
+		writeSpecFile(t, dir, "specs/_openapi/public/ordering/v1/openapi.yaml", "openapi: 3.1.0\n")
+		writeSpecFile(t, dir, "specs/_openapi/public/ordering/v1/schemas/order.yaml", "type: object\n")
+		writeSpecFile(t, dir, "specs/_openapi/admin/v2/openapi.yml", "openapi: 3.1.0\n")
+		writeSpecFile(t, dir, "specs/_openapi/internal/v1/spec.json", "{}\n")
+		writeSpecFile(t, dir, "specs/_openapi/scratch.choreo", "context ignored_scratch { aggregate Ignored }\n")
+		writeSpecFile(t, dir, "specs/_asyncapi/README.md", "# AsyncAPI\n## Changelog\n- v1\n")
+		writeSpecFile(t, dir, "specs/_asyncapi/events/v1/asyncapi.yaml", "asyncapi: 3.0.0\n")
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+			if err != nil {
+				t.Fatalf("Check %s: %v", level, err)
+			}
+			if len(vs) != 0 {
+				t.Fatalf("expected 0 violations with specs/_*/ pass-through (%s), got: %v", level, vs)
+			}
+		}
+	})
+
+	t.Run("S-F1 top-level underscore regular file fails SPEC001", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		writeSpecFile(t, dir, "specs/_notes.md", "# Not a pass-through dir\n")
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+			if err != nil {
+				t.Fatalf("Check %s: %v", level, err)
+			}
+			var found bool
+			for _, v := range vs {
+				if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "_notes.md") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("Check %s: expected SPEC001 for specs/_notes.md, got: %v", level, vs)
+			}
+		}
+	})
+
+	t.Run("S-F2 nested underscore dir inside BC fails SPEC001", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		writeSpecFile(t, dir, "specs/ordering/_drafts/notes.md", "# Nested draft\n")
+		writeSpecFile(t, dir, "specs/ordering/_drafts/draft.choreo", "scenario \"draft\" {}\n")
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+			if err != nil {
+				t.Fatalf("Check %s: %v", level, err)
+			}
+			var mdRejected, choreoRejected bool
+			for _, v := range vs {
+				if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "_drafts/notes.md") {
+					mdRejected = true
+				}
+				if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "_drafts/draft.choreo") {
+					choreoRejected = true
+				}
+			}
+			if !mdRejected {
+				t.Fatalf("Check %s: expected SPEC001 for specs/ordering/_drafts/notes.md, got: %v", level, vs)
+			}
+			if level == speccheck.LevelStrict && !choreoRejected {
+				t.Fatalf("Check strict: expected SPEC001 for specs/ordering/_drafts/draft.choreo, got: %v", vs)
+			}
+			if level == speccheck.LevelLoose && choreoRejected {
+				t.Fatalf("Check loose: did not expect SPEC001 for .choreo file, got: %v", vs)
+			}
+		}
+	})
+
+	t.Run("S-F3 bare underscore dir fails SPEC001 and SPEC004", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		writeSpecFile(t, dir, "specs/_/notes.md", "# Bare underscore dir\n")
+		writeSpecFile(t, dir, "specs/_/_x.choreo", "scenario \"bad\" {}\n")
+
+		looseVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelLoose})
 		if err != nil {
-			t.Fatalf("Check %s: %v", level, err)
+			t.Fatalf("Check loose: %v", err)
 		}
-		if len(vs) != 0 {
-			t.Fatalf("expected 0 violations with specs/_ux/ pass-through (%s), got: %v", level, vs)
+		var looseMD bool
+		for _, v := range looseVs {
+			if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "specs/_/notes.md") {
+				looseMD = true
+			}
 		}
-	}
+		if !looseMD {
+			t.Fatalf("Check loose: expected SPEC001 for specs/_/notes.md, got: %v", looseVs)
+		}
 
-	// Non-_ux unknown directories remain checked in strict mode.
-	writeSpecFile(t, dir, "specs/random/notes.md", "# Stray\n")
-	vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
-	if err != nil {
-		t.Fatalf("Check strict with stray dir: %v", err)
-	}
-	if !hasCode(vs, speccheck.CodeContextMismatch) {
-		t.Fatalf("expected SPEC004 for specs/random/, got: %v", vs)
-	}
+		strictVs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		var strictMD, strictChoreo, strictCtx bool
+		for _, v := range strictVs {
+			if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "specs/_/notes.md") {
+				strictMD = true
+			}
+			if v.Code == speccheck.CodeDisallowedPath && strings.Contains(v.File, "specs/_/_x.choreo") {
+				strictChoreo = true
+			}
+			if v.Code == speccheck.CodeContextMismatch && v.Context == "_" {
+				strictCtx = true
+			}
+		}
+		if !strictMD || !strictChoreo || !strictCtx {
+			t.Fatalf("Check strict: expected SPEC001 (md=%v choreo=%v) and SPEC004 (ctx=%v) for specs/_/, got: %v", strictMD, strictChoreo, strictCtx, strictVs)
+		}
+	})
+
+	t.Run("S-F4 unknown non-underscore top-level dirs fail SPEC004 in strict mode", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ui/ui.choreo", "context ui {\n  aggregate Preference\n}\n")
+		writeSpecFile(t, dir, "specs/ui/domain.md", "# UI\n1. Valid.\n")
+		writeSpecFile(t, dir, "specs/openapi/notes.md", "# OpenAPI\n")
+		writeSpecFile(t, dir, "specs/random/notes.md", "# Random\n")
+
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		var gotOpenAPI, gotRandom bool
+		for _, v := range vs {
+			if v.Code == speccheck.CodeContextMismatch && v.Context == "openapi" {
+				gotOpenAPI = true
+			}
+			if v.Code == speccheck.CodeContextMismatch && v.Context == "random" {
+				gotRandom = true
+			}
+		}
+		if !gotOpenAPI || !gotRandom {
+			t.Fatalf("expected SPEC004 for specs/openapi/ (%v) and specs/random/ (%v), got: %v", gotOpenAPI, gotRandom, vs)
+		}
+	})
+
+	t.Run("S-F5 choreo context using underscore pass-through name fails SPEC004", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\ncontext _openapi {\n  aggregate Api\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		writeSpecFile(t, dir, "specs/_openapi/_openapi.choreo", "context _openapi {\n  aggregate Api\n}\n")
+		writeSpecFile(t, dir, "specs/_openapi/domain.md", "# Ignored pass-through\n")
+
+		vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: speccheck.LevelStrict})
+		if err != nil {
+			t.Fatalf("Check strict: %v", err)
+		}
+		var found bool
+		for _, v := range vs {
+			if v.Code == speccheck.CodeContextMismatch && v.Context == "_openapi" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected SPEC004 for context _openapi, got: %v", vs)
+		}
+	})
+
+	t.Run("S-F6 broken link into pass-through dir fails SPEC003", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, dir, "specs/ordering/domain.md", "# Ordering\n- See [Missing API](../_openapi/public/ordering/v1/missing.yaml).\n")
+		writeSpecFile(t, dir, "specs/_openapi/public/ordering/v1/openapi.yaml", "openapi: 3.1.0\n")
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+			if err != nil {
+				t.Fatalf("Check %s: %v", level, err)
+			}
+			if len(vs) != 1 || vs[0].Code != speccheck.CodeBrokenOrOrphan || !strings.Contains(vs[0].Message, "missing.yaml") {
+				t.Fatalf("Check %s: expected single SPEC003 for missing.yaml, got: %v", level, vs)
+			}
+		}
+	})
+
+	t.Run("S-E1 specs dir containing only pass-through files", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		writeSpecFile(t, dir, "specs/_openapi/public/v1/openapi.yaml", "openapi: 3.1.0\n")
+		writeSpecFile(t, dir, "specs/_openapi/README.md", "# OpenAPI only\n")
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: dir, Level: level})
+			if err != nil {
+				t.Fatalf("Check auto %s: %v", level, err)
+			}
+			if len(vs) != 0 {
+				t.Fatalf("Check auto %s: expected 0 violations, got: %v", level, vs)
+			}
+
+			_, err = speccheck.Check(speccheck.Options{Specs: filepath.Join(dir, "specs"), Level: level})
+			if err == nil {
+				t.Fatalf("Check explicit %s: expected no .choreo or .md files error", level)
+			}
+			if !strings.Contains(err.Error(), "no .choreo or .md files found") {
+				t.Fatalf("Check explicit %s: unexpected error: %v", level, err)
+			}
+		}
+	})
+
+	t.Run("S-S1 S-S2 S-S3 symlink and traversal security checks", func(t *testing.T) {
+		t.Parallel()
+
+		outside := t.TempDir()
+		outsideYAML := filepath.Join(outside, "secret.yaml")
+		outsideMD := filepath.Join(outside, "secret.md")
+		for path, body := range map[string]string{
+			outsideYAML: "secret: true\n",
+			outsideMD:   "# Secret\n",
+		} {
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatalf("write %s: %v", path, err)
+			}
+		}
+
+		// S-S1: escaping symlink inside pass-through dir, S-S2: top-level _escape dir symlink, S-S3: traversal via _openapi.
+		base := t.TempDir()
+		if err := os.WriteFile(filepath.Join(base, "outside.md"), []byte("# Outside\n"), 0o600); err != nil {
+			t.Fatalf("write outside.md: %v", err)
+		}
+		repo := filepath.Join(base, "repo")
+		writeSpecFile(t, repo, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, repo, "specs/ordering/domain.md", strings.Join([]string{
+			"# Ordering",
+			"- [Leak](../_openapi/leak.yaml)",
+			"- [EscDir](../_escape/secret.md)",
+			"- [Traverse](../_openapi/../../outside.md)",
+		}, "\n")+"\n")
+		if err := os.MkdirAll(filepath.Join(repo, "specs", "_openapi"), 0o750); err != nil {
+			t.Fatalf("mkdir _openapi: %v", err)
+		}
+		if err := os.Symlink(outsideYAML, filepath.Join(repo, "specs", "_openapi", "leak.yaml")); err != nil {
+			t.Fatalf("symlink leak.yaml: %v", err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, "specs", "_escape")); err != nil {
+			t.Fatalf("symlink _escape: %v", err)
+		}
+
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			vs, err := speccheck.Check(speccheck.Options{Dir: repo, Level: level})
+			if err != nil {
+				t.Fatalf("Check %s: %v", level, err)
+			}
+			want := map[int]string{
+				2: "leak.yaml",
+				3: "_escape/secret.md",
+				4: "escapes specs root",
+			}
+			if len(vs) != len(want) {
+				t.Fatalf("Check %s: expected %d SPEC003 violations, got %d: %v", level, len(want), len(vs), vs)
+			}
+			for _, v := range vs {
+				sub, ok := want[v.Line]
+				if !ok || v.Code != speccheck.CodeBrokenOrOrphan || !strings.Contains(v.Message, sub) {
+					t.Fatalf("Check %s: unexpected violation: %+v", level, v)
+				}
+				delete(want, v.Line)
+			}
+		}
+
+		// S-S2: top-level symlinked file specs/_escape.md returns an error (blocked by os.OpenRoot).
+		fileLinkRepo := t.TempDir()
+		writeSpecFile(t, fileLinkRepo, "specs/ordering/ordering.choreo", "context ordering {\n  aggregate Order\n}\n")
+		writeSpecFile(t, fileLinkRepo, "specs/ordering/domain.md", "# Ordering\n1. Valid.\n")
+		if err := os.Symlink(outsideMD, filepath.Join(fileLinkRepo, "specs", "_escape.md")); err != nil {
+			t.Fatalf("symlink _escape.md: %v", err)
+		}
+		for _, level := range []speccheck.Level{speccheck.LevelStrict, speccheck.LevelLoose} {
+			_, err := speccheck.Check(speccheck.Options{Dir: fileLinkRepo, Level: level})
+			if err == nil {
+				t.Fatalf("Check %s: expected error for escaping top-level _escape.md symlink", level)
+			}
+			if !strings.Contains(err.Error(), "specs/_escape.md") {
+				t.Fatalf("Check %s: expected error referencing specs/_escape.md, got: %v", level, err)
+			}
+		}
+	})
 }
 
 func TestCheck_NonLivingHeadingsRejectedInStrictMode(t *testing.T) {
