@@ -23,6 +23,11 @@ Against a clean cold-start runtime stack exercising Project Profile live/E2E gat
 
 - Happy flows, boundary payloads, invalid/missing auth and role separation, optimistic concurrency conflicts under parallel requests, and duplicate delivery idempotency.
 - Outward error opacity across untrusted edges (bad credentials/signatures, unknown resources, malformed inputs, infrastructure faults return uniform, non-disclosing responses).
+- **Verification scope (never skip Session A):**
+  - *Greenfield (Round 1):* Exercise full-scope blind probes across every public and broker boundary.
+  - *Evolution (Day-2) & Round 2+ re-verification (prior Session A `PASS`):* Always run the full cold-start E2E suite against the current build for baseline regression coverage, then concentrate fresh ad-hoc blind probes on added or modified surfaces, backward-compatibility/upcast boundaries, new or modified confidentiality and DLQ paths, and representative baseline probes whenever shared edge plumbing (auth, error mapping, broker envelopes, KMS) changed—do not re-author a full greenfield probe script over untouched baseline endpoints.
+  - *Round 2+ after prior Session A `FAIL`:* Run the full cold-start E2E suite plus adversarial probes covering every failed behavioral area and its blast-radius neighbors.
+  - *Anti-bias check:* Independently inspect `specs/`, frozen external API contracts, `public/`, and `delivery/` (staying strictly outside internal domain and infrastructure packages) and expand probes automatically whenever broader public or delivery changes appear than described in the handoff.
 
 Report any defect exposed across public or broker boundaries as **`FAIL`** even if developer tests pass.
 
@@ -31,6 +36,8 @@ Report any defect exposed across public or broker boundaries as **`FAIL`** even 
 ## Session B — Symbolic Gates, Spec Closure & Clean-Room Semantic Fidelity
 
 Confirm zero failures across every applicable symbolic gate, every `AGENTS.md` **Project Profile** verification gate, Spec Closure traceability (`domain.md`, `.choreo`, scenarios, journeys, and `infra.md`), and semantic fidelity against the active style and enabled add-ons.
+
+- **Verification scope (never skip Session B):** Always run 100% of deterministic symbolic gates and **Project Profile** checks across the repository and verify whole-system `infra.md` coherence on every round. On Day-2 evolutions or Round 2+ re-verification, derive the manual code-audit surface independently from `git diff` and `choreo diff` (focusing deep code reading on the touched Spec Closure, fix delta, and prior defects rather than re-reading unrelated untouched baseline contexts line by line).
 
 <!-- HOOK:gate3-audit -->
 

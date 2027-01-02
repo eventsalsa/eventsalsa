@@ -44,10 +44,10 @@ Treat every run as a **specification transition** relative to the baseline (e.g.
 
 ### Gate 3 — Mandatory Clean-Room Verification (`eventsalsa-oracle`)
 
-- **Gate 3 is mandatory before reporting completion—never ask the user whether they want an Oracle pass.**
+- **Gate 3 is mandatory before reporting completion—never ask the user whether they want an Oracle pass, and never skip either Oracle session on any round.**
 - Spawn two fresh, isolated read-only subagents per round instructed to read `.agents/skills/eventsalsa-oracle/SKILL.md`:
-  - **Session A:** Blind Acceptance Probes (isolated from internal domain and infrastructure packages).
-  - **Session B:** Symbolic Gates, Spec Closure & Clean-Room Semantic Fidelity.
+  - **Session A:** Blind Acceptance Probes (isolated from internal domain and infrastructure packages). Pass only the transition mode (`Greenfield`, `Evolution`, or `Round N` with prior verdict) and public/behavioral context (never internal file paths or implementation details).
+  - **Session B:** Symbolic Gates, Spec Closure & Clean-Room Semantic Fidelity. Pass the transition mode and prior-round findings when applicable; Session B derives touched files directly from the repository diff and specs rather than trusting a narrow allowlist.
 - Both Session A and Session B must return **`PASS`**. On any **`FAIL`**, return verbatim findings to the Builder, re-verify Gate 2, and spawn fresh Oracle sessions for the next round (never reusing a prior round's Oracle context). Escalate to the user if blocked after repeated rounds.
 
 ## Completion Contract

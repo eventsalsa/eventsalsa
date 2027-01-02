@@ -99,6 +99,8 @@ func TestRealMonorepoBundles_EndToEnd(t *testing.T) {
 		"services/backend/contracts/",
 		"go tool ogen ... --clean",
 		"go-arch-lint check --project-path services/backend",
+		"never skip either Oracle session on any round",
+		"never internal file paths or implementation details",
 	} {
 		if !strings.Contains(sdd, want) {
 			t.Errorf("eventsalsa-sdd missing %q", want)
@@ -121,6 +123,12 @@ func TestRealMonorepoBundles_EndToEnd(t *testing.T) {
 		"Comment hygiene (advisory)",
 		"runtime canary confidentiality",
 		"Runtime canary confidentiality",
+		"never skip Session A",
+		"never skip Session B",
+		"Anti-bias check",
+		"derive the manual code-audit surface independently from `git diff` and `choreo diff`",
+		"in-scope live async boundaries",
+		"relying on the full cold-start E2E suite for untouched baseline operations",
 	} {
 		if !strings.Contains(strings.ToLower(oracle), strings.ToLower(want)) {
 			t.Errorf("eventsalsa-oracle missing %q", want)
